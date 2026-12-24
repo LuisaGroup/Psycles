@@ -15,8 +15,8 @@
 namespace {
 using namespace luisa::compute;
 namespace abi = psycles::compiler::svm;
-namespace svm = psycles::render::shaders;
-namespace layout = svm::detail::volume_closure_layout;
+namespace shaders = psycles::render::shaders;
+namespace layout = shaders::detail::volume_closure_layout;
 constexpr std::array capacities{0u, 1u, 64u};
 constexpr std::array domains{abi::SHADER_TYPE_VOLUME, abi::SHADER_TYPE_SURFACE,
                              abi::SHADER_TYPE_DISPLACEMENT};
@@ -109,7 +109,7 @@ public:
   std::optional<Float>
   object_volume_density(Expr<unsigned> object) const noexcept override {
     Float density = 1.0f;
-    $if(object != svm::object_none) {
+    $if(object != shaders::object_none) {
       density = _objects.read(object).volume_density;
     };
     return density;
@@ -133,7 +133,7 @@ public:
 
 template <bool suspend>
 auto make_program(unsigned capacity, abi::ShaderType domain, bool validated,
-                  std::uint64_t kernel_features = svm::kernel_feature_volume) {
+                  std::uint64_t kernel_features = shaders::kernel_feature_volume) {
   std::array<bool, abi::NODE_NUM> used{};
   for (auto node : {abi::NODE_SHADER_JUMP, abi::NODE_END, abi::NODE_VALUE_F,
                     abi::NODE_VALUE_V, abi::NODE_CLOSURE_SET_WEIGHT,
@@ -147,22 +147,22 @@ auto make_program(unsigned capacity, abi::ShaderType domain, bool validated,
                   BufferUInt meta) {
     const Globals kg{objects, attributes, floats, colors};
     const UInt i = dispatch_x();
-    const auto object = select(i % 4u - 1u, svm::object_none, i % 4u == 0u);
+    const auto object = select(i % 4u - 1u, shaders::object_none, i % 4u == 0u);
     const auto flag =
-        svm::shader_data_is_volume_shader_eval |
-        select(0u, svm::shader_data_extinction | svm::shader_data_emission,
+        shaders::shader_data_is_volume_shader_eval |
+        select(0u, shaders::shader_data_extinction | shaders::shader_data_emission,
                (i & 8u) != 0u);
     const auto identity = make_float4x4(1.0f);
-    svm::ClosurePool pool{capacity};
-    svm::ShaderData sd{make_float3(0.0f),
+    shaders::ClosurePool pool{capacity};
+    shaders::ShaderData sd{make_float3(0.0f),
                        make_float3(0.0f),
                        make_float3(0.0f),
                        make_float3(0.0f),
-                       svm::primitive_volume,
+                       shaders::primitive_volume,
                        0u,
                        flag,
                        0u,
-                       svm::primitive_none,
+                       shaders::primitive_none,
                        0.0f,
                        0.0f,
                        object,
@@ -182,20 +182,20 @@ auto make_program(unsigned capacity, abi::ShaderType domain, bool validated,
                        &pool};
     sd.closure_transparent_extinction = make_float3(-1.0f, -2.0f, -3.0f);
     sd.closure_emission_background = make_float3(0.125f, 0.25f, 0.5f);
-    const svm::TransformState transforms{identity, identity, identity,
+    const shaders::TransformState transforms{identity, identity, identity,
                                          identity};
-    const svm::PathState path{select(svm::path_ray_visibility_camera,
-                                     svm::path_ray_visibility_shadow,
+    const shaders::PathState path{select(shaders::path_ray_visibility_camera,
+                                     shaders::path_ray_visibility_shadow,
                                      (i & 4u) != 0u),
                               0u};
-    svm::EvaluationResult status;
+    shaders::EvaluationResult status;
     if (validated) {
-      svm::eval_nodes_assume_valid(kg, words, domain, kernel_features,
-                                   svm::kernel_feature_node_mask_volume, used,
+      shaders::eval_nodes_assume_valid(kg, words, domain, kernel_features,
+                                   shaders::kernel_feature_node_mask_volume, used,
                                    transforms, sd, path, 5u);
     } else {
-      svm::eval_nodes(kg, words, domain, kernel_features,
-                      svm::kernel_feature_node_mask_volume, used, transforms,
+      shaders::eval_nodes(kg, words, domain, kernel_features,
+                      shaders::kernel_feature_node_mask_volume, used, transforms,
                       sd, path, status, 5u);
     }
     if constexpr (suspend) {
@@ -300,7 +300,7 @@ void run(Device &device) {
         bool same = m[0] == expected.flag && m[1] == expected.count &&
                     m[2] == expected.left;
         if (!validated) {
-          same &= m[3] == static_cast<unsigned>(svm::EvaluationStatus::ended) &&
+          same &= m[3] == static_cast<unsigned>(shaders::EvaluationStatus::ended) &&
                   m[4] == fixture.words.size();
         }
         for (auto lane = 0u; lane < value_count; ++lane) {

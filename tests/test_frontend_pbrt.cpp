@@ -958,7 +958,7 @@ void measured() {
     expect_success(session.load_pbrt_file(entry,{.radial_segments=8}));
     expect(session.snapshot().measured_brdf_tables && *session.snapshot().measured_brdf_tables==data,
            "measured graph binds complete tensor");
-    psycles::tests::ScalarMeasured model({data},.4f);
+    psycles::test_support::ScalarMeasured model({data},.4f);
     auto near=[](float a,float b){return std::abs(a-b)<1.e-5f;};
     for (int i=1;i<=64;++i) {
         const float x=float(i)/65.f;

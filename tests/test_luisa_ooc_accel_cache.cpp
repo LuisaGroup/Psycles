@@ -597,7 +597,7 @@ struct RenderOutcome {
       .seed = 42u,
       .pixel_filter = c::PixelFilter::box,
       .filter_width = 1.0f};
-  settings.integrator.spectrum = psycles::bridge::spectrum_config(c::SpectralMode::none);
+  settings.integrator.spectrum = psycles::adapter::spectrum_config(c::SpectralMode::none);
   settings.integrator.spectrum = {.plugin_name = "srgb"};
   settings.integrator.caustics_solver.clear();
   settings.integrator.max_bounces = max_bounces;

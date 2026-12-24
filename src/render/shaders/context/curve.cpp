@@ -10,21 +10,20 @@
 #include <psycles/platform/transform.h>
 
 namespace psycles::render::detail {
-namespace svm = shaders;
 namespace abi = compiler::svm;
 
 void cycles_svm_curve_shader_setup(
     const std::shared_ptr<LuisaSceneData> &scene,
-    const svm::KernelGlobals &kg, const svm::TransformState &transforms,
+    const shaders::KernelGlobals &kg, const shaders::TransformState &transforms,
     const Var<InstanceGpu> &instance, Expr<unsigned> segment_id,
-    const Var<luisa::compute::Ray> &ray, svm::ShaderData &sd) noexcept {
+    const Var<luisa::compute::Ray> &ray, shaders::ShaderData &sd) noexcept {
   const auto geometry = scene->geometry_buffer->read(instance.geometry_index);
   const auto segment = scene->heap->buffer<CurveSegmentGpu>(geometry.bindless_base)
                            .read(segment_id);
   sd.prim = geometry.cycles_primitive_offset + curve_segment_curve_index(segment);
   const auto curve = kg.curve(sd.prim);
   const auto segment_index = segment.key_begin - curve.first_key.cast<unsigned>();
-  sd.type = curve.type.cast<unsigned>() | (segment_index << svm::primitive_num_bits);
+  sd.type = curve.type.cast<unsigned>() | (segment_index << shaders::primitive_num_bits);
   const auto tag = geometry.curve_subdivision_level;
   const auto first = curve.first_key;
   const auto k0 = first + segment_index.cast<int>();
@@ -36,7 +35,7 @@ void cycles_svm_curve_shader_setup(
       .end = kg.curve_key(position_offset + k1),
       .after = kg.curve_key(position_offset + min(k1 + 1, first + curve.num_keys - 1)),
       .orientation = load_curve_normals(scene, geometry.bindless_base, tag, segment)};
-  const auto applied = (sd.object_flag & svm::shader_data_object_transform_applied) != 0u;
+  const auto applied = (sd.object_flag & shaders::shader_data_object_transform_applied) != 0u;
   Float3 P = ray->origin(), D = ray->direction();
   $if(!applied) {
     const auto w2o = transforms.fetch_world_to_object();
@@ -67,8 +66,8 @@ void cycles_svm_curve_shader_setup(
   sd.N = frame.normal;
   $if(!applied) {
     P = platform::transform::point(transforms.fetch_object_to_world(), P);
-    svm::detail::object_normal_transform(sd.N, transforms, sd, false);
-    svm::detail::object_dir_transform(sd.dPdu, transforms, sd, false);
+    shaders::detail::object_normal_transform(sd.N, transforms, sd, false);
+    shaders::detail::object_dir_transform(sd.dPdu, transforms, sd, false);
   };
   sd.P = P;
   sd.N = curve_world_normal(scene->curve_models, tag, sd.N, sd.dPdu, sd.wi);

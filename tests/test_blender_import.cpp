@@ -4,7 +4,7 @@ void test_blender_legacy_mix_import();
 void test_blender_light_path_portal_depth_import();
 void test_blender_vector_import();
 namespace {
-using namespace blender_import_test;
+using namespace psycles::test_support::blender_import;
 
 void test_integrator_settings_round_trip() {
   TemporaryDirectory temporary;

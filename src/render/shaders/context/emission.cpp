@@ -15,13 +15,12 @@
 #include <type_traits>
 
 namespace psycles::render::detail {
-namespace svm = shaders;
 namespace abi = compiler::svm;
 
 Bool cycles_svm_constant_emission(const LuisaSceneData &scene, UInt shader,
                                   Float3 &emission) noexcept {
   const auto record = (*scene.shader_runtime->kernel_shader_buffer)->read(
-      shader & svm::shader_mask);
+      shader & shaders::shader_mask);
   const auto constant =
       (record.flags & static_cast<int>(abi::SD_HAS_CONSTANT_EMISSION)) != 0;
   $if(constant) {
@@ -49,7 +48,7 @@ void evaluate_lamp_graph(
     const Var<RenderKernelParameters> &parameters,
     const UInt &shader, const UInt &object, const UInt &primitive,
     const Float3 &position, const Float3 &normal, const Float3 &incoming, const Float2 &uv,
-    const Float &distance, const Float &time, const svm::PathState &state,
+    const Float &distance, const Float &time, const shaders::PathState &state,
     UInt *vt_miss_page, Output output) noexcept {
   constexpr bool spectral_output = std::is_same_v<Output, SpectralLamp>;
   constexpr auto name = spectral_output ? "simd_eval_lamp_emission_spectral"
@@ -69,14 +68,14 @@ void evaluate_lamp_graph(
         PathCyclesSvmShaderDomain::light_emission, {}, false, local_vt_ptr,
         nullptr, spectral_context};
     const auto identity = make_float4x4(1.0f);
-    svm::TransformState transforms{parameters.camera_transform,
+    shaders::TransformState transforms{parameters.camera_transform,
                                    parameters.camera_inverse_transform,
                                    identity, identity};
-    svm::ShaderData sd{
+    shaders::ShaderData sd{
         position, normal, normal, incoming,
         static_cast<unsigned>(abi::PRIMITIVE_LAMP), shader,
         (*scene->shader_runtime->kernel_shader_buffer)
-            ->read(shader & svm::shader_mask).flags.cast<unsigned>(),
+            ->read(shader & shaders::shader_mask).flags.cast<unsigned>(),
         0u, primitive, uv.x, uv.y, object, time, distance,
         0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
         make_float3(0.0f), make_float3(0.0f), identity, identity};
@@ -87,10 +86,10 @@ void evaluate_lamp_graph(
         sd.spectral_emission_background.emplace(output.spectrum.zero());
       }
     }
-    $if(object != svm::object_none) {
+    $if(object != shaders::object_none) {
       const auto record = scene->shader_runtime->objects->read_object(object);
       const auto unpack = [](Var<abi::PackedTransform> value) noexcept {
-        return svm::detail::transform_from_rows(
+        return shaders::detail::transform_from_rows(
             make_float4(value.x.x, value.x.y, value.x.z, value.x.w),
             make_float4(value.y.x, value.y.y, value.y.z, value.y.w),
             make_float4(value.z.x, value.z.y, value.z.z, value.z.w));
@@ -99,7 +98,7 @@ void evaluate_lamp_graph(
       transforms.object_to_world = unpack(record.tfm);
       transforms.world_to_object = unpack(record.itfm);
     };
-    $if(primitive != svm::primitive_none) {
+    $if(primitive != shaders::primitive_none) {
       cycles_svm_shader_setup_backfacing(sd);
     };
     const auto usage = cycles_svm_domain_entry_usage(
@@ -115,7 +114,7 @@ void evaluate_lamp_graph(
                 .words = *scene->shader_runtime->word_buffer,
                 .shader_type = abi::SHADER_TYPE_SURFACE,
                 .kernel_features = scene->shader_runtime->kernel_features,
-                .node_feature_mask = svm::kernel_feature_node_mask_surface_light,
+                .node_feature_mask = shaders::kernel_feature_node_mask_surface_light,
                 .node_types_used = usage.node_types_used,
                 .transform_state = transforms,
                 .shader_data = sd,
@@ -127,7 +126,7 @@ void evaluate_lamp_graph(
                 .max_chunk_jit_weight = svm_policy.chunk_weight,
                 .outline_chunk_dispatcher = !svm_policy.outline_evaluation}),
         svm_policy.strategy);
-    $if(((sd.flag & svm::shader_data_emission) != 0u) &
+    $if(((sd.flag & shaders::shader_data_emission) != 0u) &
         (abs(dot(sd.Ng, sd.wi)) > 0.0f)) {
       if constexpr (spectral_output) {
         if (spectral_context != nullptr) {
@@ -154,7 +153,7 @@ Float3 evaluate_cycles_svm_lamp_emission(
     const Var<RenderKernelParameters> &parameters,
     UInt shader, UInt object, UInt primitive,
     Float3 position, Float3 normal, Float3 incoming, Float2 uv,
-    Float distance, Float time, const svm::PathState &state,
+    Float distance, Float time, const shaders::PathState &state,
     UInt *vt_miss_page) noexcept {
   Float3 emission = make_float3(0.0f);
   const auto constant = cycles_svm_constant_emission(*scene, shader, emission);
@@ -171,7 +170,7 @@ SampledSpectrum evaluate_cycles_svm_lamp_emission_spectral(
     const Var<RenderKernelParameters> &parameters,
     UInt shader, UInt object, UInt primitive,
     Float3 position, Float3 normal, Float3 incoming, Float2 uv,
-    Float distance, Float time, const svm::PathState &state,
+    Float distance, Float time, const shaders::PathState &state,
     const SpectrumInstance &spectrum,
     const SampledWavelengths &swl,
     UInt *vt_miss_page) noexcept {

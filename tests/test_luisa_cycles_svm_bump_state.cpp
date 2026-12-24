@@ -18,7 +18,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 using psycles::test_support::DefaultCyclesSvmKernelGlobals;
 
 constexpr auto scenario_count = 8u;
@@ -115,14 +115,14 @@ public:
                        make_float4(-100.0f, -200.0f, -300.0f, 1.0f));
 }
 
-[[nodiscard]] device_svm::ShaderData
+[[nodiscard]] shaders::ShaderData
 make_shader_data(UInt shader, UInt flags, UInt object_flags) noexcept {
-  return device_svm::ShaderData{
+  return shaders::ShaderData{
       make_float3(9.0f, -4.0f, 2.0f),
       make_float3(0.25f, 0.5f, 0.75f),
       make_float3(0.0f, 0.0f, 1.0f),
       make_float3(0.0f, 0.0f, -1.0f),
-      device_svm::primitive_triangle,
+      shaders::primitive_triangle,
       shader,
       flags,
       object_flags,
@@ -153,28 +153,28 @@ make_shader_data(UInt shader, UInt flags, UInt object_flags) noexcept {
   const auto kernel =
       Kernel1D<Buffer<std::uint32_t>, Buffer<luisa::float4>>{
           [](BufferUInt payload, BufferFloat4 output) noexcept {
-            device_svm::detail::Stack stack{SVM_STACK_SIZE};
+            shaders::detail::Stack stack{SVM_STACK_SIZE};
             UInt scalar_offset = 0u;
-            device_svm::detail::Cursor scalar_cursor{payload, scalar_offset};
-            device_svm::detail::node_value_f(scalar_cursor, stack, true);
+            shaders::detail::Cursor scalar_cursor{payload, scalar_offset};
+            shaders::detail::node_value_f(scalar_cursor, stack, true);
             UInt vector_offset = 2u;
-            device_svm::detail::Cursor vector_cursor{payload, vector_offset};
-            device_svm::detail::node_value_v(vector_cursor, stack, true);
+            shaders::detail::Cursor vector_cursor{payload, vector_offset};
+            shaders::detail::node_value_v(vector_cursor, stack, true);
             output.write(
                 0u, make_float4(
-                        device_svm::detail::stack_load_float(stack, 0u),
-                        device_svm::detail::stack_load_float(stack, 1u),
-                        device_svm::detail::stack_load_float(stack, 2u), 0.0f));
+                        shaders::detail::stack_load_float(stack, 0u),
+                        shaders::detail::stack_load_float(stack, 1u),
+                        shaders::detail::stack_load_float(stack, 2u), 0.0f));
             output.write(
-                1u, make_float4(device_svm::detail::stack_load_float3(
+                1u, make_float4(shaders::detail::stack_load_float3(
                                      stack, 10u),
                                  0.0f));
             output.write(
-                2u, make_float4(device_svm::detail::stack_load_float3(
+                2u, make_float4(shaders::detail::stack_load_float3(
                                      stack, 13u),
                                  0.0f));
             output.write(
-                3u, make_float4(device_svm::detail::stack_load_float3(
+                3u, make_float4(shaders::detail::stack_load_float3(
                                      stack, 16u),
                                  0.0f));
           }};
@@ -214,34 +214,34 @@ make_shader_data(UInt shader, UInt flags, UInt object_flags) noexcept {
             const Bool motion = scenario == 3u;
             UInt object_flags = 0u;
             $if(motion) {
-              object_flags = device_svm::shader_data_object_motion;
+              object_flags = shaders::shader_data_object_motion;
             };
             auto shader_data = make_shader_data(0u, 0u, object_flags);
             const auto identity = make_float4x4(1.0f);
-            const device_svm::TransformState transforms{
+            const shaders::TransformState transforms{
                 identity, identity, static_object_to_world(),
                 static_world_to_object()};
-            device_svm::detail::Stack stack{SVM_STACK_SIZE};
-            device_svm::detail::stack_store_float3(
+            shaders::detail::Stack stack{SVM_STACK_SIZE};
+            shaders::detail::stack_store_float3(
                 stack, 10u,
                 select(make_float3(1.0f, 0.0f, 0.0f),
                        make_float3(0.0f, 1.0f, 0.0f), world));
             UInt offset = select(0u, 6u, world);
-            device_svm::detail::Cursor cursor{payload, offset};
+            shaders::detail::Cursor cursor{payload, offset};
             $if(scenario == 2u) {
-              device_svm::detail::node_displacement(
+              shaders::detail::node_displacement(
                   cursor, stack, transforms, shader_data, false, true);
-              device_svm::detail::node_set_displacement(
+              shaders::detail::node_set_displacement(
                   cursor, stack, shader_data, false);
             }
             $else {
-              device_svm::detail::node_displacement(
+              shaders::detail::node_displacement(
                   cursor, stack, transforms, shader_data, true, true);
-              device_svm::detail::node_set_displacement(
+              shaders::detail::node_set_displacement(
                   cursor, stack, shader_data, true);
             };
             const Float3 displacement =
-                device_svm::detail::stack_load_float3(stack, 20u);
+                shaders::detail::stack_load_float3(stack, 20u);
             const UInt base = scenario * 2u;
             output.write(base, make_float4(displacement, 0.0f));
             output.write(base + 1u, make_float4(shader_data.P, 0.0f));
@@ -283,7 +283,7 @@ make_shader_data(UInt shader, UInt flags, UInt object_flags) noexcept {
             UInt shader = 0u;
             UInt flags = 0u;
             UInt object_flags = 0u;
-            $if(scenario == 1u) { shader = device_svm::shader_smooth_normal; };
+            $if(scenario == 1u) { shader = shaders::shader_smooth_normal; };
             $if(scenario == 2u) {
               object_flags = static_cast<std::uint32_t>(
                   SD_OBJECT_NEGATIVE_SCALE | SD_OBJECT_TRANSFORM_APPLIED);
@@ -293,52 +293,52 @@ make_shader_data(UInt shader, UInt flags, UInt object_flags) noexcept {
                   static_cast<std::uint32_t>(SD_OBJECT_NEGATIVE_SCALE);
             };
             $if(scenario == 4u) {
-              flags = device_svm::shader_data_backfacing;
+              flags = shaders::shader_data_backfacing;
             };
             $if(scenario == 5u) {
-              flags = device_svm::shader_data_backfacing;
+              flags = shaders::shader_data_backfacing;
               object_flags = static_cast<std::uint32_t>(
                   SD_OBJECT_NEGATIVE_SCALE | SD_OBJECT_TRANSFORM_APPLIED);
             };
             $if(scenario == 6u) {
-              shader = device_svm::shader_smooth_normal;
-              flags = device_svm::shader_data_backfacing;
+              shader = shaders::shader_smooth_normal;
+              flags = shaders::shader_data_backfacing;
             };
             $if(scenario == 7u) {
-              object_flags = device_svm::shader_data_object_motion;
+              object_flags = shaders::shader_data_object_motion;
             };
 
             const auto identity = make_float4x4(1.0f);
-            const device_svm::TransformState transforms{
+            const shaders::TransformState transforms{
                 identity, identity, static_object_to_world(),
                 static_world_to_object()};
             const BumpStateKernelGlobals kernel_globals;
             auto shader_data = make_shader_data(shader, flags, object_flags);
-            device_svm::detail::Stack stack{SVM_STACK_SIZE};
+            shaders::detail::Stack stack{SVM_STACK_SIZE};
             UInt offset = 0u;
-            device_svm::detail::Cursor cursor{payload, offset};
-            device_svm::detail::node_enter_bump_eval(
+            shaders::detail::Cursor cursor{payload, offset};
+            shaders::detail::node_enter_bump_eval(
                 cursor, stack, kernel_globals, transforms, shader_data, true);
 
             const Float3 entered_position = shader_data.P;
             const Float entered_differential = shader_data.dP;
             const Float3 entered_normal = shader_data.N;
             const Float3 saved_position =
-                device_svm::detail::stack_load_float3(stack, 0u);
+                shaders::detail::stack_load_float3(stack, 0u);
             const Float saved_differential =
-                device_svm::detail::stack_load_float(stack, 3u);
+                shaders::detail::stack_load_float(stack, 3u);
             const Float3 position_dx =
-                device_svm::detail::stack_load_float3(stack, 4u);
+                shaders::detail::stack_load_float3(stack, 4u);
             const Float3 position_dy =
-                device_svm::detail::stack_load_float3(stack, 7u);
+                shaders::detail::stack_load_float3(stack, 7u);
 
-            device_svm::detail::stack_store_float3(
+            shaders::detail::stack_store_float3(
                 stack, 20u, make_float3(0.6f, 0.8f, 0.0f));
-            device_svm::detail::node_set_normal(cursor, stack, shader_data);
+            shaders::detail::node_set_normal(cursor, stack, shader_data);
             const Float3 set_normal = shader_data.N;
             const Float3 normal_output =
-                device_svm::detail::stack_load_float3(stack, 23u);
-            device_svm::detail::node_leave_bump_eval(cursor, stack,
+                shaders::detail::stack_load_float3(stack, 23u);
+            shaders::detail::node_leave_bump_eval(cursor, stack,
                                                      shader_data);
 
             const UInt base = scenario * scenario_output_count;
@@ -443,19 +443,19 @@ make_shader_data(UInt shader, UInt flags, UInt object_flags) noexcept {
           [node_types](BufferUInt bytecode, BufferFloat4 floating,
                        BufferUInt4 integer) noexcept {
             const auto identity = make_float4x4(1.0f);
-            const device_svm::TransformState transforms{
+            const shaders::TransformState transforms{
                 identity, identity, static_object_to_world(),
                 static_world_to_object()};
             const BumpStateKernelGlobals kernel_globals;
             auto shader_data = make_shader_data(0u, 0u, 0u);
-            const device_svm::PathState path_state{
-                device_svm::path_ray_visibility_camera, 0u};
-            device_svm::EvaluationResult result;
-            device_svm::eval_nodes(
+            const shaders::PathState path_state{
+                shaders::path_ray_visibility_camera, 0u};
+            shaders::EvaluationResult result;
+            shaders::eval_nodes(
                 kernel_globals, bytecode, SHADER_TYPE_SURFACE,
-                device_svm::kernel_feature_object_motion,
-                device_svm::kernel_feature_node_bump |
-                    device_svm::kernel_feature_node_bump_state,
+                shaders::kernel_feature_object_motion,
+                shaders::kernel_feature_node_bump |
+                    shaders::kernel_feature_node_bump_state,
                 node_types, transforms, shader_data, path_state, result);
             floating.write(0u, make_float4(shader_data.P, shader_data.dP));
             floating.write(1u, make_float4(shader_data.N, 0.0f));
@@ -477,7 +477,7 @@ make_shader_data(UInt shader, UInt flags, UInt object_flags) noexcept {
          require_float4(actual_floating[1u], {0.6f, 0.8f, 0.0f, 0.0f},
                         "eval_nodes retained normal") &&
          actual_integer[0u].x ==
-             static_cast<std::uint32_t>(device_svm::EvaluationStatus::ended) &&
+             static_cast<std::uint32_t>(shaders::EvaluationStatus::ended) &&
          actual_integer[0u].y == words.size();
 }
 

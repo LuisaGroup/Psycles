@@ -23,8 +23,8 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
-namespace svm_detail = psycles::render::shaders::detail;
+namespace shaders = psycles::render::shaders;
+namespace shader_detail = psycles::render::shaders::detail;
 
 constexpr auto coordinates_offset = std::uint32_t{0u};
 constexpr auto orientation_3d_offset = std::uint32_t{4u};
@@ -154,27 +154,27 @@ void append_payload(std::vector<std::uint32_t> &words, const T &payload) {
         const auto first = coordinates_scale.read(index);
         const auto second = orientation_frequency.read(index);
         const auto third = anisotropy_orientation.read(index);
-        svm_detail::Stack stack{SVM_STACK_SIZE};
-        svm_detail::stack_store_float3(stack, coordinates_offset, first.xyz());
-        svm_detail::stack_store_float3(stack, orientation_3d_offset,
+        shader_detail::Stack stack{SVM_STACK_SIZE};
+        shader_detail::stack_store_float3(stack, coordinates_offset, first.xyz());
+        shader_detail::stack_store_float3(stack, orientation_3d_offset,
                                        second.xyz());
-        svm_detail::stack_store_float(stack, scale_offset, first.w);
-        svm_detail::stack_store_float(stack, frequency_offset, second.w);
-        svm_detail::stack_store_float(stack, anisotropy_offset, third.x);
-        svm_detail::stack_store_float(stack, orientation_2d_offset, third.y);
-        svm_detail::stack_store_float(stack, value_offset, value_sentinel);
-        svm_detail::stack_store_float(stack, phase_offset, phase_sentinel);
-        svm_detail::stack_store_float(stack, intensity_offset,
+        shader_detail::stack_store_float(stack, scale_offset, first.w);
+        shader_detail::stack_store_float(stack, frequency_offset, second.w);
+        shader_detail::stack_store_float(stack, anisotropy_offset, third.x);
+        shader_detail::stack_store_float(stack, orientation_2d_offset, third.y);
+        shader_detail::stack_store_float(stack, value_offset, value_sentinel);
+        shader_detail::stack_store_float(stack, phase_offset, phase_sentinel);
+        shader_detail::stack_store_float(stack, intensity_offset,
                                       intensity_sentinel);
         UInt cursor_offset = index * gabor_word_count;
-        svm_detail::Cursor cursor{words, cursor_offset};
-        svm_detail::node_tex_gabor(cursor, stack);
+        shader_detail::Cursor cursor{words, cursor_offset};
+        shader_detail::node_tex_gabor(cursor, stack);
         output.write(
             index,
             make_float4(
-                svm_detail::stack_load_float(stack, value_offset),
-                svm_detail::stack_load_float(stack, phase_offset),
-                svm_detail::stack_load_float(stack, intensity_offset), 0.0f));
+                shader_detail::stack_load_float(stack, value_offset),
+                shader_detail::stack_load_float(stack, phase_offset),
+                shader_detail::stack_load_float(stack, intensity_offset), 0.0f));
         cursors.write(index, cursor_offset - index * gabor_word_count);
       }};
 }
@@ -298,16 +298,16 @@ template <typename... Args>
       [node_types_used](BufferUInt words, BufferFloat4 output,
                         BufferUInt status) noexcept {
         const auto identity = make_float4x4(1.0f);
-        const device_svm::TransformState transforms{
+        const shaders::TransformState transforms{
             identity, identity, identity, identity};
         const psycles::test_support::DefaultCyclesSvmKernelGlobals
             kernel_globals;
-        device_svm::ShaderData shader_data{
+        shaders::ShaderData shader_data{
             make_float3(0.0f),
             make_float3(0.0f, 0.0f, 1.0f),
             make_float3(0.0f, 0.0f, 1.0f),
             make_float3(0.0f, 0.0f, -1.0f),
-            device_svm::primitive_triangle,
+            shaders::primitive_triangle,
             0u,
             0u,
             0u,
@@ -327,12 +327,12 @@ template <typename... Args>
             make_float3(0.0f, 1.0f, 0.0f),
             identity,
             identity};
-        const device_svm::PathState path_state{
-            device_svm::path_ray_visibility_camera, 0u};
-        device_svm::EvaluationResult result;
-        device_svm::eval_nodes(
+        const shaders::PathState path_state{
+            shaders::path_ray_visibility_camera, 0u};
+        shaders::EvaluationResult result;
+        shaders::eval_nodes(
             kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-            device_svm::kernel_feature_node_emission, node_types_used,
+            shaders::kernel_feature_node_emission, node_types_used,
             transforms, shader_data, path_state, result);
         output.write(0u, make_float4(shader_data.closure_emission_background,
                                      result.final_offset.cast<float>()));
@@ -382,7 +382,7 @@ template <typename... Args>
   if (!is_near(actual.x, expected) || !is_near(actual.y, expected) ||
       !is_near(actual.z, expected) || actual.w != 41.0f ||
       status != static_cast<std::uint32_t>(
-                    device_svm::EvaluationStatus::ended)) {
+                    shaders::EvaluationStatus::ended)) {
     std::cerr << "Cycles Gabor interpreter mismatch on " << backend
               << ": got {" << actual.x << ", " << actual.y << ", "
               << actual.z << "}, final_offset=" << actual.w

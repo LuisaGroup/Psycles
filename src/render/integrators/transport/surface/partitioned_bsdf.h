@@ -44,17 +44,16 @@ LUISA_STRUCT(psycles::render::detail::partitioned_bsdf::Evaluation,
 namespace psycles::render::detail::partitioned_bsdf {
 
 using namespace luisa::compute;
-namespace svm = shaders;
 
 // Rough and smooth partitions share the original mixture PDF. Used by
 // gradient-domain shifts and reservoir replay without either path layout.
 [[nodiscard]] Bool closure_is_rough(
-    const svm::ClosurePool &pool,
+    const shaders::ClosurePool &pool,
     UInt idx,
     Float roughness_threshold) noexcept;
 
 void classify(
-    const svm::ClosurePool &pool,
+    const shaders::ClosurePool &pool,
     Float roughness_threshold,
     Bool &has_any_bsdf,
     Bool &has_any_bssrdf,
@@ -62,23 +61,23 @@ void classify(
 
 [[nodiscard]] Var<Sample> sample(
     const bidir::BidirSurfaceContext &ctx,
-    svm::ShaderData &sd,
-    const svm::ClosurePool &pool,
+    shaders::ShaderData &sd,
+    const shaders::ClosurePool &pool,
     Float3 u3,
     Float roughness_threshold) noexcept;
 
 [[nodiscard]] Var<bidir::BidirBsdfEval> evaluate_partition(
     const bidir::BidirSurfaceContext &ctx,
-    svm::ShaderData &sd,
-    const svm::ClosurePool &pool,
+    shaders::ShaderData &sd,
+    const shaders::ClosurePool &pool,
     Float3 wo,
     Bool want_rough,
     Float roughness_threshold) noexcept;
 
 [[nodiscard]] Var<Evaluation> evaluate_both(
     const bidir::BidirSurfaceContext &ctx,
-    svm::ShaderData &sd,
-    const svm::ClosurePool &pool,
+    shaders::ShaderData &sd,
+    const shaders::ClosurePool &pool,
     Float3 wo,
     Float roughness_threshold) noexcept;
 

@@ -23,8 +23,8 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
-namespace svm_detail = psycles::render::shaders::detail;
+namespace shaders = psycles::render::shaders;
+namespace shader_detail = psycles::render::shaders::detail;
 
 constexpr auto object_case_count = std::uint32_t{6u};
 constexpr auto particle_case_count = std::uint32_t{8u};
@@ -81,33 +81,33 @@ constexpr auto point_types = std::array{
 
 class ProbeKernelGlobals
     : public psycles::test_support::DefaultCyclesSvmKernelGlobals,
-      public device_svm::InfoServices,
-      public device_svm::AmbientOcclusionServices {
+      public shaders::InfoServices,
+      public shaders::AmbientOcclusionServices {
 public:
-  [[nodiscard]] const device_svm::InfoServices *
+  [[nodiscard]] const shaders::InfoServices *
   info_services() const noexcept override {
     return this;
   }
 
-  [[nodiscard]] const device_svm::AmbientOcclusionServices *
+  [[nodiscard]] const shaders::AmbientOcclusionServices *
   ambient_occlusion_services() const noexcept override {
     return this;
   }
 
   [[nodiscard]] Float global_ao_distance(
-      const device_svm::ShaderData &) const noexcept override {
+      const shaders::ShaderData &) const noexcept override {
     return 5.0f;
   }
 
   [[nodiscard]] Bool ambient_occluded(
-      const device_svm::ShaderData &,
+      const shaders::ShaderData &,
       const Var<luisa::compute::Ray> &ray,
       Expr<bool> only_local) const noexcept override {
     return only_local | (ray->direction().z < 0.0f) | (ray->t_max() < 4.0f);
   }
 
   [[nodiscard]] Float3 object_location(
-      const device_svm::ShaderData &shader_data) const noexcept override {
+      const shaders::ShaderData &shader_data) const noexcept override {
     return shader_data.P + make_float3(1.0f, 2.0f, 3.0f);
   }
 
@@ -128,7 +128,7 @@ public:
   }
 
   [[nodiscard]] Float shader_pass_id(
-      const device_svm::ShaderData &shader_data) const noexcept override {
+      const shaders::ShaderData &shader_data) const noexcept override {
     return shader_data.shader.cast<float>();
   }
 
@@ -182,26 +182,26 @@ public:
   }
 
   [[nodiscard]] Float curve_thickness(
-      const device_svm::ShaderData &shader_data) const noexcept override {
+      const shaders::ShaderData &shader_data) const noexcept override {
     return select(0.0f, shader_data.u + 2.0f,
-                  (shader_data.type & device_svm::primitive_curve) != 0u);
+                  (shader_data.type & shaders::primitive_curve) != 0u);
   }
 
   [[nodiscard]] Float3 point_position(
-      const device_svm::ShaderData &shader_data) const noexcept override {
+      const shaders::ShaderData &shader_data) const noexcept override {
     return select(make_float3(0.0f),
                   shader_data.P + make_float3(4.0f, 5.0f, 6.0f),
-                  (shader_data.type & device_svm::primitive_point) != 0u);
+                  (shader_data.type & shaders::primitive_point) != 0u);
   }
 
   [[nodiscard]] Float point_radius(
-      const device_svm::ShaderData &shader_data) const noexcept override {
+      const shaders::ShaderData &shader_data) const noexcept override {
     return select(0.0f, 1.25f,
-                  (shader_data.type & device_svm::primitive_point) != 0u);
+                  (shader_data.type & shaders::primitive_point) != 0u);
   }
 };
 
-[[nodiscard]] device_svm::ShaderData make_shader_data(
+[[nodiscard]] shaders::ShaderData make_shader_data(
     Expr<std::uint32_t> primitive_type) noexcept {
   const auto identity = make_float4x4(1.0f);
   return {make_float3(10.0f, 20.0f, 30.0f),
@@ -230,17 +230,17 @@ public:
           identity};
 }
 
-inline void initialize_stack(svm_detail::Stack &stack) noexcept {
-  svm_detail::stack_store_float(stack, 0u, untouched);
-  svm_detail::stack_store_float(stack, 1u, untouched);
-  svm_detail::stack_store_float(stack, 2u, untouched);
+inline void initialize_stack(shader_detail::Stack &stack) noexcept {
+  shader_detail::stack_store_float(stack, 0u, untouched);
+  shader_detail::stack_store_float(stack, 1u, untouched);
+  shader_detail::stack_store_float(stack, 2u, untouched);
 }
 
-[[nodiscard]] Float4 capture_stack(svm_detail::Stack &stack,
+[[nodiscard]] Float4 capture_stack(shader_detail::Stack &stack,
                                    UInt consumed) noexcept {
-  return make_float4(svm_detail::stack_load_float(stack, 0u),
-                     svm_detail::stack_load_float(stack, 1u),
-                     svm_detail::stack_load_float(stack, 2u),
+  return make_float4(shader_detail::stack_load_float(stack, 0u),
+                     shader_detail::stack_load_float(stack, 1u),
+                     shader_detail::stack_load_float(stack, 2u),
                      consumed.cast<float>());
 }
 
@@ -249,15 +249,15 @@ inline void initialize_stack(svm_detail::Stack &stack) noexcept {
       [](BufferUInt words, BufferFloat4 output) noexcept {
         const UInt index = dispatch_x();
         $if(index < object_case_count) {
-          svm_detail::Stack stack{SVM_STACK_SIZE};
+          shader_detail::Stack stack{SVM_STACK_SIZE};
           initialize_stack(stack);
           auto shader_data =
-              make_shader_data(device_svm::primitive_triangle);
+              make_shader_data(shaders::primitive_triangle);
           const ProbeKernelGlobals kernel_globals;
           UInt cursor_offset = index * 2u;
           const UInt begin = cursor_offset;
-          svm_detail::Cursor cursor{words, cursor_offset};
-          svm_detail::node_object_info(cursor, stack, kernel_globals,
+          shader_detail::Cursor cursor{words, cursor_offset};
+          shader_detail::node_object_info(cursor, stack, kernel_globals,
                                        shader_data);
           output.write(index, capture_stack(stack, cursor_offset - begin));
         };
@@ -269,15 +269,15 @@ inline void initialize_stack(svm_detail::Stack &stack) noexcept {
       [](BufferUInt words, BufferFloat4 output) noexcept {
         const UInt index = dispatch_x();
         $if(index < particle_case_count) {
-          svm_detail::Stack stack{SVM_STACK_SIZE};
+          shader_detail::Stack stack{SVM_STACK_SIZE};
           initialize_stack(stack);
           auto shader_data =
-              make_shader_data(device_svm::primitive_triangle);
+              make_shader_data(shaders::primitive_triangle);
           const ProbeKernelGlobals kernel_globals;
           UInt cursor_offset = index * 2u;
           const UInt begin = cursor_offset;
-          svm_detail::Cursor cursor{words, cursor_offset};
-          svm_detail::node_particle_info(cursor, stack, kernel_globals,
+          shader_detail::Cursor cursor{words, cursor_offset};
+          shader_detail::node_particle_info(cursor, stack, kernel_globals,
                                          shader_data);
           output.write(index, capture_stack(stack, cursor_offset - begin));
         };
@@ -289,18 +289,18 @@ inline void initialize_stack(svm_detail::Stack &stack) noexcept {
       [curve](BufferUInt words, BufferFloat4 output) noexcept {
         const UInt index = dispatch_x();
         $if(index < hair_case_count) {
-          svm_detail::Stack stack{SVM_STACK_SIZE};
+          shader_detail::Stack stack{SVM_STACK_SIZE};
           initialize_stack(stack);
           auto shader_data = make_shader_data(
-              curve ? device_svm::primitive_curve
-                    : device_svm::primitive_triangle);
+              curve ? shaders::primitive_curve
+                    : shaders::primitive_triangle);
           const ProbeKernelGlobals kernel_globals;
           UInt cursor_offset = index * 2u;
           const UInt begin = cursor_offset;
           Bool supported = true;
-          const svm_detail::EvaluationTransition transition{&supported};
-          svm_detail::Cursor cursor{words, cursor_offset};
-          svm_detail::node_hair_info(cursor, stack, &kernel_globals,
+          const shader_detail::EvaluationTransition transition{&supported};
+          shader_detail::Cursor cursor{words, cursor_offset};
+          shader_detail::node_hair_info(cursor, stack, &kernel_globals,
                                      shader_data, transition);
           output.write(index, capture_stack(stack, cursor_offset - begin));
         };
@@ -312,16 +312,16 @@ inline void initialize_stack(svm_detail::Stack &stack) noexcept {
       [point](BufferUInt words, BufferFloat4 output) noexcept {
         const UInt index = dispatch_x();
         $if(index < point_case_count) {
-          svm_detail::Stack stack{SVM_STACK_SIZE};
+          shader_detail::Stack stack{SVM_STACK_SIZE};
           initialize_stack(stack);
           auto shader_data = make_shader_data(
-              point ? device_svm::primitive_point
-                    : device_svm::primitive_triangle);
+              point ? shaders::primitive_point
+                    : shaders::primitive_triangle);
           const ProbeKernelGlobals kernel_globals;
           UInt cursor_offset = index * 2u;
           const UInt begin = cursor_offset;
-          svm_detail::Cursor cursor{words, cursor_offset};
-          svm_detail::node_point_info(cursor, stack, kernel_globals,
+          shader_detail::Cursor cursor{words, cursor_offset};
+          shader_detail::node_point_info(cursor, stack, kernel_globals,
                                       shader_data);
           output.write(index, capture_stack(stack, cursor_offset - begin));
         };
@@ -518,27 +518,27 @@ struct InterpreterProgram {
       [node_types, with_services](BufferUInt words, BufferFloat4 output,
                                   BufferUInt state) noexcept {
         auto shader_data =
-            make_shader_data(device_svm::primitive_triangle);
+            make_shader_data(shaders::primitive_triangle);
         // The interpreter's global jump table is rooted at shader zero. The
         // direct-handler fixture keeps shader 13 to test Material Index.
         shader_data.shader = 0u;
         const auto identity = make_float4x4(1.0f);
-        const device_svm::TransformState transforms{identity, identity,
+        const shaders::TransformState transforms{identity, identity,
                                                     identity, identity};
-        const device_svm::PathState path_state{0u, 0u, 0u};
-        device_svm::EvaluationResult result;
+        const shaders::PathState path_state{0u, 0u, 0u};
+        shaders::EvaluationResult result;
         if (with_services) {
           const ProbeKernelGlobals kernel_globals;
-          device_svm::eval_nodes(
+          shaders::eval_nodes(
               kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-              device_svm::kernel_feature_node_emission, node_types,
+              shaders::kernel_feature_node_emission, node_types,
               transforms, shader_data, path_state, result);
         } else {
           const psycles::test_support::DefaultCyclesSvmKernelGlobals
               kernel_globals;
-          device_svm::eval_nodes(
+          shaders::eval_nodes(
               kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-              device_svm::kernel_feature_node_emission, node_types,
+              shaders::kernel_feature_node_emission, node_types,
               transforms, shader_data, path_state, result);
         }
         output.write(0u, make_float4(shader_data.closure_emission_background,
@@ -566,8 +566,8 @@ struct InterpreterProgram {
            << output_buffer.copy_to(&output) << state_buffer.copy_to(state.data())
            << synchronize();
     const auto expected_status = static_cast<std::uint32_t>(
-        with_services ? device_svm::EvaluationStatus::ended
-                      : device_svm::EvaluationStatus::unsupported_node);
+        with_services ? shaders::EvaluationStatus::ended
+                      : shaders::EvaluationStatus::unsupported_node);
     const auto expected_offset =
         with_services ? static_cast<std::uint32_t>(program.words.size() - 2u)
                       : program.after_info_offset;
@@ -657,19 +657,19 @@ struct GatedProgram {
         auto shader_data = make_shader_data(primitive_type);
         shader_data.shader = 0u;
         const auto identity = make_float4x4(1.0f);
-        const device_svm::TransformState transforms{identity, identity,
+        const shaders::TransformState transforms{identity, identity,
                                                     identity, identity};
-        const device_svm::PathState path_state{0u, 0u, 0u};
-        device_svm::EvaluationResult result;
+        const shaders::PathState path_state{0u, 0u, 0u};
+        shaders::EvaluationResult result;
         if (with_services) {
           const ProbeKernelGlobals kernel_globals;
-          device_svm::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE,
+          shaders::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE,
                                  kernel_features, 0u, node_types, transforms,
                                  shader_data, path_state, result);
         } else {
           const psycles::test_support::DefaultCyclesSvmKernelGlobals
               kernel_globals;
-          device_svm::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE,
+          shaders::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE,
                                  kernel_features, 0u, node_types, transforms,
                                  shader_data, path_state, result);
         }
@@ -682,7 +682,7 @@ struct GatedProgram {
     Device &device, Stream &stream, std::string_view backend,
     std::string_view label, const GatedProgram &program,
     std::uint32_t kernel_features, bool with_services,
-    std::uint32_t primitive_type, device_svm::EvaluationStatus expected_status,
+    std::uint32_t primitive_type, shaders::EvaluationStatus expected_status,
     std::uint32_t expected_offset) {
   auto word_buffer =
       device.create_buffer<std::uint32_t>(program.words.size());
@@ -723,46 +723,46 @@ struct GatedProgram {
   const auto hair_ended = hair.after_info_offset + 1u;
   const auto point_ended = point.after_info_offset + 1u;
   return run_gate(device, stream, backend, "Particle service missing",
-                  particle, 0u, false, device_svm::primitive_triangle,
-                  device_svm::EvaluationStatus::unsupported_node,
+                  particle, 0u, false, shaders::primitive_triangle,
+                  shaders::EvaluationStatus::unsupported_node,
                   particle.after_info_offset) &&
          run_gate(device, stream, backend, "Hair feature disabled", hair, 0u,
-                  true, device_svm::primitive_curve,
-                  device_svm::EvaluationStatus::invalid_node,
+                  true, shaders::primitive_curve,
+                  shaders::EvaluationStatus::invalid_node,
                   hair.surface_offset + 1u) &&
          run_gate(device, stream, backend, "Hair feature enabled", hair,
-                  device_svm::kernel_feature_hair, true,
-                  device_svm::primitive_curve,
-                  device_svm::EvaluationStatus::ended, hair_ended) &&
+                  shaders::kernel_feature_hair, true,
+                  shaders::primitive_curve,
+                  shaders::EvaluationStatus::ended, hair_ended) &&
          run_gate(device, stream, backend, "Hair service missing", hair,
-                  device_svm::kernel_feature_hair, false,
-                  device_svm::primitive_curve,
-                  device_svm::EvaluationStatus::unsupported_node,
+                  shaders::kernel_feature_hair, false,
+                  shaders::primitive_curve,
+                  shaders::EvaluationStatus::unsupported_node,
                   hair.after_info_offset) &&
          run_gate(device, stream, backend,
                   "Hair Is Strand without service", hair_is_strand,
-                  device_svm::kernel_feature_hair, false,
-                  device_svm::primitive_curve,
-                  device_svm::EvaluationStatus::ended,
+                  shaders::kernel_feature_hair, false,
+                  shaders::primitive_curve,
+                  shaders::EvaluationStatus::ended,
                   hair_is_strand_ended) &&
          run_gate(device, stream, backend,
                   "Hair tangent without service", hair_tangent,
-                  device_svm::kernel_feature_hair, false,
-                  device_svm::primitive_curve,
-                  device_svm::EvaluationStatus::ended,
+                  shaders::kernel_feature_hair, false,
+                  shaders::primitive_curve,
+                  shaders::EvaluationStatus::ended,
                   hair_tangent_ended) &&
          run_gate(device, stream, backend, "Point feature disabled", point,
-                  0u, true, device_svm::primitive_point,
-                  device_svm::EvaluationStatus::invalid_node,
+                  0u, true, shaders::primitive_point,
+                  shaders::EvaluationStatus::invalid_node,
                   point.surface_offset + 1u) &&
          run_gate(device, stream, backend, "Point feature enabled", point,
-                  device_svm::kernel_feature_pointcloud, true,
-                  device_svm::primitive_point,
-                  device_svm::EvaluationStatus::ended, point_ended) &&
+                  shaders::kernel_feature_pointcloud, true,
+                  shaders::primitive_point,
+                  shaders::EvaluationStatus::ended, point_ended) &&
          run_gate(device, stream, backend, "Point service missing", point,
-                  device_svm::kernel_feature_pointcloud, false,
-                  device_svm::primitive_point,
-                  device_svm::EvaluationStatus::unsupported_node,
+                  shaders::kernel_feature_pointcloud, false,
+                  shaders::primitive_point,
+                  shaders::EvaluationStatus::unsupported_node,
                   point.after_info_offset);
 }
 
@@ -856,22 +856,22 @@ int main(int argc, char **argv) {
                    auto out_buffer = device.create_buffer<luisa::float4>(2u);
                    Kernel1D<Buffer<std::uint32_t>, Buffer<luisa::float4>> k =
                        [](BufferUInt w, BufferFloat4 out) noexcept {
-                         svm_detail::Stack stack{SVM_STACK_SIZE};
-                         auto sd = make_shader_data(device_svm::primitive_triangle);
+                         shader_detail::Stack stack{SVM_STACK_SIZE};
+                         auto sd = make_shader_data(shaders::primitive_triangle);
                          const ProbeKernelGlobals kg;
                          UInt pc = 0u;
-                         svm_detail::Cursor cursor{w, pc};
-                         svm_detail::node_ambient_occlusion(cursor, stack, kg, sd);
-                         svm_detail::node_ambient_occlusion(cursor, stack, kg, sd);
-                         svm_detail::node_ambient_occlusion(cursor, stack, kg, sd);
+                         shader_detail::Cursor cursor{w, pc};
+                         shader_detail::node_ambient_occlusion(cursor, stack, kg, sd);
+                         shader_detail::node_ambient_occlusion(cursor, stack, kg, sd);
+                         shader_detail::node_ambient_occlusion(cursor, stack, kg, sd);
                          out.write(0u, make_float4(
-                                           svm_detail::stack_load_float(stack, 0u),
-                                           svm_detail::stack_load_float(stack, 1u),
-                                           svm_detail::stack_load_float(stack, 2u),
-                                           svm_detail::stack_load_float(stack, 3u)));
+                                           shader_detail::stack_load_float(stack, 0u),
+                                           shader_detail::stack_load_float(stack, 1u),
+                                           shader_detail::stack_load_float(stack, 2u),
+                                           shader_detail::stack_load_float(stack, 3u)));
                          out.write(1u, make_float4(
-                                           svm_detail::stack_load_float(stack, 4u),
-                                           svm_detail::stack_load_float(stack, 5u),
+                                           shader_detail::stack_load_float(stack, 4u),
+                                           shader_detail::stack_load_float(stack, 5u),
                                            pc.cast<float>(),
                                            0.0f));
                        };
@@ -898,11 +898,11 @@ int main(int argc, char **argv) {
                      Float min_ray_pdf{10.0f};
                      UInt tri_shader{0u};
 
-                     [[nodiscard]] device_svm::TriangleVertices
+                     [[nodiscard]] shaders::TriangleVertices
                      triangle_vertices(Expr<std::uint32_t>,
                                        Expr<std::uint32_t> prim) const noexcept
                          override {
-                       device_svm::TriangleVertices v{
+                       shaders::TriangleVertices v{
                            .v0 = make_float3(0.0f, 0.0f, 0.0f),
                            .v1 = make_float3(0.0f, 1.0f, 0.0f),
                            .v2 = make_float3(0.0f, 0.0f, 1.0f)};
@@ -950,11 +950,11 @@ int main(int argc, char **argv) {
                        return make_float2(0.1f, 0.02f);
                      }
 
-                     [[nodiscard]] device_svm::BevelLocalHitReservoir
-                     trace_bevel_local(const device_svm::ShaderData &sd,
+                     [[nodiscard]] shaders::BevelLocalHitReservoir
+                     trace_bevel_local(const shaders::ShaderData &sd,
                                        const Var<luisa::compute::Ray> &,
                                        UInt &) const noexcept override {
-                       device_svm::BevelLocalHitReservoir out{};
+                       shaders::BevelLocalHitReservoir out{};
                        out.prim[0u] = 0u;
                        out.u[0u] = 0.25f;
                        out.v[0u] = 0.05f;
@@ -1003,12 +1003,12 @@ int main(int argc, char **argv) {
                        [](BufferUInt wu, BufferUInt wl,
                           BufferFloat4 out) noexcept {
                          const UInt idx = dispatch_x();
-                         svm_detail::Stack stack{SVM_STACK_SIZE};
-                         svm_detail::stack_store_float3(
+                         shader_detail::Stack stack{SVM_STACK_SIZE};
+                         shader_detail::stack_store_float3(
                              stack, 4u, make_float3(0.0f, 1.0f, 0.0f));
                          auto sd = make_shader_data(
-                             device_svm::primitive_triangle);
-                         sd.type = device_svm::primitive_triangle;
+                             shaders::primitive_triangle);
+                         sd.type = shaders::primitive_triangle;
                          sd.object = 0u;
                          sd.prim = 0u;
                          sd.u = 0.25f;
@@ -1017,34 +1017,34 @@ int main(int argc, char **argv) {
                          sd.N = make_float3(1.0f, 0.0f, 0.0f);
                          sd.Ng = make_float3(1.0f, 0.0f, 0.0f);
                          sd.object_flag =
-                             device_svm::shader_data_object_transform_applied;
+                             shaders::shader_data_object_transform_applied;
                          sd.dPdu.z = select(0.0f, 1.0f,
                                             (idx >= 1u) & (idx <= 4u));
                          sd.flag = select(0u,
-                                          device_svm::shader_data_backfacing,
+                                          shaders::shader_data_backfacing,
                                           idx == 3u);
 
                          BevelProbeKernelGlobals kg;
                          kg.min_ray_pdf = select(10.0f, 7.5f, idx == 4u);
                          kg.tri_shader = select(
-                             0u, device_svm::shader_smooth_normal, idx == 5u);
+                             0u, shaders::shader_smooth_normal, idx == 5u);
 
                          const auto identity = make_float4x4(1.0f);
-                         const device_svm::TransformState transforms{
+                         const shaders::TransformState transforms{
                              identity, identity, identity, identity};
                          UInt pc = 0u;
                          $if((idx == 2u) | (idx == 4u)) {
-                           svm_detail::Cursor c{wl, pc};
-                           svm_detail::node_bevel(c, stack, kg, transforms, kg,
+                           shader_detail::Cursor c{wl, pc};
+                           shader_detail::node_bevel(c, stack, kg, transforms, kg,
                                                   sd, false);
                          }
                          $else {
-                           svm_detail::Cursor c{wu, pc};
-                           svm_detail::node_bevel(c, stack, kg, transforms, kg,
+                           shader_detail::Cursor c{wu, pc};
+                           shader_detail::node_bevel(c, stack, kg, transforms, kg,
                                                   sd, false);
                          };
                          const auto out_n =
-                             svm_detail::stack_load_float3(stack, 0u);
+                             shader_detail::stack_load_float3(stack, 0u);
                          out.write(idx, make_float4(out_n, pc.cast<float>()));
                        };
 
@@ -1126,9 +1126,9 @@ int main(int argc, char **argv) {
                    ok = ok &&
                         run_gate(device, stream, backend,
                                  "Bevel raytrace mask off", bevel_prog,
-                                 device_svm::kernel_feature_node_raytrace,
-                                 false, device_svm::primitive_triangle,
-                                 device_svm::EvaluationStatus::ended,
+                                 shaders::kernel_feature_node_raytrace,
+                                 false, shaders::primitive_triangle,
+                                 shaders::EvaluationStatus::ended,
                                  after + 1u) &&
                         [&]() {
                           auto wbuf = device.create_buffer<std::uint32_t>(
@@ -1138,19 +1138,19 @@ int main(int argc, char **argv) {
                               [nt = bevel_prog.node_types](
                                   BufferUInt w, BufferUInt st) noexcept {
                                 auto sd = make_shader_data(
-                                    device_svm::primitive_triangle);
+                                    shaders::primitive_triangle);
                                 sd.shader = 0u;
                                 const auto id = make_float4x4(1.0f);
-                                const device_svm::TransformState tf{
+                                const shaders::TransformState tf{
                                     id, id, id, id};
-                                const device_svm::PathState ps{0u, 0u, 0u};
+                                const shaders::PathState ps{0u, 0u, 0u};
                                 const psycles::test_support::
                                     DefaultCyclesSvmKernelGlobals kg;
-                                device_svm::EvaluationResult res;
-                                device_svm::eval_nodes(
+                                shaders::EvaluationResult res;
+                                shaders::eval_nodes(
                                     kg, w, SHADER_TYPE_SURFACE,
-                                    device_svm::kernel_feature_node_raytrace,
-                                    device_svm::kernel_feature_node_raytrace,
+                                    shaders::kernel_feature_node_raytrace,
+                                    shaders::kernel_feature_node_raytrace,
                                     nt, tf, sd, ps, res);
                                 st.write(0u, res.status);
                                 st.write(1u, res.final_offset);
@@ -1165,7 +1165,7 @@ int main(int argc, char **argv) {
                                  << sbuf.copy_to(st.data()) << synchronize();
                           return st[0u] ==
                                      static_cast<std::uint32_t>(
-                                         device_svm::EvaluationStatus::
+                                         shaders::EvaluationStatus::
                                              unsupported_node) &&
                                  st[1u] == after;
                         }();

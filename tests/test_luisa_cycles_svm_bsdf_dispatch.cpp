@@ -25,7 +25,7 @@ namespace {
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
 namespace detail = psycles::render::shaders::detail;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 inline constexpr std::uint32_t scenario_count = 6u;
 inline constexpr std::uint32_t values_per_scenario = 10u;
@@ -63,14 +63,14 @@ constexpr bool closure_enabled(detail::ClosureTypeMask mask,
 constexpr auto no_optional_features_mask =
     detail::closure_types_for_kernel_features(0u);
 constexpr auto ordinary_hair_mask = detail::closure_types_for_kernel_features(
-    device_svm::kernel_feature_hair);
+    shaders::kernel_feature_hair);
 constexpr auto principled_hair_mask = detail::closure_types_for_kernel_features(
-    device_svm::kernel_feature_hair |
-    device_svm::kernel_feature_node_principled_hair);
+    shaders::kernel_feature_hair |
+    shaders::kernel_feature_node_principled_hair);
 constexpr auto subsurface_mask = detail::closure_types_for_kernel_features(
-    device_svm::kernel_feature_subsurface);
+    shaders::kernel_feature_subsurface);
 constexpr auto portal_mask = detail::closure_types_for_kernel_features(
-    device_svm::kernel_feature_node_portal);
+    shaders::kernel_feature_node_portal);
 static_assert(!closure_enabled(no_optional_features_mask, closure::type_ray_portal));
 static_assert(closure_enabled(portal_mask, closure::type_ray_portal));
 static_assert(!closure_enabled(no_optional_features_mask,
@@ -102,11 +102,11 @@ static_assert(
     closure_enabled(subsurface_mask, closure::type_bssrdf_random_walk));
 
 static_assert(
-    device_svm::kernel_feature_node_principled_hair ==
+    shaders::kernel_feature_node_principled_hair ==
     psycles::compiler::svm::kernel_feature_node_principled_hair);
-static_assert(device_svm::kernel_feature_hair ==
+static_assert(shaders::kernel_feature_hair ==
               psycles::compiler::svm::kernel_feature_hair);
-static_assert(device_svm::kernel_feature_subsurface ==
+static_assert(shaders::kernel_feature_subsurface ==
               psycles::compiler::svm::kernel_feature_subsurface);
 
 class TableSentinelKernelGlobals final
@@ -139,8 +139,8 @@ public:
   }
 };
 
-[[nodiscard]] device_svm::ShaderData
-make_shader_data(device_svm::ClosurePool *pool) noexcept {
+[[nodiscard]] shaders::ShaderData
+make_shader_data(shaders::ClosurePool *pool) noexcept {
   const auto identity = make_float4x4(1.0f);
   return {make_float3(0.0f),
           make_float3(0.0f, 0.0f, 1.0f),
@@ -201,7 +201,7 @@ void assign(detail::BsdfSample &destination,
       $default { type = closure::type_microfacet_ggx_glass; };
     };
 
-    device_svm::ClosurePool pool{2u};
+    shaders::ClosurePool pool{2u};
     const auto allocated = pool.allocate(type, make_float3(0.8f, 0.4f, 0.2f));
     pool.set_sample_weight(allocated.index, 0.466666698f);
 
@@ -215,7 +215,7 @@ void assign(detail::BsdfSample &destination,
                             .ior = 1.0f,
                             .energy_scale = 1.0f,
                             .fresnel_type = static_cast<std::uint32_t>(
-                                device_svm::MicrofacetFresnel::conductor),
+                                shaders::MicrofacetFresnel::conductor),
                             .T = normalize(make_float3(0.9f, 0.2f, -0.1f))});
       pool.set_fresnel_conductor(allocated.index,
                                  {.thin_film = {.thickness = 0.0f, .ior = 1.4f},
@@ -230,7 +230,7 @@ void assign(detail::BsdfSample &destination,
                             .ior = 1.0f,
                             .energy_scale = 1.0f,
                             .fresnel_type = static_cast<std::uint32_t>(
-                                device_svm::MicrofacetFresnel::f82_tint),
+                                shaders::MicrofacetFresnel::f82_tint),
                             .T = normalize(make_float3(0.9f, 0.2f, -0.1f))});
       pool.set_fresnel_f82_tint(allocated.index,
                                 {.thin_film = {.thickness = 0.0f, .ior = 1.4f},
@@ -262,7 +262,7 @@ void assign(detail::BsdfSample &destination,
                                  .ior = 1.45f,
                                  .energy_scale = 1.09f,
                                  .fresnel_type = static_cast<std::uint32_t>(
-                                     device_svm::MicrofacetFresnel::dielectric),
+                                     shaders::MicrofacetFresnel::dielectric),
                                  .T = make_float3(0.0f)});
     };
 
@@ -414,7 +414,7 @@ void assign(detail::BsdfSample &destination,
 
     $if(scenario == 0u) {
       TableSentinelKernelGlobals table_kernel_globals;
-      device_svm::MicrofacetClosure table_closure{
+      shaders::MicrofacetClosure table_closure{
           .common = {.weight = make_float3(1.0f),
                      .type = closure::type_microfacet_ggx,
                      .sample_weight = 1.0f,
@@ -424,7 +424,7 @@ void assign(detail::BsdfSample &destination,
                     .ior = 1.5f,
                     .energy_scale = 1.0f,
                     .fresnel_type = static_cast<std::uint32_t>(
-                        device_svm::MicrofacetFresnel::generalized_schlick),
+                        shaders::MicrofacetFresnel::generalized_schlick),
                     .T = make_float3(0.0f)},
           .generalized_schlick = {.thin_film = {.thickness = 0.0f, .ior = 1.4f},
                                   .reflection_tint = make_float3(1.0f),
@@ -443,7 +443,7 @@ void assign(detail::BsdfSample &destination,
       values.write(table_probe_base + 1u, make_float4(negative, 0.0f));
 
       ModifierKernelGlobals modifier_kernel_globals;
-      device_svm::ClosurePool rough_translucent_pool{1u};
+      shaders::ClosurePool rough_translucent_pool{1u};
       const auto rough_translucent = rough_translucent_pool.allocate(
           closure::type_rough_translucent, make_float3(1.0f));
       rough_translucent_pool.set_normal(rough_translucent.index,
@@ -465,7 +465,7 @@ void assign(detail::BsdfSample &destination,
       meta.write(modifier_meta_base + 0u, rough_sample.label);
       meta.write(modifier_meta_base + 1u, rough_label);
 
-      device_svm::ClosurePool bump_pool{1u};
+      shaders::ClosurePool bump_pool{1u};
       const auto bump_closure =
           bump_pool.allocate(closure::type_diffuse, make_float3(1.0f));
       const auto bump_normal = make_float3(0.8f, 0.0f, 0.6f);
@@ -516,7 +516,7 @@ void assign(detail::BsdfSample &destination,
   return Kernel1D<Buffer<luisa::float4>, Buffer<std::uint32_t>>{
       [](BufferFloat4 values, BufferUInt meta) noexcept {
         const UInt type = closure::type_diffuse + dispatch_id().x;
-        device_svm::ClosurePool pool{1u};
+        shaders::ClosurePool pool{1u};
         const auto allocated =
             pool.allocate(type, make_float3(0.8f, 0.4f, 0.2f));
         const auto normal = normalize(make_float3(0.2f, -0.3f, 1.0f));

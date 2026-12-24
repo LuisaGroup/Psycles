@@ -22,8 +22,8 @@ namespace {
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
 namespace detail = psycles::render::shaders::detail;
-namespace device_svm = psycles::render::shaders;
-namespace lb = psycles::render;
+namespace shaders = psycles::render::shaders;
+namespace render = psycles::render;
 using Usage = psycles::compiler::svm::ClosureUsage;
 constexpr auto mask = Usage::bit(closure::type_microfacet_ggx_glass);
 struct Globals final : psycles::test_support::DefaultCyclesSvmKernelGlobals {
@@ -35,8 +35,8 @@ struct Globals final : psycles::test_support::DefaultCyclesSvmKernelGlobals {
   }
 };
 
-[[nodiscard]] device_svm::ShaderData
-make_shader_data(device_svm::ClosurePool *pool) noexcept {
+[[nodiscard]] shaders::ShaderData
+make_shader_data(shaders::ClosurePool *pool) noexcept {
   const auto identity = make_float4x4(1.0f);
   return {make_float3(0.0f),
           make_float3(0.0f, 0.0f, 1.0f),
@@ -86,7 +86,7 @@ auto transport_kernel() {
     const auto normal = make_float3(0.0f, 0.0f, 1.0f);
     const auto ax = select(0.12f, 0.0f, delta);
     const auto ay = select(0.39f, 0.0f, delta);
-    const auto populate = [&](device_svm::ClosurePool &pool, Expr<luisa::float3> n,
+    const auto populate = [&](shaders::ClosurePool &pool, Expr<luisa::float3> n,
                               Expr<bool> reverse) {
       const auto glass = [&](Expr<float> ior, Expr<float> weight, Expr<float> probability) {
         const auto slot = pool.allocate(closure::type_microfacet_ggx_glass, make_float3(weight));
@@ -96,7 +96,7 @@ auto transport_kernel() {
         pool.set_microfacet_param(slot.index,
             {.alpha_x = ax, .alpha_y = ay, .ior = select(ior, 1.0f / ior, reverse),
              .energy_scale = 1.0f,
-             .fresnel_type = static_cast<unsigned>(device_svm::MicrofacetFresnel::dielectric),
+             .fresnel_type = static_cast<unsigned>(shaders::MicrofacetFresnel::dielectric),
              .T = make_float3(1.0f, 0.0f, 0.0f)});
       };
       glass(eta, select(1.0f, 0.4f, mixture), select(1.0f, 0.25f, mixture));
@@ -108,7 +108,7 @@ auto transport_kernel() {
         pool.set_sample_weight(d.index, 9.0f);
       };
     };
-    device_svm::ClosurePool pool{3u}, back{3u};
+    shaders::ClosurePool pool{3u}, back{3u};
     Globals kg;
     populate(pool, ns, false);
     auto sd = make_shader_data(&pool);
@@ -117,14 +117,14 @@ auto transport_kernel() {
                            0.0f, reflect);
     const Float3 rnd = make_float3((cast<float>(id % 8u) + 0.31f) / 8.0f,
                                    (cast<float>((id / 8u) % 8u) + 0.49f) / 8.0f, z);
-    const auto domain = lb::ClosureDomain::SpecularInterfaces;
+    const auto domain = render::ClosureDomain::SpecularInterfaces;
     const auto pick = detail::surface_shader_bsdf_bssrdf_pick(sd, rnd, domain);
-    auto rad = lb::physical_radiance;
+    auto rad = render::physical_radiance;
     rad.domain = domain;
-    auto reduced = lb::cycles_radiance;
+    auto reduced = render::cycles_radiance;
     reduced.domain = domain;
     const auto l = detail::surface_shader_bsdf_sample_closure(kg, sd, pick, mask, rad);
-    const auto a = detail::surface_shader_bsdf_sample_closure(kg, sd, pick, mask, lb::photon_importance);
+    const auto a = detail::surface_shader_bsdf_sample_closure(kg, sd, pick, mask, render::photon_importance);
     const auto c = detail::surface_shader_bsdf_sample_closure(kg, sd, pick, mask, reduced);
     const auto wo = l.wo;
     const auto through = dot(wo, normal) < 0.0f;
@@ -133,8 +133,8 @@ auto transport_kernel() {
     auto rev = make_shader_data(&back);
     rev.wi = wo;
     rev.N = rev.Ng = normal * flip;
-    const auto f = detail::surface_shader_bsdf_eval(kg, sd, wo, device_svm::shader_use_mis, mask, rad);
-    const auto b = detail::surface_shader_bsdf_eval(kg, rev, wi, device_svm::shader_use_mis, mask, lb::photon_importance);
+    const auto f = detail::surface_shader_bsdf_eval(kg, sd, wo, shaders::shader_use_mis, mask, rad);
+    const auto b = detail::surface_shader_bsdf_eval(kg, rev, wi, shaders::shader_use_mis, mask, render::photon_importance);
     const auto p = detail::surface_shader_bsdf_pdf_pair(kg, sd, rev, mask, domain);
     const auto masses = detail::surface_shader_bsdf_atom_pair(
         kg, sd, rev, pick.index, pick.index, mask, domain);

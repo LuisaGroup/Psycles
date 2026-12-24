@@ -22,7 +22,7 @@ namespace {
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
 namespace detail = psycles::render::shaders::detail;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 namespace tables = psycles::render::surfaces::bsdf_lut;
 
 inline constexpr std::uint32_t scenario_count = 8u;
@@ -44,7 +44,7 @@ public:
   }
 };
 
-[[nodiscard]] device_svm::ShaderData make_shader_data(UInt seed) noexcept {
+[[nodiscard]] shaders::ShaderData make_shader_data(UInt seed) noexcept {
   const auto identity = make_float4x4(1.0f);
   return {make_float3(0.0f),
           make_float3(0.0f, 0.0f, 1.0f),
@@ -74,7 +74,7 @@ public:
           nullptr};
 }
 
-[[nodiscard]] device_svm::HuangHairClosure
+[[nodiscard]] shaders::HuangHairClosure
 make_closure(Float pixel_coverage) noexcept {
   return {
       .common = {.weight = make_float3(0.8f, 0.4f, 0.2f),

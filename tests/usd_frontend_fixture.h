@@ -42,7 +42,7 @@
 #include <Ptexture.h>
 #endif
 
-namespace usd_frontend_test {
+namespace psycles::test_support::usd_import {
 
 namespace fs = std::filesystem;
 using namespace psycles::scene;
@@ -208,4 +208,4 @@ void exercise_partition_parity(
     const LuisaPathTracerOptions &options, const std::string &backend, bool has_static_tlas);
 #endif
 
-} // namespace usd_frontend_test
+} // namespace psycles::test_support::usd_import

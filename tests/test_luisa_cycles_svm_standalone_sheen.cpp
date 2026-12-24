@@ -18,7 +18,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 /* Compact surface images copied word-for-word from the final global buffers
  * of unmodified Cycles 5.2.1 standalone Sheen probes. Only the four-word
@@ -76,19 +76,19 @@ public:
   }
 };
 
-[[nodiscard]] device_svm::TransformState identity_transform_state() noexcept {
+[[nodiscard]] shaders::TransformState identity_transform_state() noexcept {
   const auto identity = make_float4x4(1.0f);
   return {identity, identity, identity, identity};
 }
 
-[[nodiscard]] device_svm::ShaderData
-make_shader_data(device_svm::ClosurePool *closures) noexcept {
+[[nodiscard]] shaders::ShaderData
+make_shader_data(shaders::ClosurePool *closures) noexcept {
   const auto identity = make_float4x4(1.0f);
   return {make_float3(0.0f),
           make_float3(0.0f, 0.0f, 1.0f),
           make_float3(0.0f, 0.0f, 1.0f),
           make_float3(0.0f, 0.0f, 1.0f),
-          device_svm::primitive_triangle,
+          shaders::primitive_triangle,
           0u,
           0u,
           0u,
@@ -130,13 +130,13 @@ template<std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
       [used](BufferUInt words, BufferFloat table, BufferFloat4 output,
              BufferUInt meta, UInt scenario, Bool valid_table) noexcept {
         const TableKernelGlobals kernel_globals{table, valid_table};
-        device_svm::ClosurePool closures{Capacity};
+        shaders::ClosurePool closures{Capacity};
         auto shader_data = make_shader_data(&closures);
-        const device_svm::PathState path_state{
-            device_svm::path_ray_visibility_camera, 0u};
-        device_svm::EvaluationResult result;
-        device_svm::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-                               device_svm::kernel_feature_node_bsdf, used,
+        const shaders::PathState path_state{
+            shaders::path_ray_visibility_camera, 0u};
+        shaders::EvaluationResult result;
+        shaders::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
+                               shaders::kernel_feature_node_bsdf, used,
                                identity_transform_state(), shader_data,
                                path_state, result);
 
@@ -251,9 +251,9 @@ template<std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
     return actual_meta[scenario * meta_stride + field];
   };
   constexpr auto expected_flags =
-      device_svm::shader_data_bsdf | device_svm::shader_data_bsdf_has_eval;
+      shaders::shader_data_bsdf | shaders::shader_data_bsdf_has_eval;
   constexpr auto ended =
-      static_cast<std::uint32_t>(device_svm::EvaluationStatus::ended);
+      static_cast<std::uint32_t>(shaders::EvaluationStatus::ended);
   const auto up = luisa::float3{0.0f, 0.0f, 1.0f};
   const auto basis_t = luisa::float3{0.7071067812f, -0.7071067812f, 0.0f};
   const auto basis_b = luisa::float3{0.7071067812f, 0.7071067812f, 0.0f};

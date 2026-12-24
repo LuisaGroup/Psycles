@@ -28,7 +28,7 @@
 #include <string_view>
 #include <vector>
 
-namespace psycles::vt_bc_test {
+namespace psycles::test_support::vt_bc {
 namespace {
 
 using namespace psycles::render::detail;
@@ -1762,4 +1762,4 @@ int run_vt_bc_gpu_benchmarks(int argc, char **argv) noexcept {
   return all_ok ? 0 : 1;
 }
 
-} // namespace psycles::vt_bc_test
+} // namespace psycles::test_support::vt_bc

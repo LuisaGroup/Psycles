@@ -23,8 +23,8 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
-namespace svm_detail = psycles::render::shaders::detail;
+namespace shaders = psycles::render::shaders;
+namespace shader_detail = psycles::render::shaders::detail;
 
 constexpr auto vector_offset = std::uint32_t{0u};
 constexpr auto color_offset = std::uint32_t{3u};
@@ -147,23 +147,23 @@ brick_payload(SVMStackOffset color_out, SVMStackOffset factor_out) noexcept {
       [](BufferUInt words, BufferFloat4 points, BufferFloat4 output,
          BufferUInt cursors) noexcept {
         const UInt index = dispatch_x();
-        svm_detail::Stack stack{SVM_STACK_SIZE};
-        svm_detail::stack_store_float3(stack, vector_offset,
+        shader_detail::Stack stack{SVM_STACK_SIZE};
+        shader_detail::stack_store_float3(stack, vector_offset,
                                        points.read(index).xyz());
-        svm_detail::stack_store_float3(stack, color_offset,
+        shader_detail::stack_store_float3(stack, color_offset,
                                        make_float3(-92.0f, -93.0f, -94.0f));
-        svm_detail::stack_store_float(stack, factor_offset, -91.0f);
+        shader_detail::stack_store_float(stack, factor_offset, -91.0f);
         UInt cursor_offset = index * record_stride;
         const UInt begin = cursor_offset;
-        svm_detail::Cursor cursor{words, cursor_offset};
-        $if(index < 2u) { svm_detail::node_tex_wave(cursor, stack); }
-        $elif(index == 2u) { svm_detail::node_tex_magic(cursor, stack); }
-        $elif(index < 5u) { svm_detail::node_tex_checker(cursor, stack); }
-        $else { svm_detail::node_tex_brick(cursor, stack); };
+        shader_detail::Cursor cursor{words, cursor_offset};
+        $if(index < 2u) { shader_detail::node_tex_wave(cursor, stack); }
+        $elif(index == 2u) { shader_detail::node_tex_magic(cursor, stack); }
+        $elif(index < 5u) { shader_detail::node_tex_checker(cursor, stack); }
+        $else { shader_detail::node_tex_brick(cursor, stack); };
         output.write(
             index,
-            make_float4(svm_detail::stack_load_float3(stack, color_offset),
-                        svm_detail::stack_load_float(stack, factor_offset)));
+            make_float4(shader_detail::stack_load_float3(stack, color_offset),
+                        shader_detail::stack_load_float(stack, factor_offset)));
         cursors.write(index, cursor_offset - begin);
       }};
 }
@@ -359,14 +359,14 @@ interpreter_kernel(std::array<bool, NODE_NUM> node_types_used) {
                                              BufferFloat4 output,
                                              BufferUInt status) noexcept {
     const auto identity = make_float4x4(1.0f);
-    const device_svm::TransformState transforms{identity, identity, identity,
+    const shaders::TransformState transforms{identity, identity, identity,
                                                 identity};
     const psycles::test_support::DefaultCyclesSvmKernelGlobals kernel_globals;
-    device_svm::ShaderData shader_data{make_float3(0.0f),
+    shaders::ShaderData shader_data{make_float3(0.0f),
                                        make_float3(0.0f, 0.0f, 1.0f),
                                        make_float3(0.0f, 0.0f, 1.0f),
                                        make_float3(0.0f, 0.0f, -1.0f),
-                                       device_svm::primitive_triangle,
+                                       shaders::primitive_triangle,
                                        0u,
                                        0u,
                                        0u,
@@ -386,11 +386,11 @@ interpreter_kernel(std::array<bool, NODE_NUM> node_types_used) {
                                        make_float3(0.0f, 1.0f, 0.0f),
                                        identity,
                                        identity};
-    const device_svm::PathState path_state{
-        device_svm::path_ray_visibility_camera, 0u};
-    device_svm::EvaluationResult result;
-    device_svm::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-                           device_svm::kernel_feature_node_emission,
+    const shaders::PathState path_state{
+        shaders::path_ray_visibility_camera, 0u};
+    shaders::EvaluationResult result;
+    shaders::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
+                           shaders::kernel_feature_node_emission,
                            node_types_used, transforms, shader_data, path_state,
                            result);
     output.write(0u, make_float4(shader_data.closure_emission_background,
@@ -417,7 +417,7 @@ run_interpreter_case(Device &device, Stream &stream, Shader &shader,
   const auto actual_color = luisa::float3{actual.x, actual.y, actual.z};
   if (!is_near(actual_color, expected) ||
       status !=
-          static_cast<std::uint32_t>(device_svm::EvaluationStatus::ended)) {
+          static_cast<std::uint32_t>(shaders::EvaluationStatus::ended)) {
     std::cerr << "Cycles " << label << " interpreter mismatch on " << backend
               << ": got {" << actual.x << ", " << actual.y << ", " << actual.z
               << "}, status=" << status << '\n';

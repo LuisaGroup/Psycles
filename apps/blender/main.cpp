@@ -354,7 +354,7 @@ int psycles::apps::blender::Command::run() {
         imported.integrator.spectrum = {.plugin_name = *spectral_override ? "hero_4" : "srgb"};
     }
     if (spectral_mode_override.has_value()) {
-        imported.integrator.spectrum = psycles::bridge::spectrum_config(*spectral_mode_override);
+        imported.integrator.spectrum = psycles::adapter::spectrum_config(*spectral_mode_override);
     }
     if (spectrum_override.has_value()) {
         imported.integrator.spectrum = *spectrum_override;
@@ -1037,7 +1037,7 @@ int psycles::apps::blender::Command::run() {
     const auto &spectrum_name = imported.integrator.spectrum.plugin_name;
     const auto &sampler_name = imported.integrator.sampler.plugin_name;
     const auto resolved_spectral_mode =
-        psycles::bridge::spectral_mode(spectrum_name);
+        psycles::adapter::spectral_mode(spectrum_name);
     const auto spectral_mode_name = [&]() -> const char * {
         switch (resolved_spectral_mode) {
         case psycles::scene::SpectralMode::hero4:

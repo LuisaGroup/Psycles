@@ -34,7 +34,7 @@ using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
 namespace detail = psycles::render::shaders::detail;
 namespace mapping = psycles::platform::sampling;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 namespace tables = psycles::render::surfaces::bsdf_lut;
 namespace table_detail = psycles::render::detail;
 using Usage = psycles::compiler::svm::ClosureUsage;
@@ -192,20 +192,20 @@ inline constexpr detail::ClosureTypeMask kMixMask =
     Usage::bit(closure::type_sheen);
 inline constexpr Usage kMixUsage = make_usage(kMixMask, Usage::fresnel_dielectric);
 
-[[nodiscard]] device_svm::ShaderData
-make_base_sd(device_svm::ClosurePool *pool, Expr<luisa::float3> normal,
+[[nodiscard]] shaders::ShaderData
+make_base_sd(shaders::ClosurePool *pool, Expr<luisa::float3> normal,
              Expr<luisa::float3> wi, Expr<luisa::float3> dpdu,
              Expr<luisa::float3> dpdv) noexcept {
   const auto identity = make_float4x4(1.0f);
   return {make_float3(0.0f), normal, normal, wi,
-          device_svm::primitive_triangle, 0u, 0u, 0u,
-          device_svm::primitive_none, 0.0f, 0.0f, 0u, 0.0f, 1.0f,
+          shaders::primitive_triangle, 0u, 0u, 0u,
+          shaders::primitive_none, 0.0f, 0.0f, 0u, 0.0f, 1.0f,
           0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
           dpdu, dpdv, identity, identity, 0x12345678u, pool};
 }
 
 void setup_sheen_closure(const TableKernelGlobals &kg,
-                         device_svm::ClosurePool &pool,
+                         shaders::ClosurePool &pool,
                          Expr<luisa::float3> N, Expr<luisa::float3> wi,
                          Expr<float> roughness, Expr<float> weight,
                          Expr<float> sample_weight) noexcept {
@@ -228,8 +228,8 @@ void setup_sheen_closure(const TableKernelGlobals &kg,
 
 template <Family Fam>
 void populate_family(Expr<std::uint32_t> case_id, const TableKernelGlobals &kg,
-                     device_svm::ClosurePool &pool,
-                     device_svm::ShaderData &sd, Float3 &frame_T,
+                     shaders::ClosurePool &pool,
+                     shaders::ShaderData &sd, Float3 &frame_T,
                      Float3 &frame_B, Float3 &frame_N) noexcept {
   const auto base_N = normalize(make_float3(0.2f, -0.3f, 1.0f));
   const auto basis = mapping::make_orthonormals_tangent(
@@ -309,7 +309,7 @@ void populate_family(Expr<std::uint32_t> case_id, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.35f, .alpha_y = 0.35f, .ior = 1.5f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::dielectric),
+                          shaders::MicrofacetFresnel::dielectric),
                       .T = basis.tangent});
       };
       $case(static_cast<std::uint32_t>(case_ggx_reflect_aniso_conductor)) {
@@ -321,7 +321,7 @@ void populate_family(Expr<std::uint32_t> case_id, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.25f, .alpha_y = 0.60f, .ior = 1.5f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::conductor),
+                          shaders::MicrofacetFresnel::conductor),
                       .T = basis.tangent});
         pool.set_fresnel_conductor(
             s.index, {.thin_film = {.thickness = 0.0f, .ior = 1.3f},
@@ -336,7 +336,7 @@ void populate_family(Expr<std::uint32_t> case_id, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.35f, .alpha_y = 0.35f, .ior = 1.5f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::dielectric),
+                          shaders::MicrofacetFresnel::dielectric),
                       .T = basis.tangent});
       };
       $case(static_cast<std::uint32_t>(case_ggx_refract_exit)) {
@@ -347,7 +347,7 @@ void populate_family(Expr<std::uint32_t> case_id, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.40f, .alpha_y = 0.40f, .ior = 1.0f / 1.5f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::dielectric),
+                          shaders::MicrofacetFresnel::dielectric),
                       .T = basis.tangent});
       };
       $case(static_cast<std::uint32_t>(case_ggx_glass_iso_enter)) {
@@ -358,7 +358,7 @@ void populate_family(Expr<std::uint32_t> case_id, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.35f, .alpha_y = 0.35f, .ior = 1.5f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::dielectric),
+                          shaders::MicrofacetFresnel::dielectric),
                       .T = basis.tangent});
       };
       $case(static_cast<std::uint32_t>(case_ggx_glass_aniso_exit)) {
@@ -369,7 +369,7 @@ void populate_family(Expr<std::uint32_t> case_id, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.30f, .alpha_y = 0.55f, .ior = 1.0f / 1.5f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::dielectric),
+                          shaders::MicrofacetFresnel::dielectric),
                       .T = basis.tangent});
       };
       $case(static_cast<std::uint32_t>(case_beckmann_reflect_iso)) {
@@ -380,7 +380,7 @@ void populate_family(Expr<std::uint32_t> case_id, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.35f, .alpha_y = 0.35f, .ior = 1.0f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::none),
+                          shaders::MicrofacetFresnel::none),
                       .T = basis.tangent});
       };
       $case(static_cast<std::uint32_t>(case_beckmann_reflect_aniso)) {
@@ -391,7 +391,7 @@ void populate_family(Expr<std::uint32_t> case_id, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.28f, .alpha_y = 0.55f, .ior = 1.0f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::none),
+                          shaders::MicrofacetFresnel::none),
                       .T = basis.tangent});
       };
       $case(static_cast<std::uint32_t>(case_beckmann_glass_enter)) {
@@ -402,7 +402,7 @@ void populate_family(Expr<std::uint32_t> case_id, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.40f, .alpha_y = 0.40f, .ior = 1.5f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::dielectric),
+                          shaders::MicrofacetFresnel::dielectric),
                       .T = basis.tangent});
       };
       $case(static_cast<std::uint32_t>(case_thin_glass_transmission)) {
@@ -413,7 +413,7 @@ void populate_family(Expr<std::uint32_t> case_id, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.35f, .alpha_y = 0.35f, .ior = 1.0f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::none),
+                          shaders::MicrofacetFresnel::none),
                       .T = basis.tangent});
       };
       $case(static_cast<std::uint32_t>(case_ashikhmin_shirley_iso)) {
@@ -424,7 +424,7 @@ void populate_family(Expr<std::uint32_t> case_id, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.40f, .alpha_y = 0.40f, .ior = 1.0f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::none),
+                          shaders::MicrofacetFresnel::none),
                       .T = basis.tangent});
       };
       $case(static_cast<std::uint32_t>(case_ashikhmin_shirley_aniso)) {
@@ -435,12 +435,12 @@ void populate_family(Expr<std::uint32_t> case_id, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.25f, .alpha_y = 0.60f, .ior = 1.0f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::none),
+                          shaders::MicrofacetFresnel::none),
                       .T = basis.tangent});
       };
     };
   } else if constexpr (Fam == Family::hair) {
-    sd.type = device_svm::primitive_curve;
+    sd.type = shaders::primitive_curve;
     $switch(case_id) {
       $case(static_cast<std::uint32_t>(case_hair_reflection)) {
         sd.wi = base_N;
@@ -484,7 +484,7 @@ void populate_family(Expr<std::uint32_t> case_id, const TableKernelGlobals &kg,
         g.index, {.alpha_x = 0.35f, .alpha_y = 0.35f, .ior = 1.5f,
                   .energy_scale = 1.0f,
                   .fresnel_type = static_cast<std::uint32_t>(
-                      device_svm::MicrofacetFresnel::dielectric),
+                      shaders::MicrofacetFresnel::dielectric),
                   .T = basis.tangent});
     setup_sheen_closure(kg, pool, base_N, sd.wi, 0.45f, 0.25f, 0.25f);
   }
@@ -522,8 +522,8 @@ template <Family Fam>
         const UInt j = bin_idx % n_phi;
 
         const TableKernelGlobals kg{table, usage, false};
-        device_svm::ClosurePool pool{Fam == Family::mixture ? 4u : 2u};
-        device_svm::ShaderData sd = make_base_sd(
+        shaders::ClosurePool pool{Fam == Family::mixture ? 4u : 2u};
+        shaders::ShaderData sd = make_base_sd(
             &pool, make_float3(0.0f, 0.0f, 1.0f), make_float3(0.0f, 0.0f, 1.0f),
             make_float3(1.0f, 0.0f, 0.0f), make_float3(0.0f, 1.0f, 0.0f));
         Float3 frame_T, frame_B, frame_N;
@@ -553,7 +553,7 @@ template <Family Fam>
             Float pdf = 0.0f;
             if constexpr (Fam == Family::mixture) {
               pdf = detail::surface_shader_bsdf_eval(
-                        kg, sd, wo, device_svm::shader_use_mis, mask)
+                        kg, sd, wo, shaders::shader_use_mis, mask)
                         .pdf;
             } else {
               pdf = detail::bsdf_eval(kg, sd, 0u, wo, mask).pdf;
@@ -580,8 +580,8 @@ template <Family Fam>
             make_float3(rand_float(rng), rand_float(rng), rand_float(rng));
 
         const TableKernelGlobals kg{table, usage, false};
-        device_svm::ClosurePool pool{Fam == Family::mixture ? 4u : 2u};
-        device_svm::ShaderData sd = make_base_sd(
+        shaders::ClosurePool pool{Fam == Family::mixture ? 4u : 2u};
+        shaders::ShaderData sd = make_base_sd(
             &pool, make_float3(0.0f, 0.0f, 1.0f), make_float3(0.0f, 0.0f, 1.0f),
             make_float3(1.0f, 0.0f, 0.0f), make_float3(0.0f, 1.0f, 0.0f));
         Float3 frame_T, frame_B, frame_N;

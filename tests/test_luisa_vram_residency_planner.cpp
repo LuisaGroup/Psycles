@@ -265,11 +265,11 @@ void test_film_sampling_support() {
   p.spectrum.plugin_name = "hero_4";
   require(evaluate(1024).spectral && evaluate(1024).halo == 0u, "hero spectrum config");
   p.spectrum = {};
-  p.spectrum = psycles::bridge::spectrum_config(c::SpectralMode::xyz3);
+  p.spectrum = psycles::adapter::spectrum_config(c::SpectralMode::xyz3);
   require(evaluate(64).spectral && evaluate(64).halo == 0u, "legacy xyz mode");
-  p.spectrum = psycles::bridge::spectrum_config(c::SpectralMode::hero4);
+  p.spectrum = psycles::adapter::spectrum_config(c::SpectralMode::hero4);
   require(evaluate(64).spectral && evaluate(64).halo == 0u, "legacy spectral flag");
-  p.spectrum = psycles::bridge::spectrum_config(c::SpectralMode::none);
+  p.spectrum = psycles::adapter::spectrum_config(c::SpectralMode::none);
   p.nee_ris_adaptive = true;
   p.nee_ris_candidates = 0u;
   require(evaluate(7, false).halo == 0u && evaluate(8, false).halo == 15u &&

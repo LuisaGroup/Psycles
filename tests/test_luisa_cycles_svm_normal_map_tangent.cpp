@@ -18,8 +18,8 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
-namespace svm_detail = psycles::render::shaders::detail;
+namespace shaders = psycles::render::shaders;
+namespace shader_detail = psycles::render::shaders::detail;
 
 constexpr auto tangent_attribute_id = std::uint32_t{ATTR_STD_NUM + 1u};
 constexpr auto tangent_sign_attribute_id = std::uint32_t{ATTR_STD_NUM + 2u};
@@ -214,12 +214,12 @@ public:
   }
 };
 
-[[nodiscard]] device_svm::TransformState identity_transform_state() noexcept {
+[[nodiscard]] shaders::TransformState identity_transform_state() noexcept {
   const auto identity = make_float4x4(1.0f);
   return {identity, identity, identity, identity};
 }
 
-[[nodiscard]] device_svm::TransformState normal_map_transform_state(
+[[nodiscard]] shaders::TransformState normal_map_transform_state(
     Expr<std::uint32_t> index) noexcept {
   const auto identity = make_float4x4(1.0f);
   Float4x4 object_to_world = identity;
@@ -241,7 +241,7 @@ public:
   return {identity, identity, object_to_world, world_to_object};
 }
 
-[[nodiscard]] device_svm::ShaderData make_shader_data(
+[[nodiscard]] shaders::ShaderData make_shader_data(
     Expr<std::uint32_t> object, Expr<std::uint32_t> shader,
     Expr<std::uint32_t> flag, Expr<luisa::float3> position,
     Expr<luisa::float3> normal, Expr<luisa::float3> geometric_normal) noexcept {
@@ -250,7 +250,7 @@ public:
           normal,
           geometric_normal,
           make_float3(0.0f, 0.0f, -1.0f),
-          device_svm::primitive_triangle,
+          shaders::primitive_triangle,
           shader,
           flag,
           0u,
@@ -356,12 +356,12 @@ public:
       [](BufferUInt words, BufferFloat4 output, BufferUInt cursors) noexcept {
         const UInt index = dispatch_x();
         $if(index < normal_map_case_count) {
-          svm_detail::Stack stack{SVM_STACK_SIZE};
-          svm_detail::stack_store_float3(stack, 0u, make_float3(untouched));
-          svm_detail::stack_store_float(stack, 3u, untouched);
+          shader_detail::Stack stack{SVM_STACK_SIZE};
+          shader_detail::stack_store_float3(stack, 0u, make_float3(untouched));
+          shader_detail::stack_store_float(stack, 3u, untouched);
           UInt cursor_offset = index * normal_map_record_words + 1u;
           const UInt begin = cursor_offset;
-          svm_detail::Cursor cursor{words, cursor_offset};
+          shader_detail::Cursor cursor{words, cursor_offset};
           const auto transform_state = normal_map_transform_state(index);
           const NormalMapTangentKernelGlobals kernel_globals;
 
@@ -370,7 +370,7 @@ public:
             object = 1u;
           }
           $elif(index == normal_map_tangent_ineligible) {
-            object = device_svm::object_none;
+            object = shaders::object_none;
           };
           const Bool smooth =
               (index == normal_map_tangent_original_attribute) |
@@ -379,18 +379,18 @@ public:
           const auto normal = select(make_float3(0.0f, 0.0f, 1.0f),
                                      make_float3(0.0f, 0.0f, -1.0f),
                                      backfacing);
-          const auto shader = select(0u, device_svm::shader_smooth_normal,
+          const auto shader = select(0u, shaders::shader_smooth_normal,
                                      smooth);
-          const auto flag = select(0u, device_svm::shader_data_backfacing,
+          const auto flag = select(0u, shaders::shader_data_backfacing,
                                    backfacing);
           const auto shader_data = make_shader_data(
               object, shader, flag, make_float3(0.75f, 0.5f, 0.5f), normal,
               normal);
-          svm_detail::node_normal_map(cursor, stack, kernel_globals,
+          shader_detail::node_normal_map(cursor, stack, kernel_globals,
                                       transform_state, shader_data, false);
           output.write(index,
-                       make_float4(svm_detail::stack_load_float3(stack, 0u),
-                                   svm_detail::stack_load_float(stack, 3u)));
+                       make_float4(shader_detail::stack_load_float3(stack, 0u),
+                                   shader_detail::stack_load_float(stack, 3u)));
           cursors.write(index, cursor_offset - begin);
         };
       }};
@@ -402,22 +402,22 @@ public:
       [](BufferUInt words, BufferFloat4 output, BufferUInt cursors) noexcept {
         const UInt index = dispatch_x();
         $if(index < tangent_case_count) {
-          svm_detail::Stack stack{SVM_STACK_SIZE};
-          svm_detail::stack_store_float(stack, 3u, untouched);
+          shader_detail::Stack stack{SVM_STACK_SIZE};
+          shader_detail::stack_store_float(stack, 3u, untouched);
           UInt cursor_offset = index * tangent_record_words + 1u;
           const UInt begin = cursor_offset;
-          svm_detail::Cursor cursor{words, cursor_offset};
+          shader_detail::Cursor cursor{words, cursor_offset};
           const NormalMapTangentKernelGlobals kernel_globals;
           const auto shader_data = make_shader_data(
               0u, 0u, 0u, make_float3(0.75f, 0.5f, 0.5f),
               make_float3(0.0f, 0.0f, 1.0f),
               make_float3(0.0f, 0.0f, 1.0f));
-          svm_detail::node_tangent(cursor, stack, kernel_globals,
+          shader_detail::node_tangent(cursor, stack, kernel_globals,
                                    identity_transform_state(), shader_data,
                                    false, false);
           output.write(index,
-                       make_float4(svm_detail::stack_load_float3(stack, 0u),
-                                   svm_detail::stack_load_float(stack, 3u)));
+                       make_float4(shader_detail::stack_load_float3(stack, 0u),
+                                   shader_detail::stack_load_float(stack, 3u)));
           cursors.write(index, cursor_offset - begin);
         };
       }};
@@ -429,28 +429,28 @@ public:
       [](BufferUInt words, BufferFloat4 output, BufferUInt cursors) noexcept {
         const UInt index = dispatch_x();
         $if(index < tangent_derivative_case_count) {
-          svm_detail::Stack stack{SVM_STACK_SIZE};
-          svm_detail::stack_store_float(stack, 9u, untouched);
+          shader_detail::Stack stack{SVM_STACK_SIZE};
+          shader_detail::stack_store_float(stack, 9u, untouched);
           UInt cursor_offset = index * tangent_record_words + 1u;
           const UInt begin = cursor_offset;
-          svm_detail::Cursor cursor{words, cursor_offset};
+          shader_detail::Cursor cursor{words, cursor_offset};
           const NormalMapTangentKernelGlobals kernel_globals;
           const auto shader_data = make_shader_data(
               0u, 0u, 0u, make_float3(0.75f, 0.5f, 0.5f),
               make_float3(0.0f, 0.0f, 1.0f),
               make_float3(0.0f, 0.0f, 1.0f));
-          svm_detail::node_tangent(cursor, stack, kernel_globals,
+          shader_detail::node_tangent(cursor, stack, kernel_globals,
                                    identity_transform_state(), shader_data,
                                    true, false);
-          const auto sentinel = svm_detail::stack_load_float(stack, 9u);
+          const auto sentinel = shader_detail::stack_load_float(stack, 9u);
           output.write(index * 3u,
-                       make_float4(svm_detail::stack_load_float3(stack, 0u),
+                       make_float4(shader_detail::stack_load_float3(stack, 0u),
                                    sentinel));
           output.write(index * 3u + 1u,
-                       make_float4(svm_detail::stack_load_float3(stack, 3u),
+                       make_float4(shader_detail::stack_load_float3(stack, 3u),
                                    sentinel));
           output.write(index * 3u + 2u,
-                       make_float4(svm_detail::stack_load_float3(stack, 6u),
+                       make_float4(shader_detail::stack_load_float3(stack, 6u),
                                    sentinel));
           cursors.write(index, cursor_offset - begin);
         };
@@ -611,12 +611,12 @@ public:
             0u, 0u, 0u, make_float3(0.75f, 0.5f, 0.5f),
             make_float3(0.0f, 0.0f, 1.0f),
             make_float3(0.0f, 0.0f, 1.0f));
-        const device_svm::PathState path_state{
-            device_svm::path_ray_visibility_camera, 0u};
-        device_svm::EvaluationResult result;
-        device_svm::eval_nodes(
+        const shaders::PathState path_state{
+            shaders::path_ray_visibility_camera, 0u};
+        shaders::EvaluationResult result;
+        shaders::eval_nodes(
             kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-            device_svm::kernel_feature_node_emission, node_types_used,
+            shaders::kernel_feature_node_emission, node_types_used,
             identity_transform_state(), shader_data, path_state, result);
         output.write(0u,
                      make_float4(shader_data.closure_emission_background,
@@ -693,7 +693,7 @@ public:
       luisa::float3{0.9805806756909202f, 0.1961161351381840f, 0.0f};
   if (!is_near(actual.xyz(), expected) ||
       status !=
-          static_cast<std::uint32_t>(device_svm::EvaluationStatus::ended)) {
+          static_cast<std::uint32_t>(shaders::EvaluationStatus::ended)) {
     std::cerr << "Cycles Normal Map/Tangent interpreter mismatch on "
               << backend << ": status=" << status << ", value=("
               << actual.x << ", " << actual.y << ", " << actual.z << ")\n";

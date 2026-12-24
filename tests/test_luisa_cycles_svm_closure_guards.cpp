@@ -12,7 +12,7 @@
 namespace {
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 namespace fixture = psycles::test_support::closure_guards;
 
 struct Oracle {
@@ -102,19 +102,19 @@ int main(int argc, char** argv) {
         const UInt shader_index = i / 2u;
         const auto identity = make_float4x4(1.0f);
         const auto normal = normalize(make_float3(0.2f, -0.3f, 1.0f));
-        svm::ClosurePool pool{capacity};
-        svm::ShaderData sd{make_float3(0.0f),
+        shaders::ClosurePool pool{capacity};
+        shaders::ShaderData sd{make_float3(0.0f),
                            normal,
                            normal,
                            normal,
-                           svm::primitive_triangle,
+                           shaders::primitive_triangle,
                            shader_index,
                            0u,
                            0u,
-                           svm::primitive_none,
+                           shaders::primitive_none,
                            0.0f,
                            0.0f,
-                           svm::object_none,
+                           shaders::object_none,
                            0.0f,
                            0.0f,
                            0.0f,
@@ -130,20 +130,20 @@ int main(int argc, char** argv) {
                            0u,
                            storage == 3u ? nullptr : &pool};
         const Globals kg{table, flags};
-        const svm::PathState path{
-            select(svm::path_ray_visibility_camera,
-                   svm::path_ray_visibility_diffuse, (i & 1u) != 0u),
+        const shaders::PathState path{
+            select(shaders::path_ray_visibility_camera,
+                   shaders::path_ray_visibility_diffuse, (i & 1u) != 0u),
             0u};
-        const svm::TransformState transforms{identity, identity, identity,
+        const shaders::TransformState transforms{identity, identity, identity,
                                              identity};
         std::array<bool, NODE_NUM> used{};
         for (auto node : {NODE_END, NODE_SHADER_JUMP, NODE_GEOMETRY,
                           NODE_CLOSURE_SET_WEIGHT, NODE_CLOSURE_BSDF}) {
           used[node] = true;
         }
-        svm::EvaluationResult result;
-        svm::eval_nodes(kg, words, SHADER_TYPE_SURFACE, 0u,
-                        svm::kernel_feature_node_mask_surface, used, transforms,
+        shaders::EvaluationResult result;
+        shaders::eval_nodes(kg, words, SHADER_TYPE_SURFACE, 0u,
+                        shaders::kernel_feature_node_mask_surface, used, transforms,
                         sd, path, result, 3u);
         for (unsigned j = 0; j < 4u; j++) {
           values.write(i * 4u + j, make_float4(0.0f));
@@ -197,7 +197,7 @@ int main(int argc, char** argv) {
             meta.x == expected.metadata[0] && meta.y == expected.metadata[1] &&
             meta.z == expected.metadata[2] && meta.w == expected.metadata[3];
         valid &= actual_metadata[i * 2u + 1u].x ==
-                 static_cast<unsigned>(svm::EvaluationStatus::ended);
+                 static_cast<unsigned>(shaders::EvaluationStatus::ended);
         valid &= actual_metadata[i * 2u + 1u].y == final_offsets[i / 2u];
         for (unsigned j = 0u; j < fixture::value_count; j++) {
           const auto& value = actual_values[i * 4u + j / 4u];

@@ -14,10 +14,10 @@
 
 namespace {
 using namespace luisa::compute;
-namespace backend=psycles::render;
-namespace svm=backend::shaders;
-namespace shader=svm::detail;
-namespace tag=backend::shaders::closure;
+namespace render = psycles::render;
+namespace shaders = render::shaders;
+namespace shader=shaders::detail;
+namespace tag=render::shaders::closure;
 using Ops=pbrt_oracle::ScalarOps;
 using V=pbrt_oracle::V;
 using S=psycles::render::surfaces::SurfaceScattering<Ops>;
@@ -93,7 +93,7 @@ bool run(Device &device,bool radiance) {
     std::vector<luisa::float4> values(count*3),randoms(count);
     std::vector<luisa::uint4> metadata(count);
     for (auto &random:randoms) { random={u(),u(),u(),0}; }
-    const auto transport=radiance ? backend::physical_radiance:backend::adjoint_importance;
+    const auto transport=radiance ? render::physical_radiance:backend::adjoint_importance;
     Kernel1D kernel=[&](BufferFloat4 random,BufferFloat4 output,BufferUInt4 meta) {
         const UInt i=dispatch_x(),type=i/draws+first;
         const Bool smooth=(i&3u)==0u;
@@ -103,10 +103,10 @@ bool run(Device &device,bool radiance) {
         const auto identity=make_float4x4(1.f);
         // Match the production allocation policy. Cycles' anisotropic
         // microfacet tangent would require a fifth vec4 in the wide stride.
-        svm::ClosurePool pool{2u,{.may_have_anisotropic_microfacet=!radiance,
+        shaders::ClosurePool pool{2u,{.may_have_anisotropic_microfacet=!radiance,
                                   .compact_64b_slots=radiance}};
-        svm::ShaderData sd{make_float3(0.f),normal,normal,make_float3(.6f,0.f,.8f),
-            svm::primitive_triangle,0u,0u,0u,0u,0.f,.6f,0u,0.f,1.f,0.f,0.f,
+        shaders::ShaderData sd{make_float3(0.f),normal,normal,make_float3(.6f,0.f,.8f),
+            shaders::primitive_triangle,0u,0u,0u,0u,0.f,.6f,0u,0.f,1.f,0.f,0.f,
             0.f,0.f,0.f,0.f,tangent,make_float3(0.f,1.f,0.f),identity,identity,0u,&pool};
         const auto a=pool.allocate(type,make_float3(1.f));
         const auto valid=pool.allocate_extra(a,1u);

@@ -21,7 +21,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
 namespace closure = psycles::render::shaders::closure;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 static_assert(closure::type_hair_chiang ==
               static_cast<std::uint32_t>(CLOSURE_BSDF_HAIR_CHIANG_ID));
@@ -188,13 +188,13 @@ public:
   }
 };
 
-[[nodiscard]] device_svm::TransformState identity_transform_state() noexcept {
+[[nodiscard]] shaders::TransformState identity_transform_state() noexcept {
   const auto identity = make_float4x4(1.0f);
   return {identity, identity, identity, identity};
 }
 
-[[nodiscard]] device_svm::ShaderData
-make_shader_data(device_svm::ClosurePool *closures,
+[[nodiscard]] shaders::ShaderData
+make_shader_data(shaders::ClosurePool *closures,
                  Expr<std::uint32_t> primitive_type) noexcept {
   const auto identity = make_float4x4(1.0f);
   return {make_float3(0.0f),
@@ -226,25 +226,25 @@ make_shader_data(device_svm::ClosurePool *closures,
 }
 
 template <std::size_t Capacity,
-          std::uint32_t NodeFeatureMask = device_svm::kernel_feature_node_bsdf>
+          std::uint32_t NodeFeatureMask = shaders::kernel_feature_node_bsdf>
 [[nodiscard]] auto transition_kernel(std::array<bool, NODE_NUM> used) {
   return Kernel1D<Buffer<std::uint32_t>, Buffer<luisa::float4>,
                   Buffer<std::uint32_t>, std::uint32_t>{
       [used](BufferUInt words, BufferFloat4 output, BufferUInt meta,
              UInt scenario) noexcept {
         HairKernelGlobals kernel_globals{scenario == 1u};
-        device_svm::ClosurePool closures{Capacity};
+        shaders::ClosurePool closures{Capacity};
         const auto primitive_type =
-            select(device_svm::primitive_curve_thick,
-                   device_svm::primitive_curve_ribbon, scenario == 1u);
+            select(shaders::primitive_curve_thick,
+                   shaders::primitive_curve_ribbon, scenario == 1u);
         auto shader_data = make_shader_data(&closures, primitive_type);
-        const device_svm::PathState path_state{
-            device_svm::path_ray_visibility_camera, 0u};
-        device_svm::EvaluationResult result;
-        device_svm::eval_nodes(
+        const shaders::PathState path_state{
+            shaders::path_ray_visibility_camera, 0u};
+        shaders::EvaluationResult result;
+        shaders::eval_nodes(
             kernel_globals, words, SHADER_TYPE_SURFACE,
-            device_svm::kernel_feature_hair |
-                device_svm::kernel_feature_node_principled_hair,
+            shaders::kernel_feature_hair |
+                shaders::kernel_feature_node_principled_hair,
             NodeFeatureMask,
             used, identity_transform_state(), shader_data, path_state, result);
 
@@ -347,11 +347,11 @@ template <std::size_t Capacity,
   const auto state = [&](std::uint32_t scenario, std::uint32_t field) {
     return actual_meta[scenario * meta_stride + field];
   };
-  constexpr auto flags = device_svm::shader_data_bsdf |
-                         device_svm::shader_data_bsdf_has_eval |
-                         device_svm::shader_data_bsdf_has_transmission;
+  constexpr auto flags = shaders::shader_data_bsdf |
+                         shaders::shader_data_bsdf_has_eval |
+                         shaders::shader_data_bsdf_has_transmission;
   constexpr auto ended =
-      static_cast<std::uint32_t>(device_svm::EvaluationStatus::ended);
+      static_cast<std::uint32_t>(shaders::EvaluationStatus::ended);
   constexpr auto chiang = closure::type_hair_chiang;
   constexpr auto common = luisa::float4{0.8f, 0.4f, 0.2f, 0.4666666667f};
   constexpr std::array<luisa::float4, 12u> oracle{

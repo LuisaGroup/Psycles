@@ -32,10 +32,10 @@
 
 namespace {
 using namespace luisa::compute;
-namespace backend=psycles::render;
-namespace svm=backend::shaders;
-namespace shader=svm::detail;
-namespace tag=backend::shaders::closure;
+namespace render = psycles::render;
+namespace shaders = render::shaders;
+namespace shader=shaders::detail;
+namespace tag=render::shaders::closure;
 namespace optical=psycles::scene::optical_table;
 using S=psycles::render::surfaces::SurfaceScattering<pbrt_oracle::ScalarOps>;
 using Fiber=psycles::render::surfaces::FiberScattering<pbrt_oracle::ScalarOps>;
@@ -54,13 +54,13 @@ constexpr unsigned n=512,count=std::size(types)*n,stride=8;
 
 class Globals final : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
     const BufferFloat &tables;
-    const backend::SpectrumInstance &spec;
+    const render::SpectrumInstance &spec;
 public:
-    Globals(const BufferFloat &t,const backend::SpectrumInstance &s):tables(t),spec(s) {}
+    Globals(const BufferFloat &t,const render::SpectrumInstance &s):tables(t),spec(s) {}
     Float cycles_bsdf_data(Expr<unsigned> i) const noexcept override {
-        return tables.read(i-backend::surfaces::bsdf_lut::total_size);
+        return tables.read(i-render::surfaces::bsdf_lut::total_size);
     }
-    const backend::SpectrumInstance *spectrum() const noexcept override { return &spec; }
+    const render::SpectrumInstance *spectrum() const noexcept override { return &spec; }
     bool has_dispersive_materials() const noexcept override { return true; }
     bool xyz3_rough_dispersion() const noexcept override { return true; }
 };
@@ -125,7 +125,7 @@ std::vector<float> measured_record() {
 
 bool measured(Device &device,bool xyz) {
     auto stream=device.create_stream();
-    backend::SpectrumCache cache(device,stream);
+    render::SpectrumCache cache(device,stream);
     const auto spec=cache.get_or_create({.plugin_name=xyz ? "xyz3":"hero_4"},&stream);
     const auto table_data=measured_record();
     constexpr auto measured_mask=1ull<<tag::type_measured;
@@ -136,25 +136,25 @@ bool measured(Device &device,bool xyz) {
         const auto axis=select(make_float3(.96f,0.f,-.28f),make_float3(0.f,1.f,0.f),i>=2u);
         const auto tilted=make_float3(.28f,0.f,.96f);
         const auto identity=make_float4x4(1.f);
-        svm::ClosurePool pool{1u,{.may_have_anisotropic_microfacet=false,.compact_64b_slots=true}};
-        svm::ShaderData sd{make_float3(0.f),normal,normal,make_float3(.6f,0.f,.8f),
-            svm::primitive_triangle,0u,0u,0u,0u,0.f,.6f,0u,0.f,1.f,0.f,0.f,
+        shaders::ClosurePool pool{1u,{.may_have_anisotropic_microfacet=false,.compact_64b_slots=true}};
+        shaders::ShaderData sd{make_float3(0.f),normal,normal,make_float3(.6f,0.f,.8f),
+            shaders::primitive_triangle,0u,0u,0u,0u,0.f,.6f,0u,0.f,1.f,0.f,0.f,
             0.f,0.f,0.f,0.f,axis,make_float3(0.f,1.f,0.f),identity,identity,0u,&pool};
-        $if((i&1u)!=0u) { sd.flag|=svm::shader_data_backfacing; };
+        $if((i&1u)!=0u) { sd.flag|=shaders::shader_data_backfacing; };
         const auto a=pool.allocate(tag::type_measured,make_float3(1.f));
         pool.set_normal(a.index,tilted);
         pool.set_sample_weight(a.index,1.f);
         pool.set_measured(a.index,0u,axis);
         Globals kg(data,*spec);
         const auto wi=make_float3(-.8f,0.f,.6f);
-        const auto eval=[&](Float3 direction,backend::BsdfTransport mode) {
+        const auto eval=[&](Float3 direction,render::BsdfTransport mode) {
             return shader::bsdf_eval_spectral(kg,sd,a.index,direction,*spec,swl,measured_mask,mode);
         };
-        const auto r=eval(wi,backend::physical_radiance),t=eval(wi,backend::adjoint_importance);
-        const auto invalid=eval(normalize(make_float3(1.f,0.f,-.1f)),backend::adjoint_importance);
+        const auto r=eval(wi,render::physical_radiance),t=eval(wi,render::adjoint_importance);
+        const auto invalid=eval(normalize(make_float3(1.f,0.f,-.1f)),render::adjoint_importance);
         const auto drawn=shader::bsdf_sample_spectral(kg,sd,a.index,make_float3(.3f,.2f,.1f),*spec,
-                                                       swl,measured_mask,backend::physical_radiance);
-        const auto e=eval(drawn.wo,backend::physical_radiance);
+                                                       swl,measured_mask,render::physical_radiance);
+        const auto e=eval(drawn.wo,render::physical_radiance);
         out.write(6u*i,r.value.chunk_at(0));
         out.write(6u*i+1u,t.value.chunk_at(0));
         out.write(6u*i+2u,swl.lambdas.chunk_at(0));
@@ -197,7 +197,7 @@ bool measured(Device &device,bool xyz) {
 
 bool run(Device &device,bool radiance,bool xyz) {
     auto stream=device.create_stream();
-    backend::SpectrumCache cache(device,stream);
+    render::SpectrumCache cache(device,stream);
     const auto spec=cache.get_or_create({.plugin_name=xyz ? "xyz3":"hero_4"},&stream);
     const unsigned lanes=spec->dimension();
     const auto glass_table=table(),metal_table=conductor();
@@ -211,7 +211,7 @@ bool run(Device &device,bool radiance,bool xyz) {
     auto u=[&] { return (float(rng()>>9)+.5f)*0x1p-23f; };
     std::vector<luisa::float4> values(count*stride),randoms(count);
     for (auto &v:randoms) { v={u(),u(),u(),u()}; }
-    const auto mode=radiance ? backend::physical_radiance:backend::adjoint_importance;
+    const auto mode=radiance ? render::physical_radiance:backend::adjoint_importance;
     Kernel1D kernel=[&](BufferFloat data,BufferFloat4 input,BufferFloat4 out) {
         const UInt i=dispatch_x(),k=i/n;
         const auto base=select(select(hair,diffuse,k==3u),select(glass,metal,k==1u),k<2u);
@@ -224,12 +224,12 @@ bool run(Device &device,bool radiance,bool xyz) {
         const auto wavelengths=spec->sample_wavelengths(random.w);
         const auto normal=make_float3(0.f,0.f,1.f),tangent=make_float3(1.f,0.f,0.f);
         const auto identity=make_float4x4(1.f);
-        svm::ClosurePool pool{2u,{.may_have_anisotropic_microfacet=false,.compact_64b_slots=true}};
-        svm::ShaderData sd{make_float3(0.f),normal,normal,make_float3(.6f,0.f,.8f),
-            svm::primitive_triangle,0u,0u,0u,0u,0.f,.6f,0u,0.f,1.f,0.f,0.f,
+        shaders::ClosurePool pool{2u,{.may_have_anisotropic_microfacet=false,.compact_64b_slots=true}};
+        shaders::ShaderData sd{make_float3(0.f),normal,normal,make_float3(.6f,0.f,.8f),
+            shaders::primitive_triangle,0u,0u,0u,0u,0.f,.6f,0u,0.f,1.f,0.f,0.f,
             0.f,0.f,0.f,0.f,tangent,make_float3(0.f,1.f,0.f),identity,identity,0u,&pool};
         if (xyz) {
-            $if((k==0u)&((i&1u)!=0u)) { sd.flag|=svm::shader_data_backfacing; };
+            $if((k==0u)&((i&1u)!=0u)) { sd.flag|=shaders::shader_data_backfacing; };
         }
         const auto a=pool.allocate(type,make_float3(1.f));
         const auto valid=pool.allocate_extra(a,1u);
@@ -360,7 +360,7 @@ bool frame_diffuse_check(Device &device) {
     constexpr auto model=tag::type_frame_diffuse;
     constexpr auto cmask=(1ull<<model)|(1ull<<tag::type_diffuse);
     auto stream=device.create_stream();
-    backend::SpectrumCache cache(device,stream);
+    render::SpectrumCache cache(device,stream);
     const auto spec=cache.get_or_create({.plugin_name = "xyz3"},&stream);
     Kernel1D kernel=[&](BufferFloat lut,BufferFloat4 variates,BufferFloat4 out) {
         const auto i=dispatch_x();
@@ -373,9 +373,9 @@ bool frame_diffuse_check(Device &device) {
         const auto q=variates.read(i);
         const Float z=q.w;
         const Float3 frame=make_float3(sqrt(1.f-z*z),0.f,z);
-        svm::ClosurePool f{2u,{.may_have_anisotropic_microfacet=false,.compact_64b_slots=true}};
-        svm::ClosurePool r{2u,{.may_have_anisotropic_microfacet=false,.compact_64b_slots=true}};
-        const auto add_pair=[&](svm::ClosurePool &pool,Float3 n) {
+        shaders::ClosurePool f{2u,{.may_have_anisotropic_microfacet=false,.compact_64b_slots=true}};
+        shaders::ClosurePool r{2u,{.may_have_anisotropic_microfacet=false,.compact_64b_slots=true}};
+        const auto add_pair=[&](shaders::ClosurePool &pool,Float3 n) {
             auto add=[&](unsigned type,Float3 normal,float weight) {
                 const auto a=pool.allocate(type,make_float3(weight));
                 pool.set_normal(a.index,normal);
@@ -385,29 +385,29 @@ bool frame_diffuse_check(Device &device) {
             add(tag::type_diffuse,n,.75f);
         };
         add_pair(f,ng);
-        svm::ShaderData sd{make_float3(0.f),ng,ng,ng,svm::primitive_triangle,
+        shaders::ShaderData sd{make_float3(0.f),ng,ng,ng,shaders::primitive_triangle,
             0u,0u,0u,0u,0.f,.6f,0u,0.f,1.f,0.f,0.f,0.f,0.f,0.f,0.f,t,b,I,I,0u,&f};
         sd.spectrum=&*spec;
         sd.wavelengths.emplace(w);
-        const auto s=shader::bsdf_sample_spectral(kg,sd,0u,q.xyz(),*spec,w,cmask,backend::physical_radiance);
+        const auto s=shader::bsdf_sample_spectral(kg,sd,0u,q.xyz(),*spec,w,cmask,render::physical_radiance);
         const auto wo=s.wo;
         const auto revng=select(ng,-ng,wo.z<0.f);
         add_pair(r,revng);
-        svm::ShaderData reverse{make_float3(0.f),revng,revng,wo,svm::primitive_triangle,
+        shaders::ShaderData reverse{make_float3(0.f),revng,revng,wo,shaders::primitive_triangle,
             0u,0u,0u,0u,0.f,.6f,0u,0.f,1.f,0.f,0.f,0.f,0.f,0.f,0.f,t,b,I,I,0u,&r};
         reverse.spectrum=&*spec;
         reverse.wavelengths.emplace(w);
-        const auto sample_again=shader::bsdf_sample_spectral(kg,sd,0u,q.xyz(),*spec,w,cmask,backend::adjoint_importance);
-        const auto eval=shader::bsdf_eval_spectral(kg,sd,0u,wo,*spec,w,cmask,backend::physical_radiance);
-        const auto rev=shader::bsdf_eval_spectral(kg,reverse,0u,ng,*spec,w,cmask,backend::adjoint_importance);
-        const auto fwd=shader::bsdf_eval_spectral(kg,sd,0u,wo,*spec,w,cmask,backend::adjoint_importance);
-        const auto back=shader::bsdf_eval_spectral(kg,reverse,0u,ng,*spec,w,cmask,backend::physical_radiance);
-        const auto invalid=shader::bsdf_eval_spectral(kg,sd,0u,-wo,*spec,w,cmask,backend::physical_radiance);
-        const auto legacy=shader::bsdf_eval_spectral(kg,sd,1u,wo,*spec,w,cmask,backend::cycles_radiance);
+        const auto sample_again=shader::bsdf_sample_spectral(kg,sd,0u,q.xyz(),*spec,w,cmask,render::adjoint_importance);
+        const auto eval=shader::bsdf_eval_spectral(kg,sd,0u,wo,*spec,w,cmask,render::physical_radiance);
+        const auto rev=shader::bsdf_eval_spectral(kg,reverse,0u,ng,*spec,w,cmask,render::adjoint_importance);
+        const auto fwd=shader::bsdf_eval_spectral(kg,sd,0u,wo,*spec,w,cmask,render::adjoint_importance);
+        const auto back=shader::bsdf_eval_spectral(kg,reverse,0u,ng,*spec,w,cmask,render::physical_radiance);
+        const auto invalid=shader::bsdf_eval_spectral(kg,sd,0u,-wo,*spec,w,cmask,render::physical_radiance);
+        const auto legacy=shader::bsdf_eval_spectral(kg,sd,1u,wo,*spec,w,cmask,render::cycles_radiance);
         const auto pp=shader::surface_shader_bsdf_pdf_pair(kg,sd,reverse,cmask);
         UInt sides=0u;
-        const auto nee=shader::surface_shader_bsdf_eval(kg,sd,wo,svm::shader_use_mis,
-                                                       cmask,backend::physical_radiance,&sides);
+        const auto nee=shader::surface_shader_bsdf_eval(kg,sd,wo,shaders::shader_use_mis,
+                                                       cmask,render::physical_radiance,&sides);
         const auto expected_label=tag::label_reflect|tag::label_diffuse;
         out.write(i*rows,make_float4(wo,s.pdf));
         out.write(i*rows+1u,make_float4(s.value.hero(),eval.value.hero(),eval.pdf,sample_again.pdf));
@@ -470,7 +470,7 @@ bool frame_diffuse_check(Device &device) {
 // Exercise the actual SVM scattering packet with literal GGX axes. The
 // instruction receives the persistent path bit after a non-delta bounce.
 bool regularized_packet(Device &device) {
-    namespace path=backend::integrators::transport::state;
+    namespace path=render::integrators::transport::state;
     constexpr auto history=path::flag_uncorrelated_footprint;
     struct Check {
         unsigned type,flags,enable;
@@ -503,7 +503,7 @@ bool regularized_packet(Device &device) {
         p[22]=0xffffu|(t.enable<<24u);
     }
     auto stream=device.create_stream();
-    backend::SpectrumCache cache(device,stream);
+    render::SpectrumCache cache(device,stream);
     const auto spec=cache.get_or_create({.plugin_name = "xyz3"},&stream);
     Kernel1D kernel=[&](BufferUInt source,BufferFloat lut,BufferFloat4 out) {
         const UInt i=dispatch_x();
@@ -511,24 +511,24 @@ bool regularized_packet(Device &device) {
         const auto type=source.read(i*words),flags=source.read(i*words+1u);
         const auto normal=make_float3(0.f,0.f,1.f),tangent=make_float3(1.f,0.f,0.f);
         const auto identity=make_float4x4(1.f);
-        svm::ClosurePool pool{2u,{.may_have_anisotropic_microfacet=false,.compact_64b_slots=true}};
-        svm::ShaderData sd{make_float3(0.f),normal,normal,make_float3(.6f,0.f,.8f),
-            svm::primitive_triangle,0u,0u,0u,0u,0.f,.6f,0u,0.f,1.f,0.f,0.f,
+        shaders::ClosurePool pool{2u,{.may_have_anisotropic_microfacet=false,.compact_64b_slots=true}};
+        shaders::ShaderData sd{make_float3(0.f),normal,normal,make_float3(.6f,0.f,.8f),
+            shaders::primitive_triangle,0u,0u,0u,0u,0.f,.6f,0u,0.f,1.f,0.f,0.f,
             0.f,0.f,0.f,0.f,tangent,make_float3(0.f,1.f,0.f),identity,identity,0u,&pool};
         shader::Cursor reader{source,offset};
         shader::Stack stack{SVM_STACK_SIZE,3u};
         shader::node_scattering(reader,stack,type,make_float3(1.f),1.f,sd,flags);
         const auto p=pool.scattering(0u);
         out.write(i*2u,make_float4(p.alpha_u,p.alpha_v,p.base_u,p.base_v));
-        const Bool eval=(sd.flag&svm::shader_data_bsdf_has_eval)!=0u;
+        const Bool eval=(sd.flag&shaders::shader_data_bsdf_has_eval)!=0u;
         Float sample_pdf=0.f,eval_pdf=0.f;
         $if(eval & ((type==glass)|(type==metal))) {
             constexpr auto models=(1ull<<glass)|(1ull<<metal);
             Globals kg(lut,*spec);
             const auto w=spec->sample_wavelengths(.14f);
-            const auto s=shader::bsdf_sample_spectral(kg,sd,0u,make_float3(.31f,.23f,.80f),*spec,w,models,backend::physical_radiance);
+            const auto s=shader::bsdf_sample_spectral(kg,sd,0u,make_float3(.31f,.23f,.80f),*spec,w,models,render::physical_radiance);
             sample_pdf=s.pdf;
-            eval_pdf=shader::bsdf_eval_spectral(kg,sd,0u,s.wo,*spec,w,models,backend::physical_radiance).pdf;
+            eval_pdf=shader::bsdf_eval_spectral(kg,sd,0u,s.wo,*spec,w,models,render::physical_radiance).pdf;
         };
         out.write(i*2u+1u,make_float4(select(0.f,1.f,eval),sample_pdf,eval_pdf,0.f));
     };
@@ -559,7 +559,7 @@ bool regularized_packet(Device &device) {
 // A real XYZ3 kernel uses one proposal per paired single/multi draw. Check its
 // unmodified PDF and the directional value correction independently on CPU.
 namespace energy_check {
-namespace tables=backend::surfaces::bsdf_lut;
+namespace tables=render::surfaces::bsdf_lut;
 namespace opt=psycles::compiler::svm::scattering_options;
 
 struct Case {
@@ -573,11 +573,11 @@ constexpr auto bare=(1ull<<glass)|(1ull<<metal)|(1ull<<thin);
 
 class Lookup final: public psycles::test_support::DefaultCyclesSvmKernelGlobals {
     const BufferFloat &t;
-    const backend::SpectrumInstance &s;
+    const render::SpectrumInstance &s;
 public:
-    Lookup(const BufferFloat &data,const backend::SpectrumInstance &spec):t(data),s(spec){}
+    Lookup(const BufferFloat &data,const render::SpectrumInstance &spec):t(data),s(spec){}
     Float cycles_bsdf_data(Expr<unsigned> i) const noexcept override { return t.read(i); }
-    const backend::SpectrumInstance *spectrum() const noexcept override { return &s; }
+    const render::SpectrumInstance *spectrum() const noexcept override { return &s; }
     bool has_dispersive_materials() const noexcept override { return true; }
     bool xyz3_rough_dispersion() const noexcept override { return true; }
 };
@@ -620,9 +620,9 @@ double gain(const std::vector<float> &data,const Case &c,double mu,double eta,do
 
 bool check(Device &device,bool radiance,unsigned trials) {
     auto stream=device.create_stream();
-    backend::SpectrumCache cache(device,stream);
+    render::SpectrumCache cache(device,stream);
     const auto spec=cache.get_or_create({.plugin_name = "xyz3"},&stream);
-    const auto stock=backend::detail::make_cycles_bsdf_table_values(psycles::scene::ShaderColorSpace{});
+    const auto stock=render::detail::make_cycles_bsdf_table_values(psycles::scene::ShaderColorSpace{});
     std::vector<float> data(stock.begin(),stock.end());
     if (data.size()!=tables::total_size || spec->dimension()!=3u) { return false; }
     auto append=[&](const std::vector<float> &record) {
@@ -657,7 +657,7 @@ bool check(Device &device,bool radiance,unsigned trials) {
     std::mt19937 rng(823916u);
     auto uniform=[&]{return (float(rng()>>9)+.5f)*0x1p-23f;};
     for (auto &x:randoms) { x={uniform(),uniform(),uniform(),uniform()}; }
-    const auto mode=radiance ? backend::physical_radiance:backend::adjoint_importance;
+    const auto mode=radiance ? render::physical_radiance:backend::adjoint_importance;
     Kernel1D program=[&](BufferFloat lut,BufferFloat4 inputs,BufferFloat4 random,BufferFloat4 output) {
         const UInt i=dispatch_x(),j=i/2u,h=(j/trials)*2u;
         const auto p=inputs.read(h),m=inputs.read(h+1u),r=random.read(j%trials);
@@ -668,10 +668,10 @@ bool check(Device &device,bool radiance,unsigned trials) {
         const auto wi=make_float3(sqrt(1.f-p.z*p.z),0.f,p.z);
         // PBRT axes live in ScatteringParam. Cycles' legacy anisotropic
         // payload requires a full slot. Exercise both valid pool layouts.
-        svm::ClosurePool pool{2u,{.may_have_anisotropic_microfacet=!radiance,
+        shaders::ClosurePool pool{2u,{.may_have_anisotropic_microfacet=!radiance,
                                  .compact_64b_slots=radiance}};
-        svm::ShaderData sd{make_float3(0.f),normal,normal,wi,
-            svm::primitive_triangle,0u,0u,0u,0u,0.f,.6f,0u,0.f,1.f,0.f,0.f,
+        shaders::ShaderData sd{make_float3(0.f),normal,normal,wi,
+            shaders::primitive_triangle,0u,0u,0u,0u,0.f,.6f,0u,0.f,1.f,0.f,0.f,
             0.f,0.f,0.f,0.f,tangent,make_float3(0.f,1.f,0.f),identity,identity,0u,&pool};
         const auto a=pool.allocate(type,make_float3(1.f));
         const auto ok=pool.allocate_extra(a,1u);
@@ -824,7 +824,7 @@ bool run(Device &device,const char *path,float endpoint,bool angular=false,bool 
         if (!std::isfinite(std::bit_cast<float>(code[i]))) throw std::runtime_error("need literal layer input");
     }
     auto stream=device.create_stream();
-    backend::SpectrumCache cache(device,stream);
+    render::SpectrumCache cache(device,stream);
     const auto spec=cache.get_or_create({.plugin_name = "xyz3"},&stream);
     std::vector<luisa::float4> in(total*(angular?3u:2u)),values(total*fields);
     if (angular) {
@@ -866,12 +866,12 @@ bool run(Device &device,const char *path,float endpoint,bool angular=false,bool 
         };
         const auto identity=make_float4x4(1.f);
         const Float3 wi=angular?world(u.xyz()):make_float3(u.x,0.f,u.y);
-        svm::ClosurePool pool{2u,{.may_have_anisotropic_microfacet=false,.compact_64b_slots=true}};
-        svm::ShaderData sd{make_float3(0.f),normal,normal,wi,
-            svm::primitive_triangle,0u,0u,0u,0u,0.f,.6f,0u,0.f,1.f,0.f,0.f,
+        shaders::ClosurePool pool{2u,{.may_have_anisotropic_microfacet=false,.compact_64b_slots=true}};
+        shaders::ShaderData sd{make_float3(0.f),normal,normal,wi,
+            shaders::primitive_triangle,0u,0u,0u,0u,0.f,.6f,0u,0.f,1.f,0.f,0.f,
             0.f,0.f,0.f,0.f,tangent,binormal,identity,identity,0u,&pool};
         if (angular) {
-            $if(u.w>0.f) { sd.flag|=svm::shader_data_backfacing; };
+            $if(u.w>0.f) { sd.flag|=shaders::shader_data_backfacing; };
         }
         UInt cursor_offset=0u;
         shader::Cursor reader{words,cursor_offset};
@@ -883,11 +883,11 @@ bool run(Device &device,const char *path,float endpoint,bool angular=false,bool 
         const auto spectral=spec->decode_reflectance_eval(p.primary,wavelengths);
         const Globals kg(lut,*spec);
         const auto s=shader::bsdf_sample_spectral(kg,sd,0u,r.xyz(),*spec,wavelengths,
-                                                  model_mask,backend::physical_radiance);
+                                                  model_mask,render::physical_radiance);
         const Float3 d=angular?world(inputs.read(2u*total+i).xyz()):
             make_float3(sqrt(1.f-u.z*u.z)*cos(u.w),sqrt(1.f-u.z*u.z)*sin(u.w),u.z);
         const auto e=shader::bsdf_eval_spectral(kg,sd,0u,d,*spec,wavelengths,model_mask,
-                                                backend::physical_radiance);
+                                                render::physical_radiance);
         out.write(i*fields,s.value.chunk_at(0));
         const Float3 local=tilted ? make_float3(dot(s.wo,tangent),dot(s.wo,binormal),dot(s.wo,normal)):s.wo;
         out.write(i*fields+1u,make_float4(local,s.pdf));
@@ -902,7 +902,7 @@ bool run(Device &device,const char *path,float endpoint,bool angular=false,bool 
             Float again=0.f;
             $if(s.pdf>0.f) {
                 const auto replay=shader::bsdf_eval_spectral(kg,sd,0u,s.wo,*spec,wavelengths,model_mask,
-                                                               backend::physical_radiance);
+                                                               render::physical_radiance);
                 again=replay.pdf;
             };
             out.write(i*fields+9u,make_float4(again,0.f,0.f,0.f));

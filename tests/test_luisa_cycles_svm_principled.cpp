@@ -24,7 +24,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 /* Complete compact surface image from the unmodified Cycles 5.2.1
  * `principled_svm_oracle` default material. Only the global shader jump was
@@ -60,21 +60,21 @@ public:
   }
 };
 
-[[nodiscard]] device_svm::TransformState identity_transform_state() noexcept {
+[[nodiscard]] shaders::TransformState identity_transform_state() noexcept {
   const auto identity = make_float4x4(1.0f);
   return {identity, identity, identity, identity};
 }
 
-[[nodiscard]] device_svm::ShaderData
-make_shader_data(device_svm::ClosurePool *closure) noexcept {
+[[nodiscard]] shaders::ShaderData
+make_shader_data(shaders::ClosurePool *closure) noexcept {
   const auto identity = make_float4x4(1.0f);
   return {make_float3(0.0f),
           make_float3(0.0f, 0.0f, 1.0f),
           make_float3(0.0f, 0.0f, 1.0f),
           make_float3(0.0f, 0.0f, 1.0f),
-          device_svm::primitive_triangle,
+          shaders::primitive_triangle,
           0u,
-          device_svm::shader_data_use_bump_map_correction,
+          shaders::shader_data_use_bump_map_correction,
           0u,
           0u,
           0.25f,
@@ -113,14 +113,14 @@ make_shader_data(device_svm::ClosurePool *closure) noexcept {
                                                 BufferFloat4 output,
                                                 BufferUInt meta) noexcept {
     const TableKernelGlobals kernel_globals{table};
-    device_svm::ClosurePool closures{8u};
+    shaders::ClosurePool closures{8u};
     auto shader_data = make_shader_data(&closures);
-    const device_svm::PathState path_state{
-        device_svm::path_ray_visibility_camera, 0u};
-    device_svm::EvaluationResult result;
-    device_svm::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-                           device_svm::kernel_feature_node_bsdf |
-                               device_svm::kernel_feature_node_emission,
+    const shaders::PathState path_state{
+        shaders::path_ray_visibility_camera, 0u};
+    shaders::EvaluationResult result;
+    shaders::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
+                           shaders::kernel_feature_node_bsdf |
+                               shaders::kernel_feature_node_emission,
                            used, identity_transform_state(), shader_data,
                            path_state, result);
 
@@ -217,17 +217,17 @@ make_shader_data(device_svm::ClosurePool *closure) noexcept {
       is_near(actual[10].xyz(), luisa::float3{1.0f}) &&
       is_near(actual[11].xyz(), zero) && is_near(actual[12].xyz(), zero) &&
       actual_meta[0] == 2u && actual_meta[1] == 5u &&
-      actual_meta[2] == (device_svm::shader_data_use_bump_map_correction |
-                         device_svm::shader_data_bsdf |
-                         device_svm::shader_data_bsdf_has_eval) &&
+      actual_meta[2] == (shaders::shader_data_use_bump_map_correction |
+                         shaders::shader_data_bsdf |
+                         shaders::shader_data_bsdf_has_eval) &&
       actual_meta[3] ==
-          static_cast<std::uint32_t>(device_svm::EvaluationStatus::ended) &&
+          static_cast<std::uint32_t>(shaders::EvaluationStatus::ended) &&
       actual_meta[4] == 55u &&
       actual_meta[5] ==
           static_cast<std::uint32_t>(CLOSURE_BSDF_MICROFACET_GGX_ID) &&
       actual_meta[6] == static_cast<std::uint32_t>(CLOSURE_BSDF_DIFFUSE_ID) &&
       actual_meta[7] == static_cast<std::uint32_t>(
-                            device_svm::MicrofacetFresnel::generalized_schlick);
+                            shaders::MicrofacetFresnel::generalized_schlick);
 
   if (!valid) {
     std::cerr << "Cycles default Principled closure oracle mismatch on "
@@ -246,7 +246,7 @@ make_shader_data(device_svm::ClosurePool *closure) noexcept {
   return valid;
 }
 
-namespace svm_detail = device_svm::detail;
+namespace shader_detail = shaders::detail;
 namespace closure_type = psycles::render::shaders::closure;
 
 // Host/JIT reachability facts for the benchmark Principled image: only the
@@ -352,7 +352,7 @@ inline constexpr std::uint32_t bench_specular_ior_level_slot = 14u;
         const UInt lane = dispatch_x();
         $if(lane < count) {
           const BenchPrincipledKernelGlobals kernel_globals{table};
-          device_svm::ClosurePool closures{8u};
+          shaders::ClosurePool closures{8u};
           auto shader_data = make_shader_data(&closures);
           const Bool is_reference = lane == 0u;
           const Float u = Float(lane % 256u) * (1.0f / 255.0f);
@@ -364,43 +364,43 @@ inline constexpr std::uint32_t bench_specular_ior_level_slot = 14u;
               normalize(make_float3(0.35f * cos(azimuth), 0.35f * sin(azimuth),
                                     0.925f)),
               !is_reference);
-          const device_svm::PathState path_state{
-              device_svm::path_ray_visibility_camera |
-                  device_svm::path_ray_visibility_diffuse |
-                  device_svm::path_ray_visibility_glossy |
-                  device_svm::path_ray_visibility_transmit,
+          const shaders::PathState path_state{
+              shaders::path_ray_visibility_camera |
+                  shaders::path_ray_visibility_diffuse |
+                  shaders::path_ray_visibility_glossy |
+                  shaders::path_ray_visibility_transmit,
               0u};
 
           // Production DirectJit stack: per-lane Principled socket values.
-          auto stack = svm_detail::Stack::direct_jit(SVM_STACK_SIZE);
-          svm_detail::stack_store_float(
+          auto stack = shader_detail::Stack::direct_jit(SVM_STACK_SIZE);
+          shader_detail::stack_store_float(
               stack, bench_roughness_slot,
               select(0.5f, 0.04f + 0.92f * u, !is_reference));
-          svm_detail::stack_store_float(
+          shader_detail::stack_store_float(
               stack, bench_sheen_weight_slot,
               select(0.0f, 0.35f * v, !is_reference));
-          svm_detail::stack_store_float(
+          shader_detail::stack_store_float(
               stack, bench_coat_weight_slot,
               select(0.0f, 0.50f * u, !is_reference));
-          svm_detail::stack_store_float(
+          shader_detail::stack_store_float(
               stack, bench_metallic_slot,
               select(0.0f, select(0.0f, v, (lane & 1u) != 0u),
                      !is_reference));
-          svm_detail::stack_store_float(
+          shader_detail::stack_store_float(
               stack, bench_transmission_weight_slot,
               select(0.0f, select(0.0f, 0.65f * u, (lane & 2u) != 0u),
                      !is_reference));
-          svm_detail::stack_store_float(
+          shader_detail::stack_store_float(
               stack, bench_subsurface_weight_slot,
               select(0.0f, select(0.0f, 0.45f * v, (lane & 4u) != 0u),
                      !is_reference));
-          svm_detail::stack_store_float(
+          shader_detail::stack_store_float(
               stack, bench_specular_ior_level_slot,
               select(0.5f, 0.25f + 0.50f * u, !is_reference));
 
-          svm_detail::Cursor cursor{words, payload, 0u};
-          const svm_detail::EvaluationTransition transition{nullptr};
-          svm_detail::node_principled_bsdf(
+          shader_detail::Cursor cursor{words, payload, 0u};
+          const shader_detail::EvaluationTransition transition{nullptr};
+          shader_detail::node_principled_bsdf(
               kernel_globals, cursor, stack, 1.0f, 0u, true, true, shader_data,
               path_state, transition);
 
@@ -435,9 +435,9 @@ inline constexpr std::uint32_t bench_specular_ior_level_slot = 14u;
                                        microfacet.param.alpha_y,
                                        microfacet.param.ior,
                                        microfacet.param.energy_scale));
-              const auto ev = svm_detail::bsdf_microfacet_ggx_eval(
+              const auto ev = shader_detail::bsdf_microfacet_ggx_eval(
                   kernel_globals, microfacet, shader_data.wi, wo);
-              const auto sm = svm_detail::bsdf_microfacet_ggx_sample(
+              const auto sm = shader_detail::bsdf_microfacet_ggx_sample(
                   kernel_globals, microfacet, shader_data.Ng, shader_data.wi,
                   random);
               eval_value = ev.value;
@@ -456,9 +456,9 @@ inline constexpr std::uint32_t bench_specular_ior_level_slot = 14u;
                          make_float4(closure1.weight, closure1.sample_weight));
             $if((closure1.type == closure_type::type_diffuse) &
                 (sample_label == closure_type::label_none)) {
-              const auto ev = svm_detail::bsdf_diffuse_eval(
+              const auto ev = shader_detail::bsdf_diffuse_eval(
                   closure1, shader_data.wi, wo);
-              const auto sm = svm_detail::bsdf_diffuse_sample(
+              const auto sm = shader_detail::bsdf_diffuse_sample(
                   closure1, shader_data.Ng, shader_data.wi, random.xy());
               eval_value = ev.value;
               eval_pdf = ev.pdf;

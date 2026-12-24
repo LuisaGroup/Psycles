@@ -18,7 +18,7 @@ namespace {
 using namespace luisa::compute;
 namespace detail = psycles::render::shaders::detail;
 namespace closure = psycles::render::shaders::closure;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 inline constexpr std::uint32_t output_count = 20u;
 inline constexpr std::uint32_t label_count = 6u;
@@ -32,7 +32,7 @@ inline constexpr std::uint32_t label_count = 6u;
         const auto direct = normalize(make_float3(0.4f, 0.1f, 0.91f));
         const auto random = make_float2(0.820808350f, 0.676392674f);
 
-        const device_svm::ShaderClosureCommon diffuse{
+        const shaders::ShaderClosureCommon diffuse{
             .weight = make_float3(1.0f),
             .type = closure::type_diffuse,
             .sample_weight = 1.0f,
@@ -46,7 +46,7 @@ inline constexpr std::uint32_t label_count = 6u;
         output.write(2u, make_float4(diffuse_eval.value, diffuse_eval.pdf));
         labels.write(0u, diffuse_sample.label);
 
-        const device_svm::ShaderClosureCommon translucent{
+        const shaders::ShaderClosureCommon translucent{
             .weight = make_float3(1.0f),
             .type = closure::type_translucent,
             .sample_weight = 1.0f,
@@ -64,7 +64,7 @@ inline constexpr std::uint32_t label_count = 6u;
 
         const auto oren_param = detail::oren_nayar_param(
             make_float3(0.72f, 0.31f, 0.08f), dot(normal, incoming), 0.63f);
-        const device_svm::OrenNayarClosure oren{
+        const shaders::OrenNayarClosure oren{
             .common = {.weight = make_float3(1.0f),
                        .type = closure::type_oren_nayar,
                        .sample_weight = 1.0f,
@@ -82,7 +82,7 @@ inline constexpr std::uint32_t label_count = 6u;
         output.write(9u, make_float4(oren_eval.value, oren_eval.pdf));
         labels.write(2u, oren_sample.label);
 
-        const device_svm::OrenNayarClosure rough_translucent{
+        const shaders::OrenNayarClosure rough_translucent{
             .common = {.weight = make_float3(1.0f),
                        .type = closure::type_rough_translucent,
                        .sample_weight = 1.0f,
@@ -101,7 +101,7 @@ inline constexpr std::uint32_t label_count = 6u;
                                       rough_translucent_eval.pdf));
         labels.write(3u, rough_translucent_sample.label);
 
-        const device_svm::ShaderClosureCommon transparent{
+        const shaders::ShaderClosureCommon transparent{
             .weight = make_float3(1.0f),
             .type = closure::type_transparent,
             .sample_weight = 1.0f,
@@ -125,7 +125,7 @@ inline constexpr std::uint32_t label_count = 6u;
                      make_float4(rejected_diffuse.value, rejected_diffuse.pdf));
         output.write(17u, make_float4(rejected_oren.value, rejected_oren.pdf));
 
-        const device_svm::OrenNayarClosure zero_roughness{
+        const shaders::OrenNayarClosure zero_roughness{
             .common = oren.common,
             .param = detail::oren_nayar_param(make_float3(0.72f, 0.31f, 0.08f),
                                               dot(normal, incoming), 0.0f)};
@@ -133,7 +133,7 @@ inline constexpr std::uint32_t label_count = 6u;
             detail::bsdf_oren_nayar_eval(zero_roughness, incoming, direct);
         output.write(18u, make_float4(diffuse_limit.value, diffuse_limit.pdf));
 
-        const device_svm::OrenNayarClosure tangent_boundary{
+        const shaders::OrenNayarClosure tangent_boundary{
             .common = {.weight = make_float3(1.0f),
                        .type = closure::type_oren_nayar,
                        .sample_weight = 1.0f,

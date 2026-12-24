@@ -30,8 +30,8 @@ int main() {
     using psycles::io::PassImage;
 
     {
-        const psycles::tests::NativeExrFixture native;
-        const psycles::tests::NativeExrFixture single(false);
+        const psycles::test_support::NativeExrFixture native;
+        const psycles::test_support::NativeExrFixture single(false);
         psycles::io::ProbedImageInfo info{};
         std::vector<psycles::io::DecodedImageRgba> levels;
         std::string error;

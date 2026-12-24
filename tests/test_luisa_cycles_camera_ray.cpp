@@ -20,35 +20,35 @@ using namespace luisa::compute;
 using namespace psycles::render::detail;
 using namespace psycles::test_support;
 
-namespace backend = psycles::render;
+namespace render = psycles::render;
 
-class TestSensor final : public backend::SensorPlugin {
+class TestSensor final : public render::SensorPlugin {
 public:
   std::string_view name() const noexcept override { return "test_gate"; }
 
-  CameraDimensionSample sample(const backend::SensorAddress &address,
-                               const backend::SamplerInstance *) const noexcept override {
+  CameraDimensionSample sample(const render::SensorAddress &address,
+                               const render::SamplerInstance *) const noexcept override {
     return {address.full_height - 1u - address.full_y, address.seed + address.full_x,
             make_float2(.125f, .25f), make_float3(.5f, .625f, .75f)};
   }
 
-  backend::SensorJitter filter(const BufferFloat &, const Float2 &sample,
+  render::SensorJitter filter(const BufferFloat &, const Float2 &sample,
                                bool piecewise) const noexcept override {
     return {sample.x, piecewise ? Float{sample.y * 2.f} : Float{sample.y}};
   }
 };
 
-class TestLens final : public backend::LensPlugin {
+class TestLens final : public render::LensPlugin {
 public:
   std::string_view name() const noexcept override { return "test_coating"; }
 
-  backend::LensSupport support(const psycles::scene::CameraDesc &camera) const override {
+  render::LensSupport support(const psycles::scene::CameraDesc &camera) const override {
     return {.spectral_transmission = true,
             .top_left_raster = camera.projection == psycles::scene::CameraProjection::panorama,
             .specialization = 17u};
   }
 
-  CameraRaySample project(const backend::LensSample &sample) const noexcept override {
+  CameraRaySample project(const render::LensSample &sample) const noexcept override {
     // The absolute sample index and the pixel key must reach optics even
     // when the logical sample did not originate at dispatch index zero.
     auto origin = make_float3(cast<float>(sample.rng_hash), cast<float>(sample.sample_index),
@@ -62,9 +62,9 @@ public:
 
 bool check_camera_plugins(Device &device, Stream &stream,
                           const Buffer<float> &table) {
-  using backend::SampledSpectrum;
-  auto &lenses = backend::LensRegistry::instance();
-  auto &sensors = backend::SensorRegistry::instance();
+  using render::SampledSpectrum;
+  auto &lenses = render::LensRegistry::instance();
+  auto &sensors = render::SensorRegistry::instance();
   psycles::scene::CameraDesc desc;
   desc.sensor_plugin = "test_gate";
   desc.lens_plugin = "test_coating";
@@ -101,7 +101,7 @@ bool check_camera_plugins(Device &device, Stream &stream,
     apply_camera_transmission(beta, coated.transmission);
     dst.write(3u * dispatch_id().x, make_float4(coated.ray->origin(), coated.differential_position));
     dst.write(3u * dispatch_id().x + 1u, beta.vec4());
-    apply_camera_transmission(beta, backend::CameraTransmission{Float{0.5f}});
+    apply_camera_transmission(beta, render::CameraTransmission{Float{0.5f}});
     dst.write(3u * dispatch_id().x + 2u,
               make_float4(beta.vec4().xyz(), reference.differential_direction));
   };

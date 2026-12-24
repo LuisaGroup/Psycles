@@ -38,8 +38,8 @@ namespace {
 using namespace luisa::compute;
 namespace c = psycles::scene;
 namespace b = psycles::render;
-namespace svm = psycles::render::shaders;
-namespace svm_detail = psycles::render::shaders::detail;
+namespace shaders = psycles::render::shaders;
+namespace shader_detail = psycles::render::shaders::detail;
 namespace spec = psycles::render::spectra;
 namespace closure = psycles::render::shaders::closure;
 
@@ -275,7 +275,7 @@ public:
                              .seed = 2026u,
                              .pixel_filter = c::PixelFilter::box,
                              .filter_width = 1.0f};
-  settings.integrator.spectrum = psycles::bridge::spectrum_config(spectral_mode);
+  settings.integrator.spectrum = psycles::adapter::spectrum_config(spectral_mode);
   settings.integrator.caustics_solver = caustics_solver;
   settings.integrator.sms_unbiased = sms_unbiased;
   settings.integrator.sms_max_trials = 8u;
@@ -485,7 +485,7 @@ struct Stats {
     const auto swl =
         xyz3_spec->reconstruct_wavelengths_from_u(u_lambda, UInt{0u});
     const Xyz3MicrofacetKernelGlobals kg{xyz3_spec.get(), 15.0f};
-    svm::MicrofacetClosure cl{};
+    shaders::MicrofacetClosure cl{};
     cl.common.weight = make_float3(1.0f);
     cl.common.type = closure::type_microfacet_ggx_glass;
     cl.common.sample_weight = 1.0f;
@@ -495,7 +495,7 @@ struct Stats {
     cl.param.ior = 1.52f;
     cl.param.energy_scale = 1.0f;
     cl.param.fresnel_type =
-        static_cast<std::uint32_t>(svm::MicrofacetFresnel::dielectric);
+        static_cast<std::uint32_t>(shaders::MicrofacetFresnel::dielectric);
     cl.param.T = make_float3(1.0f, 0.0f, 0.0f);
 
     const Float3 wi = normalize(make_float3(0.25f, 0.12f, 0.96f));
@@ -504,24 +504,24 @@ struct Stats {
 
     // The sheet is a neutral angular kernel. Its component colors are
     // already in the closure weight. Exercise both sampling proposals.
-    svm::ClosurePool pool{1u};
+    shaders::ClosurePool pool{1u};
     if (sheet) {
       cl.common.type = closure::type_thin_glass_transmission;
       cl.common.N = -Ng;
       cl.param.ior = 1.0f;
-      cl.param.fresnel_type = static_cast<std::uint32_t>(svm::MicrofacetFresnel::none);
+      cl.param.fresnel_type = static_cast<std::uint32_t>(shaders::MicrofacetFresnel::none);
       pool.set_thin_glass_scatter(0u, .25f);
       cl.storage = &pool;
     }
     const auto samp = sheet
-        ? svm_detail::bsdf_thin_glass_transmission_sample_spectral(
+        ? shader_detail::bsdf_thin_glass_transmission_sample_spectral(
               kg, cl, Ng, wi, make_float3(u0, u1, u_lambda), *xyz3_spec, swl, 15.0f)
-        : svm_detail::bsdf_microfacet_ggx_sample_spectral(
+        : shader_detail::bsdf_microfacet_ggx_sample_spectral(
               kg, cl, Ng, wi, rnd, *xyz3_spec, swl, 15.0f);
     const auto eval = sheet
-        ? svm_detail::bsdf_thin_glass_transmission_eval_spectral(
+        ? shader_detail::bsdf_thin_glass_transmission_eval_spectral(
               kg, cl, wi, samp.wo, *xyz3_spec, swl, 15.0f)
-        : svm_detail::bsdf_microfacet_ggx_eval_spectral(
+        : shader_detail::bsdf_microfacet_ggx_eval_spectral(
               kg, cl, wi, samp.wo, *xyz3_spec, swl, 15.0f);
 
     s_val.write(idx, samp.value.chunk_at(0u));

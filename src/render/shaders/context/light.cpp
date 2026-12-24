@@ -22,12 +22,10 @@ namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
-namespace svm = ::psycles::render::shaders;
-namespace sd_detail = ::psycles::render::shaders::detail;
 namespace abi = ::psycles::compiler::svm;
 
 [[nodiscard]] Float4x4 unpack_transform(Var<abi::PackedTransform> t) noexcept {
-  return sd_detail::transform_from_rows(
+  return shaders::detail::transform_from_rows(
       make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
       make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
       make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
@@ -38,7 +36,7 @@ namespace abi = ::psycles::compiler::svm;
 // the pre-offset light sample through the surface -> shadow cut.
 [[nodiscard]] Float2
 triangle_light_uv(Float3 ray_p, Float3 ray_d,
-                  const svm::TriangleVertices &vertices) noexcept {
+                  const shaders::TriangleVertices &vertices) noexcept {
   const auto v0 = vertices.v0 - ray_p;
   const auto v1 = vertices.v1 - ray_p;
   const auto v2 = vertices.v2 - ray_p;
@@ -54,10 +52,10 @@ triangle_light_uv(Float3 ray_p, Float3 ray_d,
                      clamp(v * inverse, 0.0f, 1.0f));
 }
 
-void setup_triangle(const svm::KernelGlobals &kg,
-                    const svm::TransformState &transforms,
+void setup_triangle(const shaders::KernelGlobals &kg,
+                    const shaders::TransformState &transforms,
                     const Var<DirectLightTaskCall> &task,
-                    svm::ShaderData &sd) noexcept {
+                    shaders::ShaderData &sd) noexcept {
   // The uploaded production geometry image is static, as is its existing
   // motion_triangle_vertices service. Do not reinterpret another primitive
   // as a static triangle if that scene-domain invariant ever changes.
@@ -65,7 +63,7 @@ void setup_triangle(const svm::KernelGlobals &kg,
   const auto vertices = kg.triangle_vertices(sd.object, sd.prim);
   auto world_vertices = vertices;
   const auto transform_applied =
-      (sd.object_flag & svm::shader_data_object_transform_applied) != 0u;
+      (sd.object_flag & shaders::shader_data_object_transform_applied) != 0u;
   $if(!transform_applied) {
     world_vertices.v0 =
         platform::transform::point(transforms.object_to_world, vertices.v0);
@@ -88,7 +86,7 @@ void setup_triangle(const svm::KernelGlobals &kg,
 
 void setup_lamp(const LuisaSceneData &scene,
                 const Var<DirectLightTaskCall> &task,
-                svm::ShaderData &sd) noexcept {
+                shaders::ShaderData &sd) noexcept {
   const auto light = scene.light_buffer->read(task.light_primitive);
   sd.shader = light.cycles_shader_id;
   sd.P = select(task.ray_origin + task.ray_maximum * task.ray_direction,
@@ -155,14 +153,14 @@ void setup_lamp(const LuisaSceneData &scene,
 } // namespace
 
 CyclesSvmLightShaderData setup_cycles_svm_light_shader_data(
-    const std::shared_ptr<LuisaSceneData> &scene, const svm::KernelGlobals &kg,
+    const std::shared_ptr<LuisaSceneData> &scene, const shaders::KernelGlobals &kg,
     const Var<DirectLightTaskCall> &task,
     const Var<RenderKernelParameters> &parameters) noexcept {
   const auto identity = make_float4x4(1.0f);
-  svm::TransformState transforms{parameters.camera_transform,
+  shaders::TransformState transforms{parameters.camera_transform,
                                  parameters.camera_inverse_transform, identity,
                                  identity};
-  svm::ShaderData sd{make_float3(0.0f),
+  shaders::ShaderData sd{make_float3(0.0f),
                      make_float3(0.0f),
                      make_float3(0.0f),
                      -task.ray_direction,
@@ -227,7 +225,7 @@ CyclesSvmLightShaderData setup_cycles_svm_light_shader_data(
     setup_nonbackground();
   }
   sd.flag |= (*scene->shader_runtime->kernel_shader_buffer)
-                 ->read(sd.shader & svm::shader_mask)
+                 ->read(sd.shader & shaders::shader_mask)
                  .flags.cast<unsigned>();
   return {.shader_data = std::move(sd),
           .transforms = std::move(transforms),
@@ -280,14 +278,14 @@ public:
       const auto &background = setup.background;
       // The shadow state's bounce counters are copied before surface scatter.
       // NODE_LIGHT_PATH performs the emission-ray +1 itself, exactly once.
-      const svm::PathState state{0u,
-                                 svm::path_ray_emission,
+      const shaders::PathState state{0u,
+                                 shaders::path_ray_emission,
                                  task.path_depth,
                                  task.transparent_depth.cast<unsigned>(),
                                  task.diffuse_depth.cast<unsigned>(),
                                  task.glossy_depth.cast<unsigned>(),
                                  task.transmission_depth,
-                                 (_scene->shader_runtime->kernel_features & svm::kernel_feature_node_portal)
+                                 (_scene->shader_runtime->kernel_features & shaders::kernel_feature_node_portal)
                                      ? task.portal_depth.cast<unsigned>() : UInt{0u}};
       const auto usage = cycles_svm_domain_entry_usage(
           *_scene, PathCyclesSvmShaderDomain::light_emission);
@@ -302,7 +300,7 @@ public:
                   .words = *_scene->shader_runtime->word_buffer,
                   .shader_type = abi::SHADER_TYPE_SURFACE,
                   .kernel_features = _scene->shader_runtime->kernel_features,
-                  .node_feature_mask = svm::kernel_feature_node_mask_surface_light,
+                  .node_feature_mask = shaders::kernel_feature_node_mask_surface_light,
                   .node_types_used = usage.node_types_used,
                   .transform_state = transforms,
                   .shader_data = sd,

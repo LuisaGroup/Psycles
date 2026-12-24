@@ -1,7 +1,7 @@
 #include "../src/render/world/compiled_scene.h"
 #include "vt_cache_fixture.h"
 
-namespace vt_cache_test {
+namespace psycles::test_support::vt_cache {
 
 #ifdef PSYCLES_HAS_PTEX
 // Ptex page preparation must overlap geometry builds even when the device
@@ -1588,4 +1588,4 @@ void test_vt_forced_miss_parity_and_fatal_errors(Device &device, Stream &stream)
 }
 #endif
 
-} // namespace vt_cache_test
+} // namespace psycles::test_support::vt_cache

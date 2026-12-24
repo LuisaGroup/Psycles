@@ -15,7 +15,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::test_support::shared_closure;
 namespace abi = psycles::compiler::svm;
-namespace svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 struct Oracle {
   std::array<unsigned, 4u> meta;
@@ -78,15 +78,15 @@ void test_auto_direct_jit_weight_fallback() {
     const Kernel1D<Buffer<unsigned>> ast_only = [&](BufferUInt words) {
       const auto identity = make_float4x4(1.0f);
       const auto normal = make_float3(0.0f, 0.0f, 1.0f);
-      svm::ClosurePool pool{0u};
-      svm::ShaderData sd{make_float3(0.0f), normal, normal, normal,
-                         svm::primitive_triangle, 0u, 0u, 0u, 0u, 0.0f, 0.0f,
+      shaders::ClosurePool pool{0u};
+      shaders::ShaderData sd{make_float3(0.0f), normal, normal, normal,
+                         shaders::primitive_triangle, 0u, 0u, 0u, 0u, 0.0f, 0.0f,
                          0u, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
                          make_float3(1.0f, 0.0f, 0.0f),
                          make_float3(0.0f, 1.0f, 0.0f), identity, identity, 0u,
                          &pool};
-      const svm::PathState path{svm::path_ray_visibility_camera, 0u};
-      const svm::TransformState transforms{identity, identity, identity,
+      const shaders::PathState path{shaders::path_ray_visibility_camera, 0u};
+      const shaders::TransformState transforms{identity, identity, identity,
                                            identity};
       const psycles::test_support::DefaultCyclesSvmKernelGlobals globals;
       visit(psycles::compiler::lowering::SvmTranslationRequest{
@@ -95,7 +95,7 @@ void test_auto_direct_jit_weight_fallback() {
               .words = words,
               .shader_type = abi::SHADER_TYPE_SURFACE,
               .kernel_features = 0u,
-              .node_feature_mask = svm::kernel_feature_node_mask_surface,
+              .node_feature_mask = shaders::kernel_feature_node_mask_surface,
               .node_types_used = table.node_types_used,
               .transform_state = transforms,
               .shader_data = sd,
@@ -226,20 +226,20 @@ int main(int argc, char **argv) {
             const UInt i = dispatch_x();
             const auto identity = make_float4x4(1.0f);
             const auto normal = make_float3(0.0f, 0.0f, 1.0f);
-            svm::ClosurePool pool{capacity};
-            svm::ShaderData sd{
+            shaders::ClosurePool pool{capacity};
+            shaders::ShaderData sd{
                 make_float3(0.0f),
                 normal,
                 normal,
                 normal,
-                select(svm::primitive_triangle, svm::primitive_volume, i >= 8u),
+                select(shaders::primitive_triangle, shaders::primitive_volume, i >= 8u),
                 i / 4u,
-                select(0u, svm::shader_data_is_volume_shader_eval, i >= 8u),
+                select(0u, shaders::shader_data_is_volume_shader_eval, i >= 8u),
                 0u,
-                svm::primitive_none,
+                shaders::primitive_none,
                 0.0f,
                 0.0f,
-                svm::object_none,
+                shaders::object_none,
                 0.0f,
                 0.0f,
                 0.0f,
@@ -254,26 +254,26 @@ int main(int argc, char **argv) {
                 identity,
                 0u,
                 &pool};
-            UInt visibility = svm::path_ray_visibility_camera;
+            UInt visibility = shaders::path_ray_visibility_camera;
             $if(i % 4u == 1u) {
-              visibility = svm::path_ray_visibility_diffuse;
+              visibility = shaders::path_ray_visibility_diffuse;
             };
-            $if(i % 4u == 2u) { visibility = svm::path_ray_visibility_glossy; };
-            $if(i % 4u == 3u) { visibility = svm::path_ray_visibility_shadow; };
-            const svm::PathState path{visibility, 0u};
-            const svm::TransformState transforms{identity, identity, identity,
+            $if(i % 4u == 2u) { visibility = shaders::path_ray_visibility_glossy; };
+            $if(i % 4u == 3u) { visibility = shaders::path_ray_visibility_shadow; };
+            const shaders::PathState path{visibility, 0u};
+            const shaders::TransformState transforms{identity, identity, identity,
                                                  identity};
             const psycles::test_support::DefaultCyclesSvmKernelGlobals globals;
-            svm::EvaluationResult result;
+            shaders::EvaluationResult result;
             $if(i < 8u) {
-              svm::eval_nodes(globals, words, abi::SHADER_TYPE_SURFACE,
-                              features, svm::kernel_feature_node_mask_surface,
+              shaders::eval_nodes(globals, words, abi::SHADER_TYPE_SURFACE,
+                              features, shaders::kernel_feature_node_mask_surface,
                               surface.node_types_used, transforms, sd, path,
                               result, std::max(1u, surface.peak_stack_usage));
             }
             $else {
-              svm::eval_nodes(globals, words, abi::SHADER_TYPE_VOLUME, features,
-                              svm::kernel_feature_node_mask_volume,
+              shaders::eval_nodes(globals, words, abi::SHADER_TYPE_VOLUME, features,
+                              shaders::kernel_feature_node_mask_volume,
                               volume.node_types_used, transforms, sd, path,
                               result, std::max(1u, volume.peak_stack_usage));
             };
@@ -325,7 +325,7 @@ int main(int argc, char **argv) {
         }
         const auto pc = table.table.words[(i / 4u) * 4u + (i < 8u ? 2u : 3u)];
         require(actual_metadata[i * 6u + 4u] ==
-                        static_cast<unsigned>(svm::EvaluationStatus::ended) &&
+                        static_cast<unsigned>(shaders::EvaluationStatus::ended) &&
                     actual_metadata[i * 6u + 5u] == pc,
                 "shared-closure PC/status differs from original full stream");
       }
@@ -349,21 +349,21 @@ int main(int argc, char **argv) {
               const UInt i = dispatch_x();
               const auto identity = make_float4x4(1.0f);
               const auto normal = make_float3(0.0f, 0.0f, 1.0f);
-              svm::ClosurePool pool{capacity};
-              svm::ShaderData sd{
+              shaders::ClosurePool pool{capacity};
+              shaders::ShaderData sd{
                   make_float3(0.0f),
                   normal,
                   normal,
                   normal,
-                  select(svm::primitive_triangle, svm::primitive_volume,
+                  select(shaders::primitive_triangle, shaders::primitive_volume,
                          i >= 8u),
                   i / 4u,
-                  select(0u, svm::shader_data_is_volume_shader_eval, i >= 8u),
+                  select(0u, shaders::shader_data_is_volume_shader_eval, i >= 8u),
                   0u,
-                  svm::primitive_none,
+                  shaders::primitive_none,
                   0.0f,
                   0.0f,
-                  svm::object_none,
+                  shaders::object_none,
                   0.0f,
                   0.0f,
                   0.0f,
@@ -378,18 +378,18 @@ int main(int argc, char **argv) {
                   identity,
                   0u,
                   &pool};
-              UInt visibility = svm::path_ray_visibility_camera;
+              UInt visibility = shaders::path_ray_visibility_camera;
               $if(i % 4u == 1u) {
-                visibility = svm::path_ray_visibility_diffuse;
+                visibility = shaders::path_ray_visibility_diffuse;
               };
               $if(i % 4u == 2u) {
-                visibility = svm::path_ray_visibility_glossy;
+                visibility = shaders::path_ray_visibility_glossy;
               };
               $if(i % 4u == 3u) {
-                visibility = svm::path_ray_visibility_shadow;
+                visibility = shaders::path_ray_visibility_shadow;
               };
-              const svm::PathState path{visibility, 0u};
-              const svm::TransformState transforms{identity, identity, identity,
+              const shaders::PathState path{visibility, 0u};
+              const shaders::TransformState transforms{identity, identity, identity,
                                                    identity};
               const psycles::test_support::DefaultCyclesSvmKernelGlobals
                   globals;
@@ -401,7 +401,7 @@ int main(int argc, char **argv) {
                         .words = words,
                         .shader_type = abi::SHADER_TYPE_SURFACE,
                         .kernel_features = features,
-                        .node_feature_mask = svm::kernel_feature_node_mask_surface,
+                        .node_feature_mask = shaders::kernel_feature_node_mask_surface,
                         .node_types_used = surface.node_types_used,
                         .transform_state = transforms,
                         .shader_data = sd,
@@ -418,7 +418,7 @@ int main(int argc, char **argv) {
                         .words = words,
                         .shader_type = abi::SHADER_TYPE_VOLUME,
                         .kernel_features = features,
-                        .node_feature_mask = svm::kernel_feature_node_mask_volume,
+                        .node_feature_mask = shaders::kernel_feature_node_mask_volume,
                         .node_types_used = volume.node_types_used,
                         .transform_state = transforms,
                         .shader_data = sd,

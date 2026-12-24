@@ -17,7 +17,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 /* Compact surface image from the unmodified Cycles 5.2.1
  * `principled_sheen_svm_oracle`. Only its global shader jump is relocated;
@@ -52,21 +52,21 @@ public:
   }
 };
 
-[[nodiscard]] device_svm::TransformState identity_transform_state() noexcept {
+[[nodiscard]] shaders::TransformState identity_transform_state() noexcept {
   const auto identity = make_float4x4(1.0f);
   return {identity, identity, identity, identity};
 }
 
-[[nodiscard]] device_svm::ShaderData
-make_shader_data(device_svm::ClosurePool *closures) noexcept {
+[[nodiscard]] shaders::ShaderData
+make_shader_data(shaders::ClosurePool *closures) noexcept {
   const auto identity = make_float4x4(1.0f);
   return {make_float3(0.0f),
           make_float3(0.0f, 0.0f, 1.0f),
           make_float3(0.0f, 0.0f, 1.0f),
           make_float3(0.0f, 0.0f, 1.0f),
-          device_svm::primitive_triangle,
+          shaders::primitive_triangle,
           0u,
-          device_svm::shader_data_use_bump_map_correction,
+          shaders::shader_data_use_bump_map_correction,
           0u,
           0u,
           0.25f,
@@ -108,14 +108,14 @@ inline constexpr std::uint32_t meta_stride = 8u;
              BufferUInt meta) noexcept {
         const auto case_index = dispatch_x();
         const TableKernelGlobals kernel_globals{table, case_index == 0u};
-        device_svm::ClosurePool closures{8u};
+        shaders::ClosurePool closures{8u};
         auto shader_data = make_shader_data(&closures);
-        const device_svm::PathState path_state{
-            device_svm::path_ray_visibility_camera, 0u};
-        device_svm::EvaluationResult result;
-        device_svm::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-                               device_svm::kernel_feature_node_bsdf |
-                                   device_svm::kernel_feature_node_emission,
+        const shaders::PathState path_state{
+            shaders::path_ray_visibility_camera, 0u};
+        shaders::EvaluationResult result;
+        shaders::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
+                               shaders::kernel_feature_node_bsdf |
+                                   shaders::kernel_feature_node_emission,
                                used, identity_transform_state(), shader_data,
                                path_state, result);
 
@@ -160,13 +160,13 @@ inline constexpr std::uint32_t meta_stride = 8u;
                                                 BufferFloat4 output,
                                                 BufferUInt meta) noexcept {
     const TableKernelGlobals kernel_globals{table, true};
-    device_svm::ClosurePool closures{8u};
+    shaders::ClosurePool closures{8u};
     auto shader_data = make_shader_data(&closures);
-    const device_svm::PathState path_state{
-        device_svm::path_ray_visibility_camera, device_svm::path_ray_emission};
-    device_svm::EvaluationResult result;
-    device_svm::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-                           device_svm::kernel_feature_node_emission, used,
+    const shaders::PathState path_state{
+        shaders::path_ray_visibility_camera, shaders::path_ray_emission};
+    shaders::EvaluationResult result;
+    shaders::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
+                           shaders::kernel_feature_node_emission, used,
                            identity_transform_state(), shader_data, path_state,
                            result);
     const auto transparent = closures.common(0u);
@@ -230,10 +230,10 @@ inline constexpr std::uint32_t meta_stride = 8u;
 
   const auto up = luisa::float3{0.0f, 0.0f, 1.0f};
   constexpr auto expected_flags =
-      device_svm::shader_data_use_bump_map_correction |
-      device_svm::shader_data_emission | device_svm::shader_data_bsdf |
-      device_svm::shader_data_bsdf_has_eval |
-      device_svm::shader_data_transparent;
+      shaders::shader_data_use_bump_map_correction |
+      shaders::shader_data_emission | shaders::shader_data_bsdf |
+      shaders::shader_data_bsdf_has_eval |
+      shaders::shader_data_transparent;
   const auto basis_t = luisa::float3{0.7071067812f, -0.7071067812f, 0.0f};
   const auto basis_b = luisa::float3{0.7071067812f, 0.7071067812f, 0.0f};
   const auto valid_base = 0u;
@@ -263,7 +263,7 @@ inline constexpr std::uint32_t meta_stride = 8u;
       actual_meta[valid_meta + 1u] == 5u &&
       actual_meta[valid_meta + 2u] == expected_flags &&
       actual_meta[valid_meta + 3u] ==
-          static_cast<std::uint32_t>(device_svm::EvaluationStatus::ended) &&
+          static_cast<std::uint32_t>(shaders::EvaluationStatus::ended) &&
       actual_meta[valid_meta + 4u] == 55u &&
       actual_meta[valid_meta + 5u] ==
           static_cast<std::uint32_t>(CLOSURE_BSDF_TRANSPARENT_ID) &&
@@ -308,7 +308,7 @@ inline constexpr std::uint32_t meta_stride = 8u;
       actual_emission_meta[0u] == 1u && actual_emission_meta[1u] == 7u &&
       actual_emission_meta[2u] == expected_flags &&
       actual_emission_meta[3u] ==
-          static_cast<std::uint32_t>(device_svm::EvaluationStatus::ended) &&
+          static_cast<std::uint32_t>(shaders::EvaluationStatus::ended) &&
       actual_emission_meta[4u] == 55u &&
       actual_emission_meta[5u] ==
           static_cast<std::uint32_t>(CLOSURE_BSDF_TRANSPARENT_ID);

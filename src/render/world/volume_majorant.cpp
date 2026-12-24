@@ -37,7 +37,6 @@ namespace {
 inline constexpr std::uint32_t kVolumeMajorantEvalBlockSize = 128u;
 
 namespace abi = compiler::svm;
-namespace svm = shaders;
 
 // Bit-exact equivalent of
 // samplers::sobol_burley_sample_3d(index, 0u, 0u, 0xffffffffu).
@@ -80,7 +79,7 @@ namespace svm = shaders;
 // these loop-invariant values from registers removes all per-sample table
 // walks and object/attribute reloads while preserving exact Cycles semantics.
 class MajorantCellKernelGlobals final
-    : public svm::detail::DelegatingKernelGlobals {
+    : public shaders::detail::DelegatingKernelGlobals {
   private:
     UInt _attribute_map_offset;
     UInt2 _generated_lookup;
@@ -89,7 +88,7 @@ class MajorantCellKernelGlobals final
 
   public:
     MajorantCellKernelGlobals(
-        const svm::KernelGlobals &inner,
+        const shaders::KernelGlobals &inner,
         Expr<std::uint32_t> attribute_map_offset,
         Expr<luisa::uint2> generated_lookup,
         Expr<luisa::float4> w2o_r0,
@@ -102,7 +101,7 @@ class MajorantCellKernelGlobals final
           _w2o_r0{w2o_r0}, _w2o_r1{w2o_r1}, _w2o_r2{w2o_r2},
           _volume_density{volume_density} {}
 
-    [[nodiscard]] std::optional<svm::SurfaceAttributeBuffers>
+    [[nodiscard]] std::optional<shaders::SurfaceAttributeBuffers>
     surface_attribute_buffers() const noexcept override {
         auto bufs = _inner.surface_attribute_buffers();
         if (bufs) {
@@ -135,20 +134,20 @@ class MajorantCellKernelGlobals final
     }
 
     [[nodiscard]] Float3 object_inverse_position_transform_if_object(
-        const svm::ShaderData &shader_data,
+        const shaders::ShaderData &shader_data,
         Expr<luisa::float3> value) const noexcept override {
         Float3 out = value;
-        $if(shader_data.object != svm::object_none) {
+        $if(shader_data.object != shaders::object_none) {
             out = apply_w2o_rows(_w2o_r0, _w2o_r1, _w2o_r2, value);
         };
         return out;
     }
 
-    [[nodiscard]] svm::Dual3 object_inverse_position_transform_if_object_derivative(
-        const svm::ShaderData &shader_data,
-        const svm::Dual3 &value) const noexcept override {
-        svm::Dual3 out = value;
-        $if(shader_data.object != svm::object_none) {
+    [[nodiscard]] shaders::Dual3 object_inverse_position_transform_if_object_derivative(
+        const shaders::ShaderData &shader_data,
+        const shaders::Dual3 &value) const noexcept override {
+        shaders::Dual3 out = value;
+        $if(shader_data.object != shaders::object_none) {
             out.val = apply_w2o_rows(_w2o_r0, _w2o_r1, _w2o_r2, value.val);
             out.dx = make_float3(
                 dot(_w2o_r0.xyz(), value.dx), dot(_w2o_r1.xyz(), value.dx),
@@ -161,7 +160,7 @@ class MajorantCellKernelGlobals final
     }
 
     [[nodiscard]] Float3 object_inverse_position_transform(
-        const svm::ShaderData &shader_data,
+        const shaders::ShaderData &shader_data,
         Expr<luisa::float3> value) const noexcept override {
         static_cast<void>(shader_data);
         return apply_w2o_rows(_w2o_r0, _w2o_r1, _w2o_r2, value);
@@ -169,7 +168,7 @@ class MajorantCellKernelGlobals final
 
     [[nodiscard]] std::optional<Float> object_volume_density(
         Expr<std::uint32_t> object) const noexcept override {
-        return select(1.0f, _volume_density, object != svm::object_none);
+        return select(1.0f, _volume_density, object != shaders::object_none);
     }
 };
 
@@ -389,13 +388,13 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
     const auto sample_minimum = cell_minimum - padding;
     const auto sample_size = cell_size + 2.0f * padding;
 
-    const Bool has_object = entry.object != svm::object_none;
+    const Bool has_object = entry.object != shaders::object_none;
     const auto obj = scene->shader_runtime->objects->object_buffer->read(
         select(0u, entry.object, has_object));
     UInt shader_flags = def(0u);
     $if(entry.shader != ~0u) {
         shader_flags = (*scene->shader_runtime->kernel_shader_buffer)
-                           ->read(entry.shader & svm::shader_mask)
+                           ->read(entry.shader & shaders::shader_mask)
                            .flags.cast<unsigned>();
     };
     UInt object_flags = def(0u);
@@ -425,7 +424,7 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
     };
 
     const auto unpack = [](Var<abi::PackedTransform> t) noexcept {
-        return svm::detail::transform_from_rows(
+        return shaders::detail::transform_from_rows(
             make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
             make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
             make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
@@ -476,18 +475,18 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
         make_float4(obj.itfm.z.x, obj.itfm.z.y, obj.itfm.z.z, obj.itfm.z.w),
         obj.volume_density};
 
-    const svm::PathState state{svm::path_ray_visibility_camera, 0u};
-    const svm::TransformState transforms{
+    const shaders::PathState state{shaders::path_ray_visibility_camera, 0u};
+    const shaders::TransformState transforms{
         parameters.camera_transform, parameters.camera_inverse_transform,
         object_to_world, world_to_object};
     const auto usage =
         scene->shader_runtime->compilation.table.usage_for(abi::SHADER_TYPE_VOLUME);
     const auto strategy = svm_compilation_policy(scene->device).strategy;
 
-    svm::ClosurePool closures{0u};
+    shaders::ClosurePool closures{0u};
     auto sd = setup_cycles_svm_volume_shader_data(
         sample_minimum, make_float3(0.0f), 0.0f, 0.5f, entry.object, &closures);
-    sd.flag = svm::shader_data_is_volume_shader_eval;
+    sd.flag = shaders::shader_data_is_volume_shader_eval;
     sd.lcg_state = platform::lookup3::hash(cell_index ^ 0x15b4f88du, 0u, 0u);
 
     Float minimum = std::numeric_limits<float>::max();
@@ -523,8 +522,8 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
                         .shader_type = abi::SHADER_TYPE_VOLUME,
                         .kernel_features = scene->shader_runtime->kernel_features,
                         .node_feature_mask =
-                            svm::kernel_feature_node_mask_volume &
-                            ~svm::kernel_feature_node_light_path,
+                            shaders::kernel_feature_node_mask_volume &
+                            ~shaders::kernel_feature_node_light_path,
                         .node_types_used = usage.node_types_used,
                         .transform_state = transforms,
                         .shader_data = sd,
@@ -1229,14 +1228,14 @@ VolumeMajorantScenePlan VolumeMajorantSceneComponent::plan(
         return result;
     }
     std::map<scene::MaterialId, VolumeMajorantSceneMaterial> materials;
-    const auto &shaders = scene->shader_runtime->compilation.kernel_shaders;
+    const auto &kernel_shaders = scene->shader_runtime->compilation.kernel_shaders;
     for (const auto &[id, binding] : scene->material_bindings) {
         const auto index = binding.cycles_shader_index;
-        if (index >= shaders.size()) {
+        if (index >= kernel_shaders.size()) {
             result.diagnostic = "volume majorant material has no native shader identity";
             return result;
         }
-        const auto flags = shaders[index].flags;
+        const auto flags = kernel_shaders[index].flags;
         materials.emplace(id, VolumeMajorantSceneMaterial{
             .surface_tag = binding.surface_tag,
             .parameter_block = binding.parameter_block,

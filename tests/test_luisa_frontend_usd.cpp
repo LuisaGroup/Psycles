@@ -129,7 +129,7 @@ def Xform "World"
 } // namespace
 
 int main(int argc, char **argv) {
-    using namespace usd_frontend_test;
+    using namespace psycles::test_support::usd_import;
     const std::string backend = argc > 1 ? argv[1] : "fallback";
 
     UsdSceneSession usd;
@@ -407,7 +407,7 @@ def Xform "Root" {
             {
                 // A non-black base feeds the importance table. The stored
                 // tail has distinct values that cannot be regenerated.
-                const psycles::tests::NativeExrFixture env{true, true};
+                const psycles::test_support::NativeExrFixture env{true, true};
                 const auto entry = tmp_dir / "unlimited_dome.usda";
                 std::ofstream{entry} << "#usda 1.0\ndef Camera \"Eye\" {}\n"
                     << "def DomeLight \"Sky\" {\n    asset inputs:texture:file = @"

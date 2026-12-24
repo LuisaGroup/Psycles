@@ -11,7 +11,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::test_support;
 namespace abi = psycles::compiler::svm;
-namespace svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 void require(bool condition, const char *message) {
   if (!condition) {
@@ -79,13 +79,13 @@ void run(Device &device) {
                                abi::SHADER_TYPE_VOLUME,
                                abi::SHADER_TYPE_DISPLACEMENT};
   constexpr std::array masks{
-      svm::kernel_feature_node_mask_surface,
-      svm::kernel_feature_node_emission | svm::kernel_feature_node_volume |
-          svm::kernel_feature_node_voronoi_extra |
-          svm::kernel_feature_node_light_path | svm::kernel_feature_node_portal,
-      svm::kernel_feature_node_voronoi_extra | svm::kernel_feature_node_bump |
-          svm::kernel_feature_node_bump_state |
-          svm::kernel_feature_node_portal};
+      shaders::kernel_feature_node_mask_surface,
+      shaders::kernel_feature_node_emission | shaders::kernel_feature_node_volume |
+          shaders::kernel_feature_node_voronoi_extra |
+          shaders::kernel_feature_node_light_path | shaders::kernel_feature_node_portal,
+      shaders::kernel_feature_node_voronoi_extra | shaders::kernel_feature_node_bump |
+          shaders::kernel_feature_node_bump_state |
+          shaders::kernel_feature_node_portal};
   constexpr std::array end_offsets{50u, 51u, 52u};
   std::array<bool, abi::NODE_NUM> used{};
   for (const auto node :
@@ -102,7 +102,7 @@ void run(Device &device) {
           const auto i = dispatch_x();
           const auto direction = inputs.read(i).xyz();
           const auto identity = make_float4x4(1.0f);
-          svm::ShaderData sd{direction,
+          shaders::ShaderData sd{direction,
                              make_float3(0, 0, 1),
                              make_float3(0, 0, 1),
                              -direction,
@@ -113,7 +113,7 @@ void run(Device &device) {
                              ~0u,
                              0.0f,
                              0.0f,
-                             svm::object_none,
+                             shaders::object_none,
                              0.0f,
                              1.0f,
                              0.0f,
@@ -127,12 +127,12 @@ void run(Device &device) {
                              identity,
                              identity};
           sd.closure_emission_background = make_float3(-1.0f, -2.0f, -3.0f);
-          const svm::TransformState transforms{identity, identity, identity,
+          const shaders::TransformState transforms{identity, identity, identity,
                                                identity};
-          const svm::PathState path{svm::path_ray_visibility_camera, 0u};
+          const shaders::PathState path{shaders::path_ray_visibility_camera, 0u};
           const SkyGlobals kg;
-          svm::EvaluationResult status;
-          svm::eval_nodes(kg, source, domains[domain], 0u, masks[domain], used,
+          shaders::EvaluationResult status;
+          shaders::eval_nodes(kg, source, domains[domain], 0u, masks[domain], used,
                           transforms, sd, path, status);
           out.write(i, make_float4(sd.closure_emission_background, 1.0f));
           meta.write(
@@ -150,7 +150,7 @@ void run(Device &device) {
       for (auto i = 0u; i < count; ++i) {
         const auto e = expected[model][i][domain];
         require(states[i].x == e.flag &&
-                    states[i].y == unsigned(svm::EvaluationStatus::ended) &&
+                    states[i].y == unsigned(shaders::EvaluationStatus::ended) &&
                     states[i].z == end_offsets[domain],
                 "analytic sky flag/status/PC differs from Cycles");
           for (auto c = 0u; c < 3u; ++c) {

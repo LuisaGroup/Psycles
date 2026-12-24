@@ -23,8 +23,6 @@
 namespace psycles::render::detail {
 
 using namespace luisa::compute;
-namespace svm = shaders;
-namespace svm_detail = svm::detail;
 namespace abi = compiler::svm;
 
 namespace {
@@ -104,14 +102,14 @@ CausticsSpectralContext::CausticsSpectralContext(
                 vt_miss_page_in,
                 nullptr,
                 spectral ? eval.spectrum.get() : nullptr},
-      caster_closure_types{svm_detail::closure_types_for_kernel_features(
+      caster_closure_types{shaders::detail::closure_types_for_kernel_features(
           eval.scene->shader_runtime->kernel_features)},
       caster_pool_opts{
           closure_pool_options_for_kg(kg_caster, spectral ? spec_dim : 0u)},
       closure_cap{std::clamp<std::size_t>(
           std::max<std::size_t>(
               eval.scene->shader_runtime->compilation.max_surface_closures, 2u),
-          2u, svm::maximum_closure_capacity)} {}
+          2u, shaders::maximum_closure_capacity)} {}
 
 Callable<MnInv2x2(luisa::float4)> invert_2x2_callable() noexcept {
   return platform::record_once([]() noexcept {
@@ -420,7 +418,7 @@ void solve_block_tridiagonal(
   };
 }
 
-svm::ClosurePool::Options closure_pool_options_for_kg(
+shaders::ClosurePool::Options closure_pool_options_for_kg(
     const PathCyclesSvmKernelGlobals &kg, std::uint32_t spectral_dim) noexcept {
   const auto usage = kg.closure_usage();
   return {.may_have_thin_film = kg.may_have_thin_film(),
@@ -438,9 +436,9 @@ svm::ClosurePool::Options closure_pool_options_for_kg(
 void evaluate_masked_svm(
     const std::shared_ptr<LuisaSceneData> &scene,
     const PathCyclesSvmKernelGlobals &kg,
-    const svm::TransformState &transforms,
-    svm::ShaderData &sd,
-    const svm::PathState &path_state,
+    const shaders::TransformState &transforms,
+    shaders::ShaderData &sd,
+    const shaders::PathState &path_state,
     std::span<const std::uint8_t> shader_mask) noexcept {
   const auto usage = shader_mask.empty()
                          ? cycles_svm_domain_entry_usage(
@@ -448,7 +446,7 @@ void evaluate_masked_svm(
                          : cycles_svm_masked_entry_usage(*scene, shader_mask);
   const auto svm_policy = svm_compilation_policy(scene->device);
   if (sd.closure != nullptr) {
-    svm_detail::surface_shader_initialize_closures(
+    shaders::detail::surface_shader_initialize_closures(
         *sd.closure, path_state.visibility, path_state.flag);
   }
   compiler::lowering::translate_svm_nodes_assume_valid(
@@ -460,7 +458,7 @@ void evaluate_masked_svm(
               .words = *scene->shader_runtime->word_buffer,
               .shader_type = abi::SHADER_TYPE_SURFACE,
               .kernel_features = scene->shader_runtime->kernel_features,
-              .node_feature_mask = svm::kernel_feature_node_mask_surface_shadow,
+              .node_feature_mask = shaders::kernel_feature_node_mask_surface_shadow,
               .node_types_used = usage.node_types_used,
               .transform_state = transforms,
               .shader_data = sd,
@@ -482,9 +480,9 @@ void evaluate_caster_surface_svm(
     const MnTraceHit &hit,
     const Var<luisa::compute::Ray> &ray,
     const CasterSvmCallback &on_evaluated, bool light_path) noexcept {
-  svm::ClosurePool closures{ctx.closure_cap, ctx.caster_pool_opts};
-  svm::TriangleVertices vertices{};
-  svm::TriangleNormals normals{};
+  shaders::ClosurePool closures{ctx.closure_cap, ctx.caster_pool_opts};
+  shaders::TriangleVertices vertices{};
+  shaders::TriangleNormals normals{};
   Var<InstanceGpu> inst_gpu{};
   const auto lcg = platform::lookup3::hash(
       task.rng_hash ^ 0x6c8e9cf5u, task.rng_offset, task.sample_index);
@@ -498,9 +496,9 @@ void evaluate_caster_surface_svm(
     sd.spectrum = eval.spectrum.get();
     sd.wavelengths = *ctx.swl;
   }
-  const svm::PathState state{
+  const shaders::PathState state{
         light_path ? UInt{task.path_visibility} :
-            UInt{svm::path_ray_visibility_diffuse | svm::path_ray_visibility_transmit},
+            UInt{shaders::path_ray_visibility_diffuse | shaders::path_ray_visibility_transmit},
       0u,
       task.path_depth + (light_path ? 0u : 1u),
       task.transparent_depth,
@@ -514,10 +512,10 @@ void evaluate_caster_surface_svm(
 }
 
 void build_caster_geometry_frame(
-    const svm::ShaderData &sd,
-    const svm::TransformState &transforms,
-    const svm::TriangleVertices &vertices,
-    const svm::TriangleNormals &normals,
+    const shaders::ShaderData &sd,
+    const shaders::TransformState &transforms,
+    const shaders::TriangleVertices &vertices,
+    const shaders::TriangleNormals &normals,
     Bool backfacing,
     CasterVertexVar &v) noexcept {
   const auto transform_applied =
@@ -550,7 +548,7 @@ void build_caster_geometry_frame(
   v.bary = make_float2(sd.u, sd.v);
   v.backfacing = backfacing;
 
-  const auto smooth = (sd.shader & svm::shader_smooth_normal) != 0u;
+  const auto smooth = (sd.shader & shaders::shader_smooth_normal) != 0u;
   $if(smooth) {
     auto wn0 = normals.n0;
     auto wn1 = normals.n1;
@@ -733,7 +731,7 @@ MnTraceHit trace_mnee_surface(
 
 SampledSpectrum eval_caster_transmission(
     const PathCyclesSvmKernelGlobals &kg,
-    const svm::ClosurePool &closures,
+    const shaders::ClosurePool &closures,
     Expr<std::uint32_t> closure_idx,
     Expr<std::uint32_t> shader_id,
     Expr<float> cos_i,
@@ -745,7 +743,7 @@ SampledSpectrum eval_caster_transmission(
   const auto common = microfacet.common;
   const auto is_fresnel_glass =
       microfacet.param.fresnel_type !=
-      static_cast<std::uint32_t>(svm::MicrofacetFresnel::none);
+      static_cast<std::uint32_t>(shaders::MicrofacetFresnel::none);
 
   if (spectrum != nullptr && spectrum->is_spectral() && swl != nullptr) {
     const SampledSpectrum rgb_up =
@@ -765,7 +763,7 @@ SampledSpectrum eval_caster_transmission(
           kg.has_dispersive_materials()
               ? spectrum->lane_iors(adjusted_ior, abbe, swl->lambdas)
               : spectrum->constant(adjusted_ior);
-      const auto fresnel_res = svm_detail::microfacet_fresnel_spectral(
+      const auto fresnel_res = shaders::detail::microfacet_fresnel_spectral(
           kg, microfacet, cos_i, eta_spec, *spectrum, *swl, is_disp, true);
       transmittance = fresnel_res.transmittance;
     };
@@ -775,14 +773,14 @@ SampledSpectrum eval_caster_transmission(
   Float3 transmittance = make_float3(1.0f);
   $if(is_fresnel_glass) {
     const auto fresnel_res =
-        svm_detail::microfacet_fresnel(kg, microfacet, cos_i, true);
+        shaders::detail::microfacet_fresnel(kg, microfacet, cos_i, true);
     transmittance = fresnel_res.transmittance;
   };
   return SampledSpectrum::from_vec3(common.weight * transmittance);
 }
 
 SelectedRefractiveClosure
-select_refractive_closure(const svm::ClosurePool &closures) noexcept {
+select_refractive_closure(const shaders::ClosurePool &closures) noexcept {
   SelectedRefractiveClosure out{};
   Float best_weight = -1.0f;
   UInt i = 0u;
@@ -824,7 +822,7 @@ SmsTangentFrame smooth_sms_tangent_frame(
 
 SmsClosureSelection select_sms_closures(
     const PathCyclesSvmKernelGlobals &kg,
-    const svm::ClosurePool &closures,
+    const shaders::ClosurePool &closures,
     Expr<float> cos_wi_macro) noexcept {
   SmsClosureSelection out{};
   Float best_refl_w = -1.0f;
@@ -845,7 +843,7 @@ SmsClosureSelection select_sms_closures(
       $if(is_refl_cl & rough_ok & (common.sample_weight > best_refl_w)) {
         Float fresnel_approx = 1.0f;
         $if(is_glass_cl) {
-          const auto fr = svm_detail::microfacet_fresnel(
+          const auto fr = shaders::detail::microfacet_fresnel(
               kg, m, max(cos_wi_macro, 1.0e-4f), true);
           const auto r_l = (fr.reflectance.x + fr.reflectance.y + fr.reflectance.z) *
                            (1.0f / 3.0f);
@@ -904,7 +902,7 @@ Float2 sample_sms_h_offset(Expr<float> alpha2,
 
 SampledSpectrum eval_sms_caster_weight(
     const PathCyclesSvmKernelGlobals &kg,
-    const svm::ClosurePool &closures,
+    const shaders::ClosurePool &closures,
     Expr<std::uint32_t> closure_idx,
     Expr<std::uint32_t> shader_id,
     Expr<bool> is_reflection,
@@ -925,7 +923,7 @@ SampledSpectrum eval_sms_caster_weight(
       shaders::closure::is_beckmann_microfacet(common.type);
   const auto is_fresnel =
       microfacet.param.fresnel_type !=
-      static_cast<std::uint32_t>(svm::MicrofacetFresnel::none);
+      static_cast<std::uint32_t>(shaders::MicrofacetFresnel::none);
 
   Float glossy_factor = 1.0f;
   $if(sol_alpha2 > shaders::closure::microfacet_singular_alpha_product) {
@@ -966,7 +964,7 @@ SampledSpectrum eval_sms_caster_weight(
           kg.has_dispersive_materials()
               ? spectrum->lane_iors(adjusted_ior, abbe, swl->lambdas)
               : spectrum->constant(adjusted_ior);
-      const auto fresnel_res = svm_detail::microfacet_fresnel_spectral(
+      const auto fresnel_res = shaders::detail::microfacet_fresnel_spectral(
           kg, microfacet, max(cos_ih, 0.0f), eta_spec, *spectrum, *swl,
           is_disp, true);
       fresnel_val = spec_select(fresnel_res.transmittance,
@@ -977,7 +975,7 @@ SampledSpectrum eval_sms_caster_weight(
 
   Float3 fresnel_val = make_float3(1.0f);
   $if(is_fresnel) {
-    const auto fresnel_res = svm_detail::microfacet_fresnel(
+    const auto fresnel_res = shaders::detail::microfacet_fresnel(
         kg, microfacet, max(cos_ih, 0.0f), true);
     fresnel_val = select(fresnel_res.transmittance, fresnel_res.reflectance,
                          is_reflection);
@@ -1466,7 +1464,7 @@ Bool evaluate_receiver_radiance(
         ctx.spectral ? eval.spectrum.get() : nullptr};
     const auto recv_pool_opts = closure_pool_options_for_kg(
         kg_recv, ctx.spectral ? ctx.spec_dim : 0u);
-    svm::ClosurePool recv_closures{ctx.closure_cap, recv_pool_opts};
+    shaders::ClosurePool recv_closures{ctx.closure_cap, recv_pool_opts};
     const auto recv_cam_ray =
         make_ray(task.receiver_p + task.receiver_wi, -task.receiver_wi, 0.0f, 2.0f);
     const auto recv_lcg = platform::lookup3::hash(
@@ -1481,7 +1479,7 @@ Bool evaluate_receiver_radiance(
       sd_recv.spectrum = eval.spectrum.get();
       sd_recv.wavelengths = *ctx.swl;
     }
-    const svm::PathState recv_state{
+    const shaders::PathState recv_state{
         task.path_visibility,
         0u,
         task.path_depth,
@@ -1492,7 +1490,7 @@ Bool evaluate_receiver_radiance(
         task.portal_depth};
     evaluate_masked_svm(eval.scene, kg_recv, recv_setup.transforms, sd_recv,
                         recv_state, eval.scene->caustics_receiver_shader_mask);
-    const auto bsdf_eval = svm_detail::surface_shader_bsdf_eval(
+    const auto bsdf_eval = shaders::detail::surface_shader_bsdf_eval(
         kg_recv, sd_recv, wo_receiver, task.light_shader_flags,
         ctx.caster_closure_types);
 

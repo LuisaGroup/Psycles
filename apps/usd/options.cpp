@@ -672,7 +672,7 @@ void print_usage(const char *argv0) {
         } else if (a == "--integrator") {
             const auto v = next_val(a);
             if (!v || v->empty()) return false;
-            args.integrator_config.plugin_name = psycles::bridge::integrator_id(*v);
+            args.integrator_config.plugin_name = psycles::adapter::integrator_id(*v);
         } else if (a == "--nrc-cache") {
             args.integrator_config.use_nrc = true;
         } else if (a == "--nrc-lr") {

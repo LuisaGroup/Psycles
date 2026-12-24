@@ -1,6 +1,6 @@
 #include "vt_cache_fixture.h"
 
-namespace vt_cache_test {
+namespace psycles::test_support::vt_cache {
 
 void test_victim_selection() {
   // Crossing the guaranteed admission floor requires priorities, even by
@@ -1493,10 +1493,10 @@ void test_tiered_host_cache(Device &device, Stream &stream) {
   std::cout << "[PASS] tiered host eviction, coarse hits and bit-exact fine reload\n";
 }
 
-} // namespace vt_cache_test
+} // namespace psycles::test_support::vt_cache
 
 int main(int argc, char **argv) {
-  using namespace vt_cache_test;
+  using namespace psycles::test_support::vt_cache;
   if (const int rc = psycles::render::detail::vt_cache_bench::run_if_requested(argc, argv); rc >= 0) { return rc; }
   try {
     if (argc > 2 && std::string_view{argv[2]} == "bench_disk") {

@@ -1,6 +1,6 @@
 #include "vt_cache_fixture.h"
 
-namespace vt_cache_test {
+namespace psycles::test_support::vt_cache {
 
 [[nodiscard]] std::int32_t ref_wrap_index(
     std::int32_t coord,
@@ -995,4 +995,4 @@ void test_path_only_2d_disk_streaming(Device &device) {
   }
 }
 
-} // namespace vt_cache_test
+} // namespace psycles::test_support::vt_cache

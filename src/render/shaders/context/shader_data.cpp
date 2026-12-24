@@ -7,11 +7,9 @@
 
 namespace psycles::render::detail {
 using namespace luisa::compute;
-namespace svm = shaders;
 namespace abi = compiler::svm;
-namespace sd_detail = svm::detail;
 
-void cycles_svm_shader_setup_backfacing(svm::ShaderData &sd) noexcept {
+void cycles_svm_shader_setup_backfacing(shaders::ShaderData &sd) noexcept {
   $if(dot(sd.Ng, sd.wi) < 0.0f) {
     sd.flag |= static_cast<unsigned>(abi::SD_BACKFACING);
     sd.N = -sd.N;
@@ -23,8 +21,8 @@ void cycles_svm_shader_setup_backfacing(svm::ShaderData &sd) noexcept {
 
 // Cycles differential_dudv_compact, including its stable-axis selection and
 // exact zero-determinant branch. There is no application epsilon clamp.
-void cycles_svm_shader_setup_dudv(svm::ShaderData &sd) noexcept {
-  auto dP = sd_detail::differential_from_compact(sd.Ng, sd.dP);
+void cycles_svm_shader_setup_dudv(shaders::ShaderData &sd) noexcept {
+  auto dP = shaders::detail::differential_from_compact(sd.Ng, sd.dP);
   auto dPdu = def(sd.dPdu);
   auto dPdv = def(sd.dPdv);
   const auto n = abs(sd.Ng);
@@ -48,13 +46,13 @@ void cycles_svm_shader_setup_dudv(svm::ShaderData &sd) noexcept {
   sd.dv.dy = (dP.dy.y * dPdu.x - dP.dy.x * dPdu.y) * determinant;
 }
 
-void cycles_svm_triangle_shader_setup(const svm::KernelGlobals &kg,
-                                      const svm::TransformState &transforms,
-                                      const svm::TriangleVertices &vertices,
-                                      svm::ShaderData &sd,
-                                      svm::TriangleNormals *out_normals) noexcept {
+void cycles_svm_triangle_shader_setup(const shaders::KernelGlobals &kg,
+                                      const shaders::TransformState &transforms,
+                                      const shaders::TriangleVertices &vertices,
+                                      shaders::ShaderData &sd,
+                                      shaders::TriangleNormals *out_normals) noexcept {
   const auto transform_applied =
-      (sd.object_flag & svm::shader_data_object_transform_applied) != 0u;
+      (sd.object_flag & shaders::shader_data_object_transform_applied) != 0u;
   sd.dPdu = vertices.v1 - vertices.v0;
   sd.dPdv = vertices.v2 - vertices.v0;
   sd.P = vertices.v0 + sd.u * sd.dPdu + sd.v * sd.dPdv;
@@ -69,8 +67,8 @@ void cycles_svm_triangle_shader_setup(const svm::KernelGlobals &kg,
                                              cross(sd.dPdv, sd.dPdu),
                                              negative_scale_applied));
   sd.N = sd.Ng;
-  $if((sd.shader & svm::shader_smooth_normal) != 0u) {
-    const auto normals = sd_detail::triangle_normals(kg, sd);
+  $if((sd.shader & shaders::shader_smooth_normal) != 0u) {
+    const auto normals = shaders::detail::triangle_normals(kg, sd);
     if (out_normals != nullptr) {
       *out_normals = normals;
     }
@@ -80,10 +78,10 @@ void cycles_svm_triangle_shader_setup(const svm::KernelGlobals &kg,
     sd.N = select(smooth, sd.Ng, all(smooth == 0.0f));
   };
   $if(!transform_applied) {
-    sd_detail::object_normal_transform(sd.N, transforms, sd, false);
-    sd_detail::object_normal_transform(sd.Ng, transforms, sd, false);
-    sd_detail::object_dir_transform(sd.dPdu, transforms, sd, false);
-    sd_detail::object_dir_transform(sd.dPdv, transforms, sd, false);
+    shaders::detail::object_normal_transform(sd.N, transforms, sd, false);
+    shaders::detail::object_normal_transform(sd.Ng, transforms, sd, false);
+    shaders::detail::object_dir_transform(sd.dPdu, transforms, sd, false);
+    shaders::detail::object_dir_transform(sd.dPdv, transforms, sd, false);
   };
   // A centroid decision alone is insufficient for varying normals and
   // nonuniform scales. Test the interpolated shading normal in world space

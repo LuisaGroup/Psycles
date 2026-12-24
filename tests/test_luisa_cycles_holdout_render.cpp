@@ -11,7 +11,7 @@
 
 namespace f = psycles::test_support::holdout;
 namespace scene = psycles::scene;
-namespace backend = psycles::render;
+namespace render = psycles::render;
 using scene::PassKind;
 constexpr std::array passes{PassKind::combined, PassKind::normal, PassKind::albedo,
     PassKind::glossy_color, PassKind::transmission_color, PassKind::diffuse_direct,
@@ -19,11 +19,11 @@ constexpr std::array passes{PassKind::combined, PassKind::normal, PassKind::albe
     PassKind::transmission_direct, PassKind::transmission_indirect, PassKind::emission,
     PassKind::environment, PassKind::volume_direct, PassKind::volume_indirect};
 
-bool render(luisa::compute::Device &device, std::string_view name,
+bool render_case(luisa::compute::Device &device, std::string_view name,
             const scene::CompiledScene &compiled,
             const psycles::adapter::blender::BlenderSceneImport &imported,
-            backend::LuisaPathScheduler scheduler) {
-  backend::LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()},
+            render::LuisaPathScheduler scheduler) {
+  render::LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()},
       {.scheduler = scheduler, .wavefront_frame_capacity = 64u}};
   scene::RenderSettings settings{
       .full_extent = {16u, 16u}, .seed = imported.seed,
@@ -66,7 +66,7 @@ bool render(luisa::compute::Device &device, std::string_view name,
   }
   std::string extra;
   f::require(!(oracle >> extra) && oracle.eof(), "extra original film rows");
-  std::cout << name << " scheduler=" << backend::luisa_path_scheduler_name(scheduler)
+  std::cout << name << " scheduler=" << render::luisa_path_scheduler_name(scheduler)
             << " original film lanes=11776 mismatches=" << mismatches << '\n';
   return mismatches == 0u;
 }
@@ -79,9 +79,9 @@ int main(int argc, char **argv) {
 #endif
   luisa::compute::Context context{argv[0]};
   auto device = context.create_device(argc > 1 ? argv[1] : "hip");
-  backend::LuisaPathTracerOptions opts;
+  render::LuisaPathTracerOptions opts;
   opts.tuning.disable_shader_cache = true;
-  backend::LuisaPathTracerBackend compiler{
+  render::LuisaPathTracerBackend compiler{
       luisa::compute::Device{device.impl_shared()}, std::move(opts)};
   bool passed = true;
   for (const auto name : f::cases) {
@@ -93,9 +93,9 @@ int main(int argc, char **argv) {
       const auto compiled = compiler.compile_scene(*imported.scene);
       for (const auto &d : compiled.diagnostics) { std::cerr << d.message << '\n'; }
       f::require(compiled.ok(), "original holdout compilation failed");
-      for (const auto scheduler : {backend::LuisaPathScheduler::megakernel,
-                                   backend::LuisaPathScheduler::wavefront_staged}) {
-        passed = render(device, name, *compiled.scene, imported, scheduler) && passed;
+      for (const auto scheduler : {render::LuisaPathScheduler::megakernel,
+                                   render::LuisaPathScheduler::wavefront_staged}) {
+        passed = render_case(device, name, *compiled.scene, imported, scheduler) && passed;
       }
     } catch (const std::exception &error) {
       std::cerr << name << ": " << error.what() << '\n';

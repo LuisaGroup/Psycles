@@ -1,6 +1,6 @@
 #include "blender_import_fixture.h"
 
-namespace blender_import_test {
+namespace psycles::test_support::blender_import {
 
 void test_cycles_float_to_boolean_conversion() {
   TemporaryDirectory temporary;
@@ -541,4 +541,4 @@ void test_cycles_boolean_and_closure_conversions() {
   expect(int_shader.ok(), "integer conversion graph did not validate");
 }
 
-} // namespace blender_import_test
+} // namespace psycles::test_support::blender_import

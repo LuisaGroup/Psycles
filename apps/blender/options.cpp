@@ -599,7 +599,7 @@ int Command::parse(int argc, char **argv) {
                 return EXIT_FAILURE;
             }
             spectrum_override = psycles::scene::SpectrumConfig{
-                .plugin_name = std::string{psycles::bridge::spectrum_id(model)}};
+                .plugin_name = std::string{psycles::adapter::spectrum_id(model)}};
             continue;
         }
         if (arg.starts_with("--sampler")) {
@@ -649,7 +649,7 @@ int Command::parse(int argc, char **argv) {
                 std::cerr << "error: --integrator requires a non-empty value\n";
                 return EXIT_FAILURE;
             }
-            cfg.plugin_name = psycles::bridge::integrator_id(model);
+            cfg.plugin_name = psycles::adapter::integrator_id(model);
             cfg.use_nrc = integrator_override && integrator_override->use_nrc;
             integrator_override = std::move(cfg);
             continue;

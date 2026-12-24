@@ -8,13 +8,13 @@
 
 namespace psycles::test_support {
 
-namespace device_svm = render::shaders;
+namespace shaders = render::shaders;
 using namespace luisa::compute;
 
 // Neutral host/JIT service projection for focused SVM node tests. Individual
 // fixtures override only the Cycles KernelGlobals services whose observable
 // state belongs to the node family under test.
-class DefaultCyclesSvmKernelGlobals : public device_svm::KernelGlobals {
+class DefaultCyclesSvmKernelGlobals : public shaders::KernelGlobals {
 public:
   [[nodiscard]] Float cycles_bsdf_data(
       Expr<std::uint32_t>) const noexcept override {
@@ -23,14 +23,14 @@ public:
     return 0.0f;
   }
 
-  [[nodiscard]] device_svm::TriangleVertices triangle_vertices(
+  [[nodiscard]] shaders::TriangleVertices triangle_vertices(
       Expr<std::uint32_t>, Expr<std::uint32_t>) const noexcept override {
     return {.v0 = make_float3(0.0f),
             .v1 = make_float3(1.0f, 0.0f, 0.0f),
             .v2 = make_float3(0.0f, 1.0f, 0.0f)};
   }
 
-  [[nodiscard]] device_svm::TriangleVertices motion_triangle_vertices(
+  [[nodiscard]] shaders::TriangleVertices motion_triangle_vertices(
       Expr<std::uint32_t>, Expr<std::uint32_t>,
       Expr<float>) const noexcept override {
     return triangle_vertices(0u, 0u);
@@ -41,12 +41,12 @@ public:
   }
 
   [[nodiscard]] Float3 primitive_tangent(
-      const device_svm::ShaderData &) const noexcept override {
+      const shaders::ShaderData &) const noexcept override {
     return make_float3(1.0f, 0.0f, 0.0f);
   }
 
-  [[nodiscard]] device_svm::Dual3 primitive_tangent_derivative(
-      const device_svm::ShaderData &) const noexcept override {
+  [[nodiscard]] shaders::Dual3 primitive_tangent_derivative(
+      const shaders::ShaderData &) const noexcept override {
     return {.val = make_float3(1.0f, 0.0f, 0.0f),
             .dx = make_float3(0.0f),
             .dy = make_float3(0.0f)};
@@ -146,7 +146,7 @@ public:
   }
 
   [[nodiscard]] UInt camera_type() const noexcept override {
-    return device_svm::camera_perspective;
+    return shaders::camera_perspective;
   }
 
   [[nodiscard]] Float camera_width() const noexcept override {
@@ -158,7 +158,7 @@ public:
   }
 
   [[nodiscard]] Float3 camera_world_to_ndc(
-      const device_svm::ShaderData &,
+      const shaders::ShaderData &,
       Expr<luisa::float3> position) const noexcept override {
     return position;
   }
@@ -212,32 +212,32 @@ public:
   }
 
   [[nodiscard]] Float3 object_inverse_position_transform_if_object(
-      const device_svm::ShaderData &,
+      const shaders::ShaderData &,
       Expr<luisa::float3> value) const noexcept override {
     return value;
   }
 
-  [[nodiscard]] device_svm::Dual3
+  [[nodiscard]] shaders::Dual3
   object_inverse_position_transform_if_object_derivative(
-      const device_svm::ShaderData &,
-      const device_svm::Dual3 &value) const noexcept override {
+      const shaders::ShaderData &,
+      const shaders::Dual3 &value) const noexcept override {
     return value;
   }
 
   [[nodiscard]] Float3 object_inverse_position_transform(
-      const device_svm::ShaderData &,
+      const shaders::ShaderData &,
       Expr<luisa::float3> value) const noexcept override {
     return value;
   }
 
   [[nodiscard]] Float4 kernel_image_interp_with_udim(
-      device_svm::ShaderData &, Expr<std::int32_t>,
-      const device_svm::Dual2 &) const noexcept override {
+      shaders::ShaderData &, Expr<std::int32_t>,
+      const shaders::Dual2 &) const noexcept override {
     return make_float4(1.0f, 0.0f, 1.0f, 1.0f);
   }
 
   [[nodiscard]] Float4 kernel_image_interp_3d(
-      device_svm::ShaderData &, Expr<std::int32_t>,
+      shaders::ShaderData &, Expr<std::int32_t>,
       Expr<luisa::float3>, Expr<std::int32_t>,
       Expr<bool>) const noexcept override {
     return make_float4(0.0f);

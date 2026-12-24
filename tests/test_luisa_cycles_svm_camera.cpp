@@ -21,8 +21,8 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
-namespace svm_detail = psycles::render::shaders::detail;
+namespace shaders = psycles::render::shaders;
+namespace shader_detail = psycles::render::shaders::detail;
 
 constexpr auto case_count = std::uint32_t{5u};
 constexpr auto vector_offset = std::uint32_t{0u};
@@ -47,12 +47,12 @@ pack_offsets(std::uint32_t vector, std::uint32_t zdepth,
                                             BufferUInt cursors) noexcept {
     const UInt index = dispatch_x();
     $if(index < case_count) {
-      svm_detail::Stack stack{SVM_STACK_SIZE};
-      svm_detail::stack_store_float3(
+      shader_detail::Stack stack{SVM_STACK_SIZE};
+      shader_detail::stack_store_float3(
           stack, vector_offset,
           make_float3(sentinel_x, sentinel_y, sentinel_z));
-      svm_detail::stack_store_float(stack, zdepth_offset, sentinel_depth);
-      svm_detail::stack_store_float(stack, distance_offset, sentinel_distance);
+      shader_detail::stack_store_float(stack, zdepth_offset, sentinel_depth);
+      shader_detail::stack_store_float(stack, distance_offset, sentinel_distance);
 
       Float3 position = make_float3(1.0f, -2.0f, 6.0f);
       $if(index == 4u) { position = make_float3(-0.5f, 2.0f, 2.0f); };
@@ -62,13 +62,13 @@ pack_offsets(std::uint32_t vector, std::uint32_t zdepth,
                         make_float4(0.0f, -1.0f, 0.0f, 0.0f),
                         make_float4(0.0f, 0.0f, 0.5f, 0.0f),
                         make_float4(1.0f, 2.0f, -1.0f, 1.0f));
-      const device_svm::TransformState transforms{identity, world_to_camera,
+      const shaders::TransformState transforms{identity, world_to_camera,
                                                   identity, identity};
-      device_svm::ShaderData shader_data{position,
+      shaders::ShaderData shader_data{position,
                                          make_float3(0.0f, 0.0f, 1.0f),
                                          make_float3(0.0f, 0.0f, 1.0f),
                                          make_float3(0.0f, 0.0f, -1.0f),
-                                         device_svm::primitive_triangle,
+                                         shaders::primitive_triangle,
                                          0u,
                                          0u,
                                          0u,
@@ -91,13 +91,13 @@ pack_offsets(std::uint32_t vector, std::uint32_t zdepth,
 
       UInt cursor_offset = index;
       const UInt begin = cursor_offset;
-      svm_detail::Cursor cursor{words, cursor_offset};
-      svm_detail::node_camera(cursor, stack, transforms, shader_data);
+      shader_detail::Cursor cursor{words, cursor_offset};
+      shader_detail::node_camera(cursor, stack, transforms, shader_data);
       output.write(
           index * 2u,
-          make_float4(svm_detail::stack_load_float3(stack, vector_offset),
-                      svm_detail::stack_load_float(stack, zdepth_offset)));
-      output.write(index * 2u + 1u, make_float4(svm_detail::stack_load_float(
+          make_float4(shader_detail::stack_load_float3(stack, vector_offset),
+                      shader_detail::stack_load_float(stack, zdepth_offset)));
+      output.write(index * 2u + 1u, make_float4(shader_detail::stack_load_float(
                                                     stack, distance_offset),
                                                 0.0f, 0.0f, 0.0f));
       cursors.write(index, cursor_offset - begin);
@@ -232,13 +232,13 @@ interpreter_kernel(std::array<bool, NODE_NUM> node_types_used) {
                       make_float4(0.0f, -1.0f, 0.0f, 0.0f),
                       make_float4(0.0f, 0.0f, 0.5f, 0.0f),
                       make_float4(1.0f, 2.0f, -1.0f, 1.0f));
-    const device_svm::TransformState transforms{identity, world_to_camera,
+    const shaders::TransformState transforms{identity, world_to_camera,
                                                 identity, identity};
-    device_svm::ShaderData shader_data{make_float3(1.0f, -2.0f, 6.0f),
+    shaders::ShaderData shader_data{make_float3(1.0f, -2.0f, 6.0f),
                                        make_float3(0.0f, 0.0f, 1.0f),
                                        make_float3(0.0f, 0.0f, 1.0f),
                                        make_float3(0.0f, 0.0f, -1.0f),
-                                       device_svm::primitive_triangle,
+                                       shaders::primitive_triangle,
                                        0u,
                                        0u,
                                        0u,
@@ -258,12 +258,12 @@ interpreter_kernel(std::array<bool, NODE_NUM> node_types_used) {
                                        make_float3(0.0f, 1.0f, 0.0f),
                                        identity,
                                        identity};
-    const device_svm::PathState path_state{
-        device_svm::path_ray_visibility_camera, 0u};
+    const shaders::PathState path_state{
+        shaders::path_ray_visibility_camera, 0u};
     const psycles::test_support::DefaultCyclesSvmKernelGlobals kernel_globals;
-    device_svm::EvaluationResult result;
-    device_svm::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-                           device_svm::kernel_feature_node_emission,
+    shaders::EvaluationResult result;
+    shaders::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
+                           shaders::kernel_feature_node_emission,
                            node_types_used, transforms, shader_data, path_state,
                            result);
     output.write(0u, make_float4(shader_data.closure_emission_background,
@@ -328,7 +328,7 @@ interpreter_kernel(std::array<bool, NODE_NUM> node_types_used) {
   if (!is_near(actual.x, 3.0f / distance) || !is_near(actual.y, 4.0f / distance) ||
       !is_near(actual.z, 2.0f / distance) ||
       status !=
-          static_cast<std::uint32_t>(device_svm::EvaluationStatus::ended)) {
+          static_cast<std::uint32_t>(shaders::EvaluationStatus::ended)) {
     std::cerr << "Cycles Camera Data interpreter mismatch on " << backend
               << ": status=" << status << ", value=(" << actual.x << ", "
               << actual.y << ", " << actual.z << ")\n";

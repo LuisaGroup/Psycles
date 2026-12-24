@@ -398,7 +398,7 @@ inline constexpr std::array<TileSpec, kTiles> kTileSpecs{{
       c::RenderSettings settings{.full_extent = {kWidth, kHeight},
                                  .pixel_filter = c::PixelFilter::box,
                                  .filter_width = 1.0f};
-      settings.integrator.spectrum = psycles::bridge::spectrum_config(mode);
+      settings.integrator.spectrum = psycles::adapter::spectrum_config(mode);
       settings.integrator.max_bounces = 16;
       settings.integrator.diffuse_bounces = 16;
       settings.integrator.glossy_bounces = 16;

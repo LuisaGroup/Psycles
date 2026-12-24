@@ -29,7 +29,7 @@ using namespace luisa::compute;
 namespace compiler = psycles::compiler;
 namespace compiler_svm = psycles::compiler::svm;
 namespace scene = psycles::scene;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 namespace closure = psycles::render::shaders::closure;
 
 void require(bool condition, std::string_view message) {
@@ -102,18 +102,18 @@ scene::NodeId add_osl_node(scene::ShaderGraph &graph,
   return node;
 }
 
-[[nodiscard]] device_svm::ShaderData make_test_shader_data(
+[[nodiscard]] shaders::ShaderData make_test_shader_data(
     Expr<luisa::float3> P, Expr<luisa::float3> N, Expr<luisa::float3> wi,
     Expr<std::uint32_t> shader_flag, Expr<std::uint32_t> object_id,
     Expr<float> u, Expr<float> v, Expr<float> du_dx, Expr<float> du_dy,
     Expr<float> dv_dx, Expr<float> dv_dy, Expr<luisa::float3> dPdu,
-    Expr<luisa::float3> dPdv, device_svm::ClosurePool *pool) noexcept {
+    Expr<luisa::float3> dPdv, shaders::ClosurePool *pool) noexcept {
   const auto id = make_float4x4(1.0f);
   return {P,
           N,
           N,
           wi,
-          device_svm::primitive_triangle,
+          shaders::primitive_triangle,
           0u,
           shader_flag,
           0u,
@@ -167,7 +167,7 @@ public:
                     Expr<Buffer<luisa::uint3>> tris) noexcept
       : _maps{maps}, _float2s{float2s}, _float3s{float3s}, _tris{tris} {}
 
-  [[nodiscard]] device_svm::SurfaceAttributeSummary
+  [[nodiscard]] shaders::SurfaceAttributeSummary
   surface_attribute_summary() const noexcept override {
     return {.element_mask =
                 static_cast<std::uint32_t>(compiler_svm::ATTR_ELEMENT_CORNER |
@@ -291,14 +291,14 @@ end
       [&](BufferUInt words, BufferFloat4 out) noexcept {
         const psycles::test_support::DefaultCyclesSvmKernelGlobals kg;
         const auto id = make_float4x4(1.0f);
-        const device_svm::TransformState transforms{id, id, id, id};
-        device_svm::ClosurePool pool{4u};
+        const shaders::TransformState transforms{id, id, id, id};
+        shaders::ClosurePool pool{4u};
         auto sd = make_test_shader_data(
             make_float3(1.25f, -0.5f, 2.0f), make_float3(0.0f, 0.0f, 1.0f),
-            make_float3(0.0f, 0.0f, 1.0f), 0u, device_svm::object_none, 0.0f,
+            make_float3(0.0f, 0.0f, 1.0f), 0u, shaders::object_none, 0.0f,
             0.0f, 0.0f, 0.0f, 0.0f, 0.0f, make_float3(1.0f, 0.0f, 0.0f),
             make_float3(0.0f, 1.0f, 0.0f), &pool);
-        const device_svm::PathState path{device_svm::path_ray_visibility_camera,
+        const shaders::PathState path{shaders::path_ray_visibility_camera,
                                          0u};
         const psycles::compiler::lowering::SvmTranslationRequest req{
             .kernel_globals = kg,
@@ -306,7 +306,7 @@ end
             .words = words,
             .shader_type = compiler_svm::SHADER_TYPE_SURFACE,
             .kernel_features = compiled.kernel_features,
-            .node_feature_mask = device_svm::kernel_feature_node_mask_surface,
+            .node_feature_mask = shaders::kernel_feature_node_mask_surface,
             .node_types_used = usage.node_types_used,
             .transform_state = transforms,
             .shader_data = sd,
@@ -407,14 +407,14 @@ end
           BufferUInt4 out_u4) noexcept {
         const BsdfTableKernelGlobals kg{table};
         const auto id = make_float4x4(1.0f);
-        const device_svm::TransformState transforms{id, id, id, id};
-        device_svm::ClosurePool pool{8u};
+        const shaders::TransformState transforms{id, id, id, id};
+        shaders::ClosurePool pool{8u};
         auto sd = make_test_shader_data(
             make_float3(0.0f), make_float3(0.0f, 0.0f, 1.0f),
-            make_float3(0.0f, 0.0f, 1.0f), 0u, device_svm::object_none, 0.0f,
+            make_float3(0.0f, 0.0f, 1.0f), 0u, shaders::object_none, 0.0f,
             0.0f, 0.0f, 0.0f, 0.0f, 0.0f, make_float3(1.0f, 0.0f, 0.0f),
             make_float3(0.0f, 1.0f, 0.0f), &pool);
-        const device_svm::PathState path{device_svm::path_ray_visibility_camera,
+        const shaders::PathState path{shaders::path_ray_visibility_camera,
                                          0u};
         const psycles::compiler::lowering::SvmTranslationRequest req{
             .kernel_globals = kg,
@@ -422,7 +422,7 @@ end
             .words = words,
             .shader_type = compiler_svm::SHADER_TYPE_SURFACE,
             .kernel_features = compiled.kernel_features,
-            .node_feature_mask = device_svm::kernel_feature_node_mask_surface,
+            .node_feature_mask = shaders::kernel_feature_node_mask_surface,
             .node_types_used = usage.node_types_used,
             .transform_state = transforms,
             .shader_data = sd,
@@ -459,7 +459,7 @@ end
   require(hu4[0].w == closure::type_transparent,
           "slot 2 must be transparent");
   require(hu4[1].x ==
-              static_cast<std::uint32_t>(device_svm::MicrofacetFresnel::dielectric),
+              static_cast<std::uint32_t>(shaders::MicrofacetFresnel::dielectric),
           "microfacet must retain dielectric fresnel");
 
   require(near_f3(hf4[0].xyz(),
@@ -555,27 +555,27 @@ end
                                        0.0f, 0.0f, 1.0f, 0.0f,
                                        -5.0f, -20.0f, -30.0f, 1.0f);
         const auto id = make_float4x4(1.0f);
-        const device_svm::TransformState transforms{id, id, o2w, w2o};
+        const shaders::TransformState transforms{id, id, o2w, w2o};
         const Bool is_lane1 = lane == 1u;
         const UInt sd_flag =
-            select(0u, device_svm::shader_data_backfacing, is_lane1);
+            select(0u, shaders::shader_data_backfacing, is_lane1);
         const UInt vis =
-            select(device_svm::path_ray_visibility_camera,
-                   device_svm::path_ray_visibility_shadow, is_lane1);
-        device_svm::ClosurePool pool{4u};
+            select(shaders::path_ray_visibility_camera,
+                   shaders::path_ray_visibility_shadow, is_lane1);
+        shaders::ClosurePool pool{4u};
         auto sd = make_test_shader_data(
             make_float3(14.0f, 23.0f, 35.0f), make_float3(0.0f, 0.0f, 1.0f),
             make_float3(0.0f, 0.0f, 1.0f), sd_flag, 0u, 0.0f, 0.0f, 0.0f, 0.0f,
             0.0f, 0.0f, make_float3(1.0f, 0.0f, 0.0f),
             make_float3(0.0f, 1.0f, 0.0f), &pool);
-        const device_svm::PathState path{vis, 0u};
+        const shaders::PathState path{vis, 0u};
         const psycles::compiler::lowering::SvmTranslationRequest req{
             .kernel_globals = kg,
             .table = compiled.table,
             .words = words,
             .shader_type = compiler_svm::SHADER_TYPE_SURFACE,
             .kernel_features = compiled.kernel_features,
-            .node_feature_mask = device_svm::kernel_feature_node_mask_surface,
+            .node_feature_mask = shaders::kernel_feature_node_mask_surface,
             .node_types_used = usage.node_types_used,
             .transform_state = transforms,
             .shader_data = sd,
@@ -722,14 +722,14 @@ end
           BufferVar<luisa::uint3> b_tris, BufferFloat4 out) noexcept {
         const AttrKernelGlobals kg{b_maps, b_f2, b_f3, b_tris};
         const auto id = make_float4x4(1.0f);
-        const device_svm::TransformState transforms{id, id, id, id};
-        device_svm::ClosurePool pool{4u};
+        const shaders::TransformState transforms{id, id, id, id};
+        shaders::ClosurePool pool{4u};
         auto sd = make_test_shader_data(
             make_float3(0.0f), make_float3(0.0f, 0.0f, 1.0f),
             make_float3(0.0f, 0.0f, 1.0f), 0u, 0u, 0.25f, 0.5f, 0.0f, 0.0f,
             0.0f, 0.0f, make_float3(1.0f, 0.0f, 0.0f),
             make_float3(0.0f, 1.0f, 0.0f), &pool);
-        const device_svm::PathState path{device_svm::path_ray_visibility_camera,
+        const shaders::PathState path{shaders::path_ray_visibility_camera,
                                          0u};
         const psycles::compiler::lowering::SvmTranslationRequest req{
             .kernel_globals = kg,
@@ -737,7 +737,7 @@ end
             .words = words,
             .shader_type = compiler_svm::SHADER_TYPE_SURFACE,
             .kernel_features = compiled.kernel_features,
-            .node_feature_mask = device_svm::kernel_feature_node_mask_surface,
+            .node_feature_mask = shaders::kernel_feature_node_mask_surface,
             .node_types_used = usage.node_types_used,
             .transform_state = transforms,
             .shader_data = sd,
@@ -815,16 +815,16 @@ end
       [&](BufferUInt words, BufferFloat4 out) noexcept {
         const psycles::test_support::DefaultCyclesSvmKernelGlobals kg;
         const auto id = make_float4x4(1.0f);
-        const device_svm::TransformState transforms{id, id, id, id};
-        device_svm::ClosurePool pool{4u};
+        const shaders::TransformState transforms{id, id, id, id};
+        shaders::ClosurePool pool{4u};
         // dPdx = 0.5*(2,0,1) + 0.25*(0,3,-1) = (1.0, 0.75, 0.25)
         // dPdy = 0.25*(2,0,1) + 0.5*(0,3,-1) = (0.5, 1.5, -0.25)
         auto sd = make_test_shader_data(
             make_float3(1.0f, 2.0f, 3.0f), make_float3(0.0f, 0.0f, 1.0f),
-            make_float3(0.0f, 0.0f, 1.0f), 0u, device_svm::object_none, 0.0f,
+            make_float3(0.0f, 0.0f, 1.0f), 0u, shaders::object_none, 0.0f,
             0.0f, 0.5f, 0.25f, 0.25f, 0.5f, make_float3(2.0f, 0.0f, 1.0f),
             make_float3(0.0f, 3.0f, -1.0f), &pool);
-        const device_svm::PathState path{device_svm::path_ray_visibility_camera,
+        const shaders::PathState path{shaders::path_ray_visibility_camera,
                                          0u};
         const psycles::compiler::lowering::SvmTranslationRequest req{
             .kernel_globals = kg,
@@ -832,7 +832,7 @@ end
             .words = words,
             .shader_type = compiler_svm::SHADER_TYPE_SURFACE,
             .kernel_features = compiled.kernel_features,
-            .node_feature_mask = device_svm::kernel_feature_node_mask_surface,
+            .node_feature_mask = shaders::kernel_feature_node_mask_surface,
             .node_types_used = usage.node_types_used,
             .transform_state = transforms,
             .shader_data = sd,
@@ -924,14 +924,14 @@ end
       [&](BufferUInt words, BufferFloat4 out) noexcept {
         const psycles::test_support::DefaultCyclesSvmKernelGlobals kg;
         const auto id = make_float4x4(1.0f);
-        const device_svm::TransformState transforms{id, id, id, id};
-        device_svm::ClosurePool pool{4u};
+        const shaders::TransformState transforms{id, id, id, id};
+        shaders::ClosurePool pool{4u};
         auto sd = make_test_shader_data(
             make_float3(0.0f), make_float3(0.0f, 0.0f, 1.0f),
-            make_float3(0.0f, 0.0f, 1.0f), 0u, device_svm::object_none, 0.0f,
+            make_float3(0.0f, 0.0f, 1.0f), 0u, shaders::object_none, 0.0f,
             0.0f, 0.0f, 0.0f, 0.0f, 0.0f, make_float3(1.0f, 0.0f, 0.0f),
             make_float3(0.0f, 1.0f, 0.0f), &pool);
-        const device_svm::PathState path{device_svm::path_ray_visibility_camera,
+        const shaders::PathState path{shaders::path_ray_visibility_camera,
                                          0u};
         const psycles::compiler::lowering::SvmTranslationRequest req{
             .kernel_globals = kg,
@@ -939,7 +939,7 @@ end
             .words = words,
             .shader_type = compiler_svm::SHADER_TYPE_SURFACE,
             .kernel_features = compiled.kernel_features,
-            .node_feature_mask = device_svm::kernel_feature_node_mask_surface,
+            .node_feature_mask = shaders::kernel_feature_node_mask_surface,
             .node_types_used = usage.node_types_used,
             .transform_state = transforms,
             .shader_data = sd,

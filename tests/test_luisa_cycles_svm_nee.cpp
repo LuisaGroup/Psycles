@@ -21,7 +21,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::render::detail;
 namespace abi = psycles::compiler::svm;
-namespace svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 using psycles::test_support::light_emission_cases;
 constexpr auto case_count = static_cast<unsigned>(light_emission_cases.size());
 
@@ -59,9 +59,9 @@ bool run(const char *program, const char *backend) {
   runtime.compilation.table.peak_stack_usage = 1u;
   const auto image = psycles::test_support::make_light_emission_image();
   runtime.word_buffer = upload(device, stream, std::span{image});
-  std::array<abi::KernelShader, case_count> shaders{};
+  std::array<abi::KernelShader, case_count> kernel_shaders{};
   runtime.kernel_shader_buffer =
-      upload(device, stream, std::span<const abi::KernelShader>{shaders});
+      upload(device, stream, std::span<const abi::KernelShader>{kernel_shaders});
   abi::KernelObject object{};
   object.tfm = object.itfm = {{1.0f, 0.0f, 0.0f, 0.0f},
                               {0.0f, 1.0f, 0.0f, 0.0f},

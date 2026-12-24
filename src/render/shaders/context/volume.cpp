@@ -11,18 +11,17 @@
 #include <algorithm>
 
 namespace psycles::render::detail {
-namespace svm = shaders;
 namespace abi = compiler::svm;
 
-svm::ShaderData setup_cycles_svm_volume_shader_data(
+shaders::ShaderData setup_cycles_svm_volume_shader_data(
     Float3 origin, Float3 direction, Float minimum, Float time, UInt object,
-    svm::ClosurePool *closures) noexcept {
+    shaders::ClosurePool *closures) noexcept {
   const auto identity = make_float4x4(1.0f);
   const auto zero = make_float3(0.0f);
-  svm::ShaderData sd{
+  shaders::ShaderData sd{
       origin + direction * minimum, -direction, -direction, -direction,
       static_cast<unsigned>(abi::PRIMITIVE_VOLUME), ~0u, 0u, 0u,
-      svm::primitive_none, 0.0f, 0.0f, object, time, 0.0f, 0.0f, 0.0f,
+      shaders::primitive_none, 0.0f, 0.0f, object, time, 0.0f, 0.0f, 0.0f,
       0.0f, 0.0f, 0.0f, 0.0f, zero, zero, identity, identity, 0u, closures};
   sd.ray_P = origin;
   return sd;
@@ -31,18 +30,18 @@ svm::ShaderData setup_cycles_svm_volume_shader_data(
 Bool evaluate_cycles_svm_volume_entry(
     const std::shared_ptr<LuisaSceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
-    const VolumeStackEntry &entry, svm::ShaderData &sd,
-    const svm::PathState &state, bool shadow, std::uint32_t node_feature_mask) noexcept {
+    const VolumeStackEntry &entry, shaders::ShaderData &sd,
+    const shaders::PathState &state, bool shadow, std::uint32_t node_feature_mask) noexcept {
   const auto valid = entry.shader != ~0u;
   $if(valid) {
     sd.object = entry.object;
     sd.shader = entry.shader;
     sd.flag &= ~static_cast<unsigned>(abi::SD_SHADER_FLAGS);
     sd.flag |= (*scene->shader_runtime->kernel_shader_buffer)
-                   ->read(sd.shader & svm::shader_mask).flags.cast<unsigned>();
+                   ->read(sd.shader & shaders::shader_mask).flags.cast<unsigned>();
     sd.object_flag &= ~static_cast<unsigned>(abi::SD_OBJECT_FLAGS);
     Bool visible = true;
-    $if(sd.object != svm::object_none) {
+    $if(sd.object != shaders::object_none) {
       sd.object_flag |= scene->shader_runtime->objects->object_flag_buffer->read(sd.object);
       if (shadow) {
         const auto object = scene->shader_runtime->objects->read_object(sd.object);
@@ -52,10 +51,10 @@ Bool evaluate_cycles_svm_volume_entry(
     $if(visible) {
       const auto identity = make_float4x4(1.0f);
       luisa::compute::Float4x4 object_to_world = identity, world_to_object = identity;
-      $if(sd.object != svm::object_none) {
+      $if(sd.object != shaders::object_none) {
         const auto object = scene->shader_runtime->objects->read_object(sd.object);
         const auto unpack = [](Var<abi::PackedTransform> t) {
-          return svm::detail::transform_from_rows(
+          return shaders::detail::transform_from_rows(
               make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
               make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
               make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
@@ -77,7 +76,7 @@ Bool evaluate_cycles_svm_volume_entry(
           nullptr,
           nullptr,
           sd.spectral_active() ? sd.spectrum : nullptr};
-      const svm::TransformState transforms{
+      const shaders::TransformState transforms{
           parameters.camera_transform, parameters.camera_inverse_transform,
           object_to_world, world_to_object};
       const auto usage = scene->shader_runtime->compilation.table.usage_for(
@@ -109,15 +108,15 @@ Bool evaluate_cycles_svm_volume_entry(
 void evaluate_cycles_svm_volume_stack(
     const std::shared_ptr<LuisaSceneData> &scene,
     const Var<RenderKernelParameters> &parameters, const VolumeStack &stack,
-    svm::ShaderData &sd, const svm::PathState &state, bool shadow) noexcept {
+    shaders::ShaderData &sd, const shaders::PathState &state, bool shadow) noexcept {
   if (sd.closure != nullptr) {
     sd.closure->reset();
-    $if(((state.visibility & svm::path_ray_visibility_shadow) != 0u) |
-        ((state.flag & (svm::path_ray_terminate | svm::path_ray_emission)) != 0u)) {
+    $if(((state.visibility & shaders::path_ray_visibility_shadow) != 0u) |
+        ((state.flag & (shaders::path_ray_terminate | shaders::path_ray_emission)) != 0u)) {
       sd.closure->set_left(0u);
     };
   }
-  sd.flag = svm::shader_data_is_volume_shader_eval |
+  sd.flag = shaders::shader_data_is_volume_shader_eval |
             (sd.flag & static_cast<unsigned>(abi::SD_CACHE_MISS));
   sd.object_flag = 0u;
   if (sd.spectral_active()) {
@@ -145,15 +144,15 @@ void evaluate_cycles_svm_volume_stack(
   };
 }
 
-VolumeCoefficients cycles_svm_volume_coefficients(const svm::ShaderData &sd) noexcept {
+VolumeCoefficients cycles_svm_volume_coefficients(const shaders::ShaderData &sd) noexcept {
   const bool spectral =
       sd.spectral_active() && sd.spectral_extinction.has_value() &&
       sd.spectral_scatter.has_value() &&
       sd.spectral_emission_background.has_value();
   auto result = VolumeCoefficients::zero(spectral ? sd.spectrum : nullptr);
-  result.has_extinction = (sd.flag & svm::shader_data_extinction) != 0u;
-  result.has_emission = (sd.flag & svm::shader_data_emission) != 0u;
-  result.has_scatter = (sd.flag & svm::shader_data_scatter) != 0u;
+  result.has_extinction = (sd.flag & shaders::shader_data_extinction) != 0u;
+  result.has_emission = (sd.flag & shaders::shader_data_emission) != 0u;
+  result.has_scatter = (sd.flag & shaders::shader_data_scatter) != 0u;
   $if(result.has_extinction) {
     result.sigma_t = sd.closure_transparent_extinction;
     if (spectral) {
@@ -194,10 +193,10 @@ VolumeCoefficients cycles_svm_volume_coefficients(const svm::ShaderData &sd) noe
 Bool cycles_svm_volume_is_homogeneous(
     const std::shared_ptr<LuisaSceneData> &scene, const VolumeStackEntry &entry) noexcept {
   const auto flags = (*scene->shader_runtime->kernel_shader_buffer)
-      ->read(entry.shader & svm::shader_mask).flags.cast<unsigned>();
+      ->read(entry.shader & shaders::shader_mask).flags.cast<unsigned>();
   Bool homogeneous = (flags & static_cast<unsigned>(abi::SD_HETEROGENEOUS_VOLUME)) == 0u;
   $if(homogeneous & ((flags & static_cast<unsigned>(abi::SD_NEED_VOLUME_ATTRIBUTES)) != 0u) &
-      (entry.object != svm::object_none)) {
+      (entry.object != shaders::object_none)) {
     homogeneous = (scene->shader_runtime->objects->object_flag_buffer->read(entry.object) &
                    static_cast<unsigned>(abi::SD_OBJECT_HAS_VOLUME_ATTRIBUTES)) == 0u;
   };
@@ -208,7 +207,7 @@ PathCyclesSvmVolumeShader::PathCyclesSvmVolumeShader(
     std::shared_ptr<LuisaSceneData> scene,
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float minimum, Float time, UInt object,
-    const svm::PathState &state, UInt lcg_state, bool shadow,
+    const shaders::PathState &state, UInt lcg_state, bool shadow,
     bool coefficients_only,
     const SpectrumInstance *spectrum,
     std::optional<SampledWavelengths> wavelengths,
@@ -219,7 +218,7 @@ PathCyclesSvmVolumeShader::PathCyclesSvmVolumeShader(
       _sd{setup_cycles_svm_volume_shader_data(
           origin, direction, minimum, time, object, &_closures)},
       _state{state}, _shadow{shadow} {
-  _sd.flag = svm::shader_data_is_volume_shader_eval;
+  _sd.flag = shaders::shader_data_is_volume_shader_eval;
   _sd.lcg_state = lcg_state;
   _sd.spectrum = spectrum;
   _sd.wavelengths = std::move(wavelengths);
@@ -269,13 +268,13 @@ VolumeCoefficients PathCyclesSvmVolumeShader::evaluate_entry(
 }
 
 UInt PathCyclesSvmVolumeShader::shader_flags(const VolumeStackEntry &entry) const noexcept {
-  return (*_scene->shader_runtime->kernel_shader_buffer)->read(entry.shader & svm::shader_mask)
+  return (*_scene->shader_runtime->kernel_shader_buffer)->read(entry.shader & shaders::shader_mask)
       .flags.cast<unsigned>();
 }
 
 Float PathCyclesSvmVolumeShader::object_density(const VolumeStackEntry &entry) const noexcept {
   Float density = 1.0f;
-  $if(entry.object != svm::object_none) {
+  $if(entry.object != shaders::object_none) {
     density = _scene->shader_runtime->objects->read_object(entry.object).volume_density;
   };
   return density;
@@ -284,10 +283,10 @@ Float PathCyclesSvmVolumeShader::object_density(const VolumeStackEntry &entry) c
 luisa::compute::Float4x4 PathCyclesSvmVolumeShader::object_transform(
     const VolumeStackEntry &entry, bool inverse) const noexcept {
   luisa::compute::Float4x4 result = make_float4x4(1.0f);
-  $if(entry.object != svm::object_none) {
+  $if(entry.object != shaders::object_none) {
     const auto object = _scene->shader_runtime->objects->read_object(entry.object);
     const auto t = inverse ? object.itfm : object.tfm;
-    result = svm::detail::transform_from_rows(
+    result = shaders::detail::transform_from_rows(
         make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
         make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
         make_float4(t.z.x, t.z.y, t.z.z, t.z.w));

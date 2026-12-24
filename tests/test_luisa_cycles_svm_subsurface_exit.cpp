@@ -13,19 +13,19 @@
 
 namespace {
 using namespace luisa::compute;
-namespace svm = psycles::render::shaders;
-namespace detail = svm::detail;
+namespace shaders = psycles::render::shaders;
+namespace detail = shaders::detail;
 namespace abi = psycles::compiler::svm;
 namespace closure = psycles::render::shaders::closure;
 using psycles::test_support::subsurface_exit_inputs;
 constexpr auto count = unsigned(subsurface_exit_inputs.size());
 
-svm::ShaderData make_shader_data(svm::ClosurePool *pool) {
+shaders::ShaderData make_shader_data(shaders::ClosurePool *pool) {
   const auto identity = make_float4x4(1.0f);
   return {make_float3(0.0f), make_float3(0.0f, 0.0f, 1.0f),
           make_float3(0.0f, 0.0f, 1.0f),
           normalize(make_float3(0.3f, -0.4f, 1.0f)),
-          svm::primitive_triangle, 0u, 0u, 0u, 0u, 0.0f, 0.0f,
+          shaders::primitive_triangle, 0u, 0u, 0u, 0u, 0.0f, 0.0f,
           0u, 0.0f, 1.0f, 0.0f, 0.0f,
           0.0f, 0.0f, 0.0f, 0.0f,
           make_float3(1.0f, 0.0f, 0.0f),
@@ -53,7 +53,7 @@ bool run(const char *program, const char *backend) {
                        BufferFloat4 out, BufferUInt4 meta) {
     const auto i = dispatch_x();
     const auto input = controls.read(i);
-    svm::ClosurePool pool{4u};
+    shaders::ClosurePool pool{4u};
     auto sd = make_shader_data(&pool);
     sd.flag = input.x | unsigned(abi::SD_EMISSION | abi::SD_HOLDOUT |
                                  abi::SD_BSSRDF);

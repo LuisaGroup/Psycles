@@ -1,6 +1,6 @@
 #include "usd_frontend_fixture.h"
 
-namespace usd_frontend_test {
+namespace psycles::test_support::usd_import {
 
 #ifdef PSYCLES_HAS_OPENUSD
 void check_materialx_surface_context(const std::filesystem::path &dir) {
@@ -1224,4 +1224,4 @@ over "Stage" {
 }
 #endif
 
-} // namespace usd_frontend_test
+} // namespace psycles::test_support::usd_import

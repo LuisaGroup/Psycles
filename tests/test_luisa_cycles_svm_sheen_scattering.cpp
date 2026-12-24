@@ -21,7 +21,7 @@ namespace compiler_svm = psycles::compiler::svm;
 namespace detail = psycles::render::shaders::detail;
 namespace closure = psycles::render::shaders::closure;
 namespace mapping = psycles::platform::sampling;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 inline constexpr std::uint32_t output_count = 18u;
 inline constexpr std::uint32_t label_count = 5u;
@@ -45,7 +45,7 @@ static_assert(
         const auto basis =
             mapping::make_orthonormals_safe_tangent(normal, incoming);
 
-        const device_svm::SheenClosure sheen{
+        const shaders::SheenClosure sheen{
             .common = {.weight = make_float3(1.0f),
                        .type = closure::type_sheen,
                        .sample_weight = 1.0f,
@@ -84,7 +84,7 @@ static_assert(
         output.write(7u,
                      make_float4(tangent_sheen.value, tangent_sheen.pdf));
 
-        const device_svm::VelvetClosure velvet{
+        const shaders::VelvetClosure velvet{
             .common = {.weight = make_float3(1.0f),
                        .type = closure::type_ashikhmin_velvet,
                        .sample_weight = 1.0f,

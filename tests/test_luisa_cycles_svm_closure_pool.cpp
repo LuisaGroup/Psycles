@@ -13,7 +13,7 @@
 
 namespace {
 using namespace luisa::compute;
-namespace svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 namespace abi = psycles::compiler::svm;
 constexpr auto capacity = 8u;
 constexpr auto steps = 7u;
@@ -75,7 +75,7 @@ bool read_oracle(Oracle &oracle) {
 
 auto allocation_kernel() {
   return Kernel1D<Buffer<luisa::uint4>>{[](BufferUInt4 output) noexcept {
-    svm::ClosurePool pool{capacity};
+    shaders::ClosurePool pool{capacity};
     const auto c = dispatch_x();
     pool.set_left(c);
     for (auto step = 0u; step < steps; ++step) {
@@ -93,7 +93,7 @@ auto allocation_kernel() {
 
 auto mixed_payload_kernel() {
   return Kernel1D<Buffer<luisa::uint4>>{[](BufferUInt4 output) noexcept {
-    svm::ClosurePool pool{capacity};
+    shaders::ClosurePool pool{capacity};
     const auto prefix = dispatch_x();
     $for(i, prefix) {
       static_cast<void>(pool.allocate(
@@ -107,22 +107,22 @@ auto mixed_payload_kernel() {
         static_cast<std::uint32_t>(abi::CLOSURE_BSDF_HAIR_HUANG_ID),
         make_float3(12.0f, 13.0f, 14.0f));
     const auto hair_extra = pool.allocate_extra(
-        hair, 1u, svm::ClosurePool::ExtraPayload::huang_hair);
+        hair, 1u, shaders::ClosurePool::ExtraPayload::huang_hair);
     $if(micro.valid & micro_extra & hair.valid & hair_extra) {
       pool.set_sample_weight(micro.index, 5.0f);
       pool.set_normal(micro.index, make_float3(6.0f, 7.0f, 8.0f));
-      svm::MicrofacetParam micro_param{};
+      shaders::MicrofacetParam micro_param{};
       micro_param.fresnel_type = static_cast<std::uint32_t>(
-          svm::MicrofacetFresnel::generalized_schlick);
+          shaders::MicrofacetFresnel::generalized_schlick);
       pool.set_microfacet_param(micro.index, micro_param);
-      svm::FresnelGeneralizedSchlick fresnel{};
+      shaders::FresnelGeneralizedSchlick fresnel{};
       fresnel.f0 = make_float3(9.0f + cast<float>(prefix), 10.0f, 11.0f);
       pool.set_generalized_schlick(micro.index, fresnel);
 
       pool.set_sample_weight(hair.index, 15.0f);
       pool.set_normal(hair.index, make_float3(16.0f, 17.0f, 18.0f));
-      svm::HuangHairParam hair_param{};
-      svm::HuangHairExtra extra{};
+      shaders::HuangHairParam hair_param{};
+      shaders::HuangHairExtra extra{};
       extra.Y = make_float3(19.0f, 20.0f, 21.0f);
       extra.R = 22.0f;
       pool.set_huang_hair(hair.index, hair_param, extra);
@@ -140,7 +140,7 @@ auto mixed_payload_kernel() {
                                    .ior = v,
                                    .energy_scale = v,
                                    .fresnel_type = static_cast<std::uint32_t>(
-                                       svm::MicrofacetFresnel::none),
+                                       shaders::MicrofacetFresnel::none),
                                    .T = make_float3(v)});
       };
       const auto m = pool.common(micro.index);
@@ -192,7 +192,7 @@ int main(int argc, char **argv) {
   }
 #define PSYCLES_CHECK_CLOSURE_OFFSET(symbol, name, value)                      \
   if (!oracle.layout.contains(name) ||                                         \
-      oracle.layout.at(name) != svm::detail::closure_layout::symbol) {         \
+      oracle.layout.at(name) != shaders::detail::closure_layout::symbol) {         \
     std::cerr << "Closure field layout differs from Cycles: " << name << '\n'; \
     passed = false;                                                            \
   }

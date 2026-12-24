@@ -18,7 +18,7 @@ using namespace luisa::compute;
 using namespace psycles::scene;
 using namespace psycles::compiler;
 namespace abi = psycles::compiler::svm;
-namespace svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 namespace scene_detail = psycles::render::detail;
 using Binding = scene_detail::CyclesSvmImageBindingGpu;
 constexpr unsigned shader_count = 48u;
@@ -82,9 +82,9 @@ public:
   ImageGlobals(Expr<BindlessArray> textures, Expr<Buffer<Binding>> bindings)
       : _textures{textures}, _bindings{bindings} {}
   Float4
-  kernel_image_interp_with_udim(svm::ShaderData &, Expr<int> id,
-                                const svm::Dual2 &uv) const noexcept override {
-    return svm::detail::sample_scene_image_2d(_textures, _bindings, id, uv);
+  kernel_image_interp_with_udim(shaders::ShaderData &, Expr<int> id,
+                                const shaders::Dual2 &uv) const noexcept override {
+    return shaders::detail::sample_scene_image_2d(_textures, _bindings, id, uv);
   }
 };
 } // namespace
@@ -137,11 +137,11 @@ int main(int argc, char **argv) {
           $if(index < shader_count) {
             const auto identity = make_float4x4(1.0f);
             const auto normal = make_float3(0.0f, 0.0f, 1.0f);
-            svm::ShaderData sd{make_float3(0.0f),
+            shaders::ShaderData sd{make_float3(0.0f),
                                normal,
                                normal,
                                normal,
-                               svm::primitive_triangle,
+                               shaders::primitive_triangle,
                                index,
                                0u,
                                0u,
@@ -162,12 +162,12 @@ int main(int argc, char **argv) {
                                identity,
                                identity};
             const ImageGlobals globals{textures, bindings};
-            const svm::TransformState transforms{identity, identity, identity,
+            const shaders::TransformState transforms{identity, identity, identity,
                                                  identity};
-            const svm::PathState state{0u, svm::path_ray_emission};
-            svm::EvaluationResult result;
-            svm::eval_nodes(globals, words, abi::SHADER_TYPE_SURFACE, features,
-                            svm::kernel_feature_node_mask_surface_light, used,
+            const shaders::PathState state{0u, shaders::path_ray_emission};
+            shaders::EvaluationResult result;
+            shaders::eval_nodes(globals, words, abi::SHADER_TYPE_SURFACE, features,
+                            shaders::kernel_feature_node_mask_surface_light, used,
                             transforms, sd, state, result, stack_size);
             output.write(index,
                          make_float4(sd.closure_emission_background, 1.0f));
@@ -175,12 +175,12 @@ int main(int argc, char **argv) {
                            make_uint2(result.status, result.final_offset));
           }
           $else {
-            const svm::Dual2 uv{.val = make_float2(-2.0f, 3.0f),
+            const shaders::Dual2 uv{.val = make_float2(-2.0f, 3.0f),
                                 .dx = make_float2(0.0f),
                                 .dy = make_float2(0.0f)};
             const Int image_id = select(std::numeric_limits<int>::max(), 4,
                                         index == oracle_count);
-            output.write(index, svm::detail::sample_scene_image_2d(
+            output.write(index, shaders::detail::sample_scene_image_2d(
                                     textures, bindings, image_id, uv));
           };
         };
@@ -228,7 +228,7 @@ int main(int argc, char **argv) {
                 diagnostic.str());
         if (i < shader_count) {
           require(states[i].x ==
-                          static_cast<unsigned>(svm::EvaluationStatus::ended) &&
+                          static_cast<unsigned>(shaders::EvaluationStatus::ended) &&
                       states[i].y == table.table.words[i * 4u + 2u],
                   "failed-image full SVM stream has wrong PC/status");
         }

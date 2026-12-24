@@ -7,7 +7,7 @@
 #include "../src/render/schedule/memory/vt/cache_gpu_bc.h"
 #include "../src/render/schedule/memory/vt/cache_prepack.h"
 
-namespace psycles::vt_bc_test {
+namespace psycles::test_support::vt_bc {
 void test_tex_compress_ext_direct(
     luisa::compute::Device &device,
     luisa::compute::Stream &stream);
@@ -21,7 +21,7 @@ void run_gpu_bc_benchmark(
     luisa::compute::Device &device,
     luisa::compute::Stream &stream);
 int run_vt_bc_gpu_benchmarks(int argc, char **argv) noexcept;
-} // namespace psycles::vt_bc_test
+} // namespace psycles::test_support::vt_bc
 
 #include <psycles/scene/scene.h>
 #include <psycles/platform/device_execution.h>
@@ -1496,7 +1496,7 @@ void test_vt_cache_auto_multi_pool(Device &device, Stream &stream) {
 
 int main(int argc, char **argv) {
   if (const int bench_rc =
-          psycles::vt_bc_test::run_vt_bc_gpu_benchmarks(argc, argv);
+          psycles::test_support::vt_bc::run_vt_bc_gpu_benchmarks(argc, argv);
       bench_rc >= 0) {
     return bench_rc;
   }
@@ -1515,11 +1515,11 @@ int main(int argc, char **argv) {
     auto device = context.create_device(backend);
     auto stream = device.create_stream();
     if (bench_mode) {
-      psycles::vt_bc_test::run_gpu_bc_benchmark(device, stream);
+      psycles::test_support::vt_bc::run_gpu_bc_benchmark(device, stream);
       return EXIT_SUCCESS;
     }
     if (compressor_only) {
-      psycles::vt_bc_test::test_gpu_bc_compressor_only(device, stream);
+      psycles::test_support::vt_bc::test_gpu_bc_compressor_only(device, stream);
       return EXIT_SUCCESS;
     }
     test_bc_encoder_decoder_quality();
@@ -1528,8 +1528,8 @@ int main(int argc, char **argv) {
     test_multi_format_hw_decode_parity(device, stream);
     test_vt_cache_bc_end_to_end(device, stream);
     test_vt_cache_auto_multi_pool(device, stream);
-    psycles::vt_bc_test::test_tex_compress_ext_direct(device, stream);
-    psycles::vt_bc_test::test_gpu_bc_compressor(device, stream);
+    psycles::test_support::vt_bc::test_tex_compress_ext_direct(device, stream);
+    psycles::test_support::vt_bc::test_gpu_bc_compressor(device, stream);
     std::cout << "ALL VT BC COMPRESSION TESTS PASSED on " << backend << '\n';
     return EXIT_SUCCESS;
   } catch (const std::exception &e) {

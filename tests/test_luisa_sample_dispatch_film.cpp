@@ -465,7 +465,7 @@ render(luisa::compute::Context &context, std::string_view backend,
            component < reference.trace->slots[slot].size(); ++component) {
         const auto expected = reference.trace->slots[slot][component];
         const auto actual = candidate.trace->slots[slot][component];
-        const auto matches = psycles::test::trace_component_matches(
+        const auto matches = psycles::test_support::trace_component_matches(
             slot, component, expected, actual, exact);
         if (!matches) {
           std::cerr << label << " changed path trace at slot " << slot

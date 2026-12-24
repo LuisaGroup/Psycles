@@ -816,7 +816,7 @@ void read_placement_chunks(
                 const auto model = lower_ascii(raw_model);
                 if (!raw_model.empty()) {
                     result.integrator.spectrum.plugin_name =
-                        psycles::bridge::spectrum_id(raw_model, model);
+                        psycles::adapter::spectrum_id(raw_model, model);
                 }
             }
             if (auto *samp_val = member(psycles_cfg, "sampler_model");
@@ -824,7 +824,7 @@ void read_placement_chunks(
                 const auto raw_sampler = text(samp_val);
                 const auto model = lower_ascii(raw_sampler);
                 if (!raw_sampler.empty()) {
-                    result.integrator.sampler.plugin_name = psycles::bridge::sampler_id(raw_sampler, model);
+                    result.integrator.sampler.plugin_name = psycles::adapter::sampler_id(raw_sampler, model);
                 }
             }
             if (auto *caustics_val = member(psycles_cfg, "caustics_method");
@@ -860,7 +860,7 @@ void read_placement_chunks(
                 const auto model = lower_ascii(raw_int);
                 if (!raw_int.empty()) {
                     result.integrator.integrator_config.plugin_name =
-                        psycles::bridge::integrator_id(raw_int, model);
+                        psycles::adapter::integrator_id(raw_int, model);
                 }
             }
             if (auto *ao_s = member(psycles_cfg, "ao_samples");

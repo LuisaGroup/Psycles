@@ -27,8 +27,8 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
-namespace svm_detail = psycles::render::shaders::detail;
+namespace shaders = psycles::render::shaders;
+namespace shader_detail = psycles::render::shaders::detail;
 
 constexpr auto vector_offset = std::uint32_t{0u};
 constexpr auto value_offset = std::uint32_t{16u};
@@ -74,17 +74,17 @@ void append_payload(std::vector<std::uint32_t> &words,
       [usage](BufferUInt words, BufferFloat4 output,
               BufferUInt cursors) noexcept {
         const UInt index = dispatch_x();
-        svm_detail::Stack stack{SVM_STACK_SIZE};
-        svm_detail::stack_store_float3(
+        shader_detail::Stack stack{SVM_STACK_SIZE};
+        shader_detail::stack_store_float3(
             stack, vector_offset,
             make_float3(0.173f, 0.0f, 1.375f));
         UInt cursor_offset = index * noise_word_count;
-        svm_detail::Cursor cursor{words, cursor_offset};
-        svm_detail::node_tex_noise(cursor, stack, usage);
+        shader_detail::Cursor cursor{words, cursor_offset};
+        shader_detail::node_tex_noise(cursor, stack, usage);
         const auto value =
-            svm_detail::stack_load_float(stack, value_offset);
+            shader_detail::stack_load_float(stack, value_offset);
         const auto color =
-            svm_detail::stack_load_float3(stack, color_offset);
+            shader_detail::stack_load_float3(stack, color_offset);
         output.write(index, make_float4(color, value));
         cursors.write(index,
                       cursor_offset - index * noise_word_count);
@@ -178,12 +178,12 @@ constexpr auto specialized_noise_cases = [] {
       [](BufferUInt words, BufferFloat4 output,
          BufferUInt cursors) noexcept {
         const UInt index = dispatch_x();
-        svm_detail::Stack stack{SVM_STACK_SIZE};
-        svm_detail::stack_store_float3(
+        shader_detail::Stack stack{SVM_STACK_SIZE};
+        shader_detail::stack_store_float3(
             stack, vector_offset,
             make_float3(0.173f, 0.0f, 1.375f));
         UInt cursor_offset = index * noise_word_count;
-        svm_detail::Cursor cursor{words, cursor_offset};
+        shader_detail::Cursor cursor{words, cursor_offset};
         // Each branch records one host-specialized shape. At runtime exactly
         // one branch is selected, so all singleton shapes share one dispatch
         // and are checked against the same Cycles oracle below.
@@ -191,13 +191,13 @@ constexpr auto specialized_noise_cases = [] {
              case_index < specialized_noise_cases.size(); case_index += 2u) {
           const auto usage = specialized_noise_cases[case_index].usage;
           $if ((index / 2u) == static_cast<std::uint32_t>(case_index / 2u)) {
-            svm_detail::node_tex_noise(cursor, stack, usage);
+            shader_detail::node_tex_noise(cursor, stack, usage);
           };
         }
         const auto value =
-            svm_detail::stack_load_float(stack, value_offset);
+            shader_detail::stack_load_float(stack, value_offset);
         const auto color =
-            svm_detail::stack_load_float3(stack, color_offset);
+            shader_detail::stack_load_float3(stack, color_offset);
         output.write(index, make_float4(color, value));
         cursors.write(index,
                       cursor_offset - index * noise_word_count);
@@ -561,20 +561,20 @@ constexpr std::array normalized_fbm_oracle{
     Kernel1D kernel = [usage](BufferUInt payloads,
                               BufferFloat4 output) noexcept {
     const UInt index = dispatch_x();
-    svm_detail::Stack stack{SVM_STACK_SIZE};
-    svm_detail::stack_store_float3(
+    shader_detail::Stack stack{SVM_STACK_SIZE};
+    shader_detail::stack_store_float3(
         stack, vector_offset, make_float3(0.173f, 0.0f, 1.375f));
-    svm_detail::stack_store_float(stack, value_offset, -91.0f);
-    svm_detail::stack_store_float3(
+    shader_detail::stack_store_float(stack, value_offset, -91.0f);
+    shader_detail::stack_store_float3(
         stack, color_offset, make_float3(-92.0f, -93.0f, -94.0f));
     UInt cursor_offset = index * noise_word_count;
-    svm_detail::Cursor cursor{payloads, cursor_offset};
-    svm_detail::node_tex_noise(cursor, stack, usage);
+    shader_detail::Cursor cursor{payloads, cursor_offset};
+    shader_detail::node_tex_noise(cursor, stack, usage);
     output.write(
         index,
         make_float4(
-            svm_detail::stack_load_float3(stack, color_offset),
-            svm_detail::stack_load_float(stack, value_offset)));
+            shader_detail::stack_load_float3(stack, color_offset),
+            shader_detail::stack_load_float(stack, value_offset)));
     };
     auto word_buffer = device.create_buffer<std::uint32_t>(words.size());
     auto output_buffer = device.create_buffer<luisa::float4>(case_count);
@@ -632,16 +632,16 @@ constexpr std::array normalized_fbm_oracle{
       [node_types_used, noise_usage](BufferUInt words, BufferFloat4 output,
                         BufferUInt status) noexcept {
         const auto identity = make_float4x4(1.0f);
-        const device_svm::TransformState transforms{
+        const shaders::TransformState transforms{
             identity, identity, identity, identity};
         const psycles::test_support::DefaultCyclesSvmKernelGlobals
             kernel_globals;
-        device_svm::ShaderData shader_data{
+        shaders::ShaderData shader_data{
             make_float3(0.0f),
             make_float3(0.0f, 0.0f, 1.0f),
             make_float3(0.0f, 0.0f, 1.0f),
             make_float3(0.0f, 0.0f, -1.0f),
-            device_svm::primitive_triangle,
+            shaders::primitive_triangle,
             0u,
             0u,
             0u,
@@ -661,12 +661,12 @@ constexpr std::array normalized_fbm_oracle{
             make_float3(0.0f, 1.0f, 0.0f),
             identity,
             identity};
-        const device_svm::PathState path_state{
-            device_svm::path_ray_visibility_camera, 0u};
-        device_svm::EvaluationResult result;
-        device_svm::eval_nodes(
+        const shaders::PathState path_state{
+            shaders::path_ray_visibility_camera, 0u};
+        shaders::EvaluationResult result;
+        shaders::eval_nodes(
             kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-            device_svm::kernel_feature_node_emission, node_types_used,
+            shaders::kernel_feature_node_emission, node_types_used,
             transforms, shader_data, path_state, result, SVM_STACK_SIZE,
             noise_usage);
         output.write(0u,
@@ -714,7 +714,7 @@ constexpr std::array normalized_fbm_oracle{
       !is_near(actual.y, expected_color.y) ||
       !is_near(actual.z, expected_color.z) ||
       status != static_cast<std::uint32_t>(
-                    device_svm::EvaluationStatus::ended)) {
+                    shaders::EvaluationStatus::ended)) {
     std::cerr << "Cycles Noise interpreter dispatch mismatch on " << backend
               << ": got {" << actual.x << ", " << actual.y << ", "
               << actual.z << "}, status=" << status << '\n';
@@ -736,7 +736,7 @@ constexpr std::array normalized_fbm_oracle{
       !is_near(actual.y, expected_color.y) ||
       !is_near(actual.z, expected_color.z) ||
       status != static_cast<std::uint32_t>(
-                    device_svm::EvaluationStatus::ended)) {
+                    shaders::EvaluationStatus::ended)) {
     std::cerr << "Cycles Noise specialized interpreter dispatch mismatch on "
               << backend << ": got {" << actual.x << ", " << actual.y
               << ", " << actual.z << "}, status=" << status << '\n';
@@ -777,25 +777,25 @@ inline constexpr std::uint32_t bench_default_scale = 1048576u;
                           1.375f + 0.029f * cos(fi * 0.013f)),
               !is_reference);
 
-          auto stack = svm_detail::Stack::direct_jit(SVM_STACK_SIZE);
-          svm_detail::stack_store_float3(stack, vector_offset,
+          auto stack = shader_detail::Stack::direct_jit(SVM_STACK_SIZE);
+          shader_detail::stack_store_float3(stack, vector_offset,
                                          probe_position);
-          svm_detail::Cursor oracle_cursor{words, oracle_words, 0u};
-          svm_detail::node_tex_noise(oracle_cursor, stack, usage);
+          shader_detail::Cursor oracle_cursor{words, oracle_words, 0u};
+          shader_detail::node_tex_noise(oracle_cursor, stack, usage);
           const auto oracle_value =
-              svm_detail::stack_load_float(stack, value_offset);
+              shader_detail::stack_load_float(stack, value_offset);
           const auto oracle_color =
-              svm_detail::stack_load_float3(stack, color_offset);
+              shader_detail::stack_load_float3(stack, color_offset);
 
-          svm_detail::stack_store_float3(
+          shader_detail::stack_store_float3(
               stack, vector_offset,
               probe_position + make_float3(3.17f, -1.91f, 0.73f));
-          svm_detail::Cursor fbm8_cursor{words, fbm8_words, 0u};
-          svm_detail::node_tex_noise(fbm8_cursor, stack, usage);
+          shader_detail::Cursor fbm8_cursor{words, fbm8_words, 0u};
+          shader_detail::node_tex_noise(fbm8_cursor, stack, usage);
           const auto fbm8_value =
-              svm_detail::stack_load_float(stack, value_offset);
+              shader_detail::stack_load_float(stack, value_offset);
           const auto fbm8_color =
-              svm_detail::stack_load_float3(stack, color_offset);
+              shader_detail::stack_load_float3(stack, color_offset);
 
           output.write(index * 2u, make_float4(oracle_color, oracle_value));
           output.write(index * 2u + 1u, make_float4(fbm8_color, fbm8_value));

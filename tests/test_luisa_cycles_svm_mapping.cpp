@@ -19,8 +19,8 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
-namespace svm_detail = psycles::render::shaders::detail;
+namespace shaders = psycles::render::shaders;
+namespace shader_detail = psycles::render::shaders::detail;
 
 constexpr auto input_offset = std::uint32_t{0u};
 constexpr auto output_offset = std::uint32_t{16u};
@@ -60,34 +60,34 @@ void append_payload(std::vector<std::uint32_t> &words,
       [](BufferUInt words, BufferFloat3 output,
          BufferUInt cursors) noexcept {
         const UInt index = dispatch_x();
-        svm_detail::Stack plain_stack{SVM_STACK_SIZE};
-        svm_detail::stack_store_float3(
+        shader_detail::Stack plain_stack{SVM_STACK_SIZE};
+        shader_detail::stack_store_float3(
             plain_stack, input_offset,
             make_float3(0.17f, 0.31f, 0.47f));
         UInt plain_cursor = index * mapping_word_count;
-        svm_detail::Cursor plain_words{words, plain_cursor};
-        svm_detail::node_mapping(plain_words, plain_stack, false);
+        shader_detail::Cursor plain_words{words, plain_cursor};
+        shader_detail::node_mapping(plain_words, plain_stack, false);
         output.write(index * 4u,
-                     svm_detail::stack_load_float3(plain_stack,
+                     shader_detail::stack_load_float3(plain_stack,
                                                    output_offset));
 
-        svm_detail::Stack dual_stack{SVM_STACK_SIZE};
-        svm_detail::stack_store_dual3(
+        shader_detail::Stack dual_stack{SVM_STACK_SIZE};
+        shader_detail::stack_store_dual3(
             dual_stack, input_offset,
             {.val = make_float3(0.17f, 0.31f, 0.47f),
              .dx = make_float3(0.013f, -0.021f, 0.007f),
              .dy = make_float3(-0.017f, 0.009f, 0.023f)});
         UInt dual_cursor = index * mapping_word_count;
-        svm_detail::Cursor dual_words{words, dual_cursor};
-        svm_detail::node_mapping(dual_words, dual_stack, true);
+        shader_detail::Cursor dual_words{words, dual_cursor};
+        shader_detail::node_mapping(dual_words, dual_stack, true);
         output.write(index * 4u + 1u,
-                     svm_detail::stack_load_float3(dual_stack,
+                     shader_detail::stack_load_float3(dual_stack,
                                                    output_offset));
         output.write(index * 4u + 2u,
-                     svm_detail::stack_load_float3(dual_stack,
+                     shader_detail::stack_load_float3(dual_stack,
                                                    output_offset + 3u));
         output.write(index * 4u + 3u,
-                     svm_detail::stack_load_float3(dual_stack,
+                     shader_detail::stack_load_float3(dual_stack,
                                                    output_offset + 6u));
         cursors.write(index * 2u, plain_cursor - index * mapping_word_count);
         cursors.write(index * 2u + 1u,
@@ -100,55 +100,55 @@ void append_payload(std::vector<std::uint32_t> &words,
                   Buffer<std::uint32_t>>{
       [](BufferUInt words, BufferFloat3 output,
          BufferUInt cursors) noexcept {
-        svm_detail::Stack stack{SVM_STACK_SIZE};
-        svm_detail::stack_store_dual3(
+        shader_detail::Stack stack{SVM_STACK_SIZE};
+        shader_detail::stack_store_dual3(
             stack, input_offset,
             {.val = make_float3(0.17f, 0.31f, 0.47f),
              .dx = make_float3(0.013f, -0.021f, 0.007f),
              .dy = make_float3(-0.017f, 0.009f, 0.023f)});
         UInt cursor_offset = 0u;
-        svm_detail::Cursor cursor{words, cursor_offset};
+        shader_detail::Cursor cursor{words, cursor_offset};
         // This probe exercises RGB mapping without a spectral illuminant slot.
         const auto identity = make_float4x4(1.0f);
         const auto zero = make_float3(0.0f);
         const auto normal = make_float3(0.0f, 0.0f, 1.0f);
-        const device_svm::ShaderData sd{
-            zero, normal, normal, normal, device_svm::primitive_triangle,
-            0u, 0u, 0u, 0u, 0.f, 0.f, device_svm::object_none,
+        const shaders::ShaderData sd{
+            zero, normal, normal, normal, shaders::primitive_triangle,
+            0u, 0u, 0u, 0u, 0.f, 0.f, shaders::object_none,
             0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f,
             zero, zero, identity, identity};
-        svm_detail::node_texture_mapping(cursor, stack, true, sd);
-        output.write(0u, svm_detail::stack_load_float3(stack, output_offset));
+        shader_detail::node_texture_mapping(cursor, stack, true, sd);
+        output.write(0u, shader_detail::stack_load_float3(stack, output_offset));
         output.write(1u,
-                     svm_detail::stack_load_float3(stack, output_offset + 3u));
+                     shader_detail::stack_load_float3(stack, output_offset + 3u));
         output.write(2u,
-                     svm_detail::stack_load_float3(stack, output_offset + 6u));
-        svm_detail::node_min_max(cursor, stack);
-        output.write(3u, svm_detail::stack_load_float3(stack, output_offset));
+                     shader_detail::stack_load_float3(stack, output_offset + 6u));
+        shader_detail::node_min_max(cursor, stack);
+        output.write(3u, shader_detail::stack_load_float3(stack, output_offset));
         output.write(4u,
-                     svm_detail::stack_load_float3(stack, output_offset + 3u));
+                     shader_detail::stack_load_float3(stack, output_offset + 3u));
         output.write(5u,
-                     svm_detail::stack_load_float3(stack, output_offset + 6u));
+                     shader_detail::stack_load_float3(stack, output_offset + 6u));
         cursors.write(0u, cursor_offset);
 
-        svm_detail::Stack normalize_stack{SVM_STACK_SIZE};
-        svm_detail::stack_store_dual3(
+        shader_detail::Stack normalize_stack{SVM_STACK_SIZE};
+        shader_detail::stack_store_dual3(
             normalize_stack, input_offset,
             {.val = make_float3(3.0f, 4.0f, 0.0f),
              .dx = make_float3(1.0f, 0.0f, 0.0f),
              .dy = make_float3(0.0f, 1.0f, 0.0f)});
         UInt normalize_offset =
             texture_mapping_word_count + min_max_word_count;
-        svm_detail::Cursor normalize_cursor{words, normalize_offset};
-        svm_detail::node_vector_math(normalize_cursor, normalize_stack, true);
+        shader_detail::Cursor normalize_cursor{words, normalize_offset};
+        shader_detail::node_vector_math(normalize_cursor, normalize_stack, true);
         output.write(6u,
-                     svm_detail::stack_load_float3(normalize_stack,
+                     shader_detail::stack_load_float3(normalize_stack,
                                                    output_offset));
         output.write(7u,
-                     svm_detail::stack_load_float3(normalize_stack,
+                     shader_detail::stack_load_float3(normalize_stack,
                                                    output_offset + 3u));
         output.write(8u,
-                     svm_detail::stack_load_float3(normalize_stack,
+                     shader_detail::stack_load_float3(normalize_stack,
                                                    output_offset + 6u));
         cursors.write(1u, normalize_offset);
       }};

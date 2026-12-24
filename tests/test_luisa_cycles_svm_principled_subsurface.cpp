@@ -19,7 +19,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 /* Compact final global streams from the unmodified Cycles 5.2.1 oracle
  * probes. Only the four-word shader jump is relocated. */
@@ -68,21 +68,21 @@ public:
   }
 };
 
-[[nodiscard]] device_svm::TransformState identity_transform_state() noexcept {
+[[nodiscard]] shaders::TransformState identity_transform_state() noexcept {
   const auto identity = make_float4x4(1.0f);
   return {identity, identity, identity, identity};
 }
 
-[[nodiscard]] device_svm::ShaderData
-make_shader_data(device_svm::ClosurePool *closures) noexcept {
+[[nodiscard]] shaders::ShaderData
+make_shader_data(shaders::ClosurePool *closures) noexcept {
   const auto identity = make_float4x4(1.0f);
   return {make_float3(0.0f),
           make_float3(0.0f, 0.0f, 1.0f),
           make_float3(0.0f, 0.0f, 1.0f),
           make_float3(0.0f, 0.0f, 1.0f),
-          device_svm::primitive_triangle,
+          shaders::primitive_triangle,
           0u,
-          device_svm::shader_data_use_bump_map_correction,
+          shaders::shader_data_use_bump_map_correction,
           0u,
           0u,
           0.25f,
@@ -124,18 +124,18 @@ template <std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
       [used](BufferUInt words, BufferFloat table, BufferFloat4 output,
              BufferUInt meta, UInt scenario, UInt path_flag) noexcept {
         const SubsurfaceKernelGlobals kernel_globals{table};
-        device_svm::ClosurePool closures{Capacity};
+        shaders::ClosurePool closures{Capacity};
         auto shader_data = make_shader_data(&closures);
-        const device_svm::PathState path_state{
-            device_svm::path_ray_visibility_camera |
-                device_svm::path_ray_visibility_diffuse,
+        const shaders::PathState path_state{
+            shaders::path_ray_visibility_camera |
+                shaders::path_ray_visibility_diffuse,
             path_flag};
-        device_svm::EvaluationResult result;
-        device_svm::eval_nodes(
+        shaders::EvaluationResult result;
+        shaders::eval_nodes(
                                kernel_globals, words, SHADER_TYPE_SURFACE,
-                               device_svm::kernel_feature_subsurface,
-                               device_svm::kernel_feature_node_bsdf |
-                                   device_svm::kernel_feature_node_emission,
+                               shaders::kernel_feature_subsurface,
+                               shaders::kernel_feature_node_bsdf |
+                                   shaders::kernel_feature_node_emission,
                                used, identity_transform_state(), shader_data,
                                path_state, result);
 
@@ -206,12 +206,12 @@ template <std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
         constexpr auto scenario = 6u;
         const auto output_base = scenario * output_stride;
         const auto meta_base = scenario * meta_stride;
-        device_svm::ClosurePool closures{1u};
+        shaders::ClosurePool closures{1u};
         auto shader_data = make_shader_data(&closures);
-        const device_svm::PathState path_state{
-            device_svm::path_ray_visibility_camera, 0u};
+        const shaders::PathState path_state{
+            shaders::path_ray_visibility_camera, 0u};
         const Float nan = as<float>(UInt{0x7fc00000u});
-        device_svm::detail::bssrdf_setup(
+        shaders::detail::bssrdf_setup(
             shader_data, path_state,
             static_cast<std::uint32_t>(CLOSURE_BSSRDF_RANDOM_WALK_ID),
             make_float3(nan), make_float3(0.01f), make_float3(0.5f),
@@ -297,7 +297,7 @@ template <std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
          << full_shader(burley, table, output, meta, 1u, 0u).dispatch(1u)
          << full_shader(small, table, output, meta, 2u, 0u).dispatch(1u)
          << full_shader(burley, table, output, meta, 3u,
-                        device_svm::path_ray_diffuse_ancestor)
+                        shaders::path_ray_diffuse_ancestor)
                 .dispatch(1u)
          << full_shader(thin, table, output, meta, 4u, 0u).dispatch(1u)
          << exhausted_shader(skin, table, output, meta, 5u, 0u).dispatch(1u)
@@ -318,12 +318,12 @@ template <std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
   constexpr auto burley_type =
       static_cast<std::uint32_t>(CLOSURE_BSSRDF_BURLEY_ID);
   constexpr auto ended =
-      static_cast<std::uint32_t>(device_svm::EvaluationStatus::ended);
-  constexpr auto base_flags = device_svm::shader_data_use_bump_map_correction |
-                              device_svm::shader_data_emission |
-                              device_svm::shader_data_bsdf |
-                              device_svm::shader_data_bsdf_has_eval |
-                              device_svm::shader_data_transparent;
+      static_cast<std::uint32_t>(shaders::EvaluationStatus::ended);
+  constexpr auto base_flags = shaders::shader_data_use_bump_map_correction |
+                              shaders::shader_data_emission |
+                              shaders::shader_data_bsdf |
+                              shaders::shader_data_bsdf_has_eval |
+                              shaders::shader_data_transparent;
   const auto up = luisa::float3{0.0f, 0.0f, 1.0f};
   const auto down = luisa::float3{0.0f, 0.0f, -1.0f};
   auto common = [&](std::uint32_t scenario, std::uint32_t index) {
@@ -373,7 +373,7 @@ template <std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
            is_near(albedo(0u, 1u).w, 1.37f) && is_near(alpha(0u, 1u), 1.0f) &&
            is_near(normal(0u, 1u), up) && state(0u, 0u) == 3u &&
            state(0u, 1u) == 5u &&
-           state(0u, 2u) == (base_flags | device_svm::shader_data_bssrdf) &&
+           state(0u, 2u) == (base_flags | shaders::shader_data_bssrdf) &&
            state(0u, 3u) == ended && state(0u, 4u) == 55u;
 
   valid &= type(1u, 0u) == transparent_type && type(1u, 1u) == burley_type &&
@@ -390,7 +390,7 @@ template <std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
            is_near(albedo(1u, 1u).xyz(), {0.24f, 0.68f, 0.39f}) &&
            is_near(albedo(1u, 1u).w, 1.01f) && is_near(alpha(1u, 1u), 0.2601f) &&
            state(1u, 0u) == 3u && state(1u, 1u) == 5u &&
-           state(1u, 2u) == (base_flags | device_svm::shader_data_bssrdf);
+           state(1u, 2u) == (base_flags | shaders::shader_data_bssrdf);
 
   /* One small channel is transferred to a newly appended Diffuse closure. */
   valid &= type(2u, 1u) == skin_type && type(2u, 2u) == diffuse_type &&
@@ -401,7 +401,7 @@ template <std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
            is_near(common(2u, 2u).w, 0.0373099968f) &&
            is_near(radius(2u, 1u).xyz(), {0.0101080587f, 0.0f, 0.0001951562f}) &&
            state(2u, 0u) == 4u && state(2u, 1u) == 4u &&
-           state(2u, 2u) == (base_flags | device_svm::shader_data_bssrdf);
+           state(2u, 2u) == (base_flags | shaders::shader_data_bssrdf);
 
   /* Burley after a diffuse ancestor keeps the allocated NONE slot and moves
    * its entire weight to Diffuse before the ordinary residual Diffuse. */
@@ -431,14 +431,14 @@ template <std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
       is_near(oren_ms(4u, 2u), oren_ms(4u, 1u)) && state(4u, 0u) == 4u &&
       state(4u, 1u) == 4u &&
       state(4u, 2u) ==
-          (base_flags | device_svm::shader_data_bsdf_has_transmission);
+          (base_flags | shaders::shader_data_bsdf_has_transmission);
 
   /* With one slot, alpha consumes the pool. BSSRDF and residual Diffuse both
    * fail allocation without inventing state or rolling back transparency. */
   constexpr auto exhausted_flags =
-      device_svm::shader_data_use_bump_map_correction |
-      device_svm::shader_data_emission | device_svm::shader_data_bsdf |
-      device_svm::shader_data_transparent;
+      shaders::shader_data_use_bump_map_correction |
+      shaders::shader_data_emission | shaders::shader_data_bsdf |
+      shaders::shader_data_transparent;
   valid &= type(5u, 0u) == transparent_type && state(5u, 0u) == 1u &&
            state(5u, 1u) == 0u && state(5u, 2u) == exhausted_flags &&
            state(5u, 3u) == ended && state(5u, 4u) == 55u;
@@ -448,8 +448,8 @@ template <std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
   valid &= type(6u, 0u) ==
                static_cast<std::uint32_t>(CLOSURE_BSSRDF_RANDOM_WALK_ID) &&
            state(6u, 0u) == 1u && state(6u, 1u) == 0u &&
-           state(6u, 2u) == (device_svm::shader_data_use_bump_map_correction |
-                             device_svm::shader_data_bssrdf);
+           state(6u, 2u) == (shaders::shader_data_use_bump_map_correction |
+                             shaders::shader_data_bssrdf);
 
   valid &=
       is_near(actual[35u].xyz(), {0.1476000100f, 0.0492000021f, 0.3936000168f}) &&

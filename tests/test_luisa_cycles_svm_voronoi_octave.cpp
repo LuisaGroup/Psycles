@@ -13,7 +13,7 @@
 namespace {
 using namespace luisa::compute;
 namespace abi = psycles::compiler::svm;
-namespace svm = psycles::render::shaders::detail;
+namespace shader_detail = psycles::render::shaders::detail;
 namespace fixture = psycles::test_support::voronoi_octave;
 using Row = std::array<float, fixture::output_count>;
 
@@ -59,16 +59,16 @@ int main(int argc, char **argv) {
   for (unsigned extra = 0; extra < 2u; ++extra) {
     Kernel1D kernel = [&](BufferUInt words, BufferFloat4 inputs, BufferFloat output, BufferUInt offsets) {
       const auto index = dispatch_x();
-      svm::Stack stack{fixture::stack_size};
+      shader_detail::Stack stack{fixture::stack_size};
       for (unsigned slot = 0; slot < 8u; ++slot) {
-        svm::stack_store_float(stack, slot, inputs.read(index * 2u + slot / 4u)[slot % 4u]);
+        shader_detail::stack_store_float(stack, slot, inputs.read(index * 2u + slot / 4u)[slot % 4u]);
       }
       UInt pc = index * 13u;
-      svm::Cursor cursor{words, pc};
-      svm::node_tex_voronoi(cursor, stack, extra != 0u);
+      shader_detail::Cursor cursor{words, pc};
+      shader_detail::node_tex_voronoi(cursor, stack, extra != 0u);
       for (unsigned slot = 0; slot < fixture::output_count; ++slot) {
         output.write(index * fixture::output_count + slot,
-                     svm::stack_load_float(stack, fixture::output_begin + slot));
+                     shader_detail::stack_load_float(stack, fixture::output_begin + slot));
       }
       offsets.write(index, pc - index * 13u);
     };

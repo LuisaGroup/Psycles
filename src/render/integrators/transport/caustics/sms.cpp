@@ -11,7 +11,6 @@ namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
-namespace svm = shaders;
 namespace abi = compiler::svm;
 
 class SmsCausticsSolver final : public CausticsSolver {
@@ -88,11 +87,11 @@ public:
         Bool found = false;
         evaluate_caster_surface_svm(
             eval, ctx, task, parameters, hit, ray,
-            [&](const svm::ShaderData &sd,
-                const svm::ClosurePool &closures,
-                const svm::TransformState &transforms,
-                const svm::TriangleVertices &vertices,
-                const svm::TriangleNormals &normals) noexcept {
+            [&](const shaders::ShaderData &sd,
+                const shaders::ClosurePool &closures,
+                const shaders::TransformState &transforms,
+                const shaders::TriangleVertices &vertices,
+                const shaders::TriangleNormals &normals) noexcept {
               const auto actual_backfacing =
                   (sd.flag & static_cast<unsigned>(abi::SD_BACKFACING)) != 0u;
               const auto side_mismatch =
@@ -277,7 +276,7 @@ public:
                  static_cast<unsigned>(abi::SD_OBJECT_TRANSFORM_APPLIED)) != 0u;
             $if(!tfm_applied) {
               const auto &t = obj.tfm;
-              const auto o2w = svm::detail::transform_from_rows(
+              const auto o2w = shaders::detail::transform_from_rows(
                   make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
                   make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
                   make_float4(t.z.x, t.z.y, t.z.z, t.z.w));

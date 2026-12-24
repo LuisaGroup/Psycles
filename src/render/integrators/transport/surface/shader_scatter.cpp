@@ -47,7 +47,6 @@ namespace {
 
 } // namespace
 
-namespace svm = shaders;
 namespace native = shaders::detail;
 namespace closure = shaders::closure;
 namespace abi = compiler::svm;
@@ -69,7 +68,7 @@ struct SubsurfacePick {
 // Reflection falls through to the ordinary BSDF. Transmission enters the
 // spatial BSSRDF and carries the sampled dielectric f*cos/pdf factor once.
 [[nodiscard]] SubsurfacePick select_subsurface(
-    SurfaceSample &out,const svm::ShaderData &sd,const native::SurfaceShaderClosurePick &pick,
+    SurfaceSample &out,const shaders::ShaderData &sd,const native::SurfaceShaderClosurePick &pick,
     native::ClosureTypeMask types) noexcept {
   const auto &pool=*sd.closure;
   const auto sc=pool.common(pick.index);
@@ -256,7 +255,7 @@ PreparedCyclesSvmSurfaceScatter sample_cycles_svm_surface_continuation(
   const auto &pool = *sd.closure;
   const auto features = config.scene->shader_runtime->kernel_features;
   const bool bssrdf_enabled =
-      may_have_bssrdf && ((features & svm::kernel_feature_subsurface) != 0u);
+      may_have_bssrdf && ((features & shaders::kernel_feature_subsurface) != 0u);
   const bool spectral = sample.is_spectral();
   const bool xyz3 = sample.is_xyz3();
 
@@ -410,7 +409,7 @@ SurfaceScatterStage::Result commit_cycles_svm_surface_continuation(
   const auto &parameters = sample.invocation.parameters;
   const auto features = config.scene->shader_runtime->kernel_features;
   const bool bssrdf_enabled =
-      may_have_bssrdf && ((features & svm::kernel_feature_subsurface) != 0u);
+      may_have_bssrdf && ((features & shaders::kernel_feature_subsurface) != 0u);
   const path::Limits limits{
       .maximum = parameters.max_bounces,
       .maximum_diffuse = parameters.max_diffuse_bounces,
@@ -548,7 +547,7 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
   const auto &kg = population.kernel_globals;
   const auto &pool = *sd.closure;
   const auto features = config.scene->shader_runtime->kernel_features;
-  const auto has_portal = (features & svm::kernel_feature_node_portal) != 0u;
+  const auto has_portal = (features & shaders::kernel_feature_node_portal) != 0u;
   auto bssrdf_sample = SurfaceSample::zero(
       config.spectrum.get(),
       config.scene && config.scene->has_dispersive_materials);
@@ -819,7 +818,7 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
     constexpr auto bssrdf_mask = classic_bssrdf_mask |
         (native::ClosureTypeMask{1u} << closure::type_scattering_subsurface);
     const bool has_subsurface =
-        ((features & svm::kernel_feature_subsurface) != 0u) &&
+        ((features & shaders::kernel_feature_subsurface) != 0u) &&
         ((population.closure_types & bssrdf_mask) != 0ull);
     if (has_subsurface) {
       const auto choice=select_subsurface(bssrdf_sample,sd,pick,population.closure_types);

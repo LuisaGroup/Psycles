@@ -1,6 +1,6 @@
 #include "usd_frontend_fixture.h"
 
-namespace usd_frontend_test {
+namespace psycles::test_support::usd_import {
 
 #ifdef PSYCLES_HAS_OPENUSD
 void check_cylinder_light(const std::filesystem::path &dir) {
@@ -569,4 +569,4 @@ def NurbsCurves "Unsupported" {
 }
 #endif
 
-} // namespace usd_frontend_test
+} // namespace psycles::test_support::usd_import

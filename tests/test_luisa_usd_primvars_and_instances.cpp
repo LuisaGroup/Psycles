@@ -1,6 +1,6 @@
 #include "usd_frontend_fixture.h"
 
-namespace usd_frontend_test {
+namespace psycles::test_support::usd_import {
 
 #ifdef PSYCLES_HAS_OPENUSD
 void exercise_primvars_and_instances(
@@ -982,4 +982,4 @@ def Xform "World"
 }
 #endif
 
-} // namespace usd_frontend_test
+} // namespace psycles::test_support::usd_import

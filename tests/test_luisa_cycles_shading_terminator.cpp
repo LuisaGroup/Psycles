@@ -14,13 +14,13 @@
 namespace {
 using namespace luisa::compute;
 namespace f = psycles::test_support::shading_terminator;
-namespace svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 namespace closure = psycles::render::shaders::closure;
 constexpr unsigned count = unsigned(f::inputs.size()), input_rows = 6u;
 constexpr unsigned observed_rows = f::bump_terms;
-constexpr auto closure_mask = (svm::detail::ClosureTypeMask{1u} << closure::type_diffuse) |
-                              (svm::detail::ClosureTypeMask{1u} << closure::type_translucent);
-static_assert(svm::shader_data_use_bump_map_correction == f::bump_map_correction);
+constexpr auto closure_mask = (shaders::detail::ClosureTypeMask{1u} << closure::type_diffuse) |
+                              (shaders::detail::ClosureTypeMask{1u} << closure::type_translucent);
+static_assert(shaders::shader_data_use_bump_map_correction == f::bump_map_correction);
 
 struct Oracle {
   std::array<luisa::float4, count * f::float_rows> values{};
@@ -104,20 +104,20 @@ unsigned run(Device &device, Stream &stream, const Oracle &oracle, bool enabled)
     const auto input = data.read(i * input_rows);
     const auto flags = control.read(i);
     const auto identity = make_float4x4(1.0f);
-    svm::ClosurePool pool{1u};
-    svm::ShaderData sd{
+    shaders::ClosurePool pool{1u};
+    shaders::ShaderData sd{
         make_float3(0.0f), normalize(input.xyz()),
         normalize(data.read(i * input_rows + 1u).xyz()),
         normalize(data.read(i * input_rows + 3u).xyz()),
-        svm::primitive_triangle, 0u, flags.x, 0u, 0u, 0.0f, 0.0f,
+        shaders::primitive_triangle, 0u, flags.x, 0u, 0u, 0.0f, 0.0f,
         i, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
         make_float3(1.0f, 0.0f, 0.0f), make_float3(0.0f, 1.0f, 0.0f),
         identity, identity, 0u, &pool};
     const auto normal = normalize(data.read(i * input_rows + 2u).xyz());
     $if(flags.y == unsigned(f::Kind::translucent)) {
-      svm::detail::translucent_setup(sd, normal, make_float3(1.0f));
+      shaders::detail::translucent_setup(sd, normal, make_float3(1.0f));
     } $else {
-      svm::detail::diffuse_setup(sd, normal, make_float3(1.0f));
+      shaders::detail::diffuse_setup(sd, normal, make_float3(1.0f));
       $if(flags.y == unsigned(f::Kind::none)) { pool.set_type(0u, closure::type_none); };
     };
     const auto snapshot = [&] { return make_uint4(sd.flag, pool.count(), pool.left(), pool.common(0u).type); };
@@ -129,10 +129,10 @@ unsigned run(Device &device, Stream &stream, const Oracle &oracle, bool enabled)
     values.write(out + unsigned(f::closure_normal_sample_weight),
                  make_float4(pool.common(0u).N, pool.common(0u).sample_weight));
     ObjectGlobals kg{data, enabled};
-    const auto sampled = svm::detail::bsdf_sample(
+    const auto sampled = shaders::detail::bsdf_sample(
         kg, sd, 0u, data.read(i * input_rows + 5u).xyz(), closure_mask);
     const auto wo = normalize(data.read(i * input_rows + 4u).xyz());
-    const auto evaluated = svm::detail::bsdf_eval(kg, sd, 0u, wo, closure_mask);
+    const auto evaluated = shaders::detail::bsdf_eval(kg, sd, 0u, wo, closure_mask);
     values.write(out + unsigned(f::sampled_value_pdf), make_float4(sampled.value, sampled.pdf));
     values.write(out + unsigned(f::sampled_direction_eta), make_float4(sampled.wo, sampled.eta));
     values.write(out + unsigned(f::sampled_roughness), make_float4(sampled.sampled_roughness, 0.0f, 0.0f));

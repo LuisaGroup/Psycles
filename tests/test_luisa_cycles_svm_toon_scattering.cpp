@@ -19,7 +19,7 @@ using namespace luisa::compute;
 namespace compiler_svm = psycles::compiler::svm;
 namespace detail = psycles::render::shaders::detail;
 namespace closure = psycles::render::shaders::closure;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 inline constexpr std::uint32_t output_count = 16u;
 inline constexpr std::uint32_t label_count = 5u;
@@ -44,7 +44,7 @@ static_assert(
         const auto direct = normalize(make_float3(0.4f, 0.1f, 0.91f));
         const auto random = make_float2(0.820808350f, 0.676392674f);
 
-        const device_svm::ToonClosure diffuse{
+        const shaders::ToonClosure diffuse{
             .common = {.weight = make_float3(1.0f),
                        .type = closure::type_diffuse_toon,
                        .sample_weight = 1.0f,
@@ -62,7 +62,7 @@ static_assert(
                                      diffuse_sample.sampled_roughness.x));
         labels.write(0u, diffuse_sample.label);
 
-        const device_svm::ToonClosure glossy{
+        const shaders::ToonClosure glossy{
             .common = {.weight = make_float3(1.0f),
                        .type = closure::type_glossy_toon,
                        .sample_weight = 1.0f,
@@ -97,7 +97,7 @@ static_assert(
         output.write(11u, make_float4(rejected_glossy_eval.value,
                                       rejected_glossy_eval.pdf));
 
-        const device_svm::ToonClosure shoulder{
+        const shaders::ToonClosure shoulder{
             .common = {.weight = make_float3(1.0f),
                        .type = closure::type_diffuse_toon,
                        .sample_weight = 1.0f,
@@ -111,7 +111,7 @@ static_assert(
             shoulder, incoming, shoulder_direction);
         output.write(12u, make_float4(shoulder_eval.value, shoulder_eval.pdf));
 
-        const device_svm::ToonClosure tangent{
+        const shaders::ToonClosure tangent{
             .common = {.weight = make_float3(1.0f),
                        .type = closure::type_diffuse_toon,
                        .sample_weight = 1.0f,
@@ -121,7 +121,7 @@ static_assert(
             tangent, incoming, make_float3(1.0f, 0.0f, 0.0f));
         output.write(13u, make_float4(tangent_eval.value, tangent_eval.pdf));
 
-        const device_svm::ToonClosure tiny{
+        const shaders::ToonClosure tiny{
             .common = {.weight = make_float3(1.0f),
                        .type = closure::type_diffuse_toon,
                        .sample_weight = 1.0f,

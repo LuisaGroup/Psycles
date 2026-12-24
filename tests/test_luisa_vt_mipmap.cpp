@@ -554,7 +554,7 @@ void test_lod_math_and_invalid_gradient_fallback(Device &device) {
 
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
 void test_native_exr_pages() {
-  const psycles::tests::NativeExrFixture native{true, true};
+  const psycles::test_support::NativeExrFixture native{true, true};
   // Carry an ordinary UTF-8 asset name through the probe and both decode paths.
   const auto dir = native.path.parent_path() / (native.path.stem().string() + std::string(120, 'd'));
   const auto file = dir / std::filesystem::path{std::u8string(125, u8't') + u8"-\u7eb9\u7406.1001.exr"};
@@ -680,7 +680,7 @@ void test_native_exr_cache() {
   require(!vt_encode_native_page(hdr, 4, VtTileFormat::bc7, scaled, true) &&
           !vt_encode_native_page(hdr, 4, VtTileFormat::bc7, block, true),
           "invalid adaptive block");
-  const psycles::tests::NativeExrFixture image{true, true};
+  const psycles::test_support::NativeExrFixture image{true, true};
   const auto probe = probe_scene_image_info_from_file(image.path.string(), "range.exr");
   std::size_t n = 0;
   require(probe && io::visit_exr_native_bands(image.path, *probe, [&](io::DecodedImageRgba &band) {
@@ -961,7 +961,7 @@ void test_native_exr_cache() {
 void test_native_exr_host() {
   test_native_exr_cache();
   test_native_exr_pages();
-  const psycles::tests::NativeExrFixture native;
+  const psycles::test_support::NativeExrFixture native;
   const auto path = native.path.string();
   const auto info = probe_scene_image_info_from_file(path, "albedo.exr");
   require(info && info->native_mip_count == 7u, "expected a complete 64x64 EXR mip pyramid");
@@ -989,7 +989,7 @@ void test_native_exr_host() {
 }
 
 void test_native_exr_render(Device &device) {
-  const psycles::tests::NativeExrFixture native;
+  const psycles::test_support::NativeExrFixture native;
   SceneSnapshot scene;
   scene.images.emplace(ImageId{1u},
       ImageDesc{.name = "native.exr", .source_format = "exr",
@@ -1037,7 +1037,7 @@ void test_native_exr_render(Device &device) {
 
   // Independent colored levels, with different affine ranges on both axes.
   // The large image forces a physical slot to be reused by multiple pages.
-  const psycles::tests::NativeExrFixture large{true, false, 512};
+  const psycles::test_support::NativeExrFixture large{true, false, 512};
   scene.images.at(ImageId{1u}).source_path = large.path.string();
   scene.images.at(ImageId{1u}).width = scene.images.at(ImageId{1u}).height = 512;
   scene.materials.at(MaterialId{1u}).shader = make_mapped_image_emission_shader(

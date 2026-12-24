@@ -42,7 +42,7 @@ namespace c = psycles::scene;
 namespace closure = psycles::render::shaders::closure;
 namespace detail = psycles::render::shaders::detail;
 namespace mapping = psycles::platform::sampling;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 namespace tables = psycles::render::surfaces::bsdf_lut;
 namespace table_detail = psycles::render::detail;
 using Usage = psycles::compiler::svm::ClosureUsage;
@@ -135,19 +135,19 @@ public:
   return (v.x >= -1.0e-7f) & (v.y >= -1.0e-7f) & (v.z >= -1.0e-7f);
 }
 
-[[nodiscard]] device_svm::ShaderData
-make_base_sd(device_svm::ClosurePool *pool, Expr<luisa::float3> N,
+[[nodiscard]] shaders::ShaderData
+make_base_sd(shaders::ClosurePool *pool, Expr<luisa::float3> N,
              Expr<luisa::float3> wi, Expr<luisa::float3> dpdu,
              Expr<luisa::float3> dpdv, UInt seed = 0x12345678u) noexcept {
   const auto identity = make_float4x4(1.0f);
   return {make_float3(0.0f), N, N, wi,
-          device_svm::primitive_triangle, 0u, 0u, 0u,
-          device_svm::primitive_none, 0.0f, 0.0f, 0u, 0.0f, 1.0f,
+          shaders::primitive_triangle, 0u, 0u, 0u,
+          shaders::primitive_none, 0.0f, 0.0f, 0u, 0.0f, 1.0f,
           0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
           dpdu, dpdv, identity, identity, seed, pool};
 }
 
-void setup_sheen(const TableKernelGlobals &kg, device_svm::ClosurePool &pool,
+void setup_sheen(const TableKernelGlobals &kg, shaders::ClosurePool &pool,
                  Expr<luisa::float3> N, Expr<luisa::float3> wi,
                  Expr<float> roughness, Expr<float> weight,
                  Expr<float> sample_weight) noexcept {
@@ -186,8 +186,8 @@ struct RgbCaseInfo {
 
 template <RgbFamily Fam>
 void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
-                         device_svm::ClosurePool &pool,
-                         device_svm::ShaderData &sd, Expr<luisa::float3> base_N,
+                         shaders::ClosurePool &pool,
+                         shaders::ShaderData &sd, Expr<luisa::float3> base_N,
                          Expr<luisa::float3> T, Expr<luisa::float3> B,
                          Expr<luisa::float3> wi, Bool reverse_mode,
                          Expr<bool> crossed) noexcept {
@@ -267,7 +267,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.30f, .alpha_y = 0.30f, .ior = 1.5f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::none),
+                          shaders::MicrofacetFresnel::none),
                       .T = T});
       };
       $case(1u) { // ggx_refl_aniso_dielectric
@@ -278,7 +278,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.18f, .alpha_y = 0.62f, .ior = 1.5f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::dielectric),
+                          shaders::MicrofacetFresnel::dielectric),
                       .T = T});
       };
       $case(2u) { // ggx_refl_conductor_thinfilm
@@ -290,7 +290,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.25f, .alpha_y = 0.45f, .ior = 1.5f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::conductor),
+                          shaders::MicrofacetFresnel::conductor),
                       .T = T});
         pool.set_fresnel_conductor(
             s.index, {.thin_film = {.thickness = 350.0f, .ior = 1.38f},
@@ -306,7 +306,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.35f, .alpha_y = 0.22f, .ior = 1.5f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::f82_tint),
+                          shaders::MicrofacetFresnel::f82_tint),
                       .T = T});
         pool.set_fresnel_f82_tint(
             s.index, {.thin_film = {.thickness = 0.0f, .ior = 1.3f},
@@ -322,7 +322,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.32f, .alpha_y = 0.32f, .ior = 1.5f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::generalized_schlick),
+                          shaders::MicrofacetFresnel::generalized_schlick),
                       .T = T});
         pool.set_generalized_schlick(
             s.index, {.thin_film = {.thickness = 320.0f, .ior = 1.40f},
@@ -340,7 +340,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.55f, .alpha_y = 0.55f, .ior = 1.5f,
                       .energy_scale = 1.25f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::none),
+                          shaders::MicrofacetFresnel::none),
                       .T = T});
       };
       $case(6u) { // beckmann_refl_aniso
@@ -351,7 +351,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.25f, .alpha_y = 0.55f, .ior = 1.0f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::none),
+                          shaders::MicrofacetFresnel::none),
                       .T = T});
       };
       $case(7u) { // ashikhmin_shirley_iso
@@ -362,7 +362,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.38f, .alpha_y = 0.38f, .ior = 1.0f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::none),
+                          shaders::MicrofacetFresnel::none),
                       .T = T});
       };
       $case(8u) { // ashikhmin_shirley_aniso
@@ -373,7 +373,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.22f, .alpha_y = 0.62f, .ior = 1.0f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::none),
+                          shaders::MicrofacetFresnel::none),
                       .T = T});
       };
     };
@@ -388,7 +388,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.35f, .alpha_y = 0.35f, .ior = ior,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::dielectric),
+                          shaders::MicrofacetFresnel::dielectric),
                       .T = T});
       };
       $case(1u) { // ggx_glass_aniso_enter
@@ -400,7 +400,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.25f, .alpha_y = 0.55f, .ior = ior,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::dielectric),
+                          shaders::MicrofacetFresnel::dielectric),
                       .T = T});
       };
       $case(2u) { // ggx_glass_exit
@@ -412,7 +412,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.35f, .alpha_y = 0.35f, .ior = ior,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::dielectric),
+                          shaders::MicrofacetFresnel::dielectric),
                       .T = T});
       };
       $case(3u) { // beckmann_glass_enter
@@ -424,7 +424,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.35f, .alpha_y = 0.35f, .ior = ior,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::dielectric),
+                          shaders::MicrofacetFresnel::dielectric),
                       .T = T});
       };
       $case(4u) { // thin_glass_transmission
@@ -435,12 +435,12 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
             s.index, {.alpha_x = 0.35f, .alpha_y = 0.35f, .ior = 1.0f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::none),
+                          shaders::MicrofacetFresnel::none),
                       .T = T});
       };
     };
   } else if constexpr (Fam == RgbFamily::hair) {
-    sd.type = device_svm::primitive_curve;
+    sd.type = shaders::primitive_curve;
     $switch(cid) {
       $case(0u) { // hair_reflection
         const Float3 curve_N = normalize(wi - T * dot(T, wi));
@@ -496,7 +496,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
         g.index, {.alpha_x = 0.35f, .alpha_y = 0.35f, .ior = 1.5f,
                   .energy_scale = 1.0f,
                   .fresnel_type = static_cast<std::uint32_t>(
-                      device_svm::MicrofacetFresnel::dielectric),
+                      shaders::MicrofacetFresnel::dielectric),
                   .T = T});
     setup_sheen(kg, pool, N, wi, 0.45f, 0.25f, 0.25f);
   }
@@ -537,8 +537,8 @@ template <RgbFamily Fam>
             make_float3(rand_float(rng), rand_float(rng), rand_float(rng));
 
         const TableKernelGlobals kg{table, usage, thin_film};
-        device_svm::ClosurePool pool{Fam == RgbFamily::mixture ? 4u : 2u};
-        device_svm::ShaderData sd = make_base_sd(&pool, base_N, wi, T, B);
+        shaders::ClosurePool pool{Fam == RgbFamily::mixture ? 4u : 2u};
+        shaders::ShaderData sd = make_base_sd(&pool, base_N, wi, T, B);
         populate_rgb_family<Fam>(cid, kg, pool, sd, base_N, T, B, wi, false,
                                  false);
 
@@ -614,7 +614,7 @@ template <RgbFamily Fam>
             Float e_pdf = 0.0f;
             if constexpr (Fam == RgbFamily::mixture) {
               const auto ev = detail::surface_shader_bsdf_eval(
-                  kg, sd, s_wo, device_svm::shader_use_mis, mask);
+                  kg, sd, s_wo, shaders::shader_use_mis, mask);
               e_val = ev.sum;
               e_pdf = ev.pdf;
             } else {
@@ -651,8 +651,8 @@ template <RgbFamily Fam>
               $if(check_recip & (abs(cos_o) > 0.05f) & (cos_i > 0.05f)) {
                 const Bool crossed =
                     is_thin_trans | (is_refractive & (cos_o < 0.0f));
-                device_svm::ClosurePool rpool{2u};
-                device_svm::ShaderData rsd =
+                shaders::ClosurePool rpool{2u};
+                shaders::ShaderData rsd =
                     make_base_sd(&rpool, base_N, s_wo, T, B);
                 populate_rgb_family<Fam>(cid, kg, rpool, rsd, base_N, T, B,
                                          s_wo, true, crossed);
@@ -875,7 +875,7 @@ inline constexpr std::array<const char *, 6u> kSpecNames{{
 
             const TableKernelGlobals kg{table, spec_usage, true,
                                         spec_inst.get(), dispersive};
-            device_svm::ClosurePool pool{
+            shaders::ClosurePool pool{
                 2u, {.spectral_dim = spec_inst->dimension()}};
             auto sd = make_base_sd(&pool, N, wi, basis.tangent, basis.bitangent);
             sd.spectrum = spec_inst.get();
@@ -891,7 +891,7 @@ inline constexpr std::array<const char *, 6u> kSpecNames{{
                     s.index, {.alpha_x = 0.30f, .alpha_y = 0.30f, .ior = 1.5f,
                               .energy_scale = 1.0f,
                               .fresnel_type = static_cast<std::uint32_t>(
-                                  device_svm::MicrofacetFresnel::dielectric),
+                                  shaders::MicrofacetFresnel::dielectric),
                               .T = basis.tangent});
               };
               $case(1u) {
@@ -903,7 +903,7 @@ inline constexpr std::array<const char *, 6u> kSpecNames{{
                     s.index, {.alpha_x = 0.25f, .alpha_y = 0.25f, .ior = 1.5f,
                               .energy_scale = 1.0f,
                               .fresnel_type = static_cast<std::uint32_t>(
-                                  device_svm::MicrofacetFresnel::dielectric),
+                                  shaders::MicrofacetFresnel::dielectric),
                               .T = basis.tangent});
               };
               $case(2u) {
@@ -916,7 +916,7 @@ inline constexpr std::array<const char *, 6u> kSpecNames{{
                     s.index, {.alpha_x = 0.28f, .alpha_y = 0.28f, .ior = 1.5f,
                               .energy_scale = 1.0f,
                               .fresnel_type = static_cast<std::uint32_t>(
-                                  device_svm::MicrofacetFresnel::generalized_schlick),
+                                  shaders::MicrofacetFresnel::generalized_schlick),
                               .T = basis.tangent});
                 pool.set_generalized_schlick(
                     s.index, {.thin_film = {.thickness = 350.0f, .ior = 1.38f},
@@ -936,7 +936,7 @@ inline constexpr std::array<const char *, 6u> kSpecNames{{
                     s.index, {.alpha_x = 0.22f, .alpha_y = 0.45f, .ior = 1.5f,
                               .energy_scale = 1.0f,
                               .fresnel_type = static_cast<std::uint32_t>(
-                                  device_svm::MicrofacetFresnel::conductor),
+                                  shaders::MicrofacetFresnel::conductor),
                               .T = basis.tangent});
                 pool.set_fresnel_conductor(
                     s.index, {.thin_film = {.thickness = 400.0f, .ior = 1.45f},
@@ -952,7 +952,7 @@ inline constexpr std::array<const char *, 6u> kSpecNames{{
                     s.index, {.alpha_x = 0.35f, .alpha_y = 0.35f, .ior = 1.5f,
                               .energy_scale = 1.0f,
                               .fresnel_type = static_cast<std::uint32_t>(
-                                  device_svm::MicrofacetFresnel::dielectric),
+                                  shaders::MicrofacetFresnel::dielectric),
                               .T = basis.tangent});
               };
               $case(5u) {
@@ -964,7 +964,7 @@ inline constexpr std::array<const char *, 6u> kSpecNames{{
                     s.index, {.alpha_x = 0.30f, .alpha_y = 0.30f, .ior = 1.0f,
                               .energy_scale = 1.0f,
                               .fresnel_type = static_cast<std::uint32_t>(
-                                  device_svm::MicrofacetFresnel::none),
+                                  shaders::MicrofacetFresnel::none),
                               .T = basis.tangent});
               };
             };
@@ -1133,7 +1133,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
             sqrt(max(1.0f - cos_i * cos_i, 0.0f)) * basis.tangent + cos_i * N;
 
         const TableKernelGlobals kg{table, alb_usage, false};
-        device_svm::ClosurePool pool{2u};
+        shaders::ClosurePool pool{2u};
         auto sd = make_base_sd(&pool, N, wi, basis.tangent, basis.bitangent, rng);
         Float3 weight = make_float3(1.0f);
         Bool is_huang = false;
@@ -1175,7 +1175,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
                 s.index, {.alpha_x = alpha, .alpha_y = alpha, .ior = 1.5f,
                           .energy_scale = 1.0f + (1.0f - e) / max(e, 1.0e-5f),
                           .fresnel_type = static_cast<std::uint32_t>(
-                              device_svm::MicrofacetFresnel::none),
+                              shaders::MicrofacetFresnel::none),
                           .T = basis.tangent});
           };
           $case(5u) {
@@ -1192,11 +1192,11 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
                 s.index, {.alpha_x = alpha, .alpha_y = alpha, .ior = ior,
                           .energy_scale = 1.0f + (1.0f - e) / max(e, 1.0e-5f),
                           .fresnel_type = static_cast<std::uint32_t>(
-                              device_svm::MicrofacetFresnel::dielectric),
+                              shaders::MicrofacetFresnel::dielectric),
                           .T = basis.tangent});
           };
           $case(6u) {
-            sd.type = device_svm::primitive_curve;
+            sd.type = shaders::primitive_curve;
             sd.dPdu = basis.tangent;
             const auto s = pool.allocate(closure::type_hair_chiang, make_float3(1.0f));
             pool.set_normal(s.index, N);
@@ -1212,7 +1212,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
             const Float3 hy = basis.tangent;
             const Float3 hz = normalize(wi - hy * dot(wi, hy));
             const Float3 hx = cross(hy, hz);
-            const device_svm::HuangHairClosure hc{
+            const shaders::HuangHairClosure hc{
                 .common = {.weight = make_float3(1.0f),
                            .type = closure::type_hair_huang,
                            .sample_weight = 1.0f,
@@ -1236,7 +1236,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
                 s.index, {.alpha_x = 0.45f, .alpha_y = 0.45f, .ior = 1.5f,
                           .energy_scale = 1.0f,
                           .fresnel_type = static_cast<std::uint32_t>(
-                              device_svm::MicrofacetFresnel::none),
+                              shaders::MicrofacetFresnel::none),
                           .T = basis.tangent});
           };
           $case(9u) {
@@ -1247,7 +1247,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
                 s.index, {.alpha_x = 0.45f, .alpha_y = 0.45f, .ior = 1.0f,
                           .energy_scale = 1.0f,
                           .fresnel_type = static_cast<std::uint32_t>(
-                              device_svm::MicrofacetFresnel::none),
+                              shaders::MicrofacetFresnel::none),
                           .T = basis.tangent});
           };
           $case(10u) {
@@ -1258,7 +1258,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
                 s.index, {.alpha_x = 0.35f, .alpha_y = 0.55f, .ior = 1.0f,
                           .energy_scale = 1.0f,
                           .fresnel_type = static_cast<std::uint32_t>(
-                              device_svm::MicrofacetFresnel::none),
+                              shaders::MicrofacetFresnel::none),
                           .T = basis.tangent});
           };
           $case(11u) {
@@ -1284,7 +1284,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
           };
           $case(14u) {
             sd.wi = N;
-            sd.type = device_svm::primitive_curve;
+            sd.type = shaders::primitive_curve;
             const auto s = pool.allocate(closure::type_hair_reflection, make_float3(1.0f));
             pool.set_normal(s.index, N);
             pool.set_sample_weight(s.index, 1.0f);
@@ -1293,7 +1293,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
           };
           $case(15u) {
             sd.wi = N;
-            sd.type = device_svm::primitive_curve;
+            sd.type = shaders::primitive_curve;
             const auto s = pool.allocate(closure::type_hair_transmission, make_float3(1.0f));
             pool.set_normal(s.index, N);
             pool.set_sample_weight(s.index, 1.0f);
@@ -1380,7 +1380,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
         const TableKernelGlobals kg{table, huang_usage, false};
         auto sd_s = make_base_sd(nullptr, N, wi, Y, Z, rng);
         auto sd_e = make_base_sd(nullptr, N, wi, Y, Z, rng ^ 0x55aa55aau);
-        const device_svm::HuangHairClosure hc{
+        const shaders::HuangHairClosure hc{
             .common = {.weight = make_float3(1.0f),
                        .type = closure::type_hair_huang,
                        .sample_weight = 1.0f,

@@ -13,7 +13,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::test_support;
 namespace abi = psycles::compiler::svm;
-namespace svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 namespace detail = psycles::render::detail;
 
 struct Expected { luisa::float3 emission; unsigned flag; };
@@ -66,7 +66,7 @@ void run(Device &device, bool have_object_table) {
       abi::kernel_feature_node_emission | abi::kernel_feature_node_volume |
           abi::kernel_feature_node_voronoi_extra | abi::kernel_feature_node_light_path |
           abi::kernel_feature_node_portal,
-      svm::kernel_feature_node_mask_surface,
+      shaders::kernel_feature_node_mask_surface,
       abi::kernel_feature_node_voronoi_extra | abi::kernel_feature_node_bump |
           abi::kernel_feature_node_bump_state | abi::kernel_feature_node_portal};
   constexpr std::array final_offsets{22u, 5u, 23u};
@@ -78,7 +78,7 @@ void run(Device &device, bool have_object_table) {
     Kernel1D<Buffer<unsigned>, Buffer<luisa::float4>, Buffer<luisa::uint4>> kernel =
         [=](BufferUInt source, BufferFloat4 result, BufferVar<luisa::uint4> meta) {
           const UInt i = dispatch_x();
-          const UInt object = select(i % 4u - 1u, svm::object_none, i % 4u == 0u);
+          const UInt object = select(i % 4u - 1u, shaders::object_none, i % 4u == 0u);
           const Bool accumulate = (i & 8u) != 0u;
           const auto identity = make_float4x4(1.0f);
           Var<detail::RenderKernelParameters> parameters;
@@ -88,22 +88,22 @@ void run(Device &device, bool have_object_table) {
               scene, parameters, psycles::scene::CameraProjection::perspective,
               true, true};
           const DefaultCyclesSvmKernelGlobals empty_kg;
-          const svm::KernelGlobals &kg = have_object_table
-              ? static_cast<const svm::KernelGlobals &>(scene_kg)
-              : static_cast<const svm::KernelGlobals &>(empty_kg);
-          svm::ShaderData sd{make_float3(0.0f), make_float3(0.0f, 0.0f, 1.0f),
+          const shaders::KernelGlobals &kg = have_object_table
+              ? static_cast<const shaders::KernelGlobals &>(scene_kg)
+              : static_cast<const shaders::KernelGlobals &>(empty_kg);
+          shaders::ShaderData sd{make_float3(0.0f), make_float3(0.0f, 0.0f, 1.0f),
                             make_float3(0.0f, 0.0f, 1.0f), make_float3(0.0f, 0.0f, 1.0f),
-                            0u, 0u, svm::shader_data_is_volume_shader_eval |
-                            select(0u, svm::shader_data_emission, accumulate),
+                            0u, 0u, shaders::shader_data_is_volume_shader_eval |
+                            select(0u, shaders::shader_data_emission, accumulate),
                             0u, ~0u, 0.0f, 0.0f, object, 0.0f, 1.0f,
                             0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
                             make_float3(0.0f), make_float3(0.0f), identity, identity};
           sd.closure_emission_background = make_float3(0.125f, -0.25f, 0.5f);
-          const svm::TransformState transforms{identity, identity, identity, identity};
-          const svm::PathState path{
-              select(0u, svm::path_ray_visibility_camera, (i & 4u) == 0u), 0u};
-          svm::EvaluationResult status;
-          svm::eval_nodes(kg, source, domains[domain], 0u, masks[domain], used,
+          const shaders::TransformState transforms{identity, identity, identity, identity};
+          const shaders::PathState path{
+              select(0u, shaders::path_ray_visibility_camera, (i & 4u) == 0u), 0u};
+          shaders::EvaluationResult status;
+          shaders::eval_nodes(kg, source, domains[domain], 0u, masks[domain], used,
                           transforms, sd, path, status);
           result.write(i, make_float4(sd.closure_emission_background, 1.0f));
           meta.write(i, make_uint4(sd.flag, status.status, status.final_offset, 0u));
@@ -117,20 +117,20 @@ void run(Device &device, bool have_object_table) {
     for (auto i = 0u; i < values.size(); ++i) {
       auto reference = expected[i][domain];
       const auto missing_density = !have_object_table && domain == 0u &&
-                                   volume_emission_object(i) != svm::object_none;
+                                   volume_emission_object(i) != shaders::object_none;
       if (missing_density) {
         // A missing host/JIT service is not a Cycles configuration. It must
         // fail closed before changing the emission state, including when the
         // dynamic strength is zero. OBJECT_NONE needs no table and still uses
         // the external oracle unchanged.
         reference = {.emission = {0.125f, -0.25f, 0.5f},
-                     .flag = svm::shader_data_is_volume_shader_eval |
-                         (volume_emission_accumulate(i) ? svm::shader_data_emission : 0u)};
+                     .flag = shaders::shader_data_is_volume_shader_eval |
+                         (volume_emission_accumulate(i) ? shaders::shader_data_emission : 0u)};
       }
       bool same = states[i].x == reference.flag &&
                   states[i].y == static_cast<unsigned>(missing_density
-                      ? svm::EvaluationStatus::unsupported_node
-                      : svm::EvaluationStatus::ended) &&
+                      ? shaders::EvaluationStatus::unsupported_node
+                      : shaders::EvaluationStatus::ended) &&
                   states[i].z == (missing_density ? 21u : final_offsets[domain]);
       for (auto lane = 0u; lane < 3u; ++lane) {
         same &= std::isfinite(values[i][lane]) &&

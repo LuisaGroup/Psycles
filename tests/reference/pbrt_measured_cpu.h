@@ -7,7 +7,7 @@
 #include <span>
 #include <stdexcept>
 
-namespace psycles::tests {
+namespace psycles::test_support {
 
 struct ScalarTable {
     using Float=float;
@@ -38,4 +38,4 @@ struct ScalarTable {
 
 using ScalarMeasured=psycles::render::surfaces::MeasuredBrdf<ScalarTable>;
 
-} // namespace psycles::tests
+} // namespace psycles::test_support

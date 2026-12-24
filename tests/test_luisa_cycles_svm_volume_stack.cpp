@@ -11,7 +11,7 @@ using namespace luisa::compute;
 using namespace psycles::render;
 using namespace psycles::render::detail;
 namespace f = psycles::test_support::volume_stack_fixture;
-namespace svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 namespace abi = psycles::compiler::svm;
 constexpr unsigned float_count = 32u + 9u + 16u * 8u + 8u * 8u;
 
@@ -105,13 +105,13 @@ bool run(const char *program, const char *backend) {
   }
   r.objects->object_buffer = upload(device, stream, objects);
   r.objects->object_flag_buffer = upload(device, stream, object_flags);
-  std::array<abi::KernelShader, f::shader_count> shaders{};
-  for (unsigned s = 0; s < shaders.size(); ++s) { shaders[s].flags = f::shader_flags(s); }
-  r.kernel_shader_buffer = upload(device, stream, shaders);
+  std::array<abi::KernelShader, f::shader_count> kernel_shaders{};
+  for (unsigned s = 0; s < kernel_shaders.size(); ++s) { kernel_shaders[s].flags = f::shader_flags(s); }
+  r.kernel_shader_buffer = upload(device, stream, kernel_shaders);
   r.compilation.table.words = f::words();
   r.compilation.table.peak_stack_usage = 4u;
   r.word_buffer = upload(device, stream, r.compilation.table.words);
-  r.kernel_features = svm::kernel_feature_volume;
+  r.kernel_features = shaders::kernel_feature_volume;
   for (auto node : {abi::NODE_SHADER_JUMP, abi::NODE_END, abi::NODE_CLOSURE_SET_WEIGHT,
                     abi::NODE_CLOSURE_VOLUME, abi::NODE_VOLUME_COEFFICIENTS, abi::NODE_TEX_COORD,
                     abi::NODE_GEOMETRY, abi::NODE_LIGHT_PATH, abi::NODE_EMISSION_WEIGHT,
@@ -138,7 +138,7 @@ bool run(const char *program, const char *backend) {
                                         BufferFloat out, BufferUInt meta) {
       const auto i = dispatch_x(), row = i / f::state_count, mode = i % f::state_count;
       const auto s = states.read(mode);
-      const svm::PathState state{s.x, s.y, 3u};
+      const shaders::PathState state{s.x, s.y, 3u};
       VolumeStack stack{4u};
       for (unsigned e = 0; e < 3u; ++e) {
         const auto pair = entries.read(row * 3u + e);
@@ -146,10 +146,10 @@ bool run(const char *program, const char *backend) {
                                       volume_sample_distance, pair.y != ~0u};
         stack.initialize_background(entry, entry.valid);
       }
-      svm::ClosurePool closures{capacity};
+      shaders::ClosurePool closures{capacity};
       auto sd = setup_cycles_svm_volume_shader_data(
           make_float3(1.0f, -2.0f, 3.0f), make_float3(0.0f, 0.0f, 1.0f),
-          0.25f, 0.375f, svm::object_none, &closures);
+          0.25f, 0.375f, shaders::object_none, &closures);
       const auto put = [&](unsigned field, Float value) { out.write(i * float_count + field, value); };
       const auto put3 = [&](unsigned field, Float3 v) {
         put(field, v.x); put(field + 1u, v.y); put(field + 2u, v.z);

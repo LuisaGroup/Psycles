@@ -14,8 +14,8 @@
 
 namespace {
 using namespace luisa::compute;
-namespace svm = psycles::render::shaders;
-namespace detail = svm::detail;
+namespace shaders = psycles::render::shaders;
+namespace detail = shaders::detail;
 namespace closure = psycles::render::shaders::closure;
 namespace mapping = psycles::platform::sampling;
 
@@ -53,7 +53,7 @@ constexpr std::array expected{
         const auto direct = normalize(make_float3(0.4f, 0.1f, 0.91f));
         const auto basis = mapping::make_orthonormals_tangent(
             normal, normalize(make_float3(0.9f, 0.2f, -0.1f)));
-        svm::ClosurePool pool{2u};
+        shaders::ClosurePool pool{2u};
         const auto allocation = pool.allocate(
             select(closure::type_microfacet_beckmann,
                    closure::type_microfacet_ggx, ggx), make_float3(1.0f));
@@ -67,8 +67,8 @@ constexpr std::array expected{
              .ior = 1.45f,
              .energy_scale = select(1.11f, 1.07f, f82),
              .fresnel_type = select(
-                 static_cast<std::uint32_t>(svm::MicrofacetFresnel::conductor),
-                 static_cast<std::uint32_t>(svm::MicrofacetFresnel::f82_tint), f82),
+                 static_cast<std::uint32_t>(shaders::MicrofacetFresnel::conductor),
+                 static_cast<std::uint32_t>(shaders::MicrofacetFresnel::f82_tint), f82),
              .T = basis.tangent});
         $if(f82) {
           pool.set_fresnel_f82_tint(

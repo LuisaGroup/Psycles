@@ -16,7 +16,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 constexpr auto id_object = static_cast<std::uint64_t>(ATTR_STD_NUM) + 0u;
 constexpr auto id_vertex = static_cast<std::uint64_t>(ATTR_STD_NUM) + 1u;
@@ -35,7 +35,7 @@ constexpr auto id_point = static_cast<std::uint64_t>(ATTR_STD_NUM) + 12u;
 constexpr auto case_count = 17u;
 constexpr auto vertex_color_case_count = 9u;
 
-class BufferKernelGlobals : public device_svm::KernelGlobals {
+class BufferKernelGlobals : public shaders::KernelGlobals {
 private:
   Expr<Buffer<AttributeMap>> _attribute_map;
   Expr<Buffer<float>> _attribute_float;
@@ -77,7 +77,7 @@ public:
         _object_map_offsets{object_map_offsets},
         _film_is_rec709{film_is_rec709} {}
 
-  [[nodiscard]] device_svm::TriangleVertices
+  [[nodiscard]] shaders::TriangleVertices
   triangle_vertices(Expr<std::uint32_t>,
                     Expr<std::uint32_t>) const noexcept override {
     return {.v0 = make_float3(0.0f),
@@ -85,7 +85,7 @@ public:
             .v2 = make_float3(0.0f, 1.0f, 0.0f)};
   }
 
-  [[nodiscard]] device_svm::TriangleVertices
+  [[nodiscard]] shaders::TriangleVertices
   motion_triangle_vertices(Expr<std::uint32_t> object, Expr<std::uint32_t> prim,
                            Expr<float>) const noexcept override {
     return triangle_vertices(object, prim);
@@ -96,12 +96,12 @@ public:
   }
 
   [[nodiscard]] Float3
-  primitive_tangent(const device_svm::ShaderData &) const noexcept override {
+  primitive_tangent(const shaders::ShaderData &) const noexcept override {
     return make_float3(1.0f, 0.0f, 0.0f);
   }
 
-  [[nodiscard]] device_svm::Dual3 primitive_tangent_derivative(
-      const device_svm::ShaderData &) const noexcept override {
+  [[nodiscard]] shaders::Dual3 primitive_tangent_derivative(
+      const shaders::ShaderData &) const noexcept override {
     return {.val = make_float3(1.0f, 0.0f, 0.0f),
             .dx = make_float3(0.0f),
             .dy = make_float3(0.0f)};
@@ -177,12 +177,12 @@ public:
     return make_float3(0.0f);
   }
   [[nodiscard]] UInt camera_type() const noexcept override {
-    return device_svm::camera_perspective;
+    return shaders::camera_perspective;
   }
   [[nodiscard]] Float camera_width() const noexcept override { return 1.0f; }
   [[nodiscard]] Float camera_height() const noexcept override { return 1.0f; }
   [[nodiscard]] Float3 camera_world_to_ndc(
-      const device_svm::ShaderData &,
+      const shaders::ShaderData &,
       Expr<luisa::float3> position) const noexcept override {
     return position;
   }
@@ -231,33 +231,33 @@ public:
   }
 
   [[nodiscard]] Float3 object_inverse_position_transform_if_object(
-      const device_svm::ShaderData &,
+      const shaders::ShaderData &,
       Expr<luisa::float3> value) const noexcept override {
     return value;
   }
 
-  [[nodiscard]] device_svm::Dual3
+  [[nodiscard]] shaders::Dual3
   object_inverse_position_transform_if_object_derivative(
-      const device_svm::ShaderData &,
-      const device_svm::Dual3 &value) const noexcept override {
+      const shaders::ShaderData &,
+      const shaders::Dual3 &value) const noexcept override {
     return value;
   }
 
   [[nodiscard]] Float3 object_inverse_position_transform(
-      const device_svm::ShaderData &,
+      const shaders::ShaderData &,
       Expr<luisa::float3> value) const noexcept override {
     return value;
   }
 
   [[nodiscard]] Float4 kernel_image_interp_with_udim(
-      device_svm::ShaderData &,
+      shaders::ShaderData &,
       Expr<std::int32_t>,
-      const device_svm::Dual2 &) const noexcept override {
+      const shaders::Dual2 &) const noexcept override {
     return make_float4(1.0f, 0.0f, 1.0f, 1.0f);
   }
 
   [[nodiscard]] Float4 kernel_image_interp_3d(
-      device_svm::ShaderData &, Expr<std::int32_t>,
+      shaders::ShaderData &, Expr<std::int32_t>,
       Expr<luisa::float3>, Expr<std::int32_t>,
       Expr<bool>) const noexcept override {
     return make_float4(0.0f);
@@ -296,7 +296,7 @@ public:
   }
 };
 
-[[nodiscard]] device_svm::ShaderData
+[[nodiscard]] shaders::ShaderData
 make_shader_data(Expr<std::uint32_t> object,
                  Expr<std::uint32_t> prim,
                  Expr<std::uint32_t> primitive_type) noexcept {
@@ -487,42 +487,42 @@ int main(int argc, char **argv) {
         ULong id = static_cast<luisa::ulong>(id_object);
         UInt object = 0u;
         UInt prim = 0u;
-        UInt primitive_type = device_svm::primitive_triangle;
+        UInt primitive_type = shaders::primitive_triangle;
         $if(index == 1u) { id = static_cast<luisa::ulong>(id_vertex); }
         $elif(index == 2u) { id = static_cast<luisa::ulong>(id_byte); }
         $elif(index == 3u) { id = static_cast<luisa::ulong>(id_normal); }
         $elif(index == 4u) { id = static_cast<luisa::ulong>(id_face); }
         $elif(index == 5u) {
           id = static_cast<luisa::ulong>(id_mesh);
-          prim = device_svm::primitive_none;
+          prim = shaders::primitive_none;
         }
         $elif(index == 6u) { id = static_cast<luisa::ulong>(id_missing); }
         $elif(index == 7u) { id = static_cast<luisa::ulong>(id_none); }
         $elif(index == 8u) { id = static_cast<luisa::ulong>(id_odd); }
-        $elif(index == 9u) { object = device_svm::object_none; }
+        $elif(index == 9u) { object = shaders::object_none; }
         $elif(index == 10u) {
           id = static_cast<luisa::ulong>(id_vertex);
           object = 1u;
         }
         $elif(index == 11u) {
           id = static_cast<luisa::ulong>(id_vertex);
-          prim = device_svm::primitive_none;
+          prim = shaders::primitive_none;
         }
         $elif(index == 12u) { id = static_cast<luisa::ulong>(id_float3); }
         $elif(index == 13u) { id = static_cast<luisa::ulong>(id_byte); }
         $elif(index == 14u) {
           id = static_cast<luisa::ulong>(id_curve_key);
           primitive_type =
-              device_svm::primitive_curve_thick |
-              (1u << device_svm::primitive_num_bits);
+              shaders::primitive_curve_thick |
+              (1u << shaders::primitive_num_bits);
         }
         $elif(index == 15u) {
           id = static_cast<luisa::ulong>(id_curve);
-          primitive_type = device_svm::primitive_curve_thick;
+          primitive_type = shaders::primitive_curve_thick;
         }
         $elif(index == 16u) {
           id = static_cast<luisa::ulong>(id_point);
-          primitive_type = device_svm::primitive_point;
+          primitive_type = shaders::primitive_point;
           prim = 1u;
         };
 
@@ -534,13 +534,13 @@ int main(int argc, char **argv) {
         auto shader_data =
             make_shader_data(object, prim, primitive_type);
         const auto descriptor =
-            device_svm::find_attribute(kernel_globals, shader_data, id);
+            shaders::find_attribute(kernel_globals, shader_data, id);
         Float4 value = make_float4(0.0f);
         Float4 dx = make_float4(0.0f);
         Float4 dy = make_float4(0.0f);
         $if(descriptor.type == static_cast<std::uint32_t>(NODE_ATTR_FLOAT)) {
           const auto dual =
-              device_svm::primitive_surface_attribute_float_derivative(
+              shaders::primitive_surface_attribute_float_derivative(
                   kernel_globals, shader_data, descriptor);
           value.x = dual.val;
           dx.x = dual.dx;
@@ -548,7 +548,7 @@ int main(int argc, char **argv) {
         }
         $elif(descriptor.type == static_cast<std::uint32_t>(NODE_ATTR_FLOAT2)) {
           const auto dual =
-              device_svm::primitive_surface_attribute_float2_derivative(
+              shaders::primitive_surface_attribute_float2_derivative(
                   kernel_globals, shader_data, descriptor);
           value = make_float4(dual.val.x, dual.val.y, 0.0f, 0.0f);
           dx = make_float4(dual.dx.x, dual.dx.y, 0.0f, 0.0f);
@@ -556,7 +556,7 @@ int main(int argc, char **argv) {
         }
         $elif(descriptor.type == static_cast<std::uint32_t>(NODE_ATTR_FLOAT3)) {
           const auto dual =
-              device_svm::primitive_surface_attribute_float3_derivative(
+              shaders::primitive_surface_attribute_float3_derivative(
                   kernel_globals, shader_data, descriptor);
           value = make_float4(dual.val, 0.0f);
           dx = make_float4(dual.dx, 0.0f);
@@ -564,7 +564,7 @@ int main(int argc, char **argv) {
         }
         $else {
           const auto dual =
-              device_svm::primitive_surface_attribute_float4_derivative(
+              shaders::primitive_surface_attribute_float4_derivative(
                   kernel_globals, shader_data, descriptor);
           value = dual.val;
           dx = dual.dx;
@@ -790,30 +790,30 @@ int main(int argc, char **argv) {
                 attribute_normal, triangle_indices, curves,
                 object_map_offsets, true};
             const auto shader_data = make_shader_data(
-                0u, 0u, device_svm::primitive_triangle);
-            device_svm::detail::Stack stack{SVM_STACK_SIZE};
+                0u, 0u, shaders::primitive_triangle);
+            shaders::detail::Stack stack{SVM_STACK_SIZE};
             for (auto lane = vertex_color_offset;
                  lane <= vertex_alpha_offset; ++lane) {
-              device_svm::detail::stack_store_float(
+              shaders::detail::stack_store_float(
                   stack, static_cast<std::uint32_t>(lane), -9.0f);
             }
             UInt offset = index * 2u;
-            device_svm::detail::Cursor cursor{words, offset};
+            shaders::detail::Cursor cursor{words, offset};
             $if((index >= 4u) & (index <= 6u)) {
-              device_svm::detail::node_vertex_color_derivative(
+              shaders::detail::node_vertex_color_derivative(
                   cursor, stack, kernel_globals, shader_data);
             }
             $else {
-              device_svm::detail::node_vertex_color(
+              shaders::detail::node_vertex_color(
                   cursor, stack, kernel_globals, shader_data);
             };
             output.write(
                 index,
                 make_float4(
-                    device_svm::detail::stack_load_float3(
+                    shaders::detail::stack_load_float3(
                         stack, static_cast<std::uint32_t>(
                                    vertex_color_offset)),
-                    device_svm::detail::stack_load_float(
+                    shaders::detail::stack_load_float(
                         stack, static_cast<std::uint32_t>(
                                    vertex_alpha_offset))));
             cursor_output.write(index, offset);
@@ -911,16 +911,16 @@ int main(int argc, char **argv) {
                 attribute_normal, triangle_indices, curves,
                 object_map_offsets, true};
             auto shader_data = make_shader_data(
-                0u, 0u, device_svm::primitive_triangle);
+                0u, 0u, shaders::primitive_triangle);
             const auto identity = make_float4x4(1.0f);
-            const device_svm::TransformState transforms{
+            const shaders::TransformState transforms{
                 identity, identity, identity, identity};
-            const device_svm::PathState path_state{
-                device_svm::path_ray_visibility_camera, 0u};
-            device_svm::EvaluationResult result;
-            device_svm::eval_nodes(
+            const shaders::PathState path_state{
+                shaders::path_ray_visibility_camera, 0u};
+            shaders::EvaluationResult result;
+            shaders::eval_nodes(
                 kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-                device_svm::kernel_feature_node_emission, node_types,
+                shaders::kernel_feature_node_emission, node_types,
                 transforms, shader_data, path_state, result);
             output.write(
                 0u, make_float4(shader_data.closure_emission_background,
@@ -953,9 +953,9 @@ int main(int argc, char **argv) {
       !is_near(vertex_color_stream_actual.z, 0.33f) ||
       !is_near(vertex_color_stream_actual.w, 0.11f) ||
       vertex_color_stream_state.x !=
-          static_cast<std::uint32_t>(device_svm::EvaluationStatus::ended) ||
+          static_cast<std::uint32_t>(shaders::EvaluationStatus::ended) ||
       vertex_color_stream_state.y != 15u ||
-      (vertex_color_stream_state.z & device_svm::shader_data_emission) == 0u) {
+      (vertex_color_stream_state.z & shaders::shader_data_emission) == 0u) {
     std::cerr << "Cycles Vertex Color full stream mismatch on " << backend
               << ": (" << vertex_color_stream_actual.x << ", "
               << vertex_color_stream_actual.y << ", "
@@ -999,9 +999,9 @@ int main(int argc, char **argv) {
                                         attribute_float4_reads},
             _has_float4_data{has_float4_data} {}
 
-      [[nodiscard]] device_svm::SurfaceAttributeSummary
+      [[nodiscard]] shaders::SurfaceAttributeSummary
       surface_attribute_summary() const noexcept override {
-        device_svm::SurfaceAttributeSummary summary{};
+        shaders::SurfaceAttributeSummary summary{};
         summary.element_mask =
             ATTR_ELEMENT_CORNER | ATTR_ELEMENT_CORNER_BYTE;
         summary.type_mask = 1u << NODE_ATTR_RGBA;
@@ -1077,17 +1077,17 @@ int main(int argc, char **argv) {
            BufferUInt attribute_float4_reads) noexcept {
           const UInt index = dispatch_x();
           auto shader_data =
-              make_shader_data(0u, 0u, device_svm::primitive_triangle);
-          device_svm::detail::Stack stack{SVM_STACK_SIZE};
+              make_shader_data(0u, 0u, shaders::primitive_triangle);
+          shaders::detail::Stack stack{SVM_STACK_SIZE};
           UInt offset = index * 3u;
-          device_svm::detail::Cursor cursor{words, offset};
+          shaders::detail::Cursor cursor{words, offset};
           $if(index < 3u) {
             SummaryOverrideKernelGlobals kg{
                 attribute_map, attribute_float, attribute_float2,
                 attribute_float3, attribute_float4, attribute_uchar4,
                 attribute_normal, triangle_indices, curves,
                 object_map_offsets, true, attribute_float4_reads, true};
-            device_svm::detail::node_attr_surface(cursor, stack, kg, shader_data);
+            shaders::detail::node_attr_surface(cursor, stack, kg, shader_data);
           }
           $else {
             SummaryOverrideKernelGlobals kg{
@@ -1095,14 +1095,14 @@ int main(int argc, char **argv) {
                 attribute_float3, attribute_float4, attribute_uchar4,
                 attribute_normal, triangle_indices, curves,
                 object_map_offsets, true, attribute_float4_reads, false};
-            device_svm::detail::node_attr_surface(cursor, stack, kg, shader_data);
+            shaders::detail::node_attr_surface(cursor, stack, kg, shader_data);
           };
           output.write(
               index,
               make_float4(
-                  device_svm::detail::stack_load_float3(
+                  shaders::detail::stack_load_float3(
                       stack, static_cast<std::uint32_t>(out_color_offset)),
-                  device_svm::detail::stack_load_float(
+                  shaders::detail::stack_load_float(
                       stack, static_cast<std::uint32_t>(out_alpha_offset))));
         }};
     auto mixed_shader =

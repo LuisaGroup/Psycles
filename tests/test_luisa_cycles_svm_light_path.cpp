@@ -20,8 +20,8 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
-namespace svm_detail = psycles::render::shaders::detail;
+namespace shaders = psycles::render::shaders;
+namespace shader_detail = psycles::render::shaders::detail;
 
 constexpr auto light_path_case_count = std::uint32_t{16u};
 constexpr auto primary_case_count = std::uint32_t{15u};
@@ -35,14 +35,14 @@ constexpr auto primary_path_types = std::array{
     NODE_LP_ray_depth,       NODE_LP_ray_diffuse,      NODE_LP_ray_glossy,
     NODE_LP_ray_transparent, NODE_LP_ray_transmission, NODE_LP_ray_portal};
 
-[[nodiscard]] device_svm::ShaderData
+[[nodiscard]] shaders::ShaderData
 make_shader_data(Expr<std::uint32_t> flags, Expr<float> ray_length) noexcept {
   const auto identity = make_float4x4(1.0f);
   return {make_float3(0.0f),
           make_float3(0.0f, 0.0f, 1.0f),
           make_float3(0.0f, 0.0f, 1.0f),
           make_float3(0.0f, 0.0f, 1.0f),
-          device_svm::primitive_triangle,
+          shaders::primitive_triangle,
           0u,
           flags,
           0u,
@@ -87,15 +87,15 @@ make_shader_data(Expr<std::uint32_t> flags, Expr<float> ray_length) noexcept {
       [](BufferUInt words, BufferFloat output, BufferUInt cursors) noexcept {
         const UInt index = dispatch_x();
         $if(index < light_path_case_count) {
-          svm_detail::Stack stack{SVM_STACK_SIZE};
+          shader_detail::Stack stack{SVM_STACK_SIZE};
           const auto shader_data =
-              make_shader_data(device_svm::shader_data_backfacing, 12.5f);
-          const device_svm::PathState path_state{
-              device_svm::path_ray_visibility_camera |
-                  device_svm::path_ray_visibility_shadow_transparent |
-                  device_svm::path_ray_visibility_diffuse |
-                  device_svm::path_ray_visibility_volume_scatter,
-              device_svm::path_ray_reflect | device_svm::path_ray_emission,
+              make_shader_data(shaders::shader_data_backfacing, 12.5f);
+          const shaders::PathState path_state{
+              shaders::path_ray_visibility_camera |
+                  shaders::path_ray_visibility_shadow_transparent |
+                  shaders::path_ray_visibility_diffuse |
+                  shaders::path_ray_visibility_volume_scatter,
+              shaders::path_ray_reflect | shaders::path_ray_emission,
               3u,
               4u,
               5u,
@@ -104,12 +104,12 @@ make_shader_data(Expr<std::uint32_t> flags, Expr<float> ray_length) noexcept {
               8u};
           UInt cursor_offset = index * 2u;
           const UInt begin = cursor_offset;
-          svm_detail::Cursor cursor{words, cursor_offset};
-          svm_detail::node_light_path(
+          shader_detail::Cursor cursor{words, cursor_offset};
+          shader_detail::node_light_path(
               cursor, stack, shader_data, path_state,
-              device_svm::kernel_feature_node_light_path);
+              shaders::kernel_feature_node_light_path);
           output.write(index,
-                       svm_detail::stack_load_float(stack, output_offset));
+                       shader_detail::stack_load_float(stack, output_offset));
           cursors.write(index, cursor_offset - begin);
         };
       }};
@@ -123,21 +123,21 @@ make_shader_data(Expr<std::uint32_t> flags, Expr<float> ray_length) noexcept {
           UInt visibility = 0u;
           UInt flags = 0u;
           $if((index == 1u) | (index == 3u)) {
-            visibility = device_svm::path_ray_visibility_shadow_opaque;
+            visibility = shaders::path_ray_visibility_shadow_opaque;
           };
           $if((index == 2u) | (index == 3u)) {
-            flags = device_svm::path_ray_emission;
+            flags = shaders::path_ray_emission;
           };
           const auto shader_data = make_shader_data(0u, 1.0f);
-          const device_svm::PathState path_state{visibility, flags, 9u,  10u,
+          const shaders::PathState path_state{visibility, flags, 9u,  10u,
                                                  11u,        12u,   13u, 14u};
-          svm_detail::Stack stack{SVM_STACK_SIZE};
+          shader_detail::Stack stack{SVM_STACK_SIZE};
           UInt cursor_offset = index * 2u;
-          svm_detail::Cursor cursor{words, cursor_offset};
-          svm_detail::node_light_path(cursor, stack, shader_data, path_state,
+          shader_detail::Cursor cursor{words, cursor_offset};
+          shader_detail::node_light_path(cursor, stack, shader_data, path_state,
                                       0u);
           output.write(index,
-                       svm_detail::stack_load_float(stack, output_offset));
+                       shader_detail::stack_load_float(stack, output_offset));
         };
       }};
 }
@@ -148,17 +148,17 @@ make_shader_data(Expr<std::uint32_t> flags, Expr<float> ray_length) noexcept {
                                     BufferFloat output) noexcept {
     const UInt index = dispatch_x();
     $if(index < primary_case_count) {
-      svm_detail::Stack stack{SVM_STACK_SIZE};
+      shader_detail::Stack stack{SVM_STACK_SIZE};
       // External Cycles 5.2.1 CPU oracle: the canonical orthographic probe's
       // primary ray travels 2.8999814987182617 units to the surface.
       const auto shader_data = make_shader_data(0u, 2.8999814987182617f);
-      const device_svm::PathState path_state{
-          device_svm::path_ray_visibility_camera, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+      const shaders::PathState path_state{
+          shaders::path_ray_visibility_camera, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
       UInt cursor_offset = index * 2u;
-      svm_detail::Cursor cursor{words, cursor_offset};
-      svm_detail::node_light_path(cursor, stack, shader_data, path_state,
-                                  device_svm::kernel_feature_node_light_path);
-      output.write(index, svm_detail::stack_load_float(stack, output_offset));
+      shader_detail::Cursor cursor{words, cursor_offset};
+      shader_detail::node_light_path(cursor, stack, shader_data, path_state,
+                                  shaders::kernel_feature_node_light_path);
+      output.write(index, shader_detail::stack_load_float(stack, output_offset));
     };
   }};
 }
@@ -314,15 +314,15 @@ interpreter_kernel(std::array<bool, NODE_NUM> node_types_used) {
                                              BufferUInt status) noexcept {
     auto shader_data = make_shader_data(0u, 2.0f);
     const auto identity = make_float4x4(1.0f);
-    const device_svm::TransformState transforms{identity, identity, identity,
+    const shaders::TransformState transforms{identity, identity, identity,
                                                 identity};
-    const device_svm::PathState path_state{
-        device_svm::path_ray_visibility_camera, 0u, 3u};
+    const shaders::PathState path_state{
+        shaders::path_ray_visibility_camera, 0u, 3u};
     const psycles::test_support::DefaultCyclesSvmKernelGlobals kernel_globals;
-    device_svm::EvaluationResult result;
-    device_svm::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-                           device_svm::kernel_feature_node_emission |
-                               device_svm::kernel_feature_node_light_path,
+    shaders::EvaluationResult result;
+    shaders::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
+                           shaders::kernel_feature_node_emission |
+                               shaders::kernel_feature_node_light_path,
                            node_types_used, transforms, shader_data, path_state,
                            result);
     output.write(0u, make_float4(shader_data.closure_emission_background,
@@ -390,7 +390,7 @@ interpreter_kernel(std::array<bool, NODE_NUM> node_types_used) {
   if (actual.x != 1.0f || actual.y != 3.0f || actual.z != 0.25f ||
       actual.w != 1.0f ||
       status !=
-          static_cast<std::uint32_t>(device_svm::EvaluationStatus::ended)) {
+          static_cast<std::uint32_t>(shaders::EvaluationStatus::ended)) {
     std::cerr << "Cycles Light Path interpreter mismatch on " << backend
               << ": status=" << status << ", value=(" << actual.x << ", "
               << actual.y << ", " << actual.z << ")\n";

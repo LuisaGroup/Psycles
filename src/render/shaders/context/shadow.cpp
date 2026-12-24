@@ -16,11 +16,10 @@
 
 namespace psycles::render::detail {
 using namespace luisa::compute;
-namespace svm = shaders;
 namespace abi = compiler::svm;
 
 CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
-    const std::shared_ptr<LuisaSceneData> &scene, const svm::KernelGlobals &kg,
+    const std::shared_ptr<LuisaSceneData> &scene, const shaders::KernelGlobals &kg,
     const Var<luisa::compute::Ray> &ray,
     Expr<unsigned> instance_id, Expr<unsigned> primitive_id,
     Expr<luisa::float2> barycentric, Expr<float> distance,
@@ -28,8 +27,8 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
     Expr<unsigned> lcg_state,
     const Var<RenderKernelParameters> &parameters,
     Var<InstanceGpu> *out_instance,
-    svm::TriangleVertices *out_vertices,
-    svm::TriangleNormals *out_normals,
+    shaders::TriangleVertices *out_vertices,
+    shaders::TriangleNormals *out_normals,
     const PartitionHitPayload *partition_hit) noexcept {
   const auto instance = scene->instance_buffer->read(instance_id);
   if (out_instance != nullptr) {
@@ -41,12 +40,12 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
   const auto object =
       scene->shader_runtime->objects->read_object(object_index);
   const auto unpack = [](Var<abi::PackedTransform> t) noexcept {
-    return svm::detail::transform_from_rows(
+    return shaders::detail::transform_from_rows(
         make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
         make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
         make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
   };
-  svm::TransformState transforms{
+  shaders::TransformState transforms{
       parameters.camera_transform,
       parameters.camera_inverse_transform,
       [scene, object_index, unpack]() noexcept {
@@ -63,7 +62,7 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
         partition_hit->o2w_r0, partition_hit->o2w_r1, partition_hit->o2w_r2);
     const auto part_inv = partition_w2o_and_neg_scale(
         partition_hit->o2w_r0, partition_hit->o2w_r1, partition_hit->o2w_r2);
-    transforms = svm::TransformState{
+    transforms = shaders::TransformState{
         parameters.camera_transform,
         parameters.camera_inverse_transform,
         [scene, object_index, unpack, is_part, part_o2w]() noexcept {
@@ -83,7 +82,7 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
         }};
   }
   const auto identity = make_float4x4(1.0f);
-  svm::ShaderData sd{make_float3(0.0f),
+  shaders::ShaderData sd{make_float3(0.0f),
                      make_float3(0.0f),
                      make_float3(0.0f),
                      -ray->direction(),
@@ -130,7 +129,7 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
     assume(sd.type == static_cast<unsigned>(abi::PRIMITIVE_TRIANGLE));
     sd.shader = indexed::shader(*scene, sd.prim);
     const auto indices = kg.triangle_vertex_indices(sd.prim);
-    const svm::TriangleVertices vertices{
+    const shaders::TriangleVertices vertices{
         .v0 = indexed::position(*scene, pos_offset + indices.x),
         .v1 = indexed::position(*scene, pos_offset + indices.y),
         .v2 = indexed::position(*scene, pos_offset + indices.z)};
@@ -151,7 +150,7 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
     $else { triangle_setup(); };
   }
   sd.flag = (*scene->shader_runtime->kernel_shader_buffer)
-                ->read(sd.shader & svm::shader_mask)
+                ->read(sd.shader & shaders::shader_mask)
                 .flags.cast<unsigned>();
   cycles_svm_shader_setup_backfacing(sd);
   sd.dP = ray_dP + distance * ray_dD;
@@ -161,7 +160,7 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
 }
 
 CyclesSvmShadowShaderData setup_cycles_svm_shadow_shader_data(
-    const std::shared_ptr<LuisaSceneData> &scene, const svm::KernelGlobals &kg,
+    const std::shared_ptr<LuisaSceneData> &scene, const shaders::KernelGlobals &kg,
     const Var<luisa::compute::Ray> &ray,
     const Var<ShadowIntersectionCall> &intersection, Expr<float> ray_dP,
     Expr<float> ray_dD, const Var<ShadowShaderContextCall> &context,
@@ -211,7 +210,7 @@ EvaluateShadowSurfaceCallable make_cycles_svm_shadow_surface_callable(
       surface.shadow_only_skip = 0u;
       if (scene->needs_shadow_mis()) {
         surface.shadow_only_skip = (*scene->shader_runtime->shadow_only_skip_buffer)
-                                       ->read(sd.shader & svm::shader_mask);
+                                       ->read(sd.shader & shaders::shader_mask);
       }
       const Bool eval_shadow_svm =
           cycles_svm_has_domain_metadata(*scene)
@@ -221,12 +220,12 @@ EvaluateShadowSurfaceCallable make_cycles_svm_shadow_surface_callable(
                                          abi::SD_RAY_PORTAL)) != 0u))
               : !volume_only;
       $if(eval_shadow_svm) {
-        const svm::PathState state{
-            svm::path_ray_visibility_shadow, 0u,
+        const shaders::PathState state{
+            shaders::path_ray_visibility_shadow, 0u,
             context.path.ray_depth,          context.path.transparent_depth,
             context.path.diffuse_depth,      context.path.glossy_depth,
             context.path.transmission_depth,
-            (scene->shader_runtime->kernel_features & svm::kernel_feature_node_portal)
+            (scene->shader_runtime->kernel_features & shaders::kernel_feature_node_portal)
                 ? UInt{context.path.portal_depth} : UInt{0u}};
         const auto usage = cycles_svm_domain_entry_usage(
             *scene, PathCyclesSvmShaderDomain::shadow_surface);
@@ -241,7 +240,7 @@ EvaluateShadowSurfaceCallable make_cycles_svm_shadow_surface_callable(
                     .words = *scene->shader_runtime->word_buffer,
                     .shader_type = abi::SHADER_TYPE_SURFACE,
                     .kernel_features = scene->shader_runtime->kernel_features,
-                    .node_feature_mask = svm::kernel_feature_node_mask_surface_shadow,
+                    .node_feature_mask = shaders::kernel_feature_node_mask_surface_shadow,
                     .node_types_used = usage.node_types_used,
                     .transform_state = setup.transforms,
                     .shader_data = sd,

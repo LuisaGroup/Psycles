@@ -26,8 +26,6 @@ namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
-namespace svm = ::psycles::render::shaders;
-namespace svm_detail = ::psycles::render::shaders::detail;
 namespace closure = ::psycles::render::shaders::closure;
 namespace abi = ::psycles::compiler::svm;
 
@@ -102,8 +100,8 @@ namespace abi = ::psycles::compiler::svm;
 }
 
 [[nodiscard]] UInt evaluation_events(
-    const svm_detail::SurfaceShaderBsdfEval &evaluation,
-    const svm::ShaderData &shader_data,
+    const shaders::detail::SurfaceShaderBsdfEval &evaluation,
+    const shaders::ShaderData &shader_data,
     Expr<luisa::float3> outgoing, const UInt *sides) noexcept {
   const auto has_diffuse = evaluation.spectral_diffuse
                                ? any_nonzero(*evaluation.spectral_diffuse)
@@ -142,9 +140,9 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
     std::shared_ptr<LuisaSceneData> _scene;
     SurfacePoint _point;
     PathCyclesSvmKernelGlobals _kernel_globals;
-    std::unique_ptr<svm::ClosurePool> _closures;
-    std::unique_ptr<svm::ShaderData> _shader_data;
-    svm_detail::ClosureTypeMask _closure_types;
+    std::unique_ptr<shaders::ClosurePool> _closures;
+    std::unique_ptr<shaders::ShaderData> _shader_data;
+    shaders::detail::ClosureTypeMask _closure_types;
     SurfacePopulationQuery _preparation_query;
     bool _include_aov_roughness{};
     const SpectrumInstance *_spectrum{nullptr};
@@ -182,7 +180,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
       result.aov.normal = _shader_data->N;
       $if(query.include_aov) {
         constexpr auto bit = [](std::uint32_t t) constexpr noexcept {
-          return svm_detail::ClosureTypeMask{1u} << t;
+          return shaders::detail::ClosureTypeMask{1u} << t;
         };
         constexpr auto glossy_or_glass_mask =
             bit(closure::type_microfacet_ggx) |
@@ -226,7 +224,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
           if (active_glossy_mask != 0u) {
             $if(closure::is_bsdf_glossy(common.type) |
                 closure::is_glass(common.type) | closure::is_scattering_glass(common.type)) {
-              glossy += svm_detail::bsdf_albedo(
+              glossy += shaders::detail::bsdf_albedo(
                   _kernel_globals, *_shader_data, index, true, false,
                   active_glossy_mask);
             };
@@ -234,7 +232,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
           if (active_transmission_mask != 0u) {
             $if(closure::is_bsdf_transmission(common.type) |
                 closure::is_glass(common.type) | closure::is_scattering_glass(common.type)) {
-              transmission += svm_detail::bsdf_albedo(
+              transmission += shaders::detail::bsdf_albedo(
                   _kernel_globals, *_shader_data, index, false, true,
                   active_transmission_mask);
             };
@@ -247,7 +245,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
           };
           if (_include_aov_roughness) {
             $if(closure::is_bsdf(common.type)) {
-              const auto value = svm_detail::bsdf_get_roughness_pass_squared(
+              const auto value = shaders::detail::bsdf_get_roughness_pass_squared(
                   *_closures, index);
               $if(value >= 0.0f) {
                 const auto weight = abs((common.weight.x + common.weight.y +
@@ -299,7 +297,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
     [[nodiscard]] SurfaceSampleTrace sample_nonempty_impl(
         Expr<float> u_lobe,
         Expr<luisa::float2> u_direction) const noexcept {
-      const auto pick = svm_detail::surface_shader_bsdf_bssrdf_pick(
+      const auto pick = shaders::detail::surface_shader_bsdf_bssrdf_pick(
           *_shader_data, make_float3(u_direction, u_lobe));
       // Cycles returns &sd->closure[sampled] directly. The caller has already
       // rejected ShaderData without SD_BSDF/SD_BSSRDF, and the picker only
@@ -308,15 +306,15 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
       const auto closure_index = pick.index;
       const auto common = _closures->common(closure_index);
       constexpr auto bssrdf_mask =
-          (svm_detail::ClosureTypeMask{1u} << closure::type_bssrdf_burley) |
-          (svm_detail::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk) |
-          (svm_detail::ClosureTypeMask{1u} <<
+          (shaders::detail::ClosureTypeMask{1u} << closure::type_bssrdf_burley) |
+          (shaders::detail::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk) |
+          (shaders::detail::ClosureTypeMask{1u} <<
            closure::type_bssrdf_random_walk_legacy) |
-          (svm_detail::ClosureTypeMask{1u} <<
+          (shaders::detail::ClosureTypeMask{1u} <<
            closure::type_bssrdf_random_walk_skin);
       const auto has_subsurface =
           ((_scene->shader_runtime->kernel_features &
-            svm::kernel_feature_subsurface) != 0u) &&
+            shaders::kernel_feature_subsurface) != 0u) &&
           ((_closure_types & bssrdf_mask) != 0ull);
       const auto selected =
           (has_subsurface ? closure::is_bsdf_or_bssrdf(common.type)
@@ -330,7 +328,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
       result.runtime_flags = runtime_flags(_shader_data->flag);
 
       const auto sample_bsdf = [&] noexcept {
-        const auto sampled = svm_detail::surface_shader_bsdf_sample_closure(
+        const auto sampled = shaders::detail::surface_shader_bsdf_sample_closure(
             _kernel_globals, *_shader_data, pick, _closure_types);
         const auto sampled_valid =
             selected & (sampled.label != closure::label_none) &
@@ -391,7 +389,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
         $if(selected_bssrdf) {
           const auto bssrdf = _closures->bssrdf(closure_index);
           const auto bssrdf_weight =
-              svm_detail::surface_shader_bssrdf_sample_weight(
+              shaders::detail::surface_shader_bssrdf_sample_weight(
                   *_shader_data, closure_index);
           result.evaluation.f = bssrdf_weight;
           if (_spectral && _shader_data->spectral_active()) {
@@ -443,7 +441,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
        * Keep that precondition explicit in the pointer-free projection: an
        * empty ClosurePool has no initialized closure[0] to inspect. */
       constexpr auto scatter_flags =
-          svm::shader_data_bsdf | svm::shader_data_bssrdf;
+          shaders::shader_data_bsdf | shaders::shader_data_bssrdf;
       $if((_shader_data->flag & scatter_flags) != 0u) {
         result = sample_nonempty_impl(u_lobe, u_direction);
       };
@@ -479,7 +477,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
             const bool compact_64b =
                 !cu.has_fresnel(abi::ClosureUsage::fresnel_anisotropic) &&
                 (cu.surface_closure_mask & wide_closure_mask) == 0ull;
-            return std::make_unique<svm::ClosurePool>(
+            return std::make_unique<shaders::ClosurePool>(
                 std::clamp<std::size_t>(
                     bucket.max_surface_closures != 0u
                         ? bucket.max_surface_closures
@@ -488,8 +486,8 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
                                      .max_surface_closures
                                : _scene->volume_metadata
                                      .closure_allocation_budget),
-                    1u, svm::maximum_closure_capacity),
-                svm::ClosurePool::Options{
+                    1u, shaders::maximum_closure_capacity),
+                shaders::ClosurePool::Options{
                     .may_have_thin_film = _kernel_globals.may_have_thin_film(),
                     .may_have_anisotropic_microfacet = cu.has_fresnel(
                         abi::ClosureUsage::fresnel_anisotropic),
@@ -510,11 +508,11 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
                     .compact_64b_slots = compact_64b});
           }()},
           _closure_types{
-              svm_detail::closure_types_for_kernel_features(
+              shaders::detail::closure_types_for_kernel_features(
                   _scene->shader_runtime->kernel_features) &
               (_kernel_globals.closure_usage().surface_closure_mask |
                (((_scene->shader_runtime->kernel_features &
-                  svm::kernel_feature_subsurface) != 0u)
+                  shaders::kernel_feature_subsurface) != 0u)
                     ? abi::ClosureUsage::bit(closure::type_diffuse)
                     : 0ull))},
           _preparation_query{context.query},
@@ -527,10 +525,10 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
       if (context.cycles_shader_flags) {
         flags = *context.cycles_shader_flags;
       } else {
-        const Expr<Buffer<abi::KernelShader>> shaders{
+        const Expr<Buffer<abi::KernelShader>> kernel_shaders{
             *_scene->shader_runtime->kernel_shader_buffer};
-        const auto shader = shaders->read(
-            context.cycles_surface_shader & svm::shader_mask);
+        const auto shader = kernel_shaders->read(
+            context.cycles_surface_shader & shaders::shader_mask);
         flags = shader.flags.cast<std::uint32_t>() |
                 select(0u, static_cast<std::uint32_t>(abi::SD_BACKFACING),
                        context.point.back_facing);
@@ -545,7 +543,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
           context.rng_offset,
           context.sample_index);
       const auto identity = make_float4x4(1.0f);
-      _shader_data = std::make_unique<svm::ShaderData>(
+      _shader_data = std::make_unique<shaders::ShaderData>(
           context.point.position,
           context.point.shading_normal,
           context.point.geometric_normal,
@@ -588,7 +586,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
       }
 
       const auto unpack_tfm = [](Var<abi::PackedTransform> t) noexcept {
-        return svm_detail::transform_from_rows(
+        return shaders::detail::transform_from_rows(
             make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
             make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
             make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
@@ -596,7 +594,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
       const auto scene_ref = _scene;
       const auto obj_idx = context.cycles_object_index;
       const auto *part_hit = context.partition_hit;
-      svm::TransformState transform_state{
+      shaders::TransformState transform_state{
           context.parameters.camera_transform,
           context.parameters.camera_inverse_transform,
           [scene_ref, obj_idx, unpack_tfm]() noexcept {
@@ -615,7 +613,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
             part_hit->o2w_r0, part_hit->o2w_r1, part_hit->o2w_r2);
         const auto part_inv = partition_w2o_and_neg_scale(
             part_hit->o2w_r0, part_hit->o2w_r1, part_hit->o2w_r2);
-        transform_state = svm::TransformState{
+        transform_state = shaders::TransformState{
             context.parameters.camera_transform,
             context.parameters.camera_inverse_transform,
             [scene_ref, obj_idx, unpack_tfm, is_part, part_o2w]() noexcept {
@@ -639,7 +637,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
         transform_state.lazy_object_buffer =
             scene_ref->shader_runtime->objects->contiguous_objects();
       }
-      const svm::PathState path_state{
+      const shaders::PathState path_state{
           integrators::transport::state::from_contract_shader_visibility(
               context.point.ray_visibility),
           context.path_flags,
@@ -648,7 +646,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
           context.point.diffuse_depth,
           context.point.glossy_depth,
           context.point.transmission_depth,
-          (_scene->shader_runtime->kernel_features & svm::kernel_feature_node_portal)
+          (_scene->shader_runtime->kernel_features & shaders::kernel_feature_node_portal)
               ? UInt{context.portal_depth} : UInt{0u}};
       const Expr<Buffer<luisa::uint>> words{
           *_scene->shader_runtime->word_buffer};
@@ -670,7 +668,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
         const auto svm_policy = svm_compilation_policy(
             _scene->device, _scene->tuning.simd_svm_chunk_groups,
             _scene->tuning.simd_svm_chunk_weight);
-        svm_detail::surface_shader_initialize_closures(
+        shaders::detail::surface_shader_initialize_closures(
             *_closures, path_state.visibility, path_state.flag);
         compiler::lowering::translate_svm_nodes_assume_valid(
             with_cycles_svm_tuning(
@@ -681,7 +679,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
                     .words = words,
                     .shader_type = abi::SHADER_TYPE_SURFACE,
                     .kernel_features = _scene->shader_runtime->kernel_features,
-                    .node_feature_mask = svm::kernel_feature_node_mask_surface,
+                    .node_feature_mask = shaders::kernel_feature_node_mask_surface,
                     .node_types_used = usage.node_types_used,
                     .transform_state = transform_state,
                     .shader_data = *_shader_data,
@@ -719,7 +717,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
           *_has_sms_eligible_closure = eligible;
         }
         if (may_filter_glossy) {
-          svm_detail::surface_shader_prepare_closures(
+          shaders::detail::surface_shader_prepare_closures(
               *_shader_data, context.query.glossy_filter_roughness,
               _closure_types);
         }
@@ -728,15 +726,15 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
       // material. Bumped exits evaluate it once for the BSSRDF normal, then
       // replace the retained closures before any ordinary BSDF consumer.
       if ((_scene->shader_runtime->kernel_features &
-           svm::kernel_feature_subsurface) != 0u) {
+           shaders::kernel_feature_subsurface) != 0u) {
         const auto subsurface_exit =
             (path_state.flag & integrators::transport::state::flag_subsurface) != 0u;
-        const auto material_evaluated = svm_detail::surface_shader_material_eval_required(
+        const auto material_evaluated = shaders::detail::surface_shader_material_eval_required(
             subsurface_exit, _shader_data->flag);
         $if(material_evaluated) { evaluate_material(); };
         $if(subsurface_exit) {
           const bool diffusion=(_closure_types & abi::ClosureUsage::bit(closure::type_scattering_fresnel_exit))!=0ull;
-          svm_detail::subsurface_shader_data_setup(*_shader_data,diffusion ? &_kernel_globals:nullptr,
+          shaders::detail::subsurface_shader_data_setup(*_shader_data,diffusion ? &_kernel_globals:nullptr,
                                                   context.diffusion_table);
         }
         $else { prepare_closures(); };
@@ -840,7 +838,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
         if ((_closure_types & abi::ClosureUsage::bit(closure::type_frame_diffuse)) != 0u) {
           sides.emplace(0u);
         }
-        const auto evaluation = svm_detail::surface_shader_bsdf_eval(
+        const auto evaluation = shaders::detail::surface_shader_bsdf_eval(
             _kernel_globals, *_shader_data, outgoing, query.shader_flags,
             _closure_types, cycles_radiance, sides ? &*sides : nullptr);
         eval_sum = evaluation.sum;

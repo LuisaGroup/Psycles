@@ -14,7 +14,7 @@
 
 namespace {
 namespace scene = psycles::scene;
-namespace backend = psycles::render;
+namespace render = psycles::render;
 
 void require(bool condition, std::string_view message) {
   if (!condition) { throw std::runtime_error{std::string{message}}; }
@@ -41,10 +41,10 @@ struct Bundle {
   ~Bundle() { std::error_code error; std::filesystem::remove_all(path, error); }
 };
 
-void render(luisa::compute::Context &context, std::string_view device_name,
+void render_case(luisa::compute::Context &context, std::string_view device_name,
             const psycles::adapter::blender::BlenderSceneImport &imported,
-            backend::LuisaPathScheduler scheduler) {
-  backend::LuisaPathTracerBackend renderer{
+            render::LuisaPathScheduler scheduler) {
+  render::LuisaPathTracerBackend renderer{
       context.create_device(device_name),
       {.scheduler = scheduler,
        .wavefront_frame_capacity = 64u,
@@ -103,8 +103,8 @@ int main(int argc, char **argv) {
     require(imported.ok(), "external volume bundle failed to import");
     luisa::compute::Context context{argv[0]};
     const std::string_view device = argc > 1 ? argv[1] : "hip";
-    render(context, device, imported, backend::LuisaPathScheduler::megakernel);
-    render(context, device, imported, backend::LuisaPathScheduler::wavefront_staged);
+    render_case(context, device, imported, render::LuisaPathScheduler::megakernel);
+    render_case(context, device, imported, render::LuisaPathScheduler::wavefront_staged);
     std::cout << "External Cycles volume film passed megakernel and staged coroutine paths\n";
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

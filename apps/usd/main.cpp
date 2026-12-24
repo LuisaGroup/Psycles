@@ -808,7 +808,7 @@ int main(int argc, char **argv) {
     rset.integrator.volume_bounces = args.volume_bounces;
     rset.integrator.filter_glossy = args.filter_glossy;
     rset.integrator.sample_clamp_indirect = args.sample_clamp_indirect;
-    rset.integrator.spectrum = psycles::bridge::spectrum_config(args.spectral_mode);
+    rset.integrator.spectrum = psycles::adapter::spectrum_config(args.spectral_mode);
     const auto mode = args.spectral_mode;
     std::cout << "USD spectral_mode=" << (mode == SpectralMode::xyz3 ? "xyz3" :
                  mode == SpectralMode::hero4 ? "hero4" : "none") << '\n';

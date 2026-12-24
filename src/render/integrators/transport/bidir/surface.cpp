@@ -16,8 +16,6 @@
 
 namespace psycles::render::detail::bidir {
 
-namespace svm = shaders;
-namespace svm_detail = svm::detail;
 namespace abi = compiler::svm;
 namespace cc = shaders::closure;
 
@@ -31,13 +29,13 @@ BidirSurfaceContext::BidirSurfaceContext(
          true,
          true,
          PathCyclesSvmShaderDomain::surface_only},
-      closure_types{svm_detail::closure_types_for_kernel_features(
+      closure_types{shaders::detail::closure_types_for_kernel_features(
           scene->shader_runtime->kernel_features)},
       pool_opts{closure_pool_options_for_kg(kg, 0u)},
       closure_cap{std::clamp<std::size_t>(
           std::max<std::size_t>(
               scene->shader_runtime->compilation.max_surface_closures, 2u),
-          2u, svm::maximum_closure_capacity)},
+          2u, shaders::maximum_closure_capacity)},
       shader_mask{cycles_svm_domain_shader_mask(
           *scene, PathCyclesSvmShaderDomain::surface_only)},
       entry_usage{cycles_svm_domain_entry_usage(
@@ -89,12 +87,12 @@ namespace {
 void eval_surface_svm_nodes(
     const std::shared_ptr<LuisaSceneData> &scene,
     const BidirSurfaceContext &ctx,
-    const svm::TransformState &transforms,
-    svm::ShaderData &sd,
-    const svm::PathState &path_state) noexcept {
+    const shaders::TransformState &transforms,
+    shaders::ShaderData &sd,
+    const shaders::PathState &path_state) noexcept {
   const auto svm_policy = svm_compilation_policy(scene->device);
   if (sd.closure != nullptr) {
-    svm_detail::surface_shader_initialize_closures(
+    shaders::detail::surface_shader_initialize_closures(
         *sd.closure, path_state.visibility, path_state.flag);
   }
   compiler::lowering::translate_svm_nodes_assume_valid(
@@ -106,7 +104,7 @@ void eval_surface_svm_nodes(
               .words = *scene->shader_runtime->word_buffer,
               .shader_type = abi::SHADER_TYPE_SURFACE,
               .kernel_features = scene->shader_runtime->kernel_features,
-              .node_feature_mask = svm::kernel_feature_node_mask_surface_shadow,
+              .node_feature_mask = shaders::kernel_feature_node_mask_surface_shadow,
               .node_types_used = ctx.entry_usage.node_types_used,
               .transform_state = transforms,
               .shader_data = sd,
@@ -131,15 +129,15 @@ void bidir_with_ray_hit_svm(
     UInt prim_id,
     Float2 bary,
     Float hit_t,
-    const std::function<void(svm::ShaderData &,
-                             const svm::ClosurePool &,
-                             const svm::TransformState &,
-                             const svm::TriangleVertices &,
-                             const svm::TriangleNormals &,
+    const std::function<void(shaders::ShaderData &,
+                             const shaders::ClosurePool &,
+                             const shaders::TransformState &,
+                             const shaders::TriangleVertices &,
+                             const shaders::TriangleNormals &,
                              Bool backfacing)> &callback) noexcept {
-  svm::ClosurePool closures{ctx.closure_cap, ctx.pool_opts};
-  svm::TriangleVertices vertices{};
-  svm::TriangleNormals normals{};
+  shaders::ClosurePool closures{ctx.closure_cap, ctx.pool_opts};
+  shaders::TriangleVertices vertices{};
+  shaders::TriangleNormals normals{};
   Var<InstanceGpu> inst_gpu{};
   auto setup = setup_cycles_svm_ray_shader_data(
       scene, ctx.kg, ray, inst_id, prim_id, bary, hit_t,
@@ -148,9 +146,9 @@ void bidir_with_ray_hit_svm(
   auto &sd = setup.shader_data;
   sd.closure = &closures;
   const Bool backfacing = (sd.flag & static_cast<unsigned>(abi::SD_BACKFACING)) != 0u;
-  const svm::PathState state{
-      UInt{svm::path_ray_visibility_camera | svm::path_ray_visibility_diffuse |
-           svm::path_ray_visibility_glossy | svm::path_ray_visibility_transmit},
+  const shaders::PathState state{
+      UInt{shaders::path_ray_visibility_camera | shaders::path_ray_visibility_diffuse |
+           shaders::path_ray_visibility_glossy | shaders::path_ray_visibility_transmit},
       0u, 1u, 0u, 0u, 0u, 0u, 0u};
   eval_surface_svm_nodes(scene, ctx, setup.transforms, sd, state);
   callback(sd, closures, setup.transforms, vertices, normals, backfacing);
@@ -165,11 +163,11 @@ void bidir_with_surface_svm_at(
     UInt prim_id,
     Float2 bary,
     Float3 wi_world,
-    const std::function<void(svm::ShaderData &,
-                             const svm::ClosurePool &,
-                             const svm::TransformState &,
-                             const svm::TriangleVertices &,
-                             const svm::TriangleNormals &,
+    const std::function<void(shaders::ShaderData &,
+                             const shaders::ClosurePool &,
+                             const shaders::TransformState &,
+                             const shaders::TriangleVertices &,
+                             const shaders::TriangleNormals &,
                              Bool backfacing)> &callback) noexcept {
   $if((inst_id != kInvalidId) & (prim_id != kInvalidId)) {
     const Float3 w = safe_normalize(wi_world);
@@ -186,11 +184,11 @@ void bidir_with_surface_svm(
     UInt prim_id,
     Float2 bary,
     Float3 wi_world,
-    const std::function<void(svm::ShaderData &,
-                             const svm::ClosurePool &,
-                             const svm::TransformState &,
-                             const svm::TriangleVertices &,
-                             const svm::TriangleNormals &,
+    const std::function<void(shaders::ShaderData &,
+                             const shaders::ClosurePool &,
+                             const shaders::TransformState &,
+                             const shaders::TriangleVertices &,
+                             const shaders::TriangleNormals &,
                              Bool backfacing)> &callback) noexcept {
   $if((inst_id != kInvalidId) & (prim_id != kInvalidId)) {
     const Float3 p = bidir_triangle_world_pos(scene, inst_id, prim_id, bary);
@@ -200,18 +198,18 @@ void bidir_with_surface_svm(
 
 Var<BidirBsdfSample> bidir_bsdf_sample(
     const BidirSurfaceContext &ctx,
-    svm::ShaderData &sd,
-    const svm::ClosurePool &pool,
+    shaders::ShaderData &sd,
+    const shaders::ClosurePool &pool,
     Float3 u3,
     BsdfTransport transport) noexcept {
   Var<BidirBsdfSample> out{};
   out.valid = false;
   out.eta = 1.0f;
   $if(pool.count() > 0u) {
-    const auto pick = svm_detail::surface_shader_bsdf_bssrdf_pick(sd, u3, transport.domain);
+    const auto pick = shaders::detail::surface_shader_bsdf_bssrdf_pick(sd, u3, transport.domain);
     const auto type = pool.closure_type(pick.index);
     $if(cc::is_bsdf(type) & (pool.closure_sample_weight(pick.index) > 0.0f)) {
-      const auto s = svm_detail::surface_shader_bsdf_sample_closure(
+      const auto s = shaders::detail::surface_shader_bsdf_sample_closure(
           ctx.kg, sd, pick,
           ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask,
           transport);
@@ -235,16 +233,16 @@ Var<BidirBsdfSample> bidir_bsdf_sample(
 
 Var<BidirBsdfEval> bidir_bsdf_eval(
     const BidirSurfaceContext &ctx,
-    svm::ShaderData &sd,
-    const svm::ClosurePool &pool,
+    shaders::ShaderData &sd,
+    const shaders::ClosurePool &pool,
     Float3 wo,
     BsdfTransport transport) noexcept {
   Var<BidirBsdfEval> out{};
   out.f_cos = make_float3(0.0f);
   out.pdf_w = 0.0f;
   $if(pool.count() > 0u) {
-    const auto ev = svm_detail::surface_shader_bsdf_eval(
-        ctx.kg, sd, safe_normalize(wo), svm::shader_use_mis,
+    const auto ev = shaders::detail::surface_shader_bsdf_eval(
+        ctx.kg, sd, safe_normalize(wo), shaders::shader_use_mis,
         ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask,
         transport);
     $if(is_finite3(ev.sum) & !isnan(ev.pdf) & !isinf(ev.pdf)) {
@@ -257,8 +255,8 @@ Var<BidirBsdfEval> bidir_bsdf_eval(
 
 Var<BidirBsdfSample> bidir_bsdf_eval_specular_existing(
     const BidirSurfaceContext &ctx,
-    svm::ShaderData &sd,
-    const svm::ClosurePool &pool,
+    shaders::ShaderData &sd,
+    const shaders::ClosurePool &pool,
     Float3 wo,
     BsdfTransport transport) noexcept {
   Var<BidirBsdfSample> out{};
@@ -278,7 +276,7 @@ Var<BidirBsdfSample> bidir_bsdf_eval_specular_existing(
         (c.type == cc::type_thin_glass_transmission) |
         (c.type == cc::type_transparent);
     $if(is_spec_type & (c.sample_weight > 0.0f) & !out.valid) {
-      const auto s = svm_detail::surface_shader_bsdf_sample_closure(
+      const auto s = shaders::detail::surface_shader_bsdf_sample_closure(
           ctx.kg, sd, {.index = idx, .random = make_float3(0.5f, 0.5f, branch)},
           mask, transport);
       const Bool delta = (s.label & (cc::label_singular | cc::label_transparent)) != 0u;
@@ -304,8 +302,8 @@ Var<BidirBsdfSample> bidir_bsdf_eval_specular_existing(
 
 Var<BidirBsdfSample> bidir_bsdf_sample_specular_branch(
     const BidirSurfaceContext &ctx,
-    svm::ShaderData &sd,
-    const svm::ClosurePool &pool,
+    shaders::ShaderData &sd,
+    const shaders::ClosurePool &pool,
     Bool want_transmit,
     BsdfTransport transport) noexcept {
   Var<BidirBsdfSample> out{};
@@ -323,7 +321,7 @@ Var<BidirBsdfSample> bidir_bsdf_sample_specular_branch(
         (c.type == cc::type_thin_glass_transmission) |
         (c.type == cc::type_transparent);
     $if(is_spec_type & (c.sample_weight > 0.0f) & !out.valid) {
-      const auto s = svm_detail::surface_shader_bsdf_sample_closure(
+      const auto s = shaders::detail::surface_shader_bsdf_sample_closure(
           ctx.kg, sd, {.index = idx, .random = make_float3(0.5f, 0.5f, branch)},
           mask, transport);
       const Bool delta = (s.label & (cc::label_singular | cc::label_transparent)) != 0u;
@@ -346,7 +344,7 @@ Var<BidirBsdfSample> bidir_bsdf_sample_specular_branch(
   return out;
 }
 
-Bool bidir_pool_has_connectable_bsdf(const svm::ClosurePool &pool) noexcept {
+Bool bidir_pool_has_connectable_bsdf(const shaders::ClosurePool &pool) noexcept {
   Bool connectable = false;
   UInt i = 0u;
   $while(i < pool.count()) {
@@ -370,14 +368,14 @@ Bool bidir_pool_has_connectable_bsdf(const svm::ClosurePool &pool) noexcept {
   return connectable;
 }
 
-Float3 bidir_shader_emission_radiance(const svm::ShaderData &sd) noexcept {
+Float3 bidir_shader_emission_radiance(const shaders::ShaderData &sd) noexcept {
   return select(make_float3(0.0f),
                 max(sd.closure_emission_background, make_float3(0.0f)),
                 (sd.flag & static_cast<unsigned>(abi::SD_EMISSION)) != 0u);
 }
 
 void bidir_pool_primary_specular_info(
-    const svm::ClosurePool &pool,
+    const shaders::ClosurePool &pool,
     Bool &is_pure_delta,
     Float &eta,
     Bool &is_glass_or_refr) noexcept {
@@ -418,10 +416,10 @@ void bidir_pool_primary_specular_info(
 }
 
 Var<BidirDiffGeom> bidir_build_diff_geom(
-    const svm::ShaderData &sd,
-    const svm::TransformState &transforms,
-    const svm::TriangleVertices &vertices,
-    const svm::TriangleNormals &normals,
+    const shaders::ShaderData &sd,
+    const shaders::TransformState &transforms,
+    const shaders::TriangleVertices &vertices,
+    const shaders::TriangleNormals &normals,
     Bool backfacing) noexcept {
   Var<BidirDiffGeom> g{};
   const Bool is_curve =
@@ -469,7 +467,7 @@ Var<BidirDiffGeom> bidir_build_diff_geom(
     g.p = sd.P;
     g.backfacing = backfacing;
 
-    const Bool smooth = (sd.shader & svm::shader_smooth_normal) != 0u;
+    const Bool smooth = (sd.shader & shaders::shader_smooth_normal) != 0u;
     g.smooth = smooth;
     $if(smooth) {
       Float3 wn0 = normals.n0;

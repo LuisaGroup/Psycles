@@ -17,7 +17,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 /* Compact tails copied word-for-word from the final global SVM buffers of the
  * unmodified Cycles 5.2.1 standalone BSSRDF probes. Only the four-word shader
@@ -63,20 +63,20 @@ inline constexpr std::uint32_t output_stride = 7u;
 inline constexpr std::uint32_t meta_stride = 7u;
 inline constexpr std::uint32_t scenario_count = 9u;
 
-[[nodiscard]] device_svm::TransformState identity_transform_state() noexcept {
+[[nodiscard]] shaders::TransformState identity_transform_state() noexcept {
   const auto identity = make_float4x4(1.0f);
   return {identity, identity, identity, identity};
 }
 
-[[nodiscard]] device_svm::ShaderData
-make_shader_data(device_svm::ClosurePool *closures,
+[[nodiscard]] shaders::ShaderData
+make_shader_data(shaders::ClosurePool *closures,
                  Expr<std::uint32_t> tilted_normal) noexcept {
   const auto identity = make_float4x4(1.0f);
   const auto normal = select(make_float3(0.0f, 0.0f, 1.0f),
                              make_float3(0.0f, 2.0f, 0.0f),
                              tilted_normal != 0u);
   return {make_float3(0.0f), normal, normal, normal,
-          device_svm::primitive_triangle,
+          shaders::primitive_triangle,
           0u,
           0u,
           0u,
@@ -120,15 +120,15 @@ template<std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
              UInt scenario, UInt path_flag, UInt tilted_normal) noexcept {
         const psycles::test_support::DefaultCyclesSvmKernelGlobals
             kernel_globals;
-        device_svm::ClosurePool closures{Capacity};
+        shaders::ClosurePool closures{Capacity};
         auto shader_data = make_shader_data(&closures, tilted_normal);
-        const device_svm::PathState path_state{
-            device_svm::path_ray_visibility_camera, path_flag};
-        device_svm::EvaluationResult result;
-        device_svm::eval_nodes(
+        const shaders::PathState path_state{
+            shaders::path_ray_visibility_camera, path_flag};
+        shaders::EvaluationResult result;
+        shaders::eval_nodes(
             kernel_globals, words, SHADER_TYPE_SURFACE,
-            device_svm::kernel_feature_subsurface,
-            device_svm::kernel_feature_node_bsdf, used,
+            shaders::kernel_feature_subsurface,
+            shaders::kernel_feature_node_bsdf, used,
             identity_transform_state(), shader_data, path_state, result);
 
         const auto output_base = scenario * output_stride;
@@ -223,11 +223,11 @@ template<std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
          << full_shader(skin, output, meta, 2u, 0u, 0u).dispatch(1u)
          << full_shader(legacy, output, meta, 3u, 0u, 0u).dispatch(1u)
          << full_shader(burley, output, meta, 4u,
-                        device_svm::path_ray_diffuse_ancestor, 0u)
+                        shaders::path_ray_diffuse_ancestor, 0u)
                 .dispatch(1u)
          << full_shader(negative, output, meta, 5u, 0u, 0u).dispatch(1u)
          << full_shader(random, output, meta, 6u,
-                        device_svm::path_ray_diffuse_ancestor, 1u)
+                        shaders::path_ray_diffuse_ancestor, 1u)
                 .dispatch(1u)
          << empty_shader(random, output, meta, 7u, 0u, 0u).dispatch(1u)
          << full_shader(mixed, output, meta, 8u, 0u, 0u).dispatch(1u)
@@ -267,9 +267,9 @@ template<std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
   constexpr auto diffuse_type =
       static_cast<std::uint32_t>(CLOSURE_BSDF_DIFFUSE_ID);
   constexpr auto ended =
-      static_cast<std::uint32_t>(device_svm::EvaluationStatus::ended);
-  constexpr auto diffuse_flags = device_svm::shader_data_bsdf |
-                                 device_svm::shader_data_bsdf_has_eval;
+      static_cast<std::uint32_t>(shaders::EvaluationStatus::ended);
+  constexpr auto diffuse_flags = shaders::shader_data_bsdf |
+                                 shaders::shader_data_bsdf_has_eval;
   constexpr auto inverse_pi = 0.31830988618379067154f;
   const auto up = luisa::float3{0.0f, 0.0f, 1.0f};
   const auto tilted = luisa::float3{0.0f, 1.0f, 0.0f};
@@ -288,7 +288,7 @@ template<std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
            is_near(albedo(0u).xyz(), random_color) && is_near(albedo(0u).w, 1.55f) &&
            is_near(alpha(0u), 0.28f) && state(0u, 0u) == 1u &&
            state(0u, 1u) == 7u &&
-           state(0u, 2u) == device_svm::shader_data_bssrdf &&
+           state(0u, 2u) == shaders::shader_data_bssrdf &&
            state(0u, 3u) == ended && state(0u, 4u) == 23u;
 
   valid &= type(1u, 0u) == burley_type &&
@@ -298,7 +298,7 @@ template<std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
            is_near(radius(1u).w, 0.0f) && is_near(albedo(1u).xyz(), burley_color) &&
            is_near(albedo(1u).w, 1.4f) && is_near(alpha(1u), 1.0f) &&
            state(1u, 0u) == 1u && state(1u, 1u) == 7u &&
-           state(1u, 2u) == device_svm::shader_data_bssrdf &&
+           state(1u, 2u) == shaders::shader_data_bssrdf &&
            state(1u, 3u) == ended && state(1u, 4u) == 23u;
 
   /* The same typed payload is partitioned only by Cycles' method state. */
@@ -306,11 +306,11 @@ template<std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
            is_near(radius(2u).xyz(),
                 {0.0125522302f, 0.0019617188f, 0.0026057979f}) &&
            is_near(radius(2u).w, 0.9f) && is_near(alpha(2u), 1.0f) &&
-           state(2u, 2u) == device_svm::shader_data_bssrdf;
+           state(2u, 2u) == shaders::shader_data_bssrdf;
   valid &= type(3u, 0u) == legacy_type && is_near(common(3u, 0u).w, 1.13f) &&
            is_near(radius(3u).xyz(), random_radius * (0.25f * inverse_pi)) &&
            is_near(radius(3u).w, 0.9f) && is_near(alpha(3u), 0.28f) &&
-           state(3u, 2u) == device_svm::shader_data_bssrdf;
+           state(3u, 2u) == shaders::shader_data_bssrdf;
 
   /* Burley's diffuse-ancestor fallback and a non-positive radius are two
    * different source transitions, including the retained NONE-slot weight. */
@@ -333,7 +333,7 @@ template<std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
    * normalized before the valid-reflection correction. */
   valid &= type(6u, 0u) == random_type && is_near(normal(6u, 0u), tilted) &&
            is_near(radius(6u).xyz(), random_radius) &&
-           state(6u, 2u) == device_svm::shader_data_bssrdf;
+           state(6u, 2u) == shaders::shader_data_bssrdf;
 
   /* Allocation failure never changes cursor progression or invents flags. */
   valid &= state(7u, 0u) == 0u && state(7u, 1u) == 0u &&
@@ -348,7 +348,7 @@ template<std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
            is_near(radius(8u).xyz(), random_radius) &&
            is_near(albedo(8u).xyz(), random_color) &&
            state(8u, 0u) == 1u && state(8u, 1u) == 7u &&
-           state(8u, 2u) == device_svm::shader_data_bssrdf &&
+           state(8u, 2u) == shaders::shader_data_bssrdf &&
            state(8u, 3u) == ended && state(8u, 4u) == 26u;
 
   if (!valid || std::getenv("PSYCLES_DUMP_STANDALONE_BSSRDF_REGRESSION")) {

@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace psycles::tests {
+namespace psycles::test_support {
 
 // A grayscale, opaque base would generate all-black mips. Instead the stored
 // tail is colored and has an independent alpha, so regenerating cannot pass.
@@ -61,4 +61,4 @@ struct NativeExrFixture {
     }
 };
 
-} // namespace psycles::tests
+} // namespace psycles::test_support

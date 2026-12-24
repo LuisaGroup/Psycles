@@ -61,7 +61,7 @@
 #include <Ptexture.h>
 #endif
 
-namespace vt_cache_test {
+namespace psycles::test_support::vt_cache {
 
 using namespace psycles;
 using namespace psycles::scene;
@@ -439,4 +439,4 @@ void test_analytic_ptex_lod_and_resolution_doubling(Device &device);
 void test_vt_forced_miss_parity_and_fatal_errors(Device &device, Stream &stream);
 #endif
 
-} // namespace vt_cache_test
+} // namespace psycles::test_support::vt_cache

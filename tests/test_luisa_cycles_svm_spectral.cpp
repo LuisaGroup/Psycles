@@ -25,8 +25,8 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
-namespace svm_detail = psycles::render::shaders::detail;
+namespace shaders = psycles::render::shaders;
+namespace shader_detail = psycles::render::shaders::detail;
 
 constexpr auto output_offset = SVMStackOffset{0u};
 constexpr auto spectral_word_count = std::uint32_t{2u};
@@ -132,19 +132,19 @@ template<bool blackbody, typename KernelGlobals>
                   Buffer<std::uint32_t>>{
       [](BufferUInt words, BufferFloat4 output, BufferUInt cursors) noexcept {
         const UInt index = dispatch_x();
-        svm_detail::Stack stack{SVM_STACK_SIZE};
+        shader_detail::Stack stack{SVM_STACK_SIZE};
         UInt cursor_offset = index * spectral_word_count;
-        svm_detail::Cursor cursor{words, cursor_offset};
+        shader_detail::Cursor cursor{words, cursor_offset};
         const KernelGlobals kernel_globals;
         if constexpr (blackbody) {
-          svm_detail::node_blackbody(cursor, stack, kernel_globals);
+          shader_detail::node_blackbody(cursor, stack, kernel_globals);
         } else {
-          svm_detail::node_wavelength(cursor, stack, kernel_globals);
+          shader_detail::node_wavelength(cursor, stack, kernel_globals);
         }
         output.write(
             index,
             make_float4(
-                svm_detail::stack_load_float3(
+                shader_detail::stack_load_float3(
                     stack, static_cast<std::uint32_t>(output_offset)),
                 0.0f));
         cursors.write(index,
@@ -321,22 +321,22 @@ template<bool blackbody, std::size_t N>
                         BufferUInt status) noexcept {
         const auto normal = make_float3(0.0f, 0.0f, 1.0f);
         const auto identity = make_float4x4(1.0f);
-        device_svm::ShaderData shader_data{
+        shaders::ShaderData shader_data{
             make_float3(0.0f), normal, normal, normal,
-            device_svm::primitive_triangle, 0u, 0u, 0u, 0u, 0.0f, 0.0f,
+            shaders::primitive_triangle, 0u, 0u, 0u, 0u, 0.0f, 0.0f,
             0u, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
             make_float3(1.0f, 0.0f, 0.0f),
             make_float3(0.0f, 1.0f, 0.0f), identity, identity};
-        const device_svm::TransformState transforms{
+        const shaders::TransformState transforms{
             identity, identity, identity, identity};
-        const device_svm::PathState path_state{
-            device_svm::path_ray_visibility_camera, 0u};
+        const shaders::PathState path_state{
+            shaders::path_ray_visibility_camera, 0u};
         const psycles::test_support::DefaultCyclesSvmKernelGlobals
             kernel_globals;
-        device_svm::EvaluationResult result;
-        device_svm::eval_nodes(
+        shaders::EvaluationResult result;
+        shaders::eval_nodes(
             kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-            device_svm::kernel_feature_node_emission, node_types_used,
+            shaders::kernel_feature_node_emission, node_types_used,
             transforms, shader_data, path_state, result);
         output.write(0u, make_float4(shader_data.closure_emission_background,
                                      result.final_offset.cast<float>()));
@@ -397,7 +397,7 @@ template<bool blackbody, std::size_t N>
   const auto valid = is_near(actual.xyz(), expected) &&
                      actual.w == static_cast<float>(volume) &&
                      status == static_cast<std::uint32_t>(
-                                   device_svm::EvaluationStatus::ended);
+                                   shaders::EvaluationStatus::ended);
   if (!valid) {
     std::cerr << "Cycles spectral interpreter mismatch on " << backend
               << ": got {" << actual.x << ", " << actual.y << ", "

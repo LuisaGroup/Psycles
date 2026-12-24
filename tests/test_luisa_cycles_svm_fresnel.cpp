@@ -22,8 +22,8 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
-namespace svm_detail = psycles::render::shaders::detail;
+namespace shaders = psycles::render::shaders;
+namespace shader_detail = psycles::render::shaders::detail;
 
 constexpr auto fresnel_case_count = std::uint32_t{5u};
 constexpr auto layer_case_count = std::uint32_t{8u};
@@ -45,8 +45,8 @@ pack_normal_output(std::uint32_t normal, std::uint32_t output) noexcept {
       [](BufferUInt words, BufferFloat output, BufferUInt cursors) noexcept {
         const UInt index = dispatch_x();
         $if(index < fresnel_case_count) {
-          svm_detail::Stack stack{SVM_STACK_SIZE};
-          svm_detail::stack_store_float(stack, input_offset, 1.45f);
+          shader_detail::Stack stack{SVM_STACK_SIZE};
+          shader_detail::stack_store_float(stack, input_offset, 1.45f);
           Float3 explicit_normal = make_float3(0.0f, 0.0f, 1.0f);
           $switch(index) {
             $case(2u) {
@@ -59,16 +59,16 @@ pack_normal_output(std::uint32_t normal, std::uint32_t output) noexcept {
             $case(4u) { explicit_normal = make_float3(0.0f); };
             $default{};
           };
-          svm_detail::stack_store_float3(stack, normal_offset, explicit_normal);
+          shader_detail::stack_store_float3(stack, normal_offset, explicit_normal);
 
           UInt flags = 0u;
-          $if(index == 2u) { flags = device_svm::shader_data_backfacing; };
+          $if(index == 2u) { flags = shaders::shader_data_backfacing; };
           const auto identity = make_float4x4(1.0f);
-          device_svm::ShaderData shader_data{make_float3(0.0f),
+          shaders::ShaderData shader_data{make_float3(0.0f),
                                              make_float3(0.0f, 0.0f, 1.0f),
                                              make_float3(0.0f, 0.0f, 1.0f),
                                              make_float3(0.0f, 0.0f, 1.0f),
-                                             device_svm::primitive_triangle,
+                                             shaders::primitive_triangle,
                                              0u,
                                              flags,
                                              0u,
@@ -91,10 +91,10 @@ pack_normal_output(std::uint32_t normal, std::uint32_t output) noexcept {
 
           UInt cursor_offset = index * 2u;
           const UInt begin = cursor_offset;
-          svm_detail::Cursor cursor{words, cursor_offset};
-          svm_detail::node_fresnel(cursor, stack, shader_data);
+          shader_detail::Cursor cursor{words, cursor_offset};
+          shader_detail::node_fresnel(cursor, stack, shader_data);
           output.write(index,
-                       svm_detail::stack_load_float(stack, output_offset));
+                       shader_detail::stack_load_float(stack, output_offset));
           cursors.write(index, cursor_offset - begin);
         };
       }};
@@ -105,8 +105,8 @@ pack_normal_output(std::uint32_t normal, std::uint32_t output) noexcept {
       [](BufferUInt words, BufferFloat output, BufferUInt cursors) noexcept {
         const UInt index = dispatch_x();
         $if(index < layer_case_count) {
-          svm_detail::Stack stack{SVM_STACK_SIZE};
-          svm_detail::stack_store_float(stack, input_offset, 0.75f);
+          shader_detail::Stack stack{SVM_STACK_SIZE};
+          shader_detail::stack_store_float(stack, input_offset, 0.75f);
           Float3 explicit_normal = make_float3(0.0f, 0.0f, 1.0f);
           $switch(index) {
             $case(2u) {
@@ -129,18 +129,18 @@ pack_normal_output(std::uint32_t normal, std::uint32_t output) noexcept {
             };
             $default{};
           };
-          svm_detail::stack_store_float3(stack, normal_offset, explicit_normal);
+          shader_detail::stack_store_float3(stack, normal_offset, explicit_normal);
 
           UInt flags = 0u;
           $if((index == 5u) | (index == 6u)) {
-            flags = device_svm::shader_data_backfacing;
+            flags = shaders::shader_data_backfacing;
           };
           const auto identity = make_float4x4(1.0f);
-          device_svm::ShaderData shader_data{make_float3(0.0f),
+          shaders::ShaderData shader_data{make_float3(0.0f),
                                              make_float3(0.0f, 0.0f, 1.0f),
                                              make_float3(0.0f, 0.0f, 1.0f),
                                              make_float3(0.0f, 0.0f, 1.0f),
-                                             device_svm::primitive_triangle,
+                                             shaders::primitive_triangle,
                                              0u,
                                              flags,
                                              0u,
@@ -163,10 +163,10 @@ pack_normal_output(std::uint32_t normal, std::uint32_t output) noexcept {
 
           UInt cursor_offset = fresnel_case_count * 2u + index * 3u;
           const UInt begin = cursor_offset;
-          svm_detail::Cursor cursor{words, cursor_offset};
-          svm_detail::node_layer_weight(cursor, stack, shader_data);
+          shader_detail::Cursor cursor{words, cursor_offset};
+          shader_detail::node_layer_weight(cursor, stack, shader_data);
           output.write(index,
-                       svm_detail::stack_load_float(stack, output_offset));
+                       shader_detail::stack_load_float(stack, output_offset));
           cursors.write(index, cursor_offset - begin);
         };
       }};
@@ -335,13 +335,13 @@ interpreter_kernel(std::array<bool, NODE_NUM> node_types_used) {
                                              BufferFloat4 output,
                                              BufferUInt status) noexcept {
     const auto identity = make_float4x4(1.0f);
-    const device_svm::TransformState transforms{identity, identity, identity,
+    const shaders::TransformState transforms{identity, identity, identity,
                                                 identity};
-    device_svm::ShaderData shader_data{make_float3(0.0f),
+    shaders::ShaderData shader_data{make_float3(0.0f),
                                        make_float3(0.0f, 0.0f, 1.0f),
                                        make_float3(0.0f, 0.0f, 1.0f),
                                        make_float3(0.0f, 0.0f, 1.0f),
-                                       device_svm::primitive_triangle,
+                                       shaders::primitive_triangle,
                                        0u,
                                        0u,
                                        0u,
@@ -361,12 +361,12 @@ interpreter_kernel(std::array<bool, NODE_NUM> node_types_used) {
                                        make_float3(0.0f, 1.0f, 0.0f),
                                        identity,
                                        identity};
-    const device_svm::PathState path_state{
-        device_svm::path_ray_visibility_camera, 0u};
+    const shaders::PathState path_state{
+        shaders::path_ray_visibility_camera, 0u};
     const psycles::test_support::DefaultCyclesSvmKernelGlobals kernel_globals;
-    device_svm::EvaluationResult result;
-    device_svm::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-                           device_svm::kernel_feature_node_emission,
+    shaders::EvaluationResult result;
+    shaders::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
+                           shaders::kernel_feature_node_emission,
                            node_types_used, transforms, shader_data, path_state,
                            result);
     output.write(0u, make_float4(shader_data.closure_emission_background,
@@ -438,7 +438,7 @@ interpreter_kernel(std::array<bool, NODE_NUM> node_types_used) {
   if (!is_near(actual.x, 0.0400000028f) || !is_near(actual.y, 0.0f) ||
       !is_near(actual.z, 0.25f) ||
       status !=
-          static_cast<std::uint32_t>(device_svm::EvaluationStatus::ended)) {
+          static_cast<std::uint32_t>(shaders::EvaluationStatus::ended)) {
     std::cerr << "Cycles Fresnel-family interpreter mismatch on " << backend
               << ": status=" << status << ", value=(" << actual.x << ", "
               << actual.y << ", " << actual.z << ")\n";

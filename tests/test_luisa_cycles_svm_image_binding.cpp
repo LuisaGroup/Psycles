@@ -24,7 +24,7 @@ using namespace psycles::render;
 using namespace psycles::render::detail;
 using namespace luisa::compute;
 namespace abi = psycles::compiler::svm;
-namespace svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 constexpr ImageId source_image{37u};
 constexpr std::array interpolations{"Closest", "Linear", "Cubic", "Smart"};
 constexpr std::array extensions{"REPEAT", "EXTEND", "CLIP", "MIRROR"};
@@ -128,14 +128,14 @@ int main(int argc, char **argv) {
             BufferFloat2 probes, BufferFloat4 output) noexcept {
       const UInt index = dispatch_id().x;
       const auto handle = index / static_cast<std::uint32_t>(coordinates.size());
-      const svm::Dual2 uv{
+      const shaders::Dual2 uv{
           .val = probes.read(index % static_cast<std::uint32_t>(coordinates.size())),
           .dx = make_float2(0.0f), .dy = make_float2(0.0f)};
-      output.write(2u * index, svm::detail::sample_scene_image_2d(
+      output.write(2u * index, shaders::detail::sample_scene_image_2d(
           textures, bindings, handle.cast<int>(), uv));
       for (auto i = std::size_t{}; i < handles.size(); ++i) {
         $if(handle == static_cast<std::uint32_t>(i)) {
-          output.write(2u * index + 1u, svm::detail::sample_image_2d(
+          output.write(2u * index + 1u, shaders::detail::sample_image_2d(
               textures, static_cast<std::uint32_t>(source_image.value), uv,
               handles[i].interpolation, handles[i].extension));
         };

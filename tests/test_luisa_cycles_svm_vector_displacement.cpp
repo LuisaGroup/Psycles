@@ -17,7 +17,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 using psycles::test_support::DefaultCyclesSvmKernelGlobals;
 
 constexpr auto scenario_count = 8u;
@@ -119,25 +119,25 @@ public:
                                    1.0f));
 }
 
-[[nodiscard]] device_svm::ShaderData
+[[nodiscard]] shaders::ShaderData
 make_shader_data(UInt shader_index, Bool backfacing, Bool motion,
                  Bool parallel_fallback) noexcept {
   UInt flags = 0u;
-  $if(backfacing) { flags = device_svm::shader_data_backfacing; };
+  $if(backfacing) { flags = shaders::shader_data_backfacing; };
   UInt object_flags = 0u;
-  $if(motion) { object_flags = device_svm::shader_data_object_motion; };
+  $if(motion) { object_flags = shaders::shader_data_object_motion; };
   const Float3 normal =
       select(make_float3(0.0f, 0.0f, 1.0f),
              make_float3(0.0f, 0.0f, -1.0f), backfacing);
   const Float3 dPdu =
       select(make_float3(3.0f, 0.0f, 0.0f),
              make_float3(0.0f, 0.0f, 3.0f), parallel_fallback);
-  return device_svm::ShaderData{
+  return shaders::ShaderData{
       make_float3(1.0f, 2.0f, 3.0f),
       normal,
       normal,
       make_float3(0.0f, 0.0f, -1.0f),
-      device_svm::primitive_triangle,
+      shaders::primitive_triangle,
       shader_index,
       flags,
       object_flags,
@@ -240,28 +240,28 @@ void append_tail(std::vector<std::uint32_t> &words, NodeNormalMapSpace space,
             const Bool motion = scenario == 6u;
             const Bool parallel_fallback = scenario == 7u;
             const auto identity = make_float4x4(1.0f);
-            const device_svm::TransformState transforms{
+            const shaders::TransformState transforms{
                 identity, identity, static_object_to_world(negative),
                 static_world_to_object(negative)};
             const VectorDisplacementKernelGlobals kernel_globals;
-            const device_svm::PathState path_state{
-                device_svm::path_ray_visibility_camera, 0u};
+            const shaders::PathState path_state{
+                shaders::path_ray_visibility_camera, 0u};
 
             auto active = make_shader_data(
                 shader_index, backfacing, motion, parallel_fallback);
-            device_svm::EvaluationResult active_result;
-            device_svm::eval_nodes(
+            shaders::EvaluationResult active_result;
+            shaders::eval_nodes(
                 kernel_globals, bytecode, SHADER_TYPE_DISPLACEMENT,
-                device_svm::kernel_feature_object_motion,
-                device_svm::kernel_feature_node_bump, used, transforms, active,
+                shaders::kernel_feature_object_motion,
+                shaders::kernel_feature_node_bump, used, transforms, active,
                 path_state, active_result);
 
             auto disabled = make_shader_data(
                 shader_index, backfacing, motion, parallel_fallback);
-            device_svm::EvaluationResult disabled_result;
-            device_svm::eval_nodes(
+            shaders::EvaluationResult disabled_result;
+            shaders::eval_nodes(
                 kernel_globals, bytecode, SHADER_TYPE_DISPLACEMENT,
-                device_svm::kernel_feature_object_motion, 0u, used, transforms,
+                shaders::kernel_feature_object_motion, 0u, used, transforms,
                 disabled, path_state, disabled_result);
 
             const UInt base = scenario * 2u;
@@ -314,11 +314,11 @@ void append_tail(std::vector<std::uint32_t> &words, NodeNormalMapSpace space,
         (program_index[scenario] + 1u) * tail_words;
     if (actual_integer[scenario].x !=
             static_cast<std::uint32_t>(
-                device_svm::EvaluationStatus::ended) ||
+                shaders::EvaluationStatus::ended) ||
         actual_integer[scenario].y != final_offset ||
         actual_integer[scenario].z !=
             static_cast<std::uint32_t>(
-                device_svm::EvaluationStatus::ended) ||
+                shaders::EvaluationStatus::ended) ||
         actual_integer[scenario].w != final_offset) {
       std::cerr << "scenario " << scenario
                 << " PC/status mismatch: (" << actual_integer[scenario].x

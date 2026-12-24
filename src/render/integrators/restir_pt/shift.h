@@ -10,11 +10,10 @@
 
 namespace psycles::render::detail::restir_pt {
 
-namespace svm = shaders;
 namespace cc = shaders::closure;
 
 inline void restir_detect_pure_lambert(
-    const svm::ClosurePool &pool,
+    const shaders::ClosurePool &pool,
     Float3 ng,
     Float3 ns,
     Bool &is_pure_lambert,
@@ -32,7 +31,7 @@ inline void restir_detect_pure_lambert(
 
 // Exact rough-partition diffuse detector for fixed primary wi (handles diffuse + smooth coats!).
 inline void restir_detect_rough_diffuse(
-    const svm::ClosurePool &pool,
+    const shaders::ClosurePool &pool,
     Float3 ng,
     Float3 ns,
     Float tau_r,

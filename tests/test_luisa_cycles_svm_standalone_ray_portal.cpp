@@ -17,7 +17,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 /* Exact compact images from unmodified Cycles 5.2.1. Only each shader jump
  * is relocated from its final global offsets to the local test image. */
@@ -59,19 +59,19 @@ inline constexpr std::uint32_t output_stride = 5u;
 inline constexpr std::uint32_t meta_stride = 6u;
 inline constexpr std::uint32_t scenario_count = 8u;
 
-[[nodiscard]] device_svm::TransformState identity_transform_state() noexcept {
+[[nodiscard]] shaders::TransformState identity_transform_state() noexcept {
   const auto identity = make_float4x4(1.0f);
   return {identity, identity, identity, identity};
 }
 
-[[nodiscard]] device_svm::ShaderData
-make_shader_data(device_svm::ClosurePool *closures) noexcept {
+[[nodiscard]] shaders::ShaderData
+make_shader_data(shaders::ClosurePool *closures) noexcept {
   const auto identity = make_float4x4(1.0f);
   return {make_float3(4.0f, -2.0f, 0.5f),
           make_float3(0.0f, 0.0f, 1.0f),
           make_float3(0.0f, 0.0f, 1.0f),
           make_float3(0.0f, 0.6f, 0.8f),
-          device_svm::primitive_triangle,
+          shaders::primitive_triangle,
           0u,
           0u,
           0u,
@@ -114,14 +114,14 @@ template <std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
       [used](BufferUInt words, BufferFloat4 output, BufferUInt meta,
              UInt scenario) noexcept {
         psycles::test_support::DefaultCyclesSvmKernelGlobals kernel_globals;
-        device_svm::ClosurePool closures{Capacity};
+        shaders::ClosurePool closures{Capacity};
         auto shader_data = make_shader_data(&closures);
-        const device_svm::PathState path_state{
-            device_svm::path_ray_visibility_camera, 0u};
-        device_svm::EvaluationResult result;
-        device_svm::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-                               device_svm::kernel_feature_node_bsdf |
-                                   device_svm::kernel_feature_node_portal,
+        const shaders::PathState path_state{
+            shaders::path_ray_visibility_camera, 0u};
+        shaders::EvaluationResult result;
+        shaders::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
+                               shaders::kernel_feature_node_bsdf |
+                                   shaders::kernel_feature_node_portal,
                                used, identity_transform_state(), shader_data,
                                path_state, result);
 
@@ -231,9 +231,9 @@ template <std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
   constexpr auto portal_type =
       static_cast<std::uint32_t>(CLOSURE_BSDF_RAY_PORTAL_ID);
   constexpr auto expected_flags =
-      device_svm::shader_data_bsdf | device_svm::shader_data_ray_portal;
+      shaders::shader_data_bsdf | shaders::shader_data_ray_portal;
   constexpr auto ended =
-      static_cast<std::uint32_t>(device_svm::EvaluationStatus::ended);
+      static_cast<std::uint32_t>(shaders::EvaluationStatus::ended);
   const auto default_weight = luisa::float3{0.26f, 0.71f, 0.43f};
   const auto shader_position = luisa::float3{4.0f, -2.0f, 0.5f};
   const auto fallback_direction = luisa::float3{0.0f, -0.6f, -0.8f};

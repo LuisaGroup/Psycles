@@ -117,7 +117,7 @@ void measured(const char *path) {
     };
     constexpr float pi=3.14159265358979323846f;
     const auto table=psycles::adapter::pbrt::detail::read_measured(path);
-    using Table=psycles::tests::ScalarMeasured;
+    using Table=psycles::test_support::ScalarMeasured;
     auto coord=[](float theta,float phi) {
         return Table::Point{std::sqrt(theta*(2.f/pi)),phi*(1.f/(2.f*pi))+.5f};
     };

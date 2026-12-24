@@ -28,7 +28,6 @@ namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
-namespace svm = shaders;
 namespace abi = compiler::svm;
 
 // Integer sampling with rejection keeps triangles beyond 2^24 reachable.
@@ -55,7 +54,7 @@ struct PhotonSampler {
     }
 };
 
-[[nodiscard]] svm::TriangleVertices partitioned_world_triangle(
+[[nodiscard]] shaders::TriangleVertices partitioned_world_triangle(
     const LuisaSceneData &scene, const PathCyclesSvmKernelGlobals &kg,
     const MnTraceHit &hit, const Bool &is_part,
     const Float4 &r0, const Float4 &r1, const Float4 &r2) noexcept {
@@ -64,13 +63,13 @@ struct PhotonSampler {
         instance.cycles_primitive_offset + hit.prim);
     const auto obj = scene.shader_runtime->objects->read_object(hit.cycles_object);
     const auto base = obj.position_offset.cast<unsigned>();
-    svm::TriangleVertices v{
+    shaders::TriangleVertices v{
         indexed::position(scene, base + indices.x),
         indexed::position(scene, base + indices.y),
         indexed::position(scene, base + indices.z)};
     $if(is_part | ((hit.object_flags & unsigned(abi::SD_OBJECT_TRANSFORM_APPLIED)) == 0u)) {
         const auto &t = obj.tfm;
-        const auto buf_m = svm::detail::transform_from_rows(
+        const auto buf_m = shaders::detail::transform_from_rows(
             make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
             make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
             make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
@@ -83,7 +82,7 @@ struct PhotonSampler {
     return v;
 }
 
-[[nodiscard]] svm::TriangleVertices world_triangle(
+[[nodiscard]] shaders::TriangleVertices world_triangle(
     const LuisaSceneData &scene, const PathCyclesSvmKernelGlobals &kg,
     const MnTraceHit &hit) noexcept {
     const auto instance = scene.instance_buffer->read(hit.inst);
@@ -91,13 +90,13 @@ struct PhotonSampler {
         instance.cycles_primitive_offset + hit.prim);
     const auto obj = scene.shader_runtime->objects->read_object(hit.cycles_object);
     const auto base = obj.position_offset.cast<unsigned>();
-    svm::TriangleVertices v{
+    shaders::TriangleVertices v{
         indexed::position(scene, base + indices.x),
         indexed::position(scene, base + indices.y),
         indexed::position(scene, base + indices.z)};
     $if((hit.object_flags & unsigned(abi::SD_OBJECT_TRANSFORM_APPLIED)) == 0u) {
         const auto &t = obj.tfm;
-        const auto m = svm::detail::transform_from_rows(
+        const auto m = shaders::detail::transform_from_rows(
             make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
             make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
             make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
@@ -108,7 +107,7 @@ struct PhotonSampler {
     return v;
 }
 
-[[nodiscard]] svm::TriangleVertices world_triangle_direct(
+[[nodiscard]] shaders::TriangleVertices world_triangle_direct(
     const LuisaSceneData &scene, const Var<CausticsCasterTriangleGpu> &tri,
     UInt &object_flags) noexcept {
     const auto instance = scene.instance_buffer->read(tri.instance_id);
@@ -117,13 +116,13 @@ struct PhotonSampler {
     const auto obj = scene.shader_runtime->objects->read_object(tri.cycles_object_index);
     object_flags = scene.shader_runtime->objects->object_flag_buffer->read(tri.cycles_object_index);
     const auto base = obj.position_offset.cast<unsigned>();
-    svm::TriangleVertices v{
+    shaders::TriangleVertices v{
         indexed::position(scene, base + indices.x),
         indexed::position(scene, base + indices.y),
         indexed::position(scene, base + indices.z)};
     $if((object_flags & unsigned(abi::SD_OBJECT_TRANSFORM_APPLIED)) == 0u) {
         const auto &t = obj.tfm;
-        const auto m = svm::detail::transform_from_rows(
+        const auto m = shaders::detail::transform_from_rows(
             make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
             make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
             make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
@@ -371,7 +370,7 @@ struct CasterChoice {
     const PathKernelConfig &path, const CausticsSpectralContext &ctx,
     const Var<RenderKernelParameters> &parameters, Float3 p, Float3 wi,
     UInt key, PhotonAttempt &attempt) noexcept {
-    const svm::PathState state{0u, svm::path_ray_emission};
+    const shaders::PathState state{0u, shaders::path_ray_emission};
     auto *miss = path.scene->virtual_texture_cache ? &attempt.vt : nullptr;
     if (ctx.swl) {
         return evaluate_environment_emission_spectral(
@@ -413,9 +412,9 @@ struct CasterChoice {
     auto weight = SampledSpectrum::zero(ctx.spec_dim);
     evaluate_caster_surface_svm(
         eval, ctx, task, parameters, caster, incoming,
-        [&](svm::ShaderData &sd, const svm::ClosurePool &pool,
-            const svm::TransformState &, const svm::TriangleVertices &,
-            const svm::TriangleNormals &) noexcept {
+        [&](shaders::ShaderData &sd, const shaders::ClosurePool &pool,
+            const shaders::TransformState &, const shaders::TriangleVertices &,
+            const shaders::TriangleNormals &) noexcept {
             namespace bsdf = shaders::detail;
             namespace cc = shaders::closure;
             using Usage = compiler::svm::ClosureUsage;
@@ -1076,7 +1075,7 @@ void CausticPhotonMap::compile_emitter(
         Var<CausticTaskCall> task{};
         task.rng_hash = random.key;
         task.sample_index = iteration;
-        task.path_visibility = svm::path_ray_visibility_glossy;
+        task.path_visibility = shaders::path_ray_visibility_glossy;
         if (path.is_spectral() && (_scene->has_dispersive_materials || path.xyz3_force_collapse)) {
             // Share one wavelength with every eye path in this iteration.
             // Camera importance/PDF compensation is deferred to the merge.
@@ -1101,7 +1100,7 @@ void CausticPhotonMap::compile_emitter(
 
         Var<LightGpu> l{};
         MnTraceHit caster{};
-        svm::TriangleVertices v{};
+        shaders::TriangleVertices v{};
         Float3 p = make_float3(0.f);
         IncidentLight light{};
         Float3 ng = make_float3(0.f);
@@ -1504,8 +1503,8 @@ void CausticPhotonMap::compile_emitter(
                         task.path_depth += 1u;
                         task.transmission_depth += select(0u, 1u, transmission);
                         task.glossy_depth += select(1u, 0u, transmission);
-                        task.path_visibility = select(svm::path_ray_visibility_glossy,
-                                                      svm::path_ray_visibility_transmit, transmission);
+                        task.path_visibility = select(shaders::path_ray_visibility_glossy,
+                                                      shaders::path_ray_visibility_transmit, transmission);
                         $if((task.path_depth >= parameters.max_bounces) |
                             (task.transmission_depth > parameters.max_transmission_bounces) |
                             (task.glossy_depth > parameters.max_glossy_bounces)) { $break; };

@@ -265,7 +265,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   settings.integrator.sample_clamp_indirect = 0.0f;
   settings.integrator.direct_light_sampling =
       c::DirectLightSampling::multiple_importance_sampling;
-  settings.integrator.spectrum = psycles::bridge::spectrum_config(spectral ? spectral_mode : c::SpectralMode::none);
+  settings.integrator.spectrum = psycles::adapter::spectrum_config(spectral ? spectral_mode : c::SpectralMode::none);
   settings.integrator.caustics_solver = caustics_solver;
   settings.passes = {{.kind = c::PassKind::combined, .channels = 4}};
 

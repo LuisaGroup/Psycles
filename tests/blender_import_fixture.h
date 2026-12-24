@@ -18,7 +18,7 @@
 #include <utility>
 #include <vector>
 
-namespace blender_import_test {
+namespace psycles::test_support::blender_import {
 
 using psycles::adapter::blender::load_blender_scene_bundle;
 using psycles::scene::DirectLightSampling;
@@ -116,4 +116,4 @@ void test_cycles_float_to_boolean_conversion();
 void test_cycles_default_microfacet_tangent_import();
 void test_cycles_boolean_and_closure_conversions();
 
-} // namespace blender_import_test
+} // namespace psycles::test_support::blender_import

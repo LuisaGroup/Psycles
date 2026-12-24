@@ -43,7 +43,6 @@
 namespace psycles::render::detail {
 
 namespace abi = ::psycles::compiler::svm;
-namespace svm = ::psycles::render::shaders;
 
 namespace {
 
@@ -272,7 +271,7 @@ struct PreflightSvmBytecode {
       scene, PathCyclesSvmShaderDomain::surface_only);
   const auto bg_shader = scene.cycles_background_shader_id;
   const std::uint32_t bg_idx =
-      (bg_shader != ~0u) ? (bg_shader & svm::shader_mask) : ~0u;
+      (bg_shader != ~0u) ? (bg_shader & shaders::shader_mask) : ~0u;
   result.bg_shader_index = bg_idx;
 
   result.surface_active_mask.assign(shader_count, 0u);
@@ -434,15 +433,15 @@ struct VtPreflightCacheEntry {
       scene->geometries.size(), scene->curve_geometries.size());
   const auto traversal = make_scene_traversal_component(traversal_plan);
   const std::uint32_t node_feature_mask =
-      svm::kernel_feature_node_mask_surface &
-      ~(svm::kernel_feature_node_raytrace |
-        svm::kernel_feature_node_bump |
-        svm::kernel_feature_node_bump_state);
+      shaders::kernel_feature_node_mask_surface &
+      ~(shaders::kernel_feature_node_raytrace |
+        shaders::kernel_feature_node_bump |
+        shaders::kernel_feature_node_bump_state);
   const std::uint32_t bg_node_feature_mask =
-      svm::kernel_feature_node_mask_surface_light &
-      ~(svm::kernel_feature_node_raytrace |
-        svm::kernel_feature_node_bump |
-        svm::kernel_feature_node_bump_state);
+      shaders::kernel_feature_node_mask_surface_light &
+      ~(shaders::kernel_feature_node_raytrace |
+        shaders::kernel_feature_node_bump |
+        shaders::kernel_feature_node_bump_state);
 
   const auto surf_usage = preflight_svm.has_surface_vt
                               ? cycles_svm_masked_entry_usage(
@@ -543,13 +542,13 @@ struct VtPreflightCacheEntry {
             *scene, ray->origin(), ray->direction(), ray_dD, 0.0f,
             svm_vis, CyclesSvmBackgroundEvaluation::forward);
         bg_sd.lcg_state = step_lcg;
-        const auto bg_sid = bg_sd.shader & svm::shader_mask;
+        const auto bg_sid = bg_sd.shader & shaders::shader_mask;
         $if(bg_sid == bg_shader_idx) {
-          const svm::TransformState transforms{
+          const shaders::TransformState transforms{
               parameters.camera_transform,
               parameters.camera_inverse_transform,
               identity, identity};
-          const svm::PathState bg_path_state{
+          const shaders::PathState bg_path_state{
               svm_vis, UInt(0u), bounce, transparent_steps, bounce,
               UInt(0u), UInt(0u), UInt(0u)};
           translator.translate(with_cycles_svm_tuning(
@@ -592,13 +591,13 @@ struct VtPreflightCacheEntry {
               hit->committed_ray_t, ray_dP, ray_dD, 0.0f, step_lcg, parameters,
               nullptr, nullptr, nullptr);
           auto &sd = setup.shader_data;
-          const auto sid = sd.shader & svm::shader_mask;
+          const auto sid = sd.shader & shaders::shader_mask;
           const UInt bmode_word =
               shader_bounce_modes.read(min(sid, last_shader_id));
           if (preflight_svm.has_surface_vt) {
             $if((sid < shader_count_u32) &
                 ((bmode_word & preflight_has_surface_vt_bit) != 0u)) {
-              const svm::PathState surf_path_state{
+              const shaders::PathState surf_path_state{
                   svm_vis, UInt(0u), bounce, transparent_steps, bounce,
                   UInt(0u), UInt(0u), UInt(0u)};
               translator.translate(with_cycles_svm_tuning(

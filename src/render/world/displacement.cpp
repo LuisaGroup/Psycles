@@ -33,7 +33,6 @@
 namespace psycles::render::detail {
 namespace {
 
-namespace svm = shaders;
 namespace abi = compiler::svm;
 
 struct DisplacementObjectContext {
@@ -533,7 +532,7 @@ MeshDisplacementSceneComponent::build(
                             PathCyclesSvmShaderDomain::all_shaders,
                             active_shader_mask,
                             true};
-                        const svm::TransformState transforms{
+                        const shaders::TransformState transforms{
                             camera_transform,
                             camera_inverse_transform,
                             object_to_world,
@@ -543,10 +542,10 @@ MeshDisplacementSceneComponent::build(
                         const UInt object_flags =
                             scene->shader_runtime->objects->object_flag_buffer->read(
                                 cycles_object_index);
-                        const Expr<Buffer<abi::KernelShader>> shaders{
+                        const Expr<Buffer<abi::KernelShader>> kernel_shaders{
                             *scene->shader_runtime->kernel_shader_buffer};
                         const UInt shader_flags =
-                            shaders->read(shader_index).flags.cast<std::uint32_t>();
+                            kernel_shaders->read(shader_index).flags.cast<std::uint32_t>();
 
                         Float2 barycentric = make_float2(0.0f);
                         barycentric = select(
@@ -560,13 +559,13 @@ MeshDisplacementSceneComponent::build(
 
                         const auto zero = make_float3(0.0f);
                         const auto identity = make_float4x4(1.0f);
-                        svm::ShaderData sd{
+                        shaders::ShaderData sd{
                             zero,
                             zero,
                             zero,
                             zero,
-                            svm::primitive_triangle,
-                            shader_index | svm::shader_smooth_normal,
+                            shaders::primitive_triangle,
+                            shader_index | shaders::shader_smooth_normal,
                             shader_flags,
                             object_flags,
                             cycles_prim,
@@ -600,7 +599,7 @@ MeshDisplacementSceneComponent::build(
                         const auto usage =
                             scene->shader_runtime->compilation.table.usage_for(
                                 abi::SHADER_TYPE_DISPLACEMENT);
-                        const svm::PathState path_state{0u, 0u};
+                        const shaders::PathState path_state{0u, 0u};
                         compiler::lowering::translate_svm_nodes_assume_valid(
                             compiler::lowering::SvmTranslationRequest{
                                 .kernel_globals = kg,
@@ -609,9 +608,9 @@ MeshDisplacementSceneComponent::build(
                                 .shader_type = abi::SHADER_TYPE_DISPLACEMENT,
                                 .kernel_features =
                                     scene->shader_runtime->kernel_features |
-                                    svm::kernel_feature_node_bump,
+                                    shaders::kernel_feature_node_bump,
                                 .node_feature_mask =
-                                    svm::kernel_feature_node_mask_displacement,
+                                    shaders::kernel_feature_node_mask_displacement,
                                 .node_types_used = usage.node_types_used,
                                 .transform_state = transforms,
                                 .shader_data = sd,

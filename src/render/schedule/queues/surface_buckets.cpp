@@ -24,7 +24,6 @@ namespace psycles::render::detail {
 namespace {
 
 namespace abi = compiler::svm;
-namespace svm = shaders;
 
 enum class SurfaceBucketMode : std::uint8_t {
   auto_select = 0u,
@@ -64,7 +63,7 @@ configured_bucket_max_shaders(const LuisaSceneData &scene) noexcept {
     return false;
   }
   const auto features = scene.shader_runtime->kernel_features;
-  if ((features & svm::kernel_feature_node_portal) != 0u) {
+  if ((features & shaders::kernel_feature_node_portal) != 0u) {
     return false;
   }
   return scene.tuning.surface_post_substage;
@@ -142,7 +141,7 @@ void finalize_bucket_metadata(const LuisaSceneData &scene,
   bool may_bssrdf = false;
   bool may_transparent = false;
   bool may_portal =
-      (scene.shader_runtime->kernel_features & svm::kernel_feature_node_portal) != 0u;
+      (scene.shader_runtime->kernel_features & shaders::kernel_feature_node_portal) != 0u;
   std::uint32_t active_nonempty = 0u;
 
   const bool has_ir =
@@ -180,12 +179,12 @@ void finalize_bucket_metadata(const LuisaSceneData &scene,
     }
   }
   spec.max_surface_closures = std::clamp<std::uint32_t>(
-      max_closures, 1u, static_cast<std::uint32_t>(svm::maximum_closure_capacity));
+      max_closures, 1u, static_cast<std::uint32_t>(shaders::maximum_closure_capacity));
   spec.may_have_emission = may_emit;
   spec.may_have_holdout = may_holdout;
   spec.may_have_bssrdf =
       may_bssrdf &&
-      ((scene.shader_runtime->kernel_features & svm::kernel_feature_subsurface) != 0u);
+      ((scene.shader_runtime->kernel_features & shaders::kernel_feature_subsurface) != 0u);
   spec.may_have_transparent = may_transparent;
   spec.may_have_ray_portal = may_portal;
   spec.active_nonempty_shaders = active_nonempty;
@@ -304,8 +303,8 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
             ? std::clamp<std::uint32_t>(
                   static_cast<std::uint32_t>(
                       scene.shader_runtime->compilation.max_surface_closures),
-                  1u, static_cast<std::uint32_t>(svm::maximum_closure_capacity))
-            : static_cast<std::uint32_t>(svm::maximum_closure_capacity);
+                  1u, static_cast<std::uint32_t>(shaders::maximum_closure_capacity))
+            : static_cast<std::uint32_t>(shaders::maximum_closure_capacity);
     single.may_have_bssrdf = has_subsurface;
     plan.buckets.push_back(std::move(single));
     return plan;
@@ -332,7 +331,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
        luisa_texture_mip_mode_uses_mipmaps(vt->mip_mode()));
   const auto direct_slot_query =
       [&](std::int32_t image_id) noexcept
-      -> std::optional<svm::DirectImageSlotInfo> {
+      -> std::optional<shaders::DirectImageSlotInfo> {
     if (scene.shader_runtime->udim.needs_lookup(image_id) || image_id < 0 ||
         static_cast<std::size_t>(image_id) >= img_bindings.size()) {
       return std::nullopt;
@@ -350,7 +349,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
         (b.sampler & cycles_svm_image_interpolation_mask) == 2u) {
       return std::nullopt;
     }
-    return svm::DirectImageSlotInfo{
+    return shaders::DirectImageSlotInfo{
         .texture_slot = b.texture_slot,
         .channel_mode = (b.sampler & cycles_svm_image_channel_mode_mask) >>
                         cycles_svm_image_channel_mode_shift};
@@ -420,7 +419,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
     if (!merged) {
       const auto raw_weight = compiler::lowering::svm_block_jit_weight(
           routine, host_words, abi::SHADER_TYPE_SURFACE,
-          svm::kernel_feature_node_mask_surface, false);
+          shaders::kernel_feature_node_mask_surface, false);
       domain_unique_jit_weight += raw_weight;
       RoutineGroup g{};
       g.shader_ids.push_back(i);

@@ -6,7 +6,6 @@ namespace psycles::render::detail::partitioned_bsdf {
 
 using luisa::compute::isinf;
 using luisa::compute::isnan;
-namespace svm_detail = svm::detail;
 namespace cc = shaders::closure;
 
 // Roughness classification matching ReSTIR PT hybrid shift mapping.
@@ -14,7 +13,7 @@ namespace cc = shaders::closure;
 // when min(alpha_x, alpha_y) >= threshold^2 (and above singular alpha cutoff).
 // Transparent, thin glass, ray portal, and hair stay conservatively smooth (replay).
 [[nodiscard]] Bool closure_is_rough(
-    const svm::ClosurePool &pool,
+    const shaders::ClosurePool &pool,
     UInt idx,
     Float roughness_threshold) noexcept {
   Bool rough = false;
@@ -51,7 +50,7 @@ namespace cc = shaders::closure;
 
 // Classify a surface closure pool into (has_any_bsdf, has_any_bssrdf, is_pure_rough_surface).
 void classify(
-    const svm::ClosurePool &pool,
+    const shaders::ClosurePool &pool,
     Float roughness_threshold,
     Bool &has_any_bsdf,
     Bool &has_any_bssrdf,
@@ -87,8 +86,8 @@ void classify(
 // by total selection weight across all eligible closures (BSDF + BSSRDF).
 [[nodiscard]] Var<Sample> sample(
     const bidir::BidirSurfaceContext &ctx,
-    svm::ShaderData &sd,
-    const svm::ClosurePool &pool,
+    shaders::ShaderData &sd,
+    const shaders::ClosurePool &pool,
     Float3 u3,
     Float roughness_threshold) noexcept {
   Var<Sample> out{};
@@ -106,11 +105,11 @@ void classify(
   const auto mask = ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask;
 
   $if(pool.count() > 0u) {
-    const auto pick = svm_detail::surface_shader_bsdf_bssrdf_pick(
+    const auto pick = shaders::detail::surface_shader_bsdf_bssrdf_pick(
         sd, u3, physical_radiance.domain);
     const auto c_pick = pool.common(pick.index);
     $if(cc::is_bsdf(c_pick.type) & (c_pick.sample_weight > 0.0f)) {
-      const auto s = svm_detail::bsdf_sample(
+      const auto s = shaders::detail::bsdf_sample(
           ctx.kg, sd, pick.index, pick.random, mask, physical_radiance);
       $if(s.pdf > 0.0f) {
         const Bool is_delta =
@@ -133,7 +132,7 @@ void classify(
                   sum_sw += cj.sample_weight;
                   $if(!is_delta & cc::is_bsdf(cj.type) & (cj.sample_weight > 0.0f) &
                       (closure_is_rough(pool, j, roughness_threshold) == is_rough)) {
-                    const auto ev = svm_detail::bsdf_eval(
+                    const auto ev = shaders::detail::bsdf_eval(
                         ctx.kg, sd, j, wo_n, mask, physical_radiance);
                     $if(ev.pdf != 0.0f) {
                       f_cos += ev.value * cj.weight;
@@ -164,7 +163,7 @@ void classify(
     }
     $elif(cc::is_bssrdf(c_pick.type) & (c_pick.sample_weight > 0.0f)) {
       const Float3 bssrdf_w =
-          svm_detail::surface_shader_bssrdf_sample_weight(sd, pick.index);
+          shaders::detail::surface_shader_bssrdf_sample_weight(sd, pick.index);
       $if(bidir::is_finite3(bssrdf_w) & !bidir::is_black(bssrdf_w)) {
         const auto bssrdf = pool.bssrdf(pick.index);
         UInt method = static_cast<std::uint32_t>(SurfaceBssrdfMethod::random_walk);
@@ -197,8 +196,8 @@ void classify(
 // dividing PDF by total eligible selection weight across all closures.
 [[nodiscard]] Var<bidir::BidirBsdfEval> evaluate_partition(
     const bidir::BidirSurfaceContext &ctx,
-    svm::ShaderData &sd,
-    const svm::ClosurePool &pool,
+    shaders::ShaderData &sd,
+    const shaders::ClosurePool &pool,
     Float3 wo,
     Bool want_rough,
     Float roughness_threshold) noexcept {
@@ -219,7 +218,7 @@ void classify(
         sum_sw += cj.sample_weight;
         $if(cc::is_bsdf(cj.type) & (cj.sample_weight > 0.0f) &
             (closure_is_rough(pool, j, roughness_threshold) == want_rough)) {
-          const auto ev = svm_detail::bsdf_eval(
+          const auto ev = shaders::detail::bsdf_eval(
               ctx.kg, sd, j, wo_n, mask, physical_radiance);
           $if(ev.pdf != 0.0f) {
             f_cos += ev.value * cj.weight;
@@ -243,8 +242,8 @@ void classify(
 // Single-pass evaluation of both rough and non-delta smooth partitions for NEE MIS.
 [[nodiscard]] Var<Evaluation> evaluate_both(
     const bidir::BidirSurfaceContext &ctx,
-    svm::ShaderData &sd,
-    const svm::ClosurePool &pool,
+    shaders::ShaderData &sd,
+    const shaders::ClosurePool &pool,
     Float3 wo,
     Float roughness_threshold) noexcept {
   Var<Evaluation> out{};
@@ -268,7 +267,7 @@ void classify(
         sum_sw += cj.sample_weight;
         $if(cc::is_bsdf(cj.type) & (cj.sample_weight > 0.0f)) {
           const Bool is_r = closure_is_rough(pool, j, roughness_threshold);
-          const auto ev = svm_detail::bsdf_eval(
+          const auto ev = shaders::detail::bsdf_eval(
               ctx.kg, sd, j, wo_n, mask, physical_radiance);
           $if(ev.pdf != 0.0f) {
             const Float3 contrib = ev.value * cj.weight;

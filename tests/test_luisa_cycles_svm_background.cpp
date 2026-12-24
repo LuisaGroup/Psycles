@@ -24,7 +24,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::render::detail;
 using namespace psycles::test_support;
-namespace svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 namespace abi = psycles::compiler::svm;
 constexpr unsigned count = background_inputs.size();
 
@@ -112,10 +112,10 @@ bool run(const char *program, const char *backend) {
       const auto s = states.read(i);
       Float3 origin = p.xyz(), direction = d.xyz();
       Float differential = d.w, time = p.w;
-      const svm::PathState state{
+      const shaders::PathState state{
           mode == 0u ? s.x : UInt{0u},
-          (mode == 0u ? s.y : UInt{0u}) | svm::path_ray_emission |
-              (mode == 2u ? svm::path_ray_importance_bake : 0u),
+          (mode == 0u ? s.y : UInt{0u}) | shaders::path_ray_emission |
+              (mode == 2u ? shaders::path_ray_importance_bake : 0u),
           3u, 5u, 2u, 1u, 4u, 0u};
       Var<RenderKernelParameters> params;
       params.camera_transform = params.camera_inverse_transform = make_float4x4(1.0f);
@@ -145,9 +145,9 @@ bool run(const char *program, const char *backend) {
       meta.write(i * 3u, make_uint4(sd.shader, sd.flag, sd.object_flag, sd.type));
       meta.write(i * 3u + 1u, make_uint4(sd.object, sd.prim, state.visibility, state.flag));
       const auto identity = make_float4x4(1.0f);
-      const svm::TransformState transforms{identity, identity, identity, identity};
-      svm::EvaluationResult result;
-      svm::eval_nodes(kg, *scene->shader_runtime->word_buffer, abi::SHADER_TYPE_SURFACE,
+      const shaders::TransformState transforms{identity, identity, identity, identity};
+      shaders::EvaluationResult result;
+      shaders::eval_nodes(kg, *scene->shader_runtime->word_buffer, abi::SHADER_TYPE_SURFACE,
           0u, cycles_svm_background_feature_mask(evaluation),
           scene->shader_runtime->compilation.table.node_types_used,
           transforms, sd, state, result, 4u);
@@ -181,7 +181,7 @@ bool run(const char *program, const char *backend) {
         }
       }
       for (auto j = 0u; j < 3u; ++j) { close(actual[i * 11u + 9u][j], expected[32u + j], mode, i, 36u + j); }
-      if (meta[i * 3u + 2u].x != unsigned(svm::EvaluationStatus::ended) ||
+      if (meta[i * 3u + 2u].x != unsigned(shaders::EvaluationStatus::ended) ||
           meta[i * 3u + 2u].y != r.compilation.table.words.size() ||
           meta[i * 3u + 2u].z != 1u) {
         const auto m = meta[i * 3u + 2u];
@@ -258,7 +258,7 @@ bool run(const char *program, const char *backend) {
     Kernel1D kernel = [scene](BufferFloat4 out) {
       Var<RenderKernelParameters> params;
       params.camera_transform = params.camera_inverse_transform = make_float4x4(1.0f);
-      const svm::PathState state{1u, svm::path_ray_emission};
+      const shaders::PathState state{1u, shaders::path_ray_emission};
       const PathCyclesSvmKernelGlobals kg{scene, params, scene->camera.projection, true, true};
       out.write(0u, make_float4(evaluate_environment_emission(scene, params,
           make_float3(1.0f), make_float3(0.0f, 0.0f, 1.0f), 0.5f, 0.5f,

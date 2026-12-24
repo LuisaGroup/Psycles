@@ -18,7 +18,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 /* These tails are copied word-for-word from the final global SVM buffers of
  * unmodified Cycles 5.2.1 probe scenes. Only the four-word shader jump is
@@ -246,7 +246,7 @@ struct ExpectedClosure {
   luisa::float3 transparent_extinction;
   luisa::float3 emission;
   bool oren_nayar;
-  std::uint32_t initial_flag{device_svm::shader_data_use_bump_map_correction};
+  std::uint32_t initial_flag{shaders::shader_data_use_bump_map_correction};
   std::uint32_t count{1u};
   std::uint32_t left{7u};
   bool microfacet{false};
@@ -271,9 +271,9 @@ constexpr ExpectedClosure diffuse_expected{
     .weight = {0.6800000071525574f, 0.23999999463558197f, 0.09000000357627869f},
     .sample_weight = 0.33666667342185974f,
     .type = 3u,
-    .flag = device_svm::shader_data_use_bump_map_correction |
-            device_svm::shader_data_bsdf |
-            device_svm::shader_data_bsdf_has_eval,
+    .flag = shaders::shader_data_use_bump_map_correction |
+            shaders::shader_data_bsdf |
+            shaders::shader_data_bsdf_has_eval,
     .final_offset = 20u,
     .transparent_extinction = {0.0f, 0.0f, 0.0f},
     .emission = {0.0f, 0.0f, 0.0f},
@@ -286,10 +286,10 @@ constexpr ExpectedClosure translucent_expected{
     .weight = {0.7300000190734863f, 0.2800000011920929f, 0.10999999940395355f},
     .sample_weight = 0.3733333349227905f,
     .type = 9u,
-    .flag = device_svm::shader_data_use_bump_map_correction |
-            device_svm::shader_data_bsdf |
-            device_svm::shader_data_bsdf_has_eval |
-            device_svm::shader_data_bsdf_has_transmission,
+    .flag = shaders::shader_data_use_bump_map_correction |
+            shaders::shader_data_bsdf |
+            shaders::shader_data_bsdf_has_eval |
+            shaders::shader_data_bsdf_has_transmission,
     .final_offset = 17u,
     .transparent_extinction = {0.0f, 0.0f, 0.0f},
     .emission = {0.0f, 0.0f, 0.0f},
@@ -302,9 +302,9 @@ constexpr ExpectedClosure transparent_expected{
     .weight = {0.2849999964237213f, 0.34199997782707214f, 0.2280000001192093f},
     .sample_weight = 0.2849999964237213f,
     .type = 30u,
-    .flag = device_svm::shader_data_use_bump_map_correction |
-            device_svm::shader_data_emission | device_svm::shader_data_bsdf |
-            device_svm::shader_data_transparent,
+    .flag = shaders::shader_data_use_bump_map_correction |
+            shaders::shader_data_emission | shaders::shader_data_bsdf |
+            shaders::shader_data_transparent,
     .final_offset = 23u,
     .transparent_extinction = {0.2849999964237213f, 0.34199997782707214f,
                                0.2280000001192093f},
@@ -319,8 +319,8 @@ constexpr ExpectedClosure transparent_merge_expected{
     .weight = {0.25f, 0.37f, 0.51f},
     .sample_weight = 0.3766666650772095f,
     .type = 30u,
-    .flag = device_svm::shader_data_use_bump_map_correction |
-            device_svm::shader_data_bsdf | device_svm::shader_data_transparent,
+    .flag = shaders::shader_data_use_bump_map_correction |
+            shaders::shader_data_bsdf | shaders::shader_data_transparent,
     .final_offset = 23u,
     .transparent_extinction = {0.25f, 0.37f, 0.51f},
     .emission = {0.0f, 0.0f, 0.0f},
@@ -333,10 +333,10 @@ constexpr ExpectedClosure glass_beckmann_expected{
     .weight = {1.0f, 1.0f, 1.0f},
     .sample_weight = 1.0f,
     .type = 24u,
-    .flag = device_svm::shader_data_use_bump_map_correction |
-            device_svm::shader_data_bsdf |
-            device_svm::shader_data_bsdf_has_eval |
-            device_svm::shader_data_bsdf_has_transmission,
+    .flag = shaders::shader_data_use_bump_map_correction |
+            shaders::shader_data_bsdf |
+            shaders::shader_data_bsdf_has_eval |
+            shaders::shader_data_bsdf_has_transmission,
     .final_offset = 23u,
     .transparent_extinction = {0.0f, 0.0f, 0.0f},
     .emission = {0.0f, 0.0f, 0.0f},
@@ -362,9 +362,9 @@ constexpr ExpectedClosure glossy_ggx_expected{
                0.09000000357627869f},
     .sample_weight = 0.33666667342185974f,
     .type = 12u,
-    .flag = device_svm::shader_data_use_bump_map_correction |
-            device_svm::shader_data_bsdf |
-            device_svm::shader_data_bsdf_has_eval,
+    .flag = shaders::shader_data_use_bump_map_correction |
+            shaders::shader_data_bsdf |
+            shaders::shader_data_bsdf_has_eval,
     .final_offset = 22u,
     .transparent_extinction = {0.0f, 0.0f, 0.0f},
     .emission = {0.0f, 0.0f, 0.0f},
@@ -381,9 +381,9 @@ constexpr ExpectedClosure glossy_ashikhmin_shirley_expected{
                0.09000000357627869f},
     .sample_weight = 0.33666667342185974f,
     .type = 15u,
-    .flag = device_svm::shader_data_use_bump_map_correction |
-            device_svm::shader_data_bsdf |
-            device_svm::shader_data_bsdf_has_eval,
+    .flag = shaders::shader_data_use_bump_map_correction |
+            shaders::shader_data_bsdf |
+            shaders::shader_data_bsdf_has_eval,
     .final_offset = 22u,
     .transparent_extinction = {0.0f, 0.0f, 0.0f},
     .emission = {0.0f, 0.0f, 0.0f},
@@ -400,9 +400,9 @@ constexpr ExpectedClosure glossy_anisotropic_default_tangent_expected{
                0.09000000357627869f},
     .sample_weight = 0.33666667342185974f,
     .type = 12u,
-    .flag = device_svm::shader_data_use_bump_map_correction |
-            device_svm::shader_data_bsdf |
-            device_svm::shader_data_bsdf_has_eval,
+    .flag = shaders::shader_data_use_bump_map_correction |
+            shaders::shader_data_bsdf |
+            shaders::shader_data_bsdf_has_eval,
     .final_offset = 25u,
     .transparent_extinction = {0.0f, 0.0f, 0.0f},
     .emission = {0.0f, 0.0f, 0.0f},
@@ -420,9 +420,9 @@ constexpr ExpectedClosure glossy_beckmann_expected{
                0.08100000023841858f},
     .sample_weight = 0.2970000207424164f,
     .type = 13u,
-    .flag = device_svm::shader_data_use_bump_map_correction |
-            device_svm::shader_data_bsdf |
-            device_svm::shader_data_bsdf_has_eval,
+    .flag = shaders::shader_data_use_bump_map_correction |
+            shaders::shader_data_bsdf |
+            shaders::shader_data_bsdf_has_eval,
     .final_offset = 25u,
     .transparent_extinction = {0.0f, 0.0f, 0.0f},
     .emission = {0.0f, 0.0f, 0.0f},
@@ -439,9 +439,9 @@ constexpr ExpectedClosure glossy_multi_ggx_expected{
                0.05828767269849777f},
     .sample_weight = 0.23496782779693604f,
     .type = 12u,
-    .flag = device_svm::shader_data_use_bump_map_correction |
-            device_svm::shader_data_bsdf |
-            device_svm::shader_data_bsdf_has_eval,
+    .flag = shaders::shader_data_use_bump_map_correction |
+            shaders::shader_data_bsdf |
+            shaders::shader_data_bsdf_has_eval,
     .final_offset = 25u,
     .transparent_extinction = {0.0f, 0.0f, 0.0f},
     .emission = {0.0f, 0.0f, 0.0f},
@@ -458,10 +458,10 @@ constexpr ExpectedClosure refraction_beckmann_expected{
                0.8680070042610168f},
     .sample_weight = 0.6338530778884888f,
     .type = 20u,
-    .flag = device_svm::shader_data_use_bump_map_correction |
-            device_svm::shader_data_bsdf |
-            device_svm::shader_data_bsdf_has_eval |
-            device_svm::shader_data_bsdf_has_transmission,
+    .flag = shaders::shader_data_use_bump_map_correction |
+            shaders::shader_data_bsdf |
+            shaders::shader_data_bsdf_has_eval |
+            shaders::shader_data_bsdf_has_transmission,
     .final_offset = 18u,
     .transparent_extinction = {0.0f, 0.0f, 0.0f},
     .emission = {0.0f, 0.0f, 0.0f},
@@ -479,10 +479,10 @@ constexpr ExpectedClosure refraction_ggx_expected{
                0.8680070042610168f},
     .sample_weight = 0.6338530778884888f,
     .type = 21u,
-    .flag = device_svm::shader_data_use_bump_map_correction |
-            device_svm::shader_data_bsdf |
-            device_svm::shader_data_bsdf_has_eval |
-            device_svm::shader_data_bsdf_has_transmission,
+    .flag = shaders::shader_data_use_bump_map_correction |
+            shaders::shader_data_bsdf |
+            shaders::shader_data_bsdf_has_eval |
+            shaders::shader_data_bsdf_has_transmission,
     .final_offset = 18u,
     .transparent_extinction = {0.0f, 0.0f, 0.0f},
     .emission = {0.0f, 0.0f, 0.0f},
@@ -500,17 +500,17 @@ constexpr ExpectedClosure refraction_beckmann_backface_expected{
                0.49000000953674316f},
     .sample_weight = 0.40666669607162476f,
     .type = 20u,
-    .flag = device_svm::shader_data_use_bump_map_correction |
-            device_svm::shader_data_backfacing |
-            device_svm::shader_data_bsdf |
-            device_svm::shader_data_bsdf_has_eval |
-            device_svm::shader_data_bsdf_has_transmission,
+    .flag = shaders::shader_data_use_bump_map_correction |
+            shaders::shader_data_backfacing |
+            shaders::shader_data_bsdf |
+            shaders::shader_data_bsdf_has_eval |
+            shaders::shader_data_bsdf_has_transmission,
     .final_offset = 18u,
     .transparent_extinction = {0.0f, 0.0f, 0.0f},
     .emission = {0.0f, 0.0f, 0.0f},
     .oren_nayar = false,
-    .initial_flag = device_svm::shader_data_use_bump_map_correction |
-                    device_svm::shader_data_backfacing,
+    .initial_flag = shaders::shader_data_use_bump_map_correction |
+                    shaders::shader_data_backfacing,
     .microfacet = true,
     .alpha_ior_energy = {0.20249998569488525f, 0.20249998569488525f,
                          0.6666666865348816f, 1.0f}};
@@ -522,9 +522,9 @@ constexpr ExpectedClosure metallic_f82_ggx_expected{
     .weight = {1.0f, 1.0f, 1.0f},
     .sample_weight = 0.29833468794822693f,
     .type = 12u,
-    .flag = device_svm::shader_data_use_bump_map_correction |
-            device_svm::shader_data_bsdf |
-            device_svm::shader_data_bsdf_has_eval,
+    .flag = shaders::shader_data_use_bump_map_correction |
+            shaders::shader_data_bsdf |
+            shaders::shader_data_bsdf_has_eval,
     .final_offset = 24u,
     .transparent_extinction = {0.0f, 0.0f, 0.0f},
     .emission = {0.0f, 0.0f, 0.0f},
@@ -550,9 +550,9 @@ constexpr ExpectedClosure metallic_f82_beckmann_expected{
     .weight = {1.0f, 1.0f, 1.0f},
     .sample_weight = 0.5333424210548401f,
     .type = 13u,
-    .flag = device_svm::shader_data_use_bump_map_correction |
-            device_svm::shader_data_bsdf |
-            device_svm::shader_data_bsdf_has_eval,
+    .flag = shaders::shader_data_use_bump_map_correction |
+            shaders::shader_data_bsdf |
+            shaders::shader_data_bsdf_has_eval,
     .final_offset = 24u,
     .transparent_extinction = {0.0f, 0.0f, 0.0f},
     .emission = {0.0f, 0.0f, 0.0f},
@@ -579,9 +579,9 @@ constexpr ExpectedClosure metallic_f82_multi_anisotropic_expected{
                0.9431397318840027f},
     .sample_weight = 0.23154392838478088f,
     .type = 12u,
-    .flag = device_svm::shader_data_use_bump_map_correction |
-            device_svm::shader_data_bsdf |
-            device_svm::shader_data_bsdf_has_eval,
+    .flag = shaders::shader_data_use_bump_map_correction |
+            shaders::shader_data_bsdf |
+            shaders::shader_data_bsdf_has_eval,
     .final_offset = 27u,
     .transparent_extinction = {0.0f, 0.0f, 0.0f},
     .emission = {0.0f, 0.0f, 0.0f},
@@ -608,9 +608,9 @@ constexpr ExpectedClosure metallic_f82_multi_linked_anisotropic_expected{
                0.9695853590965271f},
     .sample_weight = 0.4770972430706024f,
     .type = 12u,
-    .flag = device_svm::shader_data_use_bump_map_correction |
-            device_svm::shader_data_bsdf |
-            device_svm::shader_data_bsdf_has_eval,
+    .flag = shaders::shader_data_use_bump_map_correction |
+            shaders::shader_data_bsdf |
+            shaders::shader_data_bsdf_has_eval,
     .final_offset = 31u,
     .transparent_extinction = {0.0f, 0.0f, 0.0f},
     .emission = {0.0f, 0.0f, 0.0f},
@@ -638,9 +638,9 @@ constexpr ExpectedClosure metallic_conductor_ggx_expected{
     .weight = {1.0f, 1.0f, 1.0f},
     .sample_weight = 0.6869250535964966f,
     .type = 12u,
-    .flag = device_svm::shader_data_use_bump_map_correction |
-            device_svm::shader_data_bsdf |
-            device_svm::shader_data_bsdf_has_eval,
+    .flag = shaders::shader_data_use_bump_map_correction |
+            shaders::shader_data_bsdf |
+            shaders::shader_data_bsdf_has_eval,
     .final_offset = 24u,
     .transparent_extinction = {0.0f, 0.0f, 0.0f},
     .emission = {0.0f, 0.0f, 0.0f},
@@ -666,9 +666,9 @@ constexpr ExpectedClosure metallic_conductor_beckmann_expected{
     .weight = {1.0f, 1.0f, 1.0f},
     .sample_weight = 0.651674747467041f,
     .type = 13u,
-    .flag = device_svm::shader_data_use_bump_map_correction |
-            device_svm::shader_data_bsdf |
-            device_svm::shader_data_bsdf_has_eval,
+    .flag = shaders::shader_data_use_bump_map_correction |
+            shaders::shader_data_bsdf |
+            shaders::shader_data_bsdf_has_eval,
     .final_offset = 24u,
     .transparent_extinction = {0.0f, 0.0f, 0.0f},
     .emission = {0.0f, 0.0f, 0.0f},
@@ -695,9 +695,9 @@ constexpr ExpectedClosure metallic_conductor_multi_anisotropic_expected{
                0.9566794633865356f},
     .sample_weight = 0.528117299079895f,
     .type = 12u,
-    .flag = device_svm::shader_data_use_bump_map_correction |
-            device_svm::shader_data_bsdf |
-            device_svm::shader_data_bsdf_has_eval,
+    .flag = shaders::shader_data_use_bump_map_correction |
+            shaders::shader_data_bsdf |
+            shaders::shader_data_bsdf_has_eval,
     .final_offset = 27u,
     .transparent_extinction = {0.0f, 0.0f, 0.0f},
     .emission = {0.0f, 0.0f, 0.0f},
@@ -723,9 +723,9 @@ constexpr ExpectedClosure metallic_extra_rollback_expected{
     .weight = {0.0f, 0.0f, 0.0f},
     .sample_weight = 0.0f,
     .type = 0u,
-    .flag = device_svm::shader_data_use_bump_map_correction |
-            device_svm::shader_data_bsdf |
-            device_svm::shader_data_bsdf_has_eval,
+    .flag = shaders::shader_data_use_bump_map_correction |
+            shaders::shader_data_bsdf |
+            shaders::shader_data_bsdf_has_eval,
     .final_offset = 24u,
     .transparent_extinction = {0.0f, 0.0f, 0.0f},
     .emission = {0.0f, 0.0f, 0.0f},
@@ -743,7 +743,7 @@ constexpr ExpectedClosure glass_extra_rollback_expected{
     .weight = {0.0f, 0.0f, 0.0f},
     .sample_weight = 0.0f,
     .type = 0u,
-    .flag = device_svm::shader_data_use_bump_map_correction,
+    .flag = shaders::shader_data_use_bump_map_correction,
     .final_offset = 23u,
     .transparent_extinction = {0.0f, 0.0f, 0.0f},
     .emission = {0.0f, 0.0f, 0.0f},
@@ -792,22 +792,22 @@ public:
          is_near(actual.w, expected.w, tolerance);
 }
 
-[[nodiscard]] device_svm::TransformState identity_transform_state() noexcept {
+[[nodiscard]] shaders::TransformState identity_transform_state() noexcept {
   const auto identity = make_float4x4(1.0f);
   return {identity, identity, identity, identity};
 }
 
-[[nodiscard]] device_svm::ShaderData
+[[nodiscard]] shaders::ShaderData
 make_shader_data(Expr<luisa::float3> normal,
                  Expr<luisa::float3> geometric_normal,
                  Expr<std::uint32_t> initial_flag,
-                 device_svm::ClosurePool *closure) noexcept {
+                 shaders::ClosurePool *closure) noexcept {
   const auto identity = make_float4x4(1.0f);
   return {make_float3(0.0f),
           normal,
           geometric_normal,
           make_float3(0.0f, 0.0f, 1.0f),
-          device_svm::primitive_triangle,
+          shaders::primitive_triangle,
           0u,
           initial_flag,
           0u,
@@ -855,29 +855,29 @@ make_shader_data(Expr<luisa::float3> normal,
           BufferUInt words, BufferFloat table, BufferFloat4 state,
           BufferFloat4 output, BufferUInt meta) noexcept {
         const TableKernelGlobals kernel_globals{table};
-        device_svm::ClosurePool closures{closure_capacity};
+        shaders::ClosurePool closures{closure_capacity};
         const auto normal = state.read(0u).xyz();
         const auto geometric_normal = state.read(1u).xyz();
         const auto initial_flag = cast<luisa::uint>(state.read(0u).w);
         auto shader_data = make_shader_data(
             normal, geometric_normal, initial_flag, &closures);
-        const device_svm::PathState path_state{
-            device_svm::path_ray_visibility_camera, 0u};
+        const shaders::PathState path_state{
+            shaders::path_ray_visibility_camera, 0u};
         UInt evaluation_status = 0x13579bdfu;
         UInt final_offset = 0x2468ace0u;
         if (assume_valid_stream) {
-          device_svm::eval_nodes_assume_valid(
+          shaders::eval_nodes_assume_valid(
               kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-              device_svm::kernel_feature_node_bsdf |
-                  device_svm::kernel_feature_node_emission,
+              shaders::kernel_feature_node_bsdf |
+                  shaders::kernel_feature_node_emission,
               node_types_used, identity_transform_state(), shader_data,
               path_state);
         } else {
-          device_svm::EvaluationResult result;
-          device_svm::eval_nodes(
+          shaders::EvaluationResult result;
+          shaders::eval_nodes(
               kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-              device_svm::kernel_feature_node_bsdf |
-                  device_svm::kernel_feature_node_emission,
+              shaders::kernel_feature_node_bsdf |
+                  shaders::kernel_feature_node_emission,
               node_types_used, identity_transform_state(), shader_data,
               path_state, result);
           evaluation_status = result.status;
@@ -954,7 +954,7 @@ make_shader_data(Expr<luisa::float3> normal,
             f90 = generalized_schlick.f90;
           };
           $if(fresnel_type == static_cast<std::uint32_t>(
-                                  device_svm::MicrofacetFresnel::conductor)) {
+                                  shaders::MicrofacetFresnel::conductor)) {
             const auto microfacet = closures.microfacet_conductor(0u);
             thin_film_exponent = make_float4(
                 microfacet.conductor.thin_film.thickness,
@@ -963,7 +963,7 @@ make_shader_data(Expr<luisa::float3> normal,
             transmission_tint = microfacet.conductor.extinction;
           }
           $elif(fresnel_type == static_cast<std::uint32_t>(
-                                     device_svm::MicrofacetFresnel::f82_tint)) {
+                                     shaders::MicrofacetFresnel::f82_tint)) {
             const auto microfacet = closures.microfacet_f82_tint(0u);
             thin_film_exponent = make_float4(
                 microfacet.f82_tint.thin_film.thickness,
@@ -989,11 +989,11 @@ make_shader_data(Expr<luisa::float3> normal,
         output.write(9u, make_float4(transmission_tint, 0.0f));
         output.write(10u, make_float4(f0, 0.0f));
         output.write(11u, make_float4(f90, 0.0f));
-        const auto direct = device_svm::detail::bsdf_eval(
+        const auto direct = shaders::detail::bsdf_eval(
             kernel_globals, shader_data, 0u,
             make_float3(0.7956017255783081f, 0.0f,
                         0.6058201789855957f),
-            device_svm::detail::all_closure_types);
+            shaders::detail::all_closure_types);
         output.write(12u, make_float4(direct.value, direct.pdf));
         meta.write(0u, type);
         meta.write(1u, closures.count());
@@ -1006,14 +1006,14 @@ make_shader_data(Expr<luisa::float3> normal,
 }
 
 inline constexpr std::size_t tail_allocator_capacity =
-    device_svm::maximum_closure_capacity;
+    shaders::maximum_closure_capacity;
 inline constexpr std::size_t tail_allocator_value_count = 20u;
 
 [[nodiscard]] auto closure_tail_allocator_kernel() {
   return Kernel1D<Buffer<luisa::float4>, Buffer<luisa::float4>,
                   Buffer<std::uint32_t>>{
       [](BufferFloat4 input, BufferFloat4 output, BufferUInt meta) noexcept {
-        device_svm::ClosurePool closures{tail_allocator_capacity};
+        shaders::ClosurePool closures{tail_allocator_capacity};
 
         const auto first_common = input.read(0u);
         const auto first_identity = input.read(1u);
@@ -1194,7 +1194,7 @@ inline constexpr std::size_t tail_allocator_value_count = 20u;
       luisa::float4{0.11f, 0.12f, 1.45f, 0.91f},
       luisa::float4{4.0f, 5.0f, 6.0f,
                     static_cast<float>(
-                        device_svm::MicrofacetFresnel::generalized_schlick)},
+                        shaders::MicrofacetFresnel::generalized_schlick)},
       luisa::float4{0.21f, 1.31f, 3.5f, 0.0f},
       luisa::float4{0.22f, 0.23f, 0.24f, 0.0f},
       luisa::float4{0.32f, 0.33f, 0.34f, 0.0f},
@@ -1206,7 +1206,7 @@ inline constexpr std::size_t tail_allocator_value_count = 20u;
       luisa::float4{0.71f, 0.72f, 1.55f, 0.81f},
       luisa::float4{7.0f, 8.0f, 9.0f,
                     static_cast<float>(
-                        device_svm::MicrofacetFresnel::conductor)},
+                        shaders::MicrofacetFresnel::conductor)},
       luisa::float4{0.61f, 1.61f, 0.0f, 0.0f},
       luisa::float4{1.1f, 1.2f, 1.3f, 0.0f},
       luisa::float4{2.1f, 2.2f, 2.3f, 0.0f},
@@ -1216,7 +1216,7 @@ inline constexpr std::size_t tail_allocator_value_count = 20u;
       luisa::float4{0.31f, 0.32f, 1.33f, 0.73f},
       luisa::float4{0.4f, 0.5f, 0.6f,
                     static_cast<float>(
-                        device_svm::MicrofacetFresnel::none)}};
+                        shaders::MicrofacetFresnel::none)}};
   stream << input.copy_from(expected.data())
          << shader(input, output, meta).dispatch(1u)
          << output.copy_to(actual.data()) << meta.copy_to(actual_meta.data())
@@ -1278,7 +1278,7 @@ template <std::size_t word_count>
                     ? actual_meta[4] == 0x13579bdfu &&
                           actual_meta[5] == 0x2468ace0u
                     : actual_meta[4] == static_cast<std::uint32_t>(
-                                            device_svm::EvaluationStatus::ended) &&
+                                            shaders::EvaluationStatus::ended) &&
                           actual_meta[5] == expected.final_offset);
   if (expected.oren_nayar) {
     valid &= is_near(actual[1].w, 0.43f) &&

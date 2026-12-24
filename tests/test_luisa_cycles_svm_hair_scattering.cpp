@@ -17,7 +17,7 @@
 namespace {
 
 using namespace luisa::compute;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 namespace hair = psycles::render::shaders::detail;
 namespace closure = psycles::render::shaders::closure;
 namespace fast_math = psycles::platform::fast_math;
@@ -29,7 +29,7 @@ inline constexpr std::uint32_t meta_count = 2u;
   return Kernel1D<Buffer<luisa::float4>,
                   Buffer<std::uint32_t>>{[](BufferFloat4 output,
                                             BufferUInt meta) noexcept {
-    const device_svm::HairClosure reflection{
+    const shaders::HairClosure reflection{
         .common = {.weight = make_float3(0.8f),
                    .type = closure::type_hair_reflection,
                    .sample_weight = 0.8f,
@@ -38,7 +38,7 @@ inline constexpr std::uint32_t meta_count = 2u;
                   .roughness1 = 0.1f,
                   .roughness2 = 1.0f,
                   .offset = 0.0f}};
-    const device_svm::HairClosure transmission{
+    const shaders::HairClosure transmission{
         .common = {.weight = make_float3(0.83f, 0.17f, 0.52f),
                    .type = closure::type_hair_transmission,
                    .sample_weight = 0.5066666603088379f,

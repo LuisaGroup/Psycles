@@ -14,7 +14,7 @@ index b779c3fc5..c7abd88ef 100644
    /* Copy device arrays. */
    device_copy_image_textures(device, scene);
  
-+  psycles_binding_oracle::images(images, image_udims);
++  psycles::tools::binding_oracle::images(images, image_udims);
 +
    need_update_ = false;
  }
@@ -35,6 +35,6 @@ index 0337776eb..d3bda4367 100644
  
    const uint64_t id = ATTR_STD_NUM + unique_attribute_id.size();
    unique_attribute_id[name] = id;
-+  psycles_binding_oracle::attributes(unique_attribute_id);
++  psycles::tools::binding_oracle::attributes(unique_attribute_id);
    return id;
  }

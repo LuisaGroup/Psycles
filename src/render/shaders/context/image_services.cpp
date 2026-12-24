@@ -26,13 +26,11 @@ namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
-namespace svm = ::psycles::render::shaders;
-namespace svm_detail = ::psycles::render::shaders::detail;
 namespace abi = ::psycles::compiler::svm;
 
 } // namespace
 
-std::optional<svm::DirectImageSlotInfo>
+std::optional<shaders::DirectImageSlotInfo>
 PathCyclesSvmKernelGlobals::direct_image_slot_info(
     std::int32_t image_texture_id) const noexcept {
   if (_vt_preflight_weight != nullptr || !_scene || !_scene->shader_runtime ||
@@ -66,14 +64,14 @@ PathCyclesSvmKernelGlobals::direct_image_slot_info(
   const std::uint32_t ch_mode =
       (b.sampler & cycles_svm_image_channel_mode_mask) >>
       cycles_svm_image_channel_mode_shift;
-  return svm::DirectImageSlotInfo{
+  return shaders::DirectImageSlotInfo{
       .texture_slot = b.texture_slot,
       .channel_mode = ch_mode};
 }
 
 Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_direct_slot(
-    svm::ShaderData &, Expr<std::uint32_t> texture_slot,
-    std::uint32_t channel_mode, const svm::Dual2 &uv) const noexcept {
+    shaders::ShaderData &, Expr<std::uint32_t> texture_slot,
+    std::uint32_t channel_mode, const shaders::Dual2 &uv) const noexcept {
   const auto sample_uv = make_float2(uv.val.x, 1.0f - uv.val.y);
   const auto s = _scene->texture_heap->tex2d(texture_slot).sample(sample_uv);
   if (channel_mode == cycles_svm_image_channel_mode_gray_opaque) {
@@ -86,8 +84,8 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_direct_slot(
 }
 
 Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
-    svm::ShaderData &sd, Expr<std::int32_t> image_texture_id,
-    const svm::Dual2 &uv) const noexcept {
+    shaders::ShaderData &sd, Expr<std::int32_t> image_texture_id,
+    const shaders::Dual2 &uv) const noexcept {
   const auto &runtime = *_scene->shader_runtime;
   const auto cid = platform::try_const_int(image_texture_id);
   if (!runtime.udim_lookup || (cid && !runtime.udim.needs_lookup(*cid))) {
@@ -109,7 +107,7 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
     const auto scale = make_float2(1.f, select(1.f, -1.f, first_row_at_v_zero));
     result = kernel_image_interp_resolved(
         sd, binding.cast<std::int32_t>(),
-        svm::Dual2{.val = local_uv, .dx = uv.dx * scale, .dy = uv.dy * scale});
+        shaders::Dual2{.val = local_uv, .dx = uv.dx * scale, .dy = uv.dy * scale});
   }
   $elif(fallback_end != 0u) {
     const auto a = (*runtime.udim_lookup)->read(fallback_end - 2u);
@@ -120,7 +118,7 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
 }
 
 void PathCyclesSvmKernelGlobals::project_surface_footprint(
-    svm::ShaderData &sd) const noexcept {
+    shaders::ShaderData &sd) const noexcept {
   // Surface-projected ray differentials onto the hit tangent plane
   // (preserving primary perspective/orthographic pixel footprints and
   // secondary/DOF elliptical ray-cone projections) instead of compact
@@ -208,8 +206,8 @@ void PathCyclesSvmKernelGlobals::project_surface_footprint(
 }
 
 Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
-    svm::ShaderData &sd, Expr<std::int32_t> image_texture_id,
-    const svm::Dual2 &uv) const noexcept {
+    shaders::ShaderData &sd, Expr<std::int32_t> image_texture_id,
+    const shaders::Dual2 &uv) const noexcept {
   const auto &vt = _scene->virtual_texture_cache;
   const auto &direct_ptex = _scene->direct_ptex_store;
   const bool use_vt =
@@ -231,16 +229,16 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
   struct PtexCoordSample {
     Bool valid;
     UInt face_id;
-    svm::Dual2 uv;
+    shaders::Dual2 uv;
   };
   const auto read_ptex_coords = [&]() noexcept -> PtexCoordSample {
-    const auto face_desc = svm::find_attribute(
+    const auto face_desc = shaders::find_attribute(
         *this, sd, static_cast<luisa::ulong>(abi::ATTR_STD_PTEX_FACE_ID));
-    const auto uv_desc = svm::find_attribute(
+    const auto uv_desc = shaders::find_attribute(
         *this, sd, static_cast<luisa::ulong>(abi::ATTR_STD_PTEX_UV));
     const Float raw_face_f =
-        svm::primitive_surface_attribute_float(*this, sd, face_desc);
-    svm::ShaderData ptex_sd = sd;
+        shaders::primitive_surface_attribute_float(*this, sd, face_desc);
+    shaders::ShaderData ptex_sd = sd;
     const bool use_projected_derivatives =
         !(_scene && _scene->ptex_legacy_compact_derivatives);
     if (use_projected_derivatives) {
@@ -248,14 +246,14 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
     }
     const Bool has_uv = attribute_found(uv_desc);
     UInt face_id = 0u;
-    svm::Dual2 ptex_uv{
+    shaders::Dual2 ptex_uv{
         .val = make_float2(0.0f),
         .dx = make_float2(0.0f),
         .dy = make_float2(0.0f)};
     $if(has_uv) {
       face_id = cast<luisa::uint>(max(raw_face_f + 0.5f, 0.0f));
       ptex_uv =
-          svm::primitive_surface_attribute_float2_derivative(*this, ptex_sd, uv_desc);
+          shaders::primitive_surface_attribute_float2_derivative(*this, ptex_sd, uv_desc);
     }
     $else {
       const UInt bits = raw_face_f.as<luisa::uint>();
@@ -527,14 +525,14 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
                               _vt_miss_page, false, &lod_info);
           record_lod(lod_info);
         } else if (direct_isotropic && _scene->direct_image_mip_descs) {
-          out_col = svm_detail::sample_scene_image_2d_isotropic(
+          out_col = shaders::detail::sample_scene_image_2d_isotropic(
               _scene->texture_heap,
               *_scene->shader_runtime->image_binding_buffer,
               _scene->direct_image_mip_descs,
               image_texture_id, uv,
               _has_failed_images, _has_compact_channel_images);
         } else {
-          out_col = svm_detail::sample_scene_image_2d(
+          out_col = shaders::detail::sample_scene_image_2d(
               _scene->texture_heap,
               *_scene->shader_runtime->image_binding_buffer,
               image_texture_id, uv,
@@ -565,14 +563,14 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
     return make_float4(0.0f);
   }
   if (direct_isotropic && _scene->direct_image_mip_descs) {
-    return svm_detail::sample_scene_image_2d_isotropic(
+    return shaders::detail::sample_scene_image_2d_isotropic(
         _scene->texture_heap,
         *_scene->shader_runtime->image_binding_buffer,
         _scene->direct_image_mip_descs,
         image_texture_id, uv,
         _has_failed_images, _has_compact_channel_images);
   }
-  return svm_detail::sample_scene_image_2d(
+  return shaders::detail::sample_scene_image_2d(
       _scene->texture_heap,
       *_scene->shader_runtime->image_binding_buffer,
       image_texture_id, uv,
@@ -582,7 +580,7 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
 }
 
 Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_3d(
-    svm::ShaderData &, Expr<std::int32_t> id, Expr<luisa::float3> P,
+    shaders::ShaderData &, Expr<std::int32_t> id, Expr<luisa::float3> P,
     Expr<std::int32_t>, Expr<bool>) const noexcept {
   if (!_scene || !_scene->shader_runtime || !_scene->shader_runtime->geometry ||
       _scene->shader_runtime->geometry->image.volume_grids.empty()) {

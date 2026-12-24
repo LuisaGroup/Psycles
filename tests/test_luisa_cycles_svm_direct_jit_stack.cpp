@@ -27,7 +27,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace svm_detail = psycles::render::shaders::detail;
+namespace shader_detail = psycles::render::shaders::detail;
 
 [[nodiscard]] constexpr std::uint32_t float_bits(float value) noexcept {
   return std::bit_cast<std::uint32_t>(value);
@@ -49,11 +49,11 @@ bool run_nested_stack_test(Device &device, Stream &stream) {
   auto out_buf = device.create_buffer<luisa::float4>(8u);
   auto kernel = device.compile<1u>([&](BufferFloat4 out) noexcept {
     const UInt i = dispatch_x();
-    auto stack = svm_detail::Stack::direct_jit(8u);
+    auto stack = shader_detail::Stack::direct_jit(8u);
 
     // Root-scope literal, runtime SSA, and unwritten (implicit 0.0f) slots.
-    svm_detail::stack_store_float(stack, 0u, 10.0f);
-    svm_detail::stack_store_float(stack, 1u, i.cast<float>() + 100.0f);
+    shader_detail::stack_store_float(stack, 0u, 10.0f);
+    shader_detail::stack_store_float(stack, 1u, i.cast<float>() + 100.0f);
     // Slot 2 intentionally left unwritten before nested branch.
 
     const Bool cond_a = (i & 1u) != 0u;
@@ -61,26 +61,26 @@ bool run_nested_stack_test(Device &device, Stream &stream) {
     const Bool cond_c = (i & 4u) != 0u;
 
     $if(cond_a) {
-      svm_detail::stack_store_float(stack, 0u, 20.0f);
-      svm_detail::stack_store_float(stack, 1u, 200.0f);
-      svm_detail::stack_store_float(stack, 2u, 30.0f);
+      shader_detail::stack_store_float(stack, 0u, 20.0f);
+      shader_detail::stack_store_float(stack, 1u, 200.0f);
+      shader_detail::stack_store_float(stack, 2u, 30.0f);
       $if(cond_b) {
-        svm_detail::stack_store_float(stack, 0u, 25.0f);
+        shader_detail::stack_store_float(stack, 0u, 25.0f);
       };
     };
 
-    const Float s0_after_a = svm_detail::stack_load_float(stack, 0u);
-    const Float s1_after_a = svm_detail::stack_load_float(stack, 1u);
-    const Float s2_after_a = svm_detail::stack_load_float(stack, 2u);
+    const Float s0_after_a = shader_detail::stack_load_float(stack, 0u);
+    const Float s1_after_a = shader_detail::stack_load_float(stack, 1u);
+    const Float s2_after_a = shader_detail::stack_load_float(stack, 2u);
 
     // Overwrite slot 0 at root scope (var_expr != nullptr, use_var -> false),
     // then conditionally overwrite inside a second branch. Non-taken path must
     // preserve 77.0f rather than stale 20.0f / 25.0f from the first branch.
-    svm_detail::stack_store_float(stack, 0u, 77.0f);
+    shader_detail::stack_store_float(stack, 0u, 77.0f);
     $if(cond_c) {
-      svm_detail::stack_store_float(stack, 0u, 88.0f);
+      shader_detail::stack_store_float(stack, 0u, 88.0f);
     };
-    const Float s0_after_c = svm_detail::stack_load_float(stack, 0u);
+    const Float s0_after_c = shader_detail::stack_load_float(stack, 0u);
 
     out.write(i, make_float4(s0_after_a, s1_after_a, s2_after_a, s0_after_c));
   });
@@ -116,10 +116,10 @@ bool run_static_offset_nodes_test(Device &device, Stream &stream) {
 
   auto kernel = device.compile<1u>(
       [&](BufferUInt words, BufferFloat4 out) noexcept {
-        auto stack = svm_detail::Stack::direct_jit(16u);
+        auto stack = shader_detail::Stack::direct_jit(16u);
         // Sentinels on adjacent slots to detect clobbering by scalar convert.
-        svm_detail::stack_store_float(stack, 5u, 123.0f);
-        svm_detail::stack_store_float(stack, 6u, 456.0f);
+        shader_detail::stack_store_float(stack, 5u, 123.0f);
+        shader_detail::stack_store_float(stack, 6u, 456.0f);
 
         // Combine vector into slots 0, 1, 2 (NODE_COMBINE_VECTOR uses
         // out_off + vector_index; must stay static in DirectJit mode).
@@ -130,16 +130,16 @@ bool run_static_offset_nodes_test(Device &device, Stream &stream) {
         const std::array<std::uint32_t, 2u> comb_z{
             float_bits(6.0f), pack_bytes(2u, 0u)};
         {
-          svm_detail::Cursor c{words, std::span<const std::uint32_t>{comb_x}, 0u};
-          svm_detail::node_combine_vector(c, stack, false);
+          shader_detail::Cursor c{words, std::span<const std::uint32_t>{comb_x}, 0u};
+          shader_detail::node_combine_vector(c, stack, false);
         }
         {
-          svm_detail::Cursor c{words, std::span<const std::uint32_t>{comb_y}, 0u};
-          svm_detail::node_combine_vector(c, stack, false);
+          shader_detail::Cursor c{words, std::span<const std::uint32_t>{comb_y}, 0u};
+          shader_detail::node_combine_vector(c, stack, false);
         }
         {
-          svm_detail::Cursor c{words, std::span<const std::uint32_t>{comb_z}, 0u};
-          svm_detail::node_combine_vector(c, stack, false);
+          shader_detail::Cursor c{words, std::span<const std::uint32_t>{comb_z}, 0u};
+          shader_detail::node_combine_vector(c, stack, false);
         }
 
         // Convert vector (slot 0..2) -> scalar float at slot 4 (NODE_CONVERT_VF).
@@ -147,25 +147,25 @@ bool run_static_offset_nodes_test(Device &device, Stream &stream) {
         const std::array<std::uint32_t, 2u> conv_vf{
             static_cast<std::uint32_t>(NODE_CONVERT_VF), pack_bytes(0u, 4u)};
         {
-          svm_detail::Cursor c{words, std::span<const std::uint32_t>{conv_vf}, 0u};
-          svm_detail::node_convert(c, stack, kg, false);
+          shader_detail::Cursor c{words, std::span<const std::uint32_t>{conv_vf}, 0u};
+          shader_detail::node_convert(c, stack, kg, false);
         }
 
         // Separate vector Y component from slot 0 into slot 7.
         const std::array<std::uint32_t, 4u> sep_y{
             SVM_INPUT_STACK_OFFSET_MASK | 0u, 0u, 0u, pack_bytes(1u, 7u)};
         {
-          svm_detail::Cursor c{words, std::span<const std::uint32_t>{sep_y}, 0u};
-          svm_detail::node_separate_vector(c, stack, false);
+          shader_detail::Cursor c{words, std::span<const std::uint32_t>{sep_y}, 0u};
+          shader_detail::node_separate_vector(c, stack, false);
         }
 
-        out.write(0u, make_float4(svm_detail::stack_load_float(stack, 0u),
-                                  svm_detail::stack_load_float(stack, 1u),
-                                  svm_detail::stack_load_float(stack, 2u),
-                                  svm_detail::stack_load_float(stack, 4u)));
-        out.write(1u, make_float4(svm_detail::stack_load_float(stack, 5u),
-                                  svm_detail::stack_load_float(stack, 6u),
-                                  svm_detail::stack_load_float(stack, 7u),
+        out.write(0u, make_float4(shader_detail::stack_load_float(stack, 0u),
+                                  shader_detail::stack_load_float(stack, 1u),
+                                  shader_detail::stack_load_float(stack, 2u),
+                                  shader_detail::stack_load_float(stack, 4u)));
+        out.write(1u, make_float4(shader_detail::stack_load_float(stack, 5u),
+                                  shader_detail::stack_load_float(stack, 6u),
+                                  shader_detail::stack_load_float(stack, 7u),
                                   0.0f));
       });
 
@@ -187,7 +187,7 @@ bool run_static_offset_nodes_test(Device &device, Stream &stream) {
 }
 
 namespace closure = psycles::render::shaders::closure;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 namespace compiler = psycles::compiler;
 namespace scene = psycles::scene;
 
@@ -214,43 +214,43 @@ public:
     return 0.5f;
   }
 
-  [[nodiscard]] std::optional<device_svm::DirectImageSlotInfo>
+  [[nodiscard]] std::optional<shaders::DirectImageSlotInfo>
   direct_image_slot_info(std::int32_t image_texture_id) const noexcept override {
     if (image_texture_id < 0 || image_texture_id > 4) {
       return std::nullopt;
     }
-    return device_svm::DirectImageSlotInfo{
+    return shaders::DirectImageSlotInfo{
         .texture_slot = static_cast<std::uint32_t>(image_texture_id + 10),
         .channel_mode = image_texture_id == 4 ? 1u : 0u};
   }
 
   [[nodiscard]] Float4 kernel_image_interp_direct_slot(
-      device_svm::ShaderData &, Expr<std::uint32_t> texture_slot,
+      shaders::ShaderData &, Expr<std::uint32_t> texture_slot,
       std::uint32_t channel_mode,
-      const device_svm::Dual2 &uv) const noexcept override {
+      const shaders::Dual2 &uv) const noexcept override {
     return deterministic_sample(texture_slot - 10u, channel_mode, uv.val);
   }
 
   [[nodiscard]] Float4 kernel_image_interp_with_udim(
-      device_svm::ShaderData &, Expr<std::int32_t> image_texture_id,
-      const device_svm::Dual2 &uv) const noexcept override {
+      shaders::ShaderData &, Expr<std::int32_t> image_texture_id,
+      const shaders::Dual2 &uv) const noexcept override {
     const auto uid = image_texture_id.cast<std::uint32_t>();
     const auto base = deterministic_sample(uid, 0u, uv.val);
     return select(base, make_float4(base.x, base.x, base.x, 1.0f), uid == 4u);
   }
 };
 
-[[nodiscard]] device_svm::ShaderData
-make_dedup_shader_data(device_svm::ClosurePool *closures,
+[[nodiscard]] shaders::ShaderData
+make_dedup_shader_data(shaders::ClosurePool *closures,
                        Expr<std::uint32_t> shader_id) noexcept {
   const auto identity = make_float4x4(1.0f);
   return {make_float3(0.0f),
           make_float3(0.0f, 0.0f, 1.0f),
           make_float3(0.0f, 0.0f, 1.0f),
           normalize(make_float3(0.2f, -0.1f, 0.9f)),
-          device_svm::primitive_triangle,
+          shaders::primitive_triangle,
           shader_id,
-          device_svm::shader_data_use_bump_map_correction,
+          shaders::shader_data_use_bump_map_correction,
           0u,
           0u,
           0.25f,
@@ -379,7 +379,7 @@ bool run_principled_structural_dedup_test(Device &device, Stream &stream) {
   }
 
   const StructuralDedupKernelGlobals kg_host{};
-  const std::function<std::optional<device_svm::DirectImageSlotInfo>(std::int32_t)>
+  const std::function<std::optional<shaders::DirectImageSlotInfo>(std::int32_t)>
       slot_query = [&](std::int32_t image_id) noexcept {
         return kg_host.direct_image_slot_info(image_id);
       };
@@ -425,11 +425,11 @@ bool run_principled_structural_dedup_test(Device &device, Stream &stream) {
               const UInt sid = dispatch_x();
               const StructuralDedupKernelGlobals kg{};
               const auto id = make_float4x4(1.0f);
-              const device_svm::TransformState transforms{id, id, id, id};
-              device_svm::ClosurePool pool{8u};
+              const shaders::TransformState transforms{id, id, id, id};
+              shaders::ClosurePool pool{8u};
               auto sd = make_dedup_shader_data(&pool, sid);
-              const device_svm::PathState path{
-                  device_svm::path_ray_visibility_camera, 0u};
+              const shaders::PathState path{
+                  shaders::path_ray_visibility_camera, 0u};
               const psycles::compiler::lowering::SvmTranslationRequest req{
                   .kernel_globals = kg,
                   .table = table,
@@ -437,7 +437,7 @@ bool run_principled_structural_dedup_test(Device &device, Stream &stream) {
                   .shader_type = SHADER_TYPE_SURFACE,
                   .kernel_features = union_features,
                   .node_feature_mask =
-                      device_svm::kernel_feature_node_mask_surface,
+                      shaders::kernel_feature_node_mask_surface,
                   .node_types_used = usage.node_types_used,
                   .transform_state = transforms,
                   .shader_data = sd,
@@ -492,12 +492,12 @@ bool run_principled_structural_dedup_test(Device &device, Stream &stream) {
     const auto expected_vm_left = iors[idx] > 1.0f ? 5u : 7u;
     const auto expected_jit_fresnel =
         iors[idx] > 1.0f
-            ? static_cast<std::uint32_t>(device_svm::MicrofacetFresnel::dielectric)
+            ? static_cast<std::uint32_t>(shaders::MicrofacetFresnel::dielectric)
             : 0u;
     const auto expected_vm_fresnel =
         iors[idx] > 1.0f
             ? static_cast<std::uint32_t>(
-                  device_svm::MicrofacetFresnel::generalized_schlick)
+                  shaders::MicrofacetFresnel::generalized_schlick)
             : 0u;
     if (jit_meta[idx].x != vm_meta[idx].x || jit_meta[idx].z != vm_meta[idx].z ||
         jit_meta[idx].w != vm_meta[idx].w || jit_left != expected_jit_left ||
@@ -607,19 +607,19 @@ bool run_value_f_structural_dedup_test(Device &device, Stream &stream) {
               const UInt sid = dispatch_x();
               const StructuralDedupKernelGlobals kg{};
               const auto id = make_float4x4(1.0f);
-              const device_svm::TransformState transforms{id, id, id, id};
-              device_svm::ClosurePool pool{4u};
+              const shaders::TransformState transforms{id, id, id, id};
+              shaders::ClosurePool pool{4u};
               auto sd = make_dedup_shader_data(&pool, sid);
-              const device_svm::PathState path{
-                  device_svm::path_ray_visibility_camera, 0u};
+              const shaders::PathState path{
+                  shaders::path_ray_visibility_camera, 0u};
               const psycles::compiler::lowering::SvmTranslationRequest req{
                   .kernel_globals = kg,
                   .table = table,
                   .words = words,
                   .shader_type = SHADER_TYPE_SURFACE,
-                  .kernel_features = device_svm::kernel_feature_node_bsdf,
+                  .kernel_features = shaders::kernel_feature_node_bsdf,
                   .node_feature_mask =
-                      device_svm::kernel_feature_node_mask_surface,
+                      shaders::kernel_feature_node_mask_surface,
                   .node_types_used = usage.node_types_used,
                   .transform_state = transforms,
                   .shader_data = sd,
@@ -754,11 +754,11 @@ bool run_microfacet_node_data_view_dedup_test(Device &device, Stream &stream) {
           const UInt sid = dispatch_x();
           const StructuralDedupKernelGlobals kg{};
           const auto id = make_float4x4(1.0f);
-          const device_svm::TransformState transforms{id, id, id, id};
-          device_svm::ClosurePool pool{8u};
+          const shaders::TransformState transforms{id, id, id, id};
+          shaders::ClosurePool pool{8u};
           auto sd = make_dedup_shader_data(&pool, sid);
-          const device_svm::PathState path{
-              device_svm::path_ray_visibility_camera, 0u};
+          const shaders::PathState path{
+              shaders::path_ray_visibility_camera, 0u};
           const psycles::compiler::lowering::SvmTranslationRequest req{
               .kernel_globals = kg,
               .table = table,
@@ -766,7 +766,7 @@ bool run_microfacet_node_data_view_dedup_test(Device &device, Stream &stream) {
               .shader_type = SHADER_TYPE_SURFACE,
               .kernel_features = union_features,
               .node_feature_mask =
-                  device_svm::kernel_feature_node_mask_surface,
+                  shaders::kernel_feature_node_mask_surface,
               .node_types_used = usage.node_types_used,
               .transform_state = transforms,
               .shader_data = sd,
@@ -872,7 +872,7 @@ bool run_principled_thin_wall_compact_pool_test(Device &device,
   ImageIDMap image_ids;
   const compiler::ShaderCompiler frontend{compiler::make_core_node_registry()};
   std::vector<ShaderImage> images(shader_count);
-  std::uint32_t union_features = device_svm::kernel_feature_subsurface;
+  std::uint32_t union_features = shaders::kernel_feature_subsurface;
   ClosureUsage merged_usage = ClosureUsage::none();
   bool may_thin_film = false;
 
@@ -966,8 +966,8 @@ bool run_principled_thin_wall_compact_pool_test(Device &device,
           const UInt sid = dispatch_x();
           const ScopedUsageKernelGlobals kg{merged_usage, may_thin_film};
           const auto id = make_float4x4(1.0f);
-          const device_svm::TransformState transforms{id, id, id, id};
-          device_svm::ClosurePool pool{
+          const shaders::TransformState transforms{id, id, id, id};
+          shaders::ClosurePool pool{
               8u,
               {.may_have_thin_film = may_thin_film,
                .may_have_anisotropic_microfacet =
@@ -982,8 +982,8 @@ bool run_principled_thin_wall_compact_pool_test(Device &device,
                    ClosureUsage::fresnel_generalized_schlick),
                .compact_64b_slots = true}};
           auto sd = make_dedup_shader_data(&pool, sid);
-          const device_svm::PathState path{
-              device_svm::path_ray_visibility_camera, 0u};
+          const shaders::PathState path{
+              shaders::path_ray_visibility_camera, 0u};
           const psycles::compiler::lowering::SvmTranslationRequest req{
               .kernel_globals = kg,
               .table = table,
@@ -991,7 +991,7 @@ bool run_principled_thin_wall_compact_pool_test(Device &device,
               .shader_type = SHADER_TYPE_SURFACE,
               .kernel_features = union_features,
               .node_feature_mask =
-                  device_svm::kernel_feature_node_mask_surface,
+                  shaders::kernel_feature_node_mask_surface,
               .node_types_used = usage.node_types_used,
               .transform_state = transforms,
               .shader_data = sd,

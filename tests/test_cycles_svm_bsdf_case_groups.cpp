@@ -14,8 +14,8 @@
 
 namespace {
 using namespace luisa::compute;
-namespace svm = psycles::render::shaders;
-namespace bsdf = svm::detail;
+namespace shaders = psycles::render::shaders;
+namespace bsdf = shaders::detail;
 namespace closure = psycles::render::shaders::closure;
 using Mask = bsdf::ClosureTypeMask;
 constexpr Mask bit(unsigned tag) { return Mask{1u} << tag; }
@@ -33,9 +33,9 @@ constexpr auto all_microfacet_closures =
 
 bool check(unsigned mode, Mask mask) {
   Kernel1D kernel = [&](BufferFloat output, UInt index, Float3 wo) {
-    svm::ClosurePool pool{1u};
+    shaders::ClosurePool pool{1u};
     const auto identity = make_float4x4(1.0f);
-    svm::ShaderData sd{make_float3(0.0f),
+    shaders::ShaderData sd{make_float3(0.0f),
                        make_float3(0.0f, 0.0f, 1.0f),
                        make_float3(0.0f, 0.0f, 1.0f),
                        make_float3(0.0f, 0.0f, 1.0f),

@@ -20,7 +20,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 using psycles::test_support::light_emission_cases;
 constexpr auto case_count = static_cast<unsigned>(light_emission_cases.size());
 
@@ -42,10 +42,10 @@ public:
 template <typename Globals, typename Words>
 void evaluate(const Globals &kg, const Words &words,
               const std::array<bool, NODE_NUM> &used,
-              const svm::TransformState &transforms, svm::ShaderData &sd,
-              const svm::PathState &state, svm::EvaluationResult &result,
+              const shaders::TransformState &transforms, shaders::ShaderData &sd,
+              const shaders::PathState &state, shaders::EvaluationResult &result,
               bool diagnose) {
-  constexpr auto mask = svm::kernel_feature_node_mask_surface_light;
+  constexpr auto mask = shaders::kernel_feature_node_mask_surface_light;
   if (!diagnose) {
     if constexpr (requires {
                     eval_nodes_assume_valid(kg, words, SHADER_TYPE_SURFACE, 0u,
@@ -67,19 +67,19 @@ auto make_kernel(bool has_storage, bool diagnose) {
       [=](BufferUInt words, BufferFloat tables, BufferFloat cosines,
           BufferFloat4 output, Var<Buffer<luisa::uint4>> meta) noexcept {
         const auto i = dispatch_id().x;
-        std::optional<svm::ClosurePool> pool;
+        std::optional<shaders::ClosurePool> pool;
         if (has_storage) {
           pool.emplace(4u);
           pool->set_left(0u);
         }
         const auto identity = make_float4x4(1.0f);
         const auto cosine = cosines.read(i);
-        svm::ShaderData sd{
+        shaders::ShaderData sd{
             make_float3(0.0f),
             make_float3(0.0f, 0.0f, 1.0f),
             make_float3(0.0f, 0.0f, 1.0f),
             make_float3(sqrt(1.0f - cosine * cosine), 0.0f, cosine),
-            svm::primitive_triangle,
+            shaders::primitive_triangle,
             i,
             0u,
             0u,
@@ -102,8 +102,8 @@ auto make_kernel(bool has_storage, bool diagnose) {
             0xabcdu,
             pool ? &*pool : nullptr};
         const TableKernelGlobals kg{tables};
-        const svm::PathState state{0u, svm::path_ray_emission};
-        const svm::TransformState transforms{identity, identity, identity,
+        const shaders::PathState state{0u, shaders::path_ray_emission};
+        const shaders::TransformState transforms{identity, identity, identity,
                                              identity};
         std::array<bool, NODE_NUM> used{};
         used[NODE_SHADER_JUMP] = true;
@@ -111,7 +111,7 @@ auto make_kernel(bool has_storage, bool diagnose) {
         used[NODE_CLOSURE_BSDF] = true;
         used[NODE_CLOSURE_SET_WEIGHT] = true;
         used[NODE_END] = true;
-        svm::EvaluationResult result;
+        shaders::EvaluationResult result;
         evaluate(kg, words, used, transforms, sd, state, result, diagnose);
         output.write(i * 3u, make_float4(sd.closure_emission_background, 0.0f));
         output.write(i * 3u + 1u,
@@ -185,7 +185,7 @@ bool production_lamp(Device &device, Stream &stream) {
     Var<backend::RenderKernelParameters> parameters;
     parameters.camera_transform = parameters.camera_inverse_transform =
         make_float4x4(1.0f);
-    const svm::PathState state{0u, svm::path_ray_emission};
+    const shaders::PathState state{0u, shaders::path_ray_emission};
     const auto emission = backend::evaluate_cycles_svm_lamp_emission(
         scene, parameters, i, 0u, 0u, make_float3(0.0f),
         make_float3(0.0f, 0.0f, 1.0f),
@@ -283,7 +283,7 @@ bool run(int argc, char **argv) {
         const auto weight = values[i * 3u + 2u];
         const auto state_matches =
             !diagnose ||
-            (s.y == static_cast<unsigned>(svm::EvaluationStatus::ended) &&
+            (s.y == static_cast<unsigned>(shaders::EvaluationStatus::ended) &&
              s.z == offset && offset == image[i * 4u + 2u] + 1u &&
              weight.x == 0.125f && weight.y == 0.25f && weight.z == 0.5f);
         const auto matches = is_near(e.x, emission.x) && is_near(e.y, emission.y) &&

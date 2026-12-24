@@ -14,7 +14,7 @@
 namespace {
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 using Groups = std::vector<std::vector<std::uint32_t>>;
 
 Groups expected_groups(std::uint32_t features) {
@@ -43,15 +43,15 @@ Groups expected_groups(std::uint32_t features) {
        CLOSURE_BSDF_SCATTERING_DIFFUSE_TRANSMISSION_ID},
       {CLOSURE_BSDF_MEASURED_ID},
       {CLOSURE_BSDF_GLOSSY_TOON_ID, CLOSURE_BSDF_DIFFUSE_TOON_ID}};
-  if ((features & svm::kernel_feature_hair) != 0u) {
-    if ((features & svm::kernel_feature_node_principled_hair) != 0u) {
+  if ((features & shaders::kernel_feature_hair) != 0u) {
+    if ((features & shaders::kernel_feature_node_principled_hair) != 0u) {
       result.push_back(
           {CLOSURE_BSDF_HAIR_CHIANG_ID, CLOSURE_BSDF_HAIR_HUANG_ID});
     }
     result.push_back(
         {CLOSURE_BSDF_HAIR_REFLECTION_ID, CLOSURE_BSDF_HAIR_TRANSMISSION_ID});
   }
-  if ((features & svm::kernel_feature_subsurface) != 0u) {
+  if ((features & shaders::kernel_feature_subsurface) != 0u) {
     result.push_back({CLOSURE_BSSRDF_BURLEY_ID, CLOSURE_BSSRDF_RANDOM_WALK_ID,
                       CLOSURE_BSSRDF_RANDOM_WALK_LEGACY_ID,
                       CLOSURE_BSSRDF_RANDOM_WALK_SKIN_ID});
@@ -106,12 +106,12 @@ bool matches_partition(const SwitchStmt* statement, const Groups& groups) {
 bool check(ShaderType domain, std::uint32_t features, std::uint32_t node_mask) {
   Kernel1D kernel = [&](BufferUInt words, BufferUInt4 output) {
     const auto identity = make_float4x4(1.0f);
-    svm::ClosurePool pool{4u};
-    svm::ShaderData sd{make_float3(0.0f),
+    shaders::ClosurePool pool{4u};
+    shaders::ShaderData sd{make_float3(0.0f),
                        make_float3(0.0f, 0.0f, 1.0f),
                        make_float3(0.0f, 0.0f, 1.0f),
                        make_float3(0.0f, 0.0f, 1.0f),
-                       svm::primitive_triangle,
+                       shaders::primitive_triangle,
                        0u,
                        0u,
                        0u,
@@ -134,14 +134,14 @@ bool check(ShaderType domain, std::uint32_t features, std::uint32_t node_mask) {
                        0u,
                        &pool};
     const psycles::test_support::DefaultCyclesSvmKernelGlobals kg;
-    svm::detail::Stack stack;
+    shaders::detail::Stack stack;
     UInt offset = 0u;
     Bool supported = true;
-    svm::detail::Cursor cursor{words, offset};
-    const svm::PathState state{svm::path_ray_visibility_camera, 0u};
-    svm::detail::node_closure_bsdf(
+    shaders::detail::Cursor cursor{words, offset};
+    const shaders::PathState state{shaders::path_ray_visibility_camera, 0u};
+    shaders::detail::node_closure_bsdf(
         kg, cursor, stack, make_float3(1.0f), domain, features, node_mask, sd,
-        state, svm::detail::EvaluationTransition{&supported});
+        state, shaders::detail::EvaluationTransition{&supported});
     output.write(
         0u, make_uint4(offset, sd.flag, pool.count(), supported.cast<uint>()));
   };
@@ -158,15 +158,15 @@ bool check(ShaderType domain, std::uint32_t features, std::uint32_t node_mask) {
       },
       [](auto) {});
   const auto active = domain == SHADER_TYPE_SURFACE &&
-                      (node_mask & svm::kernel_feature_node_bsdf) != 0u;
+                      (node_mask & shaders::kernel_feature_node_bsdf) != 0u;
   return found == static_cast<unsigned>(active);
 }
 }  // namespace
 
 int main() {
-  constexpr auto hair = svm::kernel_feature_hair;
-  constexpr auto principled_hair = svm::kernel_feature_node_principled_hair;
-  constexpr auto subsurface = svm::kernel_feature_subsurface;
+  constexpr auto hair = shaders::kernel_feature_hair;
+  constexpr auto principled_hair = shaders::kernel_feature_node_principled_hair;
+  constexpr auto subsurface = shaders::kernel_feature_subsurface;
   constexpr std::array<std::uint32_t, 6u> features{
       0u,
       hair,
@@ -175,8 +175,8 @@ int main() {
       subsurface,
       hair | principled_hair | subsurface};
   constexpr std::array<std::uint32_t, 4u> node_masks{
-      0u, svm::kernel_feature_node_emission, svm::kernel_feature_node_bsdf,
-      svm::kernel_feature_node_emission | svm::kernel_feature_node_bsdf};
+      0u, shaders::kernel_feature_node_emission, shaders::kernel_feature_node_bsdf,
+      shaders::kernel_feature_node_emission | shaders::kernel_feature_node_bsdf};
   auto failed = 0u;
   for (auto domain :
        {SHADER_TYPE_SURFACE, SHADER_TYPE_VOLUME, SHADER_TYPE_DISPLACEMENT}) {

@@ -17,7 +17,7 @@
 
 namespace {
 namespace scene = psycles::scene;
-namespace backend = psycles::render;
+namespace render = psycles::render;
 
 void require(bool condition, const char *message) {
   if (!condition) { throw std::runtime_error{message}; }
@@ -62,11 +62,11 @@ struct Bundle {
   }
 };
 
-bool render(luisa::compute::Device &device, const Case &input,
+bool render_case(luisa::compute::Device &device, const Case &input,
             const scene::CompiledScene &compiled,
             const psycles::adapter::blender::BlenderSceneImport &imported,
-            backend::LuisaPathScheduler scheduler) {
-  backend::LuisaPathTracerBackend renderer{
+            render::LuisaPathScheduler scheduler) {
+  render::LuisaPathTracerBackend renderer{
       luisa::compute::Device{device.impl_shared()},
       {.scheduler = scheduler, .wavefront_frame_capacity = 64u}};
   scene::RenderSettings settings{
@@ -106,7 +106,7 @@ bool render(luisa::compute::Device &device, const Case &input,
   }
   std::string extra;
   require(!(oracle >> extra) && oracle.eof(), "extra original HIP film rows");
-  std::cout << input.name << " scheduler=" << backend::luisa_path_scheduler_name(scheduler)
+  std::cout << input.name << " scheduler=" << render::luisa_path_scheduler_name(scheduler)
             << " original RGB lanes=768 mismatches=" << mismatches << '\n';
   return mismatches == 0u;
 }
@@ -121,9 +121,9 @@ int main(int argc, char **argv) {
 #endif
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(argc > 1 ? argv[1] : "hip");
-    backend::LuisaPathTracerOptions opts;
+    render::LuisaPathTracerOptions opts;
     opts.tuning.disable_shader_cache = true;
-    backend::LuisaPathTracerBackend compiler{
+    render::LuisaPathTracerBackend compiler{
         luisa::compute::Device{device.impl_shared()}, std::move(opts)};
     bool passed = true;
     for (const auto &input : cases) {
@@ -135,9 +135,9 @@ int main(int argc, char **argv) {
         std::cerr << diagnostic.message << '\n';
       }
       require(compiled.ok(), "original ray portal scene failed to compile");
-      for (const auto scheduler : {backend::LuisaPathScheduler::megakernel,
-                                   backend::LuisaPathScheduler::wavefront_staged}) {
-        passed = render(device, input, *compiled.scene, imported, scheduler) && passed;
+      for (const auto scheduler : {render::LuisaPathScheduler::megakernel,
+                                   render::LuisaPathScheduler::wavefront_staged}) {
+        passed = render_case(device, input, *compiled.scene, imported, scheduler) && passed;
       }
     }
     return passed ? 0 : 1;

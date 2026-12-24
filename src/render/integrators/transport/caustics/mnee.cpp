@@ -8,7 +8,6 @@ namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
-namespace svm = shaders;
 namespace abi = compiler::svm;
 
 class MneeCausticsSolver final : public CausticsSolver {
@@ -56,11 +55,11 @@ public:
             found_refractive = false;
             evaluate_caster_surface_svm(
                 eval, ctx, task, parameters, hit, ray,
-                [&](const svm::ShaderData &sd,
-                    const svm::ClosurePool &closures,
-                    const svm::TransformState &transforms,
-                    const svm::TriangleVertices &vertices,
-                    const svm::TriangleNormals &normals) noexcept {
+                [&](const shaders::ShaderData &sd,
+                    const shaders::ClosurePool &closures,
+                    const shaders::TransformState &transforms,
+                    const shaders::TriangleVertices &vertices,
+                    const shaders::TriangleNormals &normals) noexcept {
                   const auto sel = select_refractive_closure(closures);
                   $if(sel.found) {
                     const auto actual_backfacing =

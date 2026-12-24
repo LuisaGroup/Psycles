@@ -1,6 +1,6 @@
 #include "usd_frontend_fixture.h"
 
-namespace usd_frontend_test {
+namespace psycles::test_support::usd_import {
 
 #ifdef PSYCLES_HAS_OPENUSD
 void test_usd_compound_lens(const std::filesystem::path &dir) {
@@ -1215,4 +1215,4 @@ def Xform "Stage" {
 }
 #endif
 
-} // namespace usd_frontend_test
+} // namespace psycles::test_support::usd_import

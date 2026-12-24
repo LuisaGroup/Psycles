@@ -15,7 +15,7 @@
 namespace {
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 class Globals final
     : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
@@ -71,12 +71,12 @@ bool check(bool physical_pool, bool reflective, bool refractive) {
     visibility_id =
         static_cast<const RefExpr*>(visibility.expression())->variable().uid();
     const auto identity = make_float4x4(1.0f);
-    svm::ClosurePool pool{4u};
-    svm::ShaderData sd{make_float3(0.0f),
+    shaders::ClosurePool pool{4u};
+    shaders::ShaderData sd{make_float3(0.0f),
                        make_float3(0.0f, 0.0f, 1.0f),
                        make_float3(0.0f, 0.0f, 1.0f),
                        make_float3(0.0f, 0.0f, 1.0f),
-                       svm::primitive_triangle,
+                       shaders::primitive_triangle,
                        0u,
                        0u,
                        0u,
@@ -99,7 +99,7 @@ bool check(bool physical_pool, bool reflective, bool refractive) {
                        0u,
                        physical_pool ? &pool : nullptr};
     const Globals kg{reflective, refractive};
-    svm::detail::Stack stack{32u};
+    shaders::detail::Stack stack{32u};
     const auto locals =
         luisa::compute::detail::FunctionBuilder::current()->local_variables();
     if (!locals.empty()) {
@@ -107,12 +107,12 @@ bool check(bool physical_pool, bool reflective, bool refractive) {
     }
     UInt offset = 0u;
     Bool supported = true;
-    svm::detail::Cursor cursor{words, offset};
-    const svm::PathState state{visibility, 0u};
-    svm::detail::node_closure_bsdf(
+    shaders::detail::Cursor cursor{words, offset};
+    const shaders::PathState state{visibility, 0u};
+    shaders::detail::node_closure_bsdf(
         kg, cursor, stack, make_float3(1.0f), SHADER_TYPE_SURFACE, 0u,
-        svm::kernel_feature_node_bsdf, sd, state,
-        svm::detail::EvaluationTransition{&supported});
+        shaders::kernel_feature_node_bsdf, sd, state,
+        shaders::detail::EvaluationTransition{&supported});
     output.write(0u, make_uint4(offset, sd.flag, pool.count(),
                                 supported.cast<unsigned>()));
   };

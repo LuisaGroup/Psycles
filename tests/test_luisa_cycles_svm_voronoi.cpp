@@ -25,8 +25,8 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
-namespace svm_detail = psycles::render::shaders::detail;
+namespace shaders = psycles::render::shaders;
+namespace shader_detail = psycles::render::shaders::detail;
 
 constexpr auto vector_offset = std::uint32_t{0u};
 constexpr auto w_input_offset = std::uint32_t{4u};
@@ -235,37 +235,37 @@ oracle_inputs() noexcept {
         const auto first = inputs.read(index * 3u);
         const auto second = inputs.read(index * 3u + 1u);
         const auto third = inputs.read(index * 3u + 2u);
-        svm_detail::Stack stack{SVM_STACK_SIZE};
-        svm_detail::stack_store_float3(stack, vector_offset, first.xyz());
-        svm_detail::stack_store_float(stack, w_input_offset, first.w);
-        svm_detail::stack_store_float(stack, scale_input_offset, second.x);
-        svm_detail::stack_store_float(stack, detail_input_offset, second.y);
-        svm_detail::stack_store_float(stack, roughness_input_offset, second.z);
-        svm_detail::stack_store_float(stack, lacunarity_input_offset, second.w);
-        svm_detail::stack_store_float(stack, smoothness_input_offset, third.x);
-        svm_detail::stack_store_float(stack, exponent_input_offset, third.y);
-        svm_detail::stack_store_float(stack, randomness_input_offset, third.z);
-        svm_detail::stack_store_float(stack, distance_offset, distance_sentinel);
-        svm_detail::stack_store_float3(stack, color_offset, color_sentinel);
-        svm_detail::stack_store_float3(stack, position_offset,
+        shader_detail::Stack stack{SVM_STACK_SIZE};
+        shader_detail::stack_store_float3(stack, vector_offset, first.xyz());
+        shader_detail::stack_store_float(stack, w_input_offset, first.w);
+        shader_detail::stack_store_float(stack, scale_input_offset, second.x);
+        shader_detail::stack_store_float(stack, detail_input_offset, second.y);
+        shader_detail::stack_store_float(stack, roughness_input_offset, second.z);
+        shader_detail::stack_store_float(stack, lacunarity_input_offset, second.w);
+        shader_detail::stack_store_float(stack, smoothness_input_offset, third.x);
+        shader_detail::stack_store_float(stack, exponent_input_offset, third.y);
+        shader_detail::stack_store_float(stack, randomness_input_offset, third.z);
+        shader_detail::stack_store_float(stack, distance_offset, distance_sentinel);
+        shader_detail::stack_store_float3(stack, color_offset, color_sentinel);
+        shader_detail::stack_store_float3(stack, position_offset,
                                        position_sentinel);
-        svm_detail::stack_store_float(stack, w_output_offset, w_sentinel);
-        svm_detail::stack_store_float(stack, radius_offset, radius_sentinel);
+        shader_detail::stack_store_float(stack, w_output_offset, w_sentinel);
+        shader_detail::stack_store_float(stack, radius_offset, radius_sentinel);
 
         UInt cursor_offset = index * voronoi_word_count;
-        svm_detail::Cursor cursor{words, cursor_offset};
-        svm_detail::node_tex_voronoi(cursor, stack, voronoi_extra_enabled);
+        shader_detail::Cursor cursor{words, cursor_offset};
+        shader_detail::node_tex_voronoi(cursor, stack, voronoi_extra_enabled);
         color_distance.write(
             index,
-            make_float4(svm_detail::stack_load_float3(stack, color_offset),
-                        svm_detail::stack_load_float(stack, distance_offset)));
+            make_float4(shader_detail::stack_load_float3(stack, color_offset),
+                        shader_detail::stack_load_float(stack, distance_offset)));
         position_w.write(
             index,
-            make_float4(svm_detail::stack_load_float3(stack, position_offset),
-                        svm_detail::stack_load_float(stack, w_output_offset)));
+            make_float4(shader_detail::stack_load_float3(stack, position_offset),
+                        shader_detail::stack_load_float(stack, w_output_offset)));
         radius_sentinel_output.write(
             index,
-            make_float4(svm_detail::stack_load_float(stack, radius_offset),
+            make_float4(shader_detail::stack_load_float(stack, radius_offset),
                         0.0f, 0.0f, 0.0f));
         cursors.write(index, cursor_offset - index * voronoi_word_count);
       }};
@@ -410,16 +410,16 @@ template<typename... Args>
       [node_types_used](BufferUInt words, BufferFloat4 output,
                         BufferUInt status) noexcept {
         const auto identity = make_float4x4(1.0f);
-        const device_svm::TransformState transforms{
+        const shaders::TransformState transforms{
             identity, identity, identity, identity};
         const psycles::test_support::DefaultCyclesSvmKernelGlobals
             kernel_globals;
-        device_svm::ShaderData shader_data{
+        shaders::ShaderData shader_data{
             make_float3(0.0f),
             make_float3(0.0f, 0.0f, 1.0f),
             make_float3(0.0f, 0.0f, 1.0f),
             make_float3(0.0f, 0.0f, -1.0f),
-            device_svm::primitive_triangle,
+            shaders::primitive_triangle,
             0u,
             0u,
             0u,
@@ -439,12 +439,12 @@ template<typename... Args>
             make_float3(0.0f, 1.0f, 0.0f),
             identity,
             identity};
-        const device_svm::PathState path_state{
-            device_svm::path_ray_visibility_camera, 0u};
-        device_svm::EvaluationResult result;
-        device_svm::eval_nodes(
+        const shaders::PathState path_state{
+            shaders::path_ray_visibility_camera, 0u};
+        shaders::EvaluationResult result;
+        shaders::eval_nodes(
             kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-            device_svm::kernel_feature_node_emission, node_types_used,
+            shaders::kernel_feature_node_emission, node_types_used,
             transforms, shader_data, path_state, result);
         output.write(0u, make_float4(shader_data.closure_emission_background,
                                      result.final_offset.cast<float>()));
@@ -505,7 +505,7 @@ template<typename... Args>
       !is_near(actual.z, expected) ||
       actual.w != static_cast<float>(cycles_stream_end_offset) ||
       status != static_cast<std::uint32_t>(
-                    device_svm::EvaluationStatus::ended)) {
+                    shaders::EvaluationStatus::ended)) {
     std::cerr << "Cycles Voronoi interpreter mismatch on " << backend
               << ": got {" << actual.x << ", " << actual.y << ", "
               << actual.z << "}, status=" << status
@@ -547,7 +547,7 @@ bench_voronoi_payload(const OracleCase &test) noexcept {
       inputs[bench_smooth_case_index * 3u + 0u],
       inputs[bench_smooth_case_index * 3u + 1u],
       inputs[bench_smooth_case_index * 3u + 2u]};
-  const device_svm::VoronoiStaticOptions options{
+  const shaders::VoronoiStaticOptions options{
       .dimension_mask = 1u << 3u,
       .feature_mask =
           (1u << NODE_VORONOI_F1) | (1u << NODE_VORONOI_SMOOTH_F1),
@@ -578,51 +578,51 @@ bench_voronoi_payload(const OracleCase &test) noexcept {
           const Float u = Float(lane % 256u) * (1.0f / 255.0f);
           const Float v = Float((lane / 256u) % 256u) * (1.0f / 255.0f);
 
-          auto stack = svm_detail::Stack::direct_jit(SVM_STACK_SIZE);
+          auto stack = shader_detail::Stack::direct_jit(SVM_STACK_SIZE);
           const Float3 coord = select(
               ref0.xyz(),
               make_float3(-0.73f + 0.0137f * fi, 0.41f - 0.0091f * fi,
                           -0.17f + 0.0113f * fi),
               !is_reference);
-          svm_detail::stack_store_float3(stack, vector_offset, coord);
-          svm_detail::stack_store_float(
+          shader_detail::stack_store_float3(stack, vector_offset, coord);
+          shader_detail::stack_store_float(
               stack, w_input_offset,
               select(ref0.w, 0.25f * u, !is_reference));
-          svm_detail::stack_store_float(
+          shader_detail::stack_store_float(
               stack, scale_input_offset,
               select(ref1.x, 1.5f + 2.5f * u, !is_reference));
-          svm_detail::stack_store_float(
+          shader_detail::stack_store_float(
               stack, detail_input_offset,
               select(ref1.y, 2.0f + 3.0f * v, !is_reference));
-          svm_detail::stack_store_float(
+          shader_detail::stack_store_float(
               stack, roughness_input_offset,
               select(ref1.z, 0.5f, !is_reference));
-          svm_detail::stack_store_float(
+          shader_detail::stack_store_float(
               stack, lacunarity_input_offset,
               select(ref1.w, 2.0f, !is_reference));
-          svm_detail::stack_store_float(
+          shader_detail::stack_store_float(
               stack, smoothness_input_offset,
               select(ref2.x, 0.05f + 0.90f * v, !is_reference));
-          svm_detail::stack_store_float(
+          shader_detail::stack_store_float(
               stack, exponent_input_offset,
               select(ref2.y, 1.2f + 2.8f * u, !is_reference));
-          svm_detail::stack_store_float(
+          shader_detail::stack_store_float(
               stack, randomness_input_offset,
               select(ref2.z, 0.5f + 0.5f * v, !is_reference));
 
           $if((lane & 1u) == 0u) {
-            svm_detail::Cursor cursor{words, f1_words, 0u};
-            svm_detail::node_tex_voronoi(cursor, stack, true, options);
+            shader_detail::Cursor cursor{words, f1_words, 0u};
+            shader_detail::node_tex_voronoi(cursor, stack, true, options);
           } $else {
-            svm_detail::Cursor cursor{words, smooth_words, 0u};
-            svm_detail::node_tex_voronoi(cursor, stack, true, options);
+            shader_detail::Cursor cursor{words, smooth_words, 0u};
+            shader_detail::node_tex_voronoi(cursor, stack, true, options);
           };
 
-          const auto color = svm_detail::stack_load_float3(stack, color_offset);
+          const auto color = shader_detail::stack_load_float3(stack, color_offset);
           const auto distance =
-              svm_detail::stack_load_float(stack, distance_offset);
+              shader_detail::stack_load_float(stack, distance_offset);
           const auto position =
-              svm_detail::stack_load_float3(stack, position_offset);
+              shader_detail::stack_load_float3(stack, position_offset);
           output.write(lane * 2u, make_float4(color, distance));
           output.write(lane * 2u + 1u, make_float4(position, 0.0f));
         };

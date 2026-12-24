@@ -14,8 +14,8 @@
 namespace {
 using namespace luisa::compute;
 namespace f = psycles::test_support::holdout_state;
-namespace svm = psycles::render::shaders;
-namespace native = svm::detail;
+namespace shaders = psycles::render::shaders;
+namespace native = shaders::detail;
 namespace abi = psycles::compiler::svm;
 constexpr auto count = unsigned(f::inputs.size());
 constexpr unsigned input_float_rows = 7, input_integer_rows = 3;
@@ -24,17 +24,17 @@ static_assert(abi::SD_MIS_FRONT == (1u << 16) && abi::SD_HAS_ONLY_VOLUME == (1u 
 static_assert(abi::SD_OBJECT_HOLDOUT_MASK == 1 && abi::SVM_STACK_INVALID == 255);
 static_assert((abi::SD_CLOSURE_FLAGS | abi::SD_TRANSPARENT | abi::SD_BACKFACING) == 0x1fff);
 
-svm::ShaderData make_shader_data(svm::ClosurePool &pool) {
+shaders::ShaderData make_shader_data(shaders::ClosurePool &pool) {
   const auto identity = make_float4x4(1.0f);
   return {make_float3(0.0f), make_float3(0.0f, 0.0f, 1.0f),
           make_float3(0.0f, 0.0f, 1.0f), make_float3(0.0f, 0.0f, 1.0f),
-          svm::primitive_triangle, 0u, 0u, 0u, 0u, 0.0f, 0.0f,
+          shaders::primitive_triangle, 0u, 0u, 0u, 0u, 0.0f, 0.0f,
           0u, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
           make_float3(1.0f, 0.0f, 0.0f), make_float3(0.0f, 1.0f, 0.0f),
           identity, identity, 0u, &pool};
 }
 
-void snapshot(svm::ShaderData &sd, Float3 holdout,
+void snapshot(shaders::ShaderData &sd, Float3 holdout,
               const BufferFloat4 &output, const BufferUInt4 &metadata,
               UInt index, unsigned stage) {
   const auto out = index * f::float_rows + stage * f::snapshot_float_rows;
@@ -100,7 +100,7 @@ bool run(char **argv) {
     const auto flags = controls.read(i * input_integer_rows);
     const auto operation = controls.read(i * input_integer_rows + 1u);
     const auto types = controls.read(i * input_integer_rows + 2u);
-    svm::ClosurePool pool{f::capacity};
+    shaders::ClosurePool pool{f::capacity};
     // Seed physical storage, then start the native logical lifetime without
     // clearing it. This catches writes outside closure_alloc's native set.
     for (unsigned slot = 0; slot < f::capacity; ++slot) {

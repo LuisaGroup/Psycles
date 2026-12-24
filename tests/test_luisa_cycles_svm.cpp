@@ -26,23 +26,23 @@ using namespace psycles;
 using namespace psycles::scene;
 using namespace psycles::compiler;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
-class TestKernelGlobals final : public device_svm::KernelGlobals {
+class TestKernelGlobals final : public shaders::KernelGlobals {
 public:
   [[nodiscard]] Float cycles_bsdf_data(
       Expr<std::uint32_t>) const noexcept override {
     return 0.0f;
   }
 
-  [[nodiscard]] device_svm::TriangleVertices triangle_vertices(
+  [[nodiscard]] shaders::TriangleVertices triangle_vertices(
       Expr<std::uint32_t>, Expr<std::uint32_t>) const noexcept override {
     return {.v0 = make_float3(0.0f, 0.0f, 0.0f),
             .v1 = make_float3(1.0f, 0.0f, 0.0f),
             .v2 = make_float3(0.0f, 1.0f, 0.0f)};
   }
 
-  [[nodiscard]] device_svm::TriangleVertices motion_triangle_vertices(
+  [[nodiscard]] shaders::TriangleVertices motion_triangle_vertices(
       Expr<std::uint32_t>, Expr<std::uint32_t>,
       Expr<float>) const noexcept override {
     return triangle_vertices(0u, 0u);
@@ -53,12 +53,12 @@ public:
   }
 
   [[nodiscard]] Float3 primitive_tangent(
-      const device_svm::ShaderData &) const noexcept override {
+      const shaders::ShaderData &) const noexcept override {
     return make_float3(1.0f, 0.0f, 0.0f);
   }
 
-  [[nodiscard]] device_svm::Dual3 primitive_tangent_derivative(
-      const device_svm::ShaderData &) const noexcept override {
+  [[nodiscard]] shaders::Dual3 primitive_tangent_derivative(
+      const shaders::ShaderData &) const noexcept override {
     return {.val = make_float3(1.0f, 0.0f, 0.0f),
             .dx = make_float3(0.0f),
             .dy = make_float3(0.0f)};
@@ -151,12 +151,12 @@ public:
     return make_float3(0.0f);
   }
   [[nodiscard]] UInt camera_type() const noexcept override {
-    return device_svm::camera_perspective;
+    return shaders::camera_perspective;
   }
   [[nodiscard]] Float camera_width() const noexcept override { return 1.0f; }
   [[nodiscard]] Float camera_height() const noexcept override { return 1.0f; }
   [[nodiscard]] Float3 camera_world_to_ndc(
-      const device_svm::ShaderData &,
+      const shaders::ShaderData &,
       Expr<luisa::float3> position) const noexcept override {
     return position;
   }
@@ -208,33 +208,33 @@ public:
   }
 
   [[nodiscard]] Float3 object_inverse_position_transform_if_object(
-      const device_svm::ShaderData &,
+      const shaders::ShaderData &,
       Expr<luisa::float3> value) const noexcept override {
     return value;
   }
 
-  [[nodiscard]] device_svm::Dual3
+  [[nodiscard]] shaders::Dual3
   object_inverse_position_transform_if_object_derivative(
-      const device_svm::ShaderData &,
-      const device_svm::Dual3 &value) const noexcept override {
+      const shaders::ShaderData &,
+      const shaders::Dual3 &value) const noexcept override {
     return value;
   }
 
   [[nodiscard]] Float3 object_inverse_position_transform(
-      const device_svm::ShaderData &,
+      const shaders::ShaderData &,
       Expr<luisa::float3> value) const noexcept override {
     return value;
   }
 
   [[nodiscard]] Float4 kernel_image_interp_with_udim(
-      device_svm::ShaderData &,
+      shaders::ShaderData &,
       Expr<std::int32_t>,
-      const device_svm::Dual2 &) const noexcept override {
+      const shaders::Dual2 &) const noexcept override {
     return make_float4(1.0f, 0.0f, 1.0f, 1.0f);
   }
 
   [[nodiscard]] Float4 kernel_image_interp_3d(
-      device_svm::ShaderData &, Expr<std::int32_t>,
+      shaders::ShaderData &, Expr<std::int32_t>,
       Expr<luisa::float3>, Expr<std::int32_t>,
       Expr<bool>) const noexcept override {
     return make_float4(0.0f);
@@ -886,17 +886,17 @@ compile_dynamic_vector_transform(const VectorTransformCase &item,
                    BufferUInt4 integer_output) noexcept {
         const UInt index = dispatch_x();
         const auto identity = make_float4x4(1.0f);
-        const device_svm::TransformState transform_state{identity, identity,
+        const shaders::TransformState transform_state{identity, identity,
                                                          identity, identity};
         const TestKernelGlobals kernel_globals;
         const UInt shader_flags =
-            select(0u, device_svm::shader_data_backfacing, index != 0u);
-        device_svm::ShaderData shader_data{
+            select(0u, shaders::shader_data_backfacing, index != 0u);
+        shaders::ShaderData shader_data{
             make_float3(1.0f, 2.0f, 3.0f),
             make_float3(shader_normal.x, shader_normal.y, shader_normal.z),
             make_float3(shader_normal.x, shader_normal.y, shader_normal.z),
             make_float3(0.0f, 0.0f, -1.0f),
-            device_svm::primitive_triangle,
+            shaders::primitive_triangle,
             0u,
             shader_flags,
             0u,
@@ -916,13 +916,13 @@ compile_dynamic_vector_transform(const VectorTransformCase &item,
             make_float3(0.0f, 1.0f, 0.0f),
             identity,
             identity};
-        const device_svm::PathState path_state{
-            device_svm::path_ray_visibility_camera, 0u};
+        const shaders::PathState path_state{
+            shaders::path_ray_visibility_camera, 0u};
         if (assume_valid_stream) {
-          device_svm::eval_nodes_assume_valid(
+          shaders::eval_nodes_assume_valid(
               kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-              device_svm::kernel_feature_node_emission |
-                  device_svm::kernel_feature_node_light_path,
+              shaders::kernel_feature_node_emission |
+                  shaders::kernel_feature_node_light_path,
               node_types_used, transform_state, shader_data, path_state,
               stack_size);
           floating_output.write(
@@ -931,11 +931,11 @@ compile_dynamic_vector_transform(const VectorTransformCase &item,
           integer_output.write(
               index, make_uint4(0x13579bdfu, 0u, shader_data.flag, 0u));
         } else {
-          device_svm::EvaluationResult result;
-          device_svm::eval_nodes(
+          shaders::EvaluationResult result;
+          shaders::eval_nodes(
               kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-              device_svm::kernel_feature_node_emission |
-                  device_svm::kernel_feature_node_light_path,
+              shaders::kernel_feature_node_emission |
+                  shaders::kernel_feature_node_light_path,
               node_types_used, transform_state, shader_data, path_state,
               result, stack_size);
           floating_output.write(
@@ -993,24 +993,24 @@ compile_dynamic_vector_transform(const VectorTransformCase &item,
         const auto identity = make_float4x4(1.0f);
         const auto object_to_world = cycles_probe_object_to_world();
         const auto world_to_object = cycles_probe_world_to_object();
-        const device_svm::TransformState transform_state{
+        const shaders::TransformState transform_state{
             cycles_probe_camera_to_world(), cycles_probe_world_to_camera(),
             object_has_motion ? identity : object_to_world,
             object_has_motion ? identity : world_to_object};
         const TestKernelGlobals kernel_globals;
-        device_svm::ShaderData shader_data{
+        shaders::ShaderData shader_data{
             make_float3(1.0f, 2.0f, 3.0f),
             make_float3(0.0f, 0.0f, 1.0f),
             make_float3(0.0f, 0.0f, 1.0f),
             make_float3(0.0f, 0.0f, -1.0f),
-            device_svm::primitive_triangle,
+            shaders::primitive_triangle,
             0u,
             0u,
-            object_has_motion ? device_svm::shader_data_object_motion : 0u,
+            object_has_motion ? shaders::shader_data_object_motion : 0u,
             0u,
             0.2f,
             0.3f,
-            has_object ? 0u : device_svm::object_none,
+            has_object ? 0u : shaders::object_none,
             0.0f,
             4.0f,
             0.25f,
@@ -1023,14 +1023,14 @@ compile_dynamic_vector_transform(const VectorTransformCase &item,
             make_float3(0.0f, 1.0f, 0.0f),
             object_has_motion ? object_to_world : identity,
             object_has_motion ? world_to_object : identity};
-        const device_svm::PathState path_state{
-            device_svm::path_ray_visibility_camera, 0u};
-        device_svm::EvaluationResult result;
-        device_svm::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE,
+        const shaders::PathState path_state{
+            shaders::path_ray_visibility_camera, 0u};
+        shaders::EvaluationResult result;
+        shaders::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE,
                                object_motion_feature_enabled
-                                   ? device_svm::kernel_feature_object_motion
+                                   ? shaders::kernel_feature_object_motion
                                    : 0u,
-                               device_svm::kernel_feature_node_emission,
+                               shaders::kernel_feature_node_emission,
                                node_types_used, transform_state, shader_data,
                                path_state, result);
         floating_output.write(
@@ -1334,7 +1334,7 @@ int main(int argc, char **argv) {
   std::array<luisa::float4, 2u> floating{};
   std::array<luisa::uint4, 2u> integer{};
   const auto ended =
-      static_cast<std::uint32_t>(device_svm::EvaluationStatus::ended);
+      static_cast<std::uint32_t>(shaders::EvaluationStatus::ended);
   run_image(device, stream, background_image, floating, integer);
   if (!require_float3(floating[0], {0.368f, 1.104f, 1.771f},
                       "front-facing Background") ||
@@ -1344,9 +1344,9 @@ int main(int argc, char **argv) {
       !approximately_equal(floating[1].w, 0.368f) ||
       integer[0].x != ended || integer[1].x != ended ||
       integer[0].y != 11u || integer[1].y != 11u ||
-      integer[0].z != device_svm::shader_data_emission ||
-      integer[1].z != (device_svm::shader_data_backfacing |
-                       device_svm::shader_data_emission)) {
+      integer[0].z != shaders::shader_data_emission ||
+      integer[1].z != (shaders::shader_data_backfacing |
+                       shaders::shader_data_emission)) {
     std::cerr << "Background Cycles SVM state mismatch on " << backend
               << '\n';
     return EXIT_FAILURE;
@@ -1361,9 +1361,9 @@ int main(int argc, char **argv) {
       !require_float3(floating[1], {0.368f, 1.104f, 1.771f},
                       "validated back-facing Background") ||
       integer[0].x != 0x13579bdfu || integer[1].x != 0x13579bdfu ||
-      integer[0].z != device_svm::shader_data_emission ||
-      integer[1].z != (device_svm::shader_data_backfacing |
-                       device_svm::shader_data_emission)) {
+      integer[0].z != shaders::shader_data_emission ||
+      integer[1].z != (shaders::shader_data_backfacing |
+                       shaders::shader_data_emission)) {
     std::cerr << "compiler-validated Background Cycles SVM mismatch on "
               << backend << '\n';
     return EXIT_FAILURE;
@@ -1381,7 +1381,7 @@ int main(int argc, char **argv) {
       integer[0].x != ended || integer[1].x != ended ||
       integer[0].y != 14u || integer[1].y != 14u ||
       integer[0].z != 0u ||
-      integer[1].z != device_svm::shader_data_backfacing) {
+      integer[1].z != shaders::shader_data_backfacing) {
     std::cerr << "zero-weight Background Cycles SVM state mismatch on "
               << backend << ": front=(" << floating[0].x << ", "
               << floating[0].y << ", " << floating[0].z << ", "
@@ -1405,9 +1405,9 @@ int main(int argc, char **argv) {
       !approximately_equal(floating[1].w, 0.56f) ||
       integer[0].x != ended || integer[1].x != ended ||
       integer[0].y != 29u || integer[1].y != 29u ||
-      integer[0].z != device_svm::shader_data_emission ||
-      integer[1].z != (device_svm::shader_data_backfacing |
-                       device_svm::shader_data_emission)) {
+      integer[0].z != shaders::shader_data_emission ||
+      integer[1].z != (shaders::shader_data_backfacing |
+                       shaders::shader_data_emission)) {
     std::cerr << "mixed Background Cycles SVM state mismatch on " << backend
               << ": front=(" << floating[0].x << ", " << floating[0].y
               << ", " << floating[0].z << ", " << floating[0].w
@@ -1428,9 +1428,9 @@ int main(int argc, char **argv) {
                       "back-facing Math emission") ||
       integer[0].x != ended || integer[1].x != ended ||
       integer[0].y != 21u || integer[1].y != 21u ||
-      integer[0].z != device_svm::shader_data_emission ||
-      integer[1].z != (device_svm::shader_data_backfacing |
-                       device_svm::shader_data_emission)) {
+      integer[0].z != shaders::shader_data_emission ||
+      integer[1].z != (shaders::shader_data_backfacing |
+                       shaders::shader_data_emission)) {
     std::cerr << "dynamic Math Cycles SVM state mismatch on " << backend
               << '\n';
     return EXIT_FAILURE;
@@ -1448,8 +1448,8 @@ int main(int argc, char **argv) {
       integer[0].x != ended || integer[1].x != ended ||
       integer[0].y != 32u || integer[1].y != 32u ||
       integer[0].z != 0u ||
-      integer[1].z != (device_svm::shader_data_backfacing |
-                       device_svm::shader_data_emission)) {
+      integer[1].z != (shaders::shader_data_backfacing |
+                       shaders::shader_data_emission)) {
     std::cerr << "dynamic closure jump Cycles SVM state mismatch on "
               << backend << '\n';
     return EXIT_FAILURE;
@@ -1472,9 +1472,9 @@ int main(int argc, char **argv) {
       !approximately_equal(floating[1].w, 0.665142953f) ||
       integer[0].x != ended || integer[1].x != ended ||
       integer[0].y != 49u || integer[1].y != 49u ||
-      integer[0].z != device_svm::shader_data_emission ||
-      integer[1].z != (device_svm::shader_data_backfacing |
-                       device_svm::shader_data_emission)) {
+      integer[0].z != shaders::shader_data_emission ||
+      integer[1].z != (shaders::shader_data_backfacing |
+                       shaders::shader_data_emission)) {
     std::cerr << "dynamic color Cycles SVM state mismatch on " << backend
               << '\n';
     return EXIT_FAILURE;
@@ -1493,9 +1493,9 @@ int main(int argc, char **argv) {
       !approximately_equal(floating[0].w, 0.0f) ||
       !approximately_equal(floating[1].w, 0.564999998f) ||
       integer[0].x != ended || integer[1].x != ended || integer[0].y != 57u ||
-      integer[1].y != 57u || integer[0].z != device_svm::shader_data_emission ||
-      integer[1].z != (device_svm::shader_data_backfacing |
-                       device_svm::shader_data_emission)) {
+      integer[1].y != 57u || integer[0].z != shaders::shader_data_emission ||
+      integer[1].z != (shaders::shader_data_backfacing |
+                       shaders::shader_data_emission)) {
     std::cerr << "dynamic Combine/Separate Color Cycles SVM state mismatch on "
               << backend << '\n';
     return EXIT_FAILURE;
@@ -1521,9 +1521,9 @@ int main(int argc, char **argv) {
       !approximately_equal(floating[1].w, cycles_vector_emission.x) ||
       integer[0].x != ended || integer[1].x != ended ||
       integer[0].y != 39u || integer[1].y != 39u ||
-      integer[0].z != device_svm::shader_data_emission ||
-      integer[1].z != (device_svm::shader_data_backfacing |
-                       device_svm::shader_data_emission)) {
+      integer[0].z != shaders::shader_data_emission ||
+      integer[1].z != (shaders::shader_data_backfacing |
+                       shaders::shader_data_emission)) {
     std::cerr << "dynamic Separate/Combine XYZ Cycles SVM state mismatch on "
               << backend << '\n';
     return EXIT_FAILURE;
@@ -1577,9 +1577,9 @@ int main(int argc, char **argv) {
                              cycles_vector_rotate_emission[index].x) ||
         integer[0].x != ended || integer[1].x != ended ||
         integer[0].y != 31u || integer[1].y != 31u ||
-        integer[0].z != device_svm::shader_data_emission ||
-        integer[1].z != (device_svm::shader_data_backfacing |
-                         device_svm::shader_data_emission)) {
+        integer[0].z != shaders::shader_data_emission ||
+        integer[1].z != (shaders::shader_data_backfacing |
+                         shaders::shader_data_emission)) {
       std::cerr << "dynamic Vector Rotate Cycles SVM state mismatch for "
                 << label << " on " << backend << ": front=(" << floating[0].x
                 << ", " << floating[0].y << ", " << floating[0].z << ", "
@@ -1659,7 +1659,7 @@ int main(int argc, char **argv) {
     return require_float3(floating[0], expected, label) &&
            approximately_equal(floating[0].w, expected.x) &&
            integer[0].x == ended && integer[0].y == 20u &&
-           integer[0].z == device_svm::shader_data_emission;
+           integer[0].z == shaders::shader_data_emission;
   };
   for (auto index = std::size_t{}; index < vector_transform_images.size();
        ++index) {
@@ -1792,9 +1792,9 @@ int main(int argc, char **argv) {
         !approximately_equal(floating[1].w, legacy_back[index].x) ||
         integer[0].x != ended || integer[1].x != ended ||
         integer[0].y != final_offset || integer[1].y != final_offset ||
-        integer[0].z != device_svm::shader_data_emission ||
-        integer[1].z != (device_svm::shader_data_backfacing |
-                         device_svm::shader_data_emission)) {
+        integer[0].z != shaders::shader_data_emission ||
+        integer[1].z != (shaders::shader_data_backfacing |
+                         shaders::shader_data_emission)) {
       std::cerr << "dynamic legacy Mix Cycles SVM state mismatch for "
                 << legacy_mix_modes[index].first << " on " << backend << '\n';
       return EXIT_FAILURE;
@@ -1904,9 +1904,9 @@ int main(int argc, char **argv) {
         !approximately_equal(floating[1].w, modern_back[index].x) ||
         integer[0].x != ended || integer[1].x != ended ||
         integer[0].y != 31u || integer[1].y != 31u ||
-        integer[0].z != device_svm::shader_data_emission ||
-        integer[1].z != (device_svm::shader_data_backfacing |
-                         device_svm::shader_data_emission)) {
+        integer[0].z != shaders::shader_data_emission ||
+        integer[1].z != (shaders::shader_data_backfacing |
+                         shaders::shader_data_emission)) {
       std::cerr << "dynamic modern MixColor mismatch for "
                 << legacy_mix_modes[index].first << " on " << backend << '\n';
       return EXIT_FAILURE;
@@ -1923,9 +1923,9 @@ int main(int argc, char **argv) {
         !approximately_equal(floating[1].w, data_back[index].x) ||
         integer[0].x != ended || integer[1].x != ended ||
         integer[0].y != final_offset || integer[1].y != final_offset ||
-        integer[0].z != device_svm::shader_data_emission ||
-        integer[1].z != (device_svm::shader_data_backfacing |
-                         device_svm::shader_data_emission)) {
+        integer[0].z != shaders::shader_data_emission ||
+        integer[1].z != (shaders::shader_data_backfacing |
+                         shaders::shader_data_emission)) {
       std::cerr << "dynamic modern typed Mix mismatch for case " << index
                 << " on " << backend << '\n';
       return EXIT_FAILURE;
@@ -1945,9 +1945,9 @@ int main(int argc, char **argv) {
       !approximately_equal(floating[1].w, chain_back.x) ||
       integer[0].x != ended || integer[1].x != ended ||
       integer[0].y != 53u || integer[1].y != 53u ||
-      integer[0].z != device_svm::shader_data_emission ||
-      integer[1].z != (device_svm::shader_data_backfacing |
-                       device_svm::shader_data_emission)) {
+      integer[0].z != shaders::shader_data_emission ||
+      integer[1].z != (shaders::shader_data_backfacing |
+                       shaders::shader_data_emission)) {
     std::cerr << "dynamic modern Mix chain mismatch on " << backend << '\n';
     return EXIT_FAILURE;
   }

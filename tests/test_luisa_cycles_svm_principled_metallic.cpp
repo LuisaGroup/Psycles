@@ -17,7 +17,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 /* Compact global image from the unmodified Cycles 5.2.1
  * `principled_metallic_svm_oracle`. The four-word shader jump is relocated;
@@ -58,21 +58,21 @@ public:
   }
 };
 
-[[nodiscard]] device_svm::TransformState identity_transform_state() noexcept {
+[[nodiscard]] shaders::TransformState identity_transform_state() noexcept {
   const auto identity = make_float4x4(1.0f);
   return {identity, identity, identity, identity};
 }
 
-[[nodiscard]] device_svm::ShaderData
-make_shader_data(device_svm::ClosurePool *closures) noexcept {
+[[nodiscard]] shaders::ShaderData
+make_shader_data(shaders::ClosurePool *closures) noexcept {
   const auto identity = make_float4x4(1.0f);
   return {make_float3(0.0f),
           make_float3(0.0f, 0.0f, 1.0f),
           make_float3(0.0f, 0.0f, 1.0f),
           make_float3(0.0f, 0.0f, 1.0f),
-          device_svm::primitive_triangle,
+          shaders::primitive_triangle,
           0u,
-          device_svm::shader_data_use_bump_map_correction,
+          shaders::shader_data_use_bump_map_correction,
           0u,
           0u,
           0.25f,
@@ -116,16 +116,16 @@ inline constexpr std::uint32_t meta_stride = 10u;
     const auto case_index = dispatch_x();
     const Bool reflective_caustics = case_index == 0u;
     const MetallicKernelGlobals kernel_globals{table, reflective_caustics};
-    device_svm::ClosurePool closures{8u};
+    shaders::ClosurePool closures{8u};
     auto shader_data = make_shader_data(&closures);
-    const device_svm::PathState path_state{
-        device_svm::path_ray_visibility_camera |
-            device_svm::path_ray_visibility_diffuse,
+    const shaders::PathState path_state{
+        shaders::path_ray_visibility_camera |
+            shaders::path_ray_visibility_diffuse,
         0u};
-    device_svm::EvaluationResult result;
-    device_svm::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-                           device_svm::kernel_feature_node_bsdf |
-                               device_svm::kernel_feature_node_emission,
+    shaders::EvaluationResult result;
+    shaders::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
+                           shaders::kernel_feature_node_bsdf |
+                               shaders::kernel_feature_node_emission,
                            used, identity_transform_state(), shader_data,
                            path_state, result);
 
@@ -150,7 +150,7 @@ inline constexpr std::uint32_t meta_stride = 10u;
     meta.write(meta_base + 7u, static_cast<std::uint32_t>(CLOSURE_NONE_ID));
     meta.write(meta_base + 8u, static_cast<std::uint32_t>(CLOSURE_NONE_ID));
     meta.write(meta_base + 9u,
-               static_cast<std::uint32_t>(device_svm::MicrofacetFresnel::none));
+               static_cast<std::uint32_t>(shaders::MicrofacetFresnel::none));
 
     $if(reflective_caustics) {
       const auto metallic = closures.microfacet_f82_tint(1u);
@@ -227,10 +227,10 @@ inline constexpr std::uint32_t meta_stride = 10u;
          << synchronize();
 
   constexpr auto expected_flags =
-      device_svm::shader_data_use_bump_map_correction |
-      device_svm::shader_data_emission | device_svm::shader_data_bsdf |
-      device_svm::shader_data_bsdf_has_eval |
-      device_svm::shader_data_transparent;
+      shaders::shader_data_use_bump_map_correction |
+      shaders::shader_data_emission | shaders::shader_data_bsdf |
+      shaders::shader_data_bsdf_has_eval |
+      shaders::shader_data_transparent;
   constexpr auto transparent_weight = 0.2200000286102295f;
   const auto reflective = 0u;
   const auto disabled = output_stride;
@@ -270,7 +270,7 @@ inline constexpr std::uint32_t meta_stride = 10u;
       actual_meta[reflective_meta + 1u] == 2u &&
       actual_meta[reflective_meta + 2u] == expected_flags &&
       actual_meta[reflective_meta + 3u] ==
-          static_cast<std::uint32_t>(device_svm::EvaluationStatus::ended) &&
+          static_cast<std::uint32_t>(shaders::EvaluationStatus::ended) &&
       actual_meta[reflective_meta + 4u] == 58u &&
       actual_meta[reflective_meta + 5u] ==
           static_cast<std::uint32_t>(CLOSURE_BSDF_TRANSPARENT_ID) &&
@@ -281,7 +281,7 @@ inline constexpr std::uint32_t meta_stride = 10u;
       actual_meta[reflective_meta + 8u] ==
           static_cast<std::uint32_t>(CLOSURE_BSDF_DIFFUSE_ID) &&
       actual_meta[reflective_meta + 9u] ==
-          static_cast<std::uint32_t>(device_svm::MicrofacetFresnel::f82_tint);
+          static_cast<std::uint32_t>(shaders::MicrofacetFresnel::f82_tint);
 
   /* Cycles attenuates lower BSDF components even when reflective caustics
    * suppress both reflective allocations. Emission precedes Metallic and is

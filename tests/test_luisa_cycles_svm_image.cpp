@@ -26,8 +26,8 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
-namespace svm_detail = psycles::render::shaders::detail;
+namespace shaders = psycles::render::shaders;
+namespace shader_detail = psycles::render::shaders::detail;
 namespace surface_detail = psycles::render::detail;
 using SceneImageBinding = surface_detail::CyclesSvmImageBindingGpu;
 using SceneParticle = surface_detail::CyclesSvmParticleGpu;
@@ -177,9 +177,9 @@ public:
       : _textures{std::move(textures)}, _bindings{std::move(bindings)} {}
 
   [[nodiscard]] Float4 kernel_image_interp_with_udim(
-      device_svm::ShaderData &, Expr<std::int32_t> image_texture_id,
-      const device_svm::Dual2 &uv) const noexcept override {
-    return svm_detail::sample_scene_image_2d(
+      shaders::ShaderData &, Expr<std::int32_t> image_texture_id,
+      const shaders::Dual2 &uv) const noexcept override {
+    return shader_detail::sample_scene_image_2d(
         _textures, _bindings, image_texture_id, uv);
   }
 };
@@ -188,8 +188,8 @@ class DerivativeProbeKernelGlobals final
     : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
 public:
   [[nodiscard]] Float4 kernel_image_interp_with_udim(
-      device_svm::ShaderData &, Expr<std::int32_t>,
-      const device_svm::Dual2 &uv) const noexcept override {
+      shaders::ShaderData &, Expr<std::int32_t>,
+      const shaders::Dual2 &uv) const noexcept override {
     return make_float4(uv.dx, uv.dy);
   }
 };
@@ -289,11 +289,11 @@ public:
   return sampled;
 }
 
-[[nodiscard]] device_svm::ShaderData make_shader_data(Float3 normal) noexcept {
+[[nodiscard]] shaders::ShaderData make_shader_data(Float3 normal) noexcept {
   const auto identity = make_float4x4(1.0f);
-  return device_svm::ShaderData{
+  return shaders::ShaderData{
       make_float3(0.0f), normal, normal, make_float3(0.0f, 0.0f, -1.0f),
-      device_svm::primitive_triangle, 0u, 0u, 0u, 0u, 0.2f, 0.3f, 0u,
+      shaders::primitive_triangle, 0u, 0u, 0u, 0u, 0.2f, 0.3f, 0u,
       0.25f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
       make_float3(1.0f, 0.0f, 0.0f),
       make_float3(0.0f, 1.0f, 0.0f), identity, identity};
@@ -311,10 +311,10 @@ public:
 make_shape_kernel(ImageInterpolation interpolation) {
   return [interpolation](BindlessVar textures,
                          BufferFloat4 output) noexcept {
-    const device_svm::Dual2 uv{.val = make_float2(0.37f, 0.61f),
+    const shaders::Dual2 uv{.val = make_float2(0.37f, 0.61f),
                                .dx = make_float2(0.0f),
                                .dy = make_float2(0.0f)};
-    output.write(0u, svm_detail::sample_image_2d(
+    output.write(0u, shader_detail::sample_image_2d(
                          textures, 0u, uv, interpolation,
                          ImageExtension::repeat));
   };
@@ -326,10 +326,10 @@ make_scene_table_shape_kernel() {
   return [](BindlessVar textures,
             BufferVar<SceneImageBinding> image_bindings,
             BufferFloat4 output) noexcept {
-    const device_svm::Dual2 uv{.val = make_float2(0.37f, 0.61f),
+    const shaders::Dual2 uv{.val = make_float2(0.37f, 0.61f),
                                .dx = make_float2(0.0f),
                                .dy = make_float2(0.0f)};
-    output.write(0u, svm_detail::sample_scene_image_2d(
+    output.write(0u, shader_detail::sample_scene_image_2d(
                          textures, image_bindings, 0, uv));
   };
 }
@@ -346,26 +346,26 @@ make_sampling_kernel() {
     const UInt index = dispatch_x();
     $if(index < sampling_case_count) {
       const Float3 coordinate = coordinates.read(index);
-      svm_detail::Stack stack{SVM_STACK_SIZE};
-      svm_detail::stack_store_float3(stack, coordinate_offset, coordinate);
-      svm_detail::stack_store_float3(
+      shader_detail::Stack stack{SVM_STACK_SIZE};
+      shader_detail::stack_store_float3(stack, coordinate_offset, coordinate);
+      shader_detail::stack_store_float3(
           stack, coordinate_offset + 3u,
           make_float3(0.013f, -0.021f, 0.0f));
-      svm_detail::stack_store_float3(
+      shader_detail::stack_store_float3(
           stack, coordinate_offset + 6u,
           make_float3(-0.017f, 0.009f, 0.0f));
 
       auto shader_data = make_shader_data(make_float3(0.0f, 0.0f, 1.0f));
-      const device_svm::PathState path_state{
-          device_svm::path_ray_visibility_camera, 0u};
+      const shaders::PathState path_state{
+          shaders::path_ray_visibility_camera, 0u};
       const ImageKernelGlobals kernel_globals{textures, image_bindings};
       UInt cursor_offset = index * node_word_count;
-      svm_detail::Cursor cursor{words, cursor_offset};
-      svm_detail::node_tex_image(
+      shader_detail::Cursor cursor{words, cursor_offset};
+      shader_detail::node_tex_image(
           cursor, stack, kernel_globals, shader_data, path_state, true, false);
 
-      const auto color = svm_detail::stack_load_float3(stack, color_offset);
-      const auto alpha = svm_detail::stack_load_float(stack, alpha_offset);
+      const auto color = shader_detail::stack_load_float3(stack, color_offset);
+      const auto alpha = shader_detail::stack_load_float(stack, alpha_offset);
       output.write(index * 2u, make_float4(color, alpha));
 
       Float4 expected = make_float4(0.0f);
@@ -470,41 +470,41 @@ make_projection_kernel() {
       const UInt image_flags = flags.read(index);
       const Float3 coordinate = coordinates.read(index);
       const Float3 normal = normals.read(index);
-      svm_detail::Stack stack{SVM_STACK_SIZE};
-      svm_detail::stack_store_float3(stack, coordinate_offset, coordinate);
-      svm_detail::stack_store_float3(
+      shader_detail::Stack stack{SVM_STACK_SIZE};
+      shader_detail::stack_store_float3(stack, coordinate_offset, coordinate);
+      shader_detail::stack_store_float3(
           stack, coordinate_offset + 3u,
           make_float3(0.017f, -0.009f, 0.013f));
-      svm_detail::stack_store_float3(
+      shader_detail::stack_store_float3(
           stack, coordinate_offset + 6u,
           make_float3(-0.011f, 0.019f, -0.007f));
 
       auto shader_data = make_shader_data(normal);
       const auto identity = make_float4x4(1.0f);
-      const device_svm::TransformState transforms{
+      const shaders::TransformState transforms{
           identity, identity, identity, identity};
-      const device_svm::PathState path_state{
-          device_svm::path_ray_visibility_camera, 0u};
+      const shaders::PathState path_state{
+          shaders::path_ray_visibility_camera, 0u};
       const ImageKernelGlobals kernel_globals{textures, image_bindings};
       UInt cursor_offset = index * node_word_count;
-      svm_detail::Cursor cursor{words, cursor_offset};
+      shader_detail::Cursor cursor{words, cursor_offset};
       $if(handler == static_cast<std::uint32_t>(ProjectionHandler::box)) {
-        svm_detail::node_tex_image_box(
+        shader_detail::node_tex_image_box(
             cursor, stack, kernel_globals, transforms, shader_data, path_state,
             true, false);
       }
       $elif(handler ==
             static_cast<std::uint32_t>(ProjectionHandler::environment)) {
-        svm_detail::node_tex_environment(
+        shader_detail::node_tex_environment(
             cursor, stack, kernel_globals, shader_data, true);
       }
       $else {
-        svm_detail::node_tex_image(
+        shader_detail::node_tex_image(
             cursor, stack, kernel_globals, shader_data, path_state, true, false);
       };
 
-      const auto color = svm_detail::stack_load_float3(stack, color_offset);
-      const auto alpha = svm_detail::stack_load_float(stack, alpha_offset);
+      const auto color = shader_detail::stack_load_float3(stack, color_offset);
+      const auto alpha = shader_detail::stack_load_float(stack, alpha_offset);
       output.write(index * 2u, make_float4(color, alpha));
 
       Float4 expected = make_float4(0.0f);
@@ -539,21 +539,21 @@ make_projection_kernel() {
 make_dual_pole_kernel() {
   return [](BufferUInt words, BufferFloat4 output,
             BufferUInt cursors) noexcept {
-    svm_detail::Stack stack{SVM_STACK_SIZE};
-    svm_detail::stack_store_float3(
+    shader_detail::Stack stack{SVM_STACK_SIZE};
+    shader_detail::stack_store_float3(
         stack, coordinate_offset, make_float3(0.0f, 1.0f, 0.0f));
-    svm_detail::stack_store_float3(
+    shader_detail::stack_store_float3(
         stack, coordinate_offset + 3u, make_float3(1.0f, 0.0f, 0.0f));
-    svm_detail::stack_store_float3(
+    shader_detail::stack_store_float3(
         stack, coordinate_offset + 6u, make_float3(0.0f, 0.0f, 1.0f));
     auto shader_data = make_shader_data(make_float3(0.0f, 0.0f, 1.0f));
     const DerivativeProbeKernelGlobals kernel_globals;
     UInt cursor_offset = 0u;
-    svm_detail::Cursor cursor{words, cursor_offset};
-    svm_detail::node_tex_environment(
+    shader_detail::Cursor cursor{words, cursor_offset};
+    shader_detail::node_tex_environment(
         cursor, stack, kernel_globals, shader_data, true);
-    const auto color = svm_detail::stack_load_float3(stack, color_offset);
-    const auto alpha = svm_detail::stack_load_float(stack, alpha_offset);
+    const auto color = shader_detail::stack_load_float3(stack, color_offset);
+    const auto alpha = shader_detail::stack_load_float(stack, alpha_offset);
     output.write(0u, make_float4(color, alpha));
     cursors.write(0u, cursor_offset);
   };
@@ -815,8 +815,8 @@ class PtexCoordinateProbe final
     : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
 public:
   [[nodiscard]] Float4 kernel_image_interp_with_udim(
-      device_svm::ShaderData &sd, Expr<std::int32_t>,
-      const device_svm::Dual2 &) const noexcept override {
+      shaders::ShaderData &sd, Expr<std::int32_t>,
+      const shaders::Dual2 &) const noexcept override {
     return make_float4(sd.u, sd.v, 0.0f, 1.0f);
   }
 };
@@ -825,8 +825,8 @@ class HeightRampProbe final
     : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
 public:
   [[nodiscard]] Float4 kernel_image_interp_with_udim(
-      device_svm::ShaderData &, Expr<std::int32_t> id,
-      const device_svm::Dual2 &uv) const noexcept override {
+      shaders::ShaderData &, Expr<std::int32_t> id,
+      const shaders::Dual2 &uv) const noexcept override {
     const Float h = select(0.0f, uv.val.x, (id & 1) != 0) +
                     select(0.0f, uv.val.y, (id & 2) != 0);
     return make_float4(h + 0.125f, 0.8f, 0.0f, 1.0f);
@@ -844,17 +844,17 @@ public:
   auto results = device.create_buffer<luisa::float4>(5u);
   Kernel1D kernel = [](BufferUInt program, BufferFloat4 out) noexcept {
     auto sd = make_shader_data(make_float3(0.0f, 0.0f, 1.0f));
-    svm_detail::Stack stack{SVM_STACK_SIZE};
-    svm_detail::stack_store_float3(stack, 0u, make_float3(0.25f, 0.5f, 0.f));
-    svm_detail::stack_store_float3(stack, 3u, make_float3(1.f/64, 1.f/32, 0.f));
-    svm_detail::stack_store_float3(stack, 6u, make_float3(-1.f/64, 1.f/32, 0.f));
+    shader_detail::Stack stack{SVM_STACK_SIZE};
+    shader_detail::stack_store_float3(stack, 0u, make_float3(0.25f, 0.5f, 0.f));
+    shader_detail::stack_store_float3(stack, 3u, make_float3(1.f/64, 1.f/32, 0.f));
+    shader_detail::stack_store_float3(stack, 6u, make_float3(-1.f/64, 1.f/32, 0.f));
     const HeightRampProbe kg;
-    const device_svm::PathState path{0u, 0u};
+    const shaders::PathState path{0u, 0u};
     const UInt i = dispatch_x();
     UInt pos = i * node_word_count;
-    svm_detail::Cursor cursor{program, pos};
-    svm_detail::node_tex_image(cursor, stack, kg, sd, path, true, true);
-    out.write(i, make_float4(svm_detail::stack_load_float3(stack, color_offset), 1.f));
+    shader_detail::Cursor cursor{program, pos};
+    shader_detail::node_tex_image(cursor, stack, kg, sd, path, true, true);
+    out.write(i, make_float4(shader_detail::stack_load_float3(stack, color_offset), 1.f));
   };
   auto shader = device.compile(kernel, ShaderOption{.enable_cache = false});
   std::array<luisa::float4, 5u> actual{};
@@ -898,15 +898,15 @@ public:
     sd.du.dy = 0.04f;
     sd.dv.dx = -0.20f;
     sd.dv.dy = 0.14f;
-    svm_detail::Stack stack{SVM_STACK_SIZE};
-    svm_detail::stack_store_float3(stack, coordinate_offset, make_float3(0.0f));
+    shader_detail::Stack stack{SVM_STACK_SIZE};
+    shader_detail::stack_store_float3(stack, coordinate_offset, make_float3(0.0f));
     const PtexCoordinateProbe kg;
-    const device_svm::PathState path{0u, 0u};
+    const shaders::PathState path{0u, 0u};
     const UInt i = dispatch_x();
     UInt pos = i * node_word_count;
-    svm_detail::Cursor cursor{program, pos};
-    svm_detail::node_tex_image(cursor, stack, kg, sd, path, false, false);
-    const auto c = svm_detail::stack_load_float3(stack, color_offset);
+    shader_detail::Cursor cursor{program, pos};
+    shader_detail::node_tex_image(cursor, stack, kg, sd, path, false, false);
+    const auto c = shader_detail::stack_load_float3(stack, color_offset);
     out.write(i, make_float4(c.x, c.y, sd.u, sd.v));
   };
   auto shader = device.compile(kernel, ShaderOption{.enable_cache = false});
@@ -961,12 +961,12 @@ public:
       0u, 0u, 0u, 1u, 1u, 1u,
   };
   const std::array<std::uint32_t, bump_case_count> visibilities{
-      device_svm::path_ray_visibility_camera,
-      device_svm::path_ray_visibility_diffuse,
-      device_svm::path_ray_visibility_camera,
-      device_svm::path_ray_visibility_camera,
-      device_svm::path_ray_visibility_diffuse,
-      device_svm::path_ray_visibility_camera,
+      shaders::path_ray_visibility_camera,
+      shaders::path_ray_visibility_diffuse,
+      shaders::path_ray_visibility_camera,
+      shaders::path_ray_visibility_camera,
+      shaders::path_ray_visibility_diffuse,
+      shaders::path_ray_visibility_camera,
   };
   const std::array<luisa::float3, bump_case_count> normals{
       luisa::float3{0.0f, 0.0f, 1.0f},
@@ -988,32 +988,32 @@ public:
       [](BufferUInt words_var, BufferUInt handlers_var, BufferUInt vis_var,
          BufferFloat3 normals_var, BufferFloat4 out_var) noexcept {
         const UInt index = dispatch_x();
-        svm_detail::Stack stack{SVM_STACK_SIZE};
-        svm_detail::stack_store_float3(
+        shader_detail::Stack stack{SVM_STACK_SIZE};
+        shader_detail::stack_store_float3(
             stack, coordinate_offset, make_float3(0.4f, 0.6f, 0.2f));
-        svm_detail::stack_store_float3(
+        shader_detail::stack_store_float3(
             stack, coordinate_offset + 3u, make_float3(0.013f, -0.021f, 0.011f));
-        svm_detail::stack_store_float3(
+        shader_detail::stack_store_float3(
             stack, coordinate_offset + 6u, make_float3(-0.017f, 0.009f, -0.007f));
         auto shader_data = make_shader_data(normals_var.read(index));
         const auto identity = make_float4x4(1.0f);
-        const device_svm::TransformState transforms{
+        const shaders::TransformState transforms{
             identity, identity, identity, identity};
-        const device_svm::PathState path_state{vis_var.read(index), 0u};
+        const shaders::PathState path_state{vis_var.read(index), 0u};
         const DerivativeProbeKernelGlobals kernel_globals;
         UInt cursor_offset = index * node_word_count;
-        svm_detail::Cursor cursor{words_var, cursor_offset};
+        shader_detail::Cursor cursor{words_var, cursor_offset};
         $if(handlers_var.read(index) == 0u) {
-          svm_detail::node_tex_image(
+          shader_detail::node_tex_image(
               cursor, stack, kernel_globals, shader_data, path_state, true, false);
         }
         $else {
-          svm_detail::node_tex_image_box(
+          shader_detail::node_tex_image_box(
               cursor, stack, kernel_globals, transforms, shader_data,
               path_state, true, false);
         };
-        const auto c = svm_detail::stack_load_float3(stack, color_offset);
-        const auto a = svm_detail::stack_load_float(stack, alpha_offset);
+        const auto c = shader_detail::stack_load_float3(stack, color_offset);
+        const auto a = shader_detail::stack_load_float(stack, alpha_offset);
         out_var.write(index, make_float4(c, a));
       }};
   auto shader = device.compile(

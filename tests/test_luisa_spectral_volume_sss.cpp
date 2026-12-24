@@ -37,7 +37,7 @@ using namespace luisa::compute;
 namespace abi = psycles::compiler::svm;
 namespace c = psycles::scene;
 namespace b = psycles::render;
-namespace svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 namespace spec = psycles::render::spectra;
 
 class SpectralVolumeTestKernelGlobals final
@@ -333,36 +333,36 @@ struct ImageStats {
           const auto swl = spec_inst->sample_wavelengths(u_lambda);
           const auto identity = make_float4x4(1.0f);
           const auto normal = make_float3(0.0f, 0.0f, 1.0f);
-          svm::ClosurePool pool{4u, {.spectral_dim = spec_inst->dimension()}};
-          svm::ShaderData sd{
+          shaders::ClosurePool pool{4u, {.spectral_dim = spec_inst->dimension()}};
+          shaders::ShaderData sd{
               make_float3(0.0f), normal, normal, normal,
               static_cast<unsigned>(abi::PRIMITIVE_VOLUME), idx / 8u,
-              svm::shader_data_is_volume_shader_eval, 0u,
-              svm::primitive_none, 0.0f, 0.0f, svm::object_none, 0.0f, 0.0f,
+              shaders::shader_data_is_volume_shader_eval, 0u,
+              shaders::primitive_none, 0.0f, 0.0f, shaders::object_none, 0.0f, 0.0f,
               0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
               make_float3(1.0f, 0.0f, 0.0f),
               make_float3(0.0f, 1.0f, 0.0f), identity, identity, 0u, &pool};
           sd.shader = idx / 8u;
-          sd.object = svm::object_none;
-          sd.prim = svm::primitive_none;
+          sd.object = shaders::object_none;
+          sd.prim = shaders::primitive_none;
           sd.type = static_cast<unsigned>(abi::PRIMITIVE_VOLUME);
-          sd.flag = svm::shader_data_is_volume_shader_eval;
+          sd.flag = shaders::shader_data_is_volume_shader_eval;
           sd.spectrum = spec_inst.get();
           sd.wavelengths = swl;
           sd.spectral_extinction.emplace(spec_inst->zero());
           sd.spectral_scatter.emplace(spec_inst->zero());
           sd.spectral_emission_background.emplace(spec_inst->zero());
-          const svm::TransformState transforms{
+          const shaders::TransformState transforms{
               identity, identity, identity, identity};
-          const svm::PathState path{svm::path_ray_visibility_camera, 0u};
+          const shaders::PathState path{shaders::path_ray_visibility_camera, 0u};
           const SpectralVolumeTestKernelGlobals globals{spec_inst.get()};
           psycles::compiler::lowering::svm_translator_for(strategy).translate(psycles::compiler::lowering::SvmTranslationRequest{
               .kernel_globals = globals,
               .table = compiled.table,
               .words = word_buf,
               .shader_type = abi::SHADER_TYPE_VOLUME,
-              .kernel_features = compiled.kernel_features | svm::kernel_feature_volume,
-              .node_feature_mask = svm::kernel_feature_node_mask_volume,
+              .kernel_features = compiled.kernel_features | shaders::kernel_feature_volume,
+              .node_feature_mask = shaders::kernel_feature_node_mask_volume,
               .node_types_used = volume_usage.node_types_used,
               .transform_state = transforms,
               .shader_data = sd,

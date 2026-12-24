@@ -25,8 +25,8 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
-namespace svm_detail = psycles::render::shaders::detail;
+namespace shaders = psycles::render::shaders;
+namespace shader_detail = psycles::render::shaders::detail;
 
 constexpr auto case_count = std::uint32_t{8u};
 constexpr auto payload_word_count = std::uint32_t{3u};
@@ -135,14 +135,14 @@ public:
       [](BufferUInt words, BufferFloat ies, BufferFloat3 vectors,
          BufferFloat output, BufferUInt cursors) noexcept {
         const UInt index = dispatch_x();
-        svm_detail::Stack stack{SVM_STACK_SIZE};
-        svm_detail::stack_store_float3(stack, 0u, vectors.read(index));
+        shader_detail::Stack stack{SVM_STACK_SIZE};
+        shader_detail::stack_store_float3(stack, 0u, vectors.read(index));
         UInt cursor_offset = index * payload_word_count;
         const UInt begin = cursor_offset;
-        svm_detail::Cursor cursor{words, cursor_offset};
+        shader_detail::Cursor cursor{words, cursor_offset};
         const IESKernelGlobals kernel_globals{Expr<Buffer<float>>{ies}};
-        svm_detail::node_ies(cursor, stack, kernel_globals);
-        output.write(index, svm_detail::stack_load_float(stack, 3u));
+        shader_detail::node_ies(cursor, stack, kernel_globals);
+        output.write(index, shader_detail::stack_load_float(stack, 3u));
         cursors.write(index, cursor_offset - begin);
       }};
 }
@@ -259,21 +259,21 @@ template <typename... Args>
                         BufferFloat4 output, BufferUInt status) noexcept {
         const auto normal = make_float3(0.0f, 0.0f, 1.0f);
         const auto identity = make_float4x4(1.0f);
-        device_svm::ShaderData shader_data{
+        shaders::ShaderData shader_data{
             make_float3(0.0f), normal, normal, normal,
-            device_svm::primitive_triangle, 0u, 0u, 0u, 0u, 0.0f, 0.0f,
+            shaders::primitive_triangle, 0u, 0u, 0u, 0u, 0.0f, 0.0f,
             0u, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
             make_float3(1.0f, 0.0f, 0.0f),
             make_float3(0.0f, 1.0f, 0.0f), identity, identity};
-        const device_svm::TransformState transforms{
+        const shaders::TransformState transforms{
             identity, identity, identity, identity};
-        const device_svm::PathState path_state{
-            device_svm::path_ray_visibility_camera, 0u};
+        const shaders::PathState path_state{
+            shaders::path_ray_visibility_camera, 0u};
         const IESKernelGlobals kernel_globals{Expr<Buffer<float>>{ies}};
-        device_svm::EvaluationResult result;
-        device_svm::eval_nodes(
+        shaders::EvaluationResult result;
+        shaders::eval_nodes(
             kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-            device_svm::kernel_feature_node_emission, node_types_used,
+            shaders::kernel_feature_node_emission, node_types_used,
             transforms, shader_data, path_state, result);
         output.write(0u, make_float4(shader_data.closure_emission_background,
                                      result.closure_weight.x));
@@ -342,7 +342,7 @@ template <typename... Args>
                      is_near(actual.z, factor * 0.25f) &&
                      is_near(actual.w, factor) &&
                      status == static_cast<std::uint32_t>(
-                                   device_svm::EvaluationStatus::ended);
+                                   shaders::EvaluationStatus::ended);
   if (!valid) {
     std::cerr << "Cycles IES interpreter mismatch on " << backend << ": ("
               << actual.x << ", " << actual.y << ", " << actual.z << ", "

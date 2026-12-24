@@ -9,7 +9,7 @@
 
 namespace {
 namespace meas=psycles::scene::measured_brdf;
-using Table=psycles::tests::ScalarMeasured;
+using Table=psycles::test_support::ScalarMeasured;
 constexpr float pi=3.14159265358979323846f;
 struct Errors {
     double square=0,energy=0,mean=0,max=0;

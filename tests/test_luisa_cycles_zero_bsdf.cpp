@@ -19,8 +19,8 @@
 
 namespace {
 namespace scene = psycles::scene;
-namespace backend = psycles::render;
-namespace trace_schema = backend::integrators::transport::trace;
+namespace render = psycles::render;
+namespace trace_schema = render::integrators::transport::trace;
 
 void require(bool condition, const char *message) {
   if (!condition) { throw std::runtime_error{message}; }
@@ -47,21 +47,21 @@ struct Bundle {
   ~Bundle() { std::error_code error; std::filesystem::remove_all(path, error); }
 };
 
-class TraceSink final : public backend::LuisaPathTraceSink {
+class TraceSink final : public render::LuisaPathTraceSink {
 public:
-  std::optional<backend::LuisaPathTrace> value;
-  void write(const backend::LuisaPathTrace &trace) override { value = trace; }
+  std::optional<render::LuisaPathTrace> value;
+  void write(const render::LuisaPathTrace &trace) override { value = trace; }
 };
 
-bool render(luisa::compute::Device &device,
+bool render_case(luisa::compute::Device &device,
             const scene::CompiledScene &compiled,
             const psycles::adapter::blender::BlenderSceneImport &imported,
-            backend::LuisaPathScheduler scheduler, unsigned pixel_x) {
+            render::LuisaPathScheduler scheduler, unsigned pixel_x) {
   const auto sink = std::make_shared<TraceSink>();
-  backend::LuisaPathTracerBackend renderer{
+  render::LuisaPathTracerBackend renderer{
       luisa::compute::Device{device.impl_shared()},
       {.scheduler = scheduler, .wavefront_frame_capacity = 64u,
-       .path_trace = backend::LuisaPathTraceRequest{
+       .path_trace = render::LuisaPathTraceRequest{
            .pixel_x = pixel_x, .pixel_y = 2u, .sample = 0u, .sink = sink}}};
   scene::RenderSettings settings{
       .full_extent = {12u, 4u},
@@ -98,7 +98,7 @@ bool render(luisa::compute::Device &device,
       const auto tolerance = exact ? 0.0f :
           5.0e-6f + 5.0e-5f * std::max(std::abs(actual), std::abs(expected[lane]));
       if (!std::isfinite(actual) || std::abs(actual - expected[lane]) > tolerance) {
-        std::cerr << backend::luisa_path_scheduler_name(scheduler)
+        std::cerr << render::luisa_path_scheduler_name(scheduler)
                   << " pixel=" << x << " slot=" << slot << " lane=" << lane
                   << " actual=" << actual << " Cycles=" << expected[lane] << '\n';
         passed = false;
@@ -124,14 +124,14 @@ int main(int argc, char **argv) {
     require(imported.ok(), "external zero-BSDF fixture failed to import");
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(argc > 1 ? argv[1] : "hip");
-    backend::LuisaPathTracerOptions opts;
+    render::LuisaPathTracerOptions opts;
     opts.tuning.disable_shader_cache = true;
-    backend::LuisaPathTracerBackend compiler{
+    render::LuisaPathTracerBackend compiler{
         luisa::compute::Device{device.impl_shared()}, std::move(opts)};
     auto compiled = compiler.compile_scene(*imported.scene);
     for (const auto &d : compiled.diagnostics) { std::cerr << d.message << '\n'; }
     require(compiled.ok(), "external zero-BSDF fixture did not compile");
-    const auto &native = dynamic_cast<const backend::detail::LuisaCompiledScene &>(
+    const auto &native = dynamic_cast<const render::detail::LuisaCompiledScene &>(
         *compiled.scene).data();
     require(native->shader_runtime != nullptr,
             "Cycles SVM must be active without an environment opt-in");
@@ -143,7 +143,7 @@ int main(int argc, char **argv) {
 #endif
     const auto disabled = compiler.compile_scene(*imported.scene);
     require(disabled.ok(), "retired opt-out broke scene compilation");
-    require(dynamic_cast<const backend::detail::LuisaCompiledScene &>(
+    require(dynamic_cast<const render::detail::LuisaCompiledScene &>(
                 *disabled.scene).data()->shader_runtime != nullptr,
             "retired opt-out disabled native Cycles SVM");
     // Renderer-authored scenes have no Blender indices. Reserve a sparse
@@ -162,9 +162,9 @@ int main(int argc, char **argv) {
     }
     const auto assigned = compiler.compile_scene(authored);
     require(assigned.ok(), "authored native identity fixture did not compile");
-    const auto &assigned_data = dynamic_cast<const backend::detail::LuisaCompiledScene &>(
+    const auto &assigned_data = dynamic_cast<const render::detail::LuisaCompiledScene &>(
         *assigned.scene).data();
-    std::vector<backend::detail::InstanceGpu> instances(authored.instances.size());
+    std::vector<render::detail::InstanceGpu> instances(authored.instances.size());
     auto inspect = device.create_stream();
     inspect << assigned_data->instance_buffer.copy_to(instances.data())
             << luisa::compute::synchronize();
@@ -176,10 +176,10 @@ int main(int argc, char **argv) {
               "instance resource diverged from native KernelObject identity");
     }
     bool passed = true;
-    for (auto scheduler : {backend::LuisaPathScheduler::megakernel,
-                           backend::LuisaPathScheduler::wavefront_staged}) {
+    for (auto scheduler : {render::LuisaPathScheduler::megakernel,
+                           render::LuisaPathScheduler::wavefront_staged}) {
       for (unsigned x : {2u, 6u, 10u}) {
-        passed = render(device, *compiled.scene, imported, scheduler, x) && passed;
+        passed = render_case(device, *compiled.scene, imported, scheduler, x) && passed;
       }
     }
     if (!passed) { return 1; }

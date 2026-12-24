@@ -15,8 +15,8 @@
 namespace {
 using namespace luisa::compute;
 namespace f = psycles::test_support::ray_portal;
-namespace svm = psycles::render::shaders;
-namespace native = svm::detail;
+namespace shaders = psycles::render::shaders;
+namespace native = shaders::detail;
 namespace path = psycles::render::integrators::transport::state;
 namespace closure = psycles::render::shaders::closure;
 namespace abi = psycles::compiler::svm;
@@ -28,10 +28,10 @@ class Globals final : public psycles::test_support::DefaultCyclesSvmKernelGlobal
   UInt _triangle;
 public:
   Globals(Bool applied, UInt triangle) : _transform_applied{applied}, _triangle{triangle} {}
-  [[nodiscard]] svm::TriangleVertices triangle_vertices(
+  [[nodiscard]] shaders::TriangleVertices triangle_vertices(
       Expr<unsigned>, Expr<unsigned>) const noexcept override {
     const auto z = select(0.0f, 2.0f, _transform_applied);
-    svm::TriangleVertices result{make_float3(-2.0f, -2.0f, z), make_float3(3.0f, -2.0f, z),
+    shaders::TriangleVertices result{make_float3(-2.0f, -2.0f, z), make_float3(3.0f, -2.0f, z),
                                 make_float3(-2.0f, 3.0f, z)};
     $if(_triangle >= 2u) {
       result.v0 = make_float3(-2.0f, -2.0f, 3.0f);
@@ -56,7 +56,7 @@ public:
     const auto point = inputs.read(id * input_float_rows + 3u);
     const auto portal_P = inputs.read(id * input_float_rows + 4u).xyz();
     const auto portal_D = inputs.read(id * input_float_rows + 5u).xyz();
-    svm::ClosurePool pool{3u};
+    shaders::ClosurePool pool{3u};
     UInt i = 0u;
     $while(i < flags.x) {
       const auto data = inputs.read(id * input_float_rows + i);
@@ -69,7 +69,7 @@ public:
       i += 1u;
     };
     const auto identity = make_float4x4(1.0f);
-    svm::ShaderData sd{
+    shaders::ShaderData sd{
         point.xyz(), make_float3(0.0f, 0.0f, 1.0f),
         make_float3(0.0f, 0.0f, 1.0f), make_float3(0.0f, 0.0f, -1.0f),
         select(unsigned(abi::PRIMITIVE_CURVE), unsigned(abi::PRIMITIVE_TRIANGLE), flags.y != 0u),

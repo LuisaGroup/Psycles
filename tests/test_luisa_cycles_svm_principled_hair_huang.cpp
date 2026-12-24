@@ -20,7 +20,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
 namespace closure = psycles::render::shaders::closure;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 static_assert(closure::type_hair_huang ==
               static_cast<std::uint32_t>(CLOSURE_BSDF_HAIR_HUANG_ID));
@@ -175,19 +175,19 @@ public:
   }
 };
 
-[[nodiscard]] device_svm::TransformState identity_transform_state() noexcept {
+[[nodiscard]] shaders::TransformState identity_transform_state() noexcept {
   const auto identity = make_float4x4(1.0f);
   return {identity, identity, identity, identity};
 }
 
-[[nodiscard]] device_svm::ShaderData
-make_shader_data(device_svm::ClosurePool *closures,
+[[nodiscard]] shaders::ShaderData
+make_shader_data(shaders::ClosurePool *closures,
                  Expr<std::uint32_t> scenario) noexcept {
   const auto identity = make_float4x4(1.0f);
   const auto ribbon = (scenario == 2u) | (scenario == 3u) | (scenario == 9u);
   const auto primitive_type =
-      select(device_svm::primitive_curve_thick,
-             device_svm::primitive_curve_ribbon, ribbon);
+      select(shaders::primitive_curve_thick,
+             shaders::primitive_curve_ribbon, ribbon);
   const auto v = select(0.27f, 1.0f, (scenario == 3u) | (scenario == 9u));
   return {make_float3(0.0f),
           normalize(make_float3(0.2f, -0.3f, 0.93f)),
@@ -218,26 +218,26 @@ make_shader_data(device_svm::ClosurePool *closures,
 }
 
 template <std::size_t Capacity,
-          std::uint32_t NodeFeatureMask = device_svm::kernel_feature_node_bsdf>
+          std::uint32_t NodeFeatureMask = shaders::kernel_feature_node_bsdf>
 [[nodiscard]] auto transition_kernel(std::array<bool, NODE_NUM> used) {
   return Kernel1D<Buffer<std::uint32_t>, Buffer<luisa::float4>,
                   Buffer<std::uint32_t>, std::uint32_t>{
       [used](BufferUInt words, BufferFloat4 output, BufferUInt meta,
              UInt scenario) noexcept {
         HuangKernelGlobals kernel_globals{scenario};
-        device_svm::ClosurePool closures{Capacity};
+        shaders::ClosurePool closures{Capacity};
         auto shader_data = make_shader_data(&closures, scenario);
         const auto visibility =
-            select(device_svm::path_ray_visibility_camera,
-                   device_svm::path_ray_visibility_diffuse, scenario == 2u);
+            select(shaders::path_ray_visibility_camera,
+                   shaders::path_ray_visibility_diffuse, scenario == 2u);
         const auto path_flag =
-            select(0u, device_svm::path_ray_terminate, scenario == 9u);
-        const device_svm::PathState path_state{visibility, path_flag};
-        device_svm::EvaluationResult result;
-        device_svm::eval_nodes(
+            select(0u, shaders::path_ray_terminate, scenario == 9u);
+        const shaders::PathState path_state{visibility, path_flag};
+        shaders::EvaluationResult result;
+        shaders::eval_nodes(
             kernel_globals, words, SHADER_TYPE_SURFACE,
-            device_svm::kernel_feature_hair |
-                device_svm::kernel_feature_node_principled_hair,
+            shaders::kernel_feature_hair |
+                shaders::kernel_feature_node_principled_hair,
             NodeFeatureMask,
             used, identity_transform_state(), shader_data, path_state, result);
 
@@ -409,13 +409,13 @@ template <std::size_t Capacity,
   const auto state = [&](std::uint32_t scenario, std::uint32_t field) {
     return actual_meta[scenario * meta_stride + field];
   };
-  constexpr auto hair_flags = device_svm::shader_data_bsdf |
-                              device_svm::shader_data_bsdf_has_eval |
-                              device_svm::shader_data_bsdf_has_transmission;
+  constexpr auto hair_flags = shaders::shader_data_bsdf |
+                              shaders::shader_data_bsdf_has_eval |
+                              shaders::shader_data_bsdf_has_transmission;
   constexpr auto transparent_flags =
-      device_svm::shader_data_bsdf | device_svm::shader_data_transparent;
+      shaders::shader_data_bsdf | shaders::shader_data_transparent;
   constexpr auto ended =
-      static_cast<std::uint32_t>(device_svm::EvaluationStatus::ended);
+      static_cast<std::uint32_t>(shaders::EvaluationStatus::ended);
   constexpr std::array<luisa::float4, 32u> oracle{
       luisa::float4{0.800000012f, 0.400000006f, 0.200000003f, 0.466666698f},
       luisa::float4{0.794034362f, -0.463883251f, -0.392838061f, 0.0675399899f},

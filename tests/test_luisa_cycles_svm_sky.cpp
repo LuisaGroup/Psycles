@@ -30,8 +30,8 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
-namespace svm_detail = psycles::render::shaders::detail;
+namespace shaders = psycles::render::shaders;
+namespace shader_detail = psycles::render::shaders::detail;
 namespace scene_detail = psycles::render::detail;
 using SceneImageBinding = scene_detail::CyclesSvmImageBindingGpu;
 
@@ -81,19 +81,19 @@ public:
       : _textures{std::move(textures)}, _bindings{std::move(bindings)} {}
 
   [[nodiscard]] Float4 kernel_image_interp_with_udim(
-      device_svm::ShaderData &, Expr<std::int32_t> image_texture_id,
-      const device_svm::Dual2 &uv) const noexcept override {
-    return svm_detail::sample_scene_image_2d(
+      shaders::ShaderData &, Expr<std::int32_t> image_texture_id,
+      const shaders::Dual2 &uv) const noexcept override {
+    return shader_detail::sample_scene_image_2d(
         _textures, _bindings, image_texture_id, uv);
   }
 };
 
-[[nodiscard]] device_svm::ShaderData make_shader_data() noexcept {
+[[nodiscard]] shaders::ShaderData make_shader_data() noexcept {
   const auto identity = make_float4x4(1.0f);
-  return device_svm::ShaderData{
+  return shaders::ShaderData{
       make_float3(0.0f), make_float3(0.0f, 0.0f, 1.0f),
       make_float3(0.0f, 0.0f, 1.0f), make_float3(0.0f, 0.0f, -1.0f),
-      device_svm::primitive_triangle, 0u, 0u, 0u, 0u, 0.2f, 0.3f, 0u,
+      shaders::primitive_triangle, 0u, 0u, 0u, 0u, 0.2f, 0.3f, 0u,
       0.25f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
       make_float3(1.0f, 0.0f, 0.0f), make_float3(0.0f, 1.0f, 0.0f),
       identity, identity};
@@ -108,18 +108,18 @@ make_probe_kernel() {
             BufferFloat4 output, BufferUInt cursors) noexcept {
     const UInt index = dispatch_x();
     $if(index < static_cast<std::uint32_t>(probes.size())) {
-      svm_detail::Stack stack{SVM_STACK_SIZE};
-      svm_detail::stack_store_float3(
+      shader_detail::Stack stack{SVM_STACK_SIZE};
+      shader_detail::stack_store_float3(
           stack, direction_offset, directions.read(index));
       auto shader_data = make_shader_data();
       const SkyKernelGlobals kernel_globals{textures, bindings};
-      const device_svm::PathState path_state{0u, 0u};
+      const shaders::PathState path_state{0u, 0u};
       UInt cursor_offset = 0u;
-      svm_detail::Cursor cursor{words, cursor_offset};
-      svm_detail::node_tex_sky(
+      shader_detail::Cursor cursor{words, cursor_offset};
+      shader_detail::node_tex_sky(
           cursor, stack, kernel_globals, shader_data, path_state);
       output.write(index,
-                   make_float4(svm_detail::stack_load_float3(
+                   make_float4(shader_detail::stack_load_float3(
                                    stack, color_offset),
                                1.0f));
       cursors.write(index, cursor_offset);

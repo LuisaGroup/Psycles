@@ -36,7 +36,7 @@ using namespace luisa::compute;
 namespace abi = psycles::compiler::svm;
 namespace c = psycles::scene;
 namespace b = psycles::render;
-namespace svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 static_assert(sizeof(b::detail::DirectLightTaskCall) == 224u,
               "DirectLightTaskCall must remain exactly 224 bytes.");
@@ -135,20 +135,20 @@ public:
           const auto swl = spec_inst->sample_wavelengths(u_lambda);
           const auto identity = make_float4x4(1.0f);
           const auto normal = make_float3(0.0f, 0.0f, 1.0f);
-          svm::ClosurePool pool{1u, {.spectral_dim = spec_inst->dimension()}};
-          svm::ShaderData sd{
+          shaders::ClosurePool pool{1u, {.spectral_dim = spec_inst->dimension()}};
+          shaders::ShaderData sd{
               make_float3(0.0f), normal, normal, normal,
-              svm::primitive_triangle, idx / 8u, 0u, 0u,
-              svm::primitive_none, 0.0f, 0.0f, svm::object_none, 0.0f, 0.0f,
+              shaders::primitive_triangle, idx / 8u, 0u, 0u,
+              shaders::primitive_none, 0.0f, 0.0f, shaders::object_none, 0.0f, 0.0f,
               0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
               make_float3(1.0f, 0.0f, 0.0f),
               make_float3(0.0f, 1.0f, 0.0f), identity, identity, 0u, &pool};
           sd.spectrum = spec_inst.get();
           sd.wavelengths = swl;
           sd.spectral_emission_background.emplace(spec_inst->zero());
-          const svm::TransformState transforms{
+          const shaders::TransformState transforms{
               identity, identity, identity, identity};
-          const svm::PathState path{svm::path_ray_visibility_camera, 0u};
+          const shaders::PathState path{shaders::path_ray_visibility_camera, 0u};
           const SpectralTestKernelGlobals globals{spec_inst.get()};
           psycles::compiler::lowering::svm_translator_for(strategy).translate(psycles::compiler::lowering::SvmTranslationRequest{
               .kernel_globals = globals,
@@ -156,7 +156,7 @@ public:
               .words = word_buf,
               .shader_type = abi::SHADER_TYPE_SURFACE,
               .kernel_features = table.kernel_features,
-              .node_feature_mask = svm::kernel_feature_node_mask_surface,
+              .node_feature_mask = shaders::kernel_feature_node_mask_surface,
               .node_types_used = surface_usage.node_types_used,
               .transform_state = transforms,
               .shader_data = sd,
@@ -378,7 +378,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
       c::RenderSettings settings{.full_extent = {kWidth, kHeight},
                                  .pixel_filter = c::PixelFilter::box,
                                  .filter_width = 1.0f};
-      settings.integrator.spectrum = psycles::bridge::spectrum_config(mode);
+      settings.integrator.spectrum = psycles::adapter::spectrum_config(mode);
       settings.integrator.max_bounces = 16;
       settings.integrator.diffuse_bounces = 16;
       settings.integrator.glossy_bounces = 16;
@@ -735,7 +735,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
       c::RenderSettings settings{.full_extent = {kSize, kSize},
                                  .pixel_filter = c::PixelFilter::box,
                                  .filter_width = 1.0f};
-      settings.integrator.spectrum = psycles::bridge::spectrum_config(mode);
+      settings.integrator.spectrum = psycles::adapter::spectrum_config(mode);
       settings.integrator.max_bounces = 2;
       settings.integrator.diffuse_bounces = 0; // Forces 100% NEE path
       settings.integrator.sample_clamp_direct = 0.0f;

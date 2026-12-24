@@ -5,7 +5,7 @@
 #include <initializer_list>
 #include <string_view>
 
-namespace psycles::bridge {
+namespace psycles::adapter {
 
 // Old input spellings stay at the parser boundary. An unknown name is a
 // possible third-party plugin, so never fold its case or reject it here.
@@ -62,4 +62,4 @@ namespace psycles::bridge {
     return name == "srgb" ? none : name == "xyz3" ? xyz3 : hero4;
 }
 
-} // namespace psycles::bridge
+} // namespace psycles::adapter

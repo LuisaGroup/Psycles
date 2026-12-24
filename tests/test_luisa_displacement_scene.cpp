@@ -266,7 +266,7 @@ public:
     luisa::float4x4 camera_inverse_transform,
     luisa::float4x4 camera_world_to_ndc,
     psycles::compiler::lowering::SvmBackendStrategy strategy) {
-  namespace svm = psycles::render::shaders;
+  namespace shaders = psycles::render::shaders;
   namespace abi = psycles::compiler::svm;
   using namespace psycles::render::detail;
   return luisa::compute::Kernel1D{
@@ -294,7 +294,7 @@ public:
             scene, params, scene->camera.projection, Bool{true}, Bool{true},
             PathCyclesSvmShaderDomain::all_shaders, active_shader_mask, true};
         const auto world_to_object = inverse(object_to_world);
-        const svm::TransformState transforms{
+        const shaders::TransformState transforms{
             camera_transform, camera_inverse_transform, object_to_world,
             world_to_object};
 
@@ -302,10 +302,10 @@ public:
         const UInt object_flags =
             scene->shader_runtime->objects->object_flag_buffer->read(
                 cycles_object_index);
-        const Expr<Buffer<abi::KernelShader>> shaders{
+        const Expr<Buffer<abi::KernelShader>> kernel_shaders{
             *scene->shader_runtime->kernel_shader_buffer};
         const UInt shader_flags =
-            shaders->read(shader_index).flags.cast<std::uint32_t>();
+            kernel_shaders->read(shader_index).flags.cast<std::uint32_t>();
 
         Float2 barycentric = make_float2(0.0f);
         barycentric = select(barycentric, make_float2(1.0f, 0.0f),
@@ -315,9 +315,9 @@ public:
 
         const auto zero = make_float3(0.0f);
         const auto identity = make_float4x4(1.0f);
-        svm::ShaderData sd{
-            zero, zero, zero, zero, svm::primitive_triangle,
-            shader_index | svm::shader_smooth_normal, shader_flags,
+        shaders::ShaderData sd{
+            zero, zero, zero, zero, shaders::primitive_triangle,
+            shader_index | shaders::shader_smooth_normal, shader_flags,
             object_flags, cycles_prim, barycentric.x, barycentric.y,
             cycles_object_index, 0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
             1.0f, zero, zero, identity, identity, 0u, nullptr};
@@ -332,7 +332,7 @@ public:
         const auto usage =
             scene->shader_runtime->compilation.table.usage_for(
                 abi::SHADER_TYPE_DISPLACEMENT);
-        const svm::PathState path_state{0u, 0u};
+        const shaders::PathState path_state{0u, 0u};
         psycles::compiler::lowering::translate_svm_nodes_assume_valid(
             psycles::compiler::lowering::SvmTranslationRequest{
                 .kernel_globals = kg,
@@ -340,8 +340,8 @@ public:
                 .words = *scene->shader_runtime->word_buffer,
                 .shader_type = abi::SHADER_TYPE_DISPLACEMENT,
                 .kernel_features = scene->shader_runtime->kernel_features |
-                                   svm::kernel_feature_node_bump,
-                .node_feature_mask = svm::kernel_feature_node_mask_displacement,
+                                   shaders::kernel_feature_node_bump,
+                .node_feature_mask = shaders::kernel_feature_node_mask_displacement,
                 .node_types_used = usage.node_types_used,
                 .transform_state = transforms,
                 .shader_data = sd,

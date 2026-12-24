@@ -20,7 +20,7 @@ namespace {
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
 namespace detail = psycles::render::shaders::detail;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 inline constexpr std::uint32_t value_count = 21u;
 inline constexpr std::uint32_t meta_count = 40u;
@@ -29,8 +29,8 @@ inline constexpr auto closure_mask =
     (detail::ClosureTypeMask{1u} << closure::type_diffuse) |
     (detail::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk);
 
-[[nodiscard]] device_svm::ShaderData
-make_shader_data(device_svm::ClosurePool *pool) noexcept {
+[[nodiscard]] shaders::ShaderData
+make_shader_data(shaders::ClosurePool *pool) noexcept {
   const auto identity = make_float4x4(1.0f);
   return {make_float3(0.0f),
           make_float3(0.0f, 0.0f, 1.0f),
@@ -61,7 +61,7 @@ make_shader_data(device_svm::ClosurePool *pool) noexcept {
 }
 
 void write_pick(BufferUInt &meta, std::uint32_t base,
-                const device_svm::ClosurePool &pool,
+                const shaders::ClosurePool &pool,
                 const detail::SurfaceShaderClosurePick &pick) noexcept {
   const auto common = pool.common(pick.index);
   meta.write(base + 0u, pick.index);
@@ -74,7 +74,7 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
 [[nodiscard]] auto surface_kernel() {
   return Kernel1D<Buffer<luisa::float4>, Buffer<std::uint32_t>>{
       [](BufferFloat4 values, BufferUInt meta) noexcept {
-        device_svm::ClosurePool pool{4u};
+        shaders::ClosurePool pool{4u};
         const auto diffuse_a =
             pool.allocate(closure::type_diffuse, make_float3(0.2f, 0.4f, 0.6f));
         pool.set_sample_weight(diffuse_a.index, 0.25f);
@@ -99,13 +99,13 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
         psycles::test_support::DefaultCyclesSvmKernelGlobals kernel_globals;
         const auto wo = normalize(make_float3(0.3f, -0.2f, 1.0f));
         const auto evaluation = detail::surface_shader_bsdf_eval(
-            kernel_globals, shader_data, wo, device_svm::shader_use_mis,
+            kernel_globals, shader_data, wo, shaders::shader_use_mis,
             closure_mask);
         const auto no_mis = detail::surface_shader_bsdf_eval(
             kernel_globals, shader_data, wo, 0u, closure_mask);
         const auto excluded = detail::surface_shader_bsdf_eval(
             kernel_globals, shader_data, wo,
-            device_svm::shader_use_mis | device_svm::shader_exclude_diffuse,
+            shaders::shader_use_mis | shaders::shader_exclude_diffuse,
             closure_mask);
 
         const auto pick_a = detail::surface_shader_bsdf_bssrdf_pick(
@@ -120,7 +120,7 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
             kernel_globals, shader_data, pick_b, closure_mask);
         const auto sampled_common = pool.common(pick_b.index);
         const auto sample_evaluation = detail::surface_shader_bsdf_eval(
-            kernel_globals, shader_data, sample.wo, device_svm::shader_use_mis,
+            kernel_globals, shader_data, sample.wo, shaders::shader_use_mis,
             closure_mask);
 
         values.write(0u, make_float4(evaluation.sum, evaluation.pdf));
@@ -152,7 +152,7 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
         meta.write(14u, pick_b.index);
         meta.write(15u, sampled_common.type);
 
-        device_svm::ClosurePool single_pool{1u};
+        shaders::ClosurePool single_pool{1u};
         const auto single = single_pool.allocate(closure::type_diffuse,
                                                  make_float3(0.7f, 0.5f, 0.3f));
         single_pool.set_sample_weight(single.index, 0.4f);
@@ -171,7 +171,7 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
                         single_sample.evaluation.average_roughness_squared));
         write_pick(meta, 16u, single_pool, single_pick);
 
-        device_svm::ClosurePool prefixed_pool{2u};
+        shaders::ClosurePool prefixed_pool{2u};
         const auto holdout = prefixed_pool.allocate(35u, make_float3(1.0f));
         prefixed_pool.set_sample_weight(holdout.index, 0.0f);
         const auto prefixed_diffuse =
@@ -187,9 +187,9 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
         meta.write(20u, prefixed_pick.index);
         meta.write(21u, prefixed_pool.common(prefixed_pick.index).type);
 
-        device_svm::ClosurePool ordinary_pool{2u};
+        shaders::ClosurePool ordinary_pool{2u};
         detail::surface_shader_initialize_closures(
-            ordinary_pool, device_svm::path_ray_visibility_camera, 0u);
+            ordinary_pool, shaders::path_ray_visibility_camera, 0u);
         auto ordinary_shader_data = make_shader_data(&ordinary_pool);
         detail::diffuse_setup(ordinary_shader_data,
                               make_float3(0.0f, 0.0f, 1.0f),
@@ -199,11 +199,11 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
         meta.write(24u, ordinary_shader_data.flag);
 
         constexpr auto terminating_flag =
-            device_svm::path_ray_terminate_after_transparent;
-        device_svm::ClosurePool terminated_diffuse_pool{2u};
+            shaders::path_ray_terminate_after_transparent;
+        shaders::ClosurePool terminated_diffuse_pool{2u};
         detail::surface_shader_initialize_closures(
             terminated_diffuse_pool,
-            device_svm::path_ray_visibility_camera,
+            shaders::path_ray_visibility_camera,
             terminating_flag);
         auto terminated_diffuse_shader_data =
             make_shader_data(&terminated_diffuse_pool);
@@ -214,15 +214,15 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
         meta.write(26u, terminated_diffuse_pool.left());
         meta.write(27u, terminated_diffuse_shader_data.flag);
 
-        device_svm::ClosurePool terminated_transparent_pool{2u};
+        shaders::ClosurePool terminated_transparent_pool{2u};
         detail::surface_shader_initialize_closures(
             terminated_transparent_pool,
-            device_svm::path_ray_visibility_camera,
+            shaders::path_ray_visibility_camera,
             terminating_flag);
         auto terminated_transparent_shader_data =
             make_shader_data(&terminated_transparent_pool);
-        const device_svm::PathState terminating_path{
-            device_svm::path_ray_visibility_camera, terminating_flag};
+        const shaders::PathState terminating_path{
+            shaders::path_ray_visibility_camera, terminating_flag};
         detail::transparent_setup(terminated_transparent_shader_data,
                                   terminating_path,
                                   make_float3(0.5f, 0.25f, 0.125f));
@@ -236,19 +236,19 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
             terminated_transparent_shader_data.closure_transparent_extinction,
             terminated_transparent.sample_weight));
 
-        device_svm::ClosurePool emission_pool{2u};
+        shaders::ClosurePool emission_pool{2u};
         detail::surface_shader_initialize_closures(
-            emission_pool, device_svm::path_ray_visibility_camera,
-            device_svm::path_ray_emission);
+            emission_pool, shaders::path_ray_visibility_camera,
+            shaders::path_ray_emission);
         const auto emission_allocation = emission_pool.allocate(
             closure::type_diffuse, make_float3(1.0f));
         meta.write(32u, emission_pool.count());
         meta.write(33u, emission_pool.left());
         meta.write(34u, select(0u, 1u, emission_allocation.valid));
 
-        device_svm::ClosurePool shadow_pool{2u};
+        shaders::ClosurePool shadow_pool{2u};
         detail::surface_shader_initialize_closures(
-            shadow_pool, device_svm::path_ray_visibility_shadow, 0u);
+            shadow_pool, shaders::path_ray_visibility_shadow, 0u);
         const auto shadow_allocation = shadow_pool.allocate(
             closure::type_diffuse, make_float3(1.0f));
         meta.write(35u, shadow_pool.count());
@@ -258,7 +258,7 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
         /* A negative alpha is an intentional poison sentinel: valid Cycles
          * closures never expose one, but max(0, alpha) would make an
          * accidental zero-roughness bsdf_blur traversal observable. */
-        device_svm::ClosurePool skipped_filter_pool{1u};
+        shaders::ClosurePool skipped_filter_pool{1u};
         const auto skipped_filter = skipped_filter_pool.allocate(
             closure::type_microfacet_ggx, make_float3(1.0f));
         skipped_filter_pool.set_microfacet_param(
@@ -268,7 +268,7 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
              .ior = 1.45f,
              .energy_scale = 1.0f,
              .fresnel_type = static_cast<std::uint32_t>(
-                 device_svm::MicrofacetFresnel::none),
+                 shaders::MicrofacetFresnel::none),
              .T = make_float3(1.0f, 0.0f, 0.0f)});
         auto skipped_filter_shader_data =
             make_shader_data(&skipped_filter_pool);
@@ -281,7 +281,7 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
             skipped_filter_param.ior, skipped_filter_param.energy_scale));
         meta.write(38u, skipped_filter_shader_data.flag);
 
-        device_svm::ClosurePool active_filter_pool{1u};
+        shaders::ClosurePool active_filter_pool{1u};
         const auto active_filter = active_filter_pool.allocate(
             closure::type_microfacet_ggx, make_float3(1.0f));
         active_filter_pool.set_microfacet_param(
@@ -291,7 +291,7 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
              .ior = 1.45f,
              .energy_scale = 1.0f,
              .fresnel_type = static_cast<std::uint32_t>(
-                 device_svm::MicrofacetFresnel::none),
+                 shaders::MicrofacetFresnel::none),
              .T = make_float3(1.0f, 0.0f, 0.0f)});
         auto active_filter_shader_data =
             make_shader_data(&active_filter_pool);
@@ -435,29 +435,29 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
   valid &= actual_meta[22u] == 1u;
   valid &= actual_meta[23u] == 1u;
   valid &= (actual_meta[24u] &
-            (device_svm::shader_data_bsdf |
-             device_svm::shader_data_bsdf_has_eval)) ==
-           (device_svm::shader_data_bsdf |
-            device_svm::shader_data_bsdf_has_eval);
+            (shaders::shader_data_bsdf |
+             shaders::shader_data_bsdf_has_eval)) ==
+           (shaders::shader_data_bsdf |
+            shaders::shader_data_bsdf_has_eval);
   valid &= actual_meta[25u] == 0u;
   valid &= actual_meta[26u] == 0u;
-  valid &= (actual_meta[27u] & device_svm::shader_data_bsdf) == 0u;
+  valid &= (actual_meta[27u] & shaders::shader_data_bsdf) == 0u;
   valid &= actual_meta[28u] == 1u;
   valid &= actual_meta[29u] == 0u;
   valid &= actual_meta[30u] == closure::type_transparent;
   valid &= (actual_meta[31u] &
-            (device_svm::shader_data_bsdf |
-             device_svm::shader_data_transparent)) ==
-           (device_svm::shader_data_bsdf |
-            device_svm::shader_data_transparent);
+            (shaders::shader_data_bsdf |
+             shaders::shader_data_transparent)) ==
+           (shaders::shader_data_bsdf |
+            shaders::shader_data_transparent);
   valid &= actual_meta[32u] == 0u;
   valid &= actual_meta[33u] == 0u;
   valid &= actual_meta[34u] == 0u;
   valid &= actual_meta[35u] == 0u;
   valid &= actual_meta[36u] == 0u;
   valid &= actual_meta[37u] == 0u;
-  valid &= (actual_meta[38u] & device_svm::shader_data_bsdf_has_eval) == 0u;
-  valid &= (actual_meta[39u] & device_svm::shader_data_bsdf_has_eval) != 0u;
+  valid &= (actual_meta[38u] & shaders::shader_data_bsdf_has_eval) == 0u;
+  valid &= (actual_meta[39u] & shaders::shader_data_bsdf_has_eval) != 0u;
 
   for (auto type = std::uint32_t{0u}; type < predicate_count; ++type) {
     valid &= actual_predicates[type] == expected_predicates(type);

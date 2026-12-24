@@ -20,12 +20,12 @@ using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
 namespace detail = psycles::render::shaders::detail;
 namespace mapping = psycles::platform::sampling;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 inline constexpr std::uint32_t output_count = 27u;
 inline constexpr std::uint32_t label_count = 8u;
 
-[[nodiscard]] device_svm::FresnelGeneralizedSchlick
+[[nodiscard]] shaders::FresnelGeneralizedSchlick
 empty_fresnel() noexcept {
   return {.thin_film = {.thickness = 0.0f, .ior = 1.0f},
           .reflection_tint = make_float3(0.0f),
@@ -58,7 +58,7 @@ empty_fresnel() noexcept {
           labels.write(label_index, sample.label);
         };
 
-        const device_svm::MicrofacetClosure isotropic{
+        const shaders::MicrofacetClosure isotropic{
             .common = {.weight = make_float3(1.0f),
                        .type = closure::type_ashikhmin_shirley,
                        .sample_weight = 1.0f,
@@ -81,7 +81,7 @@ empty_fresnel() noexcept {
         output.write(3u,
                      make_float4(isotropic_eval.value, isotropic_eval.pdf));
 
-        const device_svm::MicrofacetClosure anisotropic{
+        const shaders::MicrofacetClosure anisotropic{
             .common = isotropic.common,
             .param = {.alpha_x = 0.17f,
                       .alpha_y = 0.61f,
@@ -125,7 +125,7 @@ empty_fresnel() noexcept {
                 make_float2(0.37f, 0.73f));
         record_sample(20u, 6u, rejected_geometric);
 
-        const device_svm::MicrofacetClosure singular{
+        const shaders::MicrofacetClosure singular{
             .common = isotropic.common,
             .param = {.alpha_x = 1.0e-4f,
                       .alpha_y = 1.0e-4f,

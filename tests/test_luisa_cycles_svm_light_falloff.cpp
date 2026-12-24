@@ -27,8 +27,8 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
-namespace svm_detail = psycles::render::shaders::detail;
+namespace shaders = psycles::render::shaders;
+namespace shader_detail = psycles::render::shaders::detail;
 
 constexpr auto external_case_count = std::uint32_t{10u};
 constexpr auto distant_case_count = std::uint32_t{3u};
@@ -98,13 +98,13 @@ constexpr auto expected = std::array<float, case_count>{
     0.25f,
 };
 
-[[nodiscard]] device_svm::ShaderData shader_data(Float ray_length) noexcept {
+[[nodiscard]] shaders::ShaderData shader_data(Float ray_length) noexcept {
   const auto identity = make_float4x4(1.0f);
   return {make_float3(0.0f),
           make_float3(0.0f, 0.0f, 1.0f),
           make_float3(0.0f, 0.0f, 1.0f),
           make_float3(0.0f, 0.0f, 1.0f),
-          device_svm::primitive_triangle,
+          shaders::primitive_triangle,
           0u,
           0u,
           0u,
@@ -132,18 +132,18 @@ constexpr auto expected = std::array<float, case_count>{
       [](BufferUInt words, BufferFloat lengths, BufferFloat output,
          BufferUInt cursors) noexcept {
         const UInt index = dispatch_x();
-        svm_detail::Stack stack{SVM_STACK_SIZE};
-        svm_detail::stack_store_float(stack, 0u, 4.0f);
-        svm_detail::stack_store_float(stack, 1u, 3.0f);
+        shader_detail::Stack stack{SVM_STACK_SIZE};
+        shader_detail::stack_store_float(stack, 0u, 4.0f);
+        shader_detail::stack_store_float(stack, 1u, 3.0f);
         UInt cursor_offset = index * payload_word_count;
         const UInt begin = cursor_offset;
-        svm_detail::Cursor cursor{words, cursor_offset};
+        shader_detail::Cursor cursor{words, cursor_offset};
         auto state = shader_data(lengths.read(index));
-        svm_detail::node_light_falloff(cursor, stack, state);
+        shader_detail::node_light_falloff(cursor, stack, state);
         const auto output_offset =
             words.read(begin + 3u) & static_cast<std::uint32_t>(0xffu);
         output.write(index,
-                     svm_detail::stack_load_float(stack, output_offset));
+                     shader_detail::stack_load_float(stack, output_offset));
         cursors.write(index, cursor_offset - begin);
       }};
 }
@@ -292,16 +292,16 @@ template <typename... Args>
             2.0f, std::numeric_limits<float>::max(), index == 1u);
         auto state = shader_data(ray_length);
         const auto identity = make_float4x4(1.0f);
-        const device_svm::TransformState transforms{identity, identity, identity,
+        const shaders::TransformState transforms{identity, identity, identity,
                                                     identity};
-        const device_svm::PathState path_state{
-            device_svm::path_ray_visibility_camera, 0u};
+        const shaders::PathState path_state{
+            shaders::path_ray_visibility_camera, 0u};
         const psycles::test_support::DefaultCyclesSvmKernelGlobals
             kernel_globals;
-        device_svm::EvaluationResult result;
-        device_svm::eval_nodes(
+        shaders::EvaluationResult result;
+        shaders::eval_nodes(
             kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
-            device_svm::kernel_feature_node_emission, node_types_used,
+            shaders::kernel_feature_node_emission, node_types_used,
             transforms, state, path_state, result);
         output.write(index,
                      make_float4(state.closure_emission_background,
@@ -357,7 +357,7 @@ template <typename... Args>
          << status_buffer.copy_to(status.data()) << synchronize();
 
   const auto ended = static_cast<std::uint32_t>(
-      device_svm::EvaluationStatus::ended);
+      shaders::EvaluationStatus::ended);
   const auto valid =
       is_near(actual[0u].x, 4.0f) && is_near(actual[0u].y, 2.0f) &&
       is_near(actual[0u].z, 1.0f) && is_near(actual[0u].w, 4.0f) &&

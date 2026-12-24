@@ -10,7 +10,7 @@
 #include <limits>
 #include <string_view>
 
-namespace psycles_binding_oracle {
+namespace psycles::tools::binding_oracle {
 
 class Writer {
   std::ofstream stream;
@@ -117,4 +117,4 @@ void attributes(const Attributes &attributes) {
   out.finish();
 }
 
-} // namespace psycles_binding_oracle
+} // namespace psycles::tools::binding_oracle

@@ -17,7 +17,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 /* Exact compact images from unmodified Cycles 5.2.1. Only each shader jump
  * is relocated from its final global offsets to the local test image. */
@@ -58,13 +58,13 @@ inline constexpr std::uint32_t output_stride = 4u;
 inline constexpr std::uint32_t meta_stride = 6u;
 inline constexpr std::uint32_t scenario_count = 9u;
 
-[[nodiscard]] device_svm::TransformState identity_transform_state() noexcept {
+[[nodiscard]] shaders::TransformState identity_transform_state() noexcept {
   const auto identity = make_float4x4(1.0f);
   return {identity, identity, identity, identity};
 }
 
-[[nodiscard]] device_svm::ShaderData
-make_shader_data(device_svm::ClosurePool *closures,
+[[nodiscard]] shaders::ShaderData
+make_shader_data(shaders::ClosurePool *closures,
                  Expr<std::uint32_t> primitive_type) noexcept {
   const auto identity = make_float4x4(1.0f);
   return {make_float3(4.0f, -2.0f, 0.5f),
@@ -107,8 +107,8 @@ make_shader_data(device_svm::ClosurePool *closures,
 }
 
 template <std::size_t Capacity,
-          std::uint32_t NodeFeatureMask = device_svm::kernel_feature_node_bsdf,
-          std::uint32_t KernelFeatures = device_svm::kernel_feature_hair>
+          std::uint32_t NodeFeatureMask = shaders::kernel_feature_node_bsdf,
+          std::uint32_t KernelFeatures = shaders::kernel_feature_hair>
 [[nodiscard]] auto transition_kernel() {
   const auto used = node_types();
   return Kernel1D<Buffer<std::uint32_t>, Buffer<luisa::float4>,
@@ -116,15 +116,15 @@ template <std::size_t Capacity,
       [used](BufferUInt words, BufferFloat4 output, BufferUInt meta,
              UInt scenario) noexcept {
         psycles::test_support::DefaultCyclesSvmKernelGlobals kernel_globals;
-        device_svm::ClosurePool closures{Capacity};
+        shaders::ClosurePool closures{Capacity};
         const UInt primitive_type =
-            select(device_svm::primitive_triangle,
-                   device_svm::primitive_curve_thick, scenario == 2u);
+            select(shaders::primitive_triangle,
+                   shaders::primitive_curve_thick, scenario == 2u);
         auto shader_data = make_shader_data(&closures, primitive_type);
-        const device_svm::PathState path_state{
-            device_svm::path_ray_visibility_camera, 0u};
-        device_svm::EvaluationResult result;
-        device_svm::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE,
+        const shaders::PathState path_state{
+            shaders::path_ray_visibility_camera, 0u};
+        shaders::EvaluationResult result;
+        shaders::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE,
                                KernelFeatures, NodeFeatureMask, used,
                                identity_transform_state(), shader_data,
                                path_state, result);
@@ -243,11 +243,11 @@ template <std::size_t Capacity,
   constexpr auto transmission_type =
       static_cast<std::uint32_t>(CLOSURE_BSDF_HAIR_TRANSMISSION_ID);
   constexpr auto reflection_flags =
-      device_svm::shader_data_bsdf | device_svm::shader_data_bsdf_has_eval;
+      shaders::shader_data_bsdf | shaders::shader_data_bsdf_has_eval;
   constexpr auto transmission_flags =
-      reflection_flags | device_svm::shader_data_bsdf_has_transmission;
+      reflection_flags | shaders::shader_data_bsdf_has_transmission;
   constexpr auto ended =
-      static_cast<std::uint32_t>(device_svm::EvaluationStatus::ended);
+      static_cast<std::uint32_t>(shaders::EvaluationStatus::ended);
 
   auto valid = state(0u, 0u) == reflection_type && state(0u, 1u) == 1u &&
                state(0u, 2u) == 7u && state(0u, 3u) == reflection_flags &&

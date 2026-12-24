@@ -10,9 +10,9 @@
 
 namespace {
 using namespace luisa::compute;
-namespace svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 namespace closure = psycles::render::shaders::closure;
-constexpr auto diffuse_mask = svm::detail::ClosureTypeMask{1u} << closure::type_diffuse;
+constexpr auto diffuse_mask = shaders::detail::ClosureTypeMask{1u} << closure::type_diffuse;
 
 // This is a recording-time counter, not device instrumentation. The returned
 // frequency remains a dynamic object-buffer read, so constant folding cannot
@@ -62,25 +62,25 @@ Recording record(bool sample, bool explicit_capability, bool enabled,
       [&](BufferFloat frequencies, BufferFloat4 output) {
     DynamicGlobals default_globals{frequencies, result.service_calls};
     ExplicitGlobals explicit_globals{frequencies, result.service_calls, enabled};
-    const svm::KernelGlobals &kg = explicit_capability
-        ? static_cast<const svm::KernelGlobals &>(explicit_globals)
-        : static_cast<const svm::KernelGlobals &>(default_globals);
+    const shaders::KernelGlobals &kg = explicit_capability
+        ? static_cast<const shaders::KernelGlobals &>(explicit_globals)
+        : static_cast<const shaders::KernelGlobals &>(default_globals);
     const auto identity = make_float4x4(1.0f);
-    svm::ClosurePool pool{1u};
-    svm::ShaderData sd{
+    shaders::ClosurePool pool{1u};
+    shaders::ShaderData sd{
         make_float3(0.0f), make_float3(0.0f, 0.0f, 1.0f),
         make_float3(0.0f, 0.0f, 1.0f), make_float3(0.0f, 0.0f, 1.0f),
-        svm::primitive_triangle, 0u, 0u, 0u, 0u, 0.0f, 0.0f,
+        shaders::primitive_triangle, 0u, 0u, 0u, 0u, 0.0f, 0.0f,
         dispatch_x(), 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
         make_float3(1.0f, 0.0f, 0.0f), make_float3(0.0f, 1.0f, 0.0f),
         identity, identity, 0u, &pool};
-    svm::detail::diffuse_setup(sd, sd.N, make_float3(1.0f));
+    shaders::detail::diffuse_setup(sd, sd.N, make_float3(1.0f));
     if (sample) {
-      const auto value = svm::detail::bsdf_sample(
+      const auto value = shaders::detail::bsdf_sample(
           kg, sd, 0u, make_float3(0.125f, 0.5f, 0.75f), diffuse_mask);
       output.write(dispatch_x(), make_float4(value.value, value.pdf));
     } else {
-      const auto value = svm::detail::bsdf_eval(
+      const auto value = shaders::detail::bsdf_eval(
           kg, sd, 0u, make_float3(0.6f, 0.0f, 0.8f), diffuse_mask);
       output.write(dispatch_x(), make_float4(value.value, value.pdf));
     }

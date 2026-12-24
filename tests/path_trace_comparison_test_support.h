@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace psycles::test {
+namespace psycles::test_support {
 
 // A cross-scheduler trace is an intermediate-state diagnostic, not a second
 // film image. Legal fast-math normalization/intersection roundoff can be
@@ -38,4 +38,4 @@ inline constexpr auto scheduler_trace_tolerance = 1.0e-4f;
              std::max({1.0f, std::abs(expected), std::abs(actual)});
 }
 
-} // namespace psycles::test
+} // namespace psycles::test_support

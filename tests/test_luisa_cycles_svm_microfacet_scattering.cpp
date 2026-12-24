@@ -26,12 +26,12 @@ using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
 namespace detail = psycles::render::shaders::detail;
 namespace mapping = psycles::platform::sampling;
-namespace device_svm = psycles::render::shaders;
+namespace shaders = psycles::render::shaders;
 
 inline constexpr std::uint32_t output_count = 48u;
 inline constexpr std::uint32_t label_count = 15u;
 
-[[nodiscard]] device_svm::FresnelGeneralizedSchlick empty_fresnel() noexcept {
+[[nodiscard]] shaders::FresnelGeneralizedSchlick empty_fresnel() noexcept {
   return {.thin_film = {.thickness = 0.0f, .ior = 1.0f},
           .reflection_tint = make_float3(0.0f),
           .transmission_tint = make_float3(0.0f),
@@ -88,7 +88,7 @@ public:
           labels.write(label_index, sample.label);
         };
 
-        const device_svm::MicrofacetClosure ggx{
+        const shaders::MicrofacetClosure ggx{
             .common = {.weight = make_float3(1.0f),
                        .type = closure::type_microfacet_ggx,
                        .sample_weight = 1.0f,
@@ -98,7 +98,7 @@ public:
                       .ior = 1.45f,
                       .energy_scale = 1.17f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::none),
+                          shaders::MicrofacetFresnel::none),
                       .T = basis.tangent},
             .generalized_schlick = empty_fresnel()};
         const auto ggx_sample = detail::bsdf_microfacet_ggx_sample(
@@ -109,7 +109,7 @@ public:
             kernel_globals, ggx, incoming, direct);
         output.write(3u, make_float4(ggx_eval.value, ggx_eval.pdf));
 
-        const device_svm::MicrofacetClosure beckmann{
+        const shaders::MicrofacetClosure beckmann{
             .common = {.weight = make_float3(1.0f),
                        .type = closure::type_microfacet_beckmann,
                        .sample_weight = 1.0f,
@@ -119,7 +119,7 @@ public:
                       .ior = 1.45f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::none),
+                          shaders::MicrofacetFresnel::none),
                       .T = basis.tangent},
             .generalized_schlick = empty_fresnel()};
         const auto beckmann_sample = detail::bsdf_microfacet_beckmann_sample(
@@ -131,7 +131,7 @@ public:
         output.write(7u,
                      make_float4(beckmann_eval.value, beckmann_eval.pdf));
 
-        const device_svm::MicrofacetClosure glass{
+        const shaders::MicrofacetClosure glass{
             .common = {.weight = make_float3(1.0f),
                        .type = closure::type_microfacet_ggx_glass,
                        .sample_weight = 1.0f,
@@ -141,7 +141,7 @@ public:
                       .ior = 1.45f,
                       .energy_scale = 1.09f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::dielectric),
+                          shaders::MicrofacetFresnel::dielectric),
                       .T = make_float3(0.0f)},
             .generalized_schlick = empty_fresnel()};
         const auto glass_reflection = detail::bsdf_microfacet_ggx_sample(
@@ -157,7 +157,7 @@ public:
         output.write(14u,
                      make_float4(glass_eval.value, glass_eval.pdf));
 
-        const device_svm::MicrofacetConductorClosure conductor{
+        const shaders::MicrofacetConductorClosure conductor{
             .common = {.weight = make_float3(1.0f),
                        .type = closure::type_microfacet_ggx,
                        .sample_weight = 1.0f,
@@ -167,7 +167,7 @@ public:
                       .ior = 1.45f,
                       .energy_scale = 1.11f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::conductor),
+                          shaders::MicrofacetFresnel::conductor),
                       .T = basis.tangent},
             .conductor = {
                 .thin_film = {.thickness = 0.0f, .ior = 1.4f},
@@ -182,7 +182,7 @@ public:
         output.write(18u,
                      make_float4(conductor_eval.value, conductor_eval.pdf));
 
-        const device_svm::MicrofacetF82TintClosure f82{
+        const shaders::MicrofacetF82TintClosure f82{
             .common = {.weight = make_float3(1.0f),
                        .type = closure::type_microfacet_ggx,
                        .sample_weight = 1.0f,
@@ -192,7 +192,7 @@ public:
                       .ior = 1.45f,
                       .energy_scale = 1.07f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::f82_tint),
+                          shaders::MicrofacetFresnel::f82_tint),
                       .T = basis.tangent},
             .f82_tint = {
                 .thin_film = {.thickness = 0.0f, .ior = 1.3f},
@@ -206,7 +206,7 @@ public:
             kernel_globals, f82, incoming, direct);
         output.write(22u, make_float4(f82_eval.value, f82_eval.pdf));
 
-        const device_svm::MicrofacetClosure generalized{
+        const shaders::MicrofacetClosure generalized{
             .common = {.weight = make_float3(1.0f),
                        .type = closure::type_microfacet_ggx_glass,
                        .sample_weight = 1.0f,
@@ -216,7 +216,7 @@ public:
                       .ior = 1.5f,
                       .energy_scale = 1.06f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::generalized_schlick),
+                          shaders::MicrofacetFresnel::generalized_schlick),
                       .T = make_float3(0.0f)},
             .generalized_schlick = {
                 .thin_film = {.thickness = 0.0f, .ior = 1.4f},
@@ -236,7 +236,7 @@ public:
                 make_float3(0.41f, 0.62f, 0.90f));
         record_sample(26u, 7u, generalized_refraction);
 
-        const device_svm::MicrofacetClosure thin_singular{
+        const shaders::MicrofacetClosure thin_singular{
             .common = {.weight = make_float3(1.0f),
                        .type = closure::type_thin_glass_transmission,
                        .sample_weight = 1.0f,
@@ -246,7 +246,7 @@ public:
                       .ior = 1.0f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::none),
+                          shaders::MicrofacetFresnel::none),
                       .T = make_float3(0.0f)},
             .generalized_schlick = empty_fresnel()};
         const auto thin_singular_sample =
@@ -259,14 +259,14 @@ public:
                                       thin_singular_sample.sampled_roughness.x));
         labels.write(8u, thin_singular_sample.label);
 
-        const device_svm::MicrofacetClosure thin_rough{
+        const shaders::MicrofacetClosure thin_rough{
             .common = thin_singular.common,
             .param = {.alpha_x = 0.18f,
                       .alpha_y = 0.18f,
                       .ior = 1.0f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::none),
+                          shaders::MicrofacetFresnel::none),
                       .T = make_float3(0.0f)},
             .generalized_schlick = empty_fresnel()};
         const auto thin_rough_sample =
@@ -283,7 +283,7 @@ public:
         // As in surface recording, a compact slot cannot carry a tangent.
         // Use the second recording pass to check the wide layout as well.
         const bool compact = !may_have_thin_film;
-        device_svm::ClosurePool pool{
+        shaders::ClosurePool pool{
             1u, {.may_have_thin_film = may_have_thin_film,
                  .may_have_anisotropic_microfacet = !compact,
                  .compact_64b_slots = compact}};
@@ -330,7 +330,7 @@ public:
                      make_float4(generalized_transmission_eval.value,
                                  generalized_transmission_eval.pdf));
 
-        const device_svm::MicrofacetClosure beckmann_refraction{
+        const shaders::MicrofacetClosure beckmann_refraction{
             .common = {.weight = make_float3(1.0f),
                        .type = closure::type_microfacet_beckmann_refraction,
                        .sample_weight = 1.0f,
@@ -340,7 +340,7 @@ public:
                       .ior = 1.33f,
                       .energy_scale = 1.0f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::none),
+                          shaders::MicrofacetFresnel::none),
                       .T = basis.tangent},
             .generalized_schlick = empty_fresnel()};
         const auto beckmann_refraction_sample =
@@ -356,14 +356,14 @@ public:
                      make_float4(beckmann_refraction_eval.value,
                                  beckmann_refraction_eval.pdf));
 
-        const device_svm::MicrofacetClosure singular{
+        const shaders::MicrofacetClosure singular{
             .common = ggx.common,
             .param = {.alpha_x = 1.0e-6f,
                       .alpha_y = 1.0e-6f,
                       .ior = 1.45f,
                       .energy_scale = 1.17f,
                       .fresnel_type = static_cast<std::uint32_t>(
-                          device_svm::MicrofacetFresnel::none),
+                          shaders::MicrofacetFresnel::none),
                       .T = basis.tangent},
             .generalized_schlick = empty_fresnel()};
         const auto singular_sample = detail::bsdf_microfacet_ggx_sample(
@@ -381,7 +381,7 @@ public:
         const auto z = cast<float>(dispatch_id().x);
         const auto grazing = [&](float alpha_y, std::uint32_t slot) {
           const auto n = make_float3(0.0f, 0.0f, 1.0f);
-          const device_svm::MicrofacetClosure lobe{
+          const shaders::MicrofacetClosure lobe{
               .common = {.weight = make_float3(1.0f),
                          .type = closure::type_microfacet_ggx,
                          .sample_weight = 1.0f,
@@ -391,7 +391,7 @@ public:
                         .ior = 1.45f,
                         .energy_scale = 1.0f,
                         .fresnel_type = static_cast<std::uint32_t>(
-                            device_svm::MicrofacetFresnel::none),
+                            shaders::MicrofacetFresnel::none),
                         .T = make_float3(1.0f, 0.0f, 0.0f)},
               .generalized_schlick = empty_fresnel()};
           const auto eval = detail::bsdf_microfacet_ggx_eval(
@@ -581,7 +581,7 @@ inline constexpr std::uint32_t bench_label_stride = 2u;
           const Float swept_x = 0.04f + 0.86f * u;
           const Float swept_y =
               select(swept_x, 0.04f + 0.86f * v, (lane & 1u) != 0u);
-          const device_svm::MicrofacetClosure ggx{
+          const shaders::MicrofacetClosure ggx{
               .common = {.weight = make_float3(1.0f),
                          .type = closure::type_microfacet_ggx,
                          .sample_weight = 1.0f,
@@ -593,9 +593,9 @@ inline constexpr std::uint32_t bench_label_stride = 2u;
                             select(1.0f + 0.25f * u, 1.17f, is_reference),
                         .fresnel_type = select(
                             static_cast<std::uint32_t>(
-                                device_svm::MicrofacetFresnel::dielectric),
+                                shaders::MicrofacetFresnel::dielectric),
                             static_cast<std::uint32_t>(
-                                device_svm::MicrofacetFresnel::none),
+                                shaders::MicrofacetFresnel::none),
                             is_reference),
                         .T = basis.tangent},
               .generalized_schlick = empty_fresnel()};
@@ -606,7 +606,7 @@ inline constexpr std::uint32_t bench_label_stride = 2u;
           const auto ggx_albedo = detail::bsdf_microfacet_estimate_albedo(
               kernel_globals, ggx, incoming, true, false);
 
-          const device_svm::MicrofacetConductorClosure conductor{
+          const shaders::MicrofacetConductorClosure conductor{
               .common = {.weight = make_float3(1.0f),
                          .type = closure::type_microfacet_ggx,
                          .sample_weight = 1.0f,
@@ -617,7 +617,7 @@ inline constexpr std::uint32_t bench_label_stride = 2u;
                         .energy_scale =
                             select(1.0f + 0.20f * v, 1.11f, is_reference),
                         .fresnel_type = static_cast<std::uint32_t>(
-                            device_svm::MicrofacetFresnel::conductor),
+                            shaders::MicrofacetFresnel::conductor),
                         .T = basis.tangent},
               .conductor = {
                   .thin_film = {.thickness = 0.0f, .ior = 1.4f},
