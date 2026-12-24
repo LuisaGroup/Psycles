@@ -206,79 +206,6 @@ struct SteadyBudgetEstimate {
   return out;
 }
 
-struct SppmMemoryEstimateInput {
-  bool enabled{false};
-  std::uint32_t width{0u};
-  std::uint32_t height{0u};
-  std::uint64_t photons_per_iteration{0ull};
-  bool volume_enabled{false};
-  bool guiding_enabled{false};
-  bool want_surface_pass{false};
-  bool want_volume_pass{false};
-  std::uint64_t light_count{0ull};
-  std::uint64_t emissive_tri_count{0ull};
-  std::uint64_t caustics_caster_tri_count{0ull};
-  std::uint64_t caustics_caster_obj_count{0ull};
-};
-
-[[nodiscard]] constexpr std::uint64_t bit_ceil_u64(std::uint64_t v) noexcept {
-  if (v <= 1ull) {
-    return 1ull;
-  }
-  --v;
-  v |= v >> 1u;
-  v |= v >> 2u;
-  v |= v >> 4u;
-  v |= v >> 8u;
-  v |= v >> 16u;
-  v |= v >> 32u;
-  return v + 1ull;
-}
-
-/// Estimate transport/sppm photon maps, guiding, scan scratch and emitters.
-[[nodiscard]] constexpr std::uint64_t estimate_sppm_device_bytes(
-    const SppmMemoryEstimateInput &in) noexcept {
-  if (!in.enabled) {
-    return 0ull;
-  }
-  const std::uint64_t pixels =
-      static_cast<std::uint64_t>(in.width) * in.height;
-  const std::uint64_t photons = std::clamp<std::uint64_t>(
-      in.photons_per_iteration != 0ull ? in.photons_per_iteration : pixels,
-      1ull, 1ull << 30u);
-  const std::uint64_t cells = bit_ceil_u64(photons);
-
-  // Screen gather state + shared emit/CSR scratch + retry queues.
-  std::uint64_t bytes =
-      pixels * 12ull +
-      photons * 28ull +
-      cells * 4ull;
-  // Surface CSR photon map + optional surface caustic pass.
-  bytes += photons * 84ull + cells * 4ull +
-      (in.want_surface_pass ? pixels * 16ull : 0ull);
-  // Volume CSR photon map + optional volume caustic pass.
-  if (in.volume_enabled) {
-    bytes += photons * 68ull + cells * 4ull +
-        (in.want_volume_pass ? pixels * 16ull : 0ull);
-  }
-  // Caustics caster triangle cache (_caster_tri_cache: uint2 per caster tri).
-  bytes += in.caustics_caster_tri_count * 8ull +
-      in.caustics_caster_obj_count * 16ull;
-  // Photon guiding + GuidingDomainBuffers when enabled.
-  if (in.guiding_enabled) {
-    bytes += photons * 4ull * (in.volume_enabled ? 2ull : 1ull);
-    const std::uint64_t domain_scale =
-        (in.caustics_caster_tri_count / 1024ull) * 8ull +
-        (in.light_count + in.emissive_tri_count) * 64ull;
-    bytes += (4ull << 20u) + std::min<std::uint64_t>(24ull << 20u, domain_scale);
-  }
-  // Scan block sums + _lights/_light_meta.
-  bytes += ((photons + 255ull) / 256ull) * 16ull +
-      in.light_count * 64ull +
-      in.emissive_tri_count * 32ull;
-  return bytes;
-}
-
 struct WavefrontMemoryEstimateInput {
   bool enabled{false};
   std::uint32_t frame_capacity{0u};
@@ -385,9 +312,8 @@ struct StageDLedgerInputs {
   std::uint64_t session_misc_bytes{16ull << 20u};
   EnvironmentCdfMemory environment_cdf{};
 
-  // Exact Stage-D overrides filled right after prepare_film_buffers / SPPM.
+  // Optional film override after prepare_film_buffers.
   std::optional<std::uint64_t> measured_film_bytes{};
-  std::optional<std::uint64_t> measured_sppm_bytes{};
   // Only between VT layout and atlas allocation. Not part of live heap usage.
   std::uint64_t pending_vt_bytes{};
   // Persistent pass payloads, including reusable training and query scratch.
@@ -507,8 +433,7 @@ struct StageLifetimeLedger {
 
   l.stage_d_film_bytes =
       stage_d.measured_film_bytes.value_or(stage_d.film_bytes);
-  l.stage_d_sppm_bytes =
-      stage_d.measured_sppm_bytes.value_or(stage_d.sppm_bytes);
+  l.stage_d_sppm_bytes = stage_d.sppm_bytes;
   l.stage_d_pass_bytes = stage_d.pass_memory.retained;
   l.stage_d_wavefront_steady_bytes = stage_d.wavefront.steady_bytes;
   l.stage_d_session_misc_bytes = saturating_add_u64(

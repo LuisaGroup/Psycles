@@ -1,6 +1,7 @@
 #include <psycles/render/spectra/cache.h>
 #include <psycles/platform/recording.h>
 #include <psycles/platform/device_execution.h>
+#include "../integrators/transport/sppm/memory.h"
 #include "../integrators/transport/sppm/pass.h"
 #include <psycles/platform/cost_model.h>
 #include "../surfaces/filter_glossy.h"
@@ -917,41 +918,14 @@ void DeviceSession::initialize(const RenderSettings &settings,
         const auto steady = compute_steady_local_ceiling(telemetry);
         const std::uint64_t live_usage = telemetry.local_usage_bytes.value_or(0ull);
         std::uint64_t upcoming_sppm_bytes = 0ull;
-        if (!_sppm &&
-            settings.integrator.sppm.enabled) {
-            if (_scene->vram_plan.initialized &&
-                _scene->vram_plan.stage_d_inputs.sppm_bytes > 0ull) {
-                upcoming_sppm_bytes = _scene->vram_plan.stage_d_inputs.sppm_bytes;
-            } else {
-                const bool want_sppm_pass = std::any_of(
-                    settings.passes.begin(), settings.passes.end(),
-                    [](const auto &p) {
-                        return p.kind == scene::PassKind::sppm_caustic;
-                    });
-                const bool want_sppm_vol_pass = std::any_of(
-                    settings.passes.begin(), settings.passes.end(),
-                    [](const auto &p) {
-                        return p.kind == scene::PassKind::sppm_volume_caustic;
-                    });
-                upcoming_sppm_bytes = estimate_sppm_device_bytes(
-                    SppmMemoryEstimateInput{
-                        .enabled = true,
-                        .width = std::max(_window.width, 1u),
-                        .height = std::max(_window.height, 1u),
-                        .photons_per_iteration =
-                            settings.integrator.sppm.photons_per_iteration,
-                        .volume_enabled = settings.integrator.sppm.volume,
-                        .guiding_enabled = settings.integrator.sppm.guiding,
-                        .want_surface_pass = want_sppm_pass,
-                        .want_volume_pass = want_sppm_vol_pass,
-                        .light_count = _scene->vram_plan.stage_c_inputs.light_count,
-                        .emissive_tri_count = _scene->emissive_triangle_count,
-                        .caustics_caster_tri_count =
-                            _scene->caustics_caster_triangle_count,
-                        .caustics_caster_obj_count =
-                            _scene->caustics_caster_object_count,
-                    });
-            }
+        if (will_rebuild && signature.sppm.enabled) {
+            // A reset can change film extent, photons, guides or output passes
+            // independently of the settings used when compiling the scene.
+            const auto request = sppm::BufferRequest::for_scene(
+                *_scene, signature.sppm, signature.sppm_pixels,
+                signature.sppm_pass, signature.sppm_volume_pass);
+            upcoming_sppm_bytes = sppm::replacement_growth(
+                request, _sppm ? _sppm->storage_bytes() : 0u);
         }
         const RenderMemoryRequest memory_request{
             _scene->device, signature.integrator_config, static_cast<std::uint32_t>(count),

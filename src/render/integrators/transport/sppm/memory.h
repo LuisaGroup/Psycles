@@ -36,5 +36,13 @@ struct BufferRequest {
 
 [[nodiscard]] core::RenderMemoryPlan plan(const BufferRequest &request) noexcept;
 
+// initialize_executor drains the old map before allocating its replacement.
+// Existing payload is already in telemetry. Reserve only positive growth.
+[[nodiscard]] inline std::uint64_t replacement_growth(
+    const BufferRequest &request, std::uint64_t current) noexcept {
+    const auto required = plan(request).retained;
+    return required > current ? required - current : 0u;
+}
+
 } // namespace sppm
 } // namespace psycles::render::detail

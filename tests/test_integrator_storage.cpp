@@ -198,6 +198,11 @@ void check_sppm(Device &device) {
   const auto unguided = core_bytes(257u, 512u, 2u, 7u) + volume + 2u * 13u * 16u;
   const auto guided = unguided + request.caster_triangles * 8u + block_bytes + super_bytes;
   const auto both = check(guided + 2u * domain);
+  require(sppm::replacement_growth(request, 0u) == both.plan().current &&
+              sppm::replacement_growth(request, minimal.plan().current) ==
+                  both.plan().current - minimal.plan().current &&
+              !sppm::replacement_growth(request, both.plan().current),
+          "SPPM reset must charge the new domain relative to live storage");
   require(both.guiding[0] && both.guiding[1] && both.block_count == 257u &&
               both.super_count == 2u && both.volume_records->size() == 257u &&
               both.scan_block_sums.size() == 2u && both.volume_radiance->size() == 13u &&
@@ -205,6 +210,8 @@ void check_sppm(Device &device) {
           "SPPM volume, surface and dual-domain storage");
   request.surface_receivers = false;
   const auto volume_only = check(guided + domain);
+  require(!sppm::replacement_growth(request, both.plan().current),
+          "SPPM smaller replacement was charged twice");
   require(!volume_only.guiding[0] && volume_only.guiding[1], "SPPM volume-only guiding");
   request.config.guiding = false;
   const auto no_guide = check(unguided);

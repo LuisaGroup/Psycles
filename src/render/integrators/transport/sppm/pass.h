@@ -3,6 +3,7 @@
 #include <luisa/dsl/syntax.h>
 #include <luisa/runtime/buffer.h>
 #include <luisa/runtime/stream.h>
+#include <cstdint>
 #include <memory>
 
 namespace psycles::render {
@@ -22,6 +23,7 @@ class PathKernelExecutor;
 class SppmPass {
 public:
     virtual ~SppmPass() noexcept = default;
+    [[nodiscard]] virtual std::uint64_t storage_bytes() const noexcept = 0;
     [[nodiscard]] virtual const luisa::compute::Buffer<luisa::float4> *
     radiance(bool volume) const noexcept = 0;
     virtual void gather_volume(PathSampleContext &sample,

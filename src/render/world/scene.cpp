@@ -21,6 +21,7 @@
 #include "../schedule/memory/render_memory.h"
 #include <psycles/render/integrators/integrator.h>
 #include "../integrators/transport/integrator_limits.h"
+#include "../integrators/transport/sppm/memory.h"
 #include "../schedule/memory/vt/cache.h"
 #include "../schedule/memory/ooc/accel_cache.h"
 #include <psycles/render/shaders/nodes/color_nodes.h>
@@ -395,8 +396,6 @@ CompiledSceneDataResult compile_scene_data(
          (options.virtual_texture_cache.enabled && !options.virtual_texture_cache.gpu_cache_budget_bytes))
             ? planner_unknown_film_fallback_bytes : 0ull;
     std::uint64_t sppm_bytes = 0ull;
-    std::uint32_t film_w = 0u;
-    std::uint32_t film_h = 0u;
     bool want_sppm_pass = false;
     bool want_sppm_vol_pass = false;
     FrameResidency frame;
@@ -412,8 +411,6 @@ CompiledSceneDataResult compile_scene_data(
     };
     if (initial_render.full_extent.width && initial_render.full_extent.height) {
         const auto window = effective_window(initial_render);
-        film_w = window.width;
-        film_h = window.height;
         const auto &batch = options.batch_film;
         const auto plugin = IntegratorRegistry::instance().find(
             initial_render.integrator.integrator_config);
@@ -447,21 +444,19 @@ CompiledSceneDataResult compile_scene_data(
         want_sppm_vol_pass = std::any_of(
             initial_render.passes.begin(), initial_render.passes.end(),
             [](const auto &p) { return p.kind == scene::PassKind::sppm_volume_caustic; });
-        sppm_bytes = estimate_sppm_device_bytes(
-            SppmMemoryEstimateInput{
-                .enabled = sppm_enabled,
-                .width = window.width,
-                .height = window.height,
-                .photons_per_iteration = initial_render.integrator.sppm.photons_per_iteration,
-                .volume_enabled = initial_render.integrator.sppm.volume,
-                .guiding_enabled = initial_render.integrator.sppm.guiding,
-                .want_surface_pass = want_sppm_pass,
-                .want_volume_pass = want_sppm_vol_pass,
-                .light_count = snapshot.lights.size(),
-                .emissive_tri_count = estimated_emissive_tris,
-                .caustics_caster_tri_count = caustics_caster_tri_count,
-                .caustics_caster_obj_count = caustics_caster_obj_count,
-            });
+        if (sppm_enabled) {
+            // Until the object flags are uploaded, include a possible surface
+            // domain. Scene-owned caster and mesh-light tables are in Stage C.
+            sppm_bytes = sppm::plan({
+                .config = initial_render.integrator.sppm,
+                .pixels = film_pixels,
+                .surface_pass = want_sppm_pass,
+                .volume_pass = want_sppm_vol_pass,
+                .lights = snapshot.lights.size(),
+                .caster_triangles = caustics_caster_tri_count,
+                .surface_receivers = true,
+            }).retained;
+        }
     }
 
     const bool ooc_partition_expected =
@@ -745,23 +740,11 @@ CompiledSceneDataResult compile_scene_data(
                 data->light_tree_node_count;
         }
         data->vram_plan.stage_c_inputs.has_ambient_occlusion = data->has_ambient_occlusion;
-        if (sppm_enabled && film_w > 0u && film_h > 0u) {
-            data->vram_plan.stage_d_inputs.sppm_bytes = estimate_sppm_device_bytes(
-                SppmMemoryEstimateInput{
-                    .enabled = true,
-                    .width = film_w,
-                    .height = film_h,
-                    .photons_per_iteration =
-                        initial_render.integrator.sppm.photons_per_iteration,
-                    .volume_enabled = initial_render.integrator.sppm.volume,
-                    .guiding_enabled = initial_render.integrator.sppm.guiding,
-                    .want_surface_pass = want_sppm_pass,
-                    .want_volume_pass = want_sppm_vol_pass,
-                    .light_count = snapshot.lights.size(),
-                    .emissive_tri_count = data->emissive_triangle_count,
-                    .caustics_caster_tri_count = data->caustics_caster_triangle_count,
-                    .caustics_caster_obj_count = data->caustics_caster_object_count,
-                });
+        if (sppm_enabled && film_pixels) {
+            const auto request = sppm::BufferRequest::for_scene(
+                *data, initial_render.integrator.sppm, film_pixels,
+                want_sppm_pass, want_sppm_vol_pass);
+            data->vram_plan.stage_d_inputs.sppm_bytes = sppm::plan(request).retained;
         }
         data->vram_plan.initial_ledger = build_stage_lifetime_ledger(
             0ull, 0ull, 0ull, data->vram_plan.stage_c_inputs,

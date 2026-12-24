@@ -59,6 +59,9 @@ class CausticPhotonMap final : public SppmPass {
 public:
     CausticPhotonMap(const PathKernelConfig &path, const PathKernelExecutorConfig &options,
                      bool record_pass, bool record_volume);
+    [[nodiscard]] std::uint64_t storage_bytes() const noexcept override {
+        return _buffers.plan().current;
+    }
     [[nodiscard]] const Buffer<luisa::float4> *radiance(bool volume) const noexcept override {
         const auto &film = volume ? _buffers.volume_radiance : _buffers.radiance;
         return film ? &*film : nullptr;

@@ -10,6 +10,7 @@
 #include <psycles/platform/device_execution.h>
 #include <psycles/render/schedule/renderer.h>
 
+#include "../src/render/integrators/transport/sppm/memory.h"
 #include "../src/render/schedule/memory/geometry_residency_plan.h"
 #include "../src/render/sensors/film/optional_light_passes.h"
 #include "../src/render/sensors/film/sampling.h"
@@ -694,22 +695,16 @@ void test_historical_telemetry_replay() {
 
   // Replay 2: Caustic-rich island telemetry (SPPM + guiding + 17.74M caster tris).
   {
-    const auto sppm_bytes = bd::estimate_sppm_device_bytes(
-        bd::SppmMemoryEstimateInput{
-            .enabled = true,
-            .width = 4096u,
-            .height = 1716u,
-            .photons_per_iteration = 0u,
-            .volume_enabled = true,
-            .guiding_enabled = true,
-            .want_surface_pass = false,
-            .want_volume_pass = false,
-            .light_count = 2ull,
-            .emissive_tri_count = 16ull,
-            .caustics_caster_tri_count = 17'744'000ull,
-            .caustics_caster_obj_count = 400ull,
-        });
-    // Must include _caster_tri_cache (135.4 MiB) + GuidingDomain + CSR photons.
+    const auto sppm_bytes = bd::sppm::plan({
+        .config = {.enabled = true, .volume = true, .guiding = true},
+        .pixels = 4096ull * 1716ull,
+        .surface_pass = false,
+        .volume_pass = false,
+        .lights = 2u,
+        .caster_triangles = 17'744'000ull,
+        .surface_receivers = true,
+    }).retained;
+    // Must include the caster triangle cache (135.4 MiB) + GuidingDomain + CSR photons.
     require(sppm_bytes >= 1500ull * mib,
             "Replay 2 SPPM estimate missed caster tri cache / CSR tables");
 

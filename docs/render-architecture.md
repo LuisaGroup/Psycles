@@ -290,6 +290,21 @@ queue sizes must fit 32-bit indices before any allocation.
 [The storage test](../tests/test_integrator_storage.cpp) exercises fresh
 reservations, growth, retained storage and history rotation on a real device.
 
+[SPPM photon storage](../src/render/integrators/transport/sppm/buffers.h)
+uses the same visitors. The early estimate includes a possible surface
+guiding domain until object flags are known. After scene upload, use actual
+receiver, light and caster counts. Scene-owned light and caster records
+are already charged to Stage C. The pass owns its private triangle cache,
+per-domain photon records and guiding arrays, shared scratch, counters,
+retry lists and optional film planes.
+
+For a reset, recompute the photon layout from the new kernel signature.
+The executor releases the previous map and drains its stream before
+allocating the replacement. Budget the positive difference over live
+storage in this case. A reused map incurs no additional charge. Test
+the 64-triangle guiding threshold, partial scan blocks, both film planes,
+volume-only guiding and size changes in the storage suite.
+
 `schedule/memory/render_memory.cpp` performs host queries. Scene admission reserves
 the retained pass payload in the Stage D ledger. During the live OOC budget
 audit, pass growth is combined with upcoming SPPM and wavefront allocations.
