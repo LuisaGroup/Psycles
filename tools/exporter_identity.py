@@ -29,6 +29,7 @@ _SEMANTIC_SOURCES = (
     f"{_ADDON}/_export/manifest.py",
     f"{_ADDON}/_export/objects.py",
     f"{_ADDON}/_export/particle_hair.py",
+    f"{_ADDON}/_export/scene.py",
     f"{_ADDON}/_export/shader_nodes.py",
 )
 

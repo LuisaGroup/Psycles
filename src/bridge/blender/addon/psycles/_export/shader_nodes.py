@@ -10,7 +10,7 @@ import numpy as np
 
 from . import manifest
 
-_CYCLES_DEFAULT_SHADER_COUNT = 5
+CYCLES_DEFAULT_SHADER_COUNT = 5
 CYCLES_BACKGROUND_SHADER_INDEX = 3
 
 
@@ -206,7 +206,7 @@ def cycles_shader_indices(
 ) -> tuple[dict[int, int], dict[int, int]]:
     # Cycles inserts its five default shaders, then dependency-graph
     # lights and materials. Do not derive IDs from sorted JSON names.
-    next_index = _CYCLES_DEFAULT_SHADER_COUNT
+    next_index = CYCLES_DEFAULT_SHADER_COUNT
     light_indices: dict[int, int] = {}
     material_indices: dict[int, int] = {}
     for expected_type, indices in (

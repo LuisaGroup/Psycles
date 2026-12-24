@@ -30,7 +30,7 @@ import numpy as np
 _TOOLS = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(_TOOLS))
 sys.path.insert(0, str(_TOOLS.parent / "src/bridge/blender/addon"))
-from psycles._export import build_identity, hashing, manifest  # noqa: E402
+from psycles._export import hashing, manifest  # noqa: E402
 from blender_instance_stream import InstanceStream  # noqa: E402
 from blender_image_export import export_images as _export_images  # noqa: E402
 from blender_mesh_attributes import (  # noqa: E402
@@ -39,35 +39,17 @@ from blender_mesh_attributes import (  # noqa: E402
     extract_generic_mesh_attributes as _extract_generic_mesh_attributes,
     resolved_material_slots as _resolved_material_slots,
 )
-from psycles._export.objects import (  # noqa: E402
-    ParticleSourceRegistry as _ParticleSourceRegistry,
-    uses_light_linking as _cycles_object_uses_light_linking,
-)
 from psycles._export.geometry import (  # noqa: E402
-    extract_particle_hair_geometry,
-    object_has_particle_hair,
     uses_adaptive_subdivision,
     write_array,
     write_ndarray,
 )
-from psycles._export.instances import (  # noqa: E402
-    cycles_object_is_geometry,
-    extract_camera,
-    extract_geometry_instance,
-    extract_light,
-)
+from psycles._export.instances import extract_camera  # noqa: E402
 from psycles._export.particle_hair import (  # noqa: E402
     material_named_color_attributes as _material_named_color_attributes,
 )
-from psycles._export.shader_nodes import (  # noqa: E402
-    CYCLES_BACKGROUND_SHADER_INDEX,
-    cycles_shader_color_space,
-    cycles_shader_indices,
-    id_key,
-    material_uses_pointiness,
-    original_id,
-    serialize_shader_tree,
-)
+from psycles._export.scene import SceneExport  # noqa: E402
+from psycles._export.shader_nodes import material_uses_pointiness  # noqa: E402
 import exporter_identity  # noqa: E402
 
 
@@ -629,34 +611,10 @@ def _export_scene(
         )
 
     pointiness_cache: dict[int, bool] = {}
-    shader_color_space = cycles_shader_color_space()
-    rec709_to_rgb = tuple(
-        tuple(float(component) for component in row)
-        for row in shader_color_space["rec709_to_rgb"]
-    )
-    geometries: list[dict[str, Any]] = []
-    geometry_by_source: dict[tuple[Any, ...], int] = {}
-    curve_geometries: list[dict[str, Any]] = []
-    curve_geometry_by_source: dict[tuple[Any, ...], int] = {}
+    records = SceneExport(scene, bpy.context.view_layer, depsgraph, compile_scripts=True)
+    geometries = records.geometries
+    curve_geometries = records.curve_geometries
     instances: list[dict[str, Any]] | InstanceStream = []
-    lights: list[dict[str, Any]] = []
-    material_name = manifest.MaterialNames(bpy.data.materials)
-    light_shader_indices, material_shader_indices = (
-        cycles_shader_indices(depsgraph)
-    )
-    view_layer = bpy.context.view_layer
-    light_groups = {
-        group.name: index
-        for index, group in enumerate(view_layer.lightgroups)
-    }
-    cycles_object_index = 0
-    cycles_primitive_offset = 0
-    cycles_curve_offset = 0
-    cycles_curve_segment_offset = 0
-    curve_shape = str(scene.cycles_curves.shape)
-    curve_subdivisions = int(scene.cycles_curves.subdivisions)
-    particle_sources = _ParticleSourceRegistry(scene)
-    cycles_uses_light_linking = False
     required_geometry_attributes = _collect_required_geometry_attributes(
         bpy.data.materials
     )
@@ -671,54 +629,11 @@ def _export_scene(
         for object_instance in depsgraph.object_instances:
             obj = object_instance.object
             original = obj.original if obj.original is not None else obj
-            source_object_index: int | None = None
-            if cycles_object_is_geometry(object_instance):
-                source_object_index = cycles_object_index
-                cycles_object_index += 1
-                cycles_uses_light_linking = (
-                    cycles_uses_light_linking
-                    or _cycles_object_uses_light_linking(object_instance)
-                )
-            hair_object_index: int | None = None
-            if (
-                bool(object_instance.show_particles)
-                and object_has_particle_hair(original, depsgraph)
-            ):
-                hair_object_index = cycles_object_index
-                cycles_object_index += 1
-                cycles_uses_light_linking = (
-                    cycles_uses_light_linking
-                    or _cycles_object_uses_light_linking(object_instance)
-                )
-
+            source_object_index, hair_object_index = records.object_indices(object_instance, original)
             if original.hide_render:
                 continue
             if obj.type == "LIGHT":
-                if (
-                    not object_instance.show_self
-                    or source_object_index is None
-                ):
-                    continue
-                light_data = original_id(obj.data)
-                light_shader_index = light_shader_indices.get(
-                    id_key(light_data)
-                )
-                if light_shader_index is None:
-                    raise RuntimeError(
-                        "Cycles dependency graph did not expose the shader "
-                        f"identity for light data {light_data.name!r}"
-                    )
-                lights.append(
-                    extract_light(
-                        object_instance,
-                        view_layer,
-                        particle_source=particle_sources.capture(object_instance),
-                        cycles_object_index=source_object_index,
-                        light_groups=light_groups,
-                        shader_index=light_shader_index,
-                        compile_scripts=True,
-                    )
-                )
+                records.add_light(object_instance, source_object_index)
                 continue
             if obj.type == "CURVES":
                 if (
@@ -738,45 +653,25 @@ def _export_scene(
                     if obj.data is not None
                     else obj.as_pointer(),
                     material_slots,
-                    curve_shape,
-                    curve_subdivisions,
+                    records.curve_shape,
+                    records.curve_subdivisions,
                 )
-                curve_geometry_index = curve_geometry_by_source.get(curves_key)
+                curve_geometry_index = records.curve_indices.get(curves_key)
                 if curve_geometry_index is None:
                     curve_geometry = _curves_object_geometry(
                         obj,
                         depsgraph,
                         stream,
-                        curve_shape,
-                        curve_subdivisions,
-                        material_name,
+                        records.curve_shape,
+                        records.curve_subdivisions,
+                        records.material_name,
                     )
                     if curve_geometry is not None:
-                        curve_geometry["cycles_sync"] = {
-                            "curve_offset": cycles_curve_offset,
-                            "segment_offset": cycles_curve_segment_offset,
-                        }
-                        cycles_curve_offset += int(
-                            curve_geometry["curve_count"]
-                        )
-                        cycles_curve_segment_offset += int(
-                            curve_geometry["segment_count"]
-                        )
-                        curve_geometry_index = len(curve_geometries)
-                        curve_geometry_by_source[curves_key] = (
-                            curve_geometry_index
-                        )
-                        curve_geometries.append(curve_geometry)
+                        curve_geometry_index = records.add_curves(curves_key, curve_geometry)
                 if curve_geometry_index is not None:
                     instances.append(
-                        extract_geometry_instance(
-                            object_instance,
-                            "CURVE",
-                            curve_geometry_index,
-                            source_object_index,
-                            light_groups,
-                            particle_sources.capture(object_instance),
-                            view_layer,
+                        records.placement(
+                            object_instance, "CURVE", curve_geometry_index, source_object_index
                         )
                     )
                 continue
@@ -791,91 +686,32 @@ def _export_scene(
                 key = _geometry_cache_key(
                     obj, original, scene, object_instance.is_instance
                 )
-                geometry_index = geometry_by_source.get(key)
+                geometry_index = records.mesh_indices.get(key)
                 if geometry_index is None:
                     geometry_data = _geometry(
                         obj,
                         original,
                         depsgraph,
                         stream,
-                        rec709_to_rgb,
+                        records.rec709_to_rgb,
                         required_geometry_attributes,
                         required_uv_map_names,
-                        material_name,
+                        records.material_name,
                         pointiness_cache,
                     )
                     if geometry_data is not None:
-                        geometry_data["cycles_sync"] = {
-                            "primitive_offset": cycles_primitive_offset,
-                        }
-                        cycles_primitive_offset += int(
-                            geometry_data["triangle_count"]
-                        )
-                        geometry_index = len(geometries)
-                        geometry_by_source[key] = geometry_index
-                        geometries.append(geometry_data)
+                        geometry_index = records.add_mesh(key, geometry_data)
                 if geometry_index is not None:
                     instances.append(
-                        extract_geometry_instance(
-                            object_instance,
-                            "MESH",
-                            geometry_index,
-                            source_object_index,
-                            light_groups,
-                            particle_sources.capture(object_instance),
-                            view_layer,
+                        records.placement(
+                            object_instance, "MESH", geometry_index, source_object_index
                         )
                     )
 
             if hair_object_index is not None:
-                hair_key = (
-                    "particle_hair",
-                    original.as_pointer(),
-                    curve_shape,
-                    curve_subdivisions,
+                records.add_particle_hair(
+                    instances, object_instance, original, hair_object_index, stream
                 )
-                curve_geometry_index = curve_geometry_by_source.get(
-                    hair_key
-                )
-                if curve_geometry_index is None:
-                    curve_geometry = extract_particle_hair_geometry(
-                        original,
-                        depsgraph,
-                        stream,
-                        curve_shape,
-                        curve_subdivisions,
-                        material_name=material_name,
-                    )
-                    if curve_geometry is not None:
-                        curve_geometry["cycles_sync"] = {
-                            "curve_offset": cycles_curve_offset,
-                            "segment_offset": (
-                                cycles_curve_segment_offset
-                            ),
-                        }
-                        cycles_curve_offset += int(
-                            curve_geometry["curve_count"]
-                        )
-                        cycles_curve_segment_offset += int(
-                            curve_geometry["segment_count"]
-                        )
-                        curve_geometry_index = len(curve_geometries)
-                        curve_geometry_by_source[hair_key] = (
-                            curve_geometry_index
-                        )
-                        curve_geometries.append(curve_geometry)
-                if curve_geometry_index is not None:
-                    instances.append(
-                        extract_geometry_instance(
-                            object_instance,
-                            "CURVE",
-                            curve_geometry_index,
-                            hair_object_index,
-                            light_groups,
-                            particle_sources.capture(object_instance),
-                            view_layer,
-                        )
-                    )
 
         placements = instances.finish() if isinstance(instances, InstanceStream) else instances
 
@@ -980,293 +816,13 @@ def _export_scene(
                     f"file size {geometry_size}"
                 )
 
-    # The exported geometry records are the complete surface root set. A
-    # Blender material outside their slot image cannot be dereferenced by any
-    # exported instance; serializing its graph would make unrelated datablocks
-    # alter SVM size, diagnostics, and shader-cache identity.
-    used_material_names = {
-        name
-        for geometry in (*geometries, *curve_geometries)
-        for name in geometry["material_slots"]
-        if name is not None
-    }
-    materials = []
-    for material in sorted(bpy.data.materials, key=lambda item: item.name):
-        if material_name(material) not in used_material_names:
-            continue
-        cycles = getattr(material, "cycles", None)
-        shader_index = material_shader_indices.get(id_key(material))
-        mat_ps = getattr(material, "psycles", None)
-        materials.append(
-            {
-                "name": material_name(material),
-                "use_transparent_shadow": bool(
-                    getattr(material, "use_transparent_shadow", True)
-                ),
-                "use_bump_map_correction": bool(
-                    getattr(cycles, "use_bump_map_correction", True)
-                ),
-                "dispersion_abbe": (
-                    float(getattr(mat_ps, "dispersion_abbe", 0.0))
-                    if mat_ps is not None
-                    else 0.0
-                ),
-                "emission_sampling": str(
-                    getattr(cycles, "emission_sampling", "AUTO")
-                ),
-                "volume_sampling": str(
-                    getattr(
-                        cycles,
-                        "volume_sampling",
-                        "MULTIPLE_IMPORTANCE",
-                    )
-                ),
-                "volume_interpolation": str(
-                    getattr(cycles, "volume_interpolation", "LINEAR")
-                ),
-                "surface_render_method": getattr(
-                    material, "surface_render_method", None
-                ),
-                # Blender 4.1 moved this setting from the Cycles custom
-                # properties onto Material itself. Keep the older location
-                # as a compatibility fallback for supported Blender builds.
-                "displacement_method": str(
-                    getattr(
-                        material,
-                        "displacement_method",
-                        getattr(cycles, "displacement_method", "BUMP"),
-                    )
-                ),
-                "cycles_sync": (
-                    {
-                        "shader_index": shader_index,
-                        "pass_id": int(material.pass_index),
-                    }
-                    if shader_index is not None
-                    else None
-                ),
-                "node_tree": (
-                    serialize_shader_tree(material.node_tree, compile_scripts=True)
-                    if material.use_nodes and material.node_tree
-                    else None
-                ),
-            }
-        )
-
-    camera_data = extract_camera(scene, depsgraph, source_camera)
-
-    pixel_filter_type = str(scene.cycles.pixel_filter_type)
-    # Cycles hard-codes a one-pixel support for BOX and does not synchronize
-    # the UI filter_width property in that mode. Export the effective render
-    # contract rather than a dormant property value.
-    filter_width = (
-        1.0
-        if pixel_filter_type == "BOX"
-        else float(scene.cycles.filter_width)
+    payload = records.document(
+        camera_data=extract_camera(scene, depsgraph, source_camera),
+        instances=placements,
+        binary_instances=binary_instances,
     )
-
-    payload = {
-        "schema": "psycles.blender-scene.v3" if binary_instances else "psycles.blender-scene.v2",
-        "cycles_sync": {
-            "object_count": cycles_object_index + (
-                1 if scene.world is not None else 0
-            ),
-            "uses_light_linking": cycles_uses_light_linking,
-        },
-        "source": bpy.data.filepath,
-        "blender": bpy.app.version_string,
-        "blender_build": build_identity.current(bpy.app),
-        "exporter": _EXPORTER_IDENTITY,
-        "frame": scene.frame_current,
-        "camera": camera_data,
-        "render": {
-            "width": scene.render.resolution_x,
-            "height": scene.render.resolution_y,
-            "percentage": scene.render.resolution_percentage,
-            "transparent": scene.render.film_transparent,
-            "pixel_filter_type": pixel_filter_type,
-            "filter_width": filter_width,
-            "pass_alpha_threshold": float(
-                view_layer.pass_alpha_threshold
-            ),
-            "color_management": {
-                "display_device": scene.display_settings.display_device,
-                "view_transform": scene.view_settings.view_transform,
-                "look": scene.view_settings.look,
-                "exposure": float(scene.view_settings.exposure),
-                "gamma": float(scene.view_settings.gamma),
-                "use_curve_mapping": bool(
-                    scene.view_settings.use_curve_mapping
-                ),
-                "sequencer_color_space": (
-                    scene.sequencer_colorspace_settings.name
-                ),
-                "shader_transforms": shader_color_space,
-            },
-            "cycles": manifest.cycles_settings(scene),
-            "psycles": {
-                "spectrum_model": (
-                    str(
-                        getattr(
-                            getattr(scene, "psycles", None),
-                            "spectrum_model",
-                            "SRGB",
-                        )
-                    ).lower()
-                ),
-                "sampler_model": (
-                    str(
-                        getattr(
-                            getattr(scene, "psycles", None),
-                            "sampler_model",
-                            "TABULATED_SOBOL",
-                        )
-                    ).lower()
-                ),
-                "caustics_method": (
-                    str(
-                        getattr(
-                            getattr(scene, "psycles", None),
-                            "caustics_method",
-                            "NONE",
-                        )
-                    ).lower()
-                ),
-                "sms_unbiased": bool(
-                    getattr(
-                        getattr(scene, "psycles", None),
-                        "sms_unbiased",
-                        True,
-                    )
-                ),
-                "sms_max_trials": int(
-                    getattr(
-                        getattr(scene, "psycles", None),
-                        "sms_max_trials",
-                        16,
-                    )
-                ),
-            },
-        },
-        "geometries": geometries,
-        "curve_geometries": curve_geometries,
-        "instances": placements,
-        "materials": materials,
-        "lights": lights,
-        "world": (
-            {
-                "name": scene.world.name,
-                "color": list(scene.world.color),
-                "sampling_method": str(
-                    getattr(
-                        getattr(scene.world, "cycles", None),
-                        "sampling_method",
-                        "AUTOMATIC",
-                    )
-                ),
-                "volume_sampling": str(
-                    getattr(
-                        getattr(scene.world, "cycles", None),
-                        "volume_sampling",
-                        "MULTIPLE_IMPORTANCE",
-                    )
-                ),
-                "volume_interpolation": str(
-                    getattr(
-                        getattr(scene.world, "cycles", None),
-                        "volume_interpolation",
-                        "LINEAR",
-                    )
-                ),
-                "sample_map_resolution": int(
-                    getattr(
-                        getattr(scene.world, "cycles", None),
-                        "sample_map_resolution",
-                        1024,
-                    )
-                ),
-                "max_bounces": int(
-                    getattr(scene.world.cycles, "max_bounces", 1024)
-                ),
-                "use_shadows": bool(
-                    getattr(scene.world.cycles, "use_shadows", True)
-                ),
-                "visibility": {
-                    "camera": bool(
-                        getattr(
-                            scene.world.cycles_visibility,
-                            "camera",
-                            True,
-                        )
-                    ),
-                    "diffuse": bool(
-                        getattr(
-                            scene.world.cycles_visibility,
-                            "diffuse",
-                            True,
-                        )
-                    ),
-                    "glossy": bool(
-                        getattr(
-                            scene.world.cycles_visibility,
-                            "glossy",
-                            True,
-                        )
-                    ),
-                    "transmission": bool(
-                        getattr(
-                            scene.world.cycles_visibility,
-                            "transmission",
-                            True,
-                        )
-                    ),
-                    "shadow": bool(
-                        getattr(
-                            scene.world.cycles_visibility,
-                            "shadow",
-                            True,
-                        )
-                    ),
-                    "volume_scatter": bool(
-                        getattr(
-                            scene.world.cycles_visibility,
-                            "scatter",
-                            True,
-                        )
-                    ),
-                },
-                "cycles_sync": {
-                    "shader_index": CYCLES_BACKGROUND_SHADER_INDEX,
-                    "pass_id": 0,
-                    # BlenderSync creates the background-light object after
-                    # dependency-graph geometry and analytic lights.
-                    "object_index": cycles_object_index,
-                    "light_group": light_groups.get(
-                        str(getattr(scene.world, "lightgroup", "")),
-                        -1,
-                    ),
-                },
-                "node_tree": (
-                    serialize_shader_tree(scene.world.node_tree, world=True, compile_scripts=True)
-                    if scene.world.use_nodes
-                    else None
-                ),
-            }
-            if scene.world
-            else None
-        ),
-        # World shader resources are generated by Psycles/Luisa. The exporter
-        # must never call Cycles to bake a world texture.
-        "world_environment": None,
-        "node_groups": [
-            serialize_shader_tree(group, compile_scripts=True)
-            for group in sorted(
-                bpy.data.node_groups, key=lambda item: item.name
-            )
-            if group.bl_idname == "ShaderNodeTree"
-        ],
-        "images": _export_images(output),
-    }
+    payload["exporter"] = _EXPORTER_IDENTITY
+    payload["images"] = _export_images(output)
     (output / "scene.json").write_text(
         json.dumps(payload, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
@@ -1275,7 +831,7 @@ def _export_scene(
         f"Exported {len(geometries)} meshes, "
         f"{len(curve_geometries)} curve geometries, "
         f"{len(instances)} "
-        f"instances, {len(materials)} materials, "
+        f"instances, {len(payload['materials'])} materials, "
         f"{len(payload['images'])} images to {output}"
     )
 

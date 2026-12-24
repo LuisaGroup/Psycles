@@ -295,6 +295,12 @@ def _main() -> None:
         bpy.context.evaluated_depsgraph_get(), scene=scene
     )
     interactive = json.loads(memory)
+    for field in ("materials", "world", "cycles_sync"):
+        if interactive[field] != payload[field]:
+            raise AssertionError(f"In-memory and offline {field} records differ")
+    for field in ("color_management", "pixel_filter_type", "filter_width", "psycles"):
+        if interactive["render"][field] != payload["render"][field]:
+            raise AssertionError(f"In-memory and offline render settings differ at {field}")
     lights = payload["lights"]
     memory_lights = {light["name"]: light for light in interactive["lights"]}
     if set(memory_lights) != {light["name"] for light in lights}:
