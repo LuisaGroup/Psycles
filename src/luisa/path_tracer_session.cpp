@@ -9,6 +9,7 @@
 #include "nee_ris_tile_table.h"
 #include "virtual_texture_cache.h"
 #include "ooc_accel_cache.h"
+#include "residency/geometry_replay.h"
 #include "ooc_instance_partition_cache.h"
 
 #include <luisa/core/logging.h>
@@ -1647,10 +1648,15 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
     }
     apply_sample_response(true, false);
   }
+  // A custom traversal can use Coro without registering miss replay. Its
+  // eager bindings must remain valid for every batch of the session.
+  const bool can_replay_geometry = !_custom_integrator_runner &&
+      _options.ooc_accel_cache.enabled && supports_geometry_replay(
+          _options.scheduler, _integrator ? _integrator->capabilities() : IntegratorCapabilities{});
   auto pending = std::span{batches};
   bool stream_synced = false;
   while (!pending.empty()) {
-    if (_scene && _scene->ooc_accel_cache &&
+    if (can_replay_geometry && _scene && _scene->ooc_accel_cache &&
         _scene->ooc_accel_cache->has_ooc_geometries() &&
         !execution_policy(_scene->device).is_cpu()) {
       const auto &ooc_stats = _scene->ooc_accel_cache->stats();

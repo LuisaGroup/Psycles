@@ -17,6 +17,7 @@
 #include "detail/vram_residency_planner.h"
 #include "detail/virtual_texture_residency.h"
 #include "ooc_accel_cache.h"
+#include "residency/geometry_replay.h"
 #include "path_tracer_internal.h"
 
 #include <luisa/luisa-compute.h>
@@ -514,6 +515,14 @@ void test_vt_budget_overrides() {
 }
 
 void test_pass_budget() {
+  using Scheduler = b::LuisaPathScheduler;
+  constexpr b::IntegratorCapabilities resident{.uses_cycles_stage_partition = false};
+  static_assert(bd::supports_geometry_replay(Scheduler::wavefront, {}));
+  static_assert(bd::supports_geometry_replay(Scheduler::wavefront_staged, {}));
+  static_assert(!bd::supports_geometry_replay(Scheduler::wavefront_graph, {}));
+  static_assert(!bd::supports_geometry_replay(Scheduler::megakernel, {}));
+  static_assert(!bd::supports_geometry_replay(Scheduler::wavefront, resident));
+  static_assert(!bd::supports_geometry_replay(Scheduler::wavefront_staged, resident));
   constexpr std::uint64_t bytes = 27ull << 20u;
   const auto base = bd::build_stage_lifetime_ledger(0, 0, 0, {}, {});
   const auto with_pass = bd::build_stage_lifetime_ledger(

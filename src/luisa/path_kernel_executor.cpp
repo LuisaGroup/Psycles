@@ -15,6 +15,7 @@
 #include "scheduler/scheduler_tiling.h"
 #include "scheduler/wavefront_config.h"
 #include "ooc_accel_cache.h"
+#include "residency/geometry_replay.h"
 #include "ooc_instance_partition_cache.h"
 #include "virtual_texture_cache.h"
 #include "virtual_texture_cache_profile.h"
@@ -897,7 +898,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
         path.scene->virtual_texture_cache &&
         path.scene->virtual_texture_cache->has_virtual_images();
     const bool ooc_supported_scheduler =
-        vt_supported_scheduler && caps.uses_cycles_stage_partition;
+        supports_geometry_replay(config.scheduler, caps);
     const bool ooc_active =
         ooc_supported_scheduler && path.enable_ooc_accel_cache &&
         path.scene && path.scene->ooc_accel_cache &&

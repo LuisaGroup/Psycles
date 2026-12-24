@@ -15,6 +15,7 @@
 #include "detail/vt_clear_dispatch.h"
 #include "path_tracer_volume_majorant_scene.h"
 #include "ooc_accel_cache.h"
+#include "residency/geometry_replay.h"
 #include "virtual_texture_cache.h"
 #include "virtual_texture_preflight.h"
 #include <luisa/runtime/rhi/device_memory_info.h>
@@ -989,9 +990,9 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
         upcoming.request(0u, upcoming_wf_bytes);
         upcoming.request(0u, upcoming_sppm_bytes);
         const bool can_replay_geometry = _options.ooc_accel_cache.enabled &&
-            (_options.scheduler == LuisaPathScheduler::wavefront ||
-             _options.scheduler == LuisaPathScheduler::wavefront_staged) &&
-            (!_integrator || _integrator->capabilities().uses_cycles_stage_partition);
+            (will_rebuild || !_custom_integrator_runner) &&
+            supports_geometry_replay(_options.scheduler,
+                _integrator ? _integrator->capabilities() : IntegratorCapabilities{});
         const std::uint64_t upcoming_delta = saturating_add_u64(
             upcoming_environment.resident,
             std::max(upcoming_environment.temporary, upcoming.additional));
