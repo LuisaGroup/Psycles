@@ -10,8 +10,20 @@ endif()
 option(PSYCLES_ENABLE_BLENDER_IMPORT "Build Blender scene JSON import and its CLI"
     ${_psycles_import_default})
 
+# Compile normalized graph conversion once. The dedicated archive has no
+# JSON or device edge even if the Blender bridge is also built. Keep these
+# symbols in the legacy Blender binary for existing consumers.
+add_library(psycles_cycles_graph_objects OBJECT ${PSYCLES_CYCLES_GRAPH_SOURCES})
+target_link_libraries(psycles_cycles_graph_objects PRIVATE Psycles::contract)
+set_target_properties(psycles_cycles_graph_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_library(psycles_cycles_graph STATIC $<TARGET_OBJECTS:psycles_cycles_graph_objects>)
+target_link_libraries(psycles_cycles_graph PUBLIC Psycles::contract)
+add_library(Psycles::bridge_cycles ALIAS psycles_cycles_graph)
+add_library(Psycles::cycles_graph ALIAS psycles_cycles_graph)
+
 if(PSYCLES_ENABLE_BLENDER_IMPORT)
     add_library(psycles_frontend_blender
+        $<TARGET_OBJECTS:psycles_cycles_graph_objects>
         ${PSYCLES_FRONTEND_BLENDER_SOURCES})
     add_library(Psycles::bridge_blender_import ALIAS psycles_frontend_blender)
     add_library(Psycles::frontend_blender ALIAS psycles_frontend_blender)
@@ -40,14 +52,6 @@ if(PSYCLES_ENABLE_BLENDER_IMPORT)
         endif()
         target_link_libraries(psycles_frontend_blender PRIVATE yyjson::yyjson)
     endif()
-    add_library(Psycles::bridge_cycles ALIAS psycles_frontend_blender)
-    add_library(Psycles::cycles_graph ALIAS psycles_frontend_blender)
-else()
-    if(PSYCLES_BUILD_BLENDER_PLUGIN AND PSYCLES_ENABLE_LUISA)
-        message(FATAL_ERROR "PSYCLES_BUILD_BLENDER_PLUGIN requires PSYCLES_ENABLE_BLENDER_IMPORT.")
-    endif()
-    add_library(psycles_cycles_graph STATIC ${PSYCLES_CYCLES_GRAPH_SOURCES})
-    target_link_libraries(psycles_cycles_graph PUBLIC Psycles::contract)
-    add_library(Psycles::bridge_cycles ALIAS psycles_cycles_graph)
-    add_library(Psycles::cycles_graph ALIAS psycles_cycles_graph)
+elseif(PSYCLES_BUILD_BLENDER_PLUGIN AND PSYCLES_ENABLE_LUISA)
+    message(FATAL_ERROR "PSYCLES_BUILD_BLENDER_PLUGIN requires PSYCLES_ENABLE_BLENDER_IMPORT.")
 endif()

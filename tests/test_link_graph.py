@@ -46,9 +46,12 @@ def check(build, config, engine, headless):
     compiler = scene | {"psycles_compiler", "psycles_compiler_objects", "psycles_io_objects"}
     verify("psycles_scene_link_tests", scene, scene)
     verify("psycles_cycles_svm_compiler_color_tests", compiler, compiler)
+    shared = (compiler - {"psycles_compiler", "psycles_scene"}) | {
+        "psycles_sampling_objects", "psycles_contract"}
+    graph = {"psycles_cycles_graph", "psycles_cycles_graph_objects"}
+    verify("psycles_shader_frontends_tests", graph, shared | graph)
+    verify("psycles_tests", graph | {"psycles_contract"}, shared | graph)
     if engine:
-        shared = (compiler - {"psycles_compiler", "psycles_scene"}) | {
-            "psycles_sampling_objects", "psycles_contract"}
         device = {"psycles_device_svm_objects", "psycles_volume_objects", "psycles_light_objects"}
         for name in sorted(device):
             verify(name, {"psycles_contract"}, shared, True)
@@ -62,7 +65,7 @@ def check(build, config, engine, headless):
         verify("psycles_engine", categories | {"psycles_contract", "psycles_luisa"}, runtime, True)
         verify("psycles_capi", {"psycles_engine"}, runtime | {"psycles_engine"}, True)
         if headless:
-            compat = {"psycles_engine", "psycles_cycles_graph"}
+            compat = {"psycles_engine"} | graph
             verify("psycles_runtime_link_tests", compat, runtime | compat, True)
     elif {"psycles_luisa", "psycles_engine", "psycles_capi"} & by_name.keys():
         raise ValueError("Device targets in a host-only configuration")

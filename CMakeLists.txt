@@ -13,7 +13,7 @@ option(PSYCLES_BUILD_EXAMPLES "Build Psycles executable examples" ON)
 option(PSYCLES_BUILD_BLENDER_PLUGIN
     "Build Psycles native Blender plugin bridge shared library" ON)
 option(PSYCLES_ENABLE_USD
-    "Build Psycles USD/Hydra frontend (Psycles::frontend_usd)" ON)
+    "Build Psycles USD/Hydra frontend (Psycles::bridge_usd_import)" ON)
 option(PSYCLES_ENABLE_OPENIMAGEIO
     "Use OpenImageIO for Cycles-compatible multilayer OpenEXR output" ON)
 option(PSYCLES_ENABLE_LUISA "Build the LuisaCompute DSL interface when available" ON)
@@ -168,7 +168,7 @@ if(WIN32)
 endif()
 if(PSYCLES_BUILD_EXAMPLES)
     add_executable(psycles_pbrt_inspect examples/render_pbrt_scene.cpp)
-    target_link_libraries(psycles_pbrt_inspect PRIVATE Psycles::frontend_pbrt)
+    target_link_libraries(psycles_pbrt_inspect PRIVATE Psycles::bridge_pbrt)
     set_target_properties(psycles_pbrt_inspect PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endif()
@@ -180,7 +180,7 @@ if(PSYCLES_BUILD_TESTS)
     add_test(NAME psycles.linear_light COMMAND psycles_linear_light_tests
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_linear_light.ocio")
     add_executable(psycles_frontend_pbrt_tests tests/test_frontend_pbrt.cpp)
-    target_link_libraries(psycles_frontend_pbrt_tests PRIVATE Psycles::frontend_pbrt)
+    target_link_libraries(psycles_frontend_pbrt_tests PRIVATE Psycles::bridge_pbrt)
     set_target_properties(psycles_frontend_pbrt_tests PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME frontend_pbrt COMMAND psycles_frontend_pbrt_tests
@@ -191,7 +191,7 @@ if(PSYCLES_BUILD_TESTS)
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME scattering_models COMMAND psycles_scattering_tests)
     add_executable(psycles_pbrt_material_tests tests/test_pbrt_materials.cpp)
-    target_link_libraries(psycles_pbrt_material_tests PRIVATE Psycles::frontend_pbrt)
+    target_link_libraries(psycles_pbrt_material_tests PRIVATE Psycles::bridge_pbrt)
     set_target_properties(psycles_pbrt_material_tests PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME frontend_pbrt_materials COMMAND psycles_pbrt_material_tests
@@ -241,7 +241,7 @@ if(WIN32)
 endif()
 if(PSYCLES_BUILD_TESTS)
     add_executable(psycles_frontend_sms_tests tests/test_frontend_sms.cpp)
-    target_link_libraries(psycles_frontend_sms_tests PRIVATE Psycles::frontend_sms)
+    target_link_libraries(psycles_frontend_sms_tests PRIVATE Psycles::bridge_sms)
     set_target_properties(psycles_frontend_sms_tests PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME frontend_sms COMMAND psycles_frontend_sms_tests)
@@ -252,7 +252,7 @@ add_library(Psycles::core ALIAS psycles_core)
 target_link_libraries(psycles_core
     INTERFACE
         Psycles::contract
-        Psycles::cycles_graph)
+        Psycles::bridge_cycles)
 
 if(PSYCLES_ENABLE_USD)
     find_package(pxr QUIET)
@@ -290,7 +290,7 @@ if(PSYCLES_ENABLE_USD)
         target_compile_definitions(psycles_frontend_usd PUBLIC PSYCLES_HAS_OPENUSD=1)
         if(PSYCLES_BUILD_TESTS)
             add_executable(psycles_usd_face_bindings_tests tests/test_usd_face_bindings.cpp)
-            target_link_libraries(psycles_usd_face_bindings_tests PRIVATE Psycles::frontend_usd)
+            target_link_libraries(psycles_usd_face_bindings_tests PRIVATE Psycles::bridge_usd_import)
             set_target_properties(psycles_usd_face_bindings_tests PROPERTIES
                 RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
             add_test(NAME usd_face_bindings COMMAND psycles_usd_face_bindings_tests)
@@ -310,7 +310,7 @@ if(PSYCLES_ENABLE_USD)
                     if(PSYCLES_BUILD_TESTS)
                         target_compile_definitions(psycles_usd_face_bindings_tests PRIVATE PSYCLES_TEST_ADAPTIVE=1)
                         add_executable(psycles_usd_adaptive_subdivision_tests tests/test_usd_adaptive_subdivision.cpp)
-                        target_link_libraries(psycles_usd_adaptive_subdivision_tests PRIVATE Psycles::frontend_usd ${_psycles_ptex_target})
+                        target_link_libraries(psycles_usd_adaptive_subdivision_tests PRIVATE Psycles::bridge_usd_import ${_psycles_ptex_target})
                         set_target_properties(psycles_usd_adaptive_subdivision_tests PROPERTIES
                             RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
                         add_test(NAME usd_adaptive_subdivision COMMAND psycles_usd_adaptive_subdivision_tests)
@@ -544,8 +544,13 @@ if(PSYCLES_ENABLE_LUISA)
 
         add_library(psycles_luisa_runtime INTERFACE)
         add_library(Psycles::luisa_runtime ALIAS psycles_luisa_runtime)
-        target_link_libraries(psycles_luisa_runtime
-            INTERFACE Psycles::engine Psycles::cycles_graph)
+        # Preserve the optional JSON API on the legacy runtime aggregate.
+        target_link_libraries(psycles_luisa_runtime INTERFACE Psycles::engine)
+        if(TARGET Psycles::bridge_blender_import)
+            target_link_libraries(psycles_luisa_runtime INTERFACE Psycles::bridge_blender_import)
+        else()
+            target_link_libraries(psycles_luisa_runtime INTERFACE Psycles::bridge_cycles)
+        endif()
         if(PSYCLES_BUILD_TESTS)
             add_executable(psycles_runtime_link_tests tests/test_runtime_link.cpp)
             target_link_libraries(psycles_runtime_link_tests PRIVATE Psycles::luisa_runtime)
@@ -722,7 +727,7 @@ if(PSYCLES_ENABLE_LUISA)
                 LIBRARIES
                     Psycles::engine)
 
-            if(TARGET Psycles::frontend_usd)
+            if(TARGET Psycles::bridge_usd_import)
                 psycles_add_luisa_backend_test(
                     TARGET
                         psycles_luisa_frontend_usd_tests
@@ -739,7 +744,7 @@ if(PSYCLES_ENABLE_LUISA)
                         luisa_frontend_usd
                     LIBRARIES
                         Psycles::engine
-                        Psycles::frontend_usd)
+                        Psycles::bridge_usd_import)
                 if(TARGET OpenImageIO::OpenImageIO)
                     target_link_libraries(psycles_luisa_frontend_usd_tests
                         PRIVATE OpenImageIO::OpenImageIO)
@@ -748,7 +753,7 @@ if(PSYCLES_ENABLE_LUISA)
 
             if(TARGET psycles_capi)
                 add_executable(psycles_capi_tests tests/test_psycles_capi.cpp)
-                target_link_libraries(psycles_capi_tests PRIVATE Psycles::capi)
+                target_link_libraries(psycles_capi_tests PRIVATE Psycles::bridge_capi)
                 target_compile_features(psycles_capi_tests PRIVATE cxx_std_20)
                 set_target_properties(
                     psycles_capi_tests
@@ -867,7 +872,7 @@ if(PSYCLES_ENABLE_LUISA)
                 target_link_libraries(
                     psycles_render_blender_scene
                     PRIVATE
-                        Psycles::luisa_runtime)
+                        Psycles::engine Psycles::bridge_blender_import)
                 target_compile_features(
                     psycles_render_blender_scene
                     PRIVATE cxx_std_20)
@@ -899,7 +904,7 @@ if(PSYCLES_ENABLE_LUISA)
             add_executable(psycles_render_pbrt_scene examples/render_pbrt_scene.cpp)
             target_compile_definitions(psycles_render_pbrt_scene PRIVATE PSYCLES_PBRT_RENDER=1)
             target_link_libraries(psycles_render_pbrt_scene PRIVATE
-                Psycles::engine Psycles::frontend_pbrt)
+                Psycles::engine Psycles::bridge_pbrt)
             set_target_properties(psycles_render_pbrt_scene PROPERTIES
                 RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
             if(TARGET OpenImageIO::OpenImageIO)
@@ -924,7 +929,7 @@ if(PSYCLES_ENABLE_LUISA)
 
             add_executable(psycles_render_sms_scene examples/render_sms_scene.cpp)
             target_link_libraries(psycles_render_sms_scene PRIVATE
-                Psycles::engine Psycles::frontend_sms)
+                Psycles::engine Psycles::bridge_sms)
             set_target_properties(psycles_render_sms_scene PROPERTIES
                 RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
             if(TARGET OpenImageIO::OpenImageIO)
@@ -935,7 +940,7 @@ if(PSYCLES_ENABLE_LUISA)
                     add_dependencies(psycles_render_sms_scene luisa-compute-backend-${_backend})
                 endif()
             endforeach()
-            if(TARGET Psycles::frontend_usd)
+            if(TARGET Psycles::bridge_usd_import)
                 add_executable(
                     psycles_render_usd_scene
                     examples/render_usd_cli.cpp
@@ -949,7 +954,7 @@ if(PSYCLES_ENABLE_LUISA)
                     psycles_render_usd_scene
                     PRIVATE
                         Psycles::luisa_runtime
-                        Psycles::frontend_usd)
+                        Psycles::bridge_usd_import)
                 if(TARGET OpenImageIO::OpenImageIO)
                     target_compile_definitions(
                         psycles_render_usd_scene
@@ -1047,7 +1052,7 @@ if(PSYCLES_ENABLE_LUISA)
             target_link_libraries(psycles_blender
                 PRIVATE
                     Psycles::engine
-                    Psycles::frontend_blender)
+                    Psycles::bridge_blender_import)
             target_compile_features(psycles_blender
                 PUBLIC cxx_std_20)
             set_target_properties(
@@ -1075,7 +1080,7 @@ if(PSYCLES_ENABLE_LUISA)
                 target_include_directories(psycles_blender_capi_tests
                     PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
                 target_link_libraries(psycles_blender_capi_tests
-                    PRIVATE Psycles::blender)
+                    PRIVATE Psycles::bridge_blender_plugin)
                 target_compile_features(psycles_blender_capi_tests
                     PRIVATE cxx_std_20)
                 set_target_properties(
