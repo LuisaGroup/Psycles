@@ -42,6 +42,18 @@ inline constexpr float half_pi = 1.57079632679489661923f;
 
 } // namespace
 
+void toon_setup(ShaderData &shader_data, Expr<std::uint32_t> index,
+                Expr<std::uint32_t> type, Expr<luisa::float3> normal,
+                Expr<float> size_input, Expr<float> smooth_input) noexcept {
+  auto &pool = *shader_data.closure;
+  const auto size = clamp(size_input, 1.0e-5f, 1.0f) * half_pi;
+  const auto smooth = clamp(smooth_input, 0.0f, 1.0f) * half_pi;
+  pool.set_normal(index, normal);
+  pool.set_toon_param(index, {.size = size, .smooth = smooth});
+  pool.set_type(index, type);
+  shader_data.flag |= shader_data_bsdf | shader_data_bsdf_has_eval;
+}
+
 void node_toon(const KernelGlobals &kernel_globals, Cursor &cursor,
                Stack &stack, Expr<std::uint32_t> type,
                Expr<luisa::float3> closure_weight, Expr<float> mix_weight,
@@ -70,22 +82,12 @@ void node_toon(const KernelGlobals &kernel_globals, Cursor &cursor,
     normal =
         native_vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
 
-    auto &pool = *shader_data.closure;
     const auto allocated =
         bsdf_allocate(shader_data, closure_weight * mix_weight);
     $if(allocated.valid) {
-      /* bsdf_toon_setup_common performs these maps after allocation, for both
-       * closure tags and in this order. */
-      const auto size =
-          clamp(stack_load_input_float(stack, size_input), 1.0e-5f, 1.0f) *
-          half_pi;
-      const auto smooth =
-          clamp(stack_load_input_float(stack, smooth_input), 0.0f, 1.0f) *
-          half_pi;
-      pool.set_normal(allocated.index, normal);
-      pool.set_toon_param(allocated.index, {.size = size, .smooth = smooth});
-      pool.set_type(allocated.index, type);
-      shader_data.flag |= shader_data_bsdf | shader_data_bsdf_has_eval;
+      const auto size = stack_load_input_float(stack, size_input);
+      const auto smooth = stack_load_input_float(stack, smooth_input);
+      toon_setup(shader_data, allocated.index, type, normal, size, smooth);
     };
   };
 }

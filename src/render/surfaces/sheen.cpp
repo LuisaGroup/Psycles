@@ -64,6 +64,45 @@ sheen_setup_result(const KernelGlobals &kernel_globals,
 
 } // namespace
 
+void sheen_setup(const KernelGlobals &kernel_globals, ShaderData &shader_data,
+                 Expr<std::uint32_t> index, Expr<luisa::float3> normal,
+                 Expr<float> roughness) noexcept {
+  auto &pool = *shader_data.closure;
+  pool.set_normal(index, normal);
+  const auto setup =
+      sheen_setup_result(kernel_globals, shader_data, normal, roughness);
+  pool.set_type(index,
+                static_cast<std::uint32_t>(CLOSURE_BSDF_SHEEN_ID));
+  pool.set_sheen_param(index, setup.param);
+  $if(setup.invalid) {
+    pool.set_type(index,
+                  static_cast<std::uint32_t>(CLOSURE_NONE_ID));
+    pool.set_sample_weight(index, 0.0f);
+  }
+  $else {
+    const auto common = pool.common(index);
+    pool.set_weight(index, common.weight * setup.albedo);
+    pool.set_sample_weight(index,
+                           common.sample_weight * setup.albedo);
+    shader_data.flag |= shader_data_bsdf | shader_data_bsdf_has_eval;
+  };
+}
+
+void velvet_setup(ShaderData &shader_data, Expr<std::uint32_t> index,
+                  Expr<luisa::float3> normal, Expr<float> roughness) noexcept {
+  auto &pool = *shader_data.closure;
+  pool.set_normal(index, normal);
+  const auto canonical_sigma = max(roughness, 0.01f);
+  pool.set_velvet_param(
+      index,
+      {.sigma = roughness,
+       .invsigma2 = 1.0f / (canonical_sigma * canonical_sigma)});
+  pool.set_type(
+      index,
+      static_cast<std::uint32_t>(CLOSURE_BSDF_ASHIKHMIN_VELVET_ID));
+  shader_data.flag |= shader_data_bsdf | shader_data_bsdf_has_eval;
+}
+
 void node_sheen(const KernelGlobals &kernel_globals, Cursor &cursor,
                 Stack &stack, Expr<std::uint32_t> type,
                 Expr<luisa::float3> closure_weight, Expr<float> mix_weight,
@@ -93,42 +132,16 @@ void node_sheen(const KernelGlobals &kernel_globals, Cursor &cursor,
       stack_load_float3_default(stack, normal_offset, shader_data.N);
   normal = native_vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
 
-  auto &pool = *shader_data.closure;
   const auto allocated =
       bsdf_allocate(shader_data, closure_weight * mix_weight);
   $if(allocated.valid) {
-    pool.set_normal(allocated.index, normal);
     const auto roughness =
         clamp(stack_load_input_float(stack, roughness_input), 0.0f, 1.0f);
     const auto emit_sheen = [&] noexcept {
-      const auto setup =
-          sheen_setup_result(kernel_globals, shader_data, normal, roughness);
-      pool.set_type(allocated.index,
-                    static_cast<std::uint32_t>(CLOSURE_BSDF_SHEEN_ID));
-      pool.set_sheen_param(allocated.index, setup.param);
-      $if(setup.invalid) {
-        pool.set_type(allocated.index,
-                      static_cast<std::uint32_t>(CLOSURE_NONE_ID));
-        pool.set_sample_weight(allocated.index, 0.0f);
-      }
-      $else {
-        const auto common = pool.common(allocated.index);
-        pool.set_weight(allocated.index, common.weight * setup.albedo);
-        pool.set_sample_weight(allocated.index,
-                               common.sample_weight * setup.albedo);
-        shader_data.flag |= shader_data_bsdf | shader_data_bsdf_has_eval;
-      };
+      sheen_setup(kernel_globals, shader_data, allocated.index, normal, roughness);
     };
     const auto emit_velvet = [&] noexcept {
-      const auto canonical_sigma = max(roughness, 0.01f);
-      pool.set_velvet_param(
-          allocated.index,
-          {.sigma = roughness,
-           .invsigma2 = 1.0f / (canonical_sigma * canonical_sigma)});
-      pool.set_type(
-          allocated.index,
-          static_cast<std::uint32_t>(CLOSURE_BSDF_ASHIKHMIN_VELVET_ID));
-      shader_data.flag |= shader_data_bsdf | shader_data_bsdf_has_eval;
+      velvet_setup(shader_data, allocated.index, normal, roughness);
     };
     if (may_sheen && may_velvet) {
       $if(type == static_cast<std::uint32_t>(CLOSURE_BSDF_SHEEN_ID)) {
@@ -211,21 +224,30 @@ Float3 principled_sheen_setup(const KernelGlobals &kernel_globals,
   return layer_albedo;
 }
 
-BsdfEvaluation bsdf_sheen_eval(const SheenClosure &closure,
-                               Expr<luisa::float3>,
-                               Expr<luisa::float3> wo) noexcept {
-  const auto local_outgoing = make_float3(dot(wo, closure.param.T),
-                                          dot(wo, closure.param.B),
-                                          dot(wo, closure.common.N));
+namespace {
+
+[[nodiscard]] Float sheen_density(const SheenClosure &closure,
+                                  Expr<luisa::float3> local_outgoing,
+                                  Expr<float> cosine) noexcept {
   const auto a = closure.param.transform_a;
   const auto b = closure.param.transform_b;
   const auto length_squared = square(a * local_outgoing.x +
                                      b * local_outgoing.z) +
                               square(a * local_outgoing.y) +
                               square(local_outgoing.z);
-  const auto value = core::inverse_pi *
-                     max(local_outgoing.z, 0.0f) *
-                     square(a / length_squared);
+  return core::inverse_pi * cosine * square(a / length_squared);
+}
+
+} // namespace
+
+BsdfEvaluation bsdf_sheen_eval(const SheenClosure &closure,
+                               Expr<luisa::float3>,
+                               Expr<luisa::float3> wo) noexcept {
+  const auto local_outgoing = make_float3(dot(wo, closure.param.T),
+                                          dot(wo, closure.param.B),
+                                          dot(wo, closure.common.N));
+  const auto value =
+      sheen_density(closure, local_outgoing, max(local_outgoing.z, 0.0f));
   return {.value = make_float3(value), .pdf = value};
 }
 
@@ -248,12 +270,7 @@ BsdfSample bsdf_sheen_sample(const SheenClosure &closure,
    * dot product does not satisfy `<= 0` and therefore falls through to the
    * arithmetic path in Cycles. */
   $if(!(dot(Ng, wo) <= 0.0f)) {
-    const auto length_squared = square(a * local_outgoing.x +
-                                       b * local_outgoing.z) +
-                                square(a * local_outgoing.y) +
-                                square(local_outgoing.z);
-    pdf = core::inverse_pi * local_outgoing.z *
-          square(a / length_squared);
+    pdf = sheen_density(closure, local_outgoing, local_outgoing.z);
     value = make_float3(pdf);
   };
   return {.value = value,

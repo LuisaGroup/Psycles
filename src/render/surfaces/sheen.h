@@ -17,6 +17,17 @@ void node_sheen(const KernelGlobals &kernel_globals, Cursor &cursor,
                 luisa::compute::Expr<float> mix_weight,
                 ShaderData &shader_data) noexcept;
 
+// The caller owns allocation and visibility. Both graph languages use
+// the same lookup, invalidation, weight and flag transitions.
+void sheen_setup(const KernelGlobals &kernel_globals, ShaderData &shader_data,
+                 luisa::compute::Expr<std::uint32_t> index,
+                 luisa::compute::Expr<luisa::float3> normal,
+                 luisa::compute::Expr<float> roughness) noexcept;
+
+void velvet_setup(ShaderData &shader_data, luisa::compute::Expr<std::uint32_t> index,
+                  luisa::compute::Expr<luisa::float3> normal,
+                  luisa::compute::Expr<float> roughness) noexcept;
+
 /* Return the attenuation seen by the substrate. In OpenPBR the fuzz
  * tint only colors the reflected lobe, not this attenuation. */
 [[nodiscard]] luisa::compute::Float3

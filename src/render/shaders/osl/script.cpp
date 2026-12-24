@@ -12,7 +12,6 @@
 
 #include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/directions.h>
 #include <psycles/platform/native_vector_math.h>
 
 #include <algorithm>
@@ -36,8 +35,6 @@ namespace {
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
 namespace table_detail = ::psycles::luisa_backend::detail;
-
-inline constexpr float half_pi = 1.57079632679489661923f;
 
 using native_vector_math::average;
 using native_vector_math::square;
@@ -742,46 +739,8 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
               if (shader_data.closure != nullptr) {
                 const auto allocated = bsdf_allocate(shader_data, raw_w);
                 $if(allocated.valid) {
-                  auto &pool = *shader_data.closure;
-                  const auto rough = clamp(entry.p0, 1.0e-3f, 1.0f);
-                  const auto cosine = dot(N, shader_data.wi);
-                  const auto basis =
-                      cycles_sample_mapping::make_orthonormals_safe_tangent(
-                          N, shader_data.wi);
-                  const auto ta = table_detail::cycles_table_2d(
-                      kernel_globals, cosine, rough,
-                      UInt{cycles45_tables::sheen_ltc_offset}, 32u, 32u);
-                  const auto tb = table_detail::cycles_table_2d(
-                      kernel_globals, cosine, rough,
-                      UInt{cycles45_tables::sheen_ltc_offset + 32u * 32u}, 32u,
-                      32u);
-                  const auto alb = table_detail::cycles_table_2d(
-                      kernel_globals, cosine, rough,
-                      UInt{cycles45_tables::sheen_ltc_offset + 2u * 32u * 32u},
-                      32u, 32u);
-                  pool.set_normal(allocated.index, N);
-                  pool.set_type(allocated.index,
-                                static_cast<std::uint32_t>(
-                                    CLOSURE_BSDF_SHEEN_ID));
-                  pool.set_sheen_param(allocated.index,
-                                       {.roughness = rough,
-                                        .transform_a = ta,
-                                        .transform_b = tb,
-                                        .T = basis.tangent,
-                                        .B = basis.bitangent});
-                  $if((abs(ta) < 1.0e-5f) | (alb < 1.0e-5f)) {
-                    pool.set_type(allocated.index,
-                                  static_cast<std::uint32_t>(CLOSURE_NONE_ID));
-                    pool.set_sample_weight(allocated.index, 0.0f);
-                  }
-                  $else {
-                    const auto common = pool.common(allocated.index);
-                    pool.set_weight(allocated.index, common.weight * alb);
-                    pool.set_sample_weight(allocated.index,
-                                           common.sample_weight * alb);
-                    shader_data.flag |=
-                        shader_data_bsdf | shader_data_bsdf_has_eval;
-                  };
+                  sheen_setup(kernel_globals, shader_data, allocated.index, N,
+                              entry.p0);
                 };
               }
             };
@@ -793,18 +752,8 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
               if (shader_data.closure != nullptr) {
                 const auto allocated = bsdf_allocate(shader_data, raw_w);
                 $if(allocated.valid) {
-                  auto &pool = *shader_data.closure;
-                  const auto sigma = clamp(entry.p0, 0.0f, 1.0f);
-                  const auto cs = max(sigma, 0.01f);
-                  pool.set_normal(allocated.index, N);
-                  pool.set_velvet_param(
-                      allocated.index,
-                      {.sigma = sigma, .invsigma2 = 1.0f / (cs * cs)});
-                  pool.set_type(allocated.index,
-                                static_cast<std::uint32_t>(
-                                    CLOSURE_BSDF_ASHIKHMIN_VELVET_ID));
-                  shader_data.flag |=
-                      shader_data_bsdf | shader_data_bsdf_has_eval;
+                  velvet_setup(shader_data, allocated.index, N,
+                               clamp(entry.p0, 0.0f, 1.0f));
                 };
               }
             };
@@ -819,20 +768,11 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
               if (shader_data.closure != nullptr) {
                 const auto allocated = bsdf_allocate(shader_data, raw_w);
                 $if(allocated.valid) {
-                  auto &pool = *shader_data.closure;
-                  const auto sz = clamp(entry.p0, 1.0e-5f, 1.0f) * half_pi;
-                  const auto sm = clamp(entry.p1, 0.0f, 1.0f) * half_pi;
-                  pool.set_normal(allocated.index, N);
-                  pool.set_toon_param(allocated.index,
-                                      {.size = sz, .smooth = sm});
-                  pool.set_type(allocated.index,
-                                select(UInt{static_cast<std::uint32_t>(
-                                           CLOSURE_BSDF_DIFFUSE_TOON_ID)},
-                                       UInt{static_cast<std::uint32_t>(
-                                           CLOSURE_BSDF_GLOSSY_TOON_ID)},
-                                       is_glossy));
-                  shader_data.flag |=
-                      shader_data_bsdf | shader_data_bsdf_has_eval;
+                  const auto type = select(
+                      UInt{static_cast<std::uint32_t>(CLOSURE_BSDF_DIFFUSE_TOON_ID)},
+                      UInt{static_cast<std::uint32_t>(CLOSURE_BSDF_GLOSSY_TOON_ID)},
+                      is_glossy);
+                  toon_setup(shader_data, allocated.index, type, N, entry.p0, entry.p1);
                 };
               }
             };
