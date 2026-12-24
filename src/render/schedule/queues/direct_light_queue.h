@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../builder.h"
+#include "direct_light_storage.h"
 #include "../../integrators/transport/direct/task.h"
 
 #include <array>
@@ -19,16 +20,6 @@ template <typename... Args> struct RenderAuxiliaryWorkTypes<void(Args...)> {
 };
 
 using RenderAuxiliaryWork = RenderAuxiliaryWorkTypes<RenderKernelSignature>::Work;
-
-enum DirectLightQueueTraceCounter : std::uint32_t {
-  shadow_cursor_advances = 7u,
-  shadow_regular_reuses,
-  shadow_partition_blocks_on_regular_miss,
-  shadow_retained_batch_relocations,
-  shadow_regular_miss_requests,
-  direct_light_queue_count_words
-};
-using DirectLightQueueCounts = std::array<std::uint32_t, direct_light_queue_count_words>;
 
 class DirectLightQueueWork : public RenderAuxiliaryWork {
 public:

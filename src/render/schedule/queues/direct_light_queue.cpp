@@ -25,13 +25,14 @@ make_direct_light_task_queue_impl(
       std::move(vt_cache), shadow_chain_max_rounds,
       std::move(ooc_accel_cache), std::move(ooc_instance_partition_cache),
       device_features);
+  const auto storage = queue->storage_plan();
   LUISA_INFO("Psycles direct-light shadow queue: capacity={} "
              "payload_fields={} payload_aos_bytes={} task_soa_bytes={} "
-             "traversal_soa_bytes={} queue_bytes={} stages={} fused_unoccluded={}.",
+             "traversal_soa_bytes={} queue_bytes={} sort_bytes={} stages={} fused_unoccluded={}.",
              capacity, luisa::compute::Type::of<DirectLightTaskCall>()->members().size(),
              luisa::compute::Type::of<DirectLightTaskCall>()->size(),
-             queue->task_storage_bytes(), queue->shadow_storage_bytes(),
-             (2ull * capacity + direct_light_queue_count_words) * sizeof(luisa::uint),
+             storage.tasks.current, queue->shadow_storage_bytes(),
+             storage.queue.current, queue->sort_storage_bytes(),
              may_have_shade_shadow ? 3u : 2u, fuse_unoccluded_shadow);
   return {.sink = queue, .work = std::move(queue)};
 }

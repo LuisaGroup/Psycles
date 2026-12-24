@@ -3,6 +3,7 @@
 #include "../src/render/integrators/transport/sppm/buffers.h"
 #include "../src/render/schedule/executor.h"
 #include "../src/render/schedule/memory/render_memory.h"
+#include "../src/render/schedule/queues/direct_light_storage.h"
 
 #include <luisa/runtime/context.h>
 
@@ -172,6 +173,52 @@ void check_restir(Device &device) {
             << " retained=" << shrink.retained << '\n';
 }
 
+void check_direct_light(Device &device) {
+  namespace direct = impl::direct_light_queue;
+  direct::Storage buffers;
+  direct::StorageRequest request{.capacity = 13u, .slot_bytes = 160u};
+  const auto empty = buffers.plan({}).total();
+  require(empty.peak() == 0u && empty.retained == 0u, "Inactive shadow queue allocated storage");
+  const auto verify = [&] {
+    const auto plan = buffers.plan(request);
+    buffers.reserve(device, request);
+    const auto live = buffers.plan(request);
+    require(plan.tasks.retained == live.tasks.current &&
+                plan.queue.retained == live.queue.current && !live.total().additional,
+            "Shadow storage differs from the plan");
+    return live;
+  };
+  const auto basic = verify();
+  const auto words = static_cast<std::size_t>(impl::direct_light_queue_count_words);
+  require(basic.tasks.current == 13u * 160u &&
+              basic.queue.current == (13u * 2u + 5u + 2u + words) * sizeof(luisa::uint) &&
+              !buffers.chained_indices[0] && !buffers.shadow_progress &&
+              !buffers.previous_shadow_triangle,
+          "Plain shadow queue included optional lanes or missed bookkeeping");
+  request.fused = true;
+  const auto fused = verify();
+  require(fused.queue.current == basic.queue.current + 13u * sizeof(luisa::uint) &&
+              !buffers.chained_indices[1],
+          "Unoccluded shadow fusion requires exactly one chain");
+  request.track_misses = true;
+  request.continue_shadow = true;
+  request.shade_shadow = true;
+  request.sort_counters = 9u;
+  request.slot_bytes = 260u;
+  const auto grow = buffers.plan(request);
+  const auto full = verify();
+  require(full.tasks.current == 13u * (260u + sizeof(luisa::uint4) + sizeof(luisa::uint2)) &&
+              full.queue.current == fused.queue.current + (13u + 9u) * sizeof(luisa::uint),
+          "Miss, transparent shadow, sort or chain storage missing");
+  require(grow.total().peak() == full.total().current + 13u * 160u + words * sizeof(luisa::uint),
+          "Peak must include both replaced buffers");
+  request = {.capacity = 5u, .slot_bytes = 160u};
+  const auto shrink = verify();
+  require(shrink.total().current == full.total().current &&
+              buffers.plan({}).total().current == full.total().current,
+          "Smaller shadow queue lost its retained capacity");
+}
+
 void check_sppm(Device &device) {
   namespace sppm = impl::sppm;
   sppm::BufferRequest request{
@@ -270,6 +317,7 @@ int main(int argc, char **argv) try {
   check_dispatch_bindings(device);
   check_gdpt(device);
   check_restir(device);
+  check_direct_light(device);
   check_sppm(device);
   return 0;
 } catch (const std::exception &e) {

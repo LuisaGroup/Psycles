@@ -22,28 +22,6 @@ DirectLightTaskQueue::DirectLightTaskQueue(
                           : std::make_shared<ShadowIntersectionBatchStorage>(
                                 device, (may_have_shade_shadow || ooc_accel_cache)
                                             ? capacity : 1u)},
-      _shadow_progress{(ooc_accel_cache || ooc_instance_partition_cache)
-                           ? device.create_buffer<luisa::uint4>(capacity)
-                           : luisa::compute::Buffer<luisa::uint4>{}},
-      _previous_shadow_triangle{(may_have_shade_shadow && may_continue_shadow)
-                                    ? device.create_buffer<luisa::uint2>(capacity)
-                                    : luisa::compute::Buffer<luisa::uint2>{}},
-      _tokens{device.create_buffer<luisa::uint>(capacity)},
-      _indices{device.create_buffer<luisa::uint>(capacity)},
-      _chained_indices{
-          fuse_unoccluded_shadow
-              ? device.create_buffer<luisa::uint>(capacity)
-              : luisa::compute::Buffer<luisa::uint>{},
-          (fuse_unoccluded_shadow && may_have_shade_shadow)
-              ? device.create_buffer<luisa::uint>(capacity)
-              : luisa::compute::Buffer<luisa::uint>{}},
-      _scratch_count{device.create_buffer<luisa::uint>(5u)},
-      _relocation_counts{device.create_buffer<luisa::uint>(2u)},
-      _count{device.create_buffer<luisa::uint>(
-          static_cast<unsigned>(direct_light_queue_count_words) +
-          ((ooc_instance_partition_cache && ray_spatial_order_from_env().shadow &&
-            device.compute_warp_size() == 32u)
-               ? static_cast<unsigned>(ShadowSpatialSort::counter_count) : 0u))},
       _producers{},
       _vt_cache{std::move(vt_cache)},
       _ooc_accel_cache{std::move(ooc_accel_cache)},
@@ -60,9 +38,24 @@ DirectLightTaskQueue::DirectLightTaskQueue(
       _spectrum{evaluator.spectrum} {
   // Derive allocation and offsets from one layout, including optional
   // spectral, partition and delayed MIS fields.
-  const auto bytes = static_cast<std::size_t>(capacity) * total_slot_stride();
-  LUISA_ASSERT(bytes <= 0xffffffffull, "Shadow queue exceeds 32-bit byte offsets.");
-  _task_buffer = device.create_byte_buffer(bytes);
+  const bool sort = _ooc_instance_partition_cache &&
+                    ray_spatial_order_from_env().shadow && _warp_size == 32u;
+  const StorageRequest request{
+      .capacity = capacity,
+      .slot_bytes = total_slot_stride(),
+      .track_misses = _ooc_accel_cache || _ooc_instance_partition_cache,
+      .shade_shadow = may_have_shade_shadow,
+      .continue_shadow = may_continue_shadow,
+      .fused = fuse_unoccluded_shadow,
+      .sort_counters = sort ? static_cast<unsigned>(ShadowSpatialSort::counter_count) : 0u};
+  const auto expected = _storage.plan(request);
+  LUISA_ASSERT(std::uint64_t{capacity} * request.slot_bytes <= UINT32_MAX,
+               "Shadow queue exceeds 32-bit byte offsets.");
+  _storage.reserve(device, request);
+  const auto actual = storage_plan();
+  LUISA_ASSERT(actual.tasks.current == expected.tasks.retained &&
+                   actual.queue.current == expected.queue.retained,
+               "Direct-light storage disagrees with the scheduler plan.");
   if (producer_continuations.empty()) {
     _producers.push_back(
         {.continuation = path_transition::shade_surface,
@@ -81,14 +74,14 @@ DirectLightTaskQueue::DirectLightTaskQueue(
     LUISA_WARNING("Skipping shadow spatial ray ordering on subgroup width {}. "
                   "The native radix requires 32 lanes.", _warp_size);
   }
-  if (_count.size() > direct_light_queue_count_words) {
+  if (_storage.count.size() > direct_light_queue_count_words) {
     const auto grid = _ooc_instance_partition_cache->ray_spatial_grid();
     _spatial_sort = std::make_unique<ShadowSpatialSort>(
-        device, capacity, shader_option, _count, direct_light_queue_count_words,
+        device, capacity, shader_option, _storage.count, direct_light_queue_count_words,
         [this](UInt kind, UInt upper) { return source_count(1u, kind, upper); },
         [this](UInt kind, UInt x) { return source_slot(1u, kind, x); },
         [this, grid](UInt slot) {
-          const auto buf = Expr<luisa::compute::ByteBuffer>{_task_buffer};
+          const auto buf = Expr<luisa::compute::ByteBuffer>{_storage.task_buffer};
           const auto origin = buf.read<luisa::float4>(
               slot_byte_offset<luisa::float4>(_capacity, k_stride_ray_origin_tmin, slot));
           const auto direction = buf.read<luisa::float4>(
@@ -101,20 +94,20 @@ DirectLightTaskQueue::DirectLightTaskQueue(
   luisa::compute::Kernel1D<luisa::uint> initialize = [this](UInt capacity) {
     luisa::compute::set_block_size(256u);
     const auto x = dispatch_x();
-    $if(x < capacity) { _tokens->write(x, 0u); };
-    $if(x < 5u) { _scratch_count->write(x, 0u); };
+    $if(x < capacity) { _storage.tokens->write(x, 0u); };
+    $if(x < 5u) { _storage.scratch_count->write(x, 0u); };
     if (_spatial_sort) { _spatial_sort->initialize_verification(x, capacity); }
-    $if(x < static_cast<luisa::uint>(_count.size())) {
-      _count->write(x, 0u);
+    $if(x < static_cast<luisa::uint>(_storage.count.size())) {
+      _storage.count->write(x, 0u);
     };
     $if(x < 2u) {
-      _relocation_counts->write(x, 0u);
+      _storage.relocation_counts->write(x, 0u);
     };
   };
   luisa::compute::Kernel1D<luisa::uint> clear_count_slot =
       [this](UInt slot) {
         luisa::compute::set_block_size(32u);
-        _count->write(slot, 0u);
+        _storage.count->write(slot, 0u);
       };
   if (clear_count_slot.function()->name().empty()) {
     clear_count_slot.function()->set_name("shadow_queue_clear_count");
@@ -128,10 +121,10 @@ DirectLightTaskQueue::DirectLightTaskQueue(
             luisa::compute::set_block_size(32u);
             const auto x = dispatch_x();
             $if((x == 0u) & (write_extent != 0u)) {
-              _count->write(3u, new_extent);
+              _storage.count->write(3u, new_extent);
             };
             $if((x < 2u) & (clear_reloc != 0u)) {
-              _relocation_counts->write(x, 0u);
+              _storage.relocation_counts->write(x, 0u);
             };
           };
   // Enumerate exactly the selected stage. Consumers dispatch the queue
@@ -153,9 +146,9 @@ DirectLightTaskQueue::DirectLightTaskQueue(
       luisa::compute::Shared<luisa::uint> block_base{1u};
       const auto slot = dispatch_x();
       $if(slot == 0u) {
-        _scratch_count->write(scratch_slot ^ 1u, 0u);
+        _storage.scratch_count->write(scratch_slot ^ 1u, 0u);
         $if(clear_stage_count != 0u) {
-          _count->write(token - 1u, 0u);
+          _storage.count->write(token - 1u, 0u);
         };
       };
       const auto tid = luisa::compute::thread_x();
@@ -163,7 +156,7 @@ DirectLightTaskQueue::DirectLightTaskQueue(
       const auto lane_id = tid & warp_mask;
       Bool active = false;
       $if(slot < extent) {
-        active = _tokens->read(slot) == token;
+        active = _storage.tokens->read(slot) == token;
       };
       const auto lane_prefix = luisa::compute::warp_prefix_count_bits(active);
       $if(lane_id == ws - 1u) {
@@ -180,14 +173,14 @@ DirectLightTaskQueue::DirectLightTaskQueue(
           const auto total = wp + c;
           $if(total != 0u) {
             block_base[0u] =
-                _scratch_count->atomic(scratch_slot).fetch_add(total);
+                _storage.scratch_count->atomic(scratch_slot).fetch_add(total);
           };
         };
       };
       luisa::compute::sync_block();
       $if(active) {
         const auto index = block_base[0u] + warp_totals[warp_id] + lane_prefix;
-        _indices->write(index, slot);
+        _storage.indices->write(index, slot);
       };
     });
   } else {
@@ -195,26 +188,26 @@ DirectLightTaskQueue::DirectLightTaskQueue(
                                  UInt clear_stage_count) {
       const auto slot = dispatch_x();
       $if(slot == 0u) {
-        _scratch_count->write(scratch_slot ^ 1u, 0u);
+        _storage.scratch_count->write(scratch_slot ^ 1u, 0u);
         $if(clear_stage_count != 0u) {
-          _count->write(token - 1u, 0u);
+          _storage.count->write(token - 1u, 0u);
         };
       };
       $if(slot < extent) {
-        $if(_tokens->read(slot) == token) {
+        $if(_storage.tokens->read(slot) == token) {
           UInt index = def(0u);
           if (_warp_size > 1u) {
             const auto n = luisa::compute::warp_active_count_bits(true);
             const auto prefix = luisa::compute::warp_prefix_count_bits(true);
             UInt base = def(0u);
             $if(luisa::compute::warp_is_first_active_lane()) {
-              base = _scratch_count->atomic(scratch_slot).fetch_add(n);
+              base = _storage.scratch_count->atomic(scratch_slot).fetch_add(n);
             };
             index = luisa::compute::warp_read_first_active_lane(base) + prefix;
           } else {
-            index = _scratch_count->atomic(scratch_slot).fetch_add(1u);
+            index = _storage.scratch_count->atomic(scratch_slot).fetch_add(1u);
           }
-          _indices->write(index, slot);
+          _storage.indices->write(index, slot);
         };
       };
     });
@@ -243,7 +236,7 @@ DirectLightTaskQueue::DirectLightTaskQueue(
       Bool is_hole = false;
       Bool is_src = false;
       $if(slot < extent) {
-        const auto token = _tokens->read(slot);
+        const auto token = _storage.tokens->read(slot);
         is_hole = (slot < live) & (token == 0u);
         is_src = (slot >= live) & (token != 0u);
       };
@@ -276,23 +269,23 @@ DirectLightTaskQueue::DirectLightTaskQueue(
           const auto block_holes = holes_w_prefix + my_holes;
           $if(block_holes != 0u) {
             block_bases[0u] =
-                _relocation_counts->atomic(0u).fetch_add(block_holes);
+                _storage.relocation_counts->atomic(0u).fetch_add(block_holes);
           };
           const auto block_srcs = srcs_w_prefix + my_srcs;
           $if(block_srcs != 0u) {
             block_bases[1u] =
-                _relocation_counts->atomic(1u).fetch_add(block_srcs);
+                _storage.relocation_counts->atomic(1u).fetch_add(block_srcs);
           };
         };
       };
       luisa::compute::sync_block();
       $if(is_hole) {
-        _indices->write(
+        _storage.indices->write(
             live + block_bases[0u] + warp_holes[warp_id] + hole_prefix,
             slot);
       };
       $if(is_src) {
-        _indices->write(
+        _storage.indices->write(
             block_bases[1u] + warp_srcs[warp_id] + src_prefix, slot);
       };
     });
@@ -300,16 +293,16 @@ DirectLightTaskQueue::DirectLightTaskQueue(
     collect_kernel.emplace([this](UInt live, UInt extent) {
       const auto slot = dispatch_x();
       $if(slot < extent) {
-        const auto token = _tokens->read(slot);
+        const auto token = _storage.tokens->read(slot);
         $if(slot < live) {
           $if(token == 0u) {
-            const auto index = _relocation_counts->atomic(0u).fetch_add(1u);
-            _indices->write(live + index, slot);
+            const auto index = _storage.relocation_counts->atomic(0u).fetch_add(1u);
+            _storage.indices->write(live + index, slot);
           };
         }
         $elif(token != 0u) {
-          const auto index = _relocation_counts->atomic(1u).fetch_add(1u);
-          _indices->write(index, slot);
+          const auto index = _storage.relocation_counts->atomic(1u).fetch_add(1u);
+          _storage.indices->write(index, slot);
         };
       };
     });
@@ -323,11 +316,11 @@ DirectLightTaskQueue::DirectLightTaskQueue(
       [this, trace_shadow](UInt capacity, UInt live) {
         luisa::compute::set_block_size(128u);
         const auto index = dispatch_x();
-        $if(index < _relocation_counts->read(1u)) {
-          const auto source = _indices->read(index);
-          const auto destination = _indices->read(live + index);
-          const auto token = _tokens->read(source);
-          const auto buf = Expr<luisa::compute::ByteBuffer>{_task_buffer};
+        $if(index < _storage.relocation_counts->read(1u)) {
+          const auto source = _storage.indices->read(index);
+          const auto destination = _storage.indices->read(live + index);
+          const auto token = _storage.tokens->read(source);
+          const auto buf = Expr<luisa::compute::ByteBuffer>{_storage.task_buffer};
           const auto read_chunk = [&]<typename T>(std::uint32_t prefix_stride) {
             return buf.read<T>(
                 slot_byte_offset<T>(capacity, prefix_stride, source));
@@ -520,9 +513,9 @@ DirectLightTaskQueue::DirectLightTaskQueue(
             write_chunk.operator()<luisa::uint4>(stride_part_tested_hi(),
                                                  part_tested_hi);
           }
-          if (_shadow_progress) {
-            const auto progress = _shadow_progress->read(source);
-            _shadow_progress->write(destination, progress);
+          if (_storage.shadow_progress) {
+            const auto progress = _storage.shadow_progress->read(source);
+            _storage.shadow_progress->write(destination, progress);
             // A suspended intersection can own a partial batch, or a
             // complete regular batch awaiting a partition cell.
             if (_may_have_shade_shadow || _ooc_accel_cache) {
@@ -540,12 +533,12 @@ DirectLightTaskQueue::DirectLightTaskQueue(
               _shadow_storage->relocate(source, destination, capacity);
             };
           }
-          if (_previous_shadow_triangle) {
-            _previous_shadow_triangle->write(
-                destination, _previous_shadow_triangle->read(source));
+          if (_storage.previous_shadow_triangle) {
+            _storage.previous_shadow_triangle->write(
+                destination, _storage.previous_shadow_triangle->read(source));
           }
-          _tokens->write(destination, token);
-          _tokens->write(source, 0u);
+          _storage.tokens->write(destination, token);
+          _storage.tokens->write(source, 0u);
         };
       };
   LUISA_INFO("Psycles shadow relocation: name='copy' kernel_{:016x}.",
@@ -623,13 +616,13 @@ DirectLightTaskQueue::DirectLightTaskQueue(
             if (may_2) { c1 = luisa::compute::warp_active_count_bits(next == 2u); }
             if (may_3) { c2 = luisa::compute::warp_active_count_bits(next == 3u); }
             $if(luisa::compute::warp_is_first_active_lane()) {
-              if (may_1) { $if(c0 != 0u) { _count->atomic(0u).fetch_add(c0); }; };
-              if (may_2) { $if(c1 != 0u) { _count->atomic(1u).fetch_add(c1); }; };
-              if (may_3) { $if(c2 != 0u) { _count->atomic(2u).fetch_add(c2); }; };
+              if (may_1) { $if(c0 != 0u) { _storage.count->atomic(0u).fetch_add(c0); }; };
+              if (may_2) { $if(c1 != 0u) { _storage.count->atomic(1u).fetch_add(c1); }; };
+              if (may_3) { $if(c2 != 0u) { _storage.count->atomic(2u).fetch_add(c2); }; };
             };
           }
         } else {
-          $if(next != 0u) { _count->atomic(next - 1u).fetch_add(1u); };
+          $if(next != 0u) { _storage.count->atomic(next - 1u).fetch_add(1u); };
         }
       };
       $if(x < active_count) {
@@ -639,7 +632,7 @@ DirectLightTaskQueue::DirectLightTaskQueue(
           } $else { slot = source_slot(stage, in_kind, x); };
         } else { slot = source_slot(stage, in_kind, x); }
         const auto cap = parameters.wavefront_frame_capacity;
-        const auto buf = Expr<luisa::compute::ByteBuffer>{_task_buffer};
+        const auto buf = Expr<luisa::compute::ByteBuffer>{_storage.task_buffer};
         const auto read_chunk = [&]<typename T>(std::uint32_t prefix_stride) {
           return buf.read<T>(slot_byte_offset<T>(cap, prefix_stride, slot));
         };
@@ -799,8 +792,8 @@ DirectLightTaskQueue::DirectLightTaskQueue(
               evaluator.intersect_shadow->has_summary_callable();
           UInt batch_blocked = 0u;
           luisa::compute::UInt2 previous_triangle = luisa::compute::make_uint2(~0u);
-          if (_previous_shadow_triangle) {
-            previous_triangle = _previous_shadow_triangle->read(slot);
+          if (_storage.previous_shadow_triangle) {
+            previous_triangle = _storage.previous_shadow_triangle->read(slot);
           }
           UInt batch_count = 0u;
           UInt batch_total = 0u;
@@ -863,7 +856,7 @@ DirectLightTaskQueue::DirectLightTaskQueue(
             }
           };
           if (ooc_enabled || part_enabled) {
-            progress = _shadow_progress->read(slot);
+            progress = _storage.shadow_progress->read(slot);
             batch_count = progress.y;
             batch_total = progress.z;
             if (trace_shadow) {
@@ -912,7 +905,7 @@ DirectLightTaskQueue::DirectLightTaskQueue(
           }
           if (ooc_enabled || part_enabled) {
             $if(batch_blocked != 1u) {
-              _shadow_progress->write(slot, progress);
+              _storage.shadow_progress->write(slot, progress);
               if (ooc_enabled) {
                 $if(batch_blocked == shadow_result_ooc_miss) {
                   if (trace_shadow) {
@@ -1074,7 +1067,7 @@ DirectLightTaskQueue::DirectLightTaskQueue(
               const auto step = evaluator.shade_shadow(
                   task, batch, parameters, vt_enabled ? &vt_miss : nullptr,
                   spec ? &*spec : nullptr,
-                  _previous_shadow_triangle ? &last_triangle : nullptr);
+                  _storage.previous_shadow_triangle ? &last_triangle : nullptr);
               Bool row_vt_missed = false;
               if (vt_enabled) {
                 row_vt_missed = (vt_miss != vt_invalid_page);
@@ -1090,14 +1083,14 @@ DirectLightTaskQueue::DirectLightTaskQueue(
                     if (_defer_mis) {
                       write_chunk.operator()<float>(stride_shadow_mis(), task.shadow_mis_weight);
                     }
-                    if (_previous_shadow_triangle) {
-                      _previous_shadow_triangle->write(slot, last_triangle);
+                    if (_storage.previous_shadow_triangle) {
+                      _storage.previous_shadow_triangle->write(slot, last_triangle);
                     }
                     if (ooc_enabled || part_enabled) {
                       // The new t_min and remaining transparent budget start
                       // another regular batch. The new segment is a subset
                       // of the one just proved clear of partition blockers.
-                      _shadow_progress->write(slot, luisa::compute::make_uint4(
+                      _storage.shadow_progress->write(slot, luisa::compute::make_uint4(
                           0u, 0u, 0u,
                           part_enabled ? partition_shadow_complete : 0u));
                     }
@@ -1165,36 +1158,36 @@ DirectLightTaskQueue::DirectLightTaskQueue(
               2u + (((out_count_slot - 2u) + 1u) % 3u);
           $if(x == 0u) {
             if (stage == 0u) {
-              _count->atomic(0u).fetch_sub(active_count);
+              _storage.count->atomic(0u).fetch_sub(active_count);
             } else {
               $if(in_kind == 0u) {
-                _count->atomic(stage).fetch_sub(active_count);
+                _storage.count->atomic(stage).fetch_sub(active_count);
               };
             }
-            _scratch_count->write(clear_count_slot, 0u);
+            _storage.scratch_count->write(clear_count_slot, 0u);
           };
           const auto survived = (x < active_count) & (next == target_next);
           $if((x < active_count) & (next == 0u)) {
-            _tokens->write(slot, 0u);
+            _storage.tokens->write(slot, 0u);
           };
           if ((vt_enabled && stage != 1u) ||
               ((ooc_enabled || part_enabled) && stage == 1u)) {
             const auto retry_tok = static_cast<luisa::uint>(stage + 1u);
             const auto vt_retry = (x < active_count) & (next == retry_tok);
             $if(vt_retry) {
-              _tokens->write(slot, retry_tok);
+              _storage.tokens->write(slot, retry_tok);
             };
             if (_warp_size > 1u) {
               const auto miss_lanes =
                   luisa::compute::warp_active_count_bits(vt_retry);
               $if(luisa::compute::warp_is_first_active_lane()) {
                 $if(miss_lanes != 0u) {
-                  _count->atomic(stage).fetch_add(miss_lanes);
+                  _storage.count->atomic(stage).fetch_add(miss_lanes);
                 };
               };
             } else {
               $if(vt_retry) {
-                _count->atomic(stage).fetch_add(1u);
+                _storage.count->atomic(stage).fetch_add(1u);
               };
             }
           }
@@ -1202,29 +1195,29 @@ DirectLightTaskQueue::DirectLightTaskQueue(
               [&](const luisa::compute::Buffer<luisa::uint> &dst_indices) noexcept {
                 $if(survived) {
                   const auto out_idx = warp_append_slot(
-                      _scratch_count, out_count_slot, _warp_size);
+                      _storage.scratch_count, out_count_slot, _warp_size);
                   dst_indices->write(out_idx, slot);
                 };
               };
           if (stage == 0u || !may_have_shade_shadow) {
-            append_chained(_chained_indices[0u]);
+            append_chained(_storage.chained_indices[0u]);
           } else {
             $if(out_kind <= 3u) {
-              append_chained(_chained_indices[0u]);
+              append_chained(_storage.chained_indices[0u]);
             }
             $else {
-              append_chained(_chained_indices[1u]);
+              append_chained(_storage.chained_indices[1u]);
             };
           }
         }
         $else {
           $if(x < active_count) {
-            _tokens->write(slot, next);
+            _storage.tokens->write(slot, next);
             if (stage == 0u) {
-              $if(x == 0u) { _count->atomic(0u).fetch_sub(active_count); };
+              $if(x == 0u) { _storage.count->atomic(0u).fetch_sub(active_count); };
             } else {
               $if((x == 0u) & (in_kind == 0u)) {
-                _count->atomic(stage).fetch_sub(active_count);
+                _storage.count->atomic(stage).fetch_sub(active_count);
               };
             }
             accumulate_stage_counts(next);
@@ -1232,9 +1225,9 @@ DirectLightTaskQueue::DirectLightTaskQueue(
         };
       } else {
         $if(x < active_count) {
-          _tokens->write(slot, next);
+          _storage.tokens->write(slot, next);
           $if((x == 0u) & (in_kind == 0u)) {
-            _count->atomic(stage).fetch_sub(active_count);
+            _storage.count->atomic(stage).fetch_sub(active_count);
           };
           if (!(stage == 2u && !_may_continue_shadow && !vt_enabled)) {
             accumulate_stage_counts(next);

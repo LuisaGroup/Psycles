@@ -42,6 +42,16 @@ public:
   };
   using Counters = std::array<unsigned, counter_count>;
 
+  [[nodiscard]] std::size_t storage_bytes() const noexcept {
+    // The native radix instance borrows views of these three buffers.
+    auto bytes = _temporary.bin_buffer.size_bytes() + _temporary.launch_count.size_bytes() +
+                 _temporary.hist_buffer.size_bytes();
+    for (auto i = 0u; i < _keys.size(); ++i) {
+      bytes += _keys[i].size_bytes() + _slots[i].size_bytes();
+    }
+    return bytes + (_membership ? _membership.size_bytes() : 0u);
+  }
+
   static unsigned minimum_from_env() noexcept {
     const char *p = std::getenv("PSYCLES_SHADOW_RAY_SORT_MIN");
     if (!p) { return 1024u; }

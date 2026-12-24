@@ -49,23 +49,10 @@ class DirectLightTaskQueue final : public DirectLightQueueWork,
                                    public DirectLightTaskSink {
 
 private:
-  luisa::compute::ByteBuffer _task_buffer;
+  Storage _storage;
   std::shared_ptr<const ShadowIntersectionBatchStorage> _shadow_storage;
-  // Per task: first unresolved geometry, retained hit count, total transparent
-  // hits, completed query flags. Hit records themselves live in _shadow_storage.
-  luisa::compute::Buffer<luisa::uint4> _shadow_progress;
-  luisa::compute::Buffer<luisa::uint2> _previous_shadow_triangle;
   static constexpr luisa::uint regular_shadow_complete = 1u;
   static constexpr luisa::uint partition_shadow_complete = 2u;
-  luisa::compute::Buffer<luisa::uint> _tokens;
-  luisa::compute::Buffer<luisa::uint> _indices;
-  std::array<luisa::compute::Buffer<luisa::uint>, 2u> _chained_indices;
-  luisa::compute::Buffer<luisa::uint> _scratch_count;
-  luisa::compute::Buffer<luisa::uint> _relocation_counts;
-  // Counts 0..2 are live stages; count 3 is the append allocation extent;
-  // count 4 signals pending virtual texture cache misses from stage 0 or 2;
-  // count 5 signals pending OOC accel proxy misses from stage 1.
-  luisa::compute::Buffer<luisa::uint> _count;
   std::array<DirectLightConsumerShader, 3u> _consumers;
   luisa::compute::Shader1D<luisa::uint> _initialize;
   luisa::compute::Shader1D<luisa::uint> _clear_count_slot;
@@ -106,35 +93,35 @@ private:
     if (stage != 0u && _fuse_unoccluded_shadow) {
       if (_may_have_shade_shadow) {
         $if((kind >= 1u) & (kind <= 3u)) {
-          live = _scratch_count->read(kind + 1u);
+          live = _storage.scratch_count->read(kind + 1u);
         }
         $elif((kind >= 4u) & (kind <= 6u)) {
-          live = _scratch_count->read(kind - 2u);
+          live = _storage.scratch_count->read(kind - 2u);
         }
         $elif(kind >= 7u) {
-          live = _scratch_count->read(kind - 7u);
+          live = _storage.scratch_count->read(kind - 7u);
         };
       } else {
         $if((kind >= 1u) & (kind <= 3u)) {
-          live = _scratch_count->read(kind + 1u);
+          live = _storage.scratch_count->read(kind + 1u);
         }
         $elif(kind >= 7u) {
-          live = _scratch_count->read(kind - 7u);
+          live = _storage.scratch_count->read(kind - 7u);
         };
       }
     }
     return live;
   }
   [[nodiscard]] UInt source_slot(unsigned stage, UInt kind, UInt x) const noexcept {
-    if (stage == 0u || !_fuse_unoccluded_shadow) { return _indices->read(x); }
+    if (stage == 0u || !_fuse_unoccluded_shadow) { return _storage.indices->read(x); }
     UInt slot = 0u;
     $if((kind >= 1u) & (kind <= 3u)) {
-      slot = _chained_indices[0u]->read(x);
+      slot = _storage.chained_indices[0u]->read(x);
     } $else {
       if (_may_have_shade_shadow) {
-        $if((kind >= 4u) & (kind <= 6u)) { slot = _chained_indices[1u]->read(x); }
-        $else { slot = _indices->read(x); };
-      } else { slot = _indices->read(x); }
+        $if((kind >= 4u) & (kind <= 6u)) { slot = _storage.chained_indices[1u]->read(x); }
+        $else { slot = _storage.indices->read(x); };
+      } else { slot = _storage.indices->read(x); }
     };
     return slot;
   }
@@ -144,10 +131,10 @@ private:
     if (_warp_size > 1u) {
       const auto n = luisa::compute::warp_active_count_bits(true);
       $if(luisa::compute::warp_is_first_active_lane()) {
-        _count->atomic(static_cast<luisa::uint>(counter)).fetch_add(n);
+        _storage.count->atomic(static_cast<luisa::uint>(counter)).fetch_add(n);
       };
     } else {
-      _count->atomic(static_cast<luisa::uint>(counter)).fetch_add(1u);
+      _storage.count->atomic(static_cast<luisa::uint>(counter)).fetch_add(1u);
     }
   }
   // Called from a divergent cache-miss branch. Slots 4..6 are host-observed
@@ -156,15 +143,15 @@ private:
   void record_miss_flag(luisa::uint slot) const noexcept {
     if (_warp_size > 1u) {
       $if(luisa::compute::warp_is_first_active_lane()) {
-        _count->atomic(slot).fetch_add(1u);
+        _storage.count->atomic(slot).fetch_add(1u);
       };
     } else {
-      _count->atomic(slot).fetch_add(1u);
+      _storage.count->atomic(slot).fetch_add(1u);
     }
   }
   void clear_count_slot(luisa::compute::CommandList &commands, luisa::uint slot) noexcept {
     if (!platform::try_append_cuda_write_u32_slot(commands, _device_features,
-                                        _count.handle(),
+                                        _storage.count.handle(),
                                         slot * sizeof(luisa::uint), 0u)) {
       commands << _clear_count_slot(slot).dispatch(1u);
     }
@@ -230,11 +217,12 @@ private:
   }
 
 public:
-  [[nodiscard]] std::size_t task_storage_bytes() const noexcept {
-    return static_cast<std::size_t>(total_slot_stride()) *
-               static_cast<std::size_t>(_capacity) +
-           (_shadow_progress ? _shadow_progress.size_bytes() : 0u) +
-           (_previous_shadow_triangle ? _previous_shadow_triangle.size_bytes() : 0u);
+  [[nodiscard]] StoragePlan storage_plan() const noexcept {
+    return _storage.plan({});
+  }
+
+  [[nodiscard]] std::size_t sort_storage_bytes() const noexcept {
+    return _spatial_sort ? _spatial_sort->storage_bytes() : 0u;
   }
 
   [[nodiscard]] std::size_t shadow_storage_bytes() const noexcept {
@@ -275,10 +263,10 @@ public:
       LUISA_ASSERT(spectral != nullptr,
                    "Spectral direct-light queue requires spectral extension.");
     }
-    const auto buf = Expr<luisa::compute::ByteBuffer>{_task_buffer};
+    const auto buf = Expr<luisa::compute::ByteBuffer>{_storage.task_buffer};
     const auto tokens =
-        Expr<luisa::compute::Buffer<luisa::uint>>{_tokens};
-    const auto queue_count = Expr<luisa::compute::Buffer<luisa::uint>>{_count};
+        Expr<luisa::compute::Buffer<luisa::uint>>{_storage.tokens};
+    const auto queue_count = Expr<luisa::compute::Buffer<luisa::uint>>{_storage.count};
 
     const auto slot = warp_append_slot(queue_count, 3u, _warp_size);
 
@@ -391,11 +379,11 @@ public:
             _has_fallback_light_shader ? &spectral->light_shader : nullptr,
             spectral->u_lambda);
       }
-      if (_previous_shadow_triangle) {
-        _previous_shadow_triangle->write(slot, luisa::compute::make_uint2(~0u));
+      if (_storage.previous_shadow_triangle) {
+        _storage.previous_shadow_triangle->write(slot, luisa::compute::make_uint2(~0u));
       }
-      if (_shadow_progress) {
-        _shadow_progress->write(slot, luisa::compute::make_uint4(0u));
+      if (_storage.shadow_progress) {
+        _storage.shadow_progress->write(slot, luisa::compute::make_uint4(0u));
       }
       if (_ooc_instance_partition_cache != nullptr) {
         buf.write(slot_byte_offset<luisa::uint4>(
@@ -436,7 +424,7 @@ public:
     _chain_buf_slot = 0u;
     _consecutive_stage1_dispatches = 0u;
     stream << _initialize(_capacity).dispatch(
-        std::max(_capacity, static_cast<std::uint32_t>(_count.size())));
+        std::max(_capacity, static_cast<std::uint32_t>(_storage.count.size())));
   }
 
   void encode_reset(Stream &, luisa::compute::CommandList &commands) noexcept override {
@@ -447,16 +435,16 @@ public:
     _chain_buf_slot = 0u;
     _consecutive_stage1_dispatches = 0u;
     commands << _initialize(_capacity).dispatch(
-        std::max(_capacity, static_cast<std::uint32_t>(_count.size())));
+        std::max(_capacity, static_cast<std::uint32_t>(_storage.count.size())));
   }
 
   void enqueue_count_readback(Stream &stream) noexcept override {
-    stream << _count.copy_to(static_cast<void *>(&_readback));
+    stream << _storage.count.copy_to(static_cast<void *>(&_readback));
   }
 
   void encode_count_readback(Stream &,
                              luisa::compute::CommandList &commands) noexcept override {
-    commands << _count.copy_to(static_cast<void *>(&_readback));
+    commands << _storage.count.copy_to(static_cast<void *>(&_readback));
   }
 
   [[nodiscard]] std::uint32_t host_count() const noexcept override {
