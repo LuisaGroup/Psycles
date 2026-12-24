@@ -9,6 +9,7 @@
 #include "../curve_ribbon_component.h"
 #include "../path_kernel_builder.h"
 #include "../path_kernel_executor.h"
+#include "../detail/host_profiler_hook.h"
 
 #include <psycles/luisa/integrator.h>
 
@@ -116,6 +117,7 @@ public:
   void render(Stream &stream,
               const PathKernelDispatch &dispatch,
               bool is_first_batch) override {
+    [[maybe_unused]] auto _hp = detail::host_profile_zone("psycles.gdpt.render");
     const std::uint32_t width = std::max(dispatch.width, 1u);
     const std::uint32_t height = std::max(dispatch.height, 1u);
     const std::uint32_t pixel_count = std::max(dispatch.pixel_count, 1u);

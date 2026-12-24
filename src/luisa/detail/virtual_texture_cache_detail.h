@@ -1078,8 +1078,14 @@ struct VirtualTextureCache::Impl final {
       std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
       const compiler::cycles_svm::CompiledShaderTable *compilation = nullptr,
       const RenderTuningConfig &tuning = {},
-      std::vector<std::string> *diagnostics = nullptr);
+      std::vector<std::string> *diagnostics = nullptr,
+      bool defer_automatic_storage = false);
   ~Impl() noexcept;
+
+  struct PreparedStorage;
+  std::unique_ptr<PreparedStorage> _pending_storage;
+  void commit_storage(luisa::compute::Stream &stream, StageLifetimeLedger &ledger,
+                      FrameResidency *frame);
 
   [[nodiscard]] bool has_virtual_images() const noexcept {
     return !_pages.empty() || _has_ptex_images;

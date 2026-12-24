@@ -94,6 +94,13 @@ public:
         return id == "ND_standard_surface_surfaceshader" || id == "standard_surface";
     }
 
+    [[nodiscard]] static constexpr bool is_surface_mix(std::string_view id) noexcept {
+        return id == "ND_mix_surfaceshader";
+    }
+    [[nodiscard]] static constexpr bool is_materialx_surface(std::string_view id) noexcept {
+        return is_open_pbr_surface(id) || is_standard_surface(id) || is_surface_mix(id);
+    }
+
     [[nodiscard]] std::string_view frontend_name() const noexcept override {
         return "usd";
     }

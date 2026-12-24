@@ -791,7 +791,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
             data->cycles_svm->image_bindings,
             &data->cycles_svm->compilation,
             data->tuning,
-            &vt_diagnostics);
+            &vt_diagnostics, true);
         for (auto &msg : vt_diagnostics) {
             diagnose(state.diagnostics, std::move(msg));
         }
@@ -811,7 +811,8 @@ bool upload_scene_images(SceneUploadBuildState &state,
             diagnose(state.diagnostics, std::move(msg));
         }
     }
-    trace_vram(data->device, "vt_or_direct_ptex_initialized", &stream);
+    trace_vram(data->device, data->virtual_texture_cache && data->virtual_texture_cache->storage_pending()
+                                 ? "vt_layout_prepared" : "vt_or_direct_ptex_initialized", &stream);
 
     const auto &nishita_bindings = data->cycles_svm->nishita_images;
     std::vector<luisa::vector<luisa::float4>> nishita_uploads(

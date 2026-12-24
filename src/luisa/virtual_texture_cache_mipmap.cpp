@@ -447,6 +447,10 @@ std::string VirtualTextureCache::Impl::stats_json() const {
       "\"byte4_tile_bytes\":%u,"
       "\"float4_tile_bytes\":%u,\"gpu_upload_bytes\":%llu,"
       "\"gpu_budget_bytes\":%llu,\"gpu_allocated_atlas_bytes\":%llu,"
+      "\"budget_mode\":\"%s\",\"budget_reason\":\"%s\",\"full_residency_bytes\":%llu,"
+      "\"budget_headroom_bytes\":%llu,\"budget_peak_bytes\":%llu,"
+      "\"budget_overhead_bytes\":%llu,\"budget_guard_bytes\":%llu,"
+      "\"budget_adapter_known\":%s,\"budget_adapter_usage_bytes\":%llu,\"budget_capacity_bytes\":%llu,"
       "\"gpu_allocated_metadata_bytes\":%llu,\"fault_batches\":%llu,"
       "\"aux_fault_batches\":%llu,\"tiles_loaded\":%llu,"
       "\"tiles_evicted\":%llu,\"secondary_misses_coalesced\":%llu,"
@@ -514,6 +518,15 @@ std::string VirtualTextureCache::Impl::stats_json() const {
       static_cast<unsigned long long>(_stats.gpu_upload_bytes),
       static_cast<unsigned long long>(_stats.gpu_budget_bytes),
       static_cast<unsigned long long>(_stats.gpu_allocated_atlas_bytes),
+      _stats.automatic_budget ? "auto" : "fixed", _stats.budget_reason,
+      static_cast<unsigned long long>(_stats.full_residency_bytes),
+      static_cast<unsigned long long>(_stats.budget_headroom_bytes),
+      static_cast<unsigned long long>(_stats.budget_peak_bytes),
+      static_cast<unsigned long long>(_stats.budget_overhead_bytes),
+      static_cast<unsigned long long>(_stats.budget_guard_bytes),
+      _stats.adapter_usage_bytes ? "true" : "false",
+      static_cast<unsigned long long>(_stats.adapter_usage_bytes.value_or(0u)),
+      static_cast<unsigned long long>(_stats.budget_capacity_bytes),
       static_cast<unsigned long long>(_stats.gpu_allocated_metadata_bytes),
       static_cast<unsigned long long>(_stats.fault_batches),
       static_cast<unsigned long long>(_stats.aux_fault_batches),

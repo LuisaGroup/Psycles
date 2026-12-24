@@ -3,10 +3,12 @@
 #include <psycles/compiler/direct_material_builder.h>
 #include <psycles/contract/render.h>
 #include <psycles/contract/scene.h>
+#include <psycles/contract/compound_lens.h>
 #include <psycles/frontend_usd/usd_scene_loader.h>
 #include <psycles/io/image.h>
 #include <psycles/io/post_process.h>
 #include <psycles/luisa/path_tracer.h>
+#include "batch_film.h"
 
 #include "render_device_cli.h"
 #include "render_memory_telemetry.h"
@@ -484,6 +486,7 @@ struct CliArgs {
     float sample_clamp_indirect{0.0f};
     std::uint32_t texture_limit{2048u};
     std::uint64_t vt_budget_mb{0u};
+    bool vt_auto{};
     LuisaVirtualTextureCompressionMode vt_compression{LuisaVirtualTextureCompressionMode::off};
     LuisaVirtualTextureCopyQueueMode vt_copy_queue{LuisaVirtualTextureCopyQueueMode::off};
     bool vt_adaptive_bc{false};
@@ -520,10 +523,13 @@ struct CliArgs {
     SecondaryFootprint secondary_footprint{SecondaryFootprint::ray_cone};
     std::uint32_t ptex_max_aniso{8u};
     bool legacy_ptex_lod{false};
+    std::string film_tile{"auto"};
     std::uint32_t vt_tile_size{64u};
     bool vt_preflight{false};
     PixelFilter pixel_filter{PixelFilter::blackman_harris};
     float filter_width{1.5f};
+    float filter_sigma{0.5f};
+    SamplerKind sampler{SamplerKind::tabulated_sobol};
     bool albedo_only{false};
     bool raw_ptex_only{false};
     std::filesystem::path verify_ptex_parity_dir;
@@ -599,7 +605,7 @@ void print_usage(const char *argv0) {
         << "  --scheduler <wavefront-staged|megakernel|...>\n"
         << "  --camera <name_or_path>\n"
         << "  --camera-fit <horizontal|fit>  Match width (default) or retain the entire USD camera gate\n"
-        << "  --camera-model <standard|authored>  Opt in to authored lens distortion (default standard)\n"
+        << "  --camera-model <standard|authored>  Use authored lens or distortion (default standard)\n"
         << "  --frame <time-code>                   (default: authored default or earliest)\n"
         << "  --frame-range <start:end[:step]|auto[:step]>  Render sequence in one loaded scene\n"
         << "  --anim-out-dir <dir>                  Output directory for --frame-range frames\n"
@@ -620,13 +626,13 @@ void print_usage(const char *argv0) {
         << "  --spectral-mode <none|hero4|xyz3>    (default: none)\n"
         << "  --no-reflective-caustics --no-refractive-caustics\n"
         << "  --texture-limit <px>                  (default: 2048, 0=unlimited)\n"
-        << "  --vt-budget-mb <n> --ooc-budget-mb <n> --ooc-storage <auto|disk|memory> --ooc-disk-dir <dir>\n"
+        << "  --vt-budget-mb <auto|n> --ooc-budget-mb <n> --ooc-storage <auto|disk|memory> --ooc-disk-dir <dir>\n"
         << "  --vt-compression <off|bc7|bc>  bc7 compresses bytes, bc also packs native EXR pages on demand. Ptex stays exact.\n"
         << "  --vt-pack <file>           Cache regular and native EXR pages in <file> and immutable .part-N files\n"
         << "  --vt-exr-ram-mb <n> --vt-exr-pack <file> --vt-exr-pack-mb <n>\n"
         << "  --vt-exr-warm <exact-pack>    Pre-transcode observed pages before sampling\n"
         << "  --vt-exr-bc <range-catalog>   Opt into lossy BC for range-checked native EXRs\n"
-        << "  --vt-host-cache-mb <n>      Maximum decoded host cache including native EXR pages\n"
+        << "  --vt-host-cache-mb <auto|n>  Decoded host cache including native EXR pages (0 preloads regular images)\n"
         << "  --vt-copy-queue <off|direct|staged|staged_shader>  Upload queue mode (default off)\n"
         << "  --lossless-pi-partition --pi-partition-threshold <n> --pi-partition-max-cells <n> --pi-partition-max-insts-per-cell <n> --pi-partition-page-records <n> --pi-partition-slots <n>\n"
         << "  --load-only  Import and report geometry before device creation\n"
@@ -635,8 +641,11 @@ void print_usage(const char *argv0) {
         << "  --mip-mode <mip0|isotropic|anisotropic> --ptex-max-aniso <n> --legacy-ptex-lod\n"
         << "  --texture-footprint <pixel|sample>  Camera differentials for mip filtering (default: pixel)\n"
         << "  --secondary-footprint <cone|projected>  Texture filtering after scattering (default: cone)\n"
+        << "  --film-tile auto|off|WIDTHxHEIGHT\n"
         << "  --vt-tile-size <n> --vt-preflight --dump-lod-dir <dir>\n"
         << "  --pixel-filter <blackman-harris|box|center>  Default Blackman-Harris 1.5, box spans one pixel\n"
+        << "  --gaussian-filter <radius> <sigma>   Edge-subtracted Gaussian in pixels\n"
+        << "  --sampler <tabulated_sobol|sobol_burley|pmj02bn|independent>\n"
         << "  --box-filter  Legacy alias for --pixel-filter center\n"
         << "  --albedo-only --raw-ptex-only\n"
         << "  --verify-ptex-parity <dir>\n"
@@ -866,7 +875,12 @@ void print_usage(const char *argv0) {
         } else if (a == "--vt-budget-mb") {
             const auto v = next_val(a);
             if (!v) return false;
-            args.vt_budget_mb = std::stoull(*v);
+            args.vt_auto = *v == "auto";
+            args.vt_budget_mb = args.vt_auto ? 0ull : std::stoull(*v);
+            if (args.vt_budget_mb > (UINT64_MAX >> 20u)) {
+                std::cerr << "Invalid --vt-budget-mb\n";
+                return false;
+            }
         } else if (a == "--vt-copy-queue") {
             const auto v = next_val(a);
             if (!v) return false;
@@ -896,6 +910,10 @@ void print_usage(const char *argv0) {
         } else if (a == "--vt-exr-ram-mb" || a == "--vt-exr-pack-mb" || a == "--vt-host-cache-mb") {
             const auto v = next_val(a);
             if (!v) return false;
+            if (a == "--vt-host-cache-mb" && *v == "auto") {
+                args.vt_host_bytes = LuisaVirtualTextureCacheOptions::automatic_host_budget;
+                continue;
+            }
             std::uint64_t mb{};
             const auto *end = v->data() + v->size();
             const auto [ptr, ec] = std::from_chars(v->data(), end, mb);
@@ -919,6 +937,10 @@ void print_usage(const char *argv0) {
                 args.vt_pack_regular = a == "--vt-pack";
                 args.vt_native_file = *v;
             }
+        } else if (a == "--film-tile") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.film_tile = *v;
         } else if (a == "--vt-tile-size") {
             const auto v = next_val(a);
             if (!v) return false;
@@ -964,6 +986,30 @@ void print_usage(const char *argv0) {
             args.dump_lod_dir = *v;
         } else if (a == "--vt-preflight") {
             args.vt_preflight = true;
+        } else if (a == "--sampler") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            if (*v == "tabulated_sobol") args.sampler = SamplerKind::tabulated_sobol;
+            else if (*v == "sobol_burley") args.sampler = SamplerKind::sobol_burley;
+            else if (*v == "pmj02bn") args.sampler = SamplerKind::pmj02bn;
+            else if (*v == "independent") args.sampler = SamplerKind::independent;
+            else {
+                std::cerr << "Unknown sampler " << *v << '\n';
+                return false;
+            }
+        } else if (a == "--gaussian-filter") {
+            const auto read_positive = [&](float &x) {
+                const auto v = next_val(a);
+                if (!v) return false;
+                const auto *end = v->data() + v->size();
+                const auto [ptr, ec] = std::from_chars(v->data(), end, x);
+                return ec == std::errc{} && ptr == end && std::isfinite(x) && x > 0.f;
+            };
+            if (!read_positive(args.filter_width) || !read_positive(args.filter_sigma)) {
+                std::cerr << "--gaussian-filter requires positive finite radius and sigma\n";
+                return false;
+            }
+            args.pixel_filter = PixelFilter::edge_subtracted_gaussian;
         } else if (a == "--box-filter" || a == "--pixel-filter") {
             // Keep the old near-point filter for deterministic center-ray diagnostics.
             const auto v = a == "--box-filter" ? std::optional<std::string>{"center"} : next_val(a);
@@ -3072,11 +3118,30 @@ int main(int argc, char **argv) {
     if (args.use_authored_camera_model && authored.active_camera &&
         authored.cameras.contains(*authored.active_camera)) {
         const auto &model = authored.cameras.at(*authored.active_camera).model;
-        std::cout << "PSYCLES_CAMERA_MODEL "
-                  << (model.effective_kind() == CameraModelKind::classic_3de
-                          ? "classic_3de" : "standard")
-                  << " distortion=" << model.classic_3de.distortion
-                  << " focal_over_radius=" << model.classic_3de.focal_over_radius << '\n';
+        if (model.kind == CameraModelKind::compound_lens && model.compound_lens) {
+            const auto &lens = *model.compound_lens;
+            if (!lens.dispersion.empty() && args.spectral_mode == SpectralMode::none) {
+                std::cerr << "A dispersive camera requires --spectral-mode hero4 or xyz3.\n";
+                return EXIT_FAILURE;
+            }
+            std::cout << "PSYCLES_CAMERA_MODEL compound_lens"
+                      << " surfaces=" << lens.surfaces.size()
+                      << " film_diagonal_mm=" << lens.film_diagonal * 1000.f
+                      << " effective_focal_mm=" << lens.effective_focal_length * 1000.f
+                      << " rear_gap_mm=" << lens.surfaces.front().vertex_z * 1000.f
+                      << " dispersion=" << (lens.dispersion.empty() ? "off" : "abbe_hero")
+                      << " focus_m=" << authored.cameras.at(*authored.active_camera).focal_distance;
+            for (const auto &s : lens.surfaces) {
+                if (s.radius == 0.f) { std::cout << " stop_mm=" << s.opening * 2000.f; }
+            }
+            std::cout << '\n';
+        } else {
+            std::cout << "PSYCLES_CAMERA_MODEL "
+                      << (model.effective_kind() == CameraModelKind::classic_3de
+                              ? "classic_3de" : "standard")
+                      << " distortion=" << model.classic_3de.distortion
+                      << " focal_over_radius=" << model.classic_3de.focal_over_radius << '\n';
+        }
     }
     std::optional<SceneSnapshot> auto_framed;
     if (args.additional_views.empty() &&
@@ -3193,7 +3258,7 @@ int main(int argc, char **argv) {
             .capture_per_pixel = true,
             .callback = [&](const LuisaTextureLodTelemetry &t) { captured_lod = t; }};
     }
-    if (args.vt_budget_mb > 0u) {
+    if (args.vt_budget_mb > 0u || args.vt_auto) {
         backend_opts.virtual_texture_cache.enabled = true;
         backend_opts.virtual_texture_cache.gpu_cache_budget_bytes =
             args.vt_budget_mb * 1024ull * 1024ull;
@@ -3229,6 +3294,8 @@ int main(int argc, char **argv) {
     backend_opts.adaptive_wavefront_capacity =
         backend_opts.ooc_accel_cache.enabled && !args.wavefront_frame_capacity;
     apply_psycles_env_overrides(backend_opts);
+    backend_opts.batch_film = psycles::examples::batch_film(
+        args.film_tile, args.spp, !args.progress_spp && !args.frame_range);
 
     const auto t_dev0 = std::chrono::steady_clock::now();
     auto device = args.devices.create_device(argv[0]);
@@ -3258,6 +3325,8 @@ int main(int argc, char **argv) {
     rset.secondary_footprint = args.secondary_footprint;
     rset.pixel_filter = args.pixel_filter;
     rset.filter_width = args.filter_width;
+    rset.filter_sigma = args.filter_sigma;
+    rset.integrator.sampler.kind = args.sampler;
     rset.integrator.max_bounces = args.max_bounces;
     rset.integrator.diffuse_bounces = args.diffuse_bounces;
     rset.integrator.glossy_bounces = args.glossy_bounces;

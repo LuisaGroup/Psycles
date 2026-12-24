@@ -4,6 +4,7 @@
 
 #include "../path_kernel_builder.h"
 #include "../path_kernel_executor.h"
+#include "../detail/host_profiler_hook.h"
 
 #include <psycles/compiler/cycles_svm_closure_usage.h>
 #include <psycles/luisa/cycles_closure.h>
@@ -69,6 +70,7 @@ public:
   void render(Stream &stream,
               const PathKernelDispatch &dispatch,
               bool is_first_batch) override {
+    [[maybe_unused]] auto _hp = detail::host_profile_zone("psycles.veach_mlt.render");
     const std::uint32_t pixel_count = std::max(dispatch.pixel_count, 1u);
     const std::uint32_t max_depth = std::clamp(dispatch.parameters.max_bounces, 1u, kVeachMaxVerts - 2u);
     const std::uint32_t max_verts = std::min(max_depth + 2u, kVeachMaxVerts);

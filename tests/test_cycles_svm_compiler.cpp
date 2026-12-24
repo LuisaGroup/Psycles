@@ -1500,6 +1500,37 @@ void test_principled_linked_ior_fresnel_usage() {
           "linked Principled IOR lost the generalized Schlick path");
 }
 
+void test_folded_principled_coat_normal() {
+  ShaderGraph graph;
+  const auto bsdf = graph.add_node(node_type::principled_bsdf, "Principled");
+  const auto xyz = graph.add_node(node_type::combine_xyz, "World direction");
+  const auto normal = graph.add_node(node_type::vector_to_normal, "Coat normal");
+  require(graph.set_input(bsdf, "CoatWeight", SocketValue::floating(1.0f)) &&
+              graph.set_input(xyz, "X", SocketValue::floating(0.28f)) &&
+              graph.set_input(xyz, "Z", SocketValue::floating(0.96f)) &&
+              graph.connect({xyz, "Vector"}, normal, "Vector") &&
+              graph.connect({normal, "Normal"}, bsdf, "CoatNormal"),
+          "failed to connect a constant coat normal");
+  graph.set_root(ShaderDomain::surface, OutputRef{bsdf, "Closure"});
+  const ShaderCompiler frontend{make_core_node_registry()};
+  const auto shader = frontend.compile(graph);
+  require(shader.ok(), "constant coat normal graph did not validate");
+  const auto image = compile_shader(*shader.program);
+  require(image.valid, image.diagnostic.c_str());
+  constexpr auto flag = ClosureUsage::principled_coat_normal;
+  require(image.metadata.surface_closure_usage.has_principled(flag),
+          "folding removed the coat normal from the shader specialization");
+  require(image.ir.has_value(), "missing coat shader IR");
+  for (const auto &op : image.ir->routines[SHADER_TYPE_SURFACE]) {
+    if (op.instruction.opcode == NODE_CLOSURE_BSDF) {
+      require(op.instruction.specialization.closure_usage.has_principled(flag),
+              "folding removed the coat normal from the BSDF specialization");
+      return;
+    }
+  }
+  require(false, "missing Principled BSDF instruction");
+}
+
 void test_thin_film_metadata_binding_proof() {
   const auto compile = [](std::string_view closure_type, float thickness,
                           bool linked) {
@@ -1602,6 +1633,7 @@ int main() {
   test_zero_mix_closure_fold_matches_cycles_5_2_1();
   test_principled_surface_matches_cycles_5_2_1();
   test_principled_linked_ior_fresnel_usage();
+  test_folded_principled_coat_normal();
   test_thin_film_metadata_binding_proof();
   return 0;
 }

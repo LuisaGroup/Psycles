@@ -22,7 +22,7 @@ import shutil
 import subprocess
 import time
 
-from pbrt_corpus import CORPUS, ORACLE, available_mib, child_mib, git, save
+from pbrt_corpus import CORPUS, ORACLE, available_mib, child_mib, git, save, vt_budget
 from pbrt_preflight import device_samples, estimate, load_reports, stage_counts, mesh_block_fingerprint
 from pbrt_cpu_reference import classify, reference
 
@@ -558,7 +558,8 @@ def main():
     p.add_argument("--curve-span-limit", type=int, default=0,
                    help="opt in to profiled curve uploads up to this many total spans "
                         "after adapter-specific capacity review (one batch maximum)")
-    p.add_argument("--vt-mib", type=int, default=1024)
+    p.add_argument("--vt-mib", type=vt_budget,
+                   help="auto (default) or fixed atlas MiB. --vt-max-mib defaults the base to 1024")
     p.add_argument("--vt-max-mib", type=int, default=0,
                    help="allow per-frame VT growth up to this ceiling in measured mode")
     p.add_argument("--vt-host-mib", type=int, default=2048, help="Uncompressed source decode cache")
@@ -585,11 +586,14 @@ def main():
     p.add_argument("--timeout", type=int, default=5400)
     p.add_argument("--run", action="store_true")
     opts = p.parse_args()
-    if min(opts.spp, opts.long_edge, opts.vt_mib, opts.ooc_mib, opts.timeout,
+    if opts.vt_mib is None:
+        opts.vt_mib = 1024 if opts.vt_max_mib else "auto"
+    if not opts.vt_mib or min(opts.spp, opts.long_edge, opts.ooc_mib, opts.timeout,
            opts.start_vram_mib, opts.max_vram_mib, opts.start_host_mib, opts.reserve_mib) <= 0:
         p.error("positive sample, image and budget settings required")
-    if opts.vt_max_mib and (not opts.planning_evidence or opts.vt_max_mib < opts.vt_mib):
-        p.error("--vt-max-mib requires measured mode and must be at least --vt-mib")
+    if opts.vt_max_mib and (not opts.planning_evidence or opts.vt_mib == "auto" or
+                            opts.vt_max_mib < opts.vt_mib):
+        p.error("--vt-max-mib requires measured mode with a numeric base and must be at least --vt-mib")
     if min(opts.local_geometry_mib, opts.frame_capacity) < 0:
         p.error("negative resource limit")
     if not 0 <= opts.curve_span_limit <= 4_000_000 or (opts.curve_span_limit and not opts.planning_evidence):

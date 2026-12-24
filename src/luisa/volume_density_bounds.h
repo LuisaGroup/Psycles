@@ -179,31 +179,97 @@ inline std::vector<float> majorants(const contract::TriangleMeshDesc &geometry,
     const auto zs = support(lower.z, upper.z, lo.z, hi.z, nz, res);
     if (xs.empty() || ys.empty() || zs.empty()) { return {}; }
     const auto *data = g->payload.data() + 16u;
-    std::vector<float> result(size);
-    for (std::uint32_t z = 0; z < res; ++z) {
-        const auto [z0, z1] = zs[z];
-        if (z0 == z1) { continue; }
-        for (std::uint32_t y = 0; y < res; ++y) {
-            const auto [y0, y1] = ys[y];
-            if (y0 == y1) { continue; }
+    std::vector<float> result(size, 0.f);
+
+    // Track exactly which source voxels belong to at least one non-empty
+    // output support interval. Voxels outside this union are never inspected
+    // by the original nested loops and must not trigger validation failures.
+    std::vector<std::uint8_t> active_x(nx, 0u), active_y(ny, 0u), active_z(nz, 0u);
+    const auto mark_active = [](const std::vector<Range> &ranges,
+                                std::vector<std::uint8_t> &active) {
+        for (const auto &r : ranges) {
+            for (auto i = r.start; i < r.end; ++i) { active[i] = 1u; }
+        }
+    };
+    mark_active(xs, active_x);
+    mark_active(ys, active_y);
+    mark_active(zs, active_z);
+
+    for (std::uint32_t iz = 0; iz < nz; ++iz) {
+        if (!active_z[iz]) { continue; }
+        for (std::uint32_t iy = 0; iy < ny; ++iy) {
+            if (!active_y[iy]) { continue; }
+            const auto row = (static_cast<std::size_t>(iz) * ny + iy) * nx;
+            for (std::uint32_t ix = 0; ix < nx; ++ix) {
+                if (!active_x[ix]) { continue; }
+                float value;
+                std::memcpy(&value, data + (row + ix) * sizeof(float), sizeof(float));
+                if (!(value >= 0.f) || !std::isfinite(value)) { return {}; }
+            }
+        }
+    }
+
+    // Separable sliding-window maxima: X -> Y -> Z. Because every visited
+    // source voxel is finite and >= 0, a 0.f initial accumulator is exact.
+    // Only entries indexed by non-empty ranges are populated/consumed; all
+    // other entries remain 0 and are never read by the following passes.
+    const auto mx_index = [ny, res](std::uint32_t iz, std::uint32_t iy, std::uint32_t x) {
+        return (static_cast<std::size_t>(iz) * ny + iy) * res + x;
+    };
+    const auto mxy_index = [res](std::uint32_t iz, std::uint32_t y, std::uint32_t x) {
+        return (static_cast<std::size_t>(iz) * res + y) * res + x;
+    };
+    std::vector<float> max_x(static_cast<std::size_t>(nz) * ny * res, 0.f);
+    for (std::uint32_t iz = 0; iz < nz; ++iz) {
+        if (!active_z[iz]) { continue; }
+        for (std::uint32_t iy = 0; iy < ny; ++iy) {
+            if (!active_y[iy]) { continue; }
+            const auto row = (static_cast<std::size_t>(iz) * ny + iy) * nx;
             for (std::uint32_t x = 0; x < res; ++x) {
                 const auto [x0, x1] = xs[x];
                 if (x0 == x1) { continue; }
                 float high = 0.f;
+                for (auto ix = x0; ix < x1; ++ix) {
+                    float value;
+                    std::memcpy(&value, data + (row + ix) * sizeof(float), sizeof(float));
+                    high = std::max(high, value);
+                }
+                max_x[mx_index(iz, iy, x)] = high;
+            }
+        }
+    }
+
+    std::vector<float> max_xy(static_cast<std::size_t>(nz) * res * res, 0.f);
+    for (std::uint32_t iz = 0; iz < nz; ++iz) {
+        if (!active_z[iz]) { continue; }
+        for (std::uint32_t y = 0; y < res; ++y) {
+            const auto [y0, y1] = ys[y];
+            if (y0 == y1) { continue; }
+            for (std::uint32_t x = 0; x < res; ++x) {
+                if (xs[x].start == xs[x].end) { continue; }
+                float high = 0.f;
+                for (auto iy = y0; iy < y1; ++iy) {
+                    high = std::max(high, max_x[mx_index(iz, iy, x)]);
+                }
+                max_xy[mxy_index(iz, y, x)] = high;
+            }
+        }
+    }
+
+    for (std::uint32_t z = 0; z < res; ++z) {
+        const auto [z0, z1] = zs[z];
+        if (z0 == z1) { continue; }
+        for (std::uint32_t y = 0; y < res; ++y) {
+            if (ys[y].start == ys[y].end) { continue; }
+            for (std::uint32_t x = 0; x < res; ++x) {
+                if (xs[x].start == xs[x].end) { continue; }
+                float high = 0.f;
                 for (auto iz = z0; iz < z1; ++iz) {
-                    for (auto iy = y0; iy < y1; ++iy) {
-                        const auto row = (std::size_t(iz) * ny + iy) * nx;
-                        for (auto ix = x0; ix < x1; ++ix) {
-                            float value;
-                            std::memcpy(&value, data + (row + ix) * sizeof(float), sizeof(float));
-                            if (!(value >= 0.f) || !std::isfinite(value)) { return {}; }
-                            high = std::max(high, value);
-                        }
-                    }
+                    high = std::max(high, max_xy[mxy_index(iz, y, x)]);
                 }
                 const float upper_bound = high * k->scale * round_up;
                 if (!std::isfinite(upper_bound)) { return {}; }
-                result[(z * res + y) * res + x] = upper_bound;
+                result[(static_cast<std::size_t>(z) * res + y) * res + x] = upper_bound;
             }
         }
     }

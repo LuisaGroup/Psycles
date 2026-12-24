@@ -290,7 +290,10 @@ def estimate(row, startup, active, opts):
         # unused vertices and disconnected topology in the final mesh block.
         temporary += (2 * stats["largest_mesh_vertices"] * 16 + 12 * batch) / MIB
     placement = (instances * 4096 + n * 65536) / MIB
-    textures = opts.vt_mib if stats["images"] else 0
+    # Keep the original admission allowance for an unknown texture set.
+    # The child measures the actual layout after all acceleration builds.
+    automatic = opts.vt_mib == "auto"
+    textures = (1024 if automatic else opts.vt_mib) if stats["images"] else 0
     # A dense field is already expanded in the importer (including
     # NanoVDB). Count all packed floats plus staging and copy margin even
     # when the renderer can share the grid or map its backing store.
@@ -331,7 +334,7 @@ def estimate(row, startup, active, opts):
     # planner still caps each format at its actual virtual page demand.
     ceiling = getattr(opts, "vt_max_mib", 0)
     growth = 0
-    if textures and ceiling > textures:
+    if not automatic and textures and ceiling > textures:
         peak = max(upload, tracing + peak_blas - bvh)
         growth = min(ceiling - textures, max(0, int((allowance - peak) * 0.75)))
         textures += growth
@@ -350,7 +353,7 @@ def estimate(row, startup, active, opts):
                 post_hit_mib=post_hit, mapped=bool(opts.local_geometry_mib and supports_map),
                 largest_mesh_triangles=largest, largest_build_batch_triangles=batch,
                 bvh_mib=bvh, bvh_peak_mib=peak_blas, textures_mib=textures,
-                vt_mib=opts.vt_mib + growth, vt_growth_mib=growth,
+                vt_mib="auto" if automatic else opts.vt_mib + growth, vt_growth_mib=growth,
                 volume_mib=volume, volume_payload_mib=dense_bytes/MIB,
                 frame_bytes=frame_bytes, reserved_frame_mib=frame_mib, film_mib=film,
                 largest_mesh_known=bool(stats.get("largest_mesh_triangles")), equivalent_world=bound or None,

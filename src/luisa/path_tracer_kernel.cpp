@@ -26,6 +26,7 @@
 #include <psycles/luisa/pixel_filter.h>
 #include <psycles/sampling/light_distribution.h>
 #include <psycles/sampling/compound_lens_table.h>
+#include <stdexcept>
 
 #include <algorithm>
 #include <array>
@@ -506,6 +507,8 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
     return SessionKernelSignature{
         .camera_projection = camera_projection,
         .camera_model = camera_model,
+        .camera_dispersion = camera_model == contract::CameraModelKind::compound_lens &&
+                             !_camera.model.compound_lens->dispersion.empty(),
         .piecewise_filter = settings.pixel_filter == contract::PixelFilter::edge_subtracted_gaussian,
         .project_secondary_footprint =
             settings.secondary_footprint == contract::SecondaryFootprint::projected,
@@ -632,6 +635,7 @@ void LuisaRenderSession::initialize_executor(
         .scene = _scene,
         .camera_projection = signature.camera_projection,
         .camera_model = signature.camera_model,
+        .camera_dispersion = signature.camera_dispersion,
         .piecewise_filter = signature.piecewise_filter,
         .project_secondary_footprint = signature.project_secondary_footprint,
         .medium_emission_requires_bounce = signature.medium_emission_requires_bounce,
@@ -872,6 +876,10 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
     if (!_spectrum || _spectrum->config() != signature.spectrum) {
         _spectrum = _scene->spectrum_cache->get_or_create(
             signature.spectrum, &_stream);
+    }
+    if (signature.camera_dispersion &&
+        (!_spectrum->has_wavelength_state() || !_spectrum->supports_dispersion())) {
+        throw std::invalid_argument("A dispersive lens requires a wavelength-sampling spectrum.");
     }
     if (_spectrum->is_spectral() && _scene->cycles_svm &&
         !_scene->cycles_svm->compilation.illuminants.empty()) {

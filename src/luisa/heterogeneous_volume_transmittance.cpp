@@ -65,14 +65,15 @@ template <bool Spectral>
                 as<luisa::uint>(random.expansion_order(rng_offset)), rng_offset);
             Float optical_distance = 0.0f;
             const auto optical_length = rate * length;
+            const auto inv_rate = 1.0f / rate;
             $loop {
                 const auto bits = cycles_noise::hash_uint2(seed, evaluations);
                 const auto u = (cast<float>(bits >> 9u) + 0.5f) * 0x1p-23f;
                 optical_distance -= log(u);
                 $if(optical_distance >= optical_length) { $break; };
-                const auto t = min(maximum, minimum + optical_distance / rate);
+                const auto t = min(maximum, minimum + optical_distance * inv_rate);
                 const auto coeffs = collisions.evaluate(t, false, nullptr);
-                transmittance *= one_color() - read_sigma_t(coeffs) / rate;
+                transmittance *= one_color() - read_sigma_t(coeffs) * inv_rate;
                 evaluations += 1u;
                 // Certified media are neutral, including the active spectral lanes.
                 $if(transmittance.x == 0.0f) { $break; };

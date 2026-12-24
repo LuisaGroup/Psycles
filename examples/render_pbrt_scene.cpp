@@ -7,6 +7,7 @@
 #include <psycles/io/post_process.h>
 #include <psycles/sampling/film_response.h>
 #include <psycles/luisa/path_tracer.h>
+#include "batch_film.h"
 #ifdef PSYCLES_WITH_OPENIMAGEIO
 #include <OpenImageIO/imageio.h>
 #endif
@@ -76,12 +77,14 @@ struct Options {
     std::optional<unsigned> width, height, samples, depth;
     std::optional<std::array<unsigned,4>> bounds;
     unsigned seed{}, vt_mib{}, ooc_mib{};
+    bool vt_auto{};
     std::string spectrum{"rgb"}, scheduler;
     bool gbuffer{}, adaptive_capacity{};
     bool skip_sample_limit{}, sppm_volume{}, sppm_stats{};
     std::string limit_mode{"sensor"};
     unsigned photons{};
     float radius{}, volume_radius{};
+    std::string film_tile{"auto"};
     std::optional<unsigned> frame_capacity;
 #ifdef PSYCLES_PBRT_RENDER
     examples::RenderDeviceOptions devices;
@@ -130,9 +133,10 @@ Options parse(int argc,char **argv) {
             std::cout << "  --exr image.exr [--png preview.png] [--backend fallback] [--device-index N]\n"
                          "  [--width W] [--height H] [--pixelbounds x0,x1,y0,y1] [--spp N] [--max-depth N] [--seed N]\n"
                          "  [--sample-limit-mode sensor|hue|consistent] [--max-component-value T] [--no-sample-limit]\n"
-                         "  [--spectrum rgb|xyz3|hero4] [--scheduler MODE] [--vt-mib N] [--ooc-mib N]\n"
+                         "  [--spectrum rgb|xyz3|hero4] [--scheduler MODE] [--vt-mib auto|N] [--ooc-mib N]\n"
                          "  [--sppm-world --sppm-radius R [--sppm-photons N] [--sppm-stats]]\n"
                          "  [--sppm-volume [--sppm-volume-radius R]] [--no-sample-limit]\n"
+                         "  [--film-tile auto|off|WIDTHxHEIGHT]\n"
                          "  [--frame-capacity N] [--adaptive-capacity] [--gbuffer] [--trace X Y SAMPLE PATH.json]\n";
 #endif
             std::exit(0);
@@ -168,6 +172,7 @@ Options parse(int argc,char **argv) {
             for (auto &n:o.trace_at) { n=integer(value(),true); }
             o.trace=value();
         }
+        else if (arg=="--film-tile") { o.film_tile=value(); }
         else if (arg=="--frame-capacity") { o.frame_capacity=integer(value()); }
         else if (arg=="--adaptive-capacity") { o.adaptive_capacity=true; }
         else if (arg=="--width") { o.width=integer(value()); }
@@ -188,7 +193,11 @@ Options parse(int argc,char **argv) {
         else if (arg=="--seed") { o.seed=integer(value(),true); }
         else if (arg=="--spectrum") { o.spectrum=value(); }
         else if (arg=="--scheduler") { o.scheduler=value(); }
-        else if (arg=="--vt-mib") { o.vt_mib=integer(value(),true); }
+        else if (arg == "--vt-mib") {
+            const auto v = value();
+            o.vt_auto = std::string_view{v} == "auto";
+            o.vt_mib = o.vt_auto ? 0u : integer(v,true);
+        }
         else if (arg=="--ooc-mib") { o.ooc_mib=integer(value(),true); }
 #endif
         else if (!arg.starts_with("-") && o.input.empty()) { o.input=arg; }
@@ -527,7 +536,7 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
         if (!scheduler) { throw std::runtime_error("unknown scheduler"); }
         config.scheduler=*scheduler;
     }
-    if (o.vt_mib) {
+    if (o.vt_mib || o.vt_auto) {
         config.virtual_texture_cache.enabled=true;
         config.virtual_texture_cache.gpu_cache_budget_bytes=std::uint64_t(o.vt_mib)<<20u;
         config.virtual_texture_cache.report_stats=true;
@@ -550,7 +559,6 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
     auto device=o.devices.create_device(program);
     std::optional<examples::VramPeakMonitor> memory;
     if (o.devices.backend!="fallback" && o.devices.backend!="simd") { memory.emplace(device,o.exr,true); }
-    LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()},config};
     // Luisa accepts static transforms. For translation motion, integrate
     // coherent, stratified shutter samples preserving global sample IDs.
     // This changes spatial noise correlation, never placement coverage.
@@ -558,6 +566,8 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
         return std::any_of(items.begin(),items.end(),[](const auto &item){return !item.second.motion.empty();});
     };
     const auto motion=animated(scene.instances) || animated(scene.cameras);
+    config.batch_film=examples::batch_film(o.film_tile,m.spp,!motion);
+    LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()},config};
     if (motion && o.load.mark_caustics) {
         throw std::runtime_error("progressive photon estimates require static transforms");
     }

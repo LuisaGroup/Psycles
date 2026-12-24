@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include <span>
 #include <stdexcept>
 #include <vector>
 
@@ -102,7 +103,11 @@ inline void propose_pupil(contract::CompoundLens &lens) {
 } // namespace detail
 
 [[nodiscard]] inline contract::CompoundLens calibrate(
-    const std::vector<Prescription> &elements,float diagonal,float focus,float stop_diameter) {
+    const std::vector<Prescription> &elements,float diagonal,float focus,float stop_diameter,
+    std::span<const float> abbe_numbers={}) {
+    if (!abbe_numbers.empty() && abbe_numbers.size()!=elements.size()) {
+        throw std::runtime_error("expected one Abbe number per prescription row, including air and stops");
+    }
     if (elements.empty()||!(diagonal>0.f && focus>0.f && stop_diameter>0.f)||
         !std::isfinite(diagonal)||!std::isfinite(focus)||!std::isfinite(stop_diameter)) {
         throw std::runtime_error("invalid lens, film diagonal, aperture or focus");
@@ -110,6 +115,23 @@ inline void propose_pupil(contract::CompoundLens &lens) {
     contract::CompoundLens lens;
     lens.film_diagonal=diagonal;
     lens.surfaces.reserve(elements.size());
+    // V_d is defined for the medium on the film side of each surface.
+    // Solve focus and pupil bounds once at d. The full rear-cap safety
+    // proposal keeps support even when another wavelength moves the pupil.
+    std::vector<float> slopes;
+    if (!abbe_numbers.empty()) {
+        slopes.reserve(elements.size());
+        for (size_t j=0;j<elements.size();++j) {
+            const float v=abbe_numbers[j],nd=elements[j].index;
+            if (!std::isfinite(v)||v<0.f||(v!=0.f&&!(nd>1.f))) {
+                throw std::runtime_error("invalid Abbe number (use zero for air and aperture stops)");
+            }
+            const float k=v==0.f?0.f:(nd-1.f)/(v*nd);
+            if (!(k>=0.f && k<1.f)) { throw std::runtime_error("invalid optical dispersion"); }
+            slopes.push_back(k);
+        }
+        if (std::none_of(slopes.begin(),slopes.end(),[](float k){return k>0.f;})) { slopes.clear(); }
+    }
     float z=0.f;
     for (size_t i=elements.size();i-->0;) {
         const auto &e=elements[i];
@@ -123,6 +145,9 @@ inline void propose_pupil(contract::CompoundLens &lens) {
         const float out=(i!=0&&elements[i-1].index>0.f)?elements[i-1].index:1.f;
         z+=e.spacing;
         lens.surfaces.push_back({z,e.radius,open,stop?1.f:e.index/out});
+        if (!slopes.empty()) {
+            lens.dispersion.push_back({slopes[i],stop||i==0?0.f:slopes[i-1]});
+        }
     }
     const float dz=detail::focus_offset(lens,focus,lens.effective_focal_length);
     for (auto &s:lens.surfaces) { s.vertex_z+=dz; }

@@ -100,12 +100,15 @@ struct BeamIntersection {
     const sampling::BeamDiffusion<BeamReader> model{reader};
     const Bool invert=reader.load(unsigned(beam::from_reflectance))>0.f;
     const bool spectral=path.is_spectral();
-    auto a=SampledSpectrum::from_vec3(state.albedo),b=SampledSpectrum::from_vec3(state.radius);
+    auto a=spectral ? SampledSpectrum::zero(path.spectrum().dimension())
+                    : SampledSpectrum::from_vec3(state.albedo);
+    auto b=spectral ? SampledSpectrum::zero(path.spectrum().dimension())
+                    : SampledSpectrum::from_vec3(state.radius);
     if (spectral) {
         const auto wave=path.effective_wavelengths();
-        a.assign_or_rebind(path.spectrum().decode_scale_invariant_eval(state.albedo,wave));
+        $if(invert) { a.assign_or_rebind(path.spectrum().decode_reflectance_eval(state.albedo,wave)); }
+        $else { a.assign_or_rebind(path.spectrum().decode_scale_invariant_eval(state.albedo,wave)); };
         b.assign_or_rebind(path.spectrum().decode_scale_invariant_eval(state.radius,wave));
-        $if(invert) { a=path.spectrum().decode_reflectance_eval(state.albedo,wave); };
     }
     auto rho=SampledSpectrum::zero(a.dim()),sigma=SampledSpectrum::zero(a.dim());
     for (unsigned i=0;i<a.dim();++i) {
@@ -126,12 +129,13 @@ struct BeamIntersection {
     if (!spectral) {
         const Float c=min(u.x*3.f,3.f-0x1p-22f);
         const UInt channel=cast<unsigned>(c);
-        albedo=rho.vec3()[channel];
-        extinction=sigma.vec3()[channel];
+        const Float3 rv=rho.vec3(),sv=sigma.vec3();
+        albedo=select(select(rv.x,rv.y,channel==1u),rv.z,channel==2u);
+        extinction=select(select(sv.x,sv.y,channel==1u),sv.z,channel==2u);
         radial_quantile=c-cast<float>(channel);
     }
-    const Float radius=model.sample(albedo,extinction,radial_quantile);
-    const Float bound=model.sample(albedo,extinction,.999f);
+    const auto sampled=model.sample_with_bound(albedo,extinction,radial_quantile,.999f);
+    const Float radius=sampled.radius,bound=sampled.bound;
     Bool success=false;
     $if((radius<bound)&(radius>=0.f)) {
         const Float3 center=path.ray->origin(),n=state.normal;
@@ -160,9 +164,12 @@ struct BeamIntersection {
             const Float pt=.25f*abs(dot(t,normal)),pb=.25f*abs(dot(b,normal)),pn=.5f*abs(dot(n,normal));
             auto f=SampledSpectrum::zero(rho.dim()),pdf=SampledSpectrum::zero(rho.dim());
             for (unsigned i=0;i<rho.dim();++i) {
-                const auto evaluate=[&](Float radius) { return model.eval(rho.lane(i),sigma.lane(i),radius); };
-                f.set_lane(i,evaluate(d).value);
-                pdf.set_lane(i,pt*evaluate(rt).pdf+pb*evaluate(rb).pdf+pn*evaluate(rn).pdf);
+                const auto rc=model.prepare_rho(rho.lane(i));
+                const Float si=sigma.lane(i);
+                f.set_lane(i,model.eval_prepared(rc,si,d).value);
+                pdf.set_lane(i,pt*model.eval_prepared(rc,si,rt).pdf+
+                              pb*model.eval_prepared(rc,si,rb).pdf+
+                              pn*model.eval_prepared(rc,si,rn).pdf);
             }
             Float density=spectral ? pdf.hero():average(pdf);
             if (path.is_xyz3() && path.spectrum_state.pdf_ratio) {

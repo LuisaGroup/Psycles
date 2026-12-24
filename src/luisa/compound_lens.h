@@ -24,7 +24,7 @@ struct CameraSample {
 
 [[nodiscard]] inline CameraSample project(
     const BufferFloat &table,const Var<RenderKernelParameters> &parameters,
-    Float2 raster,Float2 aperture_sample) noexcept {
+    Float2 raster,Float2 aperture_sample,const std::optional<Float> &wavelength_nm) noexcept {
     const UInt count=cast<unsigned>(table.read(lens::lens_header));
     const Float diagonal=table.read(lens::lens_header+1u);
     const Float scale=table.read(lens::lens_header+2u);
@@ -51,9 +51,16 @@ struct CameraSample {
     auto dx=sensor(film-make_float2(pitch,0.f));
     auto dy=sensor(film-make_float2(0.f,pitch));
     const Float cos0=center.dz;
+    std::optional<Float> coordinate;
+    if (wavelength_nm) { coordinate.emplace(lens::dispersion_coordinate(*wavelength_nm)); }
     $for(i,count) {
         const UInt at=lens::surface_base+4u*i;
-        const Float z=table.read(at),r=table.read(at+1u),radius=table.read(at+2u),eta=table.read(at+3u);
+        const Float z=table.read(at),r=table.read(at+1u),radius=table.read(at+2u);
+        Float eta=table.read(at+3u);
+        if (coordinate) {
+            const UInt ab=lens::surface_base+4u*count+2u*i;
+            eta=lens::relative_ior<Float>(eta,table.read(ab),table.read(ab+1u),*coordinate);
+        }
         center=lens::step<Dsl>(center,z,r,radius,eta);
         dx=lens::step<Dsl>(dx,z,r,1.e12f,eta);
         dy=lens::step<Dsl>(dy,z,r,1.e12f,eta);

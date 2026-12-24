@@ -39,19 +39,33 @@ struct SpectralInputs {
                          enabled(mask,tag::type_scattering_coated_conductor);
         const bool dye=enabled(mask,tag::type_scattering_fiber) ||
                        enabled(mask,tag::type_scattering_diffuse_transmission);
+        // Reflectance and transmittance are bounded spectra. Complex
+        // index and absorption inputs are unbounded. Convert R to k or
+        // fiber attenuation only after active-wavelength evaluation.
         if (coat || metal || dye) {
-            primary=spec.decode_scale_invariant_eval(p.primary,w);
-            secondary=spec.decode_scale_invariant_eval(p.secondary,w);
-            // Reflectance and transmittance are bounded spectra. Complex
-            // index and absorption inputs are unbounded. Convert R to k or
-            // fiber attenuation only after active-wavelength evaluation.
             const Bool diffuse=common.type==tag::type_scattering_diffuse_transmission;
             $if(p.from_reflectance | diffuse | (common.type==tag::type_scattering_coated_diffuse)) {
                 primary=spec.decode_reflectance_eval(p.primary,w);
+            } $else {
+                primary=spec.decode_scale_invariant_eval(p.primary,w);
             };
-            $if(diffuse) { secondary=spec.decode_reflectance_eval(p.secondary,w); };
         }
-        if (coat) { albedo=spec.decode_reflectance_eval(p.albedo,w); }
+        // Only conductor-family closures and diffuse transmission consume
+        // secondary; fiber and coated diffuse ignore its value.
+        if (metal || enabled(mask,tag::type_scattering_diffuse_transmission)) {
+            const Bool diffuse=common.type==tag::type_scattering_diffuse_transmission;
+            $if(diffuse) {
+                secondary=spec.decode_reflectance_eval(p.secondary,w);
+            } $else {
+                secondary=spec.decode_scale_invariant_eval(p.secondary,w);
+            };
+        }
+        if (coat) {
+            $if((common.type==tag::type_scattering_coated_diffuse) |
+                (common.type==tag::type_scattering_coated_conductor)) {
+                albedo=spec.decode_reflectance_eval(p.albedo,w);
+            };
+        }
         if (!metal && !coat && !enabled(mask,tag::type_scattering_dielectric) &&
             !enabled(mask,tag::type_scattering_thin_dielectric)) { return; }
         $if((p.optical_table!=0u)&(common.type!=tag::type_scattering_subsurface)) {
@@ -166,22 +180,39 @@ void packet_response(Result &result,const ShaderData &sd,const ShaderClosureComm
         $if(common.type==tag::type_scattering_fiber) {
             const auto n=result.value.dim();
             Fiber::LobeWeights sum{0.f,0.f,0.f,0.f};
-            // This container is a host/JIT temporary. No device-side
-            // allocation, extra path draws or per-lane events.
-            std::vector<Fiber> groups;
-            groups.reserve((n+2u)/3u);
-            for (unsigned i=0u;i<n;i+=3u) {
-                inputs.batch(p,i);
-                groups.push_back(make_fiber(sd,view,p));
-                groups.back().accumulate_lobes(sum,n-i);
-            }
-            groups.front().set_lobe_weights(sum);
-            if constexpr (Sample) { s=groups.front().sample(r); }
-            else { s=groups.front().eval(d); }
-            put_group(result.value,0u,s.value);
+            // All kinematics (h, eta, tilt, view, sigma-independent lobes)
+            // are shared across wavelength groups. Host/JIT temporaries only;
+            // no device-side allocation or extra path draws.
+            inputs.batch(p,0u);
+            Fiber base=make_fiber(sd,view,p);
+            base.accumulate_lobes(sum,n);
+            std::vector<Fiber::Attenuations> extra_att;
+            extra_att.reserve((n+2u)/3u);
             for (unsigned i=3u;i<n;i+=3u) {
-                // Remaining groups only need f*cos at the common direction.
-                put_group(result.value,i,groups[i/3u].eval(s.next).value);
+                inputs.batch(p,i);
+                Float3 sigma=max(p.primary,make_float3(0.f));
+                $if(p.from_reflectance) { sigma=Fiber::absorption(p.primary,p.alpha_v); };
+                auto att=base.attenuations_for_sigma(sigma);
+                Fiber::accumulate_attenuations(sum,att,n-i);
+                extra_att.push_back(att);
+            }
+            base.set_lobe_weights(sum);
+            // Longitudinal and azimuthal densities are wavelength-independent
+            // and are evaluated once for the common sampled/evaluated direction.
+            if constexpr (Sample) {
+                Fiber::Densities densities;
+                s=base.sample_with_densities(r,densities);
+                put_group(result.value,0u,s.value);
+                for (unsigned i=3u;i<n;i+=3u) {
+                    put_group(result.value,i,base.value_with_densities(extra_att[(i-3u)/3u],densities));
+                }
+            } else {
+                const auto densities=base.eval_densities(d);
+                s=base.eval_with_densities(d,densities);
+                put_group(result.value,0u,s.value);
+                for (unsigned i=3u;i<n;i+=3u) {
+                    put_group(result.value,i,base.value_with_densities(extra_att[(i-3u)/3u],densities));
+                }
             }
         };
     }

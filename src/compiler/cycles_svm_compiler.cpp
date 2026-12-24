@@ -598,9 +598,7 @@ private:
                                std::string{name}));
       return SVM_STACK_INVALID;
     }
-    return (input->link != nullptr || input->constant_folded_in)
-               ? stack_assign(input)
-               : SVM_STACK_INVALID;
+    return input->has_linked_value() ? stack_assign(input) : SVM_STACK_INVALID;
   }
 
   [[nodiscard]] SVMStackOffset input_stack(std::string_view name) override {

@@ -953,11 +953,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     const auto first = mips && src.probed_info.native_mip_count > 1u ? mip : 0u;
     const bool floats = src.storage == io::DecodedImageStorage::float32 ||
                         src.probed_info.is_floating_point;
-    std::uint64_t bytes = 0;
-    for (auto level = first; level < levels; ++level) {
-      bytes += std::uint64_t{vt_mip_extent(src.width, level)} *
-               vt_mip_extent(src.height, level) * (floats ? 16u : 4u);
-    }
+    const auto bytes = vt_decoded_level_bytes(src.width, src.height, floats, first, levels);
     // The LRU owns the finished pyramid. Concurrent decoders also need
     // expansion or filtering space. Limit that separately so a temporary
     // float buffer cannot evict a useful tail from the resident cache.

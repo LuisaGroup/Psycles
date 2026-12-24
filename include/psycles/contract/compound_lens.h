@@ -23,7 +23,18 @@ struct CompoundLens {
     static constexpr unsigned ring_count=64u;
     std::array<std::array<float,4>,ring_count> pupil{};
 
+    // Optional per-interface pair of (n_d-1)/(V_d*n_d), ordered from
+    // sensor to subject. Zero denotes an achromatic medium. Storing both
+    // sides handles cemented glass/glass interfaces without assuming air.
+    std::vector<std::array<float,2>> dispersion;
+
     [[nodiscard]] bool valid() const noexcept {
+        if (!dispersion.empty() && dispersion.size()!=surfaces.size()) { return false; }
+        for (auto pair:dispersion) {
+            for (float k:pair) {
+                if (!(k>=0.f && k<1.f)) { return false; }
+            }
+        }
         const auto positive=[](float x) { return std::isfinite(x)&&x>0.f; };
         if (surfaces.empty()||surfaces.size()>16777215u||!positive(film_diagonal)||
             !positive(effective_focal_length)||!positive(pupil_scale)) { return false; }

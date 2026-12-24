@@ -38,20 +38,27 @@ struct BeamDiffusion {
         return s.w0*f(s.lo)+s.w1*f(s.a)+s.w2*f(s.b)+s.w3*f(s.hi);
     }
     static constexpr float two_pi=6.2831853071795864769f;
-    Pair eval(F rho,F sigma,F distance) const {
+    struct RhoCache { Basis a; F effective; B valid; };
+    RhoCache prepare_rho(F rho) const {
+        const auto a=weights(beam::rho_nodes,beam::rows,rho);
+        const F effective=interpolate(a,[&](U i){return r.load(beam::effective+i);});
+        return {a,effective,B((rho>0.f)&(rho<=1.f))};
+    }
+    Pair eval_prepared(const RhoCache &rc,F sigma,F distance) const {
         Pair result{0.f,0.f};
         const F x=distance*sigma;
-        r.when((x>0.f)&(x<=r.load(beam::radius_nodes+beam::columns-1u))&(rho>0.f)&(rho<=1.f),[&] {
-            const auto a=weights(beam::rho_nodes,beam::rows,rho);
+        r.when((x>0.f)&(x<=r.load(beam::radius_nodes+beam::columns-1u))&rc.valid,[&] {
             const auto b=weights(beam::radius_nodes,beam::columns,x);
-            const F effective=interpolate(a,[&](U i){return r.load(beam::effective+i);});
-            const F profile=interpolate(a,[&](U i){
+            const F profile=interpolate(rc.a,[&](U i){
                 return interpolate(b,[&](U j){return r.load(beam::values+beam::columns*i+j);});
             });
             result.value=r.max(profile/(two_pi*x)*(sigma*sigma),0.f);
-            result.pdf=r.pick(effective>0.f,result.value/r.max(effective,1.e-30f),0.f);
+            result.pdf=r.pick(rc.effective>0.f,result.value/r.max(rc.effective,1.e-30f),0.f);
         });
         return result;
+    }
+    Pair eval(F rho,F sigma,F distance) const {
+        return eval_prepared(prepare_rho(rho),sigma,distance);
     }
     // Integral and value inversion share a bracketed Newton solver. The
     // iteration cap bounds work even on a zero-tail CDF or dark channel.
@@ -110,6 +117,29 @@ struct BeamDiffusion {
             radius=(r.load(beam::radius_nodes+i)+s.width*t)/sigma;
         });
         return radius;
+    }
+    struct SampleBound { F radius, bound; };
+    SampleBound sample_with_bound(F rho,F sigma,F u,F bound_u) const {
+        SampleBound result{0.f,0.f};
+        r.when((sigma>0.f)&(rho>0.f)&(rho<=1.f),[&] {
+            const auto a=weights(beam::rho_nodes,beam::rows,rho);
+            const auto value=[&](U offset,U j) {
+                return interpolate(a,[&](U i){return r.load(offset+beam::columns*i+j);});
+            };
+            const auto cdf=[&](U j){return value(beam::cdf,j);};
+            const F cdf_max=cdf(beam::columns-1u);
+            const auto invert=[&](F quantile) {
+                const F target=quantile*cdf_max;
+                const U i=r.interval(beam::columns,target,cdf);
+                const auto s=segment(beam::radius_nodes,beam::columns,i);
+                const auto t=solve<true>(s,[&](U j){return value(beam::values,j);},
+                                         (target-cdf(i))/s.width);
+                return (r.load(beam::radius_nodes+i)+s.width*t)/sigma;
+            };
+            result.radius=invert(u);
+            result.bound=invert(bound_u);
+        });
+        return result;
     }
 };
 } // namespace psycles::sampling

@@ -518,6 +518,8 @@ struct VtPreflightCacheEntry {
         .rng_hash = rng_hash,
         .filter_sample = make_float2(0.5f, 0.5f),
         .lens_time_sample = make_float3(0.5f, 0.5f, 0.5f)};
+    // As with the centered pupil and filter above, the cache warm-up
+    // probes the design wavelength only. Render paths sample dispersion.
     const CameraRaySample cam_ray = construct_camera_ray(
         filter_table, parameters, full_x, full_y, cam_dim,
         key.projection, key.depth_of_field,

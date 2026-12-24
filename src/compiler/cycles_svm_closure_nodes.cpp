@@ -1325,7 +1325,7 @@ public:
 
     const auto *coat_normal_in = input("CoatNormal");
     const bool has_coat_normal =
-        coat_normal_in != nullptr && coat_normal_in->link != nullptr;
+        coat_normal_in != nullptr && coat_normal_in->has_linked_value();
 
     if (alpha_may_be_transparent()) {
       usage.principled_mask |= ClosureUsage::principled_alpha;

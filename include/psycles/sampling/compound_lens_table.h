@@ -13,7 +13,7 @@ inline constexpr unsigned surface_base=pupil_base+4u*contract::CompoundLens::rin
 
 template<class Container>
 void append_calibration(const contract::CompoundLens &lens,Container &table) {
-    table.reserve(surface_base+4u*lens.surfaces.size());
+    table.reserve(surface_base+4u*lens.surfaces.size()+2u*lens.dispersion.size());
     table.emplace_back(static_cast<float>(lens.surfaces.size()));
     table.emplace_back(lens.film_diagonal);
     table.emplace_back(lens.pupil_scale);
@@ -26,6 +26,10 @@ void append_calibration(const contract::CompoundLens &lens,Container &table) {
         table.emplace_back(s.radius);
         table.emplace_back(s.opening);
         table.emplace_back(s.incident_over_exit);
+    }
+    for (const auto &pair:lens.dispersion) {
+        table.emplace_back(pair[0]);
+        table.emplace_back(pair[1]);
     }
 }
 } // namespace psycles::sampling::lens

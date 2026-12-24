@@ -80,6 +80,7 @@ struct PathKernelConfig {
     std::shared_ptr<LuisaSceneData> scene;
     CameraProjection camera_projection;
     contract::CameraModelKind camera_model{contract::CameraModelKind::standard};
+    bool camera_dispersion{};
     bool piecewise_filter{};
     bool project_secondary_footprint{};
     bool medium_emission_requires_bounce{};

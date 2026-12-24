@@ -1,4 +1,7 @@
 #include <psycles/compiler/core_nodes.h>
+#include <psycles/contract/compound_lens.h>
+#include <psycles/sampling/compound_lens_setup.h>
+#include <psycles/sampling/compound_lens_table.h>
 #include <psycles/contract/render.h>
 #include <psycles/contract/scene.h>
 #include <psycles/frontend_usd/usd_scene_loader.h>
@@ -268,6 +271,122 @@ def Xform "World"
 )usda";
 
 #ifdef PSYCLES_HAS_OPENUSD
+void test_usd_compound_lens(const std::filesystem::path &dir) {
+    // Spherical biconvex singlet. File dimensions are mm, independent of USD stage units.
+    const auto path = dir / "optical_camera.usda";
+    {
+        std::ofstream dat(dir / "test_lens.dat");
+        dat << "50 5 1.5 22   -50 2 1 22 # two surfaces\n0 0\n0 18\n";
+        std::ofstream out(path);
+        out << R"usd(#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+    startTimeCode = -5
+    endTimeCode = 3
+)
+def Camera "Eye" {
+    float horizontalAperture = 0.24
+    float verticalAperture = 0.16
+    float focalLength = 0.5
+    float focusDistance = 0.887
+    float fStop = 2
+    custom float[] psycles:lens:abbeNumbers.timeSamples = {
+        -5: [60,0,8], -4: [60,10,0], -3: [45], -2: [-45,0,0], -1: [50,0,0], 0: [0,0,0]
+    }
+    custom asset psycles:lens:file.timeSamples = {
+        0: @./test_lens.dat@,
+        3: @./missing_lens.dat@
+    }
+    custom float psycles:lens:stopDiameterMm.timeSamples = {
+        0: 8, 1: 12, 2: 0, 3: 8
+    }
+}
+def Mesh "Card" {
+    uniform token subdivisionScheme = "none"
+    point3f[] points = [(-1,-1,-1),(1,-1,-1),(0,1,-1)]
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0,1,2]
+}
+)usd";
+    }
+
+    UsdLoadOptions opts;
+    opts.time_code = 0.;
+    opts.enable_depth_of_field = true;
+    UsdSceneSession ordinary;
+    expect(ordinary.load_usd_file(path, opts).ok &&
+               ordinary.snapshot().cameras.begin()->second.model.effective_kind() == CameraModelKind::standard,
+           "compound lens must be opt-in");
+    opts.use_authored_camera_model = true;
+    opts.enable_depth_of_field = false;
+    UsdSceneSession pinhole;
+    expect(pinhole.load_usd_file(path, opts).ok &&
+               pinhole.snapshot().cameras.begin()->second.model.effective_kind() == CameraModelKind::standard &&
+               pinhole.snapshot().cameras.begin()->second.aperture_radius == 0.f,
+           "disabled depth of field must not enable a physical pupil");
+    opts.enable_depth_of_field = true;
+    opts.retain_stage_for_animation = true;
+    UsdSceneSession session;
+    expect(session.load_usd_file(path, opts).ok, "failed to load relative optical prescription");
+    const auto eye = session.find_camera("/Eye").value();
+    const auto &cam = session.snapshot().cameras.at(eye);
+    const auto lens = cam.model.compound_lens;
+    expect(cam.model.effective_kind() == CameraModelKind::compound_lens &&
+               lens && lens->valid() && lens->surfaces.size() == 3u,
+           "sampled optical prescription must reach the camera contract");
+    expect(cam.sensor && std::abs(cam.sensor->width_mm - 24.f) < 1.e-5f &&
+               std::abs(cam.sensor->height_mm - 16.f) < 1.e-5f &&
+               std::abs(cam.focal_distance - .887f) < 1.e-6f &&
+               std::abs(lens->film_diagonal - std::hypot(.024f, .016f)) < 1.e-6f &&
+               std::abs(lens->surfaces.front().opening - .004f) < 1.e-7f,
+           "gate, focus or stop diameter was not converted to physical units");
+    expect(lens->dispersion.empty(), "zero Abbe numbers must keep the achromatic layout");
+    const auto revision = session.snapshot().revision;
+    expect(session.advance_frame(0.).committed && session.snapshot().revision == revision,
+           "reloading equal lens values must not invalidate the camera");
+    expect(session.advance_frame(1.).committed && session.snapshot().revision > revision &&
+               std::abs(session.snapshot().cameras.at(eye).model.compound_lens->surfaces.front().opening -
+                        .006f) < 1.e-7f,
+           "iris-only update must reach the calibrated surfaces");
+    expect(session.advance_frame(0.).committed, "restore the aperture");
+    const auto before_dispersion = session.snapshot().revision;
+    expect(session.advance_frame(-1.).committed && session.snapshot().revision > before_dispersion,
+           "an Abbe-only edit must invalidate the camera");
+    const auto &optics = *session.snapshot().cameras.at(eye).model.compound_lens;
+    expect(optics.valid() && optics.dispersion.size() == 3u && optics.pupil == lens->pupil &&
+               optics.effective_focal_length == lens->effective_focal_length,
+           "chromatic offsets must not refocus the lens or move the physical pupil");
+    namespace optical = psycles::sampling::lens;
+    const auto eta = [&](size_t i, float wavelength_nm) {
+        const auto &c = optics.dispersion.at(i);
+        return optical::relative_ior(optics.surfaces.at(i).incident_over_exit,
+                                     c[0], c[1], optical::dispersion_coordinate(wavelength_nm));
+    };
+    for (float nm : {486.1327f, 587.5618f, 656.2725f}) {
+        expect(eta(0,nm) == 1.f && std::abs(eta(1,nm)*eta(2,nm)-1.f) < 2.e-6f,
+               "stop is neutral and the two singlet interface ratios must be reciprocal");
+    }
+    expect(std::abs(eta(2,587.5618f)-1.5f) < 2.e-6f &&
+               std::abs(eta(2,486.1327f)-eta(2,656.2725f)-.01f) < 2.e-6f,
+           "Cauchy interpolation must preserve n_d and the F-C Abbe interval");
+    std::vector<float> table(optical::lens_header);
+    optical::append_calibration(optics,table);
+    const size_t slope = optical::surface_base + 4u*optics.surfaces.size();
+    expect(table.size()==slope+6u && table[slope+3u]==table[slope+4u] && table[slope+3u]>0.f,
+           "pupil table must preserve the film-to-scene interface order");
+    const auto good_revision = session.snapshot().revision;
+    for (double frame : {2., 3., -2., -3., -4., -5.}) {
+        const auto change = session.advance_frame(frame);
+        expect(!change.committed && !change.diagnostics.empty() &&
+                   session.snapshot().revision == good_revision,
+               "invalid optical input must leave the prior camera intact");
+        UsdSceneSession invalid;
+        opts.time_code = frame;
+        expect(!invalid.load_usd_file(path, opts).ok, "invalid optics must not fall back silently");
+    }
+}
+
 void test_ptex_face_primvars(const std::filesystem::path &dir) {
     const auto layer = dir / "face_index_domains.usda";
     {
@@ -4165,6 +4284,7 @@ int main(int argc, char **argv) {
         const fs::path tmp_dir =
             fs::temp_directory_path() / ("psycles_openusd_test_" + backend);
         fs::create_directories(tmp_dir);
+        test_usd_compound_lens(tmp_dir);
         test_ptex_face_primvars(tmp_dir);
 
         const fs::path apple_double = tmp_dir / "._ignored.usda";

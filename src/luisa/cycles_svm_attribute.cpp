@@ -893,62 +893,66 @@ void node_attr_derivative(Cursor &cursor, Stack &stack,
     const auto descriptor = node_attr_init(kg, shader_data, node, absent);
     return node_attr_derivative_eval(kg, shader_data, node, descriptor, absent);
   };
-  Dual3 data = [&]() noexcept {
-    if (cacheable) {
-      if (auto cached = lookup_cached_deriv_attr(
-              shader_data, static_cast<std::uint64_t>(*ca), *cot)) {
-        return *cached;
-      }
-    }
-    if (ca && *ca >= 0) {
-      const auto scoped_summary = kernel_globals.attribute_summary_for_id(
-          static_cast<std::uint64_t>(*ca));
-      const AttributeScopedKernelGlobals scoped_kg{kernel_globals,
-                                                   scoped_summary};
-      auto evaluated =
-          eval_with_kg(scoped_kg, scoped_summary.element_mask == 0u);
-      if (cacheable) {
-        store_cached_deriv_attr(shader_data, static_cast<std::uint64_t>(*ca),
-                                *cot, evaluated);
-      }
-      return evaluated;
-    }
-    return eval_with_kg(kernel_globals, false);
-  }();
-  if (cbo) {
-    if (*cbo >= static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DPDU)) {
-      data.val = partial();
-      data.dx = make_float3(0.f);
-      data.dy = make_float3(0.f);
-    } else if (*cbo == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_FOOTPRINT)) {
-      data.val = footprint();
-      data.dx = make_float3(0.f);
-      data.dy = make_float3(0.f);
-    } else if (*cbo == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DX)) {
-      data.val += data.dx * node.bump_filter_width;
-    } else if (*cbo == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DY)) {
-      data.val += data.dy * node.bump_filter_width;
-    }
+  Dual3 data{.val = make_float3(0.f),
+             .dx = make_float3(0.f),
+             .dy = make_float3(0.f)};
+  if (cbo && (*cbo >= static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DPDU) ||
+              *cbo == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_FOOTPRINT))) {
+    // partial()/footprint() overwrite val, dx and dy completely; skip the
+    // derivative attribute evaluation and cache traffic altogether.
+    data.val = *cbo == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_FOOTPRINT)
+                   ? footprint()
+                   : partial();
   } else {
-    $if(node.bump_offset ==
-        static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DX)) {
-      data.val += data.dx * node.bump_filter_width;
+    data = [&]() noexcept {
+      if (cacheable) {
+        if (auto cached = lookup_cached_deriv_attr(
+                shader_data, static_cast<std::uint64_t>(*ca), *cot)) {
+          return *cached;
+        }
+      }
+      if (ca && *ca >= 0) {
+        const auto scoped_summary = kernel_globals.attribute_summary_for_id(
+            static_cast<std::uint64_t>(*ca));
+        const AttributeScopedKernelGlobals scoped_kg{kernel_globals,
+                                                    scoped_summary};
+        auto evaluated =
+            eval_with_kg(scoped_kg, scoped_summary.element_mask == 0u);
+        if (cacheable) {
+          store_cached_deriv_attr(shader_data, static_cast<std::uint64_t>(*ca),
+                                  *cot, evaluated);
+        }
+        return evaluated;
+      }
+      return eval_with_kg(kernel_globals, false);
+    }();
+    if (cbo) {
+      if (*cbo == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DX)) {
+        data.val += data.dx * node.bump_filter_width;
+      } else if (*cbo == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DY)) {
+        data.val += data.dy * node.bump_filter_width;
+      }
+    } else {
+      $if(node.bump_offset ==
+          static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DX)) {
+        data.val += data.dx * node.bump_filter_width;
+      }
+      $elif(node.bump_offset ==
+            static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DY)) {
+        data.val += data.dy * node.bump_filter_width;
+      }
+      $elif(node.bump_offset ==
+            static_cast<std::uint32_t>(NODE_BUMP_OFFSET_FOOTPRINT)) {
+        data.val = footprint();
+        data.dx = make_float3(0.f);
+        data.dy = make_float3(0.f);
+      }
+      $elif(node.bump_offset >= static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DPDU)) {
+        data.val = partial();
+        data.dx = make_float3(0.f);
+        data.dy = make_float3(0.f);
+      };
     }
-    $elif(node.bump_offset ==
-          static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DY)) {
-      data.val += data.dy * node.bump_filter_width;
-    }
-    $elif(node.bump_offset ==
-          static_cast<std::uint32_t>(NODE_BUMP_OFFSET_FOOTPRINT)) {
-      data.val = footprint();
-      data.dx = make_float3(0.f);
-      data.dy = make_float3(0.f);
-    }
-    $elif(node.bump_offset >= static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DPDU)) {
-      data.val = partial();
-      data.dx = make_float3(0.f);
-      data.dy = make_float3(0.f);
-    };
   }
   if (csd) {
     if (*csd != 0u) {

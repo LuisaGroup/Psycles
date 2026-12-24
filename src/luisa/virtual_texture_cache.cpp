@@ -3,7 +3,8 @@
 #include "virtual_texture_cache.h"
 #include "detail/cache_queue_trace.h"
 #include "detail/virtual_texture_cache_detail.h"
-#include "detail/virtual_texture_budget.h"
+#include "detail/virtual_texture_residency.h"
+#include "ooc_accel_cache.h"
 
 #include "cycles_texture_sampling.h"
 #include "path_tracer_image_decode.h"
@@ -117,6 +118,16 @@ void collect_block_image_ids(
   }
 }
 
+[[nodiscard]] constexpr std::uint32_t max_staging_pages(bool high_precision) noexcept {
+  return high_precision ? 128u : 512u;
+}
+
+[[nodiscard]] constexpr std::size_t upload_chunks(
+    std::size_t capacity, std::size_t staging) noexcept {
+  const auto n = std::max<std::size_t>(1u, staging);
+  return std::clamp<std::size_t>((capacity + n - 1u) / n, 1u, 4u);
+}
+
 void init_pool_geometry(
     luisa::compute::Device &device,
     VirtualTextureCache::Impl::PoolConfig &pool,
@@ -181,12 +192,8 @@ void init_pool_geometry(
   pool.last_inv_h =
       1.0f / static_cast<float>(pool.last_atlas_tiles_y * tile_size);
 
-  const std::uint32_t max_staging = pool.is_high_precision ? 128u : 512u;
-  pool.staging_capacity = std::min(capacity, max_staging);
-  const std::size_t max_chunks_for_cap =
-      (capacity + std::max<std::uint32_t>(pool.staging_capacity, 1u) - 1u) /
-      std::max<std::uint32_t>(pool.staging_capacity, 1u);
-  pool.chunks_per_batch_slot = std::clamp<std::size_t>(max_chunks_for_cap, 1u, 4u);
+  pool.staging_capacity = std::min(capacity, max_staging_pages(pool.is_high_precision));
+  pool.chunks_per_batch_slot = upload_chunks(capacity, pool.staging_capacity);
 }
 
 [[nodiscard]] VtPoolConfigGpu make_pool_config_gpu(
@@ -1770,6 +1777,44 @@ using VtUploadFloat4Shader =
 
 } // namespace
 
+// Host probing owns all the state needed at the allocation fence. In
+// particular no scene spans or references to the upload stream survive it.
+struct VirtualTextureCache::Impl::PreparedStorage {
+  static constexpr std::size_t probe_limit = 8u;
+  std::vector<VtPoolDemand> pools;
+  VtResidencyDemand demand;
+  std::uint32_t simultaneous_pages{};
+  std::size_t meta_ring{};
+  bool parallel_probe{}, profile_init{};
+  std::size_t probe_count{};
+  double probe_ms{}, sources_ms{}, layout_ms{}, prepare_ms{};
+};
+
+bool VirtualTextureCache::storage_pending() const noexcept {
+  return _impl->_pending_storage != nullptr;
+}
+
+std::uint64_t VirtualTextureCache::storage_reserve_bytes(const StageLifetimeLedger &ledger) const {
+  if (!storage_pending()) return 0u;
+  const auto t = query_planner_budget_telemetry(_impl->_device);
+  const auto live = compute_steady_local_ceiling(t);
+  auto room = std::min(live.live_headroom_bytes,
+                       t.runtime_free_bytes.value_or(UINT64_MAX));
+  room = saturating_sub_u64(room, ledger.post_blas_peak_reserve_bytes());
+  if (t.stale || (!t.local_usage_bytes && !t.runtime_free_bytes)) room = 0u;
+  return vt_admission_reserve(_impl->_pending_storage->demand, room);
+}
+
+void VirtualTextureCache::commit_storage(Stream &stream, const StageLifetimeLedger &ledger) {
+  auto copy = ledger;
+  commit_storage(stream, copy, nullptr);
+}
+
+void VirtualTextureCache::commit_storage(Stream &stream, StageLifetimeLedger &ledger,
+                                         FrameResidency *frame) {
+  if (storage_pending()) _impl->commit_storage(stream, ledger, frame);
+}
+
 std::shared_ptr<VirtualTextureCache> VirtualTextureCache::create(
     Device &device,
     Stream &stream,
@@ -1779,10 +1824,10 @@ std::shared_ptr<VirtualTextureCache> VirtualTextureCache::create(
     std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
     const compiler::cycles_svm::CompiledShaderTable *compilation,
     const RenderTuningConfig &tuning,
-    std::vector<std::string> *diagnostics) {
+    std::vector<std::string> *diagnostics, bool defer_automatic_storage) {
   return std::make_shared<VirtualTextureCache>(
       device, stream, options, probed_images, svm_image_handles,
-      svm_image_bindings, compilation, tuning, diagnostics);
+      svm_image_bindings, compilation, tuning, diagnostics, defer_automatic_storage);
 }
 
 VirtualTextureCache::Impl::Impl(
@@ -1794,7 +1839,7 @@ VirtualTextureCache::Impl::Impl(
     std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
     const compiler::cycles_svm::CompiledShaderTable *compilation,
     const RenderTuningConfig &tuning,
-    std::vector<std::string> *diagnostics)
+    std::vector<std::string> *diagnostics, bool defer_automatic_storage)
     : _device{std::move(device)},
       _options{options},
       _tuning{tuning},
@@ -1838,7 +1883,7 @@ VirtualTextureCache::Impl::Impl(
     std::string error;
     bool ok{};
   };
-  constexpr std::size_t probe_limit = 8u;
+  constexpr auto probe_limit = PreparedStorage::probe_limit;
   std::vector<Probe> probes;
   if (parallel_probe) {
     const auto begin = InitClock::now();
@@ -2435,10 +2480,8 @@ VirtualTextureCache::Impl::Impl(
   _stats.physical_tile_size = _physical_tile_size;
   _stats.tile_border = _tile_border;
   _stats.logical_tile_size = _logical_tile_size;
-  _stats.gpu_budget_bytes = options.gpu_cache_budget_bytes;
   _stats.active_compression_mode = _compression_mode;
 
-  const auto cpu_ready = InitClock::now();
   // Both mip levels can be sampled by one suspended path. Include atlas
   // row padding and all per-slot range transforms in the same byte budget.
   std::vector<VtPoolDemand> demands;
@@ -2449,12 +2492,134 @@ VirtualTextureCache::Impl::Impl(
                        atlas_axis_limit(pc.is_high_precision, _physical_tile_size), 0u,
                        world_pages[pool_keys[demands.size()]]});
   }
-  const auto plan = vt_plan_pools(std::move(demands), options.gpu_cache_budget_bytes,
-                                  _options.mip_mode == LuisaTextureMipMode::mip0 ? 1u : 2u);
+  auto &prepared = *(_pending_storage = std::make_unique<PreparedStorage>());
+  prepared.pools = std::move(demands);
+  prepared.simultaneous_pages = _options.mip_mode == LuisaTextureMipMode::mip0 ? 1u : 2u;
+  prepared.parallel_probe = parallel_probe;
+  prepared.profile_init = profile_init;
+  prepared.probe_count = probe_count;
+  prepared.probe_ms = probe_ms;
+  prepared.sources_ms = init_ms(init_start, sources_ready);
+  prepared.layout_ms = layout_ms;
+
+  // Budget device tables even for a streamed atlas. Decode ranges already
+  // belong to resident_bytes(). Count each transfer ring once, allowing for
+  // device staging if pinned allocation fails. Size for the largest candidate
+  // so a change in the page split cannot borrow memory from a later stage.
+  const auto nonempty = [](std::size_t n) { return std::max<std::size_t>(n, 1u); };
+  const auto pages = nonempty(_pages.size());
+  std::uint64_t overhead = 4u * sizeof(luisa::float4) +
+      nonempty(_pools.size()) * (sizeof(VtPoolConfigGpu) + sizeof(luisa::uint)) +
+      nonempty(_descs.size()) * sizeof(VtImageDescGpu) +
+      nonempty(_mip_levels.size()) * sizeof(VtMipLevelGpu) +
+      nonempty(_ptex_faces.size()) * sizeof(VtPtexFaceGpu) +
+      nonempty(_ptex_mips.size()) * sizeof(VtPtexMipGpu) +
+      nonempty(_ptex_const_faces.size()) * sizeof(luisa::float4) +
+      (pages * 3u + (pages + 31u) / 32u) * sizeof(luisa::uint);
+  const auto batches = _options.enable_async_worker
+      ? std::clamp<std::uint32_t>(_options.async_batch_slots, 1u, 8u) : 1u;
+  prepared.meta_ring = _options.enable_async_worker ? batches * 2u : kMetaRingSize;
+  for (std::size_t p = 0u; p < _pools.size(); ++p) {
+    const auto &pc = _pools[p].config;
+    const auto staging = std::min(pc.virtual_pages, max_staging_pages(pc.is_high_precision));
+    const auto ring = _options.enable_async_worker
+        ? batches * upload_chunks(pc.virtual_pages, staging) : kSyncUploadRingSize;
+    overhead += ring * staging * (pc.tile_bytes + sizeof(luisa::uint4));
+    // Pools are disjoint. A spare byte or block-compressed slot cannot
+    // satisfy a floating-point request. Count each physical source once,
+    // even with several wrap modes or many sampler descriptors.
+    const auto &ranges = ranges_by_format[pool_keys[p]];
+    std::vector<std::uint32_t> sources;
+    sources.reserve(ranges.size());
+    for (const auto &range : ranges)
+      sources.push_back(static_cast<std::uint32_t>(range.source_index));
+    std::sort(sources.begin(), sources.end());
+    const auto count = std::unique(sources.begin(), sources.end()) - sources.begin();
+    _stats.working_sets.push_back({static_cast<std::uint32_t>(count),
+                                   pc.virtual_pages, 0u});
+  }
+  prepared.demand = vt_residency_demand(prepared.pools, prepared.simultaneous_pages, overhead);
+  prepared.prepare_ms = init_ms(init_start, InitClock::now());
+  if (!defer_automatic_storage || options.gpu_cache_budget_bytes) {
+    StageLifetimeLedger empty{};
+    commit_storage(stream, empty, nullptr);
+  }
+
+  // The immutable Ptex layout is complete. Start the private CPU pack team
+  // before geometry builds even when the device atlas will be admitted later.
+  // This stays last in the constructor. On a deferred commit error or an
+  // abandoned build, ~Impl joins the readers before destroying their inputs.
+  if (const auto *file = std::getenv("PSYCLES_VT_HINTS_IN"); file && *file) {
+    if (!start_ptex_hints(*this, file)) {
+      LUISA_WARNING("PSYCLES_VT_HINTS_IN ignored (unavailable, incompatible or invalid), using demand packing: {}", file);
+    }
+  }
+}
+
+void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedger &ledger,
+                                               FrameResidency *frame) {
+  using InitClock = std::chrono::steady_clock;
+  const auto cpu_ready = InitClock::now();
+  const auto init_ms = [](InitClock::time_point begin, InitClock::time_point end) {
+    return std::chrono::duration<double, std::milli>(end - begin).count();
+  };
+  const auto prepared = std::move(_pending_storage);
+  const auto &demand = prepared->demand;
+  const auto &demands = prepared->pools;
+  const auto parallel_probe = prepared->parallel_probe;
+  constexpr auto probe_limit = PreparedStorage::probe_limit;
+  const auto capabilities = execution_policy(_device).properties;
+  const bool supports_batch_copy = capabilities.batch_copy_cmd;
+  auto telemetry = _options.gpu_cache_budget_bytes
+      ? PlannerBudgetTelemetry{} : query_planner_budget_telemetry(_device);
+  if (vt_needs_adapter_survey(demand, telemetry, plan_vt_residency(
+          demand, _options.gpu_cache_budget_bytes, telemetry, ledger))) {
+    telemetry.adapter_usage_bytes = query_adapter_dedicated_usage(*telemetry.adapter_luid);
+  }
+  if (frame) {
+    const auto live = plan_vt_residency(demand, _options.gpu_cache_budget_bytes, telemetry, ledger);
+    const auto org = frame->adaptive_frames;
+    plan_frame_residency(*frame, ledger, demand, live, demands,
+                         prepared->simultaneous_pages, prepared->meta_ring);
+    if (org != frame->adaptive_frames) {
+      LUISA_INFO("[ResidencyPlanner] Paired queue and VT: input_frames={} output_frames={} "
+                 "bytes_per_frame={}", org, frame->adaptive_frames, frame->frame_bytes);
+    }
+  }
+  const auto storage = plan_vt_storage(demands, prepared->simultaneous_pages,
+      prepared->meta_ring, demand, _options.gpu_cache_budget_bytes, telemetry, ledger);
+  const auto &decision = storage.residency;
+  _options.gpu_cache_budget_bytes = decision.budget;
+  _stats.gpu_budget_bytes = decision.budget;
+  _stats.automatic_budget = decision.automatic;
+  _stats.full_residency_bytes = demand.full;
+  _stats.budget_headroom_bytes = decision.headroom;
+  _stats.budget_peak_bytes = decision.remaining_peak;
+  _stats.budget_overhead_bytes = storage.overhead;
+  _stats.budget_guard_bytes = decision.guard;
+  _stats.adapter_usage_bytes = telemetry.adapter_usage_bytes;
+  _stats.budget_capacity_bytes = telemetry.device_local_total_bytes.value_or(0u);
+  _stats.budget_reason = decision.reason;
+  if (decision.automatic) {
+    LUISA_INFO("[ResidencyPlanner] VT auto: reason={} budget={} full={} floor={} "
+               "live_usage={} os_budget={} runtime_free={} adapter_usage={} capacity={} headroom={} "
+               "remaining_peak={} metadata_and_staging={} guard={}",
+               decision.reason, decision.budget, demand.full, demand.minimum,
+               telemetry.local_usage_bytes.value_or(0u), telemetry.local_budget_bytes.value_or(0u),
+               telemetry.runtime_free_bytes.value_or(0u),
+               telemetry.adapter_usage_bytes.value_or(0u),
+               telemetry.device_local_total_bytes.value_or(0u), decision.headroom,
+               decision.remaining_peak, storage.overhead, decision.guard);
+    if (!decision.fits) {
+      record_fatal_error("Insufficient local memory for VT tables and minimum sampling set.");
+      return;
+    }
+  }
+  const auto &plan = storage.allocation;
   const auto &pool_caps = plan.slots;
-  if (plan.minimum_bytes > options.gpu_cache_budget_bytes) {
+  if (plan.minimum_bytes > decision.budget) {
     LUISA_WARNING("VT budget of {} bytes cannot hold the minimum sampling set of {} bytes.",
-                  options.gpu_cache_budget_bytes, plan.minimum_bytes);
+                  decision.budget, plan.minimum_bytes);
   }
 
   const auto need_weights = std::any_of(_descs.begin(), _descs.end(), [](const auto &desc) {
@@ -2466,7 +2631,7 @@ VirtualTextureCache::Impl::Impl(
   std::uint32_t epoch_cursor = 0u;
   for (std::size_t p = 0u; p < _pools.size(); ++p) {
     auto &pc = _pools[p].config;
-    if (const auto used = world_pages[pool_keys[p]]) {
+    if (const auto used = demands[p].world_pages) {
       LUISA_INFO("VT world texture pool: format={} world_pages={} virtual_pages={} capacity={}",
                  vt_tile_format_name(pc.format), used, pc.virtual_pages, pool_caps[p]);
     }
@@ -2502,23 +2667,13 @@ VirtualTextureCache::Impl::Impl(
   std::uint64_t f4_weight_sum = 0ull;
   for (std::size_t p = 0u; p < _pools.size(); ++p) {
     const auto &pc = _pools[p].config;
-    // Pools are disjoint. A spare byte or block-compressed slot cannot
-    // satisfy a floating-point request. Count each physical source once,
-    // even with several wrap modes or many sampler descriptors.
-    const auto &ranges = ranges_by_format[pool_keys[p]];
-    std::vector<std::uint32_t> sources;
-    sources.reserve(ranges.size());
-    for (const auto &range : ranges)
-      sources.push_back(static_cast<std::uint32_t>(range.source_index));
-    std::sort(sources.begin(), sources.end());
-    const auto count = std::unique(sources.begin(), sources.end()) - sources.begin();
-    _stats.working_sets.push_back({static_cast<std::uint32_t>(count),
-                                   pc.virtual_pages, pc.capacity});
+    _stats.working_sets[p].slots = pc.capacity;
     if (p > 0u) {
       _stats.pool_summary += ",";
     }
     _stats.pool_summary += std::string(vt_tile_format_name(pc.format)) +
-                           (pool_keys[p] >= kVtTileFormatCount ? "_srgb:" : ":") +
+                           ((pc.atlas_storage == PixelStorage::BYTE4_SRGB ||
+                             pc.atlas_storage == PixelStorage::BC7_SRGB) ? "_srgb:" : ":") +
                            std::to_string(pc.capacity) + "/" +
                            std::to_string(pc.virtual_pages);
     if (pc.is_high_precision) {
@@ -3041,7 +3196,8 @@ VirtualTextureCache::Impl::Impl(
            ? 0ull
            : (upload_staging_bytes_total + upload_meta_bytes_total + meta_upd_bytes)) +
       dev_staging_bytes_total;
-  _stats.host_allocated_vt_bytes =
+  // A deferred cache can already own host-side Ptex hint storage.
+  _stats.host_allocated_vt_bytes +=
       (_use_pinned_upload
            ? (upload_staging_bytes_total + upload_meta_bytes_total + meta_upd_bytes)
            : (host_sync_staging_bytes + max_meta_cap * sizeof(luisa::uint4) +
@@ -3305,7 +3461,7 @@ VirtualTextureCache::Impl::Impl(
   register_timeline_labels_if_active();
   const auto before_sync = InitClock::now();
   stream << synchronize();
-  if (profile_init) {
+  if (prepared->profile_init) {
     const auto ready = InitClock::now();
     LUISA_INFO(
         "PSYCLES_VT_INIT_JSON={{\"parallel_probe\":{},\"probe_thread_limit\":{},"
@@ -3313,10 +3469,10 @@ VirtualTextureCache::Impl::Impl(
         "\"probe_ms\":{:.3f},\"sources_including_probes_ms\":{:.3f},"
         "\"ptex_layout_ms\":{:.3f},\"cpu_prepare_ms\":{:.3f},"
         "\"device_setup_ms\":{:.3f},\"final_sync_ms\":{:.3f},\"wall_ms\":{:.3f}}}",
-        parallel_probe, parallel_probe ? probe_limit : 1u, _sources.size(), probe_count,
-        _ptex_source_paths.size(), _ptex_pages.size(), probe_ms, init_ms(init_start, sources_ready),
-        layout_ms, init_ms(init_start, cpu_ready), init_ms(cpu_ready, before_sync),
-        init_ms(before_sync, ready), init_ms(init_start, ready));
+        parallel_probe, parallel_probe ? probe_limit : 1u, _sources.size(), prepared->probe_count,
+        _ptex_source_paths.size(), _ptex_pages.size(), prepared->probe_ms, prepared->sources_ms,
+        prepared->layout_ms, prepared->prepare_ms, init_ms(cpu_ready, before_sync),
+        init_ms(before_sync, ready), prepared->prepare_ms + init_ms(cpu_ready, ready));
   }
   init_ptex_reuse(*this);
   const bool regular = _options.pack_regular_images && !_options.native_page_file.empty() &&
@@ -3325,9 +3481,35 @@ VirtualTextureCache::Impl::Impl(
   if (_options.enable_async_worker && !_options.native_page_file.empty()) {
     LUISA_WARNING("VT demand packs require synchronous cache service, using source images.");
   }
-  if (!_options.enable_async_worker && (regular || native)) {
-    const auto memory = _device.query<luisa::compute::DeviceMemoryInfo>();
-    const auto available = memory ? memory->system_available_bytes.value_or(0u) : 0u;
+  const bool native_cache = !_options.enable_async_worker && (regular || native);
+  auto &host_cap = _options.host_decoded_cache_budget_bytes;
+  const bool automatic_host = host_cap == LuisaVirtualTextureCacheOptions::automatic_host_budget;
+  std::optional<std::uint64_t> available_host;
+  if (automatic_host || native_cache) {
+    // Query after atlas allocation so shared heaps and driver commit
+    // are charged only once, including when the GPU budget was fixed.
+    if (const auto memory = _device.query<luisa::compute::DeviceMemoryInfo>()) {
+      available_host = memory->system_available_bytes;
+    }
+  }
+  if (automatic_host) {
+    const bool mips = luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode);
+    std::uint64_t decoded = 0u;
+    for (const auto &s : _sources) {
+      if (s.load_failed || s.force_direct || s.is_ptex || native_page_source(s) || s.copy_blocks) continue;
+      const bool floats = s.storage == io::DecodedImageStorage::float32 || s.probed_info.is_floating_point;
+      const auto levels = mips ? vt_compute_mip_count(s.width, s.height) : 1u;
+      decoded = saturating_add_u64(decoded,
+          vt_decoded_level_bytes(s.width, s.height, floats, 0u, levels));
+    }
+    const auto future = saturating_add_u64(
+        ledger.stage_d_steady_bytes(), ledger.stage_d_transient_scratch_bytes);
+    host_cap = plan_vt_host_cache(host_cap, decoded, available_host, future);
+    LUISA_INFO("[ResidencyPlanner] VT host auto: limit={} regular={} available={} known={} reserve={}",
+               host_cap, decoded, available_host.value_or(0u), available_host.has_value(), future);
+  }
+  if (native_cache) {
+    const auto available = available_host.value_or(0u);
     const bool pressure = std::any_of(_pools.begin(), _pools.end(),
         [](const auto &p) { return p.config.eviction_possible; });
     const auto budget = vt_native_budget(_options.host_decoded_cache_budget_bytes, available,
@@ -3352,13 +3534,6 @@ VirtualTextureCache::Impl::Impl(
                  init_ms(open_start, InitClock::now()), _native_pages->scan_width());
       if (!_options.native_warm_file.empty() && _native_pages->indexed() == 0u)
         warm_native_pages();
-    }
-  }
-  // All page descriptions are final. Start last so a constructor failure
-  // cannot destroy the Ptex context underneath a background reader.
-  if (const auto *file = std::getenv("PSYCLES_VT_HINTS_IN"); file && *file) {
-    if (!start_ptex_hints(*this, file)) {
-      LUISA_WARNING("PSYCLES_VT_HINTS_IN ignored (unavailable, incompatible or invalid), using demand packing: {}", file);
     }
   }
 }
@@ -3971,11 +4146,11 @@ VirtualTextureCache::VirtualTextureCache(
     std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
     const compiler::cycles_svm::CompiledShaderTable *compilation,
     const RenderTuningConfig &tuning,
-    std::vector<std::string> *diagnostics)
+    std::vector<std::string> *diagnostics, bool defer_automatic_storage)
     : _impl{std::make_unique<Impl>(
           std::move(device), stream, options, probed_images,
           svm_image_handles, svm_image_bindings, compilation, tuning,
-          diagnostics)} {}
+          diagnostics, defer_automatic_storage)} {}
 
 VirtualTextureCache::~VirtualTextureCache() noexcept = default;
 

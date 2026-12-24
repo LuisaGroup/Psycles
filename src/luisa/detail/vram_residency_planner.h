@@ -70,6 +70,9 @@ struct PlannerBudgetTelemetry {
   bool is_cpu{false};
   bool stale{false};
   bool allow_headroom_expansion{true};
+  std::optional<std::uint64_t> runtime_free_bytes{};
+  std::optional<std::uint64_t> adapter_luid{};
+  std::optional<std::uint64_t> adapter_usage_bytes{};
 };
 
 struct SteadyBudgetEstimate {
@@ -385,6 +388,8 @@ struct StageDLedgerInputs {
   // Exact Stage-D overrides filled right after prepare_film_buffers / SPPM.
   std::optional<std::uint64_t> measured_film_bytes{};
   std::optional<std::uint64_t> measured_sppm_bytes{};
+  // Only between VT layout and atlas allocation. Not part of live heap usage.
+  std::uint64_t pending_vt_bytes{};
 };
 
 struct StageLifetimeLedger {
@@ -503,7 +508,7 @@ struct StageLifetimeLedger {
   l.stage_d_wavefront_steady_bytes = stage_d.wavefront.steady_bytes;
   l.stage_d_session_misc_bytes = saturating_add_u64(
       saturating_add_u64(stage_d.resolved_staging_bytes, stage_d.session_misc_bytes),
-      stage_d.environment_cdf.resident);
+      saturating_add_u64(stage_d.environment_cdf.resident, stage_d.pending_vt_bytes));
   // Background baking completes before the wavefront executor is created.
   l.stage_d_transient_scratch_bytes = std::max(stage_d.wavefront.transient_scratch_bytes,
                                                stage_d.environment_cdf.temporary);

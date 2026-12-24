@@ -73,6 +73,8 @@ public:
 private:
     Parameters p;
     bool radiance;
+ F inv_samples;
+
 
     Sample grey(const typename S::Sample &s) const { return Channels::grey(s,p.primary); }
     Sample empty() const { return grey(typename S::Sample{}); }
@@ -84,7 +86,7 @@ private:
         Random r{0.f,0.f,0.f};
         if (sample) { r=rng.draw(); }
         Ops::branch(p.metal,[&] {
-            out=Channels::metal(p.primary/p.eta,p.secondary/p.eta,[&](V n,V k) {
+            out=Channels::metal(p.primary,p.secondary,[&](V n,V k) {
                 return sample ? S::metal_sample(view,p.base,n,k,r) : S::metal_eval(view,arg,p.base,n,k);
             });
         },[&] {
@@ -92,7 +94,7 @@ private:
             // nonzero lanes. The substrate color only scales the response.
             const V one=Ops::rgb(1.f),zero=Ops::rgb(0.f);
             out=grey(sample ? S::diffuse_sample(view,one,zero,r) : S::diffuse_eval(view,arg,one,zero));
-            out.value=out.value*Channels::saturate(p.primary);
+            out.value=out.value*p.primary;
         });
         return out;
     }
@@ -151,7 +153,6 @@ private:
     F directional_pdf(V v,V d) const {
         Stream rng(v,d,0x69fd25bdu);
         F sum=0.f;
-        const F top=S::glass_eval(v,d,p.top,p.eta,radiance,Branch::reflection).pdf;
         Ops::repeat(p.samples,[&](U) {
             const auto in=grey(S::glass_sample(v,p.top,p.eta,rng.draw(),radiance,Branch::transmission));
             const auto out=grey(S::glass_sample(d,p.top,p.eta,rng.draw(),!radiance,Branch::transmission));
@@ -170,7 +171,10 @@ private:
                 });
             });
         });
-        return (.025f*S::inv_pi)+.9f*(top+sum/Ops::scalar(p.samples));
+        // Pure glass_eval has no RNG side effects; evaluate after the walk
+        // so it is not kept live across all internal substrate evaluations.
+        const F top=S::glass_eval(v,d,p.top,p.eta,radiance,Branch::reflection).pdf;
+        return (.025f*S::inv_pi)+.9f*(top+sum*inv_samples);
     }
 
     // Connect two external directions. The reverse interface is sampled in
@@ -228,8 +232,11 @@ private:
     }
 
 public:
-    LayeredSurface(Parameters settings,bool use_radiance):p(settings),radiance(use_radiance) {
-        p.g=Ops::max(-.99f,Ops::min(.99f,p.g));
+    LayeredSurface(Parameters settings,bool use_radiance)
+:p(settings),radiance(use_radiance),
+ inv_samples(1.f/Ops::scalar(p.samples)) {
+ Ops::branch(p.metal,[&]{ const F inv_eta=1.f/p.eta; p.primary=p.primary*inv_eta; p.secondary=p.secondary*inv_eta; },[&]{ p.primary=Channels::saturate(p.primary); });
+ p.g=Ops::max(-.99f,Ops::min(.99f,p.g));
         p.thickness=Ops::max(1.e-30f,p.thickness);
         p.albedo=Channels::saturate(p.albedo);
     }
@@ -241,7 +248,7 @@ public:
             C indirect=Channels::black(p.primary);
             Ops::repeat(p.samples,[&](U){indirect=indirect+connect(v,d,rng);});
             const auto top=grey(S::glass_eval(v,d,p.top,p.eta,radiance));
-            result={next,top.value+indirect/Ops::scalar(p.samples),directional_pdf(v,d),1.f,false};
+            result={next,top.value+indirect*inv_samples,directional_pdf(v,d),1.f,false};
         });
         return result;
     }

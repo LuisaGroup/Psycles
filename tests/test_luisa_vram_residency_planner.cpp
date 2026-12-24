@@ -11,7 +11,11 @@
 
 #include "detail/geometry_residency_plan.h"
 #include "detail/optional_light_passes.h"
+#include "detail/film_sampling.h"
+#include "virtual_texture_cache_mipmap.h"
+#include "detail/tiled_frame_session.h"
 #include "detail/vram_residency_planner.h"
+#include "detail/virtual_texture_residency.h"
 #include "ooc_accel_cache.h"
 #include "path_tracer_internal.h"
 
@@ -141,6 +145,372 @@ void require(bool cond, std::string_view msg) {
           .orthographic_scale = 4.0f});
   scene.active_camera = c::CameraId{1u};
   return scene;
+}
+
+// Exercise the actual batch adapter, including absolute crop coordinates,
+// halo removal on odd edges, one-shot timing and failure propagation.
+void test_tiled_frame_session() {
+  struct TestSession final : c::RenderSession {
+    c::RenderSettings settings;
+    unsigned renders{}, resets{};
+    bool malformed{}, cancelled{};
+    void reset(const c::RenderSettings &s) override {
+      settings = s;
+      ++resets;
+      cancelled = false;
+    }
+    void cancel() noexcept override { cancelled = true; }
+    std::uint64_t executor_build_count() const noexcept override { return 1; }
+    std::optional<c::RenderSampleTimings> last_render_timings() const noexcept override {
+      return c::RenderSampleTimings{3., 2., 5.};
+    }
+    bool render_samples(const c::SampleRange &samples, c::OutputSink &sink) override {
+      require(!cancelled && samples.first == 0 && samples.count == 32u &&
+              samples.total == 32u && settings.seed == 93u, "stable sample identifiers");
+      ++renders;
+      const auto w = settings.window;
+      sink.begin(settings);
+      for (const auto &pass : settings.passes) {
+        std::vector<float> values;
+        for (unsigned y = w.y; y < w.y + w.height; ++y)
+          for (unsigned x = w.x; x < w.x + w.width; ++x)
+            for (unsigned k = 0; k < pass.channels; ++k)
+              values.push_back(static_cast<float>(y * 1000 + x * 10 + k));
+        if (malformed) values.pop_back();
+        sink.write({pass, w, settings.full_extent, values});
+      }
+      sink.end(false);
+      return true;
+    }
+  };
+  struct TestOutput final : c::OutputSink {
+    unsigned begins{}, ends{}, writes{};
+    bool stopped{};
+    std::vector<unsigned> seen;
+    void begin(const c::RenderSettings &s) override {
+      require(s.window.x == 7u && s.window.y == 9u && s.window.width == 31u &&
+              s.window.height == 23u, "one original output extent");
+      ++begins;
+      seen.assign(31 * 23, 0u);
+    }
+    void write(const c::PassTile &p) override {
+      require(p.full_extent.width == 45u && p.full_extent.height == 32u, "full raster extent");
+      ++writes;
+      std::size_t i = 0;
+      const auto w = p.window;
+      for (unsigned y = w.y; y < w.y + w.height; ++y) {
+        for (unsigned x = w.x; x < w.x + w.width; ++x) {
+          seen.at((y - 9u) * 31u + x - 7u) += p.pass.channels;
+          for (unsigned k = 0; k < p.pass.channels; ++k)
+            require(p.pixels[i++] == static_cast<float>(y * 1000 + x * 10 + k),
+                    "halo cropped with correct stride");
+        }
+      }
+      require(p.pixels.size() == i, "packed output size");
+    }
+    void end(bool failed) override { ++ends; stopped = failed; }
+  } out;
+  c::RenderSettings settings;
+  settings.window = {7u, 9u, 31u, 23u};
+  settings.full_extent = {45u, 32u};
+  settings.seed = 93u;
+  settings.passes = {{.channels = 4u}, {.channels = 1u}};
+  const bd::FilmGrid grid{settings.window, 3u, 2u, 5u};
+  auto owner = std::make_unique<TestSession>();
+  auto &raw = *owner;
+  raw.settings = settings;
+  raw.settings.window = grid.tile(0).work;
+  bd::TiledFrameSession adapter{grid, 32u, settings, std::move(owner)};
+  const c::SampleRange all{0u, 32u, 0u, 32u};
+  require(!adapter.render_samples({0u, 4u, 0u, 32u}, out) && !out.begins, "progressive rejected");
+  require(adapter.render_samples(all, out) && out.begins == 1 && out.ends == 1 && !out.stopped &&
+          raw.renders == 6 && raw.resets == 5 && out.writes == 12 &&
+          adapter.executor_build_count() == 1u, "single batch lifecycle");
+  require(std::all_of(out.seen.begin(), out.seen.end(), [](unsigned n) { return n == 5; }),
+          "one copy of each pass");
+  const auto timing = adapter.last_render_timings();
+  require(timing && timing->integration_seconds == 18. && timing->pass_output_seconds == 12.,
+          "accumulate per-window timings");
+  require(!adapter.render_samples(all, out), "duplicate batch rejected");
+  adapter.reset(settings);
+  adapter.cancel();
+  require(raw.cancelled && !adapter.render_samples(all, out), "cancel before first tile");
+  auto other = settings;
+  other.full_extent.height += 1;
+  adapter.reset(other);
+  require(!adapter.render_samples(all, out), "incompatible reset rejected");
+  adapter.reset(settings);
+  raw.malformed = true;
+  require(!adapter.render_samples(all, out) && out.begins == 2 && out.ends == 2 && out.stopped &&
+          raw.renders == 7 && !adapter.last_render_timings(), "invalid underlying pass aborts the batch");
+  raw.malformed = false;
+  adapter.reset(settings);
+  require(adapter.render_samples(all, out) && !out.stopped && out.ends == 3, "fresh batch after failure");
+}
+
+void test_film_sampling_support() {
+  c::PathIntegratorSettings p;
+  p.nee_ris_candidates = 1u;
+  p.nee_ris_adaptive = false;
+  const auto evaluate = [&](unsigned n, bool volumes = true, bool nee = true) {
+    return bd::film_sampling_support(p, n, volumes, nee);
+  };
+  require(!evaluate(1024).spectral && evaluate(1024).halo == 50u &&
+          evaluate(1).halo == 0u && evaluate(2).halo == 5u && evaluate(3).halo == 10u &&
+          evaluate(1024, false).halo == 0u, "RGB guiding milestones");
+  p.spectrum.kind = c::SpectrumKind::xyz3;
+  require(evaluate(1024).spectral && evaluate(1024).halo == 0u, "XYZ3 spectrum config");
+  p.spectrum.kind = c::SpectrumKind::hero_4;
+  require(evaluate(1024).spectral && evaluate(1024).halo == 0u, "hero spectrum config");
+  p.spectrum = {};
+  p.spectral_mode = c::SpectralMode::xyz3;
+  require(evaluate(64).spectral && evaluate(64).halo == 0u, "legacy xyz mode");
+  p.spectral_mode = c::SpectralMode::none;
+  p.spectral_rendering = true;
+  require(evaluate(64).spectral && evaluate(64).halo == 0u, "legacy spectral flag");
+  p.spectral_rendering = false;
+  p.nee_ris_adaptive = true;
+  p.nee_ris_candidates = 0u;
+  require(evaluate(7, false).halo == 0u && evaluate(8, false).halo == 15u &&
+          evaluate(1024).halo == 65u && evaluate(1024, true, false).halo == 50u,
+          "adaptive light probe support");
+  p.spectrum.plugin_name = "custom";
+  require(evaluate(1024).spectral && evaluate(1024).halo == 65u, "unknown plugin support");
+}
+
+void test_frame_residency() {
+  using namespace bd;
+  constexpr std::uint64_t mib = 1ull << 20u;
+  constexpr auto film = [](std::uint64_t px) { return px * 356u; };
+  const FilmGrid image{{13u, 7u, 4096u, 3072u}, 1u, 1u, 50u};
+  const auto trial = [&](std::uint64_t space, std::uint32_t pages_mib, std::uint32_t frames,
+                         bool automatic = true, bool can_tile = true) {
+    const std::vector<VtPoolDemand> pools{{pages_mib * 64u, 16384u, 0u, 128u, 0u}};
+    const auto d = vt_residency_demand(pools, 2u, 32u * mib);
+    FrameResidency f{image, can_tile, frames, 1024u, film};
+    StageLifetimeLedger ledger{};
+    ledger.stage_d_film_bytes = film(image.pixels());
+    ledger.stage_d_wavefront_steady_bytes = std::uint64_t{frames} * f.frame_bytes;
+    ledger.stage_d_transient_scratch_bytes = 256u * mib;
+    const VtResidencyPlan live{
+        .headroom = (space + 32u + 256u + 128u) * mib,
+        .remaining_peak = ledger.stage_d_steady_bytes() + ledger.stage_d_transient_scratch_bytes,
+        .guard = 128u * mib, .automatic = automatic};
+    plan_frame_residency(f, ledger, d, live, pools, 2u, 2u);
+    require(ledger.stage_d_film_bytes == film(f.grid.pixels()), "film reservation");
+    require(ledger.stage_d_wavefront_steady_bytes ==
+                std::uint64_t{f.adaptive_frames} * f.frame_bytes, "queue reservation");
+    return f;
+  };
+  require(!trial(11000u, 2602u, 1u << 20u).grid.tiled(), "ample full film");
+  require(!trial(4600u, 80u, 0u).grid.tiled(), "small all-resident VT");
+  const auto gap = trial(8420u, 4332u, 0u);
+  require(!gap.grid.tiled(), "small shortfall should not force more windows");
+  const auto pressure = trial(5500u, 2602u, 1u << 18u);
+  require(pressure.grid.tiled() && pressure.grid.pixels() < image.pixels() &&
+          pressure.adaptive_frames == (1u << 18u), "keep a productive queue while tiling");
+  require(!trial(5200u, 2602u, 1u << 20u, false).grid.tiled(), "fixed VT");
+  require(!trial(5200u, 2602u, 1u << 20u, true, false).grid.tiled(), "progressive film");
+  for (const auto [space, shift] : std::array<std::pair<unsigned, unsigned>, 3>{
+           {{6870u, 18u}, {9090u, 19u}, {13800u, 20u}}}) {
+    const auto f = trial(space, 16000u, 1u << 20u, true, false);
+    require(f.adaptive_frames == (1u << shift), "paired queue and atlas growth");
+  }
+  require(trial(4900u, 12000u, 65536u).adaptive_frames == 65536u, "preserve small queue cap");
+  require(trial(4900u, 12000u, 0u).adaptive_frames == 0u, "fixed queue unchanged");
+
+  for (auto window : {c::PixelWindow{3,9,97,61}, c::PixelWindow{0,0,1,41},
+                      c::PixelWindow{12,7,71,1}, c::PixelWindow{1,4,1,1}}) {
+    const auto grid = FilmGrid{window, 1u, 1u, 5u}.bounded({23u, 17u});
+    std::vector<unsigned> seen(window.width * window.height);
+    for (std::uint64_t i = 0; i < grid.count(); ++i) {
+      const auto [w, r] = grid.tile(i);
+      require(w.width == grid.tile(0).work.width && w.height == grid.tile(0).work.height,
+              "fixed work extent");
+      require(r.width && r.height && r.width <= 23u && r.height <= 17u &&
+              w.x >= window.x && w.y >= window.y &&
+              w.x + w.width <= window.x + window.width &&
+              w.y + w.height <= window.y + window.height, "legal window");
+      require(w.x <= std::max(window.x + grid.halo, r.x) - grid.halo &&
+              w.y <= std::max(window.y + grid.halo, r.y) - grid.halo &&
+              w.x + w.width >= std::min(r.x + r.width + grid.halo, window.x + window.width) &&
+              w.y + w.height >= std::min(r.y + r.height + grid.halo, window.y + window.height),
+              "support of neighboring samples");
+      for (auto y = r.y; y < r.y + r.height; ++y)
+        for (auto x = r.x; x < r.x + r.width; ++x)
+          ++seen.at((y - window.y) * window.width + x - window.x);
+    }
+    require(std::all_of(seen.begin(), seen.end(), [](unsigned n) { return n == 1; }),
+            "each cropped pixel must be emitted exactly once");
+  }
+}
+
+void test_host_vt_budget() {
+  using namespace bd;
+  constexpr std::uint64_t GiB = 1ull << 30u;
+  constexpr auto automatic = b::LuisaVirtualTextureCacheOptions::automatic_host_budget;
+  require(b::LuisaVirtualTextureCacheOptions{}.host_decoded_cache_budget_bytes == automatic,
+          "Host VT budget defaults to automatic");
+  const auto demand = vt_decoded_level_bytes(16384, 16384, false, 0, 1) * 6u +
+                      vt_decoded_level_bytes(8192, 4096, true, 0, 1);
+  require(demand == 13 * GiB / 2, "Decoded storage must use RGBA type and dimensions");
+  require(vt_decoded_level_bytes(7, 5, false, 0, 3) == (35 + 6 + 1) * 4 &&
+          vt_decoded_level_bytes(7, 5, true, 1, 3) == (6 + 1) * 16,
+          "Odd mip and retained suffix footprint");
+  require(vt_decoded_level_bytes(UINT32_MAX, UINT32_MAX, true, 0, 1) == UINT64_MAX,
+          "Oversized decoded sources must saturate");
+  require(plan_vt_host_cache(automatic, demand, 32 * GiB, 6 * GiB) == demand,
+          "Fit all regular sources instead of cycling at the legacy boundary");
+  require(plan_vt_host_cache(automatic, demand, 32 * GiB, 7 * GiB) == 6 * GiB &&
+          plan_vt_host_cache(automatic, 200 * GiB, 64 * GiB, GiB) == 6 * GiB,
+          "Do not expand beyond the complete-set threshold or for sparse scenes");
+  require(plan_vt_host_cache(automatic, demand, 10 * GiB, 2 * GiB) == 2 * GiB &&
+          plan_vt_host_cache(automatic, demand, 0u, GiB) == 1u &&
+          plan_vt_host_cache(automatic, demand, std::nullopt, GiB) == 6 * GiB,
+          "Tight, exhausted and unknown host budgets have distinct behavior");
+  for (const std::uint64_t fixed : {0ull, 1ull, 6ull << 30u, 9ull << 30u}) {
+    require(plan_vt_host_cache(fixed, demand, 40 * GiB, GiB) == fixed,
+            "Explicit eager and fixed host modes take precedence");
+  }
+}
+
+void test_global_vt_budget() {
+  using namespace bd;
+  constexpr std::uint64_t MiB = 1ull << 20u;
+  // RGBA8, float4, BC with per-slot native transforms. Odd page counts
+  // intentionally require padding in the last physical row.
+  const std::array pools{VtPoolDemand{100001, 16384, 0, 128, 0},
+                         VtPoolDemand{12031, 65536, 0, 128, 0, 4096},
+                         VtPoolDemand{100003, 4096, 32, 128, 0}};
+  const auto d = vt_residency_demand(pools, 2, 12 * MiB);
+  require(d.full > 100001ull * 16384 + 12031ull * 65536 + 100003ull * 4128,
+          "Physical atlas rows were not counted");
+  require(d.minimum == 2 * (16384 + 65536 + 4128), "Missing concurrent mip slots");
+  const auto all = vt_plan_pools({pools.begin(), pools.end()}, d.full, 2);
+  require(all.resident_bytes == d.full &&
+              all.slots == std::vector<std::uint32_t>{100001, 12031, 100003},
+          "Whole-pool admission disagrees with the allocator");
+  auto t = PlannerBudgetTelemetry{
+      .device_local_total_bytes = 16 * 1024 * MiB,
+      .local_budget_bytes = 15 * 1024 * MiB,
+      .local_usage_bytes = 3500 * MiB,
+      .runtime_free_bytes = 11000 * MiB};
+  StageDLedgerInputs future{};
+  future.film_bytes = 320 * MiB;
+  future.wavefront.steady_bytes = 520 * MiB;
+  future.wavefront.transient_scratch_bytes = 160 * MiB;
+  future.sppm_bytes = 80 * MiB;
+  const auto ledger = build_stage_lifetime_ledger(0, 0, 0, {}, future);
+  const auto normal = plan_vt_residency(d, 0, t, ledger);
+  require(normal.automatic && normal.fits && normal.budget == d.full,
+          "Auto did not fully fit the demand");
+  require(normal.remaining_peak == ledger.stage_d_steady_bytes() + 160 * MiB,
+          "Future peak excludes scratch or includes already charged geometry");
+  auto shared = t;
+  shared.adapter_luid = 123;
+  require(!vt_needs_adapter_survey(d, shared, normal), "Unexpected counter on small demand");
+  shared.adapter_usage_bytes = 13 * 1024 * MiB;
+  const auto pressure = plan_vt_residency(d, 0, shared, ledger);
+  const auto os = compute_steady_local_ceiling(shared);
+  require(pressure.headroom == 3 * 1024 * MiB - os.safety_margin_bytes &&
+              pressure.budget < normal.budget && pressure.budget > d.minimum &&
+              vt_needs_adapter_survey(d, shared, pressure),
+          "External use or the process was counted twice");
+  shared.adapter_usage_bytes = shared.device_local_total_bytes;
+  require(!plan_vt_residency(d, 0, shared, ledger).fits, "Busy adapter ignored");
+  const auto kept = plan_vt_residency(d, 700 * MiB, shared, ledger);
+  require(kept.budget == 700 * MiB && !vt_needs_adapter_survey(d, shared, kept),
+          "Fixed VT budget must not sample or depend on external use");
+  shared.adapter_usage_bytes = 0u;
+  require(plan_vt_residency(d, 0, shared, ledger).budget == normal.budget,
+          "Empty adapter may not invalidate the live process limits");
+  shared.is_cpu = true;
+  require(plan_vt_residency(d, 0, shared, ledger).headroom == *t.runtime_free_bytes / 4u &&
+              !vt_needs_adapter_survey(d, shared, normal), "CPU buffer cap lost");
+  const auto reserve = vt_admission_reserve(d, 8192 * MiB);
+  future.pending_vt_bytes = reserve;
+  const auto before = build_stage_lifetime_ledger(0, 0, 0, {}, future);
+  require(before.post_blas_steady_bytes() == ledger.post_blas_steady_bytes() + reserve &&
+              reserve <= d.full + d.overhead && reserve >= d.world + d.overhead,
+          "VT not protected while admitting geometry");
+  t.runtime_free_bytes = 3072 * MiB;
+  const auto partial = plan_vt_residency(d, 0, t, ledger);
+  require(partial.headroom <= *t.runtime_free_bytes && partial.budget > d.minimum &&
+              partial.budget < d.full && partial.budget + d.overhead + partial.guard +
+              partial.remaining_peak == partial.headroom, "Excessive partial residency");
+  const auto limited = vt_plan_pools({pools.begin(), pools.end()}, partial.budget, 2);
+  require(limited.resident_bytes <= partial.budget, "Pool split exceeded global budget");
+  // Virtual addresses can vastly outnumber slots in the live cache.
+  const std::vector<VtPoolDemand> sparse{{30000000u, 2048, 32, 128, 0u}};
+  const auto large = vt_residency_demand(sparse, 2, 400 * MiB);
+  const auto storage = plan_vt_storage(sparse, 2, 2, large, 0, t, ledger);
+  require(storage.residency.fits && storage.allocation.slots[0] > 100000u &&
+              storage.overhead < 500 * MiB &&
+              storage.allocation.resident_bytes + storage.overhead + partial.guard +
+              partial.remaining_peak <= partial.headroom, "Virtual pages charged as physical slots");
+  const auto exact = plan_vt_storage(sparse, 2, 2, large, 256 * MiB, t, ledger);
+  require(exact.residency.budget == 256 * MiB &&
+              exact.allocation.slots == vt_plan_pools(sparse, 256 * MiB, 2).slots,
+          "User override must preserve the fixed allocator");
+  auto more = ledger;
+  more.stage_d_transient_scratch_bytes += 100 * MiB;
+  require(plan_vt_residency(d, 0, t, more).budget == partial.budget - 100 * MiB,
+          "Future scratch was silently borrowed");
+  t.runtime_free_bytes.reset();
+  t.local_usage_bytes = *t.local_budget_bytes;
+  require(!plan_vt_residency(d, 0, t, ledger).fits, "Exhausted OS budget ignored");
+  t.local_usage_bytes = 0;
+  t.runtime_free_bytes = 0;
+  require(!plan_vt_residency(d, 0, t, ledger).fits, "Reported zero free treated as unknown");
+  const auto fixed = plan_vt_residency(d, 256 * MiB, t, ledger);
+  require(!fixed.automatic && fixed.budget == 256 * MiB, "Explicit cap was renegotiated");
+  require(plan_vt_residency(d, 0, {}, ledger).budget == 256 * MiB,
+          "Missing telemetry must not imply unbounded memory");
+  require(plan_vt_residency({}, 0, {}, {}).budget == 0u, "No pages require no atlas");
+}
+
+void test_vt_budget_overrides() {
+  // Do not inherit the invoking user's test budget, or leave an override in
+  // effect for the runtime trim parity test below.
+  struct SavedVariable {
+    const char *key;
+    std::optional<std::string> saved;
+    explicit SavedVariable(const char *name) : key{name} {
+      if (auto *s = std::getenv(name)) saved.emplace(s);
+      set(nullptr);
+    }
+    void set(const char *s) const {
+#ifdef _WIN32
+      _putenv_s(key, s ? s : "");
+#else
+      if (s) setenv(key, s, 1);
+      else unsetenv(key);
+#endif
+    }
+    ~SavedVariable() { set(saved ? saved->c_str() : nullptr); }
+  };
+  SavedVariable mb{"PSYCLES_VIRTUAL_TEXTURE_CACHE_MB"};
+  SavedVariable alias{"PSYCLES_VT_CACHE_MB"};
+  SavedVariable bytes{"PSYCLES_VIRTUAL_TEXTURE_CACHE_BYTES"};
+  constexpr std::uint64_t MiB = 1ull << 20u;
+  const auto resolve = [](std::uint64_t preset) {
+    b::LuisaEngineConfig o{};
+    o.virtual_texture_cache.enabled = true;
+    if (preset) o.virtual_texture_cache.gpu_cache_budget_bytes = preset;
+    b::apply_psycles_env_overrides(o);
+    return o.virtual_texture_cache.gpu_cache_budget_bytes;
+  };
+  require(resolve(0) == 0 && resolve(512 * MiB) == 512 * MiB,
+          "Explicit API cap or auto default lost");
+  mb.set("91");
+  require(resolve(512 * MiB) == 91 * MiB, "Long-form environment cap ignored");
+  alias.set("23");
+  require(resolve(0) == 23 * MiB, "Short environment alias ignored");
+  bytes.set("1048577");
+  require(resolve(512 * MiB) == MiB + 1, "Byte override was rounded or ignored");
+  bytes.set("0");
+  alias.set("17592186044416");
+  require(resolve(512 * MiB) == 91 * MiB, "Overflowing MiB override forced automatic mode");
 }
 
 void test_environment_budget() {
@@ -644,6 +1014,12 @@ int main(int argc, char **argv) {
     const std::string backend_name =
         argc > 1 && argv[1] && *argv[1] ? std::string{argv[1]} : "fallback";
     test_environment_budget();
+    test_frame_residency();
+    test_tiled_frame_session();
+    test_film_sampling_support();
+    test_host_vt_budget();
+    test_global_vt_budget();
+    test_vt_budget_overrides();
     test_historical_telemetry_replay();
     test_rename_invariance_and_budget_edge_cases();
 

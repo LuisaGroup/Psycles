@@ -25,6 +25,15 @@ TOKEN = re.compile(rb'"(?:[^"\\]|\\.)*"|#[^\r\n]*|\b(?:WorldBegin|Include|Import
 MARKERS = (b"WorldBegin", b"Include", b"Import", b"Camera", b"Film")
 
 
+def vt_budget(value: str):
+    if value == "auto":
+        return value
+    mib = int(value)
+    if not 0 <= mib <= 0xffffffff:
+        raise argparse.ArgumentTypeError("expected auto or an unsigned MiB count")
+    return mib
+
+
 def git(root: Path, *args: str) -> str:
     return subprocess.check_output(["git", "-C", str(root), *args]).decode("utf-8").strip()
 
@@ -313,13 +322,13 @@ def main():
     ap.add_argument("--scheduler", help="Explicit execution scheduler, e.g. wavefront-staged for VT paging")
     ap.add_argument("--frame-capacity", type=int, default=0)
     ap.add_argument("--adaptive-capacity", action="store_true")
-    ap.add_argument("--vt-mib", type=int, default=0, help="Opt into the frontend's VT cache")
+    ap.add_argument("--vt-mib", type=vt_budget, default=0, help="Opt into VT with auto or a fixed MiB budget")
     ap.add_argument("--ooc-mib", type=int, default=0, help="Opt into the frontend's geometry cache")
     ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--spectrum", choices=("rgb", "xyz3", "hero4"), default="xyz3")
     opts = ap.parse_args()
     if min(opts.width, opts.spp, opts.threads, opts.timeout) <= 0 or min(
-            opts.reserve_mib, opts.launch_mib, opts.vt_mib, opts.ooc_mib, opts.frame_capacity, opts.start_margin) < 0:
+            opts.reserve_mib, opts.launch_mib, opts.ooc_mib, opts.frame_capacity, opts.start_margin) < 0:
         ap.error("sizes and time limits must be valid and nonnegative")
     root, dest = opts.corpus.resolve(strict=True), opts.output.resolve()
     if dest.is_relative_to(root):

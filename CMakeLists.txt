@@ -631,7 +631,10 @@ if(PSYCLES_ENABLE_LUISA)
             psycles_luisa
             STATIC
             ${PSYCLES_LUISA_SOURCES})
-        target_sources(psycles_luisa PRIVATE src/luisa/device_features.cpp)
+        target_sources(psycles_luisa PRIVATE src/luisa/device_features.cpp src/luisa/adapter_memory.cpp)
+        if(WIN32)
+            target_link_libraries(psycles_luisa PRIVATE pdh)
+        endif()
         target_sources(psycles_luisa PRIVATE src/luisa/dstorage_support.cpp)
         # The Luisa DSL archive is linked exclusively into psycles_engine,
         # which is a shared library when BUILD_SHARED_LIBS is enabled. Keep
