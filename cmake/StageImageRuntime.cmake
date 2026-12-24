@@ -14,10 +14,16 @@ list(REMOVE_DUPLICATES directories)
 
 # Restrict resolution and copying to the selected packages. In particular,
 # never deploy System32 libraries or unrelated files from a developer PATH.
-set(available)
+# Resolve only the transitive imports in those directories. A package
+# directory may contain hundreds of unrelated binaries, or literal regex
+# metacharacters such as the parentheses in Program Files (x86).
+set(package_paths)
 foreach(directory IN LISTS directories)
-    file(GLOB dlls LIST_DIRECTORIES FALSE "${directory}/*.dll")
-    list(APPEND available ${dlls})
+    set(pattern "${directory}")
+    foreach(meta IN ITEMS "." "+" "(" ")" "[" "]" "^" "$" "|")
+        string(REPLACE "${meta}" "\\${meta}" pattern "${pattern}")
+    endforeach()
+    list(APPEND package_paths "^${pattern}/[^/]+$")
 endforeach()
 set(dependencies)
 if(IMAGE_DLLS)
@@ -27,7 +33,7 @@ if(IMAGE_DLLS)
         RESOLVED_DEPENDENCIES_VAR dependencies
         UNRESOLVED_DEPENDENCIES_VAR missing
         PRE_EXCLUDE_REGEXES "^api-ms-" "^ext-ms-"
-        POST_INCLUDE_FILES ${available}
+        POST_INCLUDE_REGEXES ${package_paths}
         POST_EXCLUDE_REGEXES ".*")
     if(missing)
         message(WARNING "Unresolved image DLL dependencies: ${missing}")

@@ -63,6 +63,13 @@ class ModuleBoundaries(unittest.TestCase):
                     deps.add(dep)
             cls.graph[path] = deps
 
+    def test_explicit_source_lists(self):
+        for path in (ROOT / "CMakeLists.txt", *(ROOT / "cmake").rglob("*.cmake"),
+                     *(ROOT / "src").rglob("CMakeLists.txt")):
+            self.assertNotRegex(path.read_text(encoding="utf-8"),
+                                r"(?i)\b(?:file\s*\(\s*glob(?:_recurse)?\b|aux_source_directory\s*\()",
+                                str(path))
+
     def test_public_layout(self):
         for path, data in self.files.items():
             if path in self.old:
