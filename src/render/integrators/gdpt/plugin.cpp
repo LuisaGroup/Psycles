@@ -1,11 +1,10 @@
 #include "../transport/bidir/traversal.h"
-#include "../../schedule/sample_waves.h"
+#include "buffers.h"
 #include "../../schedule/coro/wavefront_step.h"
 #include "../transport/bidir/light.h"
 #include "../transport/bidir/wavefront.h"
 #include "../transport/surface/partitioned_bsdf.h"
 #include "cpu_megakernel.h"
-#include "poisson.h"
 #include "subsurface.h"
 #include "types.h"
 
@@ -44,7 +43,7 @@ using luisa::compute::isnan;
   return swi;
 }
 
-class GdptRunner final : public CustomIntegratorRunner {
+class GdptRunner final : public CustomIntegratorRunner, public RenderMemoryProvider {
 public:
   static constexpr std::string_view key{"gdpt"};
 
@@ -53,9 +52,15 @@ public:
              scene::IntegratorConfig int_cfg)
       : _scene{config.scene},
         _camera_projection{config.camera.projection},
+        _scheduler{exec_cfg.scheduler},
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(*config.scene)} {}
+
+  [[nodiscard]] core::RenderMemoryPlan
+  plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
+    return _buffers.plan(gdpt::Shape::for_render(request));
+  }
 
   void render(Stream &stream,
               const PathKernelDispatch &dispatch,
@@ -64,9 +69,6 @@ public:
     const std::uint32_t width = std::max(dispatch.width, 1u);
     const std::uint32_t height = std::max(dispatch.height, 1u);
     const std::uint32_t pixel_count = std::max(dispatch.pixel_count, 1u);
-    const std::uint32_t max_depth = std::clamp(dispatch.parameters.max_bounces, 1u, kGdptMaxDepth);
-    const std::uint32_t stride_d = max_depth + 1u;
-    const bool is_cpu = _scene->device.backend_name() == "fallback";
     const bool has_sss = _scene->subsurface_accel.has_value();
 
     const std::uint32_t total_samples = std::max(dispatch.samples, 1u);
@@ -75,65 +77,80 @@ public:
     const float tau_r = std::clamp(_int_cfg.gdpt_roughness_threshold, 0.0f, 1.0f);
     const float d_min = std::max(_int_cfg.gdpt_min_distance, 0.0f);
 
-    if (is_cpu) {
-      ensure_cpu_buffers_and_kernel(pixel_count, has_sss);
-      if (is_first_batch || _accum_samples == 0u) {
-        _tracer.clear_f32(stream, _accum_primal, pixel_count * 3u);
-        _tracer.clear_f32(stream, _accum_gx, pixel_count * 3u);
-        _tracer.clear_f32(stream, _accum_gy, pixel_count * 3u);
-        _accum_samples = 0u;
-      }
-      stream << (*_cpu_mega_k)(_accum_primal, _accum_gx, _accum_gy,
-                               dispatch.parameters, cam_params,
-                               pixel_count, dispatch.sample_first, total_samples,
-                               max_depth, tau_r, d_min)
-                    .dispatch(pixel_count);
-      _accum_samples += total_samples;
-      _poisson.solve(_scene->device, stream, _accum_primal, _accum_gx, _accum_gy,
-                     dispatch.combined, dispatch.sample_count,
-                     width, height, _accum_samples, _int_cfg);
-      return;
-    }
-
-    const scheduler::SampleWaves waves{pixel_count, total_samples, 32768u};
-    const auto alloc_base = waves.capacity();
-    const std::uint32_t alloc_shift = alloc_base * kGdptNeighborCount;
-    const std::uint32_t base_shadow_cap = has_sss ? (alloc_base * 2u) : alloc_base;
-    const std::uint32_t grad_shadow_cap = has_sss ? (alloc_shift * 3u) : (alloc_shift * 2u);
-    const std::uint32_t rc_vis_cap = alloc_shift;
-
-    ensure_buffers(pixel_count, alloc_base, alloc_shift, stride_d,
-                   base_shadow_cap, grad_shadow_cap, rc_vis_cap, has_sss);
-    ensure_kernels(max_depth, stride_d, false, has_sss);
-    const scheduler::ImmediateWavefront traversal{
-        stream, _tracer, _active_a, _active_b, _trace_rays, _trace_hits, _counters};
-
-    if (is_first_batch || _accum_samples == 0u) {
-      _tracer.clear_f32(stream, _accum_primal, pixel_count * 3u);
-      _tracer.clear_f32(stream, _accum_gx, pixel_count * 3u);
-      _tracer.clear_f32(stream, _accum_gy, pixel_count * 3u);
+    const auto shape = gdpt::Shape::for_render({
+        _scene->device, _int_cfg, pixel_count, _scheduler,
+        total_samples, dispatch.parameters.max_bounces, has_sss});
+    auto &b = _buffers;
+    _tracer.initialize(_scene, _enable_cache);
+    _poisson.initialize(_scene->device, _enable_cache);
+    const bool grew = b.reserve(_scene->device, shape);
+    if (is_first_batch || grew || _accum_samples == 0u) {
+      _tracer.clear_f32(stream, b.primal, pixel_count * 3u);
+      _tracer.clear_f32(stream, b.gx, pixel_count * 3u);
+      _tracer.clear_f32(stream, b.gy, pixel_count * 3u);
       _accum_samples = 0u;
     }
+
+    if (shape.scalar) {
+      if (!_cpu_mega_k) {
+        const ShaderOption opt{.enable_cache = _enable_cache};
+        _cpu_mega_k = gdpt_compile_cpu_megakernel(
+            _scene, _camera_projection, _light_meta, has_sss, opt);
+      }
+      stream << (*_cpu_mega_k)(b.primal, b.gx, b.gy, dispatch.parameters, cam_params,
+                               pixel_count, dispatch.sample_first, total_samples,
+                               shape.depth, tau_r, d_min)
+                    .dispatch(pixel_count);
+    } else {
+      render_queued(stream, dispatch, shape, cam_params, tau_r, d_min);
+    }
+
+    // Reconstruction consumes every base and offset. It cannot run until
+    // all independent sample waves and their visibility tasks have drained.
+    _accum_samples += total_samples;
+    _poisson.solve(stream, b.reconstruction, b.primal, b.gx, b.gy,
+                   dispatch.combined, dispatch.sample_count, width, height,
+                   _accum_samples, _int_cfg);
+  }
+
+private:
+  void render_queued(Stream &stream, const PathKernelDispatch &dispatch,
+                     const gdpt::Shape &shape, const BidirCameraParams &cam_params,
+                     float tau_r, float d_min) {
+    const auto &waves = shape.waves;
+    const auto max_depth = shape.depth;
+    const auto stride_d = shape.stride();
+    const auto alloc_base = shape.base();
+    const auto alloc_shift = shape.shifts();
+    const auto base_shadow_cap = shape.base_shadows();
+    const auto grad_shadow_cap = shape.gradient_shadows();
+    const auto rc_vis_cap = alloc_shift;
+    const bool has_sss = shape.subsurface;
+    auto &b = _buffers;
+    ensure_kernels(max_depth, stride_d, has_sss);
+    const scheduler::ImmediateWavefront traversal{
+        stream, _tracer, b.closest.active_a, b.closest.active_b,
+        b.closest.trace_rays, b.closest.trace_hits, b.counters};
 
     waves.record(dispatch.sample_first, [&](scheduler::SampleWaves::Wave wave) {
         const auto [sample_first, p_off, p_cnt, num_base] = wave;
         const std::uint32_t num_shift = num_base * kGdptNeighborCount;
 
         // Clear per-wave scratch buffers
-        _tracer.clear_f32(stream, _base_nee_replay_rgb, num_base * stride_d * 3u);
+        _tracer.clear_f32(stream, b.base_nee_replay_rgb, num_base * stride_d * 3u);
         if (has_sss) {
-          _tracer.clear_f32(stream, _base_sss_nee_rgb, num_base * stride_d * 3u);
+          _tracer.clear_f32(stream, b.base_sss_nee_rgb, num_base * stride_d * 3u);
         } else {
-          _tracer.clear_f32(stream, _base_sss_nee_rgb, 3u);
+          _tracer.clear_f32(stream, b.base_sss_nee_rgb, 3u);
         }
-        _tracer.clear_u32(stream, _base_rc_nee_vis, num_base);
-        _tracer.clear_f32(stream, _rc_L_deeper, num_base * 3u);
-        _tracer.clear_f32(stream, _rc_base_C_deeper, num_base * 3u);
+        _tracer.clear_u32(stream, b.base_rc_nee_vis, num_base);
+        _tracer.clear_f32(stream, b.rc_L_deeper, num_base * 3u);
+        _tracer.clear_f32(stream, b.rc_base_C_deeper, num_base * 3u);
 
         // Phase 1: Base path wavefront
-        _tracer.clear_u32(stream, _counters, 5u);
-        stream << (*_base_init_k)(_base_walks, _base_recs, _rc_recs,
-                                  _active_a, _trace_rays, _counters,
+        _tracer.clear_u32(stream, b.counters, 5u);
+        stream << (*_base_init_k)(b.base_walks, b.base_recs, b.rc_recs,
+                                  b.closest.active_a, b.closest.trace_rays, b.counters,
                                   dispatch.parameters, cam_params,
                                   p_off, p_cnt, sample_first,
                                   num_base, stride_d)
@@ -141,33 +158,33 @@ public:
 
         traversal.walk(0u, stride_d, num_base, [&](std::uint32_t d, auto step) {
           auto [in_idx, out_idx, in_cnt_off, out_cnt_off] = step;
-          _tracer.clear_u32(stream, _counters.view(2u, 2u), 2u);
-          stream << (*_base_bounce_k)(_base_walks, _base_recs, _rc_recs,
-                                      _rc_L_deeper, _rc_base_C_deeper, _accum_primal,
-                                      in_idx, _trace_hits, out_idx, _trace_rays,
-                                      _base_shadows, _base_sss_items, _counters,
+          _tracer.clear_u32(stream, b.counters.view(2u, 2u), 2u);
+          stream << (*_base_bounce_k)(b.base_walks, b.base_recs, b.rc_recs,
+                                      b.rc_L_deeper, b.rc_base_C_deeper, b.primal,
+                                      in_idx, b.closest.trace_hits, out_idx, b.closest.trace_rays,
+                                      b.base_shadows, b.base_sss_items, b.counters,
                                       in_cnt_off, out_cnt_off, base_shadow_cap, alloc_base,
                                       dispatch.parameters, cam_params,
                                       num_base, d, stride_d, max_depth, tau_r, d_min)
                         .dispatch(num_base);
           if (has_sss) {
-            stream << (*_base_sss_k)(_base_sss_items, _counters, 3u, alloc_base,
-                                     _base_walks, out_idx, _trace_rays,
-                                     _base_shadows, out_cnt_off, base_shadow_cap,
+            stream << (*_base_sss_k)(b.base_sss_items, b.counters, 3u, alloc_base,
+                                     b.base_walks, out_idx, b.closest.trace_rays,
+                                     b.base_shadows, out_cnt_off, base_shadow_cap,
                                      dispatch.parameters)
                           .dispatch(alloc_base);
           }
-          stream << (*_base_shadow_k)(_base_shadows, _counters, 2u, base_shadow_cap,
-                                      _accum_primal, _base_nee_replay_rgb,
-                                      _base_sss_nee_rgb,
-                                      _base_rc_nee_vis, _rc_L_deeper, _rc_base_C_deeper,
+          stream << (*_base_shadow_k)(b.base_shadows, b.counters, 2u, base_shadow_cap,
+                                      b.primal, b.base_nee_replay_rgb,
+                                      b.base_sss_nee_rgb,
+                                      b.base_rc_nee_vis, b.rc_L_deeper, b.rc_base_C_deeper,
                                       stride_d)
                         .dispatch(base_shadow_cap);
         });
 
         // Phase 2: 4-neighbor hybrid shift wavefront
-        _tracer.clear_u32(stream, _counters, 5u);
-        stream << (*_shift_init_k)(_shift_walks, _active_a, _trace_rays, _counters,
+        _tracer.clear_u32(stream, b.counters, 5u);
+        stream << (*_shift_init_k)(b.shift_walks, b.closest.active_a, b.closest.trace_rays, b.counters,
                                    dispatch.parameters, cam_params,
                                    p_off, p_cnt, sample_first,
                                    num_base, num_shift)
@@ -175,130 +192,45 @@ public:
 
         traversal.walk(0u, stride_d, num_shift, [&](std::uint32_t d, auto step) {
           auto [in_idx, out_idx, in_cnt_off, out_cnt_off] = step;
-          _tracer.clear_u32(stream, _counters.view(2u, 3u), 3u);
-          stream << (*_shift_bounce_k)(_shift_walks, _base_recs, _base_nee_replay_rgb,
-                                       _base_sss_nee_rgb,
-                                       _rc_recs, _base_rc_nee_vis, _rc_base_C_deeper,
-                                       _accum_gx, _accum_gy,
-                                       in_idx, _trace_hits, out_idx, _trace_rays,
-                                       _grad_shadows, _rc_vis_items, _shift_sss_items, _counters,
+          _tracer.clear_u32(stream, b.counters.view(2u, 3u), 3u);
+          stream << (*_shift_bounce_k)(b.shift_walks, b.base_recs, b.base_nee_replay_rgb,
+                                       b.base_sss_nee_rgb,
+                                       b.rc_recs, b.base_rc_nee_vis, b.rc_base_C_deeper,
+                                       b.gx, b.gy,
+                                       in_idx, b.closest.trace_hits, out_idx, b.closest.trace_rays,
+                                       b.grad_shadows, b.rc_vis_items, b.shift_sss_items, b.counters,
                                        in_cnt_off, out_cnt_off, grad_shadow_cap, rc_vis_cap, alloc_shift,
                                        dispatch.parameters, cam_params,
                                        num_shift, d, stride_d, max_depth, tau_r, d_min)
                         .dispatch(num_shift);
           if (has_sss) {
-            stream << (*_shift_sss_k)(_shift_sss_items, _counters, 4u, alloc_shift,
-                                      _shift_walks, out_idx, _trace_rays, _grad_shadows,
-                                      _base_recs, _base_nee_replay_rgb, _base_sss_nee_rgb,
-                                      _rc_recs, _base_rc_nee_vis, _rc_base_C_deeper,
-                                      _accum_gx, _accum_gy,
+            stream << (*_shift_sss_k)(b.shift_sss_items, b.counters, 4u, alloc_shift,
+                                      b.shift_walks, out_idx, b.closest.trace_rays, b.grad_shadows,
+                                      b.base_recs, b.base_nee_replay_rgb, b.base_sss_nee_rgb,
+                                      b.rc_recs, b.base_rc_nee_vis, b.rc_base_C_deeper,
+                                      b.gx, b.gy,
                                       out_cnt_off, grad_shadow_cap, stride_d,
                                       dispatch.parameters)
                           .dispatch(alloc_shift);
           }
-          stream << (*_grad_shadow_k)(_grad_shadows, _counters, 2u, grad_shadow_cap,
-                                      _accum_gx, _accum_gy)
+          stream << (*_grad_shadow_k)(b.grad_shadows, b.counters, 2u, grad_shadow_cap,
+                                      b.gx, b.gy)
                         .dispatch(grad_shadow_cap);
-          _tracer.clear_u32(stream, _counters.view(2u, 1u), 1u);
-          stream << (*_rc_vis_k)(_rc_vis_items, _counters, 3u, 2u, rc_vis_cap,
-                                 _rc_vis_passed, _rc_recs, _base_rc_nee_vis,
-                                 _rc_base_C_deeper, _accum_gx, _accum_gy)
+          _tracer.clear_u32(stream, b.counters.view(2u, 1u), 1u);
+          stream << (*_rc_vis_k)(b.rc_vis_items, b.counters, 3u, 2u, rc_vis_cap,
+                                 b.rc_vis_passed, b.rc_recs, b.base_rc_nee_vis,
+                                 b.rc_base_C_deeper, b.gx, b.gy)
                         .dispatch(rc_vis_cap);
-          stream << (*_rc_eval_xk_k)(_rc_vis_items, _rc_vis_passed, _counters, 2u, rc_vis_cap,
-                                     _rc_recs, _base_rc_nee_vis, _rc_L_deeper, _rc_base_C_deeper,
-                                     _accum_gx, _accum_gy,
+          stream << (*_rc_eval_xk_k)(b.rc_vis_items, b.rc_vis_passed, b.counters, 2u, rc_vis_cap,
+                                     b.rc_recs, b.base_rc_nee_vis, b.rc_L_deeper, b.rc_base_C_deeper,
+                                     b.gx, b.gy,
                                      dispatch.parameters, tau_r)
                         .dispatch(rc_vis_cap);
         });
     });
-
-    _accum_samples += total_samples;
-    _poisson.solve(_scene->device, stream, _accum_primal, _accum_gx, _accum_gy,
-                   dispatch.combined, dispatch.sample_count,
-                   width, height, _accum_samples, _int_cfg);
   }
 
-private:
-  void ensure_cpu_buffers_and_kernel(std::uint32_t pixel_count, bool has_sss) {
-    _tracer.initialize(_scene, _enable_cache);
-    _poisson.initialize(_scene->device, _enable_cache);
-    if (!_accum_primal || _accum_primal.size() < static_cast<std::size_t>(pixel_count) * 3u) {
-      _accum_primal = _scene->device.create_buffer<float>(static_cast<std::size_t>(pixel_count) * 3u);
-      _accum_gx = _scene->device.create_buffer<float>(static_cast<std::size_t>(pixel_count) * 3u);
-      _accum_gy = _scene->device.create_buffer<float>(static_cast<std::size_t>(pixel_count) * 3u);
-      _accum_samples = 0u;
-    }
-    if (!_cpu_mega_k) {
-      const ShaderOption opt{.enable_cache = _enable_cache};
-      _cpu_mega_k = gdpt_compile_cpu_megakernel(
-          _scene, _camera_projection, _light_meta, has_sss, opt);
-    }
-  }
-
-  void ensure_buffers(std::uint32_t pixel_count,
-                      std::uint32_t alloc_base,
-                      std::uint32_t alloc_shift,
-                      std::uint32_t stride_d,
-                      std::uint32_t base_shadow_cap,
-                      std::uint32_t grad_shadow_cap,
-                      std::uint32_t rc_vis_cap,
-                      bool has_sss) {
-    _tracer.initialize(_scene, _enable_cache);
-    _poisson.initialize(_scene->device, _enable_cache);
-
-    if (!_accum_primal || _accum_primal.size() < static_cast<std::size_t>(pixel_count) * 3u) {
-      _accum_primal = _scene->device.create_buffer<float>(static_cast<std::size_t>(pixel_count) * 3u);
-      _accum_gx = _scene->device.create_buffer<float>(static_cast<std::size_t>(pixel_count) * 3u);
-      _accum_gy = _scene->device.create_buffer<float>(static_cast<std::size_t>(pixel_count) * 3u);
-      _accum_samples = 0u;
-    }
-    if (!_counters || _counters.size() < 5u) {
-      _counters = _scene->device.create_buffer<luisa::uint>(5u);
-    }
-    const std::size_t rec_sz = static_cast<std::size_t>(alloc_base) * stride_d;
-    if (!_base_recs || _base_recs.size() < rec_sz) {
-      _base_recs = _scene->device.create_buffer<GdptBaseBounceRecGpu>(rec_sz);
-      _base_nee_replay_rgb = _scene->device.create_buffer<float>(rec_sz * 3u);
-    }
-    const std::size_t sss_nee_sz = has_sss ? (rec_sz * 3u) : 3u;
-    if (!_base_sss_nee_rgb || _base_sss_nee_rgb.size() < sss_nee_sz) {
-      _base_sss_nee_rgb = _scene->device.create_buffer<float>(sss_nee_sz);
-    }
-    if (!_base_walks || _base_walks.size() < alloc_base) {
-      _base_walks = _scene->device.create_buffer<GdptBaseWalkGpu>(alloc_base);
-      _rc_recs = _scene->device.create_buffer<GdptReconnectRecGpu>(alloc_base);
-      _base_rc_nee_vis = _scene->device.create_buffer<luisa::uint>(alloc_base);
-      _rc_L_deeper = _scene->device.create_buffer<float>(static_cast<std::size_t>(alloc_base) * 3u);
-      _rc_base_C_deeper = _scene->device.create_buffer<float>(static_cast<std::size_t>(alloc_base) * 3u);
-    }
-    if (!_shift_walks || _shift_walks.size() < alloc_shift) {
-      _shift_walks = _scene->device.create_buffer<GdptShiftWalkGpu>(alloc_shift);
-      _active_a = _scene->device.create_buffer<luisa::uint>(alloc_shift);
-      _active_b = _scene->device.create_buffer<luisa::uint>(alloc_shift);
-      _trace_rays = _scene->device.create_buffer<WfTraceRayGpu>(alloc_shift);
-      _trace_hits = _scene->device.create_buffer<WfTraceHitGpu>(alloc_shift);
-    }
-    if (!_base_shadows || _base_shadows.size() < base_shadow_cap) {
-      _base_shadows = _scene->device.create_buffer<GdptBaseShadowItemGpu>(base_shadow_cap);
-    }
-    if (!_grad_shadows || _grad_shadows.size() < grad_shadow_cap) {
-      _grad_shadows = _scene->device.create_buffer<GdptGradShadowItemGpu>(grad_shadow_cap);
-    }
-    if (!_rc_vis_items || _rc_vis_items.size() < rc_vis_cap) {
-      _rc_vis_items = _scene->device.create_buffer<GdptRcVisItemGpu>(rc_vis_cap);
-      _rc_vis_passed = _scene->device.create_buffer<luisa::uint>(rc_vis_cap);
-    }
-    const std::size_t base_sss_cap = has_sss ? alloc_base : 1u;
-    const std::size_t shift_sss_cap = has_sss ? alloc_shift : 1u;
-    if (!_base_sss_items || _base_sss_items.size() < base_sss_cap) {
-      _base_sss_items = _scene->device.create_buffer<GdptSssWalkItemGpu>(base_sss_cap);
-    }
-    if (!_shift_sss_items || _shift_sss_items.size() < shift_sss_cap) {
-      _shift_sss_items = _scene->device.create_buffer<GdptSssWalkItemGpu>(shift_sss_cap);
-    }
-  }
-
-  void ensure_kernels(std::uint32_t max_depth, std::uint32_t stride_d, bool is_cpu, bool has_sss) {
+  void ensure_kernels(std::uint32_t max_depth, std::uint32_t stride_d, bool has_sss) {
     if (_rc_eval_xk_k && _compiled_stride_d == stride_d && (!has_sss || _shift_sss_k)) {
       return;
     }
@@ -307,7 +239,7 @@ private:
     const auto scene = _scene;
     const auto proj = _camera_projection;
     const auto light_meta = _light_meta;
-    const std::uint32_t block_sz = is_cpu ? 64u : 128u;
+    constexpr std::uint32_t block_sz = 128u;
     const ShaderOption opt{.enable_cache = _enable_cache};
 
     // 1. Base init kernel
@@ -1500,6 +1432,7 @@ private:
 
   std::shared_ptr<SceneData> _scene;
   CameraProjection _camera_projection;
+  PathScheduler _scheduler;
   bool _enable_cache{true};
   scene::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
@@ -1509,31 +1442,7 @@ private:
   std::uint32_t _accum_samples{0u};
   std::uint32_t _compiled_stride_d{0u};
 
-  Buffer<float> _accum_primal;
-  Buffer<float> _accum_gx;
-  Buffer<float> _accum_gy;
-  Buffer<luisa::uint> _counters;
-
-  Buffer<GdptBaseWalkGpu> _base_walks;
-  Buffer<GdptBaseBounceRecGpu> _base_recs;
-  Buffer<float> _base_nee_replay_rgb;
-  Buffer<float> _base_sss_nee_rgb;
-  Buffer<GdptReconnectRecGpu> _rc_recs;
-  Buffer<luisa::uint> _base_rc_nee_vis;
-  Buffer<float> _rc_L_deeper;
-  Buffer<float> _rc_base_C_deeper;
-
-  Buffer<GdptShiftWalkGpu> _shift_walks;
-  Buffer<luisa::uint> _active_a;
-  Buffer<luisa::uint> _active_b;
-  Buffer<WfTraceRayGpu> _trace_rays;
-  Buffer<WfTraceHitGpu> _trace_hits;
-  Buffer<GdptBaseShadowItemGpu> _base_shadows;
-  Buffer<GdptGradShadowItemGpu> _grad_shadows;
-  Buffer<GdptRcVisItemGpu> _rc_vis_items;
-  Buffer<luisa::uint> _rc_vis_passed;
-  Buffer<GdptSssWalkItemGpu> _base_sss_items;
-  Buffer<GdptSssWalkItemGpu> _shift_sss_items;
+  gdpt::Buffers _buffers;
 
   std::optional<Shader1D<
       Buffer<GdptBaseWalkGpu>, Buffer<GdptBaseBounceRecGpu>, Buffer<GdptReconnectRecGpu>,
@@ -1608,7 +1517,7 @@ private:
 } // namespace
 
 std::shared_ptr<const IntegratorPlugin> make_gdpt_integrator_plugin() noexcept {
-  return std::make_shared<RunnerPlugin<GdptRunner>>();
+  return std::make_shared<QueuedRunnerPlugin<GdptRunner, gdpt::Buffers>>();
 }
 
 } // namespace psycles::render::detail

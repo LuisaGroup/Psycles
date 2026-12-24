@@ -8,14 +8,19 @@
 
 namespace psycles::render::detail::gdpt {
 
+struct PoissonStorage {
+  Buffer<float> image, primal, gx, gy;
+  Buffer<float> wp, wx, wy;
+};
+
 class GdptPoissonSolver {
 public:
   GdptPoissonSolver() = default;
 
   void initialize(Device &device, bool enable_cache = true);
 
-  void solve(Device &device,
-             Stream &stream,
+  void solve(Stream &stream,
+             const PoissonStorage &storage,
              const Buffer<float> &accum_primal,
              const Buffer<float> &accum_gx,
              const Buffer<float> &accum_gy,
@@ -27,20 +32,9 @@ public:
              const scene::IntegratorConfig &cfg);
 
 private:
-  void ensure_buffers(Device &device, std::uint32_t pixel_count, bool need_l1);
   void ensure_kernels(Device &device, bool is_cpu);
 
   bool _enable_cache{true};
-  std::uint32_t _alloc_pixels{0u};
-  bool _has_l1_buffers{false};
-
-  Buffer<float> _I;
-  Buffer<float> _P_avg;
-  Buffer<float> _Gx_avg;
-  Buffer<float> _Gy_avg;
-  Buffer<float> _wp;
-  Buffer<float> _wx;
-  Buffer<float> _wy;
 
   std::optional<Shader1D<
       Buffer<float>, Buffer<float>, Buffer<float>,

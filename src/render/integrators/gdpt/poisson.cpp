@@ -1,5 +1,7 @@
 #include "poisson.h"
 
+#include <psycles/platform/device_execution.h>
+
 #include <algorithm>
 #include <cmath>
 
@@ -7,28 +9,8 @@ namespace psycles::render::detail::gdpt {
 
 void GdptPoissonSolver::initialize(Device &device, bool enable_cache) {
   _enable_cache = enable_cache;
-  const bool is_cpu = device.backend_name() == "fallback";
+  const bool is_cpu = platform::execution_policy(device).is_scalar_cpu();
   ensure_kernels(device, is_cpu);
-}
-
-void GdptPoissonSolver::ensure_buffers(Device &device,
-                                       std::uint32_t pixel_count,
-                                       bool need_l1) {
-  const std::uint32_t n = std::max(pixel_count, 1u);
-  if (!_I || _alloc_pixels < n) {
-    _I = device.create_buffer<float>(static_cast<std::size_t>(n) * 3u);
-    _P_avg = device.create_buffer<float>(static_cast<std::size_t>(n) * 3u);
-    _Gx_avg = device.create_buffer<float>(static_cast<std::size_t>(n) * 3u);
-    _Gy_avg = device.create_buffer<float>(static_cast<std::size_t>(n) * 3u);
-    _alloc_pixels = n;
-    _has_l1_buffers = false;
-  }
-  if (need_l1 && (!_wp || !_has_l1_buffers)) {
-    _wp = device.create_buffer<float>(_alloc_pixels);
-    _wx = device.create_buffer<float>(_alloc_pixels);
-    _wy = device.create_buffer<float>(_alloc_pixels);
-    _has_l1_buffers = true;
-  }
 }
 
 void GdptPoissonSolver::ensure_kernels(Device &device, bool is_cpu) {
@@ -37,7 +19,7 @@ void GdptPoissonSolver::ensure_kernels(Device &device, bool is_cpu) {
   }
   const std::uint32_t block1d = is_cpu ? 64u : 128u;
   const std::uint32_t bx = is_cpu ? 8u : 16u;
-  const std::uint32_t by = is_cpu ? 8u : 8u;
+  constexpr std::uint32_t by = 8u;
   const ShaderOption opt{.enable_cache = _enable_cache};
 
   {
@@ -223,8 +205,8 @@ void GdptPoissonSolver::ensure_kernels(Device &device, bool is_cpu) {
   }
 }
 
-void GdptPoissonSolver::solve(Device &device,
-                              Stream &stream,
+void GdptPoissonSolver::solve(Stream &stream,
+                              const PoissonStorage &storage,
                               const Buffer<float> &accum_primal,
                               const Buffer<float> &accum_gx,
                               const Buffer<float> &accum_gy,
@@ -237,14 +219,10 @@ void GdptPoissonSolver::solve(Device &device,
   const std::uint32_t pixel_count = std::max(width * height, 1u);
   const std::uint32_t samples = std::max(total_samples, 1u);
   const std::uint32_t mode = cfg.gdpt_reconstruct_mode;
-  const bool need_l1 = (mode == kGdptReconL1);
-  ensure_buffers(device, pixel_count, need_l1);
-  const bool is_cpu = device.backend_name() == "fallback";
-  ensure_kernels(device, is_cpu);
 
   const float inv_samples = 1.0f / static_cast<float>(samples);
   stream << (*_init_avg_k)(accum_primal, accum_gx, accum_gy,
-                           _I, _P_avg, _Gx_avg, _Gy_avg,
+                           storage.image, storage.primal, storage.gx, storage.gy,
                            pixel_count, inv_samples)
                 .dispatch(pixel_count);
 
@@ -260,10 +238,10 @@ void GdptPoissonSolver::solve(Device &device,
     const std::uint32_t l2_iters = (mode == kGdptReconL1) ? std::min(iters, 60u) : iters;
 
     for (std::uint32_t it = 0u; it < l2_iters; ++it) {
-      stream << (*_l2_rbsor_k)(_I, _P_avg, _Gx_avg, _Gy_avg,
+      stream << (*_l2_rbsor_k)(storage.image, storage.primal, storage.gx, storage.gy,
                                width, height, alpha2, omega, 0u)
                     .dispatch(width, height);
-      stream << (*_l2_rbsor_k)(_I, _P_avg, _Gx_avg, _Gy_avg,
+      stream << (*_l2_rbsor_k)(storage.image, storage.primal, storage.gx, storage.gy,
                                width, height, alpha2, omega, 1u)
                     .dispatch(width, height);
     }
@@ -275,17 +253,17 @@ void GdptPoissonSolver::solve(Device &device,
       const std::uint32_t n_inner = std::clamp(iters / n_outer, 10u, 30u);
       const float omega_l1 = 1.5f;
       for (std::uint32_t outer = 0u; outer < n_outer; ++outer) {
-        stream << (*_l1_weights_k)(_I, _P_avg, _Gx_avg, _Gy_avg,
-                                   _wp, _wx, _wy,
+        stream << (*_l1_weights_k)(storage.image, storage.primal, storage.gx, storage.gy,
+                                   storage.wp, storage.wx, storage.wy,
                                    width, height, alpha, eps2)
                       .dispatch(width, height);
         for (std::uint32_t inner = 0u; inner < n_inner; ++inner) {
-          stream << (*_l1_rbsor_k)(_I, _P_avg, _Gx_avg, _Gy_avg,
-                                   _wp, _wx, _wy,
+          stream << (*_l1_rbsor_k)(storage.image, storage.primal, storage.gx, storage.gy,
+                                   storage.wp, storage.wx, storage.wy,
                                    width, height, omega_l1, 0u)
                         .dispatch(width, height);
-          stream << (*_l1_rbsor_k)(_I, _P_avg, _Gx_avg, _Gy_avg,
-                                   _wp, _wx, _wy,
+          stream << (*_l1_rbsor_k)(storage.image, storage.primal, storage.gx, storage.gy,
+                                   storage.wp, storage.wx, storage.wy,
                                    width, height, omega_l1, 1u)
                         .dispatch(width, height);
         }
@@ -294,7 +272,7 @@ void GdptPoissonSolver::solve(Device &device,
   }
 
   const Buffer<float> &out_buf =
-      (mode == kGdptReconGx) ? _Gx_avg : ((mode == kGdptReconGy) ? _Gy_avg : _I);
+      (mode == kGdptReconGx) ? storage.gx : ((mode == kGdptReconGy) ? storage.gy : storage.image);
   stream << (*_write_combined_k)(out_buf, combined, sample_count, pixel_count, samples)
                 .dispatch(pixel_count);
 }

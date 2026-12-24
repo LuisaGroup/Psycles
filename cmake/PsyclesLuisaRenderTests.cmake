@@ -322,6 +322,12 @@ foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
 endforeach()
 
 psycles_add_luisa_backend_test(
+    TARGET psycles_integrator_storage_tests
+    SOURCE tests/test_integrator_storage.cpp
+    TEST_STEM integrator_storage
+    LIBRARIES Psycles::engine)
+
+psycles_add_luisa_backend_test(
     TARGET
         psycles_luisa_gdpt_tests
     SOURCE

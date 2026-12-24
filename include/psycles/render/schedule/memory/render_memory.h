@@ -18,6 +18,8 @@ struct RenderMemoryRequest {
   // The kernel limit includes direct illumination, after scene conversion.
   std::uint32_t samples{};
   std::uint32_t max_bounces{UINT32_MAX};
+  // Unknown scene capabilities must reserve room for the larger layout.
+  bool has_subsurface{true};
 };
 
 // Optional host interface. A factory describes cold allocations, a live
