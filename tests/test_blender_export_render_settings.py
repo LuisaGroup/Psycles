@@ -22,7 +22,7 @@ def _check_blender_luma_export(exporter: pathlib.Path) -> None:
     controlled.setDefaultLumaCoefs([0.5, 0.25, 0.25])
     try:
         ocio.SetCurrentConfig(controlled)
-        transforms = module["_cycles_shader_color_space"]()
+        transforms = module["cycles_shader_color_space"]()
         if transforms["blender_luma"] != [0.5, 0.25, 0.25]:
             raise AssertionError("exporter did not preserve the active OCIO luma coefficients")
     finally:

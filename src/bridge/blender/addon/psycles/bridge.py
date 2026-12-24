@@ -1114,18 +1114,21 @@ def get_or_create_engine(
 
 
 def shutdown_all() -> None:
-    try:
-        from . import engine as _engine
-
-        _engine.cancel_all_viewports(wait=True)
-    except Exception:
-        pass
-    try:
-        from . import scene_cache as _scene_cache
-
-        _scene_cache.clear_all()
-    except Exception:
-        pass
+    # Scene-only exports can load this module without registering the
+    # renderer. Importing bpy types for the first time at exit can access
+    # Blender data after it has already been freed.
+    engine_module = sys.modules.get(f"{__package__}.engine")
+    cache_module = sys.modules.get(f"{__package__}.scene_cache")
+    if engine_module is not None:
+        try:
+            engine_module.cancel_all_viewports(wait=True)
+        except Exception:
+            pass
+    if cache_module is not None:
+        try:
+            cache_module.clear_all()
+        except Exception:
+            pass
     with _LIB_LOCK:
         for engine in list(_ENGINE_CACHE.values()):
             engine.destroy()

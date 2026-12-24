@@ -140,6 +140,13 @@ def _main() -> None:
         if exported[0]["sha256"] != expected_digest:
             raise AssertionError("linked image digest does not match payload")
 
+        # No render engine is registered in this offline export process.
+        from psycles import bridge
+
+        assert "psycles.engine" not in sys.modules
+        bridge.shutdown_all()
+        assert "psycles.engine" not in sys.modules
+
     print("Psycles linked-library image regression passed")
 
 
