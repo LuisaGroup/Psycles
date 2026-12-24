@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../transport/bidir_traversal.h"
 #include "manifold.h"
 
 namespace psycles::luisa_backend::detail::bidir {

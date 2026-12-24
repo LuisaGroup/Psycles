@@ -1,3 +1,4 @@
+#include "../../transport/bidir_traversal.h"
 #include "../../schedule/sample_waves.h"
 #include "../../schedule/coro/wavefront_step.h"
 #include "../../transport/bidir_light.h"
@@ -8,7 +9,7 @@
 #include "subsurface.h"
 #include "types.h"
 
-#include "../../world/geometry/curve_ribbon_component.h"
+#include "reconnection.h"
 #include "../../schedule/builder.h"
 #include "../../schedule/executor.h"
 #include "../../schedule/host_profiler_hook.h"
@@ -27,79 +28,17 @@ using namespace gdpt;
 using luisa::compute::isinf;
 using luisa::compute::isnan;
 
-[[nodiscard]] inline Float gdpt_rc_geom_jacobian(
-    Float3 x_prev_p, Float3 x_k_p, Float3 x_k_ng,
-    Float3 y_prev_p, Float3 dir_y, Float dist_y2) noexcept {
-  const Float3 d_x = x_k_p - x_prev_p;
-  const Float dist_x2 = dot(d_x, d_x);
-  const Float cos_kx = abs(dot(x_k_ng, -d_x * rsqrt(max(dist_x2, 1.0e-20f))));
-  const Float cos_ky = abs(dot(x_k_ng, -dir_y));
-  const Float num = cos_ky * dist_x2;
-  const Float den = max(dist_y2 * cos_kx, 1.0e-20f);
-  return num / den;
-}
-
-[[nodiscard]] inline Bool gdpt_traverse_any_missed(
-    const std::shared_ptr<LuisaSceneData> &scene,
-    const Var<luisa::compute::Ray> &ray,
-    UInt skip_inst0,
-    UInt skip_prim0,
-    UInt skip_inst1,
-    UInt skip_prim1) noexcept {
-  const auto on_surface = [&](auto &candidate) noexcept {
-    const auto h = candidate.hit();
-    const Bool s0 = (h->inst == skip_inst0) & (h->prim == skip_prim0);
-    const Bool s1 = (skip_prim1 != kInvalidId) & (h->prim == skip_prim1) &
-                    ((skip_inst1 == kInvalidId) | (h->inst == skip_inst1));
-    $if(!s0 & !s1) {
-      candidate.commit();
-    };
-  };
-  if (!scene->curve_geometries.empty()) {
-    const auto ribbon = make_curve_ribbon_component();
-    return scene->accel->traverse_any(ray, {.visibility_mask = 0xffu})
-        .on_surface_candidate(on_surface)
-        .on_procedural_candidate([&](auto &candidate) noexcept {
-          bidir_handle_curve_procedural_candidate(
-              scene, *ribbon, candidate,
-              skip_inst0, skip_prim0, skip_inst1, skip_prim1);
-        })
-        .trace()
-        ->miss();
-  }
-  return scene->accel->traverse_any(ray, {.visibility_mask = 0xffu})
-      .on_surface_candidate(on_surface)
-      .trace()
-      ->miss();
-}
-
-[[nodiscard]] inline Var<GdptSssWalkItemGpu> gdpt_make_sss_item(
+[[nodiscard]] inline Var<GdptSssWalkItemGpu> make_queued_sss_item(
     Float3 entry_p, UInt entry_inst, Float3 entry_ng, UInt entry_prim, Float3 wi,
     const Var<partitioned_bsdf::Sample> &bs,
     Float3 beta, Float3 beta_sub,
     UInt lane_idx, UInt base_lane, UInt pixel_idx, UInt depth,
     UInt path_seed, UInt rc_state, UInt grad_idx, UInt grad_axis_and_sign) noexcept {
-  Var<GdptSssWalkItemGpu> swi{};
-  swi.entry_p = entry_p;
-  swi.entry_inst = entry_inst;
-  swi.entry_ng = entry_ng;
-  swi.entry_prim = entry_prim;
-  swi.wi = wi;
-  swi.bssrdf_ior = bs.bssrdf_ior;
-  swi.bssrdf_albedo = bs.bssrdf_albedo;
-  swi.bssrdf_roughness = bs.bssrdf_roughness;
-  swi.bssrdf_radius = bs.bssrdf_radius;
-  swi.bssrdf_anisotropy = bs.bssrdf_anisotropy;
-  swi.bssrdf_normal = bs.bssrdf_normal;
-  swi.bssrdf_method = bs.bssrdf_method;
-  swi.beta = beta;
+  auto swi = make_sss_item(entry_p, entry_inst, entry_ng, entry_prim, wi, bs,
+                           beta, beta_sub, depth, path_seed, rc_state);
   swi.lane_idx = lane_idx;
-  swi.beta_sub = beta_sub;
   swi.base_lane = base_lane;
   swi.pixel_idx = pixel_idx;
-  swi.depth = depth;
-  swi.path_seed = path_seed;
-  swi.rc_state = rc_state;
   swi.grad_idx = grad_idx;
   swi.grad_axis_and_sign = grad_axis_and_sign;
   return swi;
@@ -758,7 +697,7 @@ private:
                             };
                             const UInt slot = counters.atomic(3u).fetch_add(1u);
                             $if(slot < sss_cap) {
-                              sss_items.write(slot, gdpt_make_sss_item(
+                              sss_items.write(slot, make_queued_sss_item(
                                   hit_p, hit.inst, dg.ng, hit.prim, wi, bs,
                                   cb, select(beta_sub, beta_sub * bs.weight, rc_state >= 2u),
                                   b, b, ws.pixel_idx, depth, ws.path_seed, rc_state, 0u, 0u));
@@ -849,7 +788,7 @@ private:
         $if(tid < n) {
           const auto it = items.read(tid);
           const auto ray = make_ray(it.origin, it.dir, 0.0f, it.t_max);
-          const Bool missed = gdpt_traverse_any_missed(
+          const Bool missed = bidir::segment_visible(
               scene, ray, it.skip_inst0, it.skip_prim0, it.skip_inst1, it.skip_prim1);
           $if(missed) {
             gdpt_atomic_add_signed_rgb3(accum_primal, it.pixel_idx, it.contrib_primal);
@@ -1196,9 +1135,9 @@ private:
                           const auto ev_r = partitioned_bsdf::evaluate_partition(
                               surf_ctx, sd, pool, dir_y, Bool{true}, tau_r);
                           $if((ev_r.pdf_w > 0.0f) & !is_black(ev_r.f_cos)) {
-                            const Float J = gdpt_rc_geom_jacobian(
+                            const Float J = rc_geom_jacobian(
                                 rec_p1.em_rc_prev_p, rec_p1.em_rc_p, rec_p1.em_rc_ng,
-                                y_p, dir_y, dist_y2);
+                                dir_y, dist_y2);
                             const Float l_pdf_w_y = select(
                                 0.0f, rec_p1.em_rc_pdf_pos * dist_y2 / cos_ly,
                                 rec_p1.em_rc_pdf_pos > 0.0f);
@@ -1254,9 +1193,9 @@ private:
                         const auto ev_r = partitioned_bsdf::evaluate_partition(
                             surf_ctx, sd, pool, dir_y, Bool{true}, tau_r);
                         $if((ev_r.pdf_w > 0.0f) & !is_black(ev_r.f_cos)) {
-                          const Float J = gdpt_rc_geom_jacobian(
+                          const Float J = rc_geom_jacobian(
                               rc_meta.x_prev_p, rc_meta.x_k_p, rc_meta.x_k_ng,
-                              y_p, dir_y, dist_y2);
+                              dir_y, dist_y2);
                           const Float inv_px = 1.0f / rc_meta.prev_bsdf_pdf;
                           const Float3 pref = sanitize_radiance(sw.beta * (ev_r.f_cos * (J * inv_px)));
                           const Float r_prev = (ev_r.pdf_w * inv_px) * J;
@@ -1305,7 +1244,7 @@ private:
                                 $if(is_finite3(cb) & !is_black(cb)) {
                                   const UInt slot = counters.atomic(4u).fetch_add(1u);
                                   $if(slot < shift_sss_cap) {
-                                    shift_sss_items.write(slot, gdpt_make_sss_item(
+                                    shift_sss_items.write(slot, make_queued_sss_item(
                                         y_p, hit.inst, dg.ng, hit.prim, wi, bs,
                                         cb, make_float3(0.0f),
                                         s_lane, b, 0u, depth, sw.path_seed, 0u,
@@ -1405,7 +1344,7 @@ private:
         $if(tid < n) {
           const auto it = items.read(tid);
           const auto ray = make_ray(it.origin, it.dir, 0.0f, it.t_max);
-          const Bool missed = gdpt_traverse_any_missed(
+          const Bool missed = bidir::segment_visible(
               scene, ray, it.skip_inst0, it.skip_prim0, it.skip_inst1, it.skip_prim1);
           const Float3 delta = select(
               -it.C_base,
@@ -1438,7 +1377,7 @@ private:
         $if(tid < n) {
           const auto it = items.read(tid);
           const auto ray = make_ray(it.origin, it.dir, 0.0f, it.t_max);
-          const Bool missed = gdpt_traverse_any_missed(
+          const Bool missed = bidir::segment_visible(
               scene, ray, it.skip_inst0, it.skip_prim0, it.skip_inst1, it.skip_prim1);
           $if(missed) {
             const UInt slot = counters.atomic(out_count_off).fetch_add(1u);

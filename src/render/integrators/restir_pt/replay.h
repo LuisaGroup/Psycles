@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../transport/bidir_traversal.h"
 #include "../../transport/bidir_wavefront.h"
 #include "shift.h"
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../transport/bidir_traversal.h"
 #include "path.h"
 #include "../../schedule/coro/subpath_walk.h"
 

@@ -1,3 +1,4 @@
+#include "../../transport/bidir_traversal.h"
 #include "../../schedule/sample_waves.h"
 #include "../../schedule/coro/wavefront_step.h"
 #include "../../transport/bidir_wavefront_connect.h"

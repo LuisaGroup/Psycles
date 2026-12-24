@@ -45,20 +45,7 @@ LUISA_STRUCT(psycles::luisa_backend::detail::bidir::BidirBsdfEval,
 LUISA_STRUCT(psycles::luisa_backend::detail::bidir::BidirDiffGeom,
              p, ng, ns, T1, T2, dn_dx, dn_dy, smooth, backfacing){};
 
-namespace psycles::luisa_backend::detail {
-class CurveRibbonComponent;
-}
-
 namespace psycles::luisa_backend::detail::bidir {
-
-void bidir_handle_curve_procedural_candidate(
-    const std::shared_ptr<LuisaSceneData> &scene,
-    const CurveRibbonComponent &ribbon,
-    const SceneCandidate<luisa::compute::ProceduralCandidate> &candidate,
-    UInt skip_inst0,
-    UInt skip_prim0,
-    UInt skip_inst1,
-    UInt skip_prim1) noexcept;
 
 struct BidirSurfaceContext {
   PathCyclesSvmKernelGlobals kg;
@@ -72,25 +59,6 @@ struct BidirSurfaceContext {
                       const Var<RenderKernelParameters> &parameters,
                       CameraProjection projection) noexcept;
 };
-
-[[nodiscard]] Var<CommittedHit> bidir_trace_closest(
-    const std::shared_ptr<LuisaSceneData> &scene,
-    const Var<luisa::compute::Ray> &ray,
-    UInt skip_inst,
-    UInt skip_prim) noexcept;
-
-[[nodiscard]] Var<CommittedHit> bidir_trace_object(
-    const std::shared_ptr<LuisaSceneData> &scene,
-    const Var<luisa::compute::Ray> &ray,
-    UInt target_inst,
-    UInt skip_inst,
-    UInt skip_prim) noexcept;
-
-[[nodiscard]] Bool bidir_test_visibility(
-    const std::shared_ptr<LuisaSceneData> &scene,
-    Float3 p0, Float3 ng0, UInt inst0, UInt prim0,
-    Float3 p1, Float3 ng1, UInt inst1, UInt prim1,
-    Bool is_infinite_p1) noexcept;
 
 // Compute world-space triangle position for (inst, prim, bary).
 [[nodiscard]] Float3 bidir_triangle_world_pos(

@@ -1,12 +1,13 @@
 #pragma once
 
+#include "../../transport/bidir_traversal.h"
 #include "../../transport/bidir_light.h"
 #include "../../transport/bidir_surface.h"
 #include "../../transport/surface/partitioned_bsdf.h"
 #include "subsurface.h"
 #include "types.h"
 
-#include "../../world/geometry/curve_ribbon_component.h"
+#include "reconnection.h"
 
 namespace psycles::luisa_backend::detail::gdpt {
 
@@ -18,82 +19,6 @@ using GdptCpuMegaShader = Shader1D<
     RenderKernelParameters, bidir::BidirCameraParams,
     std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t,
     float, float>;
-
-namespace detail_cpu {
-
-[[nodiscard]] inline Float rc_geom_jacobian(
-    Float3 x_prev_p, Float3 x_k_p, Float3 x_k_ng,
-    Float3 y_prev_p, Float3 dir_y, Float dist_y2) noexcept {
-  const Float3 d_x = x_k_p - x_prev_p;
-  const Float dist_x2 = dot(d_x, d_x);
-  const Float cos_kx = abs(dot(x_k_ng, -d_x * rsqrt(max(dist_x2, 1.0e-20f))));
-  const Float cos_ky = abs(dot(x_k_ng, -dir_y));
-  const Float num = cos_ky * dist_x2;
-  const Float den = max(dist_y2 * cos_kx, 1.0e-20f);
-  return num / den;
-}
-
-[[nodiscard]] inline Bool traverse_any_missed(
-    const std::shared_ptr<LuisaSceneData> &scene,
-    const Var<luisa::compute::Ray> &ray,
-    UInt skip_inst0,
-    UInt skip_prim0,
-    UInt skip_inst1,
-    UInt skip_prim1) noexcept {
-  const auto on_surface = [&](auto &candidate) noexcept {
-    const auto h = candidate.hit();
-    const Bool s0 = (h->inst == skip_inst0) & (h->prim == skip_prim0);
-    const Bool s1 = (skip_prim1 != kInvalidId) & (h->prim == skip_prim1) &
-                    ((skip_inst1 == kInvalidId) | (h->inst == skip_inst1));
-    $if(!s0 & !s1) {
-      candidate.commit();
-    };
-  };
-  if (!scene->curve_geometries.empty()) {
-    const auto ribbon = make_curve_ribbon_component();
-    return scene->accel->traverse_any(ray, {.visibility_mask = 0xffu})
-        .on_surface_candidate(on_surface)
-        .on_procedural_candidate([&](auto &candidate) noexcept {
-          bidir::bidir_handle_curve_procedural_candidate(
-              scene, *ribbon, candidate,
-              skip_inst0, skip_prim0, skip_inst1, skip_prim1);
-        })
-        .trace()
-        ->miss();
-  }
-  return scene->accel->traverse_any(ray, {.visibility_mask = 0xffu})
-      .on_surface_candidate(on_surface)
-      .trace()
-      ->miss();
-}
-
-[[nodiscard]] inline Var<GdptSssWalkItemGpu> make_sss_item_local(
-    Float3 entry_p, UInt entry_inst, Float3 entry_ng, UInt entry_prim, Float3 wi,
-    const Var<partitioned_bsdf::Sample> &bs,
-    Float3 beta, Float3 beta_sub,
-    UInt depth, UInt path_seed, UInt rc_state) noexcept {
-  Var<GdptSssWalkItemGpu> swi{};
-  swi.entry_p = entry_p;
-  swi.entry_inst = entry_inst;
-  swi.entry_ng = entry_ng;
-  swi.entry_prim = entry_prim;
-  swi.wi = wi;
-  swi.bssrdf_ior = bs.bssrdf_ior;
-  swi.bssrdf_albedo = bs.bssrdf_albedo;
-  swi.bssrdf_roughness = bs.bssrdf_roughness;
-  swi.bssrdf_radius = bs.bssrdf_radius;
-  swi.bssrdf_anisotropy = bs.bssrdf_anisotropy;
-  swi.bssrdf_normal = bs.bssrdf_normal;
-  swi.bssrdf_method = bs.bssrdf_method;
-  swi.beta = beta;
-  swi.beta_sub = beta_sub;
-  swi.depth = depth;
-  swi.path_seed = path_seed;
-  swi.rc_state = rc_state;
-  return swi;
-}
-
-} // namespace detail_cpu
 
 // Single-dispatch CPU megakernel for GDPT (ReSTIR PT hybrid shift mapping).
 // Runs all base bounces, inline shadow/SSS/reconnection rays, and all 4 neighbor shifts
@@ -355,7 +280,7 @@ namespace detail_cpu {
                               const Float3 o = bidir::offset_ray_origin_dir(hit_p, dg.ng, li.wi);
                               const Float tmax = select(max(li.dist - 2.0f * kRayEps, 0.0f), kInfDist, li.is_infinite);
                               const UInt prim1 = select(li.light_prim, UInt{kInvalidId}, (li.light_prim & bidir::kAnalyticLightTag) != 0u);
-                              const Bool missed = detail_cpu::traverse_any_missed(
+                              const Bool missed = bidir::segment_visible(
                                   scene, make_ray(o, li.wi, 0.0f, tmax),
                                   hit_inst, hit_prim, UInt{kInvalidId}, prim1);
                               $if(missed) {
@@ -411,7 +336,7 @@ namespace detail_cpu {
                             const Float3 o = bidir::offset_ray_origin_dir(hit_p, dg.ng, li.wi);
                             const Float tmax = select(max(li.dist - 2.0f * kRayEps, 0.0f), kInfDist, li.is_infinite);
                             const UInt prim1 = select(li.light_prim, UInt{kInvalidId}, (li.light_prim & bidir::kAnalyticLightTag) != 0u);
-                            const Bool missed = detail_cpu::traverse_any_missed(
+                            const Bool missed = bidir::segment_visible(
                                 scene, make_ray(o, li.wi, 0.0f, tmax),
                                 hit_inst, hit_prim, UInt{kInvalidId}, prim1);
                             $if(missed) {
@@ -441,7 +366,7 @@ namespace detail_cpu {
                               rec.flags |= kGdptBounceIsBssrdf;
                               base_recs[depth] = rec;
                             };
-                            sss_item = detail_cpu::make_sss_item_local(
+                            sss_item = make_sss_item(
                                 hit_p, hit_inst, dg.ng, hit_prim, wi, bs,
                                 cb, select(beta_sub, beta_sub * bs.weight, rc_state >= 2u),
                                 depth, path_seed, rc_state);
@@ -507,7 +432,7 @@ namespace detail_cpu {
                           const Float3 o = bidir::offset_ray_origin_dir(res.exit_p, res.exit_ng, li.wi);
                           const Float tmax = select(max(li.dist - 2.0f * kRayEps, 0.0f), kInfDist, li.is_infinite);
                           const UInt prim1 = select(li.light_prim, UInt{kInvalidId}, (li.light_prim & bidir::kAnalyticLightTag) != 0u);
-                          const Bool missed = detail_cpu::traverse_any_missed(
+                          const Bool missed = bidir::segment_visible(
                               scene, make_ray(o, li.wi, 0.0f, tmax),
                               res.exit_inst, res.exit_prim, UInt{kInvalidId}, prim1);
                           $if(missed) {
@@ -794,7 +719,7 @@ namespace detail_cpu {
                                     const Float3 o = bidir::offset_ray_origin_dir(y_p, dg.ng, li.wi);
                                     const Float tmax = select(max(li.dist - 2.0f * kRayEps, 0.0f), kInfDist, li.is_infinite);
                                     const UInt prim1 = select(li.light_prim, UInt{kInvalidId}, (li.light_prim & bidir::kAnalyticLightTag) != 0u);
-                                    const Bool missed = detail_cpu::traverse_any_missed(
+                                    const Bool missed = bidir::segment_visible(
                                         scene, make_ray(o, li.wi, 0.0f, tmax),
                                         hit_inst, hit_prim, UInt{kInvalidId}, prim1);
                                     g_delta += select(-C_nee_x, 0.5f * (C_nee_y - C_nee_x), missed);
@@ -826,9 +751,9 @@ namespace detail_cpu {
                                 const auto ev_r = partitioned_bsdf::evaluate_partition(
                                     surf_ctx, sd, pool, dir_y, Bool{true}, tau_r);
                                 $if((ev_r.pdf_w > 0.0f) & !bidir::is_black(ev_r.f_cos)) {
-                                  const Float J = detail_cpu::rc_geom_jacobian(
+                                  const Float J = rc_geom_jacobian(
                                       rec_p1.em_rc_prev_p, rec_p1.em_rc_p, rec_p1.em_rc_ng,
-                                      y_p, dir_y, dist_y2);
+                                      dir_y, dist_y2);
                                   const Float l_pdf_w_y = select(
                                       0.0f, rec_p1.em_rc_pdf_pos * dist_y2 / cos_ly,
                                       rec_p1.em_rc_pdf_pos > 0.0f);
@@ -844,7 +769,7 @@ namespace detail_cpu {
                                     const Float w = 1.0f / (1.0f + r);
                                     const Float3 o = bidir::offset_ray_origin_dir(y_p, dg.ng, dir_y);
                                     const Float tmax = max(dist_y - 2.0f * kRayEps, 0.0f);
-                                    const Bool missed = detail_cpu::traverse_any_missed(
+                                    const Bool missed = bidir::segment_visible(
                                         scene, make_ray(o, dir_y, 0.0f, tmax),
                                         hit_inst, hit_prim, rec_p1.em_rc_inst, rec_p1.em_rc_prim);
                                     g_delta += select(-rec_p1.em_rc_base_C, w * (C_off - rec_p1.em_rc_base_C), missed);
@@ -871,9 +796,9 @@ namespace detail_cpu {
                               const auto ev_r = partitioned_bsdf::evaluate_partition(
                                   surf_ctx, sd, pool, dir_y, Bool{true}, tau_r);
                               $if((ev_r.pdf_w > 0.0f) & !bidir::is_black(ev_r.f_cos)) {
-                                const Float J = detail_cpu::rc_geom_jacobian(
+                                const Float J = rc_geom_jacobian(
                                     rc.x_prev_p, rc.x_k_p, rc.x_k_ng,
-                                    y_p, dir_y, dist_y2);
+                                    dir_y, dist_y2);
                                 const Float inv_px = 1.0f / rc.prev_bsdf_pdf;
                                 const Float3 pref = bidir::sanitize_radiance(sw_beta * (ev_r.f_cos * (J * inv_px)));
                                 const Float r_prev = (ev_r.pdf_w * inv_px) * J;
@@ -881,7 +806,7 @@ namespace detail_cpu {
                                     !isnan(r_prev) & !isinf(r_prev) & (r_prev >= 0.0f)) {
                                   const Float3 o = bidir::offset_ray_origin_dir(y_p, dg.ng, dir_y);
                                   const Float tmax = max(dist_y - 2.0f * kRayEps, 0.0f);
-                                  const Bool missed = detail_cpu::traverse_any_missed(
+                                  const Bool missed = bidir::segment_visible(
                                       scene, make_ray(o, dir_y, 0.0f, tmax),
                                       hit_inst, hit_prim, rc.x_k_inst, rc.x_k_prim);
                                   $if(missed) {
@@ -910,7 +835,7 @@ namespace detail_cpu {
                                     $if(bs.is_bssrdf) {
                                       const Float3 cb = sw_beta * bs.weight;
                                       $if(bidir::is_finite3(cb) & !bidir::is_black(cb)) {
-                                        shift_sss_item = detail_cpu::make_sss_item_local(
+                                        shift_sss_item = make_sss_item(
                                             y_p, hit_inst, dg.ng, hit_prim, wi, bs,
                                             cb, make_float3(0.0f), depth, path_seed, 0u);
                                         do_shift_sss = true;
@@ -1059,7 +984,7 @@ namespace detail_cpu {
                                   const Float3 o = bidir::offset_ray_origin_dir(res.exit_p, res.exit_ng, li.wi);
                                   const Float tmax = select(max(li.dist - 2.0f * kRayEps, 0.0f), kInfDist, li.is_infinite);
                                   const UInt prim1 = select(li.light_prim, UInt{kInvalidId}, (li.light_prim & bidir::kAnalyticLightTag) != 0u);
-                                  const Bool missed = detail_cpu::traverse_any_missed(
+                                  const Bool missed = bidir::segment_visible(
                                       scene, make_ray(o, li.wi, 0.0f, tmax),
                                       res.exit_inst, res.exit_prim, UInt{kInvalidId}, prim1);
                                   g_delta += select(-C_sss_x, 0.5f * (C_sss_y - C_sss_x), missed);

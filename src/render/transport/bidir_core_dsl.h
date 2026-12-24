@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bidir_traversal.h"
 #include "bidir_common.h"
 #include "bidir_light.h"
 #include "bidir_surface.h"

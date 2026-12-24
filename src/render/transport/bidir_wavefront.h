@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bidir_traversal.h"
 #include "bidir_common.h"
 
 namespace psycles::luisa_backend::detail::bidir {

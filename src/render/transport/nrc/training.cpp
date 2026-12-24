@@ -1,3 +1,4 @@
+#include "../bidir_traversal.h"
 #include "training.h"
 #include "sampling.h"
 

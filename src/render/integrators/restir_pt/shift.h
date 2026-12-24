@@ -1,11 +1,12 @@
 #pragma once
 
+#include "../../transport/bidir_traversal.h"
 #include "../../transport/bidir_light.h"
 #include "../../transport/bidir_surface.h"
 #include "../../transport/surface/partitioned_bsdf.h"
 #include "types.h"
 
-#include "../../world/geometry/curve_ribbon_component.h"
+#include <psycles/platform/device_execution.h>
 
 namespace psycles::luisa_backend::detail::restir_pt {
 
@@ -128,34 +129,10 @@ inline void restir_xor_pair_pixel(
     UInt skip_prim0,
     UInt skip_inst1,
     UInt skip_prim1) noexcept {
-  const bool is_cpu = scene->device.backend_name() == "fallback";
-  if (!scene->curve_geometries.empty() || is_cpu) {
-    const auto on_surface = [&](auto &candidate) noexcept {
-      const auto h = candidate.hit();
-      const Bool s0 = (h->inst == skip_inst0) & (h->prim == skip_prim0);
-      const Bool s1 = (skip_prim1 != kInvalidId) & (h->prim == skip_prim1) &
-                      ((skip_inst1 == kInvalidId) | (h->inst == skip_inst1));
-      $if(!s0 & !s1) {
-        candidate.commit();
-      };
-    };
-    if (!scene->curve_geometries.empty()) {
-      const auto ribbon = make_curve_ribbon_component();
-      return scene->accel->traverse_any(ray, {.visibility_mask = 0xffu})
-          .on_surface_candidate(on_surface)
-          .on_procedural_candidate([&](auto &candidate) noexcept {
-            bidir::bidir_handle_curve_procedural_candidate(
-                scene, *ribbon, candidate,
-                skip_inst0, skip_prim0, skip_inst1, skip_prim1);
-          })
-          .trace()
-          ->miss();
-    }
-    return scene->accel->traverse_any(ray, {.visibility_mask = 0xffu})
-        .on_surface_candidate(on_surface)
-        .trace()
-        ->miss();
+  if (!scene->curve_geometries.empty() || execution_policy(scene->device).is_scalar_cpu()) {
+    return bidir::segment_visible(scene, ray, skip_inst0, skip_prim0, skip_inst1, skip_prim1);
   }
+  // Both endpoints have already been offset for hardware intersection.
   return !scene->accel->intersect_any(ray, {.visibility_mask = 0xffu});
 }
 

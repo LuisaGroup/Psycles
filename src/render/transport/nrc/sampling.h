@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../bidir_traversal.h"
 #include "types.h"
 
 #include <psycles/render/sensors/filter_sampling.h>

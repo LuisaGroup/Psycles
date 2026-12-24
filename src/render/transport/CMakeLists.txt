@@ -47,6 +47,7 @@ psycles_engine_component(transport
     bidir_common.cpp
     bidir_light.cpp
     bidir_surface.cpp
+    bidir_traversal.cpp
     bidir_wavefront.cpp
     bounce_random.cpp
     bounce_setup.cpp

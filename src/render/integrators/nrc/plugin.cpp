@@ -1,3 +1,4 @@
+#include "../../transport/bidir_traversal.h"
 #include "../../transport/nrc/online.h"
 #include "../../transport/nrc/budget.h"
 #include "../../transport/nrc/prefix.h"

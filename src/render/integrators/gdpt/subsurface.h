@@ -5,6 +5,7 @@
 #include "../../transport/bidir_wavefront.h"
 #include "types.h"
 
+#include "../../transport/surface/partitioned_bsdf.h"
 #include "../../transport/surface/subsurface_intersection.h"
 #include "../../shaders/context/shadow.h"
 #include "../../transport/surface/subsurface_random_walk_component.h"
@@ -17,6 +18,32 @@
 #include <psycles/render/volumes/volume_phase.h>
 
 namespace psycles::luisa_backend::detail::gdpt {
+
+[[nodiscard]] inline Var<GdptSssWalkItemGpu> make_sss_item(
+    Float3 entry_p, UInt entry_inst, Float3 entry_ng, UInt entry_prim, Float3 wi,
+    const Var<partitioned_bsdf::Sample> &bs,
+    Float3 beta, Float3 beta_sub,
+    UInt depth, UInt path_seed, UInt rc_state) noexcept {
+  Var<GdptSssWalkItemGpu> swi{};
+  swi.entry_p = entry_p;
+  swi.entry_inst = entry_inst;
+  swi.entry_ng = entry_ng;
+  swi.entry_prim = entry_prim;
+  swi.wi = wi;
+  swi.bssrdf_ior = bs.bssrdf_ior;
+  swi.bssrdf_albedo = bs.bssrdf_albedo;
+  swi.bssrdf_roughness = bs.bssrdf_roughness;
+  swi.bssrdf_radius = bs.bssrdf_radius;
+  swi.bssrdf_anisotropy = bs.bssrdf_anisotropy;
+  swi.bssrdf_normal = bs.bssrdf_normal;
+  swi.bssrdf_method = bs.bssrdf_method;
+  swi.beta = beta;
+  swi.beta_sub = beta_sub;
+  swi.depth = depth;
+  swi.path_seed = path_seed;
+  swi.rc_state = rc_state;
+  return swi;
+}
 
 struct GdptSssExitResult {
   luisa::float3 exit_p{};

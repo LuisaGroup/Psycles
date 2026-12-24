@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../transport/bidir_traversal.h"
 #include "path.h"
 #include "../shared/mlt/sampler.h"
 #include "buffers.h"
