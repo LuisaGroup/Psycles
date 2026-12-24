@@ -1,6 +1,7 @@
 #include "../../schedule/coro/wavefront_step.h"
 #include "../transport/bidir/wavefront_connect.h"
 #include "program.h"
+#include "../transport/mlt/metropolis.h"
 #include "../../schedule/builder.h"
 #include "../../schedule/executor.h"
 
@@ -487,59 +488,10 @@ private:
     }
 
     {
-      Kernel1D k = [sigma, block_sz](
-                       BufferFloat splat_rgb,
-                       BufferVar<PrimarySampleGpu> pss,
-                       BufferVar<MmltChainStateGpu> chains,
-                       BufferFloat prop_L_buf,
-                       Var<BidirCameraParams> cam,
-                       UInt cnt,
-                       Float b_total) noexcept {
-        set_block_size(block_sz);
-        const UInt c = dispatch_x();
-        $if(c < cnt) {
-          auto ch = chains.read(c);
-          const UInt b = c * 3u;
-          const Float n_strat = cast<float>(mlt_mmlt_num_strategies(ch.depth));
-          const Float3 prop_L = sanitize_radiance(make_float3(
-              prop_L_buf.read(b + 0u), prop_L_buf.read(b + 1u), prop_L_buf.read(b + 2u)) * n_strat);
-          const Float prop_I = max(0.0f, luminance(prop_L));
-          const Float acc = select(
-              select(0.0f, 1.0f, prop_I > 0.0f),
-              min(1.0f, prop_I / max(ch.cur_I, 1.0e-30f)),
-              ch.cur_I > 0.0f);
-
-          $if(prop_I > 0.0f) {
-            const Float wp = acc * b_total / prop_I;
-            atomic_splat_rgb(splat_rgb, ch.prop_px, ch.prop_py, cam.window_w, cam.window_h, prop_L * wp);
-          };
-          $if(ch.cur_I > 0.0f) {
-            const Float wc = (1.0f - acc) * b_total / ch.cur_I;
-            atomic_splat_rgb(splat_rgb, ch.cur_px, ch.cur_py, cam.window_w, cam.window_h, ch.cur_L * wc);
-          };
-
-          PcgRngDsl rng{};
-          rng.state = ch.rng_state;
-          rng.inc = ((c + 1u) << 1u) | 1u;
-          PssSamplerDsl sampler{pss, c, cnt, ch.current_iter, ch.last_large_iter,
-                                ch.max_used_dim, ch.large_step != 0u, false, ch.replay_seed, &rng, sigma};
-          $if(rng.next_float() < acc) {
-            sampler.accept();
-            ch.cur_L = prop_L;
-            ch.cur_I = prop_I;
-            ch.cur_px = ch.prop_px;
-            ch.cur_py = ch.prop_py;
-          }
-          $else {
-            sampler.reject();
-          };
-          ch.rng_state = rng.state;
-          ch.current_iter = sampler.current_iter;
-          ch.last_large_iter = sampler.last_large_step_iter;
-          ch.max_used_dim = sampler.max_used_dim;
-          chains.write(c, ch);
-        };
-      };
+      Kernel1D k = record_metropolis_step<MmltChainStateGpu>(
+          sigma, block_sz, [](const auto &chain, const Float3 &raw) {
+            return raw * cast<float>(mlt_mmlt_num_strategies(chain.depth));
+          });
       k.function()->set_name("mmlt_wf_mh_step");
       _mh_step_k = _scene->device.compile(k, opt);
     }
