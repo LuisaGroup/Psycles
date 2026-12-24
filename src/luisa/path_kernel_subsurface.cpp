@@ -1,4 +1,4 @@
-#include "detail/indexed_quad_subsurface.h"
+#include "../render/world/geometry/indexed_quad_subsurface.h"
 #include "path_kernel_builder.h"
 #include "path_kernel_subsurface_intersection.h"
 #include "path_kernel_triangle_geometry.h"

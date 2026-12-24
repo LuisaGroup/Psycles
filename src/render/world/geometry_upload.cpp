@@ -1,8 +1,8 @@
 #include "geometry_upload.h"
-#include "../../luisa/detail/indexed_quads.h"
+#include "geometry/indexed_quads.h"
 #include "../schedule/memory/persistent_mesh_budget.h"
-#include "../../luisa/detail/triangle_self_aliases.h"
-#include "../../luisa/detail/triangle_self_map.h"
+#include "geometry/triangle_self_aliases.h"
+#include "geometry/triangle_self_map.h"
 
 #include "caustics_upload.h"
 #include "../schedule/memory/ooc/accel_cache.h"

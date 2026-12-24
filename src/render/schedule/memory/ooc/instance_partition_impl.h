@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../../../luisa/detail/triangle_self_map.h"
+#include "../../../world/geometry/triangle_self_map.h"
 #include "instance_partition_cache.h"
 #include "../../../lights/light_links.h"
 #include <psycles/luisa/device_execution.h>

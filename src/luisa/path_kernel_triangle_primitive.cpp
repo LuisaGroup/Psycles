@@ -1,4 +1,4 @@
-#include "detail/indexed_quad_access.h"
+#include "../render/world/geometry/indexed_quad_access.h"
 #include "path_kernel_triangle_primitive.h"
 
 #include "../render/shaders/context/shader_identity.h"

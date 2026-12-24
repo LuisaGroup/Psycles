@@ -1,5 +1,5 @@
-#include "detail/indexed_quad_packing.h"
-#include "detail/indexed_quad_batch.h"
+#include "../src/render/world/geometry/indexed_quad_packing.h"
+#include "../src/render/world/geometry/indexed_quad_batch.h"
 
 #include <iostream>
 #include <stdexcept>

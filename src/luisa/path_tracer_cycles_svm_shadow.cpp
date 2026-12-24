@@ -1,4 +1,4 @@
-#include "detail/indexed_quad_access.h"
+#include "../render/world/geometry/indexed_quad_access.h"
 #include "path_tracer_cycles_svm_shadow.h"
 #include "detail/svm_compilation_policy.h"
 

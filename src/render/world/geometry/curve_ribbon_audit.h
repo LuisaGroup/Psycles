@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../render/world/geometry/curve_ribbon_component.h"
+#include "curve_ribbon_component.h"
 #include "curve_bspline_bounds.h"
 
 #include <algorithm>

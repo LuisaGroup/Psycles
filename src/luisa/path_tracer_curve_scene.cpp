@@ -2,9 +2,9 @@
 #include <psycles/luisa/device_execution.h>
 
 #include "../render/world/geometry/curve_intersection.h"
-#include "detail/curve_bezier_controls.h"
-#include "detail/curve_blas_stats.h"
-#include "detail/curve_bspline_bounds.h"
+#include "../render/world/geometry/curve_bezier_controls.h"
+#include "../render/world/geometry/curve_blas_stats.h"
+#include "../render/world/geometry/curve_bspline_bounds.h"
 #include "path_tracer_scene_geometry.h"
 
 #include <luisa/core/logging.h>

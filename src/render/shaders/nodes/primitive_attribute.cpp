@@ -4,7 +4,7 @@
 
 #include "../context/evaluation.h"
 #include "../../world/geometry/curve_ribbon_component.h"
-#include "../../../luisa/detail/packed_geometry_access.h"
+#include "../../world/geometry/packed_geometry_access.h"
 
 #include <cstdio>
 #include <memory>

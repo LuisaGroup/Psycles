@@ -1,6 +1,6 @@
-#include "detail/attribute_packing.h"
-#include "detail/indexed_vertex_packing.h"
-#include "detail/triangle_packing.h"
+#include "../src/render/world/geometry/attribute_packing.h"
+#include "../src/render/world/geometry/indexed_vertex_packing.h"
+#include "../src/render/world/geometry/triangle_packing.h"
 
 #include <cstring>
 #include <iostream>

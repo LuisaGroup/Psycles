@@ -1,4 +1,4 @@
-#include "detail/indexed_quads.h"
+#include "../render/world/geometry/indexed_quads.h"
 #include "path_tracer_subsurface_scene.h"
 
 #include "path_tracer_scene_geometry.h"

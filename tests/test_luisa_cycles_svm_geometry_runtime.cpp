@@ -1,5 +1,5 @@
 #include "../src/render/shaders/context/shader_identity.h"
-#include "detail/indexed_quad_traversal.h"
+#include "../src/render/world/geometry/indexed_quad_traversal.h"
 #include "../src/render/schedule/memory/geometry_residency_plan.h"
 #include "path_tracer_cycles_svm_scene.h"
 #include "path_tracer_scene_geometry.h"

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../path_tracer_internal.h"
+#include "../../../luisa/path_tracer_internal.h"
 #include <array>
 
 namespace psycles::luisa_backend::detail {

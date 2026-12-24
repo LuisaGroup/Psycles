@@ -1,4 +1,4 @@
-#include "../../../luisa/detail/indexed_quad_access.h"
+#include "../../world/geometry/indexed_quad_access.h"
 #include "surface_queue.h"
 
 #include "../../shaders/context/shader_identity.h"

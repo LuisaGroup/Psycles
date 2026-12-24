@@ -3,7 +3,7 @@
 #include "caustics/manifold_walk_core.h"
 #include "../world/geometry/curve_intersection.h"
 #include "../world/geometry/curve_ribbon_component.h"
-#include "../../luisa/detail/indexed_quad_access.h"
+#include "../world/geometry/indexed_quad_access.h"
 #include "../../luisa/detail/svm_compilation_policy.h"
 #include "../../luisa/path_kernel_curve_primitive.h"
 

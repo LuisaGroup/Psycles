@@ -1,5 +1,5 @@
 #include "../src/render/world/geometry/curve_intersection.h"
-#include "detail/curve_bezier_controls.h"
+#include "../src/render/world/geometry/curve_bezier_controls.h"
 
 #include <array>
 #include <cmath>

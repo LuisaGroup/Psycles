@@ -2,8 +2,8 @@
 
 #include "../src/render/world/geometry/curve_ribbon_component.h"
 #include "../src/render/shaders/context/shader_identity.h"
-#include "detail/triangle_self_aliases.h"
-#include "detail/triangle_self_map.h"
+#include "../src/render/world/geometry/triangle_self_aliases.h"
+#include "../src/render/world/geometry/triangle_self_map.h"
 #include "path_kernel_curve_geometry.h"
 #include "path_kernel_curve_primitive.h"
 #include "path_kernel_scene_traversal.h"

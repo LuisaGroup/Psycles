@@ -2,13 +2,13 @@
 #include "../../luisa/path_tracer_generated_coordinates.h"
 #include <psycles/luisa/device_execution.h>
 #include "../schedule/memory/geometry_residency_plan.h"
-#include "../../luisa/detail/indexed_quads.h"
-#include "../../luisa/detail/indexed_quad_batch.h"
+#include "geometry/indexed_quads.h"
+#include "geometry/indexed_quad_batch.h"
 #include "../schedule/memory/vram_residency_planner.h"
 #include "../schedule/memory/ooc/accel_cache.h"
 #include <psycles/core/parallel.h>
-#include "../../luisa/detail/indexed_quad_packing.h"
-#include "../../luisa/detail/indexed_vertex_packing.h"
+#include "geometry/indexed_quad_packing.h"
+#include "geometry/indexed_vertex_packing.h"
 #include "upload.h"
 
 #include <luisa/backends/ext/pinned_memory_ext.hpp>

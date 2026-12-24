@@ -4,7 +4,7 @@
 #include "path_tracer_scene_geometry.h"
 
 #include "../render/shaders/context/shader_identity.h"
-#include "detail/curve_bezier_controls.h"
+#include "../render/world/geometry/curve_bezier_controls.h"
 #include "path_tracer_generated_coordinates.h"
 #include "../render/schedule/memory/vt/cache.h"
 

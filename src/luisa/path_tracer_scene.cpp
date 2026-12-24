@@ -9,7 +9,7 @@
 #include "../render/schedule/memory/geometry_residency_plan.h"
 #include "../render/film/optional_light_passes.h"
 #include "../render/film/film_sampling.h"
-#include "detail/indexed_quads.h"
+#include "../render/world/geometry/indexed_quads.h"
 #include "../render/schedule/memory/ooc/instance_partition_cache.h"
 #include "path_tracer_bsdf_tables.h"
 #include "path_tracer_cycles_svm_scene.h"

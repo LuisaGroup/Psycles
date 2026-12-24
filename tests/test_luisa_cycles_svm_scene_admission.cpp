@@ -1,4 +1,4 @@
-#include "detail/triangle_self_map.h"
+#include "../src/render/world/geometry/triangle_self_map.h"
 #include "path_tracer_cycles_svm_scene.h"
 #include "path_tracer_surfaces.h"
 

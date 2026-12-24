@@ -3,7 +3,7 @@
 #include "../../transport/caustics/manifold_walk_core.h"
 #include "../../shaders/closures/surface_shader.h"
 
-#include "../../../luisa/detail/indexed_quad_access.h"
+#include "../../world/geometry/indexed_quad_access.h"
 #include "../../schedule/memory/ooc/accel_cache.h"
 #include "../../schedule/memory/ooc/instance_partition_cache.h"
 #include "../../sensors/footprint.h"

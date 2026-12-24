@@ -4,7 +4,7 @@
 #include "../render/film/optional_light_passes.h"
 #include "../render/schedule/host_profiler_hook.h"
 #include "../render/world/geometry/curve_ribbon_component.h"
-#include "detail/curve_ribbon_audit.h"
+#include "../render/world/geometry/curve_ribbon_audit.h"
 #include "../render/schedule/scheduler_tiling.h"
 #include "../render/lights/nee_ris_tile_table.h"
 #include "../render/schedule/memory/vt/cache.h"

@@ -1,5 +1,5 @@
 #include "instances_upload.h"
-#include "../../luisa/detail/indexed_quads.h"
+#include "geometry/indexed_quads.h"
 
 #include "caustics_upload.h"
 #include "../shaders/context/shader_identity.h"
