@@ -42,18 +42,20 @@ class TestLens final : public backend::LensPlugin {
 public:
   std::string_view name() const noexcept override { return "test_coating"; }
 
-  backend::LensSupport support(const psycles::contract::CameraDesc &) const override {
-    return {.spectral_transmission = true, .specialization = 17u};
+  backend::LensSupport support(const psycles::contract::CameraDesc &camera) const override {
+    return {.spectral_transmission = true,
+            .top_left_raster = camera.projection == psycles::contract::CameraProjection::panorama,
+            .specialization = 17u};
   }
 
   CameraRaySample project(const backend::LensSample &sample) const noexcept override {
     // The absolute sample index and the pixel key must reach optics even
     // when the logical sample did not originate at dispatch index zero.
     auto origin = make_float3(cast<float>(sample.rng_hash), cast<float>(sample.sample_index),
-                              cast<float>(sample.cycles_y));
+                              sample.raster.y);
     auto ray = make_ray(origin, make_float3(0.f, 0.f, 1.f), 0.f, 1.f);
-    if (!sample.wavelengths_nm) return {std::move(ray), sample.jitter_x, sample.jitter_y};
-    return {std::move(ray), sample.jitter_x, sample.jitter_y,
+    if (!sample.wavelengths_nm) return {std::move(ray), sample.raster.x, sample.raster.y};
+    return {std::move(ray), sample.raster.x, sample.raster.y,
             *sample.wavelengths_nm * (1.f / 1024.f)};
   }
 };
@@ -81,16 +83,19 @@ bool check_camera_plugins(Device &device, Stream &stream, const SafeNormalizeCal
       camera.optics.specialization != 17u || !(camera == bind_camera(desc, true))) return false;
   lenses.register_plugin(std::make_shared<TestLens>());
   if (camera == bind_camera(desc, true)) return false;
+  desc.projection = psycles::contract::CameraProjection::panorama;
+  const auto panorama = bind_camera(desc, false);
+  if (camera.optics.top_left_raster || !panorama.optics.top_left_raster) return false;
 
   Kernel1D<RenderKernelParameters, Buffer<float>, Buffer<luisa::float4>> kernel =
-      [camera, safe](Var<RenderKernelParameters> p, BufferFloat data, BufferFloat4 dst) {
+      [camera, panorama, safe](Var<RenderKernelParameters> p, BufferFloat data, BufferFloat4 dst) {
     const UInt index = 117u + dispatch_id().x;
     const UInt x = p.window_x + dispatch_id().x;
     const UInt y = p.window_y;
     const auto draw = sample_camera_dimensions(camera, nullptr, p, x, y, index);
     const auto nm = SampledSpectrum::from_vec4(make_float4(400.f, 500.f, 600.f, 700.f));
     auto coated = construct_camera_ray(camera, data, p, x, y, draw, index, safe, &nm);
-    auto reference = construct_camera_ray(camera, data, p, x, y, draw, index, safe);
+    auto reference = construct_camera_ray(panorama, data, p, x, y, draw, index, safe);
     auto beta = SampledSpectrum::constant(4u, 2.f);
     apply_camera_transmission(beta, reference.transmission);
     apply_camera_transmission(beta, coated.transmission);
@@ -98,7 +103,7 @@ bool check_camera_plugins(Device &device, Stream &stream, const SafeNormalizeCal
     dst.write(3u * dispatch_id().x + 1u, beta.vec4());
     apply_camera_transmission(beta, backend::CameraTransmission{Float{0.5f}});
     dst.write(3u * dispatch_id().x + 2u,
-              make_float4(beta.vec4().xyz(), coated.differential_direction));
+              make_float4(beta.vec4().xyz(), reference.differential_direction));
   };
   RenderKernelParameters p{};
   p.window_x = 4u;
@@ -111,14 +116,14 @@ bool check_camera_plugins(Device &device, Stream &stream, const SafeNormalizeCal
   stream << shader(p, table, buffer).dispatch(2u) << buffer.copy_to(out.data()) << synchronize();
   for (unsigned i = 0u; i < 2u; ++i) {
     const auto &a = out[3u*i];
-    if (a.x != 57.f + i || a.y != 117.f + i || a.z != 17.f || a.w != .125f) return false;
+    if (a.x != 57.f + i || a.y != 117.f + i || a.z != 17.5f || a.w != 4.125f + i) return false;
     for (unsigned lane = 0u; lane < 4u; ++lane) {
       const auto v = (400.f + 100.f * lane) / 1024.f;
       if (out[3u*i+1u][lane] != 2.f * v ||
-          out[3u*i+2u][lane] != (lane == 3u ? .5f : v)) return false;
+          out[3u*i+2u][lane] != (lane == 3u ? 3.75f : v)) return false;
     }
   }
-  std::cout << "Sensor and lens registration, absolute addresses and transmission passed\\n";
+  std::cout << "Sensor and lens registration, absolute addresses and transmission passed\n";
   return true;
 }
 

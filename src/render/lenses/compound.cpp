@@ -112,11 +112,9 @@ public:
 
     [[nodiscard]] CameraRaySample project(const LensSample &sample) const noexcept override {
         using namespace luisa::compute;
-        const auto raster = make_float2(cast<float>(sample.full_x) + sample.jitter_x,
-                                        cast<float>(sample.cycles_y) + sample.jitter_y);
         std::optional<Float> wavelength;
         if (sample.wavelengths_nm) wavelength.emplace(sample.wavelengths_nm->hero());
-        auto hit = optics::project(sample.calibration, sample.parameters, raster,
+        auto hit = optics::project(sample.calibration, sample.parameters, sample.raster,
                                    sample.lens_time_sample.yz(), wavelength);
         return {std::move(hit.ray), hit.dP, hit.dD, std::move(hit.weight)};
     }

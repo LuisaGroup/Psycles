@@ -1,7 +1,6 @@
 #include "projection.h"
 #include <psycles/core/constants.h>
 
-#include <psycles/render/film/raster.h>
 #include <psycles/render/lenses/aperture.h>
 #include <psycles/render/lenses/ray.h>
 
@@ -46,7 +45,8 @@ public:
             if (camera.projection != contract::CameraProjection::perspective)
                 throw std::invalid_argument{"Classic 3DE requires a perspective camera."};
         }
-        return {.ideal_projection = !Classic};
+        return {.ideal_projection = !Classic,
+                .top_left_raster = camera.projection == contract::CameraProjection::panorama};
     }
 
     [[nodiscard]] CameraRaySample project(const LensSample &sample) const noexcept override;
@@ -56,11 +56,6 @@ template<bool Classic>
 CameraRaySample ProjectiveLens<Classic>::project(const LensSample &sample) const noexcept {
     using contract::CameraProjection;
     const auto &parameters = sample.parameters;
-    const auto &full_x = sample.full_x;
-    const auto &full_y = sample.full_y;
-    const auto &cycles_y = sample.cycles_y;
-    const auto &jitter_x = sample.jitter_x;
-    const auto &jitter_y = sample.jitter_y;
     const auto &lens_time_sample = sample.lens_time_sample;
     const auto projection = sample.projection;
     const auto depth_of_field = sample.depth_of_field;
@@ -76,9 +71,7 @@ CameraRaySample ProjectiveLens<Classic>::project(const LensSample &sample) const
         // Cycles uses bottom-left raster coordinates directly, then the
         // host-prepared projective transform. Keep Pcamera unnormalized for
         // focus-plane construction and for the independent ray differentials.
-        const auto raster = make_float3(
-            cast<float>(full_x) + jitter_x,
-            cast<float>(cycles_y) + jitter_y, 0.0f);
+        const auto raster = make_float3(sample.raster, 0.0f);
         const auto Pcamera = cycles_transform::perspective(
             parameters.camera_raster_to_camera, raster);
         const auto t = parameters.camera_transform;
@@ -154,10 +147,10 @@ CameraRaySample ProjectiveLens<Classic>::project(const LensSample &sample) const
         // outside the static rectilinear projection contract above.
         const Float width = cast<float>(parameters.full_width);
         const Float height = cast<float>(parameters.full_height);
-        const Float screen_x = 2.0f * (cast<float>(full_x) + jitter_x) / width -
+        const Float screen_x = 2.0f * sample.raster.x / width -
                                1.0f + 2.0f * parameters.camera_shift_x;
         const Float screen_y = 1.0f -
-            2.0f * (cast<float>(full_y) + camera_sampling::output_filter_y(jitter_y)) / height +
+            2.0f * sample.raster.y / height +
             2.0f * parameters.camera_shift_y;
         const auto longitude = screen_x * core::pi;
         const auto latitude = screen_y * core::pi * 0.5f;

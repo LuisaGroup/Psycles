@@ -35,8 +35,8 @@ struct LensParameters {
 struct LensSample {
     LensTable calibration;
     LensParameters parameters;
-    const luisa::compute::UInt &full_x, &full_y, &cycles_y;
-    const luisa::compute::Float &jitter_x, &jitter_y;
+    // Absolute, filtered raster coordinates in the origin requested by the lens.
+    const luisa::compute::Float2 &raster;
     const luisa::compute::Float3 &lens_time_sample;
     contract::CameraProjection projection;
     bool depth_of_field;
@@ -64,6 +64,9 @@ struct LensSupport {
     bool ideal_projection{};
     bool geometric_dispersion{};
     bool spectral_transmission{};
+    // Most projections consume bottom-left coordinates. Panoramas use
+    // top-left rows with the matching subpixel reflection.
+    bool top_left_raster{};
     // Only structural properties enter the JIT key. Calibration constants
     // and coefficient tables remain data supplied at dispatch.
     std::uint64_t specialization{};

@@ -1,5 +1,6 @@
 #include "camera.h"
 
+#include <psycles/render/film/raster.h>
 #include <psycles/render/sensors/pixel_filter.h>
 
 #include <stdexcept>
@@ -38,6 +39,12 @@ CameraRaySample construct_camera_ray(
     const CameraDimensionSample &sample, const UInt &sample_index,
     const SafeNormalizeCallable &safe_normalize, const SampledSpectrum *wavelengths_nm) noexcept {
     const auto jitter = camera.sensor->filter(filter_table, sample.filter_sample, camera.piecewise_filter);
+    // Row and subpixel orientation must agree. Keep the full-frame address
+    // for a crop and select the convention on the host before JIT recording.
+    const Float y = camera.optics.top_left_raster
+                        ? cast<float>(full_y) + camera_sampling::output_filter_y(jitter.y)
+                        : cast<float>(sample.cycles_y) + jitter.y;
+    const Float2 raster = make_float2(cast<float>(full_x) + jitter.x, y);
     const LensParameters parameters{
         p.full_width, p.full_height, p.camera_transform, p.camera_raster_to_camera,
         p.camera_dx, p.camera_dy, p.camera_near, p.camera_far, p.camera_shift_x, p.camera_shift_y,
@@ -45,7 +52,7 @@ CameraRaySample construct_camera_ray(
         p.camera_differential_scale, p.camera_distortion, p.camera_film};
     return camera.lens->project({
         {filter_table, sensors::pixel_filter_table_size}, parameters,
-        full_x, full_y, sample.cycles_y, jitter.x, jitter.y, sample.lens_time_sample,
+        raster, sample.lens_time_sample,
         camera.projection, camera.depth_of_field, camera.aperture_blades, camera.aperture_rotation,
         safe_normalize, sample.rng_hash, sample_index, wavelengths_nm});
 }
