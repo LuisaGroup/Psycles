@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/compiler/usd_material_frontend.h>
+#include <psycles/compiler/graph/usd_material_frontend.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
 #include <psycles/bridge/usd/import/usd_space.h>

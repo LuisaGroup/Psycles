@@ -8,7 +8,7 @@
 #error "Include <psycles/luisa/cycles_svm_translator.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/compiler/cycles_svm_scene.h>
+#include <psycles/compiler/svm/cycles_svm_scene.h>
 #include <psycles/luisa/cycles_svm.h>
 
 #include <array>

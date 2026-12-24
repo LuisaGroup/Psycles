@@ -1,7 +1,7 @@
 #pragma once
 
 #include <psycles/bridge/cycles/cycles_shader_graph.h>
-#include <psycles/compiler/shader_frontend.h>
+#include <psycles/compiler/graph/shader_frontend.h>
 
 #include <string>
 

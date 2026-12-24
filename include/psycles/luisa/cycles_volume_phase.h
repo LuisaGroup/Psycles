@@ -6,7 +6,7 @@
 
 #include <psycles/luisa/cycles_fast_math.h>
 #include <psycles/luisa/cycles_sample_mapping.h>
-#include <psycles/compiler/cycles_svm_types.h>
+#include <psycles/compiler/svm/cycles_svm_types.h>
 
 #include <luisa/dsl/sugar.h>
 
