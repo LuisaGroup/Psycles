@@ -54,7 +54,7 @@ bool run(const char *program, const char *backend) {
         Var<DirectLightTaskCall> task;
         task.light_object = 0u;
         task.ray_direction = position;
-        auto light = setup_cycles_svm_light_shader_data(scene, kg, task, parameters);
+        auto light = setup_light_shader_data(scene, kg, task, parameters);
         for (auto c = 0u; c < 4u; ++c) {
           output.write(c, light.transforms.world_to_camera[c]);
         }

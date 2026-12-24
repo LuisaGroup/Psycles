@@ -44,7 +44,7 @@ class VolumeShadowComponentImpl final
         const noexcept {
         return stack.any(
             [this](const VolumeStackEntry &entry) noexcept {
-                return !cycles_svm_volume_is_homogeneous(_scene, entry);
+                return !volume_is_homogeneous(_scene, entry);
             });
     }
 

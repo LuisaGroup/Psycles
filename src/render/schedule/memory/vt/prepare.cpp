@@ -554,11 +554,11 @@ VirtualTextureCache::Impl::Impl(
       const auto &h = svm_image_handles[i];
       const auto flags = svm_image_bindings[i].sampler;
       if (h.nishita ||
-          (flags & (cycles_svm_image_load_failed_flag | cycles_svm_image_ptex_flag))) {
+          (flags & (image_load_failed_flag | image_ptex_flag))) {
         continue;
       }
-      const auto ext = (flags & cycles_svm_image_extension_mask) >>
-                       cycles_svm_image_extension_shift;
+      const auto ext = (flags & image_extension_mask) >>
+                       image_extension_shift;
       if (ext != 0u && ext != 2u) { continue; }
       const auto it = _id_to_source.find(h.resource_id);
       if (it == _id_to_source.end()) { continue; }
@@ -573,7 +573,7 @@ VirtualTextureCache::Impl::Impl(
         // UDIM tiles extend at their own boundary. A cubic reconstruction
         // there needs a synthesized edge strip. All filters of a particular
         // (image, wrap) pair share a page range, so one such use opts it out.
-        const auto filter = flags & cycles_svm_image_interpolation_mask;
+        const auto filter = flags & image_interpolation_mask;
         src.block_extend |= filter <= 1u;
         src.cubic_extend |= filter > 1u;
       }
@@ -613,15 +613,15 @@ VirtualTextureCache::Impl::Impl(
     const auto &b = svm_image_bindings[i];
     auto &desc = _descs[i];
     desc.direct_texture_slot = b.texture_slot;
-    const auto interp = b.sampler & cycles_svm_image_interpolation_mask;
+    const auto interp = b.sampler & image_interpolation_mask;
     const auto ext =
-        (b.sampler & cycles_svm_image_extension_mask) >>
-        cycles_svm_image_extension_shift;
-    const bool is_ptex_binding = (b.sampler & cycles_svm_image_ptex_flag) != 0u;
+        (b.sampler & image_extension_mask) >>
+        image_extension_shift;
+    const bool is_ptex_binding = (b.sampler & image_ptex_flag) != 0u;
     const bool load_failed =
         h.nishita.has_value()
             ? false
-            : ((b.sampler & cycles_svm_image_load_failed_flag) != 0u);
+            : ((b.sampler & image_load_failed_flag) != 0u);
     desc.flags = (interp & 0x3u) | ((ext & 0x3u) << vt_desc_ext_shift) |
                  (load_failed ? vt_desc_flag_load_failed : 0u) |
                  (is_ptex_binding ? vt_desc_flag_ptex : 0u);

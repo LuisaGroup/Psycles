@@ -15,7 +15,7 @@
 namespace psycles::render::detail {
 namespace abi = compiler::svm;
 
-std::uint32_t cycles_svm_background_feature_mask(
+std::uint32_t background_feature_mask(
     BackgroundEvaluation evaluation) noexcept {
   switch (evaluation) {
     case BackgroundEvaluation::forward:
@@ -29,7 +29,7 @@ std::uint32_t cycles_svm_background_feature_mask(
   LUISA_ERROR_WITH_LOCATION("Invalid background evaluation domain.");
 }
 
-shaders::ShaderData setup_cycles_svm_background_shader_data(
+shaders::ShaderData setup_background_shader_data(
     const SceneData &scene, Float3 origin, Float3 direction,
     Float differential, Float time, UInt visibility,
     BackgroundEvaluation evaluation) noexcept {
@@ -63,7 +63,7 @@ shaders::ShaderData setup_cycles_svm_background_shader_data(
   return sd;
 }
 
-BackgroundBakeRay cycles_svm_background_bake_ray(
+BackgroundBakeRay background_bake_ray(
     Float u, Float v, std::uint32_t width, std::uint32_t height) noexcept {
   const auto direction = lights::background::equirectangular_to_direction(u, v);
   const auto du = lights::background::equirectangular_to_direction(
@@ -73,7 +73,7 @@ BackgroundBakeRay cycles_svm_background_bake_ray(
   return {direction, 0.5f * (length(du - direction) + length(dv - direction))};
 }
 
-Float3 evaluate_cycles_svm_background_emission(
+Float3 evaluate_background_emission(
     const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
@@ -83,7 +83,7 @@ Float3 evaluate_cycles_svm_background_emission(
     bool force_direct_textures) noexcept {
   Float3 emission = make_float3(0.0f);
   Bool constant = false;
-  const bool has_domain_meta = cycles_svm_has_domain_metadata(*scene);
+  const bool has_domain_meta = has_domain_metadata(*scene);
   // kernel_background_evaluate deliberately runs the full shader even if its
   // output is constant. Forward and sampled emission use KernelShader's fast path.
   if (evaluation != BackgroundEvaluation::importance_bake) {
@@ -98,11 +98,11 @@ Float3 evaluate_cycles_svm_background_emission(
           return make_float3(ce.x, ce.y, ce.z);
         }
       } else {
-        constant = cycles_svm_constant_emission(
+        constant = lookup_constant_emission(
             *scene, scene->cycles_background_shader_id, emission);
       }
     } else {
-      constant = cycles_svm_constant_emission(
+      constant = lookup_constant_emission(
           *scene, scene->cycles_background_shader_id, emission);
     }
   }
@@ -111,20 +111,20 @@ Float3 evaluate_cycles_svm_background_emission(
         scene, parameters, scene->camera.projection, true, true,
         PathShaderDomain::background, {},
         force_direct_textures, vt_miss_page};
-    auto sd = setup_cycles_svm_background_shader_data(
+    auto sd = setup_background_shader_data(
         *scene, origin, direction, differential, time, state.visibility, evaluation);
     sd.lcg_state = lcg_state;
     const auto identity = make_float4x4(1.0f);
     const shaders::TransformState transforms{parameters.camera_transform,
                                          parameters.camera_inverse_transform,
                                          identity, identity};
-    const auto usage = cycles_svm_domain_entry_usage(
+    const auto usage = domain_entry_usage(
         *scene, PathShaderDomain::background);
-    const auto active_mask = cycles_svm_domain_shader_mask(
+    const auto active_mask = domain_shader_mask(
         *scene, PathShaderDomain::background);
     const auto strategy = svm_compilation_policy(scene->device).strategy;
     compiler::lowering::translate_svm_nodes_assume_valid(
-        with_cycles_svm_tuning(
+        with_shader_tuning(
             *scene,
             compiler::lowering::SvmTranslationRequest{
                 .kernel_globals = kg,
@@ -132,7 +132,7 @@ Float3 evaluate_cycles_svm_background_emission(
                 .words = *scene->shader_runtime->word_buffer,
                 .shader_type = abi::SHADER_TYPE_SURFACE,
                 .kernel_features = scene->shader_runtime->kernel_features,
-                .node_feature_mask = cycles_svm_background_feature_mask(evaluation),
+                .node_feature_mask = background_feature_mask(evaluation),
                 .node_types_used = usage.node_types_used,
                 .transform_state = transforms,
                 .shader_data = sd,
@@ -149,7 +149,7 @@ Float3 evaluate_cycles_svm_background_emission(
   return emission;
 }
 
-SampledSpectrum evaluate_cycles_svm_background_emission_spectral(
+SampledSpectrum evaluate_background_emission_spectral(
     const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
@@ -161,7 +161,7 @@ SampledSpectrum evaluate_cycles_svm_background_emission_spectral(
     bool force_direct_textures) noexcept {
   Float3 constant_rgb = make_float3(0.0f);
   Bool constant = false;
-  const bool has_domain_meta = cycles_svm_has_domain_metadata(*scene);
+  const bool has_domain_meta = has_domain_metadata(*scene);
   if (evaluation != BackgroundEvaluation::importance_bake) {
     if (has_domain_meta && scene->cycles_background_shader_id != ~0u) {
       const auto bg_idx = scene->cycles_background_shader_id & shaders::shader_mask;
@@ -175,11 +175,11 @@ SampledSpectrum evaluate_cycles_svm_background_emission_spectral(
               make_float3(ce.x, ce.y, ce.z), swl);
         }
       } else {
-        constant = cycles_svm_constant_emission(
+        constant = lookup_constant_emission(
             *scene, scene->cycles_background_shader_id, constant_rgb);
       }
     } else {
-      constant = cycles_svm_constant_emission(
+      constant = lookup_constant_emission(
           *scene, scene->cycles_background_shader_id, constant_rgb);
     }
   }
@@ -193,7 +193,7 @@ SampledSpectrum evaluate_cycles_svm_background_emission_spectral(
         PathShaderDomain::background, {},
         force_direct_textures, vt_miss_page, nullptr,
         spectrum.is_spectral() ? &spectrum : nullptr};
-    auto sd = setup_cycles_svm_background_shader_data(
+    auto sd = setup_background_shader_data(
         *scene, origin, direction, differential, time, state.visibility,
         evaluation);
     sd.lcg_state = lcg_state;
@@ -206,13 +206,13 @@ SampledSpectrum evaluate_cycles_svm_background_emission_spectral(
     const shaders::TransformState transforms{parameters.camera_transform,
                                          parameters.camera_inverse_transform,
                                          identity, identity};
-    const auto usage = cycles_svm_domain_entry_usage(
+    const auto usage = domain_entry_usage(
         *scene, PathShaderDomain::background);
-    const auto active_mask = cycles_svm_domain_shader_mask(
+    const auto active_mask = domain_shader_mask(
         *scene, PathShaderDomain::background);
     const auto strategy = svm_compilation_policy(scene->device).strategy;
     compiler::lowering::translate_svm_nodes_assume_valid(
-        with_cycles_svm_tuning(
+        with_shader_tuning(
             *scene,
             compiler::lowering::SvmTranslationRequest{
                 .kernel_globals = kg,
@@ -220,7 +220,7 @@ SampledSpectrum evaluate_cycles_svm_background_emission_spectral(
                 .words = *scene->shader_runtime->word_buffer,
                 .shader_type = abi::SHADER_TYPE_SURFACE,
                 .kernel_features = scene->shader_runtime->kernel_features,
-                .node_feature_mask = cycles_svm_background_feature_mask(evaluation),
+                .node_feature_mask = background_feature_mask(evaluation),
                 .node_types_used = usage.node_types_used,
                 .transform_state = transforms,
                 .shader_data = sd,

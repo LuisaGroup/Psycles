@@ -101,10 +101,10 @@ std::size_t verify(Engine &renderer, bool second_shader) {
   // Do not write peak_stack_usage, evaluate a shader, dispatch a render, or
   // read back stack usage. Record the real auxiliary entrypoints straight
   // from the freshly compiled scene and inspect their pre-optimization AST.
-  const auto shadow = make_cycles_svm_shadow_surface_callable(scene);
+  const auto shadow = make_shadow_surface_callable(scene);
   psycles::test_support::require_svm_stack_extent(shadow.function(), extent,
                                                   true);
-  const auto light = make_cycles_svm_light_emission_component(
+  const auto light = make_light_emission_component(
       scene, scene->camera.projection, true, true);
   const Kernel1D<Buffer<luisa::float3>> light_kernel =
       [light](BufferFloat3 output) noexcept {

@@ -111,7 +111,7 @@ void finalize_bucket_metadata(const SceneData &scene,
   const auto &compilation = scene.shader_runtime->compilation;
   const auto count = compilation.table.shader_count;
   spec.entry_usage =
-      cycles_svm_masked_entry_usage(scene, spec.active_shader_mask);
+      masked_entry_usage(scene, spec.active_shader_mask);
   std::uint32_t max_closures = 1u;
   bool may_emit = false;
   bool may_holdout = spec.entry_usage.node_types_used[abi::NODE_CLOSURE_HOLDOUT];
@@ -265,7 +265,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
 
   const bool can_specialize_native =
       !path_trace_enabled &&
-      cycles_svm_has_domain_metadata(scene) &&
+      has_domain_metadata(scene) &&
       scene.shader_runtime->compilation.table.ir.valid &&
       scene.shader_runtime->compilation.table.ir.shaders.size() ==
           static_cast<std::size_t>(
@@ -292,7 +292,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
   plan.shader_count = count;
   plan.native_specialized = true;
 
-  const auto domain_mask = cycles_svm_domain_shader_mask(
+  const auto domain_mask = domain_shader_mask(
       scene, PathShaderDomain::surface_only);
 
   const auto mode = scene.tuning.surface_bucket_mode;
@@ -321,15 +321,15 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
       return std::nullopt;
     }
     const auto &b = img_bindings[static_cast<std::size_t>(image_id)];
-    if ((b.sampler & (cycles_svm_image_load_failed_flag |
-                      cycles_svm_image_ptex_flag)) != 0u ||
-        (b.sampler & cycles_svm_image_interpolation_mask) == 2u) {
+    if ((b.sampler & (image_load_failed_flag |
+                      image_ptex_flag)) != 0u ||
+        (b.sampler & image_interpolation_mask) == 2u) {
       return std::nullopt;
     }
     return shaders::DirectImageSlotInfo{
         .texture_slot = b.texture_slot,
-        .channel_mode = (b.sampler & cycles_svm_image_channel_mode_mask) >>
-                        cycles_svm_image_channel_mode_shift};
+        .channel_mode = (b.sampler & image_channel_mode_mask) >>
+                        image_channel_mode_shift};
   };
   std::vector<RoutineGroup> groups;
   std::vector<std::uint32_t> inactive_or_empty_shaders;

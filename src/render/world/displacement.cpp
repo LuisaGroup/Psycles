@@ -335,7 +335,7 @@ MeshDisplacementSceneComponent::build(
 
     if (!work_items.empty()) {
         stream << scene->texture_heap.update() << scene->heap.update();
-        if (!finalize_cycles_svm_scene_runtime(
+        if (!finalize_shader_scene(
                 scene,
                 snapshot,
                 intersection_plans,
@@ -346,7 +346,7 @@ MeshDisplacementSceneComponent::build(
                 result.diagnostic)) {
             return result;
         }
-        upload_cycles_svm_scene_runtime(stream, *scene->shader_runtime);
+        upload_shader_scene(stream, *scene->shader_runtime);
         stream << synchronize();
 
         const auto shader_count = static_cast<std::size_t>(
@@ -477,7 +477,7 @@ MeshDisplacementSceneComponent::build(
                         "geometry '" + work.geometry->name +
                         "' displacement references an unavailable material";
                     flush_batch();
-                    reset_cycles_svm_scene_runtime(*scene->shader_runtime);
+                    reset_shader_scene(*scene->shader_runtime);
                     return result;
                 }
                 const auto shader_index = shader_iter->second;
@@ -589,7 +589,7 @@ MeshDisplacementSceneComponent::build(
                             0u,
                             nullptr};
 
-                        cycles_svm_triangle_shader_setup(
+                        setup_triangle_shader_data(
                             kg,
                             transforms,
                             kg.triangle_vertices(cycles_object_index, cycles_prim),
@@ -696,9 +696,9 @@ MeshDisplacementSceneComponent::build(
         flush_batch();
 
         // Clear the pre-displacement DeviceScene geometry/object upload so
-        // the main finalize_cycles_svm_scene_runtime call packs the displaced
+        // the main finalize_shader_scene call packs the displaced
         // positions, recomputed normals/tangents, and undisplaced snapshots.
-        reset_cycles_svm_scene_runtime(*scene->shader_runtime);
+        reset_shader_scene(*scene->shader_runtime);
     }
 
     const std::set<std::uint32_t> displaced{

@@ -697,7 +697,7 @@ void test_runtime(Device &device) {
   const auto snapshot = make_scene();
 
   std::string diagnostic;
-  scene->shader_runtime = build_cycles_svm_runtime(scene, snapshot, diagnostic);
+  scene->shader_runtime = build_shader_runtime(scene, snapshot, diagnostic);
   require(scene->shader_runtime != nullptr, diagnostic);
   const auto shader_features = scene->shader_runtime->compilation.kernel_features |
                                kernel_feature_path_tracing;
@@ -736,14 +736,14 @@ void test_runtime(Device &device) {
       build_cycles_instance_intersection_plan(snapshot, {});
 
   const std::map<GeometryId, std::uint32_t> missing_offsets;
-  require(!finalize_cycles_svm_scene_runtime(
+  require(!finalize_shader_scene(
               scene, snapshot, intersection_plans, uploads, resources,
               missing_offsets, no_curve_offsets, diagnostic) &&
               scene->shader_runtime->geometry == nullptr &&
               scene->shader_runtime->objects == nullptr &&
               scene->shader_runtime->kernel_features == shader_features,
           "rejected scene transaction installed a partial runtime");
-  require(finalize_cycles_svm_scene_runtime(
+  require(finalize_shader_scene(
               scene, snapshot, intersection_plans, uploads, resources,
               primitive_offsets, no_curve_offsets, diagnostic),
           diagnostic);
@@ -753,7 +753,7 @@ void test_runtime(Device &device) {
               installed_objects != nullptr && installed_objects->image.valid &&
               scene->shader_runtime->kernel_features == shader_features,
           "valid geometry/object transaction was not installed");
-  require(!finalize_cycles_svm_scene_runtime(
+  require(!finalize_shader_scene(
               scene, snapshot, intersection_plans, uploads, resources,
               primitive_offsets, no_curve_offsets, diagnostic) &&
               scene->shader_runtime->geometry.get() == installed_geometry &&
@@ -761,8 +761,8 @@ void test_runtime(Device &device) {
           "duplicate finalization replaced the installed transaction");
 
   auto stream = device.create_stream();
-  upload_cycles_svm_runtime(stream, *scene->shader_runtime);
-  upload_cycles_svm_scene_runtime(stream, *scene->shader_runtime);
+  upload_shader_runtime(stream, *scene->shader_runtime);
+  upload_shader_scene(stream, *scene->shader_runtime);
   auto &kernel_shader_buffer = *scene->shader_runtime->kernel_shader_buffer;
   const auto kernel_shader_records = download(stream, kernel_shader_buffer);
   require(kernel_shader_records.size() ==
@@ -861,7 +861,7 @@ void test_runtime(Device &device) {
   const std::vector<packed_uint3> empty(4u);
   stream << g.triangle_shader_buffer.primary.copy_from(sentinel.data())
          << g.triangle_index_buffer.primary.copy_from(empty.data()) << synchronize();
-  upload_cycles_svm_scene_runtime(stream, *scene->shader_runtime);
+  upload_shader_scene(stream, *scene->shader_runtime);
   const auto restored = download(stream, g.triangle_index_buffer);
   require(download(stream, g.triangle_shader_buffer) == sentinel &&
               restored[3u].y == 2u && restored[3u].z == 1u,
@@ -895,7 +895,7 @@ void test_geometry_feature_projection(Device &device) {
       auto scene = std::make_shared<SceneData>();
       scene->device = Device{device.impl_shared()};
       std::string diagnostic;
-      scene->shader_runtime = build_cycles_svm_runtime(scene, snapshot, diagnostic);
+      scene->shader_runtime = build_shader_runtime(scene, snapshot, diagnostic);
       require(scene->shader_runtime != nullptr, diagnostic);
       const auto before = scene->shader_runtime->compilation.kernel_features |
                            kernel_feature_path_tracing;
@@ -907,7 +907,7 @@ void test_geometry_feature_projection(Device &device) {
           {GeometryId{2u}, 3u}};
       const std::map<GeometryId, std::uint32_t> curve_offsets{{curve_id, 0u}};
       const auto plans = build_cycles_instance_intersection_plan(snapshot, {});
-      require(finalize_cycles_svm_scene_runtime(
+      require(finalize_shader_scene(
                   scene, snapshot, plans, uploads, resources,
                   triangle_offsets, curve_offsets, diagnostic),
               diagnostic);

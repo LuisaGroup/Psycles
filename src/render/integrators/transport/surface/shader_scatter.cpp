@@ -245,7 +245,7 @@ void PreparedSurfaceScatter::accept(
   }
 }
 
-PreparedSurfaceScatter sample_cycles_svm_surface_continuation(
+PreparedSurfaceScatter sample_surface_continuation(
     DirectLightingContext &context, const SurfaceState &population,
     bool may_have_bssrdf) noexcept {
   auto &sample = context.bounce.sample;
@@ -400,7 +400,7 @@ PreparedSurfaceScatter sample_cycles_svm_surface_continuation(
   return out;
 }
 
-SurfaceScatterStage::Result commit_cycles_svm_surface_continuation(
+SurfaceScatterStage::Result commit_surface_continuation(
     DirectLightingContext &context,
     const PreparedSurfaceScatter &prepared,
     bool may_have_bssrdf) noexcept {
@@ -538,7 +538,7 @@ SurfaceScatterStage::Result commit_cycles_svm_surface_continuation(
           .valid = prepared.valid};
 }
 
-SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
+SurfaceScatterStage::Result emit_surface_scatter(
     DirectLightingContext &context, const SurfaceState &population) noexcept {
   auto &sample = context.bounce.sample;
   const auto &config = sample.invocation.config;
@@ -869,7 +869,7 @@ public:
     const auto native =
         context.shading.populated_surface->native_surface_state();
     LUISA_ASSERT(native.has_value(), "Missing native ShaderData consumer.");
-    return emit_cycles_svm_surface_scatter(context, *native);
+    return emit_surface_scatter(context, *native);
   }
 };
 

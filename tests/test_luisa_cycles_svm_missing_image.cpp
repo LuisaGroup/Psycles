@@ -111,11 +111,11 @@ int main(int argc, char **argv) {
     for (const auto &image : table.images) {
       // Deliberately unbound texture addresses: failed sampling must never
       // attempt a hardware texture access, even for cubic/CLIP dispatch.
-      bindings.push_back(scene_detail::make_cycles_svm_image_binding(
+      bindings.push_back(scene_detail::make_image_binding(
           1000u + static_cast<unsigned>(image.resource_id), image.interpolation,
           image.extension, true));
     }
-    bindings.push_back(scene_detail::make_cycles_svm_image_binding(
+    bindings.push_back(scene_detail::make_image_binding(
         0u, abi::ImageInterpolation::linear, abi::ImageExtension::clip));
     auto textures = device.create_bindless_array(1u);
     auto image = device.create_image<float>(PixelStorage::FLOAT4, 1u, 1u);
@@ -197,7 +197,7 @@ int main(int argc, char **argv) {
              abi::ImageInterpolation::closest, abi::ImageInterpolation::linear,
              abi::ImageInterpolation::cubic, abi::ImageInterpolation::smart}) {
       for (auto i = 0u; i < table.images.size(); ++i) {
-        bindings[i] = scene_detail::make_cycles_svm_image_binding(
+        bindings[i] = scene_detail::make_image_binding(
             1000u + static_cast<unsigned>(table.images[i].resource_id),
             interpolation, table.images[i].extension, true);
       }

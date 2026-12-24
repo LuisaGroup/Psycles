@@ -138,7 +138,7 @@ void test_auto_direct_jit_weight_fallback() {
     require(!request.allow_larger_outlined_programs && strategy(request) == bytecode_vm,
             "untuned requests must preserve the direct JIT limit");
     auto scene = std::make_shared<detail::SceneData>();
-    const auto tuned = [&] { return detail::with_cycles_svm_tuning(*scene, request); };
+    const auto tuned = [&] { return detail::with_shader_tuning(*scene, request); };
     auto outlined = tuned();
     require(outlined.allow_larger_outlined_programs && strategy(outlined) == direct_jit,
             "default outlined budget rejected two individually affordable shaders");

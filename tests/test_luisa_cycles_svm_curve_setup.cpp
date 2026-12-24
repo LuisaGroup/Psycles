@@ -127,7 +127,7 @@ bool run(const char *program, const char *backend) {
         meta.write(i * 2u + 1u, make_uint4(surface.cycles_object_index, surface.cycles_primitive_index, p.is_curve.cast<unsigned>(), 0u));
       } else {
         const SceneKernelGlobals kg{scene, params, scene->camera.projection, true, true};
-        const auto setup = setup_cycles_svm_ray_shader_data(scene, kg, ray, i, 0u, make_float2(0.0f), D.w, diff.x, diff.y, P.w, 0u, params);
+        const auto setup = setup_ray_shader_data(scene, kg, ray, i, 0u, make_float2(0.0f), D.w, diff.x, diff.y, P.w, 0u, params);
         const auto &sd = setup.shader_data;
         output.write(i * 7u, make_float4(sd.P, sd.time));
         output.write(i * 7u + 1u, make_float4(sd.N, sd.ray_length));

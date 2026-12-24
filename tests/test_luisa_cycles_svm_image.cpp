@@ -119,7 +119,7 @@ template<std::size_t Count>
     const std::array<ImageBinding, Count> &bindings) noexcept {
   std::array<SceneImageBinding, Count> result{};
   for (auto index = std::size_t{}; index < Count; ++index) {
-    result[index] = surface_detail::make_cycles_svm_image_binding(
+    result[index] = surface_detail::make_image_binding(
         static_cast<std::uint32_t>(index),
         bindings[index].interpolation, bindings[index].extension);
   }
@@ -143,7 +143,7 @@ constexpr auto projection_scene_binding =
       .velocity = {8.0f, 9.0f, 10.0f},
       .angular_velocity = {11.0f, 12.0f, 13.0f}};
   const SceneParticle particle =
-      surface_detail::make_cycles_svm_particle(source);
+      surface_detail::make_particle(source);
   const auto equal_float4 = [](const luisa::float4 &lhs,
                                const luisa::float4 &rhs) noexcept {
     return lhs.x == rhs.x && lhs.y == rhs.y && lhs.z == rhs.z &&
@@ -665,7 +665,7 @@ make_dual_pole_kernel() {
   auto textures = device.create_bindless_array(sampling_case_count);
   for (auto i = std::size_t{}; i < sampling_bindings.size(); ++i) {
     textures.emplace_on_update(
-        i, image, surface_detail::cycles_svm_texture_sampler(
+        i, image, surface_detail::texture_sampler(
                       sampling_bindings[i].interpolation,
                       sampling_bindings[i].extension));
   }

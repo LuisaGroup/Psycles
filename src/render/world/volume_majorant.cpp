@@ -484,7 +484,7 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
     const auto strategy = svm_compilation_policy(scene->device).strategy;
 
     shaders::ClosurePool closures{0u};
-    auto sd = setup_cycles_svm_volume_shader_data(
+    auto sd = setup_volume_shader_data(
         sample_minimum, make_float3(0.0f), 0.0f, 0.5f, entry.object, &closures);
     sd.flag = shaders::shader_data_is_volume_shader_eval;
     sd.lcg_state = platform::lookup3::hash(cell_index ^ 0x15b4f88du, 0u, 0u);
@@ -513,7 +513,7 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
                 (sd.object_flag & ~static_cast<unsigned>(abi::SD_OBJECT_FLAGS)) |
                 select(0u, object_flags, has_object);
             compiler::lowering::translate_svm_nodes_assume_valid(
-                with_cycles_svm_tuning(
+                with_shader_tuning(
                     *scene,
                     compiler::lowering::SvmTranslationRequest{
                         .kernel_globals = cached_kg,

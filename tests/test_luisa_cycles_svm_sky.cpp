@@ -181,7 +181,7 @@ make_payload(const NishitaImageBinding &binding) {
     directions[index] = probes[index].direction;
   }
   constexpr std::array scene_bindings{
-      scene_detail::make_cycles_svm_image_binding(
+      scene_detail::make_image_binding(
           0u, ImageInterpolation::linear, ImageExtension::extend)};
 
   auto image = device.create_image<float>(

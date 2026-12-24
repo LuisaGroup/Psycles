@@ -77,11 +77,11 @@ void setup_triangle(const shaders::KernelGlobals &kg,
   sd.u = uv.x;
   sd.v = uv.y;
   sd.shader = kg.triangle_shader(sd.prim);
-  cycles_svm_triangle_shader_setup(kg, transforms, vertices, sd);
-  cycles_svm_shader_setup_backfacing(sd);
+  setup_triangle_shader_data(kg, transforms, vertices, sd);
+  set_shader_backfacing(sd);
   sd.dP = task.ray_dP + task.ray_maximum * task.ray_dD;
   sd.dI = task.ray_dD;
-  cycles_svm_shader_setup_dudv(sd);
+  set_shader_uv_differentials(sd);
 }
 
 void setup_lamp(const SceneData &scene,
@@ -147,12 +147,12 @@ void setup_lamp(const SceneData &scene,
   sd.u = uv.x;
   sd.v = uv.y;
   // shader_setup_from_sample leaves lamp derivatives zero, including dI.
-  cycles_svm_shader_setup_backfacing(sd);
+  set_shader_backfacing(sd);
 }
 
 } // namespace
 
-LightShaderData setup_cycles_svm_light_shader_data(
+LightShaderData setup_light_shader_data(
     const std::shared_ptr<SceneData> &scene, const shaders::KernelGlobals &kg,
     const Var<DirectLightTaskCall> &task,
     const Var<RenderKernelParameters> &parameters) noexcept {
@@ -215,7 +215,7 @@ LightShaderData setup_cycles_svm_light_shader_data(
     $if(task.light_object == scene->cycles_background_object_index) {
       background = true;
       const auto lcg_state = sd.lcg_state;
-      sd = setup_cycles_svm_background_shader_data(
+      sd = setup_background_shader_data(
           *scene, task.ray_origin, task.ray_direction, task.ray_dD,
           task.ray_time, 0u, BackgroundEvaluation::light);
       sd.lcg_state = lcg_state;
@@ -267,7 +267,7 @@ public:
           Bool{_refractive_caustics}, PathShaderDomain::light_emission,
           {}, false, local_vt_ptr, nullptr, use_spectral ? spectrum : nullptr};
       auto setup =
-          setup_cycles_svm_light_shader_data(_scene, kg, task, parameters);
+          setup_light_shader_data(_scene, kg, task, parameters);
       auto &sd = setup.shader_data;
       if (use_spectral) {
         sd.spectrum = spectrum;
@@ -287,12 +287,12 @@ public:
                                  task.transmission_depth,
                                  (_scene->shader_runtime->kernel_features & shaders::kernel_feature_node_portal)
                                      ? task.portal_depth.cast<unsigned>() : UInt{0u}};
-      const auto usage = cycles_svm_domain_entry_usage(
+      const auto usage = domain_entry_usage(
           *_scene, PathShaderDomain::light_emission);
-      const auto active_mask = cycles_svm_domain_shader_mask(
+      const auto active_mask = domain_shader_mask(
           *_scene, PathShaderDomain::light_emission);
       compiler::lowering::translate_svm_nodes_assume_valid(
-          with_cycles_svm_tuning(
+          with_shader_tuning(
               *_scene,
               compiler::lowering::SvmTranslationRequest{
                   .kernel_globals = kg,
@@ -361,7 +361,7 @@ public:
 } // namespace
 
 std::shared_ptr<const DirectLightEmissionComponent>
-make_cycles_svm_light_emission_component(
+make_light_emission_component(
     const std::shared_ptr<SceneData> &scene,
     CameraProjection camera_projection, bool reflective_caustics,
     bool refractive_caustics) noexcept {

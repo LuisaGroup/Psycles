@@ -441,16 +441,16 @@ void evaluate_masked_svm(
     const shaders::PathState &path_state,
     std::span<const std::uint8_t> shader_mask) noexcept {
   const auto usage = shader_mask.empty()
-                         ? cycles_svm_domain_entry_usage(
+                         ? domain_entry_usage(
                                *scene, PathShaderDomain::surface_only)
-                         : cycles_svm_masked_entry_usage(*scene, shader_mask);
+                         : masked_entry_usage(*scene, shader_mask);
   const auto svm_policy = svm_compilation_policy(scene->device);
   if (sd.closure != nullptr) {
     shaders::detail::surface_shader_initialize_closures(
         *sd.closure, path_state.visibility, path_state.flag);
   }
   compiler::lowering::translate_svm_nodes_assume_valid(
-      with_cycles_svm_tuning(
+      with_shader_tuning(
           *scene,
           compiler::lowering::SvmTranslationRequest{
               .kernel_globals = kg,
@@ -486,7 +486,7 @@ void evaluate_caster_surface_svm(
   Var<InstanceGpu> inst_gpu{};
   const auto lcg = platform::lookup3::hash(
       task.rng_hash ^ 0x6c8e9cf5u, task.rng_offset, task.sample_index);
-  auto setup = setup_cycles_svm_ray_shader_data(
+  auto setup = setup_ray_shader_data(
       eval.scene, ctx.kg_caster, ray, hit.inst, hit.prim, hit.bary, hit.t,
       task.ray_dP, task.ray_dD, task.ray_time, lcg, parameters,
       &inst_gpu, &vertices, &normals);
@@ -1469,7 +1469,7 @@ Bool evaluate_receiver_radiance(
         make_ray(task.receiver_p + task.receiver_wi, -task.receiver_wi, 0.0f, 2.0f);
     const auto recv_lcg = platform::lookup3::hash(
         task.rng_hash ^ 0x9e3779b9u, task.rng_offset, task.sample_index);
-    auto recv_setup = setup_cycles_svm_ray_shader_data(
+    auto recv_setup = setup_ray_shader_data(
         eval.scene, kg_recv, recv_cam_ray, task.receiver_inst,
         task.receiver_prim, task.receiver_bary, 0.0f, task.ray_dP, task.ray_dD,
         task.ray_time, recv_lcg, parameters);

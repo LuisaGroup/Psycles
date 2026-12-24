@@ -25,7 +25,7 @@ void require(bool condition, std::string_view message) {
 SceneSnapshot object_index_scene() {
   // Minimum Classroom admission failure: a valid native Object Info output
   // fed into ordinary Math. This test exercises the whole scene loader, not
-  // just build_cycles_svm_runtime (which already accepted this graph).
+  // just build_shader_runtime (which already accepted this graph).
   ShaderGraph graph;
   const auto info = graph.add_node(node_type::object_info, "Object Info");
   const auto math = graph.add_node(node_type::math, "Index plus offset");

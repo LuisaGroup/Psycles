@@ -9,7 +9,7 @@ namespace psycles::render::detail {
 // Recover the procedural hit's Cycles curve/segment/u/v identity, then record
 // curve_shader_setup. Geometry is read from KernelCurve/curve_keys, not from
 // the former eager SurfacePoint attribute projection.
-void cycles_svm_curve_shader_setup(
+void setup_curve_shader_data(
     const std::shared_ptr<SceneData> &scene,
     const shaders::KernelGlobals &kernel_globals,
     const shaders::TransformState &transforms,

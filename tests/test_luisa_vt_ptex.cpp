@@ -15,8 +15,8 @@ void test_deferred_ptex_hints(Device &device, const std::filesystem::path &path)
       {.resource_id = 1u, .interpolation = ImageInterpolation::closest,
        .extension = ImageExtension::repeat}};
   std::vector<ImageBindingGpu> bindings{
-      make_cycles_svm_image_binding(0u, handles[0].interpolation, handles[0].extension)};
-  bindings.front().sampler |= cycles_svm_image_ptex_flag;
+      make_image_binding(0u, handles[0].interpolation, handles[0].extension)};
+  bindings.front().sampler |= image_ptex_flag;
   const VirtualTextureCacheOptions opts{
       .enabled = true, .gpu_cache_budget_bytes = 0u, .physical_tile_size = 64u,
       .mip_mode = TextureMipMode::mip0};

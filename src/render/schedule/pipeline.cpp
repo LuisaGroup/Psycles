@@ -148,7 +148,7 @@ public:
       bucket_surface_shading.reserve(surface_buckets.buckets.size());
       for (const auto &spec : surface_buckets.buckets) {
         if (surface_buckets.native_specialized && config.surfaces.population) {
-          auto pop = make_cycles_svm_surface_population_component(
+          auto pop = make_surface_population_component(
               config.scene, SurfaceBucketSpecialization{
                                 .active_shader_mask = spec.active_shader_mask,
                                 .entry_usage = spec.entry_usage,
@@ -643,7 +643,7 @@ void PathKernelPipeline::emit(
         if (prof != nullptr) {
           prof->enter(MegakernelStageProfileState::stage_bsdf_scatter);
         }
-        const auto scatter = commit_cycles_svm_surface_continuation(
+        const auto scatter = commit_surface_continuation(
             lighting, prepared_scatter, may_have_bssrdf);
         std::optional<SubsurfaceTransportPreparation> subsurface_preparation;
         if (may_have_bssrdf && _impl->subsurface_transport != nullptr) {
@@ -823,7 +823,7 @@ void PathKernelPipeline::emit(
               shading.populated_surface->native_surface_state();
           LUISA_ASSERT(native_state.has_value(),
                        "Expected native Cycles SVM surface state.");
-          const auto local_scatter = sample_cycles_svm_surface_continuation(
+          const auto local_scatter = sample_surface_continuation(
               lighting, *native_state, bucket_plan.buckets[b].may_have_bssrdf);
           shading.populated_surface.reset();
 
@@ -933,7 +933,7 @@ void PathKernelPipeline::emit(
                 shading.populated_surface->native_surface_state();
             LUISA_ASSERT(native_state.has_value(),
                          "Expected native Cycles SVM surface state.");
-            const auto prepared_scatter = sample_cycles_svm_surface_continuation(
+            const auto prepared_scatter = sample_surface_continuation(
                 lighting, *native_state, spec.may_have_bssrdf);
             shading.populated_surface.reset();
             emit_post_closure_tail(lighting, transport, prepared_scatter,

@@ -89,7 +89,7 @@ make_caustics_task_evaluator(const PathKernelConfig &config) noexcept {
   return {.scene = config.scene,
           .clamp_contribution = config.light_transport.clamp_light_contribution,
           .light_component_ratio = config.light_transport.light_component_ratio,
-          .light_emission = make_cycles_svm_light_emission_component(
+          .light_emission = make_light_emission_component(
               config.scene, config.camera.projection,
               config.reflective_caustics, config.refractive_caustics),
           .spectrum = config.spectrum,

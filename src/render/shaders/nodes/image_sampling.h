@@ -18,13 +18,13 @@ namespace psycles::render::shaders::detail {
 [[nodiscard]] constexpr std::uint32_t image_sampling_family(
     compiler::svm::ImageInterpolation interpolation) noexcept {
   return ::psycles::render::detail::
-      cycles_svm_image_sampling_family(interpolation);
+      encode_image_sampling_family(interpolation);
 }
 
 [[nodiscard]] constexpr std::uint32_t image_sampling_extension(
     compiler::svm::ImageExtension extension) noexcept {
   return ::psycles::render::detail::
-      cycles_svm_image_sampling_extension(extension);
+      encode_image_sampling_extension(extension);
 }
 
 [[nodiscard]] constexpr bool image_sampling_adapter_contract_holds() noexcept {
@@ -61,18 +61,18 @@ template<typename TextureHeap>
 }
 
 [[nodiscard]] inline luisa::compute::Float4
-expand_cycles_svm_image_channels(
+expand_image_channels(
     luisa::compute::Float4 sample,
     luisa::compute::Expr<std::uint32_t> sampler_bits) noexcept {
   namespace scene_detail = ::psycles::render::detail;
   const luisa::compute::UInt channel_mode =
-      (sampler_bits & scene_detail::cycles_svm_image_channel_mode_mask) >>
-      scene_detail::cycles_svm_image_channel_mode_shift;
+      (sampler_bits & scene_detail::image_channel_mode_mask) >>
+      scene_detail::image_channel_mode_shift;
   luisa::compute::Float4 expanded = sample;
-  $if(channel_mode == scene_detail::cycles_svm_image_channel_mode_gray_opaque) {
+  $if(channel_mode == scene_detail::image_channel_mode_gray_opaque) {
     expanded = luisa::compute::make_float4(sample.x, sample.x, sample.x, 1.0f);
   }
-  $elif(channel_mode == scene_detail::cycles_svm_image_channel_mode_gray_alpha) {
+  $elif(channel_mode == scene_detail::image_channel_mode_gray_alpha) {
     expanded =
         luisa::compute::make_float4(sample.x, sample.x, sample.x, sample.y);
   };
@@ -120,7 +120,7 @@ template<typename TextureHeap, typename ImageBindingBuffer>
       sample_uv.y = 1.0f - sample_uv.y;
       if (has_bicubic) {
         const luisa::compute::UInt interpolation =
-            binding.sampler & scene_detail::cycles_svm_image_interpolation_mask;
+            binding.sampler & scene_detail::image_interpolation_mask;
         $if(interpolation == 2u) {
           result = scene_detail::sample_cycles_texture_2d_bicubic(
               texture, sample_uv,
@@ -134,11 +134,11 @@ template<typename TextureHeap, typename ImageBindingBuffer>
         result = texture.sample(sample_uv);
       }
       if (has_compact_channel_images) {
-        result = expand_cycles_svm_image_channels(result, binding.sampler);
+        result = expand_image_channels(result, binding.sampler);
       }
     };
     if (has_load_failed) {
-      $if((binding.sampler & scene_detail::cycles_svm_image_load_failed_flag) == 0u) {
+      $if((binding.sampler & scene_detail::image_load_failed_flag) == 0u) {
         sample_valid();
       };
     } else {
@@ -171,16 +171,16 @@ template<typename TextureHeap, typename ImageBindingBuffer, typename MipDescBuff
       const auto duv_dx = luisa::compute::make_float2(uv.dx.x, -uv.dx.y);
       const auto duv_dy = luisa::compute::make_float2(uv.dy.x, -uv.dy.y);
       const luisa::compute::UInt interpolation =
-          binding.sampler & scene_detail::cycles_svm_image_interpolation_mask;
+          binding.sampler & scene_detail::image_interpolation_mask;
       result = scene_detail::sample_direct_texture_2d_isotropic(
           texture, sample_uv, duv_dx, duv_dy, mip_desc.x, mip_desc.y,
           mip_desc.z, interpolation);
       if (has_compact_channel_images) {
-        result = expand_cycles_svm_image_channels(result, binding.sampler);
+        result = expand_image_channels(result, binding.sampler);
       }
     };
     if (has_load_failed) {
-      $if((binding.sampler & scene_detail::cycles_svm_image_load_failed_flag) == 0u) {
+      $if((binding.sampler & scene_detail::image_load_failed_flag) == 0u) {
         sample_valid();
       };
     } else {

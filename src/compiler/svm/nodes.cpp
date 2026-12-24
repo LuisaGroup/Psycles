@@ -640,7 +640,7 @@ mix_type(const GraphNode *node) noexcept {
           cycles_clamp(color.z, 0.0f, 1.0f)};
 }
 
-[[nodiscard]] Vec3f cycles_svm_mix(NodeMix type, float t, Vec3f color1,
+[[nodiscard]] Vec3f fold_color_mix(NodeMix type, float t, Vec3f color1,
                                    Vec3f color2) noexcept {
   switch (type) {
   case NODE_MIX_BLEND:
@@ -687,10 +687,10 @@ mix_type(const GraphNode *node) noexcept {
   return {};
 }
 
-[[nodiscard]] Vec3f cycles_svm_mix_clamped_factor(NodeMix type, float t,
+[[nodiscard]] Vec3f fold_color_mix_clamped_factor(NodeMix type, float t,
                                                   Vec3f color1,
                                                   Vec3f color2) noexcept {
-  return cycles_svm_mix(type, cycles_clamp(t, 0.0f, 1.0f), color1, color2);
+  return fold_color_mix(type, cycles_clamp(t, 0.0f, 1.0f), color1, color2);
 }
 
 class UnsupportedNode final : public GraphNode {
@@ -1101,7 +1101,7 @@ public:
           literal<Vec3f>(input("Color2"), scene::SocketType::color);
       if (factor && color1 && color2) {
         folder.make_constant_clamp(
-            cycles_svm_mix_clamped_factor(*type, *factor, *color1, *color2),
+            fold_color_mix_clamped_factor(*type, *factor, *color1, *color2),
             *use_clamp);
       }
     } else {
@@ -1198,7 +1198,7 @@ public:
         const auto t = *use_clamp
                            ? cycles_clamp(*factor, 0.0f, 1.0f)
                            : *factor;
-        folder.make_constant_clamp(cycles_svm_mix(*type, t, *a, *b),
+        folder.make_constant_clamp(fold_color_mix(*type, t, *a, *b),
                                    *use_clamp_result);
       }
     } else {

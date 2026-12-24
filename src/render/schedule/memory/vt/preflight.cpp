@@ -267,7 +267,7 @@ struct PreflightSvmBytecode {
   result.table.shader_count = shader_count;
   result.table.entry_usage = src_table.entry_usage;
 
-  const auto domain_surface_mask = cycles_svm_domain_shader_mask(
+  const auto domain_surface_mask = domain_shader_mask(
       scene, PathShaderDomain::surface_only);
   const auto bg_shader = scene.cycles_background_shader_id;
   const std::uint32_t bg_idx =
@@ -444,11 +444,11 @@ struct VtPreflightCacheEntry {
         shaders::kernel_feature_node_bump_state);
 
   const auto surf_usage = preflight_svm.has_surface_vt
-                              ? cycles_svm_masked_entry_usage(
+                              ? masked_entry_usage(
                                     *scene, preflight_svm.surface_active_mask)
                               : abi::ShaderEntryUsage{};
   const auto bg_usage = preflight_svm.has_bg_vt
-                            ? cycles_svm_masked_entry_usage(
+                            ? masked_entry_usage(
                                   *scene, preflight_svm.bg_active_mask)
                             : abi::ShaderEntryUsage{};
   const std::size_t surface_stack_size = std::clamp<std::size_t>(
@@ -538,7 +538,7 @@ struct VtPreflightCacheEntry {
             PathShaderDomain::background,
             std::span<const std::uint8_t>{preflight_svm.bg_active_mask},
             false, nullptr, &bg_demand_weight};
-        auto bg_sd = setup_cycles_svm_background_shader_data(
+        auto bg_sd = setup_background_shader_data(
             *scene, ray->origin(), ray->direction(), ray_dD, 0.0f,
             svm_vis, BackgroundEvaluation::forward);
         bg_sd.lcg_state = step_lcg;
@@ -551,7 +551,7 @@ struct VtPreflightCacheEntry {
           const shaders::PathState bg_path_state{
               svm_vis, UInt(0u), bounce, transparent_steps, bounce,
               UInt(0u), UInt(0u), UInt(0u)};
-          translator.translate(with_cycles_svm_tuning(
+          translator.translate(with_shader_tuning(
               *scene,
               compiler::lowering::SvmTranslationRequest{
                   .kernel_globals = bg_kg,
@@ -586,7 +586,7 @@ struct VtPreflightCacheEntry {
               PathShaderDomain::surface_only,
               std::span<const std::uint8_t>{preflight_svm.surface_active_mask},
               false, nullptr, &demand_weight, nullptr, is_camera_step};
-          auto setup = setup_cycles_svm_ray_shader_data(
+          auto setup = setup_ray_shader_data(
               scene, surf_kg, ray, hit->inst, hit->prim, hit->bary,
               hit->committed_ray_t, ray_dP, ray_dD, 0.0f, step_lcg, parameters,
               nullptr, nullptr, nullptr);
@@ -600,7 +600,7 @@ struct VtPreflightCacheEntry {
               const shaders::PathState surf_path_state{
                   svm_vis, UInt(0u), bounce, transparent_steps, bounce,
                   UInt(0u), UInt(0u), UInt(0u)};
-              translator.translate(with_cycles_svm_tuning(
+              translator.translate(with_shader_tuning(
                   *scene,
                   compiler::lowering::SvmTranslationRequest{
                       .kernel_globals = surf_kg,

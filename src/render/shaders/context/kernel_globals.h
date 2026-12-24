@@ -23,19 +23,19 @@ enum class PathShaderDomain : std::uint8_t {
   background = 4u,
 };
 
-[[nodiscard]] bool cycles_svm_has_domain_metadata(
+[[nodiscard]] bool has_domain_metadata(
     const SceneData &scene) noexcept;
 
 [[nodiscard]] compiler::svm::ShaderEntryUsage
-cycles_svm_domain_entry_usage(const SceneData &scene,
+domain_entry_usage(const SceneData &scene,
                               PathShaderDomain domain) noexcept;
 
 [[nodiscard]] compiler::svm::ShaderEntryUsage
-cycles_svm_masked_entry_usage(const SceneData &scene,
+masked_entry_usage(const SceneData &scene,
                               std::span<const std::uint8_t> active_shader_mask) noexcept;
 
 [[nodiscard]] std::vector<std::uint8_t>
-cycles_svm_domain_shader_mask(const SceneData &scene,
+domain_shader_mask(const SceneData &scene,
                               PathShaderDomain domain) noexcept;
 
 // Host/JIT adapter from Psycles' uploaded scene resources to the exact
@@ -327,7 +327,7 @@ class SceneKernelGlobals final
 };
 
 [[nodiscard]] inline compiler::lowering::SvmTranslationRequest
-with_cycles_svm_tuning(const SceneData &scene,
+with_shader_tuning(const SceneData &scene,
                        compiler::lowering::SvmTranslationRequest request) noexcept {
   const auto &t = scene.tuning;
   request.structural_dedup = t.svm_structural_dedup;

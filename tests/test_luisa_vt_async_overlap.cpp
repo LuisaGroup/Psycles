@@ -808,7 +808,7 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
         handles.push_back(ImageBinding{
             .resource_id = res_id, .interpolation = interp, .extension = ext});
         gpu_bindings.push_back(
-            make_cycles_svm_image_binding(idx, interp, ext));
+            make_image_binding(idx, interp, ext));
       }
     }
   }
@@ -824,7 +824,7 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
   for (std::uint32_t i = 0u; i < num_bindings; ++i) {
     dummy_direct_heap.emplace_on_update(
         i, i < 12u ? dummy_b4 : dummy_f4,
-        cycles_svm_texture_sampler(handles[i].interpolation,
+        texture_sampler(handles[i].interpolation,
                                    handles[i].extension));
   }
   stream << dummy_b4.copy_from(d_b4.data())
@@ -1234,7 +1234,7 @@ void test_vt_cache_async_multichunk_aux_interleave_parity(Device &device,
       {.resource_id = 2u, .interpolation = ImageInterpolation::linear, .extension = ImageExtension::repeat}};
   std::vector<ImageBindingGpu> gpu_bindings;
   for (std::uint32_t i = 0u; i < 4u; ++i) {
-    gpu_bindings.push_back(make_cycles_svm_image_binding(
+    gpu_bindings.push_back(make_image_binding(
         i, handles[i].interpolation, handles[i].extension));
   }
 
@@ -1244,7 +1244,7 @@ void test_vt_cache_async_multichunk_aux_interleave_parity(Device &device,
   for (std::uint32_t i = 0u; i < 4u; ++i) {
     dummy_direct_heap.emplace_on_update(
         i, dummy_b4,
-        cycles_svm_texture_sampler(handles[i].interpolation, handles[i].extension));
+        texture_sampler(handles[i].interpolation, handles[i].extension));
   }
   stream << dummy_b4.copy_from(d_b4.data())
          << dummy_direct_heap.update() << synchronize();

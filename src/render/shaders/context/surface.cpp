@@ -654,11 +654,11 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
         const auto usage =
             bucket.entry_usage.has_value()
                 ? *bucket.entry_usage
-                : cycles_svm_domain_entry_usage(
+                : domain_entry_usage(
                       *_scene, PathShaderDomain::surface_only);
         const auto default_mask =
             bucket.active_shader_mask.empty()
-                ? cycles_svm_domain_shader_mask(
+                ? domain_shader_mask(
                       *_scene, PathShaderDomain::surface_only)
                 : std::vector<std::uint8_t>{};
         const auto active_mask =
@@ -671,7 +671,7 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
         shaders::detail::surface_shader_initialize_closures(
             *_closures, path_state.visibility, path_state.flag);
         compiler::lowering::translate_svm_nodes_assume_valid(
-            with_cycles_svm_tuning(
+            with_shader_tuning(
                 *_scene,
                 compiler::lowering::SvmTranslationRequest{
                     .kernel_globals = _kernel_globals,
@@ -959,7 +959,7 @@ class SceneSurfacePopulation final
 } // namespace
 
 std::shared_ptr<const SurfacePopulationComponent>
-make_cycles_svm_surface_population_component(
+make_surface_population_component(
     const std::shared_ptr<SceneData> &scene,
     SurfaceBucketSpecialization bucket) noexcept {
   return std::make_shared<SceneSurfacePopulation>(
@@ -968,7 +968,7 @@ make_cycles_svm_surface_population_component(
 
 SurfaceCallables make_surface_callables(
     const std::shared_ptr<SceneData> &scene) noexcept {
-  return {make_cycles_svm_surface_population_component(scene)};
+  return {make_surface_population_component(scene)};
 }
 
 } // namespace psycles::render::detail

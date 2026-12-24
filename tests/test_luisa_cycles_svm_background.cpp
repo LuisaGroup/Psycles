@@ -121,18 +121,18 @@ bool run(const char *program, const char *backend) {
       params.camera_transform = params.camera_inverse_transform = make_float4x4(1.0f);
       const SceneKernelGlobals kg{scene, params, scene->camera.projection, true, true};
       if (mode == 2u) {
-        const auto ray = cycles_svm_background_bake_ray(uv.x, uv.y, background_width, background_height);
+        const auto ray = background_bake_ray(uv.x, uv.y, background_width, background_height);
         origin = make_float3(0.0f); direction = ray.direction;
         differential = ray.differential; time = 0.5f;
       }
-      auto sd = setup_cycles_svm_background_shader_data(
+      auto sd = setup_background_shader_data(
           *scene, origin, direction, differential, time, state.visibility, evaluation);
       if (mode == 1u) {
         Var<DirectLightTaskCall> task;
         task.light_object = scene->cycles_background_object_index;
         task.ray_origin = origin; task.ray_direction = direction;
         task.ray_dD = differential; task.ray_time = time;
-        sd = setup_cycles_svm_light_shader_data(scene, kg, task, params).shader_data;
+        sd = setup_light_shader_data(scene, kg, task, params).shader_data;
       }
       out.write(i * 11u, make_float4(sd.P, sd.time));
       out.write(i * 11u + 1u, make_float4(sd.ray_P, sd.ray_length));
@@ -148,7 +148,7 @@ bool run(const char *program, const char *backend) {
       const shaders::TransformState transforms{identity, identity, identity, identity};
       shaders::EvaluationResult result;
       shaders::eval_nodes(kg, *scene->shader_runtime->word_buffer, abi::SHADER_TYPE_SURFACE,
-          0u, cycles_svm_background_feature_mask(evaluation),
+          0u, background_feature_mask(evaluation),
           scene->shader_runtime->compilation.table.node_types_used,
           transforms, sd, state, result, 4u);
       out.write(i * 11u + 8u, make_float4(sd.closure_emission_background, sd.flag.cast<float>()));

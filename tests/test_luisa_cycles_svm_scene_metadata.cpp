@@ -80,12 +80,12 @@ std::shared_ptr<SceneData> make_scene(Device &device,
   auto scene = std::make_shared<SceneData>();
   scene->device = Device{device.impl_shared()};
   std::string diagnostic;
-  scene->shader_runtime = build_cycles_svm_runtime(scene, snapshot, diagnostic);
+  scene->shader_runtime = build_shader_runtime(scene, snapshot, diagnostic);
   require(scene->shader_runtime != nullptr, diagnostic);
   scene->material_bindings.emplace(
-      emitter, make_cycles_svm_material_binding(*scene, emitter, 0u, 13u, 2u));
+      emitter, make_material_binding(*scene, emitter, 0u, 13u, 2u));
   scene->material_bindings.emplace(
-      dark, make_cycles_svm_material_binding(*scene, dark, 1u, 29u, 3u));
+      dark, make_material_binding(*scene, dark, 1u, 29u, 3u));
   return scene;
 }
 
@@ -139,7 +139,7 @@ void verify_metadata(Device &device) {
   require(!table.shader_metadata[6u].has_surface &&
               table.shader_metadata[6u].emission_estimate == Vec3f{},
           "an inert source hole acquired another shader's metadata");
-  const auto &metadata = cycles_svm_material_metadata(*scene, emitter);
+  const auto &metadata = material_metadata(*scene, emitter);
   require(metadata.has_surface && metadata.emission_is_constant &&
               !metadata.has_surface_spatial_varying &&
               metadata.emission_estimate == Vec3f{1.0f, 2.0f, 4.0f},
@@ -194,7 +194,7 @@ void verify_metadata(Device &device) {
         ((flags & material_flag_has_transparent_shadow) != 0u) == enabled &&
             ((flags & material_flag_use_bump_map_correction) != 0u) ==
                 enabled &&
-            cycles_svm_material_metadata(*scene, emitter)
+            material_metadata(*scene, emitter)
                 .has_surface_transparent,
         "native shadow policy changed the underlying transparent closure fact");
   }
@@ -227,7 +227,7 @@ void verify_metadata(Device &device) {
   camera.set_root(ShaderDomain::surface, OutputRef{emission, "Closure"});
   snapshot.materials.at(emitter).shader = std::move(camera);
   scene = make_scene(device, snapshot);
-  const auto &dynamic = cycles_svm_material_metadata(*scene, emitter);
+  const auto &dynamic = material_metadata(*scene, emitter);
   require(dynamic.has_surface && dynamic.has_surface_spatial_varying &&
               !dynamic.emission_is_constant &&
               dynamic.emission_estimate == Vec3f{0.25f, 0.5f, 1.0f},

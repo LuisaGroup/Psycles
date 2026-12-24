@@ -49,7 +49,7 @@ bool run(const char *program, const char *backend) {
         parameters.camera_transform = parameters.camera_inverse_transform = make_float4x4(1.0f);
         const VolumeMajorantGrid grid{make_float3(-1, 2, 3), make_float3(4, 6, 8),
                                      make_float4x4(1.0f), 128u};
-        const auto value = evaluate_cycles_svm_volume_density_cell(scene, parameters, entry, grid, v.y);
+        const auto value = evaluate_volume_density_cell(scene, parameters, entry, grid, v.y);
         out.write(i, make_float2(value.minimum, value.maximum));
     };
     auto shader = device.compile(kernel, ShaderOption{.enable_cache = false, .enable_fast_math = true});

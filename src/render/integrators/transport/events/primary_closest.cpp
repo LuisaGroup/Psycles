@@ -25,7 +25,7 @@ PrimaryProgram::PrimaryProgram(const PathKernelConfig &config, PrimaryOptions op
       .may_have_emission = options.may_have_emission,
       .may_have_holdout = options.may_have_holdout};
   if (config.surfaces.population) {
-    shading.population = make_cycles_svm_surface_population_component(config.scene);
+    shading.population = make_surface_population_component(config.scene);
   }
   _shading = make_surface_shading_stage(std::move(shading));
 }

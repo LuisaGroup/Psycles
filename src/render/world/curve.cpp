@@ -470,7 +470,7 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
 
     static_cast<void>(attribute_residency);
     static_cast<void>(next_attribute_slot);
-    const bool share_cycles_svm_curve_keys = (data->shader_runtime != nullptr);
+    const bool share_curve_keys = (data->shader_runtime != nullptr);
     const auto resource_index =
         static_cast<std::uint32_t>(data->curve_geometries.size());
     auto &resource = data->curve_geometries.emplace_back();
@@ -478,7 +478,7 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
         data->device.create_buffer<luisa::compute::AABB>(upload.bounds.size());
     resource.segments =
         data->device.create_buffer<CurveSegmentGpu>(upload.segments.size());
-    if (!share_cycles_svm_curve_keys) {
+    if (!share_curve_keys) {
       resource.keys =
           data->device.create_buffer<luisa::float4>(upload.keys.size());
     }
@@ -493,7 +493,7 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
         resource.bounds, static_scene_accel_option());
 
     data->heap.emplace_on_update(bindless_base, resource.segments);
-    if (!share_cycles_svm_curve_keys) {
+    if (!share_curve_keys) {
       data->heap.emplace_on_update(bindless_base + 1u, resource.keys);
     }
     data->heap.emplace_on_update(bindless_base + 4u, resource.material_slots);
@@ -506,7 +506,7 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
     const auto submit_begin = Clock::now();
     *batch_stream << resource.bounds.copy_from(luisa::span{upload.bounds})
                   << resource.segments.copy_from(luisa::span{upload.segments});
-    if (!share_cycles_svm_curve_keys) {
+    if (!share_curve_keys) {
       *batch_stream << resource.keys.copy_from(luisa::span{upload.keys});
     }
     if (!upload.orientation.empty()) {
@@ -529,7 +529,7 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
             sizeof(luisa::compute::AABB) +
         static_cast<std::uint64_t>(upload.segments.size()) *
             sizeof(CurveSegmentGpu) +
-        (share_cycles_svm_curve_keys
+        (share_curve_keys
              ? 0ull
              : static_cast<std::uint64_t>(upload.keys.size()) *
                    sizeof(luisa::float4)) +

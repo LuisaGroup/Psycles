@@ -278,7 +278,7 @@ collect_reachable_surface_materials(
     return build_scene_material_reachability(scene).surface_materials;
 }
 
-std::set<scene::MaterialId> collect_cycles_svm_shader_materials(
+std::set<scene::MaterialId> collect_shader_materials(
     const scene::SceneSnapshot &scene) {
     std::set<scene::MaterialId> result;
     for (const auto &[geometry_id, geometry] : scene.geometries) {

@@ -736,7 +736,7 @@ constexpr std::uint32_t kBackgroundImportanceMapHeight = 2u;
 // in `Gabor.Value`. (`Intensity` = |phasor| / norm cancels most of that
 // difference at these sample points, so the probe uses |Value| instead.)
 //
-// `setup_cycles_svm_background_shader_data` binds Geometry.Incoming to the
+// `setup_background_shader_data` binds Geometry.Incoming to the
 // negated equirectangular background ray direction produced by
 // `lights::background::equirectangular_to_direction`, which itself goes
 // through `psycles::platform::fast_math::sine_cosine_turns(u)`.

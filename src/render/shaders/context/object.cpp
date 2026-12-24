@@ -330,7 +330,7 @@ bool ObjectSceneImage::has_shadow_terminator_shading_offset() const noexcept {
   return false;
 }
 
-ObjectSceneImage build_cycles_svm_object_scene_image(
+ObjectSceneImage build_object_scene_image(
     const scene::SceneSnapshot &snapshot,
     const ObjectIdentityPlan &object_identities,
     const ParticleTableImage &particles,
@@ -566,7 +566,7 @@ ObjectSceneImage build_cycles_svm_object_scene_image(
       }
       geometry =
           geometry_record(*attributes, curve->second.keys.size(), 0u,
-                          cycles_svm_curve_primitive_type(curve->second.shape),
+                          curve_primitive_type(curve->second.shape),
                           false, false, geometry_volumes.at(instance.geometry));
       bounds = instance_bounds(instance, curve->second.keys.size(),
                                [&] { return curve_bounds(curve->second); });

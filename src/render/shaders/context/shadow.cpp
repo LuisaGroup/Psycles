@@ -18,7 +18,7 @@ namespace psycles::render::detail {
 using namespace luisa::compute;
 namespace abi = compiler::svm;
 
-ShadowShaderData setup_cycles_svm_ray_shader_data(
+ShadowShaderData setup_ray_shader_data(
     const std::shared_ptr<SceneData> &scene, const shaders::KernelGlobals &kg,
     const Var<luisa::compute::Ray> &ray,
     Expr<unsigned> instance_id, Expr<unsigned> primitive_id,
@@ -136,10 +136,10 @@ ShadowShaderData setup_cycles_svm_ray_shader_data(
     if (out_vertices != nullptr) {
       *out_vertices = vertices;
     }
-    cycles_svm_triangle_shader_setup(kg, transforms, vertices, sd, out_normals);
+    setup_triangle_shader_data(kg, transforms, vertices, sd, out_normals);
   };
   const auto curve_setup = [&] {
-    cycles_svm_curve_shader_setup(scene, kg, transforms, instance, primitive_id, ray, sd);
+    setup_curve_shader_data(scene, kg, transforms, instance, primitive_id, ray, sd);
   };
   if (scene->curve_geometries.empty()) {
     triangle_setup();
@@ -152,20 +152,20 @@ ShadowShaderData setup_cycles_svm_ray_shader_data(
   sd.flag = (*scene->shader_runtime->kernel_shader_buffer)
                 ->read(sd.shader & shaders::shader_mask)
                 .flags.cast<unsigned>();
-  cycles_svm_shader_setup_backfacing(sd);
+  set_shader_backfacing(sd);
   sd.dP = ray_dP + distance * ray_dD;
   sd.dI = ray_dD;
-  cycles_svm_shader_setup_dudv(sd);
+  set_shader_uv_differentials(sd);
   return {std::move(sd), std::move(transforms)};
 }
 
-ShadowShaderData setup_cycles_svm_shadow_shader_data(
+ShadowShaderData setup_shadow_shader_data(
     const std::shared_ptr<SceneData> &scene, const shaders::KernelGlobals &kg,
     const Var<luisa::compute::Ray> &ray,
     const Var<ShadowIntersectionCall> &intersection, Expr<float> ray_dP,
     Expr<float> ray_dD, const Var<ShadowShaderContextCall> &context,
     const Var<RenderKernelParameters> &parameters) noexcept {
-  return setup_cycles_svm_ray_shader_data(
+  return setup_ray_shader_data(
       scene, kg, ray, intersection.instance, intersection.primitive,
       intersection.barycentric, intersection.distance, ray_dP, ray_dD,
       context.ray_time,
@@ -174,7 +174,7 @@ ShadowShaderData setup_cycles_svm_shadow_shader_data(
       parameters);
 }
 
-EvaluateShadowSurfaceCallable make_cycles_svm_shadow_surface_callable(
+EvaluateShadowSurfaceCallable make_shadow_surface_callable(
     const std::shared_ptr<SceneData> &scene,
     bool enable_vt) noexcept {
   LUISA_ASSERT(
@@ -197,7 +197,7 @@ EvaluateShadowSurfaceCallable make_cycles_svm_shadow_surface_callable(
           scene, parameters, scene->camera.projection, true, true,
           PathShaderDomain::shadow_surface, {}, false,
           enable_vt ? &surface.vt_miss_page : nullptr};
-      auto setup = setup_cycles_svm_shadow_shader_data(
+      auto setup = setup_shadow_shader_data(
           scene, kg, ray, intersection, ray_dP, ray_dD, context, parameters);
       auto &sd = setup.shader_data;
       surface.object = sd.object;
@@ -213,7 +213,7 @@ EvaluateShadowSurfaceCallable make_cycles_svm_shadow_surface_callable(
                                        ->read(sd.shader & shaders::shader_mask);
       }
       const Bool eval_shadow_svm =
-          cycles_svm_has_domain_metadata(*scene)
+          has_domain_metadata(*scene)
               ? (!volume_only &
                  ((sd.flag &
                    static_cast<unsigned>(abi::SD_HAS_TRANSPARENT_SHADOW |
@@ -227,12 +227,12 @@ EvaluateShadowSurfaceCallable make_cycles_svm_shadow_surface_callable(
             context.path.transmission_depth,
             (scene->shader_runtime->kernel_features & shaders::kernel_feature_node_portal)
                 ? UInt{context.path.portal_depth} : UInt{0u}};
-        const auto usage = cycles_svm_domain_entry_usage(
+        const auto usage = domain_entry_usage(
             *scene, PathShaderDomain::shadow_surface);
-        const auto active_mask = cycles_svm_domain_shader_mask(
+        const auto active_mask = domain_shader_mask(
             *scene, PathShaderDomain::shadow_surface);
         compiler::lowering::translate_svm_nodes_assume_valid(
-            with_cycles_svm_tuning(
+            with_shader_tuning(
                 *scene,
                 compiler::lowering::SvmTranslationRequest{
                     .kernel_globals = kg,

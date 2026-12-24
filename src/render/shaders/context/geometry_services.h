@@ -18,7 +18,7 @@ struct InstanceIntersectionPlan;
 // domain determines geometry order, shader request vectors are merged with
 // Cycles' first-insertion-wins set algebra, and all typed arrays are committed
 // only if every interval and source relation is valid.
-[[nodiscard]] GeometrySceneImage build_cycles_svm_geometry_scene_image(
+[[nodiscard]] GeometrySceneImage build_geometry_scene_image(
     const scene::SceneSnapshot &snapshot,
     const compiler::svm::CompiledShaderTable &compilation,
     const std::map<scene::MaterialId, std::uint32_t>

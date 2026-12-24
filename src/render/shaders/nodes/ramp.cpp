@@ -31,7 +31,7 @@ namespace {
                              words.read(idx + 2u).bitcast<float>(),
                              words.read(idx + 3u).bitcast<float>());
         }};
-        result.set_name("cycles_svm_rgb_ramp_nearest");
+        result.set_name("node_rgb_ramp_nearest");
         return result;
       });
       return nearest_callable(cursor.words_buffer(),
@@ -56,7 +56,7 @@ namespace {
         const Float4 c1 = read_rgba(min(element + 1u, last));
         return (1.0f - t) * c0 + t * c1;
       }};
-      result.set_name("cycles_svm_rgb_ramp_linear");
+      result.set_name("node_rgb_ramp_linear");
       return result;
     });
     return linear_callable(cursor.words_buffer(), cursor.current_word_offset(),
@@ -82,7 +82,7 @@ namespace {
           const Float4 c1 = read_rgba(min(element + 1u, last));
           return (1.0f - t) * c0 + t * c1;
         }};
-    result.set_name("cycles_svm_rgb_ramp_lookup");
+    result.set_name("node_rgb_ramp_lookup");
     return result;
   });
   return callable(cursor.words_buffer(), cursor.current_word_offset(), factor,
@@ -108,7 +108,7 @@ namespace {
                   .bitcast<float>();
           return (1.0f - t) * c0 + t * c1;
         }};
-    result.set_name("cycles_svm_curve_channel_clamped");
+    result.set_name("node_curve_channel_clamped");
     return result;
   });
   return callable(cursor.words_buffer(), cursor.current_word_offset(), factor,
@@ -154,7 +154,7 @@ namespace {
           };
           return out;
         }};
-    result.set_name("cycles_svm_curve_channel_extrap");
+    result.set_name("node_curve_channel_extrap");
     return result;
   });
   return callable(cursor.words_buffer(), cursor.current_word_offset(), factor,
@@ -181,7 +181,7 @@ float_ramp_lookup_extrapolated(Cursor &cursor, Expr<float> factor,
             words.read(base_offset + min(element + 1u, last)).bitcast<float>();
         return (1.0f - t) * c0 + t * c1;
       }};
-      result.set_name("cycles_svm_float_ramp_clamped");
+      result.set_name("node_float_ramp_clamped");
       return result;
     });
     return clamped_callable(cursor.words_buffer(), cursor.current_word_offset(),
@@ -217,7 +217,7 @@ float_ramp_lookup_extrapolated(Cursor &cursor, Expr<float> factor,
           };
           return out;
         }};
-    result.set_name("cycles_svm_float_ramp_extrap");
+    result.set_name("node_float_ramp_extrap");
     return result;
   });
   return callable(cursor.words_buffer(), cursor.current_word_offset(), factor,

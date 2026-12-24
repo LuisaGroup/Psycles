@@ -234,7 +234,7 @@ void run_fixture(
                     .resolution =
                         volume_majorant_grid_resolution};
                 const auto value =
-                    evaluate_cycles_svm_volume_density_cell(
+                    evaluate_volume_density_cell(
                         scene, parameters, entry, grid, cell_table.read(index));
                 extrema_output.write(
                     index,

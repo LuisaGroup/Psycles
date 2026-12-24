@@ -999,7 +999,7 @@ PathSampleContext::analytic_light_constant_shader(
     Var<LightGpu> light) const noexcept {
     Float3 result = make_float3(1.0f);
     $if(light.surface_tag != ~std::uint32_t{0u}) {
-        const auto constant = cycles_svm_constant_emission(
+        const auto constant = lookup_constant_emission(
             *invocation.config.scene, light.cycles_shader_id, result);
         assume(constant);
     };
@@ -1019,7 +1019,7 @@ PathSampleContext::analytic_light_shader(Var<LightGpu> light,
         const shaders::PathState state{
             0u, shaders::path_ray_emission, path_depth, transparent_depth,
             diffuse_depth, glossy_depth, transmission_depth, portal_depth};
-        result = evaluate_cycles_svm_lamp_emission(
+        result = evaluate_lamp_emission(
             invocation.config.scene, invocation.parameters,
             light.cycles_shader_id, light.cycles_object_index, light_index,
             light_position, light_normal, incoming, light_uv, light_distance,
@@ -1038,7 +1038,7 @@ PathSampleContext::analytic_light_constant_shader_spectrum(
     const auto swl = effective_wavelengths();
     Float3 result = make_float3(1.0f);
     $if(light.surface_tag != ~std::uint32_t{0u}) {
-        const auto constant = cycles_svm_constant_emission(
+        const auto constant = lookup_constant_emission(
             *invocation.config.scene, light.cycles_shader_id, result);
         assume(constant);
     };
@@ -1064,7 +1064,7 @@ PathSampleContext::analytic_light_shader_spectrum(
         const shaders::PathState state{
             0u, shaders::path_ray_emission, path_depth, transparent_depth,
             diffuse_depth, glossy_depth, transmission_depth, portal_depth};
-        result = evaluate_cycles_svm_lamp_emission_spectral(
+        result = evaluate_lamp_emission_spectral(
             invocation.config.scene, invocation.parameters,
             light.cycles_shader_id, light.cycles_object_index, light_index,
             light_position, light_normal, incoming, light_uv, light_distance,

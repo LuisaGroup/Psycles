@@ -14,7 +14,7 @@ struct InstanceIntersectionPlan;
 // geometry transaction that produced `geometry_image`. Every positional input
 // is accompanied by a scene identity map; no resource or source-object ordinal
 // is inferred from container order.
-[[nodiscard]] ObjectSceneImage build_cycles_svm_object_scene_image(
+[[nodiscard]] ObjectSceneImage build_object_scene_image(
     const scene::SceneSnapshot &snapshot,
     const compiler::svm::ObjectIdentityPlan &object_identities,
     const compiler::svm::ParticleTableImage &particles,

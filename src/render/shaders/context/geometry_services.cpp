@@ -1249,7 +1249,7 @@ template <typename Geometry>
 
 } // namespace
 
-GeometrySceneImage build_cycles_svm_geometry_scene_image(
+GeometrySceneImage build_geometry_scene_image(
     const scene::SceneSnapshot &snapshot,
     const CompiledShaderTable &compilation,
     const std::map<scene::MaterialId, std::uint32_t>
@@ -1827,7 +1827,7 @@ GeometrySceneImage build_cycles_svm_geometry_scene_image(
           .first_key = static_cast<std::int32_t>(first),
           .num_keys = static_cast<std::int32_t>(end - first),
           .type =
-              cycles_svm_curve_primitive_type(geometry.shape)};
+              curve_primitive_type(geometry.shape)};
     }
   }
   if (const auto *trace = std::getenv("PSYCLES_VRAM_TRACE");

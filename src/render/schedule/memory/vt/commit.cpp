@@ -1336,8 +1336,8 @@ DirectPtexStore::Impl::Impl(
     const auto &b = svm_image_bindings[i];
     auto &desc = _descs[i];
     desc.direct_texture_slot = b.texture_slot;
-    const auto interp = b.sampler & cycles_svm_image_interpolation_mask;
-    const bool is_ptex = (b.sampler & cycles_svm_image_ptex_flag) != 0u;
+    const auto interp = b.sampler & image_interpolation_mask;
+    const bool is_ptex = (b.sampler & image_ptex_flag) != 0u;
     if (h.nishita || !is_ptex) {
       continue;
     }

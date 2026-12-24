@@ -22,7 +22,7 @@ struct SurfaceBucketSpecialization {
 // 5.2.1 DeviceScene image. The component evaluates one native SVM word stream
 // into one retained ShaderData closure pool per path hit.
 [[nodiscard]] std::shared_ptr<const SurfacePopulationComponent>
-make_cycles_svm_surface_population_component(
+make_surface_population_component(
     const std::shared_ptr<SceneData> &scene,
     SurfaceBucketSpecialization bucket = {}) noexcept;
 

@@ -220,7 +220,7 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
   }
   runtime.particle_records.reserve(runtime.particles.particles.size());
   for (const auto &particle : runtime.particles.particles) {
-    runtime.particle_records.emplace_back(make_cycles_svm_particle(particle));
+    runtime.particle_records.emplace_back(make_particle(particle));
   }
   return true;
 }
@@ -311,13 +311,13 @@ void ObjectRuntime::update_objects(Stream &stream) noexcept {
 }
 
 const compiler::svm::ShaderCompileMetadata &
-cycles_svm_material_metadata(const SceneData &scene,
+material_metadata(const SceneData &scene,
                              scene::MaterialId material) {
   const auto index = material_shader_index(scene, material);
   return scene.shader_runtime->compilation.shader_metadata.at(index);
 }
 
-MaterialBinding make_cycles_svm_material_binding(
+MaterialBinding make_material_binding(
     const SceneData &scene, scene::MaterialId material,
     std::uint32_t surface_tag, std::uint32_t parameter_block,
     std::uint32_t material_identity) {
@@ -355,7 +355,7 @@ MaterialBinding make_cycles_svm_material_binding(
 }
 
 std::unique_ptr<ShaderRuntime>
-build_cycles_svm_runtime(const std::shared_ptr<SceneData> &scene,
+build_shader_runtime(const std::shared_ptr<SceneData> &scene,
                          const scene::SceneSnapshot &snapshot,
                          std::string &diagnostic,
                          bool enable_texture_derivatives) {
@@ -369,7 +369,7 @@ build_cycles_svm_runtime(const std::shared_ptr<SceneData> &scene,
   }
 
   const auto shader_materials =
-      collect_cycles_svm_shader_materials(snapshot);
+      collect_shader_materials(snapshot);
   // The native compiler consumes the current validated source graph, not a
   // SurfaceProgram or a retained legacy material cache. Requiring legacy
   // lowering here both narrows Cycles' node domain (for example NODE_CAMERA)
@@ -525,7 +525,7 @@ build_cycles_svm_runtime(const std::shared_ptr<SceneData> &scene,
       runtime->nishita_images.emplace_back(
           NishitaImageRuntime{.parameters = *binding.nishita,
                                       .texture_slot = texture_slot});
-      runtime->image_bindings.emplace_back(make_cycles_svm_image_binding(
+      runtime->image_bindings.emplace_back(make_image_binding(
           texture_slot, binding.interpolation, binding.extension));
       continue;
     }
@@ -539,7 +539,7 @@ build_cycles_svm_runtime(const std::shared_ptr<SceneData> &scene,
     const bool is_tile = tile != runtime->udim.physical.end();
     if (!is_tile && !snapshot.images.contains(image_id)) {
       if (binding.resource_id == 0u) {
-        runtime->image_bindings.emplace_back(make_cycles_svm_image_binding(
+        runtime->image_bindings.emplace_back(make_image_binding(
             texture_slot, binding.interpolation, binding.extension, true));
         continue;
       }
@@ -548,7 +548,7 @@ build_cycles_svm_runtime(const std::shared_ptr<SceneData> &scene,
                    std::to_string(binding.resource_id);
       return nullptr;
     }
-    runtime->image_bindings.emplace_back(make_cycles_svm_image_binding(
+    runtime->image_bindings.emplace_back(make_image_binding(
         texture_slot, binding.interpolation, binding.extension,
         is_tile ? tile->second.image.load_failed : snapshot.images.at(image_id).load_failed));
   }
@@ -599,7 +599,7 @@ build_cycles_svm_runtime(const std::shared_ptr<SceneData> &scene,
   return runtime;
 }
 
-void upload_cycles_svm_runtime(Stream &stream,
+void upload_shader_runtime(Stream &stream,
                                ShaderRuntime &runtime) noexcept {
   if (runtime.word_buffer) {
     stream << runtime.word_buffer->copy_from(
@@ -633,7 +633,7 @@ void upload_cycles_svm_runtime(Stream &stream,
   }
 }
 
-bool finalize_cycles_svm_scene_runtime(
+bool finalize_shader_scene(
     const std::shared_ptr<SceneData> &scene,
     const scene::SceneSnapshot &snapshot,
     std::span<const InstanceIntersectionPlan> intersection_plans,
@@ -656,7 +656,7 @@ bool finalize_cycles_svm_scene_runtime(
     return false;
   }
 
-  auto geometry_image = build_cycles_svm_geometry_scene_image(
+  auto geometry_image = build_geometry_scene_image(
       snapshot, runtime.compilation, runtime.material_shader_indices,
       runtime.object_identities, intersection_plans, mesh_uploads,
       resource_geometry_indices, triangle_primitive_offsets,
@@ -672,7 +672,7 @@ bool finalize_cycles_svm_scene_runtime(
     diagnostic = "Dense vertex indices overlap the indexed vertex range";
     return false;
   }
-  auto object_image = build_cycles_svm_object_scene_image(
+  auto object_image = build_object_scene_image(
       snapshot, runtime.object_identities, runtime.particles, geometry_image,
       intersection_plans, mesh_uploads, resource_geometry_indices);
   if (!object_image.valid) {
@@ -1136,7 +1136,7 @@ bool finalize_cycles_svm_scene_runtime(
   return true;
 }
 
-void upload_cycles_svm_scene_runtime(Stream &stream,
+void upload_shader_scene(Stream &stream,
                                      ShaderRuntime &runtime) noexcept {
   if (!runtime.geometry || !runtime.objects) {
     return;
@@ -1204,7 +1204,7 @@ void upload_cycles_svm_scene_runtime(Stream &stream,
   }
 }
 
-void reset_cycles_svm_scene_runtime(ShaderRuntime &runtime) noexcept {
+void reset_shader_scene(ShaderRuntime &runtime) noexcept {
   runtime.geometry.reset();
   runtime.objects.reset();
 }

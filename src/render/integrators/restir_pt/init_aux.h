@@ -69,14 +69,14 @@ inline void restir_compile_init_aux_kernels(
       const UInt sid = dispatch_x();
       $if(sid < shader_count) {
         Float3 c_em = make_float3(0.0f);
-        const Bool is_const = cycles_svm_constant_emission(*scene, sid, c_em);
+        const Bool is_const = lookup_constant_emission(*scene, sid, c_em);
         $if(is_const) {
           shader_const_em.write(sid, make_float4(max(c_em, make_float3(0.0f)), 1.0f));
         }
         $else {
           const shaders::PathState lp_state{
               0u, shaders::path_ray_emission, 1u, 0u, 0u, 0u, 0u, 0u};
-          const Float3 em = max(evaluate_cycles_svm_lamp_emission(
+          const Float3 em = max(evaluate_lamp_emission(
                                     scene, params, sid, shaders::object_none,
                                     shaders::primitive_none,
                                     make_float3(0.0f), make_float3(0.0f, 1.0f, 0.0f),

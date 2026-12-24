@@ -72,7 +72,7 @@ bool upload_scene_lights(SceneUploadBuildState &state,
     bool world_is_spatially_varying = false;
     if (snapshot.world_shader) {
         world_is_spatially_varying =
-            cycles_svm_material_metadata(*data, *snapshot.world_shader)
+            material_metadata(*data, *snapshot.world_shader)
                 .has_surface_spatial_varying;
     }
     // Cycles LightManager::test_enabled_lights enables the background when a

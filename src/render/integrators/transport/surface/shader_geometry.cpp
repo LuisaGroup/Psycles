@@ -42,7 +42,7 @@ public:
     // Surface SVM initializes its own per-path LCG state immediately before
     // material evaluation. Ray time belongs to the common geometric state.
     Var<InstanceGpu> instance;
-    auto setup = setup_cycles_svm_ray_shader_data(
+    auto setup = setup_ray_shader_data(
         scene, kg, ray, hit->inst, hit->prim, hit->bary,
         hit->committed_ray_t, ray_dP, ray_dD, ray_time, 0u, parameters,
         &instance,

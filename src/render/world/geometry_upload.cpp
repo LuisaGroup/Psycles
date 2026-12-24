@@ -888,8 +888,8 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         data->triangle_self_map = std::move(map);
     }
 
-    std::string cycles_svm_geometry_diagnostic;
-    if (!finalize_cycles_svm_scene_runtime(
+    std::string geometry_diagnostic;
+    if (!finalize_shader_scene(
             data,
             snapshot,
             state.cycles_instance_intersection_plan,
@@ -897,15 +897,15 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
             state.geometry_indices,
             state.cycles_primitive_offsets,
             state.curve_upload.cycles_curve_offsets,
-            cycles_svm_geometry_diagnostic)) {
-        diagnose(state.diagnostics, std::move(cycles_svm_geometry_diagnostic));
+            geometry_diagnostic)) {
+        diagnose(state.diagnostics, std::move(geometry_diagnostic));
         return false;
     }
     trace_vram(data->device, "svm_buffers_created", state.stream ? &(*state.stream) : nullptr);
     if (data->triangle_self_map) {
         *state.stream << data->triangle_self_map->deltas.copy_from(alias_words.data());
     }
-    upload_cycles_svm_scene_runtime(*state.stream, *data->shader_runtime);
+    upload_shader_scene(*state.stream, *data->shader_runtime);
     reset_upload_stream();
     trace_vram(data->device, "svm_scene_uploaded", nullptr);
     data->has_dispersive_materials =

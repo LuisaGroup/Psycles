@@ -1006,7 +1006,7 @@ class PathVolumeDirectLightingComponent final
                 std::move(providers),
                 result, event, std::move(segment_position),
                 std::move(segment_direction),
-                make_cycles_svm_light_emission_component(
+                make_light_emission_component(
                     _config.scene, _config.camera.projection,
                     _config.reflective_caustics, _config.refractive_caustics));
     }

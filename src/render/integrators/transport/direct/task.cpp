@@ -451,7 +451,7 @@ make_direct_light_task_evaluator(const PathKernelConfig &config,
               config.light_transport.light_sample_roulette_weight,
           .clamp_contribution = config.light_transport.clamp_light_contribution,
           .light_emission = include_light_emission
-                                ? make_cycles_svm_light_emission_component(
+                                ? make_light_emission_component(
                                       config.scene, config.camera.projection,
                                       config.reflective_caustics,
                                       config.refractive_caustics)

@@ -662,14 +662,14 @@ void test_vt_cache_bc_end_to_end(Device &device, Stream &stream) {
       handles.push_back(ImageBinding{.resource_id = 1u,
                                      .interpolation = interp,
                                      .extension = ext});
-      gpu_bindings.push_back(make_cycles_svm_image_binding(idx, interp, ext));
+      gpu_bindings.push_back(make_image_binding(idx, interp, ext));
     }
   }
   // Binding 12 = FLOAT4 texture.
   handles.push_back(ImageBinding{.resource_id = 2u,
                                  .interpolation = ImageInterpolation::linear,
                                  .extension = ImageExtension::repeat});
-  gpu_bindings.push_back(make_cycles_svm_image_binding(
+  gpu_bindings.push_back(make_image_binding(
       12u, ImageInterpolation::linear, ImageExtension::repeat));
 
   std::vector<luisa::float2> uvs;
@@ -847,7 +847,7 @@ void test_vt_cache_bc_end_to_end(Device &device, Stream &stream) {
       big_handles.push_back(ImageBinding{.resource_id = 100u + img,
                                          .interpolation = ImageInterpolation::linear,
                                          .extension = ImageExtension::repeat});
-      big_bindings.push_back(make_cycles_svm_image_binding(
+      big_bindings.push_back(make_image_binding(
           img, ImageInterpolation::linear, ImageExtension::repeat));
     }
 
@@ -1361,7 +1361,7 @@ void test_vt_cache_auto_multi_pool(Device &device, Stream &stream) {
       {.resource_id = 7u, .interpolation = ImageInterpolation::linear, .extension = ImageExtension::repeat}};
   std::vector<ImageBindingGpu> bindings;
   for (std::uint32_t i = 0u; i < handles.size(); ++i) {
-    bindings.push_back(make_cycles_svm_image_binding(
+    bindings.push_back(make_image_binding(
         i, handles[i].interpolation, handles[i].extension));
   }
 

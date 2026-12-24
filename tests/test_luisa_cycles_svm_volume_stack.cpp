@@ -147,7 +147,7 @@ bool run(const char *program, const char *backend) {
         stack.initialize_background(entry, entry.valid);
       }
       shaders::ClosurePool closures{capacity};
-      auto sd = setup_cycles_svm_volume_shader_data(
+      auto sd = setup_volume_shader_data(
           make_float3(1.0f, -2.0f, 3.0f), make_float3(0.0f, 0.0f, 1.0f),
           0.25f, 0.375f, shaders::object_none, &closures);
       const auto put = [&](unsigned field, Float value) { out.write(i * float_count + field, value); };
@@ -164,9 +164,9 @@ bool run(const char *program, const char *backend) {
       sd.closure_emission_background = make_float3(-7.0f);
       Var<RenderKernelParameters> params;
       params.camera_transform = params.camera_inverse_transform = make_float4x4(1.0f);
-      $if(mode == 2u) { evaluate_cycles_svm_volume_stack(scene, params, stack, sd, state, true); }
-      $else { evaluate_cycles_svm_volume_stack(scene, params, stack, sd, state, false); };
-      const auto coefficients = cycles_svm_volume_coefficients(sd);
+      $if(mode == 2u) { evaluate_volume_stack(scene, params, stack, sd, state, true); }
+      $else { evaluate_volume_stack(scene, params, stack, sd, state, false); };
+      const auto coefficients = extract_volume_coefficients(sd);
       put3(32, coefficients.sigma_t); put3(35, coefficients.sigma_s); put3(38, coefficients.emission);
       VolumePhaseSet phases{8u};
       phases.copy_from(closures);

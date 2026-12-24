@@ -186,7 +186,7 @@ bool production_lamp(Device &device, Stream &stream) {
     parameters.camera_transform = parameters.camera_inverse_transform =
         make_float4x4(1.0f);
     const shaders::PathState state{0u, shaders::path_ray_emission};
-    const auto emission = backend::evaluate_cycles_svm_lamp_emission(
+    const auto emission = backend::evaluate_lamp_emission(
         scene, parameters, i, 0u, 0u, make_float3(0.0f),
         make_float3(0.0f, 0.0f, 1.0f),
         make_float3(sqrt(1.0f - c * c), 0.0f, c),

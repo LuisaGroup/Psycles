@@ -106,7 +106,7 @@ int main(int argc, char **argv) {
       require(runtime.image_bindings[i].texture_slot > source_image.value &&
                   descriptors.insert(runtime.image_bindings[i].texture_slot).second,
               "native sampler descriptor aliases another sampler or the legacy slot");
-      require(runtime.image_bindings[i].sampler == cycles_svm_image_sampler(
+      require(runtime.image_bindings[i].sampler == image_sampler(
                   handles[i].interpolation, handles[i].extension),
               "immutable sampler metadata changed");
     }
@@ -227,7 +227,7 @@ int main(int argc, char **argv) {
       require(empty_native != nullptr && empty_native->data()->shader_runtime != nullptr &&
                   empty_native->data()->shader_runtime->image_bindings.size() == 1u &&
                   (empty_native->data()->shader_runtime->image_bindings[0u].sampler &
-                   cycles_svm_image_load_failed_flag) != 0u,
+                   image_load_failed_flag) != 0u,
               "unassigned image resource 0 did not produce load_failed binding");
     }
 

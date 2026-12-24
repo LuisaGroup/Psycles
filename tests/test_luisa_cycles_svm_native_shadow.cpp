@@ -120,12 +120,12 @@ bool run(const char *program, const char *backend, bool no_cache) {
   auto identity_buffer = upload(device, stream, std::span{identities});
   for (const auto extent : {7u, 23u, unsigned(SVM_STACK_SIZE)}) {
     runtime.compilation.table.peak_stack_usage = extent;
-    const auto sizing = make_cycles_svm_shadow_surface_callable(scene);
+    const auto sizing = make_shadow_surface_callable(scene);
     require_svm_stack_extent(sizing.function(), extent);
   }
   // make_native_shadow_image uses only lane zero, including Light Path.
   runtime.compilation.table.peak_stack_usage = 1u;
-  const auto evaluate = make_cycles_svm_shadow_surface_callable(scene);
+  const auto evaluate = make_shadow_surface_callable(scene);
   require_svm_stack_extent(evaluate.function(), 1u);
   Kernel1D<Buffer<luisa::float4>, Buffer<luisa::uint4>, Buffer<luisa::float4>,
            Buffer<luisa::uint4>>
@@ -153,7 +153,7 @@ bool run(const char *program, const char *backend, bool no_cache) {
             make_float4x4(1.0f);
         const SceneKernelGlobals kg{
             scene, params, scene->camera.projection, true, true};
-        const auto setup = setup_cycles_svm_shadow_shader_data(
+        const auto setup = setup_shadow_shader_data(
             scene, kg, ray, hit, uv.x, uv.y, state, params);
         const auto &sd = setup.shader_data;
         out.write(i * 8u, make_float4(sd.P, sd.time));

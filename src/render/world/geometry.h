@@ -85,7 +85,7 @@ collect_reachable_surface_materials(
 // object-specific used-shader entries; analytic lights and the world share the
 // same scene-global shader table.
 [[nodiscard]] std::set<scene::MaterialId>
-collect_cycles_svm_shader_materials(
+collect_shader_materials(
     const scene::SceneSnapshot &scene);
 
 // Returns stable SceneSnapshot instance ordinals whose triangle support may

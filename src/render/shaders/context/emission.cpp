@@ -17,7 +17,7 @@
 namespace psycles::render::detail {
 namespace abi = compiler::svm;
 
-Bool cycles_svm_constant_emission(const SceneData &scene, UInt shader,
+Bool lookup_constant_emission(const SceneData &scene, UInt shader,
                                   Float3 &emission) noexcept {
   const auto record = (*scene.shader_runtime->kernel_shader_buffer)->read(
       shader & shaders::shader_mask);
@@ -99,14 +99,14 @@ void evaluate_lamp_graph(
       transforms.world_to_object = unpack(record.itfm);
     };
     $if(primitive != shaders::primitive_none) {
-      cycles_svm_shader_setup_backfacing(sd);
+      set_shader_backfacing(sd);
     };
-    const auto usage = cycles_svm_domain_entry_usage(
+    const auto usage = domain_entry_usage(
         *scene, PathShaderDomain::light_emission);
-    const auto active_mask = cycles_svm_domain_shader_mask(
+    const auto active_mask = domain_shader_mask(
         *scene, PathShaderDomain::light_emission);
     compiler::lowering::translate_svm_nodes_assume_valid(
-        with_cycles_svm_tuning(
+        with_shader_tuning(
             *scene,
             compiler::lowering::SvmTranslationRequest{
                 .kernel_globals = kg,
@@ -148,7 +148,7 @@ void evaluate_lamp_graph(
 
 } // namespace
 
-Float3 evaluate_cycles_svm_lamp_emission(
+Float3 evaluate_lamp_emission(
     const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     UInt shader, UInt object, UInt primitive,
@@ -156,7 +156,7 @@ Float3 evaluate_cycles_svm_lamp_emission(
     Float distance, Float time, const shaders::PathState &state,
     UInt *vt_miss_page) noexcept {
   Float3 emission = make_float3(0.0f);
-  const auto constant = cycles_svm_constant_emission(*scene, shader, emission);
+  const auto constant = lookup_constant_emission(*scene, shader, emission);
   $if(!constant) {
     evaluate_lamp_graph(scene, parameters, shader, object, primitive, position,
                         normal, incoming, uv, distance, time, state, vt_miss_page,
@@ -165,7 +165,7 @@ Float3 evaluate_cycles_svm_lamp_emission(
   return emission;
 }
 
-SampledSpectrum evaluate_cycles_svm_lamp_emission_spectral(
+SampledSpectrum evaluate_lamp_emission_spectral(
     const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     UInt shader, UInt object, UInt primitive,
@@ -176,7 +176,7 @@ SampledSpectrum evaluate_cycles_svm_lamp_emission_spectral(
     UInt *vt_miss_page) noexcept {
   Float3 constant_rgb = make_float3(0.0f);
   const auto constant =
-      cycles_svm_constant_emission(*scene, shader, constant_rgb);
+      lookup_constant_emission(*scene, shader, constant_rgb);
   auto emission = spectrum.zero();
   $if(constant) {
     emission = spectrum.decode_illuminant_eval(constant_rgb, swl);

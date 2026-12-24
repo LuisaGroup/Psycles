@@ -322,7 +322,7 @@ public:
             cycles_object_index, 0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
             1.0f, zero, zero, identity, identity, 0u, nullptr};
 
-        cycles_svm_triangle_shader_setup(
+        setup_triangle_shader_data(
             kg, transforms, kg.triangle_vertices(cycles_object_index, cycles_prim),
             sd);
         sd.wi = sd.N;
@@ -391,13 +391,13 @@ public:
   scene->texture_heap = device.create_bindless_array(1u);
 
   std::string diagnostic;
-  scene->shader_runtime = build_cycles_svm_runtime(scene, snapshot, diagnostic);
+  scene->shader_runtime = build_shader_runtime(scene, snapshot, diagnostic);
   if (!scene->shader_runtime) {
     std::cerr << "Displacement benchmark SVM build failed on " << backend
               << ": " << diagnostic << '\n';
     return false;
   }
-  upload_cycles_svm_runtime(stream, *scene->shader_runtime);
+  upload_shader_runtime(stream, *scene->shader_runtime);
 
   std::vector<GeometryUpload> uploads(1u);
   const auto &mesh = snapshot.geometries.at(geometry_id);
@@ -472,14 +472,14 @@ public:
   // Re-finalize pre-displacement DeviceScene tables for pure GPU vertex timing.
   upload.positions = original_positions;
   upload.normals = original_normals;
-  if (!finalize_cycles_svm_scene_runtime(
+  if (!finalize_shader_scene(
           scene, snapshot, plans, uploads, geometry_indices, triangle_offsets, {},
           diagnostic)) {
     std::cerr << "Displacement benchmark re-finalize failed on " << backend
               << ": " << diagnostic << '\n';
     return false;
   }
-  upload_cycles_svm_scene_runtime(stream, *scene->shader_runtime);
+  upload_shader_scene(stream, *scene->shader_runtime);
   stream << synchronize();
 
   const auto plan = make_cycles_mesh_displacement_plan(mesh, snapshot.materials);

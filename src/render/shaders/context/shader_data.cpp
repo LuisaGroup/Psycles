@@ -9,7 +9,7 @@ namespace psycles::render::detail {
 using namespace luisa::compute;
 namespace abi = compiler::svm;
 
-void cycles_svm_shader_setup_backfacing(shaders::ShaderData &sd) noexcept {
+void set_shader_backfacing(shaders::ShaderData &sd) noexcept {
   $if(dot(sd.Ng, sd.wi) < 0.0f) {
     sd.flag |= static_cast<unsigned>(abi::SD_BACKFACING);
     sd.N = -sd.N;
@@ -21,7 +21,7 @@ void cycles_svm_shader_setup_backfacing(shaders::ShaderData &sd) noexcept {
 
 // Cycles differential_dudv_compact, including its stable-axis selection and
 // exact zero-determinant branch. There is no application epsilon clamp.
-void cycles_svm_shader_setup_dudv(shaders::ShaderData &sd) noexcept {
+void set_shader_uv_differentials(shaders::ShaderData &sd) noexcept {
   auto dP = shaders::detail::differential_from_compact(sd.Ng, sd.dP);
   auto dPdu = def(sd.dPdu);
   auto dPdv = def(sd.dPdv);
@@ -46,7 +46,7 @@ void cycles_svm_shader_setup_dudv(shaders::ShaderData &sd) noexcept {
   sd.dv.dy = (dP.dy.y * dPdu.x - dP.dy.x * dPdu.y) * determinant;
 }
 
-void cycles_svm_triangle_shader_setup(const shaders::KernelGlobals &kg,
+void setup_triangle_shader_data(const shaders::KernelGlobals &kg,
                                       const shaders::TransformState &transforms,
                                       const shaders::TriangleVertices &vertices,
                                       shaders::ShaderData &sd,

@@ -78,7 +78,7 @@ struct ObjectSceneImage {
   [[nodiscard]] bool has_shadow_terminator_shading_offset() const noexcept;
 };
 
-[[nodiscard]] constexpr std::int32_t cycles_svm_curve_primitive_type(
+[[nodiscard]] constexpr std::int32_t curve_primitive_type(
     scene::CurveShape shape) noexcept {
   using enum scene::CurveShape;
   using namespace compiler::svm;
@@ -118,7 +118,7 @@ struct alignas(16) ParticleGpu {
   luisa::float4 angular_velocity{};
 };
 
-[[nodiscard]] constexpr ParticleGpu make_cycles_svm_particle(
+[[nodiscard]] constexpr ParticleGpu make_particle(
     const scene::CyclesParticleSource &source) noexcept {
   return {
       .index = source.source_index,
@@ -136,22 +136,22 @@ struct alignas(16) ParticleGpu {
                            source.angular_velocity.z, 0.0f}};
 }
 
-inline constexpr std::uint32_t cycles_svm_image_interpolation_mask = 0x3u;
-inline constexpr std::uint32_t cycles_svm_image_extension_shift = 2u;
-inline constexpr std::uint32_t cycles_svm_image_extension_mask =
-    0x3u << cycles_svm_image_extension_shift;
+inline constexpr std::uint32_t image_interpolation_mask = 0x3u;
+inline constexpr std::uint32_t image_extension_shift = 2u;
+inline constexpr std::uint32_t image_extension_mask =
+    0x3u << image_extension_shift;
 // Projection of full-image KernelImageTexture::image_info_id == KERNEL_IMAGE_NONE.
 // The low four bits remain the immutable sampler; no SVM word is rewritten.
-inline constexpr std::uint32_t cycles_svm_image_load_failed_flag = 1u << 4u;
-inline constexpr std::uint32_t cycles_svm_image_channel_mode_shift = 5u;
-inline constexpr std::uint32_t cycles_svm_image_channel_mode_mask =
-    0x3u << cycles_svm_image_channel_mode_shift;
-inline constexpr std::uint32_t cycles_svm_image_channel_mode_rgba = 0u;
-inline constexpr std::uint32_t cycles_svm_image_channel_mode_gray_opaque = 1u;
-inline constexpr std::uint32_t cycles_svm_image_channel_mode_gray_alpha = 2u;
-inline constexpr std::uint32_t cycles_svm_image_ptex_flag = 1u << 7u;
+inline constexpr std::uint32_t image_load_failed_flag = 1u << 4u;
+inline constexpr std::uint32_t image_channel_mode_shift = 5u;
+inline constexpr std::uint32_t image_channel_mode_mask =
+    0x3u << image_channel_mode_shift;
+inline constexpr std::uint32_t image_channel_mode_rgba = 0u;
+inline constexpr std::uint32_t image_channel_mode_gray_opaque = 1u;
+inline constexpr std::uint32_t image_channel_mode_gray_alpha = 2u;
+inline constexpr std::uint32_t image_ptex_flag = 1u << 7u;
 
-[[nodiscard]] constexpr std::uint32_t cycles_svm_image_sampling_family(
+[[nodiscard]] constexpr std::uint32_t encode_image_sampling_family(
     compiler::svm::ImageInterpolation interpolation) noexcept {
   using enum compiler::svm::ImageInterpolation;
   switch (interpolation) {
@@ -166,7 +166,7 @@ inline constexpr std::uint32_t cycles_svm_image_ptex_flag = 1u << 7u;
   return 2u;
 }
 
-[[nodiscard]] constexpr std::uint32_t cycles_svm_image_sampling_extension(
+[[nodiscard]] constexpr std::uint32_t encode_image_sampling_extension(
     compiler::svm::ImageExtension extension) noexcept {
   using enum compiler::svm::ImageExtension;
   switch (extension) {
@@ -182,18 +182,18 @@ inline constexpr std::uint32_t cycles_svm_image_ptex_flag = 1u << 7u;
   return 0u;
 }
 
-[[nodiscard]] constexpr std::uint32_t cycles_svm_image_sampler(
+[[nodiscard]] constexpr std::uint32_t image_sampler(
     compiler::svm::ImageInterpolation interpolation,
     compiler::svm::ImageExtension extension) noexcept {
-  return cycles_svm_image_sampling_family(interpolation) |
-         (cycles_svm_image_sampling_extension(extension)
-          << cycles_svm_image_extension_shift);
+  return encode_image_sampling_family(interpolation) |
+         (encode_image_sampling_extension(extension)
+          << image_extension_shift);
 }
 
 // Cycles device/{hip,cuda}/device_impl.cpp binds point filtering for CLOSEST
 // and bilinear filtering for LINEAR/CUBIC/SMART. The latter two reconstruct
 // a cubic B-spline from four ordinary bilinear texture-object samples.
-[[nodiscard]] constexpr luisa::compute::Sampler cycles_svm_texture_sampler(
+[[nodiscard]] constexpr luisa::compute::Sampler texture_sampler(
     compiler::svm::ImageInterpolation interpolation,
     compiler::svm::ImageExtension extension) noexcept {
   using luisa::compute::Sampler;
@@ -210,32 +210,32 @@ inline constexpr std::uint32_t cycles_svm_image_ptex_flag = 1u << 7u;
   return {filter, Sampler::Address::REPEAT};
 }
 
-[[nodiscard]] constexpr ImageBindingGpu make_cycles_svm_image_binding(
+[[nodiscard]] constexpr ImageBindingGpu make_image_binding(
     std::uint32_t texture_slot,
     compiler::svm::ImageInterpolation interpolation,
     compiler::svm::ImageExtension extension,
     bool load_failed = false) noexcept {
   return {.texture_slot = texture_slot,
-          .sampler = cycles_svm_image_sampler(interpolation, extension) |
-                     (load_failed ? cycles_svm_image_load_failed_flag : 0u)};
+          .sampler = image_sampler(interpolation, extension) |
+                     (load_failed ? image_load_failed_flag : 0u)};
 }
 
 [[nodiscard]] constexpr bool
-cycles_svm_image_binding_contract_holds() noexcept {
+image_binding_contract_holds() noexcept {
   using compiler::svm::ImageExtension;
   using compiler::svm::ImageInterpolation;
   return sizeof(ImageBindingGpu) == 2u * sizeof(std::uint32_t) &&
-         cycles_svm_image_sampling_family(ImageInterpolation::linear) == 1u &&
-         cycles_svm_image_sampling_family(ImageInterpolation::closest) == 0u &&
-         cycles_svm_image_sampling_family(ImageInterpolation::cubic) == 2u &&
-         cycles_svm_image_sampling_family(ImageInterpolation::smart) == 2u &&
-         cycles_svm_image_sampling_extension(ImageExtension::repeat) == 0u &&
-         cycles_svm_image_sampling_extension(ImageExtension::clip) == 1u &&
-         cycles_svm_image_sampling_extension(ImageExtension::extend) == 2u &&
-         cycles_svm_image_sampling_extension(ImageExtension::mirror) == 3u;
+         encode_image_sampling_family(ImageInterpolation::linear) == 1u &&
+         encode_image_sampling_family(ImageInterpolation::closest) == 0u &&
+         encode_image_sampling_family(ImageInterpolation::cubic) == 2u &&
+         encode_image_sampling_family(ImageInterpolation::smart) == 2u &&
+         encode_image_sampling_extension(ImageExtension::repeat) == 0u &&
+         encode_image_sampling_extension(ImageExtension::clip) == 1u &&
+         encode_image_sampling_extension(ImageExtension::extend) == 2u &&
+         encode_image_sampling_extension(ImageExtension::mirror) == 3u;
 }
 
-static_assert(cycles_svm_image_binding_contract_holds());
+static_assert(image_binding_contract_holds());
 static_assert(alignof(ParticleGpu) == 16u);
 static_assert(sizeof(ParticleGpu) == 80u);
 static_assert(offsetof(ParticleGpu, index) == 0u);

@@ -405,7 +405,7 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
     const bidir::BidirSurfaceContext surf_ctx{scene, params, proj};
     const auto exit_ray = make_ray(
         walk_pos + walk_dir * (2.0f * exit_dist), -walk_dir, 0.0f, exit_dist);
-    auto setup = setup_cycles_svm_ray_shader_data(
+    auto setup = setup_ray_shader_data(
         scene, surf_ctx.kg, exit_ray, exit_inst, exit_prim, exit_bary,
         exit_dist, 0.0f, 0.0f, 0.0f, 1u, params);
     const auto &sd = setup.shader_data;

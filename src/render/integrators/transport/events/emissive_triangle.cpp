@@ -419,7 +419,7 @@ class PathEmissiveTriangleComponent final
         const EmissiveTriangleLightProposal
             &proposal) const noexcept override {
         Float3 emission = make_float3(1.0f);
-        static_cast<void>(cycles_svm_constant_emission(
+        static_cast<void>(lookup_constant_emission(
             *sample.invocation.config.scene,
             proposal.geometry.emitter.cycles_shader_id, emission));
         return emission;

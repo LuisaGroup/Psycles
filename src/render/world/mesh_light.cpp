@@ -134,7 +134,7 @@ namespace {
 [[nodiscard]] Vec3f emission_estimate(
     const SceneData &scene,
     scene::MaterialId material) {
-    return cycles_svm_material_metadata(scene, material).emission_estimate;
+    return material_metadata(scene, material).emission_estimate;
 }
 
 struct TriangleSemantic {

@@ -18,7 +18,7 @@ using psycles::scene::SceneSnapshot;
 using psycles::scene::TriangleMeshDesc;
 using psycles::render::detail::build_cycles_instance_intersection_plan;
 using psycles::render::detail::build_scene_material_reachability;
-using psycles::render::detail::collect_cycles_svm_shader_materials;
+using psycles::render::detail::collect_shader_materials;
 using psycles::render::detail::collect_reachable_surface_materials;
 using psycles::render::detail::
     collect_triangle_instances_with_surface_materials;
@@ -115,7 +115,7 @@ void test_reachable_surface_materials() {
       reachability.shader_materials == expected_shaders,
       "light/world shader roots were not closed over surface reachability");
   require(
-      collect_cycles_svm_shader_materials(scene) ==
+      collect_shader_materials(scene) ==
           std::set<MaterialId>{MaterialId{1u}, MaterialId{2u},
                                MaterialId{3u}, MaterialId{4u},
                                MaterialId{5u}, MaterialId{6u},

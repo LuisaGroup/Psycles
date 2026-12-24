@@ -151,7 +151,7 @@ bool run(const char *program, const char *backend) {
             scene, parameters, psycles::scene::CameraProjection{}, true,
             true};
         const auto light =
-            setup_cycles_svm_light_shader_data(scene, kg, task, parameters);
+            setup_light_shader_data(scene, kg, task, parameters);
         const auto &sd = light.shader_data;
         out.write(i * 8u, make_float4(sd.P, sd.time));
         out.write(i * 8u + 1u, make_float4(sd.N, sd.ray_length));

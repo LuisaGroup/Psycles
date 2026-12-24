@@ -163,7 +163,7 @@ Float3 bidir_eval_light_emission(
     Float power) noexcept {
   Float3 emission = make_float3(1.0f);
   $if(shader_id != kInvalidId) {
-    const auto is_const = cycles_svm_constant_emission(scene, shader_id, emission);
+    const auto is_const = lookup_constant_emission(scene, shader_id, emission);
     (void)is_const;
   };
   return max(color * emission * power, make_float3(0.0f));

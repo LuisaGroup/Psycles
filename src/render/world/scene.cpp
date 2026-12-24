@@ -214,7 +214,7 @@ CompiledSceneDataResult compile_scene_data(
             (options.virtual_texture_cache.enabled &&
              texture_mip_mode_uses_mipmaps(
                  options.virtual_texture_cache.mip_mode));
-        data->shader_runtime = build_cycles_svm_runtime(
+        data->shader_runtime = build_shader_runtime(
             data, snapshot, diagnostic, enable_texture_derivatives);
         if (!data->shader_runtime) {
             diagnose(
@@ -228,7 +228,7 @@ CompiledSceneDataResult compile_scene_data(
         data->shader_runtime->object_identities.background_index.value_or(
             shaders::identity::invalid_index);
     for (const auto material_id : material_reachability.surface_materials) {
-        const auto &metadata = cycles_svm_material_metadata(*data, material_id);
+        const auto &metadata = material_metadata(*data, material_id);
         if (metadata.has_surface_bssrdf) {
             state.surface_bssrdf_materials.emplace(material_id);
         }
@@ -553,7 +553,7 @@ CompiledSceneDataResult compile_scene_data(
         const auto identity =
             static_cast<std::uint32_t>(data->material_bindings.size());
         data->material_bindings.emplace(
-            id, make_cycles_svm_material_binding(*data, id, 0u, 0u, identity));
+            id, make_material_binding(*data, id, 0u, 0u, identity));
     }
     if (snapshot.world_shader) {
         auto iter = data->material_bindings.find(*snapshot.world_shader);
@@ -680,7 +680,7 @@ CompiledSceneDataResult compile_scene_data(
                            luisa::span{cycles_color_values});
     state.ambient_occlusion_scene->upload_distance(
         *state.stream, data, snapshot.ambient_occlusion_distance);
-    upload_cycles_svm_runtime(*state.stream, *data->shader_runtime);
+    upload_shader_runtime(*state.stream, *data->shader_runtime);
 
     auto reset_compile_stream = [&]() {
         if (state.stream) {

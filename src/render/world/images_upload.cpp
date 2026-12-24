@@ -148,7 +148,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
             if (!handle.nishita && handle.resource_id == image_id.value) {
                 data->texture_heap.emplace_on_update(
                     data->shader_runtime->image_bindings[i].texture_slot, resource,
-                    cycles_svm_texture_sampler(handle.interpolation,
+                    texture_sampler(handle.interpolation,
                                                handle.extension));
             }
         }
@@ -739,17 +739,17 @@ bool upload_scene_images(SceneUploadBuildState &state,
                 if (it != id_to_slot.end() && it->first == h.resource_id) {
                     const auto &s = decoded_images[it->second];
                     if (i < bindings.size() && s.is_ptex) {
-                        bindings[i].sampler |= cycles_svm_image_ptex_flag;
+                        bindings[i].sampler |= image_ptex_flag;
                         updated_bindings = true;
                     }
                     if (i < bindings.size() &&
                         s.channel_mode != DecodedImageChannelMode::rgba) {
                         const auto mode_bits =
                             static_cast<std::uint32_t>(s.channel_mode)
-                            << cycles_svm_image_channel_mode_shift;
+                            << image_channel_mode_shift;
                         bindings[i].sampler =
                             (bindings[i].sampler &
-                             ~cycles_svm_image_channel_mode_mask) |
+                             ~image_channel_mode_mask) |
                             mode_bits;
                         updated_bindings = true;
                     }

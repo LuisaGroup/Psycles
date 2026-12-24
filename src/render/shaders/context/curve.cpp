@@ -12,7 +12,7 @@
 namespace psycles::render::detail {
 namespace abi = compiler::svm;
 
-void cycles_svm_curve_shader_setup(
+void setup_curve_shader_data(
     const std::shared_ptr<SceneData> &scene,
     const shaders::KernelGlobals &kg, const shaders::TransformState &transforms,
     const Var<InstanceGpu> &instance, Expr<unsigned> segment_id,

@@ -667,7 +667,7 @@ scene::SceneUpdateResult DeviceScene::apply_delta(
             (_delta_state->options.virtual_texture_cache.enabled &&
              texture_mip_mode_uses_mipmaps(
                  _delta_state->options.virtual_texture_cache.mip_mode));
-        auto new_svm = build_cycles_svm_runtime(
+        auto new_svm = build_shader_runtime(
             _data, snapshot, svm_diagnostic, enable_texture_derivatives);
         if (!new_svm || !new_svm->compilation.table.valid) {
             return structural_fallback();

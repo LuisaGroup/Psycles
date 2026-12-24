@@ -178,7 +178,7 @@ namespace abi = ::psycles::compiler::svm;
          static_cast<std::int32_t>(abi::ATTR_STD_NOT_FOUND);
 }
 
-bool cycles_svm_has_domain_metadata(const SceneData &scene) noexcept {
+bool has_domain_metadata(const SceneData &scene) noexcept {
   if (!scene.shader_runtime) {
     return false;
   }
@@ -190,13 +190,13 @@ bool cycles_svm_has_domain_metadata(const SceneData &scene) noexcept {
          compilation.kernel_shaders.size() == count;
 }
 
-abi::ShaderEntryUsage cycles_svm_domain_entry_usage(
+abi::ShaderEntryUsage domain_entry_usage(
     const SceneData &scene,
     PathShaderDomain domain) noexcept {
   const auto &compilation = scene.shader_runtime->compilation;
   const auto table_usage =
       compilation.table.usage_for(abi::SHADER_TYPE_SURFACE);
-  if (!cycles_svm_has_domain_metadata(scene) ||
+  if (!has_domain_metadata(scene) ||
       domain == PathShaderDomain::all_shaders) {
     return table_usage;
   }
@@ -227,14 +227,14 @@ abi::ShaderEntryUsage cycles_svm_domain_entry_usage(
   return result;
 }
 
-abi::ShaderEntryUsage cycles_svm_masked_entry_usage(
+abi::ShaderEntryUsage masked_entry_usage(
     const SceneData &scene,
     std::span<const std::uint8_t> active_shader_mask) noexcept {
   const auto &compilation = scene.shader_runtime->compilation;
   const auto table_usage =
       compilation.table.usage_for(abi::SHADER_TYPE_SURFACE);
   const auto count = static_cast<std::size_t>(compilation.table.shader_count);
-  if (!cycles_svm_has_domain_metadata(scene) ||
+  if (!has_domain_metadata(scene) ||
       active_shader_mask.size() != count) {
     return table_usage;
   }
@@ -258,10 +258,10 @@ abi::ShaderEntryUsage cycles_svm_masked_entry_usage(
   return result;
 }
 
-std::vector<std::uint8_t> cycles_svm_domain_shader_mask(
+std::vector<std::uint8_t> domain_shader_mask(
     const SceneData &scene,
     PathShaderDomain domain) noexcept {
-  if (!cycles_svm_has_domain_metadata(scene) ||
+  if (!has_domain_metadata(scene) ||
       domain == PathShaderDomain::all_shaders) {
     return {};
   }
@@ -338,12 +338,12 @@ SceneKernelGlobals::SceneKernelGlobals(
   if (compilation.table.valid &&
       compilation.shader_metadata.size() == compilation.table.shader_count) {
     const bool has_explicit_mask =
-        cycles_svm_has_domain_metadata(*_scene) &&
+        has_domain_metadata(*_scene) &&
         explicit_shader_mask.size() ==
             static_cast<std::size_t>(compilation.table.shader_count);
     const bool filter_domain =
         has_explicit_mask ||
-        (cycles_svm_has_domain_metadata(*_scene) &&
+        (has_domain_metadata(*_scene) &&
          domain != PathShaderDomain::all_shaders);
     bool thin_film = false;
     auto closure_u = abi::ClosureUsage::none();
@@ -514,13 +514,13 @@ SceneKernelGlobals::SceneKernelGlobals(
   _image_binding_count = static_cast<std::uint32_t>(bindings.size());
   for (std::size_t i = 0u; i < bindings.size(); ++i) {
     const auto &b = bindings[i];
-    if ((b.sampler & cycles_svm_image_interpolation_mask) == 2u) {
+    if ((b.sampler & image_interpolation_mask) == 2u) {
       _has_bicubic_images = true;
     }
-    if ((b.sampler & cycles_svm_image_load_failed_flag) != 0u) {
+    if ((b.sampler & image_load_failed_flag) != 0u) {
       _has_failed_images = true;
     }
-    if ((b.sampler & cycles_svm_image_channel_mode_mask) != 0u) {
+    if ((b.sampler & image_channel_mode_mask) != 0u) {
       _has_compact_channel_images = true;
     }
     if (b.texture_slot != _base_texture_slot + static_cast<std::uint32_t>(i)) {

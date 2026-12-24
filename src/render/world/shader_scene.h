@@ -12,13 +12,13 @@ struct InstanceIntersectionPlan;
 // Checked lookup in the compiled Cycles used-shader domain. Missing native
 // state is an invalid scene, never permission to consult the legacy cache.
 [[nodiscard]] const compiler::svm::ShaderCompileMetadata &
-cycles_svm_material_metadata(const SceneData &scene,
+material_metadata(const SceneData &scene,
                              scene::MaterialId material);
 
 // Adapt native KernelShader flags to the existing geometry binding ABI.
 // Storage addresses remain renderer-owned; all shader semantics come from
 // the same table that will be uploaded for native SVM execution.
-[[nodiscard]] MaterialBinding make_cycles_svm_material_binding(
+[[nodiscard]] MaterialBinding make_material_binding(
     const SceneData &scene, scene::MaterialId material,
     std::uint32_t surface_tag, std::uint32_t parameter_block,
     std::uint32_t material_identity);
@@ -27,18 +27,18 @@ cycles_svm_material_metadata(const SceneData &scene,
 // source graphs. A retained legacy MaterialLibrary is neither a prerequisite
 // nor an authority for any shader image produced by this transaction.
 [[nodiscard]] std::unique_ptr<ShaderRuntime>
-build_cycles_svm_runtime(const std::shared_ptr<SceneData> &scene,
+build_shader_runtime(const std::shared_ptr<SceneData> &scene,
                          const scene::SceneSnapshot &snapshot,
                          std::string &diagnostic,
                          bool enable_texture_derivatives = false);
 
-void upload_cycles_svm_runtime(Stream &stream,
+void upload_shader_runtime(Stream &stream,
                                ShaderRuntime &runtime) noexcept;
 
 // Completes geometry- and object-owned DeviceScene images only after mesh
 // displacement has finalized the source uploads. A false result leaves both
 // runtime pointers null, so no caller can observe a partially finalized table.
-[[nodiscard]] bool finalize_cycles_svm_scene_runtime(
+[[nodiscard]] bool finalize_shader_scene(
     const std::shared_ptr<SceneData> &scene,
     const scene::SceneSnapshot &snapshot,
     std::span<const InstanceIntersectionPlan> intersection_plans,
@@ -51,9 +51,9 @@ void upload_cycles_svm_runtime(Stream &stream,
         &curve_primitive_offsets,
     std::string &diagnostic);
 
-void upload_cycles_svm_scene_runtime(Stream &stream,
+void upload_shader_scene(Stream &stream,
                                      ShaderRuntime &runtime) noexcept;
 
-void reset_cycles_svm_scene_runtime(ShaderRuntime &runtime) noexcept;
+void reset_shader_scene(ShaderRuntime &runtime) noexcept;
 
 } // namespace psycles::render::detail

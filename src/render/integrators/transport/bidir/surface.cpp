@@ -36,9 +36,9 @@ BidirSurfaceContext::BidirSurfaceContext(
           std::max<std::size_t>(
               scene->shader_runtime->compilation.max_surface_closures, 2u),
           2u, shaders::maximum_closure_capacity)},
-      shader_mask{cycles_svm_domain_shader_mask(
+      shader_mask{domain_shader_mask(
           *scene, PathShaderDomain::surface_only)},
-      entry_usage{cycles_svm_domain_entry_usage(
+      entry_usage{domain_entry_usage(
           *scene, PathShaderDomain::surface_only)} {}
 
 Float3 bidir_triangle_world_pos(
@@ -96,7 +96,7 @@ void eval_surface_svm_nodes(
         *sd.closure, path_state.visibility, path_state.flag);
   }
   compiler::lowering::translate_svm_nodes_assume_valid(
-      with_cycles_svm_tuning(
+      with_shader_tuning(
           *scene,
           compiler::lowering::SvmTranslationRequest{
               .kernel_globals = ctx.kg,
@@ -139,7 +139,7 @@ void bidir_with_ray_hit_svm(
   shaders::TriangleVertices vertices{};
   shaders::TriangleNormals normals{};
   Var<InstanceGpu> inst_gpu{};
-  auto setup = setup_cycles_svm_ray_shader_data(
+  auto setup = setup_ray_shader_data(
       scene, ctx.kg, ray, inst_id, prim_id, bary, hit_t,
       0.0f, 0.0f, 0.0f, 1u, parameters,
       &inst_gpu, &vertices, &normals);

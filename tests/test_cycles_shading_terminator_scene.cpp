@@ -69,11 +69,11 @@ ObjectSceneImage finalize(float first_offset, float second_offset,
   require(particles.valid, particles.diagnostic);
   CompiledShaderTable compilation;
   compilation.table.valid = true;
-  auto geometry = build_cycles_svm_geometry_scene_image(
+  auto geometry = build_geometry_scene_image(
       snapshot, compilation, {}, identities, {}, {}, {}, {}, {});
   require(geometry.valid, geometry.diagnostic);
   if (reject_geometry) { geometry.valid = false; }
-  return build_cycles_svm_object_scene_image(
+  return build_object_scene_image(
       snapshot, identities, particles, geometry, {}, {}, {});
 }
 

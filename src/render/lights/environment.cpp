@@ -165,7 +165,7 @@ Float3 constant_environment_emission(
     const SceneData &scene, Float3 background) noexcept {
     Float3 emission = make_float3(0.0f);
     if (scene.cycles_background_shader_id != ~0u) {
-        const auto constant = cycles_svm_constant_emission(
+        const auto constant = lookup_constant_emission(
             scene, scene.cycles_background_shader_id, emission);
         assume(constant);
     }
@@ -192,7 +192,7 @@ Float3 evaluate_environment_emission(
         // The authored world graph is authoritative, including environment
         // textures and Nishita solar discs. Sampling metadata must never
         // replace it or add a second copy of its sun.
-        return parameters.background + evaluate_cycles_svm_background_emission(
+        return parameters.background + evaluate_background_emission(
             scene, parameters, origin, direction, differential, time, state,
             lcg_state, evaluation, vt_miss_page, force_direct_textures);
     }
@@ -257,7 +257,7 @@ SampledSpectrum evaluate_environment_emission_spectral(
     bool force_direct_textures) noexcept {
     if (scene->cycles_background_shader_id != ~0u) {
         return spectrum.decode_illuminant_eval(parameters.background, swl) +
-               evaluate_cycles_svm_background_emission_spectral(
+               evaluate_background_emission_spectral(
                    scene, parameters, origin, direction, differential, time,
                    state, lcg_state, evaluation, spectrum, swl, vt_miss_page,
                    force_direct_textures);
@@ -277,7 +277,7 @@ Float3 evaluate_background_importance(
         ? BackgroundBakeRay{
               lights::equal_area::world_direction(*scene->background_equal_area_frame,
                                           make_float2(u, v)), 0.0f}
-        : cycles_svm_background_bake_ray(
+        : background_bake_ray(
               u, v, scene->background_map_width, scene->background_map_height);
     const shaders::PathState state{
         0u, shaders::path_ray_emission | shaders::path_ray_importance_bake};

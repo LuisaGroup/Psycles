@@ -723,7 +723,7 @@ void VirtualTextureCache::Impl::ensure_eager_direct_textures_uploaded(
           h_idx < bindings.size()) {
         scene.texture_heap.emplace_on_update(
             bindings[h_idx].texture_slot, resource,
-            cycles_svm_texture_sampler(handle.interpolation, handle.extension));
+            texture_sampler(handle.interpolation, handle.extension));
       }
     }
     uploaded_any = true;
@@ -811,7 +811,7 @@ void VirtualTextureCache::Impl::populate_temporary_direct_textures(
         const auto slot = bindings[h_idx].texture_slot;
         scene.texture_heap.emplace_on_update(
             slot, resource,
-            cycles_svm_texture_sampler(handle.interpolation, handle.extension));
+            texture_sampler(handle.interpolation, handle.extension));
         rebound_slots.push_back(slot);
       }
     }

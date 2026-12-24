@@ -85,7 +85,7 @@ struct Fixture {
       std::span<const InstanceIntersectionPlan> plans) const {
     const auto identities = plan_object_identities(snapshot);
     require(identities.valid, identities.diagnostic);
-    return build_cycles_svm_geometry_scene_image(
+    return build_geometry_scene_image(
         snapshot, compilation, material_shader_indices, identities,
         plans, uploads, resource_geometry_indices,
         triangle_primitive_offsets, curve_primitive_offsets);
@@ -477,7 +477,7 @@ void test_dense_object_image_uses_exact_post_geometry_state() {
   const auto particles = pack_particle_table(particle_inputs);
   require(particles.valid, particles.diagnostic);
   const auto plans = fixture.intersection_plans();
-  const auto image = build_cycles_svm_object_scene_image(
+  const auto image = build_object_scene_image(
       fixture.snapshot, identities, particles, geometry_image, plans,
       fixture.uploads, fixture.resource_geometry_indices);
   require(image.valid, image.diagnostic);
@@ -546,7 +546,7 @@ void test_object_image_rejects_unpreserved_relations() {
 
   ::psycles::scene::ensure_cycles_compat(fixture.snapshot).uses_light_linking = true;
   auto plans = fixture.intersection_plans();
-  require(!build_cycles_svm_object_scene_image(
+  require(!build_object_scene_image(
                fixture.snapshot, identities, particles, geometry_image, plans,
                fixture.uploads, fixture.resource_geometry_indices)
                .valid,
@@ -556,7 +556,7 @@ void test_object_image_rejects_unpreserved_relations() {
   fixture.snapshot.instances.at(mesh_instance_id).motion.emplace_back(
       MotionTransform{});
   plans = fixture.intersection_plans();
-  require(!build_cycles_svm_object_scene_image(
+  require(!build_object_scene_image(
                fixture.snapshot, identities, particles, geometry_image, plans,
                fixture.uploads, fixture.resource_geometry_indices)
                .valid,
@@ -565,7 +565,7 @@ void test_object_image_rejects_unpreserved_relations() {
   fixture.snapshot.instances.at(mesh_instance_id).motion.clear();
   plans = fixture.intersection_plans();
   std::swap(plans[0u], plans[1u]);
-  require(!build_cycles_svm_object_scene_image(
+  require(!build_object_scene_image(
                fixture.snapshot, identities, particles, geometry_image, plans,
                fixture.uploads, fixture.resource_geometry_indices)
                .valid,

@@ -180,7 +180,7 @@ make_evaluate_shadow_surface_callable(
     const std::shared_ptr<SceneData> &scene,
     bool enable_vt = false) noexcept {
   if (!scene->geometries.empty() || !scene->curve_geometries.empty()) {
-    return make_cycles_svm_shadow_surface_callable(scene, enable_vt);
+    return make_shadow_surface_callable(scene, enable_vt);
   }
   return
       [](Var<luisa::compute::Ray>, Var<ShadowIntersectionCall>, Float, Float,

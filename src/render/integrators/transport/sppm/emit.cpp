@@ -388,7 +388,7 @@ struct CasterChoice {
     const Var<LightGpu> &light) noexcept {
     Float3 emission = make_float3(1.f);
     $if(light.surface_tag != ~0u) {
-        const auto constant = cycles_svm_constant_emission(
+        const auto constant = lookup_constant_emission(
             *path.scene, light.cycles_shader_id, emission);
         assume(constant);
     };

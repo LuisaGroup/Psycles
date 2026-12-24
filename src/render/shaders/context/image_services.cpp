@@ -56,14 +56,14 @@ SceneKernelGlobals::direct_image_slot_info(
   }
   const auto &b = _scene->shader_runtime->image_bindings[static_cast<std::size_t>(
       image_texture_id)];
-  if ((b.sampler & (cycles_svm_image_load_failed_flag |
-                    cycles_svm_image_ptex_flag)) != 0u ||
-      (b.sampler & cycles_svm_image_interpolation_mask) == 2u) {
+  if ((b.sampler & (image_load_failed_flag |
+                    image_ptex_flag)) != 0u ||
+      (b.sampler & image_interpolation_mask) == 2u) {
     return std::nullopt;
   }
   const std::uint32_t ch_mode =
-      (b.sampler & cycles_svm_image_channel_mode_mask) >>
-      cycles_svm_image_channel_mode_shift;
+      (b.sampler & image_channel_mode_mask) >>
+      image_channel_mode_shift;
   return shaders::DirectImageSlotInfo{
       .texture_slot = b.texture_slot,
       .channel_mode = ch_mode};
@@ -74,10 +74,10 @@ Float4 SceneKernelGlobals::kernel_image_interp_direct_slot(
     std::uint32_t channel_mode, const shaders::Dual2 &uv) const noexcept {
   const auto sample_uv = make_float2(uv.val.x, 1.0f - uv.val.y);
   const auto s = _scene->texture_heap->tex2d(texture_slot).sample(sample_uv);
-  if (channel_mode == cycles_svm_image_channel_mode_gray_opaque) {
+  if (channel_mode == image_channel_mode_gray_opaque) {
     return make_float4(s.x, s.x, s.x, 1.0f);
   }
-  if (channel_mode == cycles_svm_image_channel_mode_gray_alpha) {
+  if (channel_mode == image_channel_mode_gray_alpha) {
     return make_float4(s.x, s.x, s.x, s.y);
   }
   return s;
@@ -326,10 +326,10 @@ Float4 SceneKernelGlobals::kernel_image_interp_resolved(
     }
     const auto &b =
         _scene->shader_runtime->image_bindings[static_cast<std::size_t>(*cid)];
-    if ((b.sampler & cycles_svm_image_load_failed_flag) != 0u) {
+    if ((b.sampler & image_load_failed_flag) != 0u) {
       return make_float4(magenta);
     }
-    if ((b.sampler & cycles_svm_image_ptex_flag) != 0u) {
+    if ((b.sampler & image_ptex_flag) != 0u) {
       if (_vt_preflight_weight != nullptr) {
         if (vt && !_force_direct_textures && !vt->eager_fallback_active() &&
             vt->has_ptex_images()) {
@@ -388,7 +388,7 @@ Float4 SceneKernelGlobals::kernel_image_interp_resolved(
         $if(valid_id) {
           const auto b = (*_scene->shader_runtime->image_binding_buffer)->read(
               cast<luisa::uint>(image_texture_id));
-          $if((b.sampler & cycles_svm_image_ptex_flag) != 0u) {
+          $if((b.sampler & image_ptex_flag) != 0u) {
             const auto [valid_ptex, face_id, ptex_uv] = read_ptex_coords();
             $if(valid_ptex) {
               vt->record_preflight_demand_ptex(
@@ -434,7 +434,7 @@ Float4 SceneKernelGlobals::kernel_image_interp_resolved(
     }
     const auto &b =
         _scene->shader_runtime->image_bindings[static_cast<std::size_t>(*cid)];
-    if ((b.sampler & cycles_svm_image_load_failed_flag) != 0u) {
+    if ((b.sampler & image_load_failed_flag) != 0u) {
       return make_float4(magenta);
     }
     if (vt && vt->is_virtual_binding(*cid)) {
@@ -453,13 +453,13 @@ Float4 SceneKernelGlobals::kernel_image_interp_resolved(
     }
     auto texture = _scene->texture_heap->tex2d(b.texture_slot);
     const std::uint32_t ch_mode =
-        (b.sampler & cycles_svm_image_channel_mode_mask) >>
-        cycles_svm_image_channel_mode_shift;
+        (b.sampler & image_channel_mode_mask) >>
+        image_channel_mode_shift;
     const auto expand_channels = [&](Float4 s) noexcept -> Float4 {
-      if (ch_mode == cycles_svm_image_channel_mode_gray_opaque) {
+      if (ch_mode == image_channel_mode_gray_opaque) {
         return make_float4(s.x, s.x, s.x, 1.0f);
       }
-      if (ch_mode == cycles_svm_image_channel_mode_gray_alpha) {
+      if (ch_mode == image_channel_mode_gray_alpha) {
         return make_float4(s.x, s.x, s.x, s.y);
       }
       return s;
@@ -469,9 +469,9 @@ Float4 SceneKernelGlobals::kernel_image_interp_resolved(
           static_cast<luisa::uint>(*cid));
       return expand_channels(sample_direct_texture_2d_isotropic(
           texture, sample_uv, duv_dx, duv_dy, mip_desc.x, mip_desc.y,
-          mip_desc.z, UInt(b.sampler & cycles_svm_image_interpolation_mask)));
+          mip_desc.z, UInt(b.sampler & image_interpolation_mask)));
     }
-    if ((b.sampler & cycles_svm_image_interpolation_mask) == 2u) {
+    if ((b.sampler & image_interpolation_mask) == 2u) {
       return expand_channels(sample_cycles_texture_2d_bicubic(
           texture, sample_uv, [&](Float u, Float v) noexcept {
             return texture.sample(make_float2(u, v));
@@ -495,7 +495,7 @@ Float4 SceneKernelGlobals::kernel_image_interp_resolved(
     $if((image_texture_id >= 0) & (cast<luisa::uint>(image_texture_id) < count_u)) {
       const auto b = (*_scene->shader_runtime->image_binding_buffer)->read(
           cast<luisa::uint>(image_texture_id));
-      $if((b.sampler & cycles_svm_image_ptex_flag) != 0u) {
+      $if((b.sampler & image_ptex_flag) != 0u) {
         const auto [valid_ptex, face_id, ptex_uv] = read_ptex_coords();
         $if(valid_ptex) {
           if (use_vt && vt->has_ptex_images()) {

@@ -1131,7 +1131,7 @@ void test_vt_cache_multislot_parity_and_stress(Device &device, Stream &stream) {
         handles.push_back(ImageBinding{
             .resource_id = res_id, .interpolation = interp, .extension = ext});
         gpu_bindings.push_back(
-            make_cycles_svm_image_binding(idx, interp, ext));
+            make_image_binding(idx, interp, ext));
       }
     }
   }
@@ -1145,7 +1145,7 @@ void test_vt_cache_multislot_parity_and_stress(Device &device, Stream &stream) {
   for (std::uint32_t i = 0u; i < num_bindings; ++i) {
     dummy_direct_heap.emplace_on_update(
         i, i < 12u ? dummy_b4 : dummy_f4,
-        cycles_svm_texture_sampler(handles[i].interpolation,
+        texture_sampler(handles[i].interpolation,
                                    handles[i].extension));
   }
   stream << dummy_b4.copy_from(d_b4.data())

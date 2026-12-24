@@ -27,7 +27,7 @@ namespace {
   if (!light.shader) {
     return {1.0f, 1.0f, 1.0f};
   }
-  return cycles_svm_material_metadata(scene, *light.shader).emission_estimate;
+  return material_metadata(scene, *light.shader).emission_estimate;
 }
 
 [[nodiscard]] LightGpu make_device_light(scene::LightId light_id,

@@ -130,7 +130,7 @@ void verify_camera_image(const ShaderRuntime &runtime,
 
 void verify_device_upload(Device &device, ShaderRuntime &runtime) {
   auto stream = device.create_stream();
-  upload_cycles_svm_runtime(stream, runtime);
+  upload_shader_runtime(stream, runtime);
   // Use actual shader reads as well as host-image checks: this covers the
   // production word-buffer upload and native backend execution boundary.
   Kernel1D inspect = [](BufferUInt words, BufferUInt output) noexcept {
@@ -161,7 +161,7 @@ bool run(Device &device, const SceneSnapshot &snapshot) {
   check("no legacy lowering prerequisite", [&] {
     auto scene = empty_scene(device);
     std::string diagnostic;
-    auto runtime = build_cycles_svm_runtime(scene, snapshot, diagnostic);
+    auto runtime = build_shader_runtime(scene, snapshot, diagnostic);
     require(runtime != nullptr, diagnostic);
     verify_camera_image(*runtime, snapshot);
     verify_device_upload(device, *runtime);
@@ -175,7 +175,7 @@ bool run(Device &device, const SceneSnapshot &snapshot) {
         graph.add_node("psycles.invalid_test_node", "Invalid native source");
     graph.set_root(ShaderDomain::surface, OutputRef{unknown, "Closure"});
     std::string diagnostic;
-    require(!build_cycles_svm_runtime(scene, invalid, diagnostic) &&
+    require(!build_shader_runtime(scene, invalid, diagnostic) &&
                 !diagnostic.empty(),
             "native compilation accepted an invalid source shader");
   });
@@ -192,7 +192,7 @@ bool run(Device &device, const SceneSnapshot &snapshot) {
                              OutputRef{unknown, "Closure"});
     unused.materials.emplace(id, std::move(material));
     std::string diagnostic;
-    auto runtime = build_cycles_svm_runtime(scene, unused, diagnostic);
+    auto runtime = build_shader_runtime(scene, unused, diagnostic);
     require(runtime != nullptr, diagnostic);
     require(!runtime->material_shader_indices.contains(id),
             "native compilation expanded the used-shader domain");
@@ -203,7 +203,7 @@ bool run(Device &device, const SceneSnapshot &snapshot) {
     auto missing = snapshot;
     missing.materials.erase(camera_material(missing));
     std::string diagnostic;
-    require(!build_cycles_svm_runtime(scene, missing, diagnostic) &&
+    require(!build_shader_runtime(scene, missing, diagnostic) &&
                 !diagnostic.empty(),
             "native compilation accepted an unavailable used material");
   });
@@ -225,7 +225,7 @@ int main(int argc, char **argv) {
       require(imported.ok(), "original Blender export failed to import");
       auto scene = empty_scene(device);
       std::string diagnostic;
-      auto runtime = build_cycles_svm_runtime(scene, *imported.scene, diagnostic);
+      auto runtime = build_shader_runtime(scene, *imported.scene, diagnostic);
       require(runtime != nullptr, diagnostic);
       verify_device_upload(device, *runtime);
       const auto &table = runtime->compilation.table;

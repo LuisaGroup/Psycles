@@ -13,7 +13,7 @@
 namespace psycles::render::detail {
 namespace abi = compiler::svm;
 
-shaders::ShaderData setup_cycles_svm_volume_shader_data(
+shaders::ShaderData setup_volume_shader_data(
     Float3 origin, Float3 direction, Float minimum, Float time, UInt object,
     shaders::ClosurePool *closures) noexcept {
   const auto identity = make_float4x4(1.0f);
@@ -27,7 +27,7 @@ shaders::ShaderData setup_cycles_svm_volume_shader_data(
   return sd;
 }
 
-Bool evaluate_cycles_svm_volume_entry(
+Bool evaluate_volume_entry(
     const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     const VolumeStackEntry &entry, shaders::ShaderData &sd,
@@ -83,7 +83,7 @@ Bool evaluate_cycles_svm_volume_entry(
           abi::SHADER_TYPE_VOLUME);
       const auto strategy = svm_compilation_policy(scene->device).strategy;
       compiler::lowering::translate_svm_nodes_assume_valid(
-          with_cycles_svm_tuning(
+          with_shader_tuning(
               *scene,
               compiler::lowering::SvmTranslationRequest{
                   .kernel_globals = kg,
@@ -105,7 +105,7 @@ Bool evaluate_cycles_svm_volume_entry(
   return valid;
 }
 
-void evaluate_cycles_svm_volume_stack(
+void evaluate_volume_stack(
     const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters, const VolumeStack &stack,
     shaders::ShaderData &sd, const shaders::PathState &state, bool shadow) noexcept {
@@ -134,7 +134,7 @@ void evaluate_cycles_svm_volume_stack(
   UInt i = 0u;
   $loop {
     const auto entry = stack.entry(i);
-    $if(!evaluate_cycles_svm_volume_entry(scene, parameters, entry, sd, state, shadow)) {
+    $if(!evaluate_volume_entry(scene, parameters, entry, sd, state, shadow)) {
       $break;
     };
     if (!shadow && sd.closure != nullptr) {
@@ -144,7 +144,7 @@ void evaluate_cycles_svm_volume_stack(
   };
 }
 
-VolumeCoefficients cycles_svm_volume_coefficients(const shaders::ShaderData &sd) noexcept {
+VolumeCoefficients extract_volume_coefficients(const shaders::ShaderData &sd) noexcept {
   const bool spectral =
       sd.spectral_active() && sd.spectral_extinction.has_value() &&
       sd.spectral_scatter.has_value() &&
@@ -190,7 +190,7 @@ VolumeCoefficients cycles_svm_volume_coefficients(const shaders::ShaderData &sd)
   }
   return result;
 }
-Bool cycles_svm_volume_is_homogeneous(
+Bool volume_is_homogeneous(
     const std::shared_ptr<SceneData> &scene, const VolumeStackEntry &entry) noexcept {
   const auto flags = (*scene->shader_runtime->kernel_shader_buffer)
       ->read(entry.shader & shaders::shader_mask).flags.cast<unsigned>();
@@ -215,7 +215,7 @@ PathVolumeShader::PathVolumeShader(
     : _scene{std::move(scene)}, _parameters{parameters},
       _closures{shadow || coefficients_only ? 0u :
                     std::min(closure_capacity, _scene->shader_runtime->compilation.max_closures)},
-      _sd{setup_cycles_svm_volume_shader_data(
+      _sd{setup_volume_shader_data(
           origin, direction, minimum, time, object, &_closures)},
       _state{state}, _shadow{shadow} {
   _sd.flag = shaders::shader_data_is_volume_shader_eval;
@@ -233,9 +233,9 @@ PathVolumeShader::PathVolumeShader(
 VolumeCoefficients PathVolumeShader::evaluate(
     const VolumeStack &stack, Float3 position, VolumePhaseSet *phases) const noexcept {
   _sd.P = position;
-  evaluate_cycles_svm_volume_stack(_scene, _parameters, stack, _sd, _state, _shadow);
+  evaluate_volume_stack(_scene, _parameters, stack, _sd, _state, _shadow);
   if (phases != nullptr) { phases->copy_from(_closures); }
-  return cycles_svm_volume_coefficients(_sd);
+  return extract_volume_coefficients(_sd);
 }
 
 VolumeCoefficients PathVolumeShader::evaluate_entry(
@@ -255,7 +255,7 @@ VolumeCoefficients PathVolumeShader::evaluate_entry(
       *_sd.spectral_scatter = zero_s;
     }
   }
-  static_cast<void>(evaluate_cycles_svm_volume_entry(
+  static_cast<void>(evaluate_volume_entry(
       _scene, _parameters, entry, _sd, _state, _shadow, mask));
   auto result = VolumeCoefficients::zero(spectral ? _sd.spectrum : nullptr);
   result.sigma_t = _sd.closure_transparent_extinction;
@@ -299,6 +299,6 @@ Bool PathVolumeShader::camera_ray() const noexcept {
 }
 
 Bool PathVolumeShader::homogeneous(const VolumeStackEntry &entry) const noexcept {
-  return cycles_svm_volume_is_homogeneous(_scene, entry);
+  return volume_is_homogeneous(_scene, entry);
 }
 } // namespace psycles::render::detail
