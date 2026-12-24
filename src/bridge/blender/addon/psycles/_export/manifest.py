@@ -8,7 +8,7 @@ from typing import Any
 
 import bpy
 
-from . import cycles_hash
+from . import hashing
 
 
 def image_export_name(image: Any) -> str:
@@ -514,7 +514,7 @@ def cycles_settings(scene: Any, *, is_viewport: bool = False) -> dict[str, Any]:
             # bundles without it remain supported by the importer.
             "seed": base_seed,
             "use_animated_seed": use_animated_seed,
-            "effective_seed": cycles_hash.effective_scene_seed(
+            "effective_seed": hashing.effective_scene_seed(
                 base_seed,
                 frame,
                 subframe,

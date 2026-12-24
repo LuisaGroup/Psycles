@@ -11,7 +11,7 @@ from typing import Any
 import bpy
 import numpy as np
 
-from . import cycles_hash
+from . import hashing
 from .manifest import MaterialNames
 from .objects import (
     light_group as _cycles_light_group,
@@ -38,7 +38,7 @@ from .shader_nodes import (
 
 
 def _cycles_uint_to_float(value: int) -> float:
-    return float(cycles_hash.u32(value)) / float(cycles_hash.UINT32_MASK)
+    return float(hashing.u32(value)) / float(hashing.UINT32_MASK)
 
 
 def column_major(matrix: Any) -> list[float]:
@@ -651,7 +651,7 @@ def extract_particle_hair_geometry(
 
             curve_material_slots.append(material_slot)
             lengths.append(float(curve_length))
-            randoms.append(_cycles_uint_to_float(cycles_hash.hash_uint2(curve_index, 0)))
+            randoms.append(_cycles_uint_to_float(hashing.hash_uint2(curve_index, 0)))
             segment_count += key_count - 1
             curve_index += 1
 
@@ -787,7 +787,7 @@ def extract_light(
             if object_instance.is_instance
             else _cycles_object_random_id(obj.name)
         )
-        & cycles_hash.UINT32_MASK,
+        & hashing.UINT32_MASK,
         "particle_index": _cycles_particle_index(object_instance),
         "cycles_particle_source": particle_source,
         "cycles_sync": cycles_sync,
@@ -822,7 +822,7 @@ def extract_geometry_instance(
             if object_instance.is_instance
             else _cycles_object_random_id(object_instance.object.name)
         )
-        & cycles_hash.UINT32_MASK,
+        & hashing.UINT32_MASK,
         **_cycles_object_properties(object_instance, view_layer),
         "ambient_occlusion_distance": _cycles_object_ao_distance(object_instance),
         "visibility": instance_ray_visibility(object_instance),

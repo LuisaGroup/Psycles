@@ -14,7 +14,7 @@ from gpu_extras.batch import batch_for_shader
 import numpy as np
 
 from . import bridge, scene_cache, scene_sync
-from ._export import cycles_hash
+from ._export import hashing
 from .properties import get_preferences
 
 _VP_COORD_LOCK = threading.Lock()
@@ -307,7 +307,7 @@ def _make_render_params(
                 pft, bridge.PSYCLES_PIXEL_FILTER_FROM_SCENE
             )
             filter_width = 1.0 if pft == "BOX" else float(cycles.filter_width)
-            seed = cycles_hash.effective_scene_seed(
+            seed = hashing.effective_scene_seed(
                 int(cycles.seed),
                 int(scene.frame_current),
                 float(getattr(scene, "frame_subframe", 0.0)),

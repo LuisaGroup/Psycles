@@ -31,7 +31,7 @@ import numpy as np
 _TOOLS = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(_TOOLS))
 sys.path.insert(0, str(_TOOLS.parent / "src/bridge/blender/addon"))
-from psycles._export import build_identity, cycles_hash, manifest  # noqa: E402
+from psycles._export import build_identity, hashing, manifest  # noqa: E402
 from blender_instance_stream import InstanceStream  # noqa: E402
 from blender_image_export import export_images as _export_images  # noqa: E402
 from blender_mesh_attributes import (  # noqa: E402
@@ -75,7 +75,7 @@ _EXPORTER_IDENTITY = exporter_identity.current(pathlib.Path(__file__))
 
 
 def _cycles_uint_to_float(value: int) -> float:
-    return float(cycles_hash.u32(value)) / float(cycles_hash.UINT32_MASK)
+    return float(hashing.u32(value)) / float(hashing.UINT32_MASK)
 
 
 def _column_major(matrix: Any) -> list[float]:
@@ -668,7 +668,7 @@ def _particle_hair_geometry(
             lengths.append(float(curve_length))
             randoms.append(
                 _cycles_uint_to_float(
-                    cycles_hash.hash_uint2(curve_index, 0)
+                    hashing.hash_uint2(curve_index, 0)
                 )
             )
             segment_count += key_count - 1
@@ -718,7 +718,7 @@ def _particle_hair_geometry(
 
 
 def _vec_hash_uint2_zero_to_float(count: int) -> np.ndarray[Any, Any]:
-    """Vectorized hash_uint2(i, 0) / UINT32_MASK matching cycles_hash.py."""
+    """Vectorized hash_uint2(i, 0) / UINT32_MASK matching hashing.py."""
     seed = np.uint32(0xDEADBEEF + (2 << 2) + 13)
     a = seed + np.arange(count, dtype=np.uint32)
     b = np.full(count, seed, dtype=np.uint32)
@@ -734,7 +734,7 @@ def _vec_hash_uint2_zero_to_float(count: int) -> np.ndarray[Any, Any]:
         a = (a ^ c) - rotl(c, 4)
         b = (b ^ a) - rotl(a, 14)
         c = (c ^ b) - rotl(b, 24)
-    return (c.astype(np.float64) / np.float64(cycles_hash.UINT32_MASK)).astype(
+    return (c.astype(np.float64) / np.float64(hashing.UINT32_MASK)).astype(
         np.float32
     )
 
@@ -1014,7 +1014,7 @@ def _light(
             if object_instance.is_instance
             else _cycles_object_random_id(obj.name)
         )
-        & cycles_hash.UINT32_MASK,
+        & hashing.UINT32_MASK,
         "particle_index": _cycles_particle_index(object_instance),
         "cycles_particle_source": particle_source,
         "cycles_sync": cycles_sync,
@@ -1083,7 +1083,7 @@ def _geometry_instance(
             if object_instance.is_instance
             else _cycles_object_random_id(object_instance.object.name)
         )
-        & cycles_hash.UINT32_MASK,
+        & hashing.UINT32_MASK,
         **_cycles_object_properties(object_instance, bpy.context.view_layer),
         "ambient_occlusion_distance": _cycles_object_ao_distance(
             object_instance

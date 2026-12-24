@@ -566,7 +566,7 @@ class SceneBenchmarkRunnerContract(unittest.TestCase):
             "tools/blender_instance_stream.py", "tools/blender_mesh_attributes.py",
             f"{package}/_export/shader_nodes.py", f"{package}/__init__.py",
             f"{package}/_export/__init__.py", f"{package}/_export/build_identity.py",
-            f"{package}/_export/cycles_hash.py", f"{package}/_export/objects.py",
+            f"{package}/_export/hashing.py", f"{package}/_export/objects.py",
             f"{package}/_export/particle_hair.py",
         }
         self.assertFalse(required.difference(sources))

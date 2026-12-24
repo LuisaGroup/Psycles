@@ -1,10 +1,4 @@
-"""Small integer-hash contracts shared with Blender/Cycles scene sync.
-
-These functions model the unsigned 32-bit arithmetic used by Cycles. They
-belong to scene synchronization, not to a renderer-side reference path: the
-exporter uses them only to derive values that Cycles has already defined for
-the active Blender frame.
-"""
+"""Unsigned 32-bit hashes and effective frame seeds used by Blender scene sync."""
 
 from __future__ import annotations
 

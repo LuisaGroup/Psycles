@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import cycles_hash
+from . import hashing
 
 
 def object_random_id(name: str) -> int:
-    return cycles_hash.hash_uint2(cycles_hash.hash_string(name), 0)
+    return hashing.hash_uint2(hashing.hash_string(name), 0)
 
 
 def uses_light_linking(object_instance: Any) -> bool:

@@ -27,7 +27,7 @@ if str(_TOOLS) not in sys.path:
     sys.path.insert(0, str(_TOOLS))
 sys.path.insert(0, str(_TOOLS.parent / "src/bridge/blender/addon"))
 
-from psycles._export import cycles_hash  # noqa: E402
+from psycles._export import hashing  # noqa: E402
 from render_cycles_golden import _configure_sampler  # noqa: E402
 from cycles_path_trace_schema import (  # noqa: E402
     AOV_COUNT,
@@ -328,7 +328,7 @@ def _main() -> None:
         "sample": scene.cycles.sample_offset,
         "sample_subset_length": scene.cycles.sample_subset_length,
         "seed": scene.cycles.seed,
-        "effective_seed": cycles_hash.effective_scene_seed(
+        "effective_seed": hashing.effective_scene_seed(
             scene.cycles.seed,
             scene.frame_current,
             scene.frame_subframe,
