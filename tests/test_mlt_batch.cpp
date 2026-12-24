@@ -36,5 +36,17 @@ int main() {
     std::cerr << "Mutation count overflow\n";
     return 3;
   }
+  std::uint32_t chunks = 0u;
+  std::uint64_t counted = 0u;
+  bool invalid = false;
+  large.record_mutations(512u, [&](std::uint32_t steps, bool last) {
+    ++chunks;
+    counted += steps;
+    invalid |= steps != (last ? 2u : UINT32_MAX) || last != (chunks == 3u);
+  });
+  if (invalid || chunks != 3u || counted != large.mutations_per_chain(512u)) {
+    std::cerr << "Device counter range does not cover the requested chain\\n";
+    return 4;
+  }
   return 0;
 }

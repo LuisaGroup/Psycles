@@ -1,4 +1,5 @@
 #include "veach_mlt/bootstrap.h"
+#include "veach_mlt/buffers.h"
 #include "veach_mlt/mutations.h"
 #include "mlt/sampler.h"
 
@@ -22,7 +23,7 @@ using namespace bidir;
 using luisa::compute::isinf;
 using luisa::compute::isnan;
 
-inline constexpr std::uint32_t kVeachIndirectMinLen = 4u;
+using veach_mlt::kVeachIndirectMinLen;
 
 inline void kahan_add_dsl(Float2 &acc, Float val) noexcept {
   const Float y = val - acc.y;
@@ -31,32 +32,7 @@ inline void kahan_add_dsl(Float2 &acc, Float val) noexcept {
   acc.x = t;
 }
 
-[[nodiscard]] std::uint32_t resolve_veach_chains(std::uint32_t requested,
-                                                 bool is_cpu,
-                                                 std::uint32_t pixel_count,
-                                                 std::uint32_t samples) noexcept {
-  const std::uint64_t total_mut =
-      static_cast<std::uint64_t>(pixel_count) * static_cast<std::uint64_t>(std::max(samples, 1u));
-  if (requested > 0u) {
-    return static_cast<std::uint32_t>(
-        std::min<std::uint64_t>(requested, std::max<std::uint64_t>(total_mut, 1u)));
-  }
-  const std::uint32_t cap = is_cpu ? (total_mut >= 262144ull ? 4096u : 2048u) : 32768u;
-  return static_cast<std::uint32_t>(std::min<std::uint64_t>(
-      std::max(pixel_count, 1u),
-      std::min<std::uint64_t>(cap, std::max<std::uint64_t>(total_mut, 1u))));
-}
-
-[[nodiscard]] std::uint32_t resolve_veach_bootstrap(std::uint32_t requested) noexcept {
-  // Default IntegratorConfig::mlt_bootstrap_samples is 65536; bump default to 131072
-  // for lower normalization variance while honoring any explicit custom override.
-  if (requested == 65536u) {
-    return 131072u;
-  }
-  return std::max(1u, requested);
-}
-
-class VeachMltRunner final : public CustomIntegratorRunner {
+class VeachMltRunner final : public CustomIntegratorRunner, public RenderMemoryProvider {
 public:
   VeachMltRunner(const PathKernelConfig &config,
                  const PathKernelExecutorConfig &exec_cfg,
@@ -65,27 +41,34 @@ public:
         _camera_projection{config.camera_projection},
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _int_cfg{std::move(int_cfg)},
-        _light_meta{build_bidir_light_meta(*config.scene)} {}
+        _light_meta{build_bidir_light_meta(*config.scene)} {
+    prepare_resident_subpath(config, exec_cfg);
+  }
+
+  [[nodiscard]] core::RenderMemoryPlan
+  plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
+    return _buffers.plan(veach_mlt::Shape::for_render(request));
+  }
 
   void render(Stream &stream,
               const PathKernelDispatch &dispatch,
               bool is_first_batch) override {
     [[maybe_unused]] auto _hp = detail::host_profile_zone("psycles.veach_mlt.render");
     const std::uint32_t pixel_count = std::max(dispatch.pixel_count, 1u);
-    const std::uint32_t max_depth = std::clamp(dispatch.parameters.max_bounces, 1u, kVeachMaxVerts - 2u);
-    const std::uint32_t max_verts = std::min(max_depth + 2u, kVeachMaxVerts);
     const std::uint32_t total_samples = std::max(dispatch.samples, 1u);
-    const bool is_cpu = _scene->device.backend_name() == "fallback";
+    const auto shape = veach_mlt::Shape::for_render(
+        {_scene->device, _int_cfg, pixel_count, {}, total_samples, dispatch.parameters.max_bounces});
+    const auto max_depth = shape.batch.depth;
+    const auto max_verts = shape.vertices();
+    const bool is_cpu = shape.scalar;
 
     if (is_first_batch) {
       _norm_sum = 0.0;
       _norm_count = 0u;
     }
 
-    if (!_splat.buffer() || _splat.pixel_count() < pixel_count) {
-      _splat.initialize(_scene->device, pixel_count, _enable_cache);
-    }
-
+    _buffers.reserve(_scene->device, shape, _enable_cache);
+    auto &storage = _buffers;
     const auto cam_params = build_bidir_camera_params(
         dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
 
@@ -99,8 +82,8 @@ public:
 
     // If max_verts < 4 (max_bounces <= 1), there is no indirect transport (len >= 4).
     if (max_verts < kVeachIndirectMinLen) {
-      _splat.clear(stream);
-      _splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
+      storage.splat.clear(stream);
+      storage.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                              pixel_count, total_samples, 0.0f, true);
       return;
     }
@@ -108,17 +91,10 @@ public:
     // ------------------------------------------------------------------
     // 2. Indirect Veach MLT pass (strictly len >= 4)
     // ------------------------------------------------------------------
-    const std::uint32_t n_boot = resolve_veach_bootstrap(_int_cfg.mlt_bootstrap_samples);
-    const std::uint32_t num_chains = resolve_veach_chains(
-        _int_cfg.mlt_num_chains, is_cpu, pixel_count, total_samples);
-    const std::uint64_t target_mutations =
-        static_cast<std::uint64_t>(pixel_count) * static_cast<std::uint64_t>(total_samples);
-    const std::uint32_t n_mut_per_chain = static_cast<std::uint32_t>(
-        std::max<std::uint64_t>(1u, (target_mutations + num_chains - 1u) / num_chains));
-    const std::uint64_t actual_mutations =
-        static_cast<std::uint64_t>(num_chains) * static_cast<std::uint64_t>(n_mut_per_chain);
-
-    ensure_mlt_buffers(n_boot, num_chains, max_verts, is_cpu);
+    const auto n_boot = shape.batch.bootstrap;
+    const auto num_chains = shape.batch.chains;
+    const auto n_mut_per_chain = shape.batch.mutations_per_chain(total_samples);
+    const auto actual_mutations = std::uint64_t{num_chains} * n_mut_per_chain;
     ensure_mlt_kernels(max_depth, max_verts, is_cpu);
 
     const std::uint32_t batch_seed =
@@ -126,10 +102,10 @@ public:
 
     // 2a. Bootstrap pass (fast stack-local fused-2-SVM BDPT restricted to len >= 4)
     std::vector<float> host_weights(n_boot, 0.0f);
-    stream << (*_boot_kernel)(_boot_weights, _boot_headers, _boot_verts,
+    stream << (*_boot_kernel)(storage.boot_weights, storage.boot_headers, storage.boot_verts,
                               dispatch.parameters, cam_params, n_boot, batch_seed)
                   .dispatch(n_boot)
-           << _boot_weights.view(0u, n_boot).copy_to(host_weights.data())
+           << storage.boot_weights.view(0u, n_boot).copy_to(host_weights.data())
            << synchronize();
 
     double boot_sum = 0.0;
@@ -141,9 +117,9 @@ public:
     _norm_sum += boot_sum;
     _norm_count += static_cast<std::uint64_t>(n_boot);
 
-    _splat.clear(stream);
+    storage.splat.clear(stream);
     if (boot_sum <= 0.0) {
-      _splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
+      storage.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                              pixel_count, total_samples, 0.0f, true);
       return;
     }
@@ -160,81 +136,91 @@ public:
       boot_picks[c] = alias.sample_host(static_cast<float>(std::clamp(u_strat, 0.0, 0.99999994)));
     }
 
-    stream << _chain_boot_idx.view(0u, num_chains).copy_from(boot_picks.data())
-           << (*_init_kernel)(_cur_headers, _chain_verts, _chain_rng_state,
-                              _chain_norm_sum, _chain_norm_cnt,
-                              _boot_headers, _boot_verts, _chain_boot_idx,
+    stream << storage.chain_boot_idx.view(0u, num_chains).copy_from(boot_picks.data())
+           << (*_init_kernel)(storage.cur_headers, storage.chain_verts, storage.chain_rng_state,
+                              storage.chain_norm_sum, storage.chain_norm_cnt,
+                              storage.boot_headers, storage.boot_verts, storage.chain_boot_idx,
                               num_chains, batch_seed)
                   .dispatch(num_chains);
 
-    // 2c. Run Metropolis mutations (single-dispatch CPU megakernel vs GPU split-queue wavefront)
-    if (is_cpu) {
-      stream << (*_cpu_mega_kernel)(_splat.buffer(), _cur_headers, _chain_verts, _work_verts,
-                                    _bidir_cam, _bidir_light, _chain_rng_state,
-                                    _chain_norm_sum, _chain_norm_cnt,
-                                    dispatch.parameters, cam_params,
-                                    num_chains, n_mut_per_chain)
-                    .dispatch(num_chains);
-    } else {
-      for (std::uint32_t m = 0u; m < n_mut_per_chain; ++m) {
-        stream << (*_clear_counts_k)(_mut_counts).dispatch(5u)
-               << (*_pick_kernel)(_cur_headers, _prop_headers, _prop_acc,
-                                  _chain_verts, _chain_rng_state, _chain_mut_info,
-                                  _mut_queues, _mut_counts, num_chains)
-                      .dispatch(num_chains)
-               << (*_step_bidir_kernel)(_cur_headers, _prop_headers, _prop_acc,
-                                        _chain_verts, _bidir_cam, _bidir_light,
-                                        _chain_rng_state, _chain_mut_info,
-                                        _mut_queues, _mut_counts,
-                                        _chain_norm_sum, _chain_norm_cnt,
-                                        dispatch.parameters, cam_params, num_chains)
-                      .dispatch(num_chains)
-               << (*_step_lens_kernel)(_cur_headers, _prop_headers, _prop_acc,
-                                       _chain_verts, _chain_rng_state, _chain_mut_info,
-                                       _mut_queues, _mut_counts,
-                                       dispatch.parameters, cam_params, num_chains)
-                      .dispatch(num_chains)
-               << (*_step_caustic_kernel)(_cur_headers, _prop_headers, _prop_acc,
-                                          _chain_verts, _chain_rng_state, _chain_mut_info,
-                                          _mut_queues, _mut_counts,
-                                          dispatch.parameters, cam_params, num_chains)
-                      .dispatch(num_chains)
-               << (*_step_multichain_kernel)(_cur_headers, _prop_headers, _prop_acc,
-                                             _chain_verts, _chain_rng_state, _chain_mut_info,
-                                             _mut_queues, _mut_counts,
-                                             dispatch.parameters, cam_params, num_chains)
-                      .dispatch(num_chains)
-               << (*_step_manifold_kernel)(_cur_headers, _prop_headers, _prop_acc,
-                                           _chain_verts, _work_verts,
-                                           _chain_rng_state, _chain_mut_info,
-                                           _mut_queues, _mut_counts,
-                                           dispatch.parameters, cam_params, num_chains)
-                      .dispatch(num_chains)
-               << (*_accept_kernel)(_splat.buffer(), _cur_headers, _prop_headers, _prop_acc,
-                                    _chain_verts, _chain_rng_state,
-                                    cam_params, num_chains)
-                      .dispatch(num_chains);
-        if ((m + 1u) % 64u == 0u) {
-          stream << synchronize();
-        }
-      }
-    }
-
-    // 2d. Reduce per-chain full-path mutation normalization estimates into global fp64 accumulator
+    // A chain may outlive one 32-bit normalization counter. Preserve
+    // its accepted path and RNG while draining completed counter ranges.
     std::vector<luisa::float2> host_norm_sum(num_chains, luisa::make_float2(0.0f));
     std::vector<luisa::uint> host_norm_cnt(num_chains, 0u);
-    stream << _chain_norm_sum.view(0u, num_chains).copy_to(host_norm_sum.data())
-           << _chain_norm_cnt.view(0u, num_chains).copy_to(host_norm_cnt.data())
-           << synchronize();
-
-    for (std::uint32_t c = 0u; c < num_chains; ++c) {
-      const double chain_s =
-          static_cast<double>(host_norm_sum[c].x) - static_cast<double>(host_norm_sum[c].y);
-      if (std::isfinite(chain_s) && chain_s >= 0.0) {
-        _norm_sum += chain_s;
+    shape.batch.record_mutations(total_samples, [&](std::uint32_t steps, bool last) {
+      if (is_cpu) {
+        stream << (*_cpu_mega_kernel)(storage.splat.buffer(), storage.cur_headers, storage.chain_verts, storage.work_verts,
+                                      storage.bidir_cam, storage.bidir_light, storage.chain_rng_state,
+                                      storage.chain_norm_sum, storage.chain_norm_cnt,
+                                      dispatch.parameters, cam_params,
+                                      num_chains, steps)
+                      .dispatch(num_chains);
+      } else {
+        for (std::uint32_t m = 0u; m < steps; ++m) {
+          stream << (*_clear_counts_k)(storage.mut_counts).dispatch(veach_mlt::mutation_classes)
+                 << (*_pick_kernel)(storage.cur_headers, storage.prop_headers, storage.prop_acc,
+                                    storage.chain_verts, storage.chain_rng_state, storage.chain_mut_info,
+                                    storage.mut_queues, storage.mut_counts, num_chains)
+                        .dispatch(num_chains)
+                 << (*_step_bidir_kernel)(storage.cur_headers, storage.prop_headers, storage.prop_acc,
+                                          storage.chain_verts, storage.bidir_cam, storage.bidir_light,
+                                          storage.chain_rng_state, storage.chain_mut_info,
+                                          storage.mut_queues, storage.mut_counts,
+                                          storage.chain_norm_sum, storage.chain_norm_cnt,
+                                          dispatch.parameters, cam_params, num_chains)
+                        .dispatch(num_chains)
+                 << (*_step_lens_kernel)(storage.cur_headers, storage.prop_headers, storage.prop_acc,
+                                         storage.chain_verts, storage.chain_rng_state, storage.chain_mut_info,
+                                         storage.mut_queues, storage.mut_counts,
+                                         dispatch.parameters, cam_params, num_chains)
+                        .dispatch(num_chains)
+                 << (*_step_caustic_kernel)(storage.cur_headers, storage.prop_headers, storage.prop_acc,
+                                            storage.chain_verts, storage.chain_rng_state, storage.chain_mut_info,
+                                            storage.mut_queues, storage.mut_counts,
+                                            dispatch.parameters, cam_params, num_chains)
+                        .dispatch(num_chains)
+                 << (*_step_multichain_kernel)(storage.cur_headers, storage.prop_headers, storage.prop_acc,
+                                               storage.chain_verts, storage.chain_rng_state, storage.chain_mut_info,
+                                               storage.mut_queues, storage.mut_counts,
+                                               dispatch.parameters, cam_params, num_chains)
+                        .dispatch(num_chains)
+                 << (*_step_manifold_kernel)(storage.cur_headers, storage.prop_headers, storage.prop_acc,
+                                             storage.chain_verts, storage.work_verts,
+                                             storage.chain_rng_state, storage.chain_mut_info,
+                                             storage.mut_queues, storage.mut_counts,
+                                             dispatch.parameters, cam_params, num_chains)
+                        .dispatch(num_chains)
+                 << (*_accept_kernel)(storage.splat.buffer(), storage.cur_headers, storage.prop_headers, storage.prop_acc,
+                                      storage.chain_verts, storage.chain_rng_state,
+                                      cam_params, num_chains)
+                        .dispatch(num_chains);
+          if ((m + 1u) % 64u == 0u) {
+            stream << synchronize();
+          }
+        }
       }
-      _norm_count += static_cast<std::uint64_t>(host_norm_cnt[c]);
-    }
+
+      // 2d. Reduce per-chain full-path mutation normalization estimates into global fp64 accumulator
+      stream << storage.chain_norm_sum.view(0u, num_chains).copy_to(host_norm_sum.data())
+             << storage.chain_norm_cnt.view(0u, num_chains).copy_to(host_norm_cnt.data())
+             << synchronize();
+
+      for (std::uint32_t c = 0u; c < num_chains; ++c) {
+        const double chain_s =
+            static_cast<double>(host_norm_sum[c].x) - static_cast<double>(host_norm_sum[c].y);
+        if (std::isfinite(chain_s) && chain_s >= 0.0) {
+          _norm_sum += chain_s;
+        }
+        _norm_count += static_cast<std::uint64_t>(host_norm_cnt[c]);
+      }
+      if (!last && !is_cpu) {
+        std::fill(host_norm_sum.begin(), host_norm_sum.end(), luisa::make_float2(0.f));
+        std::fill(host_norm_cnt.begin(), host_norm_cnt.end(), 0u);
+        stream << storage.chain_norm_sum.view(0u, num_chains).copy_from(host_norm_sum.data())
+               << storage.chain_norm_cnt.view(0u, num_chains).copy_from(host_norm_cnt.data())
+               << synchronize();
+      }
+    });
 
     const double b_final =
         (_norm_count > 0u) ? (_norm_sum / static_cast<double>(_norm_count)) : 0.0;
@@ -242,7 +228,7 @@ public:
         b_final *
         (static_cast<double>(pixel_count) / static_cast<double>(actual_mutations)) *
         static_cast<double>(total_samples));
-    _splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
+    storage.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                            pixel_count, total_samples, splat_scale, true);
   }
 
@@ -293,42 +279,6 @@ private:
     };
     dk.function()->set_name("veach_mlt_direct");
     _direct_kernel = _scene->device.compile(dk, opt);
-  }
-
-  void ensure_mlt_buffers(std::uint32_t n_boot,
-                          std::uint32_t num_chains,
-                          std::uint32_t max_verts,
-                          bool is_cpu) {
-    if (!_boot_weights || _boot_weights.size() < n_boot) {
-      _boot_weights = _scene->device.create_buffer<float>(n_boot);
-      _boot_headers = _scene->device.create_buffer<VeachPathHeaderGpu>(n_boot);
-      _boot_verts = _scene->device.create_buffer<VeachVertexGpu>(
-          static_cast<std::size_t>(n_boot) * kVeachMaxVerts);
-    }
-    if (!_cur_headers || _cur_headers.size() < num_chains) {
-      _cur_headers = _scene->device.create_buffer<VeachPathHeaderGpu>(num_chains);
-      _chain_rng_state = _scene->device.create_buffer<luisa::uint>(num_chains);
-      _chain_norm_sum = _scene->device.create_buffer<luisa::float2>(num_chains);
-      _chain_norm_cnt = _scene->device.create_buffer<luisa::uint>(num_chains);
-      // Unified vertex buffer: [0 .. num_chains) = cur, [num_chains .. 2*num_chains) = prop.
-      _chain_verts = _scene->device.create_buffer<VeachVertexGpu>(
-          static_cast<std::size_t>(num_chains) * 2u * kVeachMaxVerts);
-      _work_verts = _scene->device.create_buffer<VeachVertexGpu>(
-          static_cast<std::size_t>(num_chains) * (kMaxManifoldChain + 2u));
-      _chain_boot_idx = _scene->device.create_buffer<luisa::uint>(num_chains);
-      if (!is_cpu) {
-        _prop_headers = _scene->device.create_buffer<VeachPathHeaderGpu>(num_chains);
-        _prop_acc = _scene->device.create_buffer<float>(num_chains);
-        _chain_mut_info = _scene->device.create_buffer<luisa::int4>(num_chains);
-        _mut_queues = _scene->device.create_buffer<luisa::uint>(static_cast<std::size_t>(num_chains) * 5u);
-        _mut_counts = _scene->device.create_buffer<luisa::uint>(5u);
-      }
-    }
-    const std::size_t bidir_sz = static_cast<std::size_t>(num_chains) * max_verts;
-    if (!_bidir_cam || _bidir_cam.size() < bidir_sz) {
-      _bidir_cam = _scene->device.create_buffer<BidirVertexGpu>(bidir_sz);
-      _bidir_light = _scene->device.create_buffer<BidirVertexGpu>(bidir_sz);
-    }
   }
 
   void ensure_mlt_kernels(std::uint32_t max_depth, std::uint32_t max_verts, bool is_cpu) {
@@ -525,7 +475,7 @@ private:
       Kernel1D ck = [](BufferUInt counts) noexcept {
         set_block_size(32u);
         const UInt i = dispatch_x();
-        $if(i < 5u) {
+        $if(i < veach_mlt::mutation_classes) {
           counts.write(i, 0u);
         };
       };
@@ -931,29 +881,11 @@ private:
   bool _enable_cache{true};
   contract::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
-  BidirSplatFilm _splat;
+  veach_mlt::Buffers _buffers;
 
   // Persistent global fp64 normalization factor accumulator (bootstrap + all full-path mutations)
   double _norm_sum{0.0};
   std::uint64_t _norm_count{0u};
-
-  Buffer<float> _boot_weights;
-  Buffer<VeachPathHeaderGpu> _boot_headers;
-  Buffer<VeachVertexGpu> _boot_verts;
-  Buffer<VeachPathHeaderGpu> _cur_headers;
-  Buffer<VeachPathHeaderGpu> _prop_headers;
-  Buffer<float> _prop_acc;
-  Buffer<luisa::uint> _chain_rng_state;
-  Buffer<luisa::float2> _chain_norm_sum;
-  Buffer<luisa::uint> _chain_norm_cnt;
-  Buffer<luisa::int4> _chain_mut_info;
-  Buffer<luisa::uint> _mut_queues;
-  Buffer<luisa::uint> _mut_counts;
-  Buffer<VeachVertexGpu> _chain_verts;
-  Buffer<VeachVertexGpu> _work_verts;
-  Buffer<BidirVertexGpu> _bidir_cam;
-  Buffer<BidirVertexGpu> _bidir_light;
-  Buffer<luisa::uint> _chain_boot_idx;
 
   std::optional<DirectKernelT> _direct_kernel;
   std::optional<BootKernelT> _boot_kernel;
@@ -995,8 +927,18 @@ private:
   contract::IntegratorConfig _config;
 };
 
-class VeachMltIntegratorPlugin final : public IntegratorPlugin {
+class VeachMltIntegratorPlugin final : public IntegratorPlugin, public RenderMemoryProvider {
 public:
+  [[nodiscard]] bool uses_wavefront_frames(
+      const RenderMemoryRequest &) const noexcept override {
+    return false;
+  }
+
+  [[nodiscard]] core::RenderMemoryPlan
+  plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
+    return veach_mlt::Buffers{}.plan(veach_mlt::Shape::for_render(request));
+  }
+
   [[nodiscard]] std::string_view name() const noexcept override { return "veach_mlt"; }
   [[nodiscard]] std::shared_ptr<IntegratorInstance>
   create(const contract::IntegratorConfig &config) const override {

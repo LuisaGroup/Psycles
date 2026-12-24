@@ -1,6 +1,7 @@
 #include "../src/render/integrators/bdpt/buffers.h"
 #include "../src/render/integrators/mmlt/state.h"
 #include "../src/render/integrators/pssmlt/state.h"
+#include "../src/render/integrators/veach_mlt/buffers.h"
 #include "../src/render/schedule/memory/render_memory.h"
 #include <psycles/platform/device_execution.h>
 #include <psycles/compiler/graph/core_nodes.h>
@@ -332,6 +333,38 @@ void write_ppm(const std::string &path,
   return std::abs(a - ref) / std::max(std::abs(ref), 1.0e-6);
 }
 
+bool check_veach_storage(Device &device) {
+  namespace impl = b::detail;
+  namespace veach = impl::veach_mlt;
+  using Scheduler = b::LuisaPathScheduler;
+  c::IntegratorConfig cfg{.kind = c::IntegratorKind::veach_mlt};
+  const b::RenderMemoryRequest defaults{device, cfg, 5000u, Scheduler::wavefront_staged};
+  const auto max_batch = veach::Shape::for_render(defaults);
+  if (max_batch.batch.bootstrap != 131072u ||
+      max_batch.batch.chains != (max_batch.scalar ? 4096u : 5000u)) { return false; }
+
+  cfg.mlt_bootstrap_samples = 19u;
+  cfg.mlt_num_chains = 17u;
+  const b::RenderMemoryRequest direct{device, cfg, 13u, Scheduler::wavefront_staged, 1u, 1u};
+  const b::RenderMemoryRequest indirect{device, cfg, 13u, Scheduler::wavefront_staged, 2u, 4u};
+  const auto small = veach::Shape::for_render(direct);
+  const auto large = veach::Shape::for_render(indirect);
+  const auto film_bytes = 13u * 3u * sizeof(float);
+  veach::Buffers storage;
+  if (impl::plan_integrator_memory(direct).peak() != film_bytes) { return false; }
+  storage.reserve(device, small, true);
+  if (storage.boot_verts || storage.chain_verts || storage.mut_counts) { return false; }
+  const auto grow = storage.plan(large);
+  if (!grow.additional || grow.current != film_bytes ||
+      grow.peak() != impl::plan_integrator_memory(indirect).peak()) { return false; }
+  storage.reserve(device, large, true);
+  const auto shrink = storage.plan(small);
+  if (shrink.current != grow.retained || shrink.additional || shrink.retained != grow.retained ||
+      bool(storage.mut_counts) == large.scalar || storage.bidir_cam.size() != 17u * 6u ||
+      storage.chain_verts.size() != 2u * 17u * impl::bidir::kVeachMaxVerts) { return false; }
+  return true;
+}
+
 template<typename Storage>
 bool check_mlt_storage(Device &device, c::IntegratorKind kind) {
   namespace impl = b::detail;
@@ -555,7 +588,8 @@ int main(int argc, char **argv) {
     const auto kind = test == "subpaths" ? c::IntegratorKind::bdpt :
                       test == "pssmlt_subpaths" ? c::IntegratorKind::pssmlt : c::IntegratorKind::mmlt;
     const auto label = test == "subpaths" ? "BDPT" : test == "pssmlt_subpaths" ? "PSSMLT" : "MMLT";
-    if (!check_mlt_storage<b::detail::pssmlt::Storage>(device, c::IntegratorKind::pssmlt) ||
+    if (!check_veach_storage(device) ||
+        !check_mlt_storage<b::detail::pssmlt::Storage>(device, c::IntegratorKind::pssmlt) ||
         !check_mlt_storage<b::detail::mmlt::Storage>(device, c::IntegratorKind::mmlt)) {
       std::cerr << "MLT storage plan differs from actual allocations\\n";
       return 33;

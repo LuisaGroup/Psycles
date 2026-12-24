@@ -1,6 +1,6 @@
 #pragma once
 
-#include "types.h"
+#include "path.h"
 
 namespace psycles::luisa_backend::detail::bidir {
 
