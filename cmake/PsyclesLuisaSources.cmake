@@ -114,30 +114,30 @@ set(PSYCLES_LUISA_SOURCES
     src/luisa/cycles_gabor.cpp
     src/luisa/curve_ribbon_component.cpp
     src/luisa/curve_intersection.cpp
-    src/luisa/heterogeneous_volume_candidate.cpp
-    src/luisa/heterogeneous_volume_collision.cpp
-    src/luisa/heterogeneous_volume_guiding.cpp
-    src/luisa/heterogeneous_volume_reservoir.cpp
-    src/luisa/heterogeneous_volume_segment.cpp
-    src/luisa/heterogeneous_volume_shadow.cpp
-    src/luisa/heterogeneous_volume_tracking.cpp
-    src/luisa/heterogeneous_volume_transmittance.cpp
-    src/luisa/homogeneous_volume_segment.cpp
-    src/luisa/homogeneous_volume_transport.cpp
-    src/luisa/volume_scatter_probability.cpp
-    src/luisa/volume_direct_sampling.cpp
-    src/luisa/area_light_sampling.cpp
-    src/luisa/triangle_light_sampling.cpp
+    src/luisa/volume/heterogeneous_volume_candidate.cpp
+    src/luisa/volume/heterogeneous_volume_collision.cpp
+    src/luisa/volume/heterogeneous_volume_guiding.cpp
+    src/luisa/volume/heterogeneous_volume_reservoir.cpp
+    src/luisa/volume/heterogeneous_volume_segment.cpp
+    src/luisa/volume/heterogeneous_volume_shadow.cpp
+    src/luisa/volume/heterogeneous_volume_tracking.cpp
+    src/luisa/volume/heterogeneous_volume_transmittance.cpp
+    src/luisa/volume/homogeneous_volume_segment.cpp
+    src/luisa/volume/homogeneous_volume_transport.cpp
+    src/luisa/volume/volume_scatter_probability.cpp
+    src/luisa/volume/volume_direct_sampling.cpp
+    src/luisa/light/area_light_sampling.cpp
+    src/luisa/light/triangle_light_sampling.cpp
     src/luisa/path_kernel_area_light.cpp
-    src/luisa/volume_analytic_light_sampling.cpp
-    src/luisa/volume_light_interval.cpp
-    src/luisa/volume_guiding.cpp
-    src/luisa/volume_majorant_hierarchy.cpp
-    src/luisa/volume_majorant_overlap.cpp
-    src/luisa/volume_majorant_traversal.cpp
-    src/luisa/volume_phase_set.cpp
-    src/luisa/volume_shadow_interval.cpp
-    src/luisa/volume_stack.cpp)
+    src/luisa/volume/volume_analytic_light_sampling.cpp
+    src/luisa/volume/volume_light_interval.cpp
+    src/luisa/volume/volume_guiding.cpp
+    src/luisa/volume/volume_majorant_hierarchy.cpp
+    src/luisa/volume/volume_majorant_overlap.cpp
+    src/luisa/volume/volume_majorant_traversal.cpp
+    src/luisa/volume/volume_phase_set.cpp
+    src/luisa/volume/volume_shadow_interval.cpp
+    src/luisa/volume/volume_stack.cpp)
 
 set(PSYCLES_ENGINE_SPECTRUM_SOURCES
     src/luisa/spectrum/spectrum_registry.cpp
