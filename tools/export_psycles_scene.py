@@ -42,9 +42,11 @@ from blender_mesh_attributes import (  # noqa: E402
 from psycles._export.geometry import (  # noqa: E402
     uses_adaptive_subdivision,
     write_array,
+    write_mesh_colors,
     write_ndarray,
 )
 from psycles._export.instances import extract_camera  # noqa: E402
+from psycles._export.mesh import TriangleMesh, triangulated_mesh  # noqa: E402
 from psycles._export.scene import SceneExport  # noqa: E402
 from psycles._export.shader_nodes import GeometryRequests  # noqa: E402
 import exporter_identity  # noqa: E402
@@ -105,71 +107,25 @@ def _geometry(
     material_name: manifest.MaterialNames,
     requests: GeometryRequests,
 ) -> dict[str, Any] | None:
-    try:
-        mesh = evaluated_obj.to_mesh(
-            preserve_all_data_layers=True,
-            depsgraph=depsgraph,
-        )
-    except RuntimeError:
-        return None
-    if mesh is None:
-        return None
-    try:
-        resolved_slots = _resolved_material_slots(evaluated_obj, mesh)
-        # Cycles copies Blender's evaluated Mesh::corner_tris verbatim. The
-        # Python loop-triangle cache is the same ordered topology; mutating
-        # n-gons through BMesh here would change both triangle identity and
-        # the tessellation consumed by true displacement.
-        mesh.calc_loop_triangles()
-        tri_count = len(mesh.loop_triangles)
-        if tri_count == 0:
+    with triangulated_mesh(evaluated_obj, depsgraph) as mesh:
+        if mesh is None:
             return None
-        needs_pointiness = any(
-            requests.uses_pointiness(mat)
-            for mat in resolved_slots
-        )
+        resolved_slots = _resolved_material_slots(evaluated_obj, mesh)
+        needs_pointiness = any(requests.uses_pointiness(mat) for mat in resolved_slots)
+        data = TriangleMesh(mesh, pointiness=needs_pointiness)
         pointiness_source = None
-        v_count = len(mesh.vertices)
-        l_count = len(mesh.loops)
-        c_count = tri_count * 3
         if needs_pointiness:
-            e_count = len(mesh.edges)
-            p_normals = np.empty(v_count * 3, dtype=np.float32)
-            mesh.vertices.foreach_get("normal", p_normals)
-            p_edges = np.empty(e_count * 2, dtype=np.uint32)
-            mesh.edges.foreach_get("vertices", p_edges)
+            assert data.point_normals is not None
             pointiness_source = {
-                "point_normals": write_ndarray(stream, p_normals),
-                "edge_count": e_count,
-                "edges": write_ndarray(stream, p_edges),
+                "point_normals": write_ndarray(stream, data.point_normals),
+                "edge_count": data.edge_count,
+                "edges": write_ndarray(stream, data.edges),
             }
 
-        tri_loops = np.empty(c_count, dtype=np.int32)
-        mesh.loop_triangles.foreach_get("loops", tri_loops)
-        indices = np.empty(c_count, dtype=np.uint32)
-        mesh.loop_triangles.foreach_get("vertices", indices)
-        materials = np.empty(tri_count, dtype=np.uint32)
-        mesh.loop_triangles.foreach_get("material_index", materials)
-
-        uv_layer_names = [layer.name for layer in mesh.uv_layers]
-        # Cycles maps ATTR_STD_UV to Mesh::default_uv_map_name(), exposed
-        # through Blender's active_render UV layer. The UI/editing-active
-        # layer is an independent choice and may intentionally differ.
-        default_uv_name = (
-            mesh.uv_layers.active_render.name
-            if mesh.uv_layers.active_render is not None
-            else None
-        )
-        uv_layer_values: dict[str, np.ndarray[Any, np.dtype[np.float32]]] = {}
-        for uv_layer_name in uv_layer_names:
-            uv_layer = mesh.uv_layers.get(uv_layer_name)
-            if uv_layer is None:
-                continue
-            raw_uv = np.empty(l_count * 2, dtype=np.float32)
-            if l_count > 0:
-                uv_layer.data.foreach_get("uv", raw_uv)
-            uv_layer_values[uv_layer_name] = raw_uv.reshape(l_count, 2)[tri_loops]
-
+        default_uv_name = data.default_uv_name
+        uv_layer_values = dict(data.uv_layers())
+        l_count = len(mesh.loops)
+        v_count = data.point_count
         promoted_uv_attrs: set[tuple[str, str]] = set()
         if required_uv_map_names and getattr(mesh, "attributes", None) is not None:
             for attr in mesh.attributes:
@@ -186,128 +142,24 @@ def _geometry(
                     raw = np.empty(l_count * 2, dtype=np.float32)
                     if l_count > 0:
                         attr.data.foreach_get("vector", raw)
-                    uv_layer_values[name] = raw.reshape(l_count, 2)[tri_loops]
+                    uv_layer_values[name] = raw.reshape(l_count, 2)[data.loops]
                     promoted_uv_attrs.add((name, "CORNER"))
                 elif domain == "POINT" and len(attr.data) >= v_count:
                     raw = np.empty(v_count * 2, dtype=np.float32)
                     if v_count > 0:
                         attr.data.foreach_get("vector", raw)
-                    uv_layer_values[name] = raw.reshape(v_count, 2)[indices]
+                    uv_layer_values[name] = raw.reshape(v_count, 2)[data.indices]
                     promoted_uv_attrs.add((name, "POINT"))
 
         if default_uv_name is not None and default_uv_name in uv_layer_values:
             uvs = uv_layer_values[default_uv_name]
         else:
-            uvs = np.zeros((c_count, 2), dtype=np.float32)
-
-        texspace_location = mesh.texspace_location
-        texspace_size = mesh.texspace_size
-        generated_scale = np.asarray(
-            [
-                0.5 / float(size) if float(size) != 0.0 else 0.0
-                for size in texspace_size
-            ],
-            dtype=np.float64,
-        )
-        generated_location = (
-            np.asarray([float(v) for v in texspace_location], dtype=np.float64)
-            * generated_scale
-            - 0.5
-        )
-        generated_transform = [
-            float(generated_scale[0]),
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            float(generated_scale[1]),
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            float(generated_scale[2]),
-            0.0,
-            float(-generated_location[0]),
-            float(-generated_location[1]),
-            float(-generated_location[2]),
-            1.0,
-        ]
-        pos_flat = np.empty(v_count * 3, dtype=np.float32)
-        mesh.vertices.foreach_get("co", pos_flat)
-        positions = pos_flat.reshape(v_count, 3)
-        generated = (
-            positions.astype(np.float64) * generated_scale - generated_location
-        ).astype(np.float32)
-
-        blender_normal_domain = str(
-            getattr(mesh, "normals_domain", "CORNER")
-        )
-        use_corner_normals = blender_normal_domain == "CORNER"
-        # Match Cycles create_mesh() and Mesh::pack_shaders(), rather than
-        # MeshPolygon.use_smooth. The latter only reflects sharp_face and can
-        # still report true when sharp edges make Blender's effective normal
-        # domain FACE. Conversely, Cycles always enables interpolated shading
-        # when corner normals exist because flatness is already encoded in the
-        # three corner values.
-        sharp_face_attribute = mesh.attributes.get("sharp_face")
-        if use_corner_normals:
-            smooth = np.ones(tri_count, dtype=np.uint32)
-        elif sharp_face_attribute is not None:
-            poly_count = len(mesh.polygons)
-            sharp_vals = np.empty(poly_count, dtype=np.float32)
-            sharp_face_attribute.data.foreach_get("value", sharp_vals)
-            tri_polys = np.empty(tri_count, dtype=np.int32)
-            mesh.loop_triangles.foreach_get("polygon_index", tri_polys)
-            smooth = (sharp_vals[tri_polys] == 0.0).astype(np.uint32)
-        else:
-            fill_val = 1 if blender_normal_domain != "FACE" else 0
-            smooth = np.full(tri_count, fill_val, dtype=np.uint32)
-
-        normal_domain = "CORNER" if use_corner_normals else "POINT"
-        if normal_domain == "POINT":
-            nrm_flat = np.empty(v_count * 3, dtype=np.float32)
-            mesh.vertices.foreach_get("normal", nrm_flat)
-            normals = nrm_flat
-        else:
-            nrm_flat = np.empty(l_count * 3, dtype=np.float32)
-            mesh.loops.foreach_get("normal", nrm_flat)
-            normals = nrm_flat.reshape(l_count, 3)[tri_loops]
-
-        color_layers = [
-            attribute
-            for attribute in mesh.color_attributes
-            if attribute.data_type in {"BYTE_COLOR", "FLOAT_COLOR"}
-            and attribute.domain in {"CORNER", "POINT"}
-        ]
-        rec709_mat = np.asarray(rec709_to_rgb, dtype=np.float64)
-        color_values: dict[str, np.ndarray[Any, np.dtype[np.float32]]] = {}
-        byte_color_values: dict[str, np.ndarray[Any, np.dtype[np.uint8]]] = {}
-        for attribute in color_layers:
-            dom_cnt = v_count if attribute.domain == "POINT" else l_count
-            c_flat = np.empty(dom_cnt * 4, dtype=np.float32)
-            attribute.data.foreach_get("color", c_flat)
-            c_rgba = c_flat.reshape(dom_cnt, 4)
-            if attribute.domain == "CORNER":
-                c_rgba = c_rgba[tri_loops]
-            if attribute.data_type == "BYTE_COLOR" and attribute.domain == "CORNER":
-                rgb_lin = (c_rgba[:, :3].astype(np.float64) @ rec709_mat.T).astype(
-                    np.float32
-                )
-                c_rgba = np.concatenate([rgb_lin, c_rgba[:, 3:4]], axis=1)
-                srgb_flat = np.empty(l_count * 4, dtype=np.float32)
-                attribute.data.foreach_get("color_srgb", srgb_flat)
-                srgb_corner = srgb_flat.reshape(l_count, 4)[tri_loops]
-                byte_color_values[attribute.name] = np.clip(
-                    np.floor(srgb_corner.astype(np.float64) * 255.0 + 0.5),
-                    0,
-                    255,
-                ).astype(np.uint8)
-            color_values[attribute.name] = c_rgba
+            uvs = np.zeros((data.corner_count, 2), dtype=np.float32)
 
         excluded_generic = (
             {(name, "CORNER") for name in uv_layer_values}
             | promoted_uv_attrs
-            | {(attribute.name, attribute.domain) for attribute in color_layers}
+            | {(attribute.name, attribute.domain) for attribute in data.color_layers}
         )
         generic_attributes = _extract_generic_mesh_attributes(
             mesh,
@@ -317,20 +169,17 @@ def _geometry(
             write_array,
             stream,
         )
-        edge_count = len(mesh.edges)
-        edge_vertices = np.empty(edge_count * 2, dtype=np.uint32)
-        mesh.edges.foreach_get("vertices", edge_vertices)
         return {
             "name": evaluated_obj.name,
             "uses_adaptive_subdivision": (
                 uses_adaptive_subdivision(original)
             ),
             "point_count": v_count,
-            "corner_count": c_count,
-            "triangle_count": tri_count,
-            "positions": write_ndarray(stream, positions),
-            "normal_domain": normal_domain,
-            "normals": write_ndarray(stream, normals),
+            "corner_count": data.corner_count,
+            "triangle_count": data.triangle_count,
+            "positions": write_ndarray(stream, data.positions),
+            "normal_domain": data.normal_domain,
+            "normals": write_ndarray(stream, data.normals),
             "uv_domain": "CORNER",
             "default_uv_available": default_uv_name in uv_layer_values,
             "uv": write_ndarray(stream, uvs),
@@ -348,51 +197,31 @@ def _geometry(
                 for name in uv_layer_values
             ],
             "generated_domain": "POINT",
-            "generated": write_ndarray(stream, generated),
+            "generated": write_ndarray(stream, data.generated),
             # Cycles' ATTR_STD_GENERATED_TRANSFORM. Volume shading points
             # use this object-space affine transform directly because there
             # is no surface primitive whose Generated values can be
             # interpolated.
-            "generated_transform": generated_transform,
+            "generated_transform": data.generated_transform,
             "default_color_attribute": (
                 mesh.color_attributes.default_color_name or None
             ),
-            "color_attributes": [
-                {
-                    "name": attribute.name,
-                    "domain": attribute.domain,
-                    "data_type": attribute.data_type,
-                    "values": write_ndarray(
-                        stream, color_values[attribute.name]
-                    ),
-                    "byte_values": (
-                        write_ndarray(
-                            stream,
-                            byte_color_values[attribute.name],
-                        )
-                        if attribute.name in byte_color_values
-                        else None
-                    ),
-                }
-                for attribute in color_layers
-            ],
+            "color_attributes": write_mesh_colors(stream, data, rec709_to_rgb),
             "generic_attributes": generic_attributes,
             "pointiness_source": pointiness_source,
-            "indices": write_ndarray(stream, indices),
-            "triangle_material_slots": write_ndarray(stream, materials),
-            "triangle_smooth": write_ndarray(stream, smooth),
+            "indices": write_ndarray(stream, data.indices),
+            "triangle_material_slots": write_ndarray(stream, data.materials),
+            "triangle_smooth": write_ndarray(stream, data.smooth),
             "triangle_random_per_island": None,
             "island_edges": {
-                "edge_count": edge_count,
-                "edges": write_ndarray(stream, edge_vertices),
+                "edge_count": data.edge_count,
+                "edges": write_ndarray(stream, data.edges),
             },
             "material_slots": [
                 material_name(mat)
                 for mat in resolved_slots
             ],
         }
-    finally:
-        evaluated_obj.to_mesh_clear()
 
 
 def _vec_hash_uint2_zero_to_float(count: int) -> np.ndarray[Any, Any]:

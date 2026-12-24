@@ -12,6 +12,7 @@ import numpy as np
 
 from . import hashing
 from .manifest import MaterialNames
+from .mesh import TriangleMesh, triangulated_mesh
 from .particle_hair import (
     cycles_particle_hair_color as _cycles_particle_hair_color,
     cycles_particle_hair_color_value as _cycles_particle_hair_color_value,
@@ -124,6 +125,21 @@ def uses_adaptive_subdivision(
     )
 
 
+def write_mesh_colors(
+    stream: Any, data: TriangleMesh, rec709_to_rgb: Any
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "name": layer.name,
+            "domain": layer.domain,
+            "data_type": layer.data_type,
+            "values": write_ndarray(stream, values),
+            "byte_values": write_ndarray(stream, packed) if packed is not None else None,
+        }
+        for layer, values, packed in data.colors(rec709_to_rgb)
+    ]
+
+
 def _extract_mesh_geometry_to_local_stream(
     obj: Any,
     depsgraph: Any,
@@ -134,203 +150,51 @@ def _extract_mesh_geometry_to_local_stream(
     needs_pointiness: bool,
 ) -> tuple[dict[str, Any], bytes] | None:
     evaluated = obj.evaluated_get(depsgraph)
-    try:
-        mesh = evaluated.to_mesh(
-            preserve_all_data_layers=True,
-            depsgraph=depsgraph,
-        )
-    except RuntimeError:
-        return None
-    if mesh is None:
-        return None
-    local_stream = io.BytesIO()
-    try:
-        mesh.calc_loop_triangles()
-        n_tris = len(mesh.loop_triangles)
-        if n_tris == 0:
+    with triangulated_mesh(evaluated, depsgraph) as mesh:
+        if mesh is None:
             return None
-        n_verts = len(mesh.vertices)
-        n_edges = len(mesh.edges)
-        n_loops = len(mesh.loops)
-        n_corners = n_tris * 3
-
-
-        positions = np.empty(n_verts * 3, dtype=np.float32)
-        mesh.vertices.foreach_get("co", positions)
-
-        texspace_location = mesh.texspace_location
-        texspace_size = mesh.texspace_size
-        generated_scale = [
-            0.5 / float(size) if float(size) != 0.0 else 0.0
-            for size in texspace_size
-        ]
-        generated_location = [
-            float(texspace_location[axis]) * generated_scale[axis] - 0.5
-            for axis in range(3)
-        ]
-        generated_transform = [
-            generated_scale[0], 0.0, 0.0, 0.0,
-            0.0, generated_scale[1], 0.0, 0.0,
-            0.0, 0.0, generated_scale[2], 0.0,
-            -generated_location[0], -generated_location[1], -generated_location[2], 1.0,
-        ]
-        scale64 = np.asarray(generated_scale, dtype=np.float64)
-        loc64 = np.asarray(generated_location, dtype=np.float64)
-        generated = (
-            positions.reshape(n_verts, 3).astype(np.float64) * scale64 - loc64
-        ).astype(np.float32)
-
-        blender_normal_domain = str(getattr(mesh, "normals_domain", "CORNER"))
-        use_corner_normals = blender_normal_domain == "CORNER"
-        normal_domain = "CORNER" if use_corner_normals else "POINT"
-
-        point_normals: np.ndarray[Any, np.dtype[np.float32]] | None = None
-        if needs_pointiness or normal_domain == "POINT":
-            point_normals = np.empty(n_verts * 3, dtype=np.float32)
-            mesh.vertices.foreach_get("normal", point_normals)
-
-        edges_i32 = np.empty(n_edges * 2, dtype=np.int32)
-        mesh.edges.foreach_get("vertices", edges_i32)
-        edges_u32 = np.ascontiguousarray(edges_i32.view(np.uint32))
-
-        tri_loops_i32 = np.empty(n_corners, dtype=np.int32)
-        mesh.loop_triangles.foreach_get("loops", tri_loops_i32)
-        tri_loops = tri_loops_i32
-
-        tri_mats_i32 = np.empty(n_tris, dtype=np.int32)
-        mesh.loop_triangles.foreach_get("material_index", tri_mats_i32)
-        materials = np.maximum(tri_mats_i32, 0).astype(np.uint32, copy=False)
-
-        loop_vidx_i32 = np.empty(n_loops, dtype=np.int32)
-        mesh.loops.foreach_get("vertex_index", loop_vidx_i32)
-        indices = np.ascontiguousarray(
-            loop_vidx_i32[tri_loops], dtype=np.uint32
-        )
-
-        if normal_domain == "CORNER":
-            loop_normals = np.empty(n_loops * 3, dtype=np.float32)
-            mesh.loops.foreach_get("normal", loop_normals)
-            normals = np.ascontiguousarray(
-                loop_normals.reshape(n_loops, 3)[tri_loops], dtype=np.float32
-            )
-            smooth = np.ones(n_tris, dtype=np.uint32)
-        else:
-            assert point_normals is not None
-            normals = point_normals
-            sharp_face_attribute = mesh.attributes.get("sharp_face")
-            if sharp_face_attribute is not None:
-                n_sharp = len(sharp_face_attribute.data)
-                sharp = np.empty(n_sharp, dtype=bool)
-                sharp_face_attribute.data.foreach_get("value", sharp)
-                tri_polys = np.empty(n_tris, dtype=np.int32)
-                mesh.loop_triangles.foreach_get("polygon_index", tri_polys)
-                smooth = (~sharp[tri_polys]).astype(np.uint32)
-            else:
-                smooth_val = 1 if blender_normal_domain != "FACE" else 0
-                smooth = np.full(n_tris, smooth_val, dtype=np.uint32)
-
-        positions_sec = write_ndarray(local_stream, positions)
-        normals_sec = write_ndarray(local_stream, normals)
-        generated_sec = write_ndarray(local_stream, generated)
-        edges_sec = write_ndarray(local_stream, edges_u32)
-        indices_sec = write_ndarray(local_stream, indices)
-        materials_sec = write_ndarray(local_stream, materials)
-        smooth_sec = write_ndarray(local_stream, smooth)
+        local_stream = io.BytesIO()
+        data = TriangleMesh(mesh, pointiness=needs_pointiness)
+        positions_sec = write_ndarray(local_stream, data.positions)
+        normals_sec = write_ndarray(local_stream, data.normals)
+        generated_sec = write_ndarray(local_stream, data.generated)
+        edges_sec = write_ndarray(local_stream, data.edges)
+        indices_sec = write_ndarray(local_stream, data.indices)
+        materials_sec = write_ndarray(local_stream, data.materials)
+        smooth_sec = write_ndarray(local_stream, data.smooth)
 
         pointiness_source = None
         if needs_pointiness:
-            assert point_normals is not None
+            assert data.point_normals is not None
             pointiness_source = {
-                "point_normals": write_ndarray(local_stream, point_normals),
-                "edge_count": n_edges,
+                "point_normals": write_ndarray(local_stream, data.point_normals),
+                "edge_count": data.edge_count,
                 "edges": dict(edges_sec),
             }
 
-        uv_layer_names = [layer.name for layer in mesh.uv_layers]
-        default_uv_name = (
-            mesh.uv_layers.active_render.name
-            if mesh.uv_layers.active_render is not None
-            else None
-        )
-        uv_sections: dict[str, dict[str, int]] = {}
-        for uv_layer_name in uv_layer_names:
-            uv_layer = mesh.uv_layers.get(uv_layer_name)
-            if uv_layer is None:
-                continue
-            raw_uv = np.empty(n_loops * 2, dtype=np.float32)
-            uv_layer.data.foreach_get("uv", raw_uv)
-            corner_uv = np.ascontiguousarray(
-                raw_uv.reshape(n_loops, 2)[tri_loops], dtype=np.float32
-            )
-            uv_sections[uv_layer_name] = write_ndarray(local_stream, corner_uv)
-
+        default_uv_name = data.default_uv_name
+        uv_sections = {
+            name: write_ndarray(local_stream, uv)
+            for name, uv in data.uv_layers()
+        }
         default_uv_available = default_uv_name in uv_sections
         if default_uv_available and default_uv_name is not None:
             uv_sec = dict(uv_sections[default_uv_name])
         else:
             uv_sec = write_ndarray(
-                local_stream, np.zeros((n_corners, 2), dtype=np.float32)
+                local_stream, np.zeros((data.corner_count, 2), dtype=np.float32)
             )
-
-        color_layers = [
-            attribute
-            for attribute in mesh.color_attributes
-            if attribute.data_type in {"BYTE_COLOR", "FLOAT_COLOR"}
-            and attribute.domain in {"CORNER", "POINT"}
-        ]
-        mat_rec709_T = np.asarray(rec709_to_rgb, dtype=np.float64).T
-        color_attr_entries: list[dict[str, Any]] = []
-        for attribute in color_layers:
-            if attribute.domain == "POINT":
-                raw_c = np.empty(n_verts * 4, dtype=np.float32)
-                attribute.data.foreach_get("color", raw_c)
-                values_sec = write_ndarray(local_stream, raw_c)
-                byte_sec = None
-            else:
-                raw_c = np.empty(n_loops * 4, dtype=np.float32)
-                attribute.data.foreach_get("color", raw_c)
-                c_tri = np.ascontiguousarray(
-                    raw_c.reshape(n_loops, 4)[tri_loops], dtype=np.float32
-                )
-                if attribute.data_type == "BYTE_COLOR":
-                    rgb = (
-                        c_tri[:, :3].astype(np.float64) @ mat_rec709_T
-                    ).astype(np.float32)
-                    c_out = np.empty((n_corners, 4), dtype=np.float32)
-                    c_out[:, :3] = rgb
-                    c_out[:, 3] = c_tri[:, 3]
-                    values_sec = write_ndarray(local_stream, c_out)
-
-                    raw_srgb = np.empty(n_loops * 4, dtype=np.float32)
-                    attribute.data.foreach_get("color_srgb", raw_srgb)
-                    srgb_tri = raw_srgb.reshape(n_loops, 4)[tri_loops]
-                    byte_vals = np.clip(
-                        np.floor(srgb_tri.astype(np.float64) * 255.0 + 0.5),
-                        0.0,
-                        255.0,
-                    ).astype(np.uint8)
-                    byte_sec = write_ndarray(local_stream, byte_vals)
-                else:
-                    values_sec = write_ndarray(local_stream, c_tri)
-                    byte_sec = None
-            color_attr_entries.append({
-                "name": attribute.name,
-                "domain": attribute.domain,
-                "data_type": attribute.data_type,
-                "values": values_sec,
-                "byte_values": byte_sec,
-            })
 
         mesh_dict = {
             "name": obj.name,
             "uses_adaptive_subdivision": uses_adaptive_subdivision(
                 obj, is_viewport=is_viewport
             ),
-            "point_count": n_verts,
-            "corner_count": n_corners,
-            "triangle_count": n_tris,
+            "point_count": data.point_count,
+            "corner_count": data.corner_count,
+            "triangle_count": data.triangle_count,
             "positions": positions_sec,
-            "normal_domain": normal_domain,
+            "normal_domain": data.normal_domain,
             "normals": normals_sec,
             "uv_domain": "CORNER",
             "default_uv_available": default_uv_available,
@@ -346,14 +210,14 @@ def _extract_mesh_geometry_to_local_stream(
             ],
             "generated_domain": "POINT",
             "generated": generated_sec,
-            "generated_transform": generated_transform,
+            "generated_transform": data.generated_transform,
             "default_color_attribute": (
                 mesh.color_attributes.default_color_name or None
             ),
-            "color_attributes": color_attr_entries,
+            "color_attributes": write_mesh_colors(local_stream, data, rec709_to_rgb),
             "pointiness_source": pointiness_source,
             "island_edges": {
-                "edge_count": n_edges,
+                "edge_count": data.edge_count,
                 "edges": dict(edges_sec),
             },
             "indices": indices_sec,
@@ -365,8 +229,6 @@ def _extract_mesh_geometry_to_local_stream(
             ],
         }
         return mesh_dict, local_stream.getvalue()
-    finally:
-        evaluated.to_mesh_clear()
 
 
 def extract_mesh_geometry(

@@ -71,6 +71,57 @@ def _check_geometry_sections() -> None:
         raise AssertionError("geometry writer accepted an incomplete section")
 
 
+def _check_memory_mesh(obj, reference, binary: bytes) -> None:
+    from psycles import scene_cache
+    from psycles._export.geometry import extract_mesh_geometry
+    from psycles._export.scene import SceneExport
+
+    # File and memory layouts place sections in different orders and may
+    # alias the active UV span. Compare the bytes addressed by each field.
+    def decoded(value, buf, prefix):
+        if isinstance(value, list):
+            return [decoded(item, buf, prefix) for item in value]
+        if not isinstance(value, dict):
+            return value
+        if "offset" in value and "bytes" in value:
+            start = value["offset"]
+            end = start + value["bytes"]
+            if not prefix <= start <= end <= len(buf):
+                raise AssertionError(f"Invalid rebased section {value} in {len(buf)} bytes")
+            return buf[start:end]
+        return {
+            name: decoded(item, buf, prefix) for name, item in value.items()
+            if name != "tangents" or item is not None
+        }
+
+    scene = bpy.context.scene
+    graph = bpy.context.evaluated_depsgraph_get()
+    records = SceneExport(scene, bpy.context.view_layer, graph, compile_scripts=False)
+    cache = scene_cache.MeshExtractionCache()
+    for offset in (8, 156, 32):
+        cache.prepare_for_scene(scene)
+        stream = io.BytesIO()
+        stream.write(b"X" * offset)
+        actual = extract_mesh_geometry(
+            obj, graph, stream, records.rec709_to_rgb, is_viewport=True,
+            requests=records.requests, mesh_cache=cache, material_name=records.material_name,
+            scene=scene,
+        )
+        if actual is None:
+            raise AssertionError("No mesh returned by interactive extraction")
+        buf = stream.getvalue()
+        for field in (
+            "positions", "indices", "normal_domain", "normals", "triangle_smooth",
+            "triangle_material_slots", "generated", "generated_transform", "uv",
+            "default_uv_available", "uv_layers", "color_attributes", "default_color_attribute",
+            "pointiness_source", "island_edges",
+        ):
+            if decoded(actual[field], buf, offset) != decoded(reference[field], binary, 8):
+                raise AssertionError(f"Interactive {field} differs at stream offset {offset}")
+    if cache.stats()[:3] != (2, 1, 1):
+        raise AssertionError(f"Unexpected mesh reuse counts: {cache.stats()}")
+
+
 def _main() -> None:
     args = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     if len(args) not in (1, 2):
@@ -268,6 +319,7 @@ def _main() -> None:
                 raise AssertionError("geometry v2 magic is missing")
 
         geometry = scene["geometries"][0]
+        _check_memory_mesh(obj, geometry, geometry_path.read_bytes())
         expected_counts = {
             "point_count": 4,
             "corner_count": 6,

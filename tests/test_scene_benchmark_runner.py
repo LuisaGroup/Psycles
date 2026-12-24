@@ -569,6 +569,7 @@ class SceneBenchmarkRunnerContract(unittest.TestCase):
             f"{package}/_export/hashing.py", f"{package}/_export/objects.py",
             f"{package}/_export/instances.py", f"{package}/_export/scene.py",
             f"{package}/_export/particle_hair.py", f"{package}/_export/geometry.py",
+            f"{package}/_export/mesh.py",
         }
         self.assertFalse(required.difference(sources))
         for name in sources:

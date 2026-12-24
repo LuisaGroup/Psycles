@@ -71,8 +71,13 @@ that is already present when synchronizing a running scene.
 assigns shader and object indices, primitive offsets and placements and
 collects camera, lighting and world records. The caller supplies the stream
 and chooses file or in-memory delivery. Both use the same little-endian
-geometry writer and particle hair extraction. The offline exporter also
-handles native CURVES and selects the file format for instances.
+geometry writer and particle hair extraction. [TriangleMesh](../src/bridge/blender/addon/psycles/_export/mesh.py)
+reads triangle order, split normals, sharp faces, generated coordinates,
+UVs and vertex colors while Blender owns the evaluated mesh. Compare the
+bytes addressed by each section since the memory stream can share an
+active UV layer and the file format may store it twice. The offline
+exporter also handles native CURVES, generic mesh attributes and the
+file format for instances.
 
 Each evaluated graph owns its material requests. A node edit can change
 the requested color layer while retaining the same Blender material
