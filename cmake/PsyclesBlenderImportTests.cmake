@@ -14,6 +14,7 @@ add_test(NAME psycles.blender_camera_projection_import
 
 add_executable(
     psycles_blender_import_tests
+    tests/test_blender_shader_conversion.cpp
     tests/test_blender_import.cpp
     tests/test_blender_light_path_portal_depth_import.cpp
     tests/test_blender_legacy_mix_import.cpp

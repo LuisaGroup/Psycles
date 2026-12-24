@@ -78,18 +78,19 @@ sky_radiance_analytic(Cursor &cursor, const KernelGlobals &kg,
   const auto config_x = sky_configuration(cursor);
   const auto config_y = sky_configuration(cursor);
   const auto config_z = sky_configuration(cursor);
-    const auto spherical = direction_to_spherical(direction);
-    const auto phi = -spherical.y + half_pi;
+    const auto phi =
+        half_pi - spherical_geometry::canonical_direction_azimuth(direction);
     // Cycles computes the angular separation before clamping the query to the
     // horizon. Moving this clamp above gamma changes below-horizon radiance.
     const auto clamped_z = clamp(direction.z, -1.0f, 1.0f);
     const auto sin_theta = sqrt(max(1.0f - clamped_z * clamped_z, 0.0f));
     const auto cospsi = sin_theta * sin(suntheta) * cos(sunphi - phi) +
                         clamped_z * cos(suntheta);
-    const auto gamma = acos(clamp(cospsi, -1.0f, 1.0f));
-    const auto theta = min(spherical.x, half_pi - 0.001f);
-    const auto ct = cos(theta);
-    const auto cg = cos(gamma);
+    // Keep the original cosine in the phase function. Near the sun,
+    // acos followed by cos can perturb the narrow forward peak.
+    const auto cg = clamp(cospsi, -1.0f, 1.0f);
+    const auto gamma = atan2(sqrt((1.0f - cg) * (1.0f + cg)), cg);
+    const auto ct = max(clamped_z, cos(half_pi - 0.001f));
     const auto ray_m = cg * cg;
     const auto zenith = sqrt(ct);
     const auto emit_preetham = [&]() noexcept {

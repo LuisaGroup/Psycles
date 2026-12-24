@@ -22,6 +22,9 @@ _psycles_add_vt_test(
     psycles_luisa_virtual_texture_cache_tests
     tests/test_luisa_virtual_texture_cache.cpp
     luisa_virtual_texture_cache)
+target_sources(psycles_luisa_virtual_texture_cache_tests PRIVATE
+    tests/test_luisa_vt_disk.cpp
+    tests/test_luisa_vt_ptex.cpp)
 _psycles_add_vt_test(
     psycles_luisa_vt_async_overlap_tests
     tests/test_luisa_vt_async_overlap.cpp

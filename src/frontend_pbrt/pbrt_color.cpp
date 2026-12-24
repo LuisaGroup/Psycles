@@ -1,4 +1,5 @@
 #include "pbrt_import.h"
+#include "pbrt_named_colors.h"
 
 #include <psycles/io/image.h>
 
@@ -11,14 +12,6 @@
 
 namespace psycles::frontend_pbrt::detail {
 namespace {
-
-struct NamedSpectrum {
-    std::string_view name;
-    Vec3f value;
-    float abbe{};
-};
-
-#include "pbrt_named_colors.inl"
 
 float interpolate(const std::vector<float> &v, float w) {
     if (w <= v.front()) { return v[1]; }

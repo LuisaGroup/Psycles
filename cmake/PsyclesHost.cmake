@@ -28,6 +28,7 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/cycles_svm_attribute_request.cpp
     src/compiler/cycles_svm_bytecode.cpp
     src/compiler/cycles_svm_camera_nodes.cpp
+    src/compiler/cycles_svm_closure_options.cpp
     src/compiler/cycles_svm_closure_nodes.cpp
     src/compiler/cycles_svm_convert_nodes.cpp
     src/compiler/cycles_svm_blender_values.cpp
@@ -38,6 +39,7 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/cycles_svm_fresnel_nodes.cpp
     src/compiler/cycles_svm_geometry_nodes.cpp
     src/compiler/cycles_svm_geometry_scene.cpp
+    src/compiler/cycles_svm_projected_names.cpp
     src/compiler/cycles_svm_graph.cpp
     src/compiler/cycles_svm_graph_derivatives.cpp
     src/compiler/cycles_svm_image_nodes.cpp
@@ -67,6 +69,11 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/direct_material_builder.cpp
     src/compiler/shader_frontend.cpp
     src/compiler/shader_program.cpp
+    src/compiler/usd_material_values.cpp
+    src/compiler/usd_material_preview.cpp
+    src/compiler/usd_material_mdl.cpp
+    src/compiler/usd_material_openpbr.cpp
+    src/compiler/usd_material_pxr.cpp
     src/compiler/usd_material_frontend.cpp
     third_party/sky_hosek/sky_hosek.cpp
     third_party/sky_nishita/sky_single_scattering.cpp

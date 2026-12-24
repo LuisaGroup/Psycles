@@ -425,7 +425,8 @@ struct ImageMetrics {
 }
 
 [[nodiscard]] bool test_kitchen_sink(Device &device,
-                                     std::string_view backend) {
+                                     std::string_view backend,
+                                     std::string_view requested) {
   c::SceneSnapshot scene;
   scene.world_sampling = c::WorldSampling::none;
   ::psycles::contract::ensure_cycles_compat(scene).background_object_index = 7u;
@@ -526,52 +527,61 @@ struct ImageMetrics {
   constexpr std::uint32_t kSize = 24u;
   constexpr std::uint32_t kSpp = 32u;
 
-  struct ModeSpec {
-    const char *label;
-    c::CausticsMethod caustics;
-    b::LuisaPathScheduler scheduler;
+  // Each case owns both schedulers. A full cold build of all eight
+  // kernels can take longer than a test's timeout on one GPU.
+  struct Pair {
+    const char *name;
+    c::SpectralMode spectrum;
+    c::CausticsMethod method;
   };
-  const std::array<ModeSpec, 4u> modes{{
-      {"mnee_mega", c::CausticsMethod::mnee, b::LuisaPathScheduler::megakernel},
-      {"mnee_wf", c::CausticsMethod::mnee,
-       b::LuisaPathScheduler::wavefront_staged},
-      {"sms_mega", c::CausticsMethod::sms, b::LuisaPathScheduler::megakernel},
-      {"sms_wf", c::CausticsMethod::sms,
-       b::LuisaPathScheduler::wavefront_staged},
-  }};
-
-  for (const auto mode : {c::SpectralMode::hero4, c::SpectralMode::xyz3}) {
-    const char *mode_name = mode == c::SpectralMode::hero4 ? "hero4" : "xyz3";
-    std::array<ImageMetrics, 4u> stats{};
-    for (std::size_t i = 0u; i < modes.size(); ++i) {
+  constexpr Pair pairs[]{
+      {"hero4_mnee", c::SpectralMode::hero4, c::CausticsMethod::mnee},
+      {"hero4_sms", c::SpectralMode::hero4, c::CausticsMethod::sms},
+      {"xyz3_mnee", c::SpectralMode::xyz3, c::CausticsMethod::mnee},
+      {"xyz3_sms", c::SpectralMode::xyz3, c::CausticsMethod::sms},
+  };
+  bool ran = false;
+  for (const auto &pair : pairs) {
+    if (!requested.empty() && requested != pair.name) {
+      continue;
+    }
+    ran = true;
+    const char *mode_name =
+        pair.spectrum == c::SpectralMode::hero4 ? "hero4" : "xyz3";
+    const char *method_name =
+        pair.method == c::CausticsMethod::mnee ? "MNEE" : "SMS";
+    std::array<ImageMetrics, 2u> stats{};
+    for (std::size_t i = 0u; i < stats.size(); ++i) {
+      const auto scheduler = i == 0u ? b::LuisaPathScheduler::megakernel
+                                     : b::LuisaPathScheduler::wavefront_staged;
+      const auto label = std::string{pair.name} + (i == 0u ? "_mega" : "_wf");
       std::vector<float> rgba;
-      if (!render_kitchen_sink(device, scene, modes[i].scheduler,
-                               modes[i].caustics, kSize, kSpp, rgba, mode)) {
-        std::cerr << "FAIL render mode=" << modes[i].label << " (" << mode_name
-                  << ") on " << backend << '\n';
+      if (!render_kitchen_sink(device, scene, scheduler, pair.method, kSize,
+                               kSpp, rgba, pair.spectrum)) {
+        std::cerr << "FAIL render mode=" << label << " on " << backend << '\n';
         return false;
       }
       stats[i] = compute_metrics(rgba, kSize, kSize);
       std::cout << "  [" << backend << " | " << mode_name << " | "
-                << modes[i].label << "] mean=(" << stats[i].mean[0] << ", "
+                << label << "] mean=(" << stats[i].mean[0] << ", "
                 << stats[i].mean[1] << ", " << stats[i].mean[2]
                 << ") max_luma=" << stats[i].max_luma
                 << " nan_inf=" << stats[i].nan_inf_count << '\n';
       if (stats[i].nan_inf_count != 0u) {
-        std::cerr << "FAIL non-finite pixels in " << modes[i].label << " ("
+        std::cerr << "FAIL non-finite pixels in " << label << " ("
                   << mode_name << ") on " << backend << '\n';
         return false;
       }
       if (stats[i].max_luma >= 500.0) {
         std::cerr << "FAIL firefly max_luma=" << stats[i].max_luma << " in "
-                  << modes[i].label << " (" << mode_name << ") on " << backend
+                  << label << " (" << mode_name << ") on " << backend
                   << '\n';
         return false;
       }
       for (std::size_t ch = 0u; ch < 3u; ++ch) {
         if (stats[i].mean[ch] <= 1.0e-4) {
           std::cerr << "FAIL channel " << ch << " too dark ("
-                    << stats[i].mean[ch] << ") in " << modes[i].label << " ("
+                    << stats[i].mean[ch] << ") in " << label << " ("
                     << mode_name << ") on " << backend << '\n';
           return false;
         }
@@ -606,12 +616,14 @@ struct ImageMetrics {
       return true;
     };
 
-    if (!check_parity("MNEE", stats[0], stats[1]) ||
-        !check_parity("SMS", stats[2], stats[3])) {
+    if (!check_parity(method_name, stats[0], stats[1])) {
       return false;
     }
   }
-  return true;
+  if (!ran) {
+    std::cerr << "Unknown spectral caustics pair: " << requested << '\n';
+  }
+  return ran;
 }
 
 // ---------------------------------------------------------------------------
@@ -974,7 +986,8 @@ int main(int argc, char **argv) {
     Device device = ctx.create_device(backend);
     std::cout << "Running test_luisa_spectral_caustics_kitchen_sink on ["
               << backend << "]...\n";
-    if (!test_kitchen_sink(device, backend)) {
+    const std::string_view requested = argc > 2 ? argv[2] : "";
+    if (!test_kitchen_sink(device, backend, requested)) {
       return EXIT_FAILURE;
     }
     std::cout << "test_luisa_spectral_caustics_kitchen_sink PASSED on ["

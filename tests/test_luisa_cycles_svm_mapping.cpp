@@ -108,7 +108,16 @@ void append_payload(std::vector<std::uint32_t> &words,
              .dy = make_float3(-0.017f, 0.009f, 0.023f)});
         UInt cursor_offset = 0u;
         svm_detail::Cursor cursor{words, cursor_offset};
-        svm_detail::node_texture_mapping(cursor, stack, true);
+        // This probe exercises RGB mapping without a spectral illuminant slot.
+        const auto identity = make_float4x4(1.0f);
+        const auto zero = make_float3(0.0f);
+        const auto normal = make_float3(0.0f, 0.0f, 1.0f);
+        const device_svm::ShaderData sd{
+            zero, normal, normal, normal, device_svm::primitive_triangle,
+            0u, 0u, 0u, 0u, 0.f, 0.f, device_svm::object_none,
+            0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f,
+            zero, zero, identity, identity};
+        svm_detail::node_texture_mapping(cursor, stack, true, sd);
         output.write(0u, svm_detail::stack_load_float3(stack, output_offset));
         output.write(1u,
                      svm_detail::stack_load_float3(stack, output_offset + 3u));

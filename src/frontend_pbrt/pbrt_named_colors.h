@@ -1,7 +1,21 @@
 // Derived estimates from mmp/pbrt-v4 b606ad9939ba076952c99e3a1a3e0a5d10f37fd9.
 // Regenerate with tools/generate_pbrt_color_table.py. See docs/pbrt-v4.md.
 // Metal samples at 610, 550 and 460 nm. Glass fields are nd and Vd.
-constexpr NamedSpectrum named_spectra[] = {
+#pragma once
+
+#include <psycles/core/math.h>
+
+#include <cstddef>
+#include <string_view>
+
+namespace psycles::frontend_pbrt::detail {
+
+struct NamedSpectrum {
+    std::string_view name;
+    Vec3f value;
+    float abbe{};
+};
+inline constexpr NamedSpectrum named_spectra[] = {
     {"metal-Ag-eta", {1.27391221e-01f, 1.24776830e-01f, 1.43383066e-01f}},
     {"metal-Ag-k", {3.80536389e+00f, 3.33959970e+00f, 2.56738070e+00f}},
     {"metal-Al-eta", {1.24750867e+00f, 9.58569015e-01f, 6.46271872e-01f}},
@@ -44,7 +58,7 @@ constexpr NamedSpectrum named_spectra[] = {
 // Derived from pbrt-v4 util/spectrum.cpp, Apache-2.0.
 // Copyright (c) 1998-2020 Matt Pharr, Wenzel Jakob, and Greg Humphreys.
 // One RGB weight per nm from 360 through 830. Preserve signed lobes.
-constexpr Vec3f spectrum_rgb_weights[] = {
+inline constexpr Vec3f spectrum_rgb_weights[] = {
     {1.05518832e-06f, -8.73806295e-07f, 6.05682115e-06f},
     {1.18305253e-06f, -9.81008449e-07f, 6.80406882e-06f},
     {1.32669597e-06f, -1.10169236e-06f, 7.64611351e-06f},
@@ -517,3 +531,5 @@ constexpr Vec3f spectrum_rgb_weights[] = {
     {3.37245321e-08f, -3.66466544e-09f, -2.26483257e-10f},
     {3.14417761e-08f, -3.41660679e-09f, -2.11153457e-10f},
 };
+
+} // namespace psycles::frontend_pbrt::detail

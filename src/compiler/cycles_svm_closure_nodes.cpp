@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "cycles_svm_closure_nodes.h"
+#include "cycles_svm_closure_options.h"
 
 #include "cycles_svm_compiler_internal.h"
 #include "cycles_svm_constant_fold.h"
@@ -19,189 +20,6 @@
 
 namespace psycles::compiler::cycles_svm {
 namespace {
-
-template<typename T>
-[[nodiscard]] std::optional<T> literal(const GraphInput *input,
-                                       contract::SocketType type) noexcept {
-  if (input == nullptr || input->link != nullptr || !input->value ||
-      input->value->type != type) {
-    return std::nullopt;
-  }
-  if (const auto *value = std::get_if<T>(&input->value->value)) {
-    return *value;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] std::optional<std::string_view> string_property(
-    const GraphNode *node, std::string_view name) noexcept {
-  const auto iter = node->properties.find(name);
-  if (iter == node->properties.end() ||
-      iter->second.type != contract::SocketType::string) {
-    return std::nullopt;
-  }
-  if (const auto *value = std::get_if<std::string>(&iter->second.value)) {
-    return *value;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] bool
-enum_token_is(std::string_view value,
-              std::string_view canonical_uppercase) noexcept {
-  if (value.size() != canonical_uppercase.size()) {
-    return false;
-  }
-  for (auto index = std::size_t{}; index < value.size(); ++index) {
-    auto character = value[index];
-    if (character >= 'a' && character <= 'z') {
-      character = static_cast<char>(character - 'a' + 'A');
-    }
-    if (character != canonical_uppercase[index]) {
-      return false;
-    }
-  }
-  return true;
-}
-
-[[nodiscard]] std::optional<ClosureType>
-principled_distribution(const GraphNode *node) noexcept {
-  const auto distribution = string_property(node, "Distribution");
-  if (distribution == "GGX") {
-    return CLOSURE_BSDF_MICROFACET_GGX_GLASS_ID;
-  }
-  if (distribution == "MULTI_GGX") {
-    return CLOSURE_BSDF_MICROFACET_MULTI_GGX_GLASS_ID;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] std::optional<ClosureType>
-glass_distribution(const GraphNode *node) noexcept {
-  const auto distribution = string_property(node, "Distribution");
-  if (distribution == "BECKMANN") {
-    return CLOSURE_BSDF_MICROFACET_BECKMANN_GLASS_ID;
-  }
-  if (distribution == "GGX") {
-    return CLOSURE_BSDF_MICROFACET_GGX_GLASS_ID;
-  }
-  if (distribution == "MULTI_GGX") {
-    return CLOSURE_BSDF_MICROFACET_MULTI_GGX_GLASS_ID;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] std::optional<ClosureType>
-glossy_distribution(const GraphNode *node) noexcept {
-  const auto distribution = string_property(node, "Distribution");
-  if (distribution == "BECKMANN") {
-    return CLOSURE_BSDF_MICROFACET_BECKMANN_ID;
-  }
-  if (distribution == "GGX") {
-    return CLOSURE_BSDF_MICROFACET_GGX_ID;
-  }
-  if (distribution == "ASHIKHMIN_SHIRLEY") {
-    return CLOSURE_BSDF_ASHIKHMIN_SHIRLEY_ID;
-  }
-  if (distribution == "MULTI_GGX") {
-    return CLOSURE_BSDF_MICROFACET_MULTI_GGX_ID;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] std::optional<ClosureType>
-refraction_distribution(const GraphNode *node) noexcept {
-  const auto distribution = string_property(node, "Distribution");
-  if (distribution == "BECKMANN") {
-    return CLOSURE_BSDF_MICROFACET_BECKMANN_REFRACTION_ID;
-  }
-  if (distribution == "GGX") {
-    return CLOSURE_BSDF_MICROFACET_GGX_REFRACTION_ID;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] std::optional<ClosureType>
-metallic_distribution(const GraphNode *node) noexcept {
-  const auto distribution = string_property(node, "Distribution");
-  if (distribution == "BECKMANN") {
-    return CLOSURE_BSDF_MICROFACET_BECKMANN_ID;
-  }
-  if (distribution == "GGX") {
-    return CLOSURE_BSDF_MICROFACET_GGX_ID;
-  }
-  if (distribution == "MULTI_GGX") {
-    return CLOSURE_BSDF_MICROFACET_MULTI_GGX_ID;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] std::optional<ClosureType>
-metallic_fresnel_type(const GraphNode *node) noexcept {
-  const auto fresnel_type = string_property(node, "FresnelType");
-  if (fresnel_type == "F82") {
-    return CLOSURE_BSDF_F82_CONDUCTOR;
-  }
-  if (fresnel_type == "PHYSICAL_CONDUCTOR") {
-    return CLOSURE_BSDF_PHYSICAL_CONDUCTOR;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] std::optional<ClosureType>
-sheen_distribution(const GraphNode *node) noexcept {
-  const auto distribution = string_property(node, "Distribution");
-  if (distribution == "MICROFIBER") {
-    return CLOSURE_BSDF_SHEEN_ID;
-  }
-  if (distribution == "ASHIKHMIN") {
-    return CLOSURE_BSDF_ASHIKHMIN_VELVET_ID;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] std::optional<ClosureType>
-toon_component(const GraphNode *node) noexcept {
-  const auto component = string_property(node, "Component");
-  if (component == "DIFFUSE") {
-    return CLOSURE_BSDF_DIFFUSE_TOON_ID;
-  }
-  if (component == "GLOSSY") {
-    return CLOSURE_BSDF_GLOSSY_TOON_ID;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] std::optional<ClosureType>
-hair_component(const GraphNode *node) noexcept {
-  const auto component = string_property(node, "Component");
-  if (component && enum_token_is(*component, "REFLECTION")) {
-    return CLOSURE_BSDF_HAIR_REFLECTION_ID;
-  }
-  if (component && enum_token_is(*component, "TRANSMISSION")) {
-    return CLOSURE_BSDF_HAIR_TRANSMISSION_ID;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] std::optional<ClosureType>
-subsurface_method(const GraphNode *node,
-                  std::string_view property_name) noexcept {
-  const auto method = string_property(node, property_name);
-  if (method == "BURLEY") {
-    return CLOSURE_BSSRDF_BURLEY_ID;
-  }
-  if (method == "RANDOM_WALK") {
-    return CLOSURE_BSSRDF_RANDOM_WALK_ID;
-  }
-  if (method == "RANDOM_WALK_SKIN") {
-    return CLOSURE_BSSRDF_RANDOM_WALK_SKIN_ID;
-  }
-  if (method == "RANDOM_WALK_LEGACY") {
-    return CLOSURE_BSSRDF_RANDOM_WALK_LEGACY_ID;
-  }
-  return std::nullopt;
-}
 
 void disconnect_input(GraphInput *input) noexcept {
   if (input == nullptr || input->link == nullptr) {
@@ -424,7 +242,106 @@ public:
   }
 };
 
-#include "cycles_svm_scattering_node.inl"
+// SPDX-License-Identifier: Apache-2.0
+class ScatteringBsdfNode final : public BsdfNode {
+public:
+  ScatteringBsdfNode() noexcept : BsdfNode{CLOSURE_BSDF_SCATTERING_DIELECTRIC_ID} {}
+
+  [[nodiscard]] ClosureType get_closure_type() const noexcept override {
+    const auto model = string_property(this, "Model");
+    if (model == "DIELECTRIC") { return CLOSURE_BSDF_SCATTERING_DIELECTRIC_ID; }
+    if (model == "THIN_DIELECTRIC") { return CLOSURE_BSDF_SCATTERING_THIN_DIELECTRIC_ID; }
+    if (model == "CONDUCTOR") { return CLOSURE_BSDF_SCATTERING_CONDUCTOR_ID; }
+    if (model == "COATED_DIFFUSE") { return CLOSURE_BSDF_SCATTERING_COATED_DIFFUSE_ID; }
+    if (model == "COATED_CONDUCTOR") { return CLOSURE_BSDF_SCATTERING_COATED_CONDUCTOR_ID; }
+    if (model == "FIBER") { return CLOSURE_BSDF_SCATTERING_FIBER_ID; }
+    if (model == "SUBSURFACE") { return CLOSURE_BSDF_SCATTERING_SUBSURFACE_ID; }
+    if (model == "DIFFUSE_TRANSMISSION") { return CLOSURE_BSDF_SCATTERING_DIFFUSE_TRANSMISSION_ID; }
+    return CLOSURE_NONE_ID;
+  }
+
+  [[nodiscard]] ClosureUsage get_surface_closure_usage() const noexcept override {
+    auto usage = ClosureUsage::none();
+    usage.svm_bsdf_node_mask = ClosureUsage::bit(get_closure_type());
+    usage.surface_closure_mask = usage.svm_bsdf_node_mask;
+    if (has_surface_bssrdf()) { usage.surface_closure_mask |= ClosureUsage::bit(CLOSURE_BSDF_SCATTERING_FRESNEL_EXIT_ID); }
+    return usage;
+  }
+
+  [[nodiscard]] bool has_surface_bssrdf() const noexcept override {
+    return get_closure_type() == CLOSURE_BSDF_SCATTERING_SUBSURFACE_ID;
+  }
+  [[nodiscard]] bool has_bssrdf_bump() const noexcept override {
+    return has_surface_bssrdf() && has_non_default_normal(this);
+  }
+  void compile(SVMCompiler &compiler) override {
+    const auto type = get_closure_type();
+    if (type == CLOSURE_NONE_ID) {
+      compiler.fail("Unknown physical scattering model");
+      return;
+    }
+    const auto count = [&](const char *name) -> uint {
+      const auto entry = properties.find(name);
+      const auto *n = entry == properties.end() ? nullptr :
+          std::get_if<std::uint64_t>(&entry->second.value);
+      if (!n || *n > INT32_MAX || *n == 0u) {
+        compiler.fail("Invalid scattering integration count");
+        return 1u;
+      }
+      return static_cast<uint>(*n);
+    };
+    const bool metal = type == CLOSURE_BSDF_SCATTERING_CONDUCTOR_ID ||
+                       type == CLOSURE_BSDF_SCATTERING_COATED_CONDUCTOR_ID;
+    const bool fiber = type == CLOSURE_BSDF_SCATTERING_FIBER_ID;
+    const bool subsurface = has_surface_bssrdf();
+    const auto table = properties.find(subsurface ? "DiffusionTable" : "OpticalTable");
+    const auto *handle = table == properties.end() ? nullptr : std::get_if<std::uint64_t>(&table->second.value);
+    if ((table != properties.end() && (!handle || *handle > UINT32_MAX)) ||
+        (subsurface && (!handle || !*handle))) {
+      compiler.fail("Invalid scattering table handle");
+      return;
+    }
+    const auto it = properties.find("FromReflectance");
+    const auto *flag = it == properties.end() ? nullptr : std::get_if<bool>(&it->second.value);
+    const bool reflectance = flag && *flag;
+    const auto mode = properties.find("MultiGGX");
+    const auto *active = mode == properties.end() ? nullptr : std::get_if<bool>(&mode->second.value);
+    const bool compensate = active && *active;
+    const auto option = properties.find("Regularize");
+    const auto *blur = option == properties.end() ? nullptr : std::get_if<bool>(&option->second.value);
+    const bool regularize = blur && *blur;
+    if (regularize && (fiber || type == CLOSURE_BSDF_SCATTERING_THIN_DIELECTRIC_ID ||
+                       type == CLOSURE_BSDF_SCATTERING_DIFFUSE_TRANSMISSION_ID)) {
+      compiler.fail("Regularization requires a GGX interface");
+      return;
+    }
+    if (compensate && type != CLOSURE_BSDF_SCATTERING_DIELECTRIC_ID &&
+        type != CLOSURE_BSDF_SCATTERING_CONDUCTOR_ID) {
+      compiler.fail("MultiGGX is available only on bare dielectric and conductor interfaces");
+      return;
+    }
+    compile_bsdf(compiler, type, SVMNodeScatteringBsdfData{
+        .primary = compiler.input_float3(metal && !reflectance ? "ConductorEta" :
+            (fiber || subsurface) && !reflectance ? "Absorption" : "Reflectance"),
+        .secondary = compiler.input_float3(metal ? "ConductorK" : subsurface ? (reflectance ? "MeanFreePath" : "Scattering") : "Transmittance"),
+        .albedo = compiler.input_float3("LayerAlbedo"),
+        .alpha_u = compiler.input_float("AlphaU"),
+        .alpha_v = compiler.input_float("AlphaV"),
+        .base_u = compiler.input_float("BaseAlphaU"),
+        .base_v = compiler.input_float("BaseAlphaV"),
+        .ior = compiler.input_float("IOR"),
+        .thickness = compiler.input_float("Thickness"),
+        .phase_g = compiler.input_float("PhaseG"),
+        .tilt = compiler.input_float("Tilt"),
+        .max_depth = count("MaxDepth"),
+        .samples = count("Samples") | (compensate ? scattering_options::multi_ggx : 0u),
+        .optical_table = handle ? static_cast<uint>(*handle) : 0u,
+        .normal_offset = compiler.input_link("Normal"),
+        .tangent_offset = compiler.input_link("Tangent"),
+        .from_reflectance = static_cast<uint8_t>((metal || fiber) && reflectance),
+        .regularize = static_cast<uint8_t>(regularize)});
+  }
+};
 
 class MeasuredBsdfNode final : public BsdfNode {
 public:

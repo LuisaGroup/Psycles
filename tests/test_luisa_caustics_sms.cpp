@@ -796,10 +796,11 @@ inline constexpr float kPi = 3.14159265358979323846f;
          (rel_mega < 0.07f) && (rel_wf < 0.07f) && (rel_sched < 0.04f);
 }
 
-[[nodiscard]] bool test_biased_sms_and_spectral_dispersion(Device &device) {
+[[nodiscard]] bool test_biased_sms_and_spectral_dispersion(
+    Device &device, bool bias, bool dispersion) {
   std::cout << "[SMS Test 4] Biased vs Unbiased SMS & Spectral Dispersion "
                "(Abbe=15)...\n";
-  {
+  if (bias) {
     c::SceneSnapshot scene;
     scene.world_sampling = c::WorldSampling::none;
     const c::MaterialId world_mat{10u}, diff_mat{1u}, glass_mat{2u};
@@ -878,7 +879,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
     }
   }
 
-  {
+  if (dispersion) {
     c::SceneSnapshot scene;
     scene.world_sampling = c::WorldSampling::none;
     const c::MaterialId world_mat{10u}, diff_mat{1u}, disp_mat{2u};
@@ -997,27 +998,36 @@ inline constexpr float kPi = 3.14159265358979323846f;
 
 int main(int argc, char **argv) {
   const std::string backend = argc > 1 ? argv[1] : "fallback";
+  const std::string_view group = argc > 2 ? argv[2] : "";
+  const bool lens = group.empty() || group == "lens";
+  const bool mirror = group.empty() || group == "mirror";
+  const bool dispersion = group.empty() || group == "dispersion";
+  if (argc > 3 || !(lens || mirror || dispersion)) {
+    std::cerr << "Expected [backend [lens|mirror|dispersion]]\n";
+    return EXIT_FAILURE;
+  }
   Context ctx{argv[0]};
   Device device = ctx.create_device(backend);
 
   bool all_ok = true;
-  if (!test_dual_lens_multisolution_area_sms(device)) {
+  if (lens && !test_dual_lens_multisolution_area_sms(device)) {
     std::cerr << "FAILED: test_dual_lens_multisolution_area_sms\n";
     all_ok = false;
   }
-  if (!test_concave_metal_mirror_caustic(device, 0.0f, "a_smooth")) {
+  if (mirror && !test_concave_metal_mirror_caustic(device, 0.0f, "a_smooth")) {
     std::cerr << "FAILED: test_concave_metal_mirror_caustic (smooth)\n";
     all_ok = false;
   }
-  if (!test_concave_metal_mirror_caustic(device, 0.25f, "b_glossy")) {
+  if (mirror && !test_concave_metal_mirror_caustic(device, 0.25f, "b_glossy")) {
     std::cerr << "FAILED: test_concave_metal_mirror_caustic (glossy)\n";
     all_ok = false;
   }
-  if (!test_glossy_refractive_lens_sms(device)) {
+  if (lens && !test_glossy_refractive_lens_sms(device)) {
     std::cerr << "FAILED: test_glossy_refractive_lens_sms\n";
     all_ok = false;
   }
-  if (!test_biased_sms_and_spectral_dispersion(device)) {
+  if ((lens || dispersion) &&
+      !test_biased_sms_and_spectral_dispersion(device, lens, dispersion)) {
     std::cerr << "FAILED: test_biased_sms_and_spectral_dispersion\n";
     all_ok = false;
   }

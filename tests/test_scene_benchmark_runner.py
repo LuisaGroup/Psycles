@@ -555,22 +555,27 @@ class SceneBenchmarkRunnerContract(unittest.TestCase):
             ]
             self.assertFalse(can_resume())
 
+    def _write_exporter_fixture(self, root: pathlib.Path) -> None:
+        exporter = self.runner.exporter_identity
+        script = pathlib.Path(exporter.__file__).with_name("export_psycles_scene.py")
+        sources = exporter.current(script)["sources"]
+        required = {
+            "export_psycles_scene.py", "exporter_identity.py", "cycles_hash.py",
+            "blender_build_identity.py", "blender_image_export.py",
+            "blender_scene_manifest.py", "blender_instance_stream.py",
+            "blender_cycles_object.py", "blender_mesh_attributes.py",
+            "blender_particle_hair.py", "blender_shader_export.py",
+        }
+        self.assertFalse(required.difference(sources))
+        for name in sources:
+            (root / name).write_text(name, encoding="utf-8")
+
     def test_resume_export_rejects_changed_bundle(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             tools = root / "tools"
             tools.mkdir()
-            for name in (
-                "export_psycles_scene.py",
-                "blender_scene_manifest.py",
-                "blender_build_identity.py",
-                "blender_particle_hair.py",
-                "blender_image_export.py",
-                "blender_instance_stream.py",
-                "cycles_hash.py",
-                "exporter_identity.py",
-            ):
-                (tools / name).write_text(name, encoding="utf-8")
+            self._write_exporter_fixture(tools)
             export_script = tools / "export_psycles_scene.py"
             bundle = root / "bundle"
             bundle.mkdir()
@@ -628,17 +633,7 @@ class SceneBenchmarkRunnerContract(unittest.TestCase):
     def test_reused_export_requires_current_exporter_closure(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
-            for name in (
-                "export_psycles_scene.py",
-                "blender_scene_manifest.py",
-                "blender_build_identity.py",
-                "blender_particle_hair.py",
-                "blender_image_export.py",
-                "blender_instance_stream.py",
-                "cycles_hash.py",
-                "exporter_identity.py",
-            ):
-                (root / name).write_text(name, encoding="utf-8")
+            self._write_exporter_fixture(root)
             export_script = root / "export_psycles_scene.py"
             document = {
                 "exporter": self.runner.exporter_identity.current(
@@ -649,22 +644,17 @@ class SceneBenchmarkRunnerContract(unittest.TestCase):
                 document, root / "scene.json", export_script
             )
 
-            for dependency in (
-                "cycles_hash.py",
-                "blender_particle_hair.py",
-                "blender_image_export.py",
-                "blender_instance_stream.py",
-            ):
-                with self.subTest(dependency=dependency):
-                    source = root / dependency
-                    source.write_text("changed dependency", encoding="utf-8")
+            for name in document["exporter"]["sources"]:
+                with self.subTest(source=name):
+                    path = root / name
+                    path.write_text("changed dependency", encoding="utf-8")
                     with self.assertRaisesRegex(
                         RuntimeError, "different exporter implementation"
                     ):
                         self.runner.exporter_identity.require_current(
                             document, root / "scene.json", export_script
                         )
-                    source.write_text(dependency, encoding="utf-8")
+                    path.write_text(name, encoding="utf-8")
 
             with self.assertRaisesRegex(
                 RuntimeError, "no exact exporter identity"

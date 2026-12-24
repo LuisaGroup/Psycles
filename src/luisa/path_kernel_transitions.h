@@ -5,7 +5,6 @@ namespace psycles::luisa_backend::detail::path_transition {
 // Semantic queue identities for host/JIT coroutine construction. Keeping
 // these names in one place makes scheduler policy refer to the exact cuts
 // emitted by PathKernelPipeline without introducing a device-side enum.
-inline constexpr char resolve_sample[] = "resolve_sample";
 inline constexpr char path_bounce[] = "path_bounce";
 inline constexpr char intersect_closest[] = "intersect_closest";
 inline constexpr char intersect_partitions[] = "intersect_partitions";

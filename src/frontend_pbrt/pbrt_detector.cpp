@@ -1,18 +1,11 @@
 #include "pbrt_detector.h"
+#include "pbrt_detector_data.h"
 #include "pbrt_import.h"
 
 #include <iterator>
 
 namespace psycles::frontend_pbrt::detail {
 namespace {
-
-struct DetectorProfile {
-    std::string_view name;
-    Vec3f sensitivity[48];
-    float matrices[44][9];
-};
-
-#include "pbrt_detector_data.inl"
 
 static_assert(std::size(detector_temperatures)==std::extent_v<decltype(DetectorProfile::matrices)>);
 

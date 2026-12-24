@@ -181,6 +181,7 @@ struct UsdDeltaUpdate {
 
 class UsdSceneSession {
 private:
+    struct StageImport;
     contract::SceneDatabase _database;
     UsdStageSpace _space{};
     UsdStageTiming _timing{};

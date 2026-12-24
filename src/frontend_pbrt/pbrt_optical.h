@@ -2,6 +2,7 @@
 #pragma once
 
 #include "pbrt_import.h"
+#include "pbrt_optical_data.h"
 #include <psycles/contract/optical_table.h>
 #include <psycles/contract/beam_diffusion.h>
 
@@ -9,17 +10,6 @@
 #include <sstream>
 
 namespace psycles::frontend_pbrt::detail::optics {
-
-struct OpticalData {
-    std::string_view name;
-    std::span<const float> knots;
-};
-struct ScatteringPreset {
-    std::string_view name;
-    Vec3f sigma_s, sigma_a;
-};
-
-#include "pbrt_optical_data.inl"
 
 inline std::vector<float> load(Import &job,const Value &v) {
     std::vector<float> knots=v.nums;

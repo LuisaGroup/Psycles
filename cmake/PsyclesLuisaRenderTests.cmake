@@ -1,644 +1,3 @@
-if(TARGET luisa-compute-backend-fallback)
-    add_executable(
-        psycles_luisa_sobol_fallback_tests
-        tests/test_luisa_sobol_fallback.cpp)
-    target_link_libraries(
-        psycles_luisa_sobol_fallback_tests
-        PRIVATE Psycles::luisa)
-    target_compile_features(
-        psycles_luisa_sobol_fallback_tests
-        PRIVATE cxx_std_20)
-    add_dependencies(
-        psycles_luisa_sobol_fallback_tests
-        luisa-compute-backend-fallback)
-    set_target_properties(
-        psycles_luisa_sobol_fallback_tests
-        PROPERTIES
-            RUNTIME_OUTPUT_DIRECTORY
-                "${CMAKE_BINARY_DIR}/bin")
-    add_test(
-        NAME psycles.luisa_sobol_fallback
-        COMMAND psycles_luisa_sobol_fallback_tests)
-
-    add_executable(
-        psycles_luisa_spherical_geometry_tests
-        tests/test_luisa_spherical_geometry.cpp)
-    target_link_libraries(
-        psycles_luisa_spherical_geometry_tests
-        PRIVATE Psycles::luisa)
-    target_compile_features(
-        psycles_luisa_spherical_geometry_tests
-        PRIVATE cxx_std_20)
-    add_dependencies(
-        psycles_luisa_spherical_geometry_tests
-        luisa-compute-backend-fallback)
-    set_target_properties(
-        psycles_luisa_spherical_geometry_tests
-        PROPERTIES
-            RUNTIME_OUTPUT_DIRECTORY
-                "${CMAKE_BINARY_DIR}/bin")
-    add_test(
-        NAME psycles.luisa_spherical_geometry_fallback
-        COMMAND
-            psycles_luisa_spherical_geometry_tests
-            fallback)
-    if(TARGET luisa-compute-backend-hip)
-        add_dependencies(
-            psycles_luisa_spherical_geometry_tests
-            luisa-compute-backend-hip)
-        add_test(
-            NAME psycles.luisa_spherical_geometry_hip
-            COMMAND
-                psycles_luisa_spherical_geometry_tests
-                hip)
-    endif()
-    if(TARGET luisa-compute-backend-vk)
-        add_dependencies(
-            psycles_luisa_spherical_geometry_tests
-            luisa-compute-backend-vk)
-        add_test(
-            NAME psycles.luisa_spherical_geometry_vk
-            COMMAND
-                psycles_luisa_spherical_geometry_tests
-                vk)
-    endif()
-
-    add_executable(
-        psycles_luisa_triangle_light_sampling_tests
-        tests/test_luisa_triangle_light_sampling.cpp)
-    target_link_libraries(
-        psycles_luisa_triangle_light_sampling_tests
-        PRIVATE Psycles::luisa)
-    target_compile_features(
-        psycles_luisa_triangle_light_sampling_tests
-        PRIVATE cxx_std_20)
-    add_dependencies(
-        psycles_luisa_triangle_light_sampling_tests
-        luisa-compute-backend-fallback)
-    set_target_properties(
-        psycles_luisa_triangle_light_sampling_tests
-        PROPERTIES
-            RUNTIME_OUTPUT_DIRECTORY
-                "${CMAKE_BINARY_DIR}/bin")
-    add_test(
-        NAME psycles.luisa_triangle_light_sampling_fallback
-        COMMAND
-            psycles_luisa_triangle_light_sampling_tests
-            fallback)
-    if(TARGET luisa-compute-backend-hip)
-        add_dependencies(
-            psycles_luisa_triangle_light_sampling_tests
-            luisa-compute-backend-hip)
-        add_test(
-            NAME psycles.luisa_triangle_light_sampling_hip
-            COMMAND
-                psycles_luisa_triangle_light_sampling_tests
-                hip)
-    endif()
-    if(TARGET luisa-compute-backend-vk)
-        add_dependencies(
-            psycles_luisa_triangle_light_sampling_tests
-            luisa-compute-backend-vk)
-        add_test(
-            NAME psycles.luisa_triangle_light_sampling_vk
-            COMMAND
-                psycles_luisa_triangle_light_sampling_tests
-                vk)
-    endif()
-
-    add_executable(
-        psycles_luisa_analytic_light_sampling_tests
-        tests/test_luisa_analytic_light_sampling.cpp)
-    target_link_libraries(
-        psycles_luisa_analytic_light_sampling_tests
-        PRIVATE Psycles::luisa)
-    target_compile_features(
-        psycles_luisa_analytic_light_sampling_tests
-        PRIVATE cxx_std_20)
-    add_dependencies(
-        psycles_luisa_analytic_light_sampling_tests
-        luisa-compute-backend-fallback)
-    set_target_properties(
-        psycles_luisa_analytic_light_sampling_tests
-        PROPERTIES
-            RUNTIME_OUTPUT_DIRECTORY
-                "${CMAKE_BINARY_DIR}/bin")
-    add_test(
-        NAME psycles.luisa_analytic_light_sampling_fallback
-        COMMAND
-            psycles_luisa_analytic_light_sampling_tests
-            fallback)
-    if(TARGET luisa-compute-backend-hip)
-        add_dependencies(
-            psycles_luisa_analytic_light_sampling_tests
-            luisa-compute-backend-hip)
-        add_test(
-            NAME psycles.luisa_analytic_light_sampling_hip
-            COMMAND
-                psycles_luisa_analytic_light_sampling_tests
-                hip)
-    endif()
-    if(TARGET luisa-compute-backend-vk)
-        add_dependencies(
-            psycles_luisa_analytic_light_sampling_tests
-            luisa-compute-backend-vk)
-        add_test(
-            NAME psycles.luisa_analytic_light_sampling_vk
-            COMMAND
-                psycles_luisa_analytic_light_sampling_tests
-                vk)
-    endif()
-
-    add_executable(
-        psycles_luisa_area_light_forward_tests
-        tests/test_luisa_area_light_forward.cpp)
-    target_link_libraries(
-        psycles_luisa_area_light_forward_tests
-        PRIVATE Psycles::luisa_runtime)
-    target_compile_features(
-        psycles_luisa_area_light_forward_tests
-        PRIVATE cxx_std_20)
-    add_dependencies(
-        psycles_luisa_area_light_forward_tests
-        luisa-compute-backend-fallback)
-    set_target_properties(
-        psycles_luisa_area_light_forward_tests
-        PROPERTIES
-            RUNTIME_OUTPUT_DIRECTORY
-                "${CMAKE_BINARY_DIR}/bin")
-    add_test(
-        NAME psycles.luisa_area_light_forward_fallback
-        COMMAND
-            psycles_luisa_area_light_forward_tests
-            fallback)
-    if(TARGET luisa-compute-backend-hip)
-        add_dependencies(
-            psycles_luisa_area_light_forward_tests
-            luisa-compute-backend-hip)
-        add_test(
-            NAME psycles.luisa_area_light_forward_hip
-            COMMAND
-                psycles_luisa_area_light_forward_tests
-                hip)
-    endif()
-    if(TARGET luisa-compute-backend-vk)
-        add_dependencies(
-            psycles_luisa_area_light_forward_tests
-            luisa-compute-backend-vk)
-        add_test(
-            NAME psycles.luisa_area_light_forward_vk
-            COMMAND
-                psycles_luisa_area_light_forward_tests
-                vk)
-    endif()
-
-    add_executable(
-        psycles_luisa_emissive_triangle_forward_pdf_tests
-        tests/test_luisa_emissive_triangle_forward_pdf.cpp)
-    target_link_libraries(
-        psycles_luisa_emissive_triangle_forward_pdf_tests
-        PRIVATE Psycles::luisa_runtime)
-    target_compile_features(
-        psycles_luisa_emissive_triangle_forward_pdf_tests
-        PRIVATE cxx_std_20)
-    add_dependencies(
-        psycles_luisa_emissive_triangle_forward_pdf_tests
-        luisa-compute-backend-fallback)
-    set_target_properties(
-        psycles_luisa_emissive_triangle_forward_pdf_tests
-        PROPERTIES
-            RUNTIME_OUTPUT_DIRECTORY
-                "${CMAKE_BINARY_DIR}/bin")
-    add_test(
-        NAME psycles.luisa_emissive_triangle_forward_pdf_fallback
-        COMMAND
-            psycles_luisa_emissive_triangle_forward_pdf_tests
-            fallback)
-    if(TARGET luisa-compute-backend-hip)
-        add_dependencies(
-            psycles_luisa_emissive_triangle_forward_pdf_tests
-            luisa-compute-backend-hip)
-        add_test(
-            NAME psycles.luisa_emissive_triangle_forward_pdf_hip
-            COMMAND
-                psycles_luisa_emissive_triangle_forward_pdf_tests
-                hip)
-    endif()
-    if(TARGET luisa-compute-backend-vk)
-        add_dependencies(
-            psycles_luisa_emissive_triangle_forward_pdf_tests
-            luisa-compute-backend-vk)
-        add_test(
-            NAME psycles.luisa_emissive_triangle_forward_pdf_vk
-            COMMAND
-                psycles_luisa_emissive_triangle_forward_pdf_tests
-                vk)
-    endif()
-
-    add_executable(
-        psycles_luisa_volume_path_tests
-        tests/test_luisa_volume_path.cpp)
-    target_link_libraries(
-        psycles_luisa_volume_path_tests
-        PRIVATE Psycles::luisa_runtime)
-    target_compile_features(
-        psycles_luisa_volume_path_tests
-        PRIVATE cxx_std_20)
-    add_dependencies(
-        psycles_luisa_volume_path_tests
-        luisa-compute-backend-fallback)
-    set_target_properties(
-        psycles_luisa_volume_path_tests
-        PROPERTIES
-            RUNTIME_OUTPUT_DIRECTORY
-                "${CMAKE_BINARY_DIR}/bin")
-    add_test(
-        NAME psycles.luisa_volume_path_fallback
-        COMMAND
-            psycles_luisa_volume_path_tests
-            fallback)
-    if(TARGET luisa-compute-backend-hip)
-        add_dependencies(
-            psycles_luisa_volume_path_tests
-            luisa-compute-backend-hip)
-        add_test(
-            NAME psycles.luisa_volume_path_hip
-            COMMAND
-                psycles_luisa_volume_path_tests
-                hip)
-    endif()
-    if(TARGET luisa-compute-backend-vk)
-        add_dependencies(
-            psycles_luisa_volume_path_tests
-            luisa-compute-backend-vk)
-        add_test(
-            NAME psycles.luisa_volume_path_vk
-            COMMAND
-                psycles_luisa_volume_path_tests
-                vk)
-    endif()
-
-    foreach(_backend IN ITEMS hip vk dx)
-        if(TARGET luisa-compute-backend-${_backend})
-            add_dependencies(psycles_luisa_volume_path_tests luisa-compute-backend-${_backend})
-            add_test(
-                NAME psycles.luisa_volume_resume_${_backend}
-                COMMAND psycles_luisa_volume_path_tests ${_backend} volume_resume)
-            set_tests_properties(psycles.luisa_volume_resume_${_backend}
-                PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
-        endif()
-    endforeach()
-
-    add_executable(
-        psycles_luisa_volume_shadow_guard_tests
-        tests/test_luisa_volume_shadow_guard.cpp)
-    target_link_libraries(
-        psycles_luisa_volume_shadow_guard_tests
-        PRIVATE Psycles::luisa_runtime)
-    target_compile_features(
-        psycles_luisa_volume_shadow_guard_tests
-        PRIVATE cxx_std_20)
-    add_dependencies(
-        psycles_luisa_volume_shadow_guard_tests
-        luisa-compute-backend-fallback)
-    set_target_properties(
-        psycles_luisa_volume_shadow_guard_tests
-        PROPERTIES
-            RUNTIME_OUTPUT_DIRECTORY
-                "${CMAKE_BINARY_DIR}/bin")
-    add_test(
-        NAME psycles.luisa_volume_shadow_guard_fallback
-        COMMAND
-            psycles_luisa_volume_shadow_guard_tests
-            fallback)
-    if(TARGET luisa-compute-backend-hip)
-        add_dependencies(
-            psycles_luisa_volume_shadow_guard_tests
-            luisa-compute-backend-hip)
-        add_test(
-            NAME psycles.luisa_volume_shadow_guard_hip
-            COMMAND
-                psycles_luisa_volume_shadow_guard_tests
-                hip)
-    endif()
-    if(TARGET luisa-compute-backend-vk)
-        add_dependencies(
-            psycles_luisa_volume_shadow_guard_tests
-            luisa-compute-backend-vk)
-        add_test(
-            NAME psycles.luisa_volume_shadow_guard_vk
-            COMMAND
-                psycles_luisa_volume_shadow_guard_tests
-                vk)
-    endif()
-
-    add_executable(
-        psycles_luisa_volume_triangle_tests
-        tests/test_luisa_volume_triangle.cpp)
-    target_include_directories(
-        psycles_luisa_volume_triangle_tests
-        PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
-    target_link_libraries(
-        psycles_luisa_volume_triangle_tests
-        PRIVATE Psycles::luisa_runtime)
-    target_compile_features(
-        psycles_luisa_volume_triangle_tests
-        PRIVATE cxx_std_20)
-    add_dependencies(
-        psycles_luisa_volume_triangle_tests
-        luisa-compute-backend-fallback)
-    set_target_properties(
-        psycles_luisa_volume_triangle_tests
-        PROPERTIES
-            RUNTIME_OUTPUT_DIRECTORY
-                "${CMAKE_BINARY_DIR}/bin")
-    add_test(
-        NAME psycles.luisa_volume_triangle_fallback
-        COMMAND
-            psycles_luisa_volume_triangle_tests
-            fallback)
-    if(TARGET luisa-compute-backend-hip)
-        add_dependencies(
-            psycles_luisa_volume_triangle_tests
-            luisa-compute-backend-hip)
-        add_test(
-            NAME psycles.luisa_volume_triangle_hip
-            COMMAND
-                psycles_luisa_volume_triangle_tests
-                hip)
-    endif()
-    if(TARGET luisa-compute-backend-vk)
-        add_dependencies(
-            psycles_luisa_volume_triangle_tests
-            luisa-compute-backend-vk)
-        add_test(
-            NAME psycles.luisa_volume_triangle_vk
-            COMMAND
-                psycles_luisa_volume_triangle_tests
-                vk)
-    endif()
-
-    add_executable(
-        psycles_luisa_volume_environment_tests
-        tests/test_luisa_volume_environment.cpp)
-    target_link_libraries(
-        psycles_luisa_volume_environment_tests
-        PRIVATE Psycles::luisa_runtime)
-    target_compile_features(
-        psycles_luisa_volume_environment_tests
-        PRIVATE cxx_std_20)
-    add_dependencies(
-        psycles_luisa_volume_environment_tests
-        luisa-compute-backend-fallback)
-    set_target_properties(
-        psycles_luisa_volume_environment_tests
-        PROPERTIES
-            RUNTIME_OUTPUT_DIRECTORY
-                "${CMAKE_BINARY_DIR}/bin")
-    add_test(
-        NAME psycles.luisa_volume_environment_fallback
-        COMMAND
-            psycles_luisa_volume_environment_tests
-            fallback)
-    if(TARGET luisa-compute-backend-hip)
-        add_dependencies(
-            psycles_luisa_volume_environment_tests
-            luisa-compute-backend-hip)
-        add_test(
-            NAME psycles.luisa_volume_environment_hip
-            COMMAND
-                psycles_luisa_volume_environment_tests
-                hip)
-    endif()
-    if(TARGET luisa-compute-backend-vk)
-        add_dependencies(
-            psycles_luisa_volume_environment_tests
-            luisa-compute-backend-vk)
-        add_test(
-            NAME psycles.luisa_volume_environment_vk
-            COMMAND
-                psycles_luisa_volume_environment_tests
-                vk)
-    endif()
-
-    add_executable(
-        psycles_luisa_cycles_sample_mapping_tests
-        tests/test_luisa_cycles_sample_mapping.cpp)
-    target_link_libraries(
-        psycles_luisa_cycles_sample_mapping_tests
-        PRIVATE Psycles::luisa)
-    target_compile_features(
-        psycles_luisa_cycles_sample_mapping_tests
-        PRIVATE cxx_std_20)
-    add_dependencies(
-        psycles_luisa_cycles_sample_mapping_tests
-        luisa-compute-backend-fallback)
-    set_target_properties(
-        psycles_luisa_cycles_sample_mapping_tests
-        PROPERTIES
-            RUNTIME_OUTPUT_DIRECTORY
-                "${CMAKE_BINARY_DIR}/bin")
-    add_test(
-        NAME psycles.luisa_cycles_sample_mapping_fallback
-        COMMAND
-            psycles_luisa_cycles_sample_mapping_tests
-            fallback)
-    if(TARGET luisa-compute-backend-hip)
-        add_dependencies(
-            psycles_luisa_cycles_sample_mapping_tests
-            luisa-compute-backend-hip)
-        add_test(
-            NAME psycles.luisa_cycles_sample_mapping_hip
-            COMMAND
-                psycles_luisa_cycles_sample_mapping_tests
-                hip)
-    endif()
-    if(TARGET luisa-compute-backend-vk)
-        add_dependencies(
-            psycles_luisa_cycles_sample_mapping_tests
-            luisa-compute-backend-vk)
-        add_test(
-            NAME psycles.luisa_cycles_sample_mapping_vk
-            COMMAND
-                psycles_luisa_cycles_sample_mapping_tests
-                vk)
-    endif()
-
-    include(cmake/PsyclesCurveTests.cmake)
-
-    add_executable(
-        psycles_luisa_cycles_path_state_tests
-        tests/test_luisa_cycles_path_state.cpp)
-    target_link_libraries(
-        psycles_luisa_cycles_path_state_tests
-        PRIVATE Psycles::luisa)
-    target_compile_features(
-        psycles_luisa_cycles_path_state_tests
-        PRIVATE cxx_std_20)
-    add_dependencies(
-        psycles_luisa_cycles_path_state_tests
-        luisa-compute-backend-fallback)
-    set_target_properties(
-        psycles_luisa_cycles_path_state_tests
-        PROPERTIES
-            RUNTIME_OUTPUT_DIRECTORY
-                "${CMAKE_BINARY_DIR}/bin")
-    add_test(
-        NAME psycles.luisa_cycles_path_state_fallback
-        COMMAND
-            psycles_luisa_cycles_path_state_tests
-            fallback)
-    if(TARGET luisa-compute-backend-hip)
-        add_dependencies(
-            psycles_luisa_cycles_path_state_tests
-            luisa-compute-backend-hip)
-        add_test(
-            NAME psycles.luisa_cycles_path_state_hip
-            COMMAND
-                psycles_luisa_cycles_path_state_tests
-                hip)
-    endif()
-    if(TARGET luisa-compute-backend-vk)
-        add_dependencies(
-            psycles_luisa_cycles_path_state_tests
-            luisa-compute-backend-vk)
-        add_test(
-            NAME psycles.luisa_cycles_path_state_vk
-            COMMAND
-                psycles_luisa_cycles_path_state_tests
-                vk)
-    endif()
-
-    add_executable(
-        psycles_luisa_camera_sampling_tests
-        tests/test_luisa_camera_sampling.cpp)
-    target_link_libraries(
-        psycles_luisa_camera_sampling_tests
-        PRIVATE Psycles::luisa)
-    target_compile_features(
-        psycles_luisa_camera_sampling_tests
-        PRIVATE cxx_std_20)
-    add_dependencies(
-        psycles_luisa_camera_sampling_tests
-        luisa-compute-backend-fallback)
-    set_target_properties(
-        psycles_luisa_camera_sampling_tests
-        PROPERTIES
-            RUNTIME_OUTPUT_DIRECTORY
-                "${CMAKE_BINARY_DIR}/bin")
-    add_test(
-        NAME psycles.luisa_camera_sampling_fallback
-        COMMAND
-            psycles_luisa_camera_sampling_tests
-            fallback)
-    if(TARGET luisa-compute-backend-hip)
-        add_dependencies(
-            psycles_luisa_camera_sampling_tests
-            luisa-compute-backend-hip)
-        add_test(
-            NAME psycles.luisa_camera_sampling_hip
-            COMMAND
-                psycles_luisa_camera_sampling_tests
-                hip)
-    endif()
-    if(TARGET luisa-compute-backend-vk)
-        add_dependencies(
-            psycles_luisa_camera_sampling_tests
-            luisa-compute-backend-vk)
-        add_test(
-            NAME psycles.luisa_camera_sampling_vk
-            COMMAND
-                psycles_luisa_camera_sampling_tests
-                vk)
-    endif()
-
-    add_executable(
-        psycles_luisa_background_sampling_tests
-        tests/test_luisa_background_sampling.cpp)
-    target_link_libraries(
-        psycles_luisa_background_sampling_tests
-        PRIVATE Psycles::luisa_runtime)
-    target_compile_features(
-        psycles_luisa_background_sampling_tests
-        PRIVATE cxx_std_20)
-    add_dependencies(
-        psycles_luisa_background_sampling_tests
-        luisa-compute-backend-fallback)
-    set_target_properties(
-        psycles_luisa_background_sampling_tests
-        PROPERTIES
-            RUNTIME_OUTPUT_DIRECTORY
-                "${CMAKE_BINARY_DIR}/bin")
-    add_test(
-        NAME psycles.luisa_background_sampling_fallback
-        COMMAND
-            psycles_luisa_background_sampling_tests
-            fallback)
-    if(TARGET luisa-compute-backend-hip)
-        add_dependencies(
-            psycles_luisa_background_sampling_tests
-            luisa-compute-backend-hip)
-        add_test(
-            NAME psycles.luisa_background_sampling_hip
-            COMMAND
-                psycles_luisa_background_sampling_tests
-                hip)
-    endif()
-    if(TARGET luisa-compute-backend-vk)
-        add_dependencies(
-            psycles_luisa_background_sampling_tests
-            luisa-compute-backend-vk)
-        add_test(
-            NAME psycles.luisa_background_sampling_vk
-            COMMAND
-                psycles_luisa_background_sampling_tests
-                vk)
-    endif()
-
-    add_executable(
-        psycles_luisa_surface_ray_tests
-        tests/test_luisa_surface_ray.cpp)
-    target_link_libraries(
-        psycles_luisa_surface_ray_tests
-        PRIVATE Psycles::luisa)
-    target_compile_features(
-        psycles_luisa_surface_ray_tests
-        PRIVATE cxx_std_20)
-    add_dependencies(
-        psycles_luisa_surface_ray_tests
-        luisa-compute-backend-fallback)
-    set_target_properties(
-        psycles_luisa_surface_ray_tests
-        PROPERTIES
-            RUNTIME_OUTPUT_DIRECTORY
-                "${CMAKE_BINARY_DIR}/bin")
-    add_test(
-        NAME psycles.luisa_surface_ray_fallback
-        COMMAND
-            psycles_luisa_surface_ray_tests
-            fallback)
-    if(TARGET luisa-compute-backend-hip)
-        add_dependencies(
-            psycles_luisa_surface_ray_tests
-            luisa-compute-backend-hip)
-        add_test(
-            NAME psycles.luisa_surface_ray_hip
-            COMMAND
-                psycles_luisa_surface_ray_tests
-                hip)
-    endif()
-    if(TARGET luisa-compute-backend-vk)
-        add_dependencies(
-            psycles_luisa_surface_ray_tests
-            luisa-compute-backend-vk)
-        add_test(
-            NAME psycles.luisa_surface_ray_vk
-            COMMAND
-                psycles_luisa_surface_ray_tests
-                vk)
-    endif()
-endif()
-
 # These fixtures register independently for every enabled Luisa
 # backend. Keep them outside the fallback-only block so a native
 # Metal/HIP/Vulkan build does not silently lose surface coverage.
@@ -714,76 +73,47 @@ foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
     endif()
 endforeach()
 
-psycles_add_luisa_backend_test(
-    TARGET
-        psycles_luisa_caustics_mnee_tests
-    SOURCE
-        tests/test_luisa_caustics_mnee.cpp
-    TEST_STEM
-        luisa_caustics_mnee
-    LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_caustics_mnee_tests
-    PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
-foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-    if(TEST psycles.luisa_caustics_mnee_${_backend})
-        set_tests_properties(
-            psycles.luisa_caustics_mnee_${_backend}
-            PROPERTIES TIMEOUT 180)
+# Keep paired scheduler/energy assertions in one process.
+# Independent scene families get their own cold JIT time budget.
+# The backend-only CLI for each executable still runs all groups.
+foreach(_method IN ITEMS mnee sms)
+    set(_stem "luisa_caustics_${_method}")
+    set(_target "psycles_${_stem}_tests")
+    if(_method STREQUAL "mnee")
+        set(_groups slab focus dispersion)
+    else()
+        set(_groups lens mirror dispersion)
     endif()
+    psycles_add_luisa_backend_test(
+        TARGET ${_target}
+        SOURCE tests/test_${_stem}.cpp
+        TEST_STEM ${_stem}
+        VARIANTS ${_groups}
+        LIBRARIES Psycles::luisa_runtime)
+    target_include_directories(
+        ${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
+    foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
+        if(_backend STREQUAL "dx" OR
+           (_backend STREQUAL "simd" AND _method STREQUAL "sms"))
+            set(_timeout 900)
+        elseif(_method STREQUAL "mnee")
+            set(_timeout 180)
+        else()
+            set(_timeout 240)
+        endif()
+        foreach(_group IN LISTS _groups)
+            set(_case "psycles.${_stem}_${_group}_${_backend}")
+            if(TEST "${_case}")
+                set_tests_properties("${_case}" PROPERTIES
+                    TIMEOUT ${_timeout} RUN_SERIAL TRUE)
+                if(_backend STREQUAL "vk")
+                    set_tests_properties("${_case}" PROPERTIES ENVIRONMENT
+                        "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+                endif()
+            endif()
+        endforeach()
+    endforeach()
 endforeach()
-# The DX backend re-JITs the whole staged coroutine from HLSL for
-# every session, which is several times slower than the
-# SPIR-V/CUDA code generators on the same scene; the 180 s gate is
-# sized for those backends.
-if(TEST psycles.luisa_caustics_mnee_dx)
-    set_tests_properties(
-        psycles.luisa_caustics_mnee_dx
-        PROPERTIES TIMEOUT 900)
-endif()
-if(TEST psycles.luisa_caustics_mnee_vk)
-    set_tests_properties(
-        psycles.luisa_caustics_mnee_vk
-        PROPERTIES ENVIRONMENT
-            "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
-endif()
-
-psycles_add_luisa_backend_test(
-    TARGET
-        psycles_luisa_caustics_sms_tests
-    SOURCE
-        tests/test_luisa_caustics_sms.cpp
-    TEST_STEM
-        luisa_caustics_sms
-    LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_caustics_sms_tests
-    PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
-foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-    if(TEST psycles.luisa_caustics_sms_${_backend})
-        set_tests_properties(
-            psycles.luisa_caustics_sms_${_backend}
-            PROPERTIES TIMEOUT 240)
-    endif()
-endforeach()
-if(TEST psycles.luisa_caustics_sms_simd)
-    set_tests_properties(
-        psycles.luisa_caustics_sms_simd
-        PROPERTIES TIMEOUT 900)
-endif()
-if(TEST psycles.luisa_caustics_sms_dx)
-    set_tests_properties(
-        psycles.luisa_caustics_sms_dx
-        PROPERTIES TIMEOUT 900)
-endif()
-if(TEST psycles.luisa_caustics_sms_vk)
-    set_tests_properties(
-        psycles.luisa_caustics_sms_vk
-        PROPERTIES ENVIRONMENT
-            "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
-endif()
 
 psycles_add_luisa_backend_test(
     TARGET
@@ -822,6 +152,7 @@ if(TEST psycles.luisa_spectral_volume_sss_vk)
             "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
 endif()
 
+set(_spectral_pairs hero4_mnee hero4_sms xyz3_mnee xyz3_sms)
 psycles_add_luisa_backend_test(
     TARGET
         psycles_luisa_spectral_caustics_kitchen_sink_tests
@@ -829,6 +160,7 @@ psycles_add_luisa_backend_test(
         tests/test_luisa_spectral_caustics_kitchen_sink.cpp
     TEST_STEM
         luisa_spectral_caustics_kitchen_sink
+    VARIANTS ${_spectral_pairs}
     LIBRARIES Psycles::luisa_runtime)
 target_include_directories(
     psycles_luisa_spectral_caustics_kitchen_sink_tests
@@ -836,28 +168,19 @@ target_include_directories(
         "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-    if(TEST psycles.luisa_spectral_caustics_kitchen_sink_${_backend})
-        set_tests_properties(
-            psycles.luisa_spectral_caustics_kitchen_sink_${_backend}
-            PROPERTIES TIMEOUT 240)
-    endif()
+    foreach(_pair IN LISTS _spectral_pairs)
+        set(_case "psycles.luisa_spectral_caustics_kitchen_sink_${_pair}_${_backend}")
+        if(TEST "${_case}")
+            set_tests_properties("${_case}" PROPERTIES TIMEOUT 240 RUN_SERIAL TRUE)
+            if(_backend MATCHES "^(simd|dx)$")
+                set_tests_properties("${_case}" PROPERTIES TIMEOUT 900)
+            elseif(_backend STREQUAL "vk")
+                set_tests_properties("${_case}" PROPERTIES ENVIRONMENT
+                    "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+            endif()
+        endif()
+    endforeach()
 endforeach()
-if(TEST psycles.luisa_spectral_caustics_kitchen_sink_simd)
-    set_tests_properties(
-        psycles.luisa_spectral_caustics_kitchen_sink_simd
-        PROPERTIES TIMEOUT 900)
-endif()
-if(TEST psycles.luisa_spectral_caustics_kitchen_sink_dx)
-    set_tests_properties(
-        psycles.luisa_spectral_caustics_kitchen_sink_dx
-        PROPERTIES TIMEOUT 900)
-endif()
-if(TEST psycles.luisa_spectral_caustics_kitchen_sink_vk)
-    set_tests_properties(
-        psycles.luisa_spectral_caustics_kitchen_sink_vk
-        PROPERTIES ENVIRONMENT
-            "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
-endif()
 
 psycles_add_luisa_backend_test(
     TARGET

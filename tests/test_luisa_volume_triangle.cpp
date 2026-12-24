@@ -5,7 +5,10 @@
 
 #include "path_tracer_internal.h"
 
+#include <algorithm>
 #include <array>
+#include <numbers>
+#include <luisa/core/mathematics.h>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -370,6 +373,102 @@ make_settings() {
            tolerance;
 }
 
+// The original Cycles one-sample oracle used dot(N, d) / |N|^2 for
+// the plane test. That choice changes with scene units. Retain every
+// historical value and separately evaluate the unit-normal strategy.
+//
+// These are the seed-11939 pre-light events (z of the volume vertex,
+// the two light dimensions and incoming volume throughput). No sampled
+// light directions, PDFs, shadow terms or pixel results are recorded here.
+// Use double-precision spherical area inversion by bisection, independent
+// of the renderer's closed-form spherical triangle sampler.
+namespace triangle_oracle {
+
+struct Vertex { double z, u, v, throughput; };
+
+struct Result {
+    float legacy;
+    float normalized;
+    bool changed_strategy;
+};
+
+[[nodiscard]] Result evaluate(std::size_t pixel) {
+    constexpr std::array vertices{
+        Vertex{-0.295992340, 0.050427437, 0.054961544, 0.291364800},
+        Vertex{-0.139790330, 0.896779200, 0.808677140, 0.384118000},
+        Vertex{-0.589620200, 0.140826540, 0.102651670, 0.292427660},
+        Vertex{-0.153497310, 0.547327400, 0.538533150, 0.286616530},
+        Vertex{-0.216564980, 0.630051430, 0.509043460, 0.279563800},
+        Vertex{-0.334448160, 0.164557710, 0.241326270, 0.335374830},
+        Vertex{-0.108201110, 0.374239830, 0.441000280, 0.402633500},
+        Vertex{-0.707984270, 0.207950730, 0.627214500, 0.288619430},
+        Vertex{-0.195444970, 0.110890955, 0.788591800, 0.256026480},
+        Vertex{-0.437163080, 0.737388300, 0.484953340, 0.295292600},
+        Vertex{-0.313940200, 0.817876500, 0.772788700, 0.293460370},
+        Vertex{-0.450365870, 0.909540700, 0.660448130, 0.295264800},
+        Vertex{-0.399184200, 0.462182880, 0.616045000, 0.323918100},
+        Vertex{-0.423743300, 0.855497800, 0.838279800, 0.296504560},
+        Vertex{-0.280851900, 0.705445100, 0.374230030, 0.339159100},
+        Vertex{-0.173577310, 0.215360670, 0.968723650, 0.361971940},
+    };
+    const auto [z, u, v, throughput] = vertices.at(pixel);
+    // Orthographic film, 1 scene unit wide. The box filter table has a
+    // small fixed center offset on the first sample.
+    const double x = -0.37487769 + 0.25 * static_cast<double>(pixel % 4u);
+    const double y =  0.37512231 - 0.25 * static_cast<double>(pixel / 4u);
+    using Vec = luisa::double3;
+    const Vec p{x, y, z};
+    const auto a = Vec{-0.6, -0.6, -0.8} - p;
+    const auto b = Vec{-1.4, -0.6, -0.8} - p;
+    const auto c = Vec{-1.0,  0.2, -0.8} - p;
+    const auto unit = [](Vec q) { return q / std::sqrt(luisa::dot(q, q)); };
+    const auto A = unit(a), B = unit(b), C = unit(c);
+    const auto solid_angle = [&](Vec q) {
+        return 2.0 * std::atan2(std::abs(luisa::dot(A, luisa::cross(B, q))),
+                                1.0 + luisa::dot(A, B) + luisa::dot(B, q) + luisa::dot(q, A));
+    };
+    const double omega = solid_angle(C);
+    double lo = 0.0, hi = 1.0;
+    for (int step = 0; step < 48; ++step) {
+        const double t = (lo + hi) * 0.5;
+        const auto q = unit(A * (1.0 - t) + C * t);
+        if (solid_angle(q) < u * omega) { lo = t; }
+        else { hi = t; }
+    }
+    const auto edge = unit(A * (1.0 - lo) + C * lo);
+    const auto cos_b = luisa::dot(B, edge);
+    const auto cos_theta = 1.0 - v * (1.0 - cos_b);
+    const auto direction = B * cos_theta +
+        unit(edge - B * cos_b) * std::sqrt(1.0 - cos_theta * cos_theta);
+    const auto height = std::abs(a.z);
+    const auto solid_distance = height / std::abs(direction.z);
+
+    const double s = u - std::min(u, v) * 0.5;
+    const double t = v - std::min(u, v) * 0.5;
+    const auto offset = a + (b - a) * s + (c - a) * t;
+    const auto normal = luisa::cross(b - a, c - a);
+    const auto twice_area = std::sqrt(luisa::dot(normal, normal));
+    const auto area_distance = std::sqrt(luisa::dot(offset, offset));
+    const auto area_pdf = 2.0 * std::pow(area_distance, 3) / (height * twice_area);
+    const auto longest_edge = std::sqrt(luisa::dot(c - b, c - b));
+    const auto contribution = [&](bool solid) {
+        const auto pdf = solid ? 1.0 / omega : area_pdf;
+        const auto distance = solid ? solid_distance : area_distance;
+        constexpr auto phase = 1.0 / (4.0 * std::numbers::pi);
+        const auto mis = pdf * pdf / (pdf * pdf + phase * phase);
+        const auto unshadowed = 10.0 * phase * mis / pdf;
+        // All sixteen events survive light roulette. One survivor gets
+        // the reciprocal-probability weight for the 0.01 threshold.
+        return static_cast<float>(throughput * std::max(0.01, unshadowed) *
+                                  std::exp(-0.5 * distance));
+    };
+    const bool legacy = height / twice_area < longest_edge;
+    const bool normalized = height < longest_edge;
+    return {contribution(legacy), contribution(normalized), legacy != normalized};
+}
+
+} // namespace triangle_oracle
+
 [[nodiscard]] bool render_scene(
     psycles::luisa_backend::
         LuisaPathTracerBackend &renderer,
@@ -485,6 +584,22 @@ int main(int argc, char **argv) {
         0.022143248f,
         0.013146726f,
         0.006225511f};
+    std::array<float, cycles.size()> expected{};
+    std::size_t changed = 0u;
+    for (std::size_t i = 0; i < cycles.size(); ++i) {
+        const auto ref = triangle_oracle::evaluate(i);
+        if (!approximately_equal(ref.legacy, cycles[i])) {
+            std::cerr << "Scalar legacy strategy differs from Cycles at pixel " << i
+                      << ": got " << ref.legacy << ", expected " << cycles[i] << '\n';
+            return EXIT_FAILURE;
+        }
+        expected[i] = ref.changed_strategy ? ref.normalized : cycles[i];
+        changed += ref.changed_strategy;
+    }
+    if (changed != 6u) {
+        std::cerr << "Unexpected number of triangle proposal changes: " << changed << '\n';
+        return EXIT_FAILURE;
+    }
     auto passed = true;
     for (auto pixel = std::size_t{0u};
          pixel < cycles.size();
@@ -509,10 +624,10 @@ int main(int argc, char **argv) {
                     channel];
             if (!approximately_equal(
                     combined_value,
-                    cycles[pixel]) ||
+                    expected[pixel]) ||
                 !approximately_equal(
                     volume_value,
-                    cycles[pixel])) {
+                    expected[pixel])) {
                 std::cerr
                     << "Cycles mesh-volume regression failed on "
                     << backend << " pixel "
@@ -522,7 +637,7 @@ int main(int argc, char **argv) {
                     << " (volume "
                     << volume_value
                     << "), expected "
-                    << cycles[pixel]
+                    << expected[pixel]
                     << '\n';
                 passed = false;
             }
@@ -552,11 +667,12 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
     for (auto i = std::size_t{0u}; i < deferred_volume->pixels.size(); ++i) {
-        if (!approximately_equal(deferred_volume->pixels[i], cycles[i / 3u])) {
-            std::cerr << "native deferred volume emission differs from Cycles on "
+        if (!approximately_equal(deferred_volume->pixels[i], expected[i / 3u]) ||
+            !approximately_equal(deferred_volume->pixels[i], volume->pixels[i])) {
+            std::cerr << "native deferred volume emission differs from the triangle oracle on "
                       << backend << " component " << i << ": got "
                       << deferred_volume->pixels[i] << ", expected "
-                      << cycles[i / 3u] << '\n';
+                      << expected[i / 3u] << '\n';
             passed = false;
         }
     }
