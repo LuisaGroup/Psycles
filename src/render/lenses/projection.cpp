@@ -2,7 +2,9 @@
 #include "compound_lens.h"
 #include "../math/math_constants.h"
 
-#include <psycles/render/sensors/camera_sampling.h>
+#include <psycles/render/film/raster.h>
+#include <psycles/render/lenses/aperture.h>
+#include <psycles/render/lenses/ray.h>
 
 #include <utility>
 
