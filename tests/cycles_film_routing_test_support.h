@@ -3,7 +3,7 @@
 #include "cycles_film_routing_fixture.h"
 #include "cycles_surface_emission_test_support.h"
 #include "path_kernel_direct_light_task.h"
-#include "path_kernel_film.h"
+#include "film/path_kernel_film.h"
 
 namespace psycles::test_support::film_routing {
 using namespace luisa::compute;

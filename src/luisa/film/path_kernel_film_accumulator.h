@@ -1,8 +1,8 @@
 #pragma once
 
-#include "path_kernel_builder.h"
-#include "path_kernel_caustics_manifold.h"
-#include "path_kernel_direct_light_task.h"
+#include "../path_kernel_builder.h"
+#include "../path_kernel_caustics_manifold.h"
+#include "../path_kernel_direct_light_task.h"
 #include "path_kernel_film.h"
 
 #include <psycles/luisa/cycles_path_state.h>

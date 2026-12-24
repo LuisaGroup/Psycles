@@ -4,8 +4,8 @@
 #include "path_kernel_direct_light_queue.h"
 
 #include "cycles_wavefront_policy.h"
-#include "path_kernel_film.h"
-#include "path_kernel_film_accumulator.h"
+#include "film/path_kernel_film.h"
+#include "film/path_kernel_film_accumulator.h"
 #include "path_kernel_shadow_storage.h"
 #include "path_kernel_shadow_spatial_sort.h"
 #include "path_kernel_surface_buckets.h"

@@ -5,7 +5,7 @@
 #include "detail/host_profiler_hook.h"
 #include "curve_ribbon_component.h"
 #include "detail/curve_ribbon_audit.h"
-#include "scheduler_tiling.h"
+#include "scheduler/scheduler_tiling.h"
 #include "nee_ris_tile_table.h"
 #include "virtual_texture_cache.h"
 #include "ooc_accel_cache.h"

@@ -3,7 +3,7 @@
 
 #include "../ooc_accel_cache.h"
 #include "../ooc_instance_partition_cache.h"
-#include "../path_kernel_film_accumulator.h"
+#include "../film/path_kernel_film_accumulator.h"
 #include "../virtual_texture_cache.h"
 
 #include <psycles/luisa/cycles_noise.h>

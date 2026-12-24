@@ -3,7 +3,7 @@
 #include "caustics/caustics_solver.h"
 #include "ooc_accel_cache.h"
 #include "path_kernel_builder.h"
-#include "path_kernel_film_accumulator.h"
+#include "film/path_kernel_film_accumulator.h"
 #include "path_tracer_cycles_svm_light.h"
 #include "virtual_texture_cache.h"
 

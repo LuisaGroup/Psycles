@@ -3,7 +3,7 @@
 #include "path_kernel_builder.h"
 #include "path_kernel_caustics_queue.h"
 #include "path_kernel_direct_light_queue.h"
-#include "path_kernel_film.h"
+#include "film/path_kernel_film.h"
 #include "path_kernel_surface_buckets.h"
 #include "path_kernel_surface_queue.h"
 #include "path_kernel_transitions.h"
@@ -12,7 +12,7 @@
 #include "detail/fast_u32_div.h"
 #include <psycles/luisa/device_execution.h>
 #include <psycles/luisa/cost_model.h>
-#include "scheduler_tiling.h"
+#include "scheduler/scheduler_tiling.h"
 #include "ooc_accel_cache.h"
 #include "ooc_instance_partition_cache.h"
 #include "virtual_texture_cache.h"

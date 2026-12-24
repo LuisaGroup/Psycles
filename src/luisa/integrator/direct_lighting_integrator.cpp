@@ -5,7 +5,7 @@
 #include "../path_kernel_coro_transitions.h"
 #include "../path_kernel_direct_light_task.h"
 #include "../path_kernel_direct_light_trace.h"
-#include "../path_kernel_film_accumulator.h"
+#include "../film/path_kernel_film_accumulator.h"
 #include "../path_kernel_transitions.h"
 #include "../path_tracer_cycles_svm_surface.h"
 
