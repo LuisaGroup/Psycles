@@ -4,8 +4,8 @@
 #include "../render/film/film.h"
 #include "../render/film/film_accumulator.h"
 #include "path_kernel_transitions.h"
-#include "ooc_accel_cache.h"
-#include "ooc_instance_partition_cache.h"
+#include "../render/schedule/memory/ooc/accel_cache.h"
+#include "../render/schedule/memory/ooc/instance_partition_cache.h"
 #include "virtual_texture_cache.h"
 #include "path_tracer_cycles_svm_light.h"
 

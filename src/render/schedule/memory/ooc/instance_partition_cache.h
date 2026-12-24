@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ray_spatial_order.h"
+#include "../../../../luisa/ray_spatial_order.h"
 
 #include <psycles/contract/scene.h>
 #include <psycles/luisa/path_tracer.h>

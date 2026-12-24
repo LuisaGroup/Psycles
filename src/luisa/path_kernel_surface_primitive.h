@@ -2,7 +2,7 @@
 
 #include "path_kernel_scene_geometry_plan.h"
 #include "../render/lights/lighting.h"
-#include "ooc_instance_partition_cache.h"
+#include "../render/schedule/memory/ooc/instance_partition_cache.h"
 
 #include <memory>
 #include <optional>

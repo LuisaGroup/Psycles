@@ -12,8 +12,8 @@
 #include "path_kernel_shadow_spatial_sort.h"
 #include "path_kernel_surface_buckets.h"
 #include "path_kernel_transitions.h"
-#include "ooc_accel_cache.h"
-#include "ooc_instance_partition_cache.h"
+#include "../render/schedule/memory/ooc/accel_cache.h"
+#include "../render/schedule/memory/ooc/instance_partition_cache.h"
 #include "virtual_texture_cache.h"
 #include "warp_append_task_queue.h"
 

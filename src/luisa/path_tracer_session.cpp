@@ -8,9 +8,9 @@
 #include "scheduler/scheduler_tiling.h"
 #include "../render/lights/nee_ris_tile_table.h"
 #include "virtual_texture_cache.h"
-#include "ooc_accel_cache.h"
+#include "../render/schedule/memory/ooc/accel_cache.h"
 #include "../render/schedule/memory/geometry_replay.h"
-#include "ooc_instance_partition_cache.h"
+#include "../render/schedule/memory/ooc/instance_partition_cache.h"
 
 #include <luisa/core/logging.h>
 #include <luisa/runtime/rhi/device_memory_info.h>

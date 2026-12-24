@@ -1,7 +1,7 @@
 #include "manifold.h"
 
 #include "solver.h"
-#include "../../../luisa/ooc_accel_cache.h"
+#include "../../schedule/memory/ooc/accel_cache.h"
 #include "../../../luisa/path_kernel_builder.h"
 #include "../../film/film_accumulator.h"
 #include "../../../luisa/path_tracer_cycles_svm_light.h"

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "path_kernel_stage_plan.h"
-#include "../ooc_instance_partition_cache.h"
+#include "../../render/schedule/memory/ooc/instance_partition_cache.h"
 
 #include <optional>
 

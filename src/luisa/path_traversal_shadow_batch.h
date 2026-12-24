@@ -7,7 +7,7 @@
 #include "../render/world/geometry/curve_intersection.h"
 #include "detail/indexed_quad_traversal.h"
 #include "detail/triangle_self_map.h"
-#include "ooc_accel_cache.h"
+#include "../render/schedule/memory/ooc/accel_cache.h"
 #include "path_kernel_curve_primitive.h"
 #include "path_kernel_shadow_storage.h"
 #include "path_kernel_transitions.h"

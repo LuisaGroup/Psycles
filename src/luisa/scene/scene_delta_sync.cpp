@@ -2,7 +2,7 @@
 #include "scene_light_links.h"
 
 #include "../../render/shaders/context/shader_identity.h"
-#include "../ooc_instance_partition_cache.h"
+#include "../../render/schedule/memory/ooc/instance_partition_cache.h"
 #include "../path_tracer_analytic_light_scene.h"
 #include "../path_tracer_cycles_svm_scene.h"
 #include "../../render/lights/environment.h"

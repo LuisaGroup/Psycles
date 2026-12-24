@@ -1,7 +1,7 @@
 #include "path_kernel_volume_direct_light.h"
 #include "../render/lights/light_links.h"
 
-#include "ooc_instance_partition_cache.h"
+#include "../render/schedule/memory/ooc/instance_partition_cache.h"
 #include "../render/lights/area_light.h"
 #include "../render/lights/cylinder_light.h"
 #include "path_kernel_direct_light_task.h"

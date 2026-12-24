@@ -1,5 +1,5 @@
 #include "environment.h"
-#include "../../luisa/ooc_accel_cache.h"
+#include "../schedule/memory/ooc/accel_cache.h"
 
 #include "../../luisa/path_tracer_cycles_svm_emission.h"
 #include "../../luisa/virtual_texture_cache.h"

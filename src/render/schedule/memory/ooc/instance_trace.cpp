@@ -1,4 +1,4 @@
-#include "ooc_instance_partition_impl.h"
+#include "instance_partition_impl.h"
 
 namespace psycles::luisa_backend::detail {
 

@@ -1,8 +1,8 @@
 #include "internal.h"
 #include "../../../luisa/warp_append_task_queue.h"
 
-#include "../../../luisa/ooc_accel_cache.h"
-#include "../../../luisa/ooc_instance_partition_cache.h"
+#include "../../schedule/memory/ooc/accel_cache.h"
+#include "../../schedule/memory/ooc/instance_partition_cache.h"
 #include "../../film/film_accumulator.h"
 #include "../../../luisa/virtual_texture_cache.h"
 

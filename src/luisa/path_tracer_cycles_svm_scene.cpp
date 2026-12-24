@@ -7,7 +7,7 @@
 #include "detail/indexed_quads.h"
 #include "detail/triangle_packing.h"
 #include "../render/schedule/memory/vram_residency_planner.h"
-#include "ooc_accel_cache.h"
+#include "../render/schedule/memory/ooc/accel_cache.h"
 #include "path_tracer_cycles_svm_geometry.h"
 #include "path_tracer_cycles_svm_object.h"
 #include "path_tracer_scene_geometry.h"

@@ -14,9 +14,9 @@
 #include <psycles/luisa/cost_model.h>
 #include "scheduler/scheduler_tiling.h"
 #include "scheduler/wavefront_config.h"
-#include "ooc_accel_cache.h"
+#include "../render/schedule/memory/ooc/accel_cache.h"
 #include "../render/schedule/memory/geometry_replay.h"
-#include "ooc_instance_partition_cache.h"
+#include "../render/schedule/memory/ooc/instance_partition_cache.h"
 #include "virtual_texture_cache.h"
 #include "virtual_texture_cache_profile.h"
 #include "virtual_texture_cache_profile.h"

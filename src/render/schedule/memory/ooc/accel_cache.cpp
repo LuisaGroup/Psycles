@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "ooc_accel_cache_impl.h"
+#include "accel_cache_impl.h"
 
 namespace psycles::luisa_backend::detail {
 

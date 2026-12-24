@@ -5,7 +5,7 @@
 #include "../detail/triangle_self_map.h"
 
 #include "scene_caustics_upload.h"
-#include "../ooc_accel_cache.h"
+#include "../../render/schedule/memory/ooc/accel_cache.h"
 #include "../path_tracer_displacement_plan.h"
 #include "../path_tracer_displacement_scene.h"
 #include "../path_tracer_generated_coordinates.h"

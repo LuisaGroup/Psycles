@@ -5,7 +5,7 @@
 #include "../detail/indexed_quads.h"
 #include "../detail/indexed_quad_batch.h"
 #include "../../render/schedule/memory/vram_residency_planner.h"
-#include "../ooc_accel_cache.h"
+#include "../../render/schedule/memory/ooc/accel_cache.h"
 #include <psycles/core/parallel.h>
 #include "../detail/indexed_quad_packing.h"
 #include "../detail/indexed_vertex_packing.h"

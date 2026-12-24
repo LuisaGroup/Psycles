@@ -1,6 +1,6 @@
 #include "path_tracer_geometry.h"
 
-#include "ooc_accel_cache.h"
+#include "../render/schedule/memory/ooc/accel_cache.h"
 #include "../render/lights/light_links.h"
 #include "path_kernel_scene_traversal.h"
 #include "path_kernel_shadow_storage.h"

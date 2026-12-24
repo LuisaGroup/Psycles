@@ -326,10 +326,10 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/virtual_texture_commit.cpp
     src/luisa/virtual_texture_cache.cpp
     src/luisa/virtual_texture_cache_async.cpp
-    src/luisa/ooc_accel_archive.cpp
-    src/luisa/ooc_accel_cache.cpp
-    src/luisa/ooc_instance_trace.cpp
-    src/luisa/ooc_instance_partition_cache.cpp
+    src/render/schedule/memory/ooc/accel_archive.cpp
+    src/render/schedule/memory/ooc/accel_cache.cpp
+    src/render/schedule/memory/ooc/instance_trace.cpp
+    src/render/schedule/memory/ooc/instance_partition_cache.cpp
     src/luisa/virtual_texture_cache_staging.cpp
     src/luisa/virtual_texture_cache_bc.cpp
     src/luisa/virtual_texture_cache_gpu_bc.cpp

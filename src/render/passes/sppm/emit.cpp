@@ -4,8 +4,8 @@
 #include "../../shaders/closures/surface_shader.h"
 
 #include "../../../luisa/detail/indexed_quad_access.h"
-#include "../../../luisa/ooc_accel_cache.h"
-#include "../../../luisa/ooc_instance_partition_cache.h"
+#include "../../schedule/memory/ooc/accel_cache.h"
+#include "../../schedule/memory/ooc/instance_partition_cache.h"
 #include "../../sensors/footprint.h"
 #include "../../lights/area_light.h"
 #include "../../lights/environment.h"

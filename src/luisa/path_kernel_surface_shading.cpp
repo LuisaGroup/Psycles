@@ -2,7 +2,7 @@
 #include "path_kernel_emissive_triangle.h"
 #include "path_kernel_surface_emission.h"
 #include "../render/shaders/closures/surface_shader.h"
-#include "ooc_accel_cache.h"
+#include "../render/schedule/memory/ooc/accel_cache.h"
 #include "virtual_texture_cache.h"
 
 #include <psycles/luisa/cycles_sampler.h>

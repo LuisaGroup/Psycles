@@ -4,8 +4,8 @@
 #include "../../render/shaders/context/shader_identity.h"
 #include "../../render/schedule/memory/geometry_residency_plan.h"
 #include "../../render/schedule/memory/vram_residency_planner.h"
-#include "../ooc_accel_cache.h"
-#include "../ooc_instance_partition_cache.h"
+#include "../../render/schedule/memory/ooc/accel_cache.h"
+#include "../../render/schedule/memory/ooc/instance_partition_cache.h"
 #include <psycles/luisa/device_execution.h>
 #include <luisa/backends/ext/pinned_memory_ext.hpp>
 #include <luisa/runtime/rhi/device_memory_info.h>

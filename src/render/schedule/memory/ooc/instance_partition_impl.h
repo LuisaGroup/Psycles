@@ -1,23 +1,23 @@
 #pragma once
 
-#include "detail/triangle_self_map.h"
-#include "ooc_instance_partition_cache.h"
-#include "../render/lights/light_links.h"
+#include "../../../../luisa/detail/triangle_self_map.h"
+#include "instance_partition_cache.h"
+#include "../../../lights/light_links.h"
 #include <psycles/luisa/device_execution.h>
-#include "detail/partition_heat.h"
-#include "ooc_partition_proxy_bvh.h"
-#include "ooc_accel_cache.h"
+#include "partition_heat.h"
+#include "partition_proxy_bvh.h"
+#include "accel_cache.h"
 #include <luisa/backends/ext/pinned_memory_ext.hpp>
 #include <luisa/runtime/rtx/accel.h>
 #include <atomic>
 #include <charconv>
 #include <cstring>
-#include "../render/schedule/memory/cache_queue_trace.h"
-#include "detail/partition_page_budget.h"
-#include "detail/partition_page_lifetimes.h"
-#include "detail/partition_sample_milestones.h"
+#include "../cache_queue_trace.h"
+#include "partition_page_budget.h"
+#include "partition_page_lifetimes.h"
+#include "partition_sample_milestones.h"
 
-#include "path_tracer_internal.h"
+#include "../../../../luisa/path_tracer_internal.h"
 
 #include <psycles/luisa/cost_model.h>
 #include <psycles/luisa/surface_ray.h>

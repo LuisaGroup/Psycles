@@ -4,13 +4,13 @@
 
 #pragma once
 
-#include "ooc_accel_cache.h"
-#include "../render/schedule/memory/cache_queue_trace.h"
-#include "../render/schedule/memory/geometry_residency_plan.h"
-#include "../render/schedule/memory/vram_residency_planner.h"
-#include "detail/vt_clear_dispatch.h"
+#include "accel_cache.h"
+#include "../cache_queue_trace.h"
+#include "../geometry_residency_plan.h"
+#include "../vram_residency_planner.h"
+#include "../../../../luisa/detail/vt_clear_dispatch.h"
 
-#include "path_tracer_internal.h"
+#include "../../../../luisa/path_tracer_internal.h"
 
 #include <psycles/luisa/cost_model.h>
 #include <psycles/luisa/device_execution.h>
