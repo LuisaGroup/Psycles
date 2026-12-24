@@ -9,7 +9,7 @@
 #include "path_kernel_transitions.h"
 #include "cycles_surface_sort.h"
 #include "path_tracer_backend_policy.h"
-#include "detail/fast_u32_div.h"
+#include "../render/math/fast_u32_div.h"
 #include <psycles/luisa/device_execution.h>
 #include <psycles/luisa/cost_model.h>
 #include "scheduler/scheduler_tiling.h"

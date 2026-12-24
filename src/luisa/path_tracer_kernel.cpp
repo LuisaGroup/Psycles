@@ -9,7 +9,7 @@
 #include "ooc_instance_partition_cache.h"
 #include "path_kernel_executor.h"
 #include "scheduler/scheduler_tiling.h"
-#include "detail/fast_u32_div.h"
+#include "../render/math/fast_u32_div.h"
 #include "path_tracer_internal.h"
 #include "detail/optional_light_passes.h"
 #include "detail/vt_clear_dispatch.h"

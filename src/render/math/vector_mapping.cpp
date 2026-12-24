@@ -1,4 +1,4 @@
-#include "surface_vector_mapping.h"
+#include "vector_mapping.h"
 
 #include <luisa/dsl/sugar.h>
 

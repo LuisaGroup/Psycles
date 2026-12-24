@@ -29,7 +29,7 @@ endfunction()
 # The DSL archive may feed a shared engine. Type::of<T>() has function-local
 # TLS that requires position-independent objects on ELF platforms.
 add_library(psycles_luisa STATIC ${PSYCLES_LUISA_SOURCES}
-    src/luisa/device_features.cpp src/luisa/adapter_memory.cpp src/luisa/dstorage_support.cpp)
+    src/platform/device_features.cpp src/platform/adapter_memory.cpp src/platform/dstorage_support.cpp)
 add_library(Psycles::luisa ALIAS psycles_luisa)
 target_link_libraries(psycles_luisa PUBLIC psycles_dsl_config)
 if(WIN32)

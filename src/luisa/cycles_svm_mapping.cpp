@@ -5,7 +5,7 @@
 #include "cycles_svm_internal.h"
 #include <psycles/luisa/illuminant_atlas.h>
 
-#include "surface_vector_mapping.h"
+#include "../render/math/vector_mapping.h"
 
 #include <psycles/luisa/cycles_transform.h>
 

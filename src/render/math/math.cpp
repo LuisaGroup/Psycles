@@ -1,5 +1,5 @@
-#include "surface_math.h"
-#include "surface_math_constants.h"
+#include "math.h"
+#include "math_constants.h"
 
 #include <cstdlib>
 

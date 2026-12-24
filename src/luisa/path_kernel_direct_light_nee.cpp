@@ -25,7 +25,7 @@
 #include <psycles/luisa/cycles_svm.h>
 #include <psycles/luisa/cycles_volume_boundary.h>
 #include <psycles/sampling/light_distribution.h>
-#include "detail/fast_u32_div.h"
+#include "../render/math/fast_u32_div.h"
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>

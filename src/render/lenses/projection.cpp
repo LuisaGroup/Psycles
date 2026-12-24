@@ -1,6 +1,6 @@
 #include "projection.h"
 #include "compound_lens.h"
-#include "../../luisa/surface_math_constants.h"
+#include "../math/math_constants.h"
 
 #include <psycles/luisa/camera_sampling.h>
 

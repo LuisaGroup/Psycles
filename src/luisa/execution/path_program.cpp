@@ -1,5 +1,5 @@
 #include "../path_kernel_builder.h"
-#include "../detail/fast_u32_div.h"
+#include "../../render/math/fast_u32_div.h"
 #include "../film/path_kernel_film.h"
 #include "../ooc_instance_partition_cache.h"
 

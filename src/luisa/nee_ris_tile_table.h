@@ -1,7 +1,7 @@
 #pragma once
 
 #include "path_tracer_types.h"
-#include "detail/fast_u32_div.h"
+#include "../render/math/fast_u32_div.h"
 
 #include <algorithm>
 #include <charconv>

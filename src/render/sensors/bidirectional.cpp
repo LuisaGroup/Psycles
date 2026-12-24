@@ -1,6 +1,6 @@
 #include "bidirectional.h"
 
-#include "../../luisa/detail/bidir_normalize.h"
+#include "../math/bidir_normalize.h"
 #include "../../luisa/path_tracer_types.h"
 
 #include <psycles/luisa/cycles_transform.h>

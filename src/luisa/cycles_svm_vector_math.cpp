@@ -4,8 +4,8 @@
 
 #include "cycles_svm_internal.h"
 
-#include "surface_math.h"
-#include "surface_vector_math.h"
+#include "../render/math/math.h"
+#include "../render/math/vector_math.h"
 
 #include <luisa/dsl/sugar.h>
 

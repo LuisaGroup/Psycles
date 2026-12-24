@@ -144,15 +144,15 @@ set(PSYCLES_LUISA_SOURCES
     src/luisa/spectrum/illuminant_atlas.cpp
     src/luisa/spectrum/sampled_spectrum.cpp
     src/luisa/cycles_thin_film_table_5_2_1.cpp
-    src/luisa/cost_model.cpp
+    src/platform/cost_model.cpp
     src/luisa/thin_film_fresnel.cpp
     src/luisa/microfacet_albedo.cpp
     src/luisa/surface_fresnel.cpp
     src/luisa/surface_image_sampling.cpp
-    src/luisa/surface_math.cpp
-    src/luisa/surface_vector_math.cpp
-    src/luisa/surface_vector_mapping.cpp
-    src/luisa/cycles_transform.cpp
+    src/render/math/math.cpp
+    src/render/math/vector_math.cpp
+    src/render/math/vector_mapping.cpp
+    src/render/math/transform.cpp
     src/luisa/cycles_magic.cpp
     src/luisa/cycles_triangle_surface_component.cpp
     src/luisa/cycles_wave.cpp

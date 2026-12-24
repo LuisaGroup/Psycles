@@ -2,7 +2,7 @@
 #pragma once
 #include "../../luisa/path_tracer_types.h"
 #include <psycles/contract/scene.h>
-#include "../../luisa/surface_math_constants.h"
+#include "../math/math_constants.h"
 
 namespace psycles::luisa_backend::detail {
 

@@ -1,6 +1,6 @@
-#include "surface_vector_math.h"
+#include "vector_math.h"
 
-#include "surface_math.h"
+#include "math.h"
 
 #include <cstdlib>
 
