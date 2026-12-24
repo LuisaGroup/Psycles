@@ -1,5 +1,7 @@
 #include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/transport/dimensions.h>
 #include <psycles/render/samplers/sobol_table.h>
+#include <psycles/render/sensors/dimensions.h>
 
 #include <array>
 #include <cstdint>
@@ -71,23 +73,23 @@ int main(int argc, char **argv) {
             const auto rng_hash =
                 cycles_sampler::pixel_hash(pixel_x, pixel_y, seed);
             const auto camera_dimension =
-                UInt{tabulated_sobol::camera_filter_dimension};
+                UInt{psycles::sensors::filter_dimension};
             const auto first_terminate_dimension =
-                cycles_sampler::path_dimension(
+                psycles::transport::path_dimension(
                     first_path_step,
-                    tabulated_sobol::terminate_dimension);
+                    psycles::transport::terminate_dimension);
             const auto first_light_dimension =
-                cycles_sampler::path_dimension(
+                psycles::transport::path_dimension(
                     first_path_step,
-                    tabulated_sobol::light_dimension);
+                    psycles::transport::light_dimension);
             const auto first_bsdf_dimension =
-                cycles_sampler::path_dimension(
+                psycles::transport::path_dimension(
                     first_path_step,
-                    tabulated_sobol::surface_bsdf_dimension);
+                    psycles::transport::surface_bsdf_dimension);
             const auto next_light_dimension =
-                cycles_sampler::path_dimension(
+                psycles::transport::path_dimension(
                     next_path_step,
-                    tabulated_sobol::light_dimension);
+                    psycles::transport::light_dimension);
 
             output_bits.write(
                 0u,
@@ -124,15 +126,12 @@ int main(int argc, char **argv) {
             const auto expansion_dimension =
                 cycles_sampler::path_state_dimension(
                     16u,
-                    tabulated_sobol::
-                        volume_expansion_order_dimension);
-            const auto expansion =
-                cycles_sampler::
-                    sample_volume_expansion_order(
-                        samples,
-                        sequence_size,
-                        path_sample,
-                        16u);
+                    psycles::transport::volume_expansion_order_dimension);
+            const auto expansion = psycles::transport::volume_expansion_order(
+                path_sample, 16u, [&](const auto &sample, auto hash, auto dimension) {
+                    return cycles_sampler::sample_1d(
+                        samples, sequence_size, sample, hash, dimension);
+                });
             const auto zero_hash_expansion =
                 cycles_sampler::sample_1d(
                     samples,
@@ -166,7 +165,7 @@ int main(int argc, char **argv) {
                         16u,
                         0u,
                         4u,
-                        tabulated_sobol::surface_ao_dimension),
+                        psycles::transport::surface_ao_dimension),
                     0.0f,
                     0.0f)));
             output_bits.write(
@@ -180,7 +179,7 @@ int main(int argc, char **argv) {
                         16u,
                         3u,
                         4u,
-                        tabulated_sobol::surface_ao_dimension),
+                        psycles::transport::surface_ao_dimension),
                     0.0f,
                     0.0f)));
 

@@ -1,4 +1,5 @@
 #include <psycles/render/integrators/integrator.h>
+#include <psycles/render/transport/dimensions.h>
 
 #include "../schedule/builder.h"
 #include "../schedule/coro/coro_transitions.h"
@@ -9,7 +10,6 @@
 
 #include <psycles/render/samplers/sample_mapping.h>
 #include <psycles/render/samplers/sample_dimensions.h>
-#include <psycles/render/samplers/sobol_table.h>
 
 #include <luisa/dsl/func.h>
 
@@ -153,7 +153,7 @@ public:
                 const auto dim =
                     cycles_sampler::path_state_dimension(
                         sample.cycles_rng_offset,
-                        samplers::sobol::surface_ao_dimension) +
+                        psycles::transport::surface_ao_dimension) +
                     k * 2u;
                 const auto u2 = config.sampler->sample_2d(
                     sample.sample_index, sample.rng_hash, dim);

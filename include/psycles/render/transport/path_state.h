@@ -1,5 +1,7 @@
 #pragma once
 
+#include <psycles/render/transport/dimensions.h>
+
 #if !defined(PSYCLES_WITH_LUISA)
 #error "Include <psycles/render/transport/path_state.h> through the Psycles::luisa target."
 #endif
@@ -78,7 +80,7 @@ inline constexpr std::uint32_t visibility_shadow =
     visibility_shadow_opaque | visibility_shadow_transparent;
 inline constexpr std::uint32_t visibility_all = (1u << 7u) - 1u;
 
-inline constexpr std::uint32_t bounce_dimension_count = 16u;
+using transport::bounce_dimension_count;
 
 struct State {
     luisa::compute::UInt flag;

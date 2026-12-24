@@ -244,6 +244,11 @@ class ModuleBoundaries(unittest.TestCase):
                     errors.append(f"{rel} -> {target}")
                 if rel.startswith("platform/") and not target.startswith(("core/", "platform/")):
                     errors.append(f"{rel} -> {target}")
+                if rel.startswith("render/samplers/") and target.startswith(
+                        ("render/sensors/", "render/lenses/", "render/transport/", "render/volumes/")):
+                    errors.append(f"{rel} -> {target}")
+                if rel.startswith("render/sensors/") and target.endswith("/sobol_table.h"):
+                    errors.append(f"{rel} -> {target}")
                 if rel.startswith("render/lenses/") and target.startswith(
                         ("render/sensors/", "render/schedule/", "render/lights/")):
                     errors.append(f"{rel} -> {target}")

@@ -1,4 +1,6 @@
 #include <psycles/render/samplers/sobol_table.h>
+#include <psycles/render/sensors/dimensions.h>
+#include <psycles/render/transport/dimensions.h>
 
 #include <bit>
 #include <array>
@@ -50,6 +52,12 @@ void expect_bits(
 }
 
 void test_sequence_sizing_and_dimensions() {
+    using namespace psycles::transport;
+    static_assert(psycles::sensors::filter_dimension == 0u);
+    static_assert(psycles::sensors::lens_time_dimension == 1u);
+    expect(volume_expansion_order(17u, 32u, [](auto sample, auto hash, auto dimension) {
+               return sample == 17u && hash == 0u && dimension == 38u;
+           }), "volume expansion must retain sample, zero hash and absolute offset");
     expect(sequence_size_for_samples(0u) == 256u,
            "zero samples did not clamp to the minimum sequence");
     expect(sequence_size_for_samples(1u) == 256u,

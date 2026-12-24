@@ -136,7 +136,11 @@ also checks private headers, public ownership and application include paths.
    Include a scalar reference and a staged case where supported. Run
    `psycles_host_layers`, `psycles.link_graph` and `psycles.capi_exports`.
 4. Keep `sample_camera_dimensions` as the owner of filter, lens and time
-   dimensions. The projective bidirectional sensor has no pupil model.
+   dimensions. The two camera dimension indices live in `render/sensors/dimensions.h`.
+   Bounce and volume slots belong to `render/transport/dimensions.h`. Samplers only
+   receive sample, hash and dimension. Volume expansion uses the same sample and
+   bounce offset with zero hash across pixels. The projective bidirectional sensor
+   has no pupil model.
    Perspective supports projection in both directions. Orthographic currently
    generates rays only. A future optical instance must declare reverse support,
    consume the wavelength selected by the spectrum instance and return sensor

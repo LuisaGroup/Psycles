@@ -1,4 +1,5 @@
 #include "../../world/geometry/indexed_quad_access.h"
+#include <psycles/render/transport/dimensions.h>
 #include "../nodes/gradient_cloud.h"
 #include "../../world/geometry/packed_geometry_access.h"
 #include "kernel_globals.h"
@@ -13,7 +14,6 @@
 #include <psycles/render/transport/ray_differential.h>
 #include <psycles/render/samplers/sample_dimensions.h>
 #include <psycles/render/math/transform.h>
-#include <psycles/render/samplers/sobol_table.h>
 
 #include <algorithm>
 #include <atomic>
@@ -1470,7 +1470,7 @@ Float2 PathCyclesSvmKernelGlobals::bevel_sample_disk(
   return _ambient_occlusion->sampler->sample_branched_2d(
       _ambient_occlusion->sample_index, _ambient_occlusion->rng_hash,
       _ambient_occlusion->rng_offset, sample, num_samples,
-      samplers::sobol::surface_bevel_dimension);
+      psycles::transport::surface_bevel_dimension);
 }
 
 svm::BevelLocalHitReservoir PathCyclesSvmKernelGlobals::trace_bevel_local(

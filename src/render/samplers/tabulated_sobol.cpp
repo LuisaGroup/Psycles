@@ -131,14 +131,6 @@ public:
         Expr<Buffer<luisa::float4>>{_table}, active_sequence_size(), sample,
         rng_hash, rng_offset, branch, branch_count, dimension);
   }
-
-  [[nodiscard]] Float sample_volume_expansion_order(
-      Expr<std::uint32_t> sample,
-      Expr<std::uint32_t> rng_offset) const noexcept override {
-    return cycles_sampler::sample_volume_expansion_order(
-        Expr<Buffer<luisa::float4>>{_table}, active_sequence_size(), sample,
-        rng_offset);
-  }
 };
 
 class TabulatedSobolSamplerPlugin final : public SamplerPlugin {

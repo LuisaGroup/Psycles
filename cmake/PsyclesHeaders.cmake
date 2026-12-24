@@ -62,6 +62,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/render/lights/tree.h
     include/psycles/render/samplers/sobol_table.h
     include/psycles/render/schedule/memory/render_memory.h
+    include/psycles/render/sensors/dimensions.h
     include/psycles/render/sensors/pixel_filter.h
     include/psycles/render/sensors/response.h
     include/psycles/render/shaders/nodes/cloud.h
@@ -72,6 +73,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/render/surfaces/measured.h
     include/psycles/render/surfaces/microfacet.h
     include/psycles/render/surfaces/scattering.h
+    include/psycles/render/transport/dimensions.h
     include/psycles/render/transport/path_trace_scheduler_comparison.h
     include/psycles/render/transport/path_trace_schema.h
     include/psycles/render/transport/transport.h
@@ -114,6 +116,7 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/math/native_vector_math.h
         include/psycles/render/math/spherical_geometry.h
         include/psycles/render/math/transform.h
+        include/psycles/render/samplers/address.h
         include/psycles/render/samplers/sample_dimensions.h
         include/psycles/render/samplers/sample_mapping.h
         include/psycles/render/samplers/sampler.h

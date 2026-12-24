@@ -1,4 +1,5 @@
 #include "../../film/light_pass.h"
+#include <psycles/render/transport/dimensions.h>
 #include "../../schedule/builder.h"
 #include "../emissive_triangle.h"
 #include "surface_emission.h"
@@ -402,11 +403,11 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
             const auto light_sample = config.sampler->sample_3d(
                 sample.sample_index, sample.rng_hash,
                 cycles_sampler::path_state_dimension(
-                    cycles_rng_offset, samplers::sobol::light_dimension));
+                    cycles_rng_offset, psycles::transport::light_dimension));
             const auto light_terminate_sample = config.sampler->sample_1d(
                 sample.sample_index, sample.rng_hash,
                 cycles_sampler::path_state_dimension(
-                    cycles_rng_offset, samplers::sobol::light_terminate_dimension));
+                    cycles_rng_offset, psycles::transport::light_terminate_dimension));
             const auto terminate_sample =
                 sample.continuation_terminate_sample();
             const auto closure_summary = populated_surface->closure_trace(

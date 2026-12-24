@@ -1,4 +1,5 @@
 #include "cycles_svm_volume_scene_fixture.h"
+#include <psycles/render/transport/dimensions.h>
 #include "../src/render/shaders/context/shader_identity.h"
 #include "../src/render/transport/volume/heterogeneous_volume.h"
 #include "../src/render/transport/volume/majorant_provider.h"
@@ -9,7 +10,6 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/graph/shader_program.h>
 #include <psycles/render/samplers/sampler.h>
-#include <psycles/render/samplers/sobol_table.h>
 
 #include <algorithm>
 #include <array>
@@ -1218,8 +1218,7 @@ void run_scene_build(
                     cycles_sampler::
                         path_state_dimension(
                             path_rng_offset,
-                            samplers::sobol::
-                                    volume_phase_dimension));
+                            psycles::transport::volume_phase_dimension));
             const auto heterogeneous =
                 path_segment
                     ->stack_is_heterogeneous(

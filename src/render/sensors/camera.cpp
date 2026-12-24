@@ -1,12 +1,12 @@
 #include "camera.h"
-#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/samplers/address.h>
+#include <psycles/render/sensors/dimensions.h>
 
 #include <psycles/render/film/raster.h>
 #include <psycles/render/sensors/filter_sampling.h>
 
 namespace psycles::luisa_backend::detail {
 
-namespace tabulated_sobol = ::psycles::samplers::sobol;
 using luisa::compute::make_float2;
 using luisa::compute::make_float3;
 using luisa::compute::select;
@@ -35,7 +35,7 @@ CameraDimensionSample sample_camera_dimensions(
         sampler->sample_2d(
             sample_index,
             rng_hash,
-            UInt{tabulated_sobol::camera_filter_dimension});
+            UInt{sensors::filter_dimension});
     filter_sample = select(
         filter_sample,
         make_float2(0.5f),
@@ -44,7 +44,7 @@ CameraDimensionSample sample_camera_dimensions(
         sampler->sample_3d(
             sample_index,
             rng_hash,
-            UInt{tabulated_sobol::camera_lens_time_dimension});
+            UInt{sensors::lens_time_dimension});
     return {
         .cycles_y = cycles_y,
         .rng_hash = rng_hash,

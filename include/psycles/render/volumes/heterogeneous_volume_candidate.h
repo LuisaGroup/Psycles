@@ -5,10 +5,10 @@
 #endif
 
 #include <cstdint>
+#include <psycles/render/transport/dimensions.h>
 
 #include <psycles/render/volumes/heterogeneous_volume_tracking.h>
 #include <psycles/render/volumes/volume_majorant_overlap.h>
-#include <psycles/render/samplers/sobol_table.h>
 
 namespace psycles::luisa_backend {
 
@@ -16,8 +16,7 @@ inline constexpr std::uint32_t
     heterogeneous_volume_maximum_steps = 1024u;
 inline constexpr std::uint32_t
     heterogeneous_volume_tracking_rng_stride =
-        samplers::sobol::
-            bounce_dimension_count;
+        psycles::transport::bounce_dimension_count;
 static_assert(
     heterogeneous_volume_tracking_rng_stride ==
         16u,

@@ -65,10 +65,6 @@ public:
       luisa::compute::Expr<std::uint32_t> branch,
       luisa::compute::Expr<std::uint32_t> branch_count,
       std::uint32_t dimension) const noexcept = 0;
-
-  [[nodiscard]] virtual luisa::compute::Float sample_volume_expansion_order(
-      luisa::compute::Expr<std::uint32_t> sample,
-      luisa::compute::Expr<std::uint32_t> rng_offset) const noexcept = 0;
 };
 
 class SamplerPlugin {

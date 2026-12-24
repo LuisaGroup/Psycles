@@ -1,4 +1,5 @@
 #include "../../world/geometry/indexed_quad_subsurface.h"
+#include <psycles/render/transport/dimensions.h>
 #include "subsurface_random_walk_component.h"
 #include "subsurface_intersection.h"
 
@@ -11,7 +12,6 @@
 #include <psycles/render/volumes/volume_phase.h>
 #include <psycles/render/surfaces/surface_ray.h>
 
-#include <psycles/render/samplers/sobol_table.h>
 
 namespace psycles::luisa_backend::detail {
 namespace {
@@ -580,8 +580,7 @@ template<typename ScenePtr, typename AccelT>
                 path.rng_hash,
                 cycles_sampler::path_state_dimension(
                     local_rng_offset,
-                    samplers::sobol::
-                        subsurface_color_channel_dimension));
+                    psycles::transport::subsurface_color_channel_dimension));
             const auto selected_channel = sample_channel_4(
                 alpha4, walk_throughput, channel_random, sec_term);
             Float sample_sigma_t = component4(
@@ -591,8 +590,7 @@ template<typename ScenePtr, typename AccelT>
                 path.rng_hash,
                 cycles_sampler::path_state_dimension(
                     local_rng_offset,
-                    samplers::sobol::
-                        subsurface_scatter_distance_dimension));
+                    psycles::transport::subsurface_scatter_distance_dimension));
 
             Float backward_fraction = 0.0f;
             Float forward_pdf_factor = 0.0f;
@@ -605,8 +603,7 @@ template<typename ScenePtr, typename AccelT>
                     path.rng_hash,
                     cycles_sampler::path_state_dimension(
                         local_rng_offset,
-                        samplers::sobol::
-                            subsurface_guide_strategy_dimension));
+                        psycles::transport::subsurface_guide_strategy_dimension));
                 const auto guided = strategy_random < guided_fraction;
                 Bool guide_backward = false;
                 $if(have_opposite_interface) {
@@ -624,8 +621,7 @@ template<typename ScenePtr, typename AccelT>
                         path.rng_hash,
                         cycles_sampler::path_state_dimension(
                             local_rng_offset,
-                            samplers::sobol::
-                                subsurface_guide_direction_dimension));
+                            psycles::transport::subsurface_guide_direction_dimension));
                     guide_backward = direction_random < backward_fraction;
                 };
 
@@ -634,7 +630,7 @@ template<typename ScenePtr, typename AccelT>
                     path.rng_hash,
                     cycles_sampler::path_state_dimension(
                         local_rng_offset,
-                        samplers::sobol::subsurface_bsdf_dimension));
+                        psycles::transport::subsurface_bsdf_dimension));
                 const auto hg_cosine =
                     cycles_volume_phase::sample_henyey_greenstein_cosine(
                         step_anisotropy, scatter_random.x);
@@ -1017,8 +1013,7 @@ Bool SubsurfaceRandomWalkComponent::transport(
                 path.rng_hash,
                 cycles_sampler::path_state_dimension(
                     local_rng_offset,
-                    samplers::sobol::
-                        subsurface_color_channel_dimension));
+                    psycles::transport::subsurface_color_channel_dimension));
             const auto selected_channel = sample_channel(
                 mapped.alpha, walk_throughput, channel_random);
             Float sample_sigma_t = component(
@@ -1028,8 +1023,7 @@ Bool SubsurfaceRandomWalkComponent::transport(
                 path.rng_hash,
                 cycles_sampler::path_state_dimension(
                     local_rng_offset,
-                    samplers::sobol::
-                        subsurface_scatter_distance_dimension));
+                    psycles::transport::subsurface_scatter_distance_dimension));
 
             Float backward_fraction = 0.0f;
             Float forward_pdf_factor = 0.0f;
@@ -1042,8 +1036,7 @@ Bool SubsurfaceRandomWalkComponent::transport(
                     path.rng_hash,
                     cycles_sampler::path_state_dimension(
                         local_rng_offset,
-                        samplers::sobol::
-                            subsurface_guide_strategy_dimension));
+                        psycles::transport::subsurface_guide_strategy_dimension));
                 const auto guided = strategy_random < guided_fraction;
                 Bool guide_backward = false;
                 $if(have_opposite_interface) {
@@ -1061,8 +1054,7 @@ Bool SubsurfaceRandomWalkComponent::transport(
                         path.rng_hash,
                         cycles_sampler::path_state_dimension(
                             local_rng_offset,
-                            samplers::sobol::
-                                subsurface_guide_direction_dimension));
+                            psycles::transport::subsurface_guide_direction_dimension));
                     guide_backward = direction_random < backward_fraction;
                 };
 
@@ -1071,7 +1063,7 @@ Bool SubsurfaceRandomWalkComponent::transport(
                     path.rng_hash,
                     cycles_sampler::path_state_dimension(
                         local_rng_offset,
-                        samplers::sobol::subsurface_bsdf_dimension));
+                        psycles::transport::subsurface_bsdf_dimension));
                 const auto hg_cosine =
                     cycles_volume_phase::sample_henyey_greenstein_cosine(
                         anisotropy, scatter_random.x);

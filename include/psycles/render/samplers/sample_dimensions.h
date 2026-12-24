@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 
+#include <psycles/render/samplers/address.h>
 #include <psycles/render/samplers/sobol_table.h>
 
 #include <luisa/dsl/builtin.h>
@@ -238,35 +239,6 @@ inline constexpr std::array<std::uint32_t, 64u>
     return value;
 }
 
-[[nodiscard]] inline UInt pixel_hash(
-    UInt x,
-    UInt y,
-    UInt seed) noexcept {
-    UInt qx = 1103515245u * ((x >> 1u) ^ y);
-    UInt qy = 1103515245u * ((y >> 1u) ^ x);
-    UInt hash = 1103515245u * (qx ^ (qy >> 3u));
-    return hash ^ seed;
-}
-
-[[nodiscard]] inline UInt path_dimension(
-    UInt bounce,
-    std::uint32_t bounce_dimension) noexcept {
-    return samplers::sobol::first_bounce_offset +
-           bounce *
-               samplers::sobol::bounce_dimension_count +
-           bounce_dimension;
-}
-
-// Production path sampling is addressed from Cycles' explicit RNG state, not
-// from an enclosing loop counter. Surface transparency, portals, volume
-// bounds, subsurface walks, and future split paths can all advance rng_offset
-// without sharing the same notion of a renderer loop iteration.
-[[nodiscard]] inline UInt path_state_dimension(
-    UInt rng_offset,
-    std::uint32_t bounce_dimension) noexcept {
-    return rng_offset + bounce_dimension;
-}
-
 [[nodiscard]] inline UInt shuffled_sample_index(
     UInt sample,
     UInt dimension,
@@ -312,27 +284,6 @@ inline constexpr std::array<std::uint32_t, 64u>
                rng_hash,
                dimension)
         .x;
-}
-
-// Cycles deliberately evaluates PRNG_VOLUME_EXPANSION_ORDER with rng_hash
-// zero, rather than the pixel hash used by ordinary path dimensions. Keeping
-// that correlation policy behind a named boundary prevents volume
-// transmittance call sites from accidentally decorrelating the geometric
-// expansion order across pixels and desynchronizing GPU work.
-[[nodiscard]] inline Float sample_volume_expansion_order(
-    SobolTableExpr table,
-    UInt sequence_size,
-    UInt sample,
-    UInt rng_offset) noexcept {
-    return sample_1d(
-        table,
-        sequence_size,
-        sample,
-        0u,
-        path_state_dimension(
-            rng_offset,
-            samplers::sobol::
-                volume_expansion_order_dimension));
 }
 
 [[nodiscard]] inline Float2 sample_2d(

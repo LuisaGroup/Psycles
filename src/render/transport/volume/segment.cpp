@@ -1,4 +1,5 @@
 #include "../../film/light_pass.h"
+#include <psycles/render/transport/dimensions.h>
 #include "../../schedule/builder.h"
 #include <psycles/platform/device_execution.h>
 #include "../../passes/sppm/pass.h"
@@ -13,7 +14,6 @@
 #include <psycles/render/spectra/spectral_tables.h>
 #include <psycles/render/volumes/homogeneous_volume_segment.h>
 #include <psycles/render/surfaces/surface_ray.h>
-#include <psycles/render/samplers/sobol_table.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -331,8 +331,7 @@ class PathVolumeSegmentStageImpl final
                 cycles_sampler::
                     path_state_dimension(
                         cycles_rng_offset,
-                        samplers::sobol::
-                                volume_phase_dimension));
+                        psycles::transport::volume_phase_dimension));
         const auto channel_random =
             sampler->sample_1d(
                 sample.sample_index,
@@ -340,8 +339,7 @@ class PathVolumeSegmentStageImpl final
                 cycles_sampler::
                     path_state_dimension(
                         cycles_rng_offset,
-                        samplers::sobol::
-                                volume_reservoir_dimension));
+                        psycles::transport::volume_reservoir_dimension));
         const auto scatter_random =
             sampler->sample_1d(
                 sample.sample_index,
@@ -349,8 +347,7 @@ class PathVolumeSegmentStageImpl final
                 cycles_sampler::
                     path_state_dimension(
                         cycles_rng_offset,
-                        samplers::sobol::
-                                volume_scatter_distance_dimension));
+                        psycles::transport::volume_scatter_distance_dimension));
         const auto heterogeneous =
             _heterogeneous
                 ? _heterogeneous->stack_is_heterogeneous(stack)

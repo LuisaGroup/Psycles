@@ -1,7 +1,6 @@
 #include <psycles/render/samplers/sampler.h>
 
 #include <psycles/render/samplers/sample_dimensions.h>
-#include <psycles/render/samplers/sobol_table.h>
 
 #include <utility>
 
@@ -95,16 +94,6 @@ public:
       std::uint32_t dimension) const noexcept override {
     return sample_2d(sample * branch_count + branch, rng_hash,
                      cycles_sampler::path_state_dimension(rng_offset, dimension));
-  }
-
-  [[nodiscard]] Float sample_volume_expansion_order(
-      Expr<std::uint32_t> sample,
-      Expr<std::uint32_t> rng_offset) const noexcept override {
-    return sample_1d(
-        sample, 0u,
-        cycles_sampler::path_state_dimension(
-            rng_offset,
-            samplers::sobol::volume_expansion_order_dimension));
   }
 };
 

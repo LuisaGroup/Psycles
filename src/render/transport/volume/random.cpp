@@ -1,7 +1,7 @@
 #include "random.h"
+#include <psycles/render/transport/dimensions.h>
 
 #include <psycles/render/samplers/sample_dimensions.h>
-#include <psycles/render/samplers/sobol_table.h>
 
 #include <utility>
 
@@ -34,8 +34,7 @@ Float PathVolumeTrackingRandomSource::
         _rng_hash,
         _dimension(
             rng_offset,
-            samplers::sobol::
-                volume_scatter_distance_dimension));
+            psycles::transport::volume_scatter_distance_dimension));
 }
 
 Float PathVolumeTrackingRandomSource::shade_offset(
@@ -46,8 +45,7 @@ Float PathVolumeTrackingRandomSource::shade_offset(
                _rng_hash,
                _dimension(
                    rng_offset,
-                   samplers::sobol::
-                       volume_shade_offset_dimension))
+                   psycles::transport::volume_shade_offset_dimension))
         .y;
 }
 
@@ -55,9 +53,10 @@ Float PathVolumeTrackingRandomSource::
     expansion_order(
         UInt rng_offset)
         const noexcept {
-    return _sampler.sample_volume_expansion_order(
-        _sample_index,
-        rng_offset);
+    return psycles::transport::volume_expansion_order(
+        _sample_index, rng_offset, [&](const auto &sample, auto hash, auto dimension) {
+            return _sampler.sample_1d(sample, hash, dimension);
+        });
 }
 
 Float PathVolumeTrackingRandomSource::
@@ -69,8 +68,7 @@ Float PathVolumeTrackingRandomSource::
         _rng_hash,
         _dimension(
             rng_offset,
-            samplers::sobol::
-                volume_shade_offset_dimension));
+            psycles::transport::volume_shade_offset_dimension));
 }
 
 }// namespace psycles::luisa_backend::detail

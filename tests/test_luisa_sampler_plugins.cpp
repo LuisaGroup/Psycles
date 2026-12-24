@@ -81,13 +81,7 @@ public:
       std::uint32_t dimension) const noexcept override {
     return _inner->sample_branched_2d(sample, rng_hash, rng_offset, branch,
                                       branch_count, dimension);
-  }
-  [[nodiscard]] Float sample_volume_expansion_order(
-      Expr<std::uint32_t> sample,
-      Expr<std::uint32_t> rng_offset) const noexcept override {
-    return _inner->sample_volume_expansion_order(sample, rng_offset);
-  }
-};
+  }};
 
 class OffsetCustomSamplerPlugin final : public b::SamplerPlugin {
 public:
