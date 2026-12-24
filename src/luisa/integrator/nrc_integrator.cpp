@@ -142,6 +142,9 @@ public:
 
     ensure_dummy_buffers(stream);
 
+    const auto storage = enable_profile
+                             ? _pass.plan(pixel_count, num_train_rays, batch_size)
+                             : NrcStoragePlan{};
     _pass.prepare(_scene->device, stream, pixel_count, num_train_rays, batch_size,
                   is_first_batch && !persist_weights, dispatch.parameters.seed);
 
@@ -261,11 +264,14 @@ public:
       std::printf(
           "PSYCLES_NRC_PROFILE_JSON: {\"coop_vec\":%s,\"spp\":%u,\"pixels\":%u,\"train_rays\":%u,"
           "\"train_steps\":%u,\"batch_size\":%u,"
+          "\"pass_retained_bytes\":%llu,\"pass_peak_bytes\":%llu,"
           "\"trace_train_ms\":%.3f,\"finalize_train_ms\":%.3f,"
           "\"train_fwdbwd_ms\":%.3f,\"train_mlp_adam_ms\":%.3f,\"train_hash_adam_ms\":%.3f,"
           "\"trace_render_ms\":%.3f,\"eval_queries_ms\":%.3f,\"total_ms\":%.3f}\n",
           _pass.uses_cooperative_vectors() ? "true" : "false",
           total_samples, pixel_count, num_train_rays, prof_train_steps_total, batch_size,
+          static_cast<unsigned long long>(storage.retained),
+          static_cast<unsigned long long>(storage.peak()),
           prof_trace_train_ms, prof_finalize_ms, prof_train_fwdbwd_ms,
           prof_train_mlp_adam_ms, prof_train_hash_adam_ms,
           prof_trace_render_ms, prof_eval_queries_ms, tot);

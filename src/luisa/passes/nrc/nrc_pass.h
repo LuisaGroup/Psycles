@@ -1,6 +1,7 @@
 #pragma once
 
 #include "nrc_network_coop.h"
+#include "nrc_storage.h"
 
 namespace psycles::luisa_backend::detail::nrc {
 
@@ -19,6 +20,36 @@ struct NrcRecords {
   Buffer<luisa::float4> pass_rad;
   Buffer<luisa::float4> pass_normal;
   Buffer<luisa::float4> pass_albedo;
+};
+
+struct NrcMeasure {
+  NrcStoragePlan &result;
+
+  template<typename T>
+  void operator()(const Buffer<T> &buffer, std::uint32_t count) const noexcept {
+    result.request(buffer ? buffer.size_bytes() : 0u, std::uint64_t{count} * sizeof(T));
+  }
+
+  void operator()(const ByteBuffer &buffer, std::uint32_t bytes) const noexcept {
+    result.request(buffer ? buffer.size_bytes() : 0u, bytes);
+  }
+};
+
+struct NrcAllocate {
+  Device &device;
+
+  template<typename T>
+  void operator()(Buffer<T> &buffer, std::uint32_t count) const {
+    if (!buffer || buffer.size() < count) {
+      buffer = device.create_buffer<T>(count);
+    }
+  }
+
+  void operator()(ByteBuffer &buffer, std::uint32_t bytes) const {
+    if (!buffer || buffer.size_bytes() < bytes) {
+      buffer = device.create_byte_buffer(bytes);
+    }
+  }
 };
 
 // One instance per recording session. No scene, camera or traversal ownership.
@@ -48,6 +79,13 @@ public:
 
   [[nodiscard]] bool ready() const noexcept { return _train_step > 0u; }
   [[nodiscard]] bool uses_cooperative_vectors() const noexcept { return _use_coop_vec; }
+
+  [[nodiscard]] NrcStoragePlan plan(std::uint32_t pixels, std::uint32_t rays,
+                                    std::uint32_t batch) {
+    NrcStoragePlan result{};
+    visit_storage(pixels, rays, batch, NrcMeasure{result});
+    return result;
+  }
 
   void prepare(Device &dev, Stream &stream, std::uint32_t pixel_count,
                std::uint32_t num_train_rays, std::uint32_t batch_size,
@@ -168,69 +206,55 @@ private:
     return ((std::max(n, 1u) + kNrcBlockSize - 1u) / kNrcBlockSize) * kNrcBlockSize;
   }
 
+  // Planning and allocation traverse the same buffer list. All counts are
+  // element counts except the explicitly typed byte buffers.
+  template<typename Request>
+  void visit_storage(std::uint32_t pixel_count, std::uint32_t num_train_rays,
+                     std::uint32_t batch_size, Request request) {
+    request(records.sample_counter, 1u);
+    request(_hash_weights, _hash_entry_count);
+    request(_hash_weights_ema, _hash_entry_count);
+    request(_hash_m, _hash_entry_count);
+    request(_hash_v, _hash_entry_count);
+    request(_hash_grad, _hash_param_count);
+    request(_mlp_weights, kMlpParamCount);
+    request(_mlp_weights_ema, kMlpParamCount);
+    request(_mlp_m, kMlpParamCount);
+    request(_mlp_v, kMlpParamCount);
+    if (_use_coop_vec) {
+      request(_mlp_train_f16, kCoopF16TotalBytes);
+      request(_mlp_train_t_f16, kCoopF16TTotalBytes);
+      request(_mlp_ema_f16, kCoopF16TotalBytes);
+      request(_mlp_grad_bb, kCoopGradTotalBytes);
+    } else {
+      request(_mlp_grad_partial, kMlpGradSplitK * kMlpParamCount);
+    }
+    request(records.train_samples, kMaxTrainSamples);
+    request(records.render_queries, pixel_count);
+    request(records.pass_rad, pixel_count);
+    request(records.pass_normal, pixel_count);
+    request(records.pass_albedo, pixel_count);
+    request(records.train_chains, num_train_rays * kMaxChainVerts);
+    request(records.chain_metas, num_train_rays);
+    request(records.tail_queries, num_train_rays);
+    if (!_use_coop_vec) {
+      request(_act_x, batch_size * kInputDim);
+      request(_act_h0, batch_size * kHiddenDim);
+      request(_act_h1, batch_size * kHiddenDim);
+      request(_act_h2, batch_size * kHiddenDim);
+      request(_del_0, batch_size * kHiddenDim);
+      request(_del_1, batch_size * kHiddenDim);
+      request(_del_2, batch_size * kHiddenDim);
+      request(_del_3, batch_size * kOutputDim);
+    }
+  }
+
   void reserve(Device &dev, std::uint32_t pixel_count,
                std::uint32_t num_train_rays, std::uint32_t batch_size) {
-    if (!records.sample_counter) {
-      records.sample_counter = dev.create_buffer<luisa::uint>(1u);
-    }
-
-    // Network parameter buffers (allocated once per runner).
-    if (!_hash_weights || _hash_weights.size() != _hash_entry_count) {
-      _hash_weights = dev.create_buffer<luisa::float2>(_hash_entry_count);
-      _hash_weights_ema = dev.create_buffer<luisa::half2>(_hash_entry_count);
-      _hash_m = dev.create_buffer<luisa::float2>(_hash_entry_count);
-      _hash_v = dev.create_buffer<luisa::float2>(_hash_entry_count);
-      _hash_grad = dev.create_buffer<float>(_hash_param_count);
+    if (!_hash_weights || _hash_weights.size() != _hash_entry_count || !_mlp_weights) {
       _weights_initialized = false;
     }
-    if (!_mlp_weights) {
-      _mlp_weights = dev.create_buffer<float>(kMlpParamCount);
-      _mlp_weights_ema = dev.create_buffer<float>(kMlpParamCount);
-      _mlp_m = dev.create_buffer<float>(kMlpParamCount);
-      _mlp_v = dev.create_buffer<float>(kMlpParamCount);
-      if (_use_coop_vec) {
-        _mlp_train_f16 = dev.create_byte_buffer(kCoopF16TotalBytes);
-        _mlp_train_t_f16 = dev.create_byte_buffer(kCoopF16TTotalBytes);
-        _mlp_ema_f16 = dev.create_byte_buffer(kCoopF16TotalBytes);
-        _mlp_grad_bb = dev.create_byte_buffer(kCoopGradTotalBytes);
-      } else {
-        _mlp_grad_partial = dev.create_buffer<float>(kMlpGradSplitK * kMlpParamCount);
-      }
-      _weights_initialized = false;
-    }
-    if (!records.train_samples) {
-      records.train_samples = dev.create_buffer<NrcTrainSampleGpu>(kMaxTrainSamples);
-    }
-
-    // Per-pass render pixel buffers.
-    if (_alloc_pixels < pixel_count) {
-      _alloc_pixels = pixel_count;
-      records.render_queries = dev.create_buffer<NrcQueryRecordGpu>(pixel_count);
-      records.pass_rad = dev.create_buffer<luisa::float4>(pixel_count);
-      records.pass_normal = dev.create_buffer<luisa::float4>(pixel_count);
-      records.pass_albedo = dev.create_buffer<luisa::float4>(pixel_count);
-    }
-
-    // Per-pass training ray chain buffers.
-    if (_alloc_train_rays < num_train_rays) {
-      _alloc_train_rays = num_train_rays;
-      records.train_chains = dev.create_buffer<NrcTrainVertexGpu>(num_train_rays * kMaxChainVerts);
-      records.chain_metas = dev.create_buffer<NrcTrainChainMetaGpu>(num_train_rays);
-      records.tail_queries = dev.create_buffer<NrcQueryRecordGpu>(num_train_rays);
-    }
-
-    // Mini-batch activation & delta scratch buffers (not needed on CoopVector path!).
-    if (!_use_coop_vec && _alloc_batch_size < batch_size) {
-      _alloc_batch_size = batch_size;
-      _act_x = dev.create_buffer<float>(batch_size * kInputDim);
-      _act_h0 = dev.create_buffer<float>(batch_size * kHiddenDim);
-      _act_h1 = dev.create_buffer<float>(batch_size * kHiddenDim);
-      _act_h2 = dev.create_buffer<float>(batch_size * kHiddenDim);
-      _del_0 = dev.create_buffer<float>(batch_size * kHiddenDim);
-      _del_1 = dev.create_buffer<float>(batch_size * kHiddenDim);
-      _del_2 = dev.create_buffer<float>(batch_size * kHiddenDim);
-      _del_3 = dev.create_buffer<float>(batch_size * kOutputDim);
-    }
+    visit_storage(pixel_count, num_train_rays, batch_size, NrcAllocate{dev});
   }
 
   void reset_weights(Stream &stream, std::uint32_t seed) {
@@ -289,10 +313,6 @@ private:
   bool _use_coop_vec{false};
   bool _weights_initialized{false};
   std::uint64_t _train_step{0u};
-
-  std::uint32_t _alloc_pixels{0u};
-  std::uint32_t _alloc_train_rays{0u};
-  std::uint32_t _alloc_batch_size{0u};
 
   // Persistent neural network & optimizer buffers (preserved across animation frames).
   Buffer<luisa::float2> _hash_weights;

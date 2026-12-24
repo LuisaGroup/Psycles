@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../src/luisa/passes/nrc/nrc_transport.h"
+#include "../src/luisa/passes/nrc/nrc_storage.h"
 
 #include <array>
 #include <cstdint>
@@ -173,6 +174,18 @@ void test_crop_keys() {
   }
 }
 
+void test_storage() {
+  NrcStoragePlan plan{};
+  plan.request(0u, 64u);       // cold
+  plan.request(256u, 128u);    // smaller crop reuses high water
+  plan.request(32u, 1024u);    // old buffer still in flight
+  plan.request(16u, 16u);      // same shape
+  require(plan.current == 304u && plan.additional == 1088u, "growth accounting");
+  require(plan.retained == 1360u && plan.peak() == 1392u, "replacement peak");
+  plan.request(0u, 1ull << 34u);
+  require(plan.peak() == (1ull << 34u) + 1392u, "large image accounting");
+}
+
 void test_training() {
   for (unsigned warmup = 0; warmup <= 20; ++warmup) {
     for (bool ready : {false, true}) {
@@ -209,6 +222,7 @@ int main() {
     test_delayed_suffix();
     test_crop_keys();
     test_training();
+    test_storage();
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
     return 1;
