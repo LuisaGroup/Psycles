@@ -126,49 +126,40 @@ def _default_capi_filename() -> str:
     return "libpsycles_capi.so"
 
 
-_DLL_DIR_HANDLES: list[object] = []
+_DLL_DIR_HANDLES: dict[str, object] = {}
+
+
+def _default_library() -> pathlib.Path:
+    name = _default_capi_filename()
+    override = os.environ.get("PSYCLES_CAPI_LIB")
+    if override:
+        return pathlib.Path(override)
+    folder = pathlib.Path(__file__).resolve().parent
+    candidates = [folder / name]
+    if folder.parts[-3:] == ("src", "bridge", "capi"):
+        repo = folder.parents[2]
+        candidates.extend((repo / "build" / "bin" / name, repo.parent / "build_main" / "bin" / name))
+    return next((p for p in candidates if p.is_file()), pathlib.Path(name))
 
 
 def load_capi(lib_path: Optional[os.PathLike[str] | str] = None) -> ctypes.CDLL:
-    if lib_path is None:
-        env_path = os.environ.get("PSYCLES_CAPI_LIB")
-        if env_path:
-            lib_path = env_path
-    if lib_path is None:
-        repo_root = pathlib.Path(__file__).resolve().parents[1]
-        candidates = [
-            repo_root / "build" / "bin" / _default_capi_filename(),
-            repo_root.parent / "build_main" / "bin" / _default_capi_filename(),
-        ]
-        for cand in candidates:
-            if cand.is_file():
-                lib_path = cand
-                break
-    if lib_path is None:
-        lib_path = _default_capi_filename()
-    lib_path = pathlib.Path(lib_path)
-    if sys.platform == "win32" and hasattr(os, "add_dll_directory"):
-        search_dirs: list[pathlib.Path] = []
-        if lib_path.parent.is_dir():
-            search_dirs.append(lib_path.parent)
-            if lib_path.parent.parent.is_dir():
-                search_dirs.append(lib_path.parent.parent)
-        for entry in os.environ.get("PATH", "").split(os.pathsep):
-            if entry:
-                p = pathlib.Path(entry)
-                if p.is_dir():
-                    search_dirs.append(p)
-        seen: set[str] = set()
-        for d in search_dirs:
-            key = os.path.normcase(os.path.abspath(str(d)))
-            if key in seen:
-                continue
-            seen.add(key)
-            try:
-                _DLL_DIR_HANDLES.append(os.add_dll_directory(key))
-            except OSError:
-                pass
-    lib = ctypes.CDLL(str(lib_path))
+    """Load an explicit library, PSYCLES_CAPI_LIB, or the packaged sibling."""
+    path = _default_library() if lib_path is None else pathlib.Path(lib_path)
+    if path.is_file():
+        path = path.resolve()
+        if sys.platform == "win32" and hasattr(os, "add_dll_directory"):
+            directory = str(path.parent)
+            key = os.path.normcase(directory)
+            if key not in _DLL_DIR_HANDLES:
+                _DLL_DIR_HANDLES[key] = os.add_dll_directory(directory)
+    lib = ctypes.CDLL(str(path))
+    lib.psycles_core_capi_version.argtypes = []
+    lib.psycles_core_capi_version.restype = ctypes.c_uint32
+    version = lib.psycles_core_capi_version()
+    if version != PSYCLES_CORE_CAPI_VERSION:
+        raise RuntimeError(
+            f"C API version mismatch for {path}: expected {PSYCLES_CORE_CAPI_VERSION}, got {version}"
+        )
     _configure_signatures(lib)
     return lib
 
@@ -181,9 +172,6 @@ def _configure_signatures(lib: ctypes.CDLL) -> None:
     f32 = ctypes.c_float
     cp = ctypes.c_char_p
     sz = ctypes.c_size_t
-
-    lib.psycles_core_capi_version.argtypes = []
-    lib.psycles_core_capi_version.restype = u32
 
     lib.psycles_core_probe_backends.argtypes = [cp, ctypes.c_char_p, sz]
     lib.psycles_core_probe_backends.restype = u32

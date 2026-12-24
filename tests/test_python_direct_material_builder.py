@@ -1,4 +1,4 @@
-"""Smoke test for python/psycles_core.py and DirectMaterialBuilder via CAPI."""
+"""Smoke test for src/bridge/capi/psycles_core.py and DirectMaterialBuilder via CAPI."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import pathlib
 import sys
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT / "python"))
+sys.path.insert(0, str(REPO_ROOT / "src/bridge/capi"))
 
 import psycles_core as pc  # noqa: E402
 

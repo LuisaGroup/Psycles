@@ -351,36 +351,11 @@ if(PSYCLES_ENABLE_LUISA)
             add_test(NAME psycles.runtime_link COMMAND psycles_runtime_link_tests)
         endif()
 
-        add_library(psycles_capi SHARED
-            src/bridge/capi/api.cpp
-            src/bridge/capi/viewport.cpp)
-        add_library(Psycles::bridge_capi ALIAS psycles_capi)
-        add_library(Psycles::capi ALIAS psycles_capi)
-        target_compile_definitions(psycles_capi
-            PRIVATE PSYCLES_CAPI_BUILD=1)
-        target_include_directories(psycles_capi
-            PUBLIC
-                $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-                $<INSTALL_INTERFACE:include>)
-        target_link_libraries(psycles_capi
-            PRIVATE Psycles::engine)
+        add_subdirectory(src/bridge/capi)
         if(PSYCLES_BUILD_TESTS AND Python3_Interpreter_FOUND)
             add_test(NAME psycles.capi_exports
                 COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_capi_exports.py"
                         "$<TARGET_FILE:psycles_capi>")
-        endif()
-        target_compile_features(psycles_capi
-            PUBLIC cxx_std_20)
-        set_target_properties(
-            psycles_capi
-            PROPERTIES
-                RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
-                LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-        if(MSVC)
-            target_compile_options(psycles_capi PRIVATE /W4 /permissive-)
-        else()
-            target_compile_options(psycles_capi PRIVATE
-                -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
         endif()
         set(_capi_test_backends)
         foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
@@ -556,7 +531,7 @@ if(PSYCLES_ENABLE_LUISA)
                         NAME psycles.python_direct_material_builder
                         COMMAND
                             "${Python3_EXECUTABLE}"
-                            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_python_direct_material_builder.py"
+                            -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_python_direct_material_builder.py"
                             "$<TARGET_FILE_DIR:psycles_capi>"
                             ${_capi_test_backends})
                 endif()

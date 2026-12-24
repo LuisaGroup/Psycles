@@ -106,6 +106,12 @@ class ModuleBoundaries(unittest.TestCase):
         listed = Counter()
         for cmake in SOURCE.rglob("CMakeLists.txt"):
             source = cmake.read_text(encoding="utf-8")
+            for group in re.findall(r"(?:add_library|target_sources)\(([^)]+)\)", source):
+                for member in re.findall(r"(?:^|\s)([a-zA-Z0-9_./-]+\.(?:cpp|cc|mm|c))\b", group):
+                    path = (cmake.parent / member).resolve()
+                    self.assertTrue(path.is_relative_to(cmake.parent), path)
+                    self.assertTrue(path.is_file(), path)
+                    listed[path] += 1
             for group in re.findall(r"psycles_(?:device|engine)_component\(([^)]+)\)", source):
                 _, *members = group.split()
                 self.assertTrue(members, cmake)

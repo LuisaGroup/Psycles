@@ -21,7 +21,8 @@ directory shared by both trees unless the public column says otherwise.
 | `bridge/blender/addon/psycles` | Python extension under `src/` only | Blender registration, UI, scene sync, and in-memory export. Package the contents at the ZIP root. |
 | `bridge/cycles` | Normalized graph adapter | Convert normalized inputs without a JSON dependency |
 | `bridge/usd/import`, `bridge/usd/hydra` | Scene loader and optional delegate | Keep stage reading independent of imaging and the engine |
-| `bridge/pbrt`, `bridge/sms`, `bridge/capi` | Loaders and C ABI | Format conversion or application session ownership |
+| `bridge/pbrt`, `bridge/sms` | Loaders | Format conversion |
+| `bridge/capi` | `api.h` | Native sessions, viewport tasks and the `psycles_core.py` binding |
 | `compiler/graph` | Graph and program construction | Graph normalization, differentiation, constant folding and material lowering |
 | `compiler/svm` | IR and bytecode | Host encoding and validation. The private `device` target records the VM |
 | `compiler/direct` | Private | Static specialization, dead-code elimination, structural sharing and direct JIT |

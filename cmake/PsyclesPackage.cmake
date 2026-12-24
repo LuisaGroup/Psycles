@@ -110,6 +110,18 @@ include([==[@CMAKE_CURRENT_FUNCTION_LIST_DIR@/InstallRuntime.cmake]==])
             install(SCRIPT "${script}" COMPONENT ${component} EXCLUDE_FROM_ALL)
         endif()
     endif()
+    if("psycles_capi" IN_LIST roots)
+        # The Python module resolves the adjacent platform library directly.
+        # Keep the pair in the same install component on every platform.
+        set(binding_options COMPONENT ${component})
+        if(NOT WIN32)
+            list(APPEND binding_options EXCLUDE_FROM_ALL)
+        endif()
+        install(FILES "${PROJECT_SOURCE_DIR}/src/bridge/capi/psycles_core.py"
+            DESTINATION bin ${binding_options})
+        install(FILES "${PROJECT_SOURCE_DIR}/include/psycles/bridge/capi/api.h"
+            DESTINATION include/psycles/bridge/capi ${binding_options})
+    endif()
     add_custom_target(psycles_${group}_bundle DEPENDS ${roots})
     if(PSYCLES_BUILD_TESTS AND Python3_Interpreter_FOUND)
         add_test(NAME psycles.${group}_package

@@ -65,6 +65,25 @@ def exercise(args):
                 raise ValueError(f"Missing installed entry point: {name}")
         capi = {"psycles_capi.dll", "libpsycles_capi.so", "libpsycles_capi.dylib"}
         for bridge in capi.intersection(args.runtime):
+            clean.pop("PSYCLES_CAPI_LIB", None)
+            for relative in ("bin/psycles_core.py", "include/psycles/bridge/capi/api.h"):
+                source = (ROOT / "src/bridge/capi/psycles_core.py" if relative.startswith("bin/")
+                          else ROOT / relative)
+                if (work / relative).read_bytes() != source.read_bytes():
+                    raise ValueError(f"Stale C API binding: {relative}")
+            subprocess.run([sys.executable, "-I", "-B", "-c", """
+import pathlib
+import sys
+root = pathlib.Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(root))
+import psycles_core
+lib = psycles_core.load_capi()
+if pathlib.Path(lib._name) != root / sys.argv[2]:
+    raise ValueError(f"Loaded unexpected C API library {lib._name}")
+with psycles_core.CoreSceneBuilder(lib) as scene:
+    if not scene.materials.diffuse("Package", (0.4, 0.5, 0.6)):
+        raise ValueError("C API material construction failed")
+""", folder, bridge], cwd=work, env=clean, check=True)
             subprocess.run([sys.executable, "-I", "-B", ROOT / "tests/test_capi_exports.py",
                             folder / bridge], cwd=work, env=clean, check=True)
         for name in args.runtime:

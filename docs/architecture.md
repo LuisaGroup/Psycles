@@ -35,7 +35,7 @@ libraries build independently of Blender, USD and LuisaCompute.
   - Preserves Blender node sockets, defaults, node-group recursion, mapping transforms, and light/world trees. Explicit diagnostics report unsupported nodes/sockets cleanly.
   - `PsyclesRenderParams` exposes `spectrum_model`, `sampler_model`, `caustics_method`, `sms_unbiased`, and `sms_max_trials`. `psycles_session_update_camera` enables fast camera-only viewport re-renders.
 - **Standalone C API & USD Frontend (`src/bridge/capi/`, `src/bridge/usd/import/`):**
-  - `psycles_capi` (`PSYCLES_CORE_CAPI_VERSION == 1`) provides synchronous and async viewport sessions (`PsyclesCoreEngine`, `PsyclesCoreSceneBuilder`, `PsyclesCoreSession`, `PsyclesCoreViewportTask`) wrapped by `python/psycles_core.py`.
+  - `psycles_capi` (`PSYCLES_CORE_CAPI_VERSION == 1`) provides synchronous and async viewport sessions (`PsyclesCoreEngine`, `PsyclesCoreSceneBuilder`, `PsyclesCoreSession`, `PsyclesCoreViewportTask`) wrapped by `src/bridge/capi/psycles_core.py`.
   - `psycles_frontend_usd` parses `.usda` stages (`UsdSceneSession`) into `SceneDatabase`/`SceneDelta` and optionally compiles `HdPsyclesRenderDelegate` when OpenUSD (`pxr`) is present.
 
 ---
