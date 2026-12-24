@@ -17,7 +17,7 @@
 
 #include <psycles/scene/render.h>
 #include <psycles/render/schedule/engine_config.h>
-#include <psycles/render/transport/path_trace_schema.h>
+#include <psycles/render/integrators/transport/trace_schema.h>
 
 #include <luisa/runtime/device.h>
 

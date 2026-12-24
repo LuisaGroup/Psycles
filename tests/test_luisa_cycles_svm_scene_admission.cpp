@@ -1,7 +1,7 @@
 #include "../src/render/world/compiled_scene.h"
 #include "../src/render/world/geometry/triangle_self_map.h"
 #include "../src/render/world/shader_scene.h"
-#include "../src/render/transport/surface/surfaces.h"
+#include "../src/render/integrators/transport/surface/surfaces.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/render/schedule/renderer.h>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../transport/bidir_wavefront.h"
+#include "../transport/bidir/wavefront.h"
 
 namespace psycles::luisa_backend::detail::bdpt {
 

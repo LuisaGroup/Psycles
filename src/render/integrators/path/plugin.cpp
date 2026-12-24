@@ -1,4 +1,4 @@
-#include "../shared/plugin.h"
+#include "../registry/plugin.h"
 
 #include "cache.h"
 #include "../../schedule/builder.h"

@@ -3,7 +3,7 @@
 
 #include <psycles/render/lights/distribution.h>
 #include <psycles/render/lights/tree.h>
-#include <psycles/render/transport/path_state.h>
+#include <psycles/render/integrators/transport/state.h>
 
 #include <algorithm>
 #include <cstdint>

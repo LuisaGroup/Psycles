@@ -4,7 +4,7 @@
 #include "curve.h"
 
 #include "../../world/geometry/curve_intersection.h"
-#include "../../transport/surface/curve_primitive.h"
+#include "../../integrators/transport/surface/curve_primitive.h"
 #include "evaluation.h"
 
 #include <psycles/platform/transform.h>

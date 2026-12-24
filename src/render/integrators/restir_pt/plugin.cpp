@@ -12,7 +12,7 @@
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/compiler/svm/types.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include "../shared/runner.h"
+#include "../registry/runner.h"
 #include <psycles/render/sensors/pixel_filter.h>
 
 #include <algorithm>

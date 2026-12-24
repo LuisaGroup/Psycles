@@ -8,7 +8,7 @@
 #include "../src/render/world/geometry.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
-#include <psycles/render/transport/path_state.h>
+#include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/lights/distribution.h>
 
 #include <algorithm>

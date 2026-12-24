@@ -1,7 +1,7 @@
 #pragma once
 
 #include "types.h"
-#include "../../transport/bidir_core_dsl.h"
+#include "../transport/bidir/core_dsl.h"
 
 namespace psycles::luisa_backend::detail::bidir {
 

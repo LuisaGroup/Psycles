@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../transport/direct/task.h"
+#include "../../integrators/transport/direct/task.h"
 
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/render/spectra/spectrum.h>

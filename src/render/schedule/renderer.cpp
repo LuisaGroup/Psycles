@@ -1,6 +1,6 @@
 #include "session.h"
-#include "../transport/nrc/support.h"
-#include "../transport/caustics/plugin.h"
+#include "../integrators/transport/nrc/support.h"
+#include "../integrators/transport/caustics/plugin.h"
 
 #include <luisa/core/logging.h>
 #include "../world/compiled_scene.h"

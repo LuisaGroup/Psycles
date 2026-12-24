@@ -1,6 +1,6 @@
 #include <psycles/render/samplers/sobol_table.h>
 #include <psycles/render/sensors/dimensions.h>
-#include <psycles/render/transport/dimensions.h>
+#include <psycles/render/integrators/transport/dimensions.h>
 
 #include <bit>
 #include <array>

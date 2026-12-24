@@ -1,14 +1,14 @@
 #pragma once
 
-#include "../../transport/bidir_light.h"
-#include "../../transport/bidir_surface.h"
-#include "../../transport/bidir_wavefront.h"
+#include "../transport/bidir/light.h"
+#include "../transport/bidir/surface.h"
+#include "../transport/bidir/wavefront.h"
 #include "types.h"
 
-#include "../../transport/surface/partitioned_bsdf.h"
-#include "../../transport/surface/subsurface_intersection.h"
+#include "../transport/surface/partitioned_bsdf.h"
+#include "../transport/surface/subsurface_intersection.h"
 #include "../../shaders/context/shadow.h"
-#include "../../transport/surface/subsurface_random_walk_component.h"
+#include "../transport/surface/subsurface_random_walk_component.h"
 
 #include <psycles/core/constants.h>
 #include <psycles/compiler/svm/closure_usage.h>

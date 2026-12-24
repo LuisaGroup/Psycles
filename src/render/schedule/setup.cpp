@@ -1,11 +1,11 @@
 #include "../sensors/film/light_pass.h"
-#include <psycles/render/transport/dimensions.h>
+#include <psycles/render/integrators/transport/dimensions.h>
 #include "builder.h"
 #include "../shaders/context/emission.h"
 #include "../volumes/volume_guiding_filter.h"
 
 #include <psycles/render/lights/analytic_light_sampling.h>
-#include <psycles/render/transport/path_state.h>
+#include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/samplers/address.h>
 
 #include <utility>

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Record a synthetic transport prefix, then run the production inference and
 // film kernels against immutable parameters. No scene or optimizer is involved.
-#include "../src/render/transport/nrc/pass.h"
+#include "../src/render/integrators/transport/nrc/pass.h"
 #include "../src/render/schedule/memory/render_memory.h"
 #include <psycles/platform/device_execution.h>
-#include "../src/render/transport/nrc/prefix.h"
+#include "../src/render/integrators/transport/nrc/prefix.h"
 #include "../src/render/schedule/coro/coro_transitions.h"
 
 #include "../src/render/schedule/coro/subpath_program.h"

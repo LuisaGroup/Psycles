@@ -1,6 +1,6 @@
 #include "bidirectional.h"
 
-#include "../transport/bidir_normalize.h"
+#include "../integrators/transport/bidir/normalize.h"
 #include "../world/types.h"
 
 #include <psycles/platform/transform.h>

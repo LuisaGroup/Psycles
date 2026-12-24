@@ -7,7 +7,7 @@
 
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include "../shared/mlt/plugin.h"
+#include "../registry/mlt.h"
 
 #include <algorithm>
 #include <cmath>

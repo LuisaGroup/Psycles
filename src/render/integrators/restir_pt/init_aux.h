@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../transport/bidir_wavefront.h"
+#include "../transport/bidir/wavefront.h"
 #include "shift.h"
 
 #include "../../shaders/context/emission.h"

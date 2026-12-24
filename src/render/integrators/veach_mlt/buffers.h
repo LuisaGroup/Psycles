@@ -1,7 +1,7 @@
 #pragma once
 
 #include "types.h"
-#include "../shared/mlt/batch.h"
+#include "../transport/mlt/batch.h"
 #include "../../schedule/memory/buffer_plan.h"
 
 #include <psycles/platform/device_execution.h>

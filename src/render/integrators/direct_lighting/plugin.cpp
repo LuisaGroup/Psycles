@@ -1,10 +1,10 @@
-#include "../shared/plugin.h"
+#include "../registry/plugin.h"
 
 #include "../../schedule/builder.h"
-#include "../../transport/caustics/manifold.h"
-#include "../../transport/direct/task.h"
-#include "../../transport/direct/trace.h"
-#include "../../transport/primary_closest.h"
+#include "../transport/caustics/manifold.h"
+#include "../transport/direct/task.h"
+#include "../transport/direct/trace.h"
+#include "../transport/events/primary_closest.h"
 
 #include <psycles/render/lights/distribution.h>
 

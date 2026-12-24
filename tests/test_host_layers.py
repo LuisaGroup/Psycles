@@ -20,7 +20,7 @@ HOST = {
     "render/shaders/nodes": {"core", "scene"},
     "render/spectra": {"core", "scene"},
     "render/schedule/memory": {"core", "scene"},
-    "render/transport": {"core", "scene"},
+    "render/integrators/transport": {"core", "scene"},
     "render/sensors": {"core", "scene"},
     "io": {"core", "scene", "render/lenses"},
     "compiler": {"core", "scene", "io"},
@@ -29,7 +29,7 @@ DEVICE_COMPILER = ("compiler/direct/", "compiler/lowering/",
                    "compiler/osl/device/", "compiler/svm/device/")
 RENDER_OWNERS = {
     "integrators", "lenses", "lights", "samplers",
-    "schedule", "sensors", "shaders", "spectra", "surfaces", "transport",
+    "schedule", "sensors", "shaders", "spectra", "surfaces",
     "volumes", "world",
 }
 
@@ -144,7 +144,7 @@ class ModuleBoundaries(unittest.TestCase):
 
     def test_public_layout(self):
         for root in (SOURCE, PUBLIC):
-            for moved in ["sampling", "render/math", "render/passes", "render/film"]:
+            for moved in ["sampling", "render/math", "render/passes", "render/film", "render/transport"]:
                 self.assertFalse(any(sources(root / moved)), root / moved)
         for path, data in self.files.items():
             if path.is_relative_to(PUBLIC):
@@ -165,14 +165,15 @@ class ModuleBoundaries(unittest.TestCase):
         root = SOURCE / "render/integrators"
         for path in sources(root):
             family, *parts = path.relative_to(root).parts
-            if not parts:
-                self.assertIn(family, {"registry.cpp", "registry.h"})
-                continue
-            if family != "shared":
+            self.assertTrue(parts, f"Unowned file in integrators: {path}")
+            if family in {"transport", "registry"}:
+                allowed = {family}
+            else:
                 self.assertTrue((root / family / "plugin.cpp").is_file(), path)
+                allowed = {family, "transport", "registry"}
             for dep in self.graph[path]:
-                if dep.is_relative_to(root) and dep.parent != root:
-                    self.assertIn(dep.relative_to(root).parts[0], {family, "shared"},
+                if dep.is_relative_to(root):
+                    self.assertIn(dep.relative_to(root).parts[0], allowed,
                                   f"{relative(path)} -> {relative(dep)}")
 
     def test_header_sets(self):
@@ -199,9 +200,13 @@ class ModuleBoundaries(unittest.TestCase):
     def test_application_includes(self):
         for directory in (ROOT / "examples", ROOT / "tests"):
             for path in sources(directory):
-                for _, name in INCLUDE.findall(path.read_text(encoding="utf-8")):
+                for bracket, name in INCLUDE.findall(path.read_text(encoding="utf-8")):
                     if name.startswith("psycles/"):
                         self.assertIn(PUBLIC.parent / name, self.files, f"{path} -> {name}")
+                    elif bracket == '"':
+                        dep = (path.parent / name).resolve()
+                        if dep.is_relative_to(SOURCE) or dep.is_relative_to(PUBLIC):
+                            self.assertIn(dep, self.files, f"{path} -> {name}")
 
     def test_includes(self):
         self.assertFalse(self.invalid, "\n".join(self.invalid))
@@ -256,7 +261,9 @@ class ModuleBoundaries(unittest.TestCase):
             if render / name != scene:
                 prohibited.add(scene)
             self.assertFalse(closure & prohibited, (name, closure & prohibited))
-            self.assertFalse(any(path.is_relative_to(render / "integrators") for path in closure))
+            private = render / "integrators"
+            self.assertFalse(any(path.is_relative_to(private) and
+                                 not path.is_relative_to(private / "transport") for path in closure))
 
     def test_no_reverse_dependencies(self):
         errors = []
@@ -278,9 +285,9 @@ class ModuleBoundaries(unittest.TestCase):
                 if rel.startswith("platform/") and not target.startswith(("core/", "platform/")):
                     errors.append(f"{rel} -> {target}")
                 if rel.startswith("render/samplers/") and target.startswith(
-                        ("render/sensors/", "render/lenses/", "render/surfaces/", "render/transport/", "render/volumes/")):
+                        ("render/sensors/", "render/lenses/", "render/surfaces/", "render/integrators/transport/", "render/volumes/")):
                     errors.append(f"{rel} -> {target}")
-                if (rel.startswith(("render/sensors/", "render/schedule/", "render/transport/")) or
+                if (rel.startswith(("render/sensors/", "render/schedule/", "render/integrators/transport/")) or
                         rel in {"render/samplers/independent.cpp", "render/samplers/pmj02bn.cpp"}) and (
                         target.startswith("render/samplers/") and
                         target.endswith(("/sobol_table.h", "/tabulated_sobol.h", "/sobol_burley.h"))):
@@ -288,11 +295,12 @@ class ModuleBoundaries(unittest.TestCase):
                 if rel.startswith("render/lenses/") and target.startswith(
                         ("render/sensors/", "render/schedule/", "render/lights/")):
                     errors.append(f"{rel} -> {target}")
-                if not rel.startswith("render/integrators/") and dep.is_relative_to(
-                        SOURCE / "render/integrators"):
+                if (not rel.startswith("render/integrators/") and
+                        dep.is_relative_to(SOURCE / "render/integrators") and
+                        not target.startswith("render/integrators/transport/")):
                     errors.append(f"{rel} -> {target}")
-                if rel.startswith("render/transport/nrc/") and target.startswith(
-                        ("render/integrators/", "render/transport/sppm/", "render/schedule/queues/")):
+                if rel.startswith("render/integrators/transport/nrc/") and target.startswith(
+                        ("render/integrators/transport/sppm/", "render/schedule/queues/")):
                     errors.append(f"{rel} -> {target}")
         self.assertFalse(errors, "\n".join(errors))
 

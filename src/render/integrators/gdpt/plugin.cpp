@@ -1,9 +1,9 @@
-#include "../../transport/bidir_traversal.h"
+#include "../transport/bidir/traversal.h"
 #include "../../schedule/sample_waves.h"
 #include "../../schedule/coro/wavefront_step.h"
-#include "../../transport/bidir_light.h"
-#include "../../transport/bidir_wavefront.h"
-#include "../../transport/surface/partitioned_bsdf.h"
+#include "../transport/bidir/light.h"
+#include "../transport/bidir/wavefront.h"
+#include "../transport/surface/partitioned_bsdf.h"
 #include "cpu_megakernel.h"
 #include "poisson.h"
 #include "subsurface.h"
@@ -14,7 +14,7 @@
 #include "../../schedule/executor.h"
 #include "../../schedule/host_profiler_hook.h"
 
-#include "../shared/runner.h"
+#include "../registry/runner.h"
 
 #include <algorithm>
 #include <cmath>

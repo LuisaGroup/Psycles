@@ -1,9 +1,9 @@
 #include <psycles/platform/device_execution.h>
-#include "../transport/sppm/pass.h"
+#include "../integrators/transport/sppm/pass.h"
 #include <psycles/platform/cost_model.h>
 #include "../surfaces/filter_glossy.h"
 #include "../world/geometry/curve_ribbon_component.h"
-#include "../transport/integrator_limits.h"
+#include "../integrators/transport/integrator_limits.h"
 #include "memory/render_memory.h"
 #include "builder.h"
 #include "memory/ooc/instance_partition_cache.h"

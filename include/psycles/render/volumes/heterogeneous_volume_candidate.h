@@ -5,7 +5,7 @@
 #endif
 
 #include <cstdint>
-#include <psycles/render/transport/dimensions.h>
+#include <psycles/render/integrators/transport/dimensions.h>
 
 #include <psycles/render/volumes/heterogeneous_volume_tracking.h>
 #include <psycles/render/volumes/volume_majorant_overlap.h>

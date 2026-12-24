@@ -10,7 +10,7 @@
 #include "../../schedule/memory/vt/cache.h"
 
 #include <psycles/render/shaders/nodes/noise.h>
-#include <psycles/render/transport/ray_differential.h>
+#include <psycles/render/integrators/transport/ray_differential.h>
 #include <psycles/platform/transform.h>
 
 #include <algorithm>

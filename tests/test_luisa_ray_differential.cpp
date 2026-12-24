@@ -1,4 +1,4 @@
-#include <psycles/render/transport/ray_differential.h>
+#include <psycles/render/integrators/transport/ray_differential.h>
 
 #include <algorithm>
 #include <array>

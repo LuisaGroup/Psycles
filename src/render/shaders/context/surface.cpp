@@ -2,7 +2,7 @@
 #include "../../schedule/svm_compilation_policy.h"
 
 #include "kernel_globals.h"
-#include "../../transport/caustics/manifold.h"
+#include "../../integrators/transport/caustics/manifold.h"
 #include "../../surfaces/bsdf.h"
 #include "evaluation.h"
 #include "../closures/surface_shader.h"
@@ -10,7 +10,7 @@
 
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/nodes/noise.h>
-#include <psycles/render/transport/path_state.h>
+#include <psycles/render/integrators/transport/state.h>
 #include <psycles/compiler/lowering/translator.h>
 
 #include <algorithm>

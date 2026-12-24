@@ -1,6 +1,6 @@
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/render/transport/dimensions.h>
-#include <psycles/render/transport/path_state.h>
+#include <psycles/render/integrators/transport/dimensions.h>
+#include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/samplers/address.h>
 
 #include <array>

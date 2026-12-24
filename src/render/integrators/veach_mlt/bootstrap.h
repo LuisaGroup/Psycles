@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../../transport/bidir_traversal.h"
+#include "../transport/bidir/traversal.h"
 #include "path.h"
-#include "../shared/mlt/sampler.h"
+#include "../transport/mlt/sampler.h"
 #include "buffers.h"
 #include "../../schedule/coro/subpath_walk.h"
 

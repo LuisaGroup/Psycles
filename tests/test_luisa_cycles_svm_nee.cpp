@@ -1,7 +1,7 @@
 #include "cycles_svm_light_emission_fixture.h"
 #include "cycles_svm_stack_extent_test_support.h"
 #include "../src/render/schedule/builder.h"
-#include "../src/render/transport/direct/task.h"
+#include "../src/render/integrators/transport/direct/task.h"
 #include "../src/render/world/bsdf_tables.h"
 
 #include <psycles/compiler/svm/geometry_scene.h>

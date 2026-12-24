@@ -14,7 +14,7 @@
 
 #include "../src/render/shaders/context/evaluation.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
-#include "../src/render/transport/direct/task.h"
+#include "../src/render/integrators/transport/direct/task.h"
 
 #include <algorithm>
 #include <array>

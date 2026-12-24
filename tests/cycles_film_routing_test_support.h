@@ -2,7 +2,7 @@
 
 #include "cycles_film_routing_fixture.h"
 #include "cycles_surface_emission_test_support.h"
-#include "../src/render/transport/direct/task.h"
+#include "../src/render/integrators/transport/direct/task.h"
 #include "../src/render/sensors/film/film.h"
 
 namespace psycles::test_support::film_routing {

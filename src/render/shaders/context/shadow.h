@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../transport/surface/geometry.h"
+#include "../../integrators/transport/surface/geometry.h"
 #include "../../schedule/memory/ooc/instance_partition_cache.h"
 
 #include <psycles/render/shaders/context/shader.h>

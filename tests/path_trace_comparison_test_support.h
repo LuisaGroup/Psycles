@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/render/transport/path_trace_scheduler_comparison.h>
+#include <psycles/render/integrators/transport/trace_comparison.h>
 
 #include <algorithm>
 #include <bit>

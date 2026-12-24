@@ -1,17 +1,17 @@
-#include "../../transport/bidir_traversal.h"
-#include "../../transport/nrc/online.h"
-#include "../../transport/nrc/budget.h"
-#include "../../transport/nrc/prefix.h"
-#include "../../transport/nrc/sampling.h"
+#include "../transport/bidir/traversal.h"
+#include "../transport/nrc/online.h"
+#include "../transport/nrc/budget.h"
+#include "../transport/nrc/prefix.h"
+#include "../transport/nrc/sampling.h"
 #include "../../schedule/coro/subpath_program.h"
 #include "../../schedule/coro/coro_transitions.h"
 
-#include "../../transport/bidir_light.h"
-#include "../../transport/bidir_surface.h"
+#include "../transport/bidir/light.h"
+#include "../transport/bidir/surface.h"
 #include "../../schedule/builder.h"
 #include "../../schedule/executor.h"
 
-#include "../shared/runner.h"
+#include "../registry/runner.h"
 #include <psycles/render/sensors/pixel_filter.h>
 
 #include <algorithm>

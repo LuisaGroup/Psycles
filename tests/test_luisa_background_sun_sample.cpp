@@ -1,5 +1,5 @@
 #include "cycles_background_sun_sample_fixture.h"
-#include "../src/render/transport/environment_light.h"
+#include "../src/render/integrators/transport/events/environment_light.h"
 
 #include <luisa/luisa-compute.h>
 #include <psycles/render/lights/background_sampling.h>

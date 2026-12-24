@@ -1,7 +1,7 @@
-#include "../../transport/bidir_traversal.h"
+#include "../transport/bidir/traversal.h"
 #include "../../schedule/sample_waves.h"
 #include "../../schedule/coro/wavefront_step.h"
-#include "../../transport/bidir_wavefront_connect.h"
+#include "../transport/bidir/wavefront_connect.h"
 #include "program.h"
 #include "buffers.h"
 
@@ -10,7 +10,7 @@
 #include "../../schedule/host_profiler_hook.h"
 
 #include <psycles/platform/device_execution.h>
-#include "../shared/runner.h"
+#include "../registry/runner.h"
 #include <psycles/render/schedule/memory/render_memory.h>
 
 #include <algorithm>

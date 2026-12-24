@@ -1,5 +1,7 @@
+add_subdirectory(transport)
+
 psycles_engine_component(integrator
-    registry.cpp
+    registry/registry.cpp
     bdpt/plugin.cpp
     debug/plugin.cpp
     direct_lighting/plugin.cpp

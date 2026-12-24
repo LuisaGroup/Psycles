@@ -36,11 +36,15 @@ directory shared by both trees unless the public column says otherwise.
 | `schedule` | Renderer, session options and policies | Select an execution mode and manage submission, tiles and retries |
 | `schedule/coro`, `schedule/queues` | Private | Frames, continuations, compaction, ordering, storage and dispatch |
 | `schedule/memory` | Memory provider | Plan capacity and lifetimes. Private `ooc` and `vt` service misses |
-| `transport` | Path state and shared transport rules | Camera/light continuation, visibility, MIS, PDF and medium updates |
-| `transport/caustics` | Private | MNEE and SMS solvers and shared manifold walk |
-| `transport/nrc` | Internal pass contract | Prefix queries, training targets, optimization, EMA, model lifetime and inference |
 | `integrators` | Host plugin contract | Estimators, phase boundaries and a standalone NRC reference entry |
-| `transport/sppm` | Private | Photon emission, persistent photon maps and gathers |
+| `integrators/registry` | Private | Built-in factories, runner adapters and registration |
+| `integrators/transport/bidir`, `integrators/transport/mlt` | Private | Shared subpaths, endpoint visibility, primary sample storage and batches |
+| `integrators/transport/traversal`, `integrators/transport/events` | Private | Scene queries, camera hits, background and emissive events |
+| `integrators/transport/surface`, `integrators/transport/volume`, `integrators/transport/direct` | Private | Shared shading, medium and direct-light continuations |
+| `integrators/transport` | Path state and shared transport rules | Camera/light continuation, visibility, MIS, PDF and medium updates |
+| `integrators/transport/caustics` | Private | MNEE and SMS solvers and shared manifold walk |
+| `integrators/transport/nrc` | Internal pass contract | Prefix queries, training targets, optimization, EMA, model lifetime and inference |
+| `integrators/transport/sppm` | Private | Photon emission, persistent photon maps and gathers |
 | `shaders/context` | Shading data and service interfaces | Stack, cursor, attributes, scene lookups and invocation state |
 | `shaders/nodes`, `shaders/closures` | Reusable node functions and closure types | Node evaluation and construction of scattering records |
 | `shaders/osl` | Private | Script invocation, attribute lookup and closure conversion |
@@ -55,7 +59,7 @@ directory shared by both trees unless the public column says otherwise.
 
 * Use the shortest unambiguous name within a category. For example,
   `render/surfaces/microfacet.cpp`, `render/sensors/camera.cpp` and
-  `render/transport/nrc/network.h`. Retain algorithm and format names where
+  `render/integrators/transport/nrc/network.h`. Retain algorithm and format names where
   they distinguish two implementations. Preserve third-party attribution.
 * Public includes start with `psycles/` and follow the module map. Old
   forwarding headers were removed. Update downstream C++ includes and

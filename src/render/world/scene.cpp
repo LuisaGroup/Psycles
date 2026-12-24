@@ -18,7 +18,7 @@
 #include "../sensors/film/layout.h"
 #include "../schedule/memory/render_memory.h"
 #include <psycles/render/integrators/integrator.h>
-#include "../transport/integrator_limits.h"
+#include "../integrators/transport/integrator_limits.h"
 #include "../schedule/memory/vt/cache.h"
 #include "../schedule/memory/ooc/accel_cache.h"
 #include <psycles/render/shaders/nodes/color_nodes.h>

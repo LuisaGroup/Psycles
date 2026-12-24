@@ -1,5 +1,5 @@
 #include "../src/render/shaders/context/shader_identity.h"
-#include "../src/render/transport/volume/state.h"
+#include "../src/render/integrators/transport/volume/state.h"
 
 #include <psycles/render/shaders/closures/closure.h>
 

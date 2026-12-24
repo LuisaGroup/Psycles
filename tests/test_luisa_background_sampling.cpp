@@ -1,4 +1,4 @@
-#include "../src/render/transport/background_portal.h"
+#include "../src/render/integrators/transport/events/background_portal.h"
 
 #include <psycles/render/lights/background_sampling.h>
 #include <psycles/render/lights/background_distribution.h>

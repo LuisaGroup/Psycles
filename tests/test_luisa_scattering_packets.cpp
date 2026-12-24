@@ -3,7 +3,7 @@
 #include "../src/render/surfaces/bsdf.h"
 #include "../src/render/surfaces/scattering_closure.h"
 #include "../src/render/shaders/closures/surface_shader.h"
-#include <psycles/render/transport/path_state.h>
+#include <psycles/render/integrators/transport/state.h>
 #include <psycles/compiler/svm/node_types.h>
 #include <bit>
 #include <fstream>

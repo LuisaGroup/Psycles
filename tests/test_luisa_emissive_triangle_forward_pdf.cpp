@@ -1,4 +1,4 @@
-#include "../src/render/transport/emissive_triangle.h"
+#include "../src/render/integrators/transport/events/emissive_triangle.h"
 
 #include <algorithm>
 #include <array>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/render/transport/path_state.h>
+#include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/shaders/context/shader.h>
 
 namespace psycles::luisa_backend::cycles_svm::detail {

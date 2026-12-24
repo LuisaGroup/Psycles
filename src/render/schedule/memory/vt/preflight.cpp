@@ -1,8 +1,8 @@
 #include <psycles/platform/device_execution.h>
 #include "preflight.h"
 
-#include "../../../transport/scene_geometry_plan.h"
-#include "../../../transport/scene_traversal.h"
+#include "../../../integrators/transport/traversal/plan.h"
+#include "../../../integrators/transport/traversal/scene.h"
 #include "../../../sensors/camera.h"
 #include "../../../shaders/context/background.h"
 #include "../../../shaders/context/kernel_globals.h"

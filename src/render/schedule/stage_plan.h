@@ -1,22 +1,22 @@
 #pragma once
 
-#include "../transport/caustics/plugin.h"
+#include "../integrators/transport/caustics/plugin.h"
 
 #include "../sensors/film/light_pass.h"
 #include "../volumes/majorant_resources.h"
 #include <psycles/platform/device_execution.h>
-#include "../transport/direct/task.h"
+#include "../integrators/transport/direct/task.h"
 #include "../lights/nee_ris_tile_table.h"
-#include "../transport/scene_geometry_plan.h"
+#include "../integrators/transport/traversal/plan.h"
 #include "stage_policy.h"
-#include "../transport/volume/state.h"
+#include "../integrators/transport/volume/state.h"
 #include "../sensors/camera.h"
 #include "../lights/environment.h"
-#include "../transport/surface/geometry.h"
+#include "../integrators/transport/surface/geometry.h"
 #include "../lights/light_distribution.h"
 #include "../lights/light_tree.h"
 #include "../lights/lighting.h"
-#include "../transport/surface/surfaces.h"
+#include "../integrators/transport/surface/surfaces.h"
 #include "queues/ray_spatial_order.h"
 
 #include <psycles/render/integrators/integrator.h>

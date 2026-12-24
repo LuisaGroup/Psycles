@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/render/transport/path_state.h>
+#include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/spectra/spectral_tables.h>
 #include <psycles/render/spectra/spectrum.h>
 #include <psycles/render/surfaces/surface_ray.h>

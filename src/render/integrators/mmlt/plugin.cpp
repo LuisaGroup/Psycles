@@ -1,10 +1,10 @@
 #include "../../schedule/coro/wavefront_step.h"
-#include "../../transport/bidir_wavefront_connect.h"
+#include "../transport/bidir/wavefront_connect.h"
 #include "program.h"
 #include "../../schedule/builder.h"
 #include "../../schedule/executor.h"
 
-#include "../shared/mlt/plugin.h"
+#include "../registry/mlt.h"
 
 #include <algorithm>
 #include <cmath>

@@ -1,0 +1,185 @@
+#pragma once
+
+#include "traversal.h"
+#include "common.h"
+
+namespace psycles::luisa_backend::detail::bidir {
+
+inline constexpr std::uint32_t kWfSplatFlag = 0x80000000u;
+inline constexpr std::uint32_t kWfTargetMask = 0x7fffffffu;
+
+struct WfTraceRayGpu {
+  luisa::float3 origin{};
+  float t_max{kInfDist};
+  luisa::float3 dir{0.0f, 0.0f, 1.0f};
+  luisa::uint skip_inst{kInvalidId};
+  luisa::uint skip_prim{kInvalidId};
+  luisa::uint pad0{0u};
+  luisa::uint pad1{0u};
+  luisa::uint pad2{0u};
+};
+
+struct WfTraceHitGpu {
+  luisa::float2 bary{};
+  float t{kInfDist};
+  luisa::uint inst{kInvalidId};
+  luisa::uint prim{kInvalidId};
+  luisa::uint hit{0u};
+};
+
+struct WfShadowItemGpu {
+  luisa::float3 origin{};
+  float t_max{kInfDist};
+  luisa::float3 dir{0.0f, 0.0f, 1.0f};
+  luisa::uint target_and_flag{0u};
+  luisa::float3 contrib{};
+  luisa::uint skip_inst0{kInvalidId};
+  luisa::uint skip_prim0{kInvalidId};
+  luisa::uint skip_inst1{kInvalidId};
+  luisa::uint skip_prim1{kInvalidId};
+  luisa::uint pad0{0u};
+};
+
+} // namespace psycles::luisa_backend::detail::bidir
+
+LUISA_STRUCT(psycles::luisa_backend::detail::bidir::WfTraceRayGpu,
+             origin, t_max, dir, skip_inst, skip_prim, pad0, pad1, pad2){};
+
+LUISA_STRUCT(psycles::luisa_backend::detail::bidir::WfTraceHitGpu,
+             bary, t, inst, prim, hit){};
+
+LUISA_STRUCT(psycles::luisa_backend::detail::bidir::WfShadowItemGpu,
+             origin, t_max, dir, target_and_flag, contrib,
+             skip_inst0, skip_prim0, skip_inst1, skip_prim1, pad0){};
+
+namespace psycles::luisa_backend::detail::bidir {
+
+// Shared device recorders. Ray ownership (a frame or an explicit queue)
+// does not affect skip IDs, curve traversal or the miss representation.
+[[nodiscard]] Var<WfTraceHitGpu> intersect_closest_task(
+    const std::shared_ptr<LuisaSceneData> &scene,
+    const Var<WfTraceRayGpu> &ray) noexcept;
+[[nodiscard]] Bool shadow_task_visible(
+    const std::shared_ptr<LuisaSceneData> &scene,
+    const Var<WfShadowItemGpu> &item) noexcept;
+
+// Atomically accumulate RGB into a flat float buffer of stride 3.
+inline void wf_atomic_add_rgb3(const BufferVar<float> &buf,
+                               UInt idx,
+                               Float3 c) noexcept {
+  $if(is_finite3(c)) {
+    const Float3 sc = max(c, make_float3(0.0f));
+    const UInt base = idx * 3u;
+    $if(sc.x > 0.0f) { static_cast<void>(buf.atomic(base + 0u).fetch_add(sc.x)); };
+    $if(sc.y > 0.0f) { static_cast<void>(buf.atomic(base + 1u).fetch_add(sc.y)); };
+    $if(sc.z > 0.0f) { static_cast<void>(buf.atomic(base + 2u).fetch_add(sc.z)); };
+  };
+}
+
+// Both local continuations and explicit queues use this representation.
+// Preserve the two endpoint exclusions and the finite-light epsilon.
+[[nodiscard]] inline Var<WfShadowItemGpu> make_shadow_task(
+    Float3 p0, Float3 ng0, UInt inst0, UInt prim0,
+    Float3 dir, Float dist, UInt inst1, UInt prim1, Bool is_infinite_p1,
+    UInt target_idx, Bool is_splat, Float3 contrib) noexcept {
+  Var<WfShadowItemGpu> item{};
+  item.origin = offset_ray_origin_dir(p0, ng0, dir);
+  item.t_max = select(max(dist - 2.0f * kRayEps, 0.0f), kInfDist, is_infinite_p1);
+  item.dir = dir;
+  item.target_and_flag = (target_idx & kWfTargetMask) | select(0u, kWfSplatFlag, is_splat);
+  item.contrib = max(contrib, make_float3(0.0f));
+  item.skip_inst0 = inst0;
+  item.skip_prim0 = prim0;
+  item.skip_inst1 = inst1;
+  item.skip_prim1 = prim1;
+  return item;
+}
+
+template<typename Emit>
+inline void record_shadow_direction(
+    Emit &&emit, Float3 p0, Float3 ng0, UInt inst0, UInt prim0,
+    Float3 dir, Float dist, UInt inst1, UInt prim1, Bool is_infinite_p1,
+    UInt target_idx, Bool is_splat, Float3 contrib) noexcept {
+  $if(((dist > 1.0e-6f) | is_infinite_p1) & is_finite3(contrib) & !is_black(contrib)) {
+    emit(make_shadow_task(p0, ng0, inst0, prim0, dir, dist, inst1, prim1,
+                          is_infinite_p1, target_idx, is_splat, contrib));
+  };
+}
+
+inline void enqueue_shadow_task(
+    const BufferVar<WfShadowItemGpu> &items, const BufferVar<luisa::uint> &counters,
+    UInt offset, UInt capacity, const Var<WfShadowItemGpu> &item) noexcept {
+  const UInt slot = counters.atomic(offset).fetch_add(1u);
+  $if(slot < capacity) { items.write(slot, item); };
+}
+
+// Build a shadow work item matching bidir_test_visibility() ray offset & tmax semantics.
+inline void wf_enqueue_shadow(
+    const BufferVar<WfShadowItemGpu> &shadow_items,
+    const BufferVar<luisa::uint> &shadow_count,
+    UInt shadow_count_off,
+    UInt shadow_cap,
+    Float3 p0, Float3 ng0, UInt inst0, UInt prim0,
+    Float3 p1, UInt inst1, UInt prim1, Bool is_infinite_p1,
+    UInt target_idx, Bool is_splat, Float3 contrib) noexcept {
+  const Float3 d = p1 - p0;
+  const Float d2 = dot(d, d);
+  $if((d2 > 1.0e-12f) & is_finite3(contrib) & !is_black(contrib)) {
+    const Float dist = sqrt(d2);
+    const Float3 dir = d / dist;
+    const auto item = make_shadow_task(p0, ng0, inst0, prim0, dir, dist, inst1, prim1,
+                                       is_infinite_p1, target_idx, is_splat, contrib);
+    enqueue_shadow_task(shadow_items, shadow_count, shadow_count_off, shadow_cap, item);
+  };
+}
+
+// Compact shared wavefront ray-tracing & buffer-clear kernels (no Cycles SVM).
+class BidirWavefrontTracer {
+public:
+  BidirWavefrontTracer() = default;
+
+  enum class Tasks { all, shadows, clear_only };
+  void initialize(std::shared_ptr<LuisaSceneData> scene, bool enable_cache = true,
+                  Tasks tasks = Tasks::all);
+
+  void clear_u32(Stream &stream, BufferView<luisa::uint> buf, std::uint32_t count);
+  void clear_f32(Stream &stream, BufferView<float> buf, std::uint32_t count);
+
+  void trace_closest(Stream &stream,
+                     const Buffer<WfTraceRayGpu> &rays,
+                     Buffer<WfTraceHitGpu> &hits,
+                     const Buffer<luisa::uint> &count_buf,
+                     std::uint32_t count_offset,
+                     std::uint32_t max_dispatch);
+
+  void trace_shadow(Stream &stream,
+                    const Buffer<WfShadowItemGpu> &items,
+                    const Buffer<luisa::uint> &count_buf,
+                    std::uint32_t count_offset,
+                    std::uint32_t max_dispatch,
+                    Buffer<float> &cam_rgb,
+                    Buffer<float> &splat_rgb);
+
+  void trace_shadow_single(Stream &stream,
+                           const Buffer<WfShadowItemGpu> &items,
+                           const Buffer<luisa::uint> &count_buf,
+                           std::uint32_t count_offset,
+                           std::uint32_t max_dispatch,
+                           Buffer<float> &target_rgb) {
+    trace_shadow(stream, items, count_buf, count_offset, max_dispatch, target_rgb, target_rgb);
+  }
+
+private:
+  std::shared_ptr<LuisaSceneData> _scene;
+  bool _initialized{false};
+  std::optional<Shader1D<
+      Buffer<WfTraceRayGpu>, Buffer<WfTraceHitGpu>,
+      Buffer<luisa::uint>, std::uint32_t, std::uint32_t>> _trace_closest_kernel;
+  std::optional<Shader1D<
+      Buffer<WfShadowItemGpu>, Buffer<luisa::uint>, std::uint32_t, std::uint32_t,
+      Buffer<float>, Buffer<float>>> _trace_shadow_kernel;
+  std::optional<Shader1D<Buffer<luisa::uint>, std::uint32_t>> _clear_u32_kernel;
+  std::optional<Shader1D<Buffer<float>, std::uint32_t>> _clear_f32_kernel;
+};
+
+} // namespace psycles::luisa_backend::detail::bidir

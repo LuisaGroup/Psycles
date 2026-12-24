@@ -6,7 +6,7 @@
 #include <psycles/compiler/graph/scattering_options.h>
 #include <psycles/scene/beam_diffusion.h>
 #include <psycles/platform/directions.h>
-#include <psycles/render/transport/path_state.h>
+#include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/surfaces/scattering.h>
 #include <psycles/render/surfaces/layered.h>
 #include <psycles/render/surfaces/fiber.h>

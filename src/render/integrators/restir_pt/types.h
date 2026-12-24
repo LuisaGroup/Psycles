@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../transport/bidir_common.h"
+#include "../transport/bidir/common.h"
 
 #include <psycles/platform/fast_div.h>
 

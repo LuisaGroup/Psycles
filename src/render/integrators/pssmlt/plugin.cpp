@@ -3,7 +3,7 @@
 #include "../../schedule/builder.h"
 #include "../../schedule/executor.h"
 
-#include "../shared/mlt/plugin.h"
+#include "../registry/mlt.h"
 
 #include <algorithm>
 #include <cmath>

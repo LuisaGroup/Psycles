@@ -1,0 +1,85 @@
+#pragma once
+
+#include "../bidir/surface.h"
+
+#include <psycles/render/shaders/closures/closure.h>
+
+namespace psycles::luisa_backend::detail::partitioned_bsdf {
+
+struct Sample {
+  luisa::float3 wo{};
+  luisa::float3 weight{};
+  luisa::float3 f_cos{};
+  float pdf_w{};
+  bool is_delta{};
+  bool is_rough{};
+  bool is_bssrdf{};
+  bool valid{};
+  luisa::float3 bssrdf_albedo{};
+  luisa::float3 bssrdf_radius{};
+  luisa::float3 bssrdf_normal{};
+  float bssrdf_ior{1.4f};
+  float bssrdf_roughness{0.0f};
+  float bssrdf_anisotropy{0.0f};
+  luisa::uint bssrdf_method{0u};
+};
+
+struct Evaluation {
+  luisa::float3 f_rough{};
+  float pdf_rough{};
+  luisa::float3 f_smooth{};
+  float pdf_smooth{};
+};
+
+} // namespace psycles::luisa_backend::detail::partitioned_bsdf
+
+LUISA_STRUCT(psycles::luisa_backend::detail::partitioned_bsdf::Sample,
+             wo, weight, f_cos, pdf_w, is_delta, is_rough, is_bssrdf, valid,
+             bssrdf_albedo, bssrdf_radius, bssrdf_normal, bssrdf_ior,
+             bssrdf_roughness, bssrdf_anisotropy, bssrdf_method){};
+
+LUISA_STRUCT(psycles::luisa_backend::detail::partitioned_bsdf::Evaluation,
+             f_rough, pdf_rough, f_smooth, pdf_smooth){};
+
+namespace psycles::luisa_backend::detail::partitioned_bsdf {
+
+using namespace luisa::compute;
+namespace svm = cycles_svm;
+
+// Rough and smooth partitions share the original mixture PDF. Used by
+// gradient-domain shifts and reservoir replay without either path layout.
+[[nodiscard]] Bool closure_is_rough(
+    const svm::ClosurePool &pool,
+    UInt idx,
+    Float roughness_threshold) noexcept;
+
+void classify(
+    const svm::ClosurePool &pool,
+    Float roughness_threshold,
+    Bool &has_any_bsdf,
+    Bool &has_any_bssrdf,
+    Bool &is_pure_rough_surface) noexcept;
+
+[[nodiscard]] Var<Sample> sample(
+    const bidir::BidirSurfaceContext &ctx,
+    svm::ShaderData &sd,
+    const svm::ClosurePool &pool,
+    Float3 u3,
+    Float roughness_threshold) noexcept;
+
+[[nodiscard]] Var<bidir::BidirBsdfEval> evaluate_partition(
+    const bidir::BidirSurfaceContext &ctx,
+    svm::ShaderData &sd,
+    const svm::ClosurePool &pool,
+    Float3 wo,
+    Bool want_rough,
+    Float roughness_threshold) noexcept;
+
+[[nodiscard]] Var<Evaluation> evaluate_both(
+    const bidir::BidirSurfaceContext &ctx,
+    svm::ShaderData &sd,
+    const svm::ClosurePool &pool,
+    Float3 wo,
+    Float roughness_threshold) noexcept;
+
+} // namespace psycles::luisa_backend::detail::partitioned_bsdf

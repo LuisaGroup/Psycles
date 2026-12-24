@@ -1,8 +1,8 @@
-#include "../shared/plugin.h"
-#include <psycles/render/transport/dimensions.h>
+#include "../registry/plugin.h"
+#include <psycles/render/integrators/transport/dimensions.h>
 
-#include "../../transport/scene_traversal.h"
-#include "../../transport/primary_closest.h"
+#include "../transport/traversal/scene.h"
+#include "../transport/events/primary_closest.h"
 
 #include <psycles/platform/directions.h>
 #include <psycles/render/samplers/address.h>

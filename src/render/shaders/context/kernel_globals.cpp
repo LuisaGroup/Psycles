@@ -1,5 +1,5 @@
 #include "../../world/geometry/indexed_quad_access.h"
-#include <psycles/render/transport/dimensions.h>
+#include <psycles/render/integrators/transport/dimensions.h>
 #include "../nodes/gradient_cloud.h"
 #include "../../world/geometry/packed_geometry_access.h"
 #include "kernel_globals.h"
@@ -11,7 +11,7 @@
 #include "../../schedule/memory/vt/cache.h"
 
 #include <psycles/render/shaders/nodes/noise.h>
-#include <psycles/render/transport/ray_differential.h>
+#include <psycles/render/integrators/transport/ray_differential.h>
 #include <psycles/platform/transform.h>
 
 #include <algorithm>

@@ -23,8 +23,9 @@ class CyclesPathTraceSchemaTests(unittest.TestCase):
             / "include"
             / "psycles"
             / "render"
+            / "integrators"
             / "transport"
-            / "path_trace_schema.h"
+            / "trace_schema.h"
         )
         self.assertEqual(
             header.read_text(encoding="utf-8"),
@@ -52,7 +53,7 @@ class CyclesPathTraceSchemaTests(unittest.TestCase):
         self.assertEqual(schema.SLOTS[-1].aov, "PsyTrace343")
 
     def test_scheduler_comparison_header_is_current(self) -> None:
-        header = ROOT / "include/psycles/render/transport/path_trace_scheduler_comparison.h"
+        header = ROOT / "include/psycles/render/integrators/transport/trace_comparison.h"
         self.assertEqual(header.read_text(), trace_schema.cpp_scheduler_comparison_header())
 
     def test_scheduler_comparison_keeps_rng_and_discrete_state_exact(self) -> None:

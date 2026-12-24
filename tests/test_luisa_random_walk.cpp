@@ -1,4 +1,4 @@
-#include "../src/render/transport/surface/subsurface_random_walk_component.h"
+#include "../src/render/integrators/transport/surface/subsurface_random_walk_component.h"
 
 #include <psycles/platform/directions.h>
 #include <psycles/render/surfaces/visible_normal.h>

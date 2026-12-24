@@ -3,8 +3,8 @@
 #include <psycles/io/image.h>
 #include <psycles/render/schedule/renderer.h>
 
-#include "../src/render/transport/emissive_triangle.h"
-#include "../src/render/transport/environment_light.h"
+#include "../src/render/integrators/transport/events/emissive_triangle.h"
+#include "../src/render/integrators/transport/events/environment_light.h"
 
 #include <algorithm>
 #include <array>

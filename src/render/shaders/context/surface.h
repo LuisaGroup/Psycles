@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../transport/surface/surfaces.h"
+#include "../../integrators/transport/surface/surfaces.h"
 
 #include <psycles/compiler/svm/compiler.h>
 

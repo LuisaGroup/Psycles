@@ -4,7 +4,7 @@
 #include "../../platform/dsl.h"
 
 #include <psycles/scene/render.h>
-#include <psycles/render/transport/path_state.h>
+#include <psycles/render/integrators/transport/state.h>
 
 #include <cstddef>
 #include <cstdint>

@@ -1,6 +1,6 @@
 #pragma once
 #include "../world/scene_data.h"
-#include <psycles/render/transport/path_state.h>
+#include <psycles/render/integrators/transport/state.h>
 
 namespace psycles::luisa_backend::detail {
 

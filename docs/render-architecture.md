@@ -106,9 +106,9 @@ through the scene or compiler targets. The two configurations in
 | Film | `render/sensors/film` owns layout, sample counts, accumulation, readback and pass access |
 | Camera | `render/sensors` handles raster and reverse PDF, `render/lenses` maps pupil and projection |
 | Estimators | `render/integrators` selects plugins and estimator phases |
-| Transport | `render/transport` owns bidirectional tasks, surface, volume, direct and caustic transport |
-| Neural cache | `render/transport/nrc` owns model, training, inference and delayed resolve |
-| SPPM | `render/transport/sppm` owns the photon map and passes |
+| Transport | `render/integrators/transport` owns bidirectional tasks, surface, volume, direct and caustic transport |
+| Neural cache | `render/integrators/transport/nrc` owns model, training, inference and delayed resolve |
+| SPPM | `render/integrators/transport/sppm` owns the photon map and passes |
 
 Paths starting with `render/` are relative to `src/`. Each category declares
 its source files explicitly. See `cmake/PsyclesRenderTargets.cmake` for the
@@ -137,7 +137,7 @@ also checks private headers, public ownership and application include paths.
    `psycles_host_layers`, `psycles.link_graph` and `psycles.capi_exports`.
 4. Keep `sample_camera_dimensions` as the owner of filter, lens and time
    dimensions. The two camera dimension indices live in `render/sensors/dimensions.h`.
-   Bounce and volume slots belong to `render/transport/dimensions.h`. Samplers only
+   Bounce and volume slots belong to `render/integrators/transport/dimensions.h`. Samplers only
    receive sample, hash and dimension. Volume expansion uses the same sample and
    bounce offset with zero hash across pixels. The projective bidirectional sensor
    has no pupil model.
@@ -289,7 +289,7 @@ Prefix radiance and counts are private. The resolve alone commits the sample
 to the destination film. A captured query view must be rebound when its
 extent changes.
 
-The current model predicts one RGB suffix. `transport/nrc/support.h` rejects
+The current model predicts one RGB suffix. `integrators/transport/nrc/support.h` rejects
 unsupported spectra, participating media, active manifold or photon
 caustics, per-event light clamps and light decomposition. Training still
 requires fully resident inputs. This is an approximate estimator. Treat

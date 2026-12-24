@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../../transport/bidir_traversal.h"
-#include "../../transport/bidir_light.h"
-#include "../../transport/bidir_surface.h"
-#include "../../transport/surface/partitioned_bsdf.h"
+#include "../transport/bidir/traversal.h"
+#include "../transport/bidir/light.h"
+#include "../transport/bidir/surface.h"
+#include "../transport/surface/partitioned_bsdf.h"
 #include "subsurface.h"
 #include "types.h"
 

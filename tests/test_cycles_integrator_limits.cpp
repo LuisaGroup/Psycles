@@ -1,4 +1,4 @@
-#include "../src/render/transport/integrator_limits.h"
+#include "../src/render/integrators/transport/integrator_limits.h"
 
 #include <cstdint>
 #include <cstdlib>

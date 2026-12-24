@@ -5,7 +5,7 @@
 #include <psycles/render/schedule/renderer.h>
 #include <psycles/render/spectra/spectrum.h>
 
-#include "../src/render/transport/direct/task.h"
+#include "../src/render/integrators/transport/direct/task.h"
 
 #include <array>
 #include <cmath>

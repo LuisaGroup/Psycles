@@ -2,12 +2,12 @@
 
 #include "light_pass.h"
 #include "../../schedule/builder.h"
-#include "../../transport/caustics/manifold.h"
+#include "../../integrators/transport/caustics/manifold.h"
 #include "../../schedule/coro/coro_transitions.h"
-#include "../../transport/direct/task.h"
+#include "../../integrators/transport/direct/task.h"
 #include "film.h"
 
-#include <psycles/render/transport/path_state.h>
+#include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/volumes/volume_guiding.h>
 
 #include <luisa/dsl/coro_func.h>

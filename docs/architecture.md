@@ -49,10 +49,10 @@ libraries build independently of Blender, USD and LuisaCompute.
 - **Scene Upload & Binding (`src/render/world/`, `src/render/shaders/context/`):**
   - Translates static meshes (with true native SVM displacement prepass in `src/render/world/`), ribbon and round curves, `KernelObject` transforms/flags, `KernelShader` closure/emission metadata, and texture/attribute heap bindings.
   - `PathCyclesSvmKernelGlobals` supplies lazy transform and triangle/curve attribute lookups directly from device buffers without eager per-hit vertex expansion.
-- **Volume Execution (`src/render/transport/volume/`, `src/render/volumes/`):**
+- **Volume Execution (`src/render/integrators/transport/volume/`, `src/render/volumes/`):**
   - Ordered volume stack tracking up to 8 active phases sharing a unified closure allocator.
   - Camera-dependent majorant hierarchy (`src/render/volumes/`) and native SVM density/absorption/scattering/emission evaluation for both main and shadow rays.
-- **Subsurface Scattering (`src/render/transport/surface/subsurface_random_walk_component.cpp`, `src/render/transport/surface/subsurface.cpp`):**
+- **Subsurface Scattering (`src/render/integrators/transport/surface/subsurface_random_walk_component.cpp`, `src/render/integrators/transport/surface/subsurface.cpp`):**
   - Random-walk and Burley BSSRDF continuation integrated with the staged coroutine path without repeating primary ray traversal after a subsurface exit hit.
 
 ---
@@ -64,7 +64,7 @@ libraries build independently of Blender, USD and LuisaCompute.
   - **Sampler (`include/psycles/render/samplers/sampler.h`):** `tabulated_sobol` (Cycles 5.3 parity), `sobol_burley`, `pmj02bn`, and `independent`.
   - **Integrator (`include/psycles/render/integrators/integrator.h`):** `path` (full path transport), `direct_lighting`, `debug_ao`, `debug_albedo`, and `debug_normal` with `IntegratorCapabilities` controlling which queues/stages materialize.
   - **Custom runners** implement BDPT, PSSMLT, MMLT, Veach MLT, GDPT, ReSTIR PT and the standalone NRC comparison. The optional `--nrc-cache` attachment to `path` shares the normal recorder and delays the final film commit.
-  - **Caustics (`src/render/transport/caustics/`):** `none`, `mnee`, and `sms` (biased or multi-trial unbiased) with detached GPU caustics queue support (`CausticsTaskCall`).
+  - **Caustics (`src/render/integrators/transport/caustics/`):** `none`, `mnee`, and `sms` (biased or multi-trial unbiased) with detached GPU caustics queue support (`CausticsTaskCall`).
 - **Entrypoints & Multi-Instance Isolation (`include/psycles/render/schedule/renderer.h`, `engine_config.h`, `src/render/schedule/env_config.cpp`):**
   - `LuisaPathTracerBackend::compile_scene` specializes scene geometry, light distribution (`LightDistributionPayloadGpu`), LightTree (`src/render/lights/tree.cpp`), and `cycles_svm` tables into an immutable compiled scene.
   - `create_session` isolates tuning inside per-session `RenderTuningConfig` (environment variables are parsed strictly once in `src/render/schedule/env_config.cpp`), enabling concurrent sessions inside one host process.

@@ -54,6 +54,9 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/io/linear_light.h
     include/psycles/io/post_process.h
     include/psycles/io/progressive_pixel_probe.h
+    include/psycles/render/integrators/transport/dimensions.h
+    include/psycles/render/integrators/transport/trace_comparison.h
+    include/psycles/render/integrators/transport/trace_schema.h
     include/psycles/render/lenses/calibration.h
     include/psycles/render/lenses/compound.h
     include/psycles/render/lenses/table.h
@@ -76,10 +79,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/render/surfaces/measured.h
     include/psycles/render/surfaces/microfacet.h
     include/psycles/render/surfaces/scattering.h
-    include/psycles/render/transport/dimensions.h
-    include/psycles/render/transport/path_trace_scheduler_comparison.h
-    include/psycles/render/transport/path_trace_schema.h
-    include/psycles/render/transport/transport.h
+    include/psycles/render/surfaces/transport.h
     include/psycles/scene/abi.h
     include/psycles/scene/beam_diffusion.h
     include/psycles/scene/camera.h
@@ -113,6 +113,8 @@ if(TARGET psycles_dsl_config)
         include/psycles/platform/native_vector_math.h
         include/psycles/platform/transform.h
         include/psycles/render/integrators/integrator.h
+        include/psycles/render/integrators/transport/ray_differential.h
+        include/psycles/render/integrators/transport/state.h
         include/psycles/render/lenses/aperture.h
         include/psycles/render/lenses/lens.h
         include/psycles/render/lenses/ray.h
@@ -155,8 +157,6 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/surfaces/surface.h
         include/psycles/render/surfaces/surface_ray.h
         include/psycles/render/surfaces/visible_normal.h
-        include/psycles/render/transport/path_state.h
-        include/psycles/render/transport/ray_differential.h
         include/psycles/render/volumes/heterogeneous_volume_candidate.h
         include/psycles/render/volumes/heterogeneous_volume_collision.h
         include/psycles/render/volumes/heterogeneous_volume_guiding.h
