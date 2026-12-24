@@ -6,7 +6,7 @@
 
 #include <luisa/ast/expression.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 namespace {
 
 [[nodiscard]] std::optional<std::uint32_t>
@@ -91,4 +91,4 @@ try_const_float(luisa::compute::Expr<float> expr) noexcept {
   return std::nullopt;
 }
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

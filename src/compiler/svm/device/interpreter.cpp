@@ -18,7 +18,7 @@
     __VA_ARGS__;                                                                 \
   } while (false)
 
-namespace psycles::luisa_backend::cycles_svm {
+namespace psycles::render::cycles_svm {
 
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
@@ -346,7 +346,7 @@ void eval_nodes_assume_valid(
   };
 }
 
-} // namespace psycles::luisa_backend::cycles_svm
+} // namespace psycles::render::cycles_svm
 
 #undef PSYCLES_SVM_CASE
 #undef PSYCLES_SVM_OUTLINE_NODE

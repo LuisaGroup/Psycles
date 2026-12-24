@@ -9,7 +9,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 inline constexpr auto environment_emitter_kind =
@@ -247,4 +247,4 @@ make_volume_environment_light_component(
         config);
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

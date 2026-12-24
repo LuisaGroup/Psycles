@@ -2,7 +2,7 @@
 
 #include "../transport/bidir/common.h"
 
-namespace psycles::luisa_backend::detail::gdpt {
+namespace psycles::render::detail::gdpt {
 
 using namespace luisa::compute;
 using bidir::kInvalidId;
@@ -195,19 +195,19 @@ struct GdptSssWalkItemGpu {
   luisa::uint pad1{};
 };
 
-} // namespace psycles::luisa_backend::detail::gdpt
+} // namespace psycles::render::detail::gdpt
 
-LUISA_STRUCT(psycles::luisa_backend::detail::gdpt::GdptBaseWalkGpu,
+LUISA_STRUCT(psycles::render::detail::gdpt::GdptBaseWalkGpu,
              ray_o, prev_bsdf_pdf, ray_d, skip_inst, beta, skip_prim,
              beta_sub, path_seed, prev_p, pixel_idx, rc_state, prev_flags,
              pad0, pad1){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::gdpt::GdptBaseBounceRecGpu,
+LUISA_STRUCT(psycles::render::detail::gdpt::GdptBaseBounceRecGpu,
              C_em_replay, em_rc_pdf_pos, em_rc_p, em_rc_prev_pdf,
              em_rc_ng, em_rc_inst, em_rc_Le, em_rc_prim,
              em_rc_prev_p, flags, em_rc_base_C, pad0){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::gdpt::GdptReconnectRecGpu,
+LUISA_STRUCT(psycles::render::detail::gdpt::GdptReconnectRecGpu,
              rc_depth, base_max_d, flags, x_k_inst,
              x_k_p, x_k_prim, x_k_ng, prev_bsdf_pdf,
              x_prev_p, x_k_bsdf_pdf, x_k_wo, rc_next_em_l_pdf_w,
@@ -216,34 +216,34 @@ LUISA_STRUCT(psycles::luisa_backend::detail::gdpt::GdptReconnectRecGpu,
              rc_nee_wi, pad3, rc_nee_Le_over_pdf, pad4,
              rc_nee_base_C, pad5){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::gdpt::GdptBaseShadowItemGpu,
+LUISA_STRUCT(psycles::render::detail::gdpt::GdptBaseShadowItemGpu,
              origin, t_max, dir, skip_inst0, contrib_primal, skip_prim0,
              contrib_sub, skip_inst1, skip_prim1, base_lane, depth,
              pixel_idx, target_mode, pad0, pad1, pad2){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::gdpt::GdptShiftWalkGpu,
+LUISA_STRUCT(psycles::render::detail::gdpt::GdptShiftWalkGpu,
              ray_o, prev_bsdf_pdf, ray_d, skip_inst, beta, skip_prim,
              prev_p, base_lane, grad_idx, grad_axis_and_sign, prev_flags,
              path_seed){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::gdpt::GdptGradShadowItemGpu,
+LUISA_STRUCT(psycles::render::detail::gdpt::GdptGradShadowItemGpu,
              origin, t_max, dir, skip_inst0, C_base, skip_prim0,
              C_off, skip_inst1, skip_prim1, grad_idx, grad_axis_and_sign,
              shift_w){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::gdpt::GdptRcVisItemGpu,
+LUISA_STRUCT(psycles::render::detail::gdpt::GdptRcVisItemGpu,
              origin, t_max, dir, skip_inst0, y_prev_p, skip_prim0,
              y_prev_beta_f_over_pdf, skip_inst1, skip_prim1, base_lane,
              grad_idx, grad_axis_and_sign, r_prev, J_geom, pad0, pad1){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::gdpt::GdptSssWalkItemGpu,
+LUISA_STRUCT(psycles::render::detail::gdpt::GdptSssWalkItemGpu,
              entry_p, entry_inst, entry_ng, entry_prim, wi, bssrdf_ior,
              bssrdf_albedo, bssrdf_roughness, bssrdf_radius, bssrdf_anisotropy,
              bssrdf_normal, bssrdf_method, beta, lane_idx, beta_sub, base_lane,
              pixel_idx, depth, path_seed, rc_state, grad_idx, grad_axis_and_sign,
              pad0, pad1){};
 
-namespace psycles::luisa_backend::detail::gdpt {
+namespace psycles::render::detail::gdpt {
 
 // Stateless deterministic hash-based primary sample stream for exact replay across neighbor shifts.
 [[nodiscard]] inline UInt gdpt_path_seed(UInt params_seed, UInt pix, UInt sample_id) noexcept {
@@ -340,4 +340,4 @@ inline void gdpt_accum_grad(const BufferVar<float> &gx_buf,
   };
 }
 
-} // namespace psycles::luisa_backend::detail::gdpt
+} // namespace psycles::render::detail::gdpt

@@ -36,7 +36,7 @@
 #include <luisa/core/logging.h>
 #include <luisa/dsl/coro_func.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 namespace {
 
@@ -1086,4 +1086,4 @@ void PathKernelPipeline::emit(
   sample.vt_wait_resident = {};
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

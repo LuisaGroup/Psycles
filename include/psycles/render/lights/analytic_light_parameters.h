@@ -6,7 +6,7 @@
 #include <cmath>
 #include <limits>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 // Cycles scene/light.cpp::copy_to_kernel owns these values. They are rebuilt
 // with immutable light/transform scene data, never derived per shading point.
@@ -58,10 +58,10 @@ struct SpotLightParameters {
             radius * std::sqrt(1.0f + z / (t2 * std::fmin(x, y))),
             angular_cone ? 0.5f * angle : -1.f};
 }
-} // namespace psycles::luisa_backend
+} // namespace psycles::render
 
-LUISA_STRUCT(psycles::luisa_backend::AreaLightParameters, tan_half_spread, normalize_spread,
+LUISA_STRUCT(psycles::render::AreaLightParameters, tan_half_spread, normalize_spread,
              cone_half_angle, cone_inv_width) {};
-LUISA_STRUCT(psycles::luisa_backend::SpotLightParameters, cos_half_spot_angle,
+LUISA_STRUCT(psycles::render::SpotLightParameters, cos_half_spot_angle,
              half_cot_half_spot_angle, spot_smooth, cos_half_larger_spread, ray_segment_dp,
              cone_half_angle) {};

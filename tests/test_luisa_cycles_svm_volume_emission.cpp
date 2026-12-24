@@ -13,8 +13,8 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::test_support;
 namespace abi = psycles::compiler::cycles_svm;
-namespace svm = psycles::luisa_backend::cycles_svm;
-namespace detail = psycles::luisa_backend::detail;
+namespace svm = psycles::render::cycles_svm;
+namespace detail = psycles::render::detail;
 
 struct Expected { luisa::float3 emission; unsigned flag; };
 

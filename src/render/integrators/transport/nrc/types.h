@@ -11,10 +11,10 @@
 #include <cstdint>
 #include <vector>
 
-namespace psycles::luisa_backend::detail::nrc {
+namespace psycles::render::detail::nrc {
 
 using namespace luisa::compute;
-using namespace psycles::luisa_backend::detail::bidir;
+using namespace psycles::render::detail::bidir;
 using luisa::compute::isinf;
 using luisa::compute::isnan;
 
@@ -209,36 +209,36 @@ struct NrcSurfaceFeatures {
   bool has_bsdf{false};
 };
 
-} // namespace psycles::luisa_backend::detail::nrc
+} // namespace psycles::render::detail::nrc
 
-LUISA_STRUCT(psycles::luisa_backend::detail::nrc::NrcGridParamsGpu,
+LUISA_STRUCT(psycles::render::detail::nrc::NrcGridParamsGpu,
              bbox_min, hash_table_size, inv_bbox_extent, hash_table_mask){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::nrc::NrcQueryRecordGpu,
+LUISA_STRUCT(psycles::render::detail::nrc::NrcQueryRecordGpu,
              p_wo, thp_n, mat){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::nrc::NrcTrainVertexGpu,
+LUISA_STRUCT(psycles::render::detail::nrc::NrcTrainVertexGpu,
              pos, roughness, wo, valid, normal, pad0,
              diffuse_albedo, pad1, specular_albedo, pad2,
              direct_rad, pad3, edge_emit, pad4, edge_beta, pad5){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::nrc::NrcTrainSampleGpu,
+LUISA_STRUCT(psycles::render::detail::nrc::NrcTrainSampleGpu,
              pos, roughness, wo, pad0, normal, pad1,
              diffuse_albedo, pad2, specular_albedo, pad3,
              target_rad, pad4){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::nrc::NrcTrainChainMetaGpu,
+LUISA_STRUCT(psycles::render::detail::nrc::NrcTrainChainMetaGpu,
              vert_count, has_tail_query, pad0, pad1){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::nrc::NrcAdamParamsGpu,
+LUISA_STRUCT(psycles::render::detail::nrc::NrcAdamParamsGpu,
              lr, beta1, beta2, eps,
              inv_one_minus_beta1_t, inv_one_minus_beta2_t,
              ema_alpha, weight_decay){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::nrc::NrcSurfaceFeatures,
+LUISA_STRUCT(psycles::render::detail::nrc::NrcSurfaceFeatures,
              diffuse_albedo, specular_albedo, roughness, is_delta_only, has_bsdf){};
 
-namespace psycles::luisa_backend::detail::nrc {
+namespace psycles::render::detail::nrc {
 
 // Build normalized scene bounding box for Multi-Res HashGrid encoding.
 [[nodiscard]] inline NrcGridParamsGpu make_grid_params(
@@ -485,4 +485,4 @@ inline void nrc_unpack_query(
   spec_alb = make_float3(s_xy.x, s_xy.y, s_zv.x);
 }
 
-} // namespace psycles::luisa_backend::detail::nrc
+} // namespace psycles::render::detail::nrc

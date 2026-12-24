@@ -9,7 +9,7 @@
 #include <span>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct TriangleSelfAlias {
   std::uint32_t primitive;
@@ -102,4 +102,4 @@ struct TriangleSelfAlias {
   return aliases;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

@@ -49,7 +49,7 @@
 #include <luisa/coro/schedulers/persistent_threads.h>
 #include <luisa/coro/schedulers/wavefront.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 static_assert(
@@ -1340,4 +1340,4 @@ build_path_kernel_executor(luisa::compute::Device &device,
         static_cast<std::uint32_t>(config.scheduler));
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

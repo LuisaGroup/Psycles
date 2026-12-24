@@ -3,8 +3,8 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::luisa_backend::detail;
-using psycles::luisa_backend::surface_ray::invalid_primitive;
+using namespace psycles::render::detail;
+using psycles::render::surface_ray::invalid_primitive;
 
 inline constexpr std::size_t record_count = 23u;
 
@@ -1196,7 +1196,7 @@ int main(int argc, char **argv) {
 
     const auto continuation_ray =
         make_ray(ray->origin(), ray->direction(),
-                 psycles::luisa_backend::surface_ray::intersection_t_offset(
+                 psycles::render::surface_ray::intersection_t_offset(
                      all->hits[3u]->distance),
                  ray->t_max());
     auto continuation =

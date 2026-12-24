@@ -16,14 +16,14 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 using namespace luisa::compute;
-namespace closure_type = ::psycles::luisa_backend::cycles_closure;
-namespace fast_math = ::psycles::luisa_backend::cycles_fast_math;
+namespace closure_type = ::psycles::render::cycles_closure;
+namespace fast_math = ::psycles::render::cycles_fast_math;
 namespace hair_math = principled_hair_math;
-namespace sample_mapping = ::psycles::luisa_backend::cycles_sample_mapping;
-namespace table_detail = ::psycles::luisa_backend::detail;
+namespace sample_mapping = ::psycles::render::cycles_sample_mapping;
+namespace table_detail = ::psycles::render::detail;
 
 namespace {
 
@@ -849,4 +849,4 @@ Float3 bsdf_hair_huang_albedo(const HuangHairClosure &closure) noexcept {
                      make_float3(1.0f) - fresnel.reflectance * attenuation);
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

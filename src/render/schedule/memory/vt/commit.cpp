@@ -45,7 +45,7 @@
 #include <PtexUtils.h>
 #endif
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using namespace luisa::compute;
 
@@ -1772,4 +1772,4 @@ double DirectPtexStore::upload_ms() const noexcept {
   return _impl ? _impl->_upload_ms : 0.0;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

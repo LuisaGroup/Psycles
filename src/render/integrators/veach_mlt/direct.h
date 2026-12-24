@@ -4,7 +4,7 @@
 #include "path.h"
 #include "../../schedule/coro/subpath_walk.h"
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 // Unbiased direct-lighting pass covering ALL paths of length len == 2 (directly visible emitters/sky)
 // and len == 3 (1-bounce NEE + 1-bounce BSDF emitter hit with balance-heuristic MIS).
@@ -194,4 +194,4 @@ inline void veach_direct_pixel(
   combined.write(pix, prev);
 }
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

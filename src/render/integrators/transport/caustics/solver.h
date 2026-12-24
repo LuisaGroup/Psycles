@@ -8,7 +8,7 @@
 #include <memory>
 #include <string_view>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Host-polymorphic caustics manifold solver instantiated during Luisa DSL
 // kernel recording. Device kernels contain zero virtual dispatch.
@@ -31,4 +31,4 @@ public:
       luisa::compute::UInt *ooc_miss_geom = nullptr) const noexcept = 0;
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

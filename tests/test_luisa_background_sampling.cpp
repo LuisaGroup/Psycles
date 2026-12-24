@@ -15,9 +15,9 @@
 namespace {
 
 using namespace luisa::compute;
-namespace background_sampling = psycles::luisa_backend::background_sampling;
-using psycles::luisa_backend::detail::BackgroundPortalSampling;
-using psycles::luisa_backend::detail::LightGpu;
+namespace background_sampling = psycles::render::background_sampling;
+using psycles::render::detail::BackgroundPortalSampling;
+using psycles::render::detail::LightGpu;
 
 [[nodiscard]] bool
 is_near(float actual, float expected, float tolerance) noexcept {
@@ -27,7 +27,7 @@ is_near(float actual, float expected, float tolerance) noexcept {
 // Asymmetric, sparse CDF with an empty first row and interior gaps. A
 // rotated frame ensures evaluation and generation agree in world space.
 bool check_equal_area(Device &device, Stream &stream) {
-    namespace ea = psycles::luisa_backend::equal_area;
+    namespace ea = psycles::render::equal_area;
     // Integrate a central texel and an off-centre hot corner of an
     // odd-sized source into an even 2 x 2 CDF. The centre straddles all
     // four bins and must contribute equal mass to each.

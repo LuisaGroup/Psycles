@@ -14,12 +14,12 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
 namespace sample_mapping =
-    ::psycles::luisa_backend::cycles_sample_mapping;
+    ::psycles::render::cycles_sample_mapping;
 
 namespace {
 
@@ -401,4 +401,4 @@ void node_principled_hair(const KernelGlobals &kernel_globals, Cursor &cursor,
   };
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

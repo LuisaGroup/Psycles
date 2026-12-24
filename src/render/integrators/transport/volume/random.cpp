@@ -5,7 +5,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 UInt PathVolumeTrackingRandomSource::_dimension(
     UInt rng_offset,
@@ -72,4 +72,4 @@ Float PathVolumeTrackingRandomSource::
             psycles::transport::volume_shade_offset_dimension));
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

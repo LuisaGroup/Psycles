@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct SceneImageUploadScratch {
     std::vector<std::vector<std::uint8_t>> compact_byte_uploads;
@@ -124,4 +124,4 @@ struct CompiledSceneDataResult {
     const contract::SceneSnapshot &snapshot,
     const contract::RenderSettings &initial_render = {});
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

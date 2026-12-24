@@ -14,7 +14,7 @@
 #include <luisa/dsl/syntax.h>
 #include <luisa/luisa-compute.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 // Host-polymorphic sampler plugin contract recorded during Luisa DSL AST build.
 // Zero virtual dispatch or runtime branches in generated GPU/CPU kernels.
@@ -94,4 +94,4 @@ public:
       const contract::SamplerConfig &config) const;
 };
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

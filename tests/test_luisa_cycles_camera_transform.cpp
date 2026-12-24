@@ -15,7 +15,7 @@
 
 namespace {
 using namespace luisa::compute;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 using psycles::test_support::camera_transform_cases;
 namespace abi = psycles::compiler::cycles_svm;
 

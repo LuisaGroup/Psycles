@@ -15,23 +15,23 @@
 namespace {
 
 namespace identity =
-    psycles::luisa_backend::detail::cycles_shader_identity;
+    psycles::render::detail::cycles_shader_identity;
 using psycles::contract::RayVisibility;
 using psycles::contract::all_ray_visibility;
 using psycles::contract::visibility_bit;
-using psycles::luisa_backend::detail::
+using psycles::render::detail::
     CyclesPrimitiveIntervalError;
-using psycles::luisa_backend::detail::
+using psycles::render::detail::
     CyclesPrimitiveIntervalResolver;
-using psycles::luisa_backend::detail::
+using psycles::render::detail::
     world_triangle_area;
-using psycles::luisa_backend::detail::
+using psycles::render::detail::
     build_cycles_instance_intersection_plan;
-using psycles::luisa_backend::detail::
+using psycles::render::detail::
     cycles_inverse_transform;
-using psycles::luisa_backend::detail::
+using psycles::render::detail::
     cycles_transform_point;
-using psycles::luisa_backend::detail::
+using psycles::render::detail::
     make_cycles_mesh_displacement_plan;
 
 void require(bool condition, std::string_view message) {

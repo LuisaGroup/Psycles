@@ -19,7 +19,7 @@ namespace {
 using namespace psycles;
 using namespace psycles::contract;
 using namespace psycles::compiler;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 using namespace luisa::compute;
 
 constexpr MaterialId emitter{1u};
@@ -277,7 +277,7 @@ int main(int argc, char **argv) {
                   scene->cycles_svm->object_identities.light_indices.at(LightId{5u}),
               "light resource did not use its assigned native object identity");
       require((light.cycles_shader_id &
-               psycles::luisa_backend::cycles_svm::shader_mask) ==
+               psycles::render::cycles_svm::shader_mask) ==
                   scene->cycles_svm->material_shader_indices.at(emitter),
               "light resource did not use its assigned native shader identity");
     });

@@ -10,7 +10,7 @@
 #include <psycles/render/sensors/pixel_filter.h>
 #include <luisa/core/logging.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
@@ -119,4 +119,4 @@ core::RenderMemoryPlan plan_cached_path(const RenderMemoryRequest &request) noex
   return plan;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

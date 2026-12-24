@@ -9,7 +9,7 @@
 #define PSYCLES_SVM_CASE(node) \
   $case(static_cast<std::uint32_t>(node))
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 namespace {
 
 using namespace luisa::compute;
@@ -265,6 +265,6 @@ void node_math(Cursor &cursor, Stack &stack,
                     svm_math_masked(math_type, a, b, c, type_mask));
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail
 
 #undef PSYCLES_SVM_CASE

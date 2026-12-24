@@ -1,6 +1,6 @@
 #include <psycles/render/volumes/heterogeneous_volume_collision.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 namespace {
 class StackedHeterogeneousVolumeCollisionProvider final
     : public HeterogeneousVolumeCollisionProvider {
@@ -35,4 +35,4 @@ make_stacked_heterogeneous_volume_collision_provider(
     return std::make_unique<StackedHeterogeneousVolumeCollisionProvider>(
         shader, stack, ray_origin, ray_direction, has_extinction_bounds);
 }
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

@@ -11,11 +11,11 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
-namespace fast_math = luisa_backend::cycles_fast_math;
+namespace fast_math = render::cycles_fast_math;
 
 BsdfEvaluation bsdf_hair_reflection_eval(const HairClosure &closure,
                                          Expr<luisa::float3> wi,
@@ -225,4 +225,4 @@ BsdfSample bsdf_hair_transmission_sample(const HairClosure &closure,
               cycles_closure::label_transmit | cycles_closure::label_glossy};
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

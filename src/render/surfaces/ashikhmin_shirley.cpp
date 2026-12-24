@@ -11,12 +11,12 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 using namespace luisa::compute;
-namespace closure_type = ::psycles::luisa_backend::cycles_closure;
+namespace closure_type = ::psycles::render::cycles_closure;
 namespace sample_mapping =
-    ::psycles::luisa_backend::cycles_sample_mapping;
+    ::psycles::render::cycles_sample_mapping;
 
 namespace {
 
@@ -211,4 +211,4 @@ BsdfSample bsdf_ashikhmin_shirley_sample(
   return result;
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

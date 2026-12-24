@@ -7,7 +7,7 @@
 
 #include <memory>
 
-namespace psycles::luisa_backend::detail::nrc {
+namespace psycles::render::detail::nrc {
 
 struct TrainingInputs {
   BufferView<float> filter;
@@ -70,4 +70,4 @@ public:
                BufferView<luisa::uint> counts, bool write_aux);
 };
 
-} // namespace psycles::luisa_backend::detail::nrc
+} // namespace psycles::render::detail::nrc

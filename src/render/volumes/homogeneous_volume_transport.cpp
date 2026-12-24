@@ -3,7 +3,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 using namespace luisa::compute;
 
@@ -777,4 +777,4 @@ HomogeneousVolumeTransport::sample_direct_spectral(
     return result;
 }
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

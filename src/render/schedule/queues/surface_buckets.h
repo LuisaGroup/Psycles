@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct PathSurfaceBucketSpec {
   const char *continuation_name{nullptr};
@@ -69,4 +69,4 @@ struct PathSurfaceBucketPlan {
 [[nodiscard]] PathSurfaceBucketPlan
 make_path_surface_bucket_plan(const PathKernelConfig &config) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

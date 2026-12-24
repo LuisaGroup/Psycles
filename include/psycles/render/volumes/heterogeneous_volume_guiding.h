@@ -6,7 +6,7 @@
 
 #include <psycles/platform/dsl_types.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 struct HeterogeneousVolumeGuidingState {
     Float3 scattered_radiance;
@@ -34,11 +34,11 @@ class HeterogeneousVolumeScatterProbability final {
             &state) const noexcept;
 };
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render
 
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::
+    psycles::render::
         HeterogeneousVolumeGuidingState)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::
+    psycles::render::
         HeterogeneousVolumeGuidingSample)

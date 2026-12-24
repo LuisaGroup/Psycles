@@ -20,11 +20,11 @@
 
 namespace {
 using namespace luisa::compute;
-namespace transport = psycles::luisa_backend::detail;
+namespace transport = psycles::render::detail;
 using transport::PathCoroutineCutPolicy;
-using namespace psycles::luisa_backend::detail::nrc;
-using psycles::luisa_backend::detail::bidir::BidirCameraParams;
-using psycles::luisa_backend::detail::bidir::BidirLightMeta;
+using namespace psycles::render::detail::nrc;
+using psycles::render::detail::bidir::BidirCameraParams;
+using psycles::render::detail::bidir::BidirLightMeta;
 
 constexpr unsigned kSeed = 31u;
 constexpr unsigned kPassSeed = 0x9315u;
@@ -210,7 +210,7 @@ void check_storage(Device &device) {
   const auto estimate = [&](unsigned n) {
     return transport::plan_integrator_memory({device, cfg, n});
   };
-  using Scheduler = psycles::luisa_backend::LuisaPathScheduler;
+  using Scheduler = psycles::render::LuisaPathScheduler;
   for (const auto mode : {0x200u, 0x201u}) {
     cfg.nrc_mode = mode;
     require(transport::uses_wavefront_frames({device, cfg, 0u, Scheduler::wavefront_staged}) &&
@@ -277,7 +277,7 @@ void run(Device &device) {
   Program producer, staged;
   transport::PathKernelExecutorConfig config;
   producer.compile(device, record_prefix, "nrc_frozen_records", config);
-  config.scheduler = psycles::luisa_backend::LuisaPathScheduler::wavefront_staged;
+  config.scheduler = psycles::render::LuisaPathScheduler::wavefront_staged;
   config.wavefront_frame_capacity = 64u;
   config.wavefront_execution_block_size = 64u;
   config.tuning.wavefront_frame_compaction = true;

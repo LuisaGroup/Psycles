@@ -58,8 +58,8 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::luisa_backend;
-namespace lb_detail = psycles::luisa_backend::detail;
+using namespace psycles::render;
+namespace lb_detail = psycles::render::detail;
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr std::uint32_t kSentinel = 0xffffffffu;
@@ -290,15 +290,15 @@ void test_warp_aggregation(Device &device, Stream &stream,
           const auto mode = mode_buffer.read(x);
           UInt slot = kSentinel;
           $if(mode == 1u) {
-            slot = psycles::luisa_backend::detail::warp_append_slot(
+            slot = psycles::render::detail::warp_append_slot(
                 counter_buffer, 0u, warp_size);
           }
           $elif(mode == 2u) {
-            slot = psycles::luisa_backend::detail::warp_append_slot(
+            slot = psycles::render::detail::warp_append_slot(
                 counter_buffer, 1u, warp_size);
           }
           $elif(mode == 3u) {
-            slot = psycles::luisa_backend::detail::warp_append_slot(
+            slot = psycles::render::detail::warp_append_slot(
                 counter_buffer, 0u, warp_size);
           };
           $if(mode != 0u) { slot_buffer.write(x, slot); };
@@ -396,7 +396,7 @@ void test_warp_aggregation(Device &device, Stream &stream,
           set_block_size(32u);
           const auto x = dispatch_x();
           const auto token = token_buffer.read(x);
-          psycles::luisa_backend::detail::warp_atomic_add_token_count(
+          psycles::render::detail::warp_atomic_add_token_count(
               counter_buffer, token, warp_size, false);
         };
     auto shader = device.compile(
@@ -786,7 +786,7 @@ make_background_importance_scene() {
   return snapshot;
 }
 
-[[nodiscard]] std::shared_ptr<psycles::luisa_backend::detail::LuisaSceneData>
+[[nodiscard]] std::shared_ptr<psycles::render::detail::LuisaSceneData>
 compile_background_importance_scene(
     Device &device, const psycles::contract::SceneSnapshot &snapshot,
     FeatureToggle sin_2pi_toggle, std::string_view label) {

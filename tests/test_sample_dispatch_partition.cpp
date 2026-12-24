@@ -13,7 +13,7 @@
 namespace {
 
 constexpr bool check_geometry_credit() {
-  using namespace psycles::luisa_backend::detail;
+  using namespace psycles::render::detail;
   return host_geometry_enabled(nullptr) && host_geometry_enabled("1") &&
          !host_geometry_enabled("0") && !host_geometry_enabled("") &&
          !host_geometry_enabled("10") &&
@@ -28,7 +28,7 @@ static_assert(check_geometry_credit());
 // Placement is independent of array order. Preserve equal-size groups,
 // account for local tables, and decline activation on insufficient memory.
 constexpr bool check_geometry_residency_plan() {
-  using psycles::luisa_backend::detail::plan_geometry_residency;
+  using psycles::render::detail::plan_geometry_residency;
   constexpr std::uint64_t m = 1u << 20;
   constexpr std::array sizes{80*m, 160*m, 2*m, 80*m, 64*m};
   const auto adaptive = plan_geometry_residency(sizes, 200*m, 70*m, 512*m, true);
@@ -43,7 +43,7 @@ constexpr bool check_geometry_residency_plan() {
 }
 static_assert(check_geometry_residency_plan());
 constexpr bool check_intersection_residency() {
-  using namespace psycles::luisa_backend::detail;
+  using namespace psycles::render::detail;
   constexpr std::uint64_t m = 1u << 20;
   constexpr std::array tables{96*m, 4*m};
   const auto tight = plan_geometry_access(tables, 96*m, 96*m, 100*m - 1, 256*m, false, true);
@@ -60,7 +60,7 @@ constexpr bool check_intersection_residency() {
 }
 static_assert(check_intersection_residency());
 constexpr bool check_small_table_fallback() {
-  using psycles::luisa_backend::detail::plan_scene_access;
+  using psycles::render::detail::plan_scene_access;
   constexpr std::uint64_t m = 1u << 20;
   constexpr std::array tables{192*m, 12*m, 12*m, 2*m, std::uint64_t{0}};
   const auto all = plan_scene_access(tables, 96*m, 180*m, 0, 314*m, true, true);
@@ -74,7 +74,7 @@ constexpr bool check_small_table_fallback() {
 }
 static_assert(check_small_table_fallback());
 constexpr bool check_split_table_placement() {
-  using psycles::luisa_backend::detail::plan_scene_access;
+  using psycles::render::detail::plan_scene_access;
   constexpr std::uint64_t m = 1u << 20;
   const std::array mixed{500*m, 400*m, 200*m};
   const auto smaller = plan_scene_access(mixed, 0, 0, 700*m, 400*m, true, true);
@@ -94,7 +94,7 @@ constexpr bool check_split_table_placement() {
 }
 static_assert(check_split_table_placement());
 constexpr bool check_intersection_table_pressure() {
-  using psycles::luisa_backend::detail::plan_scene_access;
+  using psycles::render::detail::plan_scene_access;
   constexpr std::uint64_t m = 1u << 20;
   constexpr std::array post{320*m, 16*m, 4*m};
   constexpr auto keys = 96*m;
@@ -116,7 +116,7 @@ constexpr bool check_intersection_table_pressure() {
 }
 static_assert(check_intersection_table_pressure());
 constexpr bool check_film_reserve() {
-  using psycles::luisa_backend::detail::post_geometry_reserve;
+  using psycles::render::detail::post_geometry_reserve;
   constexpr std::uint64_t mib = 1u << 20;
   constexpr auto frames = 1u << 16;
   return post_geometry_reserve(frames, 10 * mib) == post_geometry_reserve(frames) &&
@@ -124,11 +124,11 @@ constexpr bool check_film_reserve() {
          post_geometry_reserve(frames, UINT64_MAX) == UINT64_MAX;
 }
 static_assert(check_film_reserve());
-static_assert(psycles::luisa_backend::detail::post_geometry_reserve(1u << 20u) >
-              psycles::luisa_backend::detail::post_geometry_reserve(1u << 19u));
+static_assert(psycles::render::detail::post_geometry_reserve(1u << 20u) >
+              psycles::render::detail::post_geometry_reserve(1u << 19u));
 
 constexpr bool check_wavefront_residency() {
-  using namespace psycles::luisa_backend::detail;
+  using namespace psycles::render::detail;
   constexpr auto m = std::uint64_t{1u} << 20u;
   constexpr auto frames = 1u << 20u;
   constexpr auto ceiling = post_geometry_reserve(frames);
@@ -184,7 +184,7 @@ constexpr bool check_wavefront_residency() {
 static_assert(check_wavefront_residency());
 
 constexpr bool check_optional_post_hit_headroom() {
-  using namespace psycles::luisa_backend::detail;
+  using namespace psycles::render::detail;
   constexpr auto mib = std::uint64_t{1} << 20;
   constexpr auto frames = 1u << 18u;
   constexpr std::array<std::uint64_t, 3> post{1024*mib, 512*mib, 96*mib};
@@ -225,17 +225,17 @@ constexpr bool check_optional_post_hit_headroom() {
 }
 static_assert(check_optional_post_hit_headroom());
 
-using psycles::luisa_backend::detail::PixelSampleDispatchPlan;
-using psycles::luisa_backend::detail::SchedulerTilePlan;
-using psycles::luisa_backend::detail::VspgSampleMilestone;
-using psycles::luisa_backend::detail::VspgSampleMilestonePlan;
-using psycles::luisa_backend::detail::WavefrontFrameCapacityPlan;
-using psycles::luisa_backend::detail::WavefrontPixelOrder;
-using psycles::luisa_backend::detail::WavefrontScreenTile;
-using psycles::luisa_backend::detail::backend_watchdog_max_pixel_samples;
-using psycles::luisa_backend::detail::decode_wavefront_tile_work;
-using psycles::luisa_backend::detail::for_each_wavefront_screen_tile;
-using psycles::luisa_backend::detail::watchdog_max_pixel_samples_per_dispatch;
+using psycles::render::detail::PixelSampleDispatchPlan;
+using psycles::render::detail::SchedulerTilePlan;
+using psycles::render::detail::VspgSampleMilestone;
+using psycles::render::detail::VspgSampleMilestonePlan;
+using psycles::render::detail::WavefrontFrameCapacityPlan;
+using psycles::render::detail::WavefrontPixelOrder;
+using psycles::render::detail::WavefrontScreenTile;
+using psycles::render::detail::backend_watchdog_max_pixel_samples;
+using psycles::render::detail::decode_wavefront_tile_work;
+using psycles::render::detail::for_each_wavefront_screen_tile;
+using psycles::render::detail::watchdog_max_pixel_samples_per_dispatch;
 
 void require(bool condition, std::string_view message) {
   if (!condition) {
@@ -247,7 +247,7 @@ void require(bool condition, std::string_view message) {
 // Check feasibility against independent whole-array enumeration. Include
 // tied sizes and both sides of the standard mapping threshold.
 void check_table_budgets() {
-  using psycles::luisa_backend::detail::plan_scene_access;
+  using psycles::render::detail::plan_scene_access;
   constexpr std::uint64_t mib = 1ull << 20;
   constexpr std::array<std::uint64_t, 5> arrays{0, 12*mib, 64*mib, 96*mib, 160*mib};
   constexpr auto keys = 96*mib;
@@ -283,7 +283,7 @@ void check_table_budgets() {
 void require_exact_tile_cover(
     std::uint32_t width, std::uint32_t height, std::uint32_t first,
     std::uint32_t count, std::uint32_t max_pixel_samples,
-    const std::vector<psycles::luisa_backend::detail::SchedulerTile> &tiles) {
+    const std::vector<psycles::render::detail::SchedulerTile> &tiles) {
   require(!tiles.empty(), "valid tile plan produced no tiles");
   std::vector<std::uint32_t> hit_count(
       static_cast<std::size_t>(width) * height * count, 0u);

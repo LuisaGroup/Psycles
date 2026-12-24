@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 void HostAliasTable::build(const std::vector<float> &weights) {
   prob.clear();
@@ -157,4 +157,4 @@ void BidirSplatFilm::add_to_combined(Stream &stream,
                 .dispatch(pixel_count);
 }
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

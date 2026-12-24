@@ -21,7 +21,7 @@
 
 #include <luisa/runtime/device.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 namespace detail {
 struct FilmPassAccessorGpu;
@@ -606,4 +606,4 @@ luisa_compiled_scene_fatal_error(const contract::CompiledScene &scene);
 luisa_compiled_scene_ooc_partition_stats_json(
     const contract::CompiledScene &scene);
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

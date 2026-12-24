@@ -3,7 +3,7 @@
 
 #include <psycles/render/shaders/context/shader.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 // integrate_surface's exact SSS-exit material-evaluation predicate. The
 // caller separately handles the compile-time __SUBSURFACE__ feature guard.
@@ -17,4 +17,4 @@ namespace psycles::luisa_backend::cycles_svm::detail {
 void subsurface_shader_data_setup(ShaderData &shader_data,const KernelGlobals *kg=nullptr,
                                   luisa::compute::Expr<unsigned> diffusion_table=0u) noexcept;
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

@@ -7,7 +7,7 @@
 #include <stdexcept>
 
 namespace {
-using namespace psycles::luisa_backend::detail::triangle_packing;
+using namespace psycles::render::detail::triangle_packing;
 
 void check(bool ok, const char *what) {
     if (!ok) { throw std::runtime_error{what}; }
@@ -15,7 +15,7 @@ void check(bool ok, const char *what) {
 
 template<typename T>
 void verify_attributes(const std::vector<T> &raw, bool expected) {
-    namespace attr = psycles::luisa_backend::detail::attribute_packing;
+    namespace attr = psycles::render::detail::attribute_packing;
     auto packed = raw;
     check(attr::encode(packed) == expected, "unexpected attribute layout");
     if (!expected) {
@@ -41,7 +41,7 @@ void verify_attributes(const std::vector<T> &raw, bool expected) {
     }
 }
 
-namespace vp = psycles::luisa_backend::detail::vertex_packing;
+namespace vp = psycles::render::detail::vertex_packing;
 
 // Independent scalar reference for the shader address calculations, including
 // unpadded final inputs, 32-bit middle deltas, and the per-block raw escape.

@@ -31,7 +31,7 @@
 
 namespace {
 using namespace luisa::compute;
-namespace backend=psycles::luisa_backend;
+namespace backend=psycles::render;
 namespace svm=backend::cycles_svm;
 namespace shader=svm::detail;
 namespace tag=backend::cycles_closure;

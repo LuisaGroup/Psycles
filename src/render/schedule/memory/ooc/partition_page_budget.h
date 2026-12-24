@@ -11,7 +11,7 @@
 #include <luisa/runtime/rtx/accel.h>
 #include <luisa/runtime/rtx/aabb.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct PartitionPageBudget {
   std::uint32_t banks{}, slots{};
@@ -150,4 +150,4 @@ inline constexpr std::uint64_t partition_memory_margin = 512ull << 20u;
   return best;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

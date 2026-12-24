@@ -26,7 +26,7 @@ void expect(bool cond, const std::string &msg) {
 void test_texel_transfer() {
   using namespace psycles::contract;
   using namespace psycles::io;
-  using namespace psycles::luisa_backend::detail;
+  using namespace psycles::render::detail;
   constexpr auto filter = ImageColorSpace::srgb_linear_filter;
   DecodedImageRgba encoded{
       .width = 2u, .height = 2u, .storage = DecodedImageStorage::unorm8,
@@ -58,7 +58,7 @@ void test_texel_transfer() {
 void test_texture_limit_downscale() {
   using namespace psycles::contract;
   using namespace psycles::io;
-  using namespace psycles::luisa_backend::detail;
+  using namespace psycles::render::detail;
 
   expect(compute_texture_limit_extent(4096u, 8192u, 2048u) ==
              std::pair<std::uint32_t, std::uint32_t>{1024u, 2048u},
@@ -147,7 +147,7 @@ int main() {
   // A resource may have no suffix or an unhelpful file name. Select the
   // Blender-compatible JPEG decoder from the encoded magic, not the hint.
   for (const std::string_view hint : {"texture.jpg", "texture.bin", ""}) {
-    const auto image = psycles::luisa_backend::detail::decode_scene_image(encoded, hint);
+    const auto image = psycles::render::detail::decode_scene_image(encoded, hint);
     if (!image || image->width != 32u || image->height != 24u ||
         image->storage != psycles::io::DecodedImageStorage::unorm8 ||
         image->unorm8_pixels != expected) {

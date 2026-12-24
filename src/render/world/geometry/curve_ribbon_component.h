@@ -8,7 +8,7 @@
 #include <luisa/dsl/sugar.h>
 #include <luisa/runtime/buffer.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 inline constexpr std::uint32_t curve_subdivision_level_mask = 0x0fu;
 inline constexpr std::uint32_t curve_basis_bspline_flag = 1u << 4u;
@@ -96,4 +96,4 @@ public:
 [[nodiscard]] std::shared_ptr<const CurveRibbonComponent>
 make_curve_ribbon_component();
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

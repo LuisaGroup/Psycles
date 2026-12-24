@@ -3,7 +3,7 @@
 
 #include <psycles/scene/surface.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 // These are host choices made while emitting the kernel. No transport flag
 // travels with a ray or alters the closure layout.
@@ -32,4 +32,4 @@ inline constexpr BsdfTransport photon_importance{
     TransportMode::importance, RadianceConvention::Physical,
     ClosureDomain::SpecularInterfaces};
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

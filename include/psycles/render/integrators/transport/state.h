@@ -15,7 +15,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_path_state {
+namespace psycles::render::cycles_path_state {
 
 // Stable values from the Cycles PathRayFlag ABI. These flags are renderer
 // state, not object-visibility masks.
@@ -713,4 +713,4 @@ to_contract_traversal_visibility(
     return to_contract_shader_visibility(traversal_visibility);
 }
 
-} // namespace psycles::luisa_backend::cycles_path_state
+} // namespace psycles::render::cycles_path_state

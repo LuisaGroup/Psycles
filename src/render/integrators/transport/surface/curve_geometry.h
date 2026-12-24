@@ -4,7 +4,7 @@
 
 #include <memory>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct CurveGeometryContext {
   CurvePrimitiveContext primitive;
@@ -44,4 +44,4 @@ public:
 [[nodiscard]] std::shared_ptr<const CurveGeometryComponent>
 make_curve_geometry_component();
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

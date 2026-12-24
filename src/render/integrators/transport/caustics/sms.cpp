@@ -7,7 +7,7 @@
 
 #include <algorithm>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
@@ -860,4 +860,4 @@ make_sms_caustics_solver_plugin() noexcept {
   return std::make_shared<SmsCausticsSolverPlugin>();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

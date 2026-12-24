@@ -9,7 +9,7 @@
 
 #include <limits>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct PathSurfaceAmbientOcclusionContext {
     std::shared_ptr<const SceneTraversalComponent> traversal;
@@ -123,4 +123,4 @@ struct SurfaceCallables {
 [[nodiscard]] SurfaceCallables make_surface_callables(
     const std::shared_ptr<LuisaSceneData> &scene) noexcept;
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

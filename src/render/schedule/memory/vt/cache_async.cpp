@@ -19,7 +19,7 @@
 
 #include <luisa/core/logging.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using namespace luisa::compute;
 using DecodedSourcePayload = VirtualTextureCache::Impl::DecodedSourcePayload;
@@ -1662,4 +1662,4 @@ void VirtualTextureCache::publish_async_wavefront(
   _impl->publish_async_wavefront(ctx);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

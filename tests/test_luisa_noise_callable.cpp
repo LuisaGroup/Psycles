@@ -19,7 +19,7 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::luisa_backend;
+using namespace psycles::render;
 using psycles::test_support::xir_instruction_count;
 
 [[nodiscard]] bool approximately_equal(float actual, float expected,

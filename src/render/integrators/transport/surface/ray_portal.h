@@ -3,7 +3,7 @@
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/shaders/context/shader.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 // The exact mutable subset touched by integrate_surface_ray_portal. Fields
 // absent here (dD, primitive identity, forward MIS and pass weights) are not
@@ -36,4 +36,4 @@ struct RayPortalState {
     luisa::compute::Expr<luisa::float4x4> object_inverse_transform,
     RayPortalState &state, const cycles_path_state::Limits &limits) noexcept;
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

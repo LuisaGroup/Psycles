@@ -4,7 +4,7 @@
 
 #include <psycles/render/shaders/context/shader.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Recover the procedural hit's Cycles curve/segment/u/v identity, then record
 // curve_shader_setup. Geometry is read from KernelCurve/curve_keys, not from
@@ -17,4 +17,4 @@ void cycles_svm_curve_shader_setup(
     const Var<luisa::compute::Ray> &ray,
     cycles_svm::ShaderData &shader_data) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

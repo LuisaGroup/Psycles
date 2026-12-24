@@ -6,7 +6,7 @@
 #include <limits>
 #include <utility>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 namespace {
 
 struct GridBox {
@@ -324,4 +324,4 @@ VolumeMajorantHierarchyBuilder::build(
     return result;
 }
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

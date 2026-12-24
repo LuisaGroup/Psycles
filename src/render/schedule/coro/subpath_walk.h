@@ -4,7 +4,7 @@
 
 #include <luisa/luisa-compute.h>
 
-namespace psycles::luisa_backend::detail::scheduler {
+namespace psycles::render::detail::scheduler {
 
 // Each statically distinct ray site needs a unique continuation. Multiple
 // iterations of the same site reuse that queue. The trace callable owns
@@ -63,4 +63,4 @@ void record_shadow_step(PathCoroutineCutPolicy cuts, Shade &&shade,
   };
 }
 
-} // namespace psycles::luisa_backend::detail::scheduler
+} // namespace psycles::render::detail::scheduler

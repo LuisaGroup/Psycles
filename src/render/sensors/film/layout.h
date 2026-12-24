@@ -5,7 +5,7 @@
 
 #include <cstdint>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using contract::PassKind;
 using contract::PassRequest;
@@ -21,4 +21,4 @@ using contract::RenderSettings;
     const luisa::float4 &denominator) noexcept;
 [[nodiscard]] bool supported_pass(PassKind pass) noexcept;
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

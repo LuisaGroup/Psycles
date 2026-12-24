@@ -19,7 +19,7 @@
 #include <span>
 #include <string_view>
 
-namespace psycles::luisa_backend::cycles_svm {
+namespace psycles::render::cycles_svm {
 
 // Host-only capability check before recording either lowering strategy.
 [[nodiscard]] inline std::string_view device_shader_error(
@@ -153,4 +153,4 @@ void translate_svm_nodes_assume_valid(
     const SvmTranslationRequest &request,
     SvmBackendStrategy preferred = SvmBackendStrategy::auto_select) noexcept;
 
-} // namespace psycles::luisa_backend::cycles_svm
+} // namespace psycles::render::cycles_svm

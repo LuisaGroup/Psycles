@@ -20,10 +20,10 @@
 namespace {
 
 using namespace luisa::compute;
-namespace closure = psycles::luisa_backend::cycles_closure;
-namespace detail = psycles::luisa_backend::cycles_svm::detail;
-namespace device_svm = psycles::luisa_backend::cycles_svm;
-namespace tables = psycles::luisa_backend::cycles45_tables;
+namespace closure = psycles::render::cycles_closure;
+namespace detail = psycles::render::cycles_svm::detail;
+namespace device_svm = psycles::render::cycles_svm;
+namespace tables = psycles::render::cycles45_tables;
 
 inline constexpr std::uint32_t scenario_count = 8u;
 inline constexpr std::uint32_t values_per_scenario = 5u;

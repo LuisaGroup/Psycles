@@ -20,7 +20,7 @@ inline constexpr auto scheduler_trace_tolerance = 1.0e-4f;
 [[nodiscard]] inline bool trace_component_matches(
     std::size_t slot, std::size_t component, float expected, float actual,
     bool exact) noexcept {
-  namespace schema = luisa_backend::path_trace_schema;
+  namespace schema = render::path_trace_schema;
   if (slot >= schema::slot_count || component >= 4u ||
       !std::isfinite(expected) || !std::isfinite(actual)) {
     return false;

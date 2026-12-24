@@ -10,7 +10,7 @@
 #include <array>
 #include <cstdint>
 
-namespace psycles::luisa_backend::lookup3 {
+namespace psycles::render::lookup3 {
 
 inline constexpr auto operations = core::lookup3::Operations{
     [](UInt &a, const UInt &b) { a += b; },
@@ -32,4 +32,4 @@ template<typename... Values>
            (1.0f / static_cast<float>(0xffffffffu));
 }
 
-} // namespace psycles::luisa_backend::lookup3
+} // namespace psycles::render::lookup3

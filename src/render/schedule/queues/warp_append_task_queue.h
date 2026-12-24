@@ -7,7 +7,7 @@
 
 #include <cstdint>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Warp-aggregated dynamic append slot allocation into an atomic counter buffer.
 // When warp_size > 1, active lanes coalesce into a single warp-leader atomic,
@@ -255,4 +255,4 @@ inline void warp_atomic_add_token_count(
       token, warp_size, guaranteed_nonzero);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

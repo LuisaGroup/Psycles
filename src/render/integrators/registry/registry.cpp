@@ -1,6 +1,6 @@
 #include "builtins.h"
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 IntegratorRegistry::IntegratorRegistry() noexcept {
   register_plugin(detail::make_path_integrator_plugin());
@@ -32,4 +32,4 @@ IntegratorRegistry::create(const contract::IntegratorConfig &config) const {
   return plugin->create(config);
 }
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

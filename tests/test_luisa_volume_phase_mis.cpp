@@ -11,8 +11,8 @@
 namespace {
 
 using namespace luisa::compute;
-using psycles::luisa_backend::VolumePhaseSet;
-namespace phase = psycles::luisa_backend::cycles_volume_phase;
+using psycles::render::VolumePhaseSet;
+namespace phase = psycles::render::cycles_volume_phase;
 
 struct Case {
     unsigned count;

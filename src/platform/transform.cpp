@@ -1,6 +1,6 @@
 #include <psycles/platform/transform.h>
 
-namespace psycles::luisa_backend::cycles_transform {
+namespace psycles::render::cycles_transform {
 namespace {
 
 [[nodiscard]] luisa::compute::Float3 affine(
@@ -67,4 +67,4 @@ direction_transposed(luisa::compute::Expr<luisa::float4x4> transform,
                      fma(value.x, c2.x, fma(value.y, c2.y, value.z * c2.z)));
 }
 
-} // namespace psycles::luisa_backend::cycles_transform
+} // namespace psycles::render::cycles_transform

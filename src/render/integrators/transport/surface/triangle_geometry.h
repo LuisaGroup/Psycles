@@ -4,7 +4,7 @@
 
 #include <memory>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct TriangleGeometryContext {
     TrianglePrimitiveContext primitive;
@@ -33,4 +33,4 @@ public:
 [[nodiscard]] std::shared_ptr<const TriangleGeometryComponent>
 make_triangle_geometry_component();
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

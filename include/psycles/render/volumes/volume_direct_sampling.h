@@ -8,7 +8,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 struct VolumeDirectSampleInterval {
     luisa::compute::Float minimum;
@@ -92,8 +92,8 @@ class VolumeDirectSampling {
         luisa::compute::Float competing_pdf) const noexcept;
 };
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render
 
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::
+    psycles::render::
         VolumeDirectDirectionSample)

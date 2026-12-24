@@ -6,7 +6,7 @@
 
 #include "bsdf.h"
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 void toon_setup(ShaderData &shader_data, luisa::compute::Expr<std::uint32_t> index,
                 luisa::compute::Expr<std::uint32_t> type,
@@ -36,4 +36,4 @@ bsdf_glossy_toon_sample(const ToonClosure &closure,
                         luisa::compute::Expr<luisa::float3> wi,
                         luisa::compute::Expr<luisa::float2> random) noexcept;
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

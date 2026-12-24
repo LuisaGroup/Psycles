@@ -10,7 +10,7 @@
 
 #include <algorithm>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace svm = cycles_svm;
 namespace abi = compiler::cycles_svm;
 
@@ -302,4 +302,4 @@ Bool PathCyclesSvmVolumeShader::camera_ray() const noexcept {
 Bool PathCyclesSvmVolumeShader::homogeneous(const VolumeStackEntry &entry) const noexcept {
   return cycles_svm_volume_is_homogeneous(_scene, entry);
 }
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

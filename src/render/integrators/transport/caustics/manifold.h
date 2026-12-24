@@ -9,7 +9,7 @@
 #include <memory>
 #include <type_traits>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 inline constexpr float kMaxSmsAlpha = 0.25f;
 inline constexpr float kMaxSmsAlphaSquared = kMaxSmsAlpha * kMaxSmsAlpha;
@@ -140,9 +140,9 @@ struct CausticsTaskEvaluator {
 [[nodiscard]] CausticsTaskEvaluator
 make_caustics_task_evaluator(const PathKernelConfig &config) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail
 
-LUISA_STRUCT(psycles::luisa_backend::detail::CausticTaskCall,
+LUISA_STRUCT(psycles::render::detail::CausticTaskCall,
              path_throughput, light_shader, receiver_p, ray_time,
              receiver_wi, ray_dP, receiver_ng, ray_dD, light_p,
              light_selection_pdf, light_dir, light_area_pdf, light_normal,

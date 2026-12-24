@@ -10,7 +10,7 @@
 #include <exception>
 #include <stdexcept>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 constexpr auto light_tree_pi = 3.14159265358979323846f;
@@ -596,4 +596,4 @@ LightTreeSceneUpload make_light_tree_hierarchy_scene_upload(
     return result;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

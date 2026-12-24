@@ -20,7 +20,7 @@
 
 #include <luisa/core/logging.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 namespace abi = compiler::cycles_svm;
@@ -789,4 +789,4 @@ make_path_surface_bucket_plan(const PathKernelConfig &config) noexcept {
       config.has_subsurface);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

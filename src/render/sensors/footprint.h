@@ -4,7 +4,7 @@
 #include <psycles/scene/scene.h>
 #include <psycles/core/constants.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // A light subpath, like a scattered camera subpath, has no neighboring
 // raster ray. Estimate one pixel in world units at the shading position.
@@ -28,4 +28,4 @@ namespace psycles::luisa_backend::detail {
     return distance * angle;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

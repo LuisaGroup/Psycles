@@ -5,7 +5,7 @@
 #include <map>
 #include <span>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct GeometryUpload;
 struct CyclesInstanceIntersectionPlan;
@@ -24,4 +24,4 @@ struct CyclesInstanceIntersectionPlan;
     const std::map<contract::GeometryId, std::uint32_t>
         &resource_geometry_indices);
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

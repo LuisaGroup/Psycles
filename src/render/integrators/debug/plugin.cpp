@@ -14,7 +14,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 [[nodiscard]] luisa::compute::Float3 preview_normal(luisa::compute::Float3 normal) noexcept {
@@ -132,4 +132,4 @@ std::shared_ptr<const IntegratorPlugin> make_debug_ao_integrator_plugin() noexce
   return std::make_shared<DebugPreviewIntegratorPlugin<Occlusion>>();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

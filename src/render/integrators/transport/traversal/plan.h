@@ -2,7 +2,7 @@
 
 #include <cstddef>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Geometry populations are immutable while a render kernel is recorded.
 // Keep primitive reachability in the host/JIT stage so an absent acceleration
@@ -46,4 +46,4 @@ make_scene_traversal_stage_plan(
             .ooc_accel_cache = ooc_accel_cache};
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

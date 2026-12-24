@@ -20,11 +20,11 @@
 namespace {
 using namespace psycles::contract;
 using namespace psycles::compiler;
-using namespace psycles::luisa_backend;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render;
+using namespace psycles::render::detail;
 using namespace luisa::compute;
 namespace abi = psycles::compiler::cycles_svm;
-namespace svm = psycles::luisa_backend::cycles_svm;
+namespace svm = psycles::render::cycles_svm;
 constexpr ImageId source_image{37u};
 constexpr std::array interpolations{"Closest", "Linear", "Cubic", "Smart"};
 constexpr std::array extensions{"REPEAT", "EXTEND", "CLIP", "MIRROR"};

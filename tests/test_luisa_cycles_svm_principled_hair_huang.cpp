@@ -19,8 +19,8 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::cycles_svm;
-namespace closure = psycles::luisa_backend::cycles_closure;
-namespace device_svm = psycles::luisa_backend::cycles_svm;
+namespace closure = psycles::render::cycles_closure;
+namespace device_svm = psycles::render::cycles_svm;
 
 static_assert(closure::type_hair_huang ==
               static_cast<std::uint32_t>(CLOSURE_BSDF_HAIR_HUANG_ID));

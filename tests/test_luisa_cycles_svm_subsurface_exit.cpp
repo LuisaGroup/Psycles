@@ -13,10 +13,10 @@
 
 namespace {
 using namespace luisa::compute;
-namespace svm = psycles::luisa_backend::cycles_svm;
+namespace svm = psycles::render::cycles_svm;
 namespace detail = svm::detail;
 namespace abi = psycles::compiler::cycles_svm;
-namespace closure = psycles::luisa_backend::cycles_closure;
+namespace closure = psycles::render::cycles_closure;
 using psycles::test_support::subsurface_exit_inputs;
 constexpr auto count = unsigned(subsurface_exit_inputs.size());
 

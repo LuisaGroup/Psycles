@@ -7,7 +7,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 [[nodiscard]] std::uint64_t float4_bytes(std::size_t count) noexcept {
@@ -345,4 +345,4 @@ SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
     return result;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

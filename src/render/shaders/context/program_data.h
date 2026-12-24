@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 template <typename T>
 struct BankedSvmBuffer {
@@ -173,4 +173,4 @@ struct CyclesSvmRuntime {
     std::unique_ptr<CyclesSvmObjectRuntime> objects;
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

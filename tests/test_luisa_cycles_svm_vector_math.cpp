@@ -18,7 +18,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::cycles_svm;
-namespace svm_detail = psycles::luisa_backend::cycles_svm::detail;
+namespace svm_detail = psycles::render::cycles_svm::detail;
 
 constexpr auto a_offset = std::uint32_t{0u};
 constexpr auto b_offset = std::uint32_t{12u};

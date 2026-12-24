@@ -3,7 +3,7 @@
 #include "../world/scene_data.h"
 #include "../../platform/normalize.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using ForwardLightWeightCallable = Callable<float(float, float, bool, bool)>;
 using NeeLightWeightCallable = Callable<float(float, float)>;
@@ -25,4 +25,4 @@ struct LightTransportCallables {
 [[nodiscard]] LightTransportCallables
 make_light_transport_callables(contract::DirectLightSampling mode) noexcept;
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

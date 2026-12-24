@@ -6,7 +6,7 @@
 
 #include "../context/evaluation.h"
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 // Standalone surface closure instructions. Each reader consumes its entire
 // payload before any visibility, capability or allocation early return.
@@ -89,4 +89,4 @@ void node_metallic_bsdf(const KernelGlobals& kernel_globals, Cursor& cursor,
                         ShaderData& shader_data,
                         const PathState& path_state) noexcept;
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

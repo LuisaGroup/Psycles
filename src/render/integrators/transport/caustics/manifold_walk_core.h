@@ -19,7 +19,7 @@
 #include <span>
 #include <string_view>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 inline constexpr std::uint32_t kMaxChainLen = 4u;
 inline constexpr std::uint32_t kMaxNewtonIters = 20u;
@@ -104,18 +104,18 @@ struct SmsConstraintInput {
   luisa::float3 ref_T{};
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail
 
-LUISA_STRUCT(psycles::luisa_backend::detail::MnInv2x2, inv, ok){};
-LUISA_STRUCT(psycles::luisa_backend::detail::ConstraintVertexEval,
+LUISA_STRUCT(psycles::render::detail::MnInv2x2, inv, ok){};
+LUISA_STRUCT(psycles::render::detail::ConstraintVertexEval,
              C, A_prev, A_diag, A_next, B_light, h, wi, wo, c_err,
              orientation_ok){};
-LUISA_STRUCT(psycles::luisa_backend::detail::SmsConstraintInput,
+LUISA_STRUCT(psycles::render::detail::SmsConstraintInput,
              p_prev, p, p_next, n, T1, T2, dn_dx, dn_dy, eta, T1_prev, T2_prev,
              T1_next, T2_next, has_prev, has_next, is_distant, light_e1,
              light_e2, is_reflection, h_offset, ref_T){};
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct MnTraceHit {
   luisa::compute::Bool hit{false};
@@ -473,4 +473,4 @@ using ProjectCasterVertexFn = std::function<luisa::compute::Bool(
     luisa::compute::Float3 &out_diff_w,
     luisa::compute::Float3 &out_gloss_w) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

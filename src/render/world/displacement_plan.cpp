@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <optional>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 [[nodiscard]] std::optional<contract::MaterialId>
@@ -76,4 +76,4 @@ CyclesMeshDisplacementPlan make_cycles_mesh_displacement_plan(
     return result;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

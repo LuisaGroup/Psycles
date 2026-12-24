@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <type_traits>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 namespace {
 
 class HomogeneousVolumeSegmentComponentImpl final
@@ -172,4 +172,4 @@ make_homogeneous_volume_segment_component(
         closure_allocation_budget);
 }
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

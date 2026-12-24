@@ -4,7 +4,7 @@
 #include "../../schedule/coro/subpath_program.h"
 #include "../../schedule/coro/subpath_walk.h"
 
-namespace psycles::luisa_backend::detail::bdpt {
+namespace psycles::render::detail::bdpt {
 
 // Camera and light launches reuse a single scheduler and frame arena.
 // The second launch runs only after the first finishes on this stream.
@@ -44,4 +44,4 @@ inline void compile_walks(WalkProgram &program, const PathKernelExecutorConfig &
   }, "bdpt_subpaths", execution);
 }
 
-} // namespace psycles::luisa_backend::detail::bdpt
+} // namespace psycles::render::detail::bdpt

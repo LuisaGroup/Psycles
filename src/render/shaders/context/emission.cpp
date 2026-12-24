@@ -14,7 +14,7 @@
 #include <algorithm>
 #include <type_traits>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace svm = cycles_svm;
 namespace abi = compiler::cycles_svm;
 
@@ -190,4 +190,4 @@ SampledSpectrum evaluate_cycles_svm_lamp_emission_spectral(
   return emission;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

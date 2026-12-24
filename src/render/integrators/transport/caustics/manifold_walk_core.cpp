@@ -19,7 +19,7 @@
 #include <algorithm>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using namespace luisa::compute;
 namespace svm = cycles_svm;
@@ -1542,4 +1542,4 @@ Bool evaluate_receiver_radiance(
   return out_valid;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

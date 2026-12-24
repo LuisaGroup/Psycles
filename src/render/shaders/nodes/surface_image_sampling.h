@@ -2,7 +2,7 @@
 
 #include <psycles/platform/dsl_types.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Canonical Cycles Image Texture post-filter transform. Keeping this as one
 // operation prevents ordinary and BOX projections from drifting in alpha and
@@ -12,4 +12,4 @@ namespace psycles::luisa_backend::detail {
     Bool unassociate_alpha,
     Bool encoded_as_srgb) noexcept;
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

@@ -2,7 +2,7 @@
 
 #include <psycles/render/lights/distribution.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 LightDistributionSampleCallable
 make_light_distribution_sample_callable(
@@ -85,4 +85,4 @@ make_light_distribution_sample_callable(
     };
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

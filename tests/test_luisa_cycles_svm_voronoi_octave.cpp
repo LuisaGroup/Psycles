@@ -13,7 +13,7 @@
 namespace {
 using namespace luisa::compute;
 namespace abi = psycles::compiler::cycles_svm;
-namespace svm = psycles::luisa_backend::cycles_svm::detail;
+namespace svm = psycles::render::cycles_svm::detail;
 namespace fixture = psycles::test_support::voronoi_octave;
 using Row = std::array<float, fixture::output_count>;
 

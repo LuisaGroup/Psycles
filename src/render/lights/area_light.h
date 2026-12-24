@@ -4,7 +4,7 @@
 
 #include <psycles/render/lights/area_light_sampling.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Adapt the shared GPU light record to the host-stage Cycles area-sampling
 // component. Keeping this map in one translation unit prevents surface,
@@ -16,4 +16,4 @@ area_light_sample_input(
     luisa::compute::Float3 reference,
     luisa::compute::Float2 random) noexcept;
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

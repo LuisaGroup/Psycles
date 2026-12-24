@@ -27,7 +27,7 @@ namespace psycles::test_support {
 inline int run_film_atomic_order(luisa::compute::Context &context, std::string_view backend,
                                  int argc, char **argv) try {
   using namespace luisa::compute;
-  namespace pd = ::psycles::luisa_backend::detail;
+  namespace pd = ::psycles::render::detail;
   constexpr unsigned width = 1024u, height = 429u, pixels = width * height, pairs = 8u;
   constexpr unsigned first_sample = 17u;
   unsigned edge = 128u;

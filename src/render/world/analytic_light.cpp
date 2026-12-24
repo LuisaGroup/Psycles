@@ -10,7 +10,7 @@
 #include <limits>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 [[nodiscard]] std::pair<Vec3f, float> normalized_axis(Vec3f axis) noexcept {
@@ -313,4 +313,4 @@ void mark_caustics_shadow_lights(AnalyticLightSceneUpload &upload,
   }
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

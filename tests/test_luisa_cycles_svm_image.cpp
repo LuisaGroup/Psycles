@@ -26,9 +26,9 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::cycles_svm;
-namespace device_svm = psycles::luisa_backend::cycles_svm;
-namespace svm_detail = psycles::luisa_backend::cycles_svm::detail;
-namespace surface_detail = psycles::luisa_backend::detail;
+namespace device_svm = psycles::render::cycles_svm;
+namespace svm_detail = psycles::render::cycles_svm::detail;
+namespace surface_detail = psycles::render::detail;
 using SceneImageBinding = surface_detail::CyclesSvmImageBindingGpu;
 using SceneParticle = surface_detail::CyclesSvmParticleGpu;
 

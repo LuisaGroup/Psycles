@@ -5,7 +5,7 @@
 #include <memory>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct SceneDeltaHostState;
 
@@ -53,4 +53,4 @@ public:
     }
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

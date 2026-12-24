@@ -17,7 +17,7 @@
 
 #include <luisa/core/basic_types.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct VtSourceIdentityKey {
   std::uint64_t content_hash_lo{};
@@ -351,4 +351,4 @@ public:
       DiskPageLocation &out) noexcept;
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

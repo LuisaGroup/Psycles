@@ -5,7 +5,7 @@
 #include <span>
 #include <string>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct MeshLightTreeScene {
     std::vector<LightTreeSubtreeInput> subtrees;
@@ -30,4 +30,4 @@ class MeshLightTreeSceneComponent {
         std::span<const EmissiveTriangleGpu> triangles) const noexcept;
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

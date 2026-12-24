@@ -3,7 +3,7 @@
 #include <psycles/platform/device_execution.h>
 #include <psycles/render/schedule/renderer.h>
 
-namespace psycles::luisa_backend::detail::scheduler {
+namespace psycles::render::detail::scheduler {
 
 enum class SubpathMode { scalar, queued, staged };
 
@@ -21,4 +21,4 @@ enum class SubpathMode { scalar, queued, staged };
   }
 }
 
-} // namespace psycles::luisa_backend::detail::scheduler
+} // namespace psycles::render::detail::scheduler

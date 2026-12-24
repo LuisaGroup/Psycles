@@ -14,7 +14,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 ShadowTraceEmitter make_resident_shadow_trace(const PathSampleContext &sample,
                                               bool volume) noexcept {
@@ -466,4 +466,4 @@ make_direct_light_task_evaluator(const PathKernelConfig &config,
           .nee_ris_table = config.nee_ris_table};
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

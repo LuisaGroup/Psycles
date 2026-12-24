@@ -27,7 +27,7 @@
 namespace {
 using namespace luisa::compute;
 using namespace luisa::compute::coro;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 using namespace psycles::test_support;
 
 template <typename T> T unbound() {
@@ -461,7 +461,7 @@ struct ScopedEnvVar {
       static_cast<std::size_t>(scale) * light_pass_buffer_count);
   auto sample_count = device.create_buffer<unsigned>(scale);
   auto vol_raw = device.create_buffer<float4>(
-      static_cast<std::size_t>(scale) * psycles::luisa_backend::volume_guiding::raw_pixel_stride);
+      static_cast<std::size_t>(scale) * psycles::render::volume_guiding::raw_pixel_stride);
   auto vol_count = device.create_buffer<unsigned>(1u);
   auto path_trace = device.create_buffer<float4>(1u);
   auto diag = device.create_buffer<float4>(1u);

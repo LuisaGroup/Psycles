@@ -1,6 +1,6 @@
 #include "instance_partition_impl.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 namespace {
 class OocPartWavefrontExtensionHandler final
@@ -790,4 +790,4 @@ OocInstancePartitionCache::make_wavefront_extension_handler() {
   };
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

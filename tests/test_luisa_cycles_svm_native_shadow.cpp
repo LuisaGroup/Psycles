@@ -18,7 +18,7 @@
 
 namespace {
 using namespace luisa::compute;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 using namespace psycles::test_support;
 namespace abi = psycles::compiler::cycles_svm;
 constexpr unsigned count = native_shadow_inputs.size();

@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Cycles 5.2.1 DeviceQueue::num_sort_partitions(), followed by
 // PathTraceWorkGPU::alloc_integrator_sorting(). HIP inherits this policy.
@@ -16,4 +16,4 @@ cycles_surface_sort_partition_size(std::uint32_t capacity,
   return capacity / partitions + (capacity % partitions != 0u);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

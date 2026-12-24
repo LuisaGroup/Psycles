@@ -20,7 +20,7 @@
 #include <vector>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // The device never sees this cache. Its keys include the source revision,
 // transforms, exact mip, border convention, storage format and tile coordinates.
@@ -443,4 +443,4 @@ public:
   }
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

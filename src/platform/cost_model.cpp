@@ -11,7 +11,7 @@
 #include <string>
 #endif
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 #ifdef PSYCLES_COST_MODEL_ENABLE
 namespace {
@@ -80,4 +80,4 @@ luisa::compute::ShaderOption with_cost_model_option(
   return base;
 }
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

@@ -9,7 +9,7 @@
 #include <luisa/core/basic_types.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct GeometryGpu {
     luisa::uint bindless_base{};
@@ -628,10 +628,10 @@ struct RenderKernelParameters {
     luisa::uint nee_ris_probe_active{0u};
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail
 
 LUISA_STRUCT(
-    psycles::luisa_backend::detail::GeometryGpu,
+    psycles::render::detail::GeometryGpu,
     bindless_base,
     material_offset,
     material_count,
@@ -643,11 +643,11 @@ LUISA_STRUCT(
     curve_subdivision_level,
     generated_transform) {};
 LUISA_STRUCT(
-    psycles::luisa_backend::detail::CurveSegmentGpu,
+    psycles::render::detail::CurveSegmentGpu,
     key_begin,
     curve_index_and_flags) {};
 LUISA_STRUCT(
-    psycles::luisa_backend::detail::InstanceGpu,
+    psycles::render::detail::InstanceGpu,
     geometry_index,
     override_offset,
     override_count,
@@ -662,7 +662,7 @@ LUISA_STRUCT(
     cycles_transform_applied,
     cycles_world_to_object) {};
 LUISA_STRUCT(
-    psycles::luisa_backend::detail::SceneTraversalInstanceGpu,
+    psycles::render::detail::SceneTraversalInstanceGpu,
     bindless_base,
     geometry_material_offset,
     geometry_material_count,
@@ -672,7 +672,7 @@ LUISA_STRUCT(
     cycles_primitive_offset,
     primitive_kind_and_curve_subdivision) {};
 LUISA_STRUCT(
-    psycles::luisa_backend::detail::MaterialBindingGpu,
+    psycles::render::detail::MaterialBindingGpu,
     surface_tag,
     parameter_block,
     cycles_shader_index,
@@ -680,7 +680,7 @@ LUISA_STRUCT(
     flags,
     volume_sampling) {};
 LUISA_STRUCT(
-    psycles::luisa_backend::detail::LightGpu,
+    psycles::render::detail::LightGpu,
     position_power,
     axis_x_size_u,
     axis_y_size_v,
@@ -701,7 +701,7 @@ LUISA_STRUCT(
     visibility_mask,
     max_bounces) {};
 LUISA_STRUCT(
-    psycles::luisa_backend::detail::EmissiveTriangleGpu,
+    psycles::render::detail::EmissiveTriangleGpu,
     instance_index,
     geometry_index,
     primitive_index,
@@ -716,23 +716,23 @@ LUISA_STRUCT(
     cycles_shader_flags,
     cycles_light_group) {};
 LUISA_STRUCT(
-    psycles::luisa_backend::detail::EmissiveTriangleGeometryGpu,
+    psycles::render::detail::EmissiveTriangleGeometryGpu,
     p0_area, p1_packed_meta, p2_object, normal_primitive) {};
 LUISA_STRUCT(
-    psycles::luisa_backend::detail::CausticsCasterTriangleGpu,
+    psycles::render::detail::CausticsCasterTriangleGpu,
     instance_id,
     primitive_id,
     cycles_object_index,
     cdf) {};
 LUISA_STRUCT(
-    psycles::luisa_backend::detail::CausticsCasterObjectGpu,
+    psycles::render::detail::CausticsCasterObjectGpu,
     center_radius,
     tri_offset,
     tri_count,
     area,
     cycles_object_index) {};
 LUISA_STRUCT(
-    psycles::luisa_backend::detail::LightDistributionGpu,
+    psycles::render::detail::LightDistributionGpu,
     cumulative,
     selection_pdf,
     kind,
@@ -742,23 +742,23 @@ LUISA_STRUCT(
     padding_1,
     padding_2) {};
 LUISA_STRUCT(
-    psycles::luisa_backend::detail::LightDistributionPayloadGpu,
+    psycles::render::detail::LightDistributionPayloadGpu,
     selection_pdf, kind, index, emitter_id) {};
 LUISA_STRUCT(
-    psycles::luisa_backend::detail::LightTreeNodeGpu,
+    psycles::render::detail::LightTreeNodeGpu,
     bounds_min_energy,
     bounds_max_theta_o,
     cone_axis_theta_e,
     topology,
     emitters) {};
 LUISA_STRUCT(
-    psycles::luisa_backend::detail::LightTreeEmitterGpu,
+    psycles::render::detail::LightTreeEmitterGpu,
     bounds_min_energy,
     bounds_max_theta_o,
     cone_axis_theta_e,
     identity) {};
 LUISA_STRUCT(
-    psycles::luisa_backend::detail::ShaderEvaluationStateCall,
+    psycles::render::detail::ShaderEvaluationStateCall,
     ray_visibility,
     ray_events,
     ray_depth,
@@ -767,27 +767,27 @@ LUISA_STRUCT(
     transparent_depth,
     transmission_depth,
     portal_depth) {};
-LUISA_STRUCT(psycles::luisa_backend::detail::ShadowShaderContextCall,
+LUISA_STRUCT(psycles::render::detail::ShadowShaderContextCall,
              path, ray_time, sample_index, rng_hash, rng_offset,
              volume_bounds_bounce){};
 LUISA_STRUCT(
-    psycles::luisa_backend::detail::ShadowIntersectionCall,
+    psycles::render::detail::ShadowIntersectionCall,
     instance,
     primitive,
     hit_type,
     distance,
     barycentric) {};
-LUISA_STRUCT(psycles::luisa_backend::detail::ShadowIntersectionSummaryCall,
+LUISA_STRUCT(psycles::render::detail::ShadowIntersectionSummaryCall,
              count, total, blocked){};
-LUISA_STRUCT(psycles::luisa_backend::detail::ShadowIntersectionBatchCall, hits,
+LUISA_STRUCT(psycles::render::detail::ShadowIntersectionBatchCall, hits,
              count, total, blocked){};
-LUISA_STRUCT(psycles::luisa_backend::detail::CompactTriangleShadowState, inst,
+LUISA_STRUCT(psycles::render::detail::CompactTriangleShadowState, inst,
              prim, dist, bx, by, packed_state, max_dist){};
-LUISA_STRUCT(psycles::luisa_backend::detail::ShadowSurfaceEvaluationCall,
+LUISA_STRUCT(psycles::render::detail::ShadowSurfaceEvaluationCall,
              transmittance, object, primitive, kind, volume_boundary, shadow_only_skip,
              vt_miss_page){};
 LUISA_STRUCT(
-    psycles::luisa_backend::detail::ShadowTraceResultCall,
+    psycles::render::detail::ShadowTraceResultCall,
     transmittance,
     throughput,
     shadow_only_skip,
@@ -800,7 +800,7 @@ LUISA_STRUCT(
     vt_miss_page,
     ooc_miss_geometry) {};
 LUISA_STRUCT(
-    psycles::luisa_backend::detail::RenderKernelParameters,
+    psycles::render::detail::RenderKernelParameters,
     window_x,
     window_y,
     window_width,
@@ -871,7 +871,7 @@ LUISA_STRUCT(
     nee_ris_max_candidates,
     nee_ris_probe_active) {};
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 [[nodiscard]] inline luisa::compute::UInt curve_segment_curve_index(
     const luisa::compute::Var<CurveSegmentGpu> &segment) noexcept {
@@ -900,4 +900,4 @@ namespace psycles::luisa_backend::detail {
         (segment.curve_index_and_flags & curve_segment_clamp_after_flag) != 0u);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

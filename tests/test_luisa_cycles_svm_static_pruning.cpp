@@ -14,7 +14,7 @@
 namespace {
 using namespace luisa::compute;
 using namespace psycles::compiler::cycles_svm;
-namespace svm = psycles::luisa_backend::cycles_svm;
+namespace svm = psycles::render::cycles_svm;
 using Usage = std::array<bool, NODE_NUM>;
 
 constexpr std::array<std::string_view, NODE_NUM> node_names{

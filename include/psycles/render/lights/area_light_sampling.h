@@ -6,7 +6,7 @@
 
 #include <psycles/render/lights/analytic_light_sampling.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 struct AreaLightSampleInput {
     luisa::compute::Float3 reference;
@@ -54,4 +54,4 @@ class AreaLightSampling {
         luisa::compute::Float distance) const noexcept;
 };
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

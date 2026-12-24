@@ -20,7 +20,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::cycles_svm;
-namespace svm = psycles::luisa_backend::cycles_svm;
+namespace svm = psycles::render::cycles_svm;
 using psycles::test_support::light_emission_cases;
 constexpr auto case_count = static_cast<unsigned>(light_emission_cases.size());
 
@@ -134,7 +134,7 @@ bool is_near(float actual, float expected) {
 }
 
 bool production_lamp(Device &device, Stream &stream) {
-  namespace backend = psycles::luisa_backend::detail;
+  namespace backend = psycles::render::detail;
   auto scene = std::make_shared<backend::LuisaSceneData>();
   scene->device = Device{device.impl_shared()};
   scene->cycles_svm = std::make_unique<backend::CyclesSvmRuntime>();
@@ -233,7 +233,7 @@ bool run(int argc, char **argv) {
   auto stream = device.create_stream(StreamTag::COMPUTE);
   const auto image = psycles::test_support::make_light_emission_image();
   const auto table =
-      psycles::luisa_backend::detail::make_cycles_bsdf_table_values({});
+      psycles::render::detail::make_cycles_bsdf_table_values({});
   auto words = device.create_buffer<unsigned>(image.size());
   auto tables = device.create_buffer<float>(table.size());
   auto cosines = device.create_buffer<float>(case_count);

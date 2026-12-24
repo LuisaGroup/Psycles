@@ -4,7 +4,7 @@
 
 #include <psycles/render/shaders/closures/closure.h>
 
-namespace psycles::luisa_backend::detail::partitioned_bsdf {
+namespace psycles::render::detail::partitioned_bsdf {
 
 struct Sample {
   luisa::float3 wo{};
@@ -31,17 +31,17 @@ struct Evaluation {
   float pdf_smooth{};
 };
 
-} // namespace psycles::luisa_backend::detail::partitioned_bsdf
+} // namespace psycles::render::detail::partitioned_bsdf
 
-LUISA_STRUCT(psycles::luisa_backend::detail::partitioned_bsdf::Sample,
+LUISA_STRUCT(psycles::render::detail::partitioned_bsdf::Sample,
              wo, weight, f_cos, pdf_w, is_delta, is_rough, is_bssrdf, valid,
              bssrdf_albedo, bssrdf_radius, bssrdf_normal, bssrdf_ior,
              bssrdf_roughness, bssrdf_anisotropy, bssrdf_method){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::partitioned_bsdf::Evaluation,
+LUISA_STRUCT(psycles::render::detail::partitioned_bsdf::Evaluation,
              f_rough, pdf_rough, f_smooth, pdf_smooth){};
 
-namespace psycles::luisa_backend::detail::partitioned_bsdf {
+namespace psycles::render::detail::partitioned_bsdf {
 
 using namespace luisa::compute;
 namespace svm = cycles_svm;
@@ -82,4 +82,4 @@ void classify(
     Float3 wo,
     Float roughness_threshold) noexcept;
 
-} // namespace psycles::luisa_backend::detail::partitioned_bsdf
+} // namespace psycles::render::detail::partitioned_bsdf

@@ -6,7 +6,7 @@
 #include "packed_geometry_access.h"
 #include <psycles/render/shaders/context/shader.h>
 
-namespace psycles::luisa_backend::detail::indexed {
+namespace psycles::render::detail::indexed {
 
 using Layout = IndexedQuads;
 using luisa::compute::UInt3;
@@ -293,4 +293,4 @@ template<typename Table>
     return result;
 }
 
-} // namespace psycles::luisa_backend::detail::indexed
+} // namespace psycles::render::detail::indexed

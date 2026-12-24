@@ -66,8 +66,8 @@ namespace vt_cache_test {
 using namespace psycles;
 using namespace psycles::contract;
 using namespace psycles::compiler;
-using namespace psycles::luisa_backend;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render;
+using namespace psycles::render::detail;
 using namespace luisa::compute;
 
 [[nodiscard]] inline bool supports_dstorage_upload(Device &device) noexcept {

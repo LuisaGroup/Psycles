@@ -11,7 +11,7 @@
 #include <utility>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct WavefrontPixelOrder {
   enum Mode { current, plane, tile_spp, drain, drain_spp };
@@ -367,4 +367,4 @@ struct SchedulerTilePlan {
   }
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

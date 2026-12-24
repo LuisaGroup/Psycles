@@ -21,7 +21,7 @@ namespace luisa::compute {
 class Stream;
 }
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 namespace detail {
 struct PathKernelConfig;
@@ -135,4 +135,4 @@ public:
   create(const contract::IntegratorConfig &config) const;
 };
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

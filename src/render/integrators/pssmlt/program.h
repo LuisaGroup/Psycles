@@ -5,7 +5,7 @@
 #include "../../schedule/coro/subpath_program.h"
 #include "../../schedule/coro/subpath_walk.h"
 
-namespace psycles::luisa_backend::detail::pssmlt {
+namespace psycles::render::detail::pssmlt {
 
 using WalkProgram = scheduler::SubpathProgram<
     Buffer<PrimarySampleGpu>, Buffer<PssmltChainStateGpu>, Buffer<luisa::uint>,
@@ -55,4 +55,4 @@ inline void compile_walk(WalkProgram &program, PathKernelExecutorConfig executio
   }, "pssmlt_subpath", execution);
 }
 
-} // namespace psycles::luisa_backend::detail::pssmlt
+} // namespace psycles::render::detail::pssmlt

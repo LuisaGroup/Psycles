@@ -2,7 +2,7 @@
 
 #include "../../../world/scene_data.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct BackgroundPortalSample {
   Float3 direction;
@@ -39,4 +39,4 @@ public:
                Float3 direction) const noexcept;
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

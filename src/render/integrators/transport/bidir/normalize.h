@@ -2,7 +2,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 using namespace luisa::compute;
 
@@ -12,4 +12,4 @@ using namespace luisa::compute;
   return select(fallback, v * rsqrt(max(len2, 1.0e-30f)), len2 > 1.0e-20f);
 }
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

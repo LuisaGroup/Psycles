@@ -15,7 +15,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::background_sampling {
+namespace psycles::render::background_sampling {
 
 inline constexpr float pi = 3.14159265358979323846f;
 inline constexpr float two_pi = 6.28318530717958647692f;
@@ -387,4 +387,4 @@ sample(const Conditional &conditional,
     return {.direction = direction, .pdf = result_pdf};
 }
 
-} // namespace psycles::luisa_backend::background_sampling
+} // namespace psycles::render::background_sampling

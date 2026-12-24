@@ -25,7 +25,7 @@
 
 #include <psycles/platform/device_features.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 // Conservative opt-in switch for DirectStorage transport paths
 // (psycles_plans/dstorage.md section 5.3). `Off` always uses the portable
@@ -276,4 +276,4 @@ inline void upload_buffer_span_maybe_dstorage(
   stream << dst.copy_from(src);
 }
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

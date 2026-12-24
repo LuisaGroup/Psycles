@@ -4,7 +4,7 @@
 
 #include <psycles/render/spectra/spectrum.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // The shader can observe camera projection and final render extent while
 // baking. Each render session therefore owns its CDF, not the shared scene.
@@ -51,4 +51,4 @@ build_background_sampling_distribution(
     const std::shared_ptr<LuisaSceneData> &scene,
     Stream &stream, const RenderKernelParameters &parameters);
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

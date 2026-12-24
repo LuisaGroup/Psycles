@@ -9,7 +9,7 @@
 #include <luisa/dsl/sugar.h>
 #include <luisa/dsl/syntax.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using namespace luisa;
@@ -1924,4 +1924,4 @@ VtGpuBc7BlockShader compile_vt_gpu_bc7_shader(luisa::compute::Device &device) {
       make_cost_model_option(device, "vt_gpu_bc7"));
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

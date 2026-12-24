@@ -15,7 +15,7 @@
 namespace {
 using namespace luisa::compute;
 namespace abi = psycles::compiler::cycles_svm;
-namespace svm = psycles::luisa_backend::cycles_svm;
+namespace svm = psycles::render::cycles_svm;
 namespace layout = svm::detail::volume_closure_layout;
 constexpr std::array capacities{0u, 1u, 64u};
 constexpr std::array domains{abi::SHADER_TYPE_VOLUME, abi::SHADER_TYPE_SURFACE,

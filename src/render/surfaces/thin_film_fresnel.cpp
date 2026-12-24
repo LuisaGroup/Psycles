@@ -5,7 +5,7 @@
 #include <psycles/platform/fast_math.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using namespace luisa::compute;
 
@@ -528,4 +528,4 @@ Float4 thin_film_conductor_fresnel_spectral(Float thickness, Float film_ior,
           cosine_incoming, lambdas.w));
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

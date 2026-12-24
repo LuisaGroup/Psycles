@@ -15,7 +15,7 @@
 
 namespace {
 using namespace luisa::compute;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 using psycles::test_support::nee_setup_cases;
 using psycles::test_support::NeeSetupKind;
 namespace abi = psycles::compiler::cycles_svm;
@@ -90,7 +90,7 @@ bool run(const char *program, const char *backend) {
         luisa::make_float4(0.0f, 0.0f, 1.0f, input.radius);
     light.axis_scale_angle = luisa::make_float4(
         input.tfm.x.x, input.tfm.y.y, input.tfm.z.z, input.angle);
-    light.spot = psycles::luisa_backend::make_spot_light_parameters(
+    light.spot = psycles::render::make_spot_light_parameters(
         input.angle, 0.0f, input.radius, {input.tfm.x.x, 0, 0},
         {0, input.tfm.y.y, 0}, {0, 0, input.tfm.z.z});
     light.flags = input.sphere ? light_flag_sphere : 0u;

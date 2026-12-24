@@ -39,7 +39,7 @@
 #include <utility>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 [[nodiscard]] std::uint32_t material_shader_index(
@@ -1209,4 +1209,4 @@ void reset_cycles_svm_scene_runtime(CyclesSvmRuntime &runtime) noexcept {
   runtime.objects.reset();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

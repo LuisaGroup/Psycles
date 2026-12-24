@@ -28,7 +28,7 @@ namespace {
 
 namespace proposal_contract {
 
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 
 template<typename T>
 concept CarriesRadiance = requires(T value) {
@@ -676,15 +676,15 @@ constexpr std::string_view zero_emission_attribute{
 }
 
 class CapturingPathTraceSink final
-    : public psycles::luisa_backend::LuisaPathTraceSink {
+    : public psycles::render::LuisaPathTraceSink {
 
   private:
-    std::optional<psycles::luisa_backend::LuisaPathTrace>
+    std::optional<psycles::render::LuisaPathTrace>
         _trace;
 
   public:
     void write(
-        const psycles::luisa_backend::LuisaPathTrace &trace)
+        const psycles::render::LuisaPathTrace &trace)
         override {
         _trace = trace;
     }
@@ -713,8 +713,8 @@ struct DirectLightTraceOracle {
     std::string_view backend,
     std::string_view label,
     const DirectLightTraceOracle &oracle) {
-    using psycles::luisa_backend::path_trace_schema::EventSlot;
-    using psycles::luisa_backend::path_trace_schema::index;
+    using psycles::render::path_trace_schema::EventSlot;
+    using psycles::render::path_trace_schema::index;
     if (!sink.trace()) {
         std::cerr << label
                   << " path trace was not delivered on "
@@ -825,8 +825,8 @@ struct DirectLightTraceOracle {
     const CapturingPathTraceSink &sink,
     std::string_view backend,
     std::string_view label) {
-    using psycles::luisa_backend::path_trace_schema::EventSlot;
-    using psycles::luisa_backend::path_trace_schema::index;
+    using psycles::render::path_trace_schema::EventSlot;
+    using psycles::render::path_trace_schema::index;
     if (!sink.trace()) {
         std::cerr << label
                   << " path trace was not delivered on "
@@ -873,8 +873,8 @@ struct DirectLightTraceOracle {
     const CapturingPathTraceSink &sink,
     std::string_view backend,
     std::string_view label) {
-    using psycles::luisa_backend::path_trace_schema::EventSlot;
-    using psycles::luisa_backend::path_trace_schema::index;
+    using psycles::render::path_trace_schema::EventSlot;
+    using psycles::render::path_trace_schema::index;
     if (!sink.trace()) {
         std::cerr << label
                   << " path trace was not delivered on "
@@ -967,7 +967,7 @@ struct DirectLightTraceOracle {
 }
 
 [[nodiscard]] bool render_fixture(
-    psycles::luisa_backend::
+    psycles::render::
         LuisaPathTracerBackend &renderer,
     SceneSnapshot scene,
     const RenderSettings &settings,
@@ -1174,11 +1174,11 @@ int main(int argc, char **argv) {
     auto device = context.create_device(backend);
     auto trace_sink =
         std::make_shared<CapturingPathTraceSink>();
-    psycles::luisa_backend::LuisaPathTracerBackend renderer{
+    psycles::render::LuisaPathTracerBackend renderer{
         std::move(device),
         {.next_event_estimation = true,
          .path_trace =
-             psycles::luisa_backend::LuisaPathTraceRequest{
+             psycles::render::LuisaPathTraceRequest{
                  .pixel_x = 20u,
                  .pixel_y = 14u,
                  .sample = 0u,

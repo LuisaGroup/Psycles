@@ -6,7 +6,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 using namespace luisa::compute;
 
@@ -41,4 +41,4 @@ Dual3 safe_normalize_dual(const Dual3 &value) noexcept {
           .dy = value.val * inverse_dy + value.dy * inverse_length};
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

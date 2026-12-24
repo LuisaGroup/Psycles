@@ -2,7 +2,7 @@
 
 #include "direct_light.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Mesh-emitter half of Cycles' two-stage volume direct-light protocol. The
 // proposal is sampled against the full ray segment; the direction provider
@@ -38,4 +38,4 @@ std::unique_ptr<VolumeMeshLightComponent>
 make_volume_mesh_light_component(
     const PathKernelConfig &config);
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

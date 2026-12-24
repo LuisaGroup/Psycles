@@ -2,7 +2,7 @@
 
 #include "types.h"
 
-namespace psycles::luisa_backend::detail::gdpt {
+namespace psycles::render::detail::gdpt {
 
 [[nodiscard]] inline Float rc_geom_jacobian(
     Float3 x_prev_p, Float3 x_k_p, Float3 x_k_ng,
@@ -16,4 +16,4 @@ namespace psycles::luisa_backend::detail::gdpt {
   return num / den;
 }
 
-} // namespace psycles::luisa_backend::detail::gdpt
+} // namespace psycles::render::detail::gdpt

@@ -51,7 +51,7 @@ LUISA_STRUCT(psycles::compiler::cycles_svm::AttributeMap, id, offset, element,
 LUISA_STRUCT(psycles::compiler::cycles_svm::KernelCurve, shader_id, first_key,
              num_keys, type){};
 
-namespace psycles::luisa_backend::cycles_svm {
+namespace psycles::render::cycles_svm {
 
 /* Kernel feature flags copied from Cycles 5.2.1 kernel/features.h. They are
  * host/JIT specialization inputs, exactly like svm_eval_nodes'
@@ -1515,4 +1515,4 @@ void eval_nodes_assume_valid(
     std::size_t stack_size = SVM_STACK_SIZE,
     compiler::cycles_svm::NoiseUsage noise_usage = {}) noexcept;
 
-} // namespace psycles::luisa_backend::cycles_svm
+} // namespace psycles::render::cycles_svm

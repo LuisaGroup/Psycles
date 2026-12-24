@@ -9,7 +9,7 @@
 #include <span>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Page IDs index the original cell directory. Bank offsets address the
 // concatenation of the returned pages, retaining record order within each.
@@ -118,4 +118,4 @@ namespace psycles::luisa_backend::detail {
   return true;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

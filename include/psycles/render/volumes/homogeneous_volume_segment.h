@@ -12,7 +12,7 @@
 #include <psycles/render/volumes/volume_shader.h>
 #include <psycles/render/volumes/volume_scatter_probability.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 struct HomogeneousVolumeDirectInput {
     UInt requested_method;
@@ -80,9 +80,9 @@ class HomogeneousVolumeSegmentComponent {
 make_homogeneous_volume_segment_component(
     std::size_t phase_capacity = 8u);
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render
 
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::HomogeneousVolumeSegmentResult<luisa::compute::Float3>)
+    psycles::render::HomogeneousVolumeSegmentResult<luisa::compute::Float3>)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::HomogeneousVolumeSegmentResult<luisa::compute::Float4>)
+    psycles::render::HomogeneousVolumeSegmentResult<luisa::compute::Float4>)

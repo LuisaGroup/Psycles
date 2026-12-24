@@ -13,7 +13,7 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::luisa_backend;
+using namespace psycles::render;
 
 [[nodiscard]] bool approximately_equal(
     float actual,

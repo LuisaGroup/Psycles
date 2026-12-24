@@ -3,7 +3,7 @@
 #include <luisa/dsl/sugar.h>
 #include <luisa/runtime/buffer.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // This is evaluated before the normal 2D sampler converts V to image rows.
 // Translating by the integer tile origin leaves both UV derivatives intact.
@@ -48,4 +48,4 @@ namespace psycles::luisa_backend::detail {
   return binding;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

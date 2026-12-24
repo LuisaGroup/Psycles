@@ -8,7 +8,7 @@
 
 #include <span>
 
-namespace psycles::luisa_backend::cycles_svm {
+namespace psycles::render::cycles_svm {
 
 using namespace compiler::cycles_svm;
 
@@ -42,4 +42,4 @@ void BytecodeVmTranslator::translate(
                           request.noise_usage);
 }
 
-} // namespace psycles::luisa_backend::cycles_svm
+} // namespace psycles::render::cycles_svm

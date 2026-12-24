@@ -10,7 +10,7 @@
 
 #include <limits>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
@@ -597,4 +597,4 @@ CurveFrame curve_frame(const CurveRibbonComponent &basis, std::uint32_t models,
     return {.dpdu = dpdu, .normal = select(n, unit(-direction), all(n == 0.f))};
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

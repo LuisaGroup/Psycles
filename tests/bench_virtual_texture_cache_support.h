@@ -31,7 +31,7 @@
 #include <string_view>
 #include <vector>
 
-namespace psycles::luisa_backend::detail::vt_cache_bench {
+namespace psycles::render::detail::vt_cache_bench {
 
 using namespace luisa::compute;
 using psycles_bench::BenchCaseResult;
@@ -492,4 +492,4 @@ BenchCaseResult bench_clear_buffer(Device &device, Stream &stream,
   return all_ok ? 0 : 1;
 }
 
-} // namespace psycles::luisa_backend::detail::vt_cache_bench
+} // namespace psycles::render::detail::vt_cache_bench

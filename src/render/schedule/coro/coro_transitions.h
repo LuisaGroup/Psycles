@@ -9,7 +9,7 @@
 #include <luisa/dsl/coro_func.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Host-dispatch suspension helper: emits `$suspend(...)` when recording a
 // coroutine scheduler (`is_coro == true`), and compiles to a host no-op when
@@ -48,4 +48,4 @@ inline void suspend_before_closest_intersection(
   }
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

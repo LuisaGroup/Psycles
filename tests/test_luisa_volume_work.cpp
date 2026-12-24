@@ -7,7 +7,7 @@
 
 namespace {
 using namespace luisa::compute;
-using namespace psycles::luisa_backend;
+using namespace psycles::render;
 
 constexpr unsigned extinction = 1u << 0u, scattering = 1u << 1u,
                    emission = 1u << 2u, terminated = 1u << 3u,

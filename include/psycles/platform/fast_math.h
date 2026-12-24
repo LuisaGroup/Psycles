@@ -12,7 +12,7 @@
 
 #include <psycles/platform/device_features.h>
 
-namespace psycles::luisa_backend::cycles_fast_math {
+namespace psycles::render::cycles_fast_math {
 
 inline constexpr float pi = 3.14159265358979323846f;
 inline constexpr float inverse_pi = 0.31830988618379067154f;
@@ -473,4 +473,4 @@ inverse_cube_root(luisa::compute::Float value) noexcept {
     return result;
 }
 
-}// namespace psycles::luisa_backend::cycles_fast_math
+}// namespace psycles::render::cycles_fast_math

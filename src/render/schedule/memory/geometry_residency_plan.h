@@ -8,7 +8,7 @@
 #include <string_view>
 #include <tuple>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // A missing override enables the budgeted policy. Resolve it at upload,
 // where we know whether mapped geometry can actually be allocated.
@@ -353,4 +353,4 @@ template<class Image>
   };
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

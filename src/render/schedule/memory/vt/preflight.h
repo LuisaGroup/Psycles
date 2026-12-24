@@ -10,7 +10,7 @@
 #include <luisa/runtime/buffer.h>
 #include <luisa/runtime/device.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct LuisaSceneData;
 struct SessionKernelSignature;
@@ -61,4 +61,4 @@ private:
     const SafeNormalizeCallable &safe_normalize,
     const VtPreflightConfig &config) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

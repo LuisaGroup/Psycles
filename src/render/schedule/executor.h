@@ -13,7 +13,7 @@
 #include <luisa/runtime/shader.h>
 #include <luisa/runtime/stream.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct PathKernelConfig;
 class PathKernelExecutorImpl;
@@ -108,4 +108,4 @@ build_path_kernel_executor(luisa::compute::Device &device,
     const PathKernelConfig &path,
     const PathKernelExecutorConfig &config);
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

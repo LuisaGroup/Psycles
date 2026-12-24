@@ -6,7 +6,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 namespace {
 
 using namespace luisa::compute;
@@ -673,4 +673,4 @@ void node_radial_tiling(Cursor &cursor, Stack &stack) noexcept {
   };
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

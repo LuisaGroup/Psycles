@@ -470,7 +470,7 @@ struct Result {
 } // namespace triangle_oracle
 
 [[nodiscard]] bool render_scene(
-    psycles::luisa_backend::
+    psycles::render::
         LuisaPathTracerBackend &renderer,
     SceneSnapshot scene,
     const RenderSettings &settings,
@@ -489,7 +489,7 @@ struct Result {
         return false;
     }
     if (require_deferred) {
-        namespace detail = psycles::luisa_backend::detail;
+        namespace detail = psycles::render::detail;
         namespace svm = psycles::compiler::cycles_svm;
         const auto *compiled = dynamic_cast<const detail::LuisaCompiledScene *>(
             compilation.scene.get());
@@ -529,7 +529,7 @@ int main(int argc, char **argv) {
     auto device =
         context.create_device(
             backend);
-    psycles::luisa_backend::
+    psycles::render::
         LuisaPathTracerBackend renderer{
             std::move(device),
             {.next_event_estimation =

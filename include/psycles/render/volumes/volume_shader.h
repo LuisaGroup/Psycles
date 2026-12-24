@@ -4,7 +4,7 @@
 #include <psycles/render/volumes/volume_phase_set.h>
 #include <psycles/render/volumes/volume_stack.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 // Host-stage boundary between ShaderData/SVM and volume transport. A missing
 // phase destination does not disable closure allocation: sigma_s still comes
@@ -17,4 +17,4 @@ public:
         VolumePhaseSet *phases = nullptr) const noexcept = 0;
 };
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

@@ -9,7 +9,7 @@
 
 #include "reconnection.h"
 
-namespace psycles::luisa_backend::detail::gdpt {
+namespace psycles::render::detail::gdpt {
 
 using luisa::compute::isinf;
 using luisa::compute::isnan;
@@ -1083,4 +1083,4 @@ using GdptCpuMegaShader = Shader1D<
   return scene->device.compile(k, opt);
 }
 
-} // namespace psycles::luisa_backend::detail::gdpt
+} // namespace psycles::render::detail::gdpt

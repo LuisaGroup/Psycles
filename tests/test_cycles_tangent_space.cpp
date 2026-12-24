@@ -9,13 +9,13 @@
 
 namespace {
 
-using psycles::luisa_backend::detail::AttributeUpload;
-using psycles::luisa_backend::detail::GeometryUpload;
-using psycles::luisa_backend::detail::UvTangentLayerUpload;
-using psycles::luisa_backend::detail::attribute_domain_corner;
-using psycles::luisa_backend::detail::geometry_uv_corner;
-using psycles::luisa_backend::detail::initialize_cycles_undisplaced_tangent_space;
-using psycles::luisa_backend::detail::recompute_cycles_tangent_space;
+using psycles::render::detail::AttributeUpload;
+using psycles::render::detail::GeometryUpload;
+using psycles::render::detail::UvTangentLayerUpload;
+using psycles::render::detail::attribute_domain_corner;
+using psycles::render::detail::geometry_uv_corner;
+using psycles::render::detail::initialize_cycles_undisplaced_tangent_space;
+using psycles::render::detail::recompute_cycles_tangent_space;
 
 void require(bool condition, std::string_view message) {
     if (!condition) {
@@ -134,7 +134,7 @@ void test_current_and_original_frames_are_distinct() {
 
 void test_uv_only_named_tangent_upload() {
     using namespace psycles::contract;
-    using namespace psycles::luisa_backend::detail;
+    using namespace psycles::render::detail;
     namespace abi = psycles::compiler::cycles_svm;
 
     constexpr GeometryId geometry_id{4u};

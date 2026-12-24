@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct MeshDisplacementSceneBuildResult {
     std::vector<std::uint32_t> displaced_geometry_indices;
@@ -34,4 +34,4 @@ public:
         std::vector<GeometryUpload> &uploads) const;
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

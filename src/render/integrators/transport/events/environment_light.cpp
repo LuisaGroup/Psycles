@@ -8,7 +8,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class PathEnvironmentLightComponent final
@@ -325,4 +325,4 @@ make_environment_light_component() {
         PathEnvironmentLightComponent>();
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

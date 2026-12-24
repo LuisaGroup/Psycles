@@ -6,7 +6,7 @@
 
 #include "bsdf.h"
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 // The caller owns allocation and visibility. Both graph languages use
 // the same lookup, invalidation, weight and flag transitions.
@@ -52,4 +52,4 @@ bsdf_ashikhmin_velvet_sample(
     luisa::compute::Expr<luisa::float3> wi,
     luisa::compute::Expr<luisa::float2> random) noexcept;
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

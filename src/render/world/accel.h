@@ -7,7 +7,7 @@
 #include <utility>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Per-buffer limit, independent of total heap capacity. Global instance and
 // Cycles object indices remain stable when their device storage is split.
@@ -131,4 +131,4 @@ public:
     instance_transform(luisa::compute::Expr<luisa::uint> index) const noexcept;
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

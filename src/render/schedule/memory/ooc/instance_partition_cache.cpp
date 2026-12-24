@@ -1,6 +1,6 @@
 #include "instance_partition_impl.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 std::string OocInstancePartitionStats::stats_json() const {
   std::ostringstream os;
@@ -350,4 +350,4 @@ bool OocInstancePartitionCache::has_caustics_receiver_templates(
 }
 
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

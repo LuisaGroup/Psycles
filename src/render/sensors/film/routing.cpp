@@ -5,7 +5,7 @@
 #include <array>
 #include <optional>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 // Cycles film_write_{direct_light,emission_or_background_pass}: select a
@@ -92,4 +92,4 @@ void atomic_accumulate_scattered_light_passes(
   });
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

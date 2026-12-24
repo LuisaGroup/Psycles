@@ -19,7 +19,7 @@
 #include <luisa/dsl/sugar.h>
 #include <luisa/luisa-compute.h>
 
-namespace psycles::luisa_backend::cycles_spectrum {
+namespace psycles::render::cycles_spectrum {
 
 inline constexpr std::uint32_t spectral_wavelength_count = 4u;
 inline constexpr float spectral_lambda_min = 360.0f;
@@ -290,4 +290,4 @@ struct Xyz3DecodedU {
       v.x, secondary_terminated);
 }
 
-} // namespace psycles::luisa_backend::cycles_spectrum
+} // namespace psycles::render::cycles_spectrum

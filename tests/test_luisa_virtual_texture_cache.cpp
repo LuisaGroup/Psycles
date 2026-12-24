@@ -1497,7 +1497,7 @@ void test_tiered_host_cache(Device &device, Stream &stream) {
 
 int main(int argc, char **argv) {
   using namespace vt_cache_test;
-  if (const int rc = psycles::luisa_backend::detail::vt_cache_bench::run_if_requested(argc, argv); rc >= 0) { return rc; }
+  if (const int rc = psycles::render::detail::vt_cache_bench::run_if_requested(argc, argv); rc >= 0) { return rc; }
   try {
     if (argc > 2 && std::string_view{argv[2]} == "bench_disk") {
       run_disk_layout_microbench(argc > 3 ? std::string_view{argv[3]} : "");
@@ -1537,7 +1537,7 @@ int main(int argc, char **argv) {
       return EXIT_SUCCESS;
     }
     if (filter == "large_clear") {
-      namespace clear = psycles::luisa_backend::detail::vt_clear;
+      namespace clear = psycles::render::detail::vt_clear;
       auto shader = clear::compile(device);
       constexpr auto limit = clear::clear_block_size * clear::clear_max_groups;
       constexpr auto size = limit + 1027u;

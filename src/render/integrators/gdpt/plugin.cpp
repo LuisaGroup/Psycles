@@ -20,7 +20,7 @@
 #include <cmath>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using namespace bidir;
@@ -1611,4 +1611,4 @@ std::shared_ptr<const IntegratorPlugin> make_gdpt_integrator_plugin() noexcept {
   return std::make_shared<RunnerPlugin<GdptRunner>>();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

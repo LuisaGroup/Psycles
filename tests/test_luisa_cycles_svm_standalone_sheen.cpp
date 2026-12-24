@@ -18,7 +18,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::cycles_svm;
-namespace device_svm = psycles::luisa_backend::cycles_svm;
+namespace device_svm = psycles::render::cycles_svm;
 
 /* Compact surface images copied word-for-word from the final global buffers
  * of unmodified Cycles 5.2.1 standalone Sheen probes. Only the four-word
@@ -198,7 +198,7 @@ template<std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
   const auto table_values =
-      psycles::luisa_backend::detail::make_cycles_bsdf_table_values(
+      psycles::render::detail::make_cycles_bsdf_table_values(
           psycles::contract::ShaderColorSpace{});
 
   auto low_microfiber = microfiber_words;

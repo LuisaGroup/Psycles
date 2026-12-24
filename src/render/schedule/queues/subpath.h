@@ -4,7 +4,7 @@
 
 #include <cstdint>
 
-namespace psycles::luisa_backend::detail::scheduler {
+namespace psycles::render::detail::scheduler {
 
 // Explicit walks use two index queues and one dense intersection record
 // per active lane. Coro and scalar walks keep these in the local frame.
@@ -24,4 +24,4 @@ void visit_subpath_queues(Queues &queues, std::uint32_t lanes, Request request) 
   request(queues.trace_hits, lanes);
 }
 
-} // namespace psycles::luisa_backend::detail::scheduler
+} // namespace psycles::render::detail::scheduler

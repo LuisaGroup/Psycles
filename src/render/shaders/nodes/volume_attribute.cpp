@@ -9,7 +9,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_svm {
+namespace psycles::render::cycles_svm {
 namespace {
 
 using namespace luisa::compute;
@@ -156,4 +156,4 @@ Float4 primitive_volume_attribute_float4(
       kernel_globals, shader_data, descriptor, stochastic);
 }
 
-} // namespace psycles::luisa_backend::cycles_svm
+} // namespace psycles::render::cycles_svm

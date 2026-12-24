@@ -9,7 +9,7 @@
 #include <cstdint>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 constexpr auto safe_distance = 1.0e-20f;
@@ -726,4 +726,4 @@ LightTreeCallables make_light_tree_callables(
         .triangle_emitter = make_triangle_emitter_callable(scene)};
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

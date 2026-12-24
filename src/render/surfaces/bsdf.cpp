@@ -25,10 +25,10 @@
 #include "measured_closure.h"
 #include "scattering_closure.h"
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 using namespace luisa::compute;
-namespace closure_type = ::psycles::luisa_backend::cycles_closure;
+namespace closure_type = ::psycles::render::cycles_closure;
 
 namespace {
 
@@ -1346,4 +1346,4 @@ BsdfSpectralEvaluation bsdf_eval_spectral(
   return result;
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

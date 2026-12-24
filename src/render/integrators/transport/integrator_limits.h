@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <limits>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Cycles' scene integrator sockets count global-illumination bounces after
 // the first (direct-light) bounce. Device path state instead counts every
@@ -60,4 +60,4 @@ cycles_kernel_bounce_limits(CyclesSceneBounceLimits scene,
           .transparent_maximum = scene.transparent_maximum};
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

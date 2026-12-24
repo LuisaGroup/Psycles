@@ -23,7 +23,7 @@
 #include <utility>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 [[nodiscard]] compiler::cycles_svm::PackedTransform
@@ -729,4 +729,4 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
     return structural_fallback();
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

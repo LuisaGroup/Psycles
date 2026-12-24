@@ -2,7 +2,7 @@
 
 #include <psycles/render/sensors/film/light.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 LightTransportCallables
 make_light_transport_callables(contract::DirectLightSampling mode) noexcept {
@@ -79,4 +79,4 @@ make_light_transport_callables(contract::DirectLightSampling mode) noexcept {
         std::move(light_component_ratio)};
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

@@ -8,7 +8,7 @@
 #include <limits>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 void initialize_caustics_shader_masks(LuisaSceneData &data) {
     if (data.cycles_svm && data.cycles_svm->objects) {
@@ -196,4 +196,4 @@ void upload_caustics_caster_buffers(SceneUploadBuildState &state) {
     }
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

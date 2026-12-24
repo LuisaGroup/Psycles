@@ -2,7 +2,7 @@
 
 #include "../context/evaluation.h"
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 void node_osl_script(Cursor &cursor, Stack &stack,
                      const KernelGlobals &kernel_globals,
@@ -13,4 +13,4 @@ void node_osl_script(Cursor &cursor, Stack &stack,
                      std::uint32_t node_feature_mask,
                      const EvaluationTransition &transition) noexcept;
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

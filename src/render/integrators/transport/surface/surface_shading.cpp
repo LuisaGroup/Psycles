@@ -13,7 +13,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class SurfaceShadingStageImpl final : public SurfaceShadingStage {
@@ -562,4 +562,4 @@ make_surface_shading_stage(SurfaceShadingStageOptions options) {
     return std::make_unique<SurfaceShadingStageImpl>(std::move(options));
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

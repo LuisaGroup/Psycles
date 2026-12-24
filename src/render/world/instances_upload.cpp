@@ -18,7 +18,7 @@
 #include <string_view>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 namespace {
 
@@ -674,4 +674,4 @@ bool upload_scene_instances(SceneUploadBuildState &state,
     return true;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

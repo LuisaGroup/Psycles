@@ -7,7 +7,7 @@
 
 #include <psycles/render/volumes/volume_phase_set.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using namespace luisa::compute;
 
@@ -113,4 +113,4 @@ void CausticPhotonMap::gather_volume(PathSampleContext &sample, Float3 position,
     };
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

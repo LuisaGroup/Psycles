@@ -6,7 +6,7 @@
 
 #include <psycles/render/lights/analytic_light_sampling.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 struct VolumePointLightSampleInput {
     luisa::compute::Float3 reference;
@@ -53,4 +53,4 @@ class VolumeAnalyticLightSampling {
             &input) const noexcept;
 };
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

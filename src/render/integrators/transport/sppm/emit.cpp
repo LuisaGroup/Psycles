@@ -24,7 +24,7 @@
 #include <psycles/platform/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
@@ -1670,4 +1670,4 @@ void CausticPhotonMap::compile_emitter(
     _emit = _scene->device.compile(emitter, options.shader_option);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

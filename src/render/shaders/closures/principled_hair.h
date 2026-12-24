@@ -2,7 +2,7 @@
 
 #include "../context/evaluation.h"
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 [[nodiscard]] luisa::compute::Float3
 bsdf_principled_hair_sigma_from_reflectance(
@@ -25,4 +25,4 @@ void node_principled_hair(
     luisa::compute::Expr<float> mix_weight, ShaderData &shader_data,
     const PathState &path_state) noexcept;
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

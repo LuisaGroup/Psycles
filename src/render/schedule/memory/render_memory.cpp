@@ -3,7 +3,7 @@
 #include <psycles/render/integrators/integrator.h>
 #include <psycles/render/schedule/renderer.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 bool uses_wavefront_frames(const RenderMemoryRequest &request) {
   const auto scheduler = request.scheduler;
@@ -35,4 +35,4 @@ core::RenderMemoryPlan plan_integrator_memory(const RenderMemoryRequest &request
   return {};
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

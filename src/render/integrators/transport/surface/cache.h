@@ -4,7 +4,7 @@
 
 #include <memory>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct PathSampleContext;
 struct SurfaceGeometryContext;
@@ -27,4 +27,4 @@ public:
   [[nodiscard]] virtual std::unique_ptr<SurfaceCachePath> begin_path() const = 0;
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

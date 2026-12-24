@@ -5,7 +5,7 @@
 #include <optional>
 #include <string_view>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 void CurveRibbonProbe::add(Field field, luisa::compute::Expr<luisa::uint> amount) const noexcept {
     const auto base = domain * domain_words + field * field_words;
@@ -411,4 +411,4 @@ make_curve_ribbon_component() {
     return std::make_shared<CyclesCurveRibbonComponent>();
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

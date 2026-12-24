@@ -16,13 +16,13 @@ using psycles::contract::LightId;
 using psycles::contract::MaterialId;
 using psycles::contract::SceneSnapshot;
 using psycles::contract::TriangleMeshDesc;
-using psycles::luisa_backend::detail::build_cycles_instance_intersection_plan;
-using psycles::luisa_backend::detail::build_scene_material_reachability;
-using psycles::luisa_backend::detail::collect_cycles_svm_shader_materials;
-using psycles::luisa_backend::detail::collect_reachable_surface_materials;
-using psycles::luisa_backend::detail::
+using psycles::render::detail::build_cycles_instance_intersection_plan;
+using psycles::render::detail::build_scene_material_reachability;
+using psycles::render::detail::collect_cycles_svm_shader_materials;
+using psycles::render::detail::collect_reachable_surface_materials;
+using psycles::render::detail::
     collect_triangle_instances_with_surface_materials;
-using psycles::luisa_backend::detail::SubsurfaceSceneComponent;
+using psycles::render::detail::SubsurfaceSceneComponent;
 
 void require(bool condition, std::string_view message) {
   if (!condition) {

@@ -3,7 +3,7 @@
 #include "../transport/bidir/traversal.h"
 #include "path.h"
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 // 2x2 matrix stored row-major as float4(m00, m01, m10, m11).
 [[nodiscard]] inline Float4 mf_mat_mul(Float4 a, Float4 b) noexcept {
@@ -638,4 +638,4 @@ inline void mf_walk(
   return Q;
 }
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

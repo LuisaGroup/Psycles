@@ -4,8 +4,8 @@
 
 namespace psycles::test_support::surface_emission {
 using namespace luisa::compute;
-using namespace psycles::luisa_backend;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render;
+using namespace psycles::render::detail;
 
 template <typename Function> Function unbound() {
   return Function{

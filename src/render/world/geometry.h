@@ -10,7 +10,7 @@
 #include <span>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 enum class CyclesPrimitiveIntervalError : std::uint8_t {
     none,
@@ -126,4 +126,4 @@ build_cycles_instance_intersection_plan(
 [[nodiscard]] Mat4f cycles_inverse_transform(
     const Mat4f &transform) noexcept;
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

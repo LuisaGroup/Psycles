@@ -7,7 +7,7 @@
 
 #include <chrono>
 
-namespace psycles::luisa_backend::detail::nrc {
+namespace psycles::render::detail::nrc {
 
 struct OnlineCache::Impl {
   Device &device;
@@ -150,4 +150,4 @@ void OnlineCache::resolve(Stream &stream, const PrefixBindings &prefix,
   state.pending = false;
 }
 
-} // namespace psycles::luisa_backend::detail::nrc
+} // namespace psycles::render::detail::nrc

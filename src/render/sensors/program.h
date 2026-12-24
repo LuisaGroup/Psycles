@@ -3,7 +3,7 @@
 #include <psycles/render/lenses/lens.h>
 #include <psycles/render/sensors/sensor.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Store the resolved instances, never just the display names. Replacing a
 // factory produces a distinct JIT key without invalidating recorded sessions.
@@ -22,4 +22,4 @@ struct CameraProgram {
 
 [[nodiscard]] CameraProgram bind_camera(const contract::CameraDesc &camera, bool piecewise);
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

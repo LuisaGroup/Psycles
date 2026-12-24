@@ -4,7 +4,7 @@
 
 #include <psycles/platform/device_execution.h>
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 Var<WfTraceHitGpu> intersect_closest_task(
     const std::shared_ptr<LuisaSceneData> &sc,
@@ -165,4 +165,4 @@ void BidirWavefrontTracer::trace_shadow(Stream &stream,
                 .dispatch(max_dispatch);
 }
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

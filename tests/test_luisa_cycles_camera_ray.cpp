@@ -17,10 +17,10 @@
 
 namespace {
 using namespace luisa::compute;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 using namespace psycles::test_support;
 
-namespace backend = psycles::luisa_backend;
+namespace backend = psycles::render;
 
 class TestSensor final : public backend::SensorPlugin {
 public:
@@ -194,7 +194,7 @@ bool run(const char *program, const char *backend_name) {
       const auto normal = make_float3(0.0f, 0.0f, 1.0f);
       const auto zero = make_float3(0.0f);
       const auto identity = make_float4x4(1.0f);
-      psycles::luisa_backend::cycles_svm::ShaderData sd{
+      psycles::render::cycles_svm::ShaderData sd{
           ray.ray->origin(), normal, normal, -ray.ray->direction(),
           1u, 0u, 0u, 0u, 0u, 0.0f, 0.0f, 0u,
           0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
@@ -202,7 +202,7 @@ bool run(const char *program, const char *backend_name) {
       sd.object = 0u;
       out.write(3u, make_float4(kg.camera_world_to_ndc(
           sd, ray.ray->origin() + 2.0f * ray.ray->direction()), 0.0f));
-      sd.object = psycles::luisa_backend::cycles_svm::object_none;
+      sd.object = psycles::render::cycles_svm::object_none;
       out.write(4u, make_float4(kg.camera_world_to_ndc(sd, ray.ray->direction()), 0.0f));
     };
     auto module = xir::ast_to_xir_translate(kernel.function()->function(), {});

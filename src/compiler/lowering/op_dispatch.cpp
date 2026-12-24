@@ -7,7 +7,7 @@
 
 #include <luisa/dsl/syntax.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 using namespace compiler::cycles_svm;
 
@@ -536,4 +536,4 @@ void dispatch_svm_node_op(const SvmNodeDispatchContext &ctx) noexcept {
   }
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

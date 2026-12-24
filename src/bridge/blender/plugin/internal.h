@@ -64,7 +64,7 @@ public:
 
 struct EngineImpl {
     std::unique_ptr<luisa::compute::Context> context;
-    std::unique_ptr<psycles::luisa_backend::LuisaPathTracerBackend> renderer;
+    std::unique_ptr<psycles::render::LuisaPathTracerBackend> renderer;
     std::string backend_name;
 };
 

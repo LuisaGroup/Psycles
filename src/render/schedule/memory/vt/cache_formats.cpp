@@ -10,7 +10,7 @@
 
 #include <luisa/core/basic_types.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 inline constexpr std::array<std::uint8_t, 16u> kBc7ZeroBlock{
@@ -671,4 +671,4 @@ void vt_pack_tile_formatted(
   }
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

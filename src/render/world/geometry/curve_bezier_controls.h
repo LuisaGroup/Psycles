@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // A cardinal segment has endpoint derivatives (end - before) / 2 and
 // (after - begin) / 2. Solve for its two exterior controls from the cubic
@@ -33,4 +33,4 @@ void bezier_to_cardinal(std::vector<T> &values) noexcept {
   }
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

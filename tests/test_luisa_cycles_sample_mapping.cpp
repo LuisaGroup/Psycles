@@ -15,7 +15,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace sample_mapping =
-    psycles::luisa_backend::cycles_sample_mapping;
+    psycles::render::cycles_sample_mapping;
 
 struct SampleCase {
     luisa::float3 normal;

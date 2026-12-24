@@ -7,7 +7,7 @@
 
 #include <memory>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 class ShadowIntersectionBatchStorage;
 
@@ -22,9 +22,9 @@ struct ScenePrimitiveIdentity {
           Expr<std::uint32_t> candidate_primitive) const noexcept;
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Emits one generic RayQuery for every scene surface. Candidate callbacks map
 // hardware triangles and procedural Cycles ribbons into their shared
@@ -121,4 +121,4 @@ public:
 [[nodiscard]] std::shared_ptr<const SceneTraversalComponent>
 make_scene_traversal_component(SceneTraversalStagePlan plan);
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

@@ -14,8 +14,8 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::luisa_backend;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render;
+using namespace psycles::render::detail;
 
 inline constexpr std::size_t record_count = 18u;
 

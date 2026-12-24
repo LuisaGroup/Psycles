@@ -10,7 +10,7 @@
 
 #include <psycles/render/volumes/volume_shader.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 // Host-stage source of original closure coefficients at a candidate point.
 // Production implementations evaluate the active VolumeStack at `distance`;
@@ -41,4 +41,4 @@ make_stacked_heterogeneous_volume_collision_provider(
     Float3 ray_origin,
     Float3 ray_direction, bool has_extinction_bounds = false);
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

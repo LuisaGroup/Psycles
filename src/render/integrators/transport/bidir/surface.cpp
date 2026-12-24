@@ -14,7 +14,7 @@
 
 #include <algorithm>
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 namespace svm = cycles_svm;
 namespace svm_detail = svm::detail;
@@ -510,4 +510,4 @@ Var<BidirDiffGeom> bidir_build_diff_geom(
   return g;
 }
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

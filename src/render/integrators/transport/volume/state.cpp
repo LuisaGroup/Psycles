@@ -4,7 +4,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class PathVolumeStateComponentImpl final
@@ -120,4 +120,4 @@ make_path_volume_state_component() {
         make_camera_volume_stack_component());
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

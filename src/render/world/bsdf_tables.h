@@ -4,7 +4,7 @@
 
 #include <luisa/core/stl/vector.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Builds the exact, versioned Cycles lookup-table buffer in device ABI order.
 // Keeping payload ownership here prevents scene orchestration from depending
@@ -12,4 +12,4 @@ namespace psycles::luisa_backend::detail {
 [[nodiscard]] luisa::vector<float> make_cycles_bsdf_table_values(
     const contract::ShaderColorSpace &color_space);
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

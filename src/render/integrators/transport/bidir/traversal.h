@@ -2,7 +2,7 @@
 
 #include "common.h"
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 // Test one shadow segment after the estimator has chosen its origin, direction
 // and extent. Suppress the source primitive and the optional target. A target
@@ -34,4 +34,4 @@ namespace psycles::luisa_backend::detail::bidir {
     Float3 p1, Float3 ng1, UInt inst1, UInt prim1,
     Bool is_infinite_p1) noexcept;
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

@@ -14,7 +14,7 @@
 #include <string_view>
 #include <vector>
 
-namespace psycles::luisa_backend::detail::density_bounds {
+namespace psycles::render::detail::density_bounds {
 
 namespace nt = compiler::node_type;
 using contract::ShaderGraph;
@@ -275,4 +275,4 @@ inline std::vector<float> majorants(const contract::TriangleMeshDesc &geometry,
     }
     return result;
 }
-} // namespace psycles::luisa_backend::detail::density_bounds
+} // namespace psycles::render::detail::density_bounds

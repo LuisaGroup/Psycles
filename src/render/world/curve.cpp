@@ -18,7 +18,7 @@
 #include <limits>
 #include <optional>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 enum class CurveBounds { control, bezier, guarded };
@@ -613,4 +613,4 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
   return result;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

@@ -10,7 +10,7 @@
 
 #include <limits>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 using namespace luisa::compute;
 namespace abi = compiler::cycles_svm;
 
@@ -80,4 +80,4 @@ UInt integrate_surface_ray_portal(const KernelGlobals &kg, const ShaderData &sd,
   return label;
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

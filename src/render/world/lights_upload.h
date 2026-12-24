@@ -2,10 +2,10 @@
 
 #include "upload_internal.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 [[nodiscard]] bool upload_scene_lights(
     SceneUploadBuildState &state,
     const contract::SceneSnapshot &snapshot);
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

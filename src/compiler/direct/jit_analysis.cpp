@@ -5,7 +5,7 @@
 
 #include <luisa/core/logging.h>
 
-namespace psycles::luisa_backend::cycles_svm {
+namespace psycles::render::cycles_svm {
 namespace translator_internal {
 
 using namespace compiler::cycles_svm;
@@ -274,4 +274,4 @@ SvmBackendStrategy resolve_svm_backend_strategy(
 }
 
 
-} // namespace psycles::luisa_backend::cycles_svm
+} // namespace psycles::render::cycles_svm

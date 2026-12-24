@@ -9,7 +9,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 struct VolumeLightIntervalResult {
     VolumeDirectSampleInterval interval;
@@ -73,4 +73,4 @@ class VolumeLightInterval {
         const VolumeTriangleIntervalInput &input) const noexcept;
 };
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

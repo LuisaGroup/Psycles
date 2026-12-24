@@ -40,7 +40,7 @@ namespace luisa::compute {
 template <typename T> class Coroutine;
 }// namespace luisa::compute
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 class CausticsTaskSink;
 class SurfaceCache;
@@ -359,4 +359,4 @@ enum class PathFilmAccumulation : std::uint8_t {
     return config.tuning.simd_sample_parallel;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

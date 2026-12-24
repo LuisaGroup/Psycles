@@ -11,7 +11,7 @@
 #include <luisa/dsl/builtin.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
@@ -1917,4 +1917,4 @@ Float4 DirectPtexStore::sample_ptex_dynamic(
       image_texture_id, face_id, uv, duv_dx, duv_dy, lod_out);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

@@ -12,7 +12,7 @@
 
 #include <luisa/coro/schedulers/wavefront_extension.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct VtProfileBatchRecord {
   std::uint64_t batch_id{0ull};
@@ -299,4 +299,4 @@ public:
   }
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

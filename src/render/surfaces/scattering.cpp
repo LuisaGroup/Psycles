@@ -11,7 +11,7 @@
 #include <psycles/render/surfaces/fiber.h>
 #include <vector>
 
-namespace psycles::luisa_backend::cycles_svm {
+namespace psycles::render::cycles_svm {
 using namespace luisa::compute;
 namespace tag=cycles_closure;
 
@@ -565,4 +565,4 @@ void scattering_eval_spectral(BsdfSpectralEvaluation &result,const KernelGlobals
     });
 }
 } // namespace detail
-} // namespace psycles::luisa_backend::cycles_svm
+} // namespace psycles::render::cycles_svm

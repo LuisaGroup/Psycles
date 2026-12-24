@@ -9,7 +9,7 @@
 
 #include <luisa/coro/schedulers/wavefront_extension.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Resolves the Cycles shader identity (or the topology tag for the legacy
 // diagnostic evaluator) at the traversal-to-surface boundary. This is
@@ -62,4 +62,4 @@ make_surface_sort_handler(
     const luisa::compute::coro::WavefrontCoroExtensionStage &)>
 make_surface_sort_handler_factory() noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

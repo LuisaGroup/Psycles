@@ -5,7 +5,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 namespace sampling = analytic_light_sampling;
@@ -174,4 +174,4 @@ BackgroundPortalPdf BackgroundPortalSampling::evaluate_pdf(
   return {.pdf = result.pdf, .possible = result.possible_count > 0u};
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

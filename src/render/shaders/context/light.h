@@ -5,7 +5,7 @@
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/render/spectra/spectrum.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // ShaderData lives only inside SHADE_LIGHT_NEE. Exposing this host/JIT result
 // lets the Cycles oracle regression inspect the complete setup, independently
@@ -45,4 +45,4 @@ make_cycles_svm_light_emission_component(
     CameraProjection camera_projection, bool reflective_caustics,
     bool refractive_caustics) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

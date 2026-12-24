@@ -7,7 +7,7 @@
 #include <psycles/render/volumes/heterogeneous_volume_candidate.h>
 #include <psycles/render/volumes/heterogeneous_volume_collision.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 struct HeterogeneousVolumeTransmittanceResult {
     Float3 transmittance;
@@ -57,11 +57,11 @@ class HeterogeneousVolumeTransmittance final {
         UInt rng_offset) const noexcept;
 };
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render
 
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::
+    psycles::render::
         HeterogeneousVolumeTransmittanceResult)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::
+    psycles::render::
         HeterogeneousVolumeTransmittanceResultSpectral)

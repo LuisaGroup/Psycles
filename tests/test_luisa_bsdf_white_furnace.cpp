@@ -26,7 +26,7 @@
 namespace {
 
 using namespace luisa::compute;
-namespace b = psycles::luisa_backend;
+namespace b = psycles::render;
 namespace c = psycles::contract;
 namespace nt = psycles::compiler::node_type;
 

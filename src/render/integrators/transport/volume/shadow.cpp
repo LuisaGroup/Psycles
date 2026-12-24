@@ -22,7 +22,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class VolumeShadowComponentImpl final
@@ -502,4 +502,4 @@ make_volume_shadow_component(
         config);
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

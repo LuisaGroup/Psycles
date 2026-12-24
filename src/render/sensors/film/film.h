@@ -3,7 +3,7 @@
 #include "light_pass.h"
 #include "../../schedule/builder.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Scoped host-stage default for OPT-10 wavefront atomic film warp aggregation
 // (0 = off, 1 = all_equal, 2 = all_equal + active-lane pair merge). Explicit
@@ -46,4 +46,4 @@ void atomic_accumulate_radiance(
     const Float3 &contribution,
     Bool primary_volume_scatter_override = false) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

@@ -21,7 +21,7 @@
 #include <string_view>
 #endif
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // The OS budget and usage exposed by DXGI belong to the calling process.
 // A one-shot query at a scene allocation fence complements them with the
@@ -68,4 +68,4 @@ std::optional<std::uint64_t> query_adapter_dedicated_usage(std::uint64_t luid) n
 #endif
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

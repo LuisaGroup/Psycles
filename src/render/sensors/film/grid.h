@@ -9,7 +9,7 @@
 #include <cstdint>
 #include <functional>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct FilmTile {
   contract::PixelWindow work;   // Includes any guiding halo.
@@ -71,4 +71,4 @@ struct FrameResidency {
   std::function<std::uint64_t(std::uint64_t)> film_bytes;
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

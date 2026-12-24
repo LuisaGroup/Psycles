@@ -2,7 +2,7 @@
 
 #include <psycles/render/schedule/memory/render_memory.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 class CustomIntegratorRunner;
 
 namespace detail {
@@ -14,4 +14,4 @@ namespace detail {
     const RenderMemoryRequest &request, const CustomIntegratorRunner *live = nullptr);
 
 } // namespace detail
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

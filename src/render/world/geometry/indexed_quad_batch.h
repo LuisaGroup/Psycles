@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Admit only independently evaluable jobs. Leave half the live
 // host allowance for existing pages, heap growth and allocation transients.
@@ -24,4 +24,4 @@ template<class Estimate>
     return std::max<std::size_t>(1u, n);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

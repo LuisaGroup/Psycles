@@ -2,7 +2,7 @@
 
 #include "film.h"
 
-namespace psycles::luisa_backend::detail::nrc {
+namespace psycles::render::detail::nrc {
 
 // Two host-selected ways to finish a prefix. A path without a cache writes
 // directly to film and has no model, optimizer, query or scratch allocation.
@@ -70,4 +70,4 @@ struct CachedPrefix {
   }
 };
 
-} // namespace psycles::luisa_backend::detail::nrc
+} // namespace psycles::render::detail::nrc

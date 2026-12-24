@@ -5,7 +5,7 @@
 
 #include <cstdint>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 [[nodiscard]] inline luisa::compute::UInt vt_mip_extent_dsl(
     luisa::compute::Expr<luisa::uint> base_extent,
@@ -286,4 +286,4 @@ struct VtMipPageCoords {
   return res;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

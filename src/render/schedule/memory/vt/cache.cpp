@@ -45,7 +45,7 @@
 #include <PtexUtils.h>
 #endif
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using namespace luisa::compute;
 
@@ -900,4 +900,4 @@ void VirtualTextureCache::dispatch_wavefront_collect(
 }
 
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

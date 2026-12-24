@@ -2,7 +2,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 using namespace luisa::compute;
 
@@ -102,4 +102,4 @@ Float3 HomogeneousVolumeScatterProbability::evaluate(
         attenuation_only);
 }
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

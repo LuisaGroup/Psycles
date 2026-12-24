@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using namespace bidir;
@@ -357,4 +357,4 @@ std::shared_ptr<const IntegratorPlugin> make_pssmlt_integrator_plugin() noexcept
   return std::make_shared<mlt::Plugin<PssmltRunner, pssmlt::Storage>>();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

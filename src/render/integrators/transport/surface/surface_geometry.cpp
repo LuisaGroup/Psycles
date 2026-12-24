@@ -9,7 +9,7 @@
 #include <tuple>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class SurfaceGeometryStageImpl final : public SurfaceGeometryStage {
@@ -434,4 +434,4 @@ std::unique_ptr<SurfaceGeometryStage> make_surface_geometry_stage(
   return std::make_unique<SurfaceGeometryStageImpl>(plan);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

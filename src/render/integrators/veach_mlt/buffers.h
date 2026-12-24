@@ -7,7 +7,7 @@
 #include <psycles/platform/device_execution.h>
 #include <psycles/render/schedule/memory/render_memory.h>
 
-namespace psycles::luisa_backend::detail::veach_mlt {
+namespace psycles::render::detail::veach_mlt {
 
 using namespace bidir;
 
@@ -105,4 +105,4 @@ private:
   }
 };
 
-} // namespace psycles::luisa_backend::detail::veach_mlt
+} // namespace psycles::render::detail::veach_mlt

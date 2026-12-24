@@ -14,7 +14,7 @@
 namespace {
 using namespace luisa::compute;
 namespace f = psycles::test_support::holdout_state;
-namespace svm = psycles::luisa_backend::cycles_svm;
+namespace svm = psycles::render::cycles_svm;
 namespace native = svm::detail;
 namespace abi = psycles::compiler::cycles_svm;
 constexpr auto count = unsigned(f::inputs.size());

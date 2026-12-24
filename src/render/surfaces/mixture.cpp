@@ -8,10 +8,10 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 using namespace luisa::compute;
-namespace closure = ::psycles::luisa_backend::cycles_closure;
+namespace closure = ::psycles::render::cycles_closure;
 
 // Use the same eligibility for the random interval and every MIS
 // denominator. A photon walk through an interface discards diffuse/bssrdf
@@ -611,4 +611,4 @@ BsdfPdfPair surface_shader_bsdf_atom_pair(
           .reverse = mass(reverse, reverse_index, forward.wi, adjoint_importance)};
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

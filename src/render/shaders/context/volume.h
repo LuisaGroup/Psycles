@@ -12,7 +12,7 @@
 #include <psycles/render/volumes/volume_shader.h>
 #include <psycles/render/volumes/volume_majorant_prepass.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct VolumeScratchSizes {
   std::uint32_t closures{cycles_svm::maximum_closure_capacity};
@@ -90,4 +90,4 @@ public:
     const VolumeStackEntry &entry, const VolumeMajorantGrid &grid,
     UInt cell_index, bool grid_in_object_space = false) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

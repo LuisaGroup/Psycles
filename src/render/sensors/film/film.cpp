@@ -6,7 +6,7 @@
 #include <string_view>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 namespace {
 
@@ -752,4 +752,4 @@ void PathKernelInvocation::write_film() noexcept {
     sample_count.write(pixel, completed);
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

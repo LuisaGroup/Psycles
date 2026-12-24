@@ -14,7 +14,7 @@
 #include <luisa/dsl/local.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 inline constexpr std::uint32_t invalid_volume_identity =
     ~std::uint32_t{0u};
@@ -191,4 +191,4 @@ class VolumeStackCameraInitializer {
         luisa::compute::Bool has_volume) noexcept;
 };
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

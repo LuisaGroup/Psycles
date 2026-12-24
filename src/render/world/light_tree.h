@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct LightTreeSceneUpload {
     luisa::vector<LightTreeNodeGpu> nodes;
@@ -111,4 +111,4 @@ make_environment_light_tree_emitter(
 make_light_tree_triangle_lookup(
     std::span<const EmissiveTriangleGpu> triangles);
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

@@ -4,7 +4,7 @@
 #include "../../../world/geometry/curve_ribbon_component.h"
 #include "../surface/curve_primitive.h"
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 namespace {
 
 template<typename Hit>
@@ -163,4 +163,4 @@ Bool bidir_test_visibility(
   return vis;
 }
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

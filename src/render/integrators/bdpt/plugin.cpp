@@ -17,7 +17,7 @@
 #include <algorithm>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using namespace bidir;
@@ -1191,4 +1191,4 @@ std::shared_ptr<const IntegratorPlugin> make_bdpt_integrator_plugin() noexcept {
   return std::make_shared<BdptIntegratorPlugin>();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

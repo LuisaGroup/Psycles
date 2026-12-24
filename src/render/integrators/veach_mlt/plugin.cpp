@@ -14,7 +14,7 @@
 #include <utility>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using namespace bidir;
@@ -904,4 +904,4 @@ std::shared_ptr<const IntegratorPlugin> make_veach_mlt_integrator_plugin() noexc
   return std::make_shared<mlt::Plugin<VeachMltRunner, veach_mlt::Buffers>>();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

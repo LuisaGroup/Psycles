@@ -15,8 +15,8 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::contract;
-using namespace psycles::luisa_backend;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render;
+using namespace psycles::render::detail;
 
 [[nodiscard]] bool approximately_equal(float actual, float expected,
                                        float tolerance = 3.0e-6f) noexcept {

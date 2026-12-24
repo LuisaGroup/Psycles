@@ -10,7 +10,7 @@
 #include <span>
 #include <string_view>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Process-wide kernel recording option. Keep the default graph intact on
 // backends without buffer-size queries. A single element is the sentinel
@@ -136,4 +136,4 @@ void with_pixel_pass_storage(const Buffer &buffer, const Buffer &combined, Emit 
   }
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

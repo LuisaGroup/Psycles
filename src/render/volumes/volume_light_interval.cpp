@@ -4,7 +4,7 @@
 
 #include <limits>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 using namespace luisa::compute;
 
@@ -642,4 +642,4 @@ VolumeLightInterval::triangle(
                 samples_both)};
 }
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

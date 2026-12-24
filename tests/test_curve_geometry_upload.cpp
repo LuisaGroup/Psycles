@@ -13,13 +13,13 @@ namespace {
 using psycles::contract::CurveGeometryDesc;
 using psycles::contract::CurveShape;
 using psycles::contract::MaterialId;
-using psycles::luisa_backend::detail::build_curve_geometry_bounds;
-using psycles::luisa_backend::detail::build_curve_geometry_upload;
-using psycles::luisa_backend::detail::curve_segment_curve_index;
-using psycles::luisa_backend::detail::curve_segment_key_after;
-using psycles::luisa_backend::detail::curve_segment_key_before;
-using psycles::luisa_backend::detail::curve_segment_key_end;
-using psycles::luisa_backend::detail::CurveSegmentGpu;
+using psycles::render::detail::build_curve_geometry_bounds;
+using psycles::render::detail::build_curve_geometry_upload;
+using psycles::render::detail::curve_segment_curve_index;
+using psycles::render::detail::curve_segment_key_after;
+using psycles::render::detail::curve_segment_key_before;
+using psycles::render::detail::curve_segment_key_end;
+using psycles::render::detail::CurveSegmentGpu;
 
 void expect(bool condition, const std::string &message) {
   if (!condition) {

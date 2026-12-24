@@ -1,7 +1,7 @@
 #include <psycles/render/volumes/coefficients.h>
 #include <psycles/render/spectra/spectrum.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 VolumeCoefficients VolumeCoefficients::zero(
     const SpectrumInstance *spectrum) noexcept {
@@ -21,4 +21,4 @@ VolumeCoefficients VolumeCoefficients::zero(
     return out;
 }
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

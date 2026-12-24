@@ -4,7 +4,7 @@
 
 #include "accel_cache_impl.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 namespace {
 // Warp-coalesced global atomic increment: active lanes hitting the same key
@@ -1544,4 +1544,4 @@ OocAccelCache::make_wavefront_extension_handler() {
   };
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

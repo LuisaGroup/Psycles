@@ -6,7 +6,7 @@
 
 #include <cstddef>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct SvmCompilationPolicy {
   cycles_svm::SvmBackendStrategy strategy;
@@ -32,4 +32,4 @@ struct SvmCompilationPolicy {
       .chunk_weight = wide ? wide_weight : 900u};
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

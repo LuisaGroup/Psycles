@@ -4,7 +4,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class BindlessPrimitiveMaterialComponent final
@@ -110,4 +110,4 @@ make_primitive_material_component() {
   return std::make_shared<BindlessPrimitiveMaterialComponent>();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

@@ -11,7 +11,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_closure {
+namespace psycles::render::cycles_closure {
 
 // Exact numeric ABI of Cycles' kernel/closure/bsdf_microfacet.h
 // MicrofacetFresnel. ClosureType identifies the scattering distribution and
@@ -247,4 +247,4 @@ label_from_events(luisa::compute::UInt events) noexcept {
   return label;
 }
 
-} // namespace psycles::luisa_backend::cycles_closure
+} // namespace psycles::render::cycles_closure

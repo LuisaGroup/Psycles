@@ -7,7 +7,7 @@
 #include "buffers.h"
 #include "../../schedule/coro/subpath_walk.h"
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 // The two walks share the original RNG sequence. Final strategy reduction
 // reads both vertex sets only after the light path has terminated.
@@ -683,4 +683,4 @@ inline void veach_bootstrap_sample(
   boot_hdrs.write(i, hdr);
 }
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

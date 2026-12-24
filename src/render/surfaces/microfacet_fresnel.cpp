@@ -14,11 +14,11 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 using namespace luisa::compute;
-namespace closure_type = ::psycles::luisa_backend::cycles_closure;
-namespace thin_film = ::psycles::luisa_backend::detail;
+namespace closure_type = ::psycles::render::cycles_closure;
+namespace thin_film = ::psycles::render::detail;
 
 namespace {
 
@@ -845,4 +845,4 @@ MicrofacetFresnelSpectralEvaluation microfacet_fresnel_spectral(
   return result;
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

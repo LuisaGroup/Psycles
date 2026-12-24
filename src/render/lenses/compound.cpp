@@ -9,7 +9,7 @@
 #include <psycles/render/lenses/compound.h>
 #include <psycles/render/lenses/table.h>
 
-namespace psycles::luisa_backend::detail::optics {
+namespace psycles::render::detail::optics {
 using namespace luisa::compute;
 namespace lens=lenses;
 
@@ -92,9 +92,9 @@ struct CameraSample {
     // Count clipped samples as black without ever intersecting scene geometry.
     return {make_ray(o,d,0.f,select(0.f,parameters.camera_far,center.valid)),dP,dD,weight};
 }
-} // namespace psycles::luisa_backend::detail::optics
+} // namespace psycles::render::detail::optics
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class CompoundProjection final : public LensPlugin {
@@ -126,4 +126,4 @@ std::shared_ptr<const LensPlugin> make_compound_lens() {
     return std::make_shared<CompoundProjection>();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

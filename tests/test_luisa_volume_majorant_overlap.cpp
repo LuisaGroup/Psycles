@@ -13,7 +13,7 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::luisa_backend;
+using namespace psycles::render;
 
 inline constexpr std::uint32_t object_a = 10u;
 inline constexpr std::uint32_t object_b = 20u;

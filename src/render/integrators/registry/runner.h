@@ -4,7 +4,7 @@
 
 #include <luisa/core/logging.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // The scheduler constructs this host runner once per executor signature.
 // Global phases (bootstrap, reuse, reconstruction) stay in the runner.
@@ -33,4 +33,4 @@ public:
 template<typename Runner>
 using RunnerPlugin = BuiltinPlugin<RunnerInstance<Runner>>;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

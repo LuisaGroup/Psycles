@@ -6,7 +6,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_transform {
+namespace psycles::render::cycles_transform {
 
 // Native float projective transform with Cycles' zero-homogeneous-coordinate
 // branch. No software rounding, precision annotation or device inversion.
@@ -29,4 +29,4 @@ namespace psycles::luisa_backend::cycles_transform {
 direction_transposed(luisa::compute::Expr<luisa::float4x4> transform,
                      luisa::compute::Expr<luisa::float3> value) noexcept;
 
-} // namespace psycles::luisa_backend::cycles_transform
+} // namespace psycles::render::cycles_transform

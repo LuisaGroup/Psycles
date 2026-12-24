@@ -15,7 +15,7 @@
 namespace {
 using namespace luisa::compute;
 using namespace psycles::compiler::cycles_svm;
-namespace svm = psycles::luisa_backend::cycles_svm;
+namespace svm = psycles::render::cycles_svm;
 
 class Globals final
     : public psycles::test_support::DefaultCyclesSvmKernelGlobals {

@@ -6,7 +6,7 @@
 
 #include <psycles/render/volumes/coefficients.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 struct VolumeScatterProbabilityGuidingState {
     Float3 scattered_radiance;
@@ -34,4 +34,4 @@ class HomogeneousVolumeScatterProbability final {
         const VolumeScatterProbabilityGuidingState &guiding) const noexcept;
 };
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace psycles::luisa_backend::detail::cylinder_light {
+namespace psycles::render::detail::cylinder_light {
 
 // The existing finite light record stores the lengths of the three columns
 // of the cylinder frame in size_u, size_v and radius. Keep the directions
@@ -60,4 +60,4 @@ namespace psycles::luisa_backend::detail::cylinder_light {
            std::hypot(light_gpu_size_v(light), light_gpu_radius(light));
 }
 
-}// namespace psycles::luisa_backend::detail::cylinder_light
+}// namespace psycles::render::detail::cylinder_light

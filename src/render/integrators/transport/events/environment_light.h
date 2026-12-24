@@ -4,7 +4,7 @@
 
 #include <memory>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Directional proposal only. World closure evaluation is intentionally kept
 // out of this value so invalid proposals cannot evaluate shader AST early.
@@ -76,4 +76,4 @@ std::shared_ptr<
     const EnvironmentLightComponent>
 make_environment_light_component();
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

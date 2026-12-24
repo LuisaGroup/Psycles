@@ -8,10 +8,10 @@
 
 namespace {
 using namespace luisa::compute;
-using namespace psycles::luisa_backend;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render;
+using namespace psycles::render::detail;
 namespace f = psycles::test_support::volume_stack_fixture;
-namespace svm = psycles::luisa_backend::cycles_svm;
+namespace svm = psycles::render::cycles_svm;
 namespace abi = psycles::compiler::cycles_svm;
 constexpr unsigned float_count = 32u + 9u + 16u * 8u + 8u * 8u;
 

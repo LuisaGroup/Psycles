@@ -15,7 +15,7 @@
 
 #include <luisa/dsl/coro_func.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 DirectLightSampleState DirectLightSampleState::empty(
     const SpectrumInstance *spectrum) noexcept {
@@ -719,4 +719,4 @@ std::unique_ptr<DirectLightTransportStage> make_direct_light_transport_stage(
         path_trace_enabled);
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

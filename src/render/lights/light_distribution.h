@@ -2,7 +2,7 @@
 
 #include "../world/scene_data.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using LightDistributionSampleCallable =
     Callable<LightDistributionGpu(float)>;
@@ -14,4 +14,4 @@ using LightDistributionSampleCallable =
 make_light_distribution_sample_callable(
     const std::shared_ptr<LuisaSceneData> &scene) noexcept;
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

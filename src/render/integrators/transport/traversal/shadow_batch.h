@@ -15,7 +15,7 @@
 #include <psycles/render/surfaces/surface_ray.h>
 #include <luisa/dsl/coro_func.h>
 
-namespace psycles::luisa_backend::detail::traversal {
+namespace psycles::render::detail::traversal {
 
 inline void initialize_shadow_intersection(Var<ShadowIntersectionCall> &hit,
                                     Expr<float> miss_distance) noexcept {
@@ -255,4 +255,4 @@ public:
   }
 };
 
-} // namespace psycles::luisa_backend::detail::traversal
+} // namespace psycles::render::detail::traversal

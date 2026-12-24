@@ -11,7 +11,7 @@
 #include <luisa/core/logging.h>
 #include <luisa/runtime/rhi/dstorage_command.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 namespace {
 
 constexpr std::size_t kMaxReusableHostStagingBytes = 64ull << 20u;
@@ -683,4 +683,4 @@ bool DStorageDownloadRing::finish() noexcept {
   return ok;
 }
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

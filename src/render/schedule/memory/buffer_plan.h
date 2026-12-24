@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace psycles::luisa_backend::detail::scheduler {
+namespace psycles::render::detail::scheduler {
 
 // Apply either operation to the same typed buffer list. A grow reserves
 // a full replacement while the old handle can still be in use by the GPU.
@@ -44,4 +44,4 @@ struct ReserveBuffers {
   }
 };
 
-} // namespace psycles::luisa_backend::detail::scheduler
+} // namespace psycles::render::detail::scheduler

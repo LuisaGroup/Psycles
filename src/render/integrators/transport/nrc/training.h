@@ -2,7 +2,7 @@
 
 #include "types.h"
 
-namespace psycles::luisa_backend::detail::nrc {
+namespace psycles::render::detail::nrc {
 
 using TraceTrainShader = Shader1D<
     Buffer<NrcTrainVertexGpu>,
@@ -26,4 +26,4 @@ using TraceTrainShader = Shader1D<
     const std::shared_ptr<LuisaSceneData> &scene, CameraProjection proj,
     const BidirLightMeta &light_meta, const ShaderOption &option);
 
-} // namespace psycles::luisa_backend::detail::nrc
+} // namespace psycles::render::detail::nrc

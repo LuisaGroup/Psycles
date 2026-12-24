@@ -26,7 +26,7 @@ using namespace psycles;
 using namespace psycles::compiler;
 using namespace psycles::compiler::cycles_svm;
 using namespace psycles::contract;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 using namespace luisa::compute;
 
 void require(bool condition, std::string_view message) {
@@ -40,7 +40,7 @@ void require(bool condition, std::string_view message) {
 // block, odd sizes, nonzero bases, and deltas at the 16-bit boundary. Mix
 // block types within a single dispatch group to catch lane-dependent errors.
 void test_packed_shader_indices(Device &device) {
-  namespace tp = psycles::luisa_backend::detail::triangle_packing;
+  namespace tp = psycles::render::detail::triangle_packing;
   constexpr auto count = 131087u;
   std::vector<tp::Triple> indices(count);
   std::vector<std::uint32_t> materials(count);
@@ -85,7 +85,7 @@ void test_packed_shader_indices(Device &device) {
 // records within a warp. Compare integers so no floating-point tolerance
 // can hide a flipped bit or a wrong normal/UV address.
 void test_packed_vertices(Device &device, bool split) {
-  namespace vp = psycles::luisa_backend::detail::vertex_packing;
+  namespace vp = psycles::render::detail::vertex_packing;
   constexpr auto count = 65573u;
   constexpr auto page = 2u * IndexedQuads::page_size;
   std::vector<vp::Word> positions(count), tangents(count), texcoords((count + 1u) / 2u);
@@ -208,7 +208,7 @@ void test_packed_leaf_bounds(Device &device, IndexedQuads::LeafFormat format) {
   const bool mixed = format == IndexedQuads::LeafFormat::adaptive;
   const bool delta = format != IndexedQuads::LeafFormat::xyz;
   constexpr auto last = IndexedQuads::leaf_page_count - 1u;
-  namespace vp = psycles::luisa_backend::detail::vertex_packing;
+  namespace vp = psycles::render::detail::vertex_packing;
   constexpr auto count = 4096u;
   constexpr auto page = IndexedQuads::page_size;
   constexpr auto crossing = (page - 1u) / 3u * 2u;

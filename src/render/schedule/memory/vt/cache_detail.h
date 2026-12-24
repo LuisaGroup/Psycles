@@ -37,7 +37,7 @@
 #include <PtexHalf.h>
 #endif
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Reserved only in heaps containing virtual 2D textures.
 inline constexpr std::uint32_t vt_linear_weights_slot = 0u;
@@ -1349,4 +1349,4 @@ struct DirectPtexStore::Impl final {
       VtLodSampleInfo *lod_out = nullptr) const noexcept;
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

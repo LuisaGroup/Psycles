@@ -17,7 +17,7 @@
 #include <psycles/platform/device_features.h>
 #include <psycles/platform/dstorage_support.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 enum class LuisaSvmBackendMode : std::uint8_t {
   auto_select = 0u,
@@ -117,4 +117,4 @@ struct RenderTuningConfig {
   std::size_t scene_upload_dstorage_min_bytes{4ull << 20u};
 };
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

@@ -45,7 +45,7 @@
 #include <PtexUtils.h>
 #endif
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using namespace luisa::compute;
 
@@ -1269,4 +1269,4 @@ bool start_ptex_hints(VirtualTextureCache::Impl &vt, const char *file) noexcept 
   }
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

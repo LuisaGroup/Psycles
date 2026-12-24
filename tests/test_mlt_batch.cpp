@@ -4,7 +4,7 @@
 #include <iostream>
 
 int main() {
-  using psycles::luisa_backend::detail::mlt::Batch;
+  using psycles::render::detail::mlt::Batch;
   psycles::contract::IntegratorConfig config{};
   config.mlt_bootstrap_samples = 90000u;
   const auto cpu = Batch::for_render(config, true, 100000u, 3u, 14u);

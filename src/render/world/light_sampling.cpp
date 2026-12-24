@@ -14,7 +14,7 @@
 #include <limits>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 [[nodiscard]] Vec3f emission_estimate(
@@ -219,4 +219,4 @@ LightSamplingSceneUpload build_light_sampling_scene_upload(
     return result;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

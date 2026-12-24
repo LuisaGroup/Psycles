@@ -4,7 +4,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // The name always refers to the built-in's static key. The instance owns its
 // configuration independently of both the caller and the factory lifetime.
@@ -46,4 +46,4 @@ public:
           .uses_cycles_stage_partition = false};
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

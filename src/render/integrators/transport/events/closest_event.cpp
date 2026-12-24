@@ -12,7 +12,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class ClosestEventStageImpl final
@@ -730,4 +730,4 @@ make_closest_event_stage(
         ambient_occlusion_bounce_approximation);
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

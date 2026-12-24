@@ -12,8 +12,8 @@
 
 namespace {
 using namespace luisa::compute;
-using namespace psycles::luisa_backend;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render;
+using namespace psycles::render::detail;
 namespace f = psycles::test_support::light_parameters;
 namespace sampling = analytic_light_sampling;
 namespace contract = psycles::contract;

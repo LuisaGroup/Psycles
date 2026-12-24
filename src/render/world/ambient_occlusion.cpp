@@ -6,7 +6,7 @@
 #include <array>
 #include <span>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 namespace {
 
@@ -186,4 +186,4 @@ void AmbientOcclusionSceneComponent::append_triangle_instance(
         primary_instance);
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

@@ -15,7 +15,7 @@
 #include <psycles/render/surfaces/surface_ray.h>
 #include <luisa/dsl/coro_func.h>
 
-namespace psycles::luisa_backend::detail::traversal {
+namespace psycles::render::detail::traversal {
 
 template<typename Hit>
 [[nodiscard]] std::optional<CurveRibbonProbe> curve_probe(
@@ -187,4 +187,4 @@ struct ClosestPagingCursor {
   UInt missing_geometry{ooc_invalid_geometry};
 };
 
-} // namespace psycles::luisa_backend::detail::traversal
+} // namespace psycles::render::detail::traversal

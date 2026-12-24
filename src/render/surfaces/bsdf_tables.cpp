@@ -1,6 +1,6 @@
 #include <psycles/render/surfaces/bsdf_tables.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using namespace luisa::compute;
 
@@ -45,4 +45,4 @@ Float cycles_table_3d(const CyclesBsdfTableReader &reader, Float x, Float y,
     return lerp(data0, data1, t);
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

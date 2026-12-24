@@ -7,7 +7,7 @@
 #include <limits>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_ray_differential {
+namespace psycles::render::cycles_ray_differential {
 
 // Both raster axes are measured on the projection plane. Changing the
 // near clip must not change their projected size at a given camera depth.
@@ -72,4 +72,4 @@ struct SurfaceBounceUpdate {
             regular.direction, previous_direction, transparent)};
 }
 
-} // namespace psycles::luisa_backend::cycles_ray_differential
+} // namespace psycles::render::cycles_ray_differential

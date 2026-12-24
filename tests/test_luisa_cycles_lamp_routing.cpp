@@ -18,10 +18,10 @@
 namespace {
 using namespace luisa::compute;
 using namespace luisa::compute::coro;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 namespace contract = psycles::contract;
 namespace f = psycles::test_support::lamp_routing;
-namespace path = psycles::luisa_backend::cycles_path_state;
+namespace path = psycles::render::cycles_path_state;
 
 template <typename Function> Function unbound() {
   return Function{
@@ -30,7 +30,7 @@ template <typename Function> Function unbound() {
 
 PathKernelConfig make_config(
     std::shared_ptr<LuisaSceneData> scene,
-    std::shared_ptr<const psycles::luisa_backend::SamplerInstance> sampler) {
+    std::shared_ptr<const psycles::render::SamplerInstance> sampler) {
   return {
       .scene = scene,
       .sampler = std::move(sampler),
@@ -126,7 +126,7 @@ bool run(const char *program, const char *backend) {
   Context context{program};
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
-  psycles::luisa_backend::LuisaPathTracerBackend compiler{
+  psycles::render::LuisaPathTracerBackend compiler{
       Device{device.impl_shared()}};
   const auto compilation = compiler.compile_scene(fixture());
   for (const auto &d : compilation.diagnostics) {
@@ -141,7 +141,7 @@ bool run(const char *program, const char *backend) {
     return false;
   }
   auto config = make_config(
-      scene, psycles::luisa_backend::SamplerRegistry::instance().create(
+      scene, psycles::render::SamplerRegistry::instance().create(
                  device, stream, {}));
   const PathKernelPipeline pipeline{config};
   constexpr unsigned paths = 43;
@@ -176,7 +176,7 @@ bool run(const char *program, const char *backend) {
                                     .parameters = parameters};
     PathSampleContext sample{
         .invocation = invocation,
-        .throughput = psycles::luisa_backend::SampledSpectrum::one(3u)};
+        .throughput = psycles::render::SampledSpectrum::one(3u)};
     sample.ray =
         make_ray(make_float3(0), make_float3(0, 0, 1), 0.0f, f::maximum);
     sample.ray_source_object = f::initial_object;

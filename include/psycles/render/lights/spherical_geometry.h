@@ -10,7 +10,7 @@
 
 #include <psycles/platform/native_vector_math.h>
 
-namespace psycles::luisa_backend::spherical_geometry {
+namespace psycles::render::spherical_geometry {
 
 inline constexpr float pi = 3.1415926535897932f;
 inline constexpr float two_pi = 6.2831853071795864f;
@@ -357,4 +357,4 @@ sample_triangle(luisa::compute::Float3 reference,
             .valid = valid};
 }
 
-} // namespace psycles::luisa_backend::spherical_geometry
+} // namespace psycles::render::spherical_geometry

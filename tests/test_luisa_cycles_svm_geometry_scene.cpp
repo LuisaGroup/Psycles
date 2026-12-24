@@ -22,7 +22,7 @@ namespace {
 using namespace psycles;
 using namespace psycles::contract;
 using namespace psycles::compiler::cycles_svm;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 
 constexpr auto first_named_id = static_cast<std::uint64_t>(ATTR_STD_NUM);
 constexpr auto mesh_uv_id = first_named_id;

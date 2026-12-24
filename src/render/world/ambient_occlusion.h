@@ -4,7 +4,7 @@
 
 #include <set>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct AmbientOcclusionScenePlan {
     bool enabled{};
@@ -51,4 +51,4 @@ public:
         const Mat4f &transform) const;
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

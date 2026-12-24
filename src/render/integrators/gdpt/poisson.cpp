@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace psycles::luisa_backend::detail::gdpt {
+namespace psycles::render::detail::gdpt {
 
 void GdptPoissonSolver::initialize(Device &device, bool enable_cache) {
   _enable_cache = enable_cache;
@@ -299,4 +299,4 @@ void GdptPoissonSolver::solve(Device &device,
                 .dispatch(pixel_count);
 }
 
-} // namespace psycles::luisa_backend::detail::gdpt
+} // namespace psycles::render::detail::gdpt

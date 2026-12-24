@@ -15,7 +15,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_svm {
+namespace psycles::render::cycles_svm {
 
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
@@ -1198,4 +1198,4 @@ ClosurePool::microfacet_param(Expr<std::uint32_t> index) const noexcept {
           .T = tangent};
 }
 
-} // namespace psycles::luisa_backend::cycles_svm
+} // namespace psycles::render::cycles_svm

@@ -7,7 +7,7 @@
 #include <optional>
 #include <span>
 
-namespace psycles::luisa_backend::cycles_svm::translator_internal {
+namespace psycles::render::cycles_svm::translator_internal {
 
 using namespace compiler::cycles_svm;
 
@@ -1565,4 +1565,4 @@ void run_shadow_dce_block(const SvmBlockIr &in_block,
 }
 
 
-} // namespace psycles::luisa_backend::cycles_svm::translator_internal
+} // namespace psycles::render::cycles_svm::translator_internal

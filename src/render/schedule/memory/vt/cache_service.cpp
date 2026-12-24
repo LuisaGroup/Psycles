@@ -19,7 +19,7 @@
 
 #include <luisa/dsl/syntax.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using namespace luisa::compute;
 
@@ -1858,4 +1858,4 @@ void VirtualTextureCache::service_bitset_misses(Stream &stream) noexcept {
   _impl->service_bitset_misses(stream);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

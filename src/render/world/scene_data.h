@@ -20,7 +20,7 @@
 #include <optional>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct VolumeMajorantScenePlan;
 class VirtualTextureCache;
@@ -242,4 +242,4 @@ struct LuisaSceneData {
     std::shared_ptr<const VolumeMajorantScenePlan> volume_majorant_plan;
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

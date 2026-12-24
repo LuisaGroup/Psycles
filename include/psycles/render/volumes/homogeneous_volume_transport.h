@@ -7,7 +7,7 @@
 #include <psycles/render/volumes/coefficients.h>
 #include <psycles/render/volumes/volume_direct_sampling.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 template<typename Color>
 struct VolumeChannelSample {
@@ -226,4 +226,4 @@ class HomogeneousVolumeTransport {
         Bool secondary_terminated) const noexcept;
 };
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

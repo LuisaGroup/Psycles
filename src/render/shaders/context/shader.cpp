@@ -6,7 +6,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::cycles_svm {
+namespace psycles::render::cycles_svm {
 
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
@@ -80,4 +80,4 @@ EvaluationResult::EvaluationResult() noexcept
       status{static_cast<std::uint32_t>(EvaluationStatus::running)},
       closure_weight{make_float3(0.0f)} {}
 
-} // namespace psycles::luisa_backend::cycles_svm
+} // namespace psycles::render::cycles_svm

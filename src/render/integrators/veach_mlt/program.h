@@ -7,7 +7,7 @@
 
 #include <variant>
 
-namespace psycles::luisa_backend::detail::veach_mlt {
+namespace psycles::render::detail::veach_mlt {
 
 using namespace bidir;
 
@@ -117,4 +117,4 @@ public:
   }
 };
 
-} // namespace psycles::luisa_backend::detail::veach_mlt
+} // namespace psycles::render::detail::veach_mlt

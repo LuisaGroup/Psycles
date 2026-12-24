@@ -39,10 +39,10 @@
 #include <luisa/runtime/command_list.h>
 #include <luisa/runtime/stream.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 namespace abi = ::psycles::compiler::cycles_svm;
-namespace svm = ::psycles::luisa_backend::cycles_svm;
+namespace svm = ::psycles::render::cycles_svm;
 
 namespace {
 
@@ -1441,4 +1441,4 @@ void VirtualTextureCache::service_preflight_misses(
   _impl->service_preflight_misses(stream, readback_already_synced);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

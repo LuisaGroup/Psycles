@@ -15,7 +15,7 @@
 #include <luisa/core/basic_types.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 inline constexpr std::uint32_t
     volume_majorant_maximum_depth = 7u;
@@ -108,22 +108,22 @@ class VolumeMajorantHierarchyBuilder {
             volume_majorant_grid_resolution) const;
 };
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render
 
 LUISA_STRUCT(
-    psycles::luisa_backend::VolumeMajorantNodeGpu,
+    psycles::render::VolumeMajorantNodeGpu,
     parent,
     first_child,
     sigma_minimum,
     sigma_maximum) {};
 LUISA_STRUCT(
-    psycles::luisa_backend::VolumeMajorantRootGpu,
+    psycles::render::VolumeMajorantRootGpu,
     scale,
     node,
     translation,
     shader,
     finite_support) {};
 LUISA_STRUCT(
-    psycles::luisa_backend::VolumeMajorantRootRangeGpu,
+    psycles::render::VolumeMajorantRootRangeGpu,
     offset,
     count) {};

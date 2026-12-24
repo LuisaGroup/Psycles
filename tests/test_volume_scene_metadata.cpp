@@ -16,7 +16,7 @@ namespace {
 
 using namespace psycles;
 using namespace psycles::contract;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 
 [[nodiscard]] Mat4f transform(
     Vec3f translation,

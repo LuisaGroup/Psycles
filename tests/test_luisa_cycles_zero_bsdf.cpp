@@ -19,7 +19,7 @@
 
 namespace {
 namespace contract = psycles::contract;
-namespace backend = psycles::luisa_backend;
+namespace backend = psycles::render;
 namespace trace_schema = backend::path_trace_schema;
 
 void require(bool condition, const char *message) {

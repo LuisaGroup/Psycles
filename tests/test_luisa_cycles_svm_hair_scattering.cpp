@@ -17,10 +17,10 @@
 namespace {
 
 using namespace luisa::compute;
-namespace device_svm = psycles::luisa_backend::cycles_svm;
-namespace hair = psycles::luisa_backend::cycles_svm::detail;
-namespace closure = psycles::luisa_backend::cycles_closure;
-namespace fast_math = psycles::luisa_backend::cycles_fast_math;
+namespace device_svm = psycles::render::cycles_svm;
+namespace hair = psycles::render::cycles_svm::detail;
+namespace closure = psycles::render::cycles_closure;
+namespace fast_math = psycles::render::cycles_fast_math;
 
 inline constexpr std::uint32_t output_count = 13u;
 inline constexpr std::uint32_t meta_count = 2u;

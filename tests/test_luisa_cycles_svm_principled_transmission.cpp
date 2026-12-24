@@ -17,7 +17,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::cycles_svm;
-namespace device_svm = psycles::luisa_backend::cycles_svm;
+namespace device_svm = psycles::render::cycles_svm;
 
 /* Compact global image from the unmodified Cycles 5.2.1
  * `principled_transmission_svm_oracle`. The four-word shader jump is
@@ -243,7 +243,7 @@ inline constexpr std::uint32_t meta_stride = 10u;
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
   const auto table_values =
-      psycles::luisa_backend::detail::make_cycles_bsdf_table_values(
+      psycles::render::detail::make_cycles_bsdf_table_values(
           psycles::contract::ShaderColorSpace{});
   auto table = device.create_buffer<float>(table_values.size());
   auto words =

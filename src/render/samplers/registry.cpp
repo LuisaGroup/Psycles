@@ -2,7 +2,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 namespace detail {
 [[nodiscard]] std::shared_ptr<const SamplerPlugin>
@@ -38,4 +38,4 @@ std::shared_ptr<SamplerInstance> SamplerRegistry::create(
   return plugin->create(device, stream, config);
 }
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

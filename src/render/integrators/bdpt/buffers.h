@@ -8,7 +8,7 @@
 #include <algorithm>
 #include <cstdint>
 
-namespace psycles::luisa_backend::detail::bdpt {
+namespace psycles::render::detail::bdpt {
 
 enum class Execution { scalar, queued, staged };
 
@@ -80,4 +80,4 @@ private:
   }
 };
 
-} // namespace psycles::luisa_backend::detail::bdpt
+} // namespace psycles::render::detail::bdpt

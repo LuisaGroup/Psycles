@@ -33,7 +33,7 @@
 #include <luisa/coro/coro_scheduler.h>
 #include <luisa/dsl/soa.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace direct_light_queue {
 
 using DirectLightConsumerShader = luisa::compute::Shader1D<
@@ -814,4 +814,4 @@ public:
 
 } // namespace direct_light_queue
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

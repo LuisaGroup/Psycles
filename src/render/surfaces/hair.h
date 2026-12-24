@@ -6,7 +6,7 @@
 
 #include "bsdf.h"
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 [[nodiscard]] BsdfEvaluation
 bsdf_hair_reflection_eval(const HairClosure &closure,
@@ -28,4 +28,4 @@ bsdf_hair_transmission_eval(const HairClosure &closure,
     luisa::compute::Expr<luisa::float3> wi,
     luisa::compute::Expr<luisa::float2> random) noexcept;
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

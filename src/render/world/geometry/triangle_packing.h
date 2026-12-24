@@ -9,7 +9,7 @@
 #include <span>
 #include <vector>
 
-namespace psycles::luisa_backend::detail::triangle_packing {
+namespace psycles::render::detail::triangle_packing {
 
 using Triple = compiler::cycles_svm::packed_uint3;
 using U = std::uint32_t;
@@ -100,4 +100,4 @@ inline bool encode(std::vector<Triple> &indices, std::vector<U> &shaders, Stats 
     return true;
 }
 
-} // namespace psycles::luisa_backend::detail::triangle_packing
+} // namespace psycles::render::detail::triangle_packing

@@ -18,7 +18,7 @@
 #include <optional>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using luisa::compute::as;
@@ -840,4 +840,4 @@ CausticsTaskQueueBinding make_caustics_task_queue(
   return {.sink = queue, .work = std::move(queue)};
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

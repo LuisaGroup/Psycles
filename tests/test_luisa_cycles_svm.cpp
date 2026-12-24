@@ -26,7 +26,7 @@ using namespace psycles;
 using namespace psycles::contract;
 using namespace psycles::compiler;
 using namespace psycles::compiler::cycles_svm;
-namespace device_svm = psycles::luisa_backend::cycles_svm;
+namespace device_svm = psycles::render::cycles_svm;
 
 class TestKernelGlobals final : public device_svm::KernelGlobals {
 public:

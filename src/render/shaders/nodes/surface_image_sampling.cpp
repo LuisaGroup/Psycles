@@ -4,7 +4,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 template <typename T>
@@ -71,4 +71,4 @@ Float4 decode_surface_image_sample(
     return sampled;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

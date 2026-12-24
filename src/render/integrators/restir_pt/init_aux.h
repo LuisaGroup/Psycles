@@ -10,7 +10,7 @@
 #include <memory>
 #include <optional>
 
-namespace psycles::luisa_backend::detail::restir_pt {
+namespace psycles::render::detail::restir_pt {
 
 struct RestirInitAuxKernels {
   std::optional<Shader1D<Buffer<luisa::float4>, RenderKernelParameters, std::uint32_t>>
@@ -119,7 +119,7 @@ inline void restir_compile_init_aux_kernels(
       set_block_size(block_sz);
       const UInt pix = dispatch_x();
       $if(pix < pixel_count) {
-        const UInt py = psycles::luisa_backend::detail::fast_div_u32(pix, w_mul, w_shift);
+        const UInt py = psycles::render::detail::fast_div_u32(pix, w_mul, w_shift);
         const UInt px = pix - py * cam.window_w;
         const UInt seed = restir_path_seed(params.seed, pix, pass_id);
         Float2 u_sub = restir_r2_2d(params.seed, pix, pass_id, 0x13579bdfu);
@@ -406,4 +406,4 @@ inline void restir_compile_init_aux_kernels(
   }
 }
 
-} // namespace psycles::luisa_backend::detail::restir_pt
+} // namespace psycles::render::detail::restir_pt

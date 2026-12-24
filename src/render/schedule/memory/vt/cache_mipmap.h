@@ -5,7 +5,7 @@
 #include <span>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 inline constexpr std::uint32_t vt_max_mip_levels = 16u;
 
@@ -90,4 +90,4 @@ struct VtFloat4MipLevel {
     std::uint32_t width,
     std::uint32_t height);
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

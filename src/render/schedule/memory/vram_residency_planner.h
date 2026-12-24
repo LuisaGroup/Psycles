@@ -12,7 +12,7 @@
 #include <optional>
 #include <string>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 [[nodiscard]] constexpr std::uint64_t saturating_add_u64(std::uint64_t a,
                                                          std::uint64_t b) noexcept {
@@ -733,4 +733,4 @@ struct VramResidencyPlanContext {
   }
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

@@ -19,7 +19,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::cycles_svm;
-namespace device_svm = psycles::luisa_backend::cycles_svm;
+namespace device_svm = psycles::render::cycles_svm;
 
 /* Compact surface image from the unmodified Cycles 5.2.1
  * `principled_coat_svm_oracle`. Only its global shader jump is relocated;
@@ -232,7 +232,7 @@ inline constexpr std::uint32_t meta_stride = 9u;
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
   const auto table_values =
-      psycles::luisa_backend::detail::make_cycles_bsdf_table_values(
+      psycles::render::detail::make_cycles_bsdf_table_values(
           psycles::contract::ShaderColorSpace{});
   auto table = device.create_buffer<float>(table_values.size());
   auto words =
@@ -384,7 +384,7 @@ inline constexpr std::uint32_t meta_stride = 9u;
     stream << probe.copy_from(extended.data())
            << bsdf(probe, table, output, meta).dispatch(1u)
            << output.copy_to(actual.data()) << synchronize();
-    constexpr auto delta = psycles::luisa_backend::cycles_closure::microfacet_singular_alpha_product;
+    constexpr auto delta = psycles::render::cycles_closure::microfacet_singular_alpha_product;
     const auto x = actual[4u].x;
     const auto y = actual[4u].y;
     const auto alpha = roughness * roughness;

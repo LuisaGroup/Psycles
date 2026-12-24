@@ -14,13 +14,13 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 using namespace luisa::compute;
-namespace closure_type = ::psycles::luisa_backend::cycles_closure;
+namespace closure_type = ::psycles::render::cycles_closure;
 namespace hair_math = principled_hair_math;
-namespace sample_mapping = ::psycles::luisa_backend::cycles_sample_mapping;
-namespace surface_detail = ::psycles::luisa_backend::detail;
+namespace sample_mapping = ::psycles::render::cycles_sample_mapping;
+namespace surface_detail = ::psycles::render::detail;
 
 namespace {
 
@@ -394,4 +394,4 @@ Float3 bsdf_hair_chiang_albedo(const ChiangHairClosure &closure,
   return result;
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

@@ -4,7 +4,7 @@
 
 #include <luisa/dsl/syntax.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 inline constexpr float thin_film_thickness_cutoff = 0.1f;
 
@@ -112,4 +112,4 @@ thin_film_dielectric_fresnel_spectral(
     luisa::compute::Float cosine_incoming,
     luisa::compute::Float4 lambdas) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

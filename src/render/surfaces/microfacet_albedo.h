@@ -4,7 +4,7 @@
 
 #include <luisa/dsl/syntax.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Exact Cycles 5.2.1 bsdf_microfacet_estimate_albedo() factors, expressed
 // over the common physical payload rather than either renderer's storage
@@ -76,4 +76,4 @@ microfacet_dielectric_reflection_albedo(
     luisa::compute::Float3 extinction,
     bool may_have_thin_film = true) noexcept;
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

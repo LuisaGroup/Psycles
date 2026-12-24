@@ -20,8 +20,8 @@ namespace {
 
 using namespace luisa::compute;
 namespace guiding =
-    psycles::luisa_backend::volume_guiding;
-using psycles::luisa_backend::detail::
+    psycles::render::volume_guiding;
+using psycles::render::detail::
     VolumeGuidingFilter;
 
 [[nodiscard]] bool same_float(

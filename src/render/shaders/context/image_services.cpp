@@ -22,12 +22,12 @@
 #include <luisa/core/logging.h>
 #include <luisa/dsl/struct.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
-namespace svm = ::psycles::luisa_backend::cycles_svm;
-namespace svm_detail = ::psycles::luisa_backend::cycles_svm::detail;
+namespace svm = ::psycles::render::cycles_svm;
+namespace svm_detail = ::psycles::render::cycles_svm::detail;
 namespace abi = ::psycles::compiler::cycles_svm;
 
 } // namespace
@@ -661,4 +661,4 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_3d(
   return make_float4(out_val, out_val, out_val, 1.0f);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

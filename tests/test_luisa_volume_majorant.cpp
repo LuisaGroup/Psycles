@@ -17,7 +17,7 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::luisa_backend;
+using namespace psycles::render;
 
 void expect(
     bool condition,

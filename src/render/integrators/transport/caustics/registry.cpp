@@ -3,7 +3,7 @@
 #include "../../../world/scene_data.h"
 #include <luisa/core/logging.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 [[nodiscard]] std::shared_ptr<const CausticsSolverPlugin>
 make_mnee_caustics_solver_plugin() noexcept;
@@ -35,4 +35,4 @@ CausticsSolverRegistry::resolve(std::string_view name, const LuisaSceneData &sce
   return plugin;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

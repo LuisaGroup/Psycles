@@ -17,12 +17,12 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
-namespace table_detail = ::psycles::luisa_backend::detail;
-namespace closure_type = ::psycles::luisa_backend::cycles_closure;
+namespace table_detail = ::psycles::render::detail;
+namespace closure_type = ::psycles::render::cycles_closure;
 
 namespace microfacet_energy {
 
@@ -1332,4 +1332,4 @@ maybe_ensure_valid_specular_reflection(const ShaderData &shader_data,
     return result;
 }
 
-}  // namespace psycles::luisa_backend::cycles_svm::detail
+}  // namespace psycles::render::cycles_svm::detail

@@ -2,7 +2,7 @@
 #include "../../schedule/builder.h"
 #include "film.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 void prepare_surface_shadow_pass(Var<DirectLightTaskCall> &task,
                                  const PathSampleContext &sample,
@@ -66,4 +66,4 @@ void accumulate_volume_light_film(PathSampleContext &sample,
   sample.accumulate_scattered_light_at_state(contribution, shadow_flag, diffuse, glossy, direct);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

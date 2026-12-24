@@ -29,12 +29,12 @@
 #include <luisa/ast/function_builder.h>
 #include <luisa/core/logging.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 namespace {
 
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
-namespace table_detail = ::psycles::luisa_backend::detail;
+namespace table_detail = ::psycles::render::detail;
 
 using native_vector_math::average;
 using native_vector_math::square;
@@ -1121,4 +1121,4 @@ void node_osl_script(Cursor &cursor, Stack &stack,
   };
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

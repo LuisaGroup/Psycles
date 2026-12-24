@@ -13,7 +13,7 @@
 #include <mutex>
 #include <type_traits>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 using contract::PassKind;
 
 namespace {
@@ -530,4 +530,4 @@ void attach_scene_film_pass_accessor(
   }
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

@@ -7,7 +7,7 @@
 #include <luisa/dsl/soa.h>
 #include <luisa/runtime/device.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Maps one active lane of a one-dimensional launch to its transient-storage
 // owner. `physical_block_size` must equal the enclosing kernel's x block size;
@@ -109,4 +109,4 @@ public:
         luisa::compute::Expr<std::uint32_t> runtime_capacity) const noexcept;
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

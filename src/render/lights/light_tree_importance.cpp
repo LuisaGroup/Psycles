@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 constexpr auto pi = 3.14159265358979323846f;
@@ -904,4 +904,4 @@ Float2 LightTreeImportanceComponent::node(
         _in_volume);
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

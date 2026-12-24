@@ -7,7 +7,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class EmissiveMeshDirectLightProvider final : public DirectLightProvider {
@@ -228,4 +228,4 @@ make_emissive_mesh_lighting_component(
         std::move(trace));
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

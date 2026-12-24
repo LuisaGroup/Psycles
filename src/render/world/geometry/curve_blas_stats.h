@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <limits>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct CurveBlasStats {
   std::uint64_t count{}, compacted{}, buffer_bytes{};
@@ -35,4 +35,4 @@ struct CurveBlasStats {
   }
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

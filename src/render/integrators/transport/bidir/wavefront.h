@@ -3,7 +3,7 @@
 #include "traversal.h"
 #include "common.h"
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 inline constexpr std::uint32_t kWfSplatFlag = 0x80000000u;
 inline constexpr std::uint32_t kWfTargetMask = 0x7fffffffu;
@@ -40,19 +40,19 @@ struct WfShadowItemGpu {
   luisa::uint pad0{0u};
 };
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir
 
-LUISA_STRUCT(psycles::luisa_backend::detail::bidir::WfTraceRayGpu,
+LUISA_STRUCT(psycles::render::detail::bidir::WfTraceRayGpu,
              origin, t_max, dir, skip_inst, skip_prim, pad0, pad1, pad2){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::bidir::WfTraceHitGpu,
+LUISA_STRUCT(psycles::render::detail::bidir::WfTraceHitGpu,
              bary, t, inst, prim, hit){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::bidir::WfShadowItemGpu,
+LUISA_STRUCT(psycles::render::detail::bidir::WfShadowItemGpu,
              origin, t_max, dir, target_and_flag, contrib,
              skip_inst0, skip_prim0, skip_inst1, skip_prim1, pad0){};
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 // Shared device recorders. Ray ownership (a frame or an explicit queue)
 // does not affect skip IDs, curve traversal or the miss representation.
@@ -182,4 +182,4 @@ private:
   std::optional<Shader1D<Buffer<float>, std::uint32_t>> _clear_f32_kernel;
 };
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

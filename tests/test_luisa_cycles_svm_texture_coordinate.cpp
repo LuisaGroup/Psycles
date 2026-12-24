@@ -18,7 +18,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::cycles_svm;
-namespace device_svm = psycles::luisa_backend::cycles_svm;
+namespace device_svm = psycles::render::cycles_svm;
 
 constexpr auto output_offset = std::uint8_t{8u};
 constexpr auto node_word_count = 14u;

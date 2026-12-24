@@ -8,9 +8,9 @@
 
 namespace {
 
-using psycles::luisa_backend::detail::cycles_kernel_bounce_limits;
-using psycles::luisa_backend::detail::cycles_synced_bounce_limit;
-using psycles::luisa_backend::detail::CyclesSceneBounceLimits;
+using psycles::render::detail::cycles_kernel_bounce_limits;
+using psycles::render::detail::cycles_synced_bounce_limit;
+using psycles::render::detail::CyclesSceneBounceLimits;
 
 void require(bool condition, std::string_view message) {
   if (!condition) {

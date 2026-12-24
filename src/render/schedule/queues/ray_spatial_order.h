@@ -6,7 +6,7 @@
 #include <cstdlib>
 #include <string_view>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct RaySpatialOrder {
   bool main{};
@@ -54,4 +54,4 @@ inline constexpr unsigned ray_spatial_key_count = 1u << 20u;
   return (cell << 8u) | (bin(uv.y) << 4u) | bin(uv.x);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

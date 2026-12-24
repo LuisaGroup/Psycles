@@ -5,7 +5,7 @@
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/render/spectra/spectrum.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 enum class CyclesSvmBackgroundEvaluation { forward, light, importance_bake };
 
@@ -46,4 +46,4 @@ struct CyclesSvmBackgroundBakeRay {
     UInt *vt_miss_page = nullptr,
     bool force_direct_textures = false) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

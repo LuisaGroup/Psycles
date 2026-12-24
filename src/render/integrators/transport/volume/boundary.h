@@ -4,7 +4,7 @@
 
 #include <memory>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct TriangleVolumeBoundary {
     TrianglePrimitiveContext primitive;
@@ -87,4 +87,4 @@ make_triangle_volume_boundary_component(
 std::shared_ptr<const CameraVolumeStackComponent>
 make_camera_volume_stack_component();
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

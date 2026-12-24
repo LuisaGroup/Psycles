@@ -11,7 +11,7 @@
 
 namespace f = psycles::test_support::holdout;
 namespace contract = psycles::contract;
-namespace backend = psycles::luisa_backend;
+namespace backend = psycles::render;
 using contract::PassKind;
 constexpr std::array passes{PassKind::combined, PassKind::normal, PassKind::albedo,
     PassKind::glossy_color, PassKind::transmission_color, PassKind::diffuse_direct,

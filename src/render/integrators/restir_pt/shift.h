@@ -8,7 +8,7 @@
 
 #include <psycles/platform/device_execution.h>
 
-namespace psycles::luisa_backend::detail::restir_pt {
+namespace psycles::render::detail::restir_pt {
 
 namespace svm = cycles_svm;
 namespace cc = cycles_closure;
@@ -428,4 +428,4 @@ inline void restir_init_ris_update_soa(
   };
 }
 
-} // namespace psycles::luisa_backend::detail::restir_pt
+} // namespace psycles::render::detail::restir_pt

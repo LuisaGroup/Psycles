@@ -10,7 +10,7 @@
 
 #include <cstdint>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 /* Direct Luisa projections of the output arguments of Cycles 5.2.1
  * bsdf_eval() and bsdf_sample(). Values remain unweighted here: the surface
@@ -59,7 +59,7 @@ inline constexpr ClosureTypeMask all_closure_types = ~ClosureTypeMask{0u};
 
 [[nodiscard]] constexpr ClosureTypeMask closure_types_for_kernel_features(
     std::uint32_t kernel_features) noexcept {
-  namespace closure = ::psycles::luisa_backend::cycles_closure;
+  namespace closure = ::psycles::render::cycles_closure;
   auto result = all_closure_types;
   // Direct projection of Cycles features.h: __HAIR__ encloses every hair
   // consumer, __PRINCIPLED_HAIR__ further guards Chiang/Huang, and
@@ -157,4 +157,4 @@ void bsdf_blur(ClosurePool &pool,
     ClosureTypeMask closure_types = all_closure_types,
     BsdfTransport transport = cycles_radiance) noexcept;
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

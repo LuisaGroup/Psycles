@@ -9,7 +9,7 @@
 #include <cstdint>
 #include <limits>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 // Cycles SVM stores util/types_image.h values in ImageManager handles, while
 // the established Psycles native sampler helper accepts the surface-program
@@ -17,13 +17,13 @@ namespace psycles::luisa_backend::cycles_svm::detail {
 // This is the single boundary permutation between those two contracts.
 [[nodiscard]] constexpr std::uint32_t image_sampling_family(
     compiler::cycles_svm::ImageInterpolation interpolation) noexcept {
-  return ::psycles::luisa_backend::detail::
+  return ::psycles::render::detail::
       cycles_svm_image_sampling_family(interpolation);
 }
 
 [[nodiscard]] constexpr std::uint32_t image_sampling_extension(
     compiler::cycles_svm::ImageExtension extension) noexcept {
-  return ::psycles::luisa_backend::detail::
+  return ::psycles::render::detail::
       cycles_svm_image_sampling_extension(extension);
 }
 
@@ -54,7 +54,7 @@ template<typename TextureHeap>
   // own device image layer performs the equivalent storage-orientation
   // adaptation below the SVM handler.
   sample_uv.y = 1.0f - sample_uv.y;
-  return ::psycles::luisa_backend::detail::sample_cycles_texture_2d(
+  return ::psycles::render::detail::sample_cycles_texture_2d(
       textures, resource_handle, sample_uv,
       image_sampling_family(interpolation),
       image_sampling_extension(extension));
@@ -64,7 +64,7 @@ template<typename TextureHeap>
 expand_cycles_svm_image_channels(
     luisa::compute::Float4 sample,
     luisa::compute::Expr<std::uint32_t> sampler_bits) noexcept {
-  namespace scene_detail = ::psycles::luisa_backend::detail;
+  namespace scene_detail = ::psycles::render::detail;
   const luisa::compute::UInt channel_mode =
       (sampler_bits & scene_detail::cycles_svm_image_channel_mode_mask) >>
       scene_detail::cycles_svm_image_channel_mode_shift;
@@ -94,7 +94,7 @@ template<typename TextureHeap, typename ImageBindingBuffer>
     std::uint32_t base_slot = 0u,
     std::uint32_t image_count = ~0u,
     bool has_compact_channel_images = false) noexcept {
-  namespace scene_detail = ::psycles::luisa_backend::detail;
+  namespace scene_detail = ::psycles::render::detail;
 
   // Original kernel/device/gpu/image.h: both an absent image handle and a
   // failed full-image load return before UV wrapping or any texture access.
@@ -157,7 +157,7 @@ template<typename TextureHeap, typename ImageBindingBuffer, typename MipDescBuff
     const Dual2 &uv,
     bool has_load_failed = true,
     bool has_compact_channel_images = false) noexcept {
-  namespace scene_detail = ::psycles::luisa_backend::detail;
+  namespace scene_detail = ::psycles::render::detail;
   luisa::compute::Float4 result = luisa::compute::make_float4(1.0f, 0.0f, 1.0f, 1.0f);
   $if((image_id >= 0) &
       (image_id != std::numeric_limits<std::int32_t>::max())) {
@@ -190,4 +190,4 @@ template<typename TextureHeap, typename ImageBindingBuffer, typename MipDescBuff
   return result;
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

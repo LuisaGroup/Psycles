@@ -6,7 +6,7 @@
 
 #include <array>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Incoming direction points from the receiver towards the caster. The flux
 // includes the inverse light, direction and area densities, but not the
@@ -36,15 +36,15 @@ struct SppmVolumePhotonCold {
 };
 static_assert(sizeof(SppmVolumePhotonCold) == 48u);
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail
 
-LUISA_STRUCT(psycles::luisa_backend::detail::SppmPhotonCold, incoming_flags,
+LUISA_STRUCT(psycles::render::detail::SppmPhotonCold, incoming_flags,
              normal_pad, flux, path){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::SppmVolumePhotonCold,
+LUISA_STRUCT(psycles::render::detail::SppmVolumePhotonCold,
              incoming_pad, flux, path){};
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 class CausticPhotonMap final : public SppmPass {
     static constexpr std::uint32_t kGuidingBlockTris = 64u;
@@ -152,4 +152,4 @@ public:
                 const PathKernelDispatch &dispatch, bool reset_film) override;
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

@@ -7,7 +7,7 @@
 
 #include <psycles/platform/transform.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 namespace svm = cycles_svm;
 namespace abi = compiler::cycles_svm;
@@ -209,4 +209,4 @@ std::shared_ptr<const SurfacePrimitiveGeometryComponent>
 make_surface_primitive_geometry_component(ScenePrimitiveStagePlan) {
   return std::make_shared<CyclesSvmSurfaceGeometry>();
 }
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

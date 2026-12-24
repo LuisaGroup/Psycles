@@ -13,7 +13,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 enum class PathCyclesSvmShaderDomain : std::uint8_t {
   all_shaders = 0u,
@@ -356,4 +356,4 @@ with_cycles_svm_tuning(const LuisaSceneData &scene,
   return request;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

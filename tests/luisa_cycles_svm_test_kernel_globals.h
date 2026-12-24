@@ -8,7 +8,7 @@
 
 namespace psycles::test_support {
 
-namespace device_svm = luisa_backend::cycles_svm;
+namespace device_svm = render::cycles_svm;
 using namespace luisa::compute;
 
 // Neutral host/JIT service projection for focused SVM node tests. Individual

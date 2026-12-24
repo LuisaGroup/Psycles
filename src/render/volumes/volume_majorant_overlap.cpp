@@ -5,7 +5,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 using namespace luisa::compute;
 
@@ -343,4 +343,4 @@ Bool VolumeMajorantOverlapTraversal::advance(
     return advanced;
 }
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

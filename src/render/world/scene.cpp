@@ -33,7 +33,7 @@
 #include <cstdlib>
 #include <set>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 using namespace detail;
 
 namespace detail {
@@ -857,4 +857,4 @@ std::optional<std::string> luisa_compiled_scene_ooc_partition_stats_json(
     return std::nullopt;
 }
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

@@ -8,7 +8,7 @@
 #include <string_view>
 #include <type_traits>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 bool use_epoch_optical_depth_diagnostic() noexcept {
     const auto *mode = std::getenv("PSYCLES_VSPG_EPOCH_OPTICAL_DEPTH");
@@ -18,7 +18,7 @@ bool use_epoch_optical_depth_diagnostic() noexcept {
 namespace {
 
 using namespace luisa::compute;
-namespace guiding = ::psycles::luisa_backend::volume_guiding;
+namespace guiding = ::psycles::render::volume_guiding;
 
 inline constexpr std::array gaussian{
     0.0012273699895602f,
@@ -460,4 +460,4 @@ void VolumeGuidingFilter::dispatch(
     }
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

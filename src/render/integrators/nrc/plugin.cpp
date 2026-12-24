@@ -23,7 +23,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using namespace bidir;
@@ -469,4 +469,4 @@ make_nrc_integrator_plugin() noexcept {
   return std::make_shared<NrcIntegratorPlugin>();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

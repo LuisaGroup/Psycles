@@ -4,7 +4,7 @@
 #include <iostream>
 #include <limits>
 
-using psycles::luisa_backend::detail::scheduler::SampleWaves;
+using psycles::render::detail::scheduler::SampleWaves;
 
 // Compute the next expected span independently from the global linear index.
 // A partial plane must never coalesce with the start of the following plane.

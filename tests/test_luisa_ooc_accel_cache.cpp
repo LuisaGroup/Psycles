@@ -42,7 +42,7 @@
 
 namespace {
 
-namespace b = psycles::luisa_backend;
+namespace b = psycles::render;
 namespace c = psycles::contract;
 using namespace luisa::compute;
 

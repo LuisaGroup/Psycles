@@ -6,7 +6,7 @@
 
 #include <memory>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Shared host-stage result for every operation which starts from a committed
 // triangle. Keeping material override selection and Cycles identity assembly
@@ -83,4 +83,4 @@ class TrianglePrimitiveComponent {
 std::shared_ptr<const TrianglePrimitiveComponent>
 make_triangle_primitive_component();
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

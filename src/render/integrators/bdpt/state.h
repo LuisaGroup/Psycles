@@ -2,7 +2,7 @@
 
 #include "../transport/bidir/wavefront.h"
 
-namespace psycles::luisa_backend::detail::bdpt {
+namespace psycles::render::detail::bdpt {
 
 struct BdptWalkStateGpu {
   luisa::float3 ray_o{};
@@ -17,8 +17,8 @@ struct BdptWalkStateGpu {
   luisa::uint pad0{};
 };
 
-} // namespace psycles::luisa_backend::detail::bdpt
+} // namespace psycles::render::detail::bdpt
 
-LUISA_STRUCT(psycles::luisa_backend::detail::bdpt::BdptWalkStateGpu,
+LUISA_STRUCT(psycles::render::detail::bdpt::BdptWalkStateGpu,
              ray_o, pdf_fwd, ray_d, skip_inst, beta, skip_prim,
              rng_state, rng_inc, prev_is_inf, pad0){};

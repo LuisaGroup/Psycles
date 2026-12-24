@@ -3,7 +3,7 @@
 #include "../scene_data.h"
 #include <array>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct SceneUploadBuildState;
 
@@ -67,4 +67,4 @@ struct IndexedQuads {
 
 void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSnapshot &snapshot);
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

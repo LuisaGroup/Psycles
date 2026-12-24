@@ -6,7 +6,7 @@
 
 #include <type_traits>
 
-namespace psycles::luisa_backend::cycles_volume_boundary {
+namespace psycles::render::cycles_volume_boundary {
 
 template<typename Value>
 struct Continuation {
@@ -53,4 +53,4 @@ template<typename Throughput>
   return result;
 }
 
-} // namespace psycles::luisa_backend::cycles_volume_boundary
+} // namespace psycles::render::cycles_volume_boundary

@@ -18,9 +18,9 @@
 namespace {
 
 using namespace luisa::compute;
-namespace closure = psycles::luisa_backend::cycles_closure;
-namespace detail = psycles::luisa_backend::cycles_svm::detail;
-namespace device_svm = psycles::luisa_backend::cycles_svm;
+namespace closure = psycles::render::cycles_closure;
+namespace detail = psycles::render::cycles_svm::detail;
+namespace device_svm = psycles::render::cycles_svm;
 
 inline constexpr std::uint32_t value_count = 21u;
 inline constexpr std::uint32_t meta_count = 40u;

@@ -2,7 +2,7 @@
 
 #include "curve_ribbon_component.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Packed with the basis and ribbon subdivision in the existing traversal word.
 // A scene mask is evaluated on the host so unused intersectors add no shader code.
@@ -48,4 +48,4 @@ struct CurveFrame {
     luisa::compute::Expr<luisa::float3> position,
     luisa::compute::Expr<luisa::float3> direction) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

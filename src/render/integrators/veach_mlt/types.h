@@ -2,7 +2,7 @@
 
 #include "../transport/bidir/common.h"
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 inline constexpr std::uint32_t kVeachMaxVerts = 12u;
 inline constexpr std::uint32_t kMaxManifoldChain = 4u;
@@ -45,17 +45,17 @@ struct VeachMutProbs {
   float p4{};
 };
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir
 
-LUISA_STRUCT(psycles::luisa_backend::detail::bidir::VeachVertexGpu,
+LUISA_STRUCT(psycles::render::detail::bidir::VeachVertexGpu,
              p, spec_eta, ng, inst_id, ns, prim_id, bary,
              light_dist_idx, packed_type_flags){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::bidir::VeachPathHeaderGpu,
+LUISA_STRUCT(psycles::render::detail::bidir::VeachPathHeaderGpu,
              radiance, lum, pixel, len, pad){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::bidir::VeachPerturbAnalysis,
+LUISA_STRUCT(psycles::render::detail::bidir::VeachPerturbAnalysis,
              lens_a, caustic_a, mc_b, mf_c, mf_b){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::bidir::VeachMutProbs,
+LUISA_STRUCT(psycles::render::detail::bidir::VeachMutProbs,
              p0, p1, p2, p3, p4){};

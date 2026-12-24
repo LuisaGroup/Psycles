@@ -11,7 +11,7 @@
 #include <luisa/core/logging.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 using psycles::compiler::cycles_svm::SVMStackOffset;
 
@@ -815,4 +815,4 @@ void stack_store_int(Stack &stack,
   stack.store_dynamic(offset, value.bitcast<float>());
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

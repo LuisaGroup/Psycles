@@ -12,7 +12,7 @@
 
 #include <type_traits>
 
-namespace psycles::luisa_backend::detail::mlt {
+namespace psycles::render::detail::mlt {
 
 [[nodiscard]] inline Batch planned_batch(const RenderMemoryRequest &request) noexcept {
   return Batch::for_render(request.integrator, execution_policy(request.device).is_scalar_cpu(),
@@ -98,4 +98,4 @@ private:
   }
 };
 
-} // namespace psycles::luisa_backend::detail::mlt
+} // namespace psycles::render::detail::mlt

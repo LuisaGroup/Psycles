@@ -17,7 +17,7 @@
 #include <luisa/dsl/sugar.h>
 #include <luisa/dsl/syntax.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using namespace luisa;
@@ -1209,4 +1209,4 @@ bool VtGpuBcCompressor::compress_batch(
   return true;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

@@ -2,7 +2,7 @@
 
 #include <luisa/dsl/syntax.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 [[nodiscard]] luisa::compute::Float fresnel_dielectric_cos(
     luisa::compute::Float cosine, luisa::compute::Float eta) noexcept;
@@ -15,4 +15,4 @@ namespace psycles::luisa_backend::detail {
     luisa::compute::Float3 ior,
     luisa::compute::Float3 extinction) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

@@ -2,7 +2,7 @@
 #pragma once
 #include <psycles/render/surfaces/microfacet_math.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 struct DeviceScatteringOps : MicrofacetMath {
     using UInt=luisa::compute::UInt;
@@ -28,4 +28,4 @@ struct DeviceScatteringOps : MicrofacetMath {
         $while((i<count)&active) { body(i); i+=1u; };
     }
 };
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

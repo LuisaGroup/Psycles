@@ -7,7 +7,7 @@
 #include <luisa/dsl/func.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_gabor {
+namespace psycles::render::cycles_gabor {
 
 namespace {
 
@@ -233,4 +233,4 @@ Float3 evaluate(luisa::compute::Expr<std::uint32_t> gabor_type_expression,
     return make_float3(value, phase, intensity);
 }
 
-} // namespace psycles::luisa_backend::cycles_gabor
+} // namespace psycles::render::cycles_gabor

@@ -249,17 +249,17 @@ std::string quote(std::string_view value) {
 }
 
 #ifdef PSYCLES_PBRT_RENDER
-class PbrtPathSink final : public luisa_backend::LuisaPathTraceSink {
+class PbrtPathSink final : public render::LuisaPathTraceSink {
 public:
-    std::optional<luisa_backend::LuisaPathTrace> value;
-    void write(const luisa_backend::LuisaPathTrace &v) override { value=v; }
+    std::optional<render::LuisaPathTrace> value;
+    void write(const render::LuisaPathTrace &v) override { value=v; }
     void save(const fs::path &path,unsigned height) const {
         if (!value) { throw std::runtime_error("missing path trace"); }
         const auto &t=*value;
         std::ofstream out(path,std::ios::binary);
         out << std::setprecision(std::numeric_limits<float>::max_digits10)
-            << "{\"schema\":" << quote(luisa_backend::path_trace_schema::name)
-            << ",\"version\":" << luisa_backend::path_trace_schema::version
+            << "{\"schema\":" << quote(render::path_trace_schema::name)
+            << ",\"version\":" << render::path_trace_schema::version
             << ",\"pixel\":[" << t.pixel_x << ',' << height-1u-t.pixel_y << ']'
             << ",\"cycles_y\":" << t.pixel_y << ",\"sample\":" << t.sample << ",\"slots\":[";
         for (std::size_t i=0;i<t.slots.size();++i) {
@@ -434,7 +434,7 @@ Mat4f shutter_transform(const std::vector<MotionTransformKey> &keys,float u) {
 }
 void render(const char *program,Options &o,const PbrtFilmSettings &f,
             const SceneSnapshot &scene,Measurements &m) {
-    using namespace psycles::luisa_backend;
+    using namespace psycles::render;
     m.w=o.width.value_or(f.width); m.h=o.height.value_or(f.height);
     if (o.width && !o.height) { m.h=std::max(1u,unsigned(std::round(double(m.w)*f.height/f.width))); }
     if (o.height && !o.width) { m.w=std::max(1u,unsigned(std::round(double(m.h)*f.width/f.height))); }

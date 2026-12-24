@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <thread>
 
-namespace psycles::luisa_backend::detail::scheduler {
+namespace psycles::render::detail::scheduler {
 
 [[nodiscard]] inline std::uint32_t staged_block_size(
     const PathKernelExecutorConfig &config) noexcept {
@@ -56,4 +56,4 @@ void configure_staged_frames(SchedulerConfig &scheduler_config,
   }
 }
 
-} // namespace psycles::luisa_backend::detail::scheduler
+} // namespace psycles::render::detail::scheduler

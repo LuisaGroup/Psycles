@@ -2,7 +2,7 @@
 
 #include <psycles/render/lights/spherical_geometry.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 using namespace luisa::compute;
 
@@ -92,4 +92,4 @@ TriangleLightSampling::from_intersection(
         .valid = pdf.valid};
 }
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

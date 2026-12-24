@@ -5,7 +5,7 @@
 #include <cmath>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class CyclesCurveGeometryComponent final : public CurveGeometryComponent {
@@ -136,4 +136,4 @@ std::shared_ptr<const CurveGeometryComponent> make_curve_geometry_component() {
   return std::make_shared<CyclesCurveGeometryComponent>();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

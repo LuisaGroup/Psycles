@@ -19,7 +19,7 @@
 #include <array>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 inline constexpr std::uint32_t maximum_hits = 4u;
@@ -1036,4 +1036,4 @@ make_subsurface_transport_stage() {
     return std::make_unique<SubsurfaceTransportStageImpl>();
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

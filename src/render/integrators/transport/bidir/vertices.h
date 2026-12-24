@@ -2,7 +2,7 @@
 
 #include "common.h"
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 // The scalar reference retains stack-local arrays. A suspendable walk
 // keeps its vertices in the scratch space reused for subsequent mutations.
@@ -36,4 +36,4 @@ struct StridedVertices {
   }
 };
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

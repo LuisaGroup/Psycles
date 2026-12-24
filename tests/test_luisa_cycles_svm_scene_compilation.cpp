@@ -17,7 +17,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::contract;
 using namespace psycles::compiler;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 namespace abi = psycles::compiler::cycles_svm;
 
 void require(bool condition, std::string_view message) {

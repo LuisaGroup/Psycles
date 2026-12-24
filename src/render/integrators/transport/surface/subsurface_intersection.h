@@ -2,7 +2,7 @@
 
 #include "../../../world/scene_data.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Maps a candidate from the compact local-BSSRDF TLAS back to the canonical
 // primary-TLAS/InstanceGpu identity. The local TLAS user-id relation is built
@@ -12,4 +12,4 @@ namespace psycles::luisa_backend::detail {
     const std::shared_ptr<LuisaSceneData> &scene,
     Expr<std::uint32_t> local_instance) noexcept;
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

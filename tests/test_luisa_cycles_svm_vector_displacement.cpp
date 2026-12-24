@@ -17,7 +17,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::cycles_svm;
-namespace device_svm = psycles::luisa_backend::cycles_svm;
+namespace device_svm = psycles::render::cycles_svm;
 using psycles::test_support::DefaultCyclesSvmKernelGlobals;
 
 constexpr auto scenario_count = 8u;

@@ -5,7 +5,7 @@
 #include <memory>
 #include <string_view>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct LuisaSceneData;
 class CausticsSolver;
@@ -30,4 +30,4 @@ public:
   resolve(std::string_view name, const LuisaSceneData &scene) const;
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

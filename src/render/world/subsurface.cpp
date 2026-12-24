@@ -3,7 +3,7 @@
 
 #include "geometry.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 bool SubsurfaceScenePlan::contains(
     std::uint32_t primary_instance) const noexcept {
@@ -87,4 +87,4 @@ void SubsurfaceSceneComponent::append_triangle_instance(
         primary_instance);
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

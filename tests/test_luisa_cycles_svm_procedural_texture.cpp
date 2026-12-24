@@ -23,8 +23,8 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::cycles_svm;
-namespace device_svm = psycles::luisa_backend::cycles_svm;
-namespace svm_detail = psycles::luisa_backend::cycles_svm::detail;
+namespace device_svm = psycles::render::cycles_svm;
+namespace svm_detail = psycles::render::cycles_svm::detail;
 
 constexpr auto vector_offset = std::uint32_t{0u};
 constexpr auto color_offset = std::uint32_t{3u};
@@ -173,7 +173,7 @@ brick_payload(SVMStackOffset color_out, SVMStackOffset factor_out) noexcept {
       [](BufferFloat4 input, BufferFloat output) noexcept {
         const auto sample = input.read(dispatch_x());
         output.write(dispatch_x(),
-                     psycles::luisa_backend::cycles_checker::evaluate(
+                     psycles::render::cycles_checker::evaluate(
                          sample.xyz() * sample.w));
       }};
 }

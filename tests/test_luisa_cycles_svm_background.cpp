@@ -22,9 +22,9 @@
 
 namespace {
 using namespace luisa::compute;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 using namespace psycles::test_support;
-namespace svm = psycles::luisa_backend::cycles_svm;
+namespace svm = psycles::render::cycles_svm;
 namespace abi = psycles::compiler::cycles_svm;
 constexpr unsigned count = background_inputs.size();
 

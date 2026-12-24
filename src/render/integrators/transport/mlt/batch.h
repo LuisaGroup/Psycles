@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 
-namespace psycles::luisa_backend::detail::mlt {
+namespace psycles::render::detail::mlt {
 
 // The chain count and bootstrap tile are part of the sampling sequence.
 // Frame capacity may throttle execution but cannot change either count.
@@ -64,4 +64,4 @@ struct Batch {
   }
 };
 
-} // namespace psycles::luisa_backend::detail::mlt
+} // namespace psycles::render::detail::mlt

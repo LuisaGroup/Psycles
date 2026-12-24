@@ -2,7 +2,7 @@
 
 #include "indexed_quad_access.h"
 
-namespace psycles::luisa_backend::detail::indexed {
+namespace psycles::render::detail::indexed {
 
 struct Closest {
     UInt instance{~0u};
@@ -325,4 +325,4 @@ inline void visit_block(const LuisaSceneData &scene, const Var<luisa::compute::R
     }
 }
 
-} // namespace psycles::luisa_backend::detail::indexed
+} // namespace psycles::render::detail::indexed

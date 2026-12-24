@@ -2,7 +2,7 @@
 
 #include "upload_internal.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 void initialize_caustics_shader_masks(LuisaSceneData &data);
 
@@ -16,4 +16,4 @@ void accumulate_caustics_caster_instance(
 
 void upload_caustics_caster_buffers(SceneUploadBuildState &state);
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

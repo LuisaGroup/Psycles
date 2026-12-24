@@ -14,7 +14,7 @@
 #include <luisa/dsl/func.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_voronoi {
+namespace psycles::render::cycles_voronoi {
 
 using namespace luisa::compute;
 
@@ -1981,4 +1981,4 @@ luisa::compute::Var<EvaluationCall> evaluate_runtime_filtered(
     return result;
 }
 
-}// namespace psycles::luisa_backend::cycles_voronoi
+}// namespace psycles::render::cycles_voronoi

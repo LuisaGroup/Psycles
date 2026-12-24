@@ -17,7 +17,7 @@
 #include <luisa/dsl/struct.h>
 #include <luisa/runtime/rhi/sampler.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct alignas(16) CyclesSvmVolumeGridGpu {
   luisa::float4 bounds_min_pad{};
@@ -249,13 +249,13 @@ static_assert(offsetof(CyclesSvmParticleGpu, angular_velocity) == 64u);
 static_assert(alignof(CyclesSvmVolumeGridGpu) == 16u);
 static_assert(sizeof(CyclesSvmVolumeGridGpu) == 48u);
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail
 
-LUISA_STRUCT(psycles::luisa_backend::detail::CyclesSvmImageBindingGpu,
+LUISA_STRUCT(psycles::render::detail::CyclesSvmImageBindingGpu,
              texture_slot, sampler){};
-LUISA_STRUCT(psycles::luisa_backend::detail::CyclesSvmParticleGpu,
+LUISA_STRUCT(psycles::render::detail::CyclesSvmParticleGpu,
              index, age, lifetime, size, rotation, location, velocity,
              angular_velocity){};
-LUISA_STRUCT(psycles::luisa_backend::detail::CyclesSvmVolumeGridGpu,
+LUISA_STRUCT(psycles::render::detail::CyclesSvmVolumeGridGpu,
              bounds_min_pad, bounds_inv_extent_pad, data_offset,
              dim_x, dim_y, dim_z){};

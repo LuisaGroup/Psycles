@@ -36,14 +36,14 @@
 namespace {
 
 using namespace luisa::compute;
-namespace b = psycles::luisa_backend;
+namespace b = psycles::render;
 namespace c = psycles::contract;
-namespace closure = psycles::luisa_backend::cycles_closure;
-namespace detail = psycles::luisa_backend::cycles_svm::detail;
-namespace mapping = psycles::luisa_backend::cycles_sample_mapping;
-namespace device_svm = psycles::luisa_backend::cycles_svm;
-namespace tables = psycles::luisa_backend::cycles45_tables;
-namespace table_detail = psycles::luisa_backend::detail;
+namespace closure = psycles::render::cycles_closure;
+namespace detail = psycles::render::cycles_svm::detail;
+namespace mapping = psycles::render::cycles_sample_mapping;
+namespace device_svm = psycles::render::cycles_svm;
+namespace tables = psycles::render::cycles45_tables;
+namespace table_detail = psycles::render::detail;
 using Usage = psycles::compiler::cycles_svm::ClosureUsage;
 
 inline constexpr float half_pi = 1.57079632679489661923f;

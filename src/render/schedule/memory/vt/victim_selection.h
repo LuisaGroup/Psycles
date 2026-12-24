@@ -9,7 +9,7 @@
 #include <tuple>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 [[nodiscard]] constexpr std::uint32_t vt_min_progress(
     std::uint32_t capacity, bool high_precision) noexcept {
@@ -252,4 +252,4 @@ public:
   }
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

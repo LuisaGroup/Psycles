@@ -6,7 +6,7 @@
 
 #include <cstdint>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct SessionKernelSignature {
     CameraProgram camera{};
@@ -49,4 +49,4 @@ struct SessionKernelSignature {
         const SessionKernelSignature &) const noexcept = default;
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

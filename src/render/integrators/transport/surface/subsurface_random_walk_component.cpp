@@ -15,7 +15,7 @@
 #include <psycles/render/surfaces/surface_ray.h>
 
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 inline constexpr std::uint32_t maximum_bounces = 256u;
@@ -1206,4 +1206,4 @@ Bool SubsurfaceRandomWalkComponent::transport(
     return hit;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

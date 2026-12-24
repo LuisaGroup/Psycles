@@ -9,7 +9,7 @@
 
 #include <optional>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 class SpectrumInstance;
 
@@ -28,6 +28,6 @@ struct VolumeCoefficients {
         const SpectrumInstance *spectrum = nullptr) noexcept;
 };
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render
 
-LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::luisa_backend::VolumeCoefficients)
+LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::render::VolumeCoefficients)

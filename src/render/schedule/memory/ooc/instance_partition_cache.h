@@ -19,7 +19,7 @@
 #include <string>
 #include <string_view>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 inline constexpr luisa::string_view ooc_part_extension_schema =
     "psycles.ooc_part";
@@ -276,4 +276,4 @@ private:
   std::shared_ptr<const TriangleSelfMap> _triangle_self_map;
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

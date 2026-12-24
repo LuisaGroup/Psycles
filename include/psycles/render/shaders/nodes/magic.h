@@ -8,7 +8,7 @@
 
 #include <psycles/platform/dsl_types.h>
 
-namespace psycles::luisa_backend::cycles_magic {
+namespace psycles::render::cycles_magic {
 
 inline constexpr std::uint32_t maximum_depth = 10u;
 
@@ -22,4 +22,4 @@ void prepare() noexcept;
     Float scale,
     Float distortion) noexcept;
 
-}// namespace psycles::luisa_backend::cycles_magic
+}// namespace psycles::render::cycles_magic

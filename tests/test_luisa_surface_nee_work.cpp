@@ -12,8 +12,8 @@
 
 namespace {
 using namespace luisa::compute;
-using namespace psycles::luisa_backend::detail;
-namespace closure = psycles::luisa_backend::cycles_closure;
+using namespace psycles::render::detail;
+namespace closure = psycles::render::cycles_closure;
 namespace sobol = psycles::samplers::sobol;
 
 // Unused production stages are unbound, never replaced by a host evaluator.
@@ -38,7 +38,7 @@ bool run(const char *program, const char *backend) {
   auto samples = device.create_buffer<luisa::float4>(table.size());
   stream << samples.copy_from(table.data());
   auto sampler =
-      psycles::luisa_backend::SamplerRegistry::instance().create(device, stream,
+      psycles::render::SamplerRegistry::instance().create(device, stream,
                                                                  {});
   bool passed = true;
   for (const bool use_light_tree : {false, true}) {

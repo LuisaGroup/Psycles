@@ -5,7 +5,7 @@
 #include "stages.h"
 #include "scheduler_tiling.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 class PathKernelPipeline {
 
@@ -52,4 +52,4 @@ build_path_coroutine(const PathKernelConfig &config,
                      PathCoroutineCutPolicy cut_policy,
                      WavefrontPixelOrder order = {});
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

@@ -6,7 +6,7 @@
 #include <psycles/render/samplers/sobol_burley.h>
 #include <limits>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 VolumeMajorantCellExtrema evaluate_cycles_svm_volume_density_cell(
     const std::shared_ptr<LuisaSceneData> &scene,
@@ -60,4 +60,4 @@ VolumeMajorantCellExtrema evaluate_cycles_svm_volume_density_cell(
     const auto density = shader.object_density(entry);
     return {.minimum = minimum / density, .maximum = maximum / density};
 }
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

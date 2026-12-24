@@ -4,7 +4,7 @@
 
 #include <memory>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct DirectLightSampleRecord {
     UInt type;
@@ -112,4 +112,4 @@ class DirectLightTraceRecorder {
     const DirectLightTraceRecorder>
 make_direct_light_trace_recorder(bool enabled);
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

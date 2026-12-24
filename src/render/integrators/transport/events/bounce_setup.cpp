@@ -5,7 +5,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class PathBounceSetupStageImpl final
@@ -151,4 +151,4 @@ make_path_bounce_setup_stage(
             ambient_occlusion_bounce_approximation);
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

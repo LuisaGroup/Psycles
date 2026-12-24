@@ -9,7 +9,7 @@
 #include <optional>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 inline constexpr auto mesh_emitter_kind =
@@ -306,4 +306,4 @@ make_volume_mesh_light_component(
         config);
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

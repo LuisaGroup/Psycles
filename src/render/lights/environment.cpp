@@ -19,7 +19,7 @@
 #include <psycles/platform/device_features.h>
 #include <psycles/render/lights/background_distribution.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 namespace {
 
@@ -686,4 +686,4 @@ build_background_sampling_distribution(
     return result;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

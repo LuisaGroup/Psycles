@@ -7,7 +7,7 @@
 #include "../../../shaders/context/light.h"
 #include "../../../schedule/memory/vt/cache.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using namespace luisa::compute;
 
@@ -102,4 +102,4 @@ make_caustics_task_evaluator(const PathKernelConfig &config) noexcept {
           .sms_max_trials = config.sms_max_trials};
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

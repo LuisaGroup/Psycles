@@ -13,7 +13,7 @@ namespace psycles::examples {
 
 // Film windows control device accumulation only. They never change the
 // camera, requested crop, texture page size, or sampling sequence.
-inline luisa_backend::LuisaPathTracerOptions::BatchFilm batch_film(
+inline render::LuisaPathTracerOptions::BatchFilm batch_film(
     std::string_view value, std::uint32_t samples, bool single_batch) {
     if (value == "off") return {};
     if (value == "auto") return {.samples = single_batch ? samples : 0u};

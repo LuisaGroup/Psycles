@@ -2,7 +2,7 @@
 
 #include <psycles/render/volumes/heterogeneous_volume_guiding.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct HeterogeneousVolumeReservoirCandidate {
     Float3 emission;
@@ -66,11 +66,11 @@ class HeterogeneousVolumeReservoir final {
         Bool sample_direct_distance) noexcept;
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail
 
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::detail::
+    psycles::render::detail::
         HeterogeneousVolumeReservoirCandidate)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::detail::
+    psycles::render::detail::
         HeterogeneousVolumeReservoirResult)

@@ -9,7 +9,7 @@
 
 #include <luisa/core/logging.h>
 
-namespace psycles::luisa_backend::cycles_svm {
+namespace psycles::render::cycles_svm {
 namespace translator_internal {
 
 using namespace luisa::compute;
@@ -796,4 +796,4 @@ bool can_merge_svm_blocks_structurally(
 }
 
 
-} // namespace psycles::luisa_backend::cycles_svm
+} // namespace psycles::render::cycles_svm

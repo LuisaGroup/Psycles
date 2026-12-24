@@ -265,19 +265,19 @@ inline constexpr std::string_view curve_uv_name = "RootUV";
 }
 
 class CurvePathTraceSink final
-    : public psycles::luisa_backend::LuisaPathTraceSink {
+    : public psycles::render::LuisaPathTraceSink {
 
   public:
-    std::optional<psycles::luisa_backend::LuisaPathTrace> trace;
+    std::optional<psycles::render::LuisaPathTrace> trace;
 
     void write(
-        const psycles::luisa_backend::LuisaPathTrace &value) override {
+        const psycles::render::LuisaPathTrace &value) override {
         trace = value;
     }
 };
 
 [[nodiscard]] std::optional<std::array<float, 4u>> render_pixel(
-    psycles::luisa_backend::LuisaPathTracerBackend &renderer,
+    psycles::render::LuisaPathTracerBackend &renderer,
     const SceneSnapshot &scene,
     std::string_view backend,
     std::string_view label) {
@@ -317,10 +317,10 @@ int main(int argc, char **argv) {
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(backend);
     auto trace_sink = std::make_shared<CurvePathTraceSink>();
-    psycles::luisa_backend::LuisaPathTracerBackend renderer{
+    psycles::render::LuisaPathTracerBackend renderer{
         std::move(device),
         {.next_event_estimation = true,
-         .path_trace = psycles::luisa_backend::LuisaPathTraceRequest{
+         .path_trace = psycles::render::LuisaPathTraceRequest{
              .pixel_x = 0u,
              .pixel_y = 0u,
              .sample = 0u,
@@ -341,8 +341,8 @@ int main(int argc, char **argv) {
                       << backend << '\n';
             return EXIT_FAILURE;
         }
-        using psycles::luisa_backend::path_trace_schema::EventSlot;
-        using psycles::luisa_backend::path_trace_schema::index;
+        using psycles::render::path_trace_schema::EventSlot;
+        using psycles::render::path_trace_schema::index;
         const auto &coordinate =
             trace_sink->trace->slots[index(0u, EventSlot::isect_coord)];
         const auto traced_u = coordinate[1u];

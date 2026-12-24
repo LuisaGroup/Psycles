@@ -15,9 +15,9 @@
 
 namespace {
 using namespace luisa::compute;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 namespace f = psycles::test_support::light_endpoint;
-namespace path = psycles::luisa_backend::cycles_path_state;
+namespace path = psycles::render::cycles_path_state;
 
 template <typename Function> Function unbound() {
   return Function{
@@ -26,7 +26,7 @@ template <typename Function> Function unbound() {
 
 PathKernelConfig make_config(
     std::shared_ptr<LuisaSceneData> scene,
-    std::shared_ptr<const psycles::luisa_backend::SamplerInstance> sampler) {
+    std::shared_ptr<const psycles::render::SamplerInstance> sampler) {
   return {.scene = std::move(scene),
           .sampler = std::move(sampler),
           .light_transport = {unbound<SafeNormalizeCallable>(),
@@ -90,7 +90,7 @@ bool run(const char *program, const char *backend) {
   scene->intersectable_light_bounds = device.create_buffer<luisa::float4>(1u);
   scene->intersectable_light_indices = device.create_buffer<unsigned>(1u);
   auto config = make_config(
-      scene, psycles::luisa_backend::SamplerRegistry::instance().create(
+      scene, psycles::render::SamplerRegistry::instance().create(
                  device, stream, {}));
   const auto closest = make_closest_event_stage(true, {}, false);
   auto records = device.create_buffer<luisa::float4>(f::count);
@@ -172,9 +172,9 @@ bool run(const char *program, const char *backend) {
       light.axis_x_size_u = luisa::make_float4(1, 0, 0, f::length);
       light.axis_y_size_v = luisa::make_float4(0, 1, 0, f::length);
       light.axis_z_radius = luisa::make_float4(0, 0, 1, input.radius);
-      light.spot = psycles::luisa_backend::make_spot_light_parameters(
+      light.spot = psycles::render::make_spot_light_parameters(
           f::spot_angle, f::spot_smooth, input.radius, {1,0,0}, {0,1,0}, {0,0,1});
-      light.area = psycles::luisa_backend::make_area_light_parameters(f::spread);
+      light.area = psycles::render::make_area_light_parameters(f::spread);
       light.flags = light_flag_normalize |
                     (input.sphere ? light_flag_sphere : 0u) |
                     (input.ellipse ? light_flag_ellipse : 0u) |
@@ -270,10 +270,10 @@ bool run(const char *program, const char *backend) {
     light.axis_x_size_u = luisa::make_float4(1.0f, 0.0f, 0.0f, 1.1f);
     light.axis_y_size_v = luisa::make_float4(0.0f, 1.0f, 0.0f, 0.9f);
     light.axis_z_radius = luisa::make_float4(0.0f, 0.0f, -1.0f, radius);
-    light.spot = psycles::luisa_backend::make_spot_light_parameters(
+    light.spot = psycles::render::make_spot_light_parameters(
         f::spot_angle, f::spot_smooth, radius, {1, 0, 0}, {0, 1, 0},
         {0, 0, -1});
-    light.area = psycles::luisa_backend::make_area_light_parameters(f::spread);
+    light.area = psycles::render::make_area_light_parameters(f::spread);
     light.flags = light_flag_normalize | light_flag_use_mis |
                   ((i & 1u) != 0u ? light_flag_sphere : 0u) |
                   ((i & 2u) != 0u ? light_flag_ellipse : 0u);
@@ -322,7 +322,7 @@ bool run(const char *program, const char *backend) {
   auto linear_scene = make_bvh_scene(false);
   auto bvh_scene = make_bvh_scene(true);
   auto bvh_sampler =
-      psycles::luisa_backend::SamplerRegistry::instance().create(device, stream, {});
+      psycles::render::SamplerRegistry::instance().create(device, stream, {});
   auto linear_cfg = make_config(linear_scene, bvh_sampler);
   auto bvh_cfg = make_config(bvh_scene, bvh_sampler);
 

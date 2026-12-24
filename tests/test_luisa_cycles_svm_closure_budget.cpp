@@ -12,8 +12,8 @@
 namespace {
 using namespace psycles::contract;
 using namespace psycles::compiler;
-using namespace psycles::luisa_backend;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render;
+using namespace psycles::render::detail;
 
 void require(bool condition, std::string_view message) {
   if (!condition) { throw std::runtime_error{std::string{message}}; }

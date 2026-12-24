@@ -10,7 +10,7 @@
 #include <luisa/coro/schedulers/wavefront_auxiliary.h>
 #include <luisa/dsl/soa.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 template <typename Signature> struct RenderAuxiliaryWorkTypes;
 
@@ -68,4 +68,4 @@ make_direct_light_task_queue(luisa::compute::Device &device,
                              std::uint32_t execution_block_size,
                              const luisa::compute::ShaderOption &shader_option) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

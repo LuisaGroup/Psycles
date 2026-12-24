@@ -4,7 +4,7 @@
 #include <limits>
 
 int main() {
-    using psycles::luisa_backend::detail::PersistentMeshBudget;
+    using psycles::render::detail::PersistentMeshBudget;
     if (PersistentMeshBudget::parse(nullptr)) { return 1; }
     for (const char *bad : {"", "-1", "1MiB", "0x10", "18446744073709551615"}) {
         try { static_cast<void>(PersistentMeshBudget::parse(bad)); return 2; }

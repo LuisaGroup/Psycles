@@ -12,7 +12,7 @@
 #include <memory>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
   [[nodiscard]] PathKernelInvocation make_path_invocation(
@@ -407,4 +407,4 @@ RenderCoroutine build_path_coroutine(const PathKernelConfig &config,
       }};
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

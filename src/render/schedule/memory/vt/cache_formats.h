@@ -10,7 +10,7 @@
 
 #include <luisa/runtime/rhi/pixel.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Concrete GPU tile storage format assigned per (source, extension) virtual
 // texture range. Values 0..3 match the legacy BYTE4 .vtpages compression tags.
@@ -240,4 +240,4 @@ void vt_pack_tile_formatted(
 [[nodiscard]] std::uint16_t vt_float_to_half_bits(float v) noexcept;
 [[nodiscard]] float vt_half_bits_to_float(std::uint16_t h) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

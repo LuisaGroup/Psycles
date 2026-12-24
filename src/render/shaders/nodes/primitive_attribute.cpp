@@ -19,7 +19,7 @@
 #include <luisa/dsl/struct.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 struct SurfaceAttrDual1 {
   float val;
@@ -45,18 +45,18 @@ struct SurfaceAttrDual4 {
   luisa::float4 dy;
 };
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail
 
-LUISA_STRUCT(psycles::luisa_backend::cycles_svm::detail::SurfaceAttrDual1,
+LUISA_STRUCT(psycles::render::cycles_svm::detail::SurfaceAttrDual1,
              val, dx, dy){};
-LUISA_STRUCT(psycles::luisa_backend::cycles_svm::detail::SurfaceAttrDual2,
+LUISA_STRUCT(psycles::render::cycles_svm::detail::SurfaceAttrDual2,
              val, dx, dy){};
-LUISA_STRUCT(psycles::luisa_backend::cycles_svm::detail::SurfaceAttrDual3,
+LUISA_STRUCT(psycles::render::cycles_svm::detail::SurfaceAttrDual3,
              val, dx, dy){};
-LUISA_STRUCT(psycles::luisa_backend::cycles_svm::detail::SurfaceAttrDual4,
+LUISA_STRUCT(psycles::render::cycles_svm::detail::SurfaceAttrDual4,
              val, dx, dy){};
 
-namespace psycles::luisa_backend::cycles_svm {
+namespace psycles::render::cycles_svm {
 
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
@@ -263,7 +263,7 @@ template <typename T>
   return du.dy * (f1 - f0);
 }
 
-namespace compact = ::psycles::luisa_backend::detail::packed_geometry;
+namespace compact = ::psycles::render::detail::packed_geometry;
 
 struct SurfaceAttrSpec {
   bool may_obj_mesh{false};
@@ -431,7 +431,7 @@ emit_curve_attribute(const Fetchers &fetchers, const SurfaceAttrSpec &spec,
         $if ((element & static_cast<unsigned>(ATTR_ELEMENT_CUBIC_MASK)) != 0u) {
           // Vertex primvars use the position basis at the actual ribbon hit.
           // Keep endpoint clamping local to this strand, including across chunks.
-          namespace ribbon = psycles::luisa_backend::detail;
+          namespace ribbon = psycles::render::detail;
           const Int before = max(curve.first_key, k0 - 1);
           const Int after = min(curve.first_key + curve.num_keys - 1, k1 + 1);
           const auto fm = fetchers.fetch_attr(element, offset + before);
@@ -556,7 +556,7 @@ template <typename T> struct KernelGlobalsFetchers {
         const Float4 linear_rec709 =
             decode_byte_rgba_linear_rec709(kernel_globals.attribute_uchar4(offset));
         return make_float4(
-            ::psycles::luisa_backend::cycles_svm::detail::rec709_to_rgb(
+            ::psycles::render::cycles_svm::detail::rec709_to_rgb(
                 kernel_globals, linear_rec709.xyz()),
             linear_rec709.w);
       };
@@ -1441,4 +1441,4 @@ Dual4 primitive_surface_attribute_float4_derivative(
   return {.val = value.val, .dx = value.dx, .dy = value.dy};
 }
 
-} // namespace psycles::luisa_backend::cycles_svm
+} // namespace psycles::render::cycles_svm

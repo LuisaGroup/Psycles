@@ -40,8 +40,8 @@ namespace {
 using namespace psycles;
 using namespace psycles::contract;
 using namespace psycles::compiler;
-using namespace psycles::luisa_backend;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render;
+using namespace psycles::render::detail;
 using namespace luisa::compute;
 
 void require(bool condition, std::string_view message) {
@@ -1053,7 +1053,7 @@ void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
       .width = width,
       .height = height,
       .shader_option =
-          psycles::luisa_backend::make_cost_model_option(device, "vt_preflight")};
+          psycles::render::make_cost_model_option(device, "vt_preflight")};
 
   auto dispatch_once = [&]() noexcept {
     auto handle = start_vt_preflight(scene_data, signature, filter_table, params,

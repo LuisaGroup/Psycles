@@ -19,17 +19,17 @@
 namespace {
 
 using namespace luisa::compute;
-using psycles::luisa_backend::AreaLightParameters;
-using psycles::luisa_backend::SpotLightParameters;
-using psycles::luisa_backend::make_area_light_parameters;
-using psycles::luisa_backend::make_spot_light_parameters;
+using psycles::render::AreaLightParameters;
+using psycles::render::SpotLightParameters;
+using psycles::render::make_area_light_parameters;
+using psycles::render::make_spot_light_parameters;
 using psycles::test_support::light_parameter_constant;
 namespace analytic_light =
-    psycles::luisa_backend::analytic_light_sampling;
+    psycles::render::analytic_light_sampling;
 namespace analytic_intersection =
-    psycles::luisa_backend::analytic_light_intersection;
+    psycles::render::analytic_light_intersection;
 namespace cycles_light =
-    psycles::luisa_backend::cycles_light;
+    psycles::render::cycles_light;
 
 struct PointCase {
     float distance_squared;
@@ -65,8 +65,8 @@ constexpr std::array point_cases{
     // half angle. The expected weights come from smoothstep in angle.
     constexpr std::array expected{1.f, .84375f, .5f, .15625f, 0.f};
     Kernel1D evaluate = [](BufferFloat4 out) {
-        using psycles::luisa_backend::AreaLightSampleInput;
-        using psycles::luisa_backend::AreaLightSampling;
+        using psycles::render::AreaLightSampleInput;
+        using psycles::render::AreaLightSampling;
         constexpr float pi = 3.14159265358979323846f;
         const auto i = dispatch_x();
         const auto theta = select(cast<float>(i), 5.f, i == 4u) * (pi / 12.f);
@@ -135,8 +135,8 @@ constexpr std::array point_cases{
 }
 
 [[nodiscard]] bool check_cylinder(Device &device, Stream &stream) {
-    namespace cyl = psycles::luisa_backend::detail::cylinder_light;
-    using psycles::luisa_backend::detail::LightGpu;
+    namespace cyl = psycles::render::detail::cylinder_light;
+    using psycles::render::detail::LightGpu;
     std::array<LightGpu, 2> lights{};
     for (auto &l : lights) {
         l.type = cyl::type;

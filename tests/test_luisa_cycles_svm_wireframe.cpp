@@ -17,7 +17,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::cycles_svm;
-namespace device_svm = psycles::luisa_backend::cycles_svm;
+namespace device_svm = psycles::render::cycles_svm;
 
 constexpr auto probe_count = 14u;
 constexpr auto geometry_dual_case_count = 8u;

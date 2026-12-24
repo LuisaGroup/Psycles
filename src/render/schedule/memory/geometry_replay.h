@@ -3,7 +3,7 @@
 #include <psycles/render/integrators/integrator.h>
 #include <psycles/render/schedule/renderer.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Installing the geometry replay extension and allowing eviction must
 // agree. A staged dispatch by itself does not provide miss handling.
@@ -14,4 +14,4 @@ namespace psycles::luisa_backend::detail {
           scheduler == LuisaPathScheduler::wavefront_staged);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

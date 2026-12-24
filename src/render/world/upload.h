@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 [[nodiscard]] std::uint32_t encode_attribute_domain(
     contract::MeshAttributeDomain domain) noexcept;
@@ -143,4 +143,4 @@ class SceneTableUploadComponent {
         SceneTableUploadInput input) const;
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

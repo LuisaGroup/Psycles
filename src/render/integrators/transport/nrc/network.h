@@ -6,7 +6,7 @@
 #include <cmath>
 #include <memory>
 
-namespace psycles::luisa_backend::detail::nrc {
+namespace psycles::render::detail::nrc {
 
 // Apply only the cached suffix. Analytic emission, miss and NEE contributions
 // belong to the prefix, and alpha is independent of the cache.
@@ -1063,4 +1063,4 @@ inline void compile_nrc_network_kernels(
   }
 }
 
-} // namespace psycles::luisa_backend::detail::nrc
+} // namespace psycles::render::detail::nrc

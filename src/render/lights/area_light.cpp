@@ -2,7 +2,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using namespace luisa::compute;
 
@@ -29,4 +29,4 @@ area_light_sample_input(
              light_flag_normalize) != 0u};
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

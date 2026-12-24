@@ -2,7 +2,7 @@
 
 #include "../surfaces/thin_film_fresnel.h"
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 using namespace luisa::compute;
 
@@ -320,4 +320,4 @@ std::shared_ptr<const SpectrumPlugin> make_srgb_spectrum_plugin() noexcept {
 }
 } // namespace detail
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

@@ -8,7 +8,7 @@
 
 #include <psycles/render/volumes/volume_majorant_hierarchy.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 inline constexpr std::uint32_t
     volume_majorant_samples_per_cell = 16u;
@@ -27,9 +27,9 @@ struct VolumeMajorantCellExtrema {
     luisa::compute::Float maximum;
 };
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render
 
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::VolumeMajorantGrid)
+    psycles::render::VolumeMajorantGrid)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::VolumeMajorantCellExtrema)
+    psycles::render::VolumeMajorantCellExtrema)

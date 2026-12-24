@@ -2,7 +2,7 @@
 
 #include "common.h"
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 struct BidirLightMeta {
   luisa::float3 scene_center{};
@@ -69,24 +69,24 @@ struct BidirAnalyticAreaHit {
   bool valid{};
 };
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir
 
-LUISA_STRUCT(psycles::luisa_backend::detail::bidir::BidirLightLeSample,
+LUISA_STRUCT(psycles::render::detail::bidir::BidirLightLeSample,
              origin, dir, ng, Le, pdf_pos, pdf_dir, light_dist_idx, shader_id,
              light_obj, light_prim, is_delta, is_infinite, two_sided, valid){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::bidir::BidirLightLiSample,
+LUISA_STRUCT(psycles::render::detail::bidir::BidirLightLiSample,
              wi, light_p, light_ng, Le, dist, pdf_solid, pdf_pos, pdf_dir,
              light_dist_idx, shader_id, light_obj, light_prim, is_delta, is_infinite,
              two_sided, valid){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::bidir::BidirLightPdfPair,
+LUISA_STRUCT(psycles::render::detail::bidir::BidirLightPdfPair,
              pdf_pos, pdf_dir){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::bidir::BidirAnalyticAreaHit,
+LUISA_STRUCT(psycles::render::detail::bidir::BidirAnalyticAreaHit,
              hit_p, ng, Le, t, pdf_pos, light_idx, shader_id, valid){};
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 [[nodiscard]] BidirLightMeta build_bidir_light_meta(
     const LuisaSceneData &scene,
@@ -166,4 +166,4 @@ namespace psycles::luisa_backend::detail::bidir {
     Float3 ray_d,
     Float max_t) noexcept;
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

@@ -10,7 +10,7 @@
 #include <cstdint>
 #include <ostream>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // CPU verification of valid procedural candidates from the original control
 // hull. This deliberately uses the upload implementation for the new bounds.
@@ -141,4 +141,4 @@ struct CurveRibbonAudit {
   }
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

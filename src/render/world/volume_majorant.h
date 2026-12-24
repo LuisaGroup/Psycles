@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Host description retained after material lowering. The scene planner only
 // needs stable shader identity and Luisa dispatch coordinates; it never
@@ -109,4 +109,4 @@ class VolumeMajorantSceneComponent {
         const SceneSnapshot &snapshot) const;
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

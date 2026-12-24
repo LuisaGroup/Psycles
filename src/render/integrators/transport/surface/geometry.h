@@ -6,7 +6,7 @@
 #include <optional>
 #include <functional>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 class ShadowIntersectionBatchStorage;
 
@@ -181,4 +181,4 @@ make_shadow_intersection_component(
     bool enable_vt = false,
     bool enable_ooc_accel_cache = false) noexcept;
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

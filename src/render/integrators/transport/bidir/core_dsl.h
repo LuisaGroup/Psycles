@@ -9,7 +9,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/surfaces/transport.h>
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 struct BidirConnectResult {
   luisa::float3 L{};
@@ -21,12 +21,12 @@ struct BidirConnectResult {
   BidirVertexGpu sampled_v0{};
 };
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir
 
-LUISA_STRUCT(psycles::luisa_backend::detail::bidir::BidirConnectResult,
+LUISA_STRUCT(psycles::render::detail::bidir::BidirConnectResult,
              L, splat_L, splat_pixel, splat_px, splat_py, is_splat, sampled_v0){};
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 // Convert solid-angle PDF at `from` toward `to` into area PDF at `to`.
 [[nodiscard]] inline Float bidir_convert_pdf(
@@ -1011,4 +1011,4 @@ template <typename SamplerT>
   return sanitize_radiance(L);
 }
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

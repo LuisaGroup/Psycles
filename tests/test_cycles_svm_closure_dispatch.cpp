@@ -14,7 +14,7 @@
 namespace {
 using namespace luisa::compute;
 using namespace psycles::compiler::cycles_svm;
-namespace svm = psycles::luisa_backend::cycles_svm;
+namespace svm = psycles::render::cycles_svm;
 using Groups = std::vector<std::vector<std::uint32_t>>;
 
 Groups expected_groups(std::uint32_t features) {

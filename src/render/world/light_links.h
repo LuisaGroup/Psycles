@@ -10,7 +10,7 @@
 #include <map>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // One row offset per object, one column per linked emitter, two exclusion
 // bits per pair. The extra object entry handles invalid identities. Column
@@ -141,4 +141,4 @@ struct LightLinkUpload {
     }
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

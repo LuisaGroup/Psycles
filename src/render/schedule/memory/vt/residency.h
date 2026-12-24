@@ -10,7 +10,7 @@
 #include <optional>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 [[nodiscard]] std::optional<std::uint64_t> query_adapter_dedicated_usage(
     std::uint64_t luid) noexcept;
@@ -287,4 +287,4 @@ struct VtStoragePlan {
   return {decision, std::move(allocation), extra};
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

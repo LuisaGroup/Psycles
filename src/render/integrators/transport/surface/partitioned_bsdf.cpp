@@ -2,7 +2,7 @@
 
 #include <psycles/render/surfaces/surface.h>
 
-namespace psycles::luisa_backend::detail::partitioned_bsdf {
+namespace psycles::render::detail::partitioned_bsdf {
 
 using luisa::compute::isinf;
 using luisa::compute::isnan;
@@ -303,4 +303,4 @@ void classify(
   return out;
 }
 
-} // namespace psycles::luisa_backend::detail::partitioned_bsdf
+} // namespace psycles::render::detail::partitioned_bsdf

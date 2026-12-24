@@ -6,7 +6,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 // A straight segment can cross each triangle at most once. At a shared
 // plane, rounding can make three or more overlapping triangles recur at
@@ -49,4 +49,4 @@ class VolumeShadowIntervalCursor {
         luisa::compute::Float committed_t) noexcept;
 };
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

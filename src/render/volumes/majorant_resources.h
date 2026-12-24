@@ -5,7 +5,7 @@
 
 #include <cstdint>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct VolumeMajorantRuntime {
     bool all_extinction_bounds{false};
@@ -18,4 +18,4 @@ struct VolumeMajorantRuntime {
     std::uint32_t world_range{~0u};
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

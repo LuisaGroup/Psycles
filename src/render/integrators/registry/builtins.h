@@ -2,7 +2,7 @@
 
 #include <psycles/render/integrators/integrator.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Explicit references keep built-ins reachable in static archives.
 [[nodiscard]] std::shared_ptr<const IntegratorPlugin> make_path_integrator_plugin() noexcept;
@@ -17,4 +17,4 @@ namespace psycles::luisa_backend::detail {
 [[nodiscard]] std::shared_ptr<const IntegratorPlugin> make_gdpt_integrator_plugin() noexcept;
 [[nodiscard]] std::shared_ptr<const IntegratorPlugin> make_restir_pt_integrator_plugin() noexcept;
 [[nodiscard]] std::shared_ptr<const IntegratorPlugin> make_nrc_integrator_plugin() noexcept;
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

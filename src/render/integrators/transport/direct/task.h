@@ -10,7 +10,7 @@
 #include <optional>
 #include <type_traits>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct PathKernelConfig;
 struct PathSampleContext;
@@ -215,9 +215,9 @@ public:
       const DirectLightSpectrumExtension *spectral = nullptr) const noexcept = 0;
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail
 
-LUISA_STRUCT(psycles::luisa_backend::detail::DirectLightTaskCall, ray_origin,
+LUISA_STRUCT(psycles::render::detail::DirectLightTaskCall, ray_origin,
              ray_direction, unshadowed_contribution, nee_path_throughput,
              light_shader, shadow_throughput, diffuse_weight, glossy_weight,
              ray_minimum, ray_maximum, ray_dP, ray_dD, ray_time,
@@ -228,7 +228,7 @@ LUISA_STRUCT(psycles::luisa_backend::detail::DirectLightTaskCall, ray_origin,
              glossy_depth, transparent_depth, portal_depth, transmission_depth,
              volume_bounds_bounce){};
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // A surface vertex produces at most one direct-light task. `valid` is the
 // device control predicate; the zero-initialized task makes the value total
@@ -240,4 +240,4 @@ struct DirectLightTransportPreparation {
   std::optional<DirectLightSpectrumExtension> spectral{};
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

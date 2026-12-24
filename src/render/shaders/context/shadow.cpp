@@ -14,7 +14,7 @@
 #include <algorithm>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 using namespace luisa::compute;
 namespace svm = cycles_svm;
 namespace abi = compiler::cycles_svm;
@@ -268,4 +268,4 @@ EvaluateShadowSurfaceCallable make_cycles_svm_shadow_surface_callable(
   };
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

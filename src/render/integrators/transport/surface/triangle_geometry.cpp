@@ -3,7 +3,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class BindlessTriangleGeometryComponent final
@@ -76,4 +76,4 @@ make_triangle_geometry_component() {
         BindlessTriangleGeometryComponent>();
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

@@ -3,7 +3,7 @@
 #include "../../world/scene_data.h"
 #include "../../schedule/memory/vt/cache_lod.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 [[nodiscard]] constexpr luisa::compute::SamplerAddress
 cycles_texture_sampler_address(std::uint32_t extension) noexcept {
@@ -151,4 +151,4 @@ template<typename Texture>
     return out;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

@@ -12,7 +12,7 @@
 namespace {
 
 using namespace luisa::compute;
-namespace spherical_geometry = psycles::luisa_backend::spherical_geometry;
+namespace spherical_geometry = psycles::render::spherical_geometry;
 
 constexpr std::array radii{1.0e-7f,
                            1.0e-4f,

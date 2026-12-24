@@ -3,7 +3,7 @@
 #include "state.h"
 #include "../transport/bidir/core_dsl.h"
 
-namespace psycles::luisa_backend::detail::bdpt {
+namespace psycles::render::detail::bdpt {
 
 using namespace bidir;
 
@@ -427,4 +427,4 @@ struct Walk {
   }
 };
 
-} // namespace psycles::luisa_backend::detail::bdpt
+} // namespace psycles::render::detail::bdpt

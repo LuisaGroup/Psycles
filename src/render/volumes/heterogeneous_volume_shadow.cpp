@@ -6,7 +6,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 namespace {
 
 template <bool Spectral, typename ThroughputT>
@@ -198,4 +198,4 @@ make_heterogeneous_volume_shadow_component() {
         HeterogeneousVolumeShadowComponentImpl>();
 }
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

@@ -23,7 +23,7 @@
 #include <utility>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 inline constexpr auto analytic_emitter_kind =
@@ -1235,4 +1235,4 @@ make_volume_direct_lighting_component(
         config);
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

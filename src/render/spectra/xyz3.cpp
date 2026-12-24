@@ -3,7 +3,7 @@
 #include <psycles/render/integrators/transport/state.h>
 #include "../surfaces/thin_film_fresnel.h"
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 using namespace luisa::compute;
 
@@ -574,4 +574,4 @@ std::shared_ptr<const SpectrumPlugin> make_xyz3_spectrum_plugin() noexcept {
 }
 } // namespace detail
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

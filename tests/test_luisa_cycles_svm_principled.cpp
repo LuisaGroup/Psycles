@@ -24,7 +24,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::cycles_svm;
-namespace device_svm = psycles::luisa_backend::cycles_svm;
+namespace device_svm = psycles::render::cycles_svm;
 
 /* Complete compact surface image from the unmodified Cycles 5.2.1
  * `principled_svm_oracle` default material. Only the global shader jump was
@@ -181,7 +181,7 @@ make_shader_data(device_svm::ClosurePool *closure) noexcept {
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
   const auto table_values =
-      psycles::luisa_backend::detail::make_cycles_bsdf_table_values(
+      psycles::render::detail::make_cycles_bsdf_table_values(
           psycles::contract::ShaderColorSpace{});
   auto table = device.create_buffer<float>(table_values.size());
   auto words =
@@ -247,7 +247,7 @@ make_shader_data(device_svm::ClosurePool *closure) noexcept {
 }
 
 namespace svm_detail = device_svm::detail;
-namespace closure_type = psycles::luisa_backend::cycles_closure;
+namespace closure_type = psycles::render::cycles_closure;
 
 // Host/JIT reachability facts for the benchmark Principled image: only the
 // dynamically linked layers (sheen, coat, metallic, transmission, subsurface)
@@ -571,7 +571,7 @@ inline constexpr std::uint32_t bench_specular_ior_level_slot = 14u;
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
   const auto table_values =
-      psycles::luisa_backend::detail::make_cycles_bsdf_table_values(
+      psycles::render::detail::make_cycles_bsdf_table_values(
           psycles::contract::ShaderColorSpace{});
   auto table = device.create_buffer<float>(table_values.size());
   auto words =

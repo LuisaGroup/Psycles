@@ -17,7 +17,7 @@
 #include <psycles/render/surfaces/visible_normal.h>
 #include <psycles/render/volumes/volume_phase.h>
 
-namespace psycles::luisa_backend::detail::gdpt {
+namespace psycles::render::detail::gdpt {
 
 [[nodiscard]] inline Var<GdptSssWalkItemGpu> make_sss_item(
     Float3 entry_p, UInt entry_inst, Float3 entry_ng, UInt entry_prim, Float3 wi,
@@ -55,13 +55,13 @@ struct GdptSssExitResult {
   bool valid{};
 };
 
-} // namespace psycles::luisa_backend::detail::gdpt
+} // namespace psycles::render::detail::gdpt
 
-LUISA_STRUCT(psycles::luisa_backend::detail::gdpt::GdptSssExitResult,
+LUISA_STRUCT(psycles::render::detail::gdpt::GdptSssExitResult,
              exit_p, exit_ng, exit_ns, walk_throughput,
              exit_inst, exit_prim, valid){};
 
-namespace psycles::luisa_backend::detail::gdpt {
+namespace psycles::render::detail::gdpt {
 
 namespace detail_sss {
 
@@ -779,4 +779,4 @@ using GdptShiftSssShader = Shader1D<
   return scene->device.compile(k, opt);
 }
 
-} // namespace psycles::luisa_backend::detail::gdpt
+} // namespace psycles::render::detail::gdpt

@@ -6,7 +6,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class BindlessTrianglePrimitiveComponent final
@@ -95,4 +95,4 @@ make_triangle_primitive_component() {
   return std::make_shared<BindlessTrianglePrimitiveComponent>();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

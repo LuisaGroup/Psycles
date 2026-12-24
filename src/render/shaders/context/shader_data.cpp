@@ -5,7 +5,7 @@
 
 #include <psycles/platform/transform.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 using namespace luisa::compute;
 namespace svm = cycles_svm;
 namespace abi = compiler::cycles_svm;
@@ -93,4 +93,4 @@ void cycles_svm_triangle_shader_setup(const svm::KernelGlobals &kg,
   }
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

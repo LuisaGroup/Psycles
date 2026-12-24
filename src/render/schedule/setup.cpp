@@ -10,7 +10,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 PathKernelInvocation
 begin_path_kernel(const PathKernelConfig &config,
@@ -1073,4 +1073,4 @@ PathSampleContext::analytic_light_shader_spectrum(
     return spec.from_eval_order(result, swl);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

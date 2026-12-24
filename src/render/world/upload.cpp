@@ -22,7 +22,7 @@
 #include <tuple>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // The small, frequently probed traversal records stay local. Shading-only
 // instance records can live in mapped memory if both memory budgets permit it.
@@ -1287,4 +1287,4 @@ SceneTableUploadComponent::upload(const std::shared_ptr<LuisaSceneData> &scene,
     return {};
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

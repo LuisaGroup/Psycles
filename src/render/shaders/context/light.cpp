@@ -18,12 +18,12 @@
 #include <limits>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
-namespace svm = ::psycles::luisa_backend::cycles_svm;
-namespace sd_detail = ::psycles::luisa_backend::cycles_svm::detail;
+namespace svm = ::psycles::render::cycles_svm;
+namespace sd_detail = ::psycles::render::cycles_svm::detail;
 namespace abi = ::psycles::compiler::cycles_svm;
 
 [[nodiscard]] Float4x4 unpack_transform(Var<abi::PackedTransform> t) noexcept {
@@ -371,4 +371,4 @@ make_cycles_svm_light_emission_component(
       scene, camera_projection, reflective_caustics, refractive_caustics);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

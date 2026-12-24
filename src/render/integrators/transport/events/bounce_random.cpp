@@ -5,7 +5,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class PathBounceRandomStageImpl final : public PathBounceRandomStage {
@@ -56,4 +56,4 @@ std::unique_ptr<PathBounceRandomStage> make_path_bounce_random_stage() {
     return std::make_unique<PathBounceRandomStageImpl>();
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

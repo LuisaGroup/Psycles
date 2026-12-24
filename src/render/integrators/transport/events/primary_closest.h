@@ -5,7 +5,7 @@
 
 #include <psycles/render/surfaces/surface_ray.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct PrimaryOptions {
   bool next_event_estimation{};
@@ -65,4 +65,4 @@ private:
   std::unique_ptr<SurfaceShadingStage> _shading;
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

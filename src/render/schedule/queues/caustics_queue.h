@@ -5,7 +5,7 @@
 
 #include <memory>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct PathKernelConfig;
 
@@ -22,4 +22,4 @@ make_caustics_task_queue(
     std::uint32_t execution_block_size,
     const luisa::compute::ShaderOption &shader_option) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

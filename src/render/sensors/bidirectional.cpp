@@ -8,7 +8,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 using contract::CameraProjection;
 
@@ -163,4 +163,4 @@ Var<BidirCameraWiSample> bidir_camera_sample_wi(
   return out;
 }
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

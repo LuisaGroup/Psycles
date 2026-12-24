@@ -8,7 +8,7 @@
 
 #include <psycles/scene/scene.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct CyclesDisplacementVertexEvaluation {
     std::uint32_t vertex_index{};
@@ -39,4 +39,4 @@ make_cycles_mesh_displacement_plan(
                    contract::MaterialDesc> &materials,
     std::span<const contract::MaterialId> material_overrides = {});
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

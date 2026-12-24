@@ -20,7 +20,7 @@
 #include <unistd.h>
 #endif
 
-namespace psycles::luisa_backend::cycles_spectrum {
+namespace psycles::render::cycles_spectrum {
 namespace {
 
 struct Rgb {
@@ -1104,4 +1104,4 @@ luisa::float3 xyz3_to_rgb_host(
                             d(tables.xyz3_to_b, raw));
 }
 
-} // namespace psycles::luisa_backend::cycles_spectrum
+} // namespace psycles::render::cycles_spectrum

@@ -8,7 +8,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::analytic_light_intersection {
+namespace psycles::render::analytic_light_intersection {
 
 struct AreaIntersection {
     // Geometric hit only. A zero spread/spot evaluation remains a transparent
@@ -364,4 +364,4 @@ intersect_area(
             evaluation_factor};
 }
 
-}// namespace psycles::luisa_backend::analytic_light_intersection
+}// namespace psycles::render::analytic_light_intersection

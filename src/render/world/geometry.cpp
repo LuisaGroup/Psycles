@@ -7,7 +7,7 @@
 #include <span>
 #include <unordered_set>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 CyclesPrimitiveInterval
 CyclesPrimitiveIntervalResolver::resolve(
@@ -458,4 +458,4 @@ build_cycles_instance_intersection_plan(
     return result;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

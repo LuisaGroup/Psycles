@@ -2,7 +2,7 @@
 
 #include "../../../schedule/builder.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct PreparedCyclesSvmSurfaceScatter {
   Float3 wo;
@@ -51,4 +51,4 @@ commit_cycles_svm_surface_continuation(
 [[nodiscard]] SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
     DirectLightingContext &context, const CyclesSvmSurfaceState &native) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

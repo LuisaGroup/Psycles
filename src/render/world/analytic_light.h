@@ -5,7 +5,7 @@
 #include <span>
 #include <string>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Cycles partitions source lights before either the device table or the
 // selection hierarchy is built. The roles are mutually exclusive:
@@ -60,4 +60,4 @@ public:
 void mark_caustics_shadow_lights(AnalyticLightSceneUpload &upload,
                                  const LuisaSceneData &scene) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

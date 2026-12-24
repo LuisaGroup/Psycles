@@ -2,7 +2,7 @@
 
 #include <limits>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 class SceneVolumeMajorantEntryProvider final : public VolumeMajorantEntryProvider {
     const PathCyclesSvmVolumeShader &_shader;
@@ -59,4 +59,4 @@ std::unique_ptr<VolumeMajorantEntryProvider>
 make_scene_volume_majorant_entry_provider(const PathCyclesSvmVolumeShader &shader) {
     return std::make_unique<SceneVolumeMajorantEntryProvider>(shader);
 }
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

@@ -8,7 +8,7 @@
 #include <memory>
 #include <optional>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct EmissiveTriangleGeometryContext {
     Var<EmissiveTriangleGpu> emitter;
@@ -106,4 +106,4 @@ class EmissiveTriangleComponent {
 std::shared_ptr<const EmissiveTriangleComponent>
 make_emissive_triangle_component();
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

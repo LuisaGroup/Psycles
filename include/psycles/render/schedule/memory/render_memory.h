@@ -6,7 +6,7 @@
 namespace luisa::compute { class Device; }
 namespace psycles::contract { struct IntegratorConfig; }
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 enum class LuisaPathScheduler : std::uint8_t;
 
@@ -36,4 +36,4 @@ public:
   plan_render_memory(const RenderMemoryRequest &request) const noexcept = 0;
 };
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

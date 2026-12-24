@@ -4,7 +4,7 @@
 #include <psycles/scene/render.h>
 #include <psycles/platform/device_execution.h>
 
-namespace psycles::luisa_backend::detail::nrc {
+namespace psycles::render::detail::nrc {
 
 core::RenderMemoryPlan cold_plan(const RenderMemoryRequest &request) noexcept {
   const auto &config = request.integrator;
@@ -22,4 +22,4 @@ core::RenderMemoryPlan cold_plan(const RenderMemoryRequest &request) noexcept {
   return buffers.plan(pixels, shape.rays, shape.batch_size);
 }
 
-} // namespace psycles::luisa_backend::detail::nrc
+} // namespace psycles::render::detail::nrc

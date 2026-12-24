@@ -3,7 +3,7 @@
 
 #include "../../../schedule/contexts.h"
 
-namespace psycles::luisa_backend::detail::nrc {
+namespace psycles::render::detail::nrc {
 namespace {
 
 struct QueryPolicy {
@@ -66,4 +66,4 @@ std::shared_ptr<const SurfaceCache> make_surface_cache(
   return std::make_shared<Cache>(QueryPolicy{queries, mode, spread_threshold, ready});
 }
 
-} // namespace psycles::luisa_backend::detail::nrc
+} // namespace psycles::render::detail::nrc

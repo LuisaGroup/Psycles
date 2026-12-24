@@ -39,7 +39,7 @@
 #include <string_view>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 [[nodiscard]] bool render_shader_cache_enabled(
@@ -1135,4 +1135,4 @@ bool LuisaRenderSession::update_camera(
     return true;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

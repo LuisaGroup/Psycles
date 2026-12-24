@@ -11,7 +11,7 @@
 #include <bit>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 namespace {
 
 using namespace luisa::compute;
@@ -416,4 +416,4 @@ void node_min_max(Cursor &cursor, Stack &stack) noexcept {
                          make_float3(maximum_x, maximum_y, maximum_z)));
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

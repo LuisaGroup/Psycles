@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 
-namespace psycles::luisa_backend::detail::scheduler {
+namespace psycles::render::detail::scheduler {
 
 // Plane-major work for subpaths. Pack whole sample planes when they fit,
 // otherwise emit consecutive pixel spans of a single plane. The caller
@@ -42,4 +42,4 @@ struct SampleWaves {
   }
 };
 
-} // namespace psycles::luisa_backend::detail::scheduler
+} // namespace psycles::render::detail::scheduler

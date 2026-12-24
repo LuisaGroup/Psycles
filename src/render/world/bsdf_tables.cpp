@@ -9,7 +9,7 @@
 #include "../surfaces/shader_tables_4_5_10.inl"
 #include "../surfaces/thin_film_table_5_2_1.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 luisa::vector<float> make_cycles_bsdf_table_values(
     const contract::ShaderColorSpace &color_space) {
@@ -85,4 +85,4 @@ luisa::vector<float> make_cycles_bsdf_table_values(
     return values;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

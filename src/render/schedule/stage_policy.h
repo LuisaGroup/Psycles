@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Host/JIT policy for placing coroutine transitions in the one authoritative
 // path program. This is deliberately not a device enum: `none` records the
@@ -15,4 +15,4 @@ enum class PathCoroutineCutPolicy : std::uint8_t {
   cycles_wavefront,
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

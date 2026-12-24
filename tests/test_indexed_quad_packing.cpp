@@ -5,14 +5,14 @@
 #include <stdexcept>
 
 namespace {
-using namespace psycles::luisa_backend::detail::quad_packing;
+using namespace psycles::render::detail::quad_packing;
 
 void check(bool value, const char *what) {
     if (!value) { throw std::runtime_error{what}; }
 }
 
 constexpr bool check_quad_batches() {
-    using psycles::luisa_backend::detail::quad_batch_size;
+    using psycles::render::detail::quad_batch_size;
     const auto cost = [](std::size_t i) { return std::uint64_t{8u} >> i; };
     const auto none = [](std::size_t) { return std::uint64_t{0u}; };
     const auto mixed = [](std::size_t i) { return i == 1u ? 0u : 8u; };

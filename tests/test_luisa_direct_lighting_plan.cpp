@@ -17,15 +17,15 @@
 namespace {
 
 using namespace luisa::compute;
-using psycles::luisa_backend::detail::can_stage_direct_light_queue;
-using psycles::luisa_backend::detail::DirectLightSampleState;
-using psycles::luisa_backend::detail::DirectLightingStagePlan;
-using psycles::luisa_backend::detail::finalize_direct_light_sample;
-using psycles::luisa_backend::detail::LightSampleRouletteCallable;
-using psycles::luisa_backend::detail::make_direct_lighting_stage_plan;
-using psycles::luisa_backend::detail::make_path_kernel_scene_stage_plan;
-using psycles::luisa_backend::detail::make_runtime_direct_light_task_storage;
-using psycles::luisa_backend::detail::SceneTraversalStagePlan;
+using psycles::render::detail::can_stage_direct_light_queue;
+using psycles::render::detail::DirectLightSampleState;
+using psycles::render::detail::DirectLightingStagePlan;
+using psycles::render::detail::finalize_direct_light_sample;
+using psycles::render::detail::LightSampleRouletteCallable;
+using psycles::render::detail::make_direct_lighting_stage_plan;
+using psycles::render::detail::make_path_kernel_scene_stage_plan;
+using psycles::render::detail::make_runtime_direct_light_task_storage;
+using psycles::render::detail::SceneTraversalStagePlan;
 
 struct PlanCase {
     bool enabled{};
@@ -324,7 +324,7 @@ int main(int argc, char **argv) {
     // runtime capacity controls every SoA member offset and is not embedded as
     // a host literal in the AST.
     using DirectLightTaskCall =
-        psycles::luisa_backend::detail::DirectLightTaskCall;
+        psycles::render::detail::DirectLightTaskCall;
     // The queue payload contains only state invariant across the shadow path.
     // ShadowIntersectionBatchCall is a transition-local value and must not be
     // reintroduced into this aggregate: a fused auxiliary consumer never

@@ -16,7 +16,7 @@
 #include <memory>
 #include <optional>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct BackgroundSamplingDistribution;
 
@@ -169,4 +169,4 @@ private:
     last_render_timings() const noexcept override;
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

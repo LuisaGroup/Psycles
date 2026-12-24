@@ -31,7 +31,7 @@
 
 #include <luisa/luisa-compute.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 [[nodiscard]] std::uint32_t volume_majorant_eval_block_size() noexcept;
 [[nodiscard]] VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
     const std::shared_ptr<LuisaSceneData> &scene,
@@ -40,7 +40,7 @@ namespace psycles::luisa_backend::detail {
     const VolumeMajorantGrid &grid,
     luisa::compute::UInt3 coordinate,
     bool grid_in_object_space) noexcept;
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail
 
 namespace {
 
@@ -48,8 +48,8 @@ using namespace luisa::compute;
 using namespace psycles;
 using namespace psycles::compiler;
 using namespace psycles::contract;
-using namespace psycles::luisa_backend;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render;
+using namespace psycles::render::detail;
 
 void expect(
     bool condition,
@@ -934,10 +934,10 @@ void run_scene_build(
                     1.0f, 0.0f, 0.0f);
             Var<RenderKernelParameters> parameters;
             parameters.camera_transform = parameters.camera_inverse_transform = make_float4x4(1.0f);
-            const psycles::luisa_backend::cycles_svm::PathState camera_state{
-                psycles::luisa_backend::cycles_svm::path_ray_visibility_camera, 0u};
-            const psycles::luisa_backend::cycles_svm::PathState indirect_state{
-                psycles::luisa_backend::cycles_svm::path_ray_visibility_diffuse, 0u, 1u, 0u, 1u};
+            const psycles::render::cycles_svm::PathState camera_state{
+                psycles::render::cycles_svm::path_ray_visibility_camera, 0u};
+            const psycles::render::cycles_svm::PathState indirect_state{
+                psycles::render::cycles_svm::path_ray_visibility_diffuse, 0u, 1u, 0u, 1u};
             const PathCyclesSvmVolumeShader camera_shader{
                 scene, parameters, world_origin, world_direction, 0.0f, 0.5f,
                 91u, camera_state, 0u, false};
@@ -1160,7 +1160,7 @@ void run_scene_build(
             std::string{backend});
 
     const auto sampler =
-        luisa_backend::SamplerRegistry::instance().create(
+        render::SamplerRegistry::instance().create(
             device, stream,
             {.plugin_name = "tabulated_sobol"});
     auto transport_output =
@@ -1184,8 +1184,8 @@ void run_scene_build(
                     1.0f, 0.0f, 0.0f);
             Var<RenderKernelParameters> parameters;
             parameters.camera_transform = parameters.camera_inverse_transform = make_float4x4(1.0f);
-            const psycles::luisa_backend::cycles_svm::PathState state{
-                psycles::luisa_backend::cycles_svm::path_ray_visibility_camera, 0u};
+            const psycles::render::cycles_svm::PathState state{
+                psycles::render::cycles_svm::path_ray_visibility_camera, 0u};
             const PathCyclesSvmVolumeShader shader{
                 scene, parameters, ray_origin, ray_direction, 0.0f, 0.5f,
                 91u, state, 0u, false};

@@ -2,7 +2,7 @@
 
 #include <psycles/platform/transform.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class FinalSupportTriangleSurfaceComponent final
@@ -122,4 +122,4 @@ make_cycles_triangle_surface_component() {
   return std::make_shared<FinalSupportTriangleSurfaceComponent>();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

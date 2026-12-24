@@ -6,7 +6,7 @@
 #include <luisa/dsl/builtin.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 using namespace luisa::compute;
 
@@ -336,4 +336,4 @@ Bool VolumeMajorantTraversal::advance()
     return advanced;
 }
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

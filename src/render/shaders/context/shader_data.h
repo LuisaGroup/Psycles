@@ -2,7 +2,7 @@
 
 #include <psycles/render/shaders/context/shader.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // The common Cycles triangle_shader_setup / shader_setup_from_ray tail.
 // Callers provide the actual intersection (surface/shadow) or sampled-light
@@ -19,4 +19,4 @@ void cycles_svm_shader_setup_backfacing(
 
 void cycles_svm_shader_setup_dudv(cycles_svm::ShaderData &shader_data) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

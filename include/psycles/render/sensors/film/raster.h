@@ -2,7 +2,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::camera_sampling {
+namespace psycles::render::camera_sampling {
 
 // Cycles addresses film pixels from the lower-left, whereas Psycles stores
 // output rows from the upper-left. A displayed output row must therefore use
@@ -23,4 +23,4 @@ output_filter_y(luisa::compute::Float cycles_filter_y) noexcept {
     return 1.0f - cycles_filter_y;
 }
 
-} // namespace psycles::luisa_backend::camera_sampling
+} // namespace psycles::render::camera_sampling

@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 enum class DecodedImageChannelMode : std::uint8_t {
     rgba = 0u,
@@ -101,4 +101,4 @@ void downscale_scene_image_to_limit(
     std::uint32_t texture_limit,
     contract::ImageColorSpace color_space = contract::ImageColorSpace::data);
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

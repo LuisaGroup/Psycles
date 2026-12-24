@@ -46,7 +46,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 namespace partition_storage {
 
@@ -1594,4 +1594,4 @@ struct OocInstancePartitionCache::Impl {
       luisa::compute::UInt *miss_cell) const noexcept;
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

@@ -4,7 +4,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 luisa::compute::Bool VolumeShadowHitHistory::contains(
     luisa::compute::Expr<luisa::uint> instance,
@@ -47,4 +47,4 @@ VolumeShadowIntervalCursor::advance(
             std::move(committed_t));
 }
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

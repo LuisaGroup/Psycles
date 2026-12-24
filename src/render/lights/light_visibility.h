@@ -4,7 +4,7 @@
 
 #include <psycles/render/integrators/transport/state.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Cycles kernel/light/common.h::is_light_shader_visible_to_path. Shader
 // visibility is not BVH visibility: diffuse transmission still observes
@@ -28,4 +28,4 @@ cycles_light_shader_visible(luisa::compute::UInt shader,
             ((visibility & p::visibility_volume_scatter) != 0u)));
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

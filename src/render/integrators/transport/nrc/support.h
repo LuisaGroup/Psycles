@@ -4,7 +4,7 @@
 
 #include <string_view>
 
-namespace psycles::luisa_backend::detail::nrc {
+namespace psycles::render::detail::nrc {
 
 // The current model predicts a single scene-linear RGB surface suffix.
 // Never silently reinterpret a spectral value or a decomposed light pass
@@ -40,4 +40,4 @@ namespace psycles::luisa_backend::detail::nrc {
   return {};
 }
 
-} // namespace psycles::luisa_backend::detail::nrc
+} // namespace psycles::render::detail::nrc

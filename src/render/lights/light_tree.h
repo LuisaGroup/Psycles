@@ -2,7 +2,7 @@
 
 #include "../world/scene_data.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using LightTreeSampleCallable = Callable<LightDistributionGpu(
     float, luisa::float3, luisa::float3, float, bool)>;
@@ -45,4 +45,4 @@ void cycles_light_tree_to_mesh_local_space(
     const std::shared_ptr<LuisaSceneData> &scene,
     bool allow_volume_origin = true) noexcept;
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

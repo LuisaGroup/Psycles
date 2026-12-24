@@ -7,7 +7,7 @@ namespace psycles::contract {
 struct TriangleMeshDesc;
 }
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct GeometryUpload;
 struct GeometryAttributeResidency;
@@ -32,4 +32,4 @@ void recompute_cycles_tangent_space(
 // displacement modifies the current attributes.
 void initialize_cycles_undisplaced_tangent_space(GeometryUpload &upload);
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

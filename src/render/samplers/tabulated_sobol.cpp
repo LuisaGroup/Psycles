@@ -5,7 +5,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 using namespace luisa::compute;
 
@@ -155,4 +155,4 @@ make_tabulated_sobol_sampler_plugin() noexcept {
 }
 } // namespace detail
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

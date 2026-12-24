@@ -8,7 +8,7 @@
 #include <map>
 #include <set>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct SurfaceAttributeDemand {
     bool all{};
@@ -54,4 +54,4 @@ build_scene_attribute_residency_plan(
     const compiler::cycles_svm::CompiledShaderTable &compilation,
     const std::map<contract::MaterialId, std::uint32_t> &material_shader_indices);
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

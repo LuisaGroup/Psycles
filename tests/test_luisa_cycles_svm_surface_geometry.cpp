@@ -12,7 +12,7 @@
 
 namespace {
 using namespace luisa::compute;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 using psycles::test_support::native_shadow_inputs;
 namespace abi = psycles::compiler::cycles_svm;
 constexpr auto count = unsigned(native_shadow_inputs.size());

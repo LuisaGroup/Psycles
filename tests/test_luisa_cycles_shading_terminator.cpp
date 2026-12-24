@@ -14,8 +14,8 @@
 namespace {
 using namespace luisa::compute;
 namespace f = psycles::test_support::shading_terminator;
-namespace svm = psycles::luisa_backend::cycles_svm;
-namespace closure = psycles::luisa_backend::cycles_closure;
+namespace svm = psycles::render::cycles_svm;
+namespace closure = psycles::render::cycles_closure;
 constexpr unsigned count = unsigned(f::inputs.size()), input_rows = 6u;
 constexpr unsigned observed_rows = f::bump_terms;
 constexpr auto closure_mask = (svm::detail::ClosureTypeMask{1u} << closure::type_diffuse) |

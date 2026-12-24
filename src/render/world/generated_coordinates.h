@@ -3,7 +3,7 @@
 #include <psycles/scene/scene.h>
 #include <span>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // One host-side representation serves both paths of Cycles' Generated
 // contract: surface fallback values and volume interior coordinates.
@@ -21,4 +21,4 @@ make_generated_coordinate_mapping(std::span<const Vec3f> positions) noexcept;
 make_generated_coordinate_mapping(
     const contract::TriangleMeshDesc &geometry) noexcept;
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

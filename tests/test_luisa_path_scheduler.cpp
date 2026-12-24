@@ -6,15 +6,15 @@
 #include <limits>
 
 int main() {
-  using psycles::luisa_backend::luisa_path_scheduler_name;
-  using psycles::luisa_backend::
+  using psycles::render::luisa_path_scheduler_name;
+  using psycles::render::
       luisa_path_scheduler_uses_cycles_stage_partition;
-  using psycles::luisa_backend::luisa_path_scheduler_uses_per_sample_dispatch;
-  using psycles::luisa_backend::LuisaPathScheduler;
-  using psycles::luisa_backend::LuisaPathTracerOptions;
-  using psycles::luisa_backend::parse_luisa_path_scheduler;
-  using psycles::luisa_backend::valid_luisa_persistent_scheduler_shape;
-  using psycles::luisa_backend::valid_luisa_wavefront_execution_block_size;
+  using psycles::render::luisa_path_scheduler_uses_per_sample_dispatch;
+  using psycles::render::LuisaPathScheduler;
+  using psycles::render::LuisaPathTracerOptions;
+  using psycles::render::parse_luisa_path_scheduler;
+  using psycles::render::valid_luisa_persistent_scheduler_shape;
+  using psycles::render::valid_luisa_wavefront_execution_block_size;
   constexpr std::array schedulers{LuisaPathScheduler::megakernel,
                                   LuisaPathScheduler::megakernel_per_sample,
                                   LuisaPathScheduler::wavefront,
@@ -74,7 +74,7 @@ int main() {
       options.wavefront_counter_readback_batch_size != 4u ||
       options.wavefront_counter_readback_pipeline_depth != 2u ||
       options.wavefront_tail_megakernel_threshold !=
-          psycles::luisa_backend::luisa_wavefront_auto_tail_threshold ||
+          psycles::render::luisa_wavefront_auto_tail_threshold ||
       !options.staged_surface_sorting ||
       !options.staged_direct_light_queue ||
       options.persistent_worker_count != (1u << 15u) ||

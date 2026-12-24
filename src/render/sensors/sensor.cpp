@@ -5,7 +5,7 @@
 #include <psycles/render/sensors/dimensions.h>
 #include <psycles/render/sensors/filter_sampling.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 namespace {
 
 class RasterSensor final : public SensorPlugin {
@@ -73,4 +73,4 @@ SensorRegistry &SensorRegistry::instance() {
     return registry;
 }
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

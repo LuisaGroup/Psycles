@@ -18,7 +18,7 @@ namespace luisa::compute {
 class TexCompressExt;
 } // namespace luisa::compute
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 enum class VtGpuBcMode : std::uint8_t {
   auto_select = 0u,
@@ -239,4 +239,4 @@ private:
   double _last_gpu_kernel_ms{};
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

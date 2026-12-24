@@ -6,7 +6,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::native_vector_math {
+namespace psycles::render::native_vector_math {
 
 // Use the same expression order for shader nodes and closure evaluation.
 // In particular, average scales the sum by the rounded FP32 reciprocal.
@@ -132,4 +132,4 @@ namespace detail {
       length_squared > minimum_length_squared);
 }
 
-} // namespace psycles::luisa_backend::native_vector_math
+} // namespace psycles::render::native_vector_math

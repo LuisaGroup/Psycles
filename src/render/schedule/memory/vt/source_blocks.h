@@ -9,7 +9,7 @@
 #include <cstring>
 #include <span>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Validated, non-owning layout of one 2D DX10 DDS. Only the two linear,
 // sixteen-byte encodings supported by the VT pools are admitted. In
@@ -106,4 +106,4 @@ struct VtSourceBlocks {
   }
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

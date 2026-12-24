@@ -7,7 +7,7 @@
 #include <cmath>
 #include <optional>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 [[nodiscard]] Vec3f transform_point(
@@ -347,4 +347,4 @@ bool VolumeSceneMetadataComponent::
         });
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

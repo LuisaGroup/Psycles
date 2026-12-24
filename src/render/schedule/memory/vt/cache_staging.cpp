@@ -21,7 +21,7 @@
 
 #include <luisa/core/logging.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using namespace luisa::compute;
 
@@ -1536,4 +1536,4 @@ void VirtualTextureCache::Impl::emit_mixed_dstorage_cpu_staging_copy(
   }
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

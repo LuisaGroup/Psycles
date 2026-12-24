@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct CyclesShadowCompaction {
   std::uint32_t extent;
@@ -26,4 +26,4 @@ cycles_shadow_compaction(std::uint32_t extent, std::uint32_t live) noexcept {
   return {live, true, true};
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

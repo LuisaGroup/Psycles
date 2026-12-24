@@ -6,7 +6,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 namespace {
 
 using namespace luisa::compute;
@@ -795,4 +795,4 @@ void node_clamp(Cursor &cursor, Stack &stack) noexcept {
   stack_store_float(stack, output_offset, clamp_value(value, lo, hi));
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

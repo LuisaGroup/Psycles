@@ -17,7 +17,7 @@
 #include <luisa/dsl/constant.h>
 #include <luisa/dsl/local.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 struct SpectralClosureWeight {
   SampledSpectrum spd;
@@ -958,4 +958,4 @@ public:
     return cycles_color_nodes::wavelength_xyz(wavelength);
   }
 
-  } // namespace psycles::luisa_backend::cycles_svm::detail
+  } // namespace psycles::render::cycles_svm::detail

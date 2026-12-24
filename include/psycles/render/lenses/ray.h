@@ -4,7 +4,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::camera_sampling {
+namespace psycles::render::camera_sampling {
 
 struct CameraToWorldRay {
     luisa::compute::Float3 origin;
@@ -57,4 +57,4 @@ advance_compact_differential_position(
     return differential_position + distance * differential_direction;
 }
 
-} // namespace psycles::luisa_backend::camera_sampling
+} // namespace psycles::render::camera_sampling

@@ -7,7 +7,7 @@
 
 #include <luisa/runtime/rhi/pixel.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 [[nodiscard]] constexpr luisa::compute::PixelStorage vt_byte4_pixel_storage(
     LuisaVirtualTextureCompressionMode mode) noexcept {
@@ -108,4 +108,4 @@ void vt_decode_bc7_block(
     const std::uint8_t src[16],
     std::uint8_t dst_rgba[64]) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

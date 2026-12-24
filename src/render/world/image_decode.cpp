@@ -16,7 +16,7 @@
 
 #include <stb/stb_image.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 namespace {
 
@@ -897,4 +897,4 @@ void downscale_scene_image_to_limit(
     image.height = dst_h;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

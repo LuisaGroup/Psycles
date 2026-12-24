@@ -4,7 +4,7 @@
 
 #include <psycles/render/shaders/context/shader.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
@@ -384,4 +384,4 @@ make_mnee_caustics_solver_plugin() noexcept {
   return std::make_shared<MneeCausticsSolverPlugin>();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

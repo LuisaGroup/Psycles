@@ -30,7 +30,7 @@
 #include <luisa/runtime/shader.h>
 #include <luisa/runtime/stream.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct LuisaSceneData;
 
@@ -124,28 +124,28 @@ struct VtPtexMipGpu {
 static_assert(sizeof(VtPtexMipGpu) == 16u);
 static_assert(alignof(VtPtexMipGpu) == alignof(luisa::uint));
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail
 
-LUISA_STRUCT(psycles::luisa_backend::detail::VtMipLevelGpu,
+LUISA_STRUCT(psycles::render::detail::VtMipLevelGpu,
              width, height, tiles_x, tiles_y, page_table_offset, page_count,
              pad0, pad1){};
-LUISA_STRUCT(psycles::luisa_backend::detail::VtImageDescGpu,
+LUISA_STRUCT(psycles::render::detail::VtImageDescGpu,
              width, height, tiles_x, tiles_y, page_table_offset, flags,
              direct_texture_slot, pool_index, mip_table_offset, mip_count,
              pad0, decode_offset){};
-LUISA_STRUCT(psycles::luisa_backend::detail::VtSampleResult,
+LUISA_STRUCT(psycles::render::detail::VtSampleResult,
              color, miss_page){};
-LUISA_STRUCT(psycles::luisa_backend::detail::VtPoolConfigGpu,
+LUISA_STRUCT(psycles::render::detail::VtPoolConfigGpu,
              num_atlases, atlas_tiles_x_log2, atlas_tiles_x_mask,
              slots_per_atlas_log2, slots_per_atlas_mask, bindless_base,
              epoch_offset, channel_swizzle, full_inv_w, full_inv_h, last_inv_h,
              pad1){};
-LUISA_STRUCT(psycles::luisa_backend::detail::VtPtexFaceGpu,
+LUISA_STRUCT(psycles::render::detail::VtPtexFaceGpu,
              packed_res, mip_or_const_offset, mip_count, pad0){};
-LUISA_STRUCT(psycles::luisa_backend::detail::VtPtexMipGpu,
+LUISA_STRUCT(psycles::render::detail::VtPtexMipGpu,
              packed_info, tiles_x, tiles_y, page_offset){};
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct VtProbedSceneImage {
   contract::ImageId id{};
@@ -693,9 +693,9 @@ public:
       VtLodSampleInfo *lod_out = nullptr) const noexcept;
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail
 
-LUISA_STRUCT(psycles::luisa_backend::detail::VtSampleLodResult,
+LUISA_STRUCT(psycles::render::detail::VtSampleLodResult,
              color,
              miss_page,
              continuous_lod,

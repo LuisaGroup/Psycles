@@ -19,9 +19,9 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 namespace abi = psycles::compiler::cycles_svm;
-namespace svm = psycles::luisa_backend::cycles_svm;
+namespace svm = psycles::render::cycles_svm;
 using psycles::test_support::light_emission_cases;
 constexpr auto case_count = static_cast<unsigned>(light_emission_cases.size());
 

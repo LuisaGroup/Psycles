@@ -8,7 +8,7 @@
 
 #include <string_view>
 
-namespace psycles::luisa_backend::detail::vt_clear {
+namespace psycles::render::detail::vt_clear {
 
 // A histogram may cover more than one portable 1D dispatch. Keep
 // dispatch dimensions legal and let each lane advance by the grid size.
@@ -40,4 +40,4 @@ inline auto compile(luisa::compute::Device &device,
       make_cost_model_option(device, kernel_name));
 }
 
-}// namespace psycles::luisa_backend::detail::vt_clear
+}// namespace psycles::render::detail::vt_clear

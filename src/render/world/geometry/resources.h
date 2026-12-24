@@ -7,7 +7,7 @@
 #include <optional>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 [[nodiscard]] inline constexpr luisa::compute::AccelOption
 static_scene_accel_option() noexcept {
@@ -87,4 +87,4 @@ struct GeometryUpload {
     std::vector<UvTangentLayerUpload> uv_tangent_layers;
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

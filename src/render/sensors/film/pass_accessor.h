@@ -8,7 +8,7 @@
 #include <luisa/runtime/buffer.h>
 #include <luisa/runtime/shader.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using FilmSampleVerifyShader = luisa::compute::Shader1D<
     luisa::compute::Buffer<luisa::uint>,
@@ -158,4 +158,4 @@ void attach_scene_film_pass_accessor(
     std::shared_ptr<const FilmPassAccessorGpu> &scene_slot,
     bool enable_shader_cache = true);
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

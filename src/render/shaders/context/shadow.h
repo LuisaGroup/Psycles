@@ -5,7 +5,7 @@
 
 #include <psycles/render/shaders/context/shader.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct CyclesSvmShadowShaderData {
   cycles_svm::ShaderData shader_data;
@@ -42,4 +42,4 @@ make_cycles_svm_shadow_surface_callable(
     const std::shared_ptr<LuisaSceneData> &scene,
     bool enable_vt = false) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

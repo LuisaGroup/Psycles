@@ -1,6 +1,6 @@
 #include "trace.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 [[nodiscard]] Float trace_identity(UInt value) noexcept {
@@ -257,4 +257,4 @@ make_direct_light_trace_recorder(bool enabled) {
         NullDirectLightTraceRecorder>();
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

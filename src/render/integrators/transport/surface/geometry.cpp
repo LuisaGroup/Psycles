@@ -11,7 +11,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 struct PagedShadowState {
   ShadowIntersectionBatchCall batch;
   ShadowShaderContextCall context;
@@ -21,12 +21,12 @@ struct PagedShadowState {
   luisa::uint cursor;
   luisa::uint shade_index;
 };
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail
 
-LUISA_STRUCT(psycles::luisa_backend::detail::PagedShadowState,
+LUISA_STRUCT(psycles::render::detail::PagedShadowState,
              batch, context, result, previous_triangle, ray_minimum, cursor, shade_index) {};
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 UInt shadow_skip_mask(const std::shared_ptr<const LuisaSceneData> &photons,
                       UInt skipped, UInt object, UInt light_object) noexcept {
@@ -525,4 +525,4 @@ ShadowTraceEmitter make_fused_shadow_trace_emitter(
   };
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

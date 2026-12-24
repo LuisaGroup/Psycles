@@ -4,7 +4,7 @@
 
 #include <cstdint>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 struct SvmNodeDispatchContext {
   compiler::cycles_svm::ShaderNodeType opcode;
@@ -28,4 +28,4 @@ struct SvmNodeDispatchContext {
 
 void dispatch_svm_node_op(const SvmNodeDispatchContext &ctx) noexcept;
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

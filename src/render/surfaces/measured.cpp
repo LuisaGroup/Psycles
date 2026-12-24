@@ -7,7 +7,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 using namespace luisa::compute;
 
 namespace {
@@ -145,4 +145,4 @@ BsdfSample bsdf_measured_sample(const KernelGlobals &globals,const MeasuredClosu
     return {.value=value,.wo=wo,.pdf=pdf,.sampled_roughness=make_float2(1.f),.eta=1.f,.label=label};
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

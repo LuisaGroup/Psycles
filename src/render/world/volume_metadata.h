@@ -8,7 +8,7 @@
 #include <set>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct WorldBounds {
     Vec3f minimum{};
@@ -84,4 +84,4 @@ class VolumeSceneMetadataComponent {
         const noexcept;
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

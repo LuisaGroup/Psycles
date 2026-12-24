@@ -2,7 +2,7 @@
 #include "training.h"
 #include "sampling.h"
 
-namespace psycles::luisa_backend::detail::nrc {
+namespace psycles::render::detail::nrc {
 
 TraceTrainShader compile_training(
     const std::shared_ptr<LuisaSceneData> &scene, CameraProjection proj,
@@ -280,4 +280,4 @@ TraceTrainShader compile_training(
   return scene->device.compile(k, option);
 }
 
-} // namespace psycles::luisa_backend::detail::nrc
+} // namespace psycles::render::detail::nrc

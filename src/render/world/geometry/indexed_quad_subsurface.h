@@ -2,7 +2,7 @@
 
 #include "indexed_quad_traversal.h"
 
-namespace psycles::luisa_backend::detail::indexed {
+namespace psycles::render::detail::indexed {
 
 template<typename Accept, typename OnSurface, typename OnProcedural>
 inline void traverse_subsurface_impl(const LuisaSceneData &scene, const Var<luisa::compute::Ray> &ray,
@@ -120,4 +120,4 @@ inline void trace_closest_subsurface(const LuisaSceneData &scene, const Var<luis
     traverse_subsurface_impl(scene, ray, primary, source_object, on_surface, on_procedural, 0);
 }
 
-} // namespace psycles::luisa_backend::detail::indexed
+} // namespace psycles::render::detail::indexed

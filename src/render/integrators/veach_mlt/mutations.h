@@ -3,7 +3,7 @@
 #include "../transport/bidir/traversal.h"
 #include "manifold.h"
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 inline void veach_perturb_pixel_offset(
     const Var<BidirCameraParams> &cam,
@@ -1859,4 +1859,4 @@ inline void veach_sample_bdpt_path(
   };
 }
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

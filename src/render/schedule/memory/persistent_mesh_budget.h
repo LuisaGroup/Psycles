@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // A hard admission check for the simultaneous, persistent device-local
 // triangle sources and post-hit tables. Excludes BLAS, shared curve data
@@ -53,4 +53,4 @@ public:
     }
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

@@ -2,7 +2,7 @@
 
 #include "../../../schedule/builder.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Native Luisa lowering of Cycles' volumetric BSSRDF random walk. The class is
 // a host-side AST component: every input and result below remains a device
@@ -46,4 +46,4 @@ public:
         const SubsurfaceTransportState &state) const noexcept;
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

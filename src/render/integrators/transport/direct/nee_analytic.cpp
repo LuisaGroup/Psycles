@@ -11,7 +11,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class AnalyticDirectLightProvider final : public DirectLightProvider {
@@ -395,4 +395,4 @@ make_analytic_lighting_component(
         std::move(trace));
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

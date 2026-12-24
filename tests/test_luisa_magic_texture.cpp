@@ -16,7 +16,7 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::luisa_backend;
+using namespace psycles::render;
 
 // Blender/Cycles 5.3 CPU and HIP agree on this raw Magic Texture closure
 // evaluation. The probe keeps Vector dynamic so Blender cannot replace the

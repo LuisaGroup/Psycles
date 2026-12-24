@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-namespace sl = psycles::luisa_backend::cycles_spectrum;
+namespace sl = psycles::render::cycles_spectrum;
 namespace lut = psycles::io::illuminants;
 using Space=psycles::io::LinearLightSpace;
 using namespace luisa::compute;

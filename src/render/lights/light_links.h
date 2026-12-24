@@ -2,7 +2,7 @@
 #include "../world/scene_data.h"
 #include <psycles/render/integrators/transport/state.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Keep the object space of the emitting endpoint distinct from the source
 // placement IDs used for self-intersection. Both columns and rows are indexed
@@ -53,4 +53,4 @@ namespace psycles::luisa_backend::detail {
     return factor;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

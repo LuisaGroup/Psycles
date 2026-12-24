@@ -4,7 +4,7 @@
 
 #include <memory>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Visibility of a segment starting at an arbitrary light-side vertex.
 // In an explicit outgoing-side medium, the forward light path owns the
@@ -58,4 +58,4 @@ std::unique_ptr<VolumeShadowComponent>
 make_volume_shadow_component(
     const PathKernelConfig &config);
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

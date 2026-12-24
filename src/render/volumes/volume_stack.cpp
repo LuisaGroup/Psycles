@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 using namespace luisa::compute;
 
@@ -562,4 +562,4 @@ void VolumeStackCameraInitializer::observe(
     };
 }
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

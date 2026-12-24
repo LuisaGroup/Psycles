@@ -7,7 +7,7 @@
 #include <string_view>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 using namespace luisa::compute;
 
 std::uint64_t instance_buffer_limit() noexcept {
@@ -151,4 +151,4 @@ Float4x4 SceneAccel::instance_transform(Expr<luisa::uint> index) const noexcept 
     return result;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

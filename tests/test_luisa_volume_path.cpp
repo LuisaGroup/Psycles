@@ -20,7 +20,7 @@
 
 #include <luisa/runtime/context.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct TileGuidingTestAccess {
     struct Snapshot {
@@ -40,7 +40,7 @@ struct TileGuidingTestAccess {
     }
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail
 
 namespace {
 
@@ -63,7 +63,7 @@ using namespace volume_path_fixture;
 template<std::size_t N>
 [[nodiscard]] bool
 render_direct_fixture(
-    psycles::luisa_backend::
+    psycles::render::
         LuisaPathTracerBackend &renderer,
     SceneSnapshot scene,
     const RenderSettings &settings,
@@ -108,7 +108,7 @@ render_direct_fixture(
     const auto *volume =
         sink.find(PassKind::volume_direct);
     if (expect_cold_shadow_caches) {
-        const auto *native = dynamic_cast<const psycles::luisa_backend::detail::LuisaCompiledScene *>(
+        const auto *native = dynamic_cast<const psycles::render::detail::LuisaCompiledScene *>(
             compilation.scene.get());
         if (!native || !native->data()->ooc_accel_cache || !native->data()->virtual_texture_cache) {
             std::cerr << label << " missing OOC or VT cache\n";
@@ -293,7 +293,7 @@ struct TileComparisonError {
 // A volume-only boundary must resume closest-hit traversal at both its entry
 // and its exit, even when no volume scattering bounces are available.
 [[nodiscard]] bool test_volume_resume(luisa::compute::Device &device) {
-    namespace b = psycles::luisa_backend;
+    namespace b = psycles::render;
     auto scene = make_scene();
     auto &camera = scene.cameras.at(CameraId{5u});
     camera.name = "Orthographic camera outside volume";
@@ -367,7 +367,7 @@ struct TileComparisonError {
 }
 
 [[nodiscard]] bool test_camera_update(luisa::compute::Device &device) {
-    using namespace psycles::luisa_backend;
+    using namespace psycles::render;
     using Guide = detail::TileGuidingTestAccess;
     const auto check = [](bool ok, const char *why) {
         if (!ok) throw std::runtime_error(why);
@@ -444,7 +444,7 @@ struct TileComparisonError {
 
 [[nodiscard]] bool test_tile_guiding_case(luisa::compute::Device &device,
                                           std::string_view only_mode, std::string_view scenario) {
-    using namespace psycles::luisa_backend;
+    using namespace psycles::render;
     const bool volume = scenario != "surface";
     const bool frozen = scenario == "frozen";
     set_tile_test_environment("PSYCLES_VSPG_EPOCH_OPTICAL_DEPTH", frozen ? "1" : "");
@@ -688,7 +688,7 @@ int main(int argc, char **argv) {
     if (argc > 2 && std::string_view{argv[2]} == "tile_order") {
         return test_tile_guiding(device, argc > 3 ? argv[3] : "", argc > 4 ? argv[4] : "") ? EXIT_SUCCESS : EXIT_FAILURE;
     }
-    psycles::luisa_backend::LuisaPathTracerBackend
+    psycles::render::LuisaPathTracerBackend
         renderer{
             luisa::compute::Device{device.impl_shared()},
             {.next_event_estimation = true}};
@@ -745,7 +745,7 @@ int main(int argc, char **argv) {
     }
     const auto *heterogeneous_scene =
         dynamic_cast<
-            const psycles::luisa_backend::detail::
+            const psycles::render::detail::
                 LuisaCompiledScene *>(
             heterogeneous_compilation
                 .scene.get());
@@ -776,7 +776,7 @@ int main(int argc, char **argv) {
     }
     const auto *compiled_scene =
         dynamic_cast<
-            const psycles::luisa_backend::detail::
+            const psycles::render::detail::
                 LuisaCompiledScene *>(
             compilation.scene.get());
     if (compiled_scene == nullptr || !compiled_scene->data()->volume_majorant_plan ||
@@ -1163,7 +1163,7 @@ int main(int argc, char **argv) {
     }
 
     if (backend == "vk") {
-        namespace b = psycles::luisa_backend;
+        namespace b = psycles::render;
         const auto layered = make_layered_volume_shadow_scene();
         auto attenuated = cycles_direct;
         for (auto &value : attenuated) value *= 0.5f;

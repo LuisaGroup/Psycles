@@ -20,7 +20,7 @@
 #include <set>
 #include <unordered_map>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 namespace {
 
@@ -974,4 +974,4 @@ bool upload_scene_images(SceneUploadBuildState &state,
     return true;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

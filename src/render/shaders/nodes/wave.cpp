@@ -4,7 +4,7 @@
 
 #include <luisa/dsl/func.h>
 
-namespace psycles::luisa_backend::cycles_wave {
+namespace psycles::render::cycles_wave {
 namespace {
 
 using DistortionNoiseCallable =
@@ -43,4 +43,4 @@ Float distortion_noise(
         roughness);
 }
 
-}// namespace psycles::luisa_backend::cycles_wave
+}// namespace psycles::render::cycles_wave

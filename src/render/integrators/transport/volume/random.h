@@ -5,7 +5,7 @@
 #include <psycles/render/volumes/heterogeneous_volume_candidate.h>
 #include <psycles/render/samplers/sampler.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 inline constexpr std::uint32_t
     heterogeneous_tracking_scramble_seed =
@@ -50,4 +50,4 @@ class PathVolumeTrackingRandomSource final
         const noexcept override;
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

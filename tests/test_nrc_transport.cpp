@@ -9,7 +9,7 @@
 #include <vector>
 
 namespace {
-using namespace psycles::luisa_backend::detail::nrc;
+using namespace psycles::render::detail::nrc;
 
 void require(bool ok, const char *message) {
   if (!ok) { throw std::runtime_error(message); }

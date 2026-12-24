@@ -3,7 +3,7 @@
 #include "types.h"
 #include "transport.h"
 
-namespace psycles::luisa_backend::detail::nrc {
+namespace psycles::render::detail::nrc {
 
 // Apply the same radiance guard and single sample credit to direct and
 // delayed commits. Keep auxiliary reads inside the optional branch.
@@ -21,4 +21,4 @@ inline void nrc_finish_sample(const BufferFloat4 &film, const BufferUInt &counts
   };
 }
 
-} // namespace psycles::luisa_backend::detail::nrc
+} // namespace psycles::render::detail::nrc

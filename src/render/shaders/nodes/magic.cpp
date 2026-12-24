@@ -3,7 +3,7 @@
 #include <luisa/dsl/func.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_magic {
+namespace psycles::render::cycles_magic {
 namespace {
 
 inline constexpr float two_pi = 6.28318530717958647692f;
@@ -107,4 +107,4 @@ Float3 evaluate(
     return magic_callable()(depth, vector, scale, distortion);
 }
 
-}// namespace psycles::luisa_backend::cycles_magic
+}// namespace psycles::render::cycles_magic

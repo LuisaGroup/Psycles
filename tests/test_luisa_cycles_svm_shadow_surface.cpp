@@ -20,7 +20,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::cycles_svm;
-namespace svm = psycles::luisa_backend::cycles_svm;
+namespace svm = psycles::render::cycles_svm;
 constexpr auto case_count =
     static_cast<unsigned>(psycles::test_support::shadow_surface_case_count);
 constexpr auto features =
@@ -143,7 +143,7 @@ bool run(int argc, char **argv) {
   auto stream = device.create_stream(StreamTag::COMPUTE);
   const auto image = psycles::test_support::make_shadow_surface_image();
   const auto table =
-      psycles::luisa_backend::detail::make_cycles_bsdf_table_values({});
+      psycles::render::detail::make_cycles_bsdf_table_values({});
   auto words = device.create_buffer<unsigned>(image.size());
   auto tables = device.create_buffer<float>(table.size());
   auto cosines = device.create_buffer<float>(case_count);

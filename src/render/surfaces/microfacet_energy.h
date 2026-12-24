@@ -6,7 +6,7 @@
 
 #include <psycles/render/shaders/context/shader.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail::microfacet_energy {
+namespace psycles::render::cycles_svm::detail::microfacet_energy {
 
 // Shared by layered surface setup and standalone microfacet nodes. The
 // functions take resolved physical parameters, never stack or bytecode data.
@@ -47,4 +47,4 @@ void preserve_multi_ggx_reflection_energy(
 [[nodiscard]] luisa::compute::Float3 fresnel_f82_tint_b(
     luisa::compute::Expr<luisa::float3> f0, luisa::compute::Expr<luisa::float3> tint) noexcept;
 
-} // namespace psycles::luisa_backend::cycles_svm::detail::microfacet_energy
+} // namespace psycles::render::cycles_svm::detail::microfacet_energy

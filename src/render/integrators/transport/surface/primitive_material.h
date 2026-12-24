@@ -4,7 +4,7 @@
 
 #include <memory>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct PrimitiveMaterialContext {
   Var<MaterialBindingGpu> binding;
@@ -62,4 +62,4 @@ public:
 [[nodiscard]] std::shared_ptr<const PrimitiveMaterialComponent>
 make_primitive_material_component();
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

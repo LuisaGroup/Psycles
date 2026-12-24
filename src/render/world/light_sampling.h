@@ -6,7 +6,7 @@
 #include <set>
 #include <string>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Complete host representation of the two Cycles light-selection policies.
 // The flat CDF and spatial hierarchy share one dense emitter identity:
@@ -61,4 +61,4 @@ build_light_sampling_scene_upload(
     bool include_environment,
     bool build_light_tree = true) noexcept;
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

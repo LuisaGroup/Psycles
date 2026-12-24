@@ -2,7 +2,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 HeterogeneousVolumeGuidingSample
 HeterogeneousVolumeScatterProbability::evaluate(
@@ -73,4 +73,4 @@ HeterogeneousVolumeScatterProbability::evaluate(
         .enabled = state.enabled};
 }
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

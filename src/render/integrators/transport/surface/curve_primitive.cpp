@@ -8,7 +8,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class BindlessCurvePrimitiveComponent final : public CurvePrimitiveComponent {
@@ -162,4 +162,4 @@ make_curve_primitive_component() {
   return std::make_shared<BindlessCurvePrimitiveComponent>();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

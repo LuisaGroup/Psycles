@@ -3,7 +3,7 @@
 #include "network_coop.h"
 #include "../../../schedule/memory/buffer_plan.h"
 
-namespace psycles::luisa_backend::detail::nrc {
+namespace psycles::render::detail::nrc {
 
 // Shape is shared by scene admission and the online pass. Only the
 // scalar CPU has the small training budget used by standalone NRC.
@@ -132,4 +132,4 @@ protected:
   Buffer<float> _del_3;
 };
 
-} // namespace psycles::luisa_backend::detail::nrc
+} // namespace psycles::render::detail::nrc

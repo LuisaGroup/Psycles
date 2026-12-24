@@ -2,7 +2,7 @@
 
 #include "shift.h"
 
-namespace psycles::luisa_backend::detail::restir_pt {
+namespace psycles::render::detail::restir_pt {
 
 struct RestirReuseKernels {
   // Compacted SVM shift prep ONLY for non-Lambertian rough primary hits (nonlamb_queue).
@@ -234,7 +234,7 @@ inline void restir_compile_reuse_kernels(
       UInt tid = dispatch_x();
       $while(tid < n) {
         const UInt pix = nonlamb_queue.read(tid);
-        const UInt py = psycles::luisa_backend::detail::fast_div_u32(pix, w_mul, w_shift);
+        const UInt py = psycles::render::detail::fast_div_u32(pix, w_mul, w_shift);
         const UInt px = pix - py * w;
         const Float4 ng_d_dst = prim_ng_depth.read(pix);
         const UInt fb_dst = prim_fb.read(pix);
@@ -344,7 +344,7 @@ inline void restir_compile_reuse_kernels(
           m_pair_out.write(pix, mp_q);
         }
         $else {
-          const UInt py = psycles::luisa_backend::detail::fast_div_u32(pix, w_mul, w_shift);
+          const UInt py = psycles::render::detail::fast_div_u32(pix, w_mul, w_shift);
           const UInt px = pix - py * w;
           const Float4 ng_d_q = prim_ng_depth.read(pix);
           UInt rng = bidir::dsl_mix_seed(round_seed ^ (pix * 0x9e3779b9u + 7u), 19u);
@@ -742,4 +742,4 @@ inline void restir_compile_reuse_kernels(
   }
 }
 
-} // namespace psycles::luisa_backend::detail::restir_pt
+} // namespace psycles::render::detail::restir_pt

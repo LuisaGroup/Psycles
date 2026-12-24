@@ -2,7 +2,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 using namespace luisa::compute;
 
@@ -216,4 +216,4 @@ HeterogeneousVolumeCandidateWalk::advance()
             step_limit_exceeded};
 }
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

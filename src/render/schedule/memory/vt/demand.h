@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // A suspended frame contributes at most one primary page. Keep the dense
 // histogram for crowded batches. Four radix passes, grouping and staging
@@ -167,4 +167,4 @@ inline void vt_visit_aux_demand(std::uint32_t pages, const std::uint32_t *histog
   }
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

@@ -9,7 +9,7 @@
 #include <map>
 #include <span>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct GeometryUpload;
 struct CyclesInstanceIntersectionPlan;
@@ -33,4 +33,4 @@ struct CyclesInstanceIntersectionPlan;
     const std::map<contract::GeometryId, std::uint32_t>
         &curve_primitive_offsets);
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

@@ -20,7 +20,7 @@
 #pragma warning(pop)
 #endif
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 inline constexpr std::array<std::uint8_t, 16u> kBc7Mode6ZeroBlock{
@@ -1953,4 +1953,4 @@ void vt_decode_bc7_block(
   }
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

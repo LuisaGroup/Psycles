@@ -2,7 +2,7 @@
 
 #include <luisa/dsl/builtin.h>
 
-namespace psycles::luisa_backend::volume_guiding {
+namespace psycles::render::volume_guiding {
 
 using namespace luisa::compute;
 
@@ -89,4 +89,4 @@ Float3 decode_rgbe(UInt rgbe) noexcept {
     return result;
 }
 
-}// namespace psycles::luisa_backend::volume_guiding
+}// namespace psycles::render::volume_guiding

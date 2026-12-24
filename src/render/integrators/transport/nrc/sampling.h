@@ -5,7 +5,7 @@
 
 #include <psycles/render/sensors/filter_sampling.h>
 
-namespace psycles::luisa_backend::detail::nrc {
+namespace psycles::render::detail::nrc {
 
 // Cranley-Patterson rotated R2 low-discrepancy 2D sequence (Roberts 2018)
 // for stratified subpixel anti-aliasing across progressive passes.
@@ -74,4 +74,4 @@ namespace psycles::luisa_backend::detail::nrc {
   return L_nee;
 }
 
-} // namespace psycles::luisa_backend::detail::nrc
+} // namespace psycles::render::detail::nrc

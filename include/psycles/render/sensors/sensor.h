@@ -5,7 +5,7 @@
 
 #include <string_view>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 class SamplerInstance;
 
@@ -45,4 +45,4 @@ public:
     [[nodiscard]] static SensorRegistry &instance();
 };
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

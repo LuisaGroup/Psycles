@@ -30,7 +30,7 @@
 #include <stdexcept>
 #include <string_view>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using Layout = IndexedQuads;
@@ -869,4 +869,4 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
                elapsed());
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

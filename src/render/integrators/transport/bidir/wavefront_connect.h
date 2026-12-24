@@ -3,7 +3,7 @@
 #include "core_dsl.h"
 #include "wavefront.h"
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 // Fused 2-SVM connection evaluation for coalesced SoA wavefront BDPT / MMLT.
 // - s == 0: zero SVM, atomically adds directly into out_cam_rgb[cam_target_idx].
@@ -317,4 +317,4 @@ inline void bidir_connect_wf_enqueue(
   };
 }
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

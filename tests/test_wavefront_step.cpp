@@ -71,7 +71,7 @@ struct TraceRecorder {
 // The reference follows the original command order explicitly. The camera
 // and light walks must restart on A even when the previous walk was odd.
 bool check_walks(unsigned depth, unsigned lanes) {
-  using namespace psycles::luisa_backend::detail::scheduler;
+  using namespace psycles::render::detail::scheduler;
   Counts counts{{7, 7, 13, 17}};
   TraceRecorder tracer{counts};
   Commands actual, expected;
@@ -125,7 +125,7 @@ bool check_walks(unsigned depth, unsigned lanes) {
 // GDPT consumes the entire base walk before launching four shifted paths
 // per lane. A partial tile still dispatches auxiliary work at allocated size.
 bool check_gradient_walks(unsigned depth, unsigned lanes, bool has_sss) {
-  using namespace psycles::luisa_backend::detail::scheduler;
+  using namespace psycles::render::detail::scheduler;
   constexpr unsigned base_capacity = 32768;
   constexpr unsigned shift_capacity = 4 * base_capacity;
   const unsigned base_shadows = base_capacity * (has_sss ? 2 : 1);
@@ -180,7 +180,7 @@ bool check_gradient_walks(unsigned depth, unsigned lanes, bool has_sss) {
 } // namespace
 
 int main() {
-  using namespace psycles::luisa_backend::detail::scheduler;
+  using namespace psycles::render::detail::scheduler;
   int a{}, b{}, rays{}, hits{};
   for (unsigned i = 0; i < 65; ++i) {
     Recorder recorder;

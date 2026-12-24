@@ -1,6 +1,6 @@
 #pragma once
 
-namespace psycles::luisa_backend::detail::path_transition {
+namespace psycles::render::detail::path_transition {
 
 // Semantic queue identities for host/JIT coroutine construction. Keeping
 // these names in one place makes scheduler policy refer to the exact cuts
@@ -56,4 +56,4 @@ inline constexpr char accel_part_cache[] = "accel_part_cache";
 // integrator input: it only orders frames already queued at shade_surface.
 inline constexpr char scheduler_hint[] = "coro_hint";
 
-}// namespace psycles::luisa_backend::detail::path_transition
+}// namespace psycles::render::detail::path_transition

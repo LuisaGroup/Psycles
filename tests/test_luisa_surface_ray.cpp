@@ -16,7 +16,7 @@
 namespace {
 
 using namespace luisa::compute;
-namespace surface_ray = psycles::luisa_backend::surface_ray;
+namespace surface_ray = psycles::render::surface_ray;
 
 [[nodiscard]] bool equal_bits(float actual, float expected) noexcept {
     return std::bit_cast<std::uint32_t>(actual) ==
@@ -357,10 +357,10 @@ int main(int argc, char **argv) {
         device.compile(evaluate_ordered_hits);
     Kernel1D evaluate_volume_intervals =
         [](BufferFloat4 output) noexcept {
-            psycles::luisa_backend::
+            psycles::render::
                 VolumeShadowIntervalCursor
                     interval{0.25f};
-            psycles::luisa_backend::VolumeShadowHitHistory history;
+            psycles::render::VolumeShadowHitHistory history;
             history.observe(3u, 17u);
             history.observe(3u, 42u);
             const auto both = history.contains(3u, 17u) & history.contains(3u, 42u);

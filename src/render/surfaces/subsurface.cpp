@@ -7,10 +7,10 @@
 
 #include <psycles/render/shaders/closures/closure.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 using namespace luisa::compute;
 namespace abi = compiler::cycles_svm;
-namespace closure = ::psycles::luisa_backend::cycles_closure;
+namespace closure = ::psycles::render::cycles_closure;
 
 Bool surface_shader_material_eval_required(Expr<bool> subsurface_exit,
                                            Expr<std::uint32_t> flags) noexcept {
@@ -46,4 +46,4 @@ void subsurface_shader_data_setup(ShaderData &sd,const KernelGlobals *kg,
     diffuse_setup(sd, normal, make_float3(1.0f));
   }
 }
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

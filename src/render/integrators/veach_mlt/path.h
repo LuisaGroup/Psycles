@@ -3,7 +3,7 @@
 #include "types.h"
 #include "../transport/bidir/core_dsl.h"
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 [[nodiscard]] inline Bool veach_has_flag(const Var<VeachVertexGpu> &v,
                                          std::uint32_t flag) noexcept {
@@ -452,4 +452,4 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
   return res;
 }
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

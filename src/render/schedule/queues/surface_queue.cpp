@@ -25,7 +25,7 @@
 
 #include <luisa/coro/radix_sort.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 constexpr auto surface_sort_schema = "org.psycles.cycles.surface_sort";
@@ -1448,4 +1448,4 @@ make_surface_sort_handler_factory() noexcept {
   };
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

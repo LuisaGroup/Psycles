@@ -38,7 +38,7 @@
 #include <luisa/core/logging.h>
 #include <luisa/dsl/coro_func.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Shadow-linked lamps need a BSDF connection with their own visibility
 // test. Unlinked lights retain the normal continuation and NEE paths.
@@ -785,4 +785,4 @@ DirectLightTransportState emit_direct_light_nee(
   return transport;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

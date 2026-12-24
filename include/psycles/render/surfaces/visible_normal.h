@@ -4,7 +4,7 @@
 #include <psycles/platform/frame.h>
 #include <psycles/render/surfaces/microfacet_math.h>
 
-namespace psycles::luisa_backend::cycles_sample_mapping {
+namespace psycles::render::cycles_sample_mapping {
 
 [[nodiscard]] inline luisa::compute::Float3
 sample_ggx_visible_normal_local(
@@ -235,4 +235,4 @@ sample_ggx_visible_normal_reflection(luisa::compute::Float3 normal,
     return Microfacet::reflect(incoming, half_vector, dot(incoming, half_vector));
 }
 
-} // namespace psycles::luisa_backend::cycles_sample_mapping
+} // namespace psycles::render::cycles_sample_mapping

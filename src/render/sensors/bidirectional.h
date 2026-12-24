@@ -5,11 +5,11 @@
 #include <luisa/dsl/struct.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 struct RenderKernelParameters;
 }
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 // The projective bidirectional sensor consumes preselected sample dimensions.
 // Preserve the layout of all three DSL records across the extraction.
@@ -54,21 +54,21 @@ struct BidirCameraWiSample {
   bool valid{};
 };
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir
 
-LUISA_STRUCT(psycles::luisa_backend::detail::bidir::BidirCameraParams,
+LUISA_STRUCT(psycles::render::detail::bidir::BidirCameraParams,
              cam_pos, image_area, cam_right, near_clip, cam_up, far_clip,
              cam_forward, is_ortho, cam_to_world, world_to_cam,
              raster_to_cam, cam_to_raster, full_width, full_height,
              window_x, window_y, window_w, window_h, pad0, pad1){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::bidir::BidirCameraRay,
+LUISA_STRUCT(psycles::render::detail::bidir::BidirCameraRay,
              origin, dir, pdf_we_dir, valid){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::bidir::BidirCameraWiSample,
+LUISA_STRUCT(psycles::render::detail::bidir::BidirCameraWiSample,
              wi_from_cam, dist, cam_pos, we_splat, pixel, px, py, valid){};
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 using namespace luisa::compute;
 
@@ -91,4 +91,4 @@ using namespace luisa::compute;
     const Var<BidirCameraParams> &cam,
     Float3 ref_p) noexcept;
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

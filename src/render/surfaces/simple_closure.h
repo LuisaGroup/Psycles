@@ -2,7 +2,7 @@
 
 #include "bsdf.h"
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 [[nodiscard]] OrenNayarParam
 oren_nayar_param(luisa::compute::Expr<luisa::float3> color,
@@ -79,4 +79,4 @@ bsdf_transparent_sample(const ShaderClosureCommon &closure,
                         luisa::compute::Expr<luisa::float3> Ng,
                         luisa::compute::Expr<luisa::float3> wi) noexcept;
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

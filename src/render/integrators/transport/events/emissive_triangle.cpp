@@ -8,7 +8,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 [[nodiscard]] Float3 normalize_or(
@@ -504,4 +504,4 @@ make_emissive_triangle_component() {
         PathEmissiveTriangleComponent>();
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

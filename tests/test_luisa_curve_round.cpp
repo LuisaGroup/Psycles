@@ -12,7 +12,7 @@
 
 namespace {
 using namespace luisa::compute;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 using V = luisa::float4;
 using Keys = std::array<V, 4u>;
 

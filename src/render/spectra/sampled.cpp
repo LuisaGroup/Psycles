@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <utility>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 using namespace luisa::compute;
 
@@ -872,4 +872,4 @@ Float3 spec_component_ratio(const SampledSpectrum &num,
   return make_float3(luisa::compute::select(0.0f, n / d, d != 0.0f));
 }
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

@@ -13,7 +13,7 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 
 [[nodiscard]] bool is_near(float lhs, float rhs) noexcept {
     const auto scale = std::max({1.0f, std::abs(lhs), std::abs(rhs)});

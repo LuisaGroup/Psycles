@@ -7,7 +7,7 @@
 
 #include <memory>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // All path-state inputs needed to record one heterogeneous volume segment.
 // References identify host-stage components/resources; scalar DSL expressions
@@ -88,4 +88,4 @@ make_path_heterogeneous_volume_component(
     std::shared_ptr<const VolumeMajorantRuntime> majorants,
     std::size_t phase_capacity = maximum_volume_phase_closures);
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

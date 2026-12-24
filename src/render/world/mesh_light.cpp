@@ -15,7 +15,7 @@
 #include <optional>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 [[nodiscard]] Vec3f from_luisa(luisa::float3 value) noexcept {
@@ -402,4 +402,4 @@ MeshLightTreeScene MeshLightTreeSceneComponent::build(
     return result;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

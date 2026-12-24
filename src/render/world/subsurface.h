@@ -5,7 +5,7 @@
 #include <set>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Host/JIT plan for the conservative BSSRDF local-intersection domain. The
 // mask is indexed by the same stable primary-instance ordinal used by
@@ -39,4 +39,4 @@ public:
         const Mat4f &transform) const;
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

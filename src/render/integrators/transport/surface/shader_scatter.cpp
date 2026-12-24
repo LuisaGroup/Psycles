@@ -17,7 +17,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/integrators/transport/ray_differential.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 // Volume shadows can run a second traversal between the surface hit
@@ -878,4 +878,4 @@ std::unique_ptr<SurfaceScatterStage> make_surface_scatter_stage() {
   return std::make_unique<SurfaceScatterStageImpl>();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

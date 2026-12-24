@@ -14,7 +14,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
@@ -294,4 +294,4 @@ BsdfSample bsdf_transparent_sample(const ShaderClosureCommon &,
                    cycles_closure::label_transparent};
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

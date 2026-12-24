@@ -15,7 +15,7 @@
 #include "shadow_batch.h"
 #include "primitives.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 ScenePrimitiveIdentity ScenePrimitiveIdentity::invalid() noexcept {
   return {.object = surface_ray::invalid_primitive,
@@ -1972,4 +1972,4 @@ make_scene_traversal_component(SceneTraversalStagePlan plan) {
   return std::make_shared<UnifiedSceneTraversalComponent>(plan);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

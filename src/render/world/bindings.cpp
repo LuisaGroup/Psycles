@@ -5,7 +5,7 @@
 #include <utility>
 #include <variant>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 [[nodiscard]] MaterialBindingGpu to_luisa(
     MaterialBinding binding) noexcept {
@@ -139,4 +139,4 @@ void diagnose(
 }
 
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

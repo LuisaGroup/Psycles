@@ -7,8 +7,8 @@
 
 namespace psycles::test_support::film_routing {
 using namespace luisa::compute;
-using namespace psycles::luisa_backend;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render;
+using namespace psycles::render::detail;
 namespace f = film_routing_fixture;
 
 inline unsigned path_flags(unsigned route) {

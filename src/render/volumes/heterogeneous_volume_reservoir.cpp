@@ -4,7 +4,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 HeterogeneousVolumeReservoir::
     HeterogeneousVolumeReservoir(
@@ -221,4 +221,4 @@ HeterogeneousVolumeReservoir::finalize(
         .empty = was_empty};
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

@@ -8,7 +8,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class ForwardLightStageImpl final : public ForwardLightStage {
@@ -158,4 +158,4 @@ std::unique_ptr<ForwardLightStage> make_forward_light_stage() {
   return std::make_unique<ForwardLightStageImpl>();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

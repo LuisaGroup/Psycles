@@ -3,7 +3,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 LensRegistry::LensRegistry() {
     register_plugin(detail::make_standard_lens());
@@ -34,4 +34,4 @@ std::shared_ptr<const LensPlugin> LensRegistry::resolve(const contract::CameraDe
     throw std::invalid_argument{"Unknown lens plugin '" + std::string{name} + "'."};
 }
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

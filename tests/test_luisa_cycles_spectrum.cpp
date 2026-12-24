@@ -16,8 +16,8 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::contract;
-using namespace psycles::luisa_backend::cycles_spectrum;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::cycles_spectrum;
+using namespace psycles::render::detail;
 
 [[nodiscard]] bool approx(float a, float b, float tol) noexcept {
   return std::isfinite(a) && std::isfinite(b) &&
@@ -207,7 +207,7 @@ int main(int argc, char **argv) {
   Context context{argv[0]};
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
-  psycles::luisa_backend::SpectrumTableCache cache{device, stream, cs};
+  psycles::render::SpectrumTableCache cache{device, stream, cs};
   const auto spectrum = cache.get_or_create({.plugin_name = "hero_4"}, &stream);
   if (!spectrum || spectrum->dimension() != 4u || !spectrum->tables()) {
     std::cerr << "Expected a four-lane hero spectrum with uploaded tables.\n";

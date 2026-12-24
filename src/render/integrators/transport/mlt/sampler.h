@@ -2,7 +2,7 @@
 
 #include "../bidir/common.h"
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 inline constexpr std::uint32_t kMaxPSSDims = 128u;
 inline constexpr std::uint32_t kPSSMLTStreams = 2u;
@@ -15,12 +15,12 @@ struct PrimarySampleGpu {
   luisa::uint backup_iter{};
 };
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir
 
-LUISA_STRUCT(psycles::luisa_backend::detail::bidir::PrimarySampleGpu,
+LUISA_STRUCT(psycles::render::detail::bidir::PrimarySampleGpu,
              value, backup_value, last_mod_iter, backup_iter){};
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 [[nodiscard]] inline std::uint32_t host_mlt_boot_seed(std::uint32_t base_seed,
                                                       std::uint32_t idx) noexcept {
@@ -228,4 +228,4 @@ struct MltReplayStreamAdapter {
   }
 };
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

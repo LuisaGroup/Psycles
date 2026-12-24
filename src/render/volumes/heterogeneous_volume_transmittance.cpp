@@ -5,7 +5,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 namespace {
 
@@ -212,4 +212,4 @@ HeterogeneousVolumeTransmittance::evaluate_spectral(
         segment, minimum, maximum, random, collisions, rng_offset);
 }
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

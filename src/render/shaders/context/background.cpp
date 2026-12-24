@@ -12,7 +12,7 @@
 #include <psycles/render/lights/background_sampling.h>
 #include <psycles/compiler/lowering/translator.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace svm = cycles_svm;
 namespace abi = compiler::cycles_svm;
 
@@ -243,4 +243,4 @@ SampledSpectrum evaluate_cycles_svm_background_emission_spectral(
   return emission;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

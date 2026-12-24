@@ -7,7 +7,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class EnvironmentDirectLightProvider final : public DirectLightProvider {
@@ -198,4 +198,4 @@ make_environment_lighting_component(
         std::move(trace));
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

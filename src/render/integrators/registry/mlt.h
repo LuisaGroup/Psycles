@@ -5,7 +5,7 @@
 
 #include <psycles/render/schedule/memory/render_memory.h>
 
-namespace psycles::luisa_backend::detail::mlt {
+namespace psycles::render::detail::mlt {
 
 // All MLT estimators select the same traversal policy. Storage describes
 // the distinct primary sample and path-space layouts without allocating.
@@ -24,4 +24,4 @@ public:
   }
 };
 
-} // namespace psycles::luisa_backend::detail::mlt
+} // namespace psycles::render::detail::mlt

@@ -1,6 +1,6 @@
 #include <psycles/render/volumes/volume_analytic_light_sampling.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 using namespace luisa::compute;
 
@@ -162,4 +162,4 @@ VolumeAnalyticLightSampling::
         point.normalize_power);
 }
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

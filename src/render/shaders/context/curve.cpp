@@ -9,7 +9,7 @@
 
 #include <psycles/platform/transform.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace svm = cycles_svm;
 namespace abi = compiler::cycles_svm;
 
@@ -77,4 +77,4 @@ void cycles_svm_curve_shader_setup(
   sd.shader = curve.shader_id.cast<unsigned>();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

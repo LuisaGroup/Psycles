@@ -9,7 +9,7 @@
 #include <limits>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class TriangleVolumeBoundaryComponentImpl final
@@ -390,4 +390,4 @@ make_camera_volume_stack_component() {
         make_triangle_volume_boundary_component());
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

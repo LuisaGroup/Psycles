@@ -3,7 +3,7 @@
 #include "cache_detail.h"
 #include "residency.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Host probing owns all the state needed at the allocation fence. In
 // particular no scene spans or references to the upload stream survive it.
@@ -49,4 +49,4 @@ bool save_ptex_hints(const VirtualTextureCache::Impl &vt, const char *file) noex
 
 bool start_ptex_hints(VirtualTextureCache::Impl &vt, const char *file) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

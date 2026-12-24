@@ -13,7 +13,7 @@
 #include <luisa/dsl/func.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_noise {
+namespace psycles::render::cycles_noise {
 
 // This is a Luisa DSL lowering of Blender 5.2.1 Cycles' SVM Noise
 // Texture. The hash, Perlin gradients, output scales, fractal recurrence,
@@ -1442,4 +1442,4 @@ template<bool ColorNeeded>
         dimensions, vector, w);
 }
 
-}// namespace psycles::luisa_backend::cycles_noise
+}// namespace psycles::render::cycles_noise

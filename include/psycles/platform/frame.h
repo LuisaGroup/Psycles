@@ -2,7 +2,7 @@
 
 #include <psycles/platform/native_vector_math.h>
 
-namespace psycles::luisa_backend::cycles_sample_mapping {
+namespace psycles::render::cycles_sample_mapping {
 
 struct OrthonormalBasis {
     luisa::compute::Float3 tangent;
@@ -67,4 +67,4 @@ struct OrthonormalBasis {
         .bitangent = bitangent};
 }
 
-} // namespace psycles::luisa_backend::cycles_sample_mapping
+} // namespace psycles::render::cycles_sample_mapping

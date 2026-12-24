@@ -16,7 +16,7 @@
 #include <cstdint>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Host-polymorphic film sink abstraction selected at AST-recording time.
 // Serial megakernel uses LocalRegisterFilmAccumulator (thread-local registers,
@@ -163,4 +163,4 @@ inline void accumulate_caustic_to_film(
       task.pixel, contribution, pass_flags, pass_diff, pass_gloss, false);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

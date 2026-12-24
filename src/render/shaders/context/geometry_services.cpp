@@ -33,7 +33,7 @@
 #include <utility>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using namespace compiler::cycles_svm;
@@ -1845,4 +1845,4 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
   return result;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

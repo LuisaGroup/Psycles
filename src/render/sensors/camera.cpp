@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 CameraProgram bind_camera(const contract::CameraDesc &camera, bool piecewise) {
     auto sensor = SensorRegistry::instance().find(camera.sensor_plugin);
@@ -66,4 +66,4 @@ void apply_camera_transmission(SampledSpectrum &throughput,
     }
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

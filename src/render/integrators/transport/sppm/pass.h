@@ -5,10 +5,10 @@
 #include <luisa/runtime/stream.h>
 #include <memory>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 class VolumePhaseSet;
 }
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct PathKernelConfig;
 struct PathKernelExecutorConfig;
@@ -38,4 +38,4 @@ public:
     const PathKernelConfig &path, const PathKernelExecutorConfig &options,
     bool record_pass, bool record_volume);
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

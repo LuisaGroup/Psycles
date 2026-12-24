@@ -10,7 +10,7 @@
 #include <memory>
 #include <vector>
 
-namespace psycles::luisa_backend::detail::nrc {
+namespace psycles::render::detail::nrc {
 
 // Detect whether the active LuisaCompute device supports VK_NV_cooperative_vector
 // FP16 Tensor Core ops (config[0] FLOAT16xFLOAT16->FLOAT16 + FP32 outer-product accum).
@@ -688,4 +688,4 @@ inline void compile_nrc_coop_network_kernels(
   }
 }
 
-} // namespace psycles::luisa_backend::detail::nrc
+} // namespace psycles::render::detail::nrc

@@ -8,7 +8,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class PathHeterogeneousVolumeComponentImpl final
@@ -219,4 +219,4 @@ make_path_heterogeneous_volume_component(
         std::move(scene), std::move(majorants), phase_capacity);
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

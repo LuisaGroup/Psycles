@@ -3,7 +3,7 @@
 #include <psycles/core/math.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::equal_area {
+namespace psycles::render::equal_area {
 
 // Equal-area octahedral map. Coordinates follow SVM textures (v=0 at the
 // bottom). Use the transverse length near the poles: 1-|z| can round to 0
@@ -60,4 +60,4 @@ world_coordinates(const Mat4f &frame, luisa::compute::Float3 w) noexcept {
     return coordinates(normalize(local));
 }
 
-}// namespace psycles::luisa_backend::equal_area
+}// namespace psycles::render::equal_area

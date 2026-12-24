@@ -14,7 +14,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 namespace {
 
@@ -700,4 +700,4 @@ Var<BidirAnalyticAreaHit> bidir_intersect_analytic_area_light(
   return out;
 }
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

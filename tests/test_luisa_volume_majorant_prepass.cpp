@@ -24,8 +24,8 @@ using namespace luisa::compute;
 using namespace psycles;
 using namespace psycles::compiler;
 using namespace psycles::contract;
-using namespace psycles::luisa_backend;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render;
+using namespace psycles::render::detail;
 namespace abi = psycles::compiler::cycles_svm;
 
 void expect(

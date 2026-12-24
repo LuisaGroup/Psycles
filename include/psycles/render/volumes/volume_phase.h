@@ -10,7 +10,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_volume_phase {
+namespace psycles::render::cycles_volume_phase {
 
 inline constexpr float pi = 3.14159265358979323846f;
 inline constexpr float inverse_pi = 0.31830988618379067154f;
@@ -756,4 +756,4 @@ sample_fournier_forand_cosine(
         .draine_weight = draine_weight};
 }
 
-}// namespace psycles::luisa_backend::cycles_volume_phase
+}// namespace psycles::render::cycles_volume_phase

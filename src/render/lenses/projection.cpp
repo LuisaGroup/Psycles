@@ -7,7 +7,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 using namespace luisa::compute;
 
 namespace {
@@ -187,4 +187,4 @@ std::shared_ptr<const LensPlugin> make_classic_lens() {
     return std::make_shared<ProjectiveLens<true>>();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

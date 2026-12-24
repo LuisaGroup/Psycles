@@ -146,13 +146,13 @@ using namespace psycles::contract;
 }
 
 class CapturingPathTraceSink final
-    : public psycles::luisa_backend::LuisaPathTraceSink {
+    : public psycles::render::LuisaPathTraceSink {
 
 private:
-  std::optional<psycles::luisa_backend::LuisaPathTrace> _trace;
+  std::optional<psycles::render::LuisaPathTrace> _trace;
 
 public:
-  void write(const psycles::luisa_backend::LuisaPathTrace &trace) override {
+  void write(const psycles::render::LuisaPathTrace &trace) override {
     _trace = trace;
   }
 
@@ -260,15 +260,15 @@ public:
 // src/render/world/displacement.cpp so the timed loop measures
 // pure GPU vertex evaluation without host tangent recomputation or BLAS builds.
 [[nodiscard]] auto make_bench_displacement_eval(
-    const std::shared_ptr<psycles::luisa_backend::detail::LuisaSceneData> &scene,
+    const std::shared_ptr<psycles::render::detail::LuisaSceneData> &scene,
     std::span<const std::uint8_t> active_shader_mask,
     luisa::float4x4 camera_transform,
     luisa::float4x4 camera_inverse_transform,
     luisa::float4x4 camera_world_to_ndc,
-    psycles::luisa_backend::cycles_svm::SvmBackendStrategy strategy) {
-  namespace svm = psycles::luisa_backend::cycles_svm;
+    psycles::render::cycles_svm::SvmBackendStrategy strategy) {
+  namespace svm = psycles::render::cycles_svm;
   namespace abi = psycles::compiler::cycles_svm;
-  using namespace psycles::luisa_backend::detail;
+  using namespace psycles::render::detail;
   return luisa::compute::Kernel1D{
       [scene, active_shader_mask, camera_transform, camera_inverse_transform,
        camera_world_to_ndc, strategy](
@@ -366,8 +366,8 @@ public:
     std::string_view device_name,
     const psycles_bench::BenchOptions &bench_opt) {
   using namespace luisa::compute;
-  using namespace psycles::luisa_backend;
-  using namespace psycles::luisa_backend::detail;
+  using namespace psycles::render;
+  using namespace psycles::render::detail;
   constexpr GeometryId geometry_id{2u};
   constexpr InstanceId instance_id{3u};
   constexpr CameraId camera_id{4u};
@@ -598,10 +598,10 @@ int main(int argc, char **argv) {
   luisa::compute::Context context{argv[0]};
   auto device = context.create_device(backend);
   auto trace_sink = std::make_shared<CapturingPathTraceSink>();
-  psycles::luisa_backend::LuisaPathTracerBackend renderer{
+  psycles::render::LuisaPathTracerBackend renderer{
       std::move(device),
       {.next_event_estimation = false,
-       .path_trace = psycles::luisa_backend::LuisaPathTraceRequest{
+       .path_trace = psycles::render::LuisaPathTraceRequest{
            .pixel_x = 0u, .pixel_y = 0u, .sample = 0u, .sink = trace_sink}}};
 
   auto compilation = renderer.compile_scene(displacement_scene());
@@ -627,8 +627,8 @@ int main(int argc, char **argv) {
     return EXIT_FAILURE;
   }
 
-  using psycles::luisa_backend::path_trace_schema::EventSlot;
-  using psycles::luisa_backend::path_trace_schema::index;
+  using psycles::render::path_trace_schema::EventSlot;
+  using psycles::render::path_trace_schema::index;
   const auto &surface =
       trace_sink->trace()->slots[index(0u, EventSlot::surface_p)];
   // Native Cycles SVM decodes 16-bit octahedral packed_normal from

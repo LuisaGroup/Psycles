@@ -2,7 +2,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using luisa::compute::abs;
 using luisa::compute::clamp;
@@ -58,4 +58,4 @@ Float3 fresnel_conductor(Float cosine, Float3 ior, Float3 extinction) noexcept {
     return clamp(0.5f * (rs + rp), make_float3(0.0f), make_float3(1.0f));
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

@@ -9,7 +9,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 namespace {
 
 [[nodiscard]] Float3 safe_divide(
@@ -1432,4 +1432,4 @@ make_heterogeneous_volume_segment_component(
         closure_allocation_budget);
 }
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

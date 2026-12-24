@@ -3,7 +3,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 using namespace luisa::compute;
 
@@ -370,4 +370,4 @@ HeterogeneousVolumeTracking::evaluate_collision_spectral(
         .active = active};
 }
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

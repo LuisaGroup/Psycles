@@ -16,7 +16,7 @@
 namespace {
 using namespace luisa::compute;
 using namespace luisa::compute::coro;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 using namespace psycles::test_support;
 
 Var<DirectLightTaskCall> fixture_task(UInt id) {
@@ -26,7 +26,7 @@ Var<DirectLightTaskCall> fixture_task(UInt id) {
   task.ray_maximum = 100.0f;
   task.source_object = scenario;
   task.pixel = id;
-  task.path_flags = psycles::luisa_backend::cycles_path_state::flag_surface_pass;
+  task.path_flags = psycles::render::cycles_path_state::flag_surface_pass;
   task.diffuse_weight = make_float3(1.0f);
   task.sample_index = id;
   task.transparent_depth = 3u;

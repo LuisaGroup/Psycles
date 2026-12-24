@@ -7,7 +7,7 @@
 #include <span>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // All full atlases have the maximum number of columns. For a single
 // atlas use the smallest power of two covering the side of a square.
@@ -233,4 +233,4 @@ struct VtPoolPlan {
   return plan;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

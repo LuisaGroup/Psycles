@@ -23,7 +23,7 @@
 #include <luisa/core/logging.h>
 #include <luisa/dsl/struct.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct KernelObjDual3 {
   luisa::float3 val;
@@ -31,16 +31,16 @@ struct KernelObjDual3 {
   luisa::float3 dy;
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail
 
-LUISA_STRUCT(psycles::luisa_backend::detail::KernelObjDual3, val, dx, dy){};
+LUISA_STRUCT(psycles::render::detail::KernelObjDual3, val, dx, dy){};
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
-namespace svm = ::psycles::luisa_backend::cycles_svm;
-namespace svm_detail = ::psycles::luisa_backend::cycles_svm::detail;
+namespace svm = ::psycles::render::cycles_svm;
+namespace svm_detail = ::psycles::render::cycles_svm::detail;
 namespace abi = ::psycles::compiler::cycles_svm;
 
 [[nodiscard]] Float3 unpack(Var<abi::packed_float3> value) noexcept {
@@ -1483,4 +1483,4 @@ svm::BevelLocalHitReservoir PathCyclesSvmKernelGlobals::trace_bevel_local(
       _scene, ray, shader_data.object, lcg_state);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

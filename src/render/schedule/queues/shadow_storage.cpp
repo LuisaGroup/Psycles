@@ -4,7 +4,7 @@
 
 #include <luisa/core/logging.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 ShadowIntersectionBatchStorage::ShadowIntersectionBatchStorage(
     luisa::compute::Device &device, std::uint32_t capacity) noexcept
@@ -164,4 +164,4 @@ ShadowIntersectionBatchStorage::materialize(
   return batch;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

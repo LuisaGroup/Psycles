@@ -38,7 +38,7 @@
 #include <type_traits>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 std::uint64_t curve_profile_sum(const std::vector<luisa::uint> &words,
@@ -1475,4 +1475,4 @@ LuisaRenderSession::last_render_timings() const noexcept {
   return _last_render_timings;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

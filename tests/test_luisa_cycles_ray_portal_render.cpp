@@ -17,7 +17,7 @@
 
 namespace {
 namespace contract = psycles::contract;
-namespace backend = psycles::luisa_backend;
+namespace backend = psycles::render;
 
 void require(bool condition, const char *message) {
   if (!condition) { throw std::runtime_error{message}; }

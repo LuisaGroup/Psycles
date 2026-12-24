@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 enum class LightPassBuffer : std::uint32_t {
     diffuse_direct,
@@ -28,4 +28,4 @@ enum class LightPassBuffer : std::uint32_t {
 inline constexpr auto light_pass_buffer_count =
     light_pass_index(LightPassBuffer::count);
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

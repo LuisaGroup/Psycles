@@ -19,7 +19,7 @@ namespace {
 
 using namespace psycles::contract;
 using namespace psycles::compiler;
-using namespace psycles::luisa_backend;
+using namespace psycles::render;
 using psycles::Mat4f;
 using psycles::Vec3f;
 

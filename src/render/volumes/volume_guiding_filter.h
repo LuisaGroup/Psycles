@@ -4,7 +4,7 @@
 
 #include <luisa/luisa-compute.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Diagnostic for measuring pixel/sample scheduling independently of Cycles'
 // online optical-depth proposal. Selected when the session shaders are built.
@@ -69,4 +69,4 @@ class VolumeGuidingFilter final {
         std::uint32_t height) const;
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

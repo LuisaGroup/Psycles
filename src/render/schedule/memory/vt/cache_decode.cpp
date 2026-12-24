@@ -26,7 +26,7 @@
 
 #include <luisa/dsl/syntax.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
@@ -838,4 +838,4 @@ void VirtualTextureCache::populate_temporary_direct_textures(
       scene, stream, image_ids, temp_images, rebound_slots);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

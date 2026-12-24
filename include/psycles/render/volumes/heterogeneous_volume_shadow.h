@@ -8,7 +8,7 @@
 
 #include <psycles/render/volumes/heterogeneous_volume_transmittance.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 inline constexpr float
     heterogeneous_volume_shadow_throughput_epsilon =
@@ -76,11 +76,11 @@ class HeterogeneousVolumeShadowComponent {
 std::unique_ptr<HeterogeneousVolumeShadowComponent>
 make_heterogeneous_volume_shadow_component();
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render
 
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::
+    psycles::render::
         HeterogeneousVolumeShadowResult)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::
+    psycles::render::
         HeterogeneousVolumeShadowResultSpectral)

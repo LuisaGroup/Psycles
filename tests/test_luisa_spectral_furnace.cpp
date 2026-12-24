@@ -35,9 +35,9 @@ namespace {
 using namespace luisa::compute;
 namespace abi = psycles::compiler::cycles_svm;
 namespace c = psycles::contract;
-namespace b = psycles::luisa_backend;
-namespace svm = psycles::luisa_backend::cycles_svm;
-namespace spec = psycles::luisa_backend::cycles_spectrum;
+namespace b = psycles::render;
+namespace svm = psycles::render::cycles_svm;
+namespace spec = psycles::render::cycles_spectrum;
 
 static_assert(sizeof(b::detail::DirectLightTaskCall) == 224u,
               "DirectLightTaskCall must remain exactly 224 bytes.");

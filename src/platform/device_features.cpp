@@ -18,7 +18,7 @@
 #include <luisa/core/logging.h>
 #include <luisa/runtime/command_list.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 namespace {
 
 [[nodiscard]] constexpr bool feature_requested(FeatureToggle toggle) noexcept {
@@ -397,4 +397,4 @@ bool try_append_cuda_atomic_add_u32(
                                         luisa::span{&addition, 1u});
 }
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

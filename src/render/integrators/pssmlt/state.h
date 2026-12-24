@@ -2,7 +2,7 @@
 
 #include "../transport/mlt/buffers.h"
 
-namespace psycles::luisa_backend::detail::pssmlt {
+namespace psycles::render::detail::pssmlt {
 
 struct PssmltWalkStateGpu {
   luisa::float3 ray_o{};
@@ -34,13 +34,13 @@ struct PssmltChainStateGpu {
 
 using Storage = mlt::Buffers<PssmltWalkStateGpu, PssmltChainStateGpu, mlt::CameraOnly>;
 
-} // namespace psycles::luisa_backend::detail::pssmlt
+} // namespace psycles::render::detail::pssmlt
 
-LUISA_STRUCT(psycles::luisa_backend::detail::pssmlt::PssmltWalkStateGpu,
+LUISA_STRUCT(psycles::render::detail::pssmlt::PssmltWalkStateGpu,
              ray_o, prev_bsdf_pdf, ray_d, skip_inst, beta, skip_prim,
              s1_cursor, replay_seed, spec_bounce, pad0){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::pssmlt::PssmltChainStateGpu,
+LUISA_STRUCT(psycles::render::detail::pssmlt::PssmltChainStateGpu,
              cur_L, cur_I, cur_px, cur_py, prop_px, prop_py,
              rng_state, current_iter, last_large_iter, max_used_dim,
              large_step, replay_seed){};

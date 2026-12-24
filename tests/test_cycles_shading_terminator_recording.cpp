@@ -10,8 +10,8 @@
 
 namespace {
 using namespace luisa::compute;
-namespace svm = psycles::luisa_backend::cycles_svm;
-namespace closure = psycles::luisa_backend::cycles_closure;
+namespace svm = psycles::render::cycles_svm;
+namespace closure = psycles::render::cycles_closure;
 constexpr auto diffuse_mask = svm::detail::ClosureTypeMask{1u} << closure::type_diffuse;
 
 // This is a recording-time counter, not device instrumentation. The returned

@@ -38,7 +38,7 @@
 namespace traversal_xir_test {
 
 using namespace luisa::compute;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 
 struct TraversalXirShape {
   std::size_t instructions{};

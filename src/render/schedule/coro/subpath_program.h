@@ -14,7 +14,7 @@
 #include <memory>
 #include <utility>
 
-namespace psycles::luisa_backend::detail::scheduler {
+namespace psycles::render::detail::scheduler {
 
 // Keep memory admission and recording on the same scheduler selection.
 [[nodiscard]] constexpr bool uses_staged_subpath(LuisaPathScheduler scheduler) noexcept {
@@ -84,4 +84,4 @@ public:
   [[nodiscard]] std::uint32_t capacity() const noexcept { return _capacity; }
 };
 
-} // namespace psycles::luisa_backend::detail::scheduler
+} // namespace psycles::render::detail::scheduler

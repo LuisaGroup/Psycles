@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace psycles::luisa_backend::detail::nrc {
+namespace psycles::render::detail::nrc {
 
 // The camera uses top-down coordinates in the full raster. Temporary records
 // and film use the local lane. Only the full-raster key may seed the path.
@@ -99,4 +99,4 @@ struct NrcTrainingSchedule {
   return {steps, rounds};
 }
 
-} // namespace psycles::luisa_backend::detail::nrc
+} // namespace psycles::render::detail::nrc

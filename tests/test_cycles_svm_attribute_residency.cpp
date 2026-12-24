@@ -6,7 +6,7 @@
 
 namespace {
 using namespace psycles::contract;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 namespace abi = psycles::compiler::cycles_svm;
 
 void require(bool condition, const char *message) {

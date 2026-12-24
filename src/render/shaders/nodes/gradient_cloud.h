@@ -4,7 +4,7 @@
 #include <luisa/dsl/constant.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 inline constexpr std::array<std::uint32_t, 64> packed_cloud_permutation = [] {
     std::array<std::uint32_t, 64> packed{};
@@ -46,4 +46,4 @@ template<class Buffer>
     return shaders::cloud::evaluate(ops,point.x,point.y,point.z,
                                     buffer.read(offset),buffer.read(offset+1u),buffer.read(offset+2u));
 }
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

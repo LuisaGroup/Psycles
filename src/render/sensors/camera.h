@@ -4,7 +4,7 @@
 #include "../../platform/normalize.h"
 #include "../world/types.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using contract::CameraProjection;
 using luisa::compute::BufferFloat;
@@ -13,8 +13,8 @@ using luisa::compute::Float2;
 using luisa::compute::Float3;
 using luisa::compute::UInt;
 using luisa::compute::Var;
-using ::psycles::luisa_backend::CameraDimensionSample;
-using ::psycles::luisa_backend::CameraRaySample;
+using ::psycles::render::CameraDimensionSample;
+using ::psycles::render::CameraRaySample;
 
 [[nodiscard]] CameraDimensionSample sample_camera_dimensions(
     const CameraProgram &camera, const SamplerInstance *sampler,
@@ -31,4 +31,4 @@ using ::psycles::luisa_backend::CameraRaySample;
 void apply_camera_transmission(SampledSpectrum &throughput,
                                const CameraTransmission &transmission) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

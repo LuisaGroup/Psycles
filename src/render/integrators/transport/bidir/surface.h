@@ -5,7 +5,7 @@
 #include "../../../shaders/context/kernel_globals.h"
 #include "../../../shaders/context/shadow.h"
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 struct BidirBsdfSample {
   luisa::float3 wo{};
@@ -34,18 +34,18 @@ struct BidirDiffGeom {
   bool backfacing{};
 };
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir
 
-LUISA_STRUCT(psycles::luisa_backend::detail::bidir::BidirBsdfSample,
+LUISA_STRUCT(psycles::render::detail::bidir::BidirBsdfSample,
              wo, weight, pdf_w, eta, is_delta, is_transmit, valid){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::bidir::BidirBsdfEval,
+LUISA_STRUCT(psycles::render::detail::bidir::BidirBsdfEval,
              f_cos, pdf_w){};
 
-LUISA_STRUCT(psycles::luisa_backend::detail::bidir::BidirDiffGeom,
+LUISA_STRUCT(psycles::render::detail::bidir::BidirDiffGeom,
              p, ng, ns, T1, T2, dn_dx, dn_dy, smooth, backfacing){};
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 struct BidirSurfaceContext {
   PathCyclesSvmKernelGlobals kg;
@@ -170,4 +170,4 @@ void bidir_pool_primary_specular_info(
     const cycles_svm::TriangleNormals &normals,
     Bool backfacing) noexcept;
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

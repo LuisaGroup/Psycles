@@ -6,7 +6,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class BackgroundEventStageImpl final
@@ -247,4 +247,4 @@ make_background_event_stage(
             ambient_occlusion_bounce_approximation);
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

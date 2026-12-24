@@ -2,7 +2,7 @@
 
 #include "../world/scene_data.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Cycles' volume-segment projection from light/tree.h, exposed at the host
 // tracing boundary so its finite 1e12 segment cap has a permanent device
@@ -47,4 +47,4 @@ class LightTreeImportanceComponent {
         Bool has_transmission) const noexcept;
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

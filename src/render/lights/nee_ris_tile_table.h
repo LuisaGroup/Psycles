@@ -18,7 +18,7 @@
 #include <luisa/dsl/syntax.h>
 #include <luisa/runtime/buffer.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 inline constexpr std::uint32_t kNeeRisTileSize = 16u;
 
@@ -357,4 +357,4 @@ struct NeeRisTileUpdateSummary {
     return out.str();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

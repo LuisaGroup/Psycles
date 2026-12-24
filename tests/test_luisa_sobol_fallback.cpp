@@ -17,7 +17,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace cycles_sampler =
-    psycles::luisa_backend::cycles_sampler;
+    psycles::render::cycles_sampler;
 namespace tabulated_sobol =
     psycles::samplers::sobol;
 

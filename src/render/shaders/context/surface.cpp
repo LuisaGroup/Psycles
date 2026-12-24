@@ -22,13 +22,13 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
-namespace svm = ::psycles::luisa_backend::cycles_svm;
-namespace svm_detail = ::psycles::luisa_backend::cycles_svm::detail;
-namespace closure = ::psycles::luisa_backend::cycles_closure;
+namespace svm = ::psycles::render::cycles_svm;
+namespace svm_detail = ::psycles::render::cycles_svm::detail;
+namespace closure = ::psycles::render::cycles_closure;
 namespace abi = ::psycles::compiler::cycles_svm;
 
 [[nodiscard]] UInt runtime_flags(Expr<std::uint32_t> flags) noexcept {
@@ -973,4 +973,4 @@ SurfaceCallables make_surface_callables(
   return {make_cycles_svm_surface_population_component(scene)};
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

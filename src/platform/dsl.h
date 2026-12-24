@@ -19,7 +19,7 @@
 #include <luisa/runtime/shader.h>
 #include <luisa/runtime/stream.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using luisa::compute::Accel;
 using luisa::compute::AccelVar;
@@ -75,4 +75,4 @@ using luisa::compute::UInt;
 using luisa::compute::UInt2;
 using luisa::compute::Var;
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

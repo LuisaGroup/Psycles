@@ -16,7 +16,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::cycles_svm;
-namespace device_svm = psycles::luisa_backend::cycles_svm;
+namespace device_svm = psycles::render::cycles_svm;
 
 constexpr auto id_object = static_cast<std::uint64_t>(ATTR_STD_NUM) + 0u;
 constexpr auto id_vertex = static_cast<std::uint64_t>(ATTR_STD_NUM) + 1u;

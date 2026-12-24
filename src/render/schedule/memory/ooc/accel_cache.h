@@ -25,7 +25,7 @@
 #include <string_view>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct LuisaSceneData;
 
@@ -242,4 +242,4 @@ private:
   std::unique_ptr<Impl> _impl;
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

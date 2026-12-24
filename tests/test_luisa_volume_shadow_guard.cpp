@@ -24,7 +24,7 @@ namespace {
 using namespace psycles;
 using namespace psycles::compiler;
 using namespace psycles::contract;
-using namespace psycles::luisa_backend;
+using namespace psycles::render;
 using namespace luisa::compute;
 
 [[nodiscard]] ShaderGraph black_world_shader() {
@@ -362,7 +362,7 @@ struct RenderedResult {
     }
     out.volume_direct.assign(vol->pixels.begin(), vol->pixels.end());
     auto *compiled_impl =
-        dynamic_cast<const psycles::luisa_backend::detail::LuisaCompiledScene *>(
+        dynamic_cast<const psycles::render::detail::LuisaCompiledScene *>(
             compilation.scene.get());
     out.guard_hits = compiled_impl != nullptr
                          ? compiled_impl->data()->last_volume_shadow_guard_hits

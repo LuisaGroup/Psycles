@@ -12,7 +12,7 @@
 #include <cstdio>
 #include <cstring>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 [[nodiscard]] const std::array<float, 256u> &srgb_to_linear_lut() noexcept {
@@ -642,4 +642,4 @@ std::string VirtualTextureCache::stats_json() const {
   return _impl->stats_json();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

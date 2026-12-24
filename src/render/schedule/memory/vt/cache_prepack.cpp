@@ -29,7 +29,7 @@
 #include <unistd.h>
 #endif
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 inline constexpr std::array<char, 8u> kVtPagesMagic{'P', 'S', 'V', 'T',
@@ -1186,4 +1186,4 @@ bool VtPrepackedDiskStore::lookup_page_location(
   return true;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

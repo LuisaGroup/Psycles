@@ -44,7 +44,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 namespace blas_storage {
 
@@ -727,4 +727,4 @@ struct OocAccelCache::Impl {
   void ensure_all_resident_eager(LuisaSceneData &target_scene);
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

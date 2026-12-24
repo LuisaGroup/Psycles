@@ -15,7 +15,7 @@
 
 #include <cstddef>
 
-namespace psycles::luisa_backend::cycles_svm {
+namespace psycles::render::cycles_svm {
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
 namespace vl = detail::volume_closure_layout;
@@ -615,4 +615,4 @@ void node_principled_volume(const KernelGlobals &kg, Cursor &cursor,
   cursor.advance(static_cast<unsigned>(sizeof(Node) / sizeof(std::uint32_t)));
 }
 } // namespace detail
-} // namespace psycles::luisa_backend::cycles_svm
+} // namespace psycles::render::cycles_svm

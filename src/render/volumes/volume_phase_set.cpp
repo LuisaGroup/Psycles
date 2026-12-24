@@ -9,7 +9,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 template<typename T>
 void VolumePhaseSet::Channel<T>::initialize(
@@ -336,4 +336,4 @@ VolumePhaseSetSample VolumePhaseSet::sample(
         .valid = valid};
 }
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

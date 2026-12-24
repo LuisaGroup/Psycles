@@ -25,7 +25,7 @@
 #include <luisa/dsl/syntax.h>
 #include <luisa/luisa-compute.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 struct WavefrontSpectrumState {
   // Emplaced strictly during host AST recording when has_wavelength_state().
@@ -403,4 +403,4 @@ public:
       const contract::SpectrumConfig &config) const;
 };
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

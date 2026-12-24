@@ -3,7 +3,7 @@
 #include "light.h"
 #include "vertices.h"
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 [[nodiscard]] inline Float bidir_remap0(Float v) noexcept {
   return select(1.0f, v, v != 0.0f);
@@ -106,4 +106,4 @@ template<typename Vertices>
   return weight;
 }
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

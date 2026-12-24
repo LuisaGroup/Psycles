@@ -6,7 +6,7 @@
 
 // Shared by scene-bound fetchers and the reusable interpolation callables.
 // Each helper is emitted only for a table that passed its storage test.
-namespace psycles::luisa_backend::detail::packed_geometry {
+namespace psycles::render::detail::packed_geometry {
 
 using luisa::compute::Buffer;
 using luisa::compute::Expr;
@@ -91,4 +91,4 @@ template <typename Table>
     return read_table(table, index);
 }
 
-} // namespace psycles::luisa_backend::detail::packed_geometry
+} // namespace psycles::render::detail::packed_geometry

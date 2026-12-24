@@ -7,7 +7,7 @@
 #include <optional>
 #include <string>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Union of the exact per-segment Catmull--Rom intervals used to build the
 // procedural-primitive AABBs. Object/volume classification must consume this
@@ -67,4 +67,4 @@ public:
          std::uint32_t &next_attribute_slot) const;
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

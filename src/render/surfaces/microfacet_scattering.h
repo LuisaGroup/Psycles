@@ -6,7 +6,7 @@
 
 #include "bsdf.h"
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 [[nodiscard]] BsdfEvaluation bsdf_microfacet_ggx_eval(
     const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
@@ -138,4 +138,4 @@ namespace psycles::luisa_backend::cycles_svm::detail {
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     luisa::compute::Expr<float> dispersion_abbe) noexcept;
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

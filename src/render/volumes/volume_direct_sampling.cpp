@@ -1,6 +1,6 @@
 #include <psycles/render/volumes/volume_direct_sampling.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 using namespace luisa::compute;
 
@@ -253,4 +253,4 @@ Float VolumeDirectSampling::power_heuristic(
         valid);
 }
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

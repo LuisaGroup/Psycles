@@ -12,7 +12,7 @@
 #include <psycles/scene/surface.h>
 #include <psycles/render/spectra/spectrum.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 using contract::event_diffuse;
 using contract::event_glossy;
@@ -267,14 +267,14 @@ struct SurfacePreparation {
     }
 };
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render
 
-LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::luisa_backend::SurfacePoint)
-LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::luisa_backend::SurfaceQuery)
-LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::luisa_backend::SurfaceLightQuery)
-LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::luisa_backend::SurfaceEvaluation)
-LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::luisa_backend::SurfaceSample)
-LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::luisa_backend::SurfaceClosureTrace)
-LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::luisa_backend::SurfaceSampleTrace)
-LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::luisa_backend::SurfaceAov)
-LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::luisa_backend::SurfacePreparation)
+LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::render::SurfacePoint)
+LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::render::SurfaceQuery)
+LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::render::SurfaceLightQuery)
+LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::render::SurfaceEvaluation)
+LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::render::SurfaceSample)
+LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::render::SurfaceClosureTrace)
+LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::render::SurfaceSampleTrace)
+LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::render::SurfaceAov)
+LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(psycles::render::SurfacePreparation)

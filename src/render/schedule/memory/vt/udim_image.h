@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // The shader table addresses logical images. Preserve those indices, then
 // append one ordinary sampler binding for each additional physical tile. The
@@ -149,4 +149,4 @@ struct UdimImageLayout {
     }
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

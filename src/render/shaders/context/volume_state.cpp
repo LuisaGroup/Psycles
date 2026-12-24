@@ -3,7 +3,7 @@
 
 #include "../closures/volume.h"
 
-namespace psycles::luisa_backend::cycles_svm {
+namespace psycles::render::cycles_svm {
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
 
@@ -79,4 +79,4 @@ void ClosurePool::merge_volume_closures() noexcept {
     i += 1u;
   };
 }
-} // namespace psycles::luisa_backend::cycles_svm
+} // namespace psycles::render::cycles_svm

@@ -6,7 +6,7 @@
 
 #include <luisa/dsl/syntax.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 using luisa::compute::Bool;
 using luisa::compute::Expr;
@@ -20,4 +20,4 @@ using luisa::compute::make_float2;
 using luisa::compute::make_float3;
 using luisa::compute::make_float4;
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

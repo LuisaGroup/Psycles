@@ -5,7 +5,7 @@
 #include <memory>
 #include <string>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct CyclesInstanceIntersectionPlan;
 
@@ -56,4 +56,4 @@ void upload_cycles_svm_scene_runtime(Stream &stream,
 
 void reset_cycles_svm_scene_runtime(CyclesSvmRuntime &runtime) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

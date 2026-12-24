@@ -14,7 +14,7 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using namespace luisa::compute;
 
@@ -693,4 +693,4 @@ void CausticPhotonMap::render(const PathKernelExecutor &executor, Stream &stream
     }
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

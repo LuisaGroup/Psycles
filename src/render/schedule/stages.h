@@ -2,7 +2,7 @@
 
 #include "contexts.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 class PathBounceSetupStage {
 
@@ -218,4 +218,4 @@ make_direct_light_transport_stage(
 [[nodiscard]] std::unique_ptr<SubsurfaceTransportStage>
 make_subsurface_transport_stage();
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

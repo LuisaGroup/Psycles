@@ -5,7 +5,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 PrimaryProgram::PrimaryProgram(const PathKernelConfig &config, PrimaryOptions options)
     : _plan{make_path_kernel_scene_stage_plan(
@@ -30,4 +30,4 @@ PrimaryProgram::PrimaryProgram(const PathKernelConfig &config, PrimaryOptions op
   _shading = make_surface_shading_stage(std::move(shading));
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

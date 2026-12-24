@@ -11,7 +11,7 @@
 #include <string_view>
 #include <variant>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 // Borrowed expressions. A lens records into the caller's AST and never binds
 // the scene, the scheduler's uniform block, or the layout of a sensor table.
@@ -90,4 +90,4 @@ public:
     [[nodiscard]] std::shared_ptr<const LensPlugin> resolve(const contract::CameraDesc &) const;
 };
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

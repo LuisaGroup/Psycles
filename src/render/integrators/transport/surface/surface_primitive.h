@@ -7,7 +7,7 @@
 #include <memory>
 #include <optional>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct SurfacePrimitiveGeometryContext {
   Float3 hit_position;
@@ -52,4 +52,4 @@ public:
 make_surface_primitive_geometry_component(
     ScenePrimitiveStagePlan plan);
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

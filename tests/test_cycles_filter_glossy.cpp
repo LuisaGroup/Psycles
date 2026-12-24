@@ -7,7 +7,7 @@
 
 namespace {
 
-using psycles::luisa_backend::detail::cycles_filter_glossy_device_scale;
+using psycles::render::detail::cycles_filter_glossy_device_scale;
 
 void require(bool condition, std::string_view message) {
   if (!condition) {

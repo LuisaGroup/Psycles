@@ -6,7 +6,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class PathIntegratorInstance final : public ConfiguredIntegrator {
@@ -74,4 +74,4 @@ make_path_integrator_plugin() noexcept {
   return std::make_shared<PathIntegratorPlugin>();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

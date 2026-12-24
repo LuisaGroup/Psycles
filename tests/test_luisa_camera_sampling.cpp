@@ -18,7 +18,7 @@
 namespace {
 
 using namespace luisa::compute;
-namespace camera_sampling = psycles::luisa_backend::camera_sampling;
+namespace camera_sampling = psycles::render::camera_sampling;
 
 constexpr std::array random_samples{luisa::float2{0.5f, 0.5f},
                                     luisa::float2{0.75f, 0.5f},
@@ -128,7 +128,7 @@ int main(int argc, char **argv) {
                                   BufferFloat results) noexcept {
         const auto index = dispatch_x();
         results.write(index,
-                      psycles::luisa_backend::pixel_filter::sample(
+                      psycles::render::pixel_filter::sample(
                           table, samples.read(index)));
     };
     auto filter_shader = device.compile(evaluate_filter);
@@ -310,7 +310,7 @@ int main(int argc, char **argv) {
     std::array<float, knots.size()> actual{};
     Kernel1D invert = [](BufferFloat table, BufferFloat input, BufferFloat output) noexcept {
         const auto i = dispatch_x();
-        output.write(i, psycles::luisa_backend::pixel_filter::sample_piecewise(table, input.read(i)));
+        output.write(i, psycles::render::pixel_filter::sample_piecewise(table, input.read(i)));
     };
     auto inverse_shader = device.compile(invert);
     stream << filter_table_buffer.copy_from(luisa::span{cdf})

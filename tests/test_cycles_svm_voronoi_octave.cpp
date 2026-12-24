@@ -13,7 +13,7 @@
 
 namespace {
 using namespace luisa::compute;
-namespace voronoi = psycles::luisa_backend::cycles_voronoi;
+namespace voronoi = psycles::render::cycles_voronoi;
 
 std::optional<unsigned> literal(const Expression *expression) {
   if (expression->tag() != Expression::Tag::LITERAL) { return {}; }

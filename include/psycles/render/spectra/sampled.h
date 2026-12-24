@@ -10,7 +10,7 @@
 #include <utility>
 #include <variant>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 // Register-friendly spectral storage: never uses GPU Local<float>, matching
 // scalar (dim=1), vec3 (dim=3: srgb & xyz3), vec4 (dim=4: hero_4), vec8
@@ -144,7 +144,7 @@ private:
 
 public:
   // Hidden friends ensure ADL-only lookup on SampledSpectrum and never hide
-  // LuisaCompute DSL global operators/functions inside psycles::luisa_backend.
+  // LuisaCompute DSL global operators/functions inside psycles::render.
   [[nodiscard]] friend SampledSpectrum operator+(
       const SampledSpectrum &a, const SampledSpectrum &b) noexcept {
     return add_impl(a, b);
@@ -244,4 +244,4 @@ struct SampledWavelengths {
   std::optional<luisa::compute::Float3> raw_lambdas_xyz{};
 };
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

@@ -4,7 +4,7 @@
 #include <limits>
 
 int main() {
-  namespace schema = psycles::luisa_backend::path_trace_schema;
+  namespace schema = psycles::render::path_trace_schema;
   using psycles::test::trace_component_matches;
   auto checks = std::size_t{};
   const auto check = [&](bool passed) {

@@ -23,7 +23,7 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 
 void expect(bool condition, const std::string &message) {
     if (!condition) {

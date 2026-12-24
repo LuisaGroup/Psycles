@@ -4,7 +4,7 @@
 #include <psycles/scene/scene.h>
 #include <psycles/render/lights/analytic_light_sampling.h>
 
-namespace psycles::luisa_backend::detail::cylinder_light {
+namespace psycles::render::detail::cylinder_light {
 using namespace luisa::compute;
 using analytic_light_sampling::FiniteLightSample;
 
@@ -99,4 +99,4 @@ struct Frame {
                     f.normal(circle), uv(make_float3(axial, circle)), circle, ok);
 }
 
-}// namespace psycles::luisa_backend::detail::cylinder_light
+}// namespace psycles::render::detail::cylinder_light

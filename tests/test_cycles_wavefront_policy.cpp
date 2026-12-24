@@ -7,7 +7,7 @@
 #include <string>
 
 int main() {
-  using psycles::luisa_backend::detail::cycles_shadow_compaction;
+  using psycles::render::detail::cycles_shadow_compaction;
   std::ifstream oracle{PSYCLES_WAVEFRONT_POLICY_ORACLE};
   std::string tag, revision, digest;
   if (!(oracle >> tag >> revision >> digest) || tag != "source" ||

@@ -12,7 +12,7 @@
 #include <cstdlib>
 #include <string_view>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Native stages write the original slot ID as their value. Both ping-pong
 // buffers are private to this sorter, including for fused input/output chains.
@@ -210,4 +210,4 @@ public:
   }
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

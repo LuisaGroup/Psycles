@@ -2,7 +2,7 @@
 
 #include "buffers.h"
 
-namespace psycles::luisa_backend::detail::nrc {
+namespace psycles::render::detail::nrc {
 
 [[nodiscard]] inline std::uint32_t nrc_round_block(std::uint32_t n) noexcept {
   return ((std::max(n, 1u) + kNrcBlockSize - 1u) / kNrcBlockSize) * kNrcBlockSize;
@@ -252,4 +252,4 @@ private:
   NrcCoopNetworkKernels _coop_kernels;
 };
 
-} // namespace psycles::luisa_backend::detail::nrc
+} // namespace psycles::render::detail::nrc

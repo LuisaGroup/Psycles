@@ -15,20 +15,20 @@ template<typename T> auto upload_volume_fixture(
 }
 
 inline void initialize_volume_fixture(
-    const std::shared_ptr<luisa_backend::detail::LuisaSceneData> &scene,
+    const std::shared_ptr<render::detail::LuisaSceneData> &scene,
     luisa::compute::Stream &stream, volume_abi::CompiledShaderTable table,
     const std::vector<volume_abi::KernelObject> &objects,
     const std::vector<unsigned> &flags) {
     if (!table.table.valid) { throw std::runtime_error{table.table.diagnostic}; }
     auto &device = scene->device;
-    scene->cycles_svm = std::make_unique<luisa_backend::detail::CyclesSvmRuntime>();
+    scene->cycles_svm = std::make_unique<render::detail::CyclesSvmRuntime>();
     auto &r = *scene->cycles_svm;
-    r.geometry = std::make_unique<luisa_backend::detail::CyclesSvmGeometryRuntime>();
-    r.objects = std::make_unique<luisa_backend::detail::CyclesSvmObjectRuntime>();
+    r.geometry = std::make_unique<render::detail::CyclesSvmGeometryRuntime>();
+    r.objects = std::make_unique<render::detail::CyclesSvmObjectRuntime>();
     const auto dummy_buf = [&]<typename T>(luisa::compute::Buffer<T> &buffer) {
         buffer = upload_volume_fixture(device, stream, std::array<T, 1u>{});
     };
-    const auto dummy = [&]<typename T>(luisa_backend::detail::BankedSvmBuffer<T> &buffer) {
+    const auto dummy = [&]<typename T>(render::detail::BankedSvmBuffer<T> &buffer) {
         buffer.additional.clear();
         dummy_buf(buffer.primary);
     };
@@ -48,7 +48,7 @@ inline void initialize_volume_fixture(
 }
 
 inline void volume_generated_fixture(
-    const std::shared_ptr<luisa_backend::detail::LuisaSceneData> &scene,
+    const std::shared_ptr<render::detail::LuisaSceneData> &scene,
     luisa::compute::Stream &stream,
     const std::array<volume_abi::packed_float4, 3u> &rows) {
     const std::array maps{

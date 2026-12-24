@@ -2,7 +2,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 void PendingSubsurfaceHit::store_surface(
     UInt selected_instance,
@@ -35,4 +35,4 @@ PendingSubsurfaceHit::materialize_surface() const noexcept {
     return result;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

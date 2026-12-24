@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 [[nodiscard]] PixelWindow effective_window(
     const RenderSettings &settings) noexcept {
@@ -90,4 +90,4 @@ namespace psycles::luisa_backend::detail {
     }
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

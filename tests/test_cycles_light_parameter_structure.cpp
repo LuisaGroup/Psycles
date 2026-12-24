@@ -9,7 +9,7 @@
 
 namespace {
 using namespace luisa::compute;
-using namespace psycles::luisa_backend;
+using namespace psycles::render;
 namespace sampling = analytic_light_sampling;
 
 unsigned count(Function function, bool cosine, std::set<std::uint64_t> &seen) {

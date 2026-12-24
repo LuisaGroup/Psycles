@@ -5,7 +5,7 @@
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/render/spectra/spectrum.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Cycles surface_shader_constant_emission: the native KernelShader record is
 // the authority, including a black constant emitter. No graph is evaluated.
@@ -33,4 +33,4 @@ namespace psycles::luisa_backend::detail {
     const SampledWavelengths &swl,
     UInt *vt_miss_page = nullptr) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

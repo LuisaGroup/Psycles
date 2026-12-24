@@ -11,7 +11,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
@@ -333,10 +333,10 @@ using native_vector_math::is_zero;
     if (!unassociate && !srgb) {
       return sampled;
     }
-    return ::psycles::luisa_backend::detail::decode_surface_image_sample(
+    return ::psycles::render::detail::decode_surface_image_sample(
         sampled, unassociate, srgb);
   }
-  return ::psycles::luisa_backend::detail::decode_surface_image_sample(
+  return ::psycles::render::detail::decode_surface_image_sample(
       sampled,
       (flags & static_cast<std::uint32_t>(NODE_IMAGE_ALPHA_UNASSOCIATE)) != 0u,
       (flags & static_cast<std::uint32_t>(NODE_IMAGE_COMPRESS_AS_SRGB)) != 0u);
@@ -818,4 +818,4 @@ void node_tex_environment(Cursor &cursor, Stack &stack,
       sample_image(kernel_globals, shader_data, image_id, uv, flags));
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

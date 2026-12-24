@@ -19,7 +19,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::cycles_svm;
-namespace device_svm = psycles::luisa_backend::cycles_svm;
+namespace device_svm = psycles::render::cycles_svm;
 
 /* Compact final global streams from the unmodified Cycles 5.2.1 oracle
  * probes. Only the four-word shader jump is relocated. */
@@ -263,7 +263,7 @@ template <std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
   const auto table_values =
-      psycles::luisa_backend::detail::make_cycles_bsdf_table_values(
+      psycles::render::detail::make_cycles_bsdf_table_values(
           psycles::contract::ShaderColorSpace{});
   auto small_radius_words = random_walk_skin_words;
   small_radius_words[subsurface_radius_y_word] = 0u;

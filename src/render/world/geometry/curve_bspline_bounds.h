@@ -8,7 +8,7 @@
 #include <cmath>
 #include <limits>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Ribbons and thick curves evaluate all four components, including the
 // radius. Convert one span to Bernstein form, with no change to shader keys.
@@ -67,4 +67,4 @@ template<typename Convert>
   return curve_bezier_bounds(a, b, c, d, bezier, guarded);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

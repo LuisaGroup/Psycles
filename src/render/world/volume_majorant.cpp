@@ -28,7 +28,7 @@
 #include <unordered_map>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 // 128-thread groups balance block-launch overhead against register/LDS-free
@@ -1249,4 +1249,4 @@ VolumeMajorantScenePlan VolumeMajorantSceneComponent::plan(
     return plan(snapshot, materials);
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace psycles::luisa_backend::detail::scheduler {
+namespace psycles::render::detail::scheduler {
 
 // Iteration zero consumes A. Counters 0 and 1 travel with their buffers.
 // The estimator retains its own bounce numbering and any auxiliary queues.
@@ -79,4 +79,4 @@ struct ImmediateWavefront {
   }
 };
 
-} // namespace psycles::luisa_backend::detail::scheduler
+} // namespace psycles::render::detail::scheduler

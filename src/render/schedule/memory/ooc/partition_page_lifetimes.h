@@ -8,7 +8,7 @@
 #include <span>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Count each ray segment once when it visits a resident page, including
 // geometric misses. The tie check on the same page serves that same ray.
@@ -137,4 +137,4 @@ public:
   }
 };
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

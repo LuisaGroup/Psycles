@@ -13,8 +13,8 @@ namespace {
 using namespace luisa::compute;
 namespace f = psycles::test_support::surface_emission_fixture;
 namespace d = psycles::test_support::surface_emission;
-namespace path = psycles::luisa_backend::cycles_path_state;
-namespace closure = psycles::luisa_backend::cycles_closure;
+namespace path = psycles::render::cycles_path_state;
+namespace closure = psycles::render::cycles_closure;
 
 struct Oracle {
   luisa::float3 emission;
@@ -24,7 +24,7 @@ struct Oracle {
 
 bool camera_integration(Device &device, const Oracle &oracle) {
   namespace c = psycles::contract;
-  namespace b = psycles::luisa_backend;
+  namespace b = psycles::render;
   c::SceneSnapshot scene;
   c::ShaderGraph graph;
   const auto node = graph.add_node(psycles::compiler::node_type::emission,

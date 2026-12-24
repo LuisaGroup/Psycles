@@ -4,7 +4,7 @@
 #include <cmath>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 Vec3f GeneratedCoordinateMapping::apply(
     Vec3f point) const noexcept {
@@ -85,4 +85,4 @@ make_generated_coordinate_mapping(std::span<const Vec3f> positions) noexcept {
             std::move(transform)};
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

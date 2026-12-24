@@ -13,7 +13,7 @@
 #include <string_view>
 #include <utility>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 // Optional runtime directory override (default: "cost_model").
 // No-op when PSYCLES_COST_MODEL_ENABLE is not defined.
@@ -41,4 +41,4 @@ void set_cost_model_output_dir(std::string_view dir) noexcept;
   return with_cost_model_option(device, std::move(opt), kernel_name);
 }
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

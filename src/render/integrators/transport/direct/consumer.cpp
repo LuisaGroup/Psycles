@@ -1,6 +1,6 @@
 #include "../../../schedule/queues/direct_light_queue_impl.h"
 
-namespace psycles::luisa_backend::detail::direct_light_queue {
+namespace psycles::render::detail::direct_light_queue {
 
 DirectLightTaskQueue::DirectLightTaskQueue(
     luisa::compute::Device &device, DirectLightTaskEvaluator evaluator,
@@ -1340,4 +1340,4 @@ DirectLightTaskQueue::DirectLightTaskQueue(
   }
 }
 
-} // namespace psycles::luisa_backend::detail::direct_light_queue
+} // namespace psycles::render::detail::direct_light_queue

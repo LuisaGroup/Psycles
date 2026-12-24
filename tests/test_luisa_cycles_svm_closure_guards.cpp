@@ -12,7 +12,7 @@
 namespace {
 using namespace luisa::compute;
 using namespace psycles::compiler::cycles_svm;
-namespace svm = psycles::luisa_backend::cycles_svm;
+namespace svm = psycles::render::cycles_svm;
 namespace fixture = psycles::test_support::closure_guards;
 
 struct Oracle {
@@ -81,7 +81,7 @@ int main(int argc, char** argv) {
   }
   auto words = device.create_buffer<unsigned>(image.size());
   const auto table_values =
-      psycles::luisa_backend::detail::make_cycles_bsdf_table_values({});
+      psycles::render::detail::make_cycles_bsdf_table_values({});
   auto table = device.create_buffer<float>(table_values.size());
   auto values = device.create_buffer<luisa::float4>(8u * 4u);
   auto metadata = device.create_buffer<luisa::uint4>(8u * 2u);

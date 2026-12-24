@@ -14,7 +14,7 @@
 #include <psycles/render/volumes/volume_direct_sampling.h>
 #include <psycles/render/volumes/volume_phase_set.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 struct HeterogeneousVolumeTransportResult {
     Float3 throughput;
@@ -191,26 +191,26 @@ std::unique_ptr<HeterogeneousVolumeSegmentComponent>
 make_heterogeneous_volume_segment_component(
     std::size_t closure_allocation_budget);
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render
 
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::
+    psycles::render::
         HeterogeneousVolumeTransportResult)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::
+    psycles::render::
         HeterogeneousVolumeDirectInput)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::
+    psycles::render::
         HeterogeneousVolumeDirectSample)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::
+    psycles::render::
         HeterogeneousVolumeSegmentResult)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::
+    psycles::render::
         HeterogeneousVolumeTransportResultSpectral)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::
+    psycles::render::
         HeterogeneousVolumeDirectSampleSpectral)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::
+    psycles::render::
         HeterogeneousVolumeSegmentResultSpectral)

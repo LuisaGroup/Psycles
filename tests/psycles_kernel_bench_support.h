@@ -29,7 +29,7 @@
 #include <utility>
 #include <vector>
 
-namespace psycles::luisa_backend::bench {
+namespace psycles::render::bench {
 
 struct BenchOptions {
     bool enabled{false};             // --benchmark
@@ -191,7 +191,7 @@ struct BenchCaseResult {
 // PSYCLES_COST_MODEL_ENABLE is defined, and "" otherwise.
 [[nodiscard]] inline std::string bench_cost_model_path(const luisa::compute::Device &device, std::string_view kernel) noexcept {
 #if defined(PSYCLES_COST_MODEL_ENABLE)
-    const auto path = psycles::luisa_backend::with_cost_model_option(device, {}, kernel).stats_file_path;
+    const auto path = psycles::render::with_cost_model_option(device, {}, kernel).stats_file_path;
     return std::string{path.data(), path.size()};
 #else
     static_cast<void>(device);
@@ -261,7 +261,7 @@ void run_profile_scope(luisa::compute::Device &device, luisa::compute::Stream &s
 
 template<typename Kernel>
 auto compile_bench_kernel(luisa::compute::Device &device, std::string_view name, Kernel &&kernel) noexcept {
-    return device.compile(std::forward<Kernel>(kernel), psycles::luisa_backend::make_cost_model_option(device, name));
+    return device.compile(std::forward<Kernel>(kernel), psycles::render::make_cost_model_option(device, name));
 }
 
 // Writes Plan 02 §1.2 JSON (schema_version = 1). Creates parent directories and
@@ -340,6 +340,6 @@ inline void print_bench_summary(const std::vector<BenchCaseResult> &results) noe
     std::cout.flags(saved_flags);
 }
 
-} // namespace psycles::luisa_backend::bench
+} // namespace psycles::render::bench
 
-namespace psycles_bench = psycles::luisa_backend::bench;
+namespace psycles_bench = psycles::render::bench;

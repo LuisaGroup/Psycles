@@ -113,7 +113,7 @@ int main(int argc, char **argv) {
         argc > 1 ? argv[1] : "fallback"};
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(backend);
-    psycles::luisa_backend::LuisaPathTracerBackend renderer{
+    psycles::render::LuisaPathTracerBackend renderer{
         std::move(device), {}};
 
     const auto rejected = renderer.compile_scene(

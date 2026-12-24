@@ -14,9 +14,9 @@
 
 namespace {
 using namespace luisa::compute;
-namespace svm = psycles::luisa_backend::cycles_svm;
+namespace svm = psycles::render::cycles_svm;
 namespace bsdf = svm::detail;
-namespace closure = psycles::luisa_backend::cycles_closure;
+namespace closure = psycles::render::cycles_closure;
 using Mask = bsdf::ClosureTypeMask;
 constexpr Mask bit(unsigned tag) { return Mask{1u} << tag; }
 constexpr std::array<unsigned, 3u> ggx{closure::type_microfacet_ggx,

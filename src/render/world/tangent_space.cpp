@@ -21,7 +21,7 @@ using uint = unsigned int;
 #undef UNLIKELY
 #undef LIKELY
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 struct UvView {
@@ -383,4 +383,4 @@ void initialize_cycles_undisplaced_tangent_space(
     }
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

@@ -31,7 +31,7 @@
 namespace psycles::vt_bc_test {
 namespace {
 
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 using namespace luisa::compute;
 
 void require(bool condition, std::string_view message) {

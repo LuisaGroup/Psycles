@@ -13,7 +13,7 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::luisa_backend;
+using namespace psycles::render;
 
 constexpr auto expected_diffuse_flag =
     cycles_path_state::flag_reflect |

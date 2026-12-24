@@ -5,7 +5,7 @@
 
 #include <memory>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct CurveSegmentMetadata {
   UInt instance_id;
@@ -80,4 +80,4 @@ public:
 [[nodiscard]] std::shared_ptr<const CurvePrimitiveComponent>
 make_curve_primitive_component();
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

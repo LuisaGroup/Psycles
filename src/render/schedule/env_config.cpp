@@ -12,7 +12,7 @@
 #include <optional>
 #include <string_view>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 namespace {
 
 [[nodiscard]] std::optional<bool> parse_env_bool(const char *name) noexcept {
@@ -647,4 +647,4 @@ void apply_psycles_env_overrides(LuisaEngineConfig &config) noexcept {
   }
 }
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

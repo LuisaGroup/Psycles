@@ -7,7 +7,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
@@ -24,7 +24,7 @@ void node_fresnel(Cursor &cursor, Stack &stack,
   eta = max(eta, 1.0e-5f);
   eta = select(eta, 1.0f / eta,
                (shader_data.flag & shader_data_backfacing) != 0u);
-  const auto factor = psycles::luisa_backend::detail::fresnel_dielectric_cos(
+  const auto factor = psycles::render::detail::fresnel_dielectric_cos(
       dot(shader_data.wi, normal), eta);
   stack_store_float(stack, output_offset, factor);
 }
@@ -44,7 +44,7 @@ void node_layer_weight(Cursor &cursor, Stack &stack,
     Float eta = max(1.0f - blend, 1.0e-5f);
     eta = select(1.0f / eta, eta,
                  (shader_data.flag & shader_data_backfacing) != 0u);
-    factor = psycles::luisa_backend::detail::fresnel_dielectric_cos(
+    factor = psycles::render::detail::fresnel_dielectric_cos(
         dot(shader_data.wi, normal), eta);
   }
   $else {
@@ -59,4 +59,4 @@ void node_layer_weight(Cursor &cursor, Stack &stack,
   stack_store_float(stack, output_offset, factor);
 }
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

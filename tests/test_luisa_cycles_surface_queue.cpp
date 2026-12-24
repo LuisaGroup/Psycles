@@ -23,7 +23,7 @@
 
 namespace {
 using namespace luisa::compute;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 namespace abi = psycles::compiler::cycles_svm;
 
 struct Oracle {
@@ -266,7 +266,7 @@ bool check_multi_bucket_surface_routing(Device &device, Stream &stream) {
     }
   }
   scene->cycles_svm->kernel_features =
-      psycles::luisa_backend::cycles_svm::kernel_feature_subsurface;
+      psycles::render::cycles_svm::kernel_feature_subsurface;
 
   if (std::getenv("PSYCLES_SURFACE_BUCKET_MODE") == nullptr) {
     const auto backend = std::string_view{device.backend_name()};
@@ -522,8 +522,8 @@ bool check_heavy_tail_barbershop_bucketing(Device &device) {
 
   const auto plan =
       make_path_surface_bucket_plan(*scene, true, true, false, false, true);
-  const auto max_shaders = psycles::luisa_backend::cycles_svm::direct_jit_max_shaders();
-  const auto max_weight = psycles::luisa_backend::cycles_svm::direct_jit_max_weight();
+  const auto max_shaders = psycles::render::cycles_svm::direct_jit_max_shaders();
+  const auto max_weight = psycles::render::cycles_svm::direct_jit_max_weight();
   if (plan.buckets.size() < 2u ||
       plan.buckets.size() > path_transition::max_surface_buckets) {
     std::cerr << "Unexpected bucket count for heavy-tail 278-shader scene: "
@@ -561,7 +561,7 @@ bool check_heavy_tail_barbershop_bucketing(Device &device) {
         if (!merged) {
           unique_routines.push_back(&routine);
           bucket_weight +=
-              psycles::luisa_backend::cycles_svm::svm_block_jit_weight(routine);
+              psycles::render::cycles_svm::svm_block_jit_weight(routine);
         }
       }
     }

@@ -2,7 +2,7 @@
 
 #include <limits>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Cycles scene synchronization converts the user-facing Filter Glossy value
 // to a reciprocal device threshold. FLT_MAX is the exact disabled sentinel.
@@ -12,4 +12,4 @@ cycles_filter_glossy_device_scale(float scene_filter_glossy) noexcept {
                                     : std::numeric_limits<float>::max();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

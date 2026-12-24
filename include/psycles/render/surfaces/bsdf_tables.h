@@ -4,7 +4,7 @@
 
 #include <luisa/dsl/syntax.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 /* Minimal device-side projection of Cycles' contiguous BSDF lookup-table
  * buffer implemented by the native SVM KernelGlobals. */
@@ -101,4 +101,4 @@ inline constexpr std::uint32_t total_size =
 
 }// namespace cycles45_tables
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

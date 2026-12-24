@@ -6,7 +6,7 @@
 
 #include <optional>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct PathKernelInvocation {
     const PathKernelConfig &config;
@@ -577,4 +577,4 @@ class DirectLightProvider {
     virtual void sample() const noexcept = 0;
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

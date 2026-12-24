@@ -16,7 +16,7 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::luisa_backend;
+using namespace psycles::render;
 
 inline constexpr std::uint32_t
     tracking_seed = 0xe35fad82u;

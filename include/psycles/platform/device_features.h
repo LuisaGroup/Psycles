@@ -24,7 +24,7 @@ namespace luisa::compute {
 class CommandList;
 } // namespace luisa::compute
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 // Tri-state user tuning override for A/B experiments. `Auto` enables a feature
 // whenever the runtime capability probe reports it; `Off` keeps the portable
@@ -230,4 +230,4 @@ struct CounterWriteSlot {
     std::size_t byte_offset,
     std::uint32_t value) noexcept;
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

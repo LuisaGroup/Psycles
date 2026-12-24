@@ -29,7 +29,7 @@
 #include <luisa/dsl/sugar.h>
 #include <luisa/runtime/command_list.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 namespace svm = cycles_svm;
@@ -746,4 +746,4 @@ MeshDisplacementSceneComponent::build(
     return result;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

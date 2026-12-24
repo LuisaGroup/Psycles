@@ -1,7 +1,7 @@
 #include "../../../sensors/film/light_pass.h"
 #include "surface_emission.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 void emit_surface_emission(
     SurfaceGeometryContext &surface, const SurfacePreparation &preparation,
@@ -144,4 +144,4 @@ void emit_surface_emission(
       emission_contribution);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

@@ -6,7 +6,7 @@
 
 #include <optional>
 
-namespace psycles::luisa_backend::detail::gdpt {
+namespace psycles::render::detail::gdpt {
 
 class GdptPoissonSolver {
 public:
@@ -66,4 +66,4 @@ private:
       std::uint32_t, std::uint32_t>> _write_combined_k;
 };
 
-} // namespace psycles::luisa_backend::detail::gdpt
+} // namespace psycles::render::detail::gdpt

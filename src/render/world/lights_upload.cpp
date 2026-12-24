@@ -11,7 +11,7 @@
 #include <set>
 #include <span>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 bool upload_scene_lights(SceneUploadBuildState &state,
                          const contract::SceneSnapshot &snapshot) {
@@ -221,4 +221,4 @@ bool upload_scene_lights(SceneUploadBuildState &state,
     return true;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

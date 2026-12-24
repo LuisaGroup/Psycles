@@ -28,7 +28,7 @@
 #include <unordered_set>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 bool upload_scene_geometry(SceneUploadBuildState &state,
                            const contract::SceneSnapshot &snapshot) {
@@ -932,4 +932,4 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
     return true;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

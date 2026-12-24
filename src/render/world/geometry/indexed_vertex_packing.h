@@ -12,7 +12,7 @@
 // Lossless, random-access streams for the pages produced by indexed quad
 // refinement. The header and the first part of each vertex can be read
 // independently. Only overflowing blocks have a dependent tail read.
-namespace psycles::luisa_backend::detail::vertex_packing {
+namespace psycles::render::detail::vertex_packing {
 
 using Word = std::array<std::uint32_t, 4>;
 inline constexpr std::uint32_t group_bits = 6u;
@@ -205,4 +205,4 @@ template<bool IsUV, typename T>
     return encode_field<IsUV ? Field::uv : Field::position_normal>(input, stats, split_tail);
 }
 
-} // namespace psycles::luisa_backend::detail::vertex_packing
+} // namespace psycles::render::detail::vertex_packing

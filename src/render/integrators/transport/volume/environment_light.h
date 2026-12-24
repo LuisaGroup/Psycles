@@ -2,7 +2,7 @@
 
 #include "direct_light.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Background-emitter half of Cycles' two-stage volume direct-light protocol.
 // The segment proposal deliberately does not sample a direction: infinite
@@ -38,4 +38,4 @@ std::unique_ptr<
 make_volume_environment_light_component(
     const PathKernelConfig &config);
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

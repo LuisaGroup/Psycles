@@ -7,7 +7,7 @@
 #include <memory>
 #include <optional>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct VolumeDirectLightSample {
     Float3 direction;
@@ -85,4 +85,4 @@ std::unique_ptr<VolumeDirectLightingComponent>
 make_volume_direct_lighting_component(
     const PathKernelConfig &config);
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

@@ -10,7 +10,7 @@
 #include <span>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Keys use the disjoint Cycles triangle intervals. Only duplicate pages
 // exist in the second level. Empty pages share an all-zero delta page.
@@ -70,4 +70,4 @@ struct TriangleSelfMap {
   return same;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

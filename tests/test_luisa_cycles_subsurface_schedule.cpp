@@ -9,7 +9,7 @@
 namespace {
 using namespace luisa::compute;
 using namespace luisa::compute::coro;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 
 bool run(const char *program, const char *backend) {
   Context context{program};

@@ -29,8 +29,8 @@ using namespace luisa::compute;
 namespace compiler = psycles::compiler;
 namespace compiler_svm = psycles::compiler::cycles_svm;
 namespace contract = psycles::contract;
-namespace device_svm = psycles::luisa_backend::cycles_svm;
-namespace closure = psycles::luisa_backend::cycles_closure;
+namespace device_svm = psycles::render::cycles_svm;
+namespace closure = psycles::render::cycles_closure;
 
 void require(bool condition, std::string_view message) {
   if (!condition) {
@@ -393,7 +393,7 @@ end
   const auto compiled = compile_graph(graph);
   const auto usage = compiled.table.usage_for(compiler_svm::SHADER_TYPE_SURFACE);
   const auto bsdf_host =
-      psycles::luisa_backend::detail::make_cycles_bsdf_table_values(
+      psycles::render::detail::make_cycles_bsdf_table_values(
           contract::ShaderColorSpace{});
   auto table_buf = device.create_buffer<float>(bsdf_host.size());
   auto words_buf = device.create_buffer<std::uint32_t>(compiled.table.words.size());

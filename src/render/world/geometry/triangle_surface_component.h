@@ -4,7 +4,7 @@
 
 #include <memory>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct CyclesTriangleSurfaceInput {
   luisa::compute::Float4x4 object_to_world;
@@ -79,4 +79,4 @@ public:
 [[nodiscard]] std::shared_ptr<const CyclesTriangleSurfaceComponent>
 make_cycles_triangle_surface_component();
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

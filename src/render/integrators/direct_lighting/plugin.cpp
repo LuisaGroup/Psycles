@@ -11,7 +11,7 @@
 #include <memory>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 class DirectLightingIntegratorInstance final : public ConfiguredIntegrator {
@@ -96,4 +96,4 @@ make_direct_lighting_integrator_plugin() noexcept {
   return std::make_shared<BuiltinPlugin<DirectLightingIntegratorInstance>>();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

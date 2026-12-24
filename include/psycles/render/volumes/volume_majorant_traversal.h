@@ -7,7 +7,7 @@
 #include <psycles/platform/dsl_types.h>
 #include <psycles/render/volumes/volume_majorant_hierarchy.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 class VolumeMajorantOverlapTraversal;
 
@@ -85,7 +85,7 @@ class VolumeMajorantTraversal {
     [[nodiscard]] Bool advance() noexcept;
 };
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render
 
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::VolumeMajorantLeaf)
+    psycles::render::VolumeMajorantLeaf)

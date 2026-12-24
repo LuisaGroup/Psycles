@@ -12,7 +12,7 @@
 #include <sstream>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // A sample owns one credit per camera path before the first ray is launched.
 // Producers acquire a child credit before publication and retire the parent
@@ -143,4 +143,4 @@ public:
   }
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

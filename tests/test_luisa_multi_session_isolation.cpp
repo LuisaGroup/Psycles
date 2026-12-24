@@ -16,7 +16,7 @@ namespace {
 
 using namespace psycles::contract;
 using namespace psycles::compiler;
-using namespace psycles::luisa_backend;
+using namespace psycles::render;
 using psycles::Vec3f;
 
 void expect(bool condition, const std::string &message) {

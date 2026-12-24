@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace psycles::luisa_backend::detail::attribute_packing {
+namespace psycles::render::detail::attribute_packing {
 
 using Word = std::uint32_t;
 inline constexpr Word sign_count = 16u;
@@ -94,4 +94,4 @@ bool encode(std::vector<T> &values) {
     return true;
 }
 
-} // namespace psycles::luisa_backend::detail::attribute_packing
+} // namespace psycles::render::detail::attribute_packing

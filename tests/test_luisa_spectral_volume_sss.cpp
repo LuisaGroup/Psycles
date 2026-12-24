@@ -33,9 +33,9 @@ namespace {
 using namespace luisa::compute;
 namespace abi = psycles::compiler::cycles_svm;
 namespace c = psycles::contract;
-namespace b = psycles::luisa_backend;
-namespace svm = psycles::luisa_backend::cycles_svm;
-namespace spec = psycles::luisa_backend::cycles_spectrum;
+namespace b = psycles::render;
+namespace svm = psycles::render::cycles_svm;
+namespace spec = psycles::render::cycles_spectrum;
 
 class SpectralVolumeTestKernelGlobals final
     : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
@@ -1146,9 +1146,9 @@ struct ImageStats {
     Device &device, Stream &stream, std::string_view backend) {
   auto out = device.create_buffer<luisa::float4>(3u);
   Kernel1D k = [](BufferVar<luisa::float4> buf) noexcept {
-    using psycles::luisa_backend::HeterogeneousVolumeTracking;
-    using psycles::luisa_backend::SampledSpectrum;
-    using psycles::luisa_backend::VolumeCoefficients;
+    using psycles::render::HeterogeneousVolumeTracking;
+    using psycles::render::SampledSpectrum;
+    using psycles::render::VolumeCoefficients;
     HeterogeneousVolumeTracking tracking;
     const auto test_width = [&](unsigned lanes, bool terminated, unsigned slot) {
       auto c = VolumeCoefficients::zero();
@@ -1193,19 +1193,19 @@ struct ImageStats {
     Device &device, Stream &stream, std::string_view backend) {
   auto out = device.create_buffer<luisa::float4>(4u);
   Kernel1D k = [](BufferVar<luisa::float4> buf) noexcept {
-    psycles::luisa_backend::HeterogeneousVolumeTracking tracking;
-    auto coeff = psycles::luisa_backend::VolumeCoefficients::zero();
+    psycles::render::HeterogeneousVolumeTracking tracking;
+    auto coeff = psycles::render::VolumeCoefficients::zero();
     coeff.sigma_t = make_float3(0.5f, 2.5f, 1.2f);
     coeff.sigma_s = make_float3(0.3f, 1.8f, 0.7f);
     coeff.emission = make_float3(0.2f, 0.4f, 0.1f);
     coeff.has_extinction = true;
     coeff.has_scatter = true;
     coeff.has_emission = true;
-    coeff.spectral_sigma_t = psycles::luisa_backend::SampledSpectrum::from_vec4(
+    coeff.spectral_sigma_t = psycles::render::SampledSpectrum::from_vec4(
         make_float4(0.5f, 2.5f, 1.2f, 0.8f));
-    coeff.spectral_sigma_s = psycles::luisa_backend::SampledSpectrum::from_vec4(
+    coeff.spectral_sigma_s = psycles::render::SampledSpectrum::from_vec4(
         make_float4(0.3f, 1.8f, 0.7f, 0.4f));
-    coeff.spectral_emission = psycles::luisa_backend::SampledSpectrum::from_vec4(
+    coeff.spectral_emission = psycles::render::SampledSpectrum::from_vec4(
         make_float4(0.2f, 0.4f, 0.1f, 0.05f));
     const auto col = tracking.evaluate_collision_spectral(
         coeff, 1.0f, 0.2f, make_float4(1.0f), make_float4(1.0f), Bool{false});

@@ -1,6 +1,6 @@
 #include "direct_light_queue_impl.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 DirectLightTaskQueueBinding
 make_direct_light_task_queue_impl(
@@ -96,4 +96,4 @@ make_direct_light_task_queue(luisa::compute::Device &device,
       std::move(ooc_instance_partition_cache), config.device_features);
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

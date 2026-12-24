@@ -21,7 +21,7 @@
 #include <string_view>
 #include <utility>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 // A straight-line Principled Volume instruction allocates at most one HG
@@ -895,4 +895,4 @@ make_path_volume_segment_stage(
         config);
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

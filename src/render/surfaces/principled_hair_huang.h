@@ -6,7 +6,7 @@
 
 #include "bsdf.h"
 
-namespace psycles::luisa_backend::cycles_svm::detail {
+namespace psycles::render::cycles_svm::detail {
 
 /* Isomorphic Luisa DSL projections of Cycles 5.2.1
  * kernel/closure/bsdf_principled_hair_huang.h. The functions consume and
@@ -27,4 +27,4 @@ void bsdf_hair_huang_blur(HuangHairClosure &closure,
 [[nodiscard]] luisa::compute::Float3
 bsdf_hair_huang_albedo(const HuangHairClosure &closure) noexcept;
 
-} // namespace psycles::luisa_backend::cycles_svm::detail
+} // namespace psycles::render::cycles_svm::detail

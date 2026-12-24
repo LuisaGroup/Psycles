@@ -23,7 +23,7 @@
 
 namespace {
 
-using namespace psycles::luisa_backend;
+using namespace psycles::render;
 
 bool check(bool cond, const char *msg) {
   if (!cond) {

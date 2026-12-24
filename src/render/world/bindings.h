@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 using contract::CameraDesc;
 using contract::CameraProjection;
@@ -141,4 +141,4 @@ void diagnose(
     std::vector<RenderDiagnostic> &diagnostics,
     std::string message);
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

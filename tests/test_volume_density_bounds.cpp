@@ -7,7 +7,7 @@
 namespace {
 using namespace psycles;
 using namespace psycles::contract;
-namespace db = psycles::luisa_backend::detail::density_bounds;
+namespace db = psycles::render::detail::density_bounds;
 namespace nt = psycles::compiler::node_type;
 
 void check(bool condition) {

@@ -10,7 +10,7 @@
 #include <optional>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct CyclesSvmSurfaceBucketSpecialization {
   std::vector<std::uint8_t> active_shader_mask;
@@ -26,4 +26,4 @@ make_cycles_svm_surface_population_component(
     const std::shared_ptr<LuisaSceneData> &scene,
     CyclesSvmSurfaceBucketSpecialization bucket = {}) noexcept;
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

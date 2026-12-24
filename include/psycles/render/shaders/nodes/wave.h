@@ -6,7 +6,7 @@
 
 #include <psycles/platform/dsl_types.h>
 
-namespace psycles::luisa_backend::cycles_wave {
+namespace psycles::render::cycles_wave {
 
 // Wave Texture uses the normalized three-dimensional Cycles fBm directly,
 // without the Noise Texture node's input clamps or coordinate distortion.
@@ -19,4 +19,4 @@ void prepare_distortion_noise() noexcept;
     Float detail,
     Float roughness) noexcept;
 
-}// namespace psycles::luisa_backend::cycles_wave
+}// namespace psycles::render::cycles_wave

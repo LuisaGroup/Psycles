@@ -9,7 +9,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 using namespace luisa::compute;
 // Explicit declarations keep the UCRT scalar templates out of DSL lookup.
@@ -61,13 +61,13 @@ struct BidirVertexGpu {
   luisa::uint packed_type_flags{};
 };
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir
 
-LUISA_STRUCT(psycles::luisa_backend::detail::bidir::BidirVertexGpu,
+LUISA_STRUCT(psycles::render::detail::bidir::BidirVertexGpu,
              p, pdf_fwd, ng, pdf_rev, ns, spec_eta, wo, inst_id,
              beta, prim_id, bary, light_dist_idx, packed_type_flags){};
 
-namespace psycles::luisa_backend::detail::bidir {
+namespace psycles::render::detail::bidir {
 
 // Helper packing/unpacking type & flags in BidirVertexGpu::packed_type_flags.
 [[nodiscard]] inline UInt pack_type_flags(Expr<std::uint32_t> type,
@@ -285,4 +285,4 @@ inline void atomic_splat_rgb(const BufferVar<float> &splat_rgb,
   };
 }
 
-} // namespace psycles::luisa_backend::detail::bidir
+} // namespace psycles::render::detail::bidir

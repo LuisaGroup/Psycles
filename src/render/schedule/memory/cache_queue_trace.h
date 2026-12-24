@@ -8,7 +8,7 @@
 #include <cstdlib>
 #include <string_view>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 class CacheQueueTrace {
   std::uint64_t _batches{0u};
@@ -31,4 +31,4 @@ public:
   }
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

@@ -11,7 +11,7 @@
 #include <bit>
 #include <cstdint>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 struct FilmSamplingSupport {
   bool spectral{};
@@ -40,4 +40,4 @@ struct FilmSamplingSupport {
   return result;
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

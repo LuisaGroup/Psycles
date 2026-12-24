@@ -7,7 +7,7 @@
 #include "../sensors/film/layout.h"
 #include "tiled_frame_session.h"
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 using namespace detail;
 
@@ -162,4 +162,4 @@ LuisaPathTracerBackend::create_session(
         compiled.data(), _options, settings);
 }
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

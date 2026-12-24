@@ -6,7 +6,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 struct TriangleLightSampleInput {
     luisa::compute::Float3 reference;
@@ -57,4 +57,4 @@ class TriangleLightSampling {
         luisa::compute::Float3 light_position) const noexcept;
 };
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

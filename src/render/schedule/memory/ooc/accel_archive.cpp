@@ -4,7 +4,7 @@
 
 #include "accel_cache_impl.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 void OocAccelCache::Impl::build_and_archive_all(LuisaSceneData &target_scene,
                            luisa::compute::Stream &stream,
@@ -818,4 +818,4 @@ void OocAccelCache::Impl::set_instance_bindings_for_geometry(GeometryEntry &entr
 }
 
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

@@ -8,7 +8,7 @@ namespace {
 
 using namespace psycles;
 using namespace psycles::contract;
-using namespace psycles::luisa_backend::detail;
+using namespace psycles::render::detail;
 
 [[nodiscard]] bool is_near(
     float actual,

@@ -14,7 +14,7 @@
 #include <luisa/core/stl/vector.h>
 #include <luisa/dsl/local.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 namespace cycles_svm { class ClosurePool; }
 
@@ -119,4 +119,4 @@ class VolumePhaseSet final {
         Float2 random) const noexcept;
 };
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render

@@ -7,7 +7,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace psycles::luisa_backend::detail::quad_packing {
+namespace psycles::render::detail::quad_packing {
 
 using Quad = std::array<std::uint32_t, 4>;
 inline constexpr std::uint32_t block_bits = 6u;
@@ -171,4 +171,4 @@ public:
     }
 };
 
-} // namespace psycles::luisa_backend::detail::quad_packing
+} // namespace psycles::render::detail::quad_packing

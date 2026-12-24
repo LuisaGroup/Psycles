@@ -10,10 +10,10 @@
 
 namespace {
 using namespace luisa::compute;
-namespace sensor = psycles::luisa_backend::detail::bidir;
+namespace sensor = psycles::render::detail::bidir;
 using psycles::contract::CameraProjection;
 using psycles::contract::PixelWindow;
-using psycles::luisa_backend::detail::RenderKernelParameters;
+using psycles::render::detail::RenderKernelParameters;
 
 constexpr PixelWindow full{0u, 0u, 8u, 6u};
 constexpr PixelWindow crop{2u, 1u, 4u, 3u};

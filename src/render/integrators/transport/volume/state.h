@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <memory>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Per-sample volume state. VolumeStack owns Luisa Local arrays and therefore
 // cannot be copied or moved directly; the host pointer gives PathSampleContext
@@ -58,4 +58,4 @@ PathVolumeState make_disabled_path_volume_state() noexcept;
 std::shared_ptr<const PathVolumeStateComponent>
 make_path_volume_state_component();
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

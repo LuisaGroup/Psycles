@@ -1,6 +1,6 @@
 #include "subsurface_intersection.h"
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 UInt subsurface_primary_instance(
     const std::shared_ptr<LuisaSceneData> &scene,
@@ -12,4 +12,4 @@ UInt subsurface_primary_instance(
     return (*scene->subsurface_accel)->instance_user_id(local_instance);
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

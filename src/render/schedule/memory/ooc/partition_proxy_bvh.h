@@ -18,7 +18,7 @@
 #include <span>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Preorder, two uint4 rows per node. The lower row stores the escape node
 // in w, the upper row the original page ID (UINT32_MAX for an internal node).
@@ -141,4 +141,4 @@ namespace psycles::luisa_backend::detail {
   return rows;
 }
 
-}// namespace psycles::luisa_backend::detail
+}// namespace psycles::render::detail

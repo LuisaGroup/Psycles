@@ -6,7 +6,7 @@
 
 #include <psycles/render/volumes/coefficients.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 // A scalar majorant is the measure shared by every spectral channel in
 // Cycles' weighted delta tracker. `majorant_exceeded` is not an alternate
@@ -126,16 +126,16 @@ class HeterogeneousVolumeTracking {
         Float scatter_probability) const noexcept;
 };
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render
 
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::VolumeNullEventCoefficients)
+    psycles::render::VolumeNullEventCoefficients)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::
+    psycles::render::
         HeterogeneousVolumeScatterMeasure)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::HeterogeneousVolumeCollision)
+    psycles::render::HeterogeneousVolumeCollision)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::HeterogeneousVolumeCollisionSpectral)
+    psycles::render::HeterogeneousVolumeCollisionSpectral)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::HeterogeneousVolumeEventSelection)
+    psycles::render::HeterogeneousVolumeEventSelection)

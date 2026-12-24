@@ -23,7 +23,7 @@
 #include <utility>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 namespace {
 
 using namespace bidir;
@@ -1841,4 +1841,4 @@ make_restir_pt_integrator_plugin() noexcept {
   return std::make_shared<RunnerPlugin<RestirPtRunner>>();
 }
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

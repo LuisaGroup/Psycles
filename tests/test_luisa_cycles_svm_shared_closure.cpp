@@ -15,7 +15,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::test_support::shared_closure;
 namespace abi = psycles::compiler::cycles_svm;
-namespace svm = psycles::luisa_backend::cycles_svm;
+namespace svm = psycles::render::cycles_svm;
 
 struct Oracle {
   std::array<unsigned, 4u> meta;
@@ -131,7 +131,7 @@ void test_auto_direct_jit_weight_fallback() {
           "explicit direct_jit preference was overridden by auto weight limit");
 
   with_request(distinct_pair, [&](svm::SvmTranslationRequest request) {
-    namespace detail = psycles::luisa_backend::detail;
+    namespace detail = psycles::render::detail;
     using enum svm::SvmBackendStrategy;
     const auto strategy = [](const auto &r) { return svm::resolve_svm_backend_strategy(r); };
     request.max_groups_per_outlined_chunk = 1u;
@@ -142,7 +142,7 @@ void test_auto_direct_jit_weight_fallback() {
     auto outlined = tuned();
     require(outlined.allow_larger_outlined_programs && strategy(outlined) == direct_jit,
             "default outlined budget rejected two individually affordable shaders");
-    using Tuning = psycles::luisa_backend::RenderTuningConfig;
+    using Tuning = psycles::render::RenderTuningConfig;
     for (auto flag : {&Tuning::svm_jit_max_weight_explicit, &Tuning::svm_jit_max_shaders_explicit}) {
       scene->tuning.*flag = true;
       const auto limited = tuned();

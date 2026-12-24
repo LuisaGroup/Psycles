@@ -11,7 +11,7 @@
 #define PSYCLES_HOST_PROFILER_HOOK_AVAILABLE 0
 #endif
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Registers a one-shot atexit dump of the Luisa host profile JSON report when
 // PSYCLES_HOST_PROFILE_JSON is set and host profiling is enabled. Compiles to
@@ -59,4 +59,4 @@ host_profile_zone(const char *) noexcept {
 }
 #endif
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail

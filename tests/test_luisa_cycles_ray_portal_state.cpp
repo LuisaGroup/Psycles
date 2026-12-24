@@ -15,10 +15,10 @@
 namespace {
 using namespace luisa::compute;
 namespace f = psycles::test_support::ray_portal;
-namespace svm = psycles::luisa_backend::cycles_svm;
+namespace svm = psycles::render::cycles_svm;
 namespace native = svm::detail;
-namespace path = psycles::luisa_backend::cycles_path_state;
-namespace closure = psycles::luisa_backend::cycles_closure;
+namespace path = psycles::render::cycles_path_state;
+namespace closure = psycles::render::cycles_closure;
 namespace abi = psycles::compiler::cycles_svm;
 constexpr auto count = unsigned(f::inputs.size());
 constexpr unsigned input_float_rows = 6, input_integer_rows = 3;

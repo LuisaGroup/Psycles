@@ -9,7 +9,7 @@
 #include <psycles/render/volumes/volume_majorant_traversal.h>
 #include <psycles/render/volumes/volume_stack.h>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 struct VolumeMajorantEntrySpace {
     Float3 ray_origin;
@@ -170,11 +170,11 @@ class VolumeMajorantOverlapTraversal final
         Float shade_offset) noexcept override;
 };
 
-}// namespace psycles::luisa_backend
+}// namespace psycles::render
 
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::VolumeMajorantEntrySpace)
+    psycles::render::VolumeMajorantEntrySpace)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::VolumeMajorantRuntimeExtrema)
+    psycles::render::VolumeMajorantRuntimeExtrema)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::VolumeMajorantSegment)
+    psycles::render::VolumeMajorantSegment)

@@ -8,7 +8,7 @@
 
 #include <utility>
 
-namespace psycles::luisa_backend {
+namespace psycles::render {
 
 namespace detail {
 [[nodiscard]] std::shared_ptr<const SpectrumPlugin>
@@ -259,4 +259,4 @@ SpectrumSupport SpectrumRegistry::support(
   return plugin ? plugin->support() : SpectrumSupport{};
 }
 
-} // namespace psycles::luisa_backend
+} // namespace psycles::render

@@ -12,7 +12,7 @@
 #include <optional>
 #include <vector>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::render::detail {
 
 // Only complete-frame clients opt in. One underlying session owns the
 // compiled executors, queues, film buffers, scene and texture cache. The
@@ -140,4 +140,4 @@ public:
   }
 };
 
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::render::detail
