@@ -42,7 +42,6 @@ struct RestirShiftKernels {
       std::uint32_t,         // h
       RestirSpatialOffsetsGpu,
       float,                 // d_min
-      std::uint32_t,         // enable_nonlamb_queue
       std::uint32_t,         // w_mul
       std::uint32_t>> spatial_shift_lambert_k;
 
@@ -78,6 +77,7 @@ inline void restir_compile_shift_kernels(
     const std::shared_ptr<SceneData> &scene,
     CameraProjection proj,
     bool is_cpu,
+    bool has_non_lambertian,
     const ShaderOption &opt,
     RestirShiftKernels &out) {
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
@@ -146,7 +146,7 @@ inline void restir_compile_shift_kernels(
 
   // Fused ZERO-SVM, ZERO-ATOMIC Lambertian spatial shift + hardware intersect_any!
   if (!out.spatial_shift_lambert_k) {
-    Kernel1D k = [scene, block_sz](
+    Kernel1D k = [scene, block_sz, has_non_lambertian](
                      BufferFloat4 prim_ng_depth,
                      BufferFloat4 prim_p_flags,
                      BufferFloat4 prim_ns_scale,
@@ -170,7 +170,6 @@ inline void restir_compile_shift_kernels(
                      UInt h,
                      Var<RestirSpatialOffsetsGpu> off,
                      Float d_min,
-                     UInt enable_nonlamb_queue,
                      UInt w_mul,
                      UInt w_shift) noexcept {
       set_block_size(block_sz);
@@ -198,12 +197,12 @@ inline void restir_compile_shift_kernels(
             shift_gi.write(slot_base + zi, make_float4(0.0f));
             zi += 1u;
           };
-          $if(enable_nonlamb_queue != 0u) {
+          if (has_non_lambertian) {
             const UInt nslot = counters.atomic(2u).fetch_add(1u);
             $if(nslot < pixel_count) {
               nonlamb_queue.write(nslot, pix);
             };
-          };
+          }
         }
         $else {
           // Pure Lambertian rough partition: ZERO SVM, ZERO global atomics, direct hardware RT!
@@ -384,7 +383,7 @@ inline void restir_compile_shift_kernels(
     out.trace_rc_vis_k = scene->device.compile(k, opt);
   }
 
-  if (!out.eval_x2_svm_k) {
+  if (has_non_lambertian && !out.eval_x2_svm_k) {
     Kernel1D k = [scene, proj, block_sz](
                      BufferVar<RestirRcVisItemGpu> items,
                      BufferUInt x2_queue,

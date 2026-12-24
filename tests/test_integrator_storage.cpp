@@ -94,7 +94,7 @@ void check_restir(Device &device) {
               warm.current == cold.peak() && !warm.additional &&
               !storage.previous.ng_depth && !storage.history.di_fw &&
               storage.closest.trace_rays.size() == 13u && storage.trace_rays_b.size() == 13u &&
-              storage.shader_const_em.size() == 3u &&
+              storage.counters.size() == 5u && storage.shader_const_em.size() == 3u &&
               storage.init_deep_payloads.size() == 52u && storage.x2_svm_queue.size() == 52u,
           "ReSTIR PT cold plan disagrees with allocations");
 

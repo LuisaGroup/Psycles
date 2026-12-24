@@ -170,7 +170,6 @@ inline void restir_compile_init_aux_kernels(
           counters.write(2u, 0u);
           counters.write(3u, 0u);
           counters.write(4u, 0u);
-          counters.write(5u, 0u);
         };
       };
     };

@@ -204,7 +204,7 @@ inline void restir_compile_reuse_kernels(
   };
 
   // 1. Compacted SVM prep ONLY for non-Lambertian rough primary hits
-  if (!out.spatial_prep_nonlamb_k) {
+  if (has_non_lambertian && !out.spatial_prep_nonlamb_k) {
     Kernel1D k = [scene, proj, block_sz, emit_nonlamb_pair](
                      BufferUInt nonlamb_queue,
                      BufferFloat4 prim_ng_depth,

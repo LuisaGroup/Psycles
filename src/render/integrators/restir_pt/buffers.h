@@ -141,7 +141,8 @@ private:
       request(r.x2_nee, count);
       request(r.m_pair, count);
     };
-    request(s.counters, 6u);
+    // Two active queues, direct or smooth visibility, deep visibility, delayed direct.
+    request(s.counters, 5u);
     request(s.dummy_filter, 4u);
     request(s.shader_const_em, shape.shaders);
     request(s.accum_rgb, n * 3u);

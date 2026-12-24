@@ -206,11 +206,6 @@ public:
       _tracer.clear_f32(stream, b.accum_rgb, pixel_count * 3u);
       _accum_passes = 0u;
       _has_prev_pass = false;
-      _probed_scene = false;
-      _skip_nonlamb_prep = !_has_non_lambertian;
-      _skip_x2_svm = !_has_non_lambertian;
-      _skip_smooth_nee = false;
-      _skip_delayed_di = !_has_non_lambertian;
     }
 
     const auto cam_params = build_bidir_camera_params(
@@ -241,9 +236,9 @@ public:
       const std::uint32_t pass_id = dispatch.sample_first + s;
       const bool do_temporal =
           use_temporal && _has_prev_pass && ((_accum_passes % kTemporalEpoch) != 0u);
-      const bool do_probe_init = !is_cpu && !_probed_scene;
-      scheduler::CommandBatch batch{
-          stream, luisa::compute::CommandList{}, !_profile && !do_probe_init};
+      // An empty queue for one sample says nothing about later paths.
+      // Only the compiled closure set can eliminate a phase for all samples.
+      scheduler::CommandBatch batch{stream, luisa::compute::CommandList{}, !_profile};
       auto prof_stamp = [&]() -> double {
         batch.flush();
         stream << synchronize();
@@ -310,7 +305,7 @@ public:
         const double td1 = _profile ? prof_stamp() : 0.0;
         if (_profile) prof_trd_ms += td1 - td0;
 
-        const bool run_smooth_vis = !_skip_smooth_nee && (d <= max_depth);
+        const bool run_smooth_vis = d <= max_depth;
         if (run_smooth_vis) {
           batch.flush(); // order counter[2] clear after prior dispatches
           _tracer.clear_u32(stream, b.counters.view(2u, 1u), 1u);
@@ -328,8 +323,7 @@ public:
                                       b.init_delayed_di_rays, b.init_delayed_di_fw_pl, b.init_delayed_di_geom_pl,
                                       b.shader_const_em, b.counters,
                                       in_off, out_off, pixel_count, deep_cap, di_cap,
-                                      dispatch.parameters, d, max_depth, pass_id, tau_r, d_min,
-                                      _skip_smooth_nee ? 0u : 1u, _skip_delayed_di ? 0u : 1u)
+                                      dispatch.parameters, d, max_depth, pass_id, tau_r, d_min)
                        .dispatch(init_gs));
         const double td2 = _profile ? prof_stamp() : 0.0;
         if (_profile) prof_indd_ms += td2 - td1;
@@ -355,9 +349,9 @@ public:
                                                   b.direct_emit, b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng,
                                                   b.rc_sum_F, b.rc_sum_Ltail, b.current.x2_nee)
                        .dispatch(deep_disp));
-        if (!_skip_delayed_di) {
+        if (_has_non_lambertian) {
           batch.push((*_aux_kernels.init_di_vis_k)(b.init_delayed_di_rays, b.init_delayed_di_fw_pl, b.init_delayed_di_geom_pl,
-                                                  b.counters, 5u, di_cap,
+                                                  b.counters, 4u, di_cap,
                                                   b.direct_emit, b.current.di_fw, b.current.di_geom)
                          .dispatch(di_disp));
         }
@@ -365,14 +359,6 @@ public:
       batch.flush();
       const double tvd1 = _profile ? prof_stamp() : 0.0;
       if (_profile) prof_visd_ms += tvd1 - tvd0;
-
-      if (do_probe_init) {
-        std::uint32_t probe_c[6]{};
-        batch.flush();
-        stream << b.counters.view(0u, 6u).copy_to(probe_c) << synchronize();
-        if (probe_c[4] == 0u) _skip_smooth_nee = true;
-        if (probe_c[5] == 0u) _skip_delayed_di = true;
-      }
 
       const double tf0 = _profile ? prof_stamp() : 0.0;
       batch.push((*_aux_kernels.init_finalize_k)(b.current.di_fw, b.current.di_geom, b.di_em_fw, b.di_em_geom,
@@ -407,7 +393,7 @@ public:
                        b.rc_vis_items, b.counters, 0u, 1u, vis_cap, b.x2_svm_queue,
                        b.history.di_geom, b.history.gi_geom, b.shift_di, b.shift_gi)
                        .dispatch(vis_gs));
-        if (!_skip_x2_svm) {
+        if (_has_non_lambertian) {
           batch.push((*_shift_kernels.eval_x2_svm_k)(
                          b.rc_vis_items, b.x2_svm_queue, b.counters, 1u, vis_cap,
                          b.history.gi_geom, b.history.x2_nee, b.shift_gi, dispatch.parameters, tau_r)
@@ -427,7 +413,7 @@ public:
                        b.rc_vis_items, b.counters, 0u, 1u, vis_cap, b.x2_svm_queue,
                        b.current.di_geom, b.current.gi_geom, b.shift_di, b.shift_gi)
                        .dispatch(vis_gs));
-        if (!_skip_x2_svm) {
+        if (_has_non_lambertian) {
           batch.push((*_shift_kernels.eval_x2_svm_k)(
                          b.rc_vis_items, b.x2_svm_queue, b.counters, 1u, vis_cap,
                          b.current.gi_geom, b.current.x2_nee, b.shift_gi, dispatch.parameters, tau_r)
@@ -472,19 +458,12 @@ public:
                        b.current.di_fw, b.current.di_geom, b.current.gi_fw, b.current.gi_geom, b.current.m_pair, b.primary.fb,
                        b.shift_di, b.shift_gi, b.rc_vis_items, b.x2_svm_queue,
                        b.nonlamb_queue, b.counters, vis_cap, width, height, off, d_min,
-                       _skip_nonlamb_prep ? 0u : 1u, spatial_wdiv.mul, spatial_wdiv.shift)
+                       spatial_wdiv.mul, spatial_wdiv.shift)
                        .dispatch(pixel_count));
-        batch.flush(); // flush before probe readback (and keep lambert phase boundary clean)
+        batch.flush();
         if (_profile) prof_sp_lam_ms += prof_stamp() - tl0;
 
-        const bool do_probe_sp = !is_cpu && !_probed_scene && (r == 0u);
-        if (do_probe_sp) {
-          std::uint32_t sp_c[3]{};
-          stream << b.counters.view(0u, 3u).copy_to(sp_c) << synchronize();
-          if (sp_c[2] == 0u) _skip_nonlamb_prep = true;
-        }
-
-        if (!_skip_nonlamb_prep) {
+        if (_has_non_lambertian) {
           const double tn0 = _profile ? prof_stamp() : 0.0;
           batch.push((*_reuse_kernels.spatial_prep_nonlamb_k)(
                          b.nonlamb_queue, b.primary.ng_depth, b.primary.p_flags,
@@ -503,17 +482,7 @@ public:
                          .dispatch(vis_gs));
           batch.flush();
           if (_profile) prof_sp_vis_ms += prof_stamp() - tn1;
-        }
 
-        if (do_probe_sp) {
-          std::uint32_t sp_c[3]{};
-          batch.flush();
-          stream << b.counters.view(0u, 3u).copy_to(sp_c) << synchronize();
-          if (sp_c[1] == 0u) _skip_x2_svm = true;
-          _probed_scene = true;
-        }
-
-        if (!_skip_x2_svm) {
           const double tx0 = _profile ? prof_stamp() : 0.0;
           batch.push((*_shift_kernels.eval_x2_svm_k)(
                          b.rc_vis_items, b.x2_svm_queue, b.counters, 1u, vis_cap,
@@ -537,9 +506,6 @@ public:
         if (_profile) prof_sp_res_ms += prof_stamp() - tr0;
       }
       } // psycles.restir_pt.spatial
-      if (do_probe_init && eff_rounds == 0u) {
-        _probed_scene = true;
-      }
 
       // ------------------------------------------------------------------
       // Phase 4: Accumulate Pass Estimate (direct_emit + DI + GI)
@@ -563,8 +529,7 @@ public:
     if (_profile) {
       const double inv = 1.0 / static_cast<double>(total_samples);
       std::cout << "[ReSTIR Profile v5] passes=" << total_samples
-                << " skip(sm=" << _skip_smooth_nee << ",ddi=" << _skip_delayed_di
-                << ",nl=" << _skip_nonlamb_prep << ",x2=" << _skip_x2_svm << ")"
+                << " non_lambertian=" << _has_non_lambertian
                 << " | init=" << prof_init_ms * inv
                 << "ms (cam=" << prof_cam_ms * inv
                 << " tr1=" << prof_tr1_ms * inv
@@ -604,7 +569,8 @@ private:
     opt.enable_cache = _enable_cache;
 
     restir_compile_init_aux_kernels(scene, is_cpu, has_nonconst_em, opt, _aux_kernels);
-    restir_compile_shift_kernels(scene, proj, is_cpu, opt, _shift_kernels);
+    restir_compile_shift_kernels(scene, proj, is_cpu, _has_non_lambertian,
+                                 opt, _shift_kernels);
     restir_compile_reuse_kernels(scene, proj, is_cpu, _int_cfg.restir_temporal_reuse,
                                  _has_non_lambertian, opt, _reuse_kernels);
 
@@ -977,7 +943,8 @@ private:
 
     // 2b. Lean Indirect Bounce Kernel (d >= 2 + Primary Specular Chain + Light Tree RIS!)
     {
-      Kernel1D k = [scene, proj, light_meta, m_gi_cands, use_lt, lt_callables, block_sz, resolve_li_em, emit_di_nee_at_primary](
+      Kernel1D k = [scene, proj, light_meta, m_gi_cands, use_lt, lt_callables, block_sz,
+                    resolve_li_em, emit_di_nee_at_primary, delayed_di = _has_non_lambertian](
                        BufferVar<RestirInitWalkGpu> walks,
                        BufferUInt active_in,
                        BufferVar<WfTraceHitGpu> trace_hits,
@@ -1022,9 +989,7 @@ private:
                        UInt max_depth,
                        UInt pass_id,
                        Float tau_r,
-                       Float d_min,
-                       UInt enable_smooth_nee,
-                       UInt enable_delayed_di) noexcept {
+                       Float d_min) noexcept {
         set_block_size(block_sz);
         const UInt active_n = min(counters.read(in_off), pixel_count);
         UInt tid = dispatch_x();
@@ -1234,14 +1199,14 @@ private:
                         prim_fb.write(pix, fb);
                         m_pair.write(pix, make_float2(1.0f, 1.0f));
 
-                        $if(enable_delayed_di != 0u) {
+                        if (delayed_di) {
                           emit_di_nee_at_primary(
                               surf_ctx, sd, pool, sp, dg.ng, dg.ns, hit.inst, hit.prim,
                               ws.beta_skip_prim.xyz(), is_rough_diff, is_pure_rough, diff_albedo, diff_pdf_scale,
                               pix, path_seed, pass_id, params, tau_r, shader_const_em,
                               delayed_di_rays, delayed_di_fw_pl, delayed_di_geom_pl,
-                              counters, 5u, di_cap);
-                        };
+                              counters, 4u, di_cap);
+                        }
 
                         ws.bounce_flags_pad.z = depth; // prim_bounce = depth
                       }
@@ -1414,7 +1379,7 @@ private:
                                   deep_nee_payloads.write(nslot, pl);
                                 };
                               };
-                              $if(ok_s & (enable_smooth_nee != 0u)) {
+                              $if(ok_s) {
                                 Var<RestirDeepNeePayloadGpu> pl{};
                                 pl.F0_pdf = make_float4(F_s, 0.0f);
                                 pl.L_tail_mode = make_float4(
@@ -1423,7 +1388,6 @@ private:
                                 pl.wo_seed = make_float4(
                                     make_float3(0.0f),
                                     as<float>(restir_pack_meta(kRcPureReplay, 0u, depth)));
-                                counters.atomic(4u).fetch_add(1u);
                                 const UInt nslot = counters.atomic(2u).fetch_add(1u);
                                 $if(nslot < pixel_count) {
                                   smooth_nee_rays.write(nslot, sr);
@@ -1446,21 +1410,18 @@ private:
                                 };
                               }
                               $else {
-                                $if(enable_smooth_nee != 0u) {
-                                  Var<RestirDeepNeePayloadGpu> pl{};
-                                  pl.F0_pdf = make_float4(sanitize_radiance(F_r + F_s), 0.0f);
-                                  pl.L_tail_mode = make_float4(
-                                      make_float3(0.0f),
-                                      as<float>(kInitNeeToGiRes | (kRcFlagTargetIsNee << 4u)));
-                                  pl.wo_seed = make_float4(
-                                      make_float3(0.0f),
-                                      as<float>(restir_pack_meta(kRcPureReplay, 0u, depth)));
-                                  counters.atomic(4u).fetch_add(1u);
-                                  const UInt nslot = counters.atomic(2u).fetch_add(1u);
-                                  $if(nslot < pixel_count) {
-                                    smooth_nee_rays.write(nslot, sr);
-                                    smooth_nee_payloads.write(nslot, pl);
-                                  };
+                                Var<RestirDeepNeePayloadGpu> pl{};
+                                pl.F0_pdf = make_float4(sanitize_radiance(F_r + F_s), 0.0f);
+                                pl.L_tail_mode = make_float4(
+                                    make_float3(0.0f),
+                                    as<float>(kInitNeeToGiRes | (kRcFlagTargetIsNee << 4u)));
+                                pl.wo_seed = make_float4(
+                                    make_float3(0.0f),
+                                    as<float>(restir_pack_meta(kRcPureReplay, 0u, depth)));
+                                const UInt nslot = counters.atomic(2u).fetch_add(1u);
+                                $if(nslot < pixel_count) {
+                                  smooth_nee_rays.write(nslot, sr);
+                                  smooth_nee_payloads.write(nslot, pl);
                                 };
                               };
                             };
@@ -1615,11 +1576,6 @@ private:
   bool _use_light_tree{false};
   bool _baked_shader_em{false};
   bool _has_non_lambertian{true};
-  bool _probed_scene{false};
-  bool _skip_nonlamb_prep{false};
-  bool _skip_x2_svm{false};
-  bool _skip_smooth_nee{false};
-  bool _skip_delayed_di{false};
   bool _profile{false};
 
   restir_pt::Buffers _buffers;
@@ -1646,8 +1602,7 @@ private:
       Buffer<RestirShadowRayGpu>, Buffer<luisa::float4>, Buffer<RestirDiGeomGpu>,
       Buffer<luisa::float4>, Buffer<luisa::uint>,
       std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t,
-      RenderKernelParameters, std::uint32_t, std::uint32_t, std::uint32_t, float, float,
-      std::uint32_t, std::uint32_t>>
+      RenderKernelParameters, std::uint32_t, std::uint32_t, std::uint32_t, float, float>>
       _init_indirect_k;
 };
 
