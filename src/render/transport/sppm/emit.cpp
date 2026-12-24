@@ -580,7 +580,7 @@ void CausticPhotonMap::compile_guiding_kernels(
     const auto super_count = _super_count;
     if (triangle_count > 0u && (_prior_weights.has_value() || _caster_tri_cache.has_value())) {
         Kernel1D init_prior = [scene = _scene, triangle_count, block_count,
-                               projection = path.camera_projection,
+                               projection = path.camera.projection,
                                prior_weights = _prior_weights,
                                caster_cache = _caster_tri_cache,
                                ws = _scene->device.compute_warp_size()](
@@ -1251,7 +1251,7 @@ void CausticPhotonMap::compile_emitter(
                         const auto area_c = 0.5f * ng_len_c;
                         const auto cos_i = clamp(abs(dot(ng_c, light_c.wi)) / max(ng_len_c, 1.0e-12f), 0.f, 1.f);
                         const auto cand_ok = (area_c > 1.0e-12f) & (cos_i > 0.f) & (light_c.factor > 0.f);
-                        const auto tri_prior_c = triangle_screen_prior(path.camera_projection, parameters, area_c, p_c);
+                        const auto tri_prior_c = triangle_screen_prior(path.camera.projection, parameters, area_c, p_c);
                         const auto fresnel_proxy = 0.15f + 0.85f * (1.0f - 0.96f * pow(1.0f - cos_i, 5.0f));
                         p_hat = select(
                             0.f,
@@ -1484,7 +1484,7 @@ void CausticPhotonMap::compile_emitter(
                     // A zero spatial differential makes SVM's height gradient
                     // singular. Use the same projected footprint as secondary
                     // shading, independent of photon count and queue size.
-                    task.ray_dP = projected_pixel_width(path.camera_projection, parameters, hit_p);
+                    task.ray_dP = projected_pixel_width(path.camera.projection, parameters, hit_p);
                     const auto f = scatter_photon(eval, ctx, task, parameters, caster, incoming,
                                                    make_float3(xy, z), wo, origin, transmission, straight, attempt);
                     $if(attempt.missed() | attempt.unsupported | !any_nonzero(f)) { $break; };

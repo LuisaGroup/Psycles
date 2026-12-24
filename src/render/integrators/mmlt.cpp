@@ -27,7 +27,7 @@ public:
              const PathKernelExecutorConfig &exec_cfg,
              contract::IntegratorConfig int_cfg)
       : _scene{config.scene},
-        _camera_projection{config.camera_projection},
+        _camera_projection{config.camera.projection},
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(*config.scene)} {

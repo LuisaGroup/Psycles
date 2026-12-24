@@ -83,15 +83,9 @@ using RenderCoroutine = RenderProgramTypes<RenderKernelSignature>::Coroutine;
 // one fused path-tracing kernel and no extra Callable boundary.
 struct PathKernelConfig {
     std::shared_ptr<LuisaSceneData> scene;
-    CameraProjection camera_projection;
-    contract::CameraModelKind camera_model{contract::CameraModelKind::standard};
-    bool camera_dispersion{};
-    bool piecewise_filter{};
+    CameraProgram camera{};
     bool project_secondary_footprint{};
     bool medium_emission_requires_bounce{};
-    bool camera_depth_of_field{};
-    std::uint32_t camera_aperture_blades{};
-    float camera_aperture_rotation{};
     bool next_event_estimation{};
     bool use_light_tree{};
     bool reflective_caustics{};

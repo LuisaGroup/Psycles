@@ -1,80 +1,62 @@
 #include "camera.h"
-#include <psycles/render/samplers/address.h>
-#include <psycles/render/sensors/dimensions.h>
 
-#include <psycles/render/film/raster.h>
-#include <psycles/render/sensors/filter_sampling.h>
+#include <psycles/render/sensors/pixel_filter.h>
+
+#include <stdexcept>
+#include <utility>
 
 namespace psycles::luisa_backend::detail {
 
-using luisa::compute::make_float2;
-using luisa::compute::make_float3;
-using luisa::compute::select;
+CameraProgram bind_camera(const contract::CameraDesc &camera, bool piecewise) {
+    auto sensor = SensorRegistry::instance().find(camera.sensor_plugin);
+    if (!sensor) {
+        throw std::invalid_argument{"Unknown sensor plugin '" + camera.sensor_plugin + "'."};
+    }
+    auto lens = LensRegistry::instance().resolve(camera);
+    const auto optics = lens->support(camera);
+    return {.sensor = std::move(sensor),
+            .lens = std::move(lens),
+            .optics = optics,
+            .projection = camera.projection,
+            .piecewise_filter = piecewise,
+            .depth_of_field = camera.projection != CameraProjection::panorama &&
+                              camera.aperture_radius > 0.0f && camera.focal_distance > 0.0f,
+            .aperture_blades = camera.aperture_blades < 3u ? 0u : camera.aperture_blades,
+            .aperture_rotation = camera.aperture_rotation};
+}
 
 CameraDimensionSample sample_camera_dimensions(
-    const SamplerInstance *sampler,
-    const Var<RenderKernelParameters> &parameters,
-    UInt full_x,
-    UInt full_y,
-    UInt sample_index) noexcept {
-    UInt cycles_y = camera_sampling::cycles_pixel_y(
-        full_y, parameters.full_height);
-    if (sampler == nullptr) {
-        return {
-            .cycles_y = cycles_y,
-            .rng_hash = cycles_sampler::pixel_hash(
-                full_x, cycles_y, parameters.seed),
-            .filter_sample = make_float2(0.5f),
-            .lens_time_sample = make_float3(0.5f)};
-    }
-    UInt rng_hash = sampler->pixel_hash(
-        full_x,
-        cycles_y,
-        parameters.seed);
-    Float2 filter_sample =
-        sampler->sample_2d(
-            sample_index,
-            rng_hash,
-            UInt{sensors::filter_dimension});
-    filter_sample = select(
-        filter_sample,
-        make_float2(0.5f),
-        sample_index == 0u);
-    Float3 lens_time_sample =
-        sampler->sample_3d(
-            sample_index,
-            rng_hash,
-            UInt{sensors::lens_time_dimension});
-    return {
-        .cycles_y = cycles_y,
-        .rng_hash = rng_hash,
-        .filter_sample = filter_sample,
-        .lens_time_sample = lens_time_sample};
+    const CameraProgram &camera, const SamplerInstance *sampler,
+    const Var<RenderKernelParameters> &p,
+    const UInt &full_x, const UInt &full_y, const UInt &sample_index) noexcept {
+    return camera.sensor->sample({full_x, full_y, p.full_height, p.seed, sample_index}, sampler);
 }
 
 CameraRaySample construct_camera_ray(
-    const BufferFloat &filter_table,
-    const Var<RenderKernelParameters> &parameters,
-    UInt full_x,
-    UInt full_y,
-    const CameraDimensionSample &sample,
-    CameraProjection projection,
-    bool depth_of_field,
-    std::uint32_t aperture_blades,
-    float aperture_rotation,
-    const SafeNormalizeCallable &safe_normalize,
-    contract::CameraModelKind model, bool piecewise_filter,
-    const std::optional<Float> &wavelength_nm) noexcept {
-    // This is a host-side choice at DSL generation. Existing camera modes
-    // keep their original inverse-table lookup and Sobol dimensions.
-    const auto filter = piecewise_filter ? pixel_filter::sample_piecewise : pixel_filter::sample;
-    const Float jitter_x = filter(filter_table, sample.filter_sample.x);
-    const Float jitter_y = filter(filter_table, sample.filter_sample.y);
-    return project_lens({filter_table, sensors::pixel_filter_table_size},
-                        parameters, full_x, full_y, sample.cycles_y,
-                        jitter_x, jitter_y, sample.lens_time_sample, projection,
-                        depth_of_field, aperture_blades, aperture_rotation,
-                        safe_normalize, model, wavelength_nm);
+    const CameraProgram &camera, const BufferFloat &filter_table,
+    const Var<RenderKernelParameters> &p, const UInt &full_x, const UInt &full_y,
+    const CameraDimensionSample &sample, const UInt &sample_index,
+    const SafeNormalizeCallable &safe_normalize, const SampledSpectrum *wavelengths_nm) noexcept {
+    const auto jitter = camera.sensor->filter(filter_table, sample.filter_sample, camera.piecewise_filter);
+    const LensParameters parameters{
+        p.full_width, p.full_height, p.camera_transform, p.camera_raster_to_camera,
+        p.camera_dx, p.camera_dy, p.camera_near, p.camera_far, p.camera_shift_x, p.camera_shift_y,
+        p.camera_focal_distance, p.camera_aperture_radius, p.camera_inv_aperture_ratio,
+        p.camera_differential_scale, p.camera_distortion, p.camera_film};
+    return camera.lens->project({
+        {filter_table, sensors::pixel_filter_table_size}, parameters,
+        full_x, full_y, sample.cycles_y, jitter.x, jitter.y, sample.lens_time_sample,
+        camera.projection, camera.depth_of_field, camera.aperture_blades, camera.aperture_rotation,
+        safe_normalize, sample.rng_hash, sample_index, wavelengths_nm});
 }
 
-}// namespace psycles::luisa_backend::detail
+void apply_camera_transmission(SampledSpectrum &throughput,
+                               const CameraTransmission &transmission) noexcept {
+    if (const auto *scalar = std::get_if<Float>(&transmission)) {
+        throughput *= *scalar;
+    } else if (const auto *lanes = std::get_if<SampledSpectrum>(&transmission)) {
+        throughput *= *lanes;
+    }
+}
+
+} // namespace psycles::luisa_backend::detail

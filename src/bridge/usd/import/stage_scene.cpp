@@ -255,7 +255,8 @@ void apply_usd_lux_color_temperature(
     const contract::CameraDesc &a,
     const contract::CameraDesc &b) noexcept {
     auto model_eq = [&]() noexcept {
-        if (a.model.kind != b.model.kind) return false;
+        if (a.sensor_plugin != b.sensor_plugin || a.lens_plugin != b.lens_plugin ||
+            a.model.kind != b.model.kind) return false;
         if (a.model.kind == contract::CameraModelKind::compound_lens) {
             const auto &x = a.model.compound_lens;
             const auto &y = b.model.compound_lens;

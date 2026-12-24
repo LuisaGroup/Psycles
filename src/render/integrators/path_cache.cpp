@@ -32,7 +32,7 @@ class CachedPath final : public CustomIntegratorRunner, public RenderMemoryProvi
 public:
   CachedPath(const PathKernelConfig &path, const PathKernelExecutorConfig &execution,
              const contract::IntegratorConfig &config)
-      : _scene{path.scene}, _projection{path.camera_projection},
+      : _scene{path.scene}, _projection{path.camera.projection},
         _cache{path.scene, _projection, bidir::build_bidir_light_meta(*path.scene),
                config, execution.shader_option.enable_cache},
         _trained{config.nrc_warmup_steps != 0u || config.nrc_train_steps_per_pass != 0u} {

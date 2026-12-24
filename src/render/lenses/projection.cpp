@@ -1,11 +1,11 @@
 #include "projection.h"
-#include "compound_lens.h"
 #include "../math/math_constants.h"
 
 #include <psycles/render/film/raster.h>
 #include <psycles/render/lenses/aperture.h>
 #include <psycles/render/lenses/ray.h>
 
+#include <stdexcept>
 #include <utility>
 
 namespace psycles::luisa_backend::detail {
@@ -17,7 +17,7 @@ namespace {
 // pinhole direction is undistorted. This is a coordinate remap only, so it
 // contributes neither a lens throughput term nor a path sampling PDF.
 [[nodiscard]] Float3 classic_3de_direction(
-    const Var<RenderKernelParameters> &parameters, Float3 point) noexcept {
+    const LensParameters &parameters, Float3 point) noexcept {
     const auto film = parameters.camera_film;
     const auto k = parameters.camera_distortion;
     const Float2 xy = point.xy() * (film.x / point.z);
@@ -34,24 +34,39 @@ struct ProjectedRay {
     Float z_inverse;
 };
 
-}// namespace
+template<bool Classic>
+class ProjectiveLens final : public LensPlugin {
+public:
+    [[nodiscard]] std::string_view name() const noexcept override {
+        return Classic ? "classic_3de" : "standard";
+    }
 
-CameraRaySample project_lens(
-    LensTable calibration,
-    const Var<RenderKernelParameters> &parameters,
-    UInt full_x,
-    UInt full_y,
-    UInt cycles_y,
-    const Float &jitter_x,
-    const Float &jitter_y,
-    const Float3 &lens_time_sample,
-    CameraProjection projection,
-    bool depth_of_field,
-    std::uint32_t aperture_blades,
-    float aperture_rotation,
-    const SafeNormalizeCallable &safe_normalize,
-    contract::CameraModelKind model,
-    const std::optional<Float> &wavelength_nm) noexcept {
+    [[nodiscard]] LensSupport support(const contract::CameraDesc &camera) const override {
+        if constexpr (Classic) {
+            if (camera.projection != contract::CameraProjection::perspective)
+                throw std::invalid_argument{"Classic 3DE requires a perspective camera."};
+        }
+        return {.ideal_projection = !Classic};
+    }
+
+    [[nodiscard]] CameraRaySample project(const LensSample &sample) const noexcept override;
+};
+
+template<bool Classic>
+CameraRaySample ProjectiveLens<Classic>::project(const LensSample &sample) const noexcept {
+    using contract::CameraProjection;
+    const auto &parameters = sample.parameters;
+    const auto &full_x = sample.full_x;
+    const auto &full_y = sample.full_y;
+    const auto &cycles_y = sample.cycles_y;
+    const auto &jitter_x = sample.jitter_x;
+    const auto &jitter_y = sample.jitter_y;
+    const auto &lens_time_sample = sample.lens_time_sample;
+    const auto projection = sample.projection;
+    const auto depth_of_field = sample.depth_of_field;
+    const auto aperture_blades = sample.aperture_blades;
+    const auto aperture_rotation = sample.aperture_rotation;
+    const auto &safe_normalize = sample.safe_normalize;
     Float3 origin = make_float3(0.0f);
     Float3 direction = make_float3(0.0f, 0.0f, 1.0f);
     Float dP = 0.0f, dD = 0.0f;
@@ -64,11 +79,6 @@ CameraRaySample project_lens(
         const auto raster = make_float3(
             cast<float>(full_x) + jitter_x,
             cast<float>(cycles_y) + jitter_y, 0.0f);
-        if (model == contract::CameraModelKind::compound_lens) {
-            auto optical = optics::project(calibration, parameters, raster.xy(),
-                                           lens_time_sample.yz(), wavelength_nm);
-            return {std::move(optical.ray), optical.dP, optical.dD, optical.weight};
-        }
         const auto Pcamera = cycles_transform::perspective(
             parameters.camera_raster_to_camera, raster);
         const auto t = parameters.camera_transform;
@@ -81,8 +91,7 @@ CameraRaySample project_lens(
             lens.x *= parameters.camera_inv_aperture_ratio;
             lens *= parameters.camera_aperture_radius;
         }
-        if (projection == CameraProjection::perspective &&
-            model == contract::CameraModelKind::classic_3de) {
+        if constexpr (Classic) {
             // Reuse the aperture and time samples at the exact neighboring
             // film positions. Subtract relative offsets before adding a
             // potentially large world translation.
@@ -175,4 +184,14 @@ CameraRaySample project_lens(
     return {std::move(ray), dP * scale, dD * scale};
 }
 
-}// namespace psycles::luisa_backend::detail
+} // namespace
+
+std::shared_ptr<const LensPlugin> make_standard_lens() {
+    return std::make_shared<ProjectiveLens<false>>();
+}
+
+std::shared_ptr<const LensPlugin> make_classic_lens() {
+    return std::make_shared<ProjectiveLens<true>>();
+}
+
+} // namespace psycles::luisa_backend::detail

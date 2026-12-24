@@ -370,9 +370,8 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
          nee_has_textured_env);
     const auto camera_transform = to_luisa(_camera.transform);
     const auto camera_projection = _camera.projection;
-    const auto camera_model = camera_projection == CameraProjection::perspective
-                                  ? _camera.model.effective_kind()
-                                  : contract::CameraModelKind::standard;
+    const auto camera = bind_camera(_camera,
+        settings.pixel_filter == contract::PixelFilter::edge_subtracted_gaussian);
     const auto &calibration = _camera.model.classic_3de;
     const auto camera_setup = sensors::make_projection(
         _camera, settings.full_extent.width, settings.full_extent.height);
@@ -388,15 +387,9 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
     const auto camera_aperture_radius = _camera.aperture_radius;
     const auto camera_focal_distance = _camera.focal_distance;
     const auto camera_aperture_ratio = _camera.aperture_ratio;
-    const auto camera_aperture_blades =
-        _camera.aperture_blades < 3u ? 0u : _camera.aperture_blades;
-    const auto camera_aperture_rotation = _camera.aperture_rotation;
     const auto background = scene->background;
-    const auto camera_depth_of_field =
-        camera_projection != CameraProjection::panorama &&
-        camera_aperture_radius > 0.0f && camera_focal_distance > 0.0f;
     const auto camera_may_be_inside_volume =
-        (camera_model != contract::CameraModelKind::standard && scene->volume_metadata.has_volumes()) ||
+        (!camera.optics.ideal_projection && scene->volume_metadata.has_volumes()) ||
         VolumeSceneMetadataComponent{}.camera_may_be_inside_volume(
             scene->volume_metadata,
             CameraVolumeBoundsQuery{
@@ -487,7 +480,7 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         .camera_inv_aperture_ratio = 1.0f / camera_aperture_ratio,
         .camera_distortion = {calibration.distortion, calibration.quartic,
                               calibration.curvature_x, calibration.curvature_y},
-        .camera_film = camera_model == contract::CameraModelKind::classic_3de
+        .camera_film = _camera.model.effective_kind() == contract::CameraModelKind::classic_3de
                            ? luisa::make_float2(calibration.focal_over_radius,
                                                1.0f / calibration.anamorphic_squeeze)
                            : luisa::make_float2(0.0f),
@@ -506,18 +499,11 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         SpectrumRegistry::instance().support(spectrum_cfg).xyz3_collapse &&
         _options.tuning.xyz3_force_collapse;
     return SessionKernelSignature{
-        .camera_projection = camera_projection,
-        .camera_model = camera_model,
-        .camera_dispersion = camera_model == contract::CameraModelKind::compound_lens &&
-                             !_camera.model.compound_lens->dispersion.empty(),
-        .piecewise_filter = settings.pixel_filter == contract::PixelFilter::edge_subtracted_gaussian,
+        .camera = camera,
         .project_secondary_footprint =
             settings.secondary_footprint == contract::SecondaryFootprint::projected,
         .medium_emission_requires_bounce =
             integrator.maximum_bounces_include_direct && scene->volume_metadata.has_volumes(),
-        .camera_depth_of_field = camera_depth_of_field,
-        .camera_aperture_blades = camera_aperture_blades,
-        .camera_aperture_rotation = camera_aperture_rotation,
         .camera_may_be_inside_volume = camera_may_be_inside_volume,
         .next_event_estimation = next_event_estimation,
         .use_light_tree = use_light_tree,
@@ -625,7 +611,7 @@ void LuisaRenderSession::initialize_executor(
     }
     const auto diagnostic_layout = path_diagnostic_buffer_layout(_options);
     if (_scene->ooc_instance_partition_cache && !_off_camera_partition_witness &&
-        signature.camera_projection == CameraProjection::perspective) {
+        signature.camera.projection == CameraProjection::perspective) {
         const char *setting = std::getenv("PSYCLES_OOC_PART_OFFCAMERA_WITNESS");
         if (setting && std::string_view{setting} == "1") {
             _off_camera_partition_witness = _scene->device.create_buffer<luisa::uint>(
@@ -636,15 +622,9 @@ void LuisaRenderSession::initialize_executor(
     }
     PathKernelConfig kernel_config{
         .scene = _scene,
-        .camera_projection = signature.camera_projection,
-        .camera_model = signature.camera_model,
-        .camera_dispersion = signature.camera_dispersion,
-        .piecewise_filter = signature.piecewise_filter,
+        .camera = signature.camera,
         .project_secondary_footprint = signature.project_secondary_footprint,
         .medium_emission_requires_bounce = signature.medium_emission_requires_bounce,
-        .camera_depth_of_field = signature.camera_depth_of_field,
-        .camera_aperture_blades = signature.camera_aperture_blades,
-        .camera_aperture_rotation = signature.camera_aperture_rotation,
         .next_event_estimation = signature.next_event_estimation,
         .use_light_tree = signature.use_light_tree,
         .reflective_caustics = signature.reflective_caustics,
@@ -692,7 +672,7 @@ void LuisaRenderSession::initialize_executor(
             _options.ooc_instance_partition.enabled && _scene &&
             _scene->ooc_instance_partition_cache != nullptr,
         .off_camera_partition_witness =
-            _off_camera_partition_witness && signature.camera_projection == CameraProjection::perspective
+            _off_camera_partition_witness && signature.camera.projection == CameraProjection::perspective
                 ? &_off_camera_partition_witness : nullptr,
         .spectrum = _spectrum,
         .integrator = _integrator,
@@ -880,7 +860,10 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
         _spectrum = _scene->spectrum_cache->get_or_create(
             signature.spectrum, &_stream);
     }
-    if (signature.camera_dispersion &&
+    if (signature.camera.optics.spectral_transmission && !_spectrum->has_wavelength_state()) {
+        throw std::invalid_argument("Spectral lens transmission requires a wavelength-sampling spectrum.");
+    }
+    if (signature.camera.optics.geometric_dispersion &&
         (!_spectrum->has_wavelength_state() || !_spectrum->supports_dispersion())) {
         throw std::invalid_argument("A dispersive lens requires a wavelength-sampling spectrum.");
     }

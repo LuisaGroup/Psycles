@@ -1,43 +1,34 @@
 #pragma once
 
-#include "../lenses/projection.h"
-#include <psycles/render/samplers/sampler.h>
-
-#include <optional>
+#include "program.h"
+#include "../math/normalize.h"
+#include "../world/types.h"
 
 namespace psycles::luisa_backend::detail {
 
-// Camera dimensions are sampled separately from ray construction. This makes
-// the Cycles RNG boundary explicit and prevents geometric camera refactors
-// from consuming or reordering path dimensions.
-struct CameraDimensionSample {
-    UInt cycles_y;
-    UInt rng_hash;
-    Float2 filter_sample;
-    Float3 lens_time_sample;
-};
+using contract::CameraProjection;
+using luisa::compute::BufferFloat;
+using luisa::compute::Float;
+using luisa::compute::Float2;
+using luisa::compute::Float3;
+using luisa::compute::UInt;
+using luisa::compute::Var;
+using ::psycles::luisa_backend::CameraDimensionSample;
+using ::psycles::luisa_backend::CameraRaySample;
 
-[[nodiscard]] CameraDimensionSample
-sample_camera_dimensions(
-    const SamplerInstance *sampler,
+[[nodiscard]] CameraDimensionSample sample_camera_dimensions(
+    const CameraProgram &camera, const SamplerInstance *sampler,
     const Var<RenderKernelParameters> &parameters,
-    UInt full_x,
-    UInt full_y,
-    UInt sample_index) noexcept;
+    const UInt &full_x, const UInt &full_y, const UInt &sample_index) noexcept;
 
 [[nodiscard]] CameraRaySample construct_camera_ray(
-    const BufferFloat &filter_table,
-    const Var<RenderKernelParameters> &parameters,
-    UInt full_x,
-    UInt full_y,
-    const CameraDimensionSample &sample,
-    CameraProjection projection,
-    bool depth_of_field,
-    std::uint32_t aperture_blades,
-    float aperture_rotation,
+    const CameraProgram &camera, const BufferFloat &filter_table,
+    const Var<RenderKernelParameters> &parameters, const UInt &full_x, const UInt &full_y,
+    const CameraDimensionSample &sample, const UInt &sample_index,
     const SafeNormalizeCallable &safe_normalize,
-    contract::CameraModelKind model = contract::CameraModelKind::standard,
-    bool piecewise_filter = false,
-    const std::optional<Float> &wavelength_nm = std::nullopt) noexcept;
+    const SampledSpectrum *wavelengths_nm = nullptr) noexcept;
 
-}// namespace psycles::luisa_backend::detail
+void apply_camera_transmission(SampledSpectrum &throughput,
+                               const CameraTransmission &transmission) noexcept;
+
+} // namespace psycles::luisa_backend::detail

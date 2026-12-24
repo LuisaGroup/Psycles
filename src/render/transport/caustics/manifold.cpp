@@ -90,10 +90,10 @@ make_caustics_task_evaluator(const PathKernelConfig &config) noexcept {
           .clamp_contribution = config.light_transport.clamp_light_contribution,
           .light_component_ratio = config.light_transport.light_component_ratio,
           .light_emission = make_cycles_svm_light_emission_component(
-              config.scene, config.camera_projection,
+              config.scene, config.camera.projection,
               config.reflective_caustics, config.refractive_caustics),
           .spectrum = config.spectrum,
-          .camera_projection = config.camera_projection,
+          .camera_projection = config.camera.projection,
           .volume_guiding = config.volume_state != nullptr,
           .reflective_caustics = config.reflective_caustics,
           .refractive_caustics = config.refractive_caustics,

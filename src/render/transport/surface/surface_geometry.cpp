@@ -66,11 +66,11 @@ public:
   if (config.project_secondary_footprint) {
     $if ((sample.path_flags & path::flag_uncorrelated_footprint) != 0u) {
       const auto &p = kernel_parameters;
-      const Float scale = config.camera_model == contract::CameraModelKind::standard
+      const Float scale = config.camera.optics.ideal_projection
                               ? Float{p.camera_differential_scale}
                               : Float{1.0f};
       const Float3 world_hit = ray->origin() + hit->committed_ray_t * ray->direction();
-      ray_dP = projected_pixel_width(config.camera_projection, p, world_hit) * scale;
+      ray_dP = projected_pixel_width(config.camera.projection, p, world_hit) * scale;
       ray_dD = 0.0f;
     };
   }

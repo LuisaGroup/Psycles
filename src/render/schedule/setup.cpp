@@ -482,7 +482,7 @@ void PathSampleContext::record_surface_closure_count(
 // Keep the existing semantic wavelength dimension, including the shared
 // photon-map sequence. Collapsing here lets the spectrum plugin apply its
 // own film normalization exactly once, even on later dispersive bounces.
-[[nodiscard]] static std::optional<Float> initialize_camera_spectrum(
+[[nodiscard]] static std::optional<SampledSpectrum> initialize_camera_spectrum(
     const PathKernelInvocation &invocation, const UInt &sample_index, const UInt &rng_hash,
     SampledSpectrum &throughput, WavefrontSpectrumState &spectrum_state, UInt &path_flags) noexcept {
     const auto &config = invocation.config;
@@ -500,10 +500,13 @@ void PathSampleContext::record_surface_closure_count(
             config.scene && config.scene->has_dispersive_materials,
             config.xyz3_force_collapse, u_lambda, throughput, spectrum_state,
             path_flags);
-        if (config.camera_dispersion) {
-            const auto swl = config.spectrum->reconstruct_wavelengths(spectrum_state, path_flags);
-            config.spectrum->collapse_to_hero(throughput, spectrum_state, swl, path_flags, 1.0f);
-            return swl.lambdas.hero();
+        const auto &optics = config.camera.optics;
+        if (optics.geometric_dispersion || optics.spectral_transmission) {
+            auto swl = config.spectrum->reconstruct_wavelengths(spectrum_state, path_flags);
+            if (optics.geometric_dispersion) {
+                config.spectrum->collapse_to_hero(throughput, spectrum_state, swl, path_flags, 1.0f);
+            }
+            return std::move(swl.lambdas);
         }
     } else {
         throughput = SampledSpectrum::one(3u);
@@ -521,15 +524,12 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
     const auto &full_y = invocation.full_y;
     const auto &path_trace = invocation.path_trace;
     const auto &config = invocation.config;
-    const auto camera_projection = config.camera_projection;
-    const auto camera_depth_of_field = config.camera_depth_of_field;
-    const auto camera_aperture_blades = config.camera_aperture_blades;
-    const auto camera_aperture_rotation = config.camera_aperture_rotation;
+    const auto camera_depth_of_field = config.camera.depth_of_field;
     const auto path_trace_enabled = config.path_trace_enabled;
     const auto &safe_normalize = config.light_transport.safe_normalize;
     UInt sample_index = sample_first + sample_offset;
     const auto camera_dimensions = sample_camera_dimensions(
-        config.sampler.get(), kernel_parameters, full_x, full_y, sample_index);
+        config.camera, config.sampler.get(), kernel_parameters, full_x, full_y, sample_index);
     UInt cycles_y = camera_dimensions.cycles_y;
     UInt rng_hash = camera_dimensions.rng_hash;
     Float2 filter_sample = camera_dimensions.filter_sample;
@@ -560,17 +560,9 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
     UInt path_flags = initial_cycles_path_state.flag;
     const auto optical_wavelength = initialize_camera_spectrum(
         invocation, sample_index, rng_hash, throughput, spectrum_state, path_flags);
-    auto camera_ray = construct_camera_ray(filter_table,
-                                           kernel_parameters,
-                                           full_x,
-                                           full_y,
-                                           camera_dimensions,
-                                           camera_projection,
-                                           camera_depth_of_field,
-                                           camera_aperture_blades,
-                                           camera_aperture_rotation,
-                                           safe_normalize, config.camera_model,
-                                           config.piecewise_filter, optical_wavelength);
+    auto camera_ray = construct_camera_ray(
+        config.camera, filter_table, kernel_parameters, full_x, full_y, camera_dimensions,
+        sample_index, safe_normalize, optical_wavelength ? &*optical_wavelength : nullptr);
     Var<luisa::compute::Ray> ray = std::move(camera_ray.ray);
     Float ray_dP = camera_ray.differential_position;
     Float ray_dD = camera_ray.differential_direction;
@@ -637,7 +629,7 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
     // PATH_RAY_SINGLE_PASS_DONE is not an initial camera-path property.
     // Cycles sets it only when a surface actually passes the film alpha
     // threshold and writes the first single-value data passes.
-    if (camera_ray.weight) { throughput *= *camera_ray.weight; }
+    apply_camera_transmission(throughput, camera_ray.transmission);
     UInt cycles_path_visibility = initial_cycles_path_state.visibility;
     UInt cycles_rng_offset = initial_cycles_path_state.rng_offset;
     auto volume =
@@ -731,16 +723,13 @@ void reset_path_sample(PathSampleContext &sample,
     const auto &full_y = invocation.full_y;
     const auto &path_trace = invocation.path_trace;
     const auto &config = invocation.config;
-    const auto camera_projection = config.camera_projection;
-    const auto camera_depth_of_field = config.camera_depth_of_field;
-    const auto camera_aperture_blades = config.camera_aperture_blades;
-    const auto camera_aperture_rotation = config.camera_aperture_rotation;
+    const auto camera_depth_of_field = config.camera.depth_of_field;
     const auto path_trace_enabled = config.path_trace_enabled;
     const auto &safe_normalize = config.light_transport.safe_normalize;
 
     sample.sample_index = sample_first + sample_offset;
     const auto camera_dimensions = sample_camera_dimensions(
-        config.sampler.get(), kernel_parameters, full_x, full_y, sample.sample_index);
+        config.camera, config.sampler.get(), kernel_parameters, full_x, full_y, sample.sample_index);
     sample.cycles_y = camera_dimensions.cycles_y;
     sample.rng_hash = camera_dimensions.rng_hash;
     sample.filter_sample = camera_dimensions.filter_sample;
@@ -758,17 +747,9 @@ void reset_path_sample(PathSampleContext &sample,
     sample.path_flags = initial_cycles_path_state.flag;
     const auto optical_wavelength = initialize_camera_spectrum(
         invocation, sample.sample_index, sample.rng_hash, sample.throughput, sample.spectrum_state, sample.path_flags);
-    auto camera_ray = construct_camera_ray(filter_table,
-                                           kernel_parameters,
-                                           full_x,
-                                           full_y,
-                                           camera_dimensions,
-                                           camera_projection,
-                                           camera_depth_of_field,
-                                           camera_aperture_blades,
-                                           camera_aperture_rotation,
-                                           safe_normalize, config.camera_model,
-                                           config.piecewise_filter, optical_wavelength);
+    auto camera_ray = construct_camera_ray(
+        config.camera, filter_table, kernel_parameters, full_x, full_y, camera_dimensions,
+        sample.sample_index, safe_normalize, optical_wavelength ? &*optical_wavelength : nullptr);
     sample.ray = std::move(camera_ray.ray);
     sample.ray_dP = camera_ray.differential_position;
     sample.ray_dD = camera_ray.differential_direction;
@@ -841,7 +822,7 @@ void reset_path_sample(PathSampleContext &sample,
     sample.transmission_depth = 0u;
     sample.portal_depth = 0u;
     sample.path_depth = 0u;
-    if (camera_ray.weight) { sample.throughput *= *camera_ray.weight; }
+    apply_camera_transmission(sample.throughput, camera_ray.transmission);
     sample.cycles_path_visibility = initial_cycles_path_state.visibility;
     sample.cycles_rng_offset = initial_cycles_path_state.rng_offset;
     if (config.volume_state) {

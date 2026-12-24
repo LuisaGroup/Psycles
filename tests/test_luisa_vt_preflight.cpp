@@ -1037,7 +1037,7 @@ void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
       .camera_dy = to_luisa(cam_setup.dy),
       .camera_inv_aperture_ratio = 1.0f / camera.aperture_ratio};
   SessionKernelSignature signature{};
-  signature.camera_projection = CameraProjection::orthographic;
+  signature.camera.projection = CameraProjection::orthographic;
   signature.valid = true;
   SafeNormalizeCallable safe_normalize =
       [](Float3 value, Float3 fallback) noexcept -> Float3 {

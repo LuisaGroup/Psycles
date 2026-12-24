@@ -1,3 +1,4 @@
 psycles_engine_component(sensor
     bidirectional.cpp
-    camera.cpp)
+    camera.cpp
+    sensor.cpp)

@@ -1,4 +1,3 @@
-#include <psycles/render/samplers/address.h>
 #include <psycles/platform/device_execution.h>
 #include "preflight.h"
 
@@ -15,7 +14,6 @@
 #include "cache_profile.h"
 
 #include <psycles/compiler/svm/ir.h>
-#include <psycles/render/film/raster.h>
 #include <psycles/platform/cost_model.h>
 #include <psycles/render/shaders/nodes/noise.h>
 #include <psycles/render/shaders/context/shader.h>
@@ -408,12 +406,7 @@ using PreflightShader = luisa::compute::Shader2D<
     luisa::uint>;
 
 struct VtPreflightCacheKey {
-  CameraProjection projection{CameraProjection::perspective};
-  contract::CameraModelKind model{contract::CameraModelKind::standard};
-  bool piecewise_filter{};
-  bool depth_of_field{false};
-  std::uint32_t aperture_blades{};
-  float aperture_rotation{};
+  CameraProgram camera{};
   bool enable_cache{true};
   bool enable_fast_math{false};
   bool assume_no_packed_textures{false};
@@ -422,22 +415,7 @@ struct VtPreflightCacheKey {
   std::uint32_t ptex_max_anisotropy{8u};
   bool ptex_legacy_compact_derivatives{false};
 
-  [[nodiscard]] bool operator==(
-      const VtPreflightCacheKey &other) const noexcept {
-    return projection == other.projection && model == other.model &&
-           piecewise_filter == other.piecewise_filter &&
-           depth_of_field == other.depth_of_field &&
-           aperture_blades == other.aperture_blades &&
-           aperture_rotation == other.aperture_rotation &&
-           enable_cache == other.enable_cache &&
-           enable_fast_math == other.enable_fast_math &&
-           assume_no_packed_textures == other.assume_no_packed_textures &&
-           enable_driver_optimization == other.enable_driver_optimization &&
-           mip_mode == other.mip_mode &&
-           ptex_max_anisotropy == other.ptex_max_anisotropy &&
-           ptex_legacy_compact_derivatives ==
-               other.ptex_legacy_compact_derivatives;
-  }
+  [[nodiscard]] bool operator==(const VtPreflightCacheKey &) const noexcept = default;
 };
 
 struct VtPreflightCacheEntry {
@@ -510,23 +488,14 @@ struct VtPreflightCacheEntry {
     const auto py = min(gy * stride + half_s, height - 1u);
     const auto full_x = parameters.window_x + px;
     const auto full_y = parameters.window_y + py;
-    const auto cycles_y =
-        camera_sampling::cycles_pixel_y(full_y, parameters.full_height);
-    const auto rng_hash =
-        cycles_sampler::pixel_hash(full_x, cycles_y, parameters.seed);
-
-    const CameraDimensionSample cam_dim{
-        .cycles_y = cycles_y,
-        .rng_hash = rng_hash,
-        .filter_sample = make_float2(0.5f, 0.5f),
-        .lens_time_sample = make_float3(0.5f, 0.5f, 0.5f)};
-    // As with the centered pupil and filter above, the cache warm-up
-    // probes the design wavelength only. Render paths sample dispersion.
+    // A centered probe at the design wavelength uses the same bound
+    // camera and raster convention as initialization and path refill.
+    const UInt sample_index = 0u;
+    const auto cam_dim = sample_camera_dimensions(
+        key.camera, nullptr, parameters, full_x, full_y, sample_index);
+    const auto &rng_hash = cam_dim.rng_hash;
     const CameraRaySample cam_ray = construct_camera_ray(
-        filter_table, parameters, full_x, full_y, cam_dim,
-        key.projection, key.depth_of_field,
-        key.aperture_blades, key.aperture_rotation, safe_normalize, key.model,
-        key.piecewise_filter);
+        key.camera, filter_table, parameters, full_x, full_y, cam_dim, sample_index, safe_normalize);
 
     auto ray = cam_ray.ray;
     Float ray_dP = cam_ray.differential_position;
@@ -566,7 +535,7 @@ struct VtPreflightCacheEntry {
           return;
         }
         const PathCyclesSvmKernelGlobals bg_kg{
-            scene, parameters, key.projection, true, true,
+            scene, parameters, key.camera.projection, true, true,
             PathCyclesSvmShaderDomain::background,
             std::span<const std::uint8_t>{preflight_svm.bg_active_mask},
             false, nullptr, &bg_demand_weight};
@@ -614,7 +583,7 @@ struct VtPreflightCacheEntry {
           active = false;
         } $else {
           const PathCyclesSvmKernelGlobals surf_kg{
-              scene, parameters, key.projection, true, true,
+              scene, parameters, key.camera.projection, true, true,
               PathCyclesSvmShaderDomain::surface_only,
               std::span<const std::uint8_t>{preflight_svm.surface_active_mask},
               false, nullptr, &demand_weight, nullptr, is_camera_step};
@@ -809,12 +778,7 @@ PreflightOverlapHandle start_vt_preflight(
   pf_shader_option.enable_driver_optimization = false;
 
   const VtPreflightCacheKey key{
-      .projection = signature.camera_projection,
-      .model = signature.camera_model,
-      .piecewise_filter = signature.piecewise_filter,
-      .depth_of_field = signature.camera_depth_of_field,
-      .aperture_blades = signature.camera_aperture_blades,
-      .aperture_rotation = signature.camera_aperture_rotation,
+      .camera = signature.camera,
       .enable_cache = pf_shader_option.enable_cache,
       .enable_fast_math = pf_shader_option.enable_fast_math,
       .assume_no_packed_textures = pf_shader_option.assume_no_packed_textures,

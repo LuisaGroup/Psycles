@@ -1,10 +1,10 @@
-#pragma once
-
 #include "projection.h"
 
 #include <luisa/dsl/rtx/ray.h>
 #include <luisa/dsl/syntax.h>
 #include <optional>
+#include <stdexcept>
+#include <utility>
 #include <psycles/render/math/transform.h>
 #include <psycles/render/lenses/compound.h>
 #include <psycles/render/lenses/table.h>
@@ -28,7 +28,7 @@ struct CameraSample {
 };
 
 [[nodiscard]] inline CameraSample project(
-    LensTable calibration,const Var<RenderKernelParameters> &parameters,
+    LensTable calibration,const LensParameters &parameters,
     Float2 raster,Float2 aperture_sample,const std::optional<Float> &wavelength_nm) noexcept {
     const auto &table=calibration.data;
     const auto header=calibration.offset+lens::lens_header;
@@ -93,3 +93,39 @@ struct CameraSample {
     return {make_ray(o,d,0.f,select(0.f,parameters.camera_far,center.valid)),dP,dD,weight};
 }
 } // namespace psycles::luisa_backend::detail::optics
+
+namespace psycles::luisa_backend::detail {
+namespace {
+
+class CompoundProjection final : public LensPlugin {
+public:
+    [[nodiscard]] std::string_view name() const noexcept override { return "compound_lens"; }
+
+    [[nodiscard]] LensSupport support(const contract::CameraDesc &camera) const override {
+        const auto &lens = camera.model.compound_lens;
+        if (camera.projection != contract::CameraProjection::perspective ||
+            camera.model.kind != contract::CameraModelKind::compound_lens || !lens || !lens->valid()) {
+            throw std::invalid_argument{"A compound lens needs a calibrated perspective camera."};
+        }
+        return {.geometric_dispersion = !lens->dispersion.empty()};
+    }
+
+    [[nodiscard]] CameraRaySample project(const LensSample &sample) const noexcept override {
+        using namespace luisa::compute;
+        const auto raster = make_float2(cast<float>(sample.full_x) + sample.jitter_x,
+                                        cast<float>(sample.cycles_y) + sample.jitter_y);
+        std::optional<Float> wavelength;
+        if (sample.wavelengths_nm) wavelength.emplace(sample.wavelengths_nm->hero());
+        auto hit = optics::project(sample.calibration, sample.parameters, raster,
+                                   sample.lens_time_sample.yz(), wavelength);
+        return {std::move(hit.ray), hit.dP, hit.dD, std::move(hit.weight)};
+    }
+};
+
+} // namespace
+
+std::shared_ptr<const LensPlugin> make_compound_lens() {
+    return std::make_shared<CompoundProjection>();
+}
+
+} // namespace psycles::luisa_backend::detail

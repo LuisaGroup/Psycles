@@ -57,6 +57,9 @@ struct CameraDesc {
     std::optional<CameraSensor> sensor;
     Vec2f pixel_aspect{1.0f, 1.0f};
     CameraModelDesc model;
+    // An empty lens name selects the projection matching the calibration.
+    std::string sensor_plugin{"raster"};
+    std::string lens_plugin{};
 };
 
 } // namespace psycles::contract

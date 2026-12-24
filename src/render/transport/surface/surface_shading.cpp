@@ -133,7 +133,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                  .rng_hash = sample.rng_hash,
                  .rng_offset = sample.cycles_rng_offset,
                  .parameters = kernel_parameters,
-                 .camera_projection = config.camera_projection,
+                 .camera_projection = config.camera.projection,
                  .ambient_occlusion =
                      _options.traversal ? &ao_ctx : nullptr,
                  .cycles_shader_flags =
@@ -354,7 +354,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                             // Psycles cameras look down local -Z. Using the
                             // actual world-space hit also handles near clipping
                             // and the offset aperture of a thin lens.
-                            const Float depth = config.camera_projection == CameraProjection::panorama
+                            const Float depth = config.camera.projection == CameraProjection::panorama
                                 ? length(point.position - kernel_parameters.camera_transform[3u].xyz())
                                 : -cycles_transform::point(kernel_parameters.camera_inverse_transform,
                                                            point.position).z;

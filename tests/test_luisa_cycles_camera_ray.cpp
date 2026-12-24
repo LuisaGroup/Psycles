@@ -13,15 +13,118 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
 
 namespace {
 using namespace luisa::compute;
 using namespace psycles::luisa_backend::detail;
 using namespace psycles::test_support;
 
-bool run(const char *program, const char *backend) {
+namespace backend = psycles::luisa_backend;
+
+class TestSensor final : public backend::SensorPlugin {
+public:
+  std::string_view name() const noexcept override { return "test_gate"; }
+
+  CameraDimensionSample sample(const backend::SensorAddress &address,
+                               const backend::SamplerInstance *) const noexcept override {
+    return {address.full_height - 1u - address.full_y, address.seed + address.full_x,
+            make_float2(.125f, .25f), make_float3(.5f, .625f, .75f)};
+  }
+
+  backend::SensorJitter filter(const BufferFloat &, const Float2 &sample,
+                               bool piecewise) const noexcept override {
+    return {sample.x, piecewise ? Float{sample.y * 2.f} : Float{sample.y}};
+  }
+};
+
+class TestLens final : public backend::LensPlugin {
+public:
+  std::string_view name() const noexcept override { return "test_coating"; }
+
+  backend::LensSupport support(const psycles::contract::CameraDesc &) const override {
+    return {.spectral_transmission = true, .specialization = 17u};
+  }
+
+  CameraRaySample project(const backend::LensSample &sample) const noexcept override {
+    // The absolute sample index and the pixel key must reach optics even
+    // when the logical sample did not originate at dispatch index zero.
+    auto origin = make_float3(cast<float>(sample.rng_hash), cast<float>(sample.sample_index),
+                              cast<float>(sample.cycles_y));
+    auto ray = make_ray(origin, make_float3(0.f, 0.f, 1.f), 0.f, 1.f);
+    if (!sample.wavelengths_nm) return {std::move(ray), sample.jitter_x, sample.jitter_y};
+    return {std::move(ray), sample.jitter_x, sample.jitter_y,
+            *sample.wavelengths_nm * (1.f / 1024.f)};
+  }
+};
+
+bool check_camera_plugins(Device &device, Stream &stream, const SafeNormalizeCallable &safe,
+                          const Buffer<float> &table) {
+  using backend::SampledSpectrum;
+  auto &lenses = backend::LensRegistry::instance();
+  auto &sensors = backend::SensorRegistry::instance();
+  psycles::contract::CameraDesc desc;
+  desc.sensor_plugin = "test_gate";
+  desc.lens_plugin = "test_coating";
+  try {
+    static_cast<void>(bind_camera(desc, true));
+    return false;
+  } catch (const std::invalid_argument &) {}
+  sensors.register_plugin(std::make_shared<TestSensor>());
+  try {
+    static_cast<void>(bind_camera(desc, true));
+    return false;
+  } catch (const std::invalid_argument &) {}
+  lenses.register_plugin(std::make_shared<TestLens>());
+  const auto camera = bind_camera(desc, true);
+  if (camera.optics.geometric_dispersion || !camera.optics.spectral_transmission ||
+      camera.optics.specialization != 17u || !(camera == bind_camera(desc, true))) return false;
+  lenses.register_plugin(std::make_shared<TestLens>());
+  if (camera == bind_camera(desc, true)) return false;
+
+  Kernel1D<RenderKernelParameters, Buffer<float>, Buffer<luisa::float4>> kernel =
+      [camera, safe](Var<RenderKernelParameters> p, BufferFloat data, BufferFloat4 dst) {
+    const UInt index = 117u + dispatch_id().x;
+    const UInt x = p.window_x + dispatch_id().x;
+    const UInt y = p.window_y;
+    const auto draw = sample_camera_dimensions(camera, nullptr, p, x, y, index);
+    const auto nm = SampledSpectrum::from_vec4(make_float4(400.f, 500.f, 600.f, 700.f));
+    auto coated = construct_camera_ray(camera, data, p, x, y, draw, index, safe, &nm);
+    auto reference = construct_camera_ray(camera, data, p, x, y, draw, index, safe);
+    auto beta = SampledSpectrum::constant(4u, 2.f);
+    apply_camera_transmission(beta, reference.transmission);
+    apply_camera_transmission(beta, coated.transmission);
+    dst.write(3u * dispatch_id().x, make_float4(coated.ray->origin(), coated.differential_position));
+    dst.write(3u * dispatch_id().x + 1u, beta.vec4());
+    apply_camera_transmission(beta, backend::CameraTransmission{Float{0.5f}});
+    dst.write(3u * dispatch_id().x + 2u,
+              make_float4(beta.vec4().xyz(), coated.differential_direction));
+  };
+  RenderKernelParameters p{};
+  p.window_x = 4u;
+  p.window_y = 3u;
+  p.full_height = 21u;
+  p.seed = 53u;
+  auto shader = device.compile(kernel);
+  auto buffer = device.create_buffer<luisa::float4>(6u);
+  std::array<luisa::float4, 6u> out{};
+  stream << shader(p, table, buffer).dispatch(2u) << buffer.copy_to(out.data()) << synchronize();
+  for (unsigned i = 0u; i < 2u; ++i) {
+    const auto &a = out[3u*i];
+    if (a.x != 57.f + i || a.y != 117.f + i || a.z != 17.f || a.w != .125f) return false;
+    for (unsigned lane = 0u; lane < 4u; ++lane) {
+      const auto v = (400.f + 100.f * lane) / 1024.f;
+      if (out[3u*i+1u][lane] != 2.f * v ||
+          out[3u*i+2u][lane] != (lane == 3u ? .5f : v)) return false;
+    }
+  }
+  std::cout << "Sensor and lens registration, absolute addresses and transmission passed\\n";
+  return true;
+}
+
+bool run(const char *program, const char *backend_name) {
   Context context{program};
-  auto device = context.create_device(backend);
+  auto device = context.create_device(backend_name);
   auto stream = device.create_stream();
   auto output = device.create_buffer<luisa::float4>(5u);
   auto scene = std::make_shared<LuisaSceneData>();
@@ -41,6 +144,7 @@ bool run(const char *program, const char *backend) {
     $if(dot(v, v) > 1.0e-20f) { result = normalize(v); };
     return result;
   };
+  if (!check_camera_plugins(device, stream, safe, filter_buffer)) return false;
   std::ifstream oracle{PSYCLES_CAMERA_RAY_ORACLE};
   if (!oracle) { return false; }
   bool passed = true;
@@ -68,10 +172,14 @@ bool run(const char *program, const char *backend) {
       CameraDimensionSample sample{
           y, UInt{0u}, raster - floor(raster),
           make_float3(0.5f, camera_lens_sample.x, camera_lens_sample.y)};
+      CameraProgram camera{};
+      camera.projection = c.orthographic ? CameraProjection::orthographic : CameraProjection::perspective;
+      camera.depth_of_field = c.aperture > 0.0f;
+      camera.aperture_blades = c.blades;
+      camera.aperture_rotation = c.rotation;
       const auto ray = construct_camera_ray(
-          filter_table, parameters, x, parameters.full_height - 1u - y, sample,
-          c.orthographic ? CameraProjection::orthographic : CameraProjection::perspective,
-          c.aperture > 0.0f, c.blades, c.rotation, safe);
+          camera, filter_table, parameters, x, parameters.full_height - 1u - y,
+          sample, UInt{0u}, safe);
       out.write(0u, make_float4(ray.ray->origin(), ray.differential_position));
       out.write(1u, make_float4(ray.ray->direction(), ray.differential_direction));
       out.write(2u, make_float4(ray.ray->t_min(), ray.ray->t_max(), 0.5f, 0.0f));
@@ -165,9 +273,16 @@ bool run(const char *program, const char *backend) {
       const UInt y = cast<unsigned>(floor(raster.y)) + select(0u, 1u, i == 2u);
       CameraDimensionSample draw{y, UInt{0u}, raster - floor(raster),
                                  make_float3(0.31f, 0.84f, 0.41f)};
+      psycles::contract::CameraDesc desc{};
+      desc.model.kind = CameraModelKind::classic_3de;
+      desc.model.classic_3de.distortion = 0.047f;
+      desc.aperture_radius = dof ? .05f : 0.f;
+      desc.focal_distance = 3.f;
+      desc.aperture_blades = 6u;
+      desc.aperture_rotation = .12f;
       const auto ray = construct_camera_ray(
-          table, parameters, x, parameters.full_height - 1u - y, draw,
-          CameraProjection::perspective, dof, 6u, 0.12f, safe, CameraModelKind::classic_3de);
+          bind_camera(desc, false), table, parameters, x, parameters.full_height - 1u - y,
+          draw, UInt{0u}, safe);
       out.write(2u * i, make_float4(ray.ray->origin(), ray.differential_position));
       out.write(2u * i + 1u, make_float4(ray.ray->direction(), ray.differential_direction));
     };

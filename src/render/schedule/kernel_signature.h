@@ -1,6 +1,7 @@
 #pragma once
 
 #include <psycles/scene/render.h>
+#include "../sensors/program.h"
 #include "../transport/caustics/plugin.h"
 
 #include <cstdint>
@@ -8,15 +9,9 @@
 namespace psycles::luisa_backend::detail {
 
 struct SessionKernelSignature {
-    contract::CameraProjection camera_projection{contract::CameraProjection::perspective};
-    contract::CameraModelKind camera_model{contract::CameraModelKind::standard};
-    bool camera_dispersion{};
-    bool piecewise_filter{};
+    CameraProgram camera{};
     bool project_secondary_footprint{};
     bool medium_emission_requires_bounce{};
-    bool camera_depth_of_field{false};
-    std::uint32_t camera_aperture_blades{};
-    float camera_aperture_rotation{};
     bool camera_may_be_inside_volume{false};
     bool next_event_estimation{false};
     bool use_light_tree{false};
