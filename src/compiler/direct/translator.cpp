@@ -4,8 +4,8 @@
 
 #include <psycles/luisa/cycles_svm_translator.h>
 
-#include "svm_translator/cycles_svm_op_dispatch.h"
-#include "svm_translator/cycles_svm_translator_internal.h"
+#include "../lowering/op_dispatch.h"
+#include "translator_internal.h"
 
 #include <algorithm>
 #include <optional>

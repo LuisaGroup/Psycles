@@ -1,4 +1,4 @@
-#include "cycles_svm_translator_internal.h"
+#include "translator_internal.h"
 
 #include <algorithm>
 #include <array>

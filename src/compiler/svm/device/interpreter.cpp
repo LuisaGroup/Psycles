@@ -4,9 +4,9 @@
 
 #include <psycles/luisa/cycles_svm.h>
 
-#include "cycles_svm_internal.h"
-#include "cycles_svm_volume.h"
-#include "svm_translator/cycles_svm_op_dispatch.h"
+#include "../../../luisa/cycles_svm_internal.h"
+#include "../../../luisa/cycles_svm_volume.h"
+#include "../../lowering/op_dispatch.h"
 
 #include <optional>
 

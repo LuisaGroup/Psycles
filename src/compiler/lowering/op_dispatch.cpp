@@ -1,6 +1,6 @@
-#include "cycles_svm_op_dispatch.h"
+#include "op_dispatch.h"
 
-#include "../cycles_svm_volume.h"
+#include "../../luisa/cycles_svm_volume.h"
 
 #include <luisa/dsl/syntax.h>
 

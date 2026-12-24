@@ -18,7 +18,7 @@ Psycles lowers every Cycles shader domain — **surface, background, light emiss
 ## 2. DirectJit Cycles SVM & Pluggable Core Zero-Overhead Design
 
 1. **Dual-Mode SVM Translation (`DirectJitTranslator` vs `BytecodeVmTranslator`):**
-   - `DirectJitTranslator` specializes each distinct shader group directly into structured Luisa DSL control flow rather than running a dynamic bytecode PC loop at runtime (`src/luisa/cycles_svm_translator.cpp`).
+   - `DirectJitTranslator` specializes each distinct shader group directly into structured Luisa DSL control flow rather than running a dynamic bytecode PC loop at runtime (`src/compiler/direct/translator.cpp`).
    - Domains/buckets within the configured shader/weight budgets compile through `DirectJitTranslator`, while larger unpartitioned tables fall back to `BytecodeVmTranslator`.
 2. **Virtual SSA Stack Slots (`Stack::direct_jit`):**
    - DirectJit replaces `Local<float>` arrays with per-case virtual SSA scalar slots and lazy mutable variables (`src/luisa/cycles_svm_stack.cpp`) only inside conditional scopes, eliminating function-wide stack `alloca`s and cross-shader PHI merges.

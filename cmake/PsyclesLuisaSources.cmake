@@ -40,12 +40,12 @@ set(PSYCLES_FRONTEND_USD_SOURCES
     src/bridge/usd/import/usda_parser.cpp)
 
 set(PSYCLES_DEVICE_SVM_SOURCES
-    src/luisa/cycles_svm.cpp
-    src/luisa/cycles_svm_translator.cpp
-    src/luisa/svm_translator/cycles_svm_op_dispatch.cpp
-    src/luisa/svm_translator/cycles_svm_shadow_dce.cpp
-    src/luisa/svm_translator/cycles_svm_structural_dedup.cpp
-    src/luisa/svm_translator/cycles_svm_jit_analysis.cpp
+    src/compiler/svm/device/interpreter.cpp
+    src/compiler/direct/translator.cpp
+    src/compiler/lowering/op_dispatch.cpp
+    src/compiler/direct/shadow_dce.cpp
+    src/compiler/direct/structural_dedup.cpp
+    src/compiler/direct/jit_analysis.cpp
     src/luisa/cycles_svm_ashikhmin_shirley.cpp
     src/luisa/cycles_svm_bsdf.cpp
     src/luisa/cycles_svm_surface_shader.cpp

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../cycles_svm_internal.h"
+#include "../../luisa/cycles_svm_internal.h"
 
 #include <cstdint>
 
