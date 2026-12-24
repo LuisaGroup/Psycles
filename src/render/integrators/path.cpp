@@ -1,7 +1,7 @@
 #include <psycles/luisa/integrator.h>
 
-#include "../path_kernel_builder.h"
-#include "../scheduler/scheduler_tiling.h"
+#include "../../luisa/path_kernel_builder.h"
+#include "../../luisa/scheduler/scheduler_tiling.h"
 
 #include <utility>
 

@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../../render/transport/bidir_common.h"
+#include "../transport/bidir_common.h"
 
-#include "../../render/math/fast_u32_div.h"
+#include "../math/fast_u32_div.h"
 
 namespace psycles::luisa_backend::detail::restir_pt {
 

@@ -1,12 +1,12 @@
 #pragma once
 
-#include "../../render/transport/bidir_light.h"
-#include "../../render/transport/bidir_surface.h"
+#include "../transport/bidir_light.h"
+#include "../transport/bidir_surface.h"
 #include "gdpt_bsdf.h"
 #include "gdpt_subsurface.h"
 #include "gdpt_types.h"
 
-#include "../../render/world/geometry/curve_ribbon_component.h"
+#include "../world/geometry/curve_ribbon_component.h"
 
 namespace psycles::luisa_backend::detail::gdpt {
 

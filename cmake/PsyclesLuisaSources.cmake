@@ -183,18 +183,18 @@ set(PSYCLES_ENGINE_SAMPLER_SOURCES
     src/render/samplers/independent.cpp)
 
 set(PSYCLES_ENGINE_INTEGRATOR_SOURCES
-    src/luisa/integrator/integrator_registry.cpp
-    src/luisa/integrator/cycles_path_integrator.cpp
-    src/luisa/integrator/direct_lighting_integrator.cpp
-    src/luisa/integrator/debug_preview_integrator.cpp
-    src/luisa/integrator/bdpt_integrator.cpp
-    src/luisa/integrator/pssmlt_integrator.cpp
-    src/luisa/integrator/mmlt_integrator.cpp
-    src/luisa/integrator/veach_mlt_integrator.cpp
-    src/luisa/integrator/gdpt_poisson.cpp
-    src/luisa/integrator/gdpt_integrator.cpp
-    src/luisa/integrator/restir_pt_integrator.cpp
-    src/luisa/integrator/nrc_integrator.cpp)
+    src/render/integrators/registry.cpp
+    src/render/integrators/path.cpp
+    src/render/integrators/direct_lighting.cpp
+    src/render/integrators/debug_preview.cpp
+    src/render/integrators/bdpt.cpp
+    src/render/integrators/pssmlt.cpp
+    src/render/integrators/mmlt.cpp
+    src/render/integrators/veach_mlt.cpp
+    src/render/integrators/gdpt_poisson.cpp
+    src/render/integrators/gdpt.cpp
+    src/render/integrators/restir_pt.cpp
+    src/render/integrators/nrc.cpp)
 
 set(PSYCLES_ENGINE_TRANSPORT_SOURCES
     src/render/transport/bidir_common.cpp

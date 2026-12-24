@@ -1,14 +1,14 @@
-#include "../../render/transport/nrc/pass.h"
-#include "../../render/transport/nrc/budget.h"
-#include "../../render/transport/nrc/prefix.h"
-#include "../scheduler/subpath_program.h"
-#include "../path_kernel_coro_transitions.h"
+#include "../transport/nrc/pass.h"
+#include "../transport/nrc/budget.h"
+#include "../transport/nrc/prefix.h"
+#include "../../luisa/scheduler/subpath_program.h"
+#include "../../luisa/path_kernel_coro_transitions.h"
 
-#include "../../render/transport/bidir_light.h"
-#include "../../render/transport/bidir_surface.h"
-#include "../path_kernel_builder.h"
-#include "../path_kernel_executor.h"
-#include "../../render/lights/light_tree.h"
+#include "../transport/bidir_light.h"
+#include "../transport/bidir_surface.h"
+#include "../../luisa/path_kernel_builder.h"
+#include "../../luisa/path_kernel_executor.h"
+#include "../lights/light_tree.h"
 
 #include <psycles/luisa/device_execution.h>
 #include <psycles/luisa/integrator.h>

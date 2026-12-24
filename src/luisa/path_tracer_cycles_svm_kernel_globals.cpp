@@ -1,5 +1,5 @@
 #include "detail/indexed_quad_access.h"
-#include "detail/gradient_cloud.h"
+#include "../render/integrators/gradient_cloud.h"
 #include "detail/packed_geometry_access.h"
 #include "path_tracer_cycles_svm_kernel_globals.h"
 #include <psycles/luisa/device_execution.h>
