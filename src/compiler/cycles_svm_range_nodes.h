@@ -1,6 +1,6 @@
 #pragma once
 
-#include "cycles_svm_graph.h"
+#include "graph/graph.h"
 
 namespace psycles::compiler::cycles_svm {
 [[nodiscard]] std::unique_ptr<GraphNode>

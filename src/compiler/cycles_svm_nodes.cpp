@@ -6,7 +6,7 @@
 #include "cycles_svm_camera_nodes.h"
 #include "cycles_svm_closure_nodes.h"
 #include "cycles_svm_compiler_internal.h"
-#include "cycles_svm_constant_fold.h"
+#include "graph/constant_fold.h"
 #include "cycles_svm_convert_nodes.h"
 #include "cycles_svm_fresnel_nodes.h"
 #include "cycles_svm_geometry_nodes.h"

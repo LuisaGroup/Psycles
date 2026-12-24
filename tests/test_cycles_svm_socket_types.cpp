@@ -1,5 +1,5 @@
 #include "cycles_svm_imported_word_fixture.h"
-#include "cycles_svm_graph.h"
+#include "../src/compiler/graph/graph.h"
 
 namespace {
 void check_conversion_identity() {

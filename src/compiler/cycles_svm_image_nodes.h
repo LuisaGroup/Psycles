@@ -1,6 +1,6 @@
 #pragma once
 
-#include "cycles_svm_graph.h"
+#include "graph/graph.h"
 
 #include <memory>
 #include <string_view>

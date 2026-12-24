@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include "cycles_svm_graph.h"
+#include "graph.h"
 
 namespace psycles::compiler::cycles_svm {
 

@@ -6,7 +6,7 @@
 #include "cycles_svm_closure_options.h"
 
 #include "cycles_svm_compiler_internal.h"
-#include "cycles_svm_constant_fold.h"
+#include "graph/constant_fold.h"
 
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/compiler/cycles_svm_hair.h>

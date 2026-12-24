@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "cycles_svm_constant_fold.h"
+#include "constant_fold.h"
 
 #include <algorithm>
 #include <cfloat>

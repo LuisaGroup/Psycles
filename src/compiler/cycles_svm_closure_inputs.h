@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #pragma once
 
-#include "cycles_svm_graph.h"
+#include "graph/graph.h"
 #include <psycles/compiler/core_nodes.h>
 
 #include <algorithm>

@@ -4,7 +4,7 @@
 #include "cycles_svm_test_compile.h"
 
 #include "cycles_svm_compiler_internal.h"
-#include "cycles_svm_graph.h"
+#include "../src/compiler/graph/graph.h"
 
 #include <array>
 #include <cstdint>

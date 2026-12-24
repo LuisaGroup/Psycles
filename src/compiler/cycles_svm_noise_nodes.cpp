@@ -5,7 +5,7 @@
 #include "cycles_svm_noise_nodes.h"
 
 #include "cycles_svm_compiler_internal.h"
-#include "cycles_svm_constant_fold.h"
+#include "graph/constant_fold.h"
 #include "cycles_svm_host_hash.h"
 #include "cycles_svm_mapping_nodes.h"
 

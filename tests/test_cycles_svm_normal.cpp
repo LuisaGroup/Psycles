@@ -1,7 +1,7 @@
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/compiler/cycles_svm_compiler.h>
 
-#include "cycles_svm_graph.h"
+#include "../src/compiler/graph/graph.h"
 
 #include <algorithm>
 #include <array>

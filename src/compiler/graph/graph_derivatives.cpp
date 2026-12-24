@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "cycles_svm_graph.h"
+#include "graph.h"
 #include <psycles/compiler/ocio_node.h>
 
 #include <psycles/compiler/core_nodes.h>
