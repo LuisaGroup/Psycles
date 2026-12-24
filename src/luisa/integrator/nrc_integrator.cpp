@@ -1,4 +1,7 @@
 #include "../passes/nrc/nrc_pass.h"
+#include "../passes/nrc/nrc_prefix.h"
+#include "../scheduler/subpath_program.h"
+#include "../path_kernel_coro_transitions.h"
 
 #include "../transport/bidir_light.h"
 #include "../transport/bidir_surface.h"
@@ -16,8 +19,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <type_traits>
 #include <utility>
-#include <vector>
 
 namespace psycles::luisa_backend::detail {
 namespace {
@@ -101,10 +104,13 @@ public:
         _camera_projection{config.camera_projection},
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _int_cfg{std::move(int_cfg)},
-        _light_meta{build_bidir_light_meta(*config.scene)},
-        _pass{_scene->device, _light_meta, _int_cfg.nrc_hash_table_log2,
-              _int_cfg.nrc_mode, _enable_cache} {
-    compile_kernels();
+        _light_meta{build_bidir_light_meta(*config.scene)} {
+    prepare_resident_subpath(config, exec_cfg);
+    if ((_int_cfg.nrc_mode & 0xffu) != 2u) {
+      _pass = std::make_unique<NrcPass>(_scene->device, _light_meta,
+          _int_cfg.nrc_hash_table_log2, _int_cfg.nrc_mode, _enable_cache);
+    }
+    compile_kernels(exec_cfg);
   }
 
   void render(Stream &stream,
@@ -142,11 +148,13 @@ public:
 
     ensure_dummy_buffers(stream);
 
-    const auto storage = enable_profile
-                             ? _pass.plan(pixel_count, num_train_rays, batch_size)
+    const auto storage = enable_profile && _pass
+                             ? _pass->plan(pixel_count, num_train_rays, batch_size)
                              : NrcStoragePlan{};
-    _pass.prepare(stream, pixel_count, num_train_rays, batch_size,
-                  is_first_batch && !persist_weights, dispatch.parameters.seed);
+    if (_pass) {
+      _pass->prepare(stream, pixel_count, num_train_rays, batch_size,
+                     is_first_batch && !persist_weights, dispatch.parameters.seed);
+    }
 
     if (is_first_batch) {
       ++_frame_counter;
@@ -197,19 +205,19 @@ public:
       // -------------------------------------------------------------------
       // Phase 1: Trace training suffix paths & train HashGrid + MLP online
       // -------------------------------------------------------------------
-      if (nrc_mode != 2u) {
+      if (_pass) {
         // On cold start, split warmup across fresh training
         // ray traces so the network never overfits to a single noisy MC batch
         // and self-training bootstraps multi-bounce GI before pass 0 renders.
-        const auto schedule = nrc_training_schedule(_pass.ready(), warmup_steps, steps_per_pass);
+        const auto schedule = nrc_training_schedule(_pass->ready(), warmup_steps, steps_per_pass);
         const auto prepare_round = [&](std::uint32_t round_i) {
           const std::uint32_t round_seed =
               host_pcg_hash32(pass_seed ^ (round_i * 0x517cc1b7u));
 
           const double t0 = enable_profile ? stamp() : 0.0;
           stream << (*_trace_train_k)(
-                        _pass.records.train_chains, _pass.records.chain_metas,
-                        _pass.records.tail_queries, _pass.records.sample_counter,
+                        _pass->records.train_chains, _pass->records.chain_metas,
+                        _pass->records.tail_queries, _pass->records.sample_counter,
                         filter_view, has_filter ? 1u : 0u,
                         dispatch.parameters, cam_params,
                         num_train_rays, max_bounces, train_suffix_bounces,
@@ -218,14 +226,14 @@ public:
           const double t1 = enable_profile ? stamp() : 0.0;
           if (enable_profile) prof_trace_train_ms += t1 - t0;
 
-          _pass.finalize_targets(stream, num_train_rays, self_training);
+          _pass->finalize_targets(stream, num_train_rays, self_training);
           const double t2 = enable_profile ? stamp() : 0.0;
           if (enable_profile) prof_finalize_ms += t2 - t1;
           return round_seed;
         };
         schedule.record(prepare_round, [&](std::uint32_t round_seed) {
           ++prof_train_steps_total;
-          _pass.train_step(stream, round_seed, batch_size, lr, ema_decay,
+          _pass->train_step(stream, round_seed, batch_size, lr, ema_decay,
                            enable_profile, stamp, prof_train_fwdbwd_ms,
                            prof_train_mlp_adam_ms, prof_train_hash_adam_ms);
         });
@@ -235,26 +243,35 @@ public:
       // Phase 2: Trace render paths (with area-spread early termination)
       // -------------------------------------------------------------------
       const double tr0 = enable_profile ? stamp() : 0.0;
-      const std::uint32_t cache_ready = _pass.ready() ? 1u : 0u;
-      stream << (*_trace_render_k)(
-                    _pass.records.render_queries, _pass.records.pass_rad,
-                    _pass.records.pass_normal, _pass.records.pass_albedo,
-                    filter_view, has_filter ? 1u : 0u,
-                    dispatch.parameters, cam_params,
-                    pixel_count, max_bounces, pass_seed, pass_id,
-                    area_spread_c, nrc_mode, cache_ready, write_aux,
-                    tri_area_pdf, light_sel_pdf)
-                    .dispatch(pixel_count);
+      if (_pass) {
+        const auto &records = _pass->records;
+        _cached.dispatch(stream, pixel_count,
+                         records.render_queries, records.pass_rad,
+                         records.pass_normal, records.pass_albedo,
+                         filter_view, has_filter ? 1u : 0u,
+                         dispatch.parameters, cam_params,
+                         pixel_count, max_bounces, pass_seed, pass_id,
+                         area_spread_c, nrc_mode, _pass->ready() ? 1u : 0u, write_aux,
+                         tri_area_pdf, light_sel_pdf);
+      } else {
+        _direct.dispatch(stream, pixel_count, dispatch.sample_count, dispatch.combined,
+                         normal_view, albedo_view, filter_view, has_filter ? 1u : 0u,
+                         dispatch.parameters, cam_params,
+                         pixel_count, max_bounces, pass_seed, pass_id,
+                         area_spread_c, nrc_mode, 0u, write_aux,
+                         tri_area_pdf, light_sel_pdf);
+      }
       const double tr1 = enable_profile ? stamp() : 0.0;
       if (enable_profile) prof_trace_render_ms += tr1 - tr0;
 
       // -------------------------------------------------------------------
       // Phase 3: Evaluate EMA HashGrid + MLP cache queries & accumulate film
       // -------------------------------------------------------------------
-      _pass.evaluate(stream, dispatch.combined, normal_view, albedo_view,
-                     dispatch.sample_count, pixel_count, write_aux);
-      const double tr2 = enable_profile ? stamp() : 0.0;
-      if (enable_profile) prof_eval_queries_ms += tr2 - tr1;
+      if (_pass) {
+        _pass->evaluate(stream, dispatch.combined, normal_view, albedo_view,
+                        dispatch.sample_count, pixel_count, write_aux);
+        if (enable_profile) prof_eval_queries_ms += stamp() - tr1;
+      }
     }
 
     if (enable_profile) {
@@ -264,12 +281,14 @@ public:
       std::printf(
           "PSYCLES_NRC_PROFILE_JSON: {\"coop_vec\":%s,\"spp\":%u,\"pixels\":%u,\"train_rays\":%u,"
           "\"train_steps\":%u,\"batch_size\":%u,"
+          "\"frame_capacity\":%u,\"frame_bytes\":%u,"
           "\"pass_retained_bytes\":%llu,\"pass_peak_bytes\":%llu,"
           "\"trace_train_ms\":%.3f,\"finalize_train_ms\":%.3f,"
           "\"train_fwdbwd_ms\":%.3f,\"train_mlp_adam_ms\":%.3f,\"train_hash_adam_ms\":%.3f,"
           "\"trace_render_ms\":%.3f,\"eval_queries_ms\":%.3f,\"total_ms\":%.3f}\n",
-          _pass.uses_cooperative_vectors() ? "true" : "false",
-          total_samples, pixel_count, num_train_rays, prof_train_steps_total, batch_size,
+          _pass && _pass->uses_cooperative_vectors() ? "true" : "false",
+          total_samples, pixel_count, _pass ? num_train_rays : 0u, prof_train_steps_total,
+          _pass ? batch_size : 0u, _direct.capacity(), _direct.frame_bytes(),
           static_cast<unsigned long long>(storage.retained),
           static_cast<unsigned long long>(storage.peak()),
           prof_trace_train_ms, prof_finalize_ms, prof_train_fwdbwd_ms,
@@ -285,28 +304,21 @@ private:
 
     if (!_dummy_filter) {
       _dummy_filter = dev.create_buffer<float>(sampling::pixel_filter_table_size);
-      std::vector<float> zeros(sampling::pixel_filter_table_size, 0.0f);
+      static constexpr sampling::PixelFilterTable zeros{};
       stream << _dummy_filter.copy_from(zeros.data());
     }
     if (!_dummy_aux) {
       _dummy_aux = dev.create_buffer<luisa::float4>(1u);
-      const luisa::float4 z = luisa::make_float4(0.0f);
+      static const auto z = luisa::make_float4(0.0f);
       stream << _dummy_aux.copy_from(&z);
     }
   }
 
-  void compile_kernels() {
+  void compile_training(const ShaderOption &option) {
     auto &dev = _scene->device;
     const auto scene = _scene;
     const auto light_meta = _light_meta;
     const auto proj = _camera_projection;
-    const auto make_opt = [&](const char *name) {
-      ShaderOption opt{};
-      opt.enable_fast_math = true;
-      opt.enable_cache = _enable_cache;
-      opt.name = name;
-      return opt;
-    };
 
     // -----------------------------------------------------------------------
     // Path Kernel A: nrc_trace_train_paths (Stratified training suffix chains)
@@ -583,15 +595,14 @@ private:
       };
       k.function()->set_name("nrc_trace_train_paths");
       _trace_train_k = std::make_unique<TraceTrainShader>(
-          dev.compile(k, make_opt("nrc_trace_train_paths")));
+          dev.compile(k, option));
     }
+  }
 
-    // -----------------------------------------------------------------------
-    // Path Kernel B: nrc_trace_render_paths (Area-spread NRC termination)
-    // -----------------------------------------------------------------------
-    {
-      Kernel1D k = [scene, light_meta, proj](
-          BufferVar<NrcQueryRecordGpu> queries,
+  template<typename Destination>
+  auto record_prefix(PathCoroutineCutPolicy cuts) const {
+    return [scene = _scene, light_meta = _light_meta, proj = _camera_projection, cuts](
+          BufferVar<typename Destination::Slot> target,
           BufferVar<luisa::float4> pass_rad,
           BufferVar<luisa::float4> pass_normal,
           BufferVar<luisa::float4> pass_albedo,
@@ -633,19 +644,15 @@ private:
         const Float2 sub_u = nrc_sample_filter_uv(filter_table, has_filter, u_aa);
         const auto cr = bidir_camera_generate_ray(cam, px, py, sub_u);
 
-        Var<NrcQueryRecordGpu> query = nrc_make_empty_query();
+        Destination destination;
         Float3 L = make_float3(0.0f);
         Float bg_alpha = 0.0f;
         Float4 aux_n = make_float4(0.0f);
         Float4 aux_a = make_float4(0.0f);
 
         $if(!cr.valid) {
-          queries.write(pid, query);
-          pass_rad.write(pid, make_float4(0.0f, 0.0f, 0.0f, 1.0f));
-          $if(write_aux != 0u) {
-            pass_normal.write(pid, aux_n);
-            pass_albedo.write(pid, aux_a);
-          };
+          destination.finish(target, pass_rad, pass_normal, pass_albedo, pid,
+                             make_float4(0.0f, 0.0f, 0.0f, 1.0f), aux_n, aux_a, write_aux);
           $return();
         };
 
@@ -659,12 +666,9 @@ private:
         Float prev_bsdf_pdf = 0.0f;
         Bool prev_was_delta = true;
 
-        Float primary_area = 0.0f;
-        Float spread_lin = 0.0f;
-        Bool seen_rough = false;
-
         UInt bounce = 0u;
         $while(bounce <= max_bounces) {
+          suspend_before_closest_intersection(cuts, false, Bool{false});
           const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
           const auto hit = bidir_trace_closest(scene, ray, prev_inst, prev_prim);
           const Bool hit_miss = hit->miss();
@@ -719,7 +723,8 @@ private:
                   Bool backfacing) noexcept {
                 const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
                 const Float3 wi = -ray_d;
-                const auto feat = nrc_extract_surface_features(pool);
+                const auto feat = nrc_extract_surface_features<
+                    std::is_same_v<Destination, CachedPrefix>>(pool);
 
                 $if((bounce == 0u) & (write_aux != 0u)) {
                   aux_n = make_float4(dg.ns, 1.0f);
@@ -739,33 +744,11 @@ private:
                 };
 
                 $if(feat.has_bsdf & (bounce < max_bounces)) {
-                  // Update Muller et al. 2021 Eq. 3 path area-spread heuristic.
-                  const Float cos_i = max(abs(dot(dg.ns, wi)), 0.05f);
-                  $if(bounce == 0u) {
-                    primary_area = (hit_t * hit_t) / (4.0f * kPi * cos_i);
-                  }
-                  $elif(!prev_was_delta) {
-                    spread_lin += sqrt((hit_t * hit_t) / (max(prev_bsdf_pdf, 1.0e-4f) * cos_i));
-                  };
-
-                  // Check whether to terminate this path into the Neural Radiance Cache.
-                  const Bool spread_triggered =
-                      seen_rough & ((spread_lin * spread_lin) > (area_spread_c * primary_area));
-                  const auto branch = [](Bool condition, auto yes, auto no) noexcept {
-                    $if(condition) { yes(); }
-                    $else { no(); };
-                  };
-                  const auto cache = [&] {
-                    query = nrc_pack_query(dg.p, wi, dg.ns, feat.roughness,
-                                           feat.diffuse_albedo, feat.specular_albedo,
-                                           sanitize_radiance(beta));
-                  };
                   const auto nee = [&] {
                     const Float3 L_nee = nrc_eval_nee(
                         scene, light_meta, surf_ctx, sd, pool,
                         dg.p, dg.ng, hit.inst, hit.prim, next_f(), next_f2());
                     L += sanitize_radiance(beta * L_nee);
-                    seen_rough = true;
                   };
                   const auto scatter = [&] {
                     const auto bs = bidir_bsdf_sample(surf_ctx, sd, pool, next_f3(), cycles_radiance);
@@ -785,8 +768,13 @@ private:
                       };
                     };
                   };
-                  visit_nrc_surface(nrc_mode, cache_ready != 0u, feat.is_delta_only,
-                                    spread_triggered, branch, cache, nee, scatter);
+                  if constexpr (std::is_same_v<Destination, DirectFilm>) {
+                    destination.surface(feat, nee, scatter);
+                  } else {
+                    destination.surface(feat, nee, scatter, nrc_mode, cache_ready,
+                                        area_spread_c, bounce, hit_t, prev_was_delta,
+                                        prev_bsdf_pdf, dg.p, wi, dg.ns, beta);
+                  }
                 };
               });
 
@@ -800,16 +788,33 @@ private:
           bounce += 1u;
         };
 
-        queries.write(pid, query);
-        pass_rad.write(pid, make_float4(sanitize_radiance(L), bg_alpha));
-        $if(write_aux != 0u) {
-          pass_normal.write(pid, aux_n);
-          pass_albedo.write(pid, aux_a);
-        };
+        destination.finish(target, pass_rad, pass_normal, pass_albedo, pid,
+                           make_float4(sanitize_radiance(L), bg_alpha), aux_n, aux_a,
+                           write_aux);
       };
-      k.function()->set_name("nrc_trace_render_paths");
-      _trace_render_k = std::make_unique<TraceRenderShader>(
-          dev.compile(k, make_opt("nrc_trace_render_paths")));
+  }
+
+  void compile_kernels(const PathKernelExecutorConfig &exec_cfg) {
+    auto &dev = _scene->device;
+    const auto make_opt = [&](const char *name) {
+      ShaderOption opt{};
+      opt.enable_fast_math = true;
+      opt.enable_cache = _enable_cache;
+      opt.name = name;
+      return opt;
+    };
+
+    // -----------------------------------------------------------------------
+    // Online learning keeps its original phase order and serial prefix.
+    if (_pass) {
+      compile_training(make_opt("nrc_trace_train_paths"));
+      PathKernelExecutorConfig serial;
+      serial.shader_option = make_opt("nrc_trace_render_paths");
+      _cached.compile(dev, [this](auto cuts) { return record_prefix<CachedPrefix>(cuts); },
+                      "nrc_trace_render_paths", serial);
+    } else {
+      _direct.compile(dev, [this](auto cuts) { return record_prefix<DirectFilm>(cuts); },
+                      "nrc_direct", exec_cfg);
     }
   }
 
@@ -829,8 +834,9 @@ private:
       float,
       float>;
 
-  using TraceRenderShader = Shader1D<
-      Buffer<NrcQueryRecordGpu>,
+  template<typename Slot>
+  using RenderProgram = scheduler::SubpathProgram<
+      Buffer<Slot>,
       Buffer<luisa::float4>,
       Buffer<luisa::float4>,
       Buffer<luisa::float4>,
@@ -855,13 +861,14 @@ private:
   contract::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
 
-  NrcPass _pass;
+  std::unique_ptr<NrcPass> _pass;
   std::uint32_t _frame_counter{0u};
   Buffer<float> _dummy_filter;
   Buffer<luisa::float4> _dummy_aux;
 
   std::unique_ptr<TraceTrainShader> _trace_train_k;
-  std::unique_ptr<TraceRenderShader> _trace_render_k;
+  RenderProgram<NrcQueryRecordGpu> _cached;
+  RenderProgram<luisa::uint> _direct;
 };
 
 class NrcIntegratorInstance final : public IntegratorInstance {

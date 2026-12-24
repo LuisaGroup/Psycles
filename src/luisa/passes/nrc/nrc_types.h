@@ -326,6 +326,7 @@ inline void init_nrc_weights_host(std::vector<float> &hash_w,
 }
 
 // Extract diffuse/specular reflectance and effective roughness from a Cycles SVM ClosurePool.
+template<bool NeedRoughness = true>
 [[nodiscard]] inline Var<NrcSurfaceFeatures> nrc_extract_surface_features(
     const cycles_svm::ClosurePool &pool) noexcept {
   namespace cc = cycles_closure;
@@ -355,8 +356,10 @@ inline void init_nrc_weights_host(std::vector<float> &hash_w,
           (c.type == cc::type_glossy_toon);
       $if(is_diff_like) {
         out.diffuse_albedo += w;
-        rough_num += sw * 1.0f;
-        rough_den += sw;
+        if constexpr (NeedRoughness) {
+          rough_num += sw * 1.0f;
+          rough_den += sw;
+        }
         has_rough_lobe = true;
       }
       $elif((c.type == cc::type_transparent) |
@@ -371,17 +374,21 @@ inline void init_nrc_weights_host(std::vector<float> &hash_w,
         out.specular_albedo += w;
         const auto m = pool.microfacet_param(i);
         const Float a_prod = max(m.alpha_x * m.alpha_y, 0.0f);
-        const Float r = clamp(sqrt(sqrt(a_prod)), 0.0f, 1.0f);
-        rough_num += sw * r;
-        rough_den += sw;
+        if constexpr (NeedRoughness) {
+          const Float r = clamp(sqrt(sqrt(a_prod)), 0.0f, 1.0f);
+          rough_num += sw * r;
+          rough_den += sw;
+        }
         $if((a_prod > cc::microfacet_singular_alpha_product) & (min(m.alpha_x, m.alpha_y) >= 0.01f)) {
           has_rough_lobe = true;
         };
       }
       $else {
         out.specular_albedo += w;
-        rough_num += sw * 0.5f;
-        rough_den += sw;
+        if constexpr (NeedRoughness) {
+          rough_num += sw * 0.5f;
+          rough_den += sw;
+        }
         has_rough_lobe = true;
       };
     };
@@ -390,7 +397,10 @@ inline void init_nrc_weights_host(std::vector<float> &hash_w,
 
   out.diffuse_albedo = clamp(out.diffuse_albedo, make_float3(0.0f), make_float3(2.0f));
   out.specular_albedo = clamp(out.specular_albedo, make_float3(0.0f), make_float3(2.0f));
-  out.roughness = select(0.0f, clamp(rough_num / max(rough_den, 1.0e-6f), 0.0f, 1.0f), rough_den > 0.0f);
+  if constexpr (NeedRoughness) {
+    out.roughness = select(0.0f, clamp(rough_num / max(rough_den, 1.0e-6f), 0.0f, 1.0f),
+                           rough_den > 0.0f);
+  }
   out.is_delta_only = !has_rough_lobe;
   return out;
 }
