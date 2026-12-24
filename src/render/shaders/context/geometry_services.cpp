@@ -1,6 +1,6 @@
 #include "geometry_services.h"
 
-#include "../../schedule/session_internal.h"
+#include "../../world/scene_data.h"
 #include "../../world/geometry.h"
 
 #include "shader_identity.h"

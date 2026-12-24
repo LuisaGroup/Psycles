@@ -1,3 +1,4 @@
+#include <psycles/render/samplers/sample_dimensions.h>
 #include "../../world/geometry/indexed_quad_subsurface.h"
 #include "../../schedule/builder.h"
 #include "subsurface_intersection.h"

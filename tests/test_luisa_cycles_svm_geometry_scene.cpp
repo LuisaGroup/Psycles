@@ -2,7 +2,7 @@
 #include "../src/render/world/curve.h"
 #include "../src/render/shaders/context/geometry_services.h"
 #include "../src/render/shaders/context/object.h"
-#include "../src/render/schedule/session_internal.h"
+#include "../src/render/world/scene_data.h"
 #include "../src/render/world/geometry.h"
 
 #include <psycles/compiler/graph/core_nodes.h>

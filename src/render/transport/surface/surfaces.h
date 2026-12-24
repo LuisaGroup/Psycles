@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../schedule/session_internal.h"
+#include "../../world/scene_data.h"
 #include "../../schedule/memory/ooc/instance_partition_cache.h"
 #include "../scene_traversal.h"
 #include "../../surfaces/bsdf.h"

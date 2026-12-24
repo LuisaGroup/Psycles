@@ -1,3 +1,4 @@
+#include "../../film/light_pass.h"
 #include "../../schedule/builder.h"
 #include <psycles/platform/device_execution.h>
 #include "../../passes/sppm/pass.h"

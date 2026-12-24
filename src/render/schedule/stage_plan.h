@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../film/light_pass.h"
+#include "../volumes/majorant_resources.h"
 #include <psycles/platform/device_execution.h>
 #include "../transport/direct/task.h"
 #include "../lights/nee_ris_tile_table.h"

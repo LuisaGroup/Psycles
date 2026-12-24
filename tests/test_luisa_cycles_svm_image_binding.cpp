@@ -1,3 +1,4 @@
+#include "../src/render/world/compiled_scene.h"
 #include "../src/render/shaders/nodes/image_sampling.h"
 #include "../src/render/world/shader_scene.h"
 

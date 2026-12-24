@@ -1,3 +1,4 @@
+#include "../src/render/world/compiled_scene.h"
 #include "vt_cache_fixture.h"
 
 namespace vt_cache_test {

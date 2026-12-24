@@ -1,3 +1,4 @@
+#include "../src/render/world/compiled_scene.h"
 #include "cycles_lamp_routing_fixture.h"
 #include "../src/render/schedule/builder.h"
 #include "../src/render/schedule/transitions.h"

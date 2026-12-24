@@ -3,7 +3,8 @@
 #include "../src/render/transport/direct/task.h"
 #include "../src/render/schedule/queues/shadow_spatial_sort.h"
 #include "../src/render/schedule/transitions.h"
-#include "../src/render/schedule/session_internal.h"
+#include "../src/render/world/scene_data.h"
+#include "../src/render/film/light_pass.h"
 #include "psycles_kernel_bench_support.h"
 
 #include <psycles/render/volumes/volume_guiding.h>

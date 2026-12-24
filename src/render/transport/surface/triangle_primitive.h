@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../schedule/session_internal.h"
+#include "../../world/scene_data.h"
 
 #include <psycles/render/volumes/volume_stack.h>
 

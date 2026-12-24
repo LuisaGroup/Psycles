@@ -1,7 +1,7 @@
 #pragma once
 
 #include "scene_geometry_plan.h"
-#include "../schedule/session_internal.h"
+#include "../world/scene_data.h"
 
 #include <psycles/render/shaders/context/shader.h>
 

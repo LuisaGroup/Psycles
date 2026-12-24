@@ -1,3 +1,4 @@
+#include "../../film/light_pass.h"
 #include "surface_emission.h"
 
 namespace psycles::luisa_backend::detail {

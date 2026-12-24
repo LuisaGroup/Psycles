@@ -140,6 +140,39 @@ class ModuleBoundaries(unittest.TestCase):
                     errors.append(f"{rel} -> {target}")
         self.assertFalse(errors, "\n".join(errors))
 
+    def test_session_ownership(self):
+        render = SOURCE / "render"
+        session = render / "schedule/session.h"
+        self.assertIn(session, self.graph)
+        for source, deps in self.graph.items():
+            if session in deps:
+                self.assertEqual(source.parent, session.parent, source)
+                self.assertEqual(source.suffix, ".cpp", source)
+        # Follow transitive includes. Device data and pass kernels must stay
+        # usable without executor state or any concrete integrator.
+        def dependencies(root):
+            seen = set()
+            work = [root]
+            while work:
+                path = work.pop()
+                if path not in seen:
+                    seen.add(path)
+                    work.extend(self.graph[path])
+            return seen
+
+        scene = render / "world/scene_data.h"
+        executor = render / "schedule/executor.h"
+        compiled = render / "world/compiled_scene.h"
+        for name in ("world/scene_data.h", "shaders/context/program_data.h",
+                     "world/geometry/resources.h", "film/pass_accessor.cpp",
+                     "film/layout.cpp", "schedule/kernel_signature.h"):
+            closure = dependencies(render / name)
+            prohibited = {session, executor, compiled}
+            if render / name != scene:
+                prohibited.add(scene)
+            self.assertFalse(closure & prohibited, (name, closure & prohibited))
+            self.assertFalse(any(path.is_relative_to(render / "integrators") for path in closure))
+
     def test_no_reverse_dependencies(self):
         errors = []
         for path, deps in self.graph.items():

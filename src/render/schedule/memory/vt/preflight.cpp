@@ -1,3 +1,4 @@
+#include <psycles/render/samplers/sample_dimensions.h>
 #include <psycles/platform/device_execution.h>
 #include "preflight.h"
 
@@ -7,7 +8,8 @@
 #include "../../../shaders/context/background.h"
 #include "../../../shaders/context/kernel_globals.h"
 #include "../../../shaders/context/shadow.h"
-#include "../../session_internal.h"
+#include "../../../world/scene_data.h"
+#include "../../kernel_signature.h"
 #include "cache.h"
 #include "cache_detail.h"
 #include "cache_profile.h"

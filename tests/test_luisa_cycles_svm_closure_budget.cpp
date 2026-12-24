@@ -1,4 +1,4 @@
-#include "../src/render/schedule/session_internal.h"
+#include "../src/render/world/compiled_scene.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
 

@@ -10,7 +10,7 @@
 #include "../vram_residency_planner.h"
 #include "../vt/clear_dispatch.h"
 
-#include "../../session_internal.h"
+#include "../../../world/scene_data.h"
 
 #include <psycles/platform/cost_model.h>
 #include <psycles/platform/device_execution.h>

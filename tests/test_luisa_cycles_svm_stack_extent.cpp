@@ -1,3 +1,4 @@
+#include "../src/render/world/compiled_scene.h"
 #include "cycles_svm_stack_extent_test_support.h"
 #include "../src/render/shaders/context/light.h"
 #include "../src/render/shaders/context/shadow.h"

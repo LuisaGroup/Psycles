@@ -1,3 +1,4 @@
+#include "../film/light_pass.h"
 #include "builder.h"
 #include "../shaders/context/emission.h"
 #include "../volumes/volume_guiding_filter.h"

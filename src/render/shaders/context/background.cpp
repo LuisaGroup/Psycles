@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: 2011-2024 Blender Foundation
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include "../../math/math_constants.h"
 #include "background.h"
 #include "../../schedule/svm_compilation_policy.h"
 

@@ -1,7 +1,8 @@
 #include "volume_path_fixture.h"
 
 #include "../src/render/schedule/memory/ooc/accel_cache.h"
-#include "../src/render/schedule/session_internal.h"
+#include "../src/render/world/compiled_scene.h"
+#include "../src/render/schedule/session.h"
 #include "../src/render/world/volume_majorant.h"
 #include "../src/render/schedule/memory/vt/cache.h"
 

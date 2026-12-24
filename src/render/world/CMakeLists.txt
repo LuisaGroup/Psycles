@@ -7,6 +7,7 @@ psycles_engine_component(world
     accel.cpp
     ambient_occlusion.cpp
     analytic_light.cpp
+    bindings.cpp
     bsdf_tables.cpp
     caustics_upload.cpp
     curve.cpp

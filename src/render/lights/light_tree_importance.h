@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../schedule/session_internal.h"
+#include "../world/scene_data.h"
 
 namespace psycles::luisa_backend::detail {
 

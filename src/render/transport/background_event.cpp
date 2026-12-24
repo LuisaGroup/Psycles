@@ -1,3 +1,4 @@
+#include "../film/light_pass.h"
 #include "../schedule/builder.h"
 #include "../lights/light_links.h"
 #include "environment_light.h"

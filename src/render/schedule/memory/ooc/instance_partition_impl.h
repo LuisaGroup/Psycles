@@ -17,7 +17,7 @@
 #include "partition_page_lifetimes.h"
 #include "partition_sample_milestones.h"
 
-#include "../../session_internal.h"
+#include "../../../world/scene_data.h"
 
 #include <psycles/platform/cost_model.h>
 #include <psycles/render/surfaces/surface_ray.h>

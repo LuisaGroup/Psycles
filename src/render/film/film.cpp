@@ -1,3 +1,4 @@
+#include "light_pass.h"
 #include "film.h"
 #include "optional_light_passes.h"
 

@@ -5,7 +5,7 @@
 #include <psycles/render/surfaces/surface_ray.h>
 #include <psycles/render/volumes/volume_shadow_interval.h>
 
-#include "../src/render/schedule/session_internal.h"
+#include "../src/render/world/compiled_scene.h"
 
 #include <array>
 #include <cmath>

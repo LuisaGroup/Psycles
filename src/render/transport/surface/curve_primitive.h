@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../../world/geometry/curve_ribbon_component.h"
-#include "../../schedule/session_internal.h"
+#include "../../world/scene_data.h"
 
 #include <memory>
 

@@ -3,7 +3,7 @@
 
 #include "../../../shaders/context/texture_sampling.h"
 #include "../../../world/image_decode.h"
-#include "../../session_internal.h"
+#include "../../../world/scene_data.h"
 #include "cache_mipmap.h"
 #include <luisa/core/logging.h>
 

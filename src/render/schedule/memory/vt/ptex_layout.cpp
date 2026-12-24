@@ -10,7 +10,7 @@
 #include "../../../shaders/context/texture_sampling.h"
 #include "../../../world/image_decode.h"
 #include "../../../shaders/context/shader_identity.h"
-#include "../../session_internal.h"
+#include "../../../world/scene_data.h"
 #include "cache_bc.h"
 
 #include <psycles/core/parallel.h>

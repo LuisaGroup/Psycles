@@ -1,3 +1,4 @@
+#include "compiled_scene.h"
 #include "upload_internal.h"
 #include "light_links.h"
 

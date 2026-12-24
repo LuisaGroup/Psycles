@@ -1,5 +1,5 @@
 #pragma once
-#include "../schedule/session_internal.h"
+#include "../world/scene_data.h"
 #include <psycles/render/transport/path_state.h>
 
 namespace psycles::luisa_backend::detail {

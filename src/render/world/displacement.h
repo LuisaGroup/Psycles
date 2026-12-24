@@ -1,7 +1,7 @@
 #pragma once
 
 #include "displacement_plan.h"
-#include "../schedule/session_internal.h"
+#include "scene_data.h"
 #include "geometry.h"
 
 #include <map>

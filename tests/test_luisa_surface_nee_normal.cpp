@@ -3,7 +3,7 @@
 #include <psycles/io/image.h>
 #include <psycles/render/schedule/renderer.h>
 
-#include "../src/render/schedule/session_internal.h"
+#include "../src/render/world/compiled_scene.h"
 
 #include <cmath>
 #include <cstdlib>

@@ -34,7 +34,7 @@
 #include <psycles/sampling/background_distribution.h>
 
 #include "../src/render/lights/environment.h"
-#include "../src/render/schedule/session_internal.h"
+#include "../src/render/world/compiled_scene.h"
 #include "../src/render/schedule/queues/warp_append_task_queue.h"
 
 #include <luisa/luisa-compute.h>

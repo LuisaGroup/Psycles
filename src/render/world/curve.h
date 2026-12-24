@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../schedule/memory/attribute_residency.h"
-#include "../schedule/session_internal.h"
+#include "scene_data.h"
 
 #include <map>
 #include <optional>

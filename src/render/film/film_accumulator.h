@@ -1,5 +1,6 @@
 #pragma once
 
+#include "light_pass.h"
 #include "../schedule/builder.h"
 #include "../transport/caustics/manifold.h"
 #include "../schedule/coro/coro_transitions.h"

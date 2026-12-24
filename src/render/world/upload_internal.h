@@ -4,7 +4,7 @@
 #include "../schedule/memory/attribute_residency.h"
 #include "curve.h"
 #include "shader_scene.h"
-#include "../schedule/session_internal.h"
+#include "scene_data.h"
 #include "geometry.h"
 #include "subsurface.h"
 
