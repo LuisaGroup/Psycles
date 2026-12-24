@@ -1,3 +1,4 @@
+#include <psycles/platform/device_features.h>
 #include "../../../schedule/queues/direct_light_queue_impl.h"
 
 namespace psycles::render::detail::direct_light_queue {

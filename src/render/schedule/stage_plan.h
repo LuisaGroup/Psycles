@@ -1,5 +1,6 @@
 #pragma once
 
+#include <psycles/platform/device_features.h>
 #include "../integrators/transport/caustics/plugin.h"
 
 #include "../sensors/film/light_pass.h"

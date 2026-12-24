@@ -4,18 +4,13 @@
 
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/schedule/tuning.h> through a Psycles Luisa target."
-#endif
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
 
-#include <psycles/platform/device_features.h>
-#include <psycles/platform/dstorage_support.h>
+#include <psycles/platform/device_options.h>
 #include <psycles/render/schedule/memory/options.h>
 
 namespace psycles::render {

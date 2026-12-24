@@ -19,7 +19,9 @@ HOST = {
     "render/surfaces": {"core", "scene"},
     "render/shaders/nodes": {"core", "scene"},
     "render/spectra": {"core", "scene"},
-    "render/schedule": {"core", "scene", "render/integrators/transport"},
+    "platform": {"core"},
+    "render/schedule": {"core", "scene", "platform", "render/integrators/transport",
+                        "render/schedule/memory"},
     "render/schedule/memory": {"core", "scene", "render/schedule"},
     "render/integrators/transport": {"core", "scene"},
     "render/sensors": {"core", "scene"},
@@ -62,6 +64,8 @@ def host_module(path):
     name = relative(path)
     if name.startswith(DEVICE_COMPILER):
         return None
+    if name.startswith("platform/"):
+        return "platform" if name == "platform/device_options.h" else None
     if not name.startswith("render/"):
         return name.split("/")[0]
     if path.is_relative_to(PUBLIC) and name in HOST_RENDER:

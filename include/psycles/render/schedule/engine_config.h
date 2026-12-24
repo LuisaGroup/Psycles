@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/schedule/engine_config.h> through a Psycles Luisa target."
-#endif
-
 #include <cstdint>
 #include <optional>
 

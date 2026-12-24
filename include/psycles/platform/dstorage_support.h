@@ -24,18 +24,9 @@
 #include <luisa/runtime/stream.h>
 
 #include <psycles/platform/device_features.h>
+#include <psycles/platform/device_options.h>
 
 namespace psycles::platform {
-
-// Conservative opt-in switch for DirectStorage transport paths
-// (psycles_plans/dstorage.md section 5.3). `Off` always uses the portable
-// copy_from / copy_to / std::ifstream path; `Auto` enables DirectStorage only
-// when runtime capability probes succeed and falls back transparently on any
-// recoverable I/O error.
-enum class DStoragePathMode : std::uint8_t {
-  Off = 0,
-  Auto = 1,
-};
 
 struct DStorageRuntimeStats {
   std::uint64_t upload_batches{0u};

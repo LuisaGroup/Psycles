@@ -1,5 +1,7 @@
 #pragma once
 
+#include <psycles/platform/device_features.h>
+#include <psycles/platform/dstorage_support.h>
 #include "accel.h"
 #include "bindings.h"
 #include "geometry/resources.h"

@@ -387,19 +387,6 @@ if(PSYCLES_ENABLE_LUISA)
                 RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
             add_test(NAME psycles.triangle_packing COMMAND psycles_triangle_packing_tests)
 
-            add_executable(
-                psycles_luisa_path_scheduler_tests
-                tests/test_luisa_path_scheduler.cpp)
-            target_link_libraries(
-                psycles_luisa_path_scheduler_tests
-                PRIVATE Psycles::luisa_runtime)
-            target_compile_features(
-                psycles_luisa_path_scheduler_tests
-                PRIVATE cxx_std_20)
-            add_test(
-                NAME psycles.luisa_path_scheduler
-                COMMAND psycles_luisa_path_scheduler_tests)
-
             psycles_add_luisa_backend_test(
                 TARGET
                     psycles_luisa_coro_compile_cache_tests

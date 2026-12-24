@@ -19,40 +19,13 @@
 #include <luisa/runtime/rhi/dstorage.h>
 
 #include <psycles/platform/device_execution.h>
+#include <psycles/platform/device_options.h>
 
 namespace luisa::compute {
 class CommandList;
 } // namespace luisa::compute
 
 namespace psycles::platform {
-
-// Tri-state user tuning override for A/B experiments. `Auto` enables a feature
-// whenever the runtime capability probe reports it; `Off` keeps the portable
-// fallback path even on capable hardware; `On` records the explicit request but
-// never overrides an unsupported hardware/backend probe: a high-tier path only
-// activates when it is both requested and probed supported
-// (psycles_plans/fallback_plan.md section 6.3 rule 2).
-enum class FeatureToggle : std::uint8_t {
-  Auto = 0,
-  Off = 1,
-  On = 2,
-};
-
-// Host-side tuning overrides for the Plan 2A CUDA-only host branches. All
-// toggles default to `Off` (opt-in until each feature passes its parity and
-// benchmark gates), so the default behavior is unchanged.
-struct DeviceFeatureOverrides {
-  FeatureToggle shader_sin_2pi{FeatureToggle::Off};
-  FeatureToggle prefetch_l2{FeatureToggle::Off};
-  FeatureToggle stream_mem_op_atomic{FeatureToggle::Off};
-  FeatureToggle memcpy_attributes{FeatureToggle::Off};
-  FeatureToggle graph_recapture{FeatureToggle::Off};
-  FeatureToggle cluster_launch{FeatureToggle::Off};
-  FeatureToggle cuda_tile{FeatureToggle::Off};
-  FeatureToggle green_context{FeatureToggle::Off};
-  // Diagnostics: log the resolved DeviceFeatureSet at scene/session init.
-  bool print_device_features:1{false};
-};
 
 // Pure host probe inputs. Separated from the live `Device` so synthetic tier
 // matrices (old driver / old arch / non-CUDA / upload-only DStorage) can be
