@@ -2,7 +2,9 @@
 // Record a synthetic transport prefix, then run the production inference and
 // film kernels against immutable parameters. No scene or optimizer is involved.
 #include "../src/luisa/passes/nrc/nrc_pass.h"
+#include "../src/luisa/path_kernel_coro_transitions.h"
 
+#include <luisa/coro/schedulers/wavefront.h>
 #include <luisa/luisa-compute.h>
 
 #include <array>
@@ -14,6 +16,8 @@
 
 namespace {
 using namespace luisa::compute;
+namespace transport = psycles::luisa_backend::detail;
+using transport::PathCoroutineCutPolicy;
 using namespace psycles::luisa_backend::detail::nrc;
 using psycles::luisa_backend::detail::bidir::BidirCameraParams;
 using psycles::luisa_backend::detail::bidir::BidirLightMeta;
@@ -26,17 +30,19 @@ constexpr unsigned kFullWidth = 17u, kFullHeight = 9u;
 // bias are packed into binary16, rounding 4 + 2^-10 to exactly 4.
 constexpr float kRed32 = 4.0009765625f;
 
-auto compile_records(Device &device) {
-  Kernel1D kernel = [](BufferVar<NrcQueryRecordGpu> queries,
-                       BufferVar<luisa::float4> prefix,
-                       BufferVar<luisa::uint4> events,
-                       Var<BidirCameraParams> cam) noexcept {
-    set_block_size(kNrcBlockSize);
+auto record_prefix(PathCoroutineCutPolicy cuts) {
+  return [cuts](BufferVar<NrcQueryRecordGpu> queries,
+                BufferVar<luisa::float4> prefix,
+                BufferVar<luisa::uint4> events,
+                Var<BidirCameraParams> cam) noexcept {
+    if (cuts == PathCoroutineCutPolicy::none) { set_block_size(kNrcBlockSize); }
     const UInt i = dispatch_id().x;
     $if(i >= cam.window_w * cam.window_h) { $return(); };
     const UInt x = i % cam.window_w;
     const UInt y = i / cam.window_w;
     const auto key = nrc_raster_key(cam, x, y);
+    // Carry the logical address across a real queue cut and compaction.
+    transport::suspend_before_closest_intersection(cuts, false, Bool{false});
     const UInt kind = key.pixel % 6u;
     Var<NrcQueryRecordGpu> query = nrc_make_empty_query();
     UInt visits = 0u;
@@ -68,13 +74,13 @@ auto compile_records(Device &device) {
     $elif(kind == 4u) { shade(false, false); }           // rough below threshold
     $else { shade(true, true); shade(false, true); };    // delta then cache
 
+    transport::maybe_suspend(cuts == PathCoroutineCutPolicy::cycles_wavefront,
+                             "nrc_store_prefix");
     queries.write(i, query);
     prefix.write(i, make_float4(rad, rad, rad, alpha));
     events.write(i, make_uint4(key.pixel, key.path_input(UInt{kPassSeed}),
                                key.filter_input(UInt{kSeed}), visits));
   };
-  kernel.function()->set_name("nrc_frozen_records");
-  return device.compile(kernel);
 }
 
 void require(bool value, const char *stage, unsigned lane) {
@@ -83,7 +89,8 @@ void require(bool value, const char *stage, unsigned lane) {
   }
 }
 
-bool same(luisa::float4 a, luisa::float4 b) {
+template<typename Vector>
+bool same(Vector a, Vector b) {
   return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w;
 }
 
@@ -91,8 +98,14 @@ struct Window {
   unsigned x, y, width, height;
 };
 
+struct Observation {
+  luisa::uint4 events;
+  NrcQueryRecordGpu query;
+  luisa::float4 film;
+};
+
 template<typename Producer, typename Evaluate, typename Weights>
-void check_window(Device &device, Stream &stream, Producer &produce, Evaluate &evaluate,
+std::vector<Observation> check_window(Device &device, Stream &stream, Producer &produce, Evaluate &evaluate,
                   const NrcGridParamsGpu &grid, Buffer<luisa::half2> &hash,
                   Weights &weights, float red, Window w) {
   BidirCameraParams camera{};
@@ -121,9 +134,9 @@ void check_window(Device &device, Stream &stream, Producer &produce, Evaluate &e
   std::vector<luisa::uint4> keys(lanes);
   std::vector<NrcQueryRecordGpu> records(lanes);
 
-  stream << film.copy_from(previous.data()) << counts.copy_from(previous_counts.data())
-         << produce(queries, prefix, events, camera).dispatch(lanes)
-         << events.copy_to(keys.data()) << queries.copy_to(records.data())
+  stream << film.copy_from(previous.data()) << counts.copy_from(previous_counts.data());
+  stream << produce(queries, prefix, events, camera).dispatch(lanes);
+  stream << events.copy_to(keys.data()) << queries.copy_to(records.data())
          << film.copy_to(pixels.data()) << counts.copy_to(samples.data()) << synchronize();
 
   constexpr std::array<unsigned, 6> expected_visits{0u, 0u, 1u, 256u, 272u, 257u};
@@ -155,6 +168,7 @@ void check_window(Device &device, Stream &stream, Producer &produce, Evaluate &e
       .write_aux = 0u};
   inference.enqueue(stream, evaluate, weights.view());
   stream << film.copy_to(pixels.data()) << counts.copy_to(samples.data()) << synchronize();
+  std::vector<Observation> observed(n);
   for (unsigned i = 0u; i < lanes; ++i) {
     if (i >= n) {
       require(same(pixels[i], initial) && samples[i] == 11u, "padded lane modified", i);
@@ -171,12 +185,30 @@ void check_window(Device &device, Stream &stream, Producer &produce, Evaluate &e
         7.0f + (kind == 0u ? 1.0f : 0.0f));
     require(same(pixels[i], expected), "prefix plus weighted frozen suffix", i);
     require(samples[i] == 12u, "delayed sample count", i);
+    observed[i] = {keys[i], records[i], pixels[i]};
   }
+  return observed;
 }
 
 void run(Device &device) {
   auto stream = device.create_stream();
-  auto producer = compile_records(device);
+  Kernel1D serial = record_prefix(PathCoroutineCutPolicy::none);
+  serial.function()->set_name("nrc_frozen_records");
+  auto producer = device.compile(serial);
+  using Program = Coroutine<void(Buffer<NrcQueryRecordGpu>, Buffer<luisa::float4>,
+                                 Buffer<luisa::uint4>, BidirCameraParams)>;
+  const Program program{record_prefix(PathCoroutineCutPolicy::cycles_wavefront)};
+  require(program.subroutine_count() >= 3u, "missing staged prefix cuts", 0u);
+  coro::WavefrontCoroSchedulerConfig config;
+  config.thread_count = 64u;
+  config.execution_block_size = 64u;
+  config.frame_buffer_compaction = true;
+  config.largest_continuation_first = true;
+  config.incremental_continuation_counts = true;
+  config.fused_continuation_counts = true;
+  coro::WavefrontCoroScheduler staged{device, program, config};
+  std::cout << "Frozen prefix subroutines=" << program.subroutine_count()
+            << " capacity=" << config.thread_count << std::endl;
   const auto grid = make_grid_params(BidirLightMeta{}, 10u);
   const std::vector<luisa::half2> zeros(kHashLevels * grid.hash_table_size,
       luisa::make_half2(static_cast<luisa::half>(0.0f), static_cast<luisa::half>(0.0f)));
@@ -191,9 +223,22 @@ void run(Device &device) {
   // Full frame spans two blocks. The nonzero-origin crop is repeated as
   // three uneven tiles, all compared to the same global per-pixel oracle.
   const auto check = [&](auto &shader, auto &model, float red) {
+    std::vector<Observation> reference;
     for (Window w : {Window{0u, 0u, kFullWidth, kFullHeight}, Window{2u, 1u, 13u, 7u},
                      Window{2u, 1u, 6u, 6u}, Window{8u, 1u, 7u, 6u}, Window{2u, 7u, 13u, 1u}}) {
-      check_window(device, stream, producer, shader, grid, hash, model, red, w);
+      const auto direct = check_window(device, stream, producer, shader, grid, hash, model, red, w);
+      const auto resumed = check_window(device, stream, staged, shader, grid, hash, model, red, w);
+      if (reference.empty()) { reference = direct; }
+      for (unsigned i = 0u; i < direct.size(); ++i) {
+        const auto &gold = reference.at(direct[i].events.x);
+        for (const auto *lane : {&direct[i], &resumed[i]}) {
+          require(same(lane->events, gold.events) && same(lane->film, gold.film) &&
+                      same(lane->query.p_wo, gold.query.p_wo) &&
+                      same(lane->query.thp_n, gold.query.thp_n) &&
+                      same(lane->query.mat, gold.query.mat),
+                  "serial vs resumed query, event or film", i);
+        }
+      }
     }
   };
   NrcNetworkKernels portable;
