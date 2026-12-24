@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "../../luisa/detail/path_kernel_stage_plan.h"
+#include "../../luisa/path_tracer_types.h"
+#include <psycles/contract/scene.h>
 #include "../../luisa/surface_math_constants.h"
 
 namespace psycles::luisa_backend::detail {
@@ -8,9 +9,10 @@ namespace psycles::luisa_backend::detail {
 // A light subpath, like a scattered camera subpath, has no neighboring
 // raster ray. Estimate one pixel in world units at the shading position.
 // The compact SVM differential is a length, not a solid angle or a PDF.
-[[nodiscard]] inline Float projected_pixel_width(
-    CameraProjection projection, const Var<RenderKernelParameters> &p,
-    Float3 position) noexcept {
+[[nodiscard]] inline luisa::compute::Float projected_pixel_width(
+    contract::CameraProjection projection, const luisa::compute::Var<RenderKernelParameters> &p,
+    luisa::compute::Float3 position) noexcept {
+    using contract::CameraProjection;
     using namespace luisa::compute;
     if (projection == CameraProjection::orthographic) {
         return 0.5f * (length(p.camera_dx) + length(p.camera_dy));

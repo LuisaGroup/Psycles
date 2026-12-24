@@ -168,6 +168,9 @@ set(PSYCLES_ENGINE_SPECTRUM_SOURCES
     src/luisa/spectrum/xyz3_spectrum.cpp
     src/luisa/spectrum/hero_spectrum.cpp)
 
+set(PSYCLES_ENGINE_LENS_SOURCES
+    src/render/lenses/projection.cpp)
+
 set(PSYCLES_ENGINE_SENSOR_SOURCES
     src/render/sensors/path_tracer_camera.cpp
     src/render/sensors/bidir_camera.cpp)

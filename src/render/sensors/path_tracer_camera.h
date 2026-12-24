@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../luisa/path_tracer_lighting.h"
+#include "../lenses/projection.h"
 #include <psycles/luisa/sampler.h>
 
 #include <optional>
@@ -15,14 +15,6 @@ struct CameraDimensionSample {
     UInt rng_hash;
     Float2 filter_sample;
     Float3 lens_time_sample;
-};
-
-struct CameraRaySample {
-    Var<luisa::compute::Ray> ray;
-    Float differential_position;
-    Float differential_direction;
-    // Present only for optical models with a non-unit sensor response.
-    std::optional<Float> weight{};
 };
 
 [[nodiscard]] CameraDimensionSample

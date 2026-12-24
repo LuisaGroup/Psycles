@@ -1,11 +1,10 @@
 #pragma once
 
 #include "path_tracer_internal.h"
+#include "../render/math/normalize.h"
 
 namespace psycles::luisa_backend::detail {
 
-using SafeNormalizeCallable =
-    Callable<luisa::float3(luisa::float3, luisa::float3)>;
 using ForwardLightWeightCallable = Callable<float(float, float, bool, bool)>;
 using NeeLightWeightCallable = Callable<float(float, float)>;
 using ClampLightContributionCallable =
