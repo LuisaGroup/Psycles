@@ -48,6 +48,8 @@ class PathCyclesSvmKernelGlobals final
       public cycles_svm::AmbientOcclusionServices {
 
   private:
+    [[nodiscard]] static Bool attribute_found(
+        const cycles_svm::AttributeDescriptor &descriptor) noexcept;
     [[nodiscard]] Float4 kernel_image_interp_resolved(
         cycles_svm::ShaderData &shader_data,
         Expr<std::int32_t> binding,

@@ -55,6 +55,7 @@ set(PSYCLES_LUISA_SOURCES
     src/luisa/cycles_svm_bssrdf.cpp
     src/luisa/cycles_svm_hair.cpp
     src/luisa/cycles_svm_camera.cpp
+    src/luisa/cycles_svm_closure_dispatch.cpp
     src/luisa/cycles_svm_closure.cpp
     src/luisa/cycles_svm_volume.cpp
     src/luisa/cycles_svm_volume_state.cpp
@@ -71,6 +72,7 @@ set(PSYCLES_LUISA_SOURCES
     src/luisa/cycles_svm_measured.cpp
     src/luisa/cycles_svm_scattering.cpp
     src/luisa/cycles_svm_toon.cpp
+    src/luisa/cycles_svm_osl_compile.cpp
     src/luisa/cycles_svm_osl.cpp
     src/luisa/cycles_svm_simple_closure.cpp
     src/luisa/cycles_svm_color.cpp
@@ -180,6 +182,7 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/path_kernel_closest_event.cpp
     src/luisa/path_kernel_curve_geometry.cpp
     src/luisa/path_kernel_curve_primitive.cpp
+    src/luisa/path_kernel_direct_light_consumer.cpp
     src/luisa/path_kernel_direct_light_queue.cpp
     src/luisa/path_kernel_direct_light_trace.cpp
     src/luisa/path_kernel_direct_light_task.cpp
@@ -193,6 +196,7 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/path_kernel_nee_analytic.cpp
     src/luisa/path_kernel_nee_emissive_mesh.cpp
     src/luisa/path_kernel_nee_environment.cpp
+    src/luisa/path_kernel_direct_light_nee.cpp
     src/luisa/path_kernel_pipeline.cpp
     src/luisa/path_kernel_primitive_material.cpp
     src/luisa/path_kernel_scene_traversal.cpp
@@ -234,6 +238,7 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/path_tracer_mesh_light_scene.cpp
     src/luisa/path_tracer_lighting.cpp
     src/luisa/path_tracer_attribute_residency.cpp
+    src/luisa/path_tracer_cycles_svm_image_services.cpp
     src/luisa/path_tracer_cycles_svm_kernel_globals.cpp
     src/luisa/path_tracer_cycles_svm_light.cpp
     src/luisa/path_tracer_cycles_svm_emission.cpp
@@ -262,9 +267,14 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/path_tracer_session.cpp
     src/luisa/path_tracer_volume_majorant_scene.cpp
     src/luisa/path_tracer_volume_metadata.cpp
+    src/luisa/virtual_texture_ptex_layout.cpp
+    src/luisa/virtual_texture_prepare.cpp
+    src/luisa/virtual_texture_commit.cpp
     src/luisa/virtual_texture_cache.cpp
     src/luisa/virtual_texture_cache_async.cpp
+    src/luisa/ooc_accel_archive.cpp
     src/luisa/ooc_accel_cache.cpp
+    src/luisa/ooc_instance_trace.cpp
     src/luisa/ooc_instance_partition_cache.cpp
     src/luisa/virtual_texture_cache_staging.cpp
     src/luisa/virtual_texture_cache_bc.cpp
