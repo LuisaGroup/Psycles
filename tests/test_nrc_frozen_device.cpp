@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: Apache-2.0
+// Record a synthetic transport prefix, then run the production inference and
+// film kernels against immutable parameters. No scene or optimizer is involved.
+#include "../src/luisa/passes/nrc/nrc_network_coop.h"
+
+#include <luisa/luisa-compute.h>
+
+#include <array>
+#include <cstdint>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+using namespace luisa::compute;
+using namespace psycles::luisa_backend::detail::nrc;
+using psycles::luisa_backend::detail::bidir::BidirCameraParams;
+using psycles::luisa_backend::detail::bidir::BidirLightMeta;
+
+constexpr unsigned kSeed = 31u;
+constexpr unsigned kPassSeed = 0x9315u;
+constexpr unsigned kFullWidth = 17u, kFullHeight = 9u;
+
+// All quantities are dyadic. Only red changes when the forward matrix and
+// bias are packed into binary16, rounding 4 + 2^-10 to exactly 4.
+constexpr float kRed32 = 4.0009765625f;
+
+auto compile_records(Device &device) {
+  Kernel1D kernel = [](BufferVar<NrcQueryRecordGpu> queries,
+                       BufferVar<luisa::float4> prefix,
+                       BufferVar<luisa::uint4> events,
+                       Var<BidirCameraParams> cam) noexcept {
+    set_block_size(kNrcBlockSize);
+    const UInt i = dispatch_id().x;
+    $if(i >= cam.window_w * cam.window_h) { $return(); };
+    const UInt x = i % cam.window_w;
+    const UInt y = i / cam.window_w;
+    const auto key = nrc_raster_key(cam, x, y);
+    const UInt kind = key.pixel % 6u;
+    Var<NrcQueryRecordGpu> query = nrc_make_empty_query();
+    UInt visits = 0u;
+    Float rad = 0.25f;
+    Float alpha = 0.0f;
+
+    const auto branch = [](Bool condition, auto yes, auto no) noexcept {
+      $if(condition) { yes(); }
+      $else { no(); };
+    };
+    const auto shade = [&](Bool delta, Bool spread) {
+      visit_nrc_surface(UInt{0u}, Bool{true}, delta, spread, branch,
+          [&] {
+            visits += 1u;
+            const Float3 n = make_float3(0.0f, 0.0f, 1.0f);
+            query = nrc_pack_query(make_float3(0.25f), n, n, 0.5f,
+                                   make_float3(0.25f, 0.5f, 0.125f),
+                                   make_float3(0.25f, 0.25f, 0.125f),
+                                   make_float3(0.25f, 0.5f, 0.125f));
+          },
+          [&] { visits += 16u; rad += 2.0f; },
+          [&] { visits += 256u; rad += 1.0f; });
+    };
+
+    $if(kind == 0u) { alpha = 1.0f; }                    // miss
+    $elif(kind == 1u) { rad = 2.0f; }                    // emitter
+    $elif(kind == 2u) { rad = 0.75f; shade(false, true); } // emissive rough hit
+    $elif(kind == 3u) { shade(true, true); }             // delta only
+    $elif(kind == 4u) { shade(false, false); }           // rough below threshold
+    $else { shade(true, true); shade(false, true); };    // delta then cache
+
+    queries.write(i, query);
+    prefix.write(i, make_float4(rad, rad, rad, alpha));
+    events.write(i, make_uint4(key.pixel, key.path_input(UInt{kPassSeed}),
+                               key.filter_input(UInt{kSeed}), visits));
+  };
+  kernel.function()->set_name("nrc_frozen_records");
+  return device.compile(kernel);
+}
+
+void require(bool value, const char *stage, unsigned lane) {
+  if (!value) {
+    throw std::runtime_error(std::string{stage} + " at lane " + std::to_string(lane));
+  }
+}
+
+bool same(luisa::float4 a, luisa::float4 b) {
+  return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w;
+}
+
+struct Window {
+  unsigned x, y, width, height;
+};
+
+template<typename Producer, typename Evaluate, typename Weights>
+void check_window(Device &device, Stream &stream, Producer &produce, Evaluate &evaluate,
+                  const NrcGridParamsGpu &grid, Buffer<luisa::half2> &hash,
+                  Weights &weights, float red, Window w) {
+  BidirCameraParams camera{};
+  camera.full_width = kFullWidth;
+  camera.full_height = kFullHeight;
+  camera.window_x = w.x;
+  camera.window_y = w.y;
+  camera.window_w = w.width;
+  camera.window_h = w.height;
+  const unsigned n = w.width * w.height;
+  const unsigned lanes = ((n + kNrcBlockSize - 1u) / kNrcBlockSize) * kNrcBlockSize;
+  auto queries = device.create_buffer<NrcQueryRecordGpu>(lanes);
+  auto prefix = device.create_buffer<luisa::float4>(lanes);
+  auto events = device.create_buffer<luisa::uint4>(lanes);
+  auto film = device.create_buffer<luisa::float4>(lanes);
+  auto counts = device.create_buffer<luisa::uint>(lanes);
+  auto normals = device.create_buffer<luisa::float4>(lanes);
+  auto albedo = device.create_buffer<luisa::float4>(lanes);
+  auto film_normals = device.create_buffer<luisa::float4>(lanes);
+  auto film_albedo = device.create_buffer<luisa::float4>(lanes);
+  const auto initial = luisa::make_float4(2.0f, 3.0f, 5.0f, 7.0f);
+  const std::vector<luisa::float4> previous(lanes, initial);
+  const std::vector<luisa::uint> previous_counts(lanes, 11u);
+  std::vector<luisa::float4> pixels(lanes);
+  std::vector<luisa::uint> samples(lanes);
+  std::vector<luisa::uint4> keys(lanes);
+  std::vector<NrcQueryRecordGpu> records(lanes);
+
+  stream << film.copy_from(previous.data()) << counts.copy_from(previous_counts.data())
+         << produce(queries, prefix, events, camera).dispatch(lanes)
+         << events.copy_to(keys.data()) << queries.copy_to(records.data())
+         << film.copy_to(pixels.data()) << counts.copy_to(samples.data()) << synchronize();
+
+  constexpr std::array<unsigned, 6> expected_visits{0u, 0u, 1u, 256u, 272u, 257u};
+  constexpr std::array<float, 6> expected_prefix{0.25f, 2.0f, 0.75f, 1.25f, 3.25f, 1.25f};
+  for (unsigned i = 0u; i < lanes; ++i) {
+    require(same(pixels[i], initial) && samples[i] == 11u, "premature commit", i);
+    if (i >= n) { continue; }
+    const unsigned global = (w.y + i / w.width) * kFullWidth + w.x + i % w.width;
+    const unsigned kind = global % 6u;
+    require(keys[i].x == global && keys[i].y == (global ^ kPassSeed ^ 0xbb67ae85u) &&
+                keys[i].z == (global ^ (kSeed * 0x9e3779b9u) ^ 0x13579bdfu),
+            "full-raster event key", i);
+    require(keys[i].w == expected_visits[kind], "query, NEE or scatter count", i);
+    require((records[i].mat.w != 0u) == (kind == 2u || kind == 5u), "packed query", i);
+  }
+
+  stream << evaluate(queries, prefix, normals, albedo, hash, weights,
+                     film, film_normals, film_albedo, counts, grid, n, 0u).dispatch(lanes)
+         << film.copy_to(pixels.data()) << counts.copy_to(samples.data()) << synchronize();
+  for (unsigned i = 0u; i < lanes; ++i) {
+    if (i >= n) {
+      require(same(pixels[i], initial) && samples[i] == 11u, "padded lane modified", i);
+      continue;
+    }
+    const unsigned kind = keys[i].x % 6u;
+    const float p = expected_prefix[kind];
+    const bool hit = kind == 2u || kind == 5u;
+    // beta * (rho_d + rho_s) = (1/8, 3/8, 1/32). No term is applied twice.
+    const auto expected = luisa::make_float4(
+        2.0f + p + (hit ? red / 8.0f : 0.0f),
+        3.0f + p + (hit ? 0.75f : 0.0f),
+        5.0f + p + (hit ? 0.25f : 0.0f),
+        7.0f + (kind == 0u ? 1.0f : 0.0f));
+    require(same(pixels[i], expected), "prefix plus weighted frozen suffix", i);
+    require(samples[i] == 12u, "delayed sample count", i);
+  }
+}
+
+void run(Device &device) {
+  auto stream = device.create_stream();
+  auto producer = compile_records(device);
+  const auto grid = make_grid_params(BidirLightMeta{}, 10u);
+  const std::vector<luisa::half2> zeros(kHashLevels * grid.hash_table_size,
+      luisa::make_half2(static_cast<luisa::half>(0.0f), static_cast<luisa::half>(0.0f)));
+  auto hash = device.create_buffer<luisa::half2>(zeros.size());
+  std::vector<float> parameters(kMlpParamCount, 0.0f);
+  parameters[kOffB3] = kRed32;
+  parameters[kOffB3 + 1u] = 2.0f;
+  parameters[kOffB3 + 2u] = 8.0f;
+  auto weights = device.create_buffer<float>(parameters.size());
+  stream << hash.copy_from(zeros.data()) << weights.copy_from(parameters.data()) << synchronize();
+
+  // Full frame spans two blocks. The nonzero-origin crop is repeated as
+  // three uneven tiles, all compared to the same global per-pixel oracle.
+  const auto check = [&](auto &shader, auto &model, float red) {
+    for (Window w : {Window{0u, 0u, kFullWidth, kFullHeight}, Window{2u, 1u, 13u, 7u},
+                     Window{2u, 1u, 6u, 6u}, Window{8u, 1u, 7u, 6u}, Window{2u, 7u, 13u, 1u}}) {
+      check_window(device, stream, producer, shader, grid, hash, model, red, w);
+    }
+  };
+  NrcNetworkKernels portable;
+  compile_nrc_network_kernels(device, false, portable);
+  check(*portable.eval_queries_k, weights, kRed32);
+  std::cout << "[PASS] FP32 frozen NRC" << std::endl;
+
+  if (nrc_device_supports_coop_vec_f16(device)) {
+    std::vector<std::uint8_t> packed, transposed;
+    pack_mlp_weights_coop_host(parameters, packed, transposed);
+    auto weights16 = device.create_byte_buffer(packed.size());
+    stream << weights16.copy_from(packed.data()) << synchronize();
+    NrcCoopNetworkKernels cooperative;
+    compile_nrc_coop_network_kernels(device, false, cooperative);
+    check(*cooperative.eval_queries_k, weights16, 4.0f);
+    std::cout << "[PASS] native cooperative-vector FP16 frozen NRC" << std::endl;
+  } else {
+    std::cout << "Native cooperative-vector FP16 unavailable on this device" << std::endl;
+  }
+}
+} // namespace
+
+int main(int argc, char **argv) {
+  try {
+    Context context{argv[0]};
+    const std::string backend = argc > 1 ? argv[1] : "fallback";
+    auto device = context.create_device(backend);
+    if (!device) { throw std::runtime_error("Could not create " + backend + " device"); }
+    std::cout << "Frozen NRC on " << backend << std::endl;
+    run(device);
+  } catch (const std::exception &error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
+}

@@ -1044,6 +1044,12 @@ foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
 endforeach()
 
 psycles_add_luisa_backend_test(
+    TARGET psycles_nrc_frozen_device_tests
+    SOURCE tests/test_nrc_frozen_device.cpp
+    TEST_STEM nrc_frozen_device
+    LIBRARIES Psycles::engine)
+
+psycles_add_luisa_backend_test(
     TARGET
         psycles_luisa_nrc_tests
     SOURCE
