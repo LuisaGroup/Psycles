@@ -22,7 +22,7 @@
 #include "scene/scene_accel.h"
 #include "path_tracer_volume_metadata.h"
 #include "../render/math/math_constants.h"
-#include "volume_guiding_filter.h"
+#include "../render/volumes/volume_guiding_filter.h"
 #include "nee_ris_tile_table.h"
 
 #include <algorithm>

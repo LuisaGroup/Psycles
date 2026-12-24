@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "../src/luisa/volume_density_bounds.h"
+#include "../src/render/volumes/volume_density_bounds.h"
 
 #include <cstdio>
 #include <stdexcept>

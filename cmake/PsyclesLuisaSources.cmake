@@ -111,27 +111,27 @@ set(PSYCLES_DEVICE_SVM_SOURCES
     src/luisa/cycles_svm_wireframe.cpp)
 
 set(PSYCLES_VOLUME_SOURCES
-    src/luisa/volume/heterogeneous_volume_candidate.cpp
-    src/luisa/volume/heterogeneous_volume_collision.cpp
-    src/luisa/volume/heterogeneous_volume_guiding.cpp
-    src/luisa/volume/heterogeneous_volume_reservoir.cpp
-    src/luisa/volume/heterogeneous_volume_segment.cpp
-    src/luisa/volume/heterogeneous_volume_shadow.cpp
-    src/luisa/volume/heterogeneous_volume_tracking.cpp
-    src/luisa/volume/heterogeneous_volume_transmittance.cpp
-    src/luisa/volume/homogeneous_volume_segment.cpp
-    src/luisa/volume/homogeneous_volume_transport.cpp
-    src/luisa/volume/volume_scatter_probability.cpp
-    src/luisa/volume/volume_direct_sampling.cpp
-    src/luisa/volume/volume_analytic_light_sampling.cpp
-    src/luisa/volume/volume_light_interval.cpp
-    src/luisa/volume/volume_guiding.cpp
-    src/luisa/volume/volume_majorant_hierarchy.cpp
-    src/luisa/volume/volume_majorant_overlap.cpp
-    src/luisa/volume/volume_majorant_traversal.cpp
-    src/luisa/volume/volume_phase_set.cpp
-    src/luisa/volume/volume_shadow_interval.cpp
-    src/luisa/volume/volume_stack.cpp)
+    src/render/volumes/heterogeneous_volume_candidate.cpp
+    src/render/volumes/heterogeneous_volume_collision.cpp
+    src/render/volumes/heterogeneous_volume_guiding.cpp
+    src/render/volumes/heterogeneous_volume_reservoir.cpp
+    src/render/volumes/heterogeneous_volume_segment.cpp
+    src/render/volumes/heterogeneous_volume_shadow.cpp
+    src/render/volumes/heterogeneous_volume_tracking.cpp
+    src/render/volumes/heterogeneous_volume_transmittance.cpp
+    src/render/volumes/homogeneous_volume_segment.cpp
+    src/render/volumes/homogeneous_volume_transport.cpp
+    src/render/volumes/volume_scatter_probability.cpp
+    src/render/volumes/volume_direct_sampling.cpp
+    src/render/volumes/volume_analytic_light_sampling.cpp
+    src/render/volumes/volume_light_interval.cpp
+    src/render/volumes/volume_guiding.cpp
+    src/render/volumes/volume_majorant_hierarchy.cpp
+    src/render/volumes/volume_majorant_overlap.cpp
+    src/render/volumes/volume_majorant_traversal.cpp
+    src/render/volumes/volume_phase_set.cpp
+    src/render/volumes/volume_shadow_interval.cpp
+    src/render/volumes/volume_stack.cpp)
 
 set(PSYCLES_LIGHT_SOURCES
     src/luisa/light/area_light_sampling.cpp
@@ -342,4 +342,4 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/virtual_texture_cache_prepack.cpp
     src/luisa/virtual_texture_cache_service.cpp
     src/luisa/virtual_texture_preflight.cpp
-    src/luisa/volume_guiding_filter.cpp)
+    src/render/volumes/volume_guiding_filter.cpp)

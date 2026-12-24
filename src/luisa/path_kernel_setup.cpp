@@ -1,6 +1,6 @@
 #include "path_kernel_builder.h"
 #include "path_tracer_cycles_svm_emission.h"
-#include "volume_guiding_filter.h"
+#include "../render/volumes/volume_guiding_filter.h"
 
 #include <psycles/luisa/analytic_light_sampling.h>
 #include <psycles/luisa/cycles_path_state.h>

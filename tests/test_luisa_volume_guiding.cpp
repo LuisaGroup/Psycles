@@ -1,4 +1,4 @@
-#include "../src/luisa/volume_guiding_filter.h"
+#include "../src/render/volumes/volume_guiding_filter.h"
 #include "psycles_kernel_bench_support.h"
 
 #include <psycles/luisa/volume_guiding.h>
@@ -91,7 +91,7 @@ static_assert(bench_y_tile_texels <= 4u * bench_y_block_threads);
     return as<Float3>(bits);
 }
 
-// Standalone pass kernels matching src/luisa/volume_guiding_filter.cpp.
+// Standalone pass kernels matching src/render/volumes/volume_guiding_filter.cpp.
 // VolumeGuidingFilter::dispatch() submits X+Y together without exposing
 // individual pass handles, so per-pass GPU timings use identical standalone
 // kernels while VolumeGuidingFilter itself emits the canonical cost models.

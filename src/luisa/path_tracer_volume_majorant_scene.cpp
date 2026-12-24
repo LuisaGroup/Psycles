@@ -1,5 +1,5 @@
 #include "path_tracer_volume_majorant_scene.h"
-#include "volume_density_bounds.h"
+#include "../render/volumes/volume_density_bounds.h"
 
 #include "cycles_shader_identity.h"
 #include "cycles_svm_internal.h"
