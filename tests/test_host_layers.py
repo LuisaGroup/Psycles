@@ -254,6 +254,13 @@ class ModuleBoundaries(unittest.TestCase):
         self.assertEqual({relative(p).split("/")[1] for p in self.files if
                           p.is_relative_to(SOURCE / "render")}, RENDER_OWNERS)
 
+    def test_integrator_storage(self):
+        # Integrators specify the payload. Allocation and growth must stay
+        # visible to both visitors in schedule/memory/buffer_plan.h.
+        for path in sources(SOURCE / "render/integrators"):
+            self.assertNotRegex(path.read_text(encoding="utf-8"),
+                                r"\bcreate_(?:byte_)?buffer\s*[(<]", relative(path))
+
     def test_integrator_families(self):
         root = SOURCE / "render/integrators"
         for path in sources(root):

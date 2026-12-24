@@ -1,5 +1,7 @@
 #include "common.h"
 
+#include <luisa/core/logging.h>
+
 #include <algorithm>
 #include <cmath>
 
@@ -94,10 +96,10 @@ std::uint32_t HostAliasTable::sample_host(float u, float *out_pmf) const noexcep
 void BidirSplatFilm::initialize(Device &device,
                                 std::uint32_t pixel_count,
                                 bool enable_shader_cache) {
-  _pixel_count = std::max(pixel_count, 1u);
-  if (!_splat_rgb || _splat_rgb.size() < static_cast<std::size_t>(_pixel_count) * 3u) {
-    _splat_rgb = device.create_buffer<float>(static_cast<std::size_t>(_pixel_count) * 3u);
-  }
+  _pixel_count = pixel_count;
+  if (!pixel_count) { return; }
+  LUISA_ASSERT(_splat_rgb && _splat_rgb.size() >= value_count(pixel_count),
+               "MLT splat film must be reserved with the chain buffers.");
   const ShaderOption opt{.enable_cache = enable_shader_cache};
   if (!_clear_shader) {
     Kernel1D clear_k = [](BufferFloat splat, UInt n) noexcept {

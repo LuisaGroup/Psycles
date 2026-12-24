@@ -71,7 +71,7 @@ private:
     const std::size_t lanes = batch.lanes();
     const std::size_t chains = batch.chains;
     const std::size_t depths = paired ? batch.depth + 1u : 1u;
-    request(self.splat.buffer(), std::size_t{batch.pixels} * 3u);
+    request(self.splat.buffer(), bidir::BidirSplatFilm::value_count(batch.pixels));
     request(self.boot_weights, depths * batch.bootstrap);
     request(self.pss_buffer, chains * bidir::kMaxPSSDims);
     request(self.chain_states, chains);

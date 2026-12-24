@@ -251,6 +251,9 @@ struct HostAliasTable {
 class BidirSplatFilm {
 public:
   BidirSplatFilm() = default;
+  [[nodiscard]] static constexpr std::size_t value_count(std::uint32_t pixels) noexcept {
+    return std::size_t{pixels} * 3u;
+  }
   void initialize(Device &device, std::uint32_t pixel_count, bool enable_shader_cache = true);
   void clear(Stream &stream);
   void add_to_combined(Stream &stream,

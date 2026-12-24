@@ -77,7 +77,7 @@ private:
   static void visit(Self &self, Shape shape, Request request) {
     const auto &batch = shape.batch;
     if (!batch.pixels) { return; }
-    request(self.splat.buffer(), std::size_t{batch.pixels} * 3u);
+    request(self.splat.buffer(), bidir::BidirSplatFilm::value_count(batch.pixels));
     // A direct-only batch needs no new indirect storage. Still visit
     // previously allocated buffers so live memory remains visible.
     const bool indirect = shape.vertices() >= kVeachIndirectMinLen;
