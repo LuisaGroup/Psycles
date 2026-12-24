@@ -8,7 +8,7 @@
 #include <cstdint>
 
 #include <psycles/render/math/fast_math.h>
-#include <psycles/render/samplers/sample_mapping.h>
+#include <psycles/render/math/directions.h>
 #include <psycles/render/math/equal_area.h>
 #include <psycles/render/math/spherical_geometry.h>
 

@@ -7,7 +7,8 @@
 #include "microfacet_fresnel.h"
 
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/render/samplers/sample_mapping.h>
+#include <psycles/render/math/directions.h>
+#include <psycles/render/surfaces/visible_normal.h>
 #include <psycles/render/surfaces/microfacet_math.h>
 #include <psycles/render/math/native_vector_math.h>
 

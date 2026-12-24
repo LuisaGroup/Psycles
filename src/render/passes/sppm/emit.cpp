@@ -21,7 +21,7 @@
 #include <psycles/render/lights/light.h>
 #include <psycles/render/shaders/nodes/noise.h>
 #include <psycles/render/transport/path_state.h>
-#include <psycles/render/samplers/sample_mapping.h>
+#include <psycles/render/math/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 
 namespace psycles::luisa_backend::detail {

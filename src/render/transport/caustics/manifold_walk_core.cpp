@@ -12,7 +12,7 @@
 #include <psycles/render/lights/analytic_light_sampling.h>
 #include <psycles/render/shaders/nodes/noise.h>
 #include <psycles/render/transport/path_state.h>
-#include <psycles/render/samplers/sample_mapping.h>
+#include <psycles/render/math/directions.h>
 #include <psycles/render/math/transform.h>
 
 #include <algorithm>

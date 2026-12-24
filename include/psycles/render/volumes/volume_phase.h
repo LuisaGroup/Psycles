@@ -5,7 +5,7 @@
 #endif
 
 #include <psycles/render/math/fast_math.h>
-#include <psycles/render/samplers/sample_mapping.h>
+#include <psycles/render/math/directions.h>
 #include <psycles/compiler/svm/types.h>
 
 #include <luisa/dsl/sugar.h>

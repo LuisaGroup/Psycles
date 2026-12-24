@@ -12,7 +12,7 @@
 
 #include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/render/samplers/sample_mapping.h>
+#include <psycles/render/math/directions.h>
 #include <psycles/render/math/native_vector_math.h>
 
 #include <algorithm>

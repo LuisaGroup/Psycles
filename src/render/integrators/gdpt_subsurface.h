@@ -11,7 +11,8 @@
 
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/render/samplers/sample_mapping.h>
+#include <psycles/render/math/directions.h>
+#include <psycles/render/surfaces/visible_normal.h>
 #include <psycles/render/volumes/volume_phase.h>
 
 namespace psycles::luisa_backend::detail::gdpt {

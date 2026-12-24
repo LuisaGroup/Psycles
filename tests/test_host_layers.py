@@ -245,7 +245,7 @@ class ModuleBoundaries(unittest.TestCase):
                 if rel.startswith("platform/") and not target.startswith(("core/", "platform/")):
                     errors.append(f"{rel} -> {target}")
                 if rel.startswith("render/samplers/") and target.startswith(
-                        ("render/sensors/", "render/lenses/", "render/transport/", "render/volumes/")):
+                        ("render/sensors/", "render/lenses/", "render/surfaces/", "render/transport/", "render/volumes/")):
                     errors.append(f"{rel} -> {target}")
                 if (rel.startswith(("render/sensors/", "render/schedule/", "render/transport/")) or
                         rel in {"render/samplers/independent.cpp", "render/samplers/pmj02bn.cpp"}) and (

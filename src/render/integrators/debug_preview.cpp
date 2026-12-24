@@ -8,7 +8,7 @@
 #include "../shaders/context/surface.h"
 #include "../transport/primary_closest.h"
 
-#include <psycles/render/samplers/sample_mapping.h>
+#include <psycles/render/math/directions.h>
 #include <psycles/render/samplers/address.h>
 
 #include <luisa/dsl/func.h>

@@ -5,7 +5,7 @@
 #include <psycles/scene/optical_table.h>
 #include <psycles/compiler/graph/scattering_options.h>
 #include <psycles/scene/beam_diffusion.h>
-#include <psycles/render/samplers/sample_mapping.h>
+#include <psycles/render/math/directions.h>
 #include <psycles/render/transport/path_state.h>
 #include <psycles/render/surfaces/scattering.h>
 #include <psycles/render/surfaces/layered.h>

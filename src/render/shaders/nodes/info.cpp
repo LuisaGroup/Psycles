@@ -5,7 +5,7 @@
 #include "../context/evaluation.h"
 
 #include <psycles/render/shaders/nodes/noise.h>
-#include <psycles/render/samplers/sample_mapping.h>
+#include <psycles/render/math/directions.h>
 
 #include <luisa/dsl/sugar.h>
 

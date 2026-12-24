@@ -114,14 +114,16 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/lights/background_sampling.h
         include/psycles/render/lights/light.h
         include/psycles/render/lights/triangle_light_sampling.h
+        include/psycles/render/math/directions.h
+        include/psycles/render/math/disk.h
         include/psycles/render/math/equal_area.h
         include/psycles/render/math/fast_math.h
+        include/psycles/render/math/frame.h
         include/psycles/render/math/native_vector_math.h
         include/psycles/render/math/spherical_geometry.h
         include/psycles/render/math/transform.h
         include/psycles/render/samplers/address.h
         include/psycles/render/samplers/owen.h
-        include/psycles/render/samplers/sample_mapping.h
         include/psycles/render/samplers/sampler.h
         include/psycles/render/samplers/sobol_burley.h
         include/psycles/render/samplers/tabulated_sobol.h
@@ -144,6 +146,7 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/spectra/spectrum.h
         include/psycles/render/surfaces/bsdf_tables.h
         include/psycles/render/surfaces/microfacet_math.h
+        include/psycles/render/surfaces/visible_normal.h
         include/psycles/render/surfaces/surface.h
         include/psycles/render/surfaces/surface_ray.h
         include/psycles/render/transport/path_state.h

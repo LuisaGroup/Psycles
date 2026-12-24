@@ -2,7 +2,7 @@
 #include "../../lights/light_links.h"
 #include "../../lights/light_visibility.h"
 #include <psycles/render/shaders/nodes/noise.h>
-#include <psycles/render/samplers/sample_mapping.h>
+#include <psycles/render/math/directions.h>
 #include "../../schedule/builder.h"
 #include "../volume/boundary.h"
 #include "../../passes/sppm/pass.h"
