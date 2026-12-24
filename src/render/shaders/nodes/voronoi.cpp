@@ -14,6 +14,7 @@
 namespace psycles::render::shaders::voronoi {
 
 using namespace luisa::compute;
+namespace abi = compiler::svm;
 
 namespace {
 
@@ -89,12 +90,12 @@ configuration_key(const Configuration &configuration) noexcept {
 }
 
 [[nodiscard]] bool needs_color(const Configuration &configuration) noexcept {
-    return configuration.output == compiler::VoronoiOutput::color;
+    return configuration.output == Output::color;
 }
 
 [[nodiscard]] bool needs_position(const Configuration &configuration) noexcept {
-    return configuration.output == compiler::VoronoiOutput::position ||
-           configuration.output == compiler::VoronoiOutput::w;
+    return configuration.output == Output::position ||
+           configuration.output == Output::w;
 }
 
 [[nodiscard]] constexpr bool
@@ -125,9 +126,9 @@ template<typename ConfigurationType>
 
 [[nodiscard]] bool
 is_distance_feature(const Configuration &configuration) noexcept {
-    return configuration.feature == compiler::VoronoiFeature::f1 ||
-           configuration.feature == compiler::VoronoiFeature::f2 ||
-           configuration.feature == compiler::VoronoiFeature::smooth_f1;
+    return configuration.feature == abi::NODE_VORONOI_F1 ||
+           configuration.feature == abi::NODE_VORONOI_F2 ||
+           configuration.feature == abi::NODE_VORONOI_SMOOTH_F1;
 }
 
 [[nodiscard]] Float4 input_coordinate(std::uint32_t dimensions,
@@ -202,13 +203,13 @@ is_distance_feature(const Configuration &configuration) noexcept {
 enum class VoronoiMetricTag : std::uint32_t {
     single = 0u,
     euclidean =
-        static_cast<std::uint32_t>(compiler::VoronoiDistanceMetric::euclidean) + 1u,
+        static_cast<std::uint32_t>(abi::NODE_VORONOI_EUCLIDEAN) + 1u,
     manhattan =
-        static_cast<std::uint32_t>(compiler::VoronoiDistanceMetric::manhattan) + 1u,
+        static_cast<std::uint32_t>(abi::NODE_VORONOI_MANHATTAN) + 1u,
     chebychev =
-        static_cast<std::uint32_t>(compiler::VoronoiDistanceMetric::chebychev) + 1u,
+        static_cast<std::uint32_t>(abi::NODE_VORONOI_CHEBYCHEV) + 1u,
     minkowski =
-        static_cast<std::uint32_t>(compiler::VoronoiDistanceMetric::minkowski) + 1u,
+        static_cast<std::uint32_t>(abi::NODE_VORONOI_MINKOWSKI) + 1u,
 };
 
 // Hoists the Minkowski outer-root reciprocal (1 / exponent) once per octave
@@ -279,26 +280,26 @@ template<VoronoiMetricTag Metric = VoronoiMetricTag::single,
         }
     } else if constexpr (std::is_same_v<ConfigurationType, Configuration>) {
         switch (parameters.configuration.metric) {
-            case compiler::VoronoiDistanceMetric::euclidean:
+            case abi::NODE_VORONOI_EUCLIDEAN:
                 return euclidean();
-            case compiler::VoronoiDistanceMetric::manhattan:
+            case abi::NODE_VORONOI_MANHATTAN:
                 return component_sum(delta, dimension_count);
-            case compiler::VoronoiDistanceMetric::chebychev:
+            case abi::NODE_VORONOI_CHEBYCHEV:
                 return component_max(delta, dimension_count);
-            case compiler::VoronoiDistanceMetric::minkowski:
+            case abi::NODE_VORONOI_MINKOWSKI:
                 return minkowski();
         }
         return 0.0f;
     } else if constexpr (std::is_same_v<ConfigurationType,
                                         FilteredRuntimeConfiguration>) {
         constexpr auto bit_euclidean = 1u << static_cast<std::uint32_t>(
-            compiler::VoronoiDistanceMetric::euclidean);
+            abi::NODE_VORONOI_EUCLIDEAN);
         constexpr auto bit_manhattan = 1u << static_cast<std::uint32_t>(
-            compiler::VoronoiDistanceMetric::manhattan);
+            abi::NODE_VORONOI_MANHATTAN);
         constexpr auto bit_chebychev = 1u << static_cast<std::uint32_t>(
-            compiler::VoronoiDistanceMetric::chebychev);
+            abi::NODE_VORONOI_CHEBYCHEV);
         constexpr auto bit_minkowski = 1u << static_cast<std::uint32_t>(
-            compiler::VoronoiDistanceMetric::minkowski);
+            abi::NODE_VORONOI_MINKOWSKI);
         const auto mask = parameters.configuration.filter.metric_mask & 0xfu;
         if (mask == 0u) {
             return 0.0f;
@@ -319,25 +320,25 @@ template<VoronoiMetricTag Metric = VoronoiMetricTag::single,
         $switch (parameters.configuration.metric) {
             if ((mask & bit_euclidean) != 0u) {
                 $case(static_cast<std::uint32_t>(
-                    compiler::VoronoiDistanceMetric::euclidean)) {
+                    abi::NODE_VORONOI_EUCLIDEAN)) {
                     result = euclidean();
                 };
             }
             if ((mask & bit_manhattan) != 0u) {
                 $case(static_cast<std::uint32_t>(
-                    compiler::VoronoiDistanceMetric::manhattan)) {
+                    abi::NODE_VORONOI_MANHATTAN)) {
                     result = component_sum(delta, dimension_count);
                 };
             }
             if ((mask & bit_chebychev) != 0u) {
                 $case(static_cast<std::uint32_t>(
-                    compiler::VoronoiDistanceMetric::chebychev)) {
+                    abi::NODE_VORONOI_CHEBYCHEV)) {
                     result = component_max(delta, dimension_count);
                 };
             }
             if ((mask & bit_minkowski) != 0u) {
                 $case(static_cast<std::uint32_t>(
-                    compiler::VoronoiDistanceMetric::minkowski)) {
+                    abi::NODE_VORONOI_MINKOWSKI)) {
                     result = minkowski();
                 };
             }
@@ -351,19 +352,19 @@ template<VoronoiMetricTag Metric = VoronoiMetricTag::single,
         Float result = 0.0f;
         $switch (parameters.configuration.metric) {
             $case(static_cast<std::uint32_t>(
-                compiler::VoronoiDistanceMetric::euclidean)) {
+                abi::NODE_VORONOI_EUCLIDEAN)) {
                 result = euclidean();
             };
             $case(static_cast<std::uint32_t>(
-                compiler::VoronoiDistanceMetric::manhattan)) {
+                abi::NODE_VORONOI_MANHATTAN)) {
                 result = component_sum(delta, dimension_count);
             };
             $case(static_cast<std::uint32_t>(
-                compiler::VoronoiDistanceMetric::chebychev)) {
+                abi::NODE_VORONOI_CHEBYCHEV)) {
                 result = component_max(delta, dimension_count);
             };
             $case(static_cast<std::uint32_t>(
-                compiler::VoronoiDistanceMetric::minkowski)) {
+                abi::NODE_VORONOI_MINKOWSKI)) {
                 result = minkowski();
             };
             $default {
@@ -402,9 +403,9 @@ template<VoronoiMetricTag Metric = VoronoiMetricTag::single,
         }
     } else if constexpr (std::is_same_v<ConfigurationType, Configuration>) {
         if (parameters.configuration.metric !=
-            compiler::VoronoiDistanceMetric::euclidean) {
+            abi::NODE_VORONOI_EUCLIDEAN) {
             if (parameters.configuration.metric ==
-                compiler::VoronoiDistanceMetric::minkowski) {
+                abi::NODE_VORONOI_MINKOWSKI) {
                 return minkowski_bound();
             }
             return voronoi_distance(a, b, parameters, exponent);
@@ -413,13 +414,13 @@ template<VoronoiMetricTag Metric = VoronoiMetricTag::single,
     } else if constexpr (std::is_same_v<ConfigurationType,
                                         FilteredRuntimeConfiguration>) {
         constexpr auto bit_euclidean = 1u << static_cast<std::uint32_t>(
-            compiler::VoronoiDistanceMetric::euclidean);
+            abi::NODE_VORONOI_EUCLIDEAN);
         constexpr auto bit_manhattan = 1u << static_cast<std::uint32_t>(
-            compiler::VoronoiDistanceMetric::manhattan);
+            abi::NODE_VORONOI_MANHATTAN);
         constexpr auto bit_chebychev = 1u << static_cast<std::uint32_t>(
-            compiler::VoronoiDistanceMetric::chebychev);
+            abi::NODE_VORONOI_CHEBYCHEV);
         constexpr auto bit_minkowski = 1u << static_cast<std::uint32_t>(
-            compiler::VoronoiDistanceMetric::minkowski);
+            abi::NODE_VORONOI_MINKOWSKI);
         const auto mask = parameters.configuration.filter.metric_mask & 0xfu;
         if (mask == 0u) {
             return 0.0f;
@@ -437,25 +438,25 @@ template<VoronoiMetricTag Metric = VoronoiMetricTag::single,
         $switch (parameters.configuration.metric) {
             if ((mask & bit_euclidean) != 0u) {
                 $case(static_cast<std::uint32_t>(
-                    compiler::VoronoiDistanceMetric::euclidean)) {
+                    abi::NODE_VORONOI_EUCLIDEAN)) {
                     result = euclidean_bound();
                 };
             }
             if ((mask & bit_manhattan) != 0u) {
                 $case(static_cast<std::uint32_t>(
-                    compiler::VoronoiDistanceMetric::manhattan)) {
+                    abi::NODE_VORONOI_MANHATTAN)) {
                     result = component_sum(delta, dimension_count);
                 };
             }
             if ((mask & bit_chebychev) != 0u) {
                 $case(static_cast<std::uint32_t>(
-                    compiler::VoronoiDistanceMetric::chebychev)) {
+                    abi::NODE_VORONOI_CHEBYCHEV)) {
                     result = component_max(delta, dimension_count);
                 };
             }
             if ((mask & bit_minkowski) != 0u) {
                 $case(static_cast<std::uint32_t>(
-                    compiler::VoronoiDistanceMetric::minkowski)) {
+                    abi::NODE_VORONOI_MINKOWSKI)) {
                     result = minkowski_bound();
                 };
             }
@@ -469,12 +470,12 @@ template<VoronoiMetricTag Metric = VoronoiMetricTag::single,
         Float result = 0.0f;
         $if (parameters.configuration.metric ==
              static_cast<std::uint32_t>(
-                 compiler::VoronoiDistanceMetric::euclidean)) {
+                 abi::NODE_VORONOI_EUCLIDEAN)) {
             result = euclidean_bound();
         }
         $elif (parameters.configuration.metric ==
                static_cast<std::uint32_t>(
-                   compiler::VoronoiDistanceMetric::minkowski)) {
+                   abi::NODE_VORONOI_MINKOWSKI)) {
             result = minkowski_bound();
         }
         $else {
@@ -500,13 +501,13 @@ template<typename ConfigurationType, typename Function>
     if constexpr (std::is_same_v<ConfigurationType,
                                  FilteredRuntimeConfiguration>) {
         constexpr auto bit_euclidean = 1u << static_cast<std::uint32_t>(
-            compiler::VoronoiDistanceMetric::euclidean);
+            abi::NODE_VORONOI_EUCLIDEAN);
         constexpr auto bit_manhattan = 1u << static_cast<std::uint32_t>(
-            compiler::VoronoiDistanceMetric::manhattan);
+            abi::NODE_VORONOI_MANHATTAN);
         constexpr auto bit_chebychev = 1u << static_cast<std::uint32_t>(
-            compiler::VoronoiDistanceMetric::chebychev);
+            abi::NODE_VORONOI_CHEBYCHEV);
         constexpr auto bit_minkowski = 1u << static_cast<std::uint32_t>(
-            compiler::VoronoiDistanceMetric::minkowski);
+            abi::NODE_VORONOI_MINKOWSKI);
         const auto mask = parameters.configuration.filter.metric_mask & 0xfu;
         if (mask == 0u || std::has_single_bit(mask)) {
             return function.template operator()<VoronoiMetricTag::single>();
@@ -515,7 +516,7 @@ template<typename ConfigurationType, typename Function>
         $switch (parameters.configuration.metric) {
             if ((mask & bit_euclidean) != 0u) {
                 $case(static_cast<std::uint32_t>(
-                    compiler::VoronoiDistanceMetric::euclidean)) {
+                    abi::NODE_VORONOI_EUCLIDEAN)) {
                     assign_octave(
                         result, function.template
                                     operator()<VoronoiMetricTag::euclidean>());
@@ -523,7 +524,7 @@ template<typename ConfigurationType, typename Function>
             }
             if ((mask & bit_manhattan) != 0u) {
                 $case(static_cast<std::uint32_t>(
-                    compiler::VoronoiDistanceMetric::manhattan)) {
+                    abi::NODE_VORONOI_MANHATTAN)) {
                     assign_octave(
                         result, function.template
                                     operator()<VoronoiMetricTag::manhattan>());
@@ -531,7 +532,7 @@ template<typename ConfigurationType, typename Function>
             }
             if ((mask & bit_chebychev) != 0u) {
                 $case(static_cast<std::uint32_t>(
-                    compiler::VoronoiDistanceMetric::chebychev)) {
+                    abi::NODE_VORONOI_CHEBYCHEV)) {
                     assign_octave(
                         result, function.template
                                     operator()<VoronoiMetricTag::chebychev>());
@@ -539,7 +540,7 @@ template<typename ConfigurationType, typename Function>
             }
             if ((mask & bit_minkowski) != 0u) {
                 $case(static_cast<std::uint32_t>(
-                    compiler::VoronoiDistanceMetric::minkowski)) {
+                    abi::NODE_VORONOI_MINKOWSKI)) {
                     assign_octave(
                         result, function.template
                                     operator()<VoronoiMetricTag::minkowski>());
@@ -1047,9 +1048,9 @@ evaluate_octave(const Parameters<ConfigurationType> &parameters,
                 Expr<float4> coordinate) noexcept {
     if constexpr (std::is_same_v<ConfigurationType, Configuration>) {
         switch (parameters.configuration.feature) {
-            case compiler::VoronoiFeature::f2:
+            case abi::NODE_VORONOI_F2:
                 return voronoi_f2(parameters, coordinate);
-            case compiler::VoronoiFeature::smooth_f1: {
+            case abi::NODE_VORONOI_SMOOTH_F1: {
                 Octave octave;
                 $if (parameters.smoothness != 0.0f) {
                     const auto smooth =
@@ -1062,18 +1063,18 @@ evaluate_octave(const Parameters<ConfigurationType> &parameters,
                 };
                 return octave;
             }
-            case compiler::VoronoiFeature::f1:
+            case abi::NODE_VORONOI_F1:
             default:
                 return voronoi_f1(parameters, coordinate);
         }
     } else if constexpr (std::is_same_v<ConfigurationType,
                                         FilteredRuntimeConfiguration>) {
         constexpr auto bit_f1 = 1u << static_cast<std::uint32_t>(
-            compiler::VoronoiFeature::f1);
+            abi::NODE_VORONOI_F1);
         constexpr auto bit_f2 = 1u << static_cast<std::uint32_t>(
-            compiler::VoronoiFeature::f2);
+            abi::NODE_VORONOI_F2);
         constexpr auto bit_smooth_f1 = 1u << static_cast<std::uint32_t>(
-            compiler::VoronoiFeature::smooth_f1);
+            abi::NODE_VORONOI_SMOOTH_F1);
         const auto mask =
             parameters.configuration.filter.feature_mask &
             (bit_f1 | bit_f2 | bit_smooth_f1);
@@ -1101,7 +1102,7 @@ evaluate_octave(const Parameters<ConfigurationType> &parameters,
         if (mask == (bit_f1 | bit_f2)) {
             Octave result;
             $if (parameters.configuration.feature ==
-                 static_cast<std::uint32_t>(compiler::VoronoiFeature::f2)) {
+                 static_cast<std::uint32_t>(abi::NODE_VORONOI_F2)) {
                 const auto f2 = voronoi_f2(parameters, coordinate);
                 assign_octave(result, f2);
             }
@@ -1115,7 +1116,7 @@ evaluate_octave(const Parameters<ConfigurationType> &parameters,
             Octave result;
             $if ((parameters.configuration.feature ==
                   static_cast<std::uint32_t>(
-                      compiler::VoronoiFeature::smooth_f1)) &
+                      abi::NODE_VORONOI_SMOOTH_F1)) &
                  (parameters.smoothness != 0.0f)) {
                 const auto smooth = voronoi_smooth_f1(parameters, coordinate);
                 assign_octave(result, smooth);
@@ -1128,12 +1129,12 @@ evaluate_octave(const Parameters<ConfigurationType> &parameters,
         }
         Octave result;
         $if (parameters.configuration.feature == static_cast<std::uint32_t>(
-                 compiler::VoronoiFeature::f2)) {
+                 abi::NODE_VORONOI_F2)) {
             const auto f2 = voronoi_f2(parameters, coordinate);
             assign_octave(result, f2);
         }
         $elif ((parameters.configuration.feature == static_cast<std::uint32_t>(
-                    compiler::VoronoiFeature::smooth_f1)) &
+                    abi::NODE_VORONOI_SMOOTH_F1)) &
                (parameters.smoothness != 0.0f)) {
             const auto smooth = voronoi_smooth_f1(parameters, coordinate);
             assign_octave(result, smooth);
@@ -1149,12 +1150,12 @@ evaluate_octave(const Parameters<ConfigurationType> &parameters,
         // ordinary F1 and zero-smoothness Smooth F1. Keep that same join
         // before recording the complete neighborhood search.
         $if (parameters.configuration.feature == static_cast<std::uint32_t>(
-                 compiler::VoronoiFeature::f2)) {
+                 abi::NODE_VORONOI_F2)) {
             const auto f2 = voronoi_f2(parameters, coordinate);
             assign_octave(result, f2);
         }
         $elif ((parameters.configuration.feature == static_cast<std::uint32_t>(
-                    compiler::VoronoiFeature::smooth_f1)) &
+                    abi::NODE_VORONOI_SMOOTH_F1)) &
                (parameters.smoothness != 0.0f)) {
             const auto smooth = voronoi_smooth_f1(parameters, coordinate);
             assign_octave(result, smooth);
@@ -1478,13 +1479,13 @@ template<typename ConfigurationType>
             make_float4(0.0f), extent, parameters, exponent);
     }
     if constexpr (std::is_same_v<ConfigurationType, Configuration>) {
-        if (parameters.configuration.feature == compiler::VoronoiFeature::f2) {
+        if (parameters.configuration.feature == abi::NODE_VORONOI_F2) {
             result *= 2.0f;
         }
     } else if constexpr (std::is_same_v<ConfigurationType,
                                         FilteredRuntimeConfiguration>) {
         constexpr auto bit_f2 = 1u << static_cast<std::uint32_t>(
-            compiler::VoronoiFeature::f2);
+            abi::NODE_VORONOI_F2);
         const auto f_mask = parameters.configuration.filter.feature_mask & 0x7u;
         if (f_mask == bit_f2) {
             result *= 2.0f;
@@ -1492,13 +1493,13 @@ template<typename ConfigurationType>
             result *= select(
                 1.0f, 2.0f,
                 parameters.configuration.feature ==
-                    static_cast<std::uint32_t>(compiler::VoronoiFeature::f2));
+                    static_cast<std::uint32_t>(abi::NODE_VORONOI_F2));
         }
     } else {
         result *= select(
             1.0f, 2.0f,
             parameters.configuration.feature ==
-                static_cast<std::uint32_t>(compiler::VoronoiFeature::f2));
+                static_cast<std::uint32_t>(abi::NODE_VORONOI_F2));
     }
     return result;
 }
@@ -1521,36 +1522,36 @@ template<typename ConfigurationType>
         .max_distance = 0.0f};
     const auto coordinate =
         input_coordinate(configuration.dimensions, vector, w) * scale;
-    if (configuration.feature == compiler::VoronoiFeature::distance_to_edge) {
-        if (configuration.output != compiler::VoronoiOutput::distance) {
+    if (configuration.feature == abi::NODE_VORONOI_DISTANCE_TO_EDGE) {
+        if (configuration.output != Output::distance) {
             return make_float4(0.0f);
         }
         return make_float4(fractal_distance_to_edge(
             parameters.with_max_distance(0.5f + 0.5f * parameters.randomness),
             coordinate));
     }
-    if (configuration.feature == compiler::VoronoiFeature::n_sphere_radius) {
-        if (configuration.output != compiler::VoronoiOutput::radius) {
+    if (configuration.feature == abi::NODE_VORONOI_N_SPHERE_RADIUS) {
+        if (configuration.output != Output::radius) {
             return make_float4(0.0f);
         }
         return make_float4(n_sphere_radius(parameters, coordinate));
     }
     if (!is_distance_feature(configuration) ||
-        configuration.output == compiler::VoronoiOutput::radius) {
+        configuration.output == Output::radius) {
         return make_float4(0.0f);
     }
     const auto output = fractal_distance_feature(
         parameters.with_max_distance(maximum_distance(parameters)), coordinate);
     switch (configuration.output) {
-        case compiler::VoronoiOutput::distance:
+        case Output::distance:
             return make_float4(output.distance);
-        case compiler::VoronoiOutput::color:
+        case Output::color:
             return make_float4(output.color, 1.0f);
-        case compiler::VoronoiOutput::position:
+        case Output::position:
             return output.position;
-        case compiler::VoronoiOutput::w:
+        case Output::w:
             return make_float4(output.position.w);
-        case compiler::VoronoiOutput::radius:
+        case Output::radius:
             return make_float4(0.0f);
     }
     return make_float4(0.0f);
@@ -1586,13 +1587,13 @@ evaluate_runtime_dimension(
     result.radius = 0.0f;
     $switch (feature) {
         $case(static_cast<std::uint32_t>(
-            compiler::VoronoiFeature::distance_to_edge)) {
+            abi::NODE_VORONOI_DISTANCE_TO_EDGE)) {
             result.color_distance.w = fractal_distance_to_edge(
                 parameters.with_max_distance(0.5f + 0.5f * parameters.randomness),
                 coordinate);
         };
         $case(static_cast<std::uint32_t>(
-            compiler::VoronoiFeature::n_sphere_radius)) {
+            abi::NODE_VORONOI_N_SPHERE_RADIUS)) {
             result.radius = n_sphere_radius(parameters, coordinate);
         };
         $default {
@@ -1634,7 +1635,7 @@ evaluate_runtime_dimension_filtered(
         .lacunarity = lacunarity,
         .smoothness = (filter.feature_mask &
                        (1u << static_cast<std::uint32_t>(
-                            compiler::VoronoiFeature::smooth_f1))) != 0u
+                            abi::NODE_VORONOI_SMOOTH_F1))) != 0u
                           ? clamp(smoothness * 0.5f, 0.0f, 0.5f)
                           : Float{0.0f},
         .exponent = exponent,
@@ -1649,13 +1650,13 @@ evaluate_runtime_dimension_filtered(
     result.radius = 0.0f;
 
     constexpr auto bit_edge = 1u << static_cast<std::uint32_t>(
-        compiler::VoronoiFeature::distance_to_edge);
+        abi::NODE_VORONOI_DISTANCE_TO_EDGE);
     constexpr auto bit_radius = 1u << static_cast<std::uint32_t>(
-        compiler::VoronoiFeature::n_sphere_radius);
+        abi::NODE_VORONOI_N_SPHERE_RADIUS);
     constexpr auto mask_dist_features =
-        (1u << static_cast<std::uint32_t>(compiler::VoronoiFeature::f1)) |
-        (1u << static_cast<std::uint32_t>(compiler::VoronoiFeature::f2)) |
-        (1u << static_cast<std::uint32_t>(compiler::VoronoiFeature::smooth_f1));
+        (1u << static_cast<std::uint32_t>(abi::NODE_VORONOI_F1)) |
+        (1u << static_cast<std::uint32_t>(abi::NODE_VORONOI_F2)) |
+        (1u << static_cast<std::uint32_t>(abi::NODE_VORONOI_SMOOTH_F1));
 
     const bool has_edge = (filter.feature_mask & bit_edge) != 0u;
     const bool has_radius =
@@ -1711,13 +1712,13 @@ evaluate_runtime_dimension_filtered(
     $switch (feature) {
         if (has_edge) {
             $case(static_cast<std::uint32_t>(
-                compiler::VoronoiFeature::distance_to_edge)) {
+                abi::NODE_VORONOI_DISTANCE_TO_EDGE)) {
                 emit_edge();
             };
         }
         if ((filter.feature_mask & bit_radius) != 0u) {
             $case(static_cast<std::uint32_t>(
-                compiler::VoronoiFeature::n_sphere_radius)) {
+                abi::NODE_VORONOI_N_SPHERE_RADIUS)) {
                 if (has_radius) {
                     emit_radius();
                 }

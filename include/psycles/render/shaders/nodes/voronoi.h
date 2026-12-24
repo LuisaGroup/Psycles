@@ -5,39 +5,22 @@
     "Include <psycles/render/shaders/nodes/voronoi.h> through the Psycles::luisa target."
 #endif
 
+#include <psycles/compiler/svm/types.h>
+
 #include <cstdint>
 
 #include <luisa/dsl/struct.h>
 #include <luisa/dsl/syntax.h>
 
-namespace psycles::compiler {
+namespace psycles::render::shaders::voronoi {
 
-enum class VoronoiFeature : std::uint8_t {
-  f1,
-  f2,
-  smooth_f1,
-  distance_to_edge,
-  n_sphere_radius
-};
-
-enum class VoronoiDistanceMetric : std::uint8_t {
-  euclidean,
-  manhattan,
-  chebychev,
-  minkowski
-};
-
-enum class VoronoiOutput : std::uint8_t {
+enum class Output : std::uint8_t {
   distance,
   color,
   position,
   w,
   radius
 };
-
-} // namespace psycles::compiler
-
-namespace psycles::render::shaders::voronoi {
 
 // Direct projection of Cycles' VoronoiOutput. Color and distance share one
 // vector only at this ABI boundary; the evaluator computes one semantic
@@ -64,10 +47,10 @@ namespace psycles::render::shaders::voronoi {
 // typed per-shading-point switches.
 struct Configuration {
     std::uint32_t dimensions{3u};
-    compiler::VoronoiFeature feature{compiler::VoronoiFeature::f1};
-    compiler::VoronoiDistanceMetric metric{
-        compiler::VoronoiDistanceMetric::euclidean};
-    compiler::VoronoiOutput output{compiler::VoronoiOutput::distance};
+    compiler::svm::NodeVoronoiFeature feature{compiler::svm::NODE_VORONOI_F1};
+    compiler::svm::NodeVoronoiDistanceMetric metric{
+        compiler::svm::NODE_VORONOI_EUCLIDEAN};
+    Output output{Output::distance};
     bool normalize{false};
 
     bool operator==(const Configuration &) const noexcept = default;
