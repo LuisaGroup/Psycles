@@ -105,8 +105,7 @@ public:
   PathSurfaceBucketPlan surface_buckets;
   ScenePrimitiveStagePlan primitive_plan{};
   std::shared_ptr<const DirectLightTraceRecorder> direct_light_trace;
-  std::vector<std::unique_ptr<DirectLightingComponent>> direct_lighting;
-  std::unique_ptr<DirectLightTransportStage> direct_light_transport;
+  DirectLightingStages direct;
   std::unique_ptr<SurfaceScatterStage> surface_scatter;
   std::unique_ptr<SubsurfaceTransportStage> subsurface_transport;
   std::optional<CausticsTaskEvaluator> caustics_evaluator;
@@ -115,12 +114,7 @@ public:
       : direct_light_trace{
             make_direct_light_trace_recorder(config.path_trace_enabled)} {
     const auto stage_plan = make_path_kernel_scene_stage_plan(
-        config.next_event_estimation,
-        config.scene->environment_in_light_distribution,
-        config.scene->emissive_triangle_count, config.scene->light_count,
-        config.scene->geometries.size(), config.scene->curve_geometries.size(),
-        config.scene->intersectable_light_count,
-        config.enable_ooc_accel_cache);
+        *config.scene, config.next_event_estimation, config.enable_ooc_accel_cache);
     const auto traversal_plan = stage_plan.traversal;
     primitive_plan = traversal_plan.primitives;
     surface_buckets = make_path_surface_bucket_plan(config);
@@ -173,27 +167,8 @@ public:
         }
       }
       surface_scatter = make_surface_scatter_stage();
-      const auto &direct_lighting_plan = stage_plan.direct_lighting;
-      direct_lighting.reserve(direct_lighting_plan.size());
-      if (direct_lighting_plan.environment) {
-        direct_lighting.emplace_back(
-            make_environment_lighting_component(direct_light_trace));
-      }
-      if (direct_lighting_plan.emissive_mesh) {
-        direct_lighting.emplace_back(
-            make_emissive_mesh_lighting_component(direct_light_trace));
-      }
-      if (direct_lighting_plan.analytic) {
-        direct_lighting.emplace_back(
-            make_analytic_lighting_component(direct_light_trace));
-      }
-      if (direct_lighting_plan.transport_stage_count() != 0u) {
-        direct_light_transport = make_direct_light_transport_stage(
-            direct_light_trace,
-            make_direct_light_task_evaluator(
-                config, !static_cast<bool>(config.direct_light_task_sink)),
-            config.direct_light_task_sink, config.path_trace_enabled);
-      }
+      direct = make_direct_lighting_stages(
+          stage_plan.direct_lighting, config, direct_light_trace, !config.direct_light_task_sink);
       if (config.caustics_active() && !config.caustics_task_sink) {
         caustics_evaluator.emplace(make_caustics_task_evaluator(config));
       }
@@ -569,8 +544,8 @@ void PathKernelPipeline::emit(
           config.photon_map->gather(lighting);
         }
         return emit_direct_light_nee(
-            lighting, *_impl->bounce_random, _impl->direct_lighting,
-            _impl->direct_light_transport.get(),
+            lighting, *_impl->bounce_random, _impl->direct.components,
+            _impl->direct.transport.get(),
             _impl->caustics_evaluator ? &(*_impl->caustics_evaluator) : nullptr,
             _impl->direct_light_trace.get(), prof, /*allow_caustics=*/true);
       };
@@ -651,17 +626,17 @@ void PathKernelPipeline::emit(
               bool may_have_bssrdf, const LoopControl &ctrl) noexcept {
         std::optional<DirectLightTransportPreparation> direct_light_preparation;
         bool defer_direct_light = false;
-        if (_impl->direct_light_transport) {
+        if (_impl->direct.transport) {
           if (prof != nullptr) {
             prof->enter(MegakernelStageProfileState::stage_shadow_light_nee);
           }
           defer_direct_light =
-              _impl->direct_light_transport->defer_until_after_surface_scatter(
+              _impl->direct.transport->defer_until_after_surface_scatter(
                   cut_policy);
           direct_light_preparation =
-              _impl->direct_light_transport->prepare(lighting, transport);
+              _impl->direct.transport->prepare(lighting, transport);
           if (!defer_direct_light) {
-            _impl->direct_light_transport->emit(
+            _impl->direct.transport->emit(
                 bounce, std::move(*direct_light_preparation), cut_policy);
           }
         }
@@ -678,11 +653,11 @@ void PathKernelPipeline::emit(
                 _impl->subsurface_transport->prepare(lighting, scatter.sample);
           };
         }
-        if (_impl->direct_light_transport && defer_direct_light) {
+        if (_impl->direct.transport && defer_direct_light) {
           if (prof != nullptr) {
             prof->enter(MegakernelStageProfileState::stage_shadow_trace);
           }
-          _impl->direct_light_transport->emit(
+          _impl->direct.transport->emit(
               bounce, std::move(*direct_light_preparation), cut_policy);
         }
         emit_scatter_and_subsurface_exit(scatter, subsurface_preparation,
@@ -968,19 +943,19 @@ void PathKernelPipeline::emit(
           std::optional<DirectLightTransportPreparation>
               direct_light_preparation;
           bool defer_direct_light = false;
-          if (_impl->direct_light_transport) {
+          if (_impl->direct.transport) {
             direct_light_preparation.emplace();
             defer_direct_light =
-                _impl->direct_light_transport
+                _impl->direct.transport
                     ->defer_until_after_surface_scatter(cut_policy);
             const auto transport = emit_nee_closure_eval(lighting);
             if (prof != nullptr) {
               prof->enter(MegakernelStageProfileState::stage_shadow_trace);
             }
             *direct_light_preparation =
-                _impl->direct_light_transport->prepare(lighting, transport);
+                _impl->direct.transport->prepare(lighting, transport);
             if (!defer_direct_light) {
-              _impl->direct_light_transport->emit(
+              _impl->direct.transport->emit(
                   bounce, std::move(*direct_light_preparation), cut_policy);
             }
           } else if (config.photon_map) {
@@ -1000,11 +975,11 @@ void PathKernelPipeline::emit(
                   lighting, scatter.sample);
             };
           }
-          if (_impl->direct_light_transport && defer_direct_light) {
+          if (_impl->direct.transport && defer_direct_light) {
             if (prof != nullptr) {
               prof->enter(MegakernelStageProfileState::stage_shadow_trace);
             }
-            _impl->direct_light_transport->emit(
+            _impl->direct.transport->emit(
                 bounce, std::move(*direct_light_preparation), cut_policy);
           }
           const bool outline_subsurface =

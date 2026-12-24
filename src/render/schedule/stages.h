@@ -190,6 +190,15 @@ struct SurfaceShadingStageOptions {
 
 [[nodiscard]] std::unique_ptr<SurfaceShadingStage>
 make_surface_shading_stage(SurfaceShadingStageOptions options = {});
+struct DirectLightingStages {
+    std::vector<std::unique_ptr<DirectLightingComponent>> components;
+    std::unique_ptr<DirectLightTransportStage> transport;
+};
+
+[[nodiscard]] DirectLightingStages make_direct_lighting_stages(
+    DirectLightingStagePlan plan, const PathKernelConfig &config,
+    const std::shared_ptr<const DirectLightTraceRecorder> &trace, bool include_light_emission);
+
 [[nodiscard]] std::unique_ptr<DirectLightingComponent>
 make_environment_lighting_component(
     std::shared_ptr<const DirectLightTraceRecorder> trace);

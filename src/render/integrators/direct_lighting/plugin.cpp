@@ -61,8 +61,7 @@ public:
     std::unique_ptr<SurfaceGeometryStage> surface_geometry;
     std::unique_ptr<SurfaceShadingStage> surface_shading;
     std::shared_ptr<const DirectLightTraceRecorder> direct_light_trace;
-    std::vector<std::unique_ptr<DirectLightingComponent>> direct_lighting;
-    std::unique_ptr<DirectLightTransportStage> direct_light_transport;
+    DirectLightingStages direct;
 
     if (!primitive_plan.empty()) {
       surface_geometry = make_surface_geometry_stage(primitive_plan);
@@ -80,25 +79,8 @@ public:
           .population = std::move(population), .traversal = ao_traversal});
       direct_light_trace =
           make_direct_light_trace_recorder(config.path_trace_enabled);
-      const auto &dl_plan = stage_plan.direct_lighting;
-      direct_lighting.reserve(dl_plan.size());
-      if (dl_plan.environment) {
-        direct_lighting.emplace_back(
-            make_environment_lighting_component(direct_light_trace));
-      }
-      if (dl_plan.emissive_mesh) {
-        direct_lighting.emplace_back(
-            make_emissive_mesh_lighting_component(direct_light_trace));
-      }
-      if (dl_plan.analytic) {
-        direct_lighting.emplace_back(
-            make_analytic_lighting_component(direct_light_trace));
-      }
-      if (dl_plan.transport_stage_count() != 0u) {
-        direct_light_transport = make_direct_light_transport_stage(
-            direct_light_trace, make_direct_light_task_evaluator(config),
-            config.direct_light_task_sink, config.path_trace_enabled);
-      }
+      direct = make_direct_lighting_stages(stage_plan.direct_lighting, config,
+                                           direct_light_trace, /*include_light_emission=*/true);
     }
 
     auto emit_once = [&](UInt &path_step) noexcept {
@@ -127,13 +109,13 @@ public:
                 DirectLightingContext lighting{
                     .bounce = bounce, .surface = surface, .shading = shading};
                 const auto transport = emit_direct_light_nee(
-                    lighting, *bounce_random, direct_lighting,
-                    direct_light_transport.get(), nullptr,
+                    lighting, *bounce_random, direct.components,
+                    direct.transport.get(), nullptr,
                     direct_light_trace.get(), nullptr,
                     /*allow_caustics=*/false);
-                if (direct_light_transport) {
-                  auto prep = direct_light_transport->prepare(lighting, transport);
-                  direct_light_transport->emit(bounce, std::move(prep),
+                if (direct.transport) {
+                  auto prep = direct.transport->prepare(lighting, transport);
+                  direct.transport->emit(bounce, std::move(prep),
                                                cut_policy);
                 }
               };

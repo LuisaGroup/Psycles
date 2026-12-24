@@ -310,6 +310,17 @@ make_path_kernel_scene_stage_plan(
               emissive_triangle_count, analytic_light_count)};
 }
 
+// Use the same uploaded populations for JIT recording, dispatch planning
+// and stage validation. The caller supplies its actual traversal policy.
+[[nodiscard]] inline PathKernelSceneStagePlan make_path_kernel_scene_stage_plan(
+    const LuisaSceneData &scene, bool next_event_estimation, bool ooc_accel_cache) noexcept {
+  return make_path_kernel_scene_stage_plan(
+      next_event_estimation, scene.environment_in_light_distribution,
+      scene.emissive_triangle_count, scene.light_count,
+      scene.geometries.size(), scene.curve_geometries.size(),
+      scene.intersectable_light_count, ooc_accel_cache);
+}
+
 // Exact host-stage reachability predicate for the surface -> shadow side
 // queue. A registered producer must name a materialized continuation, and a
 // queue with no possible proposal is dead work. Diagnostic path tracing stays

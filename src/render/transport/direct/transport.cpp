@@ -687,6 +687,28 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
 
 }// namespace
 
+DirectLightingStages make_direct_lighting_stages(
+    DirectLightingStagePlan plan, const PathKernelConfig &config,
+    const std::shared_ptr<const DirectLightTraceRecorder> &trace, bool include_light_emission) {
+  DirectLightingStages stages;
+  stages.components.reserve(plan.size());
+  if (plan.environment) {
+    stages.components.emplace_back(make_environment_lighting_component(trace));
+  }
+  if (plan.emissive_mesh) {
+    stages.components.emplace_back(make_emissive_mesh_lighting_component(trace));
+  }
+  if (plan.analytic) {
+    stages.components.emplace_back(make_analytic_lighting_component(trace));
+  }
+  if (plan.transport_stage_count() != 0u) {
+    stages.transport = make_direct_light_transport_stage(
+        trace, make_direct_light_task_evaluator(config, include_light_emission),
+        config.direct_light_task_sink, config.path_trace_enabled);
+  }
+  return stages;
+}
+
 std::unique_ptr<DirectLightTransportStage> make_direct_light_transport_stage(
     std::shared_ptr<const DirectLightTraceRecorder> trace,
     DirectLightTaskEvaluator evaluator,

@@ -387,11 +387,7 @@ void validate_cycles_stage_partition_abi(
         "Scheduler '{}' does not own a Cycles-stage coroutine partition.",
         luisa_path_scheduler_name(scheduler));
     const auto stage_plan = make_path_kernel_scene_stage_plan(
-        path.next_event_estimation,
-        path.scene->environment_in_light_distribution,
-        path.scene->emissive_triangle_count, path.scene->light_count,
-        path.scene->geometries.size(), path.scene->curve_geometries.size(),
-        path.scene->intersectable_light_count, path.enable_ooc_accel_cache);
+        *path.scene, path.next_event_estimation, path.enable_ooc_accel_cache);
     const auto surface_buckets = make_path_surface_bucket_plan(path);
     auto coroutine = build_path_coroutine(
         path, PathCoroutineCutPolicy::cycles_wavefront, order);
@@ -1118,11 +1114,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
     DirectLightTaskQueueBinding direct_light_queue;
     CausticsTaskQueueBinding caustics_queue;
     const auto stage_plan = make_path_kernel_scene_stage_plan(
-        path.next_event_estimation,
-        path.scene->environment_in_light_distribution,
-        path.scene->emissive_triangle_count, path.scene->light_count,
-        path.scene->geometries.size(), path.scene->curve_geometries.size(),
-        path.scene->intersectable_light_count, staged_path.enable_ooc_accel_cache);
+        *path.scene, path.next_event_estimation, staged_path.enable_ooc_accel_cache);
     const auto can_publish_direct_light =
         caps.supports_direct_light_queue &&
         can_stage_direct_light_queue(config.staged_direct_light_queue,
