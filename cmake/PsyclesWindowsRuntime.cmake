@@ -1,0 +1,25 @@
+# Process-local search paths for builds made without vcpkg's toolchain.
+# Use the selected Debug/Release artifacts, never a guessed install prefix.
+function(psycles_windows_image_runtime)
+    set(paths)
+    foreach(library IN LISTS ARGN)
+        if(NOT TARGET ${library})
+            continue()
+        endif()
+        get_target_property(type ${library} TYPE)
+        if(type STREQUAL "SHARED_LIBRARY")
+            list(APPEND paths "PATH=path_list_prepend:$<TARGET_FILE_DIR:${library}>")
+        endif()
+    endforeach()
+    if(PSYCLES_BUILD_TESTS AND paths)
+        # Restrict changes to our directory. An external Blender process
+        # provides its own image library versions.
+        get_property(tests DIRECTORY PROPERTY TESTS)
+        foreach(test IN LISTS tests)
+            get_property(external TEST "${test}" PROPERTY PSYCLES_EXTERNAL_HOST)
+            if(NOT external)
+                set_property(TEST "${test}" APPEND PROPERTY ENVIRONMENT_MODIFICATION ${paths})
+            endif()
+        endforeach()
+    endif()
+endfunction()

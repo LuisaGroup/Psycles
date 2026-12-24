@@ -91,9 +91,11 @@ if(WIN32)
 endif()
 
 option(PSYCLES_ENABLE_OCIO "Use OpenColorIO for affine shader color transforms when available" ON)
+set(_psycles_image_libraries)
 if(PSYCLES_ENABLE_OCIO)
     find_package(OpenColorIO CONFIG QUIET)
     if(TARGET OpenColorIO::OpenColorIO AND OpenColorIO_VERSION VERSION_GREATER_EQUAL 2.2)
+        list(APPEND _psycles_image_libraries OpenColorIO::OpenColorIO)
         target_link_libraries(psycles_io_objects PRIVATE OpenColorIO::OpenColorIO)
         target_link_libraries(psycles_contract PRIVATE OpenColorIO::OpenColorIO)
         target_link_libraries(psycles_compiler PRIVATE OpenColorIO::OpenColorIO)
@@ -105,6 +107,7 @@ endif()
 
 if(PSYCLES_ENABLE_OPENIMAGEIO)
     find_package(OpenImageIO CONFIG REQUIRED)
+    list(APPEND _psycles_image_libraries OpenImageIO::OpenImageIO OpenImageIO::OpenImageIO_Util)
     target_sources(psycles_io_objects PRIVATE src/io/openexr.cpp)
     target_compile_definitions(psycles_io_objects PRIVATE PSYCLES_WITH_OPENIMAGEIO=1)
     target_link_libraries(psycles_io_objects PRIVATE OpenImageIO::OpenImageIO)
@@ -1105,4 +1108,9 @@ if(PSYCLES_BUILD_TESTS AND Python3_Interpreter_FOUND AND
     add_test(NAME psycles.link_graph
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_link_graph.py"
             "${CMAKE_BINARY_DIR}" "--config=$<CONFIG>" ${_graph_options})
+endif()
+
+if(WIN32 AND _psycles_image_libraries)
+    include(cmake/PsyclesWindowsRuntime.cmake)
+    psycles_windows_image_runtime(${_psycles_image_libraries})
 endif()

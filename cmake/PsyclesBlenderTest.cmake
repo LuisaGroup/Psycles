@@ -34,6 +34,7 @@ function(psycles_add_blender_test)
     set_tests_properties(
         "${PSYCLES_BLENDER_TEST_NAME}"
         PROPERTIES
+            PSYCLES_EXTERNAL_HOST TRUE
             ENVIRONMENT
                 "SDL_AUDIODRIVER=dummy;ALSOFT_DRIVERS=null")
 endfunction()
