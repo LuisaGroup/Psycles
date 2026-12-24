@@ -324,10 +324,28 @@ public:
                                                    std::string_view backend) {
   auto &reg = b::IntegratorRegistry::instance();
   for (const std::string_view expected :
-       {"path", "direct_lighting", "debug_albedo", "debug_normal",
-        "debug_ao"}) {
-    if (!reg.find(expected)) {
+       {"path", "direct_lighting", "debug_albedo", "debug_normal", "debug_ao",
+        "bdpt", "pssmlt", "mmlt", "veach_mlt", "gdpt", "restir_pt", "nrc"}) {
+    const auto plugin = reg.find(expected);
+    if (!plugin || plugin->name() != expected) {
       std::cerr << "Missing built-in IntegratorPlugin '" << expected << "'\n";
+      return false;
+    }
+    c::IntegratorConfig request{.plugin_name = std::string{expected}, .ao_samples = 7u};
+    auto instance = reg.create(request);
+    request.plugin_name.clear();
+    request.ao_samples = 1u;
+    if (!instance || instance->name() != expected || instance->config().plugin_name != expected ||
+        instance->config().ao_samples != 7u) {
+      std::cerr << "Wrong instance or borrowed configuration for '" << expected << "'\n";
+      return false;
+    }
+    const bool path = expected == "path";
+    const auto caps = instance->capabilities();
+    if (caps.uses_cycles_stage_partition != path || caps.supports_volume_guiding != path ||
+        caps.supports_surface_sorting != path || caps.supports_caustics_queue != path ||
+        caps.supports_direct_light_queue != (path || expected == "direct_lighting")) {
+      std::cerr << "Unexpected queue capabilities for '" << expected << "'\n";
       return false;
     }
   }

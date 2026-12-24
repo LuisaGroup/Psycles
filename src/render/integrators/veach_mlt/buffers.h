@@ -56,6 +56,11 @@ struct Buffers {
   Buffer<BidirVertexGpu> bidir_light;
   Buffer<luisa::uint> chain_boot_idx;
 
+  [[nodiscard]] static core::RenderMemoryPlan
+  cold_plan(const RenderMemoryRequest &request) noexcept {
+    return Buffers{}.plan(Shape::for_render(request));
+  }
+
   [[nodiscard]] core::RenderMemoryPlan plan(Shape shape) const noexcept {
     core::RenderMemoryPlan result;
     visit(*this, shape, scheduler::MeasureBuffers{result});

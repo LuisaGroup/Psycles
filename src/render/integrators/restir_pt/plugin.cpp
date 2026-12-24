@@ -12,7 +12,7 @@
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/compiler/svm/types.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/render/integrators/integrator.h>
+#include "../shared/runner.h"
 #include <psycles/render/sensors/pixel_filter.h>
 
 #include <algorithm>
@@ -139,6 +139,8 @@ struct RestirBatchSubmitter {
 
 class RestirPtRunner final : public CustomIntegratorRunner {
 public:
+  static constexpr std::string_view key{"restir_pt"};
+
   RestirPtRunner(const PathKernelConfig &config,
                  const PathKernelExecutorConfig &exec_cfg,
                  contract::IntegratorConfig int_cfg)
@@ -1832,51 +1834,11 @@ private:
       _init_indirect_k;
 };
 
-class RestirPtIntegratorInstance final : public IntegratorInstance {
-public:
-  explicit RestirPtIntegratorInstance(contract::IntegratorConfig config)
-      : _config{std::move(config)} {}
-
-  [[nodiscard]] std::string_view name() const noexcept override { return "restir_pt"; }
-  [[nodiscard]] const contract::IntegratorConfig &config() const noexcept override { return _config; }
-
-  [[nodiscard]] IntegratorCapabilities capabilities() const noexcept override {
-    return {.supports_direct_light_queue = false,
-            .supports_caustics_queue = false,
-            .supports_surface_sorting = false,
-            .supports_volume_guiding = false,
-            .uses_cycles_stage_partition = false};
-  }
-
-  void emit_sample(const PathKernelConfig &,
-                   PathSampleContext &,
-                   PathCoroutineCutPolicy,
-                   const SampleCompleteHandler &) const noexcept override {}
-
-  [[nodiscard]] std::shared_ptr<CustomIntegratorRunner>
-  create_custom_runner(const PathKernelConfig &config,
-                       const PathKernelExecutorConfig &executor_config) const override {
-    return std::make_shared<RestirPtRunner>(config, executor_config, _config);
-  }
-
-private:
-  contract::IntegratorConfig _config;
-};
-
-class RestirPtIntegratorPlugin final : public IntegratorPlugin {
-public:
-  [[nodiscard]] std::string_view name() const noexcept override { return "restir_pt"; }
-  [[nodiscard]] std::shared_ptr<IntegratorInstance>
-  create(const contract::IntegratorConfig &config) const override {
-    return std::make_shared<RestirPtIntegratorInstance>(config);
-  }
-};
-
 } // namespace
 
 std::shared_ptr<const IntegratorPlugin>
 make_restir_pt_integrator_plugin() noexcept {
-  return std::make_shared<RestirPtIntegratorPlugin>();
+  return std::make_shared<RunnerPlugin<RestirPtRunner>>();
 }
 
 } // namespace psycles::luisa_backend::detail

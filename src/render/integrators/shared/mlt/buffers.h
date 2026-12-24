@@ -2,6 +2,7 @@
 
 #include "batch.h"
 #include "sampler.h"
+#include "../../../schedule/coro/subpath_mode.h"
 #include "../../../schedule/memory/buffer_plan.h"
 #include "../../../schedule/queues/subpath.h"
 #include "../../../transport/bidir_wavefront.h"
@@ -45,6 +46,12 @@ struct Buffers {
   luisa::compute::Buffer<bidir::WfShadowItemGpu> shadow_items;
   scheduler::SubpathQueues<bidir::WfTraceRayGpu, bidir::WfTraceHitGpu> closest;
   Paths paths;
+
+  [[nodiscard]] static core::RenderMemoryPlan
+  cold_plan(const RenderMemoryRequest &request) noexcept {
+    const auto mode = scheduler::select_subpath_mode(request.device, request.scheduler);
+    return Buffers{}.plan(planned_batch(request), mode == scheduler::SubpathMode::queued);
+  }
 
   [[nodiscard]] core::RenderMemoryPlan plan(Batch batch, bool queued) const noexcept {
     core::RenderMemoryPlan result;

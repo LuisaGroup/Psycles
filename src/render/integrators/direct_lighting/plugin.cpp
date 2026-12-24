@@ -1,4 +1,4 @@
-#include <psycles/render/integrators/integrator.h>
+#include "../shared/plugin.h"
 
 #include "../../schedule/builder.h"
 #include "../../transport/caustics/manifold.h"
@@ -18,31 +18,15 @@
 namespace psycles::luisa_backend::detail {
 namespace {
 
-class DirectLightingIntegratorInstance final : public IntegratorInstance {
-private:
-  contract::IntegratorConfig _config;
-
+class DirectLightingIntegratorInstance final : public ConfiguredIntegrator {
 public:
-  explicit DirectLightingIntegratorInstance(
-      contract::IntegratorConfig config) noexcept
-      : _config{std::move(config)} {}
-
-  [[nodiscard]] std::string_view name() const noexcept override {
-    return "direct_lighting";
-  }
-
-  [[nodiscard]] const contract::IntegratorConfig &
-  config() const noexcept override {
-    return _config;
-  }
+  using ConfiguredIntegrator::ConfiguredIntegrator;
+  static constexpr std::string_view key{"direct_lighting"};
 
   [[nodiscard]] IntegratorCapabilities capabilities() const noexcept override {
-    return IntegratorCapabilities{
-        .supports_direct_light_queue = true,
-        .supports_caustics_queue = false,
-        .supports_surface_sorting = false,
-        .supports_volume_guiding = false,
-        .uses_cycles_stage_partition = false};
+    auto stages = independent_stages();
+    stages.supports_direct_light_queue = true;
+    return stages;
   }
 
   void emit_sample(
@@ -183,23 +167,11 @@ public:
   }
 };
 
-class DirectLightingIntegratorPlugin final : public IntegratorPlugin {
-public:
-  [[nodiscard]] std::string_view name() const noexcept override {
-    return "direct_lighting";
-  }
-
-  [[nodiscard]] std::shared_ptr<IntegratorInstance>
-  create(const contract::IntegratorConfig &config) const override {
-    return std::make_shared<DirectLightingIntegratorInstance>(config);
-  }
-};
-
 } // namespace
 
 std::shared_ptr<const IntegratorPlugin>
 make_direct_lighting_integrator_plugin() noexcept {
-  return std::make_shared<DirectLightingIntegratorPlugin>();
+  return std::make_shared<BuiltinPlugin<DirectLightingIntegratorInstance>>();
 }
 
 } // namespace psycles::luisa_backend::detail

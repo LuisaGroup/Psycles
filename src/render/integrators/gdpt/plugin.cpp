@@ -13,7 +13,7 @@
 #include "../../schedule/executor.h"
 #include "../../schedule/host_profiler_hook.h"
 
-#include <psycles/render/integrators/integrator.h>
+#include "../shared/runner.h"
 
 #include <algorithm>
 #include <cmath>
@@ -107,6 +107,8 @@ using luisa::compute::isnan;
 
 class GdptRunner final : public CustomIntegratorRunner {
 public:
+  static constexpr std::string_view key{"gdpt"};
+
   GdptRunner(const PathKernelConfig &config,
              const PathKernelExecutorConfig &exec_cfg,
              contract::IntegratorConfig int_cfg)
@@ -1664,45 +1666,10 @@ private:
   std::optional<GdptCpuMegaShader> _cpu_mega_k;
 };
 
-class GdptIntegratorInstance final : public IntegratorInstance {
-public:
-  explicit GdptIntegratorInstance(contract::IntegratorConfig config) noexcept
-      : _config{std::move(config)} {}
-
-  [[nodiscard]] std::string_view name() const noexcept override { return "gdpt"; }
-  [[nodiscard]] const contract::IntegratorConfig &config() const noexcept override { return _config; }
-  [[nodiscard]] IntegratorCapabilities capabilities() const noexcept override {
-    return {.supports_direct_light_queue = false,
-            .supports_caustics_queue = false,
-            .supports_surface_sorting = false,
-            .supports_volume_guiding = false,
-            .uses_cycles_stage_partition = false};
-  }
-  void emit_sample(const PathKernelConfig &, PathSampleContext &,
-                   PathCoroutineCutPolicy, const SampleCompleteHandler &) const noexcept override {}
-  [[nodiscard]] std::shared_ptr<CustomIntegratorRunner>
-  create_custom_runner(const PathKernelConfig &config,
-                       const PathKernelExecutorConfig &executor_config) const override {
-    return std::make_shared<GdptRunner>(config, executor_config, _config);
-  }
-
-private:
-  contract::IntegratorConfig _config;
-};
-
-class GdptIntegratorPlugin final : public IntegratorPlugin {
-public:
-  [[nodiscard]] std::string_view name() const noexcept override { return "gdpt"; }
-  [[nodiscard]] std::shared_ptr<IntegratorInstance>
-  create(const contract::IntegratorConfig &config) const override {
-    return std::make_shared<GdptIntegratorInstance>(config);
-  }
-};
-
 } // namespace
 
 std::shared_ptr<const IntegratorPlugin> make_gdpt_integrator_plugin() noexcept {
-  return std::make_shared<GdptIntegratorPlugin>();
+  return std::make_shared<RunnerPlugin<GdptRunner>>();
 }
 
 } // namespace psycles::luisa_backend::detail

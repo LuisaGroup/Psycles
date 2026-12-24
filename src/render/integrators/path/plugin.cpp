@@ -1,4 +1,4 @@
-#include <psycles/render/integrators/integrator.h>
+#include "../shared/plugin.h"
 
 #include "cache.h"
 #include "../../schedule/builder.h"
@@ -9,23 +9,10 @@
 namespace psycles::luisa_backend::detail {
 namespace {
 
-class PathIntegratorInstance final : public IntegratorInstance {
-private:
-  contract::IntegratorConfig _config;
-
+class PathIntegratorInstance final : public ConfiguredIntegrator {
 public:
-  explicit PathIntegratorInstance(
-      contract::IntegratorConfig config) noexcept
-      : _config{std::move(config)} {}
-
-  [[nodiscard]] std::string_view name() const noexcept override {
-    return "path";
-  }
-
-  [[nodiscard]] const contract::IntegratorConfig &
-  config() const noexcept override {
-    return _config;
-  }
+  using ConfiguredIntegrator::ConfiguredIntegrator;
+  static constexpr std::string_view key{"path"};
 
   [[nodiscard]] IntegratorCapabilities capabilities() const noexcept override {
     return {};
@@ -68,7 +55,7 @@ public:
   }
 };
 
-class PathIntegratorPlugin final : public IntegratorPlugin, public RenderMemoryProvider {
+class PathIntegratorPlugin final : public BuiltinPlugin<PathIntegratorInstance>, public RenderMemoryProvider {
 public:
   [[nodiscard]] IntegratorSupport support() const noexcept override {
     return {.tiled_film = true, .surface_cache = true};
@@ -77,15 +64,6 @@ public:
   [[nodiscard]] core::RenderMemoryPlan
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
     return plan_cached_path(request);
-  }
-
-  [[nodiscard]] std::string_view name() const noexcept override {
-    return "path";
-  }
-
-  [[nodiscard]] std::shared_ptr<IntegratorInstance>
-  create(const contract::IntegratorConfig &config) const override {
-    return std::make_shared<PathIntegratorInstance>(config);
   }
 };
 

@@ -1,4 +1,4 @@
-#include <psycles/render/integrators/integrator.h>
+#include "../shared/plugin.h"
 #include <psycles/render/transport/dimensions.h>
 
 #include "../../schedule/builder.h"
@@ -26,30 +26,13 @@ struct Normal { static constexpr std::string_view name{"debug_normal"}; };
 struct Occlusion { static constexpr std::string_view name{"debug_ao"}; };
 
 template<typename Preview>
-class DebugPreviewIntegratorInstance final : public IntegratorInstance {
-private:
-  contract::IntegratorConfig _config;
-
+class DebugPreviewIntegratorInstance final : public ConfiguredIntegrator {
 public:
-  explicit DebugPreviewIntegratorInstance(contract::IntegratorConfig config) noexcept
-      : _config{std::move(config)} {}
-
-  [[nodiscard]] std::string_view name() const noexcept override {
-    return Preview::name;
-  }
-
-  [[nodiscard]] const contract::IntegratorConfig &
-  config() const noexcept override {
-    return _config;
-  }
+  using ConfiguredIntegrator::ConfiguredIntegrator;
+  static constexpr std::string_view key{Preview::name};
 
   [[nodiscard]] IntegratorCapabilities capabilities() const noexcept override {
-    return IntegratorCapabilities{
-        .supports_direct_light_queue = false,
-        .supports_caustics_queue = false,
-        .supports_surface_sorting = false,
-        .supports_volume_guiding = false,
-        .uses_cycles_stage_partition = false};
+    return independent_stages();
   }
 
   void emit_sample(
@@ -198,17 +181,7 @@ public:
 };
 
 template<typename Preview>
-class DebugPreviewIntegratorPlugin final : public IntegratorPlugin {
-public:
-  [[nodiscard]] std::string_view name() const noexcept override {
-    return Preview::name;
-  }
-
-  [[nodiscard]] std::shared_ptr<IntegratorInstance>
-  create(const contract::IntegratorConfig &config) const override {
-    return std::make_shared<DebugPreviewIntegratorInstance<Preview>>(config);
-  }
-};
+using DebugPreviewIntegratorPlugin = BuiltinPlugin<DebugPreviewIntegratorInstance<Preview>>;
 
 } // namespace
 

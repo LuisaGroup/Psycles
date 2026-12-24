@@ -7,7 +7,7 @@
 
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/render/integrators/integrator.h>
+#include "../shared/mlt/plugin.h"
 
 #include <algorithm>
 #include <cmath>
@@ -32,6 +32,8 @@ inline void kahan_add_dsl(Float2 &acc, Float val) noexcept {
 
 class VeachMltRunner final : public CustomIntegratorRunner, public RenderMemoryProvider {
 public:
+  static constexpr std::string_view key{"veach_mlt"};
+
   VeachMltRunner(const PathKernelConfig &config,
                  const PathKernelExecutorConfig &exec_cfg,
                  contract::IntegratorConfig int_cfg)
@@ -896,56 +898,10 @@ private:
   std::optional<AcceptKernelT> _accept_kernel;
 };
 
-class VeachMltIntegratorInstance final : public IntegratorInstance {
-public:
-  explicit VeachMltIntegratorInstance(contract::IntegratorConfig config) noexcept
-      : _config{std::move(config)} {}
-
-  [[nodiscard]] std::string_view name() const noexcept override { return "veach_mlt"; }
-  [[nodiscard]] const contract::IntegratorConfig &config() const noexcept override { return _config; }
-  [[nodiscard]] IntegratorCapabilities capabilities() const noexcept override {
-    return {.supports_direct_light_queue = false,
-            .supports_caustics_queue = false,
-            .supports_surface_sorting = false,
-            .supports_volume_guiding = false,
-            .uses_cycles_stage_partition = false};
-  }
-  void emit_sample(const PathKernelConfig &, PathSampleContext &,
-                   PathCoroutineCutPolicy, const SampleCompleteHandler &) const noexcept override {}
-  [[nodiscard]] std::shared_ptr<CustomIntegratorRunner>
-  create_custom_runner(const PathKernelConfig &config,
-                       const PathKernelExecutorConfig &executor_config) const override {
-    return std::make_shared<VeachMltRunner>(config, executor_config, _config);
-  }
-
-private:
-  contract::IntegratorConfig _config;
-};
-
-class VeachMltIntegratorPlugin final : public IntegratorPlugin, public RenderMemoryProvider {
-public:
-  [[nodiscard]] bool uses_wavefront_frames(
-      const RenderMemoryRequest &request) const noexcept override {
-    return scheduler::select_subpath_mode(request.device, request.scheduler) ==
-           scheduler::SubpathMode::staged;
-  }
-
-  [[nodiscard]] core::RenderMemoryPlan
-  plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
-    return veach_mlt::Buffers{}.plan(veach_mlt::Shape::for_render(request));
-  }
-
-  [[nodiscard]] std::string_view name() const noexcept override { return "veach_mlt"; }
-  [[nodiscard]] std::shared_ptr<IntegratorInstance>
-  create(const contract::IntegratorConfig &config) const override {
-    return std::make_shared<VeachMltIntegratorInstance>(config);
-  }
-};
-
 } // namespace
 
 std::shared_ptr<const IntegratorPlugin> make_veach_mlt_integrator_plugin() noexcept {
-  return std::make_shared<VeachMltIntegratorPlugin>();
+  return std::make_shared<mlt::Plugin<VeachMltRunner, veach_mlt::Buffers>>();
 }
 
 } // namespace psycles::luisa_backend::detail

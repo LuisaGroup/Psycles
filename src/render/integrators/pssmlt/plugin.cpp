@@ -3,7 +3,7 @@
 #include "../../schedule/builder.h"
 #include "../../schedule/executor.h"
 
-#include <psycles/render/integrators/integrator.h>
+#include "../shared/mlt/plugin.h"
 
 #include <algorithm>
 #include <cmath>
@@ -22,6 +22,8 @@ using pssmlt::PssmltWalkStateGpu;
 
 class PssmltRunner final : public CustomIntegratorRunner, public RenderMemoryProvider {
 public:
+  static constexpr std::string_view key{"pssmlt"};
+
   PssmltRunner(const PathKernelConfig &config,
                const PathKernelExecutorConfig &exec_cfg,
                contract::IntegratorConfig int_cfg)
@@ -349,57 +351,10 @@ private:
       BidirCameraParams, std::uint32_t, float>> _mh_step_k;
 };
 
-class PssmltIntegratorInstance final : public IntegratorInstance {
-public:
-  explicit PssmltIntegratorInstance(contract::IntegratorConfig config) noexcept
-      : _config{std::move(config)} {}
-
-  [[nodiscard]] std::string_view name() const noexcept override { return "pssmlt"; }
-  [[nodiscard]] const contract::IntegratorConfig &config() const noexcept override { return _config; }
-  [[nodiscard]] IntegratorCapabilities capabilities() const noexcept override {
-    return {.supports_direct_light_queue = false,
-            .supports_caustics_queue = false,
-            .supports_surface_sorting = false,
-            .supports_volume_guiding = false,
-            .uses_cycles_stage_partition = false};
-  }
-  void emit_sample(const PathKernelConfig &, PathSampleContext &,
-                   PathCoroutineCutPolicy, const SampleCompleteHandler &) const noexcept override {}
-  [[nodiscard]] std::shared_ptr<CustomIntegratorRunner>
-  create_custom_runner(const PathKernelConfig &config,
-                       const PathKernelExecutorConfig &executor_config) const override {
-    return std::make_shared<PssmltRunner>(config, executor_config, _config);
-  }
-
-private:
-  contract::IntegratorConfig _config;
-};
-
-class PssmltPlugin final : public IntegratorPlugin, public RenderMemoryProvider {
-public:
-  [[nodiscard]] bool uses_wavefront_frames(
-      const RenderMemoryRequest &request) const noexcept override {
-    return scheduler::select_subpath_mode(request.device, request.scheduler) ==
-           scheduler::SubpathMode::staged;
-  }
-
-  [[nodiscard]] core::RenderMemoryPlan
-  plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
-    const auto mode = scheduler::select_subpath_mode(request.device, request.scheduler);
-    return pssmlt::Storage{}.plan(mlt::planned_batch(request), mode == scheduler::SubpathMode::queued);
-  }
-
-  [[nodiscard]] std::string_view name() const noexcept override { return "pssmlt"; }
-  [[nodiscard]] std::shared_ptr<IntegratorInstance>
-  create(const contract::IntegratorConfig &config) const override {
-    return std::make_shared<PssmltIntegratorInstance>(config);
-  }
-};
-
 } // namespace
 
 std::shared_ptr<const IntegratorPlugin> make_pssmlt_integrator_plugin() noexcept {
-  return std::make_shared<PssmltPlugin>();
+  return std::make_shared<mlt::Plugin<PssmltRunner, pssmlt::Storage>>();
 }
 
 } // namespace psycles::luisa_backend::detail

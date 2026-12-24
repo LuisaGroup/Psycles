@@ -9,7 +9,7 @@
 #include "../../schedule/host_profiler_hook.h"
 
 #include <psycles/platform/device_execution.h>
-#include <psycles/render/integrators/integrator.h>
+#include "../shared/runner.h"
 #include <psycles/render/schedule/memory/render_memory.h>
 
 #include <algorithm>
@@ -127,6 +127,8 @@ using bdpt::BdptWalkStateGpu;
 
 class BdptRunner final : public CustomIntegratorRunner, public RenderMemoryProvider {
 public:
+  static constexpr std::string_view key{"bdpt"};
+
   BdptRunner(const PathKernelConfig &config,
              const PathKernelExecutorConfig &exec_cfg,
              contract::IntegratorConfig int_cfg)
@@ -1256,33 +1258,7 @@ private:
   std::uint32_t _compiled_cpu_max_verts{0u};
 };
 
-class BdptIntegratorInstance final : public IntegratorInstance {
-public:
-  explicit BdptIntegratorInstance(contract::IntegratorConfig config) noexcept
-      : _config{std::move(config)} {}
-
-  [[nodiscard]] std::string_view name() const noexcept override { return "bdpt"; }
-  [[nodiscard]] const contract::IntegratorConfig &config() const noexcept override { return _config; }
-  [[nodiscard]] IntegratorCapabilities capabilities() const noexcept override {
-    return {.supports_direct_light_queue = false,
-            .supports_caustics_queue = false,
-            .supports_surface_sorting = false,
-            .supports_volume_guiding = false,
-            .uses_cycles_stage_partition = false};
-  }
-  void emit_sample(const PathKernelConfig &, PathSampleContext &,
-                   PathCoroutineCutPolicy, const SampleCompleteHandler &) const noexcept override {}
-  [[nodiscard]] std::shared_ptr<CustomIntegratorRunner>
-  create_custom_runner(const PathKernelConfig &config,
-                       const PathKernelExecutorConfig &executor_config) const override {
-    return std::make_shared<BdptRunner>(config, executor_config, _config);
-  }
-
-private:
-  contract::IntegratorConfig _config;
-};
-
-class BdptIntegratorPlugin final : public IntegratorPlugin, public RenderMemoryProvider {
+class BdptIntegratorPlugin final : public RunnerPlugin<BdptRunner>, public RenderMemoryProvider {
 public:
   [[nodiscard]] bool uses_wavefront_frames(
       const RenderMemoryRequest &request) const noexcept override {
@@ -1293,12 +1269,6 @@ public:
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
     const auto execution = select_execution(request.device, request.scheduler);
     return bdpt::Buffers{}.plan(planned_shape(execution, request));
-  }
-
-  [[nodiscard]] std::string_view name() const noexcept override { return "bdpt"; }
-  [[nodiscard]] std::shared_ptr<IntegratorInstance>
-  create(const contract::IntegratorConfig &config) const override {
-    return std::make_shared<BdptIntegratorInstance>(config);
   }
 };
 

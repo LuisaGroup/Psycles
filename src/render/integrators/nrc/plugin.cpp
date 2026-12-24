@@ -10,7 +10,7 @@
 #include "../../schedule/builder.h"
 #include "../../schedule/executor.h"
 
-#include <psycles/render/integrators/integrator.h>
+#include "../shared/runner.h"
 #include <psycles/render/sensors/pixel_filter.h>
 
 #include <algorithm>
@@ -30,6 +30,8 @@ using namespace nrc;
 
 class NrcRunner final : public CustomIntegratorRunner, public RenderMemoryProvider {
 public:
+  static constexpr std::string_view key{"nrc"};
+
   NrcRunner(const PathKernelConfig &config,
             const PathKernelExecutorConfig &exec_cfg,
             contract::IntegratorConfig int_cfg)
@@ -446,47 +448,7 @@ private:
   RenderProgram<luisa::uint> _direct;
 };
 
-class NrcIntegratorInstance final : public IntegratorInstance {
-private:
-  contract::IntegratorConfig _config;
-
-public:
-  explicit NrcIntegratorInstance(contract::IntegratorConfig config) noexcept
-      : _config{std::move(config)} {}
-
-  [[nodiscard]] std::string_view name() const noexcept override {
-    return "nrc";
-  }
-
-  [[nodiscard]] const contract::IntegratorConfig &
-  config() const noexcept override {
-    return _config;
-  }
-
-  [[nodiscard]] IntegratorCapabilities capabilities() const noexcept override {
-    return IntegratorCapabilities{
-        .supports_direct_light_queue = false,
-        .supports_caustics_queue = false,
-        .supports_surface_sorting = false,
-        .supports_volume_guiding = false,
-        .uses_cycles_stage_partition = false};
-  }
-
-  void emit_sample(const PathKernelConfig &,
-                   PathSampleContext &,
-                   PathCoroutineCutPolicy,
-                   const SampleCompleteHandler &) const noexcept override {
-    // Executed via CustomIntegratorRunner.
-  }
-
-  [[nodiscard]] std::shared_ptr<CustomIntegratorRunner> create_custom_runner(
-      const PathKernelConfig &config,
-      const PathKernelExecutorConfig &executor_config) const override {
-    return std::make_shared<NrcRunner>(config, executor_config, _config);
-  }
-};
-
-class NrcIntegratorPlugin final : public IntegratorPlugin, public RenderMemoryProvider {
+class NrcIntegratorPlugin final : public RunnerPlugin<NrcRunner>, public RenderMemoryProvider {
 public:
   [[nodiscard]] bool uses_wavefront_frames(
       const RenderMemoryRequest &request) const noexcept override {
@@ -496,15 +458,6 @@ public:
   [[nodiscard]] core::RenderMemoryPlan
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
     return nrc::cold_plan(request);
-  }
-
-  [[nodiscard]] std::string_view name() const noexcept override {
-    return "nrc";
-  }
-
-  [[nodiscard]] std::shared_ptr<IntegratorInstance>
-  create(const contract::IntegratorConfig &config) const override {
-    return std::make_shared<NrcIntegratorInstance>(config);
   }
 };
 
