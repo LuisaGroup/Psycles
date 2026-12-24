@@ -309,7 +309,10 @@ foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
     if(TEST psycles.luisa_bidir_mlt_${_backend})
         add_test(NAME psycles.bdpt_subpaths_${_backend}
                  COMMAND psycles_luisa_bidir_mlt_tests ${_backend} subpaths)
-        set_tests_properties(psycles.bdpt_subpaths_${_backend} PROPERTIES TIMEOUT 300)
+        add_test(NAME psycles.pssmlt_subpaths_${_backend}
+                 COMMAND psycles_luisa_bidir_mlt_tests ${_backend} pssmlt_subpaths)
+        set_tests_properties(psycles.bdpt_subpaths_${_backend}
+                             psycles.pssmlt_subpaths_${_backend} PROPERTIES TIMEOUT 300)
         set_tests_properties(
             psycles.luisa_bidir_mlt_${_backend}
             PROPERTIES TIMEOUT 300)

@@ -354,6 +354,17 @@ bool check_mlt_storage(Device &device, c::IntegratorKind kind) {
       first.chains != 13u || progressive.chains != 37u) { return false; }
   const auto planned = impl::plan_integrator_memory({device, cfg, 13u, Scheduler::wavefront, 0u, 4u});
   if (planned.peak() != Storage{}.plan(progressive, true).peak()) { return false; }
+  if (kind == c::IntegratorKind::pssmlt) {
+    const bool scalar = impl::execution_policy(device).is_scalar_cpu();
+    for (auto schedule : {Scheduler::wavefront, Scheduler::megakernel, Scheduler::wavefront_staged}) {
+      const b::RenderMemoryRequest request{device, cfg, 13u, schedule, 1u, 4u};
+      const auto expected = schedule == Scheduler::wavefront ? explicit_plan : local_plan;
+      if (impl::plan_integrator_memory(request).peak() != expected.peak() ||
+          impl::uses_wavefront_frames(request) != (!scalar && schedule == Scheduler::wavefront_staged)) {
+        return false;
+      }
+    }
+  }
   for (const bool queues : {true, false}) {
     Storage storage;
     const auto cold = storage.plan(first, queues);
@@ -423,18 +434,28 @@ bool check_bdpt_storage(Device &device) {
 }
 
 bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed,
-                    c::PixelWindow window) {
+                    c::PixelWindow window, c::IntegratorKind kind, std::string_view label) {
   using Scheduler = b::LuisaPathScheduler;
   constexpr unsigned width = 27u, height = 21u, spp = 3u;
   c::RenderSettings settings{.full_extent = {width, height}, .window = window, .seed = seed};
-  settings.integrator.integrator_config.kind = c::IntegratorKind::bdpt;
+  auto &cfg = settings.integrator.integrator_config;
+  cfg.kind = kind;
+  // Deliberately use different bootstrap, chain and frame counts. Every
+  // chain must replay the chosen primary samples at its own logical ID.
+  cfg.mlt_bootstrap_samples = 521u;
+  cfg.mlt_num_chains = 257u;
   settings.integrator.caustics_method = c::CausticsMethod::none;
   settings.integrator.max_bounces = 4u;
   settings.integrator.direct_light_sampling = c::DirectLightSampling::multiple_importance_sampling;
   settings.passes = {{.kind = c::PassKind::combined, .channels = 4u},
                      {.kind = c::PassKind::sample_count, .channels = 1u}};
   std::vector<float> reference;
-  for (auto schedule : {Scheduler::wavefront, Scheduler::wavefront_staged}) {
+  std::vector<Scheduler> modes{Scheduler::wavefront, Scheduler::wavefront_staged};
+  if (kind == c::IntegratorKind::pssmlt && !b::detail::execution_policy(device).is_scalar_cpu()) {
+    modes.push_back(Scheduler::megakernel);
+  }
+  for (auto schedule : modes) {
+    const auto mode = b::luisa_path_scheduler_name(schedule);
     // Force refills and an incomplete final block. Keep the sample and
     // logical lane indices identical across the two schedule choices.
     b::LuisaPathTracerBackend renderer{
@@ -473,9 +494,9 @@ bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed
         // must be exact even when the order of additions changes.
         const float bound = ch == 3u ? 0.f : 1.e-5f + 2.e-5f * scale;
         if (delta > bound) {
-          std::cerr << "BDPT mismatch seed=" << seed << " pixel=(" << x << ',' << y
+          std::cerr << label << " mismatch seed=" << seed << " pixel=(" << x << ',' << y
                     << ") channel=" << ch << " queued=" << reference[k]
-                    << " staged=" << sample << " delta=" << delta << " bound=" << bound << '\n';
+                    << " " << mode << "=" << sample << " delta=" << delta << " bound=" << bound << '\n';
           return false;
         }
         signed_sum += sample - reference[k];
@@ -486,7 +507,7 @@ bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed
     if (reference.empty()) {
       reference = image->pixels;
     } else {
-      std::cout << "[PASS] BDPT subpaths seed=" << seed << " origin=(" << window.x << ','
+      std::cout << "[PASS] " << label << " subpaths " << mode << " seed=" << seed << " origin=(" << window.x << ','
                 << window.y << ") max_abs=" << maximum << " signed_sum=" << signed_sum << '\n';
     }
   }
@@ -531,7 +552,10 @@ int main(int argc, char **argv) {
       Device{device.impl_shared()},
       {.next_event_estimation = true, .scheduler = b::LuisaPathScheduler::megakernel}};
 
-  if (argc > 2 && std::string_view{argv[2]} == "subpaths") {
+  const std::string_view test = argc > 2 ? argv[2] : "";
+  if (test == "subpaths" || test == "pssmlt_subpaths") {
+    const auto kind = test == "subpaths" ? c::IntegratorKind::bdpt : c::IntegratorKind::pssmlt;
+    const auto label = kind == c::IntegratorKind::bdpt ? "BDPT" : "PSSMLT";
     if (!check_mlt_storage<b::detail::pssmlt::Storage>(device, c::IntegratorKind::pssmlt) ||
         !check_mlt_storage<b::detail::mmlt::Storage>(device, c::IntegratorKind::mmlt)) {
       std::cerr << "MLT storage plan differs from actual allocations\\n";
@@ -546,7 +570,7 @@ int main(int argc, char **argv) {
       const auto compiled = compiler_backend.compile_scene(make_cornell_box(glass));
       if (!compiled.ok() || !check_subpaths(
               device, *compiled.scene, glass ? 113u : 42u,
-              glass ? c::PixelWindow{4u, 3u, 19u, 13u} : c::PixelWindow{0u, 0u, 27u, 21u})) {
+              glass ? c::PixelWindow{4u, 3u, 19u, 13u} : c::PixelWindow{0u, 0u, 27u, 21u}, kind, label)) {
         return 32;
       }
     }
