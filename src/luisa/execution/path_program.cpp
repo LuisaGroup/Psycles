@@ -1,10 +1,12 @@
 #include "../path_kernel_builder.h"
+#include "../path_kernel_transitions.h"
 #include "../detail/fast_u32_div.h"
 #include "../film/path_kernel_film.h"
 #include "../ooc_instance_partition_cache.h"
 
 #include <psycles/luisa/device_execution.h>
 #include <psycles/luisa/integrator.h>
+#include <luisa/ast/function_builder.h>
 #include <luisa/core/logging.h>
 #include <luisa/dsl/coro_func.h>
 
@@ -39,6 +41,14 @@ void emit_path_sample(const PathKernelConfig &config,
   auto sample = begin_path_sample(invocation, sub_spp_index);
   if (config.integrator) {
     config.integrator->emit_sample(config, sample, cut_policy);
+    // An inline estimator may have no ray queues. Give only such programs
+    // a continuation at the handoff to film, so staged compilation keeps
+    // the same coroutine lowering path even for a constant sample.
+    if (cut_policy == PathCoroutineCutPolicy::cycles_wavefront &&
+        !config.integrator->capabilities().uses_cycles_stage_partition &&
+        !luisa::compute::detail::FunctionBuilder::current()->may_suspend()) {
+      $suspend(path_transition::resolve_sample);
+    }
   } else {
     PathKernelPipeline pipeline{config};
     pipeline.emit(sample, cut_policy);
