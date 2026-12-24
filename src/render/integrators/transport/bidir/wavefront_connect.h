@@ -59,8 +59,9 @@ inline void bidir_connect_wf_enqueue(
             pt_rev = bidir_eval_light_origin_pdf(scene, light_meta, pt, pt_minus);
             pt_minus_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, pt, pt_minus);
           };
-          mis_w = bidir_mis_weight_precomputed(
-              light_meta, light_verts, light_base, cam_verts, cam_base, vert_stride,
+          mis_w = connection_weight(
+              light_meta, StridedVertices{light_verts, light_base, vert_stride},
+              StridedVertices{cam_verts, cam_base, vert_stride},
               sampled_end, s, t, pt_rev, pt_minus_rev, 0.0f, 0.0f,
               has_flag(pt, kFlagDelta), Bool{false});
         };
@@ -119,8 +120,9 @@ inline void bidir_connect_wf_enqueue(
               $if(!disable_mis) {
                 const Float qs_rev = bidir_eval_vertex_pdf_area(
                     scene, surf_ctx, params, cam, sampled_end, make_float3(0.0f), qs, physical_radiance);
-                mis_w = bidir_mis_weight_precomputed(
-                    light_meta, light_verts, light_base, cam_verts, cam_base, vert_stride,
+                mis_w = connection_weight(
+                    light_meta, StridedVertices{light_verts, light_base, vert_stride},
+                    StridedVertices{cam_verts, cam_base, vert_stride},
                     sampled_end, s, t, 0.0f, 0.0f, qs_rev, qs_minus_rev,
                     Bool{false}, Bool{false});
               };
@@ -204,8 +206,9 @@ inline void bidir_connect_wf_enqueue(
               Float mis_w = 1.0f;
               $if(!disable_mis) {
                 const Float pt_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, sampled_end, pt);
-                mis_w = bidir_mis_weight_precomputed(
-                    light_meta, light_verts, light_base, cam_verts, cam_base, vert_stride,
+                mis_w = connection_weight(
+                    light_meta, StridedVertices{light_verts, light_base, vert_stride},
+                    StridedVertices{cam_verts, cam_base, vert_stride},
                     sampled_end, s, t, pt_rev, pt_minus_rev, qs_rev, 0.0f,
                     Bool{false}, has_flag(sampled_end, kFlagDelta));
               };
@@ -291,8 +294,9 @@ inline void bidir_connect_wf_enqueue(
               $if(!is_black(L_raw)) {
                 Float mis_w = 1.0f;
                 $if(!disable_mis) {
-                  mis_w = bidir_mis_weight_precomputed(
-                      light_meta, light_verts, light_base, cam_verts, cam_base, vert_stride,
+                  mis_w = connection_weight(
+                      light_meta, StridedVertices{light_verts, light_base, vert_stride},
+                      StridedVertices{cam_verts, cam_base, vert_stride},
                       sampled_end, s, t, pt_rev, pt_minus_rev, qs_rev, qs_minus_rev,
                       Bool{false}, Bool{false});
                 };

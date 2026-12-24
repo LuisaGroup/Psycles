@@ -3,6 +3,7 @@
 #include "traversal.h"
 #include "common.h"
 #include "light.h"
+#include "mis.h"
 #include "surface.h"
 
 #include <psycles/render/shaders/closures/closure.h>
@@ -50,10 +51,6 @@ namespace psycles::luisa_backend::detail::bidir {
     };
   };
   return result;
-}
-
-[[nodiscard]] inline Float bidir_remap0(Float v) noexcept {
-  return select(1.0f, v, v != 0.0f);
 }
 
 // Compute solid-angle PDF at vertex `v` with explicit incoming direction `wi_dir`
@@ -561,99 +558,6 @@ template <typename SamplerT>
   return n_verts;
 }
 
-// Zero-SVM balance-heuristic MIS weight for coalesced SoA wavefront kernels.
-// Caller supplies reverse PDFs computed inside its single SVM callback at pt and qs.
-[[nodiscard]] inline Float bidir_mis_weight_precomputed(
-    const BidirLightMeta &light_meta,
-    const BufferVar<BidirVertexGpu> &light_verts,
-    UInt light_base,
-    const BufferVar<BidirVertexGpu> &cam_verts,
-    UInt cam_base,
-    UInt vert_stride,
-    const Var<BidirVertexGpu> &sampled_end,
-    UInt s,
-    UInt t,
-    Float pt_rev,
-    Float pt_minus_rev,
-    Float qs_rev,
-    Float qs_minus_rev,
-    Bool pt_delta,
-    Bool qs_delta) noexcept {
-  Float weight = 1.0f;
-  $if(s + t > 2u) {
-    const Var<BidirVertexGpu> pt = cam_verts.read(cam_base + (t - 1u) * vert_stride);
-    const Bool unguided_env_s0 =
-        (s == 0u) & has_flag(pt, kFlagInfiniteLight) &
-        (pt.prim_id == kInvalidId) & Bool{light_meta.has_env_in_dist == 0u};
-    $if(!unguided_env_s0) {
-      Float sum_ri = 0.0f;
-
-      // Walk along camera subpath
-      {
-        Float ri = 1.0f;
-        Int i = cast<int>(t) - 1;
-        $while(i > 0) {
-          const UInt ui = cast<luisa::uint>(i);
-          const auto vi = cam_verts.read(cam_base + ui * vert_stride);
-          const Float fi = vi.pdf_fwd;
-          const Float r_i = select(select(vi.pdf_rev, pt_minus_rev, (t >= 2u) & (ui == t - 2u)),
-                                   pt_rev, ui == t - 1u);
-          const Bool di = select(has_flag(vi, kFlagDelta), pt_delta, ui == t - 1u);
-          ri *= bidir_remap0(r_i) / bidir_remap0(fi);
-
-          const auto vp = cam_verts.read(cam_base + (ui - 1u) * vert_stride);
-          const Bool dp = select(has_flag(vp, kFlagDelta), pt_delta, ui - 1u == t - 1u);
-          const Bool prev_forbids = (i > 1) & dp;
-          $if(!di & !prev_forbids) {
-            $if(isinf(ri) | isnan(ri) | (ri > 1.0e18f)) {
-              sum_ri = 1.0e20f;
-              $break;
-            };
-            sum_ri += ri;
-          };
-          i -= 1;
-        };
-      }
-
-      // Walk along light subpath
-      $if(sum_ri < 1.0e19f) {
-        Float ri = 1.0f;
-        Int i = cast<int>(s) - 1;
-        $while(i >= 0) {
-          const UInt ui = cast<luisa::uint>(i);
-          Var<BidirVertexGpu> vi{};
-          $if((s == 1u) & (ui == 0u)) { vi = sampled_end; }
-          $else { vi = light_verts.read(light_base + ui * vert_stride); };
-          const Float fi = vi.pdf_fwd;
-          const Float r_i = select(select(vi.pdf_rev, qs_minus_rev, (s >= 2u) & (ui == s - 2u)),
-                                   qs_rev, ui == s - 1u);
-          const Bool di = select(has_flag(vi, kFlagDelta), qs_delta, ui == s - 1u);
-          ri *= bidir_remap0(r_i) / bidir_remap0(fi);
-
-          Bool forbid = di;
-          $if(i > 0) {
-            const auto vp = light_verts.read(light_base + (ui - 1u) * vert_stride);
-            const Bool dp = has_flag(vp, kFlagDelta);
-            forbid = di | ((i - 1 > 0) & dp);
-          };
-          $if(!forbid) {
-            $if(isinf(ri) | isnan(ri) | (ri > 1.0e18f)) {
-              sum_ri = 1.0e20f;
-              $break;
-            };
-            sum_ri += ri;
-          };
-          i -= 1;
-        };
-      };
-
-      weight = select(0.0f, 1.0f / (1.0f + sum_ri),
-                      !isnan(sum_ri) & !isinf(sum_ri) & (sum_ri < 1.0e19f));
-    };
-  };
-  return weight;
-}
-
 // Balance-heuristic MIS weight matching rrender/core/bdpt_core.hpp:513-635.
 [[nodiscard]] inline Float bidir_mis_weight(
     const std::shared_ptr<LuisaSceneData> &scene,
@@ -671,133 +575,70 @@ template <typename SamplerT>
   Float weight = 1.0f;
   $if(s + t > 2u) {
     const Var<BidirVertexGpu> pt = cam_verts.read(cam_base + t - 1u);
-    const Bool unguided_env_s0 =
-        (s == 0u) & has_flag(pt, kFlagInfiniteLight) &
-        (pt.prim_id == kInvalidId) & Bool{light_meta.has_env_in_dist == 0u};
-    $if(!unguided_env_s0) {
+    $if(!unguided_camera_emission(light_meta, s, pt)) {
       Var<BidirVertexGpu> pt_minus{};
-    $if(t >= 2u) { pt_minus = cam_verts.read(cam_base + t - 2u); };
-    Var<BidirVertexGpu> qs{};
-    $if(s == 1u) { qs = sampled_end; }
-    $elif(s >= 2u) { qs = light_verts.read(light_base + s - 1u); };
-    Var<BidirVertexGpu> qs_minus{};
-    $if(s >= 2u) { qs_minus = light_verts.read(light_base + s - 2u); };
+      $if(t >= 2u) { pt_minus = cam_verts.read(cam_base + t - 2u); };
+      Var<BidirVertexGpu> qs{};
+      $if(s == 1u) { qs = sampled_end; }
+      $elif(s >= 2u) { qs = light_verts.read(light_base + s - 1u); };
+      Var<BidirVertexGpu> qs_minus{};
+      $if(s >= 2u) { qs_minus = light_verts.read(light_base + s - 2u); };
 
-    Float pt_rev = pt.pdf_rev;
-    Float pt_minus_rev = select(0.0f, pt_minus.pdf_rev, t >= 2u);
-    Float qs_rev = select(0.0f, qs.pdf_rev, s >= 1u);
-    Float qs_minus_rev = select(0.0f, qs_minus.pdf_rev, s >= 2u);
-    Bool pt_delta = false;
-    Bool qs_delta = false;
+      Float pt_rev = pt.pdf_rev;
+      Float pt_minus_rev = select(0.0f, pt_minus.pdf_rev, t >= 2u);
+      Float qs_rev = select(0.0f, qs.pdf_rev, s >= 1u);
+      Float qs_minus_rev = select(0.0f, qs_minus.pdf_rev, s >= 2u);
+      Bool pt_delta = false;
+      Bool qs_delta = false;
 
-    $if(s == 1u) {
-      qs_delta = has_flag(sampled_end, kFlagDelta);
-      qs_rev = bidir_eval_vertex_pdf_area(
-          scene, surf_ctx, params, cam, pt, pt.wo, sampled_end, physical_radiance);
-      pt_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, sampled_end, pt);
-      $if(t >= 2u) {
-        const Float3 wi_from_light = safe_normalize(sampled_end.p - pt.p);
-        pt_minus_rev = bidir_eval_vertex_pdf_area(
-            scene, surf_ctx, params, cam, pt, wi_from_light, pt_minus, adjoint_importance);
-      };
-    }
-    $elif(t == 1u) {
-      qs_rev = bidir_eval_vertex_pdf_area(
-          scene, surf_ctx, params, cam, sampled_end, make_float3(0.0f), qs, physical_radiance);
-      $if(s >= 2u) {
-        const Float3 wi_from_cam = safe_normalize(sampled_end.p - qs.p);
-        qs_minus_rev = bidir_eval_vertex_pdf_area(
-            scene, surf_ctx, params, cam, qs, wi_from_cam, qs_minus, physical_radiance);
-      };
-    }
-    $elif(s == 0u) {
-      pt_delta = has_flag(pt, kFlagDelta);
-      $if(t >= 2u) {
-        pt_rev = bidir_eval_light_origin_pdf(scene, light_meta, pt, pt_minus);
-        pt_minus_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, pt, pt_minus);
-      };
-    }
-    $else {
-      // s >= 2 && t >= 2
-      pt_rev = bidir_eval_vertex_pdf_area(
-          scene, surf_ctx, params, cam, qs, qs.wo, pt, adjoint_importance);
-      qs_rev = bidir_eval_vertex_pdf_area(
-          scene, surf_ctx, params, cam, pt, pt.wo, qs, physical_radiance);
-      $if(t >= 2u) {
-        const Float3 wi_from_qs = safe_normalize(qs.p - pt.p);
-        pt_minus_rev = bidir_eval_vertex_pdf_area(
-            scene, surf_ctx, params, cam, pt, wi_from_qs, pt_minus, adjoint_importance);
-      };
-      $if(s >= 2u) {
-        const Float3 wi_from_pt = safe_normalize(pt.p - qs.p);
-        qs_minus_rev = bidir_eval_vertex_pdf_area(
-            scene, surf_ctx, params, cam, qs, wi_from_pt, qs_minus, physical_radiance);
-      };
-    };
-
-    Float sum_ri = 0.0f;
-
-    // Walk along camera subpath
-    {
-      Float ri = 1.0f;
-      Int i = cast<int>(t) - 1;
-      $while(i > 0) {
-        const UInt ui = cast<luisa::uint>(i);
-        const auto vi = cam_verts.read(cam_base + ui);
-        const Float fi = vi.pdf_fwd;
-        const Float r_i = select(select(vi.pdf_rev, pt_minus_rev, (t >= 2u) & (ui == t - 2u)),
-                                 pt_rev, ui == t - 1u);
-        const Bool di = select(has_flag(vi, kFlagDelta), pt_delta, ui == t - 1u);
-        ri *= bidir_remap0(r_i) / bidir_remap0(fi);
-
-        const auto vp = cam_verts.read(cam_base + ui - 1u);
-        const Bool dp = select(has_flag(vp, kFlagDelta), pt_delta, ui - 1u == t - 1u);
-        const Bool prev_forbids = (i > 1) & dp;
-        $if(!di & !prev_forbids) {
-          $if(isinf(ri) | isnan(ri) | (ri > 1.0e18f)) {
-            sum_ri = 1.0e20f;
-            $break;
-          };
-          sum_ri += ri;
+      $if(s == 1u) {
+        qs_delta = has_flag(sampled_end, kFlagDelta);
+        qs_rev = bidir_eval_vertex_pdf_area(
+            scene, surf_ctx, params, cam, pt, pt.wo, sampled_end, physical_radiance);
+        pt_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, sampled_end, pt);
+        $if(t >= 2u) {
+          const Float3 wi_from_light = safe_normalize(sampled_end.p - pt.p);
+          pt_minus_rev = bidir_eval_vertex_pdf_area(
+              scene, surf_ctx, params, cam, pt, wi_from_light, pt_minus, adjoint_importance);
         };
-        i -= 1;
-      };
-    }
-
-    // Walk along light subpath
-    $if(sum_ri < 1.0e19f) {
-      Float ri = 1.0f;
-      Int i = cast<int>(s) - 1;
-      $while(i >= 0) {
-        const UInt ui = cast<luisa::uint>(i);
-        Var<BidirVertexGpu> vi{};
-        $if((s == 1u) & (ui == 0u)) { vi = sampled_end; }
-        $else { vi = light_verts.read(light_base + ui); };
-        const Float fi = vi.pdf_fwd;
-        const Float r_i = select(select(vi.pdf_rev, qs_minus_rev, (s >= 2u) & (ui == s - 2u)),
-                                 qs_rev, ui == s - 1u);
-        const Bool di = select(has_flag(vi, kFlagDelta), qs_delta, ui == s - 1u);
-        ri *= bidir_remap0(r_i) / bidir_remap0(fi);
-
-        Bool forbid = di;
-        $if(i > 0) {
-          const auto vp = light_verts.read(light_base + ui - 1u);
-          const Bool dp = has_flag(vp, kFlagDelta);
-          forbid = di | ((i - 1 > 0) & dp);
+      }
+      $elif(t == 1u) {
+        qs_rev = bidir_eval_vertex_pdf_area(
+            scene, surf_ctx, params, cam, sampled_end, make_float3(0.0f), qs, physical_radiance);
+        $if(s >= 2u) {
+          const Float3 wi_from_cam = safe_normalize(sampled_end.p - qs.p);
+          qs_minus_rev = bidir_eval_vertex_pdf_area(
+              scene, surf_ctx, params, cam, qs, wi_from_cam, qs_minus, physical_radiance);
         };
-        $if(!forbid) {
-          $if(isinf(ri) | isnan(ri) | (ri > 1.0e18f)) {
-            sum_ri = 1.0e20f;
-            $break;
-          };
-          sum_ri += ri;
+      }
+      $elif(s == 0u) {
+        pt_delta = has_flag(pt, kFlagDelta);
+        $if(t >= 2u) {
+          pt_rev = bidir_eval_light_origin_pdf(scene, light_meta, pt, pt_minus);
+          pt_minus_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, pt, pt_minus);
         };
-        i -= 1;
+      }
+      $else {
+        // s >= 2 && t >= 2
+        pt_rev = bidir_eval_vertex_pdf_area(
+            scene, surf_ctx, params, cam, qs, qs.wo, pt, adjoint_importance);
+        qs_rev = bidir_eval_vertex_pdf_area(
+            scene, surf_ctx, params, cam, pt, pt.wo, qs, physical_radiance);
+        $if(t >= 2u) {
+          const Float3 wi_from_qs = safe_normalize(qs.p - pt.p);
+          pt_minus_rev = bidir_eval_vertex_pdf_area(
+              scene, surf_ctx, params, cam, pt, wi_from_qs, pt_minus, adjoint_importance);
+        };
+        $if(s >= 2u) {
+          const Float3 wi_from_pt = safe_normalize(pt.p - qs.p);
+          qs_minus_rev = bidir_eval_vertex_pdf_area(
+              scene, surf_ctx, params, cam, qs, wi_from_pt, qs_minus, physical_radiance);
+        };
       };
-    };
 
-      weight = select(0.0f, 1.0f / (1.0f + sum_ri), !isnan(sum_ri) & !isinf(sum_ri) & (sum_ri < 1.0e19f));
-      if (false) { (void)weight; }
+      weight = balance_weight(
+          BufferedVertices{light_verts, light_base}, BufferedVertices{cam_verts, cam_base},
+          sampled_end, s, t, pt_rev, pt_minus_rev, qs_rev, qs_minus_rev, pt_delta, qs_delta);
     };
   };
   return weight;

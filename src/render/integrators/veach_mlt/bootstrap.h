@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../transport/bidir/mis.h"
 #include "../transport/bidir/traversal.h"
 #include "path.h"
 #include "../transport/mlt/sampler.h"
@@ -7,105 +8,6 @@
 #include "../../schedule/coro/subpath_walk.h"
 
 namespace psycles::luisa_backend::detail::bidir {
-
-// The scalar reference retains stack-local arrays. A suspendable walk
-// keeps its vertices in the scratch space reused for subsequent mutations.
-struct LocalVertices {
-  ArrayVar<BidirVertexGpu, kMaxSubpathVerts> values;
-
-  [[nodiscard]] Var<BidirVertexGpu> operator[](UInt i) const noexcept { return values[i]; }
-  void write(UInt i, const Var<BidirVertexGpu> &v) noexcept { values[i] = v; }
-};
-
-struct BufferedVertices {
-  const BufferVar<BidirVertexGpu> &values;
-  UInt base;
-
-  [[nodiscard]] Var<BidirVertexGpu> operator[](UInt i) const noexcept { return values.read(base + i); }
-  void write(UInt i, const Var<BidirVertexGpu> &v) noexcept { values.write(base + i, v); }
-};
-
-template<typename Vertices>
-[[nodiscard]] inline Float veach_boot_mis_weight(
-    const BidirLightMeta &light_meta,
-    const Vertices &light_verts,
-    const Vertices &cam_verts,
-    const Var<BidirVertexGpu> &sampled_end,
-    UInt s,
-    UInt t,
-    Float pt_rev,
-    Float pt_minus_rev,
-    Float qs_rev,
-    Float qs_minus_rev,
-    Bool pt_delta,
-    Bool qs_delta) noexcept {
-  Float weight = 1.0f;
-  $if(s + t > 2u) {
-    const Var<BidirVertexGpu> pt = cam_verts[t - 1u];
-    const Bool unguided_env_s0 =
-        (s == 0u) & has_flag(pt, kFlagInfiniteLight) &
-        (pt.prim_id == kInvalidId) & Bool{light_meta.has_env_in_dist == 0u};
-    $if(!unguided_env_s0) {
-      Float sum_ri = 0.0f;
-      {
-        Float ri = 1.0f;
-        Int i = cast<int>(t) - 1;
-        $while(i > 0) {
-          const UInt ui = cast<luisa::uint>(i);
-          const auto vi = cam_verts[ui];
-          const Float fi = vi.pdf_fwd;
-          const Float r_i = select(select(vi.pdf_rev, pt_minus_rev, (t >= 2u) & (ui == t - 2u)),
-                                   pt_rev, ui == t - 1u);
-          const Bool di = select(has_flag(vi, kFlagDelta), pt_delta, ui == t - 1u);
-          ri *= bidir_remap0(r_i) / bidir_remap0(fi);
-          const auto vp = cam_verts[ui - 1u];
-          const Bool dp = select(has_flag(vp, kFlagDelta), pt_delta, ui - 1u == t - 1u);
-          const Bool prev_forbids = (i > 1) & dp;
-          $if(!di & !prev_forbids) {
-            $if(isinf(ri) | isnan(ri) | (ri > 1.0e18f)) {
-              sum_ri = 1.0e20f;
-              $break;
-            };
-            sum_ri += ri;
-          };
-          i -= 1;
-        };
-      }
-      $if(sum_ri < 1.0e19f) {
-        Float ri = 1.0f;
-        Int i = cast<int>(s) - 1;
-        $while(i >= 0) {
-          const UInt ui = cast<luisa::uint>(i);
-          Var<BidirVertexGpu> vi{};
-          $if((s == 1u) & (ui == 0u)) { vi = sampled_end; }
-          $else { vi = light_verts[ui]; };
-          const Float fi = vi.pdf_fwd;
-          const Float r_i = select(select(vi.pdf_rev, qs_minus_rev, (s >= 2u) & (ui == s - 2u)),
-                                   qs_rev, ui == s - 1u);
-          const Bool di = select(has_flag(vi, kFlagDelta), qs_delta, ui == s - 1u);
-          ri *= bidir_remap0(r_i) / bidir_remap0(fi);
-          Bool forbid = di;
-          $if(i > 0) {
-            const auto vp = light_verts[ui - 1u];
-            const Bool dp = has_flag(vp, kFlagDelta);
-            forbid = di | ((i - 1 > 0) & dp);
-          };
-          $if(!forbid) {
-            $if(isinf(ri) | isnan(ri) | (ri > 1.0e18f)) {
-              sum_ri = 1.0e20f;
-              $break;
-            };
-            sum_ri += ri;
-          };
-          i -= 1;
-        };
-      };
-      weight = select(0.0f, 1.0f / (1.0f + sum_ri),
-                      !isnan(sum_ri) & !isinf(sum_ri) & (sum_ri < 1.0e19f));
-    };
-  };
-  return weight;
-}
 
 // The two walks share the original RNG sequence. Final strategy reduction
 // reads both vertex sets only after the light path has terminated.
@@ -543,7 +445,7 @@ inline void veach_sample_bdpt_path(
         const auto pt_minus = cam_verts[t - 2u];
         const Float pt_rev = bidir_eval_light_origin_pdf(scene, light_meta, pt, pt_minus);
         const Float pt_minus_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, pt, pt_minus);
-        const Float mis_w = veach_boot_mis_weight(
+        const Float mis_w = connection_weight(
             light_meta, light_verts, cam_verts, dummy_v0, 0u, t,
             pt_rev, pt_minus_rev, 0.0f, 0.0f, has_flag(pt, kFlagDelta), Bool{false});
         consider_candidate(L_raw * mis_w, 0u, t, make_float2(fx, fy), Bool{false}, dummy_v0);
@@ -598,7 +500,7 @@ inline void veach_sample_bdpt_path(
                   sampled_end.packed_type_flags = pack_type_flags(kVertCamera, 0u);
                   const Float qs_rev = bidir_eval_vertex_pdf_area(
                       scene, surf_ctx, params, cam, sampled_end, make_float3(0.0f), qs, physical_radiance);
-                  const Float mis_w = veach_boot_mis_weight(
+                  const Float mis_w = connection_weight(
                       light_meta, light_verts, cam_verts, sampled_end, s, 1u,
                       0.0f, 0.0f, qs_rev, qs_minus_rev, Bool{false}, Bool{false});
                   consider_candidate(L_raw * mis_w, s, 1u, cw.pixel, Bool{false}, dummy_v0);
@@ -666,7 +568,7 @@ inline void veach_sample_bdpt_path(
                   li.light_p, li.light_ng, kInvalidId, prim1, li.is_infinite);
               $if(vis) {
                 const Float pt_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, sampled_end, pt);
-                const Float mis_w = veach_boot_mis_weight(
+                const Float mis_w = connection_weight(
                     light_meta, light_verts, cam_verts, sampled_end, 1u, t,
                     pt_rev, pt_minus_rev, qs_rev, 0.0f, Bool{false}, has_flag(sampled_end, kFlagDelta));
                 consider_candidate(L_raw * mis_w, 1u, t, make_float2(fx, fy), Bool{true}, sampled_end);
@@ -743,7 +645,7 @@ inline void veach_sample_bdpt_path(
                       scene, pt.p, pt.ng, pt.inst_id, pt.prim_id,
                       qs.p, qs.ng, qs.inst_id, qs.prim_id, Bool{false});
                   $if(vis) {
-                    const Float mis_w = veach_boot_mis_weight(
+                    const Float mis_w = connection_weight(
                         light_meta, light_verts, cam_verts, dummy_v0, s, t,
                         pt_rev, pt_minus_rev, qs_rev, qs_minus_rev, Bool{false}, Bool{false});
                     consider_candidate(L_raw * mis_w, s, t, make_float2(fx, fy), Bool{false}, dummy_v0);
