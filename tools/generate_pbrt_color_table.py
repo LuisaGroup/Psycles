@@ -55,7 +55,7 @@ def generate(root):
 #include <cstddef>
 #include <string_view>
 
-namespace psycles::frontend_pbrt::detail {
+namespace psycles::adapter::pbrt::detail {
 
 struct NamedSpectrum {
     std::string_view name;
@@ -86,7 +86,7 @@ struct NamedSpectrum {
     for cmf in zip(*xyz, strict=True):
         yield "    " + triple(v / 106.856895 for v in rgb_from_xyz(*cmf)) + ","
     yield "};"
-    yield '\n} // namespace psycles::frontend_pbrt::detail'
+    yield '\n} // namespace psycles::adapter::pbrt::detail'
 
 
 if __name__ == "__main__":

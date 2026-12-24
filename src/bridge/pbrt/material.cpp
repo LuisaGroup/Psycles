@@ -3,7 +3,7 @@
 #include "optical.h"
 #include <psycles/scene/measured_brdf.h>
 
-namespace psycles::frontend_pbrt::detail {
+namespace psycles::adapter::pbrt::detail {
 namespace {
 
 enum class Frame { other, flat, smooth, authored };
@@ -719,4 +719,4 @@ void Import::build_materials() {
     }
 }
 
-} // namespace psycles::frontend_pbrt::detail
+} // namespace psycles::adapter::pbrt::detail

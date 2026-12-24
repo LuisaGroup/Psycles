@@ -41,7 +41,7 @@ struct Bundle {
 void run(const char *scene, const char *words, unsigned count) {
   Bundle bundle{scene};
   const auto imported =
-      psycles::adapter::load_blender_scene_bundle(bundle.path);
+      psycles::adapter::blender::load_blender_scene_bundle(bundle.path);
   require(imported.ok(), "Map Range fixture did not import");
   const ShaderCompiler compiler{make_core_node_registry()};
   const auto oracles =

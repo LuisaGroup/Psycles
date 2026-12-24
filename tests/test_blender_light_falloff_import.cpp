@@ -16,7 +16,7 @@
 
 namespace {
 
-using psycles::adapter::load_blender_scene_bundle;
+using psycles::adapter::blender::load_blender_scene_bundle;
 
 void require(bool condition, const char *message) {
   if (!condition) {

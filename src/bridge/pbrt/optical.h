@@ -9,7 +9,7 @@
 #include <fstream>
 #include <sstream>
 
-namespace psycles::frontend_pbrt::detail::optics {
+namespace psycles::adapter::pbrt::detail::optics {
 
 inline std::vector<float> load(Import &job,const Value &v) {
     std::vector<float> knots=v.nums;
@@ -82,4 +82,4 @@ private:
         return handle;
     }
 };
-} // namespace psycles::frontend_pbrt::detail::optics
+} // namespace psycles::adapter::pbrt::detail::optics

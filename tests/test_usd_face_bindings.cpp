@@ -12,7 +12,7 @@
 
 namespace {
 
-using namespace psycles::frontend_usd;
+using namespace psycles::adapter::usd;
 
 void require(bool condition, const std::string &message) {
     if (!condition) { throw std::runtime_error(message); }

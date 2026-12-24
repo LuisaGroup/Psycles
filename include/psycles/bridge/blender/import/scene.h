@@ -12,7 +12,7 @@
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
 
-namespace psycles::adapter {
+namespace psycles::adapter::blender {
 
 enum class BlenderSceneDiagnosticSeverity : std::uint8_t {
     warning,
@@ -80,4 +80,4 @@ struct BlenderSceneImport {
     std::span<const std::byte> geometry_bin,
     const std::filesystem::path &asset_base_dir = {});
 
-}// namespace psycles::adapter
+}// namespace psycles::adapter::blender

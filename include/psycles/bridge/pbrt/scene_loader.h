@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-namespace psycles::frontend_pbrt {
+namespace psycles::adapter::pbrt {
 
 // The caller chooses whether non-identical translations (e.g. finite
 // tessellation of analytic quadrics) are acceptable. Unknown dependencies,
@@ -122,4 +122,4 @@ public:
                                                const PbrtLoadOptions &options = {});
 };
 
-} // namespace psycles::frontend_pbrt
+} // namespace psycles::adapter::pbrt

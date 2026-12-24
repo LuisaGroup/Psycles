@@ -9,7 +9,7 @@
 #include <yyjson.h>
 #endif
 
-namespace psycles::frontend_sms {
+namespace psycles::adapter::sms {
 namespace detail {
 
 Graph Import::read_graph() {
@@ -422,4 +422,4 @@ SmsLoadResult SmsSceneSession::load_sms_file(const std::filesystem::path &path, 
     return out;
 }
 
-} // namespace psycles::frontend_sms
+} // namespace psycles::adapter::sms

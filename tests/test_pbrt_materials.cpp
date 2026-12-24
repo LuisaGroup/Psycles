@@ -34,7 +34,7 @@ namespace {
 using namespace psycles::compiler;
 using namespace psycles::compiler::cycles_svm;
 using namespace psycles::contract;
-using psycles::frontend_pbrt::PbrtSceneSession;
+using psycles::adapter::pbrt::PbrtSceneSession;
 namespace fs = std::filesystem;
 
 void check(bool ok, const std::string &what) {
@@ -382,7 +382,7 @@ void dump_coating(const fs::path &folder,const std::string &name,const std::stri
 }
 
 void declarations(const fs::path &input,const fs::path &output={}) {
-    namespace source=psycles::frontend_pbrt::detail;
+    namespace source=psycles::adapter::pbrt::detail;
     source::Import job;
     job.options.parse_only=true;
     const auto entry=fs::absolute(input).lexically_normal();

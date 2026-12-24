@@ -19,7 +19,7 @@
 
 #include <luisa/luisa-compute.h>
 
-namespace psycles::blender_bridge::detail {
+namespace psycles::adapter::blender::plugin {
 
 [[nodiscard]] inline std::filesystem::path utf8_path(std::string_view value) {
     return std::filesystem::path{std::u8string_view{
@@ -71,7 +71,7 @@ struct EngineImpl {
 struct SceneImpl {
     // Declared first so `compiled` always destroys before `engine`.
     std::shared_ptr<EngineImpl> engine;
-    psycles::adapter::BlenderSceneImport imported;
+    psycles::adapter::blender::BlenderSceneImport imported;
     psycles::contract::CameraDesc default_camera{};
     std::unique_ptr<psycles::contract::CompiledScene> compiled;
 };
@@ -106,7 +106,7 @@ struct SessionImpl {
     std::size_t pass_count);
 
 [[nodiscard]] psycles::contract::RenderSettings make_render_settings(
-    const psycles::adapter::BlenderSceneImport &imported,
+    const psycles::adapter::blender::BlenderSceneImport &imported,
     const PsyclesRenderParams *params,
     std::vector<psycles::contract::PassRequest> passes);
 
@@ -133,16 +133,16 @@ struct SessionImpl {
     std::vector<psycles::contract::PassRequest> passes,
     std::string &out_error);
 
-} // namespace psycles::blender_bridge::detail
+} // namespace psycles::adapter::blender::plugin
 
 struct PsyclesEngine {
-    std::shared_ptr<psycles::blender_bridge::detail::EngineImpl> impl;
+    std::shared_ptr<psycles::adapter::blender::plugin::EngineImpl> impl;
 };
 
 struct PsyclesScene {
-    std::shared_ptr<psycles::blender_bridge::detail::SceneImpl> impl;
+    std::shared_ptr<psycles::adapter::blender::plugin::SceneImpl> impl;
 };
 
 struct PsyclesSession {
-    std::shared_ptr<psycles::blender_bridge::detail::SessionImpl> impl;
+    std::shared_ptr<psycles::adapter::blender::plugin::SessionImpl> impl;
 };

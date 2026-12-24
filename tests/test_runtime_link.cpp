@@ -1,8 +1,8 @@
 // Legacy runtime consumers can adapt normalized graphs with JSON import off.
-#include <psycles/bridge/cycles/shader_graph.h>
+#include <psycles/bridge/blender/cycles/shader_graph.h>
 
 int main() {
-    using namespace psycles::adapter;
+    using namespace psycles::adapter::blender;
     const auto mappings = make_core_cycles_node_mappings();
     CyclesNormalizedShaderGraph source;
     if (!mappings.size() || !adapt_cycles_shader_graph(source, mappings).ok()) {

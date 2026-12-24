@@ -9,7 +9,7 @@
 #include <zlib.h>
 #endif
 
-namespace psycles::frontend_pbrt::detail {
+namespace psycles::adapter::pbrt::detail {
 
 std::string read_file(const fs::path &path) {
     if (path.extension() == ".gz") {
@@ -478,4 +478,4 @@ void Import::parse(const fs::path &path) {
     visiting.erase(canonical);
 }
 
-} // namespace psycles::frontend_pbrt::detail
+} // namespace psycles::adapter::pbrt::detail

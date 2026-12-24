@@ -1,6 +1,6 @@
 #include "graph_lowering_component.h"
 
-namespace psycles::adapter::detail {
+namespace psycles::adapter::blender::detail {
 
 std::vector<std::unique_ptr<BlenderNodeLoweringComponent>>
 make_blender_node_lowering_components() {
@@ -21,4 +21,4 @@ make_blender_node_lowering_components() {
     return components;
 }
 
-}// namespace psycles::adapter::detail
+}// namespace psycles::adapter::blender::detail

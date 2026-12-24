@@ -2,7 +2,7 @@
 
 #ifdef PSYCLES_HAS_OPENUSD
 
-namespace psycles::frontend_usd::stage_detail {
+namespace psycles::adapter::usd::stage_detail {
 
 [[nodiscard]] bool is_apple_double(const std::filesystem::path &p) noexcept {
     const auto fn = p.filename().string();
@@ -780,6 +780,6 @@ void append_transformed_mesh(
     return true;
 }
 
-} // namespace psycles::frontend_usd::stage_detail
+} // namespace psycles::adapter::usd::stage_detail
 
 #endif // PSYCLES_HAS_OPENUSD

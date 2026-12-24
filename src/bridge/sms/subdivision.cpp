@@ -17,7 +17,7 @@
 #include <opensubdiv/far/topologyRefinerFactory.h>
 #endif
 
-namespace psycles::frontend_sms::detail {
+namespace psycles::adapter::sms::detail {
 #ifdef PSYCLES_SMS_WITH_OPENSUBDIV
 namespace {
 namespace Far = OpenSubdiv::Far;
@@ -449,4 +449,4 @@ defer_quads(SubdivisionCage cage, bool left_handed, std::string name) {
     return std::make_shared<UniformQuads>(std::move(cage), left_handed, std::move(name));
 }
 
-} // namespace psycles::frontend_sms::detail
+} // namespace psycles::adapter::sms::detail

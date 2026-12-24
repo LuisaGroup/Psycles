@@ -45,7 +45,7 @@ def generated(pbrt):
 #include <span>
 #include <string_view>
 
-namespace psycles::frontend_pbrt::detail::optics {
+namespace psycles::adapter::pbrt::detail::optics {
 
 struct OpticalData {
     std::string_view name;
@@ -92,7 +92,7 @@ struct ScatteringPreset {
     for name, scattering, absorption in entries:
         yield f'    {{"{name}", {vector(scattering)}, {vector(absorption)}}},'
     yield "};"
-    yield '\n} // namespace psycles::frontend_pbrt::detail::optics'
+    yield '\n} // namespace psycles::adapter::pbrt::detail::optics'
 
 
 if __name__ == "__main__":

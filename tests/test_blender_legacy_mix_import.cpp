@@ -257,7 +257,7 @@ void test_blender_legacy_mix_import() {
   }
 
   const auto imported =
-      psycles::adapter::load_blender_scene_bundle(temporary.path());
+      psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "legacy MixRGB scene did not import");
   const psycles::contract::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {

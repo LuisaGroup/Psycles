@@ -3,7 +3,7 @@
 #include "stage_access.h"
 
 #ifdef PSYCLES_HAS_OPENUSD
-namespace psycles::frontend_usd {
+namespace psycles::adapter::usd {
 
 using namespace stage_detail;
 
@@ -491,5 +491,5 @@ struct UsdSceneSession::StageImport {
 
 };
 
-} // namespace psycles::frontend_usd
+} // namespace psycles::adapter::usd
 #endif // PSYCLES_HAS_OPENUSD

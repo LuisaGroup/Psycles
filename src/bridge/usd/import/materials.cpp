@@ -2,7 +2,7 @@
 
 #ifdef PSYCLES_HAS_OPENUSD
 
-namespace psycles::frontend_usd {
+namespace psycles::adapter::usd {
 
 using namespace stage_detail;
 
@@ -590,6 +590,6 @@ auto UsdSceneSession::StageImport::resolve_bound_material(const pxr::UsdPrim &pr
     return {mid, disp_spec, is_ri_surface};
 }
 
-} // namespace psycles::frontend_usd
+} // namespace psycles::adapter::usd
 
 #endif // PSYCLES_HAS_OPENUSD

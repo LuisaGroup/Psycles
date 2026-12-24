@@ -21,7 +21,7 @@
 #include <thread>
 #include <vector>
 
-namespace psycles::blender_bridge::detail {
+namespace psycles::adapter::blender::plugin {
 namespace {
 
 #ifdef _WIN32
@@ -414,14 +414,14 @@ void viewport_worker_entry(std::shared_ptr<ViewportTaskImpl> task) noexcept {
 }
 
 } // namespace
-} // namespace psycles::blender_bridge::detail
+} // namespace psycles::adapter::blender::plugin
 
 struct PsyclesViewportTask {
-    std::shared_ptr<psycles::blender_bridge::detail::ViewportTaskImpl> impl;
+    std::shared_ptr<psycles::adapter::blender::plugin::ViewportTaskImpl> impl;
     std::thread worker;
 };
 
-using namespace psycles::blender_bridge::detail;
+using namespace psycles::adapter::blender::plugin;
 
 extern "C" {
 

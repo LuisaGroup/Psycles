@@ -1,6 +1,6 @@
 #include "stage_import.h"
 
-namespace psycles::frontend_usd {
+namespace psycles::adapter::usd {
 
 #ifdef PSYCLES_HAS_OPENUSD
 using namespace stage_detail;
@@ -795,4 +795,4 @@ bool UsdSceneSession::StageImport::finish() {
 
 #endif // PSYCLES_HAS_OPENUSD
 
-} // namespace psycles::frontend_usd
+} // namespace psycles::adapter::usd

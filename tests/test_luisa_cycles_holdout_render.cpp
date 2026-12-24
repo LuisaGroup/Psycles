@@ -21,7 +21,7 @@ constexpr std::array passes{PassKind::combined, PassKind::normal, PassKind::albe
 
 bool render(luisa::compute::Device &device, std::string_view name,
             const contract::CompiledScene &compiled,
-            const psycles::adapter::BlenderSceneImport &imported,
+            const psycles::adapter::blender::BlenderSceneImport &imported,
             backend::LuisaPathScheduler scheduler) {
   backend::LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()},
       {.scheduler = scheduler, .wavefront_frame_capacity = 64u}};
@@ -87,7 +87,7 @@ int main(int argc, char **argv) {
   for (const auto name : f::cases) {
     try {
       f::Bundle bundle{name};
-      const auto imported = psycles::adapter::load_blender_scene_bundle(bundle.path);
+      const auto imported = psycles::adapter::blender::load_blender_scene_bundle(bundle.path);
       for (const auto &d : imported.diagnostics) { std::cerr << d.message << '\n'; }
       f::require(imported.ok(), "original holdout import failed");
       const auto compiled = compiler.compile_scene(*imported.scene);

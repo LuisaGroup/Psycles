@@ -16,8 +16,8 @@ namespace {
 using namespace pbrt_oracle;
 using S=psycles::surfaces::SurfaceScattering<ScalarOps>;
 namespace ot=psycles::contract::optical_table;
-using psycles::frontend_pbrt::detail::optics::OpticalData;
-using psycles::frontend_pbrt::detail::optics::optical_data;
+using psycles::adapter::pbrt::detail::optics::OpticalData;
+using psycles::adapter::pbrt::detail::optics::optical_data;
 
 float sample(const std::vector<float> &t,ot::Header h,float lambda) {
     return ot::sample(ot::HostTable{t},std::uint32_t(t[h]),lambda);

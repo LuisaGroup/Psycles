@@ -42,7 +42,7 @@ struct Bundle {
 };
 
 void render(luisa::compute::Context &context, std::string_view device_name,
-            const psycles::adapter::BlenderSceneImport &imported,
+            const psycles::adapter::blender::BlenderSceneImport &imported,
             backend::LuisaPathScheduler scheduler) {
   backend::LuisaPathTracerBackend renderer{
       context.create_device(device_name),
@@ -99,7 +99,7 @@ int main(int argc, char **argv) {
     setenv("PSYCLES_DISABLE_SHADER_CACHE", "1", 1);
 #endif
     Bundle fixture;
-    const auto imported = psycles::adapter::load_blender_scene_bundle(fixture.path);
+    const auto imported = psycles::adapter::blender::load_blender_scene_bundle(fixture.path);
     require(imported.ok(), "external volume bundle failed to import");
     luisa::compute::Context context{argv[0]};
     const std::string_view device = argc > 1 ? argv[1] : "hip";

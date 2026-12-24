@@ -194,7 +194,7 @@ private:
 
 PXR_NAMESPACE_CLOSE_SCOPE
 
-namespace psycles::frontend_usd {
+namespace psycles::adapter::usd {
 
 HdPsyclesRenderDelegate::HdPsyclesRenderDelegate() = default;
 
@@ -303,6 +303,6 @@ PXR_NS::HdRenderParam *HdPsyclesRenderDelegate::GetRenderParam() const {
     return nullptr;
 }
 
-}// namespace psycles::frontend_usd
+}// namespace psycles::adapter::usd
 
 #endif

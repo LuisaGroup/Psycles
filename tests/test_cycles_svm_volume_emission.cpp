@@ -37,7 +37,7 @@ struct Bundle {
 
 void run() {
   Bundle bundle;
-  auto imported = psycles::adapter::load_blender_scene_bundle(bundle.path);
+  auto imported = psycles::adapter::blender::load_blender_scene_bundle(bundle.path);
   for (const auto &diagnostic : imported.diagnostics) {
     std::cerr << diagnostic.message << '\n';
   }

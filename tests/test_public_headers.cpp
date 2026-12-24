@@ -2,7 +2,7 @@
 #include <psycles/scene/integrator.h>
 #include <psycles/bridge/plugin_names.h>
 #include <psycles/compiler/svm/compiler.h>
-#include <psycles/bridge/cycles/shader_graph.h>
+#include <psycles/bridge/blender/cycles/shader_graph.h>
 #include <psycles/bridge/usd/hydra/render_delegate.h>
 #include <psycles/bridge/capi/api.h>
 
@@ -28,7 +28,7 @@ static_assert(psycles::bridge::spectrum_id("hero8") == "hero_8");
 static_assert(psycles::bridge::spectrum_id("none") == "srgb");
 static_assert(psycles::bridge::spectrum_id("Studio.Spectral", "studio.spectral") == "Studio.Spectral");
 static_assert(PSYCLES_CORE_CAPI_VERSION == 1u);
-static_assert(psycles::frontend_usd::openusd_hydra_enabled() == bool(EXPECT_HYDRA));
+static_assert(psycles::adapter::usd::openusd_hydra_enabled() == bool(EXPECT_HYDRA));
 
 int main() {
     if (psycles::contract::IntegratorConfig{}.plugin_name != "path") return 2;

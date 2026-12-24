@@ -1,9 +1,9 @@
-#include <psycles/bridge/cycles/shader_graph.h>
+#include <psycles/bridge/blender/cycles/shader_graph.h>
 
 #include <set>
 #include <utility>
 
-namespace psycles::adapter {
+namespace psycles::adapter::blender {
 
 namespace {
 
@@ -564,4 +564,4 @@ CyclesShaderGraphAdaptation adapt_cycles_shader_graph(
     return result;
 }
 
-}// namespace psycles::adapter
+}// namespace psycles::adapter::blender

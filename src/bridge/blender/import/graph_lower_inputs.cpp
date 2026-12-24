@@ -8,7 +8,7 @@
 #include <tuple>
 #include <utility>
 
-namespace psycles::adapter::detail {
+namespace psycles::adapter::blender::detail {
 namespace {
 
 struct BlenderImageBinding {
@@ -613,4 +613,4 @@ make_blender_input_lowering_component() {
   return std::make_unique<InputNodeLoweringComponent>();
 }
 
-} // namespace psycles::adapter::detail
+} // namespace psycles::adapter::blender::detail

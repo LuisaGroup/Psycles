@@ -1,6 +1,6 @@
 #include "stage_access.h"
 
-namespace psycles::frontend_usd {
+namespace psycles::adapter::usd {
 
 #ifdef PSYCLES_HAS_OPENUSD
 using namespace stage_detail;
@@ -1593,4 +1593,4 @@ UsdDeltaUpdate UsdSceneSession::advance_frame(
 #endif
 }
 
-} // namespace psycles::frontend_usd
+} // namespace psycles::adapter::usd

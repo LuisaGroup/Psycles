@@ -2,7 +2,7 @@
 
 #ifdef PSYCLES_HAS_OPENUSD
 
-namespace psycles::frontend_usd::stage_detail {
+namespace psycles::adapter::usd::stage_detail {
 
 [[nodiscard]] std::string trim_ascii(std::string_view sv) {
     while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) {
@@ -1159,6 +1159,6 @@ namespace psycles::frontend_usd::stage_detail {
     return spec;
 }
 
-} // namespace psycles::frontend_usd::stage_detail
+} // namespace psycles::adapter::usd::stage_detail
 
 #endif // PSYCLES_HAS_OPENUSD

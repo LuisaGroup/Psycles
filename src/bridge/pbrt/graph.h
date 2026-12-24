@@ -4,7 +4,7 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/graph/ocio_node.h>
 
-namespace psycles::frontend_pbrt::detail {
+namespace psycles::adapter::pbrt::detail {
 
 namespace nt = compiler::node_type;
 using Literal = SocketValue;
@@ -117,4 +117,4 @@ struct Graph {
     }
 };
 
-} // namespace psycles::frontend_pbrt::detail
+} // namespace psycles::adapter::pbrt::detail

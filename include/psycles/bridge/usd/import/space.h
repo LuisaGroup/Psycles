@@ -4,7 +4,7 @@
 
 #include <cstdint>
 
-namespace psycles::frontend_usd {
+namespace psycles::adapter::usd {
 
 enum class UsdUpAxis : std::uint8_t {
     y = 0u,
@@ -54,4 +54,4 @@ struct UsdLightCoreTransform {
     const UsdStageSpace &space,
     const Mat4f &usd_world) noexcept;
 
-}// namespace psycles::frontend_usd
+}// namespace psycles::adapter::usd

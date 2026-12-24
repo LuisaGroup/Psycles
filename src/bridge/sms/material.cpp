@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <numbers>
 
-namespace psycles::frontend_sms::detail {
+namespace psycles::adapter::sms::detail {
 namespace {
 
 namespace nt = compiler::node_type;
@@ -719,4 +719,4 @@ void Import::build_materials() {
     r.seek(stats.parsed_bytes);
 }
 
-} // namespace psycles::frontend_sms::detail
+} // namespace psycles::adapter::sms::detail

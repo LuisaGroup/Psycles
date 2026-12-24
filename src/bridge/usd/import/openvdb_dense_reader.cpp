@@ -17,7 +17,7 @@
 #include <string>
 #include <vector>
 
-namespace psycles::frontend_usd {
+namespace psycles::adapter::usd {
 namespace {
 
 constexpr std::uint32_t kVdbCompressZlib = 0x1u;
@@ -1026,4 +1026,4 @@ bool read_openvdb_dense_float32(
     return true;
 }
 
-} // namespace psycles::frontend_usd
+} // namespace psycles::adapter::usd

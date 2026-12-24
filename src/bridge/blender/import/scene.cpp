@@ -22,7 +22,7 @@
 #include <utility>
 #include <vector>
 
-namespace psycles::adapter {
+namespace psycles::adapter::blender {
 
 namespace {
 
@@ -1579,4 +1579,4 @@ BlenderSceneImport load_blender_scene_memory(
         yyjson_doc_get_root(document.get()), geometry_bin, asset_base_dir);
 }
 
-}// namespace psycles::adapter
+}// namespace psycles::adapter::blender

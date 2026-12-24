@@ -1,4 +1,4 @@
-#include <psycles/bridge/cycles/shader_frontend.h>
+#include <psycles/bridge/blender/cycles/shader_frontend.h>
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/compiler.h>
 #include <psycles/compiler/svm/scene.h>
@@ -58,7 +58,7 @@ int main() {
     expect(reg.find("usd") != nullptr, "missing 'usd' frontend");
 
     static_cast<void>(
-        reg.register_frontend(std::make_shared<psycles::adapter::CyclesShaderFrontend>()));
+        reg.register_frontend(std::make_shared<psycles::adapter::blender::CyclesShaderFrontend>()));
     expect(reg.find("cycles") != nullptr, "missing registered 'cycles' frontend");
 
     // 2. DirectMaterialBuilder variants compile cleanly through core nodes & SVM.
@@ -130,13 +130,13 @@ int main() {
     }
 
     // 3. CyclesShaderFrontend round-trips a normalized Cycles graph.
-    const psycles::adapter::CyclesShaderFrontend cycles_fe;
-    psycles::adapter::CyclesNormalizedShaderGraph cgraph;
+    const psycles::adapter::blender::CyclesShaderFrontend cycles_fe;
+    psycles::adapter::blender::CyclesNormalizedShaderGraph cgraph;
     cgraph.nodes.push_back({
         .id = 1u,
         .type = "diffuse_bsdf",
         .inputs = {{.socket = "Color", .value = SocketValue::color({0.2f, 0.7f, 0.3f})}}});
-    cgraph.set_root(ShaderDomain::surface, psycles::adapter::CyclesOutputRef{.node = 1u, .socket = "BSDF"});
+    cgraph.set_root(ShaderDomain::surface, psycles::adapter::blender::CyclesOutputRef{.node = 1u, .socket = "BSDF"});
     const auto adapted = cycles_fe.adapt(cgraph, "CyclesDiffuse");
     expect(adapted.ok(), "CyclesShaderFrontend::adapt failed");
     compile_to_svm(*adapted.material);

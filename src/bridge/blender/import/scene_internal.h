@@ -12,7 +12,7 @@
 
 #include <yyjson.h>
 
-namespace psycles::adapter::detail {
+namespace psycles::adapter::blender::detail {
 
 struct DocumentDeleter {
     void operator()(yyjson_doc *document) const noexcept;
@@ -105,4 +105,4 @@ find_simple_world_nishita(yyjson_val *world);
         std::less<>> &node_groups,
     std::vector<BlenderSceneDiagnostic> &diagnostics);
 
-}// namespace psycles::adapter::detail
+}// namespace psycles::adapter::blender::detail

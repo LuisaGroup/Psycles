@@ -116,7 +116,7 @@ void test_wireframe_import(bool use_pixel_size) {
   TemporaryDirectory temporary;
   write_scene(temporary.path(), use_pixel_size);
   const auto imported =
-      psycles::adapter::load_blender_scene_bundle(temporary.path());
+      psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "Wireframe scene did not import");
 
   const psycles::contract::MaterialDesc *material = nullptr;

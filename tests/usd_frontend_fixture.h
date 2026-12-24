@@ -46,7 +46,7 @@ namespace usd_frontend_test {
 
 namespace fs = std::filesystem;
 using namespace psycles::contract;
-using namespace psycles::frontend_usd;
+using namespace psycles::adapter::usd;
 using namespace psycles::render;
 
 inline void expect(bool condition, const std::string &message) {

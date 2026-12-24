@@ -110,7 +110,7 @@ void test_background_import_matches_cycles_5_2_1() {
   TemporaryDirectory temporary;
   write_scene(temporary.path());
   const auto imported =
-      psycles::adapter::load_blender_scene_bundle(temporary.path());
+      psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   require(imported.ok(), "Background scene did not import");
 
   require(imported.scene->world_shader.has_value(),

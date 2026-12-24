@@ -6,7 +6,7 @@
 #include <limits>
 #include <utility>
 
-namespace psycles::adapter::detail {
+namespace psycles::adapter::blender::detail {
 
 using contract::NishitaSkyDesc;
 using contract::ShaderDomain;
@@ -519,4 +519,4 @@ find_simple_world_nishita(yyjson_val *world) {
     return graph;
 }
 
-}// namespace psycles::adapter::detail
+}// namespace psycles::adapter::blender::detail

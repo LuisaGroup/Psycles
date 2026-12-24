@@ -8,7 +8,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace psycles::frontend_pbrt::detail {
+namespace psycles::adapter::pbrt::detail {
 namespace mesh_blocks {
 
 // Partition only finalized geometry. The grid is used to choose groups,
@@ -312,4 +312,4 @@ void split(TriangleMeshDesc &&mesh,std::uint32_t block_size,bool compact,Emit em
 }
 
 } // namespace mesh_blocks
-} // namespace psycles::frontend_pbrt::detail
+} // namespace psycles::adapter::pbrt::detail

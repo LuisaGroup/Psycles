@@ -14,7 +14,7 @@
 #include <type_traits>
 #include <vector>
 
-namespace psycles::adapter::detail {
+namespace psycles::adapter::blender::detail {
 
 template <typename T>
 [[nodiscard]] std::vector<T> read_packed_values(
@@ -64,4 +64,4 @@ template <typename T>
     const std::map<std::string, contract::MaterialId, std::less<>> &material_ids,
     contract::MaterialId default_material);
 
-} // namespace psycles::adapter::detail
+} // namespace psycles::adapter::blender::detail

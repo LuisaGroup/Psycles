@@ -11,7 +11,7 @@
 #include <string>
 #include <string_view>
 
-namespace psycles::frontend_usd {
+namespace psycles::adapter::usd {
 
 /// Read a scalar float grid (`Tree_float_5_4_3`) from a binary OpenVDB (.vdb)
 /// file (supporting uncompressed, active-mask, and Blosc1/LZ4 compressed files)
@@ -48,4 +48,4 @@ namespace psycles::frontend_usd {
     float *out_max_density_per_m = nullptr,
     std::string *out_diagnostic = nullptr);
 
-} // namespace psycles::frontend_usd
+} // namespace psycles::adapter::usd

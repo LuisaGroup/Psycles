@@ -11,7 +11,7 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/scene/shader_graph.h>
 
-namespace psycles::adapter {
+namespace psycles::adapter::blender {
 
 using CyclesNodeId = std::uint64_t;
 
@@ -114,4 +114,4 @@ struct CyclesShaderGraphAdaptation {
     const CyclesNormalizedShaderGraph &source,
     const CyclesNodeMappingRegistry &mappings);
 
-}// namespace psycles::adapter
+}// namespace psycles::adapter::blender

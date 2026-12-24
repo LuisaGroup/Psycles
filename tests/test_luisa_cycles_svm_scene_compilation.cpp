@@ -218,7 +218,7 @@ int main(int argc, char **argv) {
     if (argc > 2) {
       // Scene diagnostics exercise the production compiler and upload, but do
       // not apply Camera Data fixture identities to unrelated Blender scenes.
-      const auto imported = psycles::adapter::load_blender_scene_bundle(argv[2]);
+      const auto imported = psycles::adapter::blender::load_blender_scene_bundle(argv[2]);
       for (const auto &diagnostic : imported.diagnostics) {
         std::cerr << diagnostic.message << '\n';
       }
@@ -236,7 +236,7 @@ int main(int argc, char **argv) {
       return EXIT_SUCCESS;
     }
     TemporaryBundle fixture;
-    auto imported = psycles::adapter::load_blender_scene_bundle(fixture.path());
+    auto imported = psycles::adapter::blender::load_blender_scene_bundle(fixture.path());
     for (const auto &diagnostic : imported.diagnostics) {
       std::cerr << diagnostic.message << '\n';
     }

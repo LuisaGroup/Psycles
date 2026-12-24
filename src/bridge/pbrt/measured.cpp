@@ -14,7 +14,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace psycles::frontend_pbrt::detail {
+namespace psycles::adapter::pbrt::detail {
 namespace {
 namespace layout = contract::measured_brdf;
 
@@ -237,4 +237,4 @@ std::vector<float> read_measured(const std::filesystem::path &path) {
     return table;
 }
 
-} // namespace psycles::frontend_pbrt::detail
+} // namespace psycles::adapter::pbrt::detail

@@ -5,7 +5,7 @@ void check_import_boundary() {
   using namespace psycles;
   using test_support::require;
   test_support::Bundle bundle{"cycles_math_expand"};
-  const auto imported = adapter::load_blender_scene_bundle(bundle.path);
+  const auto imported = adapter::blender::load_blender_scene_bundle(bundle.path);
   require(imported.ok(), "Math fixture import");
   compiler::ShaderCompiler compiler{compiler::make_core_node_registry()};
   for (const auto clamp : {false, true}) {

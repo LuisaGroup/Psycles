@@ -12,7 +12,7 @@
 #include <span>
 #include <string_view>
 
-namespace psycles::frontend_pbrt::detail::optics {
+namespace psycles::adapter::pbrt::detail::optics {
 
 struct OpticalData {
     std::string_view name;
@@ -443,4 +443,4 @@ inline constexpr ScatteringPreset scattering_data[] = {
     {"Pacific Ocean Surface Water", {1.764000000e-04f, 3.209500000e-04f, 1.961700000e-04f}, {3.184500000e-02f, 3.132400000e-02f, 3.014700000e-02f}},
 };
 
-} // namespace psycles::frontend_pbrt::detail::optics
+} // namespace psycles::adapter::pbrt::detail::optics

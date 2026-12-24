@@ -212,7 +212,7 @@ void test_blender_normal_map_tangent_import() {
   TemporaryDirectory temporary;
   write_scene(temporary.path());
   const auto imported =
-      psycles::adapter::load_blender_scene_bundle(temporary.path());
+      psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   require(imported.ok(), "Normal Map/Tangent scene did not import");
 
   const auto &normal_material =

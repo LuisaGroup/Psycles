@@ -61,7 +61,7 @@ struct Bundle {
 
 bool render(luisa::compute::Device &device, const Case &input,
             const contract::CompiledScene &compiled,
-            const psycles::adapter::BlenderSceneImport &imported,
+            const psycles::adapter::blender::BlenderSceneImport &imported,
             backend::LuisaPathScheduler scheduler) {
   backend::LuisaPathTracerBackend renderer{
       luisa::compute::Device{device.impl_shared()},
@@ -120,7 +120,7 @@ int main(int argc, char **argv) {
     bool passed = true;
     for (const auto &input : cases) {
       Bundle fixture{input};
-      const auto imported = psycles::adapter::load_blender_scene_bundle(fixture.path);
+      const auto imported = psycles::adapter::blender::load_blender_scene_bundle(fixture.path);
       require(imported.ok(), "original path lifetime bundle failed to import");
       require(imported.integrator.max_bounces == 0u &&
                   imported.integrator.transparent_max_bounces == input.transparent_maximum,

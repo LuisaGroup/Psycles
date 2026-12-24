@@ -41,7 +41,7 @@
 namespace {
 using namespace psycles;
 using namespace psycles::contract;
-using namespace psycles::frontend_pbrt;
+using namespace psycles::adapter::pbrt;
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
 

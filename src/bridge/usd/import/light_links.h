@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace psycles::frontend_usd::detail {
+namespace psycles::adapter::usd::detail {
 
 // Imageable visibility is a pruning rule. These primvars are ray filters
 // on an already visible prim. Inherited opinions must be constant primvars.
@@ -202,4 +202,4 @@ public:
     }
 };
 
-} // namespace psycles::frontend_usd::detail
+} // namespace psycles::adapter::usd::detail

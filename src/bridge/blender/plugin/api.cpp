@@ -9,7 +9,7 @@
 #include <exception>
 #include <sstream>
 
-namespace psycles::blender_bridge::detail {
+namespace psycles::adapter::blender::plugin {
 namespace {
 
 [[nodiscard]] unsigned backend_priority(std::string_view name) noexcept {
@@ -193,7 +193,7 @@ std::vector<psycles::contract::PassRequest> parse_pass_descs(
 }
 
 psycles::contract::RenderSettings make_render_settings(
-    const psycles::adapter::BlenderSceneImport &imported,
+    const psycles::adapter::blender::BlenderSceneImport &imported,
     const PsyclesRenderParams *params,
     std::vector<psycles::contract::PassRequest> passes) {
     psycles::contract::RenderSettings settings;
@@ -413,13 +413,13 @@ std::shared_ptr<SceneImpl> compile_scene_impl(
         out_error = "scene_json and geometry_bin must be non-empty";
         return nullptr;
     }
-    auto imported = psycles::adapter::load_blender_scene_memory(
+    auto imported = psycles::adapter::blender::load_blender_scene_memory(
         scene_json, geometry_bin, base_dir);
     if (!imported.ok()) {
         std::ostringstream oss;
         for (const auto &d : imported.diagnostics) {
             if (d.severity ==
-                psycles::adapter::BlenderSceneDiagnosticSeverity::error) {
+                psycles::adapter::blender::BlenderSceneDiagnosticSeverity::error) {
                 if (oss.tellp() > 0) oss << "; ";
                 oss << d.message;
             }
@@ -498,9 +498,9 @@ std::shared_ptr<SessionImpl> create_session_impl(
     return session;
 }
 
-} // namespace psycles::blender_bridge::detail
+} // namespace psycles::adapter::blender::plugin
 
-using namespace psycles::blender_bridge::detail;
+using namespace psycles::adapter::blender::plugin;
 
 extern "C" {
 

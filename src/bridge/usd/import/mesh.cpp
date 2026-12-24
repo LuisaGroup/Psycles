@@ -2,7 +2,7 @@
 
 #ifdef PSYCLES_HAS_OPENUSD
 
-namespace psycles::frontend_usd {
+namespace psycles::adapter::usd {
 
 using namespace stage_detail;
 
@@ -945,6 +945,6 @@ auto UsdSceneSession::StageImport::convert_mesh_data(const pxr::UsdGeomMesh &mes
     return !dst_mesh.triangles.empty();
 }
 
-} // namespace psycles::frontend_usd
+} // namespace psycles::adapter::usd
 
 #endif // PSYCLES_HAS_OPENUSD

@@ -1,6 +1,6 @@
 set(PSYCLES_CYCLES_GRAPH_SOURCES
-    src/bridge/cycles/shader_frontend.cpp
-    src/bridge/cycles/shader_graph.cpp)
+    src/bridge/blender/cycles/shader_frontend.cpp
+    src/bridge/blender/cycles/shader_graph.cpp)
 
 set(PSYCLES_FRONTEND_BLENDER_SOURCES
     src/bridge/blender/import/graph_lower_closures.cpp

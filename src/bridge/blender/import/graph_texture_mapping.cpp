@@ -5,7 +5,7 @@
 #include <string_view>
 #include <tuple>
 
-namespace psycles::adapter::detail {
+namespace psycles::adapter::blender::detail {
 namespace {
 
 [[nodiscard]] float cycles_texture_scale(float value) noexcept {
@@ -104,4 +104,4 @@ void bind_blender_texture_vector(
         "Vector"));
 }
 
-}// namespace psycles::adapter::detail
+}// namespace psycles::adapter::blender::detail

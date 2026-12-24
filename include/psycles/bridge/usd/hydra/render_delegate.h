@@ -16,7 +16,7 @@
 #include <pxr/imaging/hd/rendererPlugin.h>
 #endif
 
-namespace psycles::frontend_usd {
+namespace psycles::adapter::usd {
 
 [[nodiscard]] constexpr bool openusd_hydra_enabled() noexcept {
 #if PSYCLES_HAS_HYDRA
@@ -64,4 +64,4 @@ public:
 };
 #endif
 
-}// namespace psycles::frontend_usd
+}// namespace psycles::adapter::usd

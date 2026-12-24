@@ -53,7 +53,7 @@ void run(std::string_view stem, unsigned expected_count) {
   const auto prefix = std::filesystem::path{PSYCLES_VOLUME_FIXTURE_DIR} / stem;
   Bundle bundle{prefix.string() + "_scene.json"};
   const auto imported =
-      psycles::adapter::load_blender_scene_bundle(bundle.path);
+      psycles::adapter::blender::load_blender_scene_bundle(bundle.path);
   for (const auto &diagnostic : imported.diagnostics) {
     std::cerr << diagnostic.message << '\n';
   }

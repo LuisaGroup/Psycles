@@ -11,7 +11,7 @@
 namespace {
 using namespace psycles;
 using namespace psycles::contract;
-using namespace psycles::frontend_sms;
+using namespace psycles::adapter::sms;
 namespace fs = std::filesystem;
 
 void check(bool condition, const char *message) {

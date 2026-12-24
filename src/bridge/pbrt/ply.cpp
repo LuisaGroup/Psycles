@@ -6,7 +6,7 @@
 #include <limits>
 #include <sstream>
 
-namespace psycles::frontend_pbrt::detail {
+namespace psycles::adapter::pbrt::detail {
 namespace {
 enum class Type { i8, u8, i16, u16, i32, u32, f32, f64 };
 enum class Field { other, x, y, z, nx, ny, nz, u, v, face, face_id };
@@ -232,4 +232,4 @@ TriangleMeshDesc read_ply(const fs::path &path, bool &quads) {
     return m;
 }
 
-} // namespace psycles::frontend_pbrt::detail
+} // namespace psycles::adapter::pbrt::detail

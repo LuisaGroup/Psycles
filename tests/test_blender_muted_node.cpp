@@ -141,7 +141,7 @@ void test_muted_node_uses_internal_bypass() {
   }
 
   const auto imported =
-      psycles::adapter::load_blender_scene_bundle(temporary.path());
+      psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "muted-node scene did not import");
 
   const psycles::contract::MaterialDesc *material = nullptr;

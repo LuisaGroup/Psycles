@@ -78,7 +78,7 @@ void check_literal_comparison_and_origin_hash() {
 
 void check_color_space_import() {
   psycles::test_support::Bundle bundle{"cycles_group_forward"};
-  const auto before = psycles::adapter::load_blender_scene_bundle(bundle.path);
+  const auto before = psycles::adapter::blender::load_blender_scene_bundle(bundle.path);
   require(before.ok(), "source color-space fixture");
   const auto scene_file = bundle.path / "scene.json";
   std::ifstream input{scene_file};
@@ -90,7 +90,7 @@ void check_color_space_import() {
   json.replace(first, last - first + 1, "\"blender_luma\":[0.5,0.25,0.25]");
   input.close();
   { std::ofstream output{scene_file}; output << json; require(output.good(), "color-space test input"); }
-  const auto after = psycles::adapter::load_blender_scene_bundle(bundle.path);
+  const auto after = psycles::adapter::blender::load_blender_scene_bundle(bundle.path);
   require(after.ok() && after.scene->shader_color_space.blender_compat &&
               after.scene->shader_color_space.effective_luma_weights() == psycles::Vec3f{0.5f, 0.25f, 0.25f},
           "Blender luma must come from source metadata, not a fixed shader coefficient");

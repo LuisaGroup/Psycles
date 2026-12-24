@@ -53,7 +53,7 @@ def emit(report):
         '// Contributed by Anders Langlands and Luca Fascione, SPDX-License-Identifier: Apache-2.0.',
         '// The calibrated output matrices are observations from PBRT PixelSensor.',
         '// The ColorChecker training data are not included.',
-        '#pragma once\n\n#include <psycles/core/math.h>\n\n#include <cstddef>\n#include <string_view>\n\nnamespace psycles::frontend_pbrt::detail {\n\nstruct DetectorProfile {\n    std::string_view name;\n    Vec3f sensitivity[48];\n    float matrices[44][9];\n};',
+        '#pragma once\n\n#include <psycles/core/math.h>\n\n#include <cstddef>\n#include <string_view>\n\nnamespace psycles::adapter::pbrt::detail {\n\nstruct DetectorProfile {\n    std::string_view name;\n    Vec3f sensitivity[48];\n    float matrices[44][9];\n};',
         'inline constexpr float detector_temperatures[] = '+record(GRID)+';',
         'inline constexpr std::size_t detector_planck_count = '+str(len(PLANCK))+';',
         'inline constexpr std::size_t detector_day_count = '+str(len(DAY))+';',
@@ -86,7 +86,7 @@ def emit(report):
         score[name] = dict(peak_sensitivity_error=response_error, tested_temperatures=len(errors),
                            worst_relative_matrix_error=max(errors))
     lines.append('};')
-    lines.append('\n} // namespace psycles::frontend_pbrt::detail')
+    lines.append('\n} // namespace psycles::adapter::pbrt::detail')
     return '\n'.join(lines)+'\n', score
 
 

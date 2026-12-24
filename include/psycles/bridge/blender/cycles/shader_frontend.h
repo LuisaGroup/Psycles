@@ -1,11 +1,11 @@
 #pragma once
 
-#include <psycles/bridge/cycles/shader_graph.h>
+#include <psycles/bridge/blender/cycles/shader_graph.h>
 #include <psycles/compiler/graph/shader_frontend.h>
 
 #include <string>
 
-namespace psycles::adapter {
+namespace psycles::adapter::blender {
 
 class CyclesShaderFrontend final : public compiler::ShaderGraphFrontend {
 private:
@@ -33,4 +33,4 @@ public:
         std::string material_name = "CyclesMaterial") const;
 };
 
-}// namespace psycles::adapter
+}// namespace psycles::adapter::blender

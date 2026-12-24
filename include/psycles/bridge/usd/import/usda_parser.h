@@ -12,7 +12,7 @@
 #include <variant>
 #include <vector>
 
-namespace psycles::frontend_usd {
+namespace psycles::adapter::usd {
 
 struct UsdaAssetPath {
     std::string path;
@@ -91,4 +91,4 @@ struct UsdaParseResult {
 [[nodiscard]] UsdaParseResult parse_usda(std::string_view text);
 [[nodiscard]] UsdaParseResult parse_usda_file(const std::filesystem::path &path);
 
-}// namespace psycles::frontend_usd
+}// namespace psycles::adapter::usd

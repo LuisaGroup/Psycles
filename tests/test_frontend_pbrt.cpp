@@ -18,7 +18,7 @@
 
 namespace fs=std::filesystem;
 using psycles::Vec3f;
-using namespace psycles::frontend_pbrt;
+using namespace psycles::adapter::pbrt;
 using namespace psycles::contract;
 namespace {
 
@@ -129,7 +129,7 @@ struct Scratch {
 // Check source IDs independently of the BLAS-local indices. In particular
 // these tests do not use the floating point pbrt:faceIndices as a map.
 using Mesh=TriangleMeshDesc;
-namespace blocks=psycles::frontend_pbrt::detail::mesh_blocks;
+namespace blocks=psycles::adapter::pbrt::detail::mesh_blocks;
 struct BlockHit {
     std::uint64_t face=~std::uint64_t{};
     double t=1e30,u{},v{};

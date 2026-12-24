@@ -2,7 +2,7 @@
 
 #include "graph.h"
 
-namespace psycles::frontend_pbrt::detail {
+namespace psycles::adapter::pbrt::detail {
 
 struct Textures : Graph {
     std::map<std::string,Signal,std::less<>> values;
@@ -37,4 +37,4 @@ private:
     Signal evaluate(const Entity &texture,bool spectrum);
 };
 
-} // namespace psycles::frontend_pbrt::detail
+} // namespace psycles::adapter::pbrt::detail

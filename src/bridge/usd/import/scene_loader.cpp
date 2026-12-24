@@ -19,7 +19,7 @@
 #include <sstream>
 #include <utility>
 
-namespace psycles::frontend_usd {
+namespace psycles::adapter::usd {
 namespace {
 
 using namespace psycles::contract;
@@ -1266,4 +1266,4 @@ UsdDeltaUpdate UsdSceneSession::update_camera(
     return res;
 }
 
-}// namespace psycles::frontend_usd
+}// namespace psycles::adapter::usd

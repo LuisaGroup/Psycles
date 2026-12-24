@@ -2,7 +2,7 @@
 
 #ifdef PSYCLES_HAS_OPENUSD
 
-namespace psycles::frontend_usd::stage_detail {
+namespace psycles::adapter::usd::stage_detail {
 
 [[nodiscard]] bool prepare_curve_controls(
     const pxr::UsdGeomCurves &curves, const UsdSample &sample,
@@ -622,6 +622,6 @@ void hash_partition_record(ReconcileChecksum128 &digest, const contract::Partiti
     return {};
 }
 
-} // namespace psycles::frontend_usd::stage_detail
+} // namespace psycles::adapter::usd::stage_detail
 
 #endif // PSYCLES_HAS_OPENUSD

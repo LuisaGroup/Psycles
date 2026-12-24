@@ -6,7 +6,7 @@
 #include <cmath>
 #include <optional>
 
-namespace psycles::frontend_usd::detail {
+namespace psycles::adapter::usd::detail {
 
 // CameraUtilFit keeps the wider field of view on each axis. Conform the
 // gate once, without changing focal length, aperture radius or focus distance.
@@ -47,4 +47,4 @@ inline void set_camera_focus(contract::CameraDesc &camera, const UsdStageSpace &
     }
 }
 
-} // namespace psycles::frontend_usd::detail
+} // namespace psycles::adapter::usd::detail

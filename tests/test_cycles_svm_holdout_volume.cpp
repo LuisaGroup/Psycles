@@ -52,7 +52,7 @@ struct Bundle {
 int main() {
   try {
     Bundle bundle;
-    const auto imported = psycles::adapter::load_blender_scene_bundle(bundle.path);
+    const auto imported = psycles::adapter::blender::load_blender_scene_bundle(bundle.path);
     for (const auto &diagnostic : imported.diagnostics) { std::cerr << diagnostic.message << '\n'; }
     require(imported.ok(), "original Holdout volume scene import failed");
     const ShaderCompiler frontend{make_core_node_registry()};

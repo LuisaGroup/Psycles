@@ -4,7 +4,7 @@
 #include <limits>
 #include <numeric>
 
-namespace psycles::frontend_pbrt::detail {
+namespace psycles::adapter::pbrt::detail {
 namespace {
 
 Vec3f triple(const std::vector<float> &v, std::size_t i) {
@@ -313,4 +313,4 @@ void Import::shape(const std::string &type, const Params &p) {
     state.transform=object_to_world;
 }
 
-} // namespace psycles::frontend_pbrt::detail
+} // namespace psycles::adapter::pbrt::detail

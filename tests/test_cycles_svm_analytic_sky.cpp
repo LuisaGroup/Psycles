@@ -40,7 +40,7 @@ struct Bundle {
 void run(const char *scene, const char *words) {
   Bundle bundle{scene};
   const auto imported =
-      psycles::adapter::load_blender_scene_bundle(bundle.path);
+      psycles::adapter::blender::load_blender_scene_bundle(bundle.path);
   require(imported.ok() && imported.scene->world_shader,
           "external sky world did not import");
   const auto &material =

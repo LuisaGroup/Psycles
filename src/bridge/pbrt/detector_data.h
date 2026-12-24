@@ -11,7 +11,7 @@
 #include <cstddef>
 #include <string_view>
 
-namespace psycles::frontend_pbrt::detail {
+namespace psycles::adapter::pbrt::detail {
 
 struct DetectorProfile {
     std::string_view name;
@@ -1686,4 +1686,4 @@ inline constexpr DetectorProfile detector_profiles[] = {
     }},
 };
 
-} // namespace psycles::frontend_pbrt::detail
+} // namespace psycles::adapter::pbrt::detail

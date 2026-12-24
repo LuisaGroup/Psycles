@@ -2,7 +2,7 @@
 
 #include <psycles/io/image.h>
 
-namespace psycles::frontend_pbrt::detail {
+namespace psycles::adapter::pbrt::detail {
 
 Vec2f equal_area_coordinates(Vec3f d) {
     const float radius = std::sqrt(std::max(1.f-std::abs(d.z),0.f));
@@ -190,4 +190,4 @@ void Import::build_lights() {
     }
 }
 
-} // namespace psycles::frontend_pbrt::detail
+} // namespace psycles::adapter::pbrt::detail

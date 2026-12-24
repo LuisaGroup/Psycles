@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace psycles::frontend_usd {
+namespace psycles::adapter::usd {
 namespace {
 
 constexpr float k_deg_to_rad = 3.14159265358979323846f / 180.0f;
@@ -208,4 +208,4 @@ UsdLightCoreTransform usd_light_transform_to_core(
     return {.transform = m, .scale = {sx, sy, sz}};
 }
 
-}// namespace psycles::frontend_usd
+}// namespace psycles::adapter::usd

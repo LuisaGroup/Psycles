@@ -24,7 +24,7 @@
 #include <vector>
 
 using namespace psycles;
-using namespace psycles::frontend_usd;
+using namespace psycles::adapter::usd;
 
 namespace {
 

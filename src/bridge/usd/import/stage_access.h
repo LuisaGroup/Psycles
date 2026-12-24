@@ -158,7 +158,7 @@
 
 #ifdef PSYCLES_HAS_OPENUSD
 
-namespace psycles::frontend_usd::stage_detail {
+namespace psycles::adapter::usd::stage_detail {
 
 using namespace psycles::contract;
 using namespace psycles::compiler;
@@ -1422,6 +1422,6 @@ void compose_mtlx_inputs(const pxr::UsdShadeMaterial &mat,
     const UsdShaderNetwork &net,
     const std::filesystem::path &stage_dir);
 
-} // namespace psycles::frontend_usd::stage_detail
+} // namespace psycles::adapter::usd::stage_detail
 
 #endif // PSYCLES_HAS_OPENUSD

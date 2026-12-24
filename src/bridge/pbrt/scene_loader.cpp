@@ -7,7 +7,7 @@
 
 #include <limits>
 
-namespace psycles::frontend_pbrt::detail {
+namespace psycles::adapter::pbrt::detail {
 
 void Import::warn(const std::string &s) {
     if (warnings.emplace(s).second) { result.diagnostics.push_back(location + " " + s); }
@@ -298,9 +298,9 @@ void Import::finish() {
     }
 }
 
-} // namespace psycles::frontend_pbrt::detail
+} // namespace psycles::adapter::pbrt::detail
 
-namespace psycles::frontend_pbrt {
+namespace psycles::adapter::pbrt {
 PbrtLoadResult PbrtSceneSession::load_pbrt_file(const std::filesystem::path &path,
                                                 const PbrtLoadOptions &options) {
     detail::Import job;
@@ -349,4 +349,4 @@ PbrtLoadResult PbrtSceneSession::load_pbrt_file(const std::filesystem::path &pat
     r.dependencies.assign(job.dependencies.begin(),job.dependencies.end());
     return std::move(r);
 }
-} // namespace psycles::frontend_pbrt
+} // namespace psycles::adapter::pbrt

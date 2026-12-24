@@ -10,7 +10,7 @@
 #include <limits>
 #include <unordered_map>
 
-namespace psycles::frontend_usd {
+namespace psycles::adapter::usd {
 
 struct PtexDispHandle {
     Ptex::PtexTexture *tex{nullptr};
@@ -222,5 +222,5 @@ public:
     }
 };
 
-} // namespace psycles::frontend_usd
+} // namespace psycles::adapter::usd
 #endif

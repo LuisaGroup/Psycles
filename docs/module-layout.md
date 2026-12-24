@@ -19,7 +19,7 @@ directory shared by both trees unless the public column says otherwise.
 | `io` | Image and prescription IO, color transforms | Readers, writers and optional OIIO and OCIO integration |
 | `bridge/blender/import`, `bridge/blender/plugin` | Import and plugin entry points | JSON graph conversion and host lifecycle respectively |
 | `bridge/blender/addon/psycles` | Python extension under `src/` only | Blender registration, UI, scene sync, and in-memory export. Package the contents at the ZIP root. |
-| `bridge/cycles` | Normalized graph adapter | Convert normalized inputs without a JSON dependency |
+| `bridge/blender/cycles` | Normalized Blender node graph adapter | Convert normalized inputs without a JSON dependency |
 | `bridge/usd/import`, `bridge/usd/hydra` | Scene loader and optional delegate | Keep stage reading independent of imaging and the engine |
 | `bridge/pbrt`, `bridge/sms` | Loaders | Format conversion |
 | `bridge/capi` | `api.h` | Native sessions, viewport tasks and the `psycles_core.py` binding |
@@ -63,7 +63,7 @@ directory shared by both trees unless the public column says otherwise.
   they distinguish two implementations. Preserve third-party attribution.
 * Public includes start with `psycles/` and follow the module map. Old
   forwarding headers were removed. Update downstream C++ includes and
-  rebuild consumers. Preserve C and C++ symbols, plugin keys, CMake aliases,
+  rebuild consumers. Preserve exported C symbols, plugin keys, CMake aliases,
   CLI switches, Python bindings, serialized enums and scene inputs.
 * Keep CLI applications in `apps/`, platform integrations in `bridge/`,
   and external dependency configuration in `cmake/`. List source files

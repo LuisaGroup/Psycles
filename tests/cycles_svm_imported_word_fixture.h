@@ -51,7 +51,7 @@ void check_imported_words(std::string_view stem, unsigned expected_count,
                           bool (*accept_literals)(std::span<const std::uint32_t>,
                                                   std::span<const std::uint32_t>) = nullptr) {
   Bundle bundle{stem};
-  const auto imported = psycles::adapter::load_blender_scene_bundle(bundle.path);
+  const auto imported = psycles::adapter::blender::load_blender_scene_bundle(bundle.path);
   require(imported.ok(), "hidden socket fixture import failed");
   ShaderCompiler compiler{make_core_node_registry()};
   std::ifstream oracle{std::filesystem::path{PSYCLES_SVM_IMPORT_FIXTURE_DIR} /

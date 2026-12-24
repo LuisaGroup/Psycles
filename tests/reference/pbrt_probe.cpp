@@ -41,7 +41,7 @@ struct Stats {
 void cloud(const char *path) {
     // Canonical unit-cube procedural cloud fixture, described by the official
     // clouds/clouds.pbrt. Unit sigma_s exposes the continuous density directly.
-    psycles::frontend_pbrt::PbrtSceneSession session;
+    psycles::adapter::pbrt::PbrtSceneSession session;
     auto result=session.load_pbrt_file(path);
     if (!result.ok || result.stats.media!=1) { throw std::runtime_error("failed to load cloud"); }
     const auto &grid=session.snapshot().geometries.begin()->second.volume_grids.at(0);
@@ -116,7 +116,7 @@ void measured(const char *path) {
         return pbrt_oracle::V{std::sin(theta)*std::cos(phi),std::sin(theta)*std::sin(phi),std::cos(theta)};
     };
     constexpr float pi=3.14159265358979323846f;
-    const auto table=psycles::frontend_pbrt::detail::read_measured(path);
+    const auto table=psycles::adapter::pbrt::detail::read_measured(path);
     using Table=psycles::tests::ScalarMeasured;
     auto coord=[](float theta,float phi) {
         return Table::Point{std::sqrt(theta*(2.f/pi)),phi*(1.f/(2.f*pi))+.5f};

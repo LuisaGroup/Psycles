@@ -55,7 +55,7 @@ public:
 
 bool render(luisa::compute::Device &device,
             const contract::CompiledScene &compiled,
-            const psycles::adapter::BlenderSceneImport &imported,
+            const psycles::adapter::blender::BlenderSceneImport &imported,
             backend::LuisaPathScheduler scheduler, unsigned pixel_x) {
   const auto sink = std::make_shared<TraceSink>();
   backend::LuisaPathTracerBackend renderer{
@@ -120,7 +120,7 @@ int main(int argc, char **argv) {
     setenv("PSYCLES_DISABLE_SHADER_CACHE", "1", 1);
 #endif
     Bundle fixture;
-    auto imported = psycles::adapter::load_blender_scene_bundle(fixture.path);
+    auto imported = psycles::adapter::blender::load_blender_scene_bundle(fixture.path);
     require(imported.ok(), "external zero-BSDF fixture failed to import");
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(argc > 1 ? argv[1] : "hip");

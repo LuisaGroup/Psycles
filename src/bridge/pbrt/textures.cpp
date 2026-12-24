@@ -6,7 +6,7 @@
 #include <OpenImageIO/imageio.h>
 #endif
 
-namespace psycles::frontend_pbrt::detail {
+namespace psycles::adapter::pbrt::detail {
 
 Signal Textures::parameter(const Params &params,const std::string &key,Signal fallback,bool spectral) {
     const auto *v=params.get(key);
@@ -217,4 +217,4 @@ Signal Textures::evaluate(const Entity &e,bool spectral) {
     job.fail("unsupported PBRT texture "+e.type);
 }
 
-} // namespace psycles::frontend_pbrt::detail
+} // namespace psycles::adapter::pbrt::detail

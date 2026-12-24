@@ -10,7 +10,7 @@
 #include <optional>
 #include <string_view>
 
-namespace psycles::frontend_usd::basis_curves {
+namespace psycles::adapter::usd::basis_curves {
 
 using contract::CurveBasis;
 using contract::CurveShape;
@@ -149,4 +149,4 @@ template<typename Counts>
     return result;
 }
 
-} // namespace psycles::frontend_usd::basis_curves
+} // namespace psycles::adapter::usd::basis_curves

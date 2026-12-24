@@ -8,7 +8,7 @@
 #include <nanovdb/util/IO.h>
 #endif
 
-namespace psycles::frontend_pbrt::detail {
+namespace psycles::adapter::pbrt::detail {
 namespace {
 
 using Dims = std::array<unsigned,3>;
@@ -148,4 +148,4 @@ Transform Import::build_media(TriangleMeshDesc &m,const Binding &b,const Transfo
     return e.transform;
 }
 
-} // namespace psycles::frontend_pbrt::detail
+} // namespace psycles::adapter::pbrt::detail

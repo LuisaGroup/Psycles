@@ -5,7 +5,7 @@
 #include <tuple>
 #include <utility>
 
-namespace psycles::adapter::detail {
+namespace psycles::adapter::blender::detail {
 namespace {
 
 class ValueNodeLoweringComponent final
@@ -866,4 +866,4 @@ make_blender_value_lowering_component() {
     return std::make_unique<ValueNodeLoweringComponent>();
 }
 
-}// namespace psycles::adapter::detail
+}// namespace psycles::adapter::blender::detail

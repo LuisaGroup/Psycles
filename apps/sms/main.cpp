@@ -22,7 +22,7 @@
 namespace {
 using namespace psycles;
 using namespace psycles::contract;
-using namespace psycles::frontend_sms;
+using namespace psycles::adapter::sms;
 using namespace psycles::render;
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;

@@ -11,7 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace psycles::frontend_usd {
+namespace psycles::adapter::usd {
 namespace {
 
 constexpr std::uint32_t kInvalidIdx = ~std::uint32_t{0u};
@@ -1056,4 +1056,4 @@ bool subdivide_catmull_clark(
     return true;
 }
 
-} // namespace psycles::frontend_usd
+} // namespace psycles::adapter::usd

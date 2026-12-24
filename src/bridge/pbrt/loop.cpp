@@ -2,7 +2,7 @@
 
 #include <limits>
 
-namespace psycles::frontend_pbrt::detail {
+namespace psycles::adapter::pbrt::detail {
 namespace {
 
 using Index=std::uint32_t;
@@ -191,4 +191,4 @@ std::size_t loop_subdivide(TriangleMeshDesc &m,unsigned levels) {
     }
 }
 
-} // namespace psycles::frontend_pbrt::detail
+} // namespace psycles::adapter::pbrt::detail

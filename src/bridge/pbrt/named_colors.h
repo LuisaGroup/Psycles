@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <string_view>
 
-namespace psycles::frontend_pbrt::detail {
+namespace psycles::adapter::pbrt::detail {
 
 struct NamedSpectrum {
     std::string_view name;
@@ -532,4 +532,4 @@ inline constexpr Vec3f spectrum_rgb_weights[] = {
     {3.14417761e-08f, -3.41660679e-09f, -2.11153457e-10f},
 };
 
-} // namespace psycles::frontend_pbrt::detail
+} // namespace psycles::adapter::pbrt::detail

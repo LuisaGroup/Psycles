@@ -5,7 +5,7 @@
 #include <cstring>
 #include <numeric>
 
-namespace psycles::frontend_sms {
+namespace psycles::adapter::sms {
 bool subdivision_available() noexcept {
 #ifdef PSYCLES_SMS_WITH_OPENSUBDIV
     return true;
@@ -13,9 +13,9 @@ bool subdivision_available() noexcept {
     return false;
 #endif
 }
-} // namespace psycles::frontend_sms
+} // namespace psycles::adapter::sms
 
-namespace psycles::frontend_sms::detail {
+namespace psycles::adapter::sms::detail {
 namespace {
 
 struct Primvar {
@@ -464,4 +464,4 @@ void Import::read_curves(GeometryId id) {
     obj.place(*this, id);
 }
 
-} // namespace psycles::frontend_sms::detail
+} // namespace psycles::adapter::sms::detail

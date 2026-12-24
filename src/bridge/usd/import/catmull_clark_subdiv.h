@@ -13,7 +13,7 @@ namespace Ptex {
 inline namespace v2_4 {}
 }
 
-namespace psycles::frontend_usd {
+namespace psycles::adapter::usd {
 
 struct PtexDisplacementTerm {
     std::filesystem::path ptex_path;
@@ -81,4 +81,4 @@ struct CatmullClarkOutput {
     const CatmullClarkInput &input,
     CatmullClarkOutput &output);
 
-} // namespace psycles::frontend_usd
+} // namespace psycles::adapter::usd

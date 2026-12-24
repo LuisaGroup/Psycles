@@ -1,4 +1,4 @@
-#include <psycles/bridge/cycles/shader_graph.h>
+#include <psycles/bridge/blender/cycles/shader_graph.h>
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/graph/shader_program.h>
 #include <psycles/scene/render.h>
@@ -13,7 +13,7 @@
 namespace {
 
 using namespace psycles;
-using namespace psycles::adapter;
+using namespace psycles::adapter::blender;
 using namespace psycles::compiler;
 using namespace psycles::contract;
 

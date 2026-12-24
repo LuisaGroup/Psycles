@@ -333,7 +333,7 @@ int blender_render::Command::run() {
 
     emit_phase("start", "backend=" + std::string{backend_name});
     const auto load_begin = std::chrono::steady_clock::now();
-  auto imported = psycles::adapter::load_blender_scene_bundle(bundle);
+  auto imported = psycles::adapter::blender::load_blender_scene_bundle(bundle);
     const auto load_seconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() -
                                       load_begin)
@@ -342,7 +342,7 @@ int blender_render::Command::run() {
     for (const auto &diagnostic : imported.diagnostics) {
         std::cerr
             << (diagnostic.severity ==
-                    psycles::adapter::BlenderSceneDiagnosticSeverity::error
+                    psycles::adapter::blender::BlenderSceneDiagnosticSeverity::error
                     ? "error: "
                     : "warning: ")
             << diagnostic.message << '\n';

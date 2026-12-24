@@ -12,7 +12,7 @@
 #include <type_traits>
 #include <vector>
 
-namespace psycles::frontend_sms::detail {
+namespace psycles::adapter::sms::detail {
 
 // SMS v3 stores little-endian scalars, 64-bit container sizes and padded
 // vectors, without aligning the next field. Never cast file data to structs.
@@ -108,4 +108,4 @@ public:
     }
 };
 
-} // namespace psycles::frontend_sms::detail
+} // namespace psycles::adapter::sms::detail

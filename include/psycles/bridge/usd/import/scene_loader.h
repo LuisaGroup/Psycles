@@ -16,7 +16,7 @@
 #include <string_view>
 #include <vector>
 
-namespace psycles::frontend_usd {
+namespace psycles::adapter::usd {
 
 enum class UsdMaterialPurpose : std::uint8_t { all, preview, full };
 
@@ -280,4 +280,4 @@ public:
     const UsdLoadOptions &options,
     std::string *diagnostic = nullptr);
 
-}// namespace psycles::frontend_usd
+}// namespace psycles::adapter::usd

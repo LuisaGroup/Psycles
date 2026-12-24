@@ -11,7 +11,7 @@
 #include <string_view>
 #include <vector>
 
-namespace psycles::frontend_sms {
+namespace psycles::adapter::sms {
 
 struct SmsLoadOptions {
     std::string camera;
@@ -120,4 +120,4 @@ public:
         const std::filesystem::path &path, const SmsLoadOptions &options = {});
 };
 
-} // namespace psycles::frontend_sms
+} // namespace psycles::adapter::sms

@@ -17,7 +17,7 @@
 namespace usd_render {
 
 using namespace psycles::contract;
-using namespace psycles::frontend_usd;
+using namespace psycles::adapter::usd;
 using namespace psycles::io;
 using namespace psycles::render;
 using psycles::Mat4f;

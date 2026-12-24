@@ -20,7 +20,7 @@
 
 namespace blender_import_test {
 
-using psycles::adapter::load_blender_scene_bundle;
+using psycles::adapter::blender::load_blender_scene_bundle;
 using psycles::contract::DirectLightSampling;
 using psycles::contract::EmissionSampling;
 using psycles::contract::PixelFilter;

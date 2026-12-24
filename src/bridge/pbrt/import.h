@@ -16,7 +16,7 @@
 #include <tuple>
 #include <utility>
 
-namespace psycles::frontend_pbrt::detail {
+namespace psycles::adapter::pbrt::detail {
 
 using namespace contract;
 namespace fs = std::filesystem;
@@ -223,4 +223,4 @@ void displace(Import &job,TriangleMeshDesc &m,const std::string &texture,float l
 std::size_t loop_subdivide(TriangleMeshDesc &m,unsigned levels);
 [[nodiscard]] Vec2f equal_area_coordinates(Vec3f d);
 
-} // namespace psycles::frontend_pbrt::detail
+} // namespace psycles::adapter::pbrt::detail

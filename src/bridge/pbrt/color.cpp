@@ -10,7 +10,7 @@
 #include <OpenImageIO/imageio.h>
 #endif
 
-namespace psycles::frontend_pbrt::detail {
+namespace psycles::adapter::pbrt::detail {
 namespace {
 
 float interpolate(const std::vector<float> &v, float w) {
@@ -230,4 +230,4 @@ ImageId Import::image(const std::string &file, ImageColorSpace encoding, ImageAl
     return id;
 }
 
-} // namespace psycles::frontend_pbrt::detail
+} // namespace psycles::adapter::pbrt::detail

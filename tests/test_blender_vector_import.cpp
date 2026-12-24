@@ -152,7 +152,7 @@ void test_blender_separate_combine_xyz_import() {
   }
 
   const auto imported =
-      psycles::adapter::load_blender_scene_bundle(temporary.path());
+      psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "Separate/Combine XYZ scene did not import");
   const psycles::contract::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
@@ -322,7 +322,7 @@ void test_blender_vector_rotate_import() {
   }
 
   const auto imported =
-      psycles::adapter::load_blender_scene_bundle(temporary.path());
+      psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "Vector Rotate scene did not import");
   const psycles::contract::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
@@ -444,7 +444,7 @@ void test_blender_vector_transform_import() {
   }
 
   const auto imported =
-      psycles::adapter::load_blender_scene_bundle(temporary.path());
+      psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "Vector Transform scene did not import");
   const psycles::contract::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
@@ -622,7 +622,7 @@ void test_blender_geometry_tangent_parametric_import() {
   }
 
   const auto imported =
-      psycles::adapter::load_blender_scene_bundle(temporary.path());
+      psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "Geometry Tangent/Parametric scene did not import");
   const psycles::contract::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
@@ -810,7 +810,7 @@ void test_blender_vector_rotate_linked_point_inputs_import() {
   }
 
   const auto imported =
-      psycles::adapter::load_blender_scene_bundle(temporary.path());
+      psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "Vector Rotate linked point inputs scene did not import");
   const psycles::contract::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
@@ -922,7 +922,7 @@ void test_blender_vect_transform_rna_type_import() {
   }
 
   const auto imported =
-      psycles::adapter::load_blender_scene_bundle(temporary.path());
+      psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "VECT_TRANSFORM scene did not import");
   const psycles::contract::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {

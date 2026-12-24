@@ -4,7 +4,7 @@
 
 #include <iterator>
 
-namespace psycles::frontend_pbrt::detail {
+namespace psycles::adapter::pbrt::detail {
 namespace {
 
 static_assert(std::size(detector_temperatures)==std::extent_v<decltype(DetectorProfile::matrices)>);
@@ -105,4 +105,4 @@ void configure_detector(PbrtFilmSettings &film, std::string sensor, float kelvin
     film.detector=std::move(response);
 }
 
-} // namespace psycles::frontend_pbrt::detail
+} // namespace psycles::adapter::pbrt::detail

@@ -7,7 +7,7 @@
 #include <sstream>
 #include <utility>
 
-namespace psycles::frontend_usd {
+namespace psycles::adapter::usd {
 namespace {
 
 struct Token {
@@ -834,4 +834,4 @@ UsdaParseResult parse_usda_file(const std::filesystem::path &path) {
     return parse_usda(ss.str());
 }
 
-}// namespace psycles::frontend_usd
+}// namespace psycles::adapter::usd

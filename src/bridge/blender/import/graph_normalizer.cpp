@@ -13,7 +13,7 @@
 #include <tuple>
 #include <utility>
 
-namespace psycles::adapter::detail {
+namespace psycles::adapter::blender::detail {
 
 using contract::ImageAlphaType;
 using contract::ImageColorSpace;
@@ -1923,4 +1923,4 @@ public:
         .build();
 }
 
-}// namespace psycles::adapter::detail
+}// namespace psycles::adapter::blender::detail

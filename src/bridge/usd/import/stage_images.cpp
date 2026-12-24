@@ -2,7 +2,7 @@
 
 #ifdef PSYCLES_HAS_OPENUSD
 
-namespace psycles::frontend_usd::stage_detail {
+namespace psycles::adapter::usd::stage_detail {
 
 // Decode only the token itself. Percent-escaped characters elsewhere
 // in a resource name can be significant to the USD resolver.
@@ -632,6 +632,6 @@ namespace psycles::frontend_usd::stage_detail {
     return sig;
 }
 
-} // namespace psycles::frontend_usd::stage_detail
+} // namespace psycles::adapter::usd::stage_detail
 
 #endif // PSYCLES_HAS_OPENUSD

@@ -8,7 +8,7 @@
 #include <utility>
 #include <variant>
 
-namespace psycles::frontend_sms::detail {
+namespace psycles::adapter::sms::detail {
 
 using namespace contract;
 using Parameter = std::variant<std::monostate, std::int32_t, float, Vec4f, std::string>;
@@ -104,4 +104,4 @@ struct Import {
     [[nodiscard]] ImageId image(const std::string &pattern, Vec4f fallback);
 };
 
-} // namespace psycles::frontend_sms::detail
+} // namespace psycles::adapter::sms::detail

@@ -4,7 +4,7 @@
 
 #include <string>
 
-namespace psycles::frontend_usd {
+namespace psycles::adapter::usd {
 
 // The full camera gate is independent of a render crop and the sample schedule.
 // One set of rates is shared by all placements of the same prototype.
@@ -48,4 +48,4 @@ struct AdaptiveSubdivisionStats {
     const CatmullClarkInput &mesh, const AdaptiveSubdivision &settings,
     CatmullClarkOutput &output, AdaptiveSubdivisionStats &stats, std::string &error);
 
-} // namespace psycles::frontend_usd
+} // namespace psycles::adapter::usd

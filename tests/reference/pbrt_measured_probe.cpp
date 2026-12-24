@@ -49,7 +49,7 @@ void check_layout(std::vector<float> table) {
 int main(int argc,char **argv) try {
     if (argc!=2) { throw std::runtime_error("usage: pbrt_measured_probe material.bsdf"); }
     pbrt_oracle::load_measured(argv[1]);
-    const auto table=psycles::frontend_pbrt::detail::read_measured(argv[1]);
+    const auto table=psycles::adapter::pbrt::detail::read_measured(argv[1]);
     check_layout(table);
     std::mt19937 rng(0x22b4aad1u);
     auto unit=[&](){return std::generate_canonical<float,24>(rng);};

@@ -4,7 +4,7 @@
 #include <psycles/bridge/sms/scene_loader.h>
 #include <span>
 
-namespace psycles::frontend_sms::detail {
+namespace psycles::adapter::sms::detail {
 
 struct SubdivisionCage {
     unsigned scheme{}, level{};
@@ -38,4 +38,4 @@ defer_quads(SubdivisionCage cage, bool left_handed, std::string name);
 // triangulation, after interpolation in the original topology.
 [[nodiscard]] RefinedQuads refine_mesh(contract::TriangleMeshDesc &mesh, SubdivisionCage cage);
 
-} // namespace psycles::frontend_sms::detail
+} // namespace psycles::adapter::sms::detail

@@ -1,8 +1,8 @@
-#include <psycles/bridge/cycles/shader_frontend.h>
+#include <psycles/bridge/blender/cycles/shader_frontend.h>
 
 #include <utility>
 
-namespace psycles::adapter {
+namespace psycles::adapter::blender {
 
 CyclesShaderFrontend::CyclesShaderFrontend()
     : _mappings{make_core_cycles_node_mappings()} {}
@@ -32,4 +32,4 @@ compiler::ShaderFrontendResult CyclesShaderFrontend::adapt(
     return compiler::validate_material_graph(std::move(mat));
 }
 
-}// namespace psycles::adapter
+}// namespace psycles::adapter::blender

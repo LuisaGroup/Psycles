@@ -20,7 +20,7 @@
 #include <numeric>
 #include <unordered_map>
 
-namespace psycles::frontend_usd {
+namespace psycles::adapter::usd {
 namespace {
 
 namespace Bfr = OpenSubdiv::Bfr;
@@ -943,4 +943,4 @@ bool tessellate_catmull_clark(const CatmullClarkInput &mesh, const AdaptiveSubdi
     return true;
 }
 
-} // namespace psycles::frontend_usd
+} // namespace psycles::adapter::usd

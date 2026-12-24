@@ -15,7 +15,7 @@
 
 namespace {
 
-using psycles::adapter::load_blender_scene_bundle;
+using psycles::adapter::blender::load_blender_scene_bundle;
 using psycles::contract::feature_bit;
 using psycles::contract::ShaderFeature;
 

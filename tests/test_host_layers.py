@@ -283,7 +283,7 @@ class ModuleBoundaries(unittest.TestCase):
         errors = []
         for path, deps in self.graph.items():
             rel = relative(path)
-            reader = rel.startswith(("bridge/pbrt/", "bridge/sms/", "bridge/cycles/",
+            reader = rel.startswith(("bridge/pbrt/", "bridge/sms/", "bridge/blender/cycles/",
                                      "bridge/blender/import/", "bridge/usd/import/"))
             if reader:
                 for _, name in INCLUDE.findall(self.files[path]):
@@ -291,6 +291,9 @@ class ModuleBoundaries(unittest.TestCase):
                         errors.append(f"{rel} -> {name}")
             for dep in deps:
                 target = relative(dep)
+                if (rel.startswith("bridge/blender/cycles/") and
+                        target.startswith("bridge/") and not target.startswith("bridge/blender/cycles/")):
+                    errors.append(f"{rel} -> {target}")
                 if not rel.startswith("bridge/") and target.startswith("bridge/"):
                     errors.append(f"{rel} -> {target}")
                 if (reader and target.startswith(("render/", "platform/", *DEVICE_COMPILER))

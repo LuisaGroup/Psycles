@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace psycles::adapter::detail {
+namespace psycles::adapter::blender::detail {
 namespace {
 
 static_assert(std::is_trivially_copyable_v<Vec2f> &&
@@ -493,4 +493,4 @@ contract::CurveGeometryDesc parse_blender_curve_geometry(
     return curves;
 }
 
-} // namespace psycles::adapter::detail
+} // namespace psycles::adapter::blender::detail

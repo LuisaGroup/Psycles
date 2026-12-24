@@ -13,7 +13,7 @@
 
 #include <psycles/compiler/graph/core_nodes.h>
 
-namespace psycles::adapter::detail {
+namespace psycles::adapter::blender::detail {
 
 using contract::ImageAlphaType;
 using contract::ImageColorSpace;
@@ -194,4 +194,4 @@ make_blender_osl_lowering_component();
     std::unique_ptr<BlenderNodeLoweringComponent>>
 make_blender_node_lowering_components();
 
-}// namespace psycles::adapter::detail
+}// namespace psycles::adapter::blender::detail

@@ -9,7 +9,7 @@
 #include <OpenImageIO/imageio.h>
 #endif
 
-namespace psycles::frontend_pbrt::detail {
+namespace psycles::adapter::pbrt::detail {
 namespace {
 
 using Height=std::function<float(Vec2f)>;
@@ -211,4 +211,4 @@ void displace(Import &job,TriangleMeshDesc &m,const std::string &texture,float l
     normals(m);
 }
 
-} // namespace psycles::frontend_pbrt::detail
+} // namespace psycles::adapter::pbrt::detail

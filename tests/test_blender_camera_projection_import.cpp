@@ -33,7 +33,7 @@ int main() {
       scene << R"(},"geometries":[],"curve_geometries":[],"instances":[],
         "lights":[],"world":null,"world_environment":null})";
     }
-    const auto imported = psycles::adapter::load_blender_scene_bundle(directory);
+    const auto imported = psycles::adapter::blender::load_blender_scene_bundle(directory);
     if (variant == 2u) { passed &= !imported.ok(); continue; }
     if (!imported.ok() || imported.scene->cameras.size() != 1u) { return 1; }
     const auto &camera = imported.scene->cameras.begin()->second;

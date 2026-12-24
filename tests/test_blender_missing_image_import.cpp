@@ -53,7 +53,7 @@ int main() {
       })JSON";
     }
     const auto loaded =
-        psycles::adapter::load_blender_scene_bundle(temporary.path);
+        psycles::adapter::blender::load_blender_scene_bundle(temporary.path);
     for (const auto &diagnostic : loaded.diagnostics) {
       std::cerr << diagnostic.message << '\n';
     }

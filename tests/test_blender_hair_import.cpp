@@ -103,7 +103,7 @@ void test_legacy_hair_closure_import() {
   }
 
   const auto imported =
-      psycles::adapter::load_blender_scene_bundle(temporary.path());
+      psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "legacy Hair scene did not import");
   const psycles::contract::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {

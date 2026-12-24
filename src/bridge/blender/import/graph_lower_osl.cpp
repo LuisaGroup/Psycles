@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-namespace psycles::adapter::detail {
+namespace psycles::adapter::blender::detail {
 namespace {
 
 using contract::SocketType;
@@ -248,4 +248,4 @@ make_blender_osl_lowering_component() {
   return std::make_unique<OslNodeLoweringComponent>();
 }
 
-} // namespace psycles::adapter::detail
+} // namespace psycles::adapter::blender::detail

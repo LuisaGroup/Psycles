@@ -2,7 +2,7 @@
 
 #ifdef PSYCLES_HAS_OPENUSD
 
-namespace psycles::frontend_usd {
+namespace psycles::adapter::usd {
 
 using namespace stage_detail;
 
@@ -937,6 +937,6 @@ bool UsdSceneSession::StageImport::flush_prototypes() {
     return true;
 }
 
-} // namespace psycles::frontend_usd
+} // namespace psycles::adapter::usd
 
 #endif // PSYCLES_HAS_OPENUSD

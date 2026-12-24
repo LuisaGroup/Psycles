@@ -8,7 +8,7 @@
 #include <tuple>
 #include <utility>
 
-namespace psycles::adapter::detail {
+namespace psycles::adapter::blender::detail {
 namespace {
 
 class ProceduralNodeLoweringComponent final
@@ -912,4 +912,4 @@ make_blender_procedural_lowering_component() {
     return std::make_unique<ProceduralNodeLoweringComponent>();
 }
 
-}// namespace psycles::adapter::detail
+}// namespace psycles::adapter::blender::detail
