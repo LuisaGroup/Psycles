@@ -86,8 +86,9 @@ bool check_pixel_pass_storage(Device &device, Stream &stream) {
   }
   // Use the production clear, accumulation and resolve paths. A one-element
   // view into a larger allocation lets us check both the sentinel and its tail.
-  std::shared_ptr<const d::FilmPassAccessorGpu> cache;
-  const auto accessor = d::get_or_compile_film_pass_accessor(device, cache);
+  d::FilmPassCache cache{device};
+  const auto accessor = cache.get();
+  if (!accessor || cache.get() != accessor) { return false; }
   // Resolve a window starting at a non-zero offset. Cover both the
   // transposed RGB path and the direct stores, including a partial block.
   {

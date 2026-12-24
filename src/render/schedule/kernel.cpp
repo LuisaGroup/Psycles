@@ -80,7 +80,7 @@ void LuisaRenderSession::clear_film_buffers(std::size_t count) {
     const auto diag_aov_slots = _allocated_diagnostic_aov_slots;
     const auto clear_count = std::max(
         {count, diagnostic_layout.allocation_slot_count, diag_aov_slots});
-    _stream << _scene->film_pass_accessor
+    _stream << _film_pass_accessor
                    ->clear_film(
                        _combined,
                        _normal,
@@ -267,7 +267,7 @@ void LuisaRenderSession::prepare_film_buffers(
 
     prepare_camera_sample_table(settings);
 
-    prepare_film_pass_accessor();
+    prepare_pass_staging();
     if (clear_now) {
         clear_film_buffers(count);
     }

@@ -378,10 +378,7 @@ void LuisaRenderSession::deliver_texture_lod_telemetry() {
 // still receives a single contiguous, full precision tile for each pass.
 static constexpr std::size_t film_chunk_floats = (8u << 20u) / sizeof(float);
 
-void LuisaRenderSession::prepare_film_pass_accessor() {
-  static_cast<void>(get_or_compile_film_pass_accessor(
-      _scene->device, _scene->film_pass_accessor,
-      !_options.tuning.disable_shader_cache));
+void LuisaRenderSession::prepare_pass_staging() {
   std::uint32_t max_channels = 4u;
   for (const auto &pass : _settings.passes) {
     if (supported_pass(pass.kind)) {
@@ -413,7 +410,7 @@ bool LuisaRenderSession::write_passes(scene::OutputSink &output) {
   if (_normal.size() < required_slots || _albedo.size() < required_slots) {
     return false;
   }
-  const auto &accessor = _scene->film_pass_accessor;
+  const auto &accessor = _film_pass_accessor;
   LUISA_ASSERT(accessor != nullptr,
                "Film pass accessor must be initialized before write_passes.");
 
@@ -840,10 +837,12 @@ bool LuisaRenderSession::write_passes(scene::OutputSink &output) {
   return true;
 }
 
-LuisaRenderSession::LuisaRenderSession(std::shared_ptr<LuisaSceneData> scene,
-                                       LuisaPathTracerOptions options,
-                                       const RenderSettings &settings)
-    : _scene{std::move(scene)}, _options{options}, _camera{_scene->camera},
+LuisaRenderSession::LuisaRenderSession(
+    std::shared_ptr<LuisaSceneData> scene, LuisaPathTracerOptions options,
+    const RenderSettings &settings,
+    std::shared_ptr<const FilmPassAccessorGpu> film_pass_accessor)
+    : _scene{std::move(scene)}, _film_pass_accessor{std::move(film_pass_accessor)},
+      _options{std::move(options)}, _camera{_scene->camera},
       _stream{_scene->device.create_stream()},
       _synced_scene_revision{_scene ? _scene->revision : 0u} {
   initialize(settings);

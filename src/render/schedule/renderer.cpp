@@ -91,7 +91,9 @@ LuisaPathTracerBackend::LuisaPathTracerBackend(
     luisa::compute::Device device,
     LuisaPathTracerOptions options) noexcept
     : _device{std::move(device)},
-      _options{std::move(options)} {}
+      _options{std::move(options)},
+      _film_pass_cache{std::make_shared<FilmPassCache>(
+          _device, !_options.tuning.disable_shader_cache)} {}
 
 std::unique_ptr<scene::RenderSession>
 LuisaPathTracerBackend::create_session(
@@ -144,9 +146,6 @@ LuisaPathTracerBackend::create_session(
             return nullptr;
         }
     }
-    attach_scene_film_pass_accessor(
-        _device, _film_pass_accessor, compiled.data()->film_pass_accessor,
-        !_options.tuning.disable_shader_cache);
     const auto &grid = compiled.data()->film_grid;
     if (grid.tiled()) {
         if (settings.integrator.sppm.enabled ||
@@ -156,10 +155,11 @@ LuisaPathTracerBackend::create_session(
         first.window = grid.tile(0u).work;
         return std::make_unique<TiledFrameSession>(
             grid, _options.batch_film.samples, settings,
-            std::make_unique<LuisaRenderSession>(compiled.data(), _options, first));
+            std::make_unique<LuisaRenderSession>(
+                compiled.data(), _options, first, _film_pass_cache->get()));
     }
     return std::make_unique<LuisaRenderSession>(
-        compiled.data(), _options, settings);
+        compiled.data(), _options, settings, _film_pass_cache->get());
 }
 
 }// namespace psycles::render

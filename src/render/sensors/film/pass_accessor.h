@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 
 #include <luisa/luisa-compute.h>
 #include <luisa/runtime/buffer.h>
@@ -146,16 +147,19 @@ struct FilmPassAccessorGpu {
     FilmClearShader clear_film;
 };
 
-[[nodiscard]] std::shared_ptr<const FilmPassAccessorGpu>
-get_or_compile_film_pass_accessor(
-    luisa::compute::Device &device,
-    std::shared_ptr<const FilmPassAccessorGpu> &slot,
-    bool enable_shader_cache = true);
+// Bound to one backend. Sessions retain the immutable compiled shaders even
+// when the backend goes away. Different devices can compile concurrently.
+class FilmPassCache {
+    luisa::compute::Device _device;
+    bool _enable_shader_cache;
+    std::once_flag _ready;
+    std::shared_ptr<const FilmPassAccessorGpu> _accessor;
 
-void attach_scene_film_pass_accessor(
-    luisa::compute::Device &device,
-    std::shared_ptr<const FilmPassAccessorGpu> &device_cache,
-    std::shared_ptr<const FilmPassAccessorGpu> &scene_slot,
-    bool enable_shader_cache = true);
+public:
+    explicit FilmPassCache(luisa::compute::Device &device, bool enable_shader_cache = true)
+        : _device{device.impl_shared()}, _enable_shader_cache{enable_shader_cache} {}
+
+    [[nodiscard]] std::shared_ptr<const FilmPassAccessorGpu> get();
+};
 
 }// namespace psycles::render::detail

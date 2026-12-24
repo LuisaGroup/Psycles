@@ -38,6 +38,7 @@ class LuisaRenderSession final : public scene::RenderSession {
 
 private:
     std::shared_ptr<LuisaSceneData> _scene;
+    std::shared_ptr<const FilmPassAccessorGpu> _film_pass_accessor;
     LuisaPathTracerOptions _options;
     RenderSettings _settings;
     CameraDesc _camera;
@@ -134,7 +135,7 @@ public:
 private:
     void refresh_environment_and_volume_runtime();
     [[nodiscard]] std::size_t pixel_count() const noexcept;
-    void prepare_film_pass_accessor();
+    void prepare_pass_staging();
     void prepare_camera_sample_table(const RenderSettings &settings);
     void prepare_film_buffers(std::size_t count, const RenderSettings &settings,
                               bool clear_now = true);
@@ -155,7 +156,8 @@ private:
     LuisaRenderSession(
         std::shared_ptr<LuisaSceneData> scene,
         LuisaPathTracerOptions options,
-        const RenderSettings &settings);
+        const RenderSettings &settings,
+        std::shared_ptr<const FilmPassAccessorGpu> film_pass_accessor);
 
     void reset(const RenderSettings &settings) override;
     bool update_camera(

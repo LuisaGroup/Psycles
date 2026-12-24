@@ -497,37 +497,13 @@ compile_film_pass_accessor(luisa::compute::Device &device,
   return accessor;
 }
 
-std::mutex &film_pass_accessor_mutex() noexcept {
-  static std::mutex mutex;
-  return mutex;
-}
-
 } // namespace
 
-std::shared_ptr<const FilmPassAccessorGpu>
-get_or_compile_film_pass_accessor(
-    luisa::compute::Device &device,
-    std::shared_ptr<const FilmPassAccessorGpu> &slot,
-    bool enable_shader_cache) {
-  std::scoped_lock lock{film_pass_accessor_mutex()};
-  if (!slot) {
-    slot = compile_film_pass_accessor(device, enable_shader_cache);
-  }
-  return slot;
-}
-
-void attach_scene_film_pass_accessor(
-    luisa::compute::Device &device,
-    std::shared_ptr<const FilmPassAccessorGpu> &device_cache,
-    std::shared_ptr<const FilmPassAccessorGpu> &scene_slot,
-    bool enable_shader_cache) {
-  std::scoped_lock lock{film_pass_accessor_mutex()};
-  if (!device_cache) {
-    device_cache = compile_film_pass_accessor(device, enable_shader_cache);
-  }
-  if (!scene_slot) {
-    scene_slot = device_cache;
-  }
+std::shared_ptr<const FilmPassAccessorGpu> FilmPassCache::get() {
+  std::call_once(_ready, [&] {
+    _accessor = compile_film_pass_accessor(_device, _enable_shader_cache);
+  });
+  return _accessor;
 }
 
 }// namespace psycles::render::detail

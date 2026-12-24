@@ -24,7 +24,7 @@
 namespace psycles::render {
 
 namespace detail {
-struct FilmPassAccessorGpu;
+class FilmPassCache;
 } // namespace detail
 
 inline constexpr auto luisa_wavefront_auto_tail_threshold =
@@ -573,7 +573,7 @@ class LuisaPathTracerBackend final : public scene::RendererBackend {
 private:
   luisa::compute::Device _device;
   LuisaPathTracerOptions _options;
-  std::shared_ptr<const detail::FilmPassAccessorGpu> _film_pass_accessor;
+  std::shared_ptr<detail::FilmPassCache> _film_pass_cache;
 
 public:
   explicit LuisaPathTracerBackend(luisa::compute::Device device,

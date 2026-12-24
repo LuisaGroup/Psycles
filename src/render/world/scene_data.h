@@ -237,7 +237,6 @@ struct LuisaSceneData {
     std::optional<Buffer<luisa::uint>> volume_shadow_guard_hits;
     std::uint64_t last_volume_shadow_guard_hits{0ull};
     SceneAccel accel;
-    std::shared_ptr<const struct FilmPassAccessorGpu> film_pass_accessor;
     CameraDesc camera;
     VolumeSceneMetadata volume_metadata;
     std::shared_ptr<const VolumeMajorantScenePlan> volume_majorant_plan;
