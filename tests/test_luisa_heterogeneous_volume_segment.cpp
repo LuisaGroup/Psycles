@@ -1,6 +1,6 @@
-#include <psycles/luisa/cycles_sampler.h>
-#include <psycles/luisa/cycles_volume_phase.h>
-#include <psycles/luisa/heterogeneous_volume_segment.h>
+#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/volumes/volume_phase.h>
+#include <psycles/render/volumes/heterogeneous_volume_segment.h>
 
 #include <algorithm>
 #include <array>

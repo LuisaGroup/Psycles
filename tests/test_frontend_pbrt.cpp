@@ -1,4 +1,4 @@
-#include <psycles/frontend_pbrt/pbrt_scene_loader.h>
+#include <psycles/bridge/pbrt/scene_loader.h>
 #include <psycles/sampling/environment_portal.h>
 #include <psycles/sampling/pixel_filter.h>
 #include <psycles/sampling/film_response.h>

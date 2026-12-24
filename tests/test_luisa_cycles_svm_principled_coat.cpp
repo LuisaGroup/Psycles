@@ -1,5 +1,5 @@
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/shaders/context/shader.h>
 
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/world/bsdf_tables.h"

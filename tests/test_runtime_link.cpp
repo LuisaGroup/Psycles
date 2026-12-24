@@ -1,5 +1,5 @@
 // Legacy runtime consumers can adapt normalized graphs with JSON import off.
-#include <psycles/adapter/cycles_shader_graph.h>
+#include <psycles/bridge/cycles/shader_graph.h>
 
 int main() {
     using namespace psycles::adapter;

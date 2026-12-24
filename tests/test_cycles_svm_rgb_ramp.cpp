@@ -1,5 +1,5 @@
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/cycles_svm_compiler.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/svm/compiler.h>
 
 #include <algorithm>
 #include <array>

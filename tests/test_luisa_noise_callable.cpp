@@ -1,6 +1,6 @@
 #include "luisa_shader_shape_test_support.h"
 
-#include <psycles/luisa/cycles_noise.h>
+#include <psycles/render/shaders/nodes/noise.h>
 
 #include <algorithm>
 #include <cmath>

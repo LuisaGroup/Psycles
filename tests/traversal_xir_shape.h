@@ -14,7 +14,7 @@
 #include "../src/render/world/geometry.h"
 #include "../src/render/world/upload.h"
 
-#include <psycles/luisa/surface_ray.h>
+#include <psycles/render/surfaces/surface_ray.h>
 
 #include <algorithm>
 #include <array>

@@ -1,4 +1,4 @@
-#include <psycles/frontend_usd/usd_scene_loader.h>
+#include <psycles/bridge/usd/import/scene_loader.h>
 
 #include <algorithm>
 #include <array>

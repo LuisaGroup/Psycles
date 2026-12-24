@@ -23,9 +23,9 @@ void run_gpu_bc_benchmark(
 int run_vt_bc_gpu_benchmarks(int argc, char **argv) noexcept;
 } // namespace psycles::vt_bc_test
 
-#include <psycles/contract/scene.h>
-#include <psycles/luisa/device_execution.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/scene/scene.h>
+#include <psycles/platform/device_execution.h>
+#include <psycles/render/schedule/renderer.h>
 
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
 #include <OpenImageIO/filesystem.h>

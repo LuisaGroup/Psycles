@@ -1,5 +1,5 @@
-#include <psycles/luisa/triangle_light_sampling.h>
-#include <psycles/luisa/volume_light_interval.h>
+#include <psycles/render/lights/triangle_light_sampling.h>
+#include <psycles/render/volumes/volume_light_interval.h>
 
 #include <algorithm>
 #include <array>

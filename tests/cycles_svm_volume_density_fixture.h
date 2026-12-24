@@ -1,5 +1,5 @@
 #pragma once
-#include <psycles/compiler/cycles_svm_node_types.h>
+#include <psycles/compiler/svm/node_types.h>
 #include <array>
 #include <bit>
 #include <cstring>

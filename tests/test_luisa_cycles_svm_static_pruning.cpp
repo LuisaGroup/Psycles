@@ -2,7 +2,7 @@
 #include "cycles_svm_shared_closure_test_support.h"
 #include "cycles_svm_stack_extent_test_support.h"
 
-#include <psycles/compiler/cycles_svm_scene.h>
+#include <psycles/compiler/svm/scene.h>
 
 #include <algorithm>
 #include <array>
@@ -20,7 +20,7 @@ using Usage = std::array<bool, NODE_NUM>;
 constexpr std::array<std::string_view, NODE_NUM> node_names{
 #define SHADER_NODE_TYPE(name) #name,
 #define SHADER_NODE_TYPE_DERIVATIVE(name) #name, #name "_DERIVATIVE",
-#include <psycles/compiler/cycles_svm_node_types_template.h>
+#include <psycles/compiler/svm/node_types_template.h>
 };
 
 // Cycles 5.2.1 kernel/svm/svm.h guards every derivative dispatch body with
@@ -29,7 +29,7 @@ constexpr std::array<std::string_view, NODE_NUM> node_names{
 constexpr std::array derivative_nodes{
 #define SHADER_NODE_TYPE(name)
 #define SHADER_NODE_TYPE_DERIVATIVE(name) name##_DERIVATIVE,
-#include <psycles/compiler/cycles_svm_node_types_template.h>
+#include <psycles/compiler/svm/node_types_template.h>
 };
 static_assert(derivative_nodes.size() == 16u);
 

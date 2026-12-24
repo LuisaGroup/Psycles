@@ -1,4 +1,4 @@
-#include <psycles/luisa/spherical_geometry.h>
+#include <psycles/render/math/spherical_geometry.h>
 
 #include <algorithm>
 #include <array>

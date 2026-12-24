@@ -2,9 +2,9 @@
 #include "../src/render/sensors/camera.h"
 #include "../src/render/shaders/context/kernel_globals.h"
 
-#include <psycles/compiler/cycles_camera.h>
-#include <psycles/compiler/cycles_transform.h>
-#include <psycles/luisa/camera_sampling.h>
+#include <psycles/compiler/graph/camera.h>
+#include <psycles/compiler/graph/transform.h>
+#include <psycles/render/sensors/camera_sampling.h>
 #include <psycles/sampling/pixel_filter.h>
 #include <luisa/xir/translators/ast2xir.h>
 

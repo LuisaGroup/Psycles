@@ -1,11 +1,11 @@
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/cycles_svm_compiler.h>
-#include <psycles/compiler/cycles_svm_scene.h>
-#include <psycles/compiler/shader_program.h>
-#include <psycles/contract/shader_graph.h>
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_svm.h>
-#include <psycles/luisa/cycles_svm_translator.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/svm/compiler.h>
+#include <psycles/compiler/svm/scene.h>
+#include <psycles/compiler/graph/shader_program.h>
+#include <psycles/scene/shader_graph.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/shaders/context/shader.h>
+#include <psycles/compiler/lowering/translator.h>
 
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/world/bsdf_tables.h"

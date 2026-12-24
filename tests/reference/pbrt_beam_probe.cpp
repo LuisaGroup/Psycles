@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pbrt_beam_reference.h"
 #include "pbrt_scalar_ops.h"
-#include <psycles/contract/optical_table.h>
+#include <psycles/scene/optical_table.h>
 #include <psycles/sampling/beam_diffusion.h>
 #include <psycles/sampling/surface_scattering.h>
 #include <array>

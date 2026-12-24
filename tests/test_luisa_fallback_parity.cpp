@@ -22,15 +22,15 @@
 //
 // Run with: test_luisa_fallback_parity cuda | dx | vk
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/cycles_svm_types.h>
-#include <psycles/compiler/shader_program.h>
-#include <psycles/contract/scene.h>
-#include <psycles/luisa/background_sampling.h>
-#include <psycles/luisa/cycles_fast_math.h>
-#include <psycles/luisa/cycles_gabor.h>
-#include <psycles/luisa/device_feature_dsl.h>
-#include <psycles/luisa/device_features.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/svm/types.h>
+#include <psycles/compiler/graph/shader_program.h>
+#include <psycles/scene/scene.h>
+#include <psycles/render/lights/background_sampling.h>
+#include <psycles/render/math/fast_math.h>
+#include <psycles/render/shaders/nodes/gabor.h>
+#include <psycles/platform/device_feature_dsl.h>
+#include <psycles/platform/device_features.h>
 #include <psycles/sampling/background_distribution.h>
 
 #include "../src/render/lights/environment.h"

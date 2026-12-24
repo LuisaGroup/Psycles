@@ -1,4 +1,4 @@
-#include <psycles/luisa/heterogeneous_volume_shadow.h>
+#include <psycles/render/volumes/heterogeneous_volume_shadow.h>
 
 #include <algorithm>
 #include <array>

@@ -1,11 +1,11 @@
-#include <psycles/adapter/cycles_shader_frontend.h>
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/cycles_svm_compiler.h>
-#include <psycles/compiler/cycles_svm_scene.h>
-#include <psycles/compiler/direct_material_builder.h>
-#include <psycles/compiler/shader_frontend.h>
-#include <psycles/compiler/shader_program.h>
-#include <psycles/compiler/usd_material_frontend.h>
+#include <psycles/bridge/cycles/shader_frontend.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/svm/compiler.h>
+#include <psycles/compiler/svm/scene.h>
+#include <psycles/compiler/graph/direct_material_builder.h>
+#include <psycles/compiler/graph/shader_frontend.h>
+#include <psycles/compiler/graph/shader_program.h>
+#include <psycles/compiler/graph/usd_material_frontend.h>
 
 #include <array>
 #include <iostream>

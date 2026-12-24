@@ -1,4 +1,4 @@
-#include <psycles/blender_bridge/psycles_blender_capi.h>
+#include <psycles/bridge/blender/plugin/api.h>
 #include <psycles/core/parallel.h>
 
 #include <algorithm>

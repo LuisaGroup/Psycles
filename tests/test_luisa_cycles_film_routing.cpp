@@ -3,7 +3,7 @@
 #include "../src/render/film/optional_light_passes.h"
 #include "../src/render/schedule/session_internal.h"
 
-#include <psycles/luisa/volume_guiding.h>
+#include <psycles/render/volumes/volume_guiding.h>
 
 #include <array>
 #include <cmath>

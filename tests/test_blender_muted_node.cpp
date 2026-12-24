@@ -1,6 +1,6 @@
-#include <psycles/adapter/blender_scene.h>
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/shader_program.h>
+#include <psycles/bridge/blender/import/scene.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/graph/shader_program.h>
 
 #include <chrono>
 #include <cstdlib>

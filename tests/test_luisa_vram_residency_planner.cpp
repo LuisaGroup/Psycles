@@ -2,12 +2,12 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/contract/render.h>
-#include <psycles/contract/scene.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/scene/render.h>
+#include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
-#include <psycles/luisa/device_execution.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/platform/device_execution.h>
+#include <psycles/render/schedule/renderer.h>
 
 #include "../src/render/schedule/memory/geometry_residency_plan.h"
 #include "../src/render/film/optional_light_passes.h"

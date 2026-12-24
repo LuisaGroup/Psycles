@@ -1,7 +1,7 @@
 #include "../src/render/volumes/volume_guiding_filter.h"
 #include "psycles_kernel_bench_support.h"
 
-#include <psycles/luisa/volume_guiding.h>
+#include <psycles/render/volumes/volume_guiding.h>
 
 #include <algorithm>
 #include <array>

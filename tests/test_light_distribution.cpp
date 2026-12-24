@@ -1,4 +1,4 @@
-#include <psycles/compiler/cycles_emission_sampling.h>
+#include <psycles/compiler/graph/emission_sampling.h>
 #include <psycles/sampling/light_distribution.h>
 
 #include <cmath>

@@ -2,7 +2,7 @@
 // No runtime PBRT dependency. These use the very templates instantiated by SVM.
 #include "reference/pbrt_scalar_ops.h"
 #include "reference/pbrt_fiber_precision.h"
-#include <psycles/contract/optical_table.h>
+#include <psycles/scene/optical_table.h>
 #include <psycles/sampling/beam_diffusion.h>
 #include <psycles/sampling/fiber_scattering.h>
 #include <psycles/sampling/layered_surface.h>

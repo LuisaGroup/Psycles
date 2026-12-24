@@ -1,9 +1,9 @@
 #include "cycles_surface_emission_fixture.h"
 #include "cycles_surface_emission_test_support.h"
 
-#include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/io/image.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/render/schedule/renderer.h>
 
 #include <cmath>
 #include <fstream>

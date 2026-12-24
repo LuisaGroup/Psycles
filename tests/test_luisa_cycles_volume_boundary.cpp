@@ -1,6 +1,6 @@
 #include "cycles_volume_boundary_fixture.h"
 
-#include <psycles/luisa/cycles_volume_boundary.h>
+#include <psycles/render/volumes/volume_boundary.h>
 #include <luisa/luisa-compute.h>
 
 #include <bit>

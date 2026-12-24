@@ -1,6 +1,6 @@
 #include "cycles_svm_imported_word_fixture.h"
 
-#include <psycles/compiler/cycles_svm_node_types.h>
+#include <psycles/compiler/svm/node_types.h>
 
 namespace {
 using namespace psycles::compiler::cycles_svm;

@@ -6,7 +6,7 @@
 #include "../src/render/schedule/session_internal.h"
 #include "psycles_kernel_bench_support.h"
 
-#include <psycles/luisa/volume_guiding.h>
+#include <psycles/render/volumes/volume_guiding.h>
 
 #include <luisa/core/platform.h>
 #include <luisa/coro/schedulers/wavefront.h>

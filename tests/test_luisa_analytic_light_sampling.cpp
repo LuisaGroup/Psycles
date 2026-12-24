@@ -1,7 +1,7 @@
-#include <psycles/luisa/analytic_light_intersection.h>
-#include <psycles/luisa/analytic_light_sampling.h>
-#include <psycles/luisa/area_light_sampling.h>
-#include <psycles/luisa/cycles_light.h>
+#include <psycles/render/lights/analytic_light_intersection.h>
+#include <psycles/render/lights/analytic_light_sampling.h>
+#include <psycles/render/lights/area_light_sampling.h>
+#include <psycles/render/lights/light.h>
 #include "luisa_light_parameter_constants.h"
 #include "../src/render/lights/cylinder_light_geometry.h"
 #include "../src/render/lights/cylinder_light.h"

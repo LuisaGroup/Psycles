@@ -5,7 +5,7 @@
 #include "../src/render/shaders/context/kernel_globals.h"
 #include "../src/render/shaders/context/shadow.h"
 
-#include <psycles/compiler/cycles_svm_geometry_scene.h>
+#include <psycles/compiler/svm/geometry_scene.h>
 
 #include <algorithm>
 #include <cmath>

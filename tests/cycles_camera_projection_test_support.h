@@ -1,7 +1,7 @@
 #pragma once
 
 #include "cycles_camera_projection_fixture.h"
-#include <psycles/contract/scene.h>
+#include <psycles/scene/scene.h>
 
 #include <cmath>
 

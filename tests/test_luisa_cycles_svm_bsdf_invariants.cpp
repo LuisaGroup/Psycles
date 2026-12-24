@@ -6,12 +6,12 @@
 //   Part B: Spectral sample/eval consistency (hero_4 & xyz3).
 //   Part C: Monte Carlo directional albedo bounds & Huang Hair MC consistency.
 
-#include <psycles/contract/scene.h>
-#include <psycles/luisa/cycles_bsdf_tables.h>
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_sample_mapping.h>
-#include <psycles/luisa/cycles_svm.h>
-#include <psycles/luisa/spectrum.h>
+#include <psycles/scene/scene.h>
+#include <psycles/render/surfaces/bsdf_tables.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/samplers/sample_mapping.h>
+#include <psycles/render/shaders/context/shader.h>
+#include <psycles/render/spectra/spectrum.h>
 
 #include "../src/render/surfaces/bsdf.h"
 #include "../src/render/surfaces/microfacet_scattering.h"

@@ -1,4 +1,4 @@
-#include <psycles/luisa/cycles_sampler.h>
+#include <psycles/render/samplers/sample_dimensions.h>
 #include <psycles/sampling/tabulated_sobol.h>
 
 #include <array>

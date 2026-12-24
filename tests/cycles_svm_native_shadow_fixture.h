@@ -2,7 +2,7 @@
 
 #include "cycles_svm_nee_setup_fixture.h"
 
-#include <psycles/compiler/cycles_svm_node_types.h>
+#include <psycles/compiler/svm/node_types.h>
 
 #include <bit>
 #include <cstring>

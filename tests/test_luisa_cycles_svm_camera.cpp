@@ -1,5 +1,5 @@
-#include <psycles/compiler/cycles_svm_bytecode.h>
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/compiler/svm/bytecode.h>
+#include <psycles/render/shaders/context/shader.h>
 
 #include "../src/render/shaders/context/evaluation.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"

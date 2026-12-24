@@ -3,7 +3,7 @@
 // film kernels against immutable parameters. No scene or optimizer is involved.
 #include "../src/render/transport/nrc/pass.h"
 #include "../src/render/schedule/memory/render_memory.h"
-#include <psycles/luisa/device_execution.h>
+#include <psycles/platform/device_execution.h>
 #include "../src/render/transport/nrc/prefix.h"
 #include "../src/render/schedule/coro/coro_transitions.h"
 

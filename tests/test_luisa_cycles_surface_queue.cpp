@@ -5,7 +5,7 @@
 #include "../src/render/schedule/transitions.h"
 #include "psycles_kernel_bench_support.h"
 
-#include <psycles/luisa/cycles_svm_translator.h>
+#include <psycles/compiler/lowering/translator.h>
 
 #include <luisa/coro/coro_frame_storage.h>
 #include <luisa/coro/schedulers/wavefront.h>

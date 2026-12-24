@@ -1,8 +1,8 @@
 #include "cycles_holdout_fixture.h"
 
-#include <psycles/adapter/blender_scene.h>
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/cycles_svm_compiler.h>
+#include <psycles/bridge/blender/import/scene.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/svm/compiler.h>
 
 #include <algorithm>
 #include <iostream>

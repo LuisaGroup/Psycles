@@ -1,8 +1,8 @@
 #include "cycles_holdout_fixture.h"
 
-#include <psycles/adapter/blender_scene.h>
+#include <psycles/bridge/blender/import/scene.h>
 #include <psycles/io/image.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/render/schedule/renderer.h>
 #include <luisa/runtime/context.h>
 
 #include <cmath>

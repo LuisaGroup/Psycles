@@ -3,7 +3,7 @@
 #include "../src/render/schedule/builder.h"
 #include "../src/render/world/upload.h"
 
-#include <psycles/luisa/sampler.h>
+#include <psycles/render/samplers/sampler.h>
 
 #include <luisa/luisa-compute.h>
 

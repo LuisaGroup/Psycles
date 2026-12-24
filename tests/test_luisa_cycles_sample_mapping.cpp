@@ -1,4 +1,4 @@
-#include <psycles/luisa/cycles_sample_mapping.h>
+#include <psycles/render/samplers/sample_mapping.h>
 
 #include <algorithm>
 #include <array>

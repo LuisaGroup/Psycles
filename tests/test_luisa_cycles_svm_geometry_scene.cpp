@@ -5,7 +5,7 @@
 #include "../src/render/schedule/session_internal.h"
 #include "../src/render/world/geometry.h"
 
-#include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/graph/core_nodes.h>
 
 #include <algorithm>
 #include <array>

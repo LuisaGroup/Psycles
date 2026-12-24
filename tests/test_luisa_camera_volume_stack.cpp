@@ -1,7 +1,7 @@
 #include "../src/render/shaders/context/shader_identity.h"
 #include "../src/render/transport/volume/state.h"
 
-#include <psycles/luisa/cycles_closure.h>
+#include <psycles/render/shaders/closures/closure.h>
 
 #include <array>
 #include <cmath>

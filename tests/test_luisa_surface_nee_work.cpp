@@ -1,7 +1,7 @@
 #include "../src/render/schedule/builder.h"
 
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/sampler.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/samplers/sampler.h>
 #include <psycles/sampling/tabulated_sobol.h>
 
 #include <luisa/luisa-compute.h>

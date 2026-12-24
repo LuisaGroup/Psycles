@@ -4,11 +4,11 @@
 // Split into tight per-family kernels with minimal ClosureTypeMask/ClosureUsage
 // so fallback/vk/cuda compile only the active closures per kernel.
 
-#include <psycles/contract/scene.h>
-#include <psycles/luisa/cycles_bsdf_tables.h>
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_sample_mapping.h>
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/scene/scene.h>
+#include <psycles/render/surfaces/bsdf_tables.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/samplers/sample_mapping.h>
+#include <psycles/render/shaders/context/shader.h>
 
 #include "../src/render/surfaces/bsdf.h"
 #include "../src/render/surfaces/simple_closure.h"

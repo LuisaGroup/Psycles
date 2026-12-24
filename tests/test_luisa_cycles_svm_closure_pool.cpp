@@ -1,4 +1,4 @@
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/render/shaders/context/shader.h>
 #include "../src/render/shaders/closures/closure_layout.h"
 
 #include <luisa/dsl/sugar.h>

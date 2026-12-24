@@ -1,4 +1,4 @@
-#include <psycles/contract/scene.h>
+#include <psycles/scene/scene.h>
 
 #include <cstdlib>
 #include <iostream>

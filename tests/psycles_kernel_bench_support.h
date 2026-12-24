@@ -8,7 +8,7 @@
 
 #include <luisa/luisa-compute.h>
 #include <luisa/backends/ext/debug_capture_ext.hpp>
-#include <psycles/luisa/cost_model.h>
+#include <psycles/platform/cost_model.h>
 
 #include <algorithm>
 #include <chrono>

@@ -1,4 +1,4 @@
-#include <psycles/capi/psycles_capi.h>
+#include <psycles/bridge/capi/api.h>
 
 #include <array>
 #include <chrono>

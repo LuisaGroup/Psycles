@@ -5,8 +5,8 @@
 #include "../src/render/lights/environment.h"
 #include "psycles_kernel_bench_support.h"
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/shader_program.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/graph/shader_program.h>
 #include <psycles/sampling/background_distribution.h>
 
 #include <algorithm>

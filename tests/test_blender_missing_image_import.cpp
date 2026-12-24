@@ -1,4 +1,4 @@
-#include <psycles/adapter/blender_scene.h>
+#include <psycles/bridge/blender/import/scene.h>
 
 #include <chrono>
 #include <cstdlib>

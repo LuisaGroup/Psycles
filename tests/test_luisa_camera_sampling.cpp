@@ -1,5 +1,5 @@
-#include <psycles/luisa/camera_sampling.h>
-#include <psycles/luisa/pixel_filter.h>
+#include <psycles/render/sensors/camera_sampling.h>
+#include <psycles/render/film/pixel_filter.h>
 #include <psycles/sampling/pixel_filter.h>
 
 #include <algorithm>

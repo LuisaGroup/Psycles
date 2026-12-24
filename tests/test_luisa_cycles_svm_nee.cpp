@@ -4,8 +4,8 @@
 #include "../src/render/transport/direct/task.h"
 #include "../src/render/world/bsdf_tables.h"
 
-#include <psycles/compiler/cycles_svm_geometry_scene.h>
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/compiler/svm/geometry_scene.h>
+#include <psycles/render/shaders/context/shader.h>
 
 #include <algorithm>
 #include <array>

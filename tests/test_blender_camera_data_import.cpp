@@ -1,7 +1,7 @@
-#include <psycles/adapter/blender_scene.h>
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/cycles_svm_compiler.h>
-#include <psycles/compiler/shader_program.h>
+#include <psycles/bridge/blender/import/scene.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/svm/compiler.h>
+#include <psycles/compiler/graph/shader_program.h>
 
 #include <algorithm>
 #include <chrono>

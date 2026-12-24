@@ -1,4 +1,4 @@
-#include <psycles/luisa/heterogeneous_volume_transmittance.h>
+#include <psycles/render/volumes/heterogeneous_volume_transmittance.h>
 
 #include <algorithm>
 #include <array>

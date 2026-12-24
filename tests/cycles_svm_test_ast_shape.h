@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/compiler/cycles_svm_types.h>
+#include <psycles/compiler/svm/types.h>
 #include <luisa/luisa-compute.h>
 
 namespace psycles::test_support {

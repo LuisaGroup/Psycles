@@ -1,6 +1,6 @@
 // Cycles fractal_voronoi_x_fx has one F2, one Smooth F1 and one shared F1
 // fallback. Inspect production DSL loop families; no host shader evaluator.
-#include <psycles/luisa/cycles_voronoi.h>
+#include <psycles/render/shaders/nodes/voronoi.h>
 #include <luisa/luisa-compute.h>
 
 #include <cstdint>

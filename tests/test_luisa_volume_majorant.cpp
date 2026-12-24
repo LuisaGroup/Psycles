@@ -1,5 +1,5 @@
-#include <psycles/luisa/volume_majorant_hierarchy.h>
-#include <psycles/luisa/volume_majorant_traversal.h>
+#include <psycles/render/volumes/volume_majorant_hierarchy.h>
+#include <psycles/render/volumes/volume_majorant_traversal.h>
 
 #include <algorithm>
 #include <array>

@@ -2,7 +2,7 @@
 #include "../../src/bridge/pbrt/optical_data.h"
 #include "pbrt_surface_reference.h"
 #include "pbrt_scalar_ops.h"
-#include <psycles/contract/optical_table.h>
+#include <psycles/scene/optical_table.h>
 #include <psycles/sampling/surface_scattering.h>
 #include <array>
 #include <cmath>

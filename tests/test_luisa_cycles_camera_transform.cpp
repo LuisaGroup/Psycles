@@ -2,7 +2,7 @@
 #include "../src/render/shaders/context/kernel_globals.h"
 #include "../src/render/shaders/context/light.h"
 
-#include <psycles/compiler/cycles_transform.h>
+#include <psycles/compiler/graph/transform.h>
 
 #include <luisa/xir/translators/ast2xir.h>
 

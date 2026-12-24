@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Analytic dielectric checks against the shared JIT sampler and evaluator.
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/shaders/context/shader.h>
 
 #include "../src/render/shaders/closures/surface_shader.h"
 #include "../src/render/surfaces/simple_closure.h"

@@ -1,6 +1,6 @@
-#include <psycles/compiler/cycles_nishita.h>
-#include <psycles/compiler/cycles_svm_compiler.h>
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/compiler/graph/nishita.h>
+#include <psycles/compiler/svm/compiler.h>
+#include <psycles/render/shaders/context/shader.h>
 
 #include "../src/render/shaders/nodes/image_sampling.h"
 #include "../src/render/shaders/context/evaluation.h"
@@ -8,8 +8,8 @@
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "psycles_kernel_bench_support.h"
 
-#include <psycles/contract/scene.h>
-#include <psycles/luisa/cycles_nishita.h>
+#include <psycles/scene/scene.h>
+#include <psycles/render/shaders/nodes/nishita.h>
 
 #include <algorithm>
 #include <array>

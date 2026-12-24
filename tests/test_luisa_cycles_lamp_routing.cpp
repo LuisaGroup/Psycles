@@ -2,9 +2,9 @@
 #include "../src/render/schedule/builder.h"
 #include "../src/render/schedule/transitions.h"
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/luisa/path_tracer.h>
-#include <psycles/luisa/sampler.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/render/schedule/renderer.h>
+#include <psycles/render/samplers/sampler.h>
 
 #include <luisa/coro/schedulers/wavefront.h>
 #include <luisa/luisa-compute.h>

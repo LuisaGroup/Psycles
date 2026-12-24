@@ -1,4 +1,4 @@
-#include <psycles/luisa/volume_phase_set.h>
+#include <psycles/render/volumes/volume_phase_set.h>
 
 #include <array>
 #include <cmath>

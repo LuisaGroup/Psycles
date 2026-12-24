@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/compiler/cycles_svm_compiler.h>
+#include <psycles/compiler/svm/compiler.h>
 
 // Convenience overload restricted to isolated one-material tests. Production
 // compilation must retain one AttributeIDMap for the whole scene, matching

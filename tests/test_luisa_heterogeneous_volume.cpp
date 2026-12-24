@@ -1,5 +1,5 @@
-#include <psycles/luisa/cycles_sampler.h>
-#include <psycles/luisa/heterogeneous_volume_tracking.h>
+#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/volumes/heterogeneous_volume_tracking.h>
 
 #include <algorithm>
 #include <array>

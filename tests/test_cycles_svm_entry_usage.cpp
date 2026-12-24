@@ -1,6 +1,6 @@
 #include "cycles_svm_shared_closure_test_support.h"
 
-#include <psycles/compiler/cycles_svm_scene.h>
+#include <psycles/compiler/svm/scene.h>
 
 #include <algorithm>
 #include <iostream>

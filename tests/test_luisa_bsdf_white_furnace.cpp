@@ -3,11 +3,11 @@
 // RGB & Spectral (hero4), megakernel & wavefront_staged, and two incidence
 // angles (15 deg near-normal and 60 deg oblique).
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/contract/render.h>
-#include <psycles/contract/scene.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/scene/render.h>
+#include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/render/schedule/renderer.h>
 
 #include <algorithm>
 #include <array>

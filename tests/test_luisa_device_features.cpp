@@ -14,8 +14,8 @@
 //
 // Run with: test_luisa_device_features cuda | dx | vk
 
-#include <psycles/luisa/device_features.h>
-#include <psycles/luisa/engine_config.h>
+#include <psycles/platform/device_features.h>
+#include <psycles/render/schedule/engine_config.h>
 
 #include <luisa/runtime/command_list.h>
 #include <luisa/runtime/context.h>

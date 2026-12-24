@@ -1,5 +1,5 @@
 #pragma once
-#include <psycles/compiler/cycles_svm_types.h>
+#include <psycles/compiler/svm/types.h>
 #include <array>
 
 namespace psycles::test_support {

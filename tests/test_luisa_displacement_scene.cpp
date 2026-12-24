@@ -6,13 +6,13 @@
 #include "../src/render/world/tangent_space.h"
 #include "psycles_kernel_bench_support.h"
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/cycles_camera.h>
-#include <psycles/compiler/cycles_transform.h>
-#include <psycles/contract/scene.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/graph/camera.h>
+#include <psycles/compiler/graph/transform.h>
+#include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
-#include <psycles/luisa/cycles_svm_translator.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/compiler/lowering/translator.h>
+#include <psycles/render/schedule/renderer.h>
 
 #include <algorithm>
 #include <array>

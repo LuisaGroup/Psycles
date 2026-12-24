@@ -1,5 +1,5 @@
 #include "cycles_camera_projection_test_support.h"
-#include <psycles/compiler/cycles_camera.h>
+#include <psycles/compiler/graph/camera.h>
 
 #include <algorithm>
 #include <array>

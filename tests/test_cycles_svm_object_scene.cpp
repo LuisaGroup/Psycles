@@ -1,4 +1,4 @@
-#include <psycles/compiler/cycles_svm_object_scene.h>
+#include <psycles/compiler/svm/object_scene.h>
 
 #include <array>
 #include <bit>

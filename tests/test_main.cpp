@@ -1,8 +1,8 @@
-#include <psycles/adapter/cycles_shader_graph.h>
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/shader_program.h>
-#include <psycles/contract/render.h>
-#include <psycles/contract/scene.h>
+#include <psycles/bridge/cycles/shader_graph.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/graph/shader_program.h>
+#include <psycles/scene/render.h>
+#include <psycles/scene/scene.h>
 
 #include <cstdlib>
 #include <iostream>

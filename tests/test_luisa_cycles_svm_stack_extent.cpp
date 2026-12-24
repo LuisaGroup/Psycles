@@ -2,7 +2,7 @@
 #include "../src/render/shaders/context/light.h"
 #include "../src/render/shaders/context/shadow.h"
 
-#include <psycles/compiler/core_nodes.h>
+#include <psycles/compiler/graph/core_nodes.h>
 
 #include <algorithm>
 #include <cstdlib>

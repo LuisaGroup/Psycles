@@ -1,7 +1,7 @@
-#include <psycles/luisa/cycles_bsdf_tables.h>
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_svm.h>
-#include <psycles/compiler/cycles_svm_compiler.h>
+#include <psycles/render/surfaces/bsdf_tables.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/shaders/context/shader.h>
+#include <psycles/compiler/svm/compiler.h>
 
 #include "../src/render/surfaces/bsdf.h"
 #include "../src/render/surfaces/microfacet.h"

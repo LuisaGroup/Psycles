@@ -3,12 +3,12 @@
 #include "../src/render/schedule/memory/vt/cache.h"
 #include "../src/render/schedule/memory/vt/preflight.h"
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/cycles_camera.h>
-#include <psycles/compiler/cycles_transform.h>
-#include <psycles/contract/scene.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/graph/camera.h>
+#include <psycles/compiler/graph/transform.h>
+#include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/render/schedule/renderer.h>
 #include <psycles/sampling/pixel_filter.h>
 
 #if defined(PSYCLES_WITH_OPENIMAGEIO)

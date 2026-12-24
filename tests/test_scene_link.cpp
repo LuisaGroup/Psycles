@@ -1,5 +1,5 @@
 // No shader compiler, IO, frontend or device libraries on this link line.
-#include <psycles/contract/scene.h>
+#include <psycles/scene/scene.h>
 
 int main() {
     using namespace psycles::contract;

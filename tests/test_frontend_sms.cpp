@@ -1,4 +1,4 @@
-#include <psycles/frontend_sms/sms_scene_loader.h>
+#include <psycles/bridge/sms/scene_loader.h>
 #include <array>
 #include <chrono>
 #include <cmath>

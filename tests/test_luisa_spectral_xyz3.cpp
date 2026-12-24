@@ -1,12 +1,12 @@
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/contract/render.h>
-#include <psycles/contract/scene.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/scene/render.h>
+#include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_spectrum.h>
-#include <psycles/luisa/cycles_svm.h>
-#include <psycles/luisa/path_tracer.h>
-#include <psycles/luisa/spectrum.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/spectra/spectral_tables.h>
+#include <psycles/render/shaders/context/shader.h>
+#include <psycles/render/schedule/renderer.h>
+#include <psycles/render/spectra/spectrum.h>
 
 #include "../src/render/shaders/context/evaluation.h"
 #include "../src/render/surfaces/microfacet_scattering.h"

@@ -1,4 +1,4 @@
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/render/shaders/context/shader.h>
 
 #include "cycles_svm_light_emission_fixture.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"

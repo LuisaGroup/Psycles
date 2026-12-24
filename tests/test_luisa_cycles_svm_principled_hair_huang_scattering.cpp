@@ -1,6 +1,6 @@
-#include <psycles/luisa/cycles_bsdf_tables.h>
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/render/surfaces/bsdf_tables.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/shaders/context/shader.h>
 
 #include "../src/render/surfaces/principled_hair_huang.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"

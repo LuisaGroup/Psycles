@@ -12,12 +12,12 @@
 #include "../src/render/schedule/memory/vt/cache_prepack.h"
 #include "bench_virtual_texture_cache_support.h"
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/cycles_camera.h>
-#include <psycles/contract/scene.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/graph/camera.h>
+#include <psycles/scene/scene.h>
 #include <psycles/core/parallel.h>
 #include <psycles/io/image.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/render/schedule/renderer.h>
 
 #if __has_include(<luisa/runtime/dstorage.h>)
 #include <luisa/runtime/dstorage.h>

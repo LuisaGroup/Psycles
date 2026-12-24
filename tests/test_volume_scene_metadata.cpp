@@ -1,7 +1,7 @@
 #include "../src/render/world/volume_metadata.h"
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/shader_program.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/graph/shader_program.h>
 
 #include <cmath>
 #include <cstdlib>

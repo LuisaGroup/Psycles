@@ -4,8 +4,8 @@
 #include "../src/render/world/shader_scene.h"
 #include "../src/render/world/geometry.h"
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/render/shaders/context/shader.h>
 
 #include <array>
 #include <bit>

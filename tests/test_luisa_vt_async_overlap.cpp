@@ -4,10 +4,10 @@
 #include "../src/render/schedule/session_internal.h"
 #include "../src/render/schedule/memory/vt/cache.h"
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/contract/scene.h>
-#include <psycles/luisa/device_execution.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/scene/scene.h>
+#include <psycles/platform/device_execution.h>
+#include <psycles/render/schedule/renderer.h>
 
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
 #include <OpenImageIO/filesystem.h>

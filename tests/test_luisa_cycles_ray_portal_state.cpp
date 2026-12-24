@@ -3,7 +3,7 @@
 #include "../src/render/shaders/closures/surface_shader.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
-#include <psycles/luisa/cycles_closure.h>
+#include <psycles/render/shaders/closures/closure.h>
 
 #include <array>
 #include <cmath>

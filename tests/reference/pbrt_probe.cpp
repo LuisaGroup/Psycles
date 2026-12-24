@@ -2,7 +2,7 @@
 // depend on PBRT. Build this probe separately against upstream pbrt_lib.
 #include "pbrt_oracle.h"
 #include <psycles/sampling/gradient_cloud.h>
-#include <psycles/frontend_pbrt/pbrt_scene_loader.h>
+#include <psycles/bridge/pbrt/scene_loader.h>
 #include "../../src/bridge/pbrt/measured.h"
 #include "pbrt_measured_cpu.h"
 

@@ -2,7 +2,7 @@
 // 9e2066aef7ef7e20c142ad7bd3303138a4304c93.
 // Regenerate only by compiling the matching Cycles headers; these assertions
 // are an external ABI oracle, not values derived from the Psycles definitions.
-#include <psycles/compiler/cycles_svm_node_types.h>
+#include <psycles/compiler/svm/node_types.h>
 
 #include <cstddef>
 #include <cstdint>

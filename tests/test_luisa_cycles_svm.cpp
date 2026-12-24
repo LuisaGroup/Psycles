@@ -1,9 +1,9 @@
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/cycles_svm_compiler.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/svm/compiler.h>
 
 #include "cycles_svm_test_compile.h"
 #include "cycles_svm_test_ast_shape.h"
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/render/shaders/context/shader.h>
 
 #include <algorithm>
 #include <array>

@@ -1,4 +1,4 @@
-#include <psycles/contract/cycles_pointiness.h>
+#include <psycles/scene/pointiness.h>
 
 #include <array>
 #include <cmath>

@@ -1,8 +1,8 @@
 #include "../src/render/shaders/nodes/image_sampling.h"
 #include "../src/render/world/shader_scene.h"
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/render/schedule/renderer.h>
 
 #include <algorithm>
 #include <array>

@@ -7,8 +7,8 @@
 #include "../src/render/world/mesh_light.h"
 #include "../src/render/world/geometry.h"
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/luisa/cycles_path_state.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/render/transport/path_state.h>
 #include <psycles/sampling/light_distribution.h>
 
 #include <algorithm>

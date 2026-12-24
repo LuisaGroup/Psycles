@@ -1,6 +1,6 @@
-#include <psycles/compiler/cycles_svm_bytecode.h>
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/compiler/svm/bytecode.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/shaders/context/shader.h>
 
 #include "luisa_cycles_svm_test_kernel_globals.h"
 

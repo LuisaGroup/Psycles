@@ -1,7 +1,7 @@
 #include "../src/render/world/shader_scene.h"
 
-#include <psycles/adapter/blender_scene.h>
-#include <psycles/compiler/core_nodes.h>
+#include <psycles/bridge/blender/import/scene.h>
+#include <psycles/compiler/graph/core_nodes.h>
 
 #include <algorithm>
 #include <chrono>

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/cycles_svm_compiler.h>
-#include <psycles/compiler/cycles_svm_types.h>
-#include <psycles/compiler/cycles_svm_node_types.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/svm/compiler.h>
+#include <psycles/compiler/svm/types.h>
+#include <psycles/compiler/svm/node_types.h>
 #include <bit>
 #include <cstring>
-#include <psycles/contract/beam_diffusion.h>
-#include <psycles/contract/optical_table.h>
-#include <psycles/contract/measured_brdf.h>
-#include <psycles/frontend_pbrt/pbrt_scene_loader.h>
+#include <psycles/scene/beam_diffusion.h>
+#include <psycles/scene/optical_table.h>
+#include <psycles/scene/measured_brdf.h>
+#include <psycles/bridge/pbrt/scene_loader.h>
 
 #include <algorithm>
 #include <chrono>

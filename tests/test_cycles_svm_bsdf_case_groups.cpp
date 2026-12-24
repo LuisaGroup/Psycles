@@ -1,7 +1,7 @@
 // Structural oracle: Cycles 5.2.1 kernel/closure/bsdf.h shared-label groups.
 // Records production Luisa DSL only; never evaluates a shader on the host.
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/shaders/context/shader.h>
 
 #include <array>
 #include <bit>

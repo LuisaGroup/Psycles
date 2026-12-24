@@ -1,7 +1,7 @@
 #include "cycles_svm_native_shadow_fixture.h"
 #include "../src/render/transport/surface/surface_primitive.h"
 
-#include <psycles/compiler/cycles_svm_geometry_scene.h>
+#include <psycles/compiler/svm/geometry_scene.h>
 
 #include <algorithm>
 #include <array>

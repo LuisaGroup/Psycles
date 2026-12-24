@@ -3,8 +3,8 @@
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/shaders/context/kernel_globals.h"
 
-#include <psycles/compiler/cycles_svm_scene.h>
-#include <psycles/luisa/cycles_svm_translator.h>
+#include <psycles/compiler/svm/scene.h>
+#include <psycles/compiler/lowering/translator.h>
 
 #include <cmath>
 #include <cstdlib>

@@ -1,20 +1,20 @@
 #pragma once
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/contract/compound_lens.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/scene/compound_lens.h>
 #include <psycles/sampling/compound_lens_setup.h>
 #include <psycles/sampling/compound_lens_table.h>
-#include <psycles/contract/render.h>
-#include <psycles/contract/scene.h>
-#include <psycles/frontend_usd/usd_scene_loader.h>
-#include <psycles/frontend_usd/usd_space.h>
+#include <psycles/scene/render.h>
+#include <psycles/scene/scene.h>
+#include <psycles/bridge/usd/import/scene_loader.h>
+#include <psycles/bridge/usd/import/space.h>
 #include <psycles/io/image.h>
 
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
 #include "native_exr_fixture.h"
 #endif
-#include <psycles/luisa/device_execution.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/platform/device_execution.h>
+#include <psycles/render/schedule/renderer.h>
 
 #include <algorithm>
 #include <array>

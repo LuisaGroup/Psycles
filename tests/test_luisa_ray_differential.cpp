@@ -1,4 +1,4 @@
-#include <psycles/luisa/cycles_ray_differential.h>
+#include <psycles/render/transport/ray_differential.h>
 
 #include <algorithm>
 #include <array>

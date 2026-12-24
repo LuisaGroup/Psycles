@@ -6,9 +6,9 @@
 #include "../src/render/world/volume_majorant.h"
 #include "psycles_kernel_bench_support.h"
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/shader_program.h>
-#include <psycles/luisa/sampler.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/graph/shader_program.h>
+#include <psycles/render/samplers/sampler.h>
 #include <psycles/sampling/tabulated_sobol.h>
 
 #include <algorithm>

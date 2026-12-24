@@ -2,8 +2,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include <psycles/luisa/device_features.h>
-#include <psycles/luisa/dstorage_support.h>
+#include <psycles/platform/device_features.h>
+#include <psycles/platform/dstorage_support.h>
 
 #include <luisa/core/logging.h>
 #include <luisa/runtime/buffer.h>

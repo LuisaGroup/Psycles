@@ -1,5 +1,5 @@
 #include "cycles_static_normal_fixture.h"
-#include <psycles/compiler/cycles_svm_geometry_scene.h>
+#include <psycles/compiler/svm/geometry_scene.h>
 #include <fstream>
 #include <iostream>
 

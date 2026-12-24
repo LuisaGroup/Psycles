@@ -1,4 +1,4 @@
-#include <psycles/luisa/cycles_magic.h>
+#include <psycles/render/shaders/nodes/magic.h>
 
 #include <array>
 #include <cstddef>

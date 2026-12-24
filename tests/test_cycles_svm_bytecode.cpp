@@ -1,4 +1,4 @@
-#include <psycles/compiler/cycles_svm_bytecode.h>
+#include <psycles/compiler/svm/bytecode.h>
 
 #include <bit>
 #include <cstdint>

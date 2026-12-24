@@ -1,9 +1,9 @@
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/contract/scene.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
 #include <psycles/io/image_path.h>
-#include <psycles/luisa/path_tracer.h>
-#include <psycles/luisa/device_execution.h>
+#include <psycles/render/schedule/renderer.h>
+#include <psycles/platform/device_execution.h>
 
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
 #include <OpenImageIO/filesystem.h>

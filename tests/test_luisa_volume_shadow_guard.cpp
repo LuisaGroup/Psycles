@@ -1,9 +1,9 @@
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/contract/scene.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
-#include <psycles/luisa/path_tracer.h>
-#include <psycles/luisa/surface_ray.h>
-#include <psycles/luisa/volume_shadow_interval.h>
+#include <psycles/render/schedule/renderer.h>
+#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/volumes/volume_shadow_interval.h>
 
 #include "../src/render/schedule/session_internal.h"
 

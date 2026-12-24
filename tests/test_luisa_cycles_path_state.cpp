@@ -1,6 +1,6 @@
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_path_state.h>
-#include <psycles/luisa/cycles_sampler.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/transport/path_state.h>
+#include <psycles/render/samplers/sample_dimensions.h>
 #include <psycles/sampling/tabulated_sobol.h>
 
 #include <array>

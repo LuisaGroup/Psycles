@@ -1,9 +1,9 @@
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/shader_program.h>
-#include <psycles/contract/scene.h>
-#include <psycles/luisa/cycles_sampler.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/graph/shader_program.h>
+#include <psycles/scene/scene.h>
+#include <psycles/render/samplers/sample_dimensions.h>
 #include "cycles_svm_volume_scene_fixture.h"
-#include <psycles/luisa/volume_majorant_prepass.h>
+#include <psycles/render/volumes/volume_majorant_prepass.h>
 
 #include <array>
 #include <bit>
