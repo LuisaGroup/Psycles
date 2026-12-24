@@ -14,6 +14,11 @@ struct RenderMemoryRequest {
   luisa::compute::Device &device;
   const contract::IntegratorConfig &integrator;
   std::uint32_t pixels;
+  LuisaPathScheduler scheduler{};
+  // Zero samples describes a progressive session with unknown batches.
+  // The kernel limit includes direct illumination, after scene conversion.
+  std::uint32_t samples{};
+  std::uint32_t max_bounces{UINT32_MAX};
 };
 
 // Optional host interface. A factory describes cold allocations, a live

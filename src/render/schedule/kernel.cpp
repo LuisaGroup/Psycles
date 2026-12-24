@@ -983,7 +983,8 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
         // A rebuilding runner has no reusable storage. On reuse, existing
         // buffers are already charged in telemetry. Reserve only growth.
         const auto pass_memory = plan_integrator_memory(
-            {_scene->device, signature.integrator_config, static_cast<std::uint32_t>(count)},
+            {_scene->device, signature.integrator_config, static_cast<std::uint32_t>(count),
+             _options.scheduler, _options.batch_film.samples, _kernel_parameters.max_bounces},
             will_rebuild ? nullptr : _custom_integrator_runner.get());
         auto upcoming = pass_memory;
         upcoming.request(0u, upcoming_wf_bytes);

@@ -7,7 +7,9 @@
 namespace psycles::luisa_backend::detail::nrc {
 
 core::RenderMemoryPlan cold_plan(const RenderMemoryRequest &request) noexcept {
-  const auto &[device, config, pixels] = request;
+  const auto &config = request.integrator;
+  auto &device = request.device;
+  const auto pixels = request.pixels;
   if ((config.nrc_mode & 0xffu) == 2u || pixels == 0u) {
     return {};
   }

@@ -17,6 +17,7 @@
 #include "../film/light_pass.h"
 #include "../film/layout.h"
 #include "../schedule/memory/render_memory.h"
+#include "../transport/integrator_limits.h"
 #include "../schedule/memory/vt/cache.h"
 #include "../schedule/memory/ooc/accel_cache.h"
 #include <psycles/render/shaders/nodes/color_nodes.h>
@@ -491,7 +492,11 @@ CompiledSceneDataResult compile_scene_data(
     };
     const auto pass_memory = plan_integrator_memory({
         data->device, initial_render.integrator.integrator_config,
-        static_cast<std::uint32_t>(film_pixels)});
+        static_cast<std::uint32_t>(film_pixels), options.scheduler,
+        options.batch_film.samples,
+        cycles_kernel_bounce_limits(
+            {.maximum = initial_render.integrator.max_bounces},
+            initial_render.integrator.maximum_bounces_include_direct).maximum});
     data->vram_plan.stage_d_inputs = StageDLedgerInputs{
         .film_bytes = film_bytes,
         .sppm_bytes = sppm_bytes,
