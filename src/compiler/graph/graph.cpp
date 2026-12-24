@@ -7,7 +7,7 @@
 #include "../svm/blender_values.h"
 #include "constant_fold.h"
 #include "../svm/closure_inputs.h"
-#include "../cycles_svm_mapping_nodes.h"
+#include "../svm/nodes/mapping_nodes.h"
 
 #include <psycles/compiler/core_nodes.h>
 

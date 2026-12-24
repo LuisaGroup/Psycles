@@ -24,44 +24,44 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/graph/core_nodes.cpp
     src/compiler/graph/hash.cpp
     src/compiler/graph/ies.cpp
-    src/compiler/cycles_svm_attribute_nodes.cpp
+    src/compiler/svm/nodes/attribute_nodes.cpp
     src/compiler/svm/attribute_request.cpp
     src/compiler/svm/bytecode.cpp
-    src/compiler/cycles_svm_camera_nodes.cpp
+    src/compiler/svm/nodes/camera_nodes.cpp
     src/compiler/svm/closure_options.cpp
-    src/compiler/cycles_svm_closure_nodes.cpp
-    src/compiler/cycles_svm_convert_nodes.cpp
+    src/compiler/svm/nodes/closure_nodes.cpp
+    src/compiler/svm/nodes/convert_nodes.cpp
     src/compiler/svm/blender_values.cpp
     src/compiler/graph/constant_fold.cpp
     src/compiler/svm/compiler.cpp
     src/compiler/svm/ir.cpp
     src/compiler/svm/scene.cpp
-    src/compiler/cycles_svm_fresnel_nodes.cpp
-    src/compiler/cycles_svm_geometry_nodes.cpp
+    src/compiler/svm/nodes/fresnel_nodes.cpp
+    src/compiler/svm/nodes/geometry_nodes.cpp
     src/compiler/svm/geometry_scene.cpp
     src/compiler/svm/projected_names.cpp
     src/compiler/graph/graph.cpp
     src/compiler/graph/graph_derivatives.cpp
-    src/compiler/cycles_svm_image_nodes.cpp
-    src/compiler/cycles_svm_info_nodes.cpp
-    src/compiler/cycles_svm_ies_nodes.cpp
-    src/compiler/cycles_svm_light_path_nodes.cpp
-    src/compiler/cycles_svm_light_falloff_nodes.cpp
-    src/compiler/cycles_svm_mapping_nodes.cpp
-    src/compiler/cycles_svm_noise_nodes.cpp
-    src/compiler/cycles_svm_normal_nodes.cpp
+    src/compiler/svm/nodes/image_nodes.cpp
+    src/compiler/svm/nodes/info_nodes.cpp
+    src/compiler/svm/nodes/ies_nodes.cpp
+    src/compiler/svm/nodes/light_path_nodes.cpp
+    src/compiler/svm/nodes/light_falloff_nodes.cpp
+    src/compiler/svm/nodes/mapping_nodes.cpp
+    src/compiler/svm/nodes/noise_nodes.cpp
+    src/compiler/svm/nodes/normal_nodes.cpp
     src/compiler/svm/nodes.cpp
     src/compiler/osl/nodes.cpp
     src/compiler/svm/object_scene.cpp
-    src/compiler/cycles_svm_procedural_texture_nodes.cpp
-    src/compiler/cycles_svm_ramp_nodes.cpp
-    src/compiler/cycles_svm_sky_nodes.cpp
-    src/compiler/cycles_svm_range_nodes.cpp
-    src/compiler/cycles_svm_spectral_nodes.cpp
-    src/compiler/cycles_svm_texture_coordinate_nodes.cpp
-    src/compiler/cycles_svm_value_nodes.cpp
-    src/compiler/cycles_svm_vector_nodes.cpp
-    src/compiler/cycles_svm_volume_nodes.cpp
+    src/compiler/svm/nodes/procedural_texture_nodes.cpp
+    src/compiler/svm/nodes/ramp_nodes.cpp
+    src/compiler/svm/nodes/sky_nodes.cpp
+    src/compiler/svm/nodes/range_nodes.cpp
+    src/compiler/svm/nodes/spectral_nodes.cpp
+    src/compiler/svm/nodes/texture_coordinate_nodes.cpp
+    src/compiler/svm/nodes/value_nodes.cpp
+    src/compiler/svm/nodes/vector_nodes.cpp
+    src/compiler/svm/nodes/volume_nodes.cpp
     src/compiler/graph/nishita.cpp
     src/compiler/graph/transform.cpp
     src/compiler/graph/camera.cpp
