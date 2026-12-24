@@ -466,6 +466,8 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
     PathSurfaceBucketSpec single{};
     single.continuation_name = path_transition::shade_surface;
     single.active_shader_mask = domain_mask;
+    single.unique_routine_groups = static_cast<std::uint32_t>(groups.size());
+    single.jit_weight = static_cast<std::uint32_t>(domain_unique_jit_weight);
     finalize_bucket_metadata(scene, single);
     single.key_count = std::max(count, 1u);
     plan.buckets.push_back(std::move(single));
@@ -580,6 +582,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
     single.continuation_name = path_transition::shade_surface;
     single.active_shader_mask = domain_mask;
     single.unique_routine_groups = static_cast<std::uint32_t>(groups.size());
+    single.jit_weight = static_cast<std::uint32_t>(total_jit_weight);
     finalize_bucket_metadata(scene, single);
     single.key_count = std::max(count, 1u);
     plan.buckets.push_back(std::move(single));
@@ -761,6 +764,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
       bucket_ir_ops += groups[gi].ir_ops;
       bucket_jit_weight += groups[gi].jit_weight;
     }
+    spec.jit_weight = static_cast<std::uint32_t>(bucket_jit_weight);
     finalize_bucket_metadata(scene, spec);
     LUISA_INFO("Psycles surface bucket[{}] '{}': active_nonempty={} "
                "unique_groups={} ir_ops={} jit_weight={} sort_keys={} "

@@ -1151,9 +1151,21 @@ build_path_kernel_executor(luisa::compute::Device &device,
                 config.wavefront_frame_capacity);
     // OPT-13: Default to 64 threads per block (2 Wave32 warps on NVIDIA/RDNA,
     // 1 Wave64 on GCN/CDNA) to avoid NVIDIA's Max-Blocks-per-SM occupancy cap
-    // at 32 threads/block and satisfy AMD's 64-multiple guideline. Explicit
-    // tuning (`PSYCLES_SHADE_SURFACE_BLOCK_SIZE` / bucket0 override) still wins.
+    // at 32 threads/block and satisfy AMD's 64-multiple guideline. On Vulkan,
+    // heavy single-bucket non-SSS mega-shaders spill registers into local +
+    // shared memory under the driver's register cap; raising the block size to
+    // 256 bounds per-SM occupancy to 1 CTA (256 threads) so L1 retains spill
+    // traffic and groups 8 material-sorted warps per SM. Explicit tuning
+    // (`PSYCLES_SHADE_SURFACE_BLOCK_SIZE` / bucket0 override) still wins.
+    const auto &surface_buckets = *staged_path.cached_surface_buckets;
     auto shade_surface_block_size = 64u;
+    if (device.backend_name() == "vk" &&
+        surface_buckets.buckets.size() == 1u &&
+        !surface_buckets.buckets[0].may_have_bssrdf &&
+        surface_buckets.buckets[0].jit_weight >= 2500u &&
+        surface_buckets.buckets[0].unique_routine_groups >= 20u) {
+      shade_surface_block_size = 256u;
+    }
     if (config.tuning.shade_surface_block_size.has_value() &&
         valid_luisa_execution_block_size(
             *config.tuning.shade_surface_block_size)) {
@@ -1167,7 +1179,6 @@ build_path_kernel_executor(luisa::compute::Device &device,
       bucket0_block_size = *config.tuning.shade_surface_bucket0_block_size;
       has_bucket0_block_override = true;
     }
-    const auto &surface_buckets = *staged_path.cached_surface_buckets;
     luisa::compute::coro::WavefrontCoroSchedulerConfig scheduler_config;
     const auto *queue_trace_env = std::getenv("PSYCLES_OOC_QUEUE_TRACE");
     const auto trace_queue = direct_light_queue.work && queue_trace_env &&
@@ -1281,9 +1292,14 @@ build_path_kernel_executor(luisa::compute::Device &device,
     if (caustics_queue.work) {
       scheduler->register_auxiliary_work(caustics_queue.work);
     }
-    LUISA_INFO("Psycles staged surface queue: keys={} requested={} "
-               "typed_annotation={} direct_light_queue={}",
+    LUISA_INFO("Psycles staged surface queue: keys={} buckets={} "
+               "bucket0_groups={} bucket0_jit_weight={} shade_block={} "
+               "requested={} typed_annotation={} direct_light_queue={}",
                surface_queue_key_range(*path.scene),
+               surface_buckets.buckets.size(),
+               surface_buckets.buckets.empty() ? 0u : surface_buckets.buckets[0].unique_routine_groups,
+               surface_buckets.buckets.empty() ? 0u : surface_buckets.buckets[0].jit_weight,
+               shade_surface_block_size,
                path.staged_surface_sorting,
                staged_path.staged_surface_sort_annotation,
                direct_light_queue.work != nullptr);

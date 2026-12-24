@@ -22,6 +22,7 @@ struct PathSurfaceBucketSpec {
   std::uint32_t key_count{1u};
   std::uint32_t active_nonempty_shaders{0u};
   std::uint32_t unique_routine_groups{0u};
+  std::uint32_t jit_weight{0u};
   std::uint32_t max_surface_closures{1u};
   bool may_have_emission{true};
   bool may_have_holdout{true};
