@@ -54,8 +54,9 @@ Float PathVolumeTrackingRandomSource::
         UInt rng_offset)
         const noexcept {
     return psycles::transport::volume_expansion_order(
-        _sample_index, rng_offset, [&](const auto &sample, auto hash, auto dimension) {
-            return _sampler.sample_1d(sample, hash, dimension);
+        _sample_index, rng_offset,
+        [&](const auto &sample, auto hash, const auto &offset, auto dimension) {
+            return _sampler.sample_1d(sample, hash, _dimension(offset, dimension));
         });
 }
 

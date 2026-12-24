@@ -1,5 +1,5 @@
-#include <psycles/render/samplers/tabulated_sobol.h>
 #include <psycles/render/integrators/transport/dimensions.h>
+#include <psycles/render/samplers/tabulated_sobol.h>
 #include <psycles/render/samplers/sobol_table.h>
 #include <psycles/render/sensors/dimensions.h>
 
@@ -74,20 +74,26 @@ int main(int argc, char **argv) {
                 cycles_sampler::pixel_hash(pixel_x, pixel_y, seed);
             const auto camera_dimension =
                 UInt{psycles::sensors::filter_dimension};
+            const auto path_dimension = [](UInt step, std::uint32_t dimension) {
+                return cycles_sampler::path_state_dimension(
+                    psycles::transport::first_bounce_offset +
+                        step * psycles::transport::bounce_dimension_count,
+                    dimension);
+            };
             const auto first_terminate_dimension =
-                psycles::transport::path_dimension(
+                path_dimension(
                     first_path_step,
                     psycles::transport::terminate_dimension);
             const auto first_light_dimension =
-                psycles::transport::path_dimension(
+                path_dimension(
                     first_path_step,
                     psycles::transport::light_dimension);
             const auto first_bsdf_dimension =
-                psycles::transport::path_dimension(
+                path_dimension(
                     first_path_step,
                     psycles::transport::surface_bsdf_dimension);
             const auto next_light_dimension =
-                psycles::transport::path_dimension(
+                path_dimension(
                     next_path_step,
                     psycles::transport::light_dimension);
 
@@ -128,9 +134,11 @@ int main(int argc, char **argv) {
                     16u,
                     psycles::transport::volume_expansion_order_dimension);
             const auto expansion = psycles::transport::volume_expansion_order(
-                path_sample, 16u, [&](const auto &sample, auto hash, auto dimension) {
+                path_sample, UInt{16u},
+                [&](const auto &sample, auto hash, const auto &offset, auto dimension) {
                     return cycles_sampler::sample_1d(
-                        samples, sequence_size, sample, hash, dimension);
+                        samples, sequence_size, sample, hash,
+                        cycles_sampler::path_state_dimension(offset, dimension));
                 });
             const auto zero_hash_expansion =
                 cycles_sampler::sample_1d(

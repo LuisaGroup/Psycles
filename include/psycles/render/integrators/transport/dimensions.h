@@ -31,17 +31,14 @@ inline constexpr std::uint32_t bounce_dimension_count = 16u;
 inline constexpr std::uint32_t first_bounce_offset =
     bounce_dimension_count;
 
-template<typename Index>
-[[nodiscard]] inline auto path_dimension(const Index &bounce, std::uint32_t dimension) noexcept {
-    return first_bounce_offset + bounce * bounce_dimension_count + dimension;
-}
-
 // The volume expansion order is correlated across pixels on purpose. Only
 // the sample number and the current RNG offset address this dimension.
+// Address arithmetic belongs to the draw implementation. This contract can
+// be included before any device DSL or used directly by a host sampler.
 template<typename Sample, typename Offset, typename Draw>
 [[nodiscard]] inline auto volume_expansion_order(
     const Sample &sample, const Offset &rng_offset, Draw &&draw) noexcept {
-    return draw(sample, 0u, rng_offset + volume_expansion_order_dimension);
+    return draw(sample, 0u, rng_offset, volume_expansion_order_dimension);
 }
 
 } // namespace psycles::transport
