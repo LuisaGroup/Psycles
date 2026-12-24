@@ -49,9 +49,61 @@ using psycles::test_support::render_with;
 
 constexpr auto kTestScheduler = b::PathScheduler::megakernel;
 
+// Reference values for the 32-bit stream used by the original bidirectional
+// walks. Check host seeding, integer overflow and the high 24 sample bits
+// independently of the implementation shared by the two schedulers.
+[[nodiscard]] bool check_stream_values(Device &device) {
+  using namespace b::detail::bidir;
+  constexpr std::array seeds{0u, 42u, 113u, 0xffffffffu};
+  constexpr std::array expected{
+      // Hash, first two stream values, indexed sample bits, bootstrap seed.
+      0x07bb2fe2u, 0xae8fa8c3u, 0x7fe388eau, 0x0089749cu, 0x0a1a3b31u,
+      0x48f432ffu, 0x4602977bu, 0xc5d10401u, 0x000b5c2au, 0x25df0721u,
+      0xcb674147u, 0xcdf1cfceu, 0x4552304du, 0x00b8cf66u, 0xd6dbd930u,
+      0xe62a4902u, 0xab07593bu, 0x43b30396u, 0x00bb4710u, 0xe79ea89eu};
+  static_assert(expected.size() == seeds.size() * 5u);
+  for (unsigned i = 0u; i < seeds.size(); ++i) {
+    if (host_pcg_hash32(seeds[i]) != expected[5u * i] ||
+        host_hash_float(seeds[i], i) != static_cast<float>(expected[5u * i + 3u]) * 0x1.0p-24f ||
+        host_mlt_boot_seed(seeds[i], i) != expected[5u * i + 4u]) {
+      std::cerr << "[FAIL] Host stream values at lane " << i << '\n';
+      return false;
+    }
+  }
+  Kernel1D sample = [](BufferUInt inputs, BufferUInt outputs) {
+    const UInt lane = dispatch_x();
+    const UInt seed = inputs.read(lane);
+    PcgRngDsl rng{seed, lane};
+    const UInt first = rng.next_uint();
+    const UInt second = rng.next_uint();
+    outputs.write(5u * lane, pcg_hash32(seed));
+    outputs.write(5u * lane + 1u, first);
+    outputs.write(5u * lane + 2u, second);
+    outputs.write(5u * lane + 3u, cast<luisa::uint>(dsl_hash_float(seed, lane) * 0x1.0p+24f));
+    outputs.write(5u * lane + 4u, dsl_mlt_boot_seed(seed, lane));
+  };
+  auto shader = device.compile(sample, ShaderOption{.enable_cache = false, .enable_fast_math = true});
+  auto input = device.create_buffer<luisa::uint>(seeds.size());
+  auto output = device.create_buffer<luisa::uint>(expected.size());
+  std::array<unsigned, expected.size()> actual{};
+  auto stream = device.create_stream();
+  stream << input.copy_from(seeds.data()) << shader(input, output).dispatch(4u)
+         << output.copy_to(actual.data()) << synchronize();
+  for (unsigned i = 0u; i < actual.size(); ++i) {
+    if (actual[i] != expected[i]) {
+      std::cerr << "[FAIL] Device stream value " << i << " expected " << expected[i]
+                << " got " << actual[i] << '\n';
+      return false;
+    }
+  }
+  std::cout << "[PASS] Host and device stream values, dimensions and bootstrap seeds\n";
+  return true;
+}
+
 // Check the exact primary-sample address independently of image noise and of
 // how many physical frames a scheduler has available for the active chains.
 [[nodiscard]] bool check_stream_dimensions(Device &device) {
+  if (!check_stream_values(device)) { return false; }
   using namespace b::detail::bidir;
   constexpr auto lanes = 4u;
   constexpr auto first = 3u;
