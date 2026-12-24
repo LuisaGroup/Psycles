@@ -2859,6 +2859,7 @@ if(PSYCLES_ENABLE_LUISA)
 
             add_executable(
                 psycles_render_blender_scene
+                examples/render_blender_cli.cpp
                 examples/render_blender_scene.cpp)
             target_link_libraries(
                 psycles_render_blender_scene
@@ -2931,6 +2932,9 @@ if(PSYCLES_ENABLE_LUISA)
             if(TARGET Psycles::frontend_usd)
                 add_executable(
                     psycles_render_usd_scene
+                    examples/render_usd_cli.cpp
+                    examples/render_usd_output.cpp
+                    examples/render_usd_ptex.cpp
                     examples/render_usd_scene.cpp)
                 if(_psycles_usd_has_bfr)
                     target_compile_definitions(psycles_render_usd_scene PRIVATE PSYCLES_USD_WITH_OPENSUBDIV=1)
