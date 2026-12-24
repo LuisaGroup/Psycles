@@ -3,7 +3,7 @@
 #include "path_kernel_builder.h"
 #include "path_kernel_caustics_queue.h"
 #include "path_kernel_direct_light_queue.h"
-#include "film/path_kernel_film.h"
+#include "../render/film/film.h"
 #include "path_kernel_surface_buckets.h"
 #include "path_kernel_surface_queue.h"
 #include "path_kernel_transitions.h"

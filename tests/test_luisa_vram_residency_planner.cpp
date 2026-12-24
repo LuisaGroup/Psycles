@@ -10,8 +10,8 @@
 #include <psycles/luisa/path_tracer.h>
 
 #include "detail/geometry_residency_plan.h"
-#include "detail/optional_light_passes.h"
-#include "detail/film_sampling.h"
+#include "../src/render/film/optional_light_passes.h"
+#include "../src/render/film/film_sampling.h"
 #include "virtual_texture_cache_mipmap.h"
 #include "detail/tiled_frame_session.h"
 #include "detail/vram_residency_planner.h"

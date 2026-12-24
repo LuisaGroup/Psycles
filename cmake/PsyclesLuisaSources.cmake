@@ -244,7 +244,7 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/path_kernel_direct_light_transport.cpp
     src/luisa/path_kernel_emissive_triangle.cpp
     src/luisa/path_kernel_environment_light.cpp
-    src/luisa/film/path_kernel_film.cpp
+    src/render/film/film.cpp
     src/luisa/path_kernel_forward_light.cpp
     src/luisa/path_kernel_heterogeneous_volume.cpp
     src/luisa/path_kernel_nee_analytic.cpp
@@ -264,8 +264,8 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/path_kernel_cycles_svm_surface_scatter.cpp
     src/luisa/path_kernel_surface_shading.cpp
     src/luisa/path_kernel_surface_emission.cpp
-    src/luisa/film/path_kernel_shadow_film.cpp
-    src/luisa/film/path_kernel_film_routing.cpp
+    src/render/film/shadow_film.cpp
+    src/render/film/film_routing.cpp
     src/luisa/path_kernel_subsurface.cpp
     src/luisa/path_kernel_subsurface_intersection.cpp
     src/luisa/path_kernel_subsurface_state.cpp

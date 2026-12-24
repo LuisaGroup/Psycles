@@ -1,7 +1,7 @@
 #include <psycles/luisa/device_execution.h>
 #include "../render/passes/sppm/pass.h"
 #include "path_tracer_internal.h"
-#include "detail/optional_light_passes.h"
+#include "../render/film/optional_light_passes.h"
 #include "detail/host_profiler_hook.h"
 #include "../render/world/geometry/curve_ribbon_component.h"
 #include "detail/curve_ribbon_audit.h"

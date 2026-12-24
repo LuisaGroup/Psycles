@@ -17,7 +17,7 @@
 #include "detail/udim_image.h"
 #include "detail/geometry_residency_plan.h"
 #include "detail/vram_residency_planner.h"
-#include "detail/film_grid.h"
+#include "../render/film/film_grid.h"
 #include "path_tracer_types.h"
 #include "scene/scene_accel.h"
 #include "path_tracer_volume_metadata.h"

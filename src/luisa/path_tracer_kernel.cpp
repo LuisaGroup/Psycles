@@ -11,7 +11,7 @@
 #include "scheduler/scheduler_tiling.h"
 #include "../render/math/fast_u32_div.h"
 #include "path_tracer_internal.h"
-#include "detail/optional_light_passes.h"
+#include "../render/film/optional_light_passes.h"
 #include "detail/vt_clear_dispatch.h"
 #include "path_tracer_volume_majorant_scene.h"
 #include "ooc_accel_cache.h"

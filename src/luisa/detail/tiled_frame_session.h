@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include "film_grid.h"
+#include "../../render/film/film_grid.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>

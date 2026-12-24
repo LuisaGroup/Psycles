@@ -1,5 +1,5 @@
-#include "path_kernel_film.h"
-#include "../detail/optional_light_passes.h"
+#include "film.h"
+#include "optional_light_passes.h"
 
 #include <cstdlib>
 #include <string_view>

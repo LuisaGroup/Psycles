@@ -1,6 +1,6 @@
 #include "../path_kernel_builder.h"
 #include "../../render/math/fast_u32_div.h"
-#include "../film/path_kernel_film.h"
+#include "../../render/film/film.h"
 #include "../ooc_instance_partition_cache.h"
 
 #include <psycles/luisa/device_execution.h>

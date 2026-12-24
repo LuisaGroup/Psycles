@@ -1,10 +1,10 @@
 #pragma once
 
-#include "../path_kernel_builder.h"
-#include "../../render/transport/caustics/manifold.h"
-#include "../path_kernel_coro_transitions.h"
-#include "../path_kernel_direct_light_task.h"
-#include "path_kernel_film.h"
+#include "../../luisa/path_kernel_builder.h"
+#include "../transport/caustics/manifold.h"
+#include "../../luisa/path_kernel_coro_transitions.h"
+#include "../../luisa/path_kernel_direct_light_task.h"
+#include "film.h"
 
 #include <psycles/luisa/cycles_path_state.h>
 #include <psycles/luisa/volume_guiding.h>

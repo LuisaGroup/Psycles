@@ -3,7 +3,7 @@
 #include "solver.h"
 #include "../../../luisa/ooc_accel_cache.h"
 #include "../../../luisa/path_kernel_builder.h"
-#include "../../../luisa/film/path_kernel_film_accumulator.h"
+#include "../../film/film_accumulator.h"
 #include "../../../luisa/path_tracer_cycles_svm_light.h"
 #include "../../../luisa/virtual_texture_cache.h"
 
