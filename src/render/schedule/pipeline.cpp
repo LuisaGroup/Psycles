@@ -8,6 +8,7 @@
 #include "../passes/sppm/pass.h"
 #include "../transport/caustics/manifold.h"
 #include "coro/coro_transitions.h"
+#include "../transport/surface/cache.h"
 #include "../transport/surface/shader_scatter.h"
 #include "../transport/direct/task.h"
 #include "../transport/direct/trace.h"
@@ -272,6 +273,8 @@ void PathKernelPipeline::emit(
     };
   }
 
+  auto cache = pipeline_config.surface_cache
+                   ? pipeline_config.surface_cache->begin_path() : nullptr;
   UInt path_step = ~0u;
   $loop {
     std::optional<Bool> sample_done;
@@ -687,6 +690,20 @@ void PathKernelPipeline::emit(
                                          may_have_bssrdf, false, ctrl);
       };
 
+      // Invoke only on committed, resident shader data. A hit replaces
+      // both NEE and scatter, including the split post-closure variant.
+      // No cache means no additional device branch or per-lane storage.
+      const auto commit_surface = [&](SurfaceGeometryContext &surface,
+                                      SurfaceShadingState &shading,
+                                      const LoopControl &ctrl, auto &&body) noexcept {
+        if (!cache) {
+          body(surface, shading, ctrl);
+          return;
+        }
+        $if(cache->replace_suffix(surface, shading)) { ctrl.emit_break(); }
+        $else { body(surface, shading, ctrl); };
+      };
+
       const auto run_surface_stage_with_vt =
           [&](std::size_t b, auto &&emit_suspend, auto &&commit_body,
               const LoopControl &vt_ctrl) noexcept {
@@ -723,7 +740,7 @@ void PathKernelPipeline::emit(
                 };
               }
               $if(!*vt_ctrl.outer_break) {
-                commit_body(surface, shading, vt_ctrl);
+                commit_surface(surface, shading, vt_ctrl, commit_body);
               };
             };
             $break;
@@ -733,7 +750,7 @@ void PathKernelPipeline::emit(
           auto surface = _impl->surface_geometry->emit(bounce);
           emit_volume_only_skip(surface, LoopControl{});
           auto shading = _impl->bucket_surface_shading[b]->emit(surface);
-          commit_body(surface, shading, LoopControl{});
+          commit_surface(surface, shading, LoopControl{}, commit_body);
         }
       };
 
@@ -1056,11 +1073,14 @@ void PathKernelPipeline::emit(
               }
               auto shading = _impl->bucket_surface_shading.front()->emit(
                   surface, sample_done ? &(*sample_done) : nullptr);
+              const auto commit = [&](auto &geometry, auto &state, const auto &control) {
+                emit_complete_surface_body(0u, geometry, state, control);
+              };
               if (!on_sample_complete) {
-                emit_complete_surface_body(0u, surface, shading, LoopControl{});
+                commit_surface(surface, shading, LoopControl{}, commit);
               } else {
                 $if(!*sample_done) {
-                  emit_complete_surface_body(0u, surface, shading, mk_ctrl);
+                  commit_surface(surface, shading, mk_ctrl, commit);
                 };
               }
             };
@@ -1088,6 +1108,7 @@ void PathKernelPipeline::emit(
       $if(all_samples_done) { $break; };
     }
   };
+  if (cache) { cache->complete(sample); }
   sample.vt_wait_resident = {};
 }
 

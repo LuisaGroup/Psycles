@@ -41,6 +41,7 @@ template <typename T> class Coroutine;
 namespace psycles::luisa_backend::detail {
 
 class CausticsTaskSink;
+class SurfaceCache;
 struct CausticsTaskEvaluator;
 class DirectLightTraceRecorder;
 struct MegakernelStageProfileState;
@@ -124,6 +125,7 @@ struct PathKernelConfig {
   // PathKernelPipeline in both cases.
   std::shared_ptr<const DirectLightTaskSink> direct_light_task_sink;
   std::shared_ptr<const CausticsTaskSink> caustics_task_sink;
+  std::shared_ptr<const SurfaceCache> surface_cache;
   std::shared_ptr<const PathSurfaceBucketPlan> cached_surface_buckets;
     std::uint32_t volume_stack_size{};
     std::uint32_t transparent_max_bounces{~0u};
