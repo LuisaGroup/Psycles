@@ -4,9 +4,9 @@
 
 #pragma once
 
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_svm.h>
-#include <psycles/luisa/transport.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/shaders/context/shader.h>
+#include <psycles/render/transport/transport.h>
 
 #include <cstdint>
 

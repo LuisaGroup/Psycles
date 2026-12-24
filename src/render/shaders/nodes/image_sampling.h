@@ -3,8 +3,8 @@
 #include "../context/texture_sampling.h"
 #include "../context/scene_image.h"
 
-#include <psycles/compiler/cycles_svm_compiler.h>
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/compiler/svm/compiler.h>
+#include <psycles/render/shaders/context/shader.h>
 
 #include <cstdint>
 #include <limits>

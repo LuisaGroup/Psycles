@@ -7,10 +7,10 @@
 #include "microfacet_fresnel.h"
 #include "principled_hair_math.h"
 
-#include <psycles/luisa/cycles_bsdf_tables.h>
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_fast_math.h>
-#include <psycles/luisa/cycles_sample_mapping.h>
+#include <psycles/render/surfaces/bsdf_tables.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/math/fast_math.h>
+#include <psycles/render/samplers/sample_mapping.h>
 
 #include <luisa/dsl/sugar.h>
 

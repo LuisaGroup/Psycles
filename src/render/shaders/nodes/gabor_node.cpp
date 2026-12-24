@@ -4,7 +4,7 @@
 
 #include "../context/evaluation.h"
 
-#include <psycles/luisa/cycles_gabor.h>
+#include <psycles/render/shaders/nodes/gabor.h>
 
 namespace psycles::luisa_backend::cycles_svm::detail {
 

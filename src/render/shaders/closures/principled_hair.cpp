@@ -7,9 +7,9 @@
 #include "../../surfaces/microfacet.h"
 #include "../../surfaces/simple_closure.h"
 
-#include <psycles/compiler/cycles_svm_hair.h>
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_sample_mapping.h>
+#include <psycles/compiler/svm/hair.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/samplers/sample_mapping.h>
 
 #include <luisa/dsl/sugar.h>
 

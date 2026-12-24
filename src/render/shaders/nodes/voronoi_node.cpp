@@ -4,7 +4,7 @@
 
 #include "../context/evaluation.h"
 
-#include <psycles/luisa/cycles_voronoi.h>
+#include <psycles/render/shaders/nodes/voronoi.h>
 
 namespace psycles::luisa_backend::cycles_svm::detail {
 

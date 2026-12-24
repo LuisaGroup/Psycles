@@ -6,8 +6,8 @@
 
 #include "thin_film_fresnel.h"
 
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/microfacet_math.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/surfaces/microfacet_math.h>
 
 #include <bit>
 

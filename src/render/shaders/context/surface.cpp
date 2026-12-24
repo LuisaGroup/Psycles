@@ -8,10 +8,10 @@
 #include "../closures/surface_shader.h"
 #include "../../surfaces/subsurface.h"
 
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_noise.h>
-#include <psycles/luisa/cycles_path_state.h>
-#include <psycles/luisa/cycles_svm_translator.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/render/transport/path_state.h>
+#include <psycles/compiler/lowering/translator.h>
 
 #include <algorithm>
 #include <cstdlib>

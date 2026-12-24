@@ -4,9 +4,9 @@
 
 #include "surface_integrator.h"
 
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_transform.h>
-#include <psycles/luisa/surface_ray.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/math/transform.h>
+#include <psycles/render/surfaces/surface_ray.h>
 
 #include <limits>
 

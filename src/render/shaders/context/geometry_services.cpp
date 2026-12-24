@@ -9,7 +9,7 @@
 #include "../../schedule/memory/vt/cache.h"
 
 #include <luisa/core/logging.h>
-#include <psycles/compiler/cycles_svm_attribute_request.h>
+#include <psycles/compiler/svm/attribute_request.h>
 #include <psycles/core/parallel.h>
 #include <psycles/sampling/gradient_cloud.h>
 

@@ -1,6 +1,6 @@
-#include <psycles/luisa/cycles_voronoi.h>
+#include <psycles/render/shaders/nodes/voronoi.h>
 
-#include <psycles/luisa/cycles_noise.h>
+#include <psycles/render/shaders/nodes/noise.h>
 
 #include <bit>
 #include <cstdio>

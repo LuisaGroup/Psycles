@@ -2,11 +2,11 @@
 #include "scattering.h"
 #include "scattering_ops.h"
 #include "microfacet.h"
-#include <psycles/contract/optical_table.h>
-#include <psycles/compiler/scattering_options.h>
-#include <psycles/contract/beam_diffusion.h>
-#include <psycles/luisa/cycles_sample_mapping.h>
-#include <psycles/luisa/cycles_path_state.h>
+#include <psycles/scene/optical_table.h>
+#include <psycles/compiler/graph/scattering_options.h>
+#include <psycles/scene/beam_diffusion.h>
+#include <psycles/render/samplers/sample_mapping.h>
+#include <psycles/render/transport/path_state.h>
 #include <psycles/sampling/surface_scattering.h>
 #include <psycles/sampling/layered_surface.h>
 #include <psycles/sampling/fiber_scattering.h>

@@ -6,8 +6,8 @@
 
 #include "microfacet.h"
 
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_fast_math.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/math/fast_math.h>
 
 #include <luisa/dsl/sugar.h>
 

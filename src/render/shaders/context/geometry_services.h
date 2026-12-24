@@ -2,9 +2,9 @@
 
 #include "scene_image.h"
 
-#include <psycles/compiler/cycles_svm_geometry_scene.h>
-#include <psycles/compiler/cycles_svm_object_scene.h>
-#include <psycles/compiler/cycles_svm_scene.h>
+#include <psycles/compiler/svm/geometry_scene.h>
+#include <psycles/compiler/svm/object_scene.h>
+#include <psycles/compiler/svm/scene.h>
 
 #include <map>
 #include <span>

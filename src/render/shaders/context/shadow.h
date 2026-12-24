@@ -3,7 +3,7 @@
 #include "../../transport/surface/geometry.h"
 #include "../../schedule/memory/ooc/instance_partition_cache.h"
 
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/render/shaders/context/shader.h>
 
 namespace psycles::luisa_backend::detail {
 

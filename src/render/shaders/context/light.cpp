@@ -8,10 +8,10 @@
 #include "evaluation.h"
 #include "kernel_globals.h"
 
-#include <psycles/luisa/analytic_light_sampling.h>
-#include <psycles/luisa/cycles_noise.h>
-#include <psycles/luisa/cycles_svm_translator.h>
-#include <psycles/luisa/cycles_transform.h>
+#include <psycles/render/lights/analytic_light_sampling.h>
+#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/compiler/lowering/translator.h>
+#include <psycles/render/math/transform.h>
 
 #include <algorithm>
 #include <limits>

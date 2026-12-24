@@ -1,7 +1,7 @@
 #pragma once
 
-#include <psycles/compiler/cycles_svm_osl_binding.h>
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/compiler/osl/binding.h>
+#include <psycles/render/shaders/context/shader.h>
 
 #include <array>
 #include <cstdint>

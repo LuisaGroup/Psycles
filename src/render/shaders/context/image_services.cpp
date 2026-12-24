@@ -2,17 +2,17 @@
 #include "../../integrators/gradient_cloud.h"
 #include "../../world/geometry/packed_geometry_access.h"
 #include "kernel_globals.h"
-#include <psycles/luisa/device_execution.h>
+#include <psycles/platform/device_execution.h>
 
 #include "../nodes/image_sampling.h"
 #include "../../schedule/memory/vt/udim_lookup.h"
 #include "evaluation.h"
 #include "../../schedule/memory/vt/cache.h"
 
-#include <psycles/luisa/cycles_noise.h>
-#include <psycles/luisa/cycles_ray_differential.h>
-#include <psycles/luisa/cycles_sampler.h>
-#include <psycles/luisa/cycles_transform.h>
+#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/render/transport/ray_differential.h>
+#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/math/transform.h>
 #include <psycles/sampling/tabulated_sobol.h>
 
 #include <algorithm>

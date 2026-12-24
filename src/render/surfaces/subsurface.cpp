@@ -5,7 +5,7 @@
 #include "simple_closure.h"
 #include "scattering.h"
 
-#include <psycles/luisa/cycles_closure.h>
+#include <psycles/render/shaders/closures/closure.h>
 
 namespace psycles::luisa_backend::cycles_svm::detail {
 using namespace luisa::compute;

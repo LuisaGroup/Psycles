@@ -1,4 +1,4 @@
-#include <psycles/luisa/cycles_magic.h>
+#include <psycles/render/shaders/nodes/magic.h>
 
 #include <luisa/dsl/func.h>
 #include <luisa/dsl/sugar.h>

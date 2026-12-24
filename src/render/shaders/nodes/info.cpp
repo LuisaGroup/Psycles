@@ -4,8 +4,8 @@
 
 #include "../context/evaluation.h"
 
-#include <psycles/luisa/cycles_noise.h>
-#include <psycles/luisa/cycles_sample_mapping.h>
+#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/render/samplers/sample_mapping.h>
 
 #include <luisa/dsl/sugar.h>
 

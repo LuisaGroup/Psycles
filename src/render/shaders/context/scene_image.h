@@ -1,9 +1,9 @@
 #pragma once
 
-#include <psycles/compiler/cycles_svm_compiler.h>
-#include <psycles/compiler/cycles_svm_geometry_scene.h>
-#include <psycles/compiler/cycles_svm_object_scene.h>
-#include <psycles/contract/scene.h>
+#include <psycles/compiler/svm/compiler.h>
+#include <psycles/compiler/svm/geometry_scene.h>
+#include <psycles/compiler/svm/object_scene.h>
+#include <psycles/scene/scene.h>
 
 #include <cstddef>
 #include <cstdint>

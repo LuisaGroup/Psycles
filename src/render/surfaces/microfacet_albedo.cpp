@@ -3,7 +3,7 @@
 #include "surface_fresnel.h"
 #include "thin_film_fresnel.h"
 
-#include <psycles/luisa/cycles_bsdf_tables.h>
+#include <psycles/render/surfaces/bsdf_tables.h>
 
 #include <luisa/dsl/sugar.h>
 

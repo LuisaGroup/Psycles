@@ -8,8 +8,8 @@
 #include "emission.h"
 #include "kernel_globals.h"
 
-#include <psycles/luisa/background_sampling.h>
-#include <psycles/luisa/cycles_svm_translator.h>
+#include <psycles/render/lights/background_sampling.h>
+#include <psycles/compiler/lowering/translator.h>
 
 namespace psycles::luisa_backend::detail {
 namespace svm = cycles_svm;

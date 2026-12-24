@@ -6,7 +6,7 @@
 #include "kernel_globals.h"
 #include "evaluation.h"
 
-#include <psycles/luisa/cycles_svm_translator.h>
+#include <psycles/compiler/lowering/translator.h>
 
 #include <algorithm>
 

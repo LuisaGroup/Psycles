@@ -2,7 +2,7 @@
 
 #include "../../schedule/session_internal.h"
 
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/render/shaders/context/shader.h>
 
 namespace psycles::luisa_backend::detail {
 

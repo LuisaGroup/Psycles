@@ -2,8 +2,8 @@
 
 #include <cstdint>
 
-#include <psycles/contract/cycles_abi.h>
-#include <psycles/contract/scene.h>
+#include <psycles/scene/abi.h>
+#include <psycles/scene/scene.h>
 
 namespace psycles::luisa_backend::detail::cycles_shader_identity {
 

@@ -4,9 +4,9 @@
 
 #include "../context/evaluation.h"
 
-#include <psycles/luisa/cycles_checker.h>
-#include <psycles/luisa/cycles_magic.h>
-#include <psycles/luisa/cycles_wave.h>
+#include <psycles/render/shaders/nodes/checker.h>
+#include <psycles/render/shaders/nodes/magic.h>
+#include <psycles/render/shaders/nodes/wave.h>
 
 #include <luisa/dsl/sugar.h>
 

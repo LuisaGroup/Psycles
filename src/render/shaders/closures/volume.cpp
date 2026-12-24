@@ -6,12 +6,12 @@
 #include "../../surfaces/microfacet.h"
 #include "../../surfaces/scattering_ops.h"
 
-#include <psycles/compiler/cycles_svm_volume_emission.h>
+#include <psycles/compiler/svm/volume_emission.h>
 #include <psycles/sampling/thermal_spectrum.h>
 
-#include <psycles/luisa/cycles_color_nodes.h>
-#include <psycles/luisa/cycles_spectrum.h>
-#include <psycles/luisa/cycles_volume_phase.h>
+#include <psycles/render/shaders/nodes/color_nodes.h>
+#include <psycles/render/spectra/spectral_tables.h>
+#include <psycles/render/volumes/volume_phase.h>
 
 #include <cstddef>
 

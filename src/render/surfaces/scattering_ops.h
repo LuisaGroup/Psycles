@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include <psycles/luisa/microfacet_math.h>
+#include <psycles/render/surfaces/microfacet_math.h>
 
 namespace psycles::luisa_backend::cycles_svm::detail {
 

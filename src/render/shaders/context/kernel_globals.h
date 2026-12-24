@@ -3,9 +3,9 @@
 #include "../../transport/surface/surfaces.h"
 #include "../../schedule/memory/ooc/instance_partition_cache.h"
 
-#include <psycles/compiler/cycles_svm_compiler.h>
-#include <psycles/luisa/cycles_svm.h>
-#include <psycles/luisa/cycles_svm_translator.h>
+#include <psycles/compiler/svm/compiler.h>
+#include <psycles/render/shaders/context/shader.h>
+#include <psycles/compiler/lowering/translator.h>
 
 #include <cstdint>
 #include <memory>

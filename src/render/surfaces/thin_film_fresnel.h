@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/luisa/cycles_bsdf_tables.h>
+#include <psycles/render/surfaces/bsdf_tables.h>
 
 #include <luisa/dsl/syntax.h>
 

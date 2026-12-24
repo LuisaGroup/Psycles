@@ -4,7 +4,7 @@
 
 #include "../context/evaluation.h"
 
-#include <psycles/luisa/cycles_noise.h>
+#include <psycles/render/shaders/nodes/noise.h>
 
 #include <type_traits>
 #include <map>

@@ -8,8 +8,8 @@
 #include "../../schedule/memory/vt/cache.h"
 #include "shader_data.h"
 
-#include <psycles/luisa/cycles_noise.h>
-#include <psycles/luisa/cycles_svm_translator.h>
+#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/compiler/lowering/translator.h>
 
 #include <algorithm>
 #include <utility>

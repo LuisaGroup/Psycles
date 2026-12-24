@@ -1,6 +1,6 @@
-#include <psycles/luisa/cycles_wave.h>
+#include <psycles/render/shaders/nodes/wave.h>
 
-#include <psycles/luisa/cycles_noise.h>
+#include <psycles/render/shaders/nodes/noise.h>
 
 #include <luisa/dsl/func.h>
 

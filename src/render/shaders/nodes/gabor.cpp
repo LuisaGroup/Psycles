@@ -1,8 +1,8 @@
-#include <psycles/luisa/cycles_gabor.h>
+#include <psycles/render/shaders/nodes/gabor.h>
 
-#include <psycles/compiler/cycles_svm_types.h>
-#include <psycles/luisa/cycles_fast_math.h>
-#include <psycles/luisa/cycles_noise.h>
+#include <psycles/compiler/svm/types.h>
+#include <psycles/render/math/fast_math.h>
+#include <psycles/render/shaders/nodes/noise.h>
 
 #include <luisa/dsl/func.h>
 #include <luisa/dsl/sugar.h>

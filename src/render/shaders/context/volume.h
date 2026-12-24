@@ -2,14 +2,14 @@
 
 #include "../../schedule/session_internal.h"
 
-#include <psycles/luisa/cycles_svm.h>
-#include <psycles/luisa/spectrum.h>
+#include <psycles/render/shaders/context/shader.h>
+#include <psycles/render/spectra/spectrum.h>
 
 #include <optional>
-#include <psycles/luisa/volume_phase_set.h>
-#include <psycles/luisa/volume_stack.h>
-#include <psycles/luisa/volume_shader.h>
-#include <psycles/luisa/volume_majorant_prepass.h>
+#include <psycles/render/volumes/volume_phase_set.h>
+#include <psycles/render/volumes/volume_stack.h>
+#include <psycles/render/volumes/volume_shader.h>
+#include <psycles/render/volumes/volume_majorant_prepass.h>
 
 namespace psycles::luisa_backend::detail {
 

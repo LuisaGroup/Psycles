@@ -1,4 +1,4 @@
-#include <psycles/luisa/cycles_bsdf_tables.h>
+#include <psycles/render/surfaces/bsdf_tables.h>
 
 namespace psycles::luisa_backend::detail {
 

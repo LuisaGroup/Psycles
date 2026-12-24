@@ -7,7 +7,7 @@
 
 #include "../context/evaluation.h"
 
-#include <psycles/luisa/cycles_color_nodes.h>
+#include <psycles/render/shaders/nodes/color_nodes.h>
 
 #include <luisa/dsl/sugar.h>
 
