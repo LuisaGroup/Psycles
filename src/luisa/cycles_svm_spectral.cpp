@@ -5,7 +5,7 @@
  *
  * Adapted code from Open Shading Language. */
 
-#include "cycles_svm_internal.h"
+#include "../render/shaders/context/evaluation.h"
 
 #include <psycles/luisa/cycles_color_nodes.h>
 

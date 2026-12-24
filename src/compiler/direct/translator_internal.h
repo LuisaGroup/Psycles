@@ -2,7 +2,7 @@
 
 #include <psycles/luisa/cycles_svm_translator.h>
 
-#include "../../luisa/cycles_svm_internal.h"
+#include "../../render/shaders/context/evaluation.h"
 
 #include <array>
 #include <cstddef>

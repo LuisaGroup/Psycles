@@ -1,4 +1,4 @@
-#include "cycles_svm_internal.h"
+#include "../src/render/shaders/context/evaluation.h"
 #include "cycles_svm_voronoi_octave_test_data.h"
 #include <luisa/luisa-compute.h>
 

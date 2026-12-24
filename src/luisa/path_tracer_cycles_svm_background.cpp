@@ -4,7 +4,7 @@
 #include "path_tracer_cycles_svm_background.h"
 #include "detail/svm_compilation_policy.h"
 
-#include "cycles_svm_internal.h"
+#include "../render/shaders/context/evaluation.h"
 #include "path_tracer_cycles_svm_emission.h"
 #include "path_tracer_cycles_svm_kernel_globals.h"
 

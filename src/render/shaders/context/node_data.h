@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <type_traits>
 
-#include "cycles_svm_internal.h"
+#include "evaluation.h"
 
 namespace psycles::luisa_backend::cycles_svm::detail {
 

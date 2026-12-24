@@ -9,7 +9,7 @@
 
 #include "cycles_texture_sampling.h"
 #include "path_tracer_image_decode.h"
-#include "cycles_shader_identity.h"
+#include "../render/shaders/context/shader_identity.h"
 #include "path_tracer_internal.h"
 #include "virtual_texture_cache_bc.h"
 

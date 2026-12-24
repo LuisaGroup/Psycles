@@ -1,7 +1,7 @@
 #include "compile.h"
 
 #include "../../../luisa/cycles_svm_bsdf.h"
-#include "../../../luisa/cycles_svm_internal.h"
+#include "../../../render/shaders/context/evaluation.h"
 #include "../../../luisa/cycles_svm_microfacet.h"
 #include "../../../luisa/cycles_svm_microfacet_fresnel.h"
 #include "../../../luisa/cycles_svm_sheen.h"

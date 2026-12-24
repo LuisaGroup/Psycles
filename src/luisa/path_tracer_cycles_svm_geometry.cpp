@@ -3,7 +3,7 @@
 #include "path_tracer_internal.h"
 #include "path_tracer_scene_geometry.h"
 
-#include "cycles_shader_identity.h"
+#include "../render/shaders/context/shader_identity.h"
 #include "detail/curve_bezier_controls.h"
 #include "path_tracer_generated_coordinates.h"
 #include "virtual_texture_cache.h"

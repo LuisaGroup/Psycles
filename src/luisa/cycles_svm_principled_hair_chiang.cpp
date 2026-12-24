@@ -4,7 +4,7 @@
 
 #include "cycles_svm_principled_hair_chiang.h"
 
-#include "cycles_svm_internal.h"
+#include "../render/shaders/context/evaluation.h"
 #include "cycles_svm_principled_hair_math.h"
 #include "../render/surfaces/surface_fresnel.h"
 

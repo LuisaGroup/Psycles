@@ -51,7 +51,7 @@ set(PSYCLES_DEVICE_SVM_SOURCES
     src/luisa/cycles_svm_surface_shader.cpp
     src/luisa/cycles_svm_surface_integrator.cpp
     src/luisa/cycles_svm_subsurface.cpp
-    src/luisa/cycles_svm_dual_math.cpp
+    src/render/shaders/context/dual_math.cpp
     src/luisa/cycles_svm_bump.cpp
     src/luisa/cycles_svm_bssrdf.cpp
     src/luisa/cycles_svm_hair.cpp
@@ -59,7 +59,7 @@ set(PSYCLES_DEVICE_SVM_SOURCES
     src/luisa/cycles_svm_closure_dispatch.cpp
     src/luisa/cycles_svm_closure.cpp
     src/luisa/cycles_svm_volume.cpp
-    src/luisa/cycles_svm_volume_state.cpp
+    src/render/shaders/context/volume_state.cpp
     src/luisa/cycles_svm_microfacet.cpp
     src/luisa/cycles_svm_microfacet_fresnel.cpp
     src/luisa/cycles_svm_microfacet_scattering.cpp
@@ -97,7 +97,7 @@ set(PSYCLES_DEVICE_SVM_SOURCES
     src/luisa/cycles_svm_ramp.cpp
     src/luisa/cycles_svm_spectral.cpp
     src/luisa/cycles_svm_volume_attribute.cpp
-    src/luisa/cycles_svm_stack.cpp
+    src/render/shaders/context/stack.cpp
     src/luisa/cycles_svm_transform.cpp
     src/luisa/cycles_svm_texture_coordinate.cpp
     src/luisa/cycles_svm_triangle.cpp

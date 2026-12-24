@@ -5,7 +5,7 @@
 
 #include "../render/world/geometry/curve_intersection.h"
 #include "path_kernel_curve_primitive.h"
-#include "cycles_svm_internal.h"
+#include "../render/shaders/context/evaluation.h"
 
 #include <psycles/luisa/cycles_transform.h>
 

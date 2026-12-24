@@ -2,7 +2,7 @@
 #include <psycles/luisa/cycles_checker.h>
 #include <psycles/luisa/cycles_svm.h>
 
-#include "cycles_svm_internal.h"
+#include "../src/render/shaders/context/evaluation.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <algorithm>

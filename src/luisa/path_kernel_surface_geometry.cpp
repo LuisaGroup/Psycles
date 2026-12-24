@@ -2,7 +2,7 @@
 #include "path_kernel_builder.h"
 #include "../render/sensors/footprint.h"
 #include "path_kernel_surface_primitive.h"
-#include "cycles_svm_internal.h"
+#include "../render/shaders/context/evaluation.h"
 
 #include <psycles/luisa/cycles_transform.h>
 

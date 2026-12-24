@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../src/render/world/geometry/curve_ribbon_component.h"
-#include "cycles_shader_identity.h"
+#include "../src/render/shaders/context/shader_identity.h"
 #include "detail/triangle_self_aliases.h"
 #include "detail/triangle_self_map.h"
 #include "path_kernel_curve_geometry.h"

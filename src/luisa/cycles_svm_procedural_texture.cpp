@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "cycles_svm_internal.h"
+#include "../render/shaders/context/evaluation.h"
 
 #include <psycles/luisa/cycles_checker.h>
 #include <psycles/luisa/cycles_magic.h>

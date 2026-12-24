@@ -5,7 +5,7 @@
 #include "cycles_svm_bssrdf.h"
 #include "cycles_svm_closure_layout.h"
 #include "cycles_svm_hair.h"
-#include "cycles_svm_internal.h"
+#include "../render/shaders/context/evaluation.h"
 #include "cycles_svm_microfacet.h"
 #include "cycles_svm_measured.h"
 #include "cycles_svm_scattering.h"

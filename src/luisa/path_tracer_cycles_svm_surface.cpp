@@ -4,7 +4,7 @@
 #include "path_tracer_cycles_svm_kernel_globals.h"
 #include "path_kernel_caustics_manifold.h"
 #include "cycles_svm_bsdf.h"
-#include "cycles_svm_internal.h"
+#include "../render/shaders/context/evaluation.h"
 #include "cycles_svm_surface_shader.h"
 #include "cycles_svm_subsurface.h"
 

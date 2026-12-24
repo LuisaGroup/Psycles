@@ -2,7 +2,7 @@
 #include "../detail/indexed_quads.h"
 
 #include "scene_caustics_upload.h"
-#include "../cycles_shader_identity.h"
+#include "../../render/shaders/context/shader_identity.h"
 #include "../ooc_accel_cache.h"
 #include "../ooc_instance_partition_cache.h"
 #include "../path_tracer_light_sampling_scene.h"

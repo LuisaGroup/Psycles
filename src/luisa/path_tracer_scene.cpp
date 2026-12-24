@@ -5,7 +5,7 @@
 #include "scene/scene_lights_upload.h"
 #include "scene/scene_upload_internal.h"
 
-#include "cycles_shader_identity.h"
+#include "../render/shaders/context/shader_identity.h"
 #include "detail/geometry_residency_plan.h"
 #include "detail/optional_light_passes.h"
 #include "detail/film_sampling.h"

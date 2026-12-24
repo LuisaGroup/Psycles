@@ -1,7 +1,7 @@
 #pragma once
 
 #include "caustics_solver.h"
-#include "../cycles_svm_internal.h"
+#include "../../render/shaders/context/evaluation.h"
 #include "../path_tracer_cycles_svm_kernel_globals.h"
 
 #include <psycles/luisa/cycles_closure.h>

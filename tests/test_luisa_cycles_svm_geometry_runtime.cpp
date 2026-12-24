@@ -1,4 +1,4 @@
-#include "cycles_shader_identity.h"
+#include "../src/render/shaders/context/shader_identity.h"
 #include "detail/indexed_quad_traversal.h"
 #include "detail/geometry_residency_plan.h"
 #include "path_tracer_cycles_svm_scene.h"

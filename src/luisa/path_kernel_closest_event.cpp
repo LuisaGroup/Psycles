@@ -2,7 +2,7 @@
 #include "../render/lights/cylinder_light.h"
 #include "path_kernel_builder.h"
 #include <psycles/luisa/device_execution.h>
-#include "cycles_shader_identity.h"
+#include "../render/shaders/context/shader_identity.h"
 #include "path_kernel_curve_primitive.h"
 #include "path_kernel_triangle_primitive.h"
 #include "scene/path_tracer_scene_upload.h"

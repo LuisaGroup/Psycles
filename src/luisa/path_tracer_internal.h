@@ -13,7 +13,7 @@
 #include <psycles/luisa/volume_majorant_hierarchy.h>
 
 #include "path_kernel_executor.h"
-#include "cycles_svm_scene_image.h"
+#include "../render/shaders/context/scene_image.h"
 #include "detail/udim_image.h"
 #include "detail/geometry_residency_plan.h"
 #include "detail/vram_residency_planner.h"

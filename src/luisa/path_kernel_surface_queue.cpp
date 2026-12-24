@@ -1,7 +1,7 @@
 #include "detail/indexed_quad_access.h"
 #include "path_kernel_surface_queue.h"
 
-#include "cycles_shader_identity.h"
+#include "../render/shaders/context/shader_identity.h"
 #include "cycles_surface_sort.h"
 #include "path_kernel_primitive_material.h"
 #include "warp_append_task_queue.h"

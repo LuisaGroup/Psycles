@@ -1,6 +1,6 @@
 #include "scene_caustics_upload.h"
 
-#include "../cycles_shader_identity.h"
+#include "../../render/shaders/context/shader_identity.h"
 #include "path_tracer_scene_upload.h"
 
 #include <algorithm>

@@ -6,7 +6,7 @@
 
 #include "cycles_svm_image_sampling.h"
 #include "detail/udim_lookup.h"
-#include "cycles_svm_internal.h"
+#include "../render/shaders/context/evaluation.h"
 #include "virtual_texture_cache.h"
 
 #include <psycles/luisa/cycles_noise.h>

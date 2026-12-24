@@ -1,8 +1,8 @@
 #include "path_tracer_volume_majorant_scene.h"
 #include "../render/volumes/volume_density_bounds.h"
 
-#include "cycles_shader_identity.h"
-#include "cycles_svm_internal.h"
+#include "../render/shaders/context/shader_identity.h"
+#include "../render/shaders/context/evaluation.h"
 #include "detail/svm_compilation_policy.h"
 #include "path_tracer_cycles_svm_kernel_globals.h"
 #include "path_tracer_cycles_svm_volume.h"

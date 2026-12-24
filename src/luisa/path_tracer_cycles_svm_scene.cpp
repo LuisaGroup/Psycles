@@ -1,6 +1,6 @@
 #include "path_tracer_cycles_svm_scene.h"
 
-#include "cycles_svm_scene_image.h"
+#include "../render/shaders/context/scene_image.h"
 #include "detail/attribute_packing.h"
 #include "detail/geometry_residency_plan.h"
 #include "detail/persistent_mesh_budget.h"

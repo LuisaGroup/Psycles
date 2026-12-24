@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../luisa/cycles_shader_identity.h"
+#include "../shaders/context/shader_identity.h"
 
 #include <psycles/luisa/cycles_path_state.h>
 

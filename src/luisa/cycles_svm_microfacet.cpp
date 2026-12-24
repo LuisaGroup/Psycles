@@ -4,7 +4,7 @@
 
 #include "cycles_svm_microfacet.h"
 #include "cycles_svm_scattering.h"
-#include "cycles_svm_node_data.h"
+#include "../render/shaders/context/node_data.h"
 
 #include "cycles_svm_microfacet_fresnel.h"
 #include "cycles_svm_simple_closure.h"

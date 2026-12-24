@@ -1,5 +1,5 @@
 #include "cycles_svm_volume_scene_fixture.h"
-#include "cycles_shader_identity.h"
+#include "../src/render/shaders/context/shader_identity.h"
 #include "path_kernel_heterogeneous_volume.h"
 #include "path_kernel_volume_majorant_provider.h"
 #include "path_tracer_generated_coordinates.h"

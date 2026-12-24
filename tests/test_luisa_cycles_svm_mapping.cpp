@@ -1,7 +1,7 @@
 #include <psycles/luisa/cycles_svm.h>
 #include <psycles/compiler/cycles_svm_bytecode.h>
 
-#include "cycles_svm_internal.h"
+#include "../src/render/shaders/context/evaluation.h"
 
 #include <array>
 #include <bit>

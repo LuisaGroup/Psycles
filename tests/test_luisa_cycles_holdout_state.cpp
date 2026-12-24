@@ -1,5 +1,5 @@
 #include "cycles_holdout_state_fixture.h"
-#include "cycles_svm_internal.h"
+#include "../src/render/shaders/context/evaluation.h"
 #include "cycles_svm_surface_shader.h"
 
 #include <luisa/luisa-compute.h>

@@ -1,4 +1,4 @@
-#include "../src/luisa/cycles_shader_identity.h"
+#include "../src/render/shaders/context/shader_identity.h"
 #include "../src/luisa/path_tracer_displacement_plan.h"
 #include "../src/luisa/path_tracer_scene_geometry.h"
 

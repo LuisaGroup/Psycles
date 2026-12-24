@@ -1,7 +1,7 @@
 #include "detail/indexed_quad_access.h"
 #include "path_kernel_triangle_primitive.h"
 
-#include "cycles_shader_identity.h"
+#include "../render/shaders/context/shader_identity.h"
 #include "path_kernel_primitive_material.h"
 
 #include <utility>

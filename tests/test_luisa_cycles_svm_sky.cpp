@@ -3,8 +3,8 @@
 #include <psycles/luisa/cycles_svm.h>
 
 #include "cycles_svm_image_sampling.h"
-#include "cycles_svm_internal.h"
-#include "cycles_svm_scene_image.h"
+#include "../src/render/shaders/context/evaluation.h"
+#include "../src/render/shaders/context/scene_image.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "psycles_kernel_bench_support.h"
 

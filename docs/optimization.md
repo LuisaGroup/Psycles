@@ -21,7 +21,7 @@ Psycles lowers every Cycles shader domain — **surface, background, light emiss
    - `DirectJitTranslator` specializes each distinct shader group directly into structured Luisa DSL control flow rather than running a dynamic bytecode PC loop at runtime (`src/compiler/direct/translator.cpp`).
    - Domains/buckets within the configured shader/weight budgets compile through `DirectJitTranslator`, while larger unpartitioned tables fall back to `BytecodeVmTranslator`.
 2. **Virtual SSA Stack Slots (`Stack::direct_jit`):**
-   - DirectJit replaces `Local<float>` arrays with per-case virtual SSA scalar slots and lazy mutable variables (`src/luisa/cycles_svm_stack.cpp`) only inside conditional scopes, eliminating function-wide stack `alloca`s and cross-shader PHI merges.
+   - DirectJit replaces `Local<float>` arrays with per-case virtual SSA scalar slots and lazy mutable variables (`src/render/shaders/context/stack.cpp`) only inside conditional scopes, eliminating function-wide stack `alloca`s and cross-shader PHI merges.
 3. **Host-Side Plugin Polymorphism (Zero Device Virtual Dispatch):**
    - `SpectrumPlugin`, `SamplerPlugin`, `IntegratorPlugin`, and `Caustics` dispatch strictly on the host during Luisa DSL AST recording.
    - `SampledSpectrum` (`include/psycles/render/spectra/spectrum.h`) uses chunked vector registers (`Float` for `one`, `Float3` for `srgb`/`xyz3`, `Float4` for `hero_4`, `std::array<Float4, 2>` for `hero_8`) rather than GPU `Local<float>`.

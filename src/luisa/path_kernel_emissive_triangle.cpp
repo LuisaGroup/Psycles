@@ -1,5 +1,5 @@
 #include "path_kernel_emissive_triangle.h"
-#include "cycles_shader_identity.h"
+#include "../render/shaders/context/shader_identity.h"
 #include "path_tracer_cycles_svm_emission.h"
 
 #include <psycles/luisa/cycles_path_state.h>

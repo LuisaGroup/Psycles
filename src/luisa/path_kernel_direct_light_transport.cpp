@@ -1,6 +1,6 @@
 #include "path_kernel_builder.h"
 
-#include "cycles_shader_identity.h"
+#include "../render/shaders/context/shader_identity.h"
 #include "path_kernel_direct_light_task.h"
 #include "path_kernel_direct_light_trace.h"
 #include "film/path_kernel_film_accumulator.h"

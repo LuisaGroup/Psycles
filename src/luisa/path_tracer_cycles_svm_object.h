@@ -1,6 +1,6 @@
 #pragma once
 
-#include "cycles_svm_scene_image.h"
+#include "../render/shaders/context/scene_image.h"
 
 #include <map>
 #include <span>

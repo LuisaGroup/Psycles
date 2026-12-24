@@ -5,7 +5,7 @@
 #include <psycles/luisa/cycles_volume_phase.h>
 #include <psycles/luisa/cycles_svm.h>
 
-#include "../../luisa/cycles_svm_internal.h"
+#include "../shaders/context/evaluation.h"
 
 #include <luisa/dsl/sugar.h>
 

@@ -1,4 +1,4 @@
-#include "cycles_svm_scene_image.h"
+#include "../src/render/shaders/context/scene_image.h"
 #include "cycles_texture_sampling.h"
 #include "path_tracer_image_decode.h"
 #include "path_tracer_internal.h"

@@ -1,7 +1,7 @@
 #include "path_tracer_scene_upload.h"
 
 #include "../../render/lights/cylinder_light_geometry.h"
-#include "../cycles_shader_identity.h"
+#include "../../render/shaders/context/shader_identity.h"
 #include "../detail/geometry_residency_plan.h"
 #include "../detail/vram_residency_planner.h"
 #include "../ooc_accel_cache.h"

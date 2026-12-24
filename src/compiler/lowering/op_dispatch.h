@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../luisa/cycles_svm_internal.h"
+#include "../../render/shaders/context/evaluation.h"
 
 #include <cstdint>
 

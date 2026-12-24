@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause */
 
-#include "cycles_svm_internal.h"
+#include "../render/shaders/context/evaluation.h"
 
 #include <luisa/dsl/sugar.h>
 
