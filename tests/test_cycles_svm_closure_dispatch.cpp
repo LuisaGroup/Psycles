@@ -17,7 +17,7 @@ using namespace psycles::compiler::cycles_svm;
 namespace svm = psycles::luisa_backend::cycles_svm;
 using Groups = std::vector<std::vector<std::uint32_t>>;
 
-Groups original_groups(std::uint32_t features) {
+Groups expected_groups(std::uint32_t features) {
   Groups result{
       {CLOSURE_BSDF_PRINCIPLED_ID},
       {CLOSURE_BSDF_DIFFUSE_ID},
@@ -34,6 +34,14 @@ Groups original_groups(std::uint32_t features) {
        CLOSURE_BSDF_MICROFACET_MULTI_GGX_GLASS_ID},
       {CLOSURE_BSDF_ASHIKHMIN_VELVET_ID},
       {CLOSURE_BSDF_SHEEN_ID},
+      {CLOSURE_BSDF_SCATTERING_DIELECTRIC_ID,
+       CLOSURE_BSDF_SCATTERING_THIN_DIELECTRIC_ID,
+       CLOSURE_BSDF_SCATTERING_CONDUCTOR_ID,
+       CLOSURE_BSDF_SCATTERING_COATED_DIFFUSE_ID,
+       CLOSURE_BSDF_SCATTERING_COATED_CONDUCTOR_ID,
+       CLOSURE_BSDF_SCATTERING_FIBER_ID, CLOSURE_BSDF_SCATTERING_SUBSURFACE_ID,
+       CLOSURE_BSDF_SCATTERING_DIFFUSE_TRANSMISSION_ID},
+      {CLOSURE_BSDF_MEASURED_ID},
       {CLOSURE_BSDF_GLOSSY_TOON_ID, CLOSURE_BSDF_DIFFUSE_TOON_ID}};
   if ((features & svm::kernel_feature_hair) != 0u) {
     if ((features & svm::kernel_feature_node_principled_hair) != 0u) {
@@ -137,7 +145,7 @@ bool check(ShaderType domain, std::uint32_t features, std::uint32_t node_mask) {
     output.write(
         0u, make_uint4(offset, sd.flag, pool.count(), supported.cast<uint>()));
   };
-  const auto groups = original_groups(features);
+  const auto groups = expected_groups(features);
   auto found = 0u;
   traverse_expressions<false>(
       kernel.function()->body(), [](auto) {},

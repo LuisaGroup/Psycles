@@ -918,8 +918,12 @@ attribute_node_types(bool use_bump) {
             }
             UInt offset = index * 3u;
             device_svm::detail::Cursor cursor{words, offset};
+            const auto identity = make_float4x4(1.0f);
+            const device_svm::TransformState transforms{
+                identity, identity, identity, identity};
             device_svm::detail::node_attr_derivative(
-                cursor, stack, kernel_globals, shader_data);
+                cursor, stack, kernel_globals, shader_data, transforms,
+                /*object_motion_enabled=*/false);
             output.write(
                 index * 3u,
                 make_float4(device_svm::detail::stack_load_float3(

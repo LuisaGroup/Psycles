@@ -748,8 +748,10 @@ if(PSYCLES_ENABLE_LUISA)
             target_compile_options(psycles_capi PRIVATE
                 -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
         endif()
+        set(_capi_test_backends)
         foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
             if(TARGET luisa-compute-backend-${_backend})
+                list(APPEND _capi_test_backends ${_backend})
                 add_dependencies(
                     psycles_capi
                     luisa-compute-backend-${_backend})
@@ -919,15 +921,14 @@ if(PSYCLES_ENABLE_LUISA)
                 add_test(NAME psycles.capi COMMAND psycles_capi_tests)
 
                 find_package(Python3 COMPONENTS Interpreter QUIET)
-                if(Python3_Interpreter_FOUND)
+                if(Python3_Interpreter_FOUND AND _capi_test_backends)
                     add_test(
                         NAME psycles.python_direct_material_builder
                         COMMAND
                             "${Python3_EXECUTABLE}"
                             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_python_direct_material_builder.py"
                             "$<TARGET_FILE_DIR:psycles_capi>"
-                            fallback
-                            dx)
+                            ${_capi_test_backends})
                 endif()
             endif()
 

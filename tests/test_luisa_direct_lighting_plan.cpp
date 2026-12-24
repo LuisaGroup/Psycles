@@ -329,20 +329,26 @@ int main(int argc, char **argv) {
     // ShadowIntersectionBatchCall is a transition-local value and must not be
     // reintroduced into this aggregate: a fused auxiliary consumer never
     // reads it, and a split coroutine needs it on exactly one edge.
-    // The Cycles volume-boundary counter uses the former four-byte tail
-    // padding. It is persistent shadow state, unlike the intersection array.
+    // Deferred shadow MIS must survive a medium crossing. The packed
+    // diffuse/glossy and transparent/portal depth pairs keep the ABI at
+    // 224 bytes including the MIS weight and volume boundary counter.
     static_assert(offsetof(DirectLightTaskCall, volume_bounds_bounce) == 220u);
     const auto *task_type = luisa::compute::Type::of<DirectLightTaskCall>();
     const auto task_members = task_type->members();
+    static_assert(sizeof(DirectLightTaskCall::diffuse_depth) == 2u);
+    static_assert(sizeof(DirectLightTaskCall::glossy_depth) == 2u);
     static_assert(sizeof(DirectLightTaskCall::transparent_depth) == 2u);
     static_assert(sizeof(DirectLightTaskCall::portal_depth) == 2u);
-    if (task_type->size() != 224u || task_members.size() != 33u ||
-        task_members.back() != Type::of<luisa::uint>() ||
+    const std::array tail{
+        Type::of<float>(), Type::of<std::uint16_t>(), Type::of<std::uint16_t>(),
+        Type::of<std::uint16_t>(), Type::of<std::uint16_t>(),
+        Type::of<luisa::uint>(), Type::of<luisa::uint>()};
+    if (task_type->size() != 224u || task_members.size() != 34u ||
+        !std::equal(tail.begin(), tail.end(), task_members.end() - tail.size()) ||
         std::any_of(task_members.begin(), task_members.end(), [](const Type *t) {
           return t->is_array() || t->is_structure();
         })) {
-      std::cerr << "Direct-light queue payload retained transition-local "
-                   "shadow state on "
+      std::cerr << "Direct-light shadow payload ABI or lifetime mismatch on "
                 << backend << '\n';
       return EXIT_FAILURE;
     }
@@ -354,9 +360,15 @@ int main(int argc, char **argv) {
         const auto runtime_tasks =
             make_runtime_direct_light_task_storage(*tasks, capacity);
         runtime_tasks.pixel.write(x, x + 37u);
+        runtime_tasks.shadow_mis_weight.write(x, cast<float>(x + 1u) / 32.0f);
+        runtime_tasks.diffuse_depth.write(x, cast<std::uint16_t>(x + 2u));
+        runtime_tasks.glossy_depth.write(x, cast<std::uint16_t>(x + 3u));
         runtime_tasks.volume_bounds_bounce.write(x, x + 11u);
         runtime_tasks.portal_depth.write(x, cast<std::uint16_t>(x + 5u));
         values.write(x, runtime_tasks.pixel.read(x) +
+                            cast<unsigned>(runtime_tasks.shadow_mis_weight.read(x) * 32.0f) +
+                            runtime_tasks.diffuse_depth.read(x).template cast<unsigned>() +
+                            runtime_tasks.glossy_depth.read(x).template cast<unsigned>() +
                             runtime_tasks.volume_bounds_bounce.read(x) +
                             runtime_tasks.portal_depth.read(x).template cast<unsigned>());
       }};
@@ -381,14 +393,14 @@ int main(int argc, char **argv) {
            << large_values.copy_to(luisa::span{large_actual})
            << synchronize();
     for (auto index = std::size_t{0u}; index < small_actual.size(); ++index) {
-      if (small_actual[index] != 3u * index + 53u) {
+      if (small_actual[index] != 6u * index + 59u) {
         std::cerr << "Small direct-light runtime SoA failed at " << index
                   << " on " << backend << '\n';
         return EXIT_FAILURE;
       }
     }
     for (auto index = std::size_t{0u}; index < large_actual.size(); ++index) {
-      if (large_actual[index] != 3u * index + 53u) {
+      if (large_actual[index] != 6u * index + 59u) {
         std::cerr << "Large direct-light runtime SoA failed at " << index
                   << " on " << backend << '\n';
         return EXIT_FAILURE;

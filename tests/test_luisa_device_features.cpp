@@ -893,7 +893,18 @@ void test_live_device(luisa::compute::Device &device,
     expect(features.locality_domains == 0u &&
                features.max_oversized_shared_memory_per_block == 0u,
            "non-CUDA live: CUDA device attributes must be 0");
-    expect(features.is_gpu, "non-CUDA live: GPU execution policy");
+    using Info = luisa::compute::DeviceExecutionInfo;
+    const auto info = device.query<Info>();
+    expect(info && info->model != Info::Model::UNKNOWN,
+           "non-CUDA live: missing device execution model");
+    const bool gpu = info->model == Info::Model::GPU;
+    const bool vector_cpu = info->model == Info::Model::VECTOR_CPU;
+    for (const auto *live : {&features, &forced}) {
+      expect(live->is_gpu == gpu && live->is_cpu == !gpu &&
+                 live->is_vector_cpu == vector_cpu &&
+                 live->warp_size == device.compute_warp_size(),
+             "non-CUDA live: execution policy disagrees with the device");
+    }
     expect_all_cuda_bits_false(features, "non-CUDA live");
     expect_all_cuda_bits_false(forced, "non-CUDA live overrides=On");
     expect(!features.has_cuda_graph_ext,
