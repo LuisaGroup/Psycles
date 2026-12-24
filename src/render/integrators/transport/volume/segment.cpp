@@ -7,7 +7,7 @@
 #include "direct_light.h"
 #include "../../../shaders/context/volume.h"
 
-#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/platform/lookup3.h>
 
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/samplers/address.h>
@@ -320,7 +320,7 @@ class PathVolumeSegmentStageImpl final
         const PathCyclesSvmVolumeShader volume_shader{
             _scene, parameters, ray->origin(), ray->direction(), segment_start,
             0.5f, stack.entry(0u).object, volume_state,
-            cycles_noise::hash_uint3(
+            lookup3::hash(
                 sample.rng_hash ^ 0x15b4f88du, cycles_rng_offset, sample.sample_index),
             false, false, sample.is_spectral() ? &sample.spectrum() : nullptr,
             sample.sampled_wavelengths(), _scratch.closures};

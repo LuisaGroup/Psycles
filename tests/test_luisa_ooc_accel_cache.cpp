@@ -9,6 +9,7 @@
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
 #include <psycles/platform/device_execution.h>
+#include <psycles/platform/lookup3.h>
 #include <psycles/render/schedule/renderer.h>
 
 #include "../src/render/schedule/memory/ooc/partition_heat.h"
@@ -49,6 +50,38 @@ void require(bool cond, std::string_view msg) {
   if (!cond) {
     throw std::runtime_error{std::string{msg}};
   }
+}
+
+void test_partition_random(Device &device) {
+  // The placement id seeds word c instead of a. ID 0 alone would hide a
+  // regression. Pin the old mapping independently of the shared implementation.
+  constexpr std::array ids{0u, 1u, 17u, 0xfffffffeu};
+  constexpr std::array expected{0x9519dc65u, 0xff7ae191u, 0x39d4a56eu, 0x41862be0u};
+  Kernel1D probe = [](BufferUInt out, UInt index, UInt id) noexcept {
+    out.write(index, as<unsigned>(b::detail::partition_object_random(id)));
+    $if(index == 1u) {
+      out.write(4u, b::lookup3::hash(id));
+      out.write(5u, b::lookup3::hash(id, 0x80000001u));
+      out.write(6u, b::lookup3::hash(id, 0x80000001u, 17u));
+      out.write(7u, b::lookup3::hash(id, 0x80000001u, 17u, 0xfffffffeu));
+    };
+  };
+  auto shader = device.compile(probe);
+  std::array<unsigned, 8u> result{};
+  auto buffer = device.create_buffer<unsigned>(result.size());
+  auto stream = device.create_stream();
+  for (unsigned i = 0u; i < ids.size(); ++i) {
+    stream << shader(buffer, i, ids[i]).dispatch(1u);
+  }
+  stream << buffer.copy_to(luisa::span{result}) << synchronize();
+  for (unsigned i = 0u; i < ids.size(); ++i) {
+    const auto value = static_cast<float>(expected[i]) * 0x1p-32f;
+    require(result[i] == std::bit_cast<unsigned>(value),
+            "Object Random changed for a partitioned placement");
+  }
+  require(result[4] == 0x4ad7c6a0u && result[5] == 0x4dba657fu &&
+              result[6] == 0x4536fa51u && result[7] == 0x01beb77eu,
+          "Device noise or path seed mapping changed");
 }
 
 void test_device_queries() {
@@ -1103,6 +1136,7 @@ int main(int argc, char **argv) {
         (backend_name == "fallback" || backend_name == "simd");
     Context context{argv[0]};
     Device device = context.create_device(backend_name);
+    test_partition_random(device);
     const auto execution = b::detail::execution_policy(device);
     require(execution.is_gpu() || execution.is_cpu(), "Device execution model not reported");
     require(execution.width == device.compute_warp_size(), "Execution width mismatch");

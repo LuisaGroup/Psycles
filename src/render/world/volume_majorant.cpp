@@ -11,7 +11,7 @@
 #include <luisa/runtime/command_list.h>
 #include <psycles/platform/cost_model.h>
 #include <psycles/platform/fast_math.h>
-#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/platform/lookup3.h>
 #include <psycles/render/samplers/sobol_burley.h>
 #include <psycles/compiler/lowering/translator.h>
 #include <psycles/platform/device_features.h>
@@ -487,7 +487,7 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
     auto sd = setup_cycles_svm_volume_shader_data(
         sample_minimum, make_float3(0.0f), 0.0f, 0.5f, entry.object, &closures);
     sd.flag = svm::shader_data_is_volume_shader_eval;
-    sd.lcg_state = cycles_noise::hash_uint3(cell_index ^ 0x15b4f88du, 0u, 0u);
+    sd.lcg_state = lookup3::hash(cell_index ^ 0x15b4f88du, 0u, 0u);
 
     Float minimum = std::numeric_limits<float>::max();
     Float maximum = -std::numeric_limits<float>::max();

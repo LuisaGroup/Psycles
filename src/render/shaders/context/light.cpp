@@ -10,7 +10,7 @@
 #include "kernel_globals.h"
 
 #include <psycles/render/lights/analytic_light_sampling.h>
-#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/platform/lookup3.h>
 #include <psycles/compiler/lowering/translator.h>
 #include <psycles/platform/transform.h>
 
@@ -186,7 +186,7 @@ CyclesSvmLightShaderData setup_cycles_svm_light_shader_data(
                      make_float3(0.0f),
                      identity,
                      identity,
-                     cycles_noise::hash_uint3(task.rng_hash ^ 0xb4bc3953u,
+                     lookup3::hash(task.rng_hash ^ 0xb4bc3953u,
                                               task.rng_offset,
                                               task.sample_index),
                      nullptr};

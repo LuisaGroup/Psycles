@@ -8,7 +8,7 @@
 #include "subsurface_random_walk_component.h"
 
 #include <psycles/compiler/svm/closure_usage.h>
-#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/platform/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/platform/directions.h>
 #include <psycles/render/spectra/spectral_tables.h>
@@ -229,7 +229,7 @@ struct BeamIntersection {
     const auto entry=triangles.emit(scene,pending.instance,pending.primitive);
     const auto &material=entry.primitive.material_binding;
     BeamIntersection out;
-    UInt state=cycles_noise::hash_uint3(path.rng_hash ^ local_intersection_scramble,
+    UInt state=lookup3::hash(path.rng_hash ^ local_intersection_scramble,
                                        path.cycles_rng_offset,path.sample_index);
     const auto consider=[&](UInt instance,UInt triangle,Float distance,Float2 uv) {
         const auto point=triangles.emit(scene,instance,triangle);
@@ -676,7 +676,7 @@ private:
             }
 
             UInt hit_count = 0u;
-            UInt lcg_state = cycles_noise::hash_uint3(
+            UInt lcg_state = lookup3::hash(
                 path.rng_hash ^ local_intersection_scramble,
                 rng_offset,
                 path.sample_index);

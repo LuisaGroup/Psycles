@@ -6,7 +6,7 @@
 #include "../../../sensors/film/accumulator.h"
 #include "../../../schedule/memory/vt/cache.h"
 
-#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/platform/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
 
 #include <algorithm>
@@ -409,7 +409,7 @@ Int3 CausticPhotonMap::cell(Float3 p) const noexcept {
 
 UInt CausticPhotonMap::hash_cell(Int3 xyz) const noexcept {
     const auto v = xyz.bitcast<luisa::uint3>();
-    return cycles_noise::hash_uint3(v.x, v.y, v.z) & _hash_mask;
+    return lookup3::hash(v.x, v.y, v.z) & _hash_mask;
 }
 
 void CausticPhotonMap::count(Counter i, UInt n) const noexcept {

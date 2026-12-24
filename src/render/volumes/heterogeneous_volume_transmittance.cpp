@@ -1,4 +1,4 @@
-#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/platform/lookup3.h>
 #include <psycles/render/volumes/heterogeneous_volume_transmittance.h>
 
 #include <type_traits>
@@ -60,14 +60,14 @@ template <bool Spectral>
     if (collisions.has_extinction_bounds()) {
         const auto rate = segment.sigma_maximum;
         $if(active & (rate > 0.0f)) {
-            const auto seed = cycles_noise::hash_uint3(
+            const auto seed = lookup3::hash(
                 as<luisa::uint>(random.transmittance_shade_offset(rng_offset)),
                 as<luisa::uint>(random.expansion_order(rng_offset)), rng_offset);
             Float optical_distance = 0.0f;
             const auto optical_length = rate * length;
             const auto inv_rate = 1.0f / rate;
             $loop {
-                const auto bits = cycles_noise::hash_uint2(seed, evaluations);
+                const auto bits = lookup3::hash(seed, evaluations);
                 const auto u = (cast<float>(bits >> 9u) + 0.5f) * 0x1p-23f;
                 optical_distance -= log(u);
                 $if(optical_distance >= optical_length) { $break; };

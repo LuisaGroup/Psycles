@@ -2,7 +2,7 @@
 #include <psycles/platform/device_execution.h>
 #include "../../../lights/light_links.h"
 #include "../../../lights/light_visibility.h"
-#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/platform/lookup3.h>
 #include <psycles/platform/directions.h>
 #include "../../../schedule/builder.h"
 #include "../volume/boundary.h"
@@ -662,9 +662,9 @@ DirectLightTransportState emit_direct_light_nee(
                                  ris_i.cast<float>() * inv_m;
               const auto uz = min(u_raw - floor(u_raw), 0.99999994f);
               const UInt ris_key = sample.cycles_rng_offset * 977u + ris_i * 2u;
-              const auto hx = cycles_noise::hash_uint3(
+              const auto hx = lookup3::hash(
                   sample.rng_hash, sample.sample_index, ris_key);
-              const auto hy = cycles_noise::hash_uint3(
+              const auto hy = lookup3::hash(
                   sample.rng_hash, sample.sample_index, ris_key + 1u);
               const auto ux = (hx >> 8u).cast<float>() * 0x1p-24f;
               const auto uy = (hy >> 8u).cast<float>() * 0x1p-24f;
@@ -682,9 +682,9 @@ DirectLightTransportState emit_direct_light_nee(
             Float3 xi_linked = make_float3(0.0f);
             if (config.scene->has_shadow_links) {
               const UInt lkey = sample.cycles_rng_offset * 977u + 300u + ris_i * 3u;
-              const auto lx = (cycles_noise::hash_uint3(sample.rng_hash, sample.sample_index, lkey) >> 8u).cast<float>() * 0x1p-24f;
-              const auto ly = (cycles_noise::hash_uint3(sample.rng_hash, sample.sample_index, lkey + 1u) >> 8u).cast<float>() * 0x1p-24f;
-              const auto lz = (cycles_noise::hash_uint3(sample.rng_hash, sample.sample_index, lkey + 2u) >> 8u).cast<float>() * 0x1p-24f;
+              const auto lx = (lookup3::hash(sample.rng_hash, sample.sample_index, lkey) >> 8u).cast<float>() * 0x1p-24f;
+              const auto ly = (lookup3::hash(sample.rng_hash, sample.sample_index, lkey + 1u) >> 8u).cast<float>() * 0x1p-24f;
+              const auto lz = (lookup3::hash(sample.rng_hash, sample.sample_index, lkey + 2u) >> 8u).cast<float>() * 0x1p-24f;
               xi_linked = make_float3(lx, ly, lz);
               prepare_linked_direction(lighting, random, has_evaluable_bsdf, &xi_linked);
             }
@@ -692,7 +692,7 @@ DirectLightTransportState emit_direct_light_nee(
             Float cand_y = 0.0f;
             run_single_candidate(transport, false, &cand_y);
 
-            const auto h_coin = cycles_noise::hash_uint3(
+            const auto h_coin = lookup3::hash(
                 sample.rng_hash, sample.sample_index,
                 sample.cycles_rng_offset * 977u + 900u + ris_i);
             const auto u_coin = (h_coin >> 8u).cast<float>() * 0x1p-24f;

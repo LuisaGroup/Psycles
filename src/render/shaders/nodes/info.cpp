@@ -6,7 +6,7 @@
 #include <psycles/platform/native_vector_math.h>
 
 #include <psycles/core/constants.h>
-#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/platform/lookup3.h>
 #include <psycles/platform/directions.h>
 
 #include <luisa/dsl/sugar.h>
@@ -93,8 +93,8 @@ void node_particle_info(Cursor &cursor, Stack &stack,
         const auto index = services.particle_index(particle);
         stack_store_float(
             stack, output_offset,
-            cycles_noise::uint_to_float_inclusive(
-                cycles_noise::hash_uint2(index, 0u)));
+            lookup3::uint_to_float_inclusive(
+                lookup3::hash(index, 0u)));
         break;
       }
       case NODE_INFO_PAR_AGE: {

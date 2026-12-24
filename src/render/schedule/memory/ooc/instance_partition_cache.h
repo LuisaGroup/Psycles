@@ -1,5 +1,6 @@
 #pragma once
 
+#include <psycles/platform/lookup3.h>
 #include "../../queues/ray_spatial_order.h"
 
 #include <psycles/scene/scene.h>
@@ -136,23 +137,12 @@ struct PartitionInverseTransform {
 [[nodiscard]] inline luisa::compute::Float partition_object_random(
     luisa::compute::Expr<luisa::uint> global_part_id) noexcept {
   using namespace luisa::compute;
-  UInt a = 0xdeadbeefu + (1u << 2u) + 13u;
+  // The partition record has no random_id. Keep its placement-based
+  // Object Info value stable across cell evictions and page remapping.
+  UInt a = core::lookup3::seed(1u);
   UInt b = a;
   UInt c = a + global_part_id;
-  c ^= b;
-  c -= (b << 14u) | (b >> 18u);
-  a ^= c;
-  a -= (c << 11u) | (c >> 21u);
-  b ^= a;
-  b -= (a << 25u) | (a >> 7u);
-  c ^= b;
-  c -= (b << 16u) | (b >> 16u);
-  a ^= c;
-  a -= (c << 4u) | (c >> 28u);
-  b ^= a;
-  b -= (a << 14u) | (a >> 18u);
-  c ^= b;
-  c -= (b << 24u) | (b >> 8u);
+  lookup3::operations.finalize(a, b, c);
   return c.cast<float>() * (1.0f / 4294967296.0f);
 }
 

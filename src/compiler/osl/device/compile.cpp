@@ -1,4 +1,5 @@
 #include "compile.h"
+#include <psycles/core/lookup3.h>
 
 #include <psycles/render/shaders/context/shader.h>
 
@@ -1429,65 +1430,21 @@ protected:
                   u_op(xir::ArithmeticOp::BINARY_SHIFT_RIGHT, v,
                        const_uint(32u - k)));
     };
-    auto bjfinal = [&](xir::Value *a, xir::Value *bv,
-                       xir::Value *c) noexcept -> xir::Value * {
-      c = u_op(xir::ArithmeticOp::BINARY_BIT_XOR, c, bv);
-      c = u_op(xir::ArithmeticOp::BINARY_SUB, c, u_rotl(bv, 14u));
-      a = u_op(xir::ArithmeticOp::BINARY_BIT_XOR, a, c);
-      a = u_op(xir::ArithmeticOp::BINARY_SUB, a, u_rotl(c, 11u));
-      bv = u_op(xir::ArithmeticOp::BINARY_BIT_XOR, bv, a);
-      bv = u_op(xir::ArithmeticOp::BINARY_SUB, bv, u_rotl(a, 25u));
-      c = u_op(xir::ArithmeticOp::BINARY_BIT_XOR, c, bv);
-      c = u_op(xir::ArithmeticOp::BINARY_SUB, c, u_rotl(bv, 16u));
-      a = u_op(xir::ArithmeticOp::BINARY_BIT_XOR, a, c);
-      a = u_op(xir::ArithmeticOp::BINARY_SUB, a, u_rotl(c, 4u));
-      bv = u_op(xir::ArithmeticOp::BINARY_BIT_XOR, bv, a);
-      bv = u_op(xir::ArithmeticOp::BINARY_SUB, bv, u_rotl(a, 14u));
-      c = u_op(xir::ArithmeticOp::BINARY_BIT_XOR, c, bv);
-      c = u_op(xir::ArithmeticOp::BINARY_SUB, c, u_rotl(bv, 24u));
-      return c;
-    };
-    auto bjmix = [&](xir::Value *&a, xir::Value *&bv,
-                     xir::Value *&c) noexcept {
-      a = u_op(xir::ArithmeticOp::BINARY_SUB, a, c);
-      a = u_op(xir::ArithmeticOp::BINARY_BIT_XOR, a, u_rotl(c, 4u));
-      c = u_op(xir::ArithmeticOp::BINARY_ADD, c, bv);
-      bv = u_op(xir::ArithmeticOp::BINARY_SUB, bv, a);
-      bv = u_op(xir::ArithmeticOp::BINARY_BIT_XOR, bv, u_rotl(a, 6u));
-      a = u_op(xir::ArithmeticOp::BINARY_ADD, a, c);
-      c = u_op(xir::ArithmeticOp::BINARY_SUB, c, bv);
-      c = u_op(xir::ArithmeticOp::BINARY_BIT_XOR, c, u_rotl(bv, 8u));
-      bv = u_op(xir::ArithmeticOp::BINARY_ADD, bv, a);
-      a = u_op(xir::ArithmeticOp::BINARY_SUB, a, c);
-      a = u_op(xir::ArithmeticOp::BINARY_BIT_XOR, a, u_rotl(c, 16u));
-      c = u_op(xir::ArithmeticOp::BINARY_ADD, c, bv);
-      bv = u_op(xir::ArithmeticOp::BINARY_SUB, bv, a);
-      bv = u_op(xir::ArithmeticOp::BINARY_BIT_XOR, bv, u_rotl(a, 19u));
-      a = u_op(xir::ArithmeticOp::BINARY_ADD, a, c);
-      c = u_op(xir::ArithmeticOp::BINARY_SUB, c, bv);
-      c = u_op(xir::ArithmeticOp::BINARY_BIT_XOR, c, u_rotl(bv, 4u));
-      bv = u_op(xir::ArithmeticOp::BINARY_ADD, bv, a);
-    };
-    auto hash_coords =
+    const auto lookup = core::lookup3::Operations{
+        [&](xir::Value *&x, xir::Value *y) {
+          x = u_op(xir::ArithmeticOp::BINARY_ADD, x, y);
+        },
+        [&](xir::Value *&x, xir::Value *y) {
+          x = u_op(xir::ArithmeticOp::BINARY_SUB, x, y);
+        },
+        [&](xir::Value *&x, xir::Value *y) {
+          x = u_op(xir::ArithmeticOp::BINARY_BIT_XOR, x, y);
+        },
+        u_rotl};
+    const auto hash_coords =
         [&](luisa::span<xir::Value *const> ucoords) noexcept -> xir::Value * {
-      xir::Value *init =
-          const_uint(0xdeadbeefu + (static_cast<std::uint32_t>(dim) << 2u) +
-                     13u);
-      xir::Value *a = init;
-      xir::Value *bv = init;
-      xir::Value *c = init;
-      a = u_op(xir::ArithmeticOp::BINARY_ADD, a, ucoords[0]);
-      if (dim >= 2u) {
-        bv = u_op(xir::ArithmeticOp::BINARY_ADD, bv, ucoords[1]);
-      }
-      if (dim >= 3u) {
-        c = u_op(xir::ArithmeticOp::BINARY_ADD, c, ucoords[2]);
-      }
-      if (dim == 4u) {
-        bjmix(a, bv, c);
-        a = u_op(xir::ArithmeticOp::BINARY_ADD, a, ucoords[3]);
-      }
-      return bjfinal(a, bv, c);
+      xir::Value *seed = const_uint(core::lookup3::seed(ucoords.size()));
+      return lookup.evaluate(seed, ucoords);
     };
 
     bool any_input_deriv = false;

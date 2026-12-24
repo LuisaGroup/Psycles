@@ -6,7 +6,7 @@
 #include "random.h"
 #include "../../../shaders/context/volume.h"
 
-#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/platform/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/samplers/address.h>
 #include <psycles/render/spectra/spectral_tables.h>
@@ -193,7 +193,7 @@ class VolumeShadowComponentImpl final
                 const PathCyclesSvmVolumeShader volume_shader{
                     _scene, sample.invocation.parameters, ray_origin, ray_direction,
                     interval.minimum(), 0.5f, shadow_stack.entry(0u).object, shader_state,
-                    cycles_noise::hash_uint3(sample.rng_hash ^ 0xd9111870u,
+                    lookup3::hash(sample.rng_hash ^ 0xd9111870u,
                                              shadow_rng_offset, sample.sample_index),
                     true, false,
                     Spectral ? &sample.spectrum() : nullptr,
@@ -414,8 +414,8 @@ UInt2 photon_medium_key(const LuisaSceneData &scene, const VolumeStack &stack) n
         } else {
             // No limit on the number of volumes. Use both words of an
             // order-independent fingerprint, including per-instance identity.
-            key += make_uint2(cycles_noise::hash_uint3(entry.object, entry.shader, entry.instance_id),
-                              cycles_noise::hash_uint3(entry.instance_id, entry.object, entry.shader ^ 0x36c1839du));
+            key += make_uint2(lookup3::hash(entry.object, entry.shader, entry.instance_id),
+                              lookup3::hash(entry.instance_id, entry.object, entry.shader ^ 0x36c1839du));
         }
     };
     return select(key, make_uint2(1u, 0u), !stack.empty() & all(key == make_uint2(0u)));
@@ -447,7 +447,7 @@ SampledSpectrum photon_volume_transmittance(
     };
     ShadowInput input{{config, parameters}, task.path_depth, task.transparent_depth,
                       task.diffuse_depth, task.glossy_depth, task.transmission_depth,
-                      task.portal_depth, cycles_noise::hash_uint3(
+                      task.portal_depth, lookup3::hash(
                           task.rng_hash, segment, 0x809140c7u),
                       task.rng_offset, task.sample_index, task.u_lambda, task.path_flags};
     const VolumeShadowComponentImpl traversal{config};

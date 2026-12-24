@@ -44,12 +44,8 @@ template <typename T>
     yyjson_val *geometry,
     const char *name) noexcept;
 
-/// Exact Cycles / Blender `hash_uint` (Jenkins lookup3 single-uint mix).
-[[nodiscard]] std::uint32_t cycles_jenkins_hash_uint(
-    std::uint32_t value) noexcept;
-
 /// Derives per-triangle random-per-island floats via DisjointSet over edges
-/// and `cycles_jenkins_hash_uint(find_root(tri[0]))`.
+/// and `core::lookup3::hash(find_root(tri[0]))`.
 [[nodiscard]] std::vector<float> compute_cycles_random_per_island(
     std::size_t point_count,
     std::span<const std::uint32_t> edge_vertices,

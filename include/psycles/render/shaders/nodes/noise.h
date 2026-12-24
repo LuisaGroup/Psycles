@@ -8,7 +8,7 @@
 #include <type_traits>
 #include <utility>
 
-#include <psycles/platform/dsl_types.h>
+#include <psycles/platform/lookup3.h>
 
 #include <luisa/dsl/func.h>
 #include <luisa/dsl/sugar.h>
@@ -34,127 +34,26 @@ struct Result {
     Float3 color;
 };
 
-[[nodiscard]] inline UInt rotate_left(
-    UInt value,
-    std::uint32_t amount) noexcept {
-    return (value << amount) |
-           (value >> (32u - amount));
-}
-
-inline void hash_final(UInt &a, UInt &b, UInt &c) noexcept {
-    c ^= b;
-    c -= rotate_left(b, 14u);
-    a ^= c;
-    a -= rotate_left(c, 11u);
-    b ^= a;
-    b -= rotate_left(a, 25u);
-    c ^= b;
-    c -= rotate_left(b, 16u);
-    a ^= c;
-    a -= rotate_left(c, 4u);
-    b ^= a;
-    b -= rotate_left(a, 14u);
-    c ^= b;
-    c -= rotate_left(b, 24u);
-}
-
-inline void hash_mix(UInt &a, UInt &b, UInt &c) noexcept {
-    a -= c;
-    a ^= rotate_left(c, 4u);
-    c += b;
-    b -= a;
-    b ^= rotate_left(a, 6u);
-    a += c;
-    c -= b;
-    c ^= rotate_left(b, 8u);
-    b += a;
-    a -= c;
-    a ^= rotate_left(c, 16u);
-    c += b;
-    b -= a;
-    b ^= rotate_left(a, 19u);
-    a += c;
-    c -= b;
-    c ^= rotate_left(b, 4u);
-    b += a;
-}
-
-[[nodiscard]] inline UInt hash_uint(UInt x) noexcept {
-    UInt a = 0xdeadbeefu + (1u << 2u) + 13u;
-    UInt b = a;
-    UInt c = a;
-    a += x;
-    hash_final(a, b, c);
-    return c;
-}
-
-[[nodiscard]] inline UInt hash_uint2(UInt x, UInt y) noexcept {
-    UInt a = 0xdeadbeefu + (2u << 2u) + 13u;
-    UInt b = a;
-    UInt c = a;
-    a += x;
-    b += y;
-    hash_final(a, b, c);
-    return c;
-}
-
-[[nodiscard]] inline UInt hash_uint3(
-    UInt x,
-    UInt y,
-    UInt z) noexcept {
-    UInt a = 0xdeadbeefu + (3u << 2u) + 13u;
-    UInt b = a;
-    UInt c = a;
-    a += x;
-    b += y;
-    c += z;
-    hash_final(a, b, c);
-    return c;
-}
-
-[[nodiscard]] inline UInt hash_uint4(
-    UInt x,
-    UInt y,
-    UInt z,
-    UInt w) noexcept {
-    UInt a = 0xdeadbeefu + (4u << 2u) + 13u;
-    UInt b = a;
-    UInt c = a;
-    a += x;
-    b += y;
-    c += z;
-    hash_mix(a, b, c);
-    a += w;
-    hash_final(a, b, c);
-    return c;
-}
-
-[[nodiscard]] inline Float uint_to_float_inclusive(
-    UInt value) noexcept {
-    return cast<float>(value) *
-           (1.0f / static_cast<float>(0xffffffffu));
-}
-
 [[nodiscard]] inline Float hash_float2(Float2 value) noexcept {
-    return uint_to_float_inclusive(hash_uint2(
+    return lookup3::uint_to_float_inclusive(lookup3::hash(
         as<luisa::uint>(value.x),
         as<luisa::uint>(value.y)));
 }
 
 [[nodiscard]] inline Float hash_float(Float value) noexcept {
-    return uint_to_float_inclusive(
-        hash_uint(as<luisa::uint>(value)));
+    return lookup3::uint_to_float_inclusive(
+        lookup3::hash(as<luisa::uint>(value)));
 }
 
 [[nodiscard]] inline Float hash_float3(Float3 value) noexcept {
-    return uint_to_float_inclusive(hash_uint3(
+    return lookup3::uint_to_float_inclusive(lookup3::hash(
         as<luisa::uint>(value.x),
         as<luisa::uint>(value.y),
         as<luisa::uint>(value.z)));
 }
 
 [[nodiscard]] inline Float hash_float4(Float4 value) noexcept {
-    return uint_to_float_inclusive(hash_uint4(
+    return lookup3::uint_to_float_inclusive(lookup3::hash(
         as<luisa::uint>(value.x),
         as<luisa::uint>(value.y),
         as<luisa::uint>(value.z),
@@ -243,8 +142,8 @@ inline void hash_mix(UInt &a, UInt &b, UInt &c) noexcept {
 
 [[nodiscard]] inline Float random_offset(Float seed) noexcept {
     return 100.0f +
-           uint_to_float_inclusive(
-               hash_uint(as<luisa::uint>(seed))) *
+           lookup3::uint_to_float_inclusive(
+               lookup3::hash(as<luisa::uint>(seed))) *
                100.0f;
 }
 
@@ -375,9 +274,9 @@ inline void hash_mix(UInt &a, UInt &b, UInt &c) noexcept {
     auto fx = p - floored;
     auto u = fade(fx);
     return lerp(
-        gradient1(hash_uint(cast<luisa::uint>(x)), fx),
+        gradient1(lookup3::hash(cast<luisa::uint>(x)), fx),
         gradient1(
-            hash_uint(cast<luisa::uint>(x + 1)),
+            lookup3::hash(cast<luisa::uint>(x + 1)),
             fx - 1.0f),
         u);
 }
@@ -396,11 +295,11 @@ inline void hash_mix(UInt &a, UInt &b, UInt &c) noexcept {
     auto y0 = cast<luisa::uint>(y);
     auto y1 = cast<luisa::uint>(y + 1);
     return bilinear(
-        gradient2(hash_uint2(x0, y0), fx, fy),
-        gradient2(hash_uint2(x1, y0), fx - 1.0f, fy),
-        gradient2(hash_uint2(x0, y1), fx, fy - 1.0f),
+        gradient2(lookup3::hash(x0, y0), fx, fy),
+        gradient2(lookup3::hash(x1, y0), fx - 1.0f, fy),
+        gradient2(lookup3::hash(x0, y1), fx, fy - 1.0f),
         gradient2(
-            hash_uint2(x1, y1),
+            lookup3::hash(x1, y1),
             fx - 1.0f,
             fy - 1.0f),
         u,
@@ -427,39 +326,39 @@ inline void hash_mix(UInt &a, UInt &b, UInt &c) noexcept {
     auto z0 = cast<luisa::uint>(z);
     auto z1 = cast<luisa::uint>(z + 1);
     return trilinear(
-        gradient3(hash_uint3(x0, y0, z0), fx, fy, fz),
+        gradient3(lookup3::hash(x0, y0, z0), fx, fy, fz),
         gradient3(
-            hash_uint3(x1, y0, z0),
+            lookup3::hash(x1, y0, z0),
             fx - 1.0f,
             fy,
             fz),
         gradient3(
-            hash_uint3(x0, y1, z0),
+            lookup3::hash(x0, y1, z0),
             fx,
             fy - 1.0f,
             fz),
         gradient3(
-            hash_uint3(x1, y1, z0),
+            lookup3::hash(x1, y1, z0),
             fx - 1.0f,
             fy - 1.0f,
             fz),
         gradient3(
-            hash_uint3(x0, y0, z1),
+            lookup3::hash(x0, y0, z1),
             fx,
             fy,
             fz - 1.0f),
         gradient3(
-            hash_uint3(x1, y0, z1),
+            lookup3::hash(x1, y0, z1),
             fx - 1.0f,
             fy,
             fz - 1.0f),
         gradient3(
-            hash_uint3(x0, y1, z1),
+            lookup3::hash(x0, y1, z1),
             fx,
             fy - 1.0f,
             fz - 1.0f),
         gradient3(
-            hash_uint3(x1, y1, z1),
+            lookup3::hash(x1, y1, z1),
             fx - 1.0f,
             fy - 1.0f,
             fz - 1.0f),
@@ -502,7 +401,7 @@ inline void hash_mix(UInt &a, UInt &b, UInt &c) noexcept {
                       Float dz,
                       Float dw) noexcept {
         return gradient4(
-            hash_uint4(sx, sy, sz, sw),
+            lookup3::hash(sx, sy, sz, sw),
             dx,
             dy,
             dz,

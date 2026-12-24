@@ -1,5 +1,6 @@
 #include <psycles/core/constants.h>
 #include <psycles/core/fast_div.h>
+#include <psycles/core/lookup3.h>
 #include <psycles/core/transform.h>
 
 #include <cstdint>
@@ -31,6 +32,10 @@ bool check_divisor(std::uint32_t divisor) {
 
 int main() {
     using namespace psycles;
+    static_assert(core::lookup3::hash(1u) == 0x4ad7c6a0u);
+    static_assert(core::lookup3::hash(1u, 0x80000001u) == 0x4dba657fu);
+    static_assert(core::lookup3::hash(1u, 0x80000001u, 17u) == 0x4536fa51u);
+    static_assert(core::lookup3::hash(1u, 0x80000001u, 17u, 0xfffffffeu) == 0x01beb77eu);
     static_assert(core::pi * 2.0f == core::two_pi);
     static_assert(core::inverse_pi == core::inverse_two_pi * 2.0f);
     for (std::uint32_t d = 1; d <= 65536u; ++d) {

@@ -8,7 +8,7 @@
 #include "../../schedule/memory/vt/cache.h"
 #include "shader_data.h"
 
-#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/platform/lookup3.h>
 #include <psycles/compiler/lowering/translator.h>
 
 #include <algorithm>
@@ -170,7 +170,7 @@ CyclesSvmShadowShaderData setup_cycles_svm_shadow_shader_data(
       scene, kg, ray, intersection.instance, intersection.primitive,
       intersection.barycentric, intersection.distance, ray_dP, ray_dD,
       context.ray_time,
-      cycles_noise::hash_uint3(context.rng_hash ^ 0xb4bc3953u,
+      lookup3::hash(context.rng_hash ^ 0xb4bc3953u,
                                context.rng_offset, context.sample_index),
       parameters);
 }

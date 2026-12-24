@@ -11,7 +11,7 @@
 #include "evaluation.h"
 #include "../../schedule/memory/vt/cache.h"
 
-#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/platform/lookup3.h>
 #include <psycles/render/integrators/transport/ray_differential.h>
 #include <psycles/platform/transform.h>
 
@@ -1455,7 +1455,7 @@ UInt PathCyclesSvmKernelGlobals::bevel_lcg_state_init() const noexcept {
   if (_ambient_occlusion == nullptr) {
     return 0u;
   }
-  return cycles_noise::hash_uint3(
+  return lookup3::hash(
       _ambient_occlusion->rng_hash ^ 0x64c6a40eu,
       _ambient_occlusion->rng_offset, _ambient_occlusion->sample_index);
 }

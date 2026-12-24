@@ -1,4 +1,5 @@
 #include "scene_geometry.h"
+#include <psycles/core/lookup3.h>
 
 #include <algorithm>
 #include <numeric>
@@ -57,33 +58,12 @@ static_assert(std::is_trivially_copyable_v<std::array<std::uint8_t, 4u>> &&
         "unsupported Cycles curve shape '" + name + "'");
 }
 
-[[nodiscard]] constexpr std::uint32_t rotate_left(
-    std::uint32_t value,
-    unsigned int bits) noexcept {
-    return (value << bits) | (value >> (32u - bits));
-}
-
 } // namespace
 
 std::uint64_t section_offset(
     yyjson_val *geometry,
     const char *name) noexcept {
     return unsigned_number(member(member(geometry, name), "offset"));
-}
-
-std::uint32_t cycles_jenkins_hash_uint(std::uint32_t value) noexcept {
-    std::uint32_t a = 0xDEADBEEFu + (1u << 2u) + 13u;
-    std::uint32_t b = a;
-    std::uint32_t c = a;
-    a += value;
-    c = (c ^ b) - rotate_left(b, 14u);
-    a = (a ^ c) - rotate_left(c, 11u);
-    b = (b ^ a) - rotate_left(a, 25u);
-    c = (c ^ b) - rotate_left(b, 16u);
-    a = (a ^ c) - rotate_left(c, 4u);
-    b = (b ^ a) - rotate_left(a, 14u);
-    c = (c ^ b) - rotate_left(b, 24u);
-    return c;
 }
 
 std::vector<float> compute_cycles_random_per_island(
@@ -140,7 +120,7 @@ std::vector<float> compute_cycles_random_per_island(
             throw std::runtime_error("mesh triangle vertex index out of range");
         }
         const auto root = find_root(first_vertex);
-        const auto hashed = cycles_jenkins_hash_uint(root);
+        const auto hashed = core::lookup3::hash(root);
         result.push_back(static_cast<float>(
             static_cast<double>(hashed) / static_cast<double>(0xFFFFFFFFu)));
     }

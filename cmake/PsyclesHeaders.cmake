@@ -42,6 +42,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/core/constants.h
     include/psycles/core/fast_div.h
     include/psycles/core/id.h
+    include/psycles/core/lookup3.h
     include/psycles/core/math.h
     include/psycles/core/parallel.h
     include/psycles/core/plugin_registry.h
@@ -111,6 +112,7 @@ if(TARGET psycles_dsl_config)
         include/psycles/platform/dsl_types.h
         include/psycles/platform/fast_math.h
         include/psycles/platform/frame.h
+        include/psycles/platform/lookup3.h
         include/psycles/platform/native_vector_math.h
         include/psycles/platform/transform.h
         include/psycles/render/integrators/integrator.h

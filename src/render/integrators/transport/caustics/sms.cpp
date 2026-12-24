@@ -2,7 +2,7 @@
 
 #include "../../../schedule/memory/ooc/accel_cache.h"
 
-#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/platform/lookup3.h>
 #include <psycles/render/shaders/context/shader.h>
 
 #include <algorithm>
@@ -46,7 +46,7 @@ public:
 
     $outline_with_name(outline_name) {
       // Per-task 32-bit PCG PRNG.
-      UInt rng_state = cycles_noise::hash_uint3(
+      UInt rng_state = lookup3::hash(
           task.rng_hash ^ (task.pixel * 0x9e3779b1u + 0x517cc1b7u),
           task.rng_offset ^ (task.path_depth * 0x85ebca6bu),
           task.sample_index ^ 0x27d4eb2fu) | 1u;

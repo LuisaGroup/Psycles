@@ -19,7 +19,7 @@
 
 #include <psycles/render/lights/analytic_light_sampling.h>
 #include <psycles/render/lights/light.h>
-#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/platform/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/platform/directions.h>
 #include <psycles/render/shaders/context/shader.h>
@@ -38,7 +38,7 @@ struct PhotonSampler {
     UInt dimension{0u};
 
     [[nodiscard]] UInt bits() noexcept {
-        UInt value = cycles_noise::hash_uint3(key, dimension, 0x5ce85b11u);
+        UInt value = lookup3::hash(key, dimension, 0x5ce85b11u);
         dimension += 1u;
         return value;
     }
@@ -1071,7 +1071,7 @@ void CausticPhotonMap::compile_emitter(
         $if(round != 0u) { id = indices.read(id); };
         const auto volume = _volume_records ? (domain != 0u) : def(false);
         const auto salt = select(0x79c58a1bu, 0x36bd712fu, volume);
-        PhotonSampler random{cycles_noise::hash_uint3(id, iteration, parameters.seed ^ salt)};
+        PhotonSampler random{lookup3::hash(id, iteration, parameters.seed ^ salt)};
         PhotonAttempt attempt;
         Var<CausticTaskCall> task{};
         task.rng_hash = random.key;
@@ -1173,7 +1173,7 @@ void CausticPhotonMap::compile_emitter(
             };
 
             $for(cand, n_cand) {
-                PhotonSampler cand_rng{cycles_noise::hash_uint3(random.key, cand, 0x9e3779b9u)};
+                PhotonSampler cand_rng{lookup3::hash(random.key, cand, 0x9e3779b9u)};
                 const auto light_slot = cand_rng.index(light_count);
                 const auto cand_light_idx = lights.read(light_slot);
                 const auto l_c = _scene->light_buffer->read(cand_light_idx);

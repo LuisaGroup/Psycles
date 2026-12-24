@@ -11,7 +11,7 @@
 #include "../../../shaders/context/shadow.h"
 
 #include <psycles/render/lights/analytic_light_sampling.h>
-#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/platform/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/platform/directions.h>
 #include <psycles/platform/transform.h>
@@ -489,7 +489,7 @@ void evaluate_caster_surface_svm(
   svm::TriangleVertices vertices{};
   svm::TriangleNormals normals{};
   Var<InstanceGpu> inst_gpu{};
-  const auto lcg = cycles_noise::hash_uint3(
+  const auto lcg = lookup3::hash(
       task.rng_hash ^ 0x6c8e9cf5u, task.rng_offset, task.sample_index);
   auto setup = setup_cycles_svm_ray_shader_data(
       eval.scene, ctx.kg_caster, ray, hit.inst, hit.prim, hit.bary, hit.t,
@@ -1472,7 +1472,7 @@ Bool evaluate_receiver_radiance(
     svm::ClosurePool recv_closures{ctx.closure_cap, recv_pool_opts};
     const auto recv_cam_ray =
         make_ray(task.receiver_p + task.receiver_wi, -task.receiver_wi, 0.0f, 2.0f);
-    const auto recv_lcg = cycles_noise::hash_uint3(
+    const auto recv_lcg = lookup3::hash(
         task.rng_hash ^ 0x9e3779b9u, task.rng_offset, task.sample_index);
     auto recv_setup = setup_cycles_svm_ray_shader_data(
         eval.scene, kg_recv, recv_cam_ray, task.receiver_inst,

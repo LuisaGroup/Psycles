@@ -10,7 +10,7 @@
 #include "../../surfaces/subsurface.h"
 
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/platform/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/compiler/lowering/translator.h>
 
@@ -540,7 +540,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
               ? UInt{*context.cycles_object_flags}
               : _scene->cycles_svm->objects->object_flag_buffer->read(
                     context.cycles_object_index);
-      const auto lcg_state = cycles_noise::hash_uint3(
+      const auto lcg_state = lookup3::hash(
           context.rng_hash ^ 0xb4bc3953u,
           context.rng_offset,
           context.sample_index);
