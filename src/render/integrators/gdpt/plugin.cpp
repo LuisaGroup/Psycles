@@ -1,5 +1,6 @@
 #include "../transport/bidir/traversal.h"
 #include "buffers.h"
+#include "../../sensors/pixel_index.h"
 #include "../../schedule/coro/wavefront_step.h"
 #include "../transport/bidir/light.h"
 #include "../transport/bidir/wavefront.h"
@@ -265,7 +266,8 @@ private:
           const UInt sample_id = sample_first + (b / p_cnt);
           const UInt px = pix % cam.window_w;
           const UInt py = pix / cam.window_w;
-          const UInt seed = gdpt_path_seed(params.seed, pix, sample_id);
+          const UInt raster = sensors::full_raster_pixel(cam, px, py);
+          const UInt seed = gdpt_path_seed(params.seed, raster, sample_id);
 
           Var<GdptReconnectRecGpu> rc0{};
           rc0.rc_depth = kGdptNoReconnect;
@@ -807,7 +809,10 @@ private:
             };
 
             $if(valid) {
-              const UInt seed = gdpt_path_seed(params.seed, pix, sample_id);
+              // Replay the base sample's dimensions at the shifted position.
+              const UInt raster = sensors::full_raster_pixel(
+                  cam, cast<luisa::uint>(px), cast<luisa::uint>(py));
+              const UInt seed = gdpt_path_seed(params.seed, raster, sample_id);
               const Float2 sub_u = gdpt_rand_subpixel(seed);
               const auto cr = bidir_camera_generate_ray(
                   cam, cast<luisa::uint>(qx), cast<luisa::uint>(qy), sub_u);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../../sensors/pixel_index.h"
+
 #include <cstdint>
 
 namespace psycles::render::detail::nrc {
@@ -22,7 +24,7 @@ struct NrcRasterKey {
 template<typename Window, typename UInt>
 [[nodiscard]] inline NrcRasterKey<UInt> nrc_raster_key(
     const Window &cam, const UInt &x, const UInt &y) noexcept {
-  return {(cam.window_y + y) * cam.full_width + (cam.window_x + x)};
+  return {sensors::full_raster_pixel(cam, x, y)};
 }
 
 // Called only for a scattering surface below the bounce limit, after the

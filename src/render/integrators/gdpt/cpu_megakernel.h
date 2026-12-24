@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../sensors/pixel_index.h"
 #include "../transport/bidir/traversal.h"
 #include "../transport/bidir/light.h"
 #include "../transport/bidir/surface.h"
@@ -46,8 +47,11 @@ using GdptCpuMegaShader = Shader1D<
     $if(pix < pixel_count) {
       const Int W = cast<int>(cam.window_w);
       const Int H = cast<int>(cam.window_h);
-      const Int px = cast<int>(pix % cam.window_w);
-      const Int py = cast<int>(pix / cam.window_w);
+      const UInt x = pix % cam.window_w;
+      const UInt y = pix / cam.window_w;
+      const UInt raster = sensors::full_raster_pixel(cam, x, y);
+      const Int px = cast<int>(x);
+      const Int py = cast<int>(y);
       bidir::BidirSurfaceContext surf_ctx{scene, params, proj};
 
       Float3 acc_p = make_float3(0.0f);
@@ -63,7 +67,7 @@ using GdptCpuMegaShader = Shader1D<
       UInt s_i = 0u;
       $while(s_i < total_samples) {
         const UInt sample_id = sample_first + s_i;
-        const UInt path_seed = gdpt_path_seed(params.seed, pix, sample_id);
+        const UInt path_seed = gdpt_path_seed(params.seed, raster, sample_id);
         const Float2 sub_u = gdpt_rand_subpixel(path_seed);
 
         Var<GdptReconnectRecGpu> rc{};
