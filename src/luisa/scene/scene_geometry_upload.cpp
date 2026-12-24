@@ -10,7 +10,7 @@
 #include "../path_tracer_displacement_scene.h"
 #include "../path_tracer_generated_coordinates.h"
 #include "../path_tracer_light_sampling_scene.h"
-#include "../path_tracer_scene_upload.h"
+#include "path_tracer_scene_upload.h"
 #include "../path_tracer_tangent_space.h"
 
 #include <luisa/backends/ext/accel_archive_ext_interface.h>

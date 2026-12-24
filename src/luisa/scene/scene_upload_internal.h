@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../path_tracer_ambient_occlusion_scene.h"
-#include "../path_tracer_attribute_residency.h"
+#include "../residency/path_tracer_attribute_residency.h"
 #include "../path_tracer_curve_scene.h"
 #include "../path_tracer_cycles_svm_scene.h"
 #include "../path_tracer_internal.h"

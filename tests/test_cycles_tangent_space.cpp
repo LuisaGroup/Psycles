@@ -1,4 +1,4 @@
-#include "../src/luisa/path_tracer_attribute_residency.h"
+#include "../src/luisa/residency/path_tracer_attribute_residency.h"
 #include "../src/luisa/path_tracer_internal.h"
 #include "../src/luisa/path_tracer_tangent_space.h"
 

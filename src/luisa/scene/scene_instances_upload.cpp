@@ -6,7 +6,7 @@
 #include "../ooc_accel_cache.h"
 #include "../ooc_instance_partition_cache.h"
 #include "../path_tracer_light_sampling_scene.h"
-#include "../path_tracer_scene_upload.h"
+#include "path_tracer_scene_upload.h"
 
 #include <luisa/core/logging.h>
 

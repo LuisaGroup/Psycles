@@ -9,7 +9,7 @@
 #include <psycles/core/parallel.h>
 #include "../detail/indexed_quad_packing.h"
 #include "../detail/indexed_vertex_packing.h"
-#include "../path_tracer_scene_upload.h"
+#include "path_tracer_scene_upload.h"
 
 #include <luisa/backends/ext/pinned_memory_ext.hpp>
 #include <luisa/core/logging.h>

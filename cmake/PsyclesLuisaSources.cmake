@@ -250,7 +250,7 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/path_tracer_light_tree_scene.cpp
     src/luisa/path_tracer_mesh_light_scene.cpp
     src/luisa/path_tracer_lighting.cpp
-    src/luisa/path_tracer_attribute_residency.cpp
+    src/luisa/residency/path_tracer_attribute_residency.cpp
     src/luisa/path_tracer_cycles_svm_kernel_globals.cpp
     src/luisa/path_tracer_cycles_svm_light.cpp
     src/luisa/path_tracer_cycles_svm_emission.cpp
@@ -271,7 +271,7 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/scene/scene_instances_upload.cpp
     src/luisa/scene/scene_lights_upload.cpp
     src/luisa/scene/scene_delta_sync.cpp
-    src/luisa/path_tracer_scene_upload.cpp
+    src/luisa/scene/path_tracer_scene_upload.cpp
     src/luisa/path_tracer_displacement_plan.cpp
     src/luisa/path_tracer_displacement_scene.cpp
     src/luisa/path_tracer_scene_geometry.cpp

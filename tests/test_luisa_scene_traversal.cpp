@@ -10,7 +10,7 @@
 #include "path_tracer_curve_scene.h"
 #include "path_tracer_geometry.h"
 #include "path_tracer_scene_geometry.h"
-#include "path_tracer_scene_upload.h"
+#include "scene/path_tracer_scene_upload.h"
 
 #include <psycles/luisa/surface_ray.h>
 
