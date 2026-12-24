@@ -27,7 +27,7 @@ bool run(const char *program, const char *backend) {
             // This is the production pipeline's cut policy, not a copied
             // test-only suspend graph. Actual queue executions are counted.
             suspend_before_closest_intersection(
-                PathCoroutineCutPolicy::cycles_wavefront, has_subsurface, pending_exit);
+                PathCoroutineCutPolicy::staged, has_subsurface, pending_exit);
             pending_exit = false;
             $suspend(path_transition::shade_surface);
             shaded += 1u;

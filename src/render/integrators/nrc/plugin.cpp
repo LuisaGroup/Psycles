@@ -232,7 +232,7 @@ private:
 
         UInt bounce = 0u;
         $while(bounce <= max_bounces) {
-          suspend_before_closest_intersection(cuts, false, Bool{false});
+          maybe_suspend(cuts, path_transition::intersect_closest);
           const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
           const auto hit = bidir_trace_closest(scene, ray, prev_inst, prev_prim);
           const Bool hit_miss = hit->miss();

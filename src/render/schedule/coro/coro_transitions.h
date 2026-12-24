@@ -21,6 +21,11 @@ inline void maybe_suspend(bool is_coro, Args &&...args) noexcept {
   }
 }
 
+template <typename... Args>
+inline void maybe_suspend(PathCoroutineCutPolicy policy, Args &&...args) noexcept {
+  maybe_suspend(policy == PathCoroutineCutPolicy::staged, std::forward<Args>(args)...);
+}
+
 inline void suspend_before_closest_intersection(
     PathCoroutineCutPolicy policy, bool has_subsurface,
     luisa::compute::Expr<bool> pending_subsurface_exit,
@@ -32,7 +37,7 @@ inline void suspend_before_closest_intersection(
       $suspend(path_transition::intersect_closest);
     }
   };
-  if (policy == PathCoroutineCutPolicy::cycles_wavefront) {
+  if (policy == PathCoroutineCutPolicy::staged) {
     if (has_subsurface) {
       // Cycles subsurface_scatter already committed the next intersection
       // and schedules SHADE_SURFACE directly. The normal bounce setup below

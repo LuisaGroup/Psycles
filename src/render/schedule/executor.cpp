@@ -391,7 +391,7 @@ void validate_cycles_stage_partition_abi(
         *path.scene, path.next_event_estimation, path.enable_ooc_accel_cache);
     const auto surface_buckets = make_path_surface_bucket_plan(path);
     auto coroutine = build_path_coroutine(
-        path, PathCoroutineCutPolicy::cycles_wavefront, order);
+        path, PathCoroutineCutPolicy::staged, order);
     const auto caps =
         path.integrator ? path.integrator->capabilities() : IntegratorCapabilities{};
     if (caps.uses_cycles_stage_partition) {

@@ -441,7 +441,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
 
     bool defer_until_after_surface_scatter(
         PathCoroutineCutPolicy cut_policy) const noexcept override {
-        return cut_policy == PathCoroutineCutPolicy::cycles_wavefront &&
+        return cut_policy == PathCoroutineCutPolicy::staged &&
                !_path_trace_enabled && _task_sink == nullptr;
     }
 
@@ -523,7 +523,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                 const bool deferred = defer_until_after_surface_scatter(cut_policy);
                 if (deferred || spectral_ptr != nullptr || _evaluator.photon_scene) {
                     const bool is_coro =
-                        cut_policy == PathCoroutineCutPolicy::cycles_wavefront;
+                        cut_policy == PathCoroutineCutPolicy::staged;
                     Bool active = true;
                     Bool visible = false;
                     run_shade_light_nee(active, is_coro);

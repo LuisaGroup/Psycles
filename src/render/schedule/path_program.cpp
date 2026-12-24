@@ -208,7 +208,7 @@ void emit_per_sample_path_program(
     sub_spp_index = sample;
   } else if (order.mode == WavefrontPixelOrder::tile_spp ||
              (order.mode == WavefrontPixelOrder::current &&
-              cut_policy == PathCoroutineCutPolicy::cycles_wavefront &&
+              cut_policy == PathCoroutineCutPolicy::staged &&
               !config.path_trace_enabled)) {
     const unsigned edge = soft_tile_edge_host();
     const bool edge_is_pow2 = edge != 0u && (edge & (edge - 1u)) == 0u;

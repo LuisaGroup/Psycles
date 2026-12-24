@@ -49,7 +49,7 @@ public:
 
   template<typename Shade>
   void shade(ClosestPathEvent &event, PathCoroutineCutPolicy policy, Shade &&consume) const noexcept {
-    maybe_suspend(policy == PathCoroutineCutPolicy::cycles_wavefront, path_transition::shade_surface);
+    maybe_suspend(policy, path_transition::shade_surface);
     auto surface = _geometry->emit(event.bounce);
     Bool terminated = false;
     auto shading = _shading->emit(surface, &terminated);

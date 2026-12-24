@@ -84,8 +84,7 @@ auto record_prefix(PathCoroutineCutPolicy cuts) {
       shade(false, 0u, 1u, false);
     };
 
-    transport::maybe_suspend(cuts == PathCoroutineCutPolicy::cycles_wavefront,
-                             "nrc_store_prefix");
+    transport::maybe_suspend(cuts, "nrc_store_prefix");
     destination.finish(queries, prefix, normals, albedo, i, make_float4(rad, rad, rad, alpha),
                        make_float4(0.0f), make_float4(0.0f), 0u);
     events.write(i, make_uint4(key.pixel, key.path_input(UInt{kPassSeed}),

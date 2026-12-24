@@ -193,7 +193,7 @@ void PathKernelPipeline::emit(
   LUISA_ASSERT(
       !on_sample_complete || cut_policy == PathCoroutineCutPolicy::none,
       "Persistent sample completion handler requires megakernel mode.");
-  const bool is_coro = cut_policy == PathCoroutineCutPolicy::cycles_wavefront;
+  const bool is_coro = cut_policy == PathCoroutineCutPolicy::staged;
   auto *const prof = cut_policy == PathCoroutineCutPolicy::none
                          ? sample.invocation.stage_profile.get()
                          : nullptr;
@@ -313,8 +313,7 @@ void PathKernelPipeline::emit(
         $if(!bounce.subsurface_exit) {
           // Preserve the primary candidate across the cut, but keep bank
           // traversal state and query callbacks local to the next kernel.
-          maybe_suspend(is_coro && cut_policy == PathCoroutineCutPolicy::cycles_wavefront &&
-                            part_cache.split_partition_trace(),
+          maybe_suspend(is_coro && part_cache.split_partition_trace(),
                         path_transition::intersect_partitions);
           Float best_t = select(next.effective_tmax.value_or(sample.ray->t_max()),
                                 bounce.hit->committed_ray_t,

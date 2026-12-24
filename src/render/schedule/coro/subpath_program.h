@@ -47,7 +47,7 @@ public:
       _scalar = std::make_unique<Scalar>(device.compile(kernel, execution.shader_option));
       return;
     }
-    const typename Staged::Coro program{record(PathCoroutineCutPolicy::cycles_wavefront)};
+    const typename Staged::Coro program{record(PathCoroutineCutPolicy::staged)};
     const auto block_size = staged_block_size(execution);
     LUISA_ASSERT(execution.wavefront_frame_capacity > 0u &&
                      valid_execution_block_size(block_size),

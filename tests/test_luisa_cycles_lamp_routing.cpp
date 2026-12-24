@@ -241,7 +241,7 @@ bool run(const char *program, const char *backend) {
                     BufferFloat4 floats, BufferFloat unused,
                     BufferUInt unused_counts) {
         record(limit, mode, out, floats, unused, unused_counts,
-               PathCoroutineCutPolicy::cycles_wavefront);
+               PathCoroutineCutPolicy::staged);
       }};
   for (bool soa : {true, false}) {
     WavefrontCoroScheduler scheduler{

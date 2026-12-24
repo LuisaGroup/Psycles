@@ -12,7 +12,7 @@ namespace psycles::render::detail::scheduler {
 template<typename Trace>
 [[nodiscard]] auto record_intersection(PathCoroutineCutPolicy cuts, const char *queue,
                                        Trace &&trace) noexcept {
-  maybe_suspend(cuts == PathCoroutineCutPolicy::cycles_wavefront, queue);
+  maybe_suspend(cuts, queue);
   return trace();
 }
 
@@ -57,8 +57,7 @@ void record_shadow_step(PathCoroutineCutPolicy cuts, Shade &&shade,
     active = true;
   });
   $if(active) {
-    maybe_suspend(cuts == PathCoroutineCutPolicy::cycles_wavefront,
-                  path_transition::intersect_shadow);
+    maybe_suspend(cuts, path_transition::intersect_shadow);
     $if(visible(pending)) { commit(pending); };
   };
 }

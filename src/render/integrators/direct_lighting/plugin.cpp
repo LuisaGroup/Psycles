@@ -30,7 +30,7 @@ public:
       PathCoroutineCutPolicy cut_policy,
       const SampleCompleteHandler &on_sample_complete) const noexcept override {
     using namespace luisa::compute;
-    const bool is_coro = cut_policy == PathCoroutineCutPolicy::cycles_wavefront;
+    const bool is_coro = cut_policy == PathCoroutineCutPolicy::staged;
     const PrimaryProgram primary{config, {.next_event_estimation = config.next_event_estimation}};
     const auto bounce_random = make_path_bounce_random_stage();
     const auto forward_light = primary.plan().analytic_light_endpoints

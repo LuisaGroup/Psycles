@@ -10,9 +10,9 @@ namespace psycles::render::detail {
 // the same stage objects and closure implementations.
 enum class PathCoroutineCutPolicy : std::uint8_t {
   none,
-  // Materialize the same main-path scheduling boundaries as Cycles' GPU
-  // integrator. The policy changes only the host-recorded stage graph.
-  cycles_wavefront,
+  // Emit only the continuation sites recorded by this transport program.
+  // A subpath may need just one cut while the path also stages shading.
+  staged,
 };
 
 } // namespace psycles::render::detail
