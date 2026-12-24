@@ -1,0 +1,50 @@
+#pragma once
+
+#include "../mlt/buffers.h"
+
+namespace psycles::luisa_backend::detail::mmlt {
+
+struct MmltWalkStateGpu {
+  luisa::float3 ray_o{};
+  float pdf_fwd{};
+  luisa::float3 ray_d{0.0f, 0.0f, 1.0f};
+  luisa::uint skip_inst{bidir::kInvalidId};
+  luisa::float3 beta{};
+  luisa::uint skip_prim{bidir::kInvalidId};
+  luisa::uint cursor{};
+  luisa::uint max_verts{};
+  luisa::uint replay_seed{};
+  luisa::uint prev_is_inf{};
+};
+
+struct MmltChainStateGpu {
+  luisa::float3 cur_L{};
+  float cur_I{};
+  luisa::uint cur_px{};
+  luisa::uint cur_py{};
+  luisa::uint prop_px{};
+  luisa::uint prop_py{};
+  luisa::uint rng_state{};
+  luisa::uint current_iter{};
+  luisa::uint last_large_iter{};
+  luisa::uint max_used_dim{};
+  luisa::uint large_step{};
+  luisa::uint replay_seed{};
+  luisa::uint depth{};
+  luisa::uint strat_s{};
+  luisa::uint strat_t{};
+  luisa::uint pad0{};
+};
+
+using Storage = mlt::Buffers<MmltWalkStateGpu, MmltChainStateGpu, mlt::Connections>;
+
+} // namespace psycles::luisa_backend::detail::mmlt
+
+LUISA_STRUCT(psycles::luisa_backend::detail::mmlt::MmltWalkStateGpu,
+             ray_o, pdf_fwd, ray_d, skip_inst, beta, skip_prim,
+             cursor, max_verts, replay_seed, prev_is_inf){};
+
+LUISA_STRUCT(psycles::luisa_backend::detail::mmlt::MmltChainStateGpu,
+             cur_L, cur_I, cur_px, cur_py, prop_px, prop_py,
+             rng_state, current_iter, last_large_iter, max_used_dim,
+             large_step, replay_seed, depth, strat_s, strat_t, pad0){};

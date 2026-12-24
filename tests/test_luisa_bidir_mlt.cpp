@@ -1,4 +1,6 @@
 #include "../src/render/integrators/bdpt/buffers.h"
+#include "../src/render/integrators/mmlt/state.h"
+#include "../src/render/integrators/pssmlt/state.h"
 #include "../src/render/schedule/memory/render_memory.h"
 #include <psycles/platform/device_execution.h>
 #include <psycles/compiler/graph/core_nodes.h>
@@ -330,6 +332,45 @@ void write_ppm(const std::string &path,
   return std::abs(a - ref) / std::max(std::abs(ref), 1.0e-6);
 }
 
+template<typename Storage>
+bool check_mlt_storage(Device &device, c::IntegratorKind kind) {
+  namespace impl = b::detail;
+  using Scheduler = b::LuisaPathScheduler;
+  const c::IntegratorConfig cfg{.kind = kind, .mlt_bootstrap_samples = 19u, .mlt_num_chains = 37u};
+  const auto make_batch = [&](unsigned samples, unsigned bounces = 4u) {
+    return impl::mlt::Batch::for_render(cfg, impl::execution_policy(device).is_scalar_cpu(),
+                                        13u, samples, bounces);
+  };
+  const auto first = make_batch(1u);
+  const auto progressive = make_batch(0u);
+  const auto deeper = make_batch(3u, 7u);
+  constexpr auto explicit_per_lane = 2u * sizeof(luisa::uint) +
+      sizeof(impl::bidir::WfTraceRayGpu) + sizeof(impl::bidir::WfTraceHitGpu);
+  const auto queue_bytes = 19u * explicit_per_lane +
+      (Storage::paired ? 0u : 4u * sizeof(luisa::uint) + 19u * sizeof(impl::bidir::WfShadowItemGpu));
+  const auto explicit_plan = Storage{}.plan(first, true);
+  const auto local_plan = Storage{}.plan(first, false);
+  if (!local_plan.additional || explicit_plan.additional != local_plan.additional + queue_bytes ||
+      first.chains != 13u || progressive.chains != 37u) { return false; }
+  const auto planned = impl::plan_integrator_memory({device, cfg, 13u, Scheduler::wavefront, 0u, 4u});
+  if (planned.peak() != Storage{}.plan(progressive, true).peak()) { return false; }
+  for (const bool queues : {true, false}) {
+    Storage storage;
+    const auto cold = storage.plan(first, queues);
+    storage.reserve(device, first, queues, true);
+    const auto larger = storage.plan(deeper, queues);
+    if (larger.current != cold.retained || !larger.additional ||
+        larger.peak() != cold.retained + larger.additional ||
+        bool(storage.closest.trace_rays) != queues ||
+        bool(storage.shadow_items) != (queues || Storage::paired)) { return false; }
+    storage.reserve(device, deeper, queues, true);
+    const auto smaller = storage.plan(first, queues);
+    if (smaller.current != larger.retained || smaller.additional ||
+        smaller.retained != larger.retained) { return false; }
+  }
+  return true;
+}
+
 bool check_bdpt_storage(Device &device) {
   namespace impl = b::detail;
   using namespace impl::bdpt;
@@ -491,6 +532,12 @@ int main(int argc, char **argv) {
       {.next_event_estimation = true, .scheduler = b::LuisaPathScheduler::megakernel}};
 
   if (argc > 2 && std::string_view{argv[2]} == "subpaths") {
+    if (!check_mlt_storage<b::detail::pssmlt::Storage>(device, c::IntegratorKind::pssmlt) ||
+        !check_mlt_storage<b::detail::mmlt::Storage>(device, c::IntegratorKind::mmlt)) {
+      std::cerr << "MLT storage plan differs from actual allocations\\n";
+      return 33;
+    }
+    std::cout << "[PASS] MLT chain growth, bootstrap and queue storage\\n";
     if (!check_bdpt_storage(device)) {
       std::cerr << "BDPT storage plan differs from actual allocations\n";
       return 31;

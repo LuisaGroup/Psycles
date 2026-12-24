@@ -1,10 +1,6 @@
 #include "../schedule/coro/wavefront_step.h"
 #include "../transport/bidir_wavefront_connect.h"
-#include "mlt/batch.h"
-#include "mlt/sampler.h"
-
-#include <psycles/platform/device_execution.h>
-
+#include "pssmlt/state.h"
 #include "../schedule/builder.h"
 #include "../schedule/executor.h"
 
@@ -22,50 +18,10 @@ using namespace bidir;
 using luisa::compute::isinf;
 using luisa::compute::isnan;
 
-struct PssmltWalkStateGpu {
-  luisa::float3 ray_o{};
-  float prev_bsdf_pdf{};
-  luisa::float3 ray_d{0.0f, 0.0f, 1.0f};
-  luisa::uint skip_inst{kInvalidId};
-  luisa::float3 beta{};
-  luisa::uint skip_prim{kInvalidId};
-  luisa::uint s1_cursor{};
-  luisa::uint replay_seed{};
-  luisa::uint spec_bounce{1u};
-  luisa::uint pad0{};
-};
+using pssmlt::PssmltChainStateGpu;
+using pssmlt::PssmltWalkStateGpu;
 
-struct PssmltChainStateGpu {
-  luisa::float3 cur_L{};
-  float cur_I{};
-  luisa::uint cur_px{};
-  luisa::uint cur_py{};
-  luisa::uint prop_px{};
-  luisa::uint prop_py{};
-  luisa::uint rng_state{};
-  luisa::uint current_iter{};
-  luisa::uint last_large_iter{};
-  luisa::uint max_used_dim{};
-  luisa::uint large_step{};
-  luisa::uint replay_seed{};
-};
-
-} // namespace
-} // namespace psycles::luisa_backend::detail
-
-LUISA_STRUCT(psycles::luisa_backend::detail::PssmltWalkStateGpu,
-             ray_o, prev_bsdf_pdf, ray_d, skip_inst, beta, skip_prim,
-             s1_cursor, replay_seed, spec_bounce, pad0){};
-
-LUISA_STRUCT(psycles::luisa_backend::detail::PssmltChainStateGpu,
-             cur_L, cur_I, cur_px, cur_py, prop_px, prop_py,
-             rng_state, current_iter, last_large_iter, max_used_dim,
-             large_step, replay_seed){};
-
-namespace psycles::luisa_backend::detail {
-namespace {
-
-class PssmltRunner final : public CustomIntegratorRunner {
+class PssmltRunner final : public CustomIntegratorRunner, public RenderMemoryProvider {
 public:
   PssmltRunner(const PathKernelConfig &config,
                const PathKernelExecutorConfig &exec_cfg,
@@ -76,6 +32,11 @@ public:
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(*config.scene)} {}
 
+  [[nodiscard]] core::RenderMemoryPlan
+  plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
+    return _buffers.plan(mlt::planned_batch(request), true);
+  }
+
   void render(Stream &stream,
               const PathKernelDispatch &dispatch,
               bool) override {
@@ -84,9 +45,10 @@ public:
                                               dispatch.samples, dispatch.parameters.max_bounces);
     const auto [pixel_count, n_boot, boot_tile, num_chains, max_depth] = batch;
     const auto n_mut_per_chain = batch.mutations_per_chain(dispatch.samples);
-    const auto max_lanes = batch.lanes();
 
-    ensure_buffers(pixel_count, n_boot, num_chains, max_lanes);
+    _tracer.initialize(_scene, _enable_cache);
+    _buffers.reserve(_scene->device, batch, true, _enable_cache);
+    auto &queue = _buffers.closest;
     ensure_kernels(max_depth, is_cpu);
 
     const auto cam_params = build_bidir_camera_params(
@@ -95,15 +57,15 @@ public:
         host_pcg_hash32(dispatch.parameters.seed ^ (dispatch.sample_first * 0x9e3779b9u + 17u));
 
     const scheduler::ImmediateWavefront traversal{
-        stream, _tracer, _active_a, _active_b, _trace_rays, _trace_hits, _counters};
+        stream, _tracer, queue.active_a, queue.active_b, queue.trace_rays, queue.trace_hits, _buffers.counters};
     auto run_pt_wave = [&](std::uint32_t lanes, std::uint32_t mode,
                            std::uint32_t boot_off, bool is_replay, bool write_pss) {
       traversal.walk(0u, max_depth + 1u, lanes, [&](std::uint32_t d, auto step) {
-        traversal.shadows(_shadow_items, 2u, lanes, _prop_L, [&] {
+        traversal.shadows(_buffers.shadow_items, 2u, lanes, _buffers.prop_L, [&] {
           auto [in_idx, out_idx, in_off, out_off] = step;
-          stream << (*_bounce_k)(_pss_buffer, _chain_states, _walk_states, _prop_L,
-                                 in_idx, _trace_hits, out_idx, _trace_rays,
-                                 _shadow_items, _counters, in_off, out_off, lanes,
+          stream << (*_bounce_k)(_buffers.pss_buffer, _buffers.chain_states, _buffers.walk_states, _buffers.prop_L,
+                                 in_idx, queue.trace_hits, out_idx, queue.trace_rays,
+                                 _buffers.shadow_items, _buffers.counters, in_off, out_off, lanes,
                                  dispatch.parameters, cam_params, d,
                                  is_replay ? 1u : 0u, write_pss ? 1u : 0u,
                                  mode == 0u ? boot_off : 0u)
@@ -115,17 +77,17 @@ public:
     // 1. Bootstrap pass
     for (std::uint32_t off = 0u; off < n_boot; off += boot_tile) {
       const std::uint32_t cnt = std::min(boot_tile, n_boot - off);
-      _tracer.clear_u32(stream, _counters, 4u);
-      stream << (*_start_k)(_pss_buffer, _chain_states, _chain_seeds, _walk_states, _prop_L,
-                            _active_a, _trace_rays, _counters,
+      _tracer.clear_u32(stream, _buffers.counters, 4u);
+      stream << (*_start_k)(_buffers.pss_buffer, _buffers.chain_states, _buffers.chain_seeds, _buffers.walk_states, _buffers.prop_L,
+                            queue.active_a, queue.trace_rays, _buffers.counters,
                             cam_params, cnt, 0u, off, batch_seed, 0u, 0u)
                     .dispatch(cnt);
       run_pt_wave(cnt, 0u, off, true, false);
-      stream << (*_collect_boot_k)(_prop_L, _boot_weights, off, cnt).dispatch(cnt);
+      stream << (*_collect_boot_k)(_buffers.prop_L, _buffers.boot_weights, off, cnt).dispatch(cnt);
     }
 
     std::vector<float> host_weights(n_boot, 0.0f);
-    stream << _boot_weights.view(0u, n_boot).copy_to(host_weights.data()) << synchronize();
+    stream << _buffers.boot_weights.view(0u, n_boot).copy_to(host_weights.data()) << synchronize();
 
     double sum_w = 0.0;
     for (float w : host_weights) {
@@ -134,9 +96,9 @@ public:
       }
     }
     const float b = static_cast<float>(sum_w / static_cast<double>(n_boot));
-    _splat.clear(stream);
+    _buffers.splat.clear(stream);
     if (b <= 0.0f) {
-      _splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
+      _buffers.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                              pixel_count, dispatch.samples, 0.0f, true);
       return;
     }
@@ -150,24 +112,24 @@ public:
     }
 
     // 2. Initialize chains via replay
-    _tracer.clear_u32(stream, _counters, 4u);
-    stream << _chain_seeds.view(0u, num_chains).copy_from(init_seeds.data())
-           << (*_start_k)(_pss_buffer, _chain_states, _chain_seeds, _walk_states, _prop_L,
-                          _active_a, _trace_rays, _counters,
+    _tracer.clear_u32(stream, _buffers.counters, 4u);
+    stream << _buffers.chain_seeds.view(0u, num_chains).copy_from(init_seeds.data())
+           << (*_start_k)(_buffers.pss_buffer, _buffers.chain_states, _buffers.chain_seeds, _buffers.walk_states, _buffers.prop_L,
+                          queue.active_a, queue.trace_rays, _buffers.counters,
                           cam_params, num_chains, 1u, 0u, batch_seed, 0u, 0u)
                   .dispatch(num_chains);
     run_pt_wave(num_chains, 1u, 0u, true, true);
-    stream << (*_finish_init_k)(_chain_states, _prop_L, num_chains).dispatch(num_chains);
+    stream << (*_finish_init_k)(_buffers.chain_states, _buffers.prop_L, num_chains).dispatch(num_chains);
 
     // 3. Metropolis mutations
     for (std::uint64_t m = 0u; m < n_mut_per_chain; ++m) {
-      _tracer.clear_u32(stream, _counters, 4u);
-      stream << (*_start_k)(_pss_buffer, _chain_states, _chain_seeds, _walk_states, _prop_L,
-                            _active_a, _trace_rays, _counters,
+      _tracer.clear_u32(stream, _buffers.counters, 4u);
+      stream << (*_start_k)(_buffers.pss_buffer, _buffers.chain_states, _buffers.chain_seeds, _buffers.walk_states, _buffers.prop_L,
+                            queue.active_a, queue.trace_rays, _buffers.counters,
                             cam_params, num_chains, 2u, 0u, batch_seed, static_cast<std::uint32_t>(m), 0u)
                     .dispatch(num_chains);
       run_pt_wave(num_chains, 2u, 0u, false, true);
-      stream << (*_mh_step_k)(_splat.buffer(), _pss_buffer, _chain_states, _prop_L,
+      stream << (*_mh_step_k)(_buffers.splat.buffer(), _buffers.pss_buffer, _buffers.chain_states, _buffers.prop_L,
                               cam_params, num_chains, b)
                     .dispatch(num_chains);
       if ((m + 1u) % 64u == 0u) {
@@ -175,44 +137,11 @@ public:
       }
     }
 
-    _splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
+    _buffers.splat.add_to_combined(stream, dispatch.combined, dispatch.sample_count,
                            pixel_count, dispatch.samples, batch.splat_scale(dispatch.samples), true);
   }
 
 private:
-  void ensure_buffers(std::uint32_t pixel_count,
-                      std::uint32_t n_boot,
-                      std::uint32_t num_chains,
-                      std::uint32_t max_lanes) {
-    _tracer.initialize(_scene, _enable_cache);
-    if (!_splat.buffer() || _splat.pixel_count() < pixel_count) {
-      _splat.initialize(_scene->device, pixel_count, _enable_cache);
-    }
-    if (!_counters) {
-      _counters = _scene->device.create_buffer<luisa::uint>(4u);
-    }
-    if (!_boot_weights || _boot_weights.size() < n_boot) {
-      _boot_weights = _scene->device.create_buffer<float>(n_boot);
-    }
-    if (!_pss_buffer || _pss_buffer.size() < static_cast<std::size_t>(num_chains) * kMaxPSSDims) {
-      _pss_buffer = _scene->device.create_buffer<PrimarySampleGpu>(
-          static_cast<std::size_t>(num_chains) * kMaxPSSDims);
-    }
-    if (!_chain_states || _chain_states.size() < num_chains) {
-      _chain_states = _scene->device.create_buffer<PssmltChainStateGpu>(num_chains);
-      _chain_seeds = _scene->device.create_buffer<luisa::uint>(num_chains);
-    }
-    if (!_walk_states || _walk_states.size() < max_lanes) {
-      _walk_states = _scene->device.create_buffer<PssmltWalkStateGpu>(max_lanes);
-      _prop_L = _scene->device.create_buffer<float>(static_cast<std::size_t>(max_lanes) * 3u);
-      _active_a = _scene->device.create_buffer<luisa::uint>(max_lanes);
-      _active_b = _scene->device.create_buffer<luisa::uint>(max_lanes);
-      _trace_rays = _scene->device.create_buffer<WfTraceRayGpu>(max_lanes);
-      _trace_hits = _scene->device.create_buffer<WfTraceHitGpu>(max_lanes);
-      _shadow_items = _scene->device.create_buffer<WfShadowItemGpu>(max_lanes);
-    }
-  }
-
   void ensure_kernels(std::uint32_t max_depth, bool is_cpu) {
     if (_bounce_k) {
       return;
@@ -634,21 +563,8 @@ private:
   bool _enable_cache{true};
   contract::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
-  BidirSplatFilm _splat;
+  pssmlt::Storage _buffers;
   BidirWavefrontTracer _tracer;
-
-  Buffer<luisa::uint> _counters;
-  Buffer<float> _boot_weights;
-  Buffer<PrimarySampleGpu> _pss_buffer;
-  Buffer<PssmltChainStateGpu> _chain_states;
-  Buffer<luisa::uint> _chain_seeds;
-  Buffer<PssmltWalkStateGpu> _walk_states;
-  Buffer<float> _prop_L;
-  Buffer<luisa::uint> _active_a;
-  Buffer<luisa::uint> _active_b;
-  Buffer<WfTraceRayGpu> _trace_rays;
-  Buffer<WfTraceHitGpu> _trace_hits;
-  Buffer<WfShadowItemGpu> _shadow_items;
 
   std::optional<Shader1D<
       Buffer<PrimarySampleGpu>, Buffer<PssmltChainStateGpu>, Buffer<luisa::uint>,
@@ -694,8 +610,18 @@ private:
   contract::IntegratorConfig _config;
 };
 
-class PssmltPlugin final : public IntegratorPlugin {
+class PssmltPlugin final : public IntegratorPlugin, public RenderMemoryProvider {
 public:
+  [[nodiscard]] bool uses_wavefront_frames(
+      const contract::IntegratorConfig &, LuisaPathScheduler) const noexcept override {
+    return false;
+  }
+
+  [[nodiscard]] core::RenderMemoryPlan
+  plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
+    return pssmlt::Storage{}.plan(mlt::planned_batch(request), true);
+  }
+
   [[nodiscard]] std::string_view name() const noexcept override { return "pssmlt"; }
   [[nodiscard]] std::shared_ptr<IntegratorInstance>
   create(const contract::IntegratorConfig &config) const override {
