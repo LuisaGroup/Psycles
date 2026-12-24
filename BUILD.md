@@ -22,6 +22,8 @@ python -m pip install -r requirements-validation.txt
 
 - **Windows:**
   - Validated with ROCm 10.1.0 (`clang-cl` / LLVM 24 + HIPRT 3.0), Windows 11 D3D12 SDK (`dxil.dll` / `dxcompiler.dll`), Vulkan API 1.4, Embree 4.4.1, and oneTBB 2023.1.0.
+  - On native top-level builds, Psycles stages the DLLs imported by OpenImageIO and OpenColorIO from their configured package directories into the runtime output directory. This covers codec dependencies even when the packages were found through `CMAKE_PREFIX_PATH`. If vcpkg already deploys DLLs, it retains that responsibility.
+  - Use `-DPSYCLES_STAGE_IMAGE_DLLS=OFF` for an externally managed runtime. CTest then prepends the selected DLL directories to the test process search path, except when launching Blender. Direct launches need those directories on the process PATH. Switching SDKs or deployment modes is best done in a fresh build directory to avoid stale DLLs.
 - **Linux (Arch / Ubuntu 24.04+):**
   - CPU backends (`fallback`, `simd`) require LLVM development headers, Embree 4.x, oneTBB, plus `libx11-dev` and `uuid-dev`:
 
