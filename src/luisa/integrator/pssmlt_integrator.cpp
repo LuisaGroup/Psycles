@@ -114,22 +114,22 @@ public:
     const std::uint32_t batch_seed =
         host_pcg_hash32(dispatch.parameters.seed ^ (dispatch.sample_first * 0x9e3779b9u + 17u));
 
+    const scheduler::ImmediateWavefront traversal{
+        stream, _tracer, _active_a, _active_b, _trace_rays, _trace_hits, _counters};
     auto run_pt_wave = [&](std::uint32_t lanes, std::uint32_t mode,
                            std::uint32_t boot_off, bool is_replay, bool write_pss) {
-      for (std::uint32_t d = 0u; d <= max_depth; ++d) {
-        auto [in_idx, out_idx, in_off, out_off] =
-            scheduler::begin_wavefront_step(_active_a, _active_b, d, _tracer, stream,
-                                            _trace_rays, _trace_hits, _counters, lanes);
-        _tracer.clear_u32(stream, _counters.view(2u, 1u), 1u);
-        stream << (*_bounce_k)(_pss_buffer, _chain_states, _walk_states, _prop_L,
-                               in_idx, _trace_hits, out_idx, _trace_rays,
-                               _shadow_items, _counters, in_off, out_off, lanes,
-                               dispatch.parameters, cam_params, d,
-                               is_replay ? 1u : 0u, write_pss ? 1u : 0u,
-                               mode == 0u ? boot_off : 0u)
-                      .dispatch(lanes);
-        _tracer.trace_shadow_single(stream, _shadow_items, _counters, 2u, lanes, _prop_L);
-      }
+      traversal.walk(0u, max_depth + 1u, lanes, [&](std::uint32_t d, auto step) {
+        traversal.shadows(_shadow_items, 2u, lanes, _prop_L, [&] {
+          auto [in_idx, out_idx, in_off, out_off] = step;
+          stream << (*_bounce_k)(_pss_buffer, _chain_states, _walk_states, _prop_L,
+                                 in_idx, _trace_hits, out_idx, _trace_rays,
+                                 _shadow_items, _counters, in_off, out_off, lanes,
+                                 dispatch.parameters, cam_params, d,
+                                 is_replay ? 1u : 0u, write_pss ? 1u : 0u,
+                                 mode == 0u ? boot_off : 0u)
+                        .dispatch(lanes);
+        });
+      });
     };
 
     // 1. Bootstrap pass

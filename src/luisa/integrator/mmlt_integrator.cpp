@@ -121,25 +121,20 @@ public:
     const std::uint32_t batch_seed =
         host_pcg_hash32(dispatch.parameters.seed ^ (dispatch.sample_first * 0x85ebca6bu + 31u));
 
+    const scheduler::ImmediateWavefront traversal{
+        stream, _tracer, _active_a, _active_b, _trace_rays, _trace_hits, _counters};
     auto run_subpath_walks = [&](std::uint32_t lanes, bool is_cam, bool is_replay, bool write_pss) {
-      for (std::uint32_t bounce = 1u; bounce < max_verts; ++bounce) {
-        auto [in_idx, out_idx, in_off, out_off] =
-            scheduler::begin_wavefront_step(_active_a, _active_b, bounce - 1u, _tracer, stream,
-                                            _trace_rays, _trace_hits, _counters, lanes);
-        if (is_cam) {
-          stream << (*_walk_cam_k)(_pss_buffer, _chain_states, _cam_verts, _cam_counts, _walk_states,
-                                   in_idx, _trace_hits, out_idx, _trace_rays, _counters,
-                                   in_off, out_off, lanes, dispatch.parameters, cam_params,
-                                   bounce, is_replay ? 1u : 0u, write_pss ? 1u : 0u)
-                        .dispatch(lanes);
-        } else {
-          stream << (*_walk_light_k)(_pss_buffer, _chain_states, _light_verts, _light_counts, _walk_states,
-                                     in_idx, _trace_hits, out_idx, _trace_rays, _counters,
-                                     in_off, out_off, lanes, dispatch.parameters, cam_params,
-                                     bounce, is_replay ? 1u : 0u, write_pss ? 1u : 0u)
-                        .dispatch(lanes);
-        }
-      }
+      auto &walk = is_cam ? _walk_cam_k : _walk_light_k;
+      auto &vertices = is_cam ? _cam_verts : _light_verts;
+      auto &counts = is_cam ? _cam_counts : _light_counts;
+      traversal.walk(1u, max_verts, lanes, [&](std::uint32_t bounce, auto step) {
+        auto [in_idx, out_idx, in_off, out_off] = step;
+        stream << (*walk)(_pss_buffer, _chain_states, vertices, counts, _walk_states,
+                          in_idx, _trace_hits, out_idx, _trace_rays, _counters,
+                          in_off, out_off, lanes, dispatch.parameters, cam_params,
+                          bounce, is_replay ? 1u : 0u, write_pss ? 1u : 0u)
+                      .dispatch(lanes);
+      });
     };
 
     // 1. Bootstrap across all depths
@@ -163,12 +158,12 @@ public:
       run_subpath_walks(cnt, false, true, false);
 
       for (std::uint32_t d = 0u; d < num_depths; ++d) {
-        _tracer.clear_u32(stream, _counters.view(2u, 1u), 1u);
-        stream << (*_connect_boot_k)(_cam_verts, _cam_counts, _light_verts, _light_counts,
-                                     _boot_L, _shadow_items, _counters, boot_shadow_cap,
-                                     dispatch.parameters, cam_params, off, cnt, batch_seed, d)
-                      .dispatch(cnt);
-        _tracer.trace_shadow_single(stream, _shadow_items, _counters, 2u, boot_shadow_cap, _boot_L);
+        traversal.shadows(_shadow_items, 2u, boot_shadow_cap, _boot_L, [&] {
+          stream << (*_connect_boot_k)(_cam_verts, _cam_counts, _light_verts, _light_counts,
+                                       _boot_L, _shadow_items, _counters, boot_shadow_cap,
+                                       dispatch.parameters, cam_params, off, cnt, batch_seed, d)
+                        .dispatch(cnt);
+        });
       }
       stream << (*_collect_boot_k)(_boot_L, _boot_weights, off, cnt).dispatch(cnt);
     }
@@ -251,13 +246,13 @@ public:
                                cam_params, num_chains, 1u, 0u, batch_seed)
                   .dispatch(num_chains);
     run_subpath_walks(num_chains, false, true, true);
-    _tracer.clear_u32(stream, _counters.view(2u, 1u), 1u);
-    stream << (*_connect_chain_k)(_pss_buffer, _chain_states, _cam_verts, _cam_counts,
-                                  _light_verts, _light_counts, _prop_L,
-                                  _shadow_items, _counters, boot_shadow_cap,
-                                  dispatch.parameters, cam_params, num_chains, 1u)
-                  .dispatch(num_chains);
-    _tracer.trace_shadow_single(stream, _shadow_items, _counters, 2u, boot_shadow_cap, _prop_L);
+    traversal.shadows(_shadow_items, 2u, boot_shadow_cap, _prop_L, [&] {
+      stream << (*_connect_chain_k)(_pss_buffer, _chain_states, _cam_verts, _cam_counts,
+                                    _light_verts, _light_counts, _prop_L,
+                                    _shadow_items, _counters, boot_shadow_cap,
+                                    dispatch.parameters, cam_params, num_chains, 1u)
+                    .dispatch(num_chains);
+    });
     stream << (*_finish_init_k)(_chain_states, _prop_L, num_chains).dispatch(num_chains);
 
     // 3. Metropolis mutations
@@ -275,13 +270,13 @@ public:
                                  cam_params, num_chains, 2u, 0u, batch_seed)
                     .dispatch(num_chains);
       run_subpath_walks(num_chains, false, false, true);
-      _tracer.clear_u32(stream, _counters.view(2u, 1u), 1u);
-      stream << (*_connect_chain_k)(_pss_buffer, _chain_states, _cam_verts, _cam_counts,
-                                    _light_verts, _light_counts, _prop_L,
-                                    _shadow_items, _counters, boot_shadow_cap,
-                                    dispatch.parameters, cam_params, num_chains, 0u)
-                    .dispatch(num_chains);
-      _tracer.trace_shadow_single(stream, _shadow_items, _counters, 2u, boot_shadow_cap, _prop_L);
+      traversal.shadows(_shadow_items, 2u, boot_shadow_cap, _prop_L, [&] {
+        stream << (*_connect_chain_k)(_pss_buffer, _chain_states, _cam_verts, _cam_counts,
+                                      _light_verts, _light_counts, _prop_L,
+                                      _shadow_items, _counters, boot_shadow_cap,
+                                      dispatch.parameters, cam_params, num_chains, 0u)
+                      .dispatch(num_chains);
+      });
       stream << (*_mh_step_k)(_splat.buffer(), _pss_buffer, _chain_states, _prop_L,
                               cam_params, num_chains, static_cast<float>(b_total))
                     .dispatch(num_chains);

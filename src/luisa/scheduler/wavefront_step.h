@@ -35,4 +35,40 @@ template<typename Queue, typename Tracer, typename Stream, typename Rays,
   return step;
 }
 
+// Host recorder for one stream. The shade continuation emits commands now,
+// so its references never need to outlive the call. No waits or readbacks
+// between bounces. The caller owns any barriers between distinct walks.
+template<typename Stream, typename Tracer, typename Queue, typename Rays,
+         typename Hits, typename Counters>
+struct ImmediateWavefront {
+  Stream &stream;
+  Tracer &tracer;
+  Queue &a;
+  Queue &b;
+  Rays &rays;
+  Hits &hits;
+  Counters &counts;
+
+  // Each walk starts on A, independent of the estimator's first depth.
+  template<typename Shade>
+  void walk(std::uint32_t first_depth, std::uint32_t end_depth,
+            std::uint32_t capacity, Shade &&shade) const {
+    for (auto depth = first_depth; depth < end_depth; ++depth) {
+      auto step = begin_wavefront_step(a, b, depth - first_depth, tracer, stream,
+                                       rays, hits, counts, capacity);
+      shade(depth, step);
+    }
+  }
+
+  // Drain each producer's shadows to its own destination before the next
+  // producer can reuse the same counter and records on this stream.
+  template<typename Items, typename Target, typename Emit>
+  void shadows(Items &items, std::uint32_t slot, std::uint32_t capacity,
+               Target &target, Emit &&emit) const {
+    tracer.clear_u32(stream, counts.view(slot, 1u), 1u);
+    emit();
+    tracer.trace_shadow_single(stream, items, counts, slot, capacity, target);
+  }
+};
+
 } // namespace psycles::luisa_backend::detail::scheduler
