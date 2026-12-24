@@ -666,16 +666,9 @@ void print_usage(const char *argv0) {
         } else if (a == "--caustics-method") {
             const auto v = next_val(a);
             if (!v) return false;
-            if (*v == "mnee") {
-                args.caustics_method = CausticsMethod::mnee;
-            } else if (*v == "sms") {
-                args.caustics_method = CausticsMethod::sms;
-            } else if (*v == "sppm") {
-                args.caustics_method = CausticsMethod::sppm;
-            } else {
-                std::cerr << "Invalid --caustics-method (expected mnee|sms|sppm): " << *v << '\n';
-                return false;
-            }
+            if (v->empty()) return false;
+            args.sppm.enabled = *v == "sppm";
+            args.caustics_solver = args.sppm.enabled || *v == "none" ? "" : std::string{*v};
         } else if (a == "--integrator") {
             const auto v = next_val(a);
             if (!v || v->empty()) return false;
@@ -948,11 +941,11 @@ void print_usage(const char *argv0) {
     if (args.devices.backend.empty()) args.devices.backend = "vk";
     if (args.devices.list_devices) return true;
     if (args.sppm.volume &&
-        (args.caustics_method != CausticsMethod::sppm || !args.include_volumes)) {
+        (!args.sppm.enabled || !args.include_volumes)) {
         std::cerr << "Volume caustics require --caustics-method sppm and --include-volumes\n";
         return false;
     }
-    if (args.sppm_pass && args.caustics_method != CausticsMethod::sppm) {
+    if (args.sppm_pass && !args.sppm.enabled) {
         std::cerr << "--sppm-pass requires --caustics-method sppm\n";
         return false;
     }

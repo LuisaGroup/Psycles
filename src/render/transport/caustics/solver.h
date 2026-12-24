@@ -1,13 +1,12 @@
 #pragma once
 
 #include "manifold.h"
+#include "plugin.h"
 
 #include <psycles/scene/render.h>
 
 #include <memory>
-#include <mutex>
 #include <string_view>
-#include <vector>
 
 namespace psycles::luisa_backend::detail {
 
@@ -31,39 +30,5 @@ public:
       luisa::compute::UInt *vt_miss_page = nullptr,
       luisa::compute::UInt *ooc_miss_geom = nullptr) const noexcept = 0;
 };
-
-class CausticsSolverPlugin {
-public:
-  virtual ~CausticsSolverPlugin() noexcept = default;
-
-  [[nodiscard]] virtual std::string_view name() const noexcept = 0;
-  [[nodiscard]] virtual contract::CausticsMethod method() const noexcept = 0;
-  [[nodiscard]] virtual std::shared_ptr<const CausticsSolver> create() const = 0;
-};
-
-class CausticsSolverRegistry {
-public:
-  [[nodiscard]] static CausticsSolverRegistry &instance() noexcept;
-
-  void register_plugin(std::shared_ptr<const CausticsSolverPlugin> plugin);
-
-  [[nodiscard]] std::shared_ptr<const CausticsSolverPlugin>
-  find(std::string_view name) const noexcept;
-  [[nodiscard]] std::shared_ptr<const CausticsSolverPlugin>
-  find(contract::CausticsMethod method) const noexcept;
-
-  [[nodiscard]] std::shared_ptr<const CausticsSolver>
-  create(contract::CausticsMethod method, const LuisaSceneData *scene) const;
-
-private:
-  CausticsSolverRegistry() noexcept;
-
-  mutable std::mutex _mutex;
-  std::vector<std::shared_ptr<const CausticsSolverPlugin>> _plugins;
-};
-
-[[nodiscard]] std::shared_ptr<const CausticsSolver>
-make_caustics_solver(contract::CausticsMethod method,
-                     const LuisaSceneData *scene);
 
 } // namespace psycles::luisa_backend::detail

@@ -354,10 +354,8 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
     const bool nee_has_textured_env =
         scene->environment_in_light_distribution &&
         !scene->environment_emission_is_constant;
-    const bool mnee_or_sms_active =
-        (integrator.caustics_method == contract::CausticsMethod::mnee ||
-         integrator.caustics_method == contract::CausticsMethod::sms) &&
-        scene->scene_has_mnee_caustics();
+    const auto caustics = CausticsSolverRegistry::instance().resolve(
+        integrator.caustics_solver, *scene);
     const auto nee_ris_bands = nee_ris_band_allowance(
         integrator.nee_ris_candidates,
         integrator.nee_ris_adaptive,
@@ -366,7 +364,7 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
     const bool nee_ris_enabled =
         next_event_estimation &&
         !_options.path_trace.has_value() &&
-        !mnee_or_sms_active &&
+        !caustics &&
         nee_ris_max_m > 1u &&
         nee_ris_bands.any() &&
         (!integrator.nee_ris_adaptive || nee_emitter_count > 1u ||
@@ -540,14 +538,14 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         .xyz3_force_collapse = xyz3_force_collapse,
         .sampler = integrator.sampler,
         .integrator_config = integrator.integrator_config,
-        .caustics_method = integrator.caustics_method,
+        .caustics = caustics,
         .sms_unbiased = integrator.sms_unbiased,
         .sms_max_trials = integrator.sms_max_trials,
         .sppm = integrator.sppm,
         .captured_query_pixels = integrator.integrator_config.caches_path()
                                      ? static_cast<std::uint32_t>(count) : 0u,
         // Progressive counts and photon radii are indexed in window space.
-        .sppm_pixels = integrator.caustics_method == contract::CausticsMethod::sppm
+        .sppm_pixels = integrator.sppm.enabled
                            ? static_cast<std::uint32_t>(count) : 0u,
         .sppm_pass = std::any_of(settings.passes.begin(), settings.passes.end(),
                                 [](const auto &p) { return p.kind == PassKind::sppm_caustic; }),
@@ -701,7 +699,7 @@ void LuisaRenderSession::initialize_executor(
         .integrator = _integrator,
         .xyz3_force_collapse = signature.xyz3_force_collapse,
         .tuning = _options.tuning,
-        .caustics_method = signature.caustics_method,
+        .caustics = signature.caustics,
         .sms_unbiased = signature.sms_unbiased,
         .sms_max_trials = signature.sms_max_trials,
         .sppm = signature.sppm,
@@ -794,7 +792,7 @@ void LuisaRenderSession::initialize_executor(
             kernel_config, executor_config);
     }
     if (!_custom_integrator_runner) {
-        if (signature.caustics_method == contract::CausticsMethod::sppm) {
+        if (signature.sppm.enabled) {
             _sppm = make_sppm_pass(kernel_config, executor_config, signature.sppm_pass,
                                    signature.sppm_volume_pass);
             kernel_config.photon_map = _sppm;
@@ -937,7 +935,7 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
         const std::uint64_t live_usage = telemetry.local_usage_bytes.value_or(0ull);
         std::uint64_t upcoming_sppm_bytes = 0ull;
         if (!_sppm &&
-            settings.integrator.caustics_method == contract::CausticsMethod::sppm) {
+            settings.integrator.sppm.enabled) {
             if (_scene->vram_plan.initialized &&
                 _scene->vram_plan.stage_d_inputs.sppm_bytes > 0ull) {
                 upcoming_sppm_bytes = _scene->vram_plan.stage_d_inputs.sppm_bytes;

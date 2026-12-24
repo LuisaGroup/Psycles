@@ -250,14 +250,14 @@ DirectLightTransportState emit_direct_light_nee(
                 (sample.path_flags &
                  cycles_path_state::flag_caustic_receiver_parent) != 0u;
             const auto sms_eligible =
-                (config.caustics_is_sms() &&
+                (config.tracks_caustic_receivers() &&
                  lighting.shading.populated_surface)
                     ? lighting.shading.populated_surface
                           ->has_sms_eligible_closure()
                     : Bool{false};
             const auto suppress_nee =
                 is_caustic_light & on_caster &
-                (config.caustics_is_sms()
+                (config.tracks_caustic_receivers()
                      ? ((in_caster_chain | from_receiver_parent) & sms_eligible)
                      : in_caster_chain);
             $if(suppress_nee) { direct_light.valid = false; };

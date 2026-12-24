@@ -14,6 +14,7 @@ namespace psycles::luisa_backend::detail {
 inline constexpr float kMaxSmsAlpha = 0.25f;
 inline constexpr float kMaxSmsAlphaSquared = kMaxSmsAlpha * kMaxSmsAlpha;
 
+class CausticsSolver;
 class FilmAccumulator;
 struct PathKernelConfig;
 struct PathSampleContext;
@@ -91,7 +92,7 @@ struct CausticsTaskEvaluator {
   bool volume_guiding{false};
   bool reflective_caustics{true};
   bool refractive_caustics{true};
-  contract::CausticsMethod caustics_method{contract::CausticsMethod::mnee};
+  std::shared_ptr<const CausticsSolver> solver;
   bool sms_unbiased{true};
   std::uint32_t sms_max_trials{8u};
 

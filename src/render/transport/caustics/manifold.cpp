@@ -28,11 +28,10 @@ Float3 CausticsTaskEvaluator::evaluate(
   if (out_glossy_weight != nullptr) {
     *out_glossy_weight = make_float3(0.0f);
   }
-  if (!scene || !scene->cycles_svm || !scene->cycles_svm->geometry ||
+  if (!solver || !scene || !scene->cycles_svm || !scene->cycles_svm->geometry ||
       !scene->cycles_svm->objects) {
     return make_float3(0.0f);
   }
-  const auto solver = make_caustics_solver(caustics_method, scene.get());
   return solver->evaluate(*this, task, parameters, valid, out_diffuse_weight,
                           out_glossy_weight, ext_path_throughput,
                           ext_light_shader, vt_miss_page, ooc_miss_geom);
@@ -98,7 +97,7 @@ make_caustics_task_evaluator(const PathKernelConfig &config) noexcept {
           .volume_guiding = config.volume_state != nullptr,
           .reflective_caustics = config.reflective_caustics,
           .refractive_caustics = config.refractive_caustics,
-          .caustics_method = config.caustics_method,
+          .solver = config.caustics ? config.caustics->create() : nullptr,
           .sms_unbiased = config.sms_unbiased,
           .sms_max_trials = config.sms_max_trials};
 }

@@ -420,7 +420,7 @@ int blender_render::Command::run() {
             *gdpt_reconstruct_iters_override;
     }
     if (caustics_override.has_value()) {
-        imported.integrator.caustics_method = *caustics_override;
+        imported.integrator.caustics_solver = *caustics_override;
     }
     if (sms_unbiased_override.has_value()) {
         imported.integrator.sms_unbiased = *sms_unbiased_override;
@@ -1064,8 +1064,8 @@ int blender_render::Command::run() {
                    " spectrum=" + spectrum_name +
                    " sampler=" + sampler_name +
                    " caustics=" +
-                   std::to_string(static_cast<unsigned>(
-                       imported.integrator.caustics_method)) +
+                   (imported.integrator.caustics_solver.empty() ? "none" :
+                       imported.integrator.caustics_solver) +
                    " scheduler=" +
                    std::string{psycles::luisa_backend::luisa_path_scheduler_name(
                        scheduler)});

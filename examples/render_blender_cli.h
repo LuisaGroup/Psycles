@@ -51,7 +51,7 @@ struct Command {
     std::optional<float> gdpt_alpha_override;
     std::optional<std::uint32_t> gdpt_reconstruct_mode_override;
     std::optional<std::uint32_t> gdpt_reconstruct_iters_override;
-    std::optional<psycles::contract::CausticsMethod> caustics_override;
+    std::optional<std::string> caustics_override;
     std::optional<bool> sms_unbiased_override;
     std::optional<std::uint32_t> sms_max_trials_override;
     psycles::examples::RenderDeviceOptions devices;

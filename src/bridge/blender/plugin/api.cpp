@@ -284,13 +284,13 @@ psycles::contract::RenderSettings make_render_settings(
         }
         switch (params->caustics_method) {
             case PSYCLES_CAUSTICS_NONE:
-                settings.integrator.caustics_method = CausticsMethod::none;
+                settings.integrator.caustics_solver = "";
                 break;
             case PSYCLES_CAUSTICS_MNEE:
-                settings.integrator.caustics_method = CausticsMethod::mnee;
+                settings.integrator.caustics_solver = "mnee";
                 break;
             case PSYCLES_CAUSTICS_SMS:
-                settings.integrator.caustics_method = CausticsMethod::sms;
+                settings.integrator.caustics_solver = "sms";
                 break;
             default:
                 break;
@@ -311,7 +311,7 @@ SessionSpecializationKey session_specialization_key(
     return {
         .spectrum = settings.integrator.spectrum,
         .sampler = settings.integrator.sampler,
-        .caustics_method = settings.integrator.caustics_method,
+        .caustics_solver = settings.integrator.caustics_solver,
         .sms_unbiased = settings.integrator.sms_unbiased,
         .sms_max_trials = settings.integrator.sms_max_trials,
     };

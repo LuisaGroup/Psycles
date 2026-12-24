@@ -1,5 +1,6 @@
 #include "session.h"
 #include "../transport/nrc/support.h"
+#include "../transport/caustics/plugin.h"
 
 #include <luisa/core/logging.h>
 #include "../world/compiled_scene.h"
@@ -62,6 +63,12 @@ bool detail::valid_transport_settings(
     const auto spectrum = SpectrumRegistry::instance().find(settings.integrator.spectrum);
     if (!spectrum) {
         LUISA_WARNING("Unknown spectrum plugin '{}'.", settings.integrator.spectrum.plugin_name);
+        return false;
+    }
+    const auto &solver = settings.integrator.caustics_solver;
+    if (!solver.empty() && (settings.integrator.sppm.enabled ||
+                            !CausticsSolverRegistry::instance().find(solver))) {
+        LUISA_WARNING("Unknown manifold solver '{}' or conflicting photon pass.", solver);
         return false;
     }
     if (!config.use_nrc) { return true; }
@@ -142,8 +149,8 @@ LuisaPathTracerBackend::create_session(
         !_options.tuning.disable_shader_cache);
     const auto &grid = compiled.data()->film_grid;
     if (grid.tiled()) {
-        if (settings.integrator.caustics_method == contract::CausticsMethod::sppm ||
-            (settings.integrator.caustics_method != contract::CausticsMethod::none &&
+        if (settings.integrator.sppm.enabled ||
+            (!settings.integrator.caustics_solver.empty() &&
              compiled.data()->scene_has_mnee_caustics())) return nullptr;
         auto first = settings;
         first.window = grid.tile(0u).work;

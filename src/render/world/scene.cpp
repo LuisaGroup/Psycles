@@ -365,12 +365,11 @@ CompiledSceneDataResult compile_scene_data(
         data->volume_metadata.has_volumes(), options.next_event_estimation);
     const bool volume_enabled =
         data->volume_metadata.has_volumes() || data->volume_metadata.stack_size != 0u;
-    const bool sppm_enabled =
-        initial_render.integrator.caustics_method == contract::CausticsMethod::sppm;
-    const bool caustics_active =
-        initial_render.integrator.caustics_method != contract::CausticsMethod::none &&
-        (initial_render.integrator.reflective_caustics ||
-         initial_render.integrator.refractive_caustics || sppm_enabled);
+    const bool sppm_enabled = initial_render.integrator.sppm.enabled;
+    const bool caustics_active = sppm_enabled ||
+        (!initial_render.integrator.caustics_solver.empty() &&
+         (initial_render.integrator.reflective_caustics ||
+          initial_render.integrator.refractive_caustics));
 
     const WavefrontMemoryEstimate wf_est = estimate_wavefront_bytes(
         WavefrontMemoryEstimateInput{
@@ -768,7 +767,7 @@ CompiledSceneDataResult compile_scene_data(
     }
     // MNEE is the frontends' default method, including scenes in which the
     // solver never runs. Its eligibility is known after object/light upload.
-    if (initial_render.integrator.caustics_method != contract::CausticsMethod::none &&
+    if (!initial_render.integrator.caustics_solver.empty() &&
         data->scene_has_mnee_caustics()) {
         if (frame.grid.tiled()) {
             diagnose(result.diagnostics, "Film tiles cannot be forced with active manifold caustics.");

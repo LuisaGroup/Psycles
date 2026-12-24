@@ -251,7 +251,7 @@ public:
 [[nodiscard]] bool render_scene(
     Device &device, const c::SceneSnapshot &scene,
     b::LuisaPathScheduler scheduler, c::SpectralMode spectral_mode,
-    c::CausticsMethod caustics_method, std::uint32_t width,
+    std::string_view caustics_solver, std::uint32_t width,
     std::uint32_t height, std::uint32_t spp, std::vector<float> &out_rgba,
     bool allow_pt_caustics = true, bool sms_unbiased = true,
     float filter_glossy = 0.0f, std::uint32_t max_bounces = 8u) {
@@ -273,7 +273,7 @@ public:
                              .pixel_filter = c::PixelFilter::box,
                              .filter_width = 1.0f};
   settings.integrator.spectrum = psycles::bridge::spectrum_config(spectral_mode);
-  settings.integrator.caustics_method = caustics_method;
+  settings.integrator.caustics_solver = caustics_solver;
   settings.integrator.sms_unbiased = sms_unbiased;
   settings.integrator.sms_max_trials = 8u;
   settings.integrator.max_bounces = max_bounces;
@@ -635,7 +635,7 @@ struct Stats {
                            b::LuisaPathScheduler::wavefront_staged}) {
     std::vector<float> rgba;
     if (!render_scene(device, scene, sched, c::SpectralMode::xyz3,
-                      c::CausticsMethod::none, kSize, kSize, kSpp, rgba, true,
+                      "", kSize, kSize, kSpp, rgba, true,
                       true, 0.0f, 16u)) {
       return false;
     }
@@ -717,13 +717,13 @@ struct Stats {
   constexpr std::uint32_t kSpp = 128u;
   std::vector<float> h_wf, x_mk, x_wf;
   if (!render_scene(device, scene, b::LuisaPathScheduler::wavefront_staged,
-                    c::SpectralMode::hero4, c::CausticsMethod::none, kSize,
+                    c::SpectralMode::hero4, "", kSize,
                     kSize, kSpp, h_wf) ||
       !render_scene(device, scene, b::LuisaPathScheduler::megakernel,
-                    c::SpectralMode::xyz3, c::CausticsMethod::none, kSize,
+                    c::SpectralMode::xyz3, "", kSize,
                     kSize, kSpp, x_mk) ||
       !render_scene(device, scene, b::LuisaPathScheduler::wavefront_staged,
-                    c::SpectralMode::xyz3, c::CausticsMethod::none, kSize,
+                    c::SpectralMode::xyz3, "", kSize,
                     kSize, kSpp, x_wf)) {
     return false;
   }
@@ -808,15 +808,15 @@ struct Stats {
   std::vector<float> nodisp, disp_x, disp_h;
   if (!render_scene(device, make_refl_scene(0.0f),
                     b::LuisaPathScheduler::wavefront_staged,
-                    c::SpectralMode::xyz3, c::CausticsMethod::none, kSize,
+                    c::SpectralMode::xyz3, "", kSize,
                     kSize, kSpp, nodisp) ||
       !render_scene(device, make_refl_scene(15.0f),
                     b::LuisaPathScheduler::wavefront_staged,
-                    c::SpectralMode::xyz3, c::CausticsMethod::none, kSize,
+                    c::SpectralMode::xyz3, "", kSize,
                     kSize, kSpp, disp_x) ||
       !render_scene(device, make_refl_scene(15.0f),
                     b::LuisaPathScheduler::wavefront_staged,
-                    c::SpectralMode::hero4, c::CausticsMethod::none, kSize,
+                    c::SpectralMode::hero4, "", kSize,
                     kSize, kSpp, disp_h)) {
     return false;
   }
@@ -904,13 +904,13 @@ struct Stats {
   constexpr std::uint32_t kSpp = 96u;
   std::vector<float> h_wf, x_mk, x_wf;
   if (!render_scene(device, scene, b::LuisaPathScheduler::wavefront_staged,
-                    c::SpectralMode::hero4, c::CausticsMethod::none, kSize,
+                    c::SpectralMode::hero4, "", kSize,
                     kSize, kSpp, h_wf, true, true, 0.0f, 12u) ||
       !render_scene(device, scene, b::LuisaPathScheduler::megakernel,
-                    c::SpectralMode::xyz3, c::CausticsMethod::none, kSize,
+                    c::SpectralMode::xyz3, "", kSize,
                     kSize, kSpp, x_mk, true, true, 0.0f, 12u) ||
       !render_scene(device, scene, b::LuisaPathScheduler::wavefront_staged,
-                    c::SpectralMode::xyz3, c::CausticsMethod::none, kSize,
+                    c::SpectralMode::xyz3, "", kSize,
                     kSize, kSpp, x_wf, true, true, 0.0f, 12u)) {
     return false;
   }
@@ -990,7 +990,7 @@ struct Stats {
   constexpr std::uint32_t kSize = 24u;
   constexpr std::uint32_t kSpp = 48u;
   const auto non_disp_scene = make_caustic_scene(0.0f);
-  for (const auto method : {c::CausticsMethod::mnee, c::CausticsMethod::sms}) {
+  for (const std::string_view method : {"mnee", "sms"}) {
     std::vector<float> h_wf, x_mk, x_wf;
     if (!render_scene(device, non_disp_scene,
                       b::LuisaPathScheduler::wavefront_staged,
@@ -1012,19 +1012,19 @@ struct Stats {
         rel_diff(sh.luma, sw.luma) > 0.025 ||
         rel_diff(sm.luma, sw.luma) > 0.025) {
       std::cerr << "FAIL Test 7a non-dispersive "
-                << (method == c::CausticsMethod::mnee ? "MNEE" : "SMS")
+                << (method == "mnee" ? "MNEE" : "SMS")
                 << " on " << backend << ": hero4=" << sh.luma
                 << " xyz3_mk=" << sm.luma << " xyz3_wf=" << sw.luma << '\n';
       return false;
     }
     std::cout << "  [PASS] Test 7a: non-disp "
-              << (method == c::CausticsMethod::mnee ? "MNEE" : "SMS")
+              << (method == "mnee" ? "MNEE" : "SMS")
               << " hero4=" << sh.luma << " xyz3_mk=" << sm.luma
               << " xyz3_wf=" << sw.luma << '\n';
   }
 
   const auto disp_scene = make_caustic_scene(15.0f);
-  for (const auto method : {c::CausticsMethod::mnee, c::CausticsMethod::sms}) {
+  for (const std::string_view method : {"mnee", "sms"}) {
     std::vector<float> x_mk, x_wf;
     if (!render_scene(device, disp_scene, b::LuisaPathScheduler::megakernel,
                       c::SpectralMode::xyz3, method, kSize, kSize, 64u, x_mk,
@@ -1064,13 +1064,13 @@ struct Stats {
     if (!sm.finite || !sw.finite || exp_m <= 0.04 || exp_w <= 0.04 ||
         rel_diff(sm.luma, sw.luma) > 0.025) {
       std::cerr << "FAIL Test 7b dispersive xyz3 "
-                << (method == c::CausticsMethod::mnee ? "MNEE" : "SMS")
+                << (method == "mnee" ? "MNEE" : "SMS")
                 << " on " << backend << ": mk=" << sm.luma << " wf=" << sw.luma
                 << " exp_m=" << exp_m << " exp_w=" << exp_w << '\n';
       return false;
     }
     std::cout << "  [PASS] Test 7b: disp xyz3 "
-              << (method == c::CausticsMethod::mnee ? "MNEE" : "SMS")
+              << (method == "mnee" ? "MNEE" : "SMS")
               << " mk=" << sm.luma << " wf=" << sw.luma << " exp=(" << exp_m
               << ", " << exp_w << ")\n";
   }
@@ -1108,10 +1108,10 @@ struct Stats {
 
   std::vector<float> nb_h, nb_x;
   if (!render_scene(device, nb_scene, b::LuisaPathScheduler::wavefront_staged,
-                    c::SpectralMode::hero4, c::CausticsMethod::none, 16u, 16u,
+                    c::SpectralMode::hero4, "", 16u, 16u,
                     64u, nb_h) ||
       !render_scene(device, nb_scene, b::LuisaPathScheduler::wavefront_staged,
-                    c::SpectralMode::xyz3, c::CausticsMethod::none, 16u, 16u,
+                    c::SpectralMode::xyz3, "", 16u, 16u,
                     64u, nb_x)) {
     return false;
   }

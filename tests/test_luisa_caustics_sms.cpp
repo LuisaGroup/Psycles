@@ -363,7 +363,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
 [[nodiscard]] bool render_rgba(
     Device &device, const c::SceneSnapshot &scene,
     b::LuisaPathScheduler scheduler, bool spectral,
-    c::CausticsMethod caustics_method, bool sms_unbiased,
+    std::string_view caustics_solver, bool sms_unbiased,
     std::uint32_t sms_max_trials, std::uint32_t size, std::uint32_t spp,
     std::vector<float> &out_rgba, bool allow_pt_caustics = false,
     float filter_glossy = 0.0f,
@@ -397,7 +397,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   settings.integrator.direct_light_sampling =
       c::DirectLightSampling::multiple_importance_sampling;
   settings.integrator.spectrum = psycles::bridge::spectrum_config(spectral ? spectral_mode : c::SpectralMode::none);
-  settings.integrator.caustics_method = caustics_method;
+  settings.integrator.caustics_solver = caustics_solver;
   settings.integrator.sms_unbiased = sms_unbiased;
   settings.integrator.sms_max_trials = sms_max_trials;
   settings.passes = {{.kind = c::PassKind::combined, .channels = 4}};
@@ -551,22 +551,22 @@ inline constexpr float kPi = 3.14159265358979323846f;
   constexpr std::uint32_t kSize = 24u;
   std::vector<float> base_none, ref_pt, out_mnee, out_bia, out_mega, out_wf;
   if (!render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged, false,
-                   c::CausticsMethod::none, true, 8u, kSize, 64u, base_none,
+                   "", true, 8u, kSize, 64u, base_none,
                    false) ||
       !render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged, false,
-                   c::CausticsMethod::none, true, 8u, kSize, 512u, ref_pt,
+                   "", true, 8u, kSize, 512u, ref_pt,
                    true) ||
       !render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged, false,
-                   c::CausticsMethod::mnee, true, 8u, kSize, 32u, out_mnee,
+                   "mnee", true, 8u, kSize, 32u, out_mnee,
                    false) ||
       !render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged, false,
-                   c::CausticsMethod::sms, false, 16u, kSize, 64u, out_bia,
+                   "sms", false, 16u, kSize, 64u, out_bia,
                    false) ||
       !render_rgba(device, scene, b::LuisaPathScheduler::megakernel, false,
-                   c::CausticsMethod::sms, true, 8u, kSize, 64u, out_mega,
+                   "sms", true, 8u, kSize, 64u, out_mega,
                    false) ||
       !render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged,
-                   false, c::CausticsMethod::sms, true, 8u, kSize, 64u, out_wf,
+                   false, "sms", true, 8u, kSize, 64u, out_wf,
                    false)) {
     return false;
   }
@@ -662,16 +662,16 @@ inline constexpr float kPi = 3.14159265358979323846f;
   constexpr std::uint32_t kSize = 24u;
   std::vector<float> base_none, ref_pt, out_mega, out_wf;
   if (!render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged, false,
-                   c::CausticsMethod::none, true, 8u, kSize, 64u, base_none,
+                   "", true, 8u, kSize, 64u, base_none,
                    false) ||
       !render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged, false,
-                   c::CausticsMethod::none, true, 8u, kSize, 512u, ref_pt,
+                   "", true, 8u, kSize, 512u, ref_pt,
                    true) ||
       !render_rgba(device, scene, b::LuisaPathScheduler::megakernel, false,
-                   c::CausticsMethod::sms, true, 8u, kSize, 64u, out_mega,
+                   "sms", true, 8u, kSize, 64u, out_mega,
                    false) ||
       !render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged,
-                   false, c::CausticsMethod::sms, true, 8u, kSize, 64u, out_wf,
+                   false, "sms", true, 8u, kSize, 64u, out_wf,
                    roughness > 0.0f, roughness > 0.0f ? 1.0f : 0.0f)) {
     return false;
   }
@@ -766,13 +766,13 @@ inline constexpr float kPi = 3.14159265358979323846f;
   constexpr std::uint32_t kSize = 24u;
   std::vector<float> ref_pt, out_mega, out_wf;
   if (!render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged, false,
-                   c::CausticsMethod::none, true, 8u, kSize, 512u, ref_pt,
+                   "", true, 8u, kSize, 512u, ref_pt,
                    true) ||
       !render_rgba(device, scene, b::LuisaPathScheduler::megakernel, false,
-                   c::CausticsMethod::sms, true, 8u, kSize, 64u, out_mega,
+                   "sms", true, 8u, kSize, 64u, out_mega,
                    false) ||
       !render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged,
-                   false, c::CausticsMethod::sms, true, 8u, kSize, 64u, out_wf,
+                   false, "sms", true, 8u, kSize, 64u, out_wf,
                    false)) {
     return false;
   }
@@ -851,13 +851,13 @@ inline constexpr float kPi = 3.14159265358979323846f;
     constexpr std::uint32_t kSize = 24u;
     std::vector<float> unb_wf, b_mega, b_wf;
     if (!render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged,
-                     false, c::CausticsMethod::sms, true, 8u, kSize, 64u,
+                     false, "sms", true, 8u, kSize, 64u,
                      unb_wf, false) ||
         !render_rgba(device, scene, b::LuisaPathScheduler::megakernel, false,
-                     c::CausticsMethod::sms, false, 8u, kSize, 32u, b_mega,
+                     "sms", false, 8u, kSize, 32u, b_mega,
                      false) ||
         !render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged,
-                     false, c::CausticsMethod::sms, false, 8u, kSize, 32u, b_wf,
+                     false, "sms", false, 8u, kSize, 32u, b_wf,
                      false)) {
       return false;
     }
@@ -930,10 +930,10 @@ inline constexpr float kPi = 3.14159265358979323846f;
       const char *mode_name = mode == c::SpectralMode::hero4 ? "hero4" : "xyz3";
       std::vector<float> out_mega, out_wf;
       if (!render_rgba(device, scene, b::LuisaPathScheduler::megakernel, true,
-                       c::CausticsMethod::sms, true, 8u, kSize, 32u, out_mega,
+                       "sms", true, 8u, kSize, 32u, out_mega,
                        false, 0.0f, mode) ||
           !render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged,
-                       true, c::CausticsMethod::sms, true, 8u, kSize, 32u,
+                       true, "sms", true, 8u, kSize, 32u,
                        out_wf, false, 0.0f, mode)) {
         return false;
       }

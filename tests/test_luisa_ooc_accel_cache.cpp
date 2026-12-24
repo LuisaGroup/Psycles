@@ -566,7 +566,7 @@ struct RenderOutcome {
       .filter_width = 1.0f};
   settings.integrator.spectrum = psycles::bridge::spectrum_config(c::SpectralMode::none);
   settings.integrator.spectrum = {.plugin_name = "srgb"};
-  settings.integrator.caustics_method = c::CausticsMethod::none;
+  settings.integrator.caustics_solver.clear();
   settings.integrator.max_bounces = max_bounces;
   settings.integrator.diffuse_bounces = diffuse_bounces;
   settings.integrator.direct_light_sampling =

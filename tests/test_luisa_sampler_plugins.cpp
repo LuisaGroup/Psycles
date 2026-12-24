@@ -315,7 +315,7 @@ public:
                                .pixel_filter = c::PixelFilter::box,
                                .filter_width = 1.0f};
     settings.integrator.sampler = cfg;
-    settings.integrator.caustics_method = c::CausticsMethod::none;
+    settings.integrator.caustics_solver.clear();
     settings.integrator.max_bounces = 4u;
     settings.integrator.diffuse_bounces = 4u;
     settings.integrator.direct_light_sampling =
@@ -370,7 +370,7 @@ public:
                                .pixel_filter = c::PixelFilter::box,
                                .filter_width = 1.0f};
     settings.integrator.sampler = {.plugin_name = "sobol_burley"};
-    settings.integrator.caustics_method = c::CausticsMethod::none;
+    settings.integrator.caustics_solver.clear();
     settings.integrator.max_bounces = 4u;
     settings.integrator.diffuse_bounces = 4u;
     settings.integrator.direct_light_sampling =

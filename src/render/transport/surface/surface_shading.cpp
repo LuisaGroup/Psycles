@@ -146,7 +146,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                                *surface.cycles_object_flags}
                          : std::nullopt,
                  .may_filter_glossy = config.has_filter_glossy,
-                 .record_sms_eligibility = config.caustics_is_sms(),
+                 .record_sms_eligibility = config.tracks_caustic_receivers(),
                  .vt_miss_page = sample.vt_miss_page,
                  .spectrum = config.spectrum.get(),
                  .wavelengths = sample.sampled_wavelengths(),

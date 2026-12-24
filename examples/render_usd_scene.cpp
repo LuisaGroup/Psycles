@@ -815,7 +815,7 @@ int main(int argc, char **argv) {
     rset.integrator.reflective_caustics = args.reflective_caustics;
     rset.integrator.refractive_caustics = args.refractive_caustics;
     rset.integrator.use_light_tree = args.use_light_tree;
-    rset.integrator.caustics_method = args.caustics_method;
+    rset.integrator.caustics_solver = args.caustics_solver;
     rset.integrator.integrator_config = args.integrator_config;
     rset.integrator.sppm = args.sppm;
     rset.integrator.nee_ris_candidates = args.nee_ris_candidates;

@@ -372,10 +372,6 @@ public:
     return "mnee";
   }
 
-  [[nodiscard]] contract::CausticsMethod method() const noexcept override {
-    return contract::CausticsMethod::mnee;
-  }
-
   [[nodiscard]] std::shared_ptr<const CausticsSolver> create() const override {
     return std::make_shared<MneeCausticsSolver>();
   }

@@ -1,6 +1,7 @@
 psycles_engine_component(caustics
     caustics/manifold.cpp
     caustics/manifold_walk_core.cpp
+    caustics/registry.cpp
     caustics/mnee.cpp
     caustics/sms.cpp)
 

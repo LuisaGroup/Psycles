@@ -88,17 +88,11 @@ enum class DirectLightSampling : std::uint8_t {
     next_event_estimation
 };
 
-enum class CausticsMethod : std::uint8_t {
-    none,
-    mnee,
-    sms,
-    sppm
-};
-
 // Stochastic progressive photon mapping for selected caustic paths.
 // A budget of zero emits one photon per render-window pixel per iteration.
 // Radii use the same world-space units as positions in the scene snapshot.
 struct SppmConfig {
+    bool enabled{false};
     std::uint32_t photons_per_iteration{};
     float initial_radius{0.01f};
     bool statistics{false};
@@ -184,7 +178,8 @@ struct PathIntegratorSettings {
     SpectrumConfig spectrum{};
     SamplerConfig sampler{};
     IntegratorConfig integrator_config{};
-    CausticsMethod caustics_method{CausticsMethod::mnee};
+    // Empty disables manifold solving. SPPM owns a separate photon pass.
+    std::string caustics_solver{"mnee"};
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
     SppmConfig sppm{};

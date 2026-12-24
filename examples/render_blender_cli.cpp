@@ -886,16 +886,11 @@ int Command::parse(int argc, char **argv) {
                 std::cerr << "error: unknown option " << arg << '\n';
                 return EXIT_FAILURE;
             }
-            if (mode == "none") {
-                caustics_override = psycles::contract::CausticsMethod::none;
-            } else if (mode == "mnee") {
-                caustics_override = psycles::contract::CausticsMethod::mnee;
-            } else if (mode == "sms") {
-                caustics_override = psycles::contract::CausticsMethod::sms;
-            } else {
-                std::cerr << "error: --caustics must be none, mnee, or sms\n";
+            if (mode.empty()) {
+                std::cerr << "error: --caustics requires a solver name or none\n";
                 return EXIT_FAILURE;
             }
+            caustics_override = mode == "none" ? std::string{} : std::string{mode};
             continue;
         }
         positional_argv.push_back(argv[i]);

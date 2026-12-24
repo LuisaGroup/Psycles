@@ -257,7 +257,7 @@ void write_ppm(const std::string &path,
                              .pixel_filter = c::PixelFilter::box,
                              .filter_width = 1.0f};
   settings.integrator.integrator_config = int_cfg;
-  settings.integrator.caustics_method = c::CausticsMethod::none;
+  settings.integrator.caustics_solver.clear();
   settings.integrator.max_bounces = max_bounces;
   settings.integrator.diffuse_bounces = max_bounces;
   settings.integrator.glossy_bounces = max_bounces;
@@ -480,7 +480,7 @@ bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed
   // chain must replay the chosen primary samples at its own logical ID.
   cfg.mlt_bootstrap_samples = 521u;
   cfg.mlt_num_chains = 257u;
-  settings.integrator.caustics_method = c::CausticsMethod::none;
+  settings.integrator.caustics_solver.clear();
   settings.integrator.max_bounces = bounces;
   settings.integrator.direct_light_sampling = c::DirectLightSampling::multiple_importance_sampling;
   settings.passes = {{.kind = c::PassKind::combined, .channels = 4u},

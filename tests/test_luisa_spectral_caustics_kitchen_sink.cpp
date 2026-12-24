@@ -366,7 +366,7 @@ struct ImageMetrics {
 
 [[nodiscard]] bool render_kitchen_sink(
     Device &device, const c::SceneSnapshot &scene,
-    b::LuisaPathScheduler scheduler, c::CausticsMethod caustics_method,
+    b::LuisaPathScheduler scheduler, std::string_view caustics_solver,
     std::uint32_t size, std::uint32_t spp, std::vector<float> &out_rgba,
     c::SpectralMode spectral_mode = c::SpectralMode::hero4) {
   b::LuisaPathTracerBackend renderer{
@@ -387,7 +387,7 @@ struct ImageMetrics {
                              .pixel_filter = c::PixelFilter::box,
                              .filter_width = 1.0f};
   settings.integrator.spectrum = psycles::bridge::spectrum_config(spectral_mode);
-  settings.integrator.caustics_method = caustics_method;
+  settings.integrator.caustics_solver = caustics_solver;
   settings.integrator.sms_unbiased = true;
   settings.integrator.sms_max_trials = 8u;
   settings.integrator.max_bounces = 8u;
@@ -531,13 +531,13 @@ struct ImageMetrics {
   struct Pair {
     const char *name;
     c::SpectralMode spectrum;
-    c::CausticsMethod method;
+    std::string_view method;
   };
   constexpr Pair pairs[]{
-      {"hero4_mnee", c::SpectralMode::hero4, c::CausticsMethod::mnee},
-      {"hero4_sms", c::SpectralMode::hero4, c::CausticsMethod::sms},
-      {"xyz3_mnee", c::SpectralMode::xyz3, c::CausticsMethod::mnee},
-      {"xyz3_sms", c::SpectralMode::xyz3, c::CausticsMethod::sms},
+      {"hero4_mnee", c::SpectralMode::hero4, "mnee"},
+      {"hero4_sms", c::SpectralMode::hero4, "sms"},
+      {"xyz3_mnee", c::SpectralMode::xyz3, "mnee"},
+      {"xyz3_sms", c::SpectralMode::xyz3, "sms"},
   };
   bool ran = false;
   for (const auto &pair : pairs) {
@@ -548,7 +548,7 @@ struct ImageMetrics {
     const char *mode_name =
         pair.spectrum == c::SpectralMode::hero4 ? "hero4" : "xyz3";
     const char *method_name =
-        pair.method == c::CausticsMethod::mnee ? "MNEE" : "SMS";
+        pair.method == "mnee" ? "MNEE" : "SMS";
     std::array<ImageMetrics, 2u> stats{};
     for (std::size_t i = 0u; i < stats.size(); ++i) {
       const auto scheduler = i == 0u ? b::LuisaPathScheduler::megakernel
@@ -735,13 +735,13 @@ constexpr std::uint32_t kDefaultSpp = 16u;
 }
 
 [[nodiscard]] c::RenderSettings make_bench_settings(
-    c::CausticsMethod caustics_method, c::SpectralMode spectral_mode) {
+    std::string_view caustics_solver, c::SpectralMode spectral_mode) {
   c::RenderSettings settings{.full_extent = {kBenchWidth, kBenchHeight},
                              .seed = 4242u,
                              .pixel_filter = c::PixelFilter::box,
                              .filter_width = 1.0f};
   settings.integrator.spectrum = psycles::bridge::spectrum_config(spectral_mode);
-  settings.integrator.caustics_method = caustics_method;
+  settings.integrator.caustics_solver = caustics_solver;
   settings.integrator.sms_unbiased = true;
   settings.integrator.sms_max_trials = 8u;
   settings.integrator.max_bounces = 8u;
@@ -763,7 +763,7 @@ constexpr std::uint32_t kDefaultSpp = 16u;
 struct ConfigSpec {
   const char *label;
   b::LuisaPathScheduler scheduler;
-  c::CausticsMethod caustics;
+  std::string_view caustics;
   c::SpectralMode spectral;
   const char *cost_root;
 };
@@ -772,21 +772,21 @@ struct ConfigSpec {
                                  const psycles_bench::BenchOptions &bench_opt) {
   constexpr std::array<ConfigSpec, 8u> kConfigs{{
       {"mnee_srgb_megakernel", b::LuisaPathScheduler::megakernel,
-       c::CausticsMethod::mnee, c::SpectralMode::none, "path_megakernel"},
+       "mnee", c::SpectralMode::none, "path_megakernel"},
       {"mnee_hero4_megakernel", b::LuisaPathScheduler::megakernel,
-       c::CausticsMethod::mnee, c::SpectralMode::hero4, "path_megakernel"},
+       "mnee", c::SpectralMode::hero4, "path_megakernel"},
       {"sms_srgb_megakernel", b::LuisaPathScheduler::megakernel,
-       c::CausticsMethod::sms, c::SpectralMode::none, "path_megakernel"},
+       "sms", c::SpectralMode::none, "path_megakernel"},
       {"sms_hero4_megakernel", b::LuisaPathScheduler::megakernel,
-       c::CausticsMethod::sms, c::SpectralMode::hero4, "path_megakernel"},
+       "sms", c::SpectralMode::hero4, "path_megakernel"},
       {"mnee_srgb_wavefront_staged", b::LuisaPathScheduler::wavefront_staged,
-       c::CausticsMethod::mnee, c::SpectralMode::none, "path_wavefront_staged"},
+       "mnee", c::SpectralMode::none, "path_wavefront_staged"},
       {"mnee_hero4_wavefront_staged", b::LuisaPathScheduler::wavefront_staged,
-       c::CausticsMethod::mnee, c::SpectralMode::hero4, "path_wavefront_staged"},
+       "mnee", c::SpectralMode::hero4, "path_wavefront_staged"},
       {"sms_srgb_wavefront_staged", b::LuisaPathScheduler::wavefront_staged,
-       c::CausticsMethod::sms, c::SpectralMode::none, "path_wavefront_staged"},
+       "sms", c::SpectralMode::none, "path_wavefront_staged"},
       {"sms_hero4_wavefront_staged", b::LuisaPathScheduler::wavefront_staged,
-       c::CausticsMethod::sms, c::SpectralMode::hero4, "path_wavefront_staged"},
+       "sms", c::SpectralMode::hero4, "path_wavefront_staged"},
   }};
   constexpr std::size_t kCausticQueueConfig = 5u; // mnee_hero4_wavefront_staged
   struct AliasSpec {
@@ -866,7 +866,7 @@ struct ConfigSpec {
       // manifold perturbations) legitimately focuses specular spikes above
       // 500 luma on isolated receiver pixels.
       const double max_luma_ceiling =
-          cfg.caustics == c::CausticsMethod::sms ? 5000.0 : 500.0;
+          cfg.caustics == "sms" ? 5000.0 : 500.0;
       if (metrics.nan_inf_count != 0u || !(mean_luma > 1.0e-4) ||
           !(metrics.max_luma > 0.05) || !(metrics.max_luma < max_luma_ceiling)) {
         std::cerr << cfg.label << " metric gate failed: nan_inf="

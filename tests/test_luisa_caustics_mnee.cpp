@@ -235,7 +235,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
 [[nodiscard]] bool render_rgba(
     Device &device, const c::SceneSnapshot &scene,
     b::LuisaPathScheduler scheduler, bool spectral,
-    c::CausticsMethod caustics_method, std::uint32_t size, std::uint32_t spp,
+    std::string_view caustics_solver, std::uint32_t size, std::uint32_t spp,
     std::vector<float> &out_rgba, bool allow_pt_caustics = false,
     c::SpectralMode spectral_mode = c::SpectralMode::hero4) {
   b::LuisaPathTracerBackend renderer{
@@ -266,7 +266,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   settings.integrator.direct_light_sampling =
       c::DirectLightSampling::multiple_importance_sampling;
   settings.integrator.spectrum = psycles::bridge::spectrum_config(spectral ? spectral_mode : c::SpectralMode::none);
-  settings.integrator.caustics_method = caustics_method;
+  settings.integrator.caustics_solver = caustics_solver;
   settings.passes = {{.kind = c::PassKind::combined, .channels = 4}};
 
   auto session = renderer.create_session(*compiled.scene, settings);
@@ -384,7 +384,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
       for (const auto sched : {b::LuisaPathScheduler::megakernel,
                                b::LuisaPathScheduler::wavefront_staged}) {
         std::vector<float> rgba;
-        if (!render_rgba(device, scene, sched, spectral, c::CausticsMethod::mnee,
+        if (!render_rgba(device, scene, sched, spectral, "mnee",
                          kSize, kSpp, rgba)) {
           return false;
         }
@@ -408,10 +408,10 @@ inline constexpr float kPi = 3.14159265358979323846f;
       }
     }
 
-    // Test 4: caustics_method = none guard (same delta sun -> must stay dark).
+    // Test 4: caustics_solver = none guard (same delta sun -> must stay dark).
     std::vector<float> rgba_off;
     if (!render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged,
-                     false, c::CausticsMethod::none, kSize, kSpp, rgba_off,
+                     false, "", kSize, kSpp, rgba_off,
                      true)) {
       return false;
     }
@@ -452,7 +452,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
     for (const auto sched : {b::LuisaPathScheduler::megakernel,
                              b::LuisaPathScheduler::wavefront_staged}) {
       std::vector<float> rgba;
-      if (!render_rgba(device, scene, sched, false, c::CausticsMethod::mnee,
+      if (!render_rgba(device, scene, sched, false, "mnee",
                        kSize, kSpp, rgba)) {
         return false;
       }
@@ -539,7 +539,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
     for (const auto sched : {b::LuisaPathScheduler::megakernel,
                              b::LuisaPathScheduler::wavefront_staged}) {
       std::vector<float> rgba;
-      if (!render_rgba(device, scene, sched, false, c::CausticsMethod::mnee,
+      if (!render_rgba(device, scene, sched, false, "mnee",
                        kSize, kSpp, rgba)) {
         return false;
       }
@@ -641,12 +641,12 @@ inline constexpr float kPi = 3.14159265358979323846f;
       constexpr std::uint32_t kSize = 32u;
       std::vector<float> rgba_ref, rgba_mnee;
       if (!render_rgba(device, slab_scene, b::LuisaPathScheduler::wavefront_staged,
-                       false, c::CausticsMethod::none, kSize, 512u, rgba_ref,
+                       false, "", kSize, 512u, rgba_ref,
                        true)) {
         return false;
       }
       if (!render_rgba(device, slab_scene, b::LuisaPathScheduler::wavefront_staged,
-                       false, c::CausticsMethod::mnee, kSize, 32u, rgba_mnee,
+                       false, "mnee", kSize, 32u, rgba_mnee,
                        true)) {
         return false;
       }
@@ -726,12 +726,12 @@ inline constexpr float kPi = 3.14159265358979323846f;
       constexpr std::uint32_t kSize = 32u;
       std::vector<float> rgba_ref, rgba_mnee;
       if (!render_rgba(device, lens_scene, b::LuisaPathScheduler::wavefront_staged,
-                       false, c::CausticsMethod::none, kSize, 512u, rgba_ref,
+                       false, "", kSize, 512u, rgba_ref,
                        true)) {
         return false;
       }
       if (!render_rgba(device, lens_scene, b::LuisaPathScheduler::wavefront_staged,
-                       false, c::CausticsMethod::mnee, kSize, 32u, rgba_mnee,
+                       false, "mnee", kSize, 32u, rgba_mnee,
                        true)) {
         return false;
       }
@@ -818,7 +818,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
     for (const auto sched : {b::LuisaPathScheduler::megakernel,
                              b::LuisaPathScheduler::wavefront_staged}) {
       std::vector<float> rgba;
-      if (!render_rgba(device, scene, sched, true, c::CausticsMethod::mnee,
+      if (!render_rgba(device, scene, sched, true, "mnee",
                        kSize, kSpp, rgba, false, mode)) {
         return false;
       }

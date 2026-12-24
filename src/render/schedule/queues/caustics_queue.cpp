@@ -826,7 +826,7 @@ CausticsTaskQueueBinding make_caustics_task_queue(
              "payload_aos_bytes={} task_soa_columns={} task_soa_bytes={} "
              "stages=1 vt_replay={} ooc_replay={} "
              "replay_rounds=0 replayed_tasks=0 spectrum={}.",
-             config.caustics_is_sms() ? "sms" : "mnee",
+             config.caustics ? config.caustics->name() : "none",
              config.sms_unbiased,
              config.sms_max_trials,
              capacity,

@@ -829,20 +829,14 @@ void read_placement_chunks(
             }
             if (auto *caustics_val = member(psycles_cfg, "caustics_method");
                 caustics_val != nullptr && !yyjson_is_null(caustics_val)) {
-                const auto method = lower_ascii(text(caustics_val));
+                const auto raw = text(caustics_val);
+                const auto method = lower_ascii(raw);
                 if (method == "none" || method == "off") {
-                    result.integrator.caustics_method =
-                        contract::CausticsMethod::none;
-                } else if (method == "mnee") {
-                    result.integrator.caustics_method =
-                        contract::CausticsMethod::mnee;
-                } else if (method == "sms") {
-                    result.integrator.caustics_method =
-                        contract::CausticsMethod::sms;
-                } else {
-                    throw std::runtime_error(
-                        "unsupported Psycles caustics method: " +
-                        text(caustics_val));
+                    result.integrator.caustics_solver.clear();
+                } else if (method == "mnee" || method == "sms") {
+                    result.integrator.caustics_solver = method;
+                } else if (!raw.empty()) {
+                    result.integrator.caustics_solver = raw;
                 }
             }
             if (auto *unbiased_val = member(psycles_cfg, "sms_unbiased");

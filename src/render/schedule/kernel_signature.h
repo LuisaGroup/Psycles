@@ -1,6 +1,7 @@
 #pragma once
 
 #include <psycles/scene/render.h>
+#include "../transport/caustics/plugin.h"
 
 #include <cstdint>
 
@@ -35,7 +36,7 @@ struct SessionKernelSignature {
     bool xyz3_force_collapse{false};
     contract::SamplerConfig sampler{};
     contract::IntegratorConfig integrator_config{};
-    contract::CausticsMethod caustics_method{contract::CausticsMethod::mnee};
+    std::shared_ptr<const CausticsSolverPlugin> caustics;
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
     contract::SppmConfig sppm{};

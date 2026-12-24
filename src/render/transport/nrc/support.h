@@ -21,8 +21,8 @@ namespace psycles::luisa_backend::detail::nrc {
     return "The NRC surface cache currently predicts RGB radiance only.";
   }
   if (volumes) { return "NRC training suffixes do not yet evaluate participating media."; }
-  if (path.caustics_method == contract::CausticsMethod::sppm ||
-      (manifold_caustics && path.caustics_method != contract::CausticsMethod::none)) {
+  if (path.sppm.enabled ||
+      (manifold_caustics && !path.caustics_solver.empty())) {
     return "NRC training suffixes do not include photon or manifold caustics.";
   }
   if (path.sample_clamp_direct > 0.f || path.sample_clamp_indirect > 0.f) {

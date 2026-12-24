@@ -79,8 +79,7 @@ struct SceneImpl {
 struct SessionSpecializationKey {
     psycles::contract::SpectrumConfig spectrum{};
     psycles::contract::SamplerConfig sampler{};
-    psycles::contract::CausticsMethod caustics_method{
-        psycles::contract::CausticsMethod::mnee};
+    std::string caustics_solver{"mnee"};
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
 

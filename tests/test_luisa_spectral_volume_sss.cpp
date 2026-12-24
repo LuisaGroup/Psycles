@@ -156,7 +156,7 @@ public:
                              .pixel_filter = c::PixelFilter::box,
                              .filter_width = 1.0f};
   settings.integrator.spectrum.plugin_name = spectral ? "hero_4" : "srgb";
-  settings.integrator.caustics_method = c::CausticsMethod::none;
+  settings.integrator.caustics_solver.clear();
   settings.integrator.max_bounces = max_bounces;
   settings.integrator.diffuse_bounces = max_bounces;
   settings.integrator.glossy_bounces = max_bounces;

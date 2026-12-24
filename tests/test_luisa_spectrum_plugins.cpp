@@ -514,7 +514,7 @@ public:
       std::cerr << "Invalid spectrum planning metadata for " << tc.label << '\n';
       return false;
     }
-    settings.integrator.caustics_method = c::CausticsMethod::none;
+    settings.integrator.caustics_solver.clear();
     settings.integrator.max_bounces = 8u;
     settings.integrator.diffuse_bounces = 8u;
     settings.integrator.direct_light_sampling =

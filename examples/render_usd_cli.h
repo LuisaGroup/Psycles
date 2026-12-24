@@ -151,7 +151,7 @@ struct CliArgs {
     bool multiply_baked_occlusion{false};
     psycles::compiler::OpenPbrThinScattering open_pbr_thin_scattering{
         psycles::compiler::OpenPbrThinScattering::multi};
-    CausticsMethod caustics_method{CausticsMethod::mnee};
+    std::string caustics_solver{"mnee"};
     IntegratorConfig integrator_config{};
     SppmConfig sppm{};
     std::uint32_t nee_ris_candidates{0u};

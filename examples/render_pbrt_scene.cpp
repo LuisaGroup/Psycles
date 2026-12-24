@@ -482,9 +482,9 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
     it.transparent_max_bounces=64u;
     it.film_exposure=f.exposure;
     it.light_sampling_threshold=0.f;
-    it.caustics_method=o.load.mark_caustics ? CausticsMethod::sppm : CausticsMethod::none;
+    it.caustics_solver.clear();
     if (o.load.mark_caustics) {
-        it.sppm={.photons_per_iteration=o.photons,.initial_radius=o.radius,
+        it.sppm={.enabled=true,.photons_per_iteration=o.photons,.initial_radius=o.radius,
                  .statistics=o.sppm_stats,.volume=o.sppm_volume,.volume_radius=o.volume_radius,
                  .ris_candidates=1u,.guiding=false,.environment_only=true};
     }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../transport/caustics/plugin.h"
+
 #include "../film/light_pass.h"
 #include "../volumes/majorant_resources.h"
 #include <psycles/platform/device_execution.h>
@@ -159,7 +161,7 @@ struct PathKernelConfig {
     std::shared_ptr<const IntegratorInstance> integrator;
     bool xyz3_force_collapse{false};
     RenderTuningConfig tuning{};
-    contract::CausticsMethod caustics_method{contract::CausticsMethod::mnee};
+    std::shared_ptr<const CausticsSolverPlugin> caustics;
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
     contract::SppmConfig sppm{};
@@ -191,14 +193,10 @@ struct PathKernelConfig {
     }
 
     [[nodiscard]] bool caustics_active() const noexcept {
-        return (caustics_method == contract::CausticsMethod::mnee ||
-                caustics_method == contract::CausticsMethod::sms) &&
-               scene && scene->scene_has_mnee_caustics();
+        return caustics != nullptr;
     }
-    [[nodiscard]] bool caustics_is_sms() const noexcept {
-        return caustics_method == contract::CausticsMethod::sms &&
-               scene && scene->scene_has_mnee_caustics() &&
-               scene->caustics_caster_triangle_count > 0u;
+    [[nodiscard]] bool tracks_caustic_receivers() const noexcept {
+        return caustics && caustics->tracks_receiver();
     }
     [[nodiscard]] bool inline_constant_background() const noexcept {
         if (!staged_surface_sort_annotation || path_trace_enabled || !scene) {

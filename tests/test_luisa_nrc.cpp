@@ -225,7 +225,7 @@ using namespace luisa::compute;
                              .pixel_filter = c::PixelFilter::box,
                              .filter_width = 1.0f};
   settings.integrator.integrator_config = int_cfg;
-  settings.integrator.caustics_method = c::CausticsMethod::none;
+  settings.integrator.caustics_solver.clear();
   settings.integrator.max_bounces = max_bounces;
   settings.integrator.diffuse_bounces = max_bounces;
   settings.integrator.glossy_bounces = max_bounces;
@@ -357,7 +357,7 @@ bool draw(Device &device, const c::CompiledScene &scene, Scheduler scheduler,
     config.nrc_warmup_steps = mode == TestMode::delayed ? 0u : 4u;
     config.nrc_hash_table_log2 = 10u;
   }
-  integrator.caustics_method = c::CausticsMethod::none;
+  integrator.caustics_solver.clear();
   integrator.max_bounces = 6u;
   integrator.diffuse_bounces = 6u;
   integrator.glossy_bounces = 6u;
@@ -616,7 +616,7 @@ int benchmark(Device &device, unsigned slots, bool path_only) {
             .nrc_warmup_steps = 12u,
             .nrc_hash_table_log2 = 12u,
             .nrc_mode = (profile ? 0x100u : 0u) | (path_only ? 2u : 0u)};
-        integrator.caustics_method = c::CausticsMethod::none;
+        integrator.caustics_solver.clear();
         integrator.max_bounces = 6u;
         integrator.diffuse_bounces = 6u;
         integrator.glossy_bounces = 6u;
@@ -812,7 +812,7 @@ int main(int argc, char **argv) {
         .nrc_warmup_steps = is_cpu ? 4u : 12u,
         .nrc_hash_table_log2 = 12u,
         .nrc_persist_weights = true};
-    settings.integrator.caustics_method = c::CausticsMethod::none;
+    settings.integrator.caustics_solver.clear();
     settings.integrator.max_bounces = 6u;
     settings.passes = {{.kind = c::PassKind::combined, .channels = 4u}};
 
@@ -870,7 +870,7 @@ int main(int argc, char **argv) {
         .nrc_hash_table_log2 = 10u,
         .nrc_persist_weights = true,
         .nrc_mode = 0x300u}; // Profile portable online updates.
-    settings.integrator.caustics_method = c::CausticsMethod::none;
+    settings.integrator.caustics_solver.clear();
     settings.integrator.max_bounces = 6u;
     settings.passes = {{.kind = c::PassKind::combined, .channels = 4u},
                        {.kind = c::PassKind::sample_count, .channels = 1u}};

@@ -146,7 +146,7 @@ void update_caustic_path_flags(PathSampleContext &sample,
         ((label & closure::label_diffuse) == 0u);
     const auto eligible_bounce = config.photon_map
         ? specular_interface
-        : (config.caustics_is_sms()
+        : (config.tracks_caustic_receivers()
                ? (sms_caster_eligible &
                   ((label & (closure::label_transmit | closure::label_glossy |
                              closure::label_singular)) != 0u) &
@@ -199,7 +199,7 @@ PreparedCyclesSvmSurfaceScatter::empty(const PathKernelConfig &config) noexcept 
   if (config.needs_rough_dispersion_lane_pdf()) {
     out.xyz3_next_pdf_ratio.emplace(make_float3(1.0f));
   }
-  if (config.caustics_is_sms()) {
+  if (config.tracks_caustic_receivers()) {
     out.sms_caster_eligible.emplace(false);
   }
   return out;
@@ -259,7 +259,7 @@ PreparedCyclesSvmSurfaceScatter sample_cycles_svm_surface_continuation(
   const bool xyz3 = sample.is_xyz3();
 
   auto out = PreparedCyclesSvmSurfaceScatter::empty(config);
-  if (config.caustics_is_sms()) {
+  if (config.tracks_caustic_receivers()) {
     *out.sms_caster_eligible =
         context.shading.populated_surface
             ? context.shading.populated_surface->has_sms_eligible_closure()
@@ -736,7 +736,7 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
             has_portal ? (sd.flag & unsigned(abi::SD_RAY_PORTAL)) != 0u : Bool{false}, limits));
         if (config.caustics_active() || config.photon_map) {
           const auto sms_eligible =
-              (config.caustics_is_sms() && context.shading.populated_surface)
+              (config.tracks_caustic_receivers() && context.shading.populated_surface)
                   ? context.shading.populated_surface
                         ->has_sms_eligible_closure()
                   : Bool{false};
