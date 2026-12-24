@@ -1084,7 +1084,8 @@ struct VirtualTextureCache::Impl final {
 
   struct PreparedStorage;
   std::unique_ptr<PreparedStorage> _pending_storage;
-  void commit_storage(luisa::compute::Stream &stream, const StageLifetimeLedger &ledger);
+  void commit_storage(luisa::compute::Stream &stream, StageLifetimeLedger &ledger,
+                      FrameResidency *frame);
 
   [[nodiscard]] bool has_virtual_images() const noexcept {
     return !_pages.empty() || _has_ptex_images;

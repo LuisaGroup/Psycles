@@ -7,6 +7,7 @@
 #include <psycles/io/post_process.h>
 #include <psycles/sampling/film_response.h>
 #include <psycles/luisa/path_tracer.h>
+#include "batch_film.h"
 #ifdef PSYCLES_WITH_OPENIMAGEIO
 #include <OpenImageIO/imageio.h>
 #endif
@@ -83,6 +84,7 @@ struct Options {
     std::string limit_mode{"sensor"};
     unsigned photons{};
     float radius{}, volume_radius{};
+    std::string film_tile{"auto"};
     std::optional<unsigned> frame_capacity;
 #ifdef PSYCLES_PBRT_RENDER
     examples::RenderDeviceOptions devices;
@@ -134,6 +136,7 @@ Options parse(int argc,char **argv) {
                          "  [--spectrum rgb|xyz3|hero4] [--scheduler MODE] [--vt-mib auto|N] [--ooc-mib N]\n"
                          "  [--sppm-world --sppm-radius R [--sppm-photons N] [--sppm-stats]]\n"
                          "  [--sppm-volume [--sppm-volume-radius R]] [--no-sample-limit]\n"
+                         "  [--film-tile auto|off|WIDTHxHEIGHT]\n"
                          "  [--frame-capacity N] [--adaptive-capacity] [--gbuffer] [--trace X Y SAMPLE PATH.json]\n";
 #endif
             std::exit(0);
@@ -169,6 +172,7 @@ Options parse(int argc,char **argv) {
             for (auto &n:o.trace_at) { n=integer(value(),true); }
             o.trace=value();
         }
+        else if (arg=="--film-tile") { o.film_tile=value(); }
         else if (arg=="--frame-capacity") { o.frame_capacity=integer(value()); }
         else if (arg=="--adaptive-capacity") { o.adaptive_capacity=true; }
         else if (arg=="--width") { o.width=integer(value()); }
@@ -555,7 +559,6 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
     auto device=o.devices.create_device(program);
     std::optional<examples::VramPeakMonitor> memory;
     if (o.devices.backend!="fallback" && o.devices.backend!="simd") { memory.emplace(device,o.exr,true); }
-    LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()},config};
     // Luisa accepts static transforms. For translation motion, integrate
     // coherent, stratified shutter samples preserving global sample IDs.
     // This changes spatial noise correlation, never placement coverage.
@@ -563,6 +566,8 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
         return std::any_of(items.begin(),items.end(),[](const auto &item){return !item.second.motion.empty();});
     };
     const auto motion=animated(scene.instances) || animated(scene.cameras);
+    config.batch_film=examples::batch_film(o.film_tile,m.spp,!motion);
+    LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()},config};
     if (motion && o.load.mark_caustics) {
         throw std::runtime_error("progressive photon estimates require static transforms");
     }

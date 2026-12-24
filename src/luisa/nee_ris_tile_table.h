@@ -21,6 +21,11 @@
 namespace psycles::luisa_backend::detail {
 
 inline constexpr std::uint32_t kNeeRisTileSize = 16u;
+
+[[nodiscard]] constexpr std::uint32_t nee_ris_probe_samples(std::uint32_t total) noexcept {
+    return total < 8u ? 0u : (total < 16u ? 2u : 4u);
+}
+
 inline constexpr std::uint32_t kNeeRisDepthBands = 2u;
 inline constexpr std::uint32_t kNeeRisStatStride = 6u;
 inline constexpr float kNeeRisFixedScale = 1024.0f;

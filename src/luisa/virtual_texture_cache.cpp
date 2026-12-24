@@ -1806,7 +1806,13 @@ std::uint64_t VirtualTextureCache::storage_reserve_bytes(const StageLifetimeLedg
 }
 
 void VirtualTextureCache::commit_storage(Stream &stream, const StageLifetimeLedger &ledger) {
-  if (storage_pending()) _impl->commit_storage(stream, ledger);
+  auto copy = ledger;
+  commit_storage(stream, copy, nullptr);
+}
+
+void VirtualTextureCache::commit_storage(Stream &stream, StageLifetimeLedger &ledger,
+                                         FrameResidency *frame) {
+  if (storage_pending()) _impl->commit_storage(stream, ledger, frame);
 }
 
 std::shared_ptr<VirtualTextureCache> VirtualTextureCache::create(
@@ -2535,7 +2541,8 @@ VirtualTextureCache::Impl::Impl(
   prepared.demand = vt_residency_demand(prepared.pools, prepared.simultaneous_pages, overhead);
   prepared.prepare_ms = init_ms(init_start, InitClock::now());
   if (!defer_automatic_storage || options.gpu_cache_budget_bytes) {
-    commit_storage(stream, {});
+    StageLifetimeLedger empty{};
+    commit_storage(stream, empty, nullptr);
   }
 
   // The immutable Ptex layout is complete. Start the private CPU pack team
@@ -2549,7 +2556,8 @@ VirtualTextureCache::Impl::Impl(
   }
 }
 
-void VirtualTextureCache::Impl::commit_storage(Stream &stream, const StageLifetimeLedger &ledger) {
+void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedger &ledger,
+                                               FrameResidency *frame) {
   using InitClock = std::chrono::steady_clock;
   const auto cpu_ready = InitClock::now();
   const auto init_ms = [](InitClock::time_point begin, InitClock::time_point end) {
@@ -2567,6 +2575,16 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, const StageLifeti
   if (vt_needs_adapter_survey(demand, telemetry, plan_vt_residency(
           demand, _options.gpu_cache_budget_bytes, telemetry, ledger))) {
     telemetry.adapter_usage_bytes = query_adapter_dedicated_usage(*telemetry.adapter_luid);
+  }
+  if (frame) {
+    const auto live = plan_vt_residency(demand, _options.gpu_cache_budget_bytes, telemetry, ledger);
+    const auto org = frame->adaptive_frames;
+    plan_frame_residency(*frame, ledger, demand, live, demands,
+                         prepared->simultaneous_pages, prepared->meta_ring);
+    if (org != frame->adaptive_frames) {
+      LUISA_INFO("[ResidencyPlanner] Paired queue and VT: input_frames={} output_frames={} "
+                 "bytes_per_frame={}", org, frame->adaptive_frames, frame->frame_bytes);
+    }
   }
   const auto storage = plan_vt_storage(demands, prepared->simultaneous_pages,
       prepared->meta_ring, demand, _options.gpu_cache_budget_bytes, telemetry, ledger);
@@ -3463,9 +3481,35 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, const StageLifeti
   if (_options.enable_async_worker && !_options.native_page_file.empty()) {
     LUISA_WARNING("VT demand packs require synchronous cache service, using source images.");
   }
-  if (!_options.enable_async_worker && (regular || native)) {
-    const auto memory = _device.query<luisa::compute::DeviceMemoryInfo>();
-    const auto available = memory ? memory->system_available_bytes.value_or(0u) : 0u;
+  const bool native_cache = !_options.enable_async_worker && (regular || native);
+  auto &host_cap = _options.host_decoded_cache_budget_bytes;
+  const bool automatic_host = host_cap == LuisaVirtualTextureCacheOptions::automatic_host_budget;
+  std::optional<std::uint64_t> available_host;
+  if (automatic_host || native_cache) {
+    // Query after atlas allocation so shared heaps and driver commit
+    // are charged only once, including when the GPU budget was fixed.
+    if (const auto memory = _device.query<luisa::compute::DeviceMemoryInfo>()) {
+      available_host = memory->system_available_bytes;
+    }
+  }
+  if (automatic_host) {
+    const bool mips = luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode);
+    std::uint64_t decoded = 0u;
+    for (const auto &s : _sources) {
+      if (s.load_failed || s.force_direct || s.is_ptex || native_page_source(s) || s.copy_blocks) continue;
+      const bool floats = s.storage == io::DecodedImageStorage::float32 || s.probed_info.is_floating_point;
+      const auto levels = mips ? vt_compute_mip_count(s.width, s.height) : 1u;
+      decoded = saturating_add_u64(decoded,
+          vt_decoded_level_bytes(s.width, s.height, floats, 0u, levels));
+    }
+    const auto future = saturating_add_u64(
+        ledger.stage_d_steady_bytes(), ledger.stage_d_transient_scratch_bytes);
+    host_cap = plan_vt_host_cache(host_cap, decoded, available_host, future);
+    LUISA_INFO("[ResidencyPlanner] VT host auto: limit={} regular={} available={} known={} reserve={}",
+               host_cap, decoded, available_host.value_or(0u), available_host.has_value(), future);
+  }
+  if (native_cache) {
+    const auto available = available_host.value_or(0u);
     const bool pressure = std::any_of(_pools.begin(), _pools.end(),
         [](const auto &p) { return p.config.eviction_possible; });
     const auto budget = vt_native_budget(_options.host_decoded_cache_budget_bytes, available,

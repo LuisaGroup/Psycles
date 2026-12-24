@@ -34,6 +34,21 @@ vt_compute_mip_count(std::uint32_t width, std::uint32_t height) noexcept {
   return count;
 }
 
+// Whole-image decoders expand encoded, grayscale and RGB files into RGBA.
+// Physical GPU pages, their gutters and BC blocks have different sizes.
+[[nodiscard]] constexpr std::uint64_t vt_decoded_level_bytes(
+    std::uint32_t width, std::uint32_t height, bool floating,
+    std::uint32_t first, std::uint32_t levels) noexcept {
+  const auto stride = floating ? 16u : 4u;
+  std::uint64_t bytes = 0;
+  for (auto level = first; level < levels; ++level) {
+    const auto pixels = std::uint64_t{vt_mip_extent(width, level)} * vt_mip_extent(height, level);
+    if (pixels > (UINT64_MAX - bytes) / stride) return UINT64_MAX;
+    bytes += pixels * stride;
+  }
+  return bytes;
+}
+
 struct VtUnorm8MipLevel {
   std::uint32_t width{};
   std::uint32_t height{};

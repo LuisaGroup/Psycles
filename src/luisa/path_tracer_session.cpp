@@ -6,6 +6,7 @@
 #include "curve_ribbon_component.h"
 #include "detail/curve_ribbon_audit.h"
 #include "scheduler_tiling.h"
+#include "nee_ris_tile_table.h"
 #include "virtual_texture_cache.h"
 #include "ooc_accel_cache.h"
 #include "ooc_instance_partition_cache.h"
@@ -1426,7 +1427,8 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
     const auto max_m = std::max(_kernel_parameters.nee_ris_max_candidates, 1u);
     const auto slots = nee_ris_slot_count(
         _settings.full_extent.width, _settings.full_extent.height);
-    if (!_kernel_signature.nee_ris_adaptive || samples.total < 8u) {
+    const auto probe = _kernel_signature.nee_ris_adaptive ? nee_ris_probe_samples(samples.total) : 0u;
+    if (!probe) {
       const luisa::uint fixed_m =
           !_kernel_signature.nee_ris_adaptive ? max_m : 1u;
       std::vector<luisa::uint> init_m(slots, fixed_m);
@@ -1438,7 +1440,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
       _nee_ris_table_frozen = true;
       _kernel_parameters.nee_ris_probe_active = 0u;
     } else {
-      _nee_ris_probe_spp = (samples.total >= 16u) ? 4u : 2u;
+      _nee_ris_probe_spp = probe;
       std::vector<luisa::uint> init_m(slots, max_m);
       std::vector<luisa::uint> zero_stats(slots * kNeeRisStatStride, 0u);
       if (_nee_ris_tile_m.size() >= slots) {
@@ -1782,7 +1784,9 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
         if (summary.active_primary == 0u && summary.active_indirect == 0u) {
           _kernel_parameters.nee_ris_max_candidates = 1u;
           const auto rem = samples.total - _rendered_samples;
-          if (!_sppm && rem >= 64u &&
+          // A later window can still need RIS. Keep the probe executor alive
+          // throughout a tiled frame instead of rebuilding it at every reset.
+          if (!_scene->film_grid.tiled() && !_sppm && rem >= 64u &&
               static_cast<std::uint64_t>(rem) * total_pixels >=
                   2'000'000'000ull) {
             auto lean_sig = _kernel_signature;

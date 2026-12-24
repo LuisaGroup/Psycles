@@ -326,7 +326,10 @@ struct LuisaVirtualTextureCacheOptions {
   // closest, linear, and cubic B-spline filtering never sample outside a tile).
   // Supported values are 64 (60x60 logical interior) and 128 (124x124 interior).
   std::uint32_t physical_tile_size{64u};
-  std::uint64_t host_decoded_cache_budget_bytes{6ull * 1024ull * 1024ull * 1024ull};
+  // Auto sizes the on-demand decoded-image LRU once, at storage admission.
+  // A positive byte cap is fixed. Zero keeps the explicit eager-decode mode.
+  static constexpr std::uint64_t automatic_host_budget = UINT64_MAX;
+  std::uint64_t host_decoded_cache_budget_bytes{automatic_host_budget};
   bool report_stats{false};
   LuisaVirtualTexturePrepackMode prepack_mode{
       LuisaVirtualTexturePrepackMode::off};
@@ -552,6 +555,15 @@ struct LuisaPathTracerOptions {
   // capacity remains the ceiling. Fixed queues and non-OOC sessions keep
   // their configured capacity, as do devices without verified budgets.
   bool adaptive_wavefront_capacity{false};
+  // A nonzero sample count opts a batch client into a single complete
+  // render_samples({0, count, 0, count}) call. Progressive sessions leave
+  // this at zero and always retain their complete accumulation buffers.
+  // A zero extent negotiates with automatic VT. A positive extent limits
+  // output windows explicitly (work windows may include a guiding halo).
+  struct BatchFilm {
+    std::uint32_t samples{};
+    contract::ImageExtent tile_limit{};
+  } batch_film{};
 };
 
 using LuisaEngineConfig = LuisaPathTracerOptions;

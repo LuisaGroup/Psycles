@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "film_grid.h"
 #include "virtual_texture_budget.h"
 #include "vram_residency_planner.h"
 #include <optional>
@@ -144,6 +145,99 @@ struct VtResidencyPlan {
     total = saturating_add_u64(total, slots[i] * bytes);
   }
   return total;
+}
+
+// The last host-only negotiation is after geometry admission and before
+// creating any atlas, film or queue. Compare work rectangles including halo,
+// reserve the actual allocation peaks, then leave all surplus to paging.
+// Neither the film nor any live atlas changes size during sampling.
+inline void plan_frame_residency(
+    FrameResidency &frame, StageLifetimeLedger &ledger,
+    const VtResidencyDemand &d, const VtResidencyPlan &live,
+    std::span<const VtPoolDemand> pools, std::uint32_t simultaneous_pages,
+    std::uint64_t ring_size) {
+  if (!live.automatic || !live.headroom || !d.full ||
+      (!frame.auto_tile && !frame.adaptive_frames)) return;
+
+  constexpr std::uint32_t base_frames = 512u * 512u;
+  constexpr std::uint64_t base_atlas = 2ull << 30u;
+  constexpr std::uint64_t normal_tile_pixels = 2048ull * 1024u;
+  const auto limit = frame.adaptive_frames;
+  const auto floor = std::min(limit, base_frames);
+  const auto fixed = saturating_sub_u64(live.remaining_peak,
+      saturating_add_u64(ledger.stage_d_film_bytes,
+                         limit ? ledger.stage_d_wavefront_steady_bytes : 0ull));
+  const auto room = saturating_sub_u64(live.headroom,
+      saturating_add_u64(fixed, saturating_add_u64(d.overhead, live.guard)));
+  auto grid = frame.grid;
+  auto best_grid = grid;
+  auto best_frames = floor;
+  auto best_film = ledger.stage_d_film_bytes;
+  std::uint64_t best_room = 0u;
+  bool found = false;
+
+  // Grow the queue and its target working set together. A small pool gives
+  // back all unused credit. A fixed queue has already been reserved in fixed.
+  // Never override an earlier decision to protect resident acceleration.
+  for (auto frames = limit;; frames = std::max(floor, std::bit_floor(frames - 1u))) {
+    const auto target = std::min(d.full, std::max({
+        d.world, base_atlas, std::uint64_t{frames} * (base_atlas / base_frames)}));
+    const auto split = vt_plan_pools({pools.begin(), pools.end()}, target, simultaneous_pages);
+    const auto overhead = vt_slot_overhead(pools, split.slots, ring_size);
+    const auto available = saturating_sub_u64(room,
+        saturating_add_u64(std::uint64_t{frames} * frame.frame_bytes, overhead));
+    grid = frame.grid;
+    for (;;) {
+      const auto film = grid.tiled() && frame.auto_tile
+          ? frame.film_bytes(grid.pixels()) : ledger.stage_d_film_bytes;
+      const auto free = saturating_sub_u64(available, film);
+      // A small gap between virtual demand and residency alone is not
+      // evidence of thrashing. Prefer a larger window inside this band.
+      const auto tolerance = (target - std::min(target, d.minimum)) / 8u;
+      const auto enough = free >= target - tolerance;
+      if (enough || (frames == floor && free > saturating_add_u64(best_room, best_room / 8u))) {
+        best_grid = grid;
+        best_film = film;
+        best_frames = frames;
+        best_room = free;
+      }
+      if (enough) { found = true; break; }
+      if (!frame.auto_tile || !frame.film_bytes) break;
+      const auto work = grid.tile(0).work;
+      // Avoid trading dispatch and halo work for the last few MiB, except
+      // when even the minimum simultaneous sampling set is at risk.
+      if (grid.pixels() <= (free < d.minimum ? base_frames : normal_tile_pixels)) break;
+      const auto old_pixels = grid.pixels();
+      if (work.width >= work.height) grid.columns *= 2u;
+      else grid.rows *= 2u;
+      if (grid.pixels() >= old_pixels) break;
+    }
+    if (found || frames == floor) break;
+  }
+  frame.grid = best_grid;
+  frame.adaptive_frames = best_frames;
+  ledger.stage_d_film_bytes = best_film;
+  if (limit) {
+    ledger.stage_d_wavefront_steady_bytes = std::uint64_t{best_frames} * frame.frame_bytes;
+  }
+}
+
+// The host LRU retains decoded sources, whereas the device atlas holds
+// sampled pages. A miss in a PNG or JPEG can require decoding the entire
+// source again even with no device eviction. Expand only to retain the
+// complete regular set when it fits. Leave room for parallel decode scratch,
+// host film outputs and changes in system commit. Never use zero as a cap:
+// it means the caller explicitly requested eager decoding.
+[[nodiscard]] constexpr std::uint64_t plan_vt_host_cache(
+    std::uint64_t requested, std::uint64_t regular_bytes,
+    std::optional<std::uint64_t> available, std::uint64_t future_peak) noexcept {
+  if (requested != UINT64_MAX) return requested;
+  constexpr std::uint64_t fallback = 6ull << 30u;
+  if (!available) return fallback;
+  const auto room = std::max<std::uint64_t>(
+      1u, saturating_sub_u64(*available, future_peak) / 4u);
+  if (regular_bytes > fallback && regular_bytes <= room) return regular_bytes;
+  return std::min(fallback, room);
 }
 
 struct VtStoragePlan {

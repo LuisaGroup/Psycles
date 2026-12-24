@@ -8,6 +8,7 @@
 #include "cycles_shader_identity.h"
 #include "detail/geometry_residency_plan.h"
 #include "detail/optional_light_passes.h"
+#include "detail/film_sampling.h"
 #include "detail/indexed_quads.h"
 #include "ooc_instance_partition_cache.h"
 #include "path_tracer_bsdf_tables.h"
@@ -25,7 +26,6 @@
 #include <psycles/luisa/cycles_bsdf_tables.h>
 #include <psycles/luisa/spectrum.h>
 
-#include <bit>
 #include <cstdlib>
 #include <set>
 
@@ -357,8 +357,9 @@ CompiledSceneDataResult compile_scene_data(
                         return kv.second.source_format == "ptx" ||
                                kv.second.source_format == "ptex";
                     });
-    const bool spectral_enabled =
-        initial_render.integrator.spectral_mode != contract::SpectralMode::none;
+    const auto sampling_support = film_sampling_support(
+        initial_render.integrator, options.batch_film.samples,
+        data->volume_metadata.has_volumes(), options.next_event_estimation);
     const bool volume_enabled =
         data->volume_metadata.has_volumes() || data->volume_metadata.stack_size != 0u;
     const bool sppm_enabled =
@@ -372,7 +373,7 @@ CompiledSceneDataResult compile_scene_data(
         WavefrontMemoryEstimateInput{
             .enabled = wavefront && frames != 0u,
             .frame_capacity = frames,
-            .spectral_enabled = spectral_enabled,
+            .spectral_enabled = sampling_support.spectral,
             .volume_enabled = volume_enabled,
             .ptex_enabled = any_ptex,
             .subsurface_enabled = data->has_subsurface,
@@ -393,24 +394,47 @@ CompiledSceneDataResult compile_scene_data(
     std::uint32_t film_h = 0u;
     bool want_sppm_pass = false;
     bool want_sppm_vol_pass = false;
-    if (initial_render.full_extent.width && initial_render.full_extent.height) {
-        const auto window = effective_window(initial_render);
-        film_w = window.width;
-        film_h = window.height;
-        const auto pixels = std::uint64_t{window.width} * window.height;
-        // Kernels use 32-bit dispatch indices. Avoid overflowing the estimate
-        // even for an invalid extent that has not reached session validation.
+    FrameResidency frame;
+    frame.film_bytes = [&](std::uint64_t pixels) {
         const auto film = plan_film_storage(
             std::min<std::uint64_t>(pixels, UINT32_MAX), initial_render.passes,
             optional_light_passes() && options.scheduler == LuisaPathScheduler::wavefront_staged,
             volume_enabled,
             light_pass_buffer_count);
-        film_pixels = film.pixels;
-        film_bytes = film.bytes();
-        if (initial_render.sample_limit) {
-            film_bytes += film_pixels * sizeof(luisa::float4) *
-                          initial_render.sample_limit->scratch_planes();
+        return film.bytes() + (initial_render.sample_limit
+            ? film.pixels * sizeof(luisa::float4) * initial_render.sample_limit->scratch_planes()
+            : 0ull);
+    };
+    if (initial_render.full_extent.width && initial_render.full_extent.height) {
+        const auto window = effective_window(initial_render);
+        film_w = window.width;
+        film_h = window.height;
+        const auto &batch = options.batch_film;
+        const auto &it = initial_render.integrator;
+        const auto cap = batch.tile_limit;
+        const bool forced = cap.width || cap.height;
+        const bool eligible = batch.samples && window.width && window.height &&
+            window.width <= initial_render.full_extent.width &&
+            window.height <= initial_render.full_extent.height &&
+            window.x <= initial_render.full_extent.width - window.width &&
+            window.y <= initial_render.full_extent.height - window.height &&
+            std::uint64_t{window.width} * window.height <= UINT32_MAX &&
+            it.integrator_config.kind == contract::IntegratorKind::cycles_path &&
+            !sppm_enabled &&
+            !options.path_trace && !options.texture_lod_telemetry &&
+            !options.surface_closure_count_histogram;
+        if (forced && (!eligible || !cap.width || !cap.height)) {
+            diagnose(result.diagnostics, "Film tiles require a complete path-tracing batch without SPPM or debug trace passes.");
+            return result;
         }
+        frame.grid.window = window;
+        if (eligible) {
+            frame.grid.halo = sampling_support.halo;
+            frame.auto_tile = !forced;
+            if (forced) frame.grid = frame.grid.bounded(cap);
+        }
+        film_pixels = std::min<std::uint64_t>(frame.grid.pixels(), UINT32_MAX);
+        film_bytes = frame.film_bytes(film_pixels);
         want_sppm_pass = std::any_of(
             initial_render.passes.begin(), initial_render.passes.end(),
             [](const auto &p) { return p.kind == contract::PassKind::sppm_caustic; });
@@ -730,10 +754,28 @@ CompiledSceneDataResult compile_scene_data(
         data->ooc_post_geometry_reserve =
             data->vram_plan.initial_ledger.post_blas_steady_bytes();
     }
+    // MNEE is the frontends' default method, including scenes in which the
+    // solver never runs. Its eligibility is known after object/light upload.
+    if (initial_render.integrator.caustics_method != contract::CausticsMethod::none &&
+        data->scene_has_mnee_caustics()) {
+        if (frame.grid.tiled()) {
+            diagnose(result.diagnostics, "Film tiles cannot be forced with active manifold caustics.");
+            return result;
+        }
+        frame.auto_tile = false;
+    }
     if (state.stream) {
         *state.stream << synchronize();
         if (vt && vt->storage_pending()) {
-            vt->commit_storage(*state.stream, data->vram_plan.initial_ledger);
+            auto &plan = data->vram_plan;
+            frame.adaptive_frames = data->ooc_wavefront_capacity;
+            frame.frame_bytes = data->ooc_wavefront_frame_bytes;
+            vt->commit_storage(*state.stream, plan.initial_ledger, &frame);
+            plan.stage_d_inputs.film_bytes = plan.initial_ledger.stage_d_film_bytes;
+            plan.stage_d_inputs.wavefront.steady_bytes =
+                plan.initial_ledger.stage_d_wavefront_steady_bytes;
+            data->ooc_wavefront_capacity = frame.adaptive_frames;
+            data->ooc_post_geometry_reserve = plan.initial_ledger.post_blas_steady_bytes();
             if (vt->has_fatal_error()) {
                 diagnose(result.diagnostics, vt->fatal_error_message());
                 return result;
@@ -743,6 +785,16 @@ CompiledSceneDataResult compile_scene_data(
         state.stream.reset();
     }
 
+    data->film_grid = frame.grid;
+    if (frame.grid.tiled()) {
+        const auto work = frame.grid.tile(0u).work;
+        LUISA_INFO("[ResidencyPlanner] Film windows: mode={} grid={}x{} work={}x{} halo={} "
+                   "film_bytes={} reserved_frames={}",
+                   frame.auto_tile ? "auto" : "fixed", frame.grid.columns, frame.grid.rows,
+                   work.width, work.height, frame.grid.halo,
+                   data->vram_plan.initial_ledger.stage_d_film_bytes,
+                   data->ooc_wavefront_capacity ? data->ooc_wavefront_capacity : frames);
+    }
     result.data = std::move(state.data);
     result.delta_state = std::move(state.delta_state);
     result.diagnostics = std::move(state.diagnostics);

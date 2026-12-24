@@ -1,4 +1,5 @@
 #include "path_tracer_internal.h"
+#include "detail/tiled_frame_session.h"
 
 namespace psycles::luisa_backend {
 
@@ -100,6 +101,17 @@ LuisaPathTracerBackend::create_session(
     attach_scene_film_pass_accessor(
         _device, _film_pass_accessor, compiled.data()->film_pass_accessor,
         !_options.tuning.disable_shader_cache);
+    const auto &grid = compiled.data()->film_grid;
+    if (grid.tiled()) {
+        if (settings.integrator.caustics_method == contract::CausticsMethod::sppm ||
+            (settings.integrator.caustics_method != contract::CausticsMethod::none &&
+             compiled.data()->scene_has_mnee_caustics())) return nullptr;
+        auto first = settings;
+        first.window = grid.tile(0u).work;
+        return std::make_unique<TiledFrameSession>(
+            grid, _options.batch_film.samples, settings,
+            std::make_unique<LuisaRenderSession>(compiled.data(), _options, first));
+    }
     return std::make_unique<LuisaRenderSession>(
         compiled.data(), _options, settings);
 }

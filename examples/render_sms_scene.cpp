@@ -4,6 +4,7 @@
 #include <psycles/frontend_sms/sms_scene_loader.h>
 #include <psycles/io/post_process.h>
 #include <psycles/luisa/path_tracer.h>
+#include "batch_film.h"
 #ifdef PSYCLES_WITH_OPENIMAGEIO
 #include <OpenImageIO/imageio.h>
 #endif
@@ -36,6 +37,7 @@ struct Options {
     bool shared_depth{}, aovs{}, depth_pass{}, checkpoint{}, trace_vram{};
     bool use_file_settings{true};
     bool fast_math{true};
+    std::string film_tile{"auto"};
     unsigned vt_mib{}, ooc_mib{}, queue_size{}, progress_spp{};
     bool vt_auto{};
     std::string ooc_dir;
@@ -85,6 +87,7 @@ Options parse(int argc, char **argv) {
                          "  [--depth-pass] [--aovs]  Include camera Z, or Z and extra lighting passes in the EXR\n"
                          "  [--vt-source-blocks auto|decode]  Use compatible authored blocks directly\n"
                          "  [--scheduler NAME] [--ooc-mib N] [--vt-mib auto|N]\n"
+                         "  [--film-tile auto|off|WIDTHxHEIGHT]\n"
                          "  [--ooc-disk-dir DIR] [--queue-size auto|N] [--mip-mode mip0|isotropic|anisotropic]\n"
                          "  [--meters-per-unit SCALE] [--hide-object EXACT_PATH] ...\n"
                       << examples::device_help;
@@ -130,6 +133,7 @@ Options parse(int argc, char **argv) {
         }
         else if (key == "--ooc-mib") { o.ooc_mib = number<unsigned>(arg()); }
         else if (key == "--ooc-disk-dir") { o.ooc_dir = arg(); }
+        else if (key == "--film-tile") { o.film_tile = arg(); }
         else if (key == "--queue-size") {
             const auto size = arg();
             o.queue_size = std::string_view{size} == "auto" ? 0u : number<unsigned>(size);
@@ -327,6 +331,7 @@ int main(int argc, char **argv) try {
     }
     config.adaptive_wavefront_capacity = config.ooc_accel_cache.enabled && !o.queue_size;
     apply_psycles_env_overrides(config);
+    config.batch_film = examples::batch_film(o.film_tile, o.samples, !o.progress_spp);
     RenderSettings settings{};
     settings.full_extent = {o.width, o.height};
     settings.window = o.window.value_or(PixelWindow{0u, 0u, o.width, o.height});

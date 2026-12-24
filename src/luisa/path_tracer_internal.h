@@ -17,6 +17,7 @@
 #include "detail/udim_image.h"
 #include "detail/geometry_residency_plan.h"
 #include "detail/vram_residency_planner.h"
+#include "detail/film_grid.h"
 #include "path_tracer_types.h"
 #include "scene/scene_accel.h"
 #include "path_tracer_volume_metadata.h"
@@ -501,6 +502,7 @@ struct LuisaSceneData {
     std::uint64_t ooc_post_geometry_reserve{0ull};
     std::uint64_t ooc_wavefront_frame_bytes{detail::wavefront_reserve_per_frame};
     detail::VramResidencyPlanContext vram_plan{};
+    detail::FilmGrid film_grid{};
     // Zero leaves capacity under direct control of the render options.
     std::uint32_t ooc_wavefront_capacity{};
     std::uint64_t revision{};

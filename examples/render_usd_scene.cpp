@@ -7,6 +7,7 @@
 #include <psycles/io/image.h>
 #include <psycles/io/post_process.h>
 #include <psycles/luisa/path_tracer.h>
+#include "batch_film.h"
 
 #include "render_device_cli.h"
 #include "render_memory_telemetry.h"
@@ -521,10 +522,13 @@ struct CliArgs {
     SecondaryFootprint secondary_footprint{SecondaryFootprint::ray_cone};
     std::uint32_t ptex_max_aniso{8u};
     bool legacy_ptex_lod{false};
+    std::string film_tile{"auto"};
     std::uint32_t vt_tile_size{64u};
     bool vt_preflight{false};
     PixelFilter pixel_filter{PixelFilter::blackman_harris};
     float filter_width{1.5f};
+    float filter_sigma{0.5f};
+    SamplerKind sampler{SamplerKind::tabulated_sobol};
     bool albedo_only{false};
     bool raw_ptex_only{false};
     std::filesystem::path verify_ptex_parity_dir;
@@ -627,7 +631,7 @@ void print_usage(const char *argv0) {
         << "  --vt-exr-ram-mb <n> --vt-exr-pack <file> --vt-exr-pack-mb <n>\n"
         << "  --vt-exr-warm <exact-pack>    Pre-transcode observed pages before sampling\n"
         << "  --vt-exr-bc <range-catalog>   Opt into lossy BC for range-checked native EXRs\n"
-        << "  --vt-host-cache-mb <n>      Maximum decoded host cache including native EXR pages\n"
+        << "  --vt-host-cache-mb <auto|n>  Decoded host cache including native EXR pages (0 preloads regular images)\n"
         << "  --vt-copy-queue <off|direct|staged|staged_shader>  Upload queue mode (default off)\n"
         << "  --lossless-pi-partition --pi-partition-threshold <n> --pi-partition-max-cells <n> --pi-partition-max-insts-per-cell <n> --pi-partition-page-records <n> --pi-partition-slots <n>\n"
         << "  --load-only  Import and report geometry before device creation\n"
@@ -636,8 +640,11 @@ void print_usage(const char *argv0) {
         << "  --mip-mode <mip0|isotropic|anisotropic> --ptex-max-aniso <n> --legacy-ptex-lod\n"
         << "  --texture-footprint <pixel|sample>  Camera differentials for mip filtering (default: pixel)\n"
         << "  --secondary-footprint <cone|projected>  Texture filtering after scattering (default: cone)\n"
+        << "  --film-tile auto|off|WIDTHxHEIGHT\n"
         << "  --vt-tile-size <n> --vt-preflight --dump-lod-dir <dir>\n"
         << "  --pixel-filter <blackman-harris|box|center>  Default Blackman-Harris 1.5, box spans one pixel\n"
+        << "  --gaussian-filter <radius> <sigma>   Edge-subtracted Gaussian in pixels\n"
+        << "  --sampler <tabulated_sobol|sobol_burley|pmj02bn|independent>\n"
         << "  --box-filter  Legacy alias for --pixel-filter center\n"
         << "  --albedo-only --raw-ptex-only\n"
         << "  --verify-ptex-parity <dir>\n"
@@ -902,6 +909,10 @@ void print_usage(const char *argv0) {
         } else if (a == "--vt-exr-ram-mb" || a == "--vt-exr-pack-mb" || a == "--vt-host-cache-mb") {
             const auto v = next_val(a);
             if (!v) return false;
+            if (a == "--vt-host-cache-mb" && *v == "auto") {
+                args.vt_host_bytes = LuisaVirtualTextureCacheOptions::automatic_host_budget;
+                continue;
+            }
             std::uint64_t mb{};
             const auto *end = v->data() + v->size();
             const auto [ptr, ec] = std::from_chars(v->data(), end, mb);
@@ -925,6 +936,10 @@ void print_usage(const char *argv0) {
                 args.vt_pack_regular = a == "--vt-pack";
                 args.vt_native_file = *v;
             }
+        } else if (a == "--film-tile") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            args.film_tile = *v;
         } else if (a == "--vt-tile-size") {
             const auto v = next_val(a);
             if (!v) return false;
@@ -970,6 +985,30 @@ void print_usage(const char *argv0) {
             args.dump_lod_dir = *v;
         } else if (a == "--vt-preflight") {
             args.vt_preflight = true;
+        } else if (a == "--sampler") {
+            const auto v = next_val(a);
+            if (!v) return false;
+            if (*v == "tabulated_sobol") args.sampler = SamplerKind::tabulated_sobol;
+            else if (*v == "sobol_burley") args.sampler = SamplerKind::sobol_burley;
+            else if (*v == "pmj02bn") args.sampler = SamplerKind::pmj02bn;
+            else if (*v == "independent") args.sampler = SamplerKind::independent;
+            else {
+                std::cerr << "Unknown sampler " << *v << '\n';
+                return false;
+            }
+        } else if (a == "--gaussian-filter") {
+            const auto read_positive = [&](float &x) {
+                const auto v = next_val(a);
+                if (!v) return false;
+                const auto *end = v->data() + v->size();
+                const auto [ptr, ec] = std::from_chars(v->data(), end, x);
+                return ec == std::errc{} && ptr == end && std::isfinite(x) && x > 0.f;
+            };
+            if (!read_positive(args.filter_width) || !read_positive(args.filter_sigma)) {
+                std::cerr << "--gaussian-filter requires positive finite radius and sigma\n";
+                return false;
+            }
+            args.pixel_filter = PixelFilter::edge_subtracted_gaussian;
         } else if (a == "--box-filter" || a == "--pixel-filter") {
             // Keep the old near-point filter for deterministic center-ray diagnostics.
             const auto v = a == "--box-filter" ? std::optional<std::string>{"center"} : next_val(a);
@@ -3171,6 +3210,8 @@ int main(int argc, char **argv) {
     backend_opts.adaptive_wavefront_capacity =
         backend_opts.ooc_accel_cache.enabled && !args.wavefront_frame_capacity;
     apply_psycles_env_overrides(backend_opts);
+    backend_opts.batch_film = psycles::examples::batch_film(
+        args.film_tile, args.spp, !args.progress_spp && !args.frame_range);
 
     const auto t_dev0 = std::chrono::steady_clock::now();
     auto device = args.devices.create_device(argv[0]);
@@ -3200,6 +3241,8 @@ int main(int argc, char **argv) {
     rset.secondary_footprint = args.secondary_footprint;
     rset.pixel_filter = args.pixel_filter;
     rset.filter_width = args.filter_width;
+    rset.filter_sigma = args.filter_sigma;
+    rset.integrator.sampler.kind = args.sampler;
     rset.integrator.max_bounces = args.max_bounces;
     rset.integrator.diffuse_bounces = args.diffuse_bounces;
     rset.integrator.glossy_bounces = args.glossy_bounces;

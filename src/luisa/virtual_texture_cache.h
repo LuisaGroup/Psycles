@@ -163,6 +163,7 @@ struct VtProbedSceneImage {
 };
 
 struct StageLifetimeLedger;
+struct FrameResidency;
 
 struct VirtualTextureCacheStats {
   struct PoolWorkingSet {
@@ -462,6 +463,8 @@ public:
   [[nodiscard]] bool storage_pending() const noexcept;
   [[nodiscard]] std::uint64_t storage_reserve_bytes(const StageLifetimeLedger &ledger) const;
   void commit_storage(luisa::compute::Stream &stream, const StageLifetimeLedger &ledger);
+  void commit_storage(luisa::compute::Stream &stream, StageLifetimeLedger &ledger,
+                      FrameResidency *frame);
 
   [[nodiscard]] bool has_virtual_images() const noexcept;
   [[nodiscard]] bool has_ptex_images() const noexcept;
