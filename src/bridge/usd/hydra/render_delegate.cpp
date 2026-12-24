@@ -1,12 +1,12 @@
 #include <psycles/bridge/usd/hydra/render_delegate.h>
 
-#if defined(PSYCLES_HAS_OPENUSD)
+#if PSYCLES_HAS_HYDRA
 
-#include <psycles/compiler/graph/direct_material_builder.h>
-#include <psycles/compiler/graph/usd_material_frontend.h>
-#include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
-#include <psycles/render/schedule/renderer.h>
+
+#include <algorithm>
+#include <memory>
+#include <vector>
 
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/imaging/hd/camera.h>

@@ -2,7 +2,16 @@
 
 #include <psycles/bridge/usd/import/space.h>
 
-#if defined(PSYCLES_HAS_OPENUSD)
+// Older external consumers may only define PSYCLES_HAS_OPENUSD.
+#ifndef PSYCLES_HAS_HYDRA
+#  if defined(PSYCLES_HAS_OPENUSD) && __has_include(<pxr/imaging/hd/renderDelegate.h>)
+#    define PSYCLES_HAS_HYDRA 1
+#  else
+#    define PSYCLES_HAS_HYDRA 0
+#  endif
+#endif
+
+#if PSYCLES_HAS_HYDRA
 #include <pxr/imaging/hd/renderDelegate.h>
 #include <pxr/imaging/hd/rendererPlugin.h>
 #endif
@@ -10,14 +19,14 @@
 namespace psycles::frontend_usd {
 
 [[nodiscard]] constexpr bool openusd_hydra_enabled() noexcept {
-#if defined(PSYCLES_HAS_OPENUSD)
+#if PSYCLES_HAS_HYDRA
     return true;
 #else
     return false;
 #endif
 }
 
-#if defined(PSYCLES_HAS_OPENUSD)
+#if PSYCLES_HAS_HYDRA
 class HdPsyclesRenderDelegate final : public PXR_NS::HdRenderDelegate {
 public:
     HdPsyclesRenderDelegate();

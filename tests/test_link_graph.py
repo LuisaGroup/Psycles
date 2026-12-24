@@ -51,6 +51,16 @@ def check(build, config, engine, headless):
     graph = {"psycles_cycles_graph", "psycles_cycles_graph_objects"}
     verify("psycles_shader_frontends_tests", graph, shared | graph)
     verify("psycles_tests", graph | {"psycles_contract"}, shared | graph)
+    if "psycles_usd_import_objects" in by_name:
+        usd = shared | {"psycles_usd_import_objects"}
+        verify("psycles_usd_import_objects", {"psycles_contract"}, usd)
+        reader = ("psycles_bridge_usd_import" if "psycles_bridge_hydra" in by_name
+                  else "psycles_frontend_usd")
+        verify(reader, {"psycles_usd_import_objects"}, usd)
+        if "psycles_bridge_hydra" in by_name:
+            verify("psycles_bridge_hydra", {"psycles_contract"}, shared)
+            verify("psycles_frontend_usd", {"psycles_bridge_hydra", "psycles_usd_import_objects"},
+                   usd | {"psycles_bridge_hydra"})
     if engine:
         device = {"psycles_device_svm_objects", "psycles_volume_objects", "psycles_light_objects"}
         for name in sorted(device):
