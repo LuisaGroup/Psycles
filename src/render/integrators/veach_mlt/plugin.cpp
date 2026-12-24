@@ -1,5 +1,5 @@
 #include "program.h"
-#include "mutations.h"
+#include "proposal.h"
 
 #include "../../schedule/builder.h"
 #include "../../schedule/executor.h"
@@ -22,13 +22,6 @@ using luisa::compute::isinf;
 using luisa::compute::isnan;
 
 using veach_mlt::kVeachIndirectMinLen;
-
-inline void kahan_add_dsl(Float2 &acc, Float val) noexcept {
-  const Float y = val - acc.y;
-  const Float t = acc.x + y;
-  acc.y = (t - acc.x) - y;
-  acc.x = t;
-}
 
 class VeachMltRunner final : public CustomIntegratorRunner, public RenderMemoryProvider {
 public:
@@ -176,7 +169,7 @@ public:
                         .dispatch(num_chains)
                  << (*_step_bidir_kernel)(storage.cur_headers, storage.prop_headers, storage.prop_acc,
                                           storage.chain_verts, storage.bidir_cam, storage.bidir_light,
-                                          storage.chain_rng_state, storage.chain_mut_info,
+                                          storage.chain_rng_state,
                                           storage.mut_queues, storage.mut_counts,
                                           storage.chain_norm_sum, storage.chain_norm_cnt,
                                           dispatch.parameters, cam_params, num_chains)
@@ -397,7 +390,7 @@ private:
                       chain_verts, cur_base, cur_hdr,
                       chain_verts, prop_base, prop_hdr,
                       norm_est, rng);
-                  kahan_add_dsl(norm_acc, norm_est);
+                  veach_mlt::kahan_add_dsl(norm_acc, norm_est);
                   norm_cnt += 1u;
                 }
                 $elif((u_mut < probs.p0 + probs.p1) & (pa.lens_a >= 0)) {
@@ -569,7 +562,6 @@ private:
                         BufferVar<BidirVertexGpu> bidir_cam,
                         BufferVar<BidirVertexGpu> bidir_light,
                         BufferUInt rng_state,
-                        BufferVar<luisa::int4> mut_info,
                         BufferUInt mut_queues,
                         BufferUInt mut_counts,
                         BufferFloat2 norm_sum_buf,
@@ -578,34 +570,10 @@ private:
                         Var<BidirCameraParams> cam,
                         UInt chains) noexcept {
         set_block_size(block_sz);
-        const UInt tid = dispatch_x();
-        const UInt active_n = min(mut_counts.read(0u), chains);
-        $if(tid < active_n) {
-          const UInt c = mut_queues.read(tid);
-          (void)mut_info;
-          BidirSurfaceContext surf_ctx{scene, params, proj};
-          PcgRngDsl rng{};
-          rng.state = rng_state.read(c);
-          rng.inc = ((c + 1u) << 1u) | 1u;
-          const UInt cur_base = c * kVeachMaxVerts;
-          const UInt prop_base = (chains + c) * kVeachMaxVerts;
-          const auto cur_hdr = cur_hdrs.read(c);
-          Var<VeachPathHeaderGpu> prop_hdr = prop_hdrs.read(c);
-          Float norm_est = 0.0f;
-          const Float acc = veach_mutate_bidir_full(
-              scene, surf_ctx, light_meta, params, cam, cfg,
-              UInt{kVeachIndirectMinLen}, max_verts,
-              bidir_cam, bidir_light, c * max_verts,
-              chain_verts, cur_base, cur_hdr, chain_verts, prop_base, prop_hdr,
-              norm_est, rng);
-          Float2 na = norm_sum_buf.read(c);
-          kahan_add_dsl(na, norm_est);
-          norm_sum_buf.write(c, na);
-          norm_cnt_buf.write(c, norm_cnt_buf.read(c) + 1u);
-          prop_hdrs.write(c, prop_hdr);
-          prop_acc.write(c, acc);
-          rng_state.write(c, rng.state);
-        };
+        veach_mlt::propose_bidir(
+            scene, proj, light_meta, cfg, cur_hdrs, prop_hdrs, prop_acc, chain_verts,
+            bidir_cam, bidir_light, rng_state, mut_queues, mut_counts, norm_sum_buf,
+            norm_cnt_buf, params, cam, chains, max_verts, dispatch_x());
       };
       sb.function()->set_name("veach_step_bidir");
       _step_bidir_kernel = _scene->device.compile(sb, opt);
@@ -851,7 +819,7 @@ private:
   using StepBidirKernelT = Shader1D<
       Buffer<VeachPathHeaderGpu>, Buffer<VeachPathHeaderGpu>, Buffer<float>,
       Buffer<VeachVertexGpu>, Buffer<BidirVertexGpu>, Buffer<BidirVertexGpu>,
-      Buffer<luisa::uint>, Buffer<luisa::int4>,
+      Buffer<luisa::uint>,
       Buffer<luisa::uint>, Buffer<luisa::uint>,
       Buffer<luisa::float2>, Buffer<luisa::uint>,
       RenderKernelParameters, BidirCameraParams, std::uint32_t>;
