@@ -295,7 +295,9 @@ public:
           "\"trace_render_ms\":%.3f,\"eval_queries_ms\":%.3f,\"total_ms\":%.3f}\n",
           _pass && _pass->uses_cooperative_vectors() ? "true" : "false",
           total_samples, pixel_count, _pass ? num_train_rays : 0u, prof_train_steps_total,
-          _pass ? batch_size : 0u, _direct.capacity(), _direct.frame_bytes(),
+          _pass ? batch_size : 0u,
+          _pass ? _cached.capacity() : _direct.capacity(),
+          _pass ? _cached.frame_bytes() : _direct.frame_bytes(),
           static_cast<unsigned long long>(storage.current),
           static_cast<unsigned long long>(storage.additional),
           static_cast<unsigned long long>(storage.retained),
@@ -814,15 +816,18 @@ private:
     };
 
     // -----------------------------------------------------------------------
-    // Online learning keeps its original phase order and serial prefix.
+    // Only the local camera prefix may suspend. Both EMA updates precede
+    // every query, and inference follows the last resumed prefix lane.
     if (_pass) {
       compile_training(make_opt("nrc_trace_train_paths"));
-      PathKernelExecutorConfig serial;
-      serial.shader_option = make_opt("nrc_trace_render_paths");
+      auto prefix = exec_cfg;
+      if (!scheduler::uses_staged_subpath(prefix.scheduler)) {
+        prefix.shader_option = make_opt("nrc_trace_render_paths");
+      }
       _cached.compile(dev, [this](PathCoroutineCutPolicy cuts) {
                         return record_prefix<CachedPrefix>(cuts);
                       },
-                      "nrc_trace_render_paths", serial);
+                      "nrc_trace_render_paths", prefix);
     } else {
       _direct.compile(dev, [this](PathCoroutineCutPolicy cuts) {
                         return record_prefix<DirectFilm>(cuts);
@@ -927,8 +932,8 @@ public:
 class NrcIntegratorPlugin final : public IntegratorPlugin, public RenderMemoryProvider {
 public:
   [[nodiscard]] bool uses_wavefront_frames(
-      const contract::IntegratorConfig &config, LuisaPathScheduler scheduler) const noexcept override {
-    return (config.nrc_mode & 0xffu) == 2u && scheduler == LuisaPathScheduler::wavefront_staged;
+      const contract::IntegratorConfig &, LuisaPathScheduler schedule) const noexcept override {
+    return scheduler::uses_staged_subpath(schedule);
   }
 
   [[nodiscard]] core::RenderMemoryPlan

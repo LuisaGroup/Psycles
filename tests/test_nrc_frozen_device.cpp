@@ -211,8 +211,15 @@ void check_storage(Device &device) {
     return transport::plan_integrator_memory({device, cfg, n});
   };
   using Scheduler = psycles::luisa_backend::LuisaPathScheduler;
-  require(!transport::uses_wavefront_frames(cfg, Scheduler::wavefront_staged),
-          "serial cached prefix charged for frames", 0u);
+  for (const auto mode : {0x200u, 0x201u}) {
+    cfg.nrc_mode = mode;
+    require(transport::uses_wavefront_frames(cfg, Scheduler::wavefront_staged) &&
+                !transport::uses_wavefront_frames(cfg, Scheduler::megakernel) &&
+                !transport::uses_wavefront_frames(cfg, Scheduler::wavefront) &&
+                !transport::uses_wavefront_frames(cfg, Scheduler::wavefront_graph),
+            "cached subpath frame selection", mode);
+  }
+  cfg.nrc_mode = 0x200u;
   const auto cold = estimate(100u);
   require(cold.current == 0u && cold.retained > 0u && cold.peak() == cold.retained,
           "cold pass plan", 0u);

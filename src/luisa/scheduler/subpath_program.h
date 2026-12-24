@@ -15,6 +15,11 @@
 
 namespace psycles::luisa_backend::detail::scheduler {
 
+// Keep memory admission and recording on the same scheduler selection.
+[[nodiscard]] constexpr bool uses_staged_subpath(LuisaPathScheduler scheduler) noexcept {
+  return scheduler == LuisaPathScheduler::wavefront_staged;
+}
+
 // A logical lane runs the same recorder in both modes. The caller decides
 // phase boundaries and retains all payload buffers until this stream drains.
 // This program has no residency extensions. Only use it with resident inputs.
@@ -34,7 +39,7 @@ public:
                const PathKernelExecutorConfig &execution) {
     using namespace luisa::compute;
     LUISA_ASSERT(!_scalar && !_staged, "Subpath program was already compiled.");
-    if (execution.scheduler != LuisaPathScheduler::wavefront_staged) {
+    if (!uses_staged_subpath(execution.scheduler)) {
       Kernel1D kernel = record(PathCoroutineCutPolicy::none);
       kernel.function()->set_name(label);
       _scalar = std::make_unique<Scalar>(device.compile(kernel, execution.shader_option));
