@@ -9,6 +9,7 @@ import filecmp
 import os
 import pathlib
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -47,7 +48,13 @@ def _is_runtime_payload(path: pathlib.Path) -> bool:
         return path.suffix.lower() in {".dll", ".bc", ".hipfb"}
     if sys.platform == "darwin":
         return path.suffix.lower() in {".dylib", ".so", ".metallib"}
-    return ".so" in path.suffixes or path.suffix.lower() in {".bc", ".hipfb"}
+    return bool(re.search(r"\.so(?:\.\d+)*$", path.name)) or path.suffix.lower() in {".bc", ".hipfb"}
+
+
+def _runtime_key(name: str) -> str:
+    # Keep ELF and Mach-O loader spellings, including versioned aliases.
+    # A Windows DLL import may spell a module using different capitalization.
+    return name.casefold() if sys.platform == "win32" else name
 
 
 def _copy_addon_tree(src: pathlib.Path, dst: pathlib.Path) -> None:
@@ -164,20 +171,30 @@ def _copy_runtime_binaries(
         return sum(p.is_file() for p in dst_bin.iterdir())
     # Legacy flat builds may already contain deployed libraries.
     search_dirs = [build_dir / "bin", build_dir]
-    copied: set[str] = set()
+    sources: dict[str, pathlib.Path] = {}
     for directory in search_dirs:
         if not directory.is_dir():
             continue
         for entry in sorted(directory.iterdir()):
-            if entry.name in copied or not _is_runtime_payload(entry):
+            if not _is_runtime_payload(entry):
                 continue
-            shutil.copy2(entry, dst_bin / entry.name)
-            copied.add(entry.name)
-    if required not in copied:
+            key = _runtime_key(entry.name)
+            previous = sources.get(key)
+            if previous is not None:
+                if not filecmp.cmp(previous, entry, shallow=False):
+                    raise ValueError(f"Conflicting runtime libraries: {previous} and {entry}")
+                continue
+            sources[key] = entry
+    if _runtime_key(required) not in sources:
         raise FileNotFoundError(
             f"Required bridge library {required!r} not found under {build_dir}"
         )
-    return len(copied)
+    for source in sources.values():
+        target = dst_bin / source.name
+        if target.exists():
+            raise FileExistsError(f"Staging filesystem cannot preserve library name {source.name}")
+        shutil.copy2(source, target)
+    return len(sources)
 
 
 def _inject_manifest_platform(manifest_path: pathlib.Path, platform_tag: str) -> None:

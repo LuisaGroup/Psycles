@@ -150,6 +150,8 @@ if(PSYCLES_BUILD_TESTS)
     if(Python3_Interpreter_FOUND)
         add_test(NAME psycles_host_layers
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_host_layers.py")
+        add_test(NAME psycles.runtime_layout
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_runtime_layout.py")
     endif()
 
     add_executable(psycles_core_math_tests tests/test_core_math.cpp)
