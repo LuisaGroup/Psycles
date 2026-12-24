@@ -1,6 +1,7 @@
 #pragma once
 
 #include "shift.h"
+#include "../../sensors/raster_layout.h"
 
 namespace psycles::render::detail::restir_pt {
 
@@ -54,8 +55,7 @@ struct RestirReuseKernels {
       float,
       std::uint32_t,
       std::uint32_t,
-      std::uint32_t,         // w_mul
-      std::uint32_t>> spatial_resample_k;
+      sensors::RasterLayout>> spatial_resample_k;
 
   std::optional<Shader1D<
       Buffer<luisa::float4>, // prim_ng_depth_dst
@@ -110,7 +110,7 @@ struct RestirReuseKernels {
       Buffer<luisa::float2>, // m_pair_out
       std::uint32_t,
       float,
-      std::uint32_t>> temporal_merge_k;
+      std::uint32_t, sensors::RasterLayout>> temporal_merge_k;
 };
 
 inline void restir_compile_reuse_kernels(
@@ -326,8 +326,7 @@ inline void restir_compile_reuse_kernels(
                      Float m_cap,
                      UInt round_seed,
                      UInt copy_geom,
-                     UInt w_mul,
-                     UInt w_shift) noexcept {
+                     Var<sensors::RasterLayout> layout) noexcept {
       set_block_size(block_sz);
       const UInt pix = dispatch_x();
       const UInt pixel_count = w * h;
@@ -344,10 +343,12 @@ inline void restir_compile_reuse_kernels(
           m_pair_out.write(pix, mp_q);
         }
         $else {
-          const UInt py = psycles::platform::fast_div_u32(pix, w_mul, w_shift);
+          const UInt py = platform::fast_div_u32(
+              pix, layout.window_width_div_mul, layout.window_width_div_shift);
           const UInt px = pix - py * w;
+          const UInt raster = sensors::full_raster_pixel(layout, px, py);
           const Float4 ng_d_q = prim_ng_depth.read(pix);
-          UInt rng = bidir::dsl_mix_seed(round_seed ^ (pix * 0x9e3779b9u + 7u), 19u);
+          UInt rng = bidir::dsl_mix_seed(round_seed ^ (raster * 0x9e3779b9u + 7u), 19u);
 
           // Single pass over K neighbors to build similarity bitmask + c_nbr_di + c_nbr_gi!
           UInt sim_mask = 0u;
@@ -636,7 +637,8 @@ inline void restir_compile_reuse_kernels(
                      BufferFloat2 m_pair_out,
                      UInt pixel_count,
                      Float temp_m_cap,
-                     UInt t_seed) noexcept {
+                     UInt t_seed,
+                     Var<sensors::RasterLayout> layout) noexcept {
       set_block_size(block_sz);
       const UInt pix = dispatch_x();
       $if(pix < pixel_count) {
@@ -648,7 +650,8 @@ inline void restir_compile_reuse_kernels(
             prim_ng_depth_cur.read(pix), fb_q, prim_ng_depth_prev.read(pix), fb_p);
         const Float4 dq = di_fw_cur.read(pix);
         const Float4 gq = gi_fw_cur.read(pix);
-        UInt rng = bidir::dsl_mix_seed(t_seed ^ (pix * 0x9e3779b9u + 3u), 29u);
+        const UInt raster = sensors::full_raster_pixel(layout, pix);
+        UInt rng = bidir::dsl_mix_seed(t_seed ^ (raster * 0x9e3779b9u + 3u), 29u);
 
         Float out_di_m = mp_q.x;
         Float4 out_di_fw = dq;

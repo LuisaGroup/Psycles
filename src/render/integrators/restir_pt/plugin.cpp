@@ -1,6 +1,7 @@
 #include "../../schedule/coro/wavefront_step.h"
 #include "../../schedule/queues/command_batch.h"
 #include "buffers.h"
+#include "../../sensors/raster_layout.h"
 #include "init_aux.h"
 #include <psycles/platform/device_execution.h>
 #include "replay.h"
@@ -232,6 +233,7 @@ public:
     double prof_fin_ms = 0.0, prof_acc_ms = 0.0;
     double prof_sp_lam_ms = 0.0, prof_sp_nl_ms = 0.0, prof_sp_vis_ms = 0.0;
     double prof_sp_x2_ms = 0.0, prof_sp_res_ms = 0.0;
+    const auto layout = sensors::RasterLayout::from(dispatch.parameters);
     const auto cam_wdiv = core::make_fast_div_u32(cam_params.window_w);
     const auto spatial_wdiv = core::make_fast_div_u32(width);
 
@@ -376,7 +378,7 @@ public:
       batch.push((*_aux_kernels.init_finalize_k)(b.current.di_fw, b.current.di_geom, b.di_em_fw, b.di_em_geom,
                                                 b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng, b.current.m_pair,
                                                 b.rc_meta, b.rc_meta_valid, b.rc_sum_F, b.rc_sum_Ltail,
-                                                b.current.x2_nee, pixel_count, pass_id)
+                                                b.current.x2_nee, pixel_count, pass_id, layout)
                      .dispatch(pixel_count));
       batch.flush();
       const double tf1 = _profile ? prof_stamp() : 0.0;
@@ -441,7 +443,7 @@ public:
                        b.primary.fb, b.previous.fb,
                        b.shift_di, b.shift_gi,
                        b.next.di_fw, b.next.di_geom, b.next.gi_fw, b.next.gi_geom, b.next.x2_nee, b.next.m_pair,
-                       pixel_count, std::min(m_cap, 12.0f), t_seed)
+                       pixel_count, std::min(m_cap, 12.0f), t_seed, layout)
                        .dispatch(pixel_count));
         std::swap(b.current, b.next);
         batch.flush();
@@ -528,8 +530,7 @@ public:
                        b.current.gi_fw, b.current.gi_geom, b.current.x2_nee, b.current.m_pair, b.primary.fb,
                        b.shift_di, b.shift_gi,
                        b.next.di_fw, b.next.di_geom, b.next.gi_fw, b.next.gi_geom, b.next.x2_nee, b.next.m_pair,
-                       width, height, off, m_cap, r_seed ^ 0x517cc1b7u, copy_geom,
-                       spatial_wdiv.mul, spatial_wdiv.shift)
+                       width, height, off, m_cap, r_seed ^ 0x517cc1b7u, copy_geom, layout)
                        .dispatch(pixel_count));
         std::swap(b.current, b.next);
         batch.flush();
@@ -651,7 +652,8 @@ private:
 
       if (m_di_cands == 1u) {
         const Float u_l = restir_next_u(di_rng);
-        const Float2 u_2d = restir_r2_2d(params.seed, pix, pass_id, 0x2468ace0u);
+        const UInt raster = sensors::full_raster_pixel(params, pix);
+        const Float2 u_2d = restir_r2_2d(params.seed, raster, pass_id, 0x2468ace0u);
         auto li = bidir_light_sample_li(scene, light_meta, sp, u_l, u_2d);
         resolve_li_em(shader_const_em, li);
         $if(li.valid & (li.pdf_solid > 0.0f)) {
@@ -834,7 +836,8 @@ private:
         $if(pix < pixel_count) {
           const auto cr = cam_rays.read(pix);
           const auto hit = trace_hits.read(pix);
-          const UInt path_seed = restir_path_seed(params.seed, pix, pass_id);
+          const UInt raster = sensors::full_raster_pixel(params, pix);
+          const UInt path_seed = restir_path_seed(params.seed, raster, pass_id);
 
           const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
           const auto al_hit = bidir_intersect_analytic_area_light(

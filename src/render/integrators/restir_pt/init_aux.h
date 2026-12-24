@@ -2,6 +2,7 @@
 
 #include "../transport/bidir/wavefront.h"
 #include "shift.h"
+#include "../../sensors/raster_layout.h"
 
 #include "../../shaders/context/emission.h"
 
@@ -44,7 +45,7 @@ struct RestirInitAuxKernels {
       Buffer<float>, Buffer<luisa::uint>, Buffer<luisa::float2>,
       Buffer<RestirRcMetaGpu>, Buffer<luisa::uint>,
       Buffer<float>, Buffer<float>, Buffer<RestirX2NeeGpu>,
-      std::uint32_t, std::uint32_t>> init_finalize_k;
+      std::uint32_t, std::uint32_t, sensors::RasterLayout>> init_finalize_k;
 
   std::optional<Shader1D<
       Buffer<float>, Buffer<luisa::float4>, Buffer<luisa::float4>,
@@ -121,8 +122,9 @@ inline void restir_compile_init_aux_kernels(
       $if(pix < pixel_count) {
         const UInt py = psycles::platform::fast_div_u32(pix, w_mul, w_shift);
         const UInt px = pix - py * cam.window_w;
-        const UInt seed = restir_path_seed(params.seed, pix, pass_id);
-        Float2 u_sub = restir_r2_2d(params.seed, pix, pass_id, 0x13579bdfu);
+        const UInt raster = sensors::full_raster_pixel(cam, px, py);
+        const UInt seed = restir_path_seed(params.seed, raster, pass_id);
+        Float2 u_sub = restir_r2_2d(params.seed, raster, pass_id, 0x13579bdfu);
         $if(has_filter != 0u) {
           const Float jx = sensors::film::filter::sample(filter_table, u_sub.x);
           const Float jy = sensors::film::filter::sample(filter_table, u_sub.y);
@@ -303,7 +305,8 @@ inline void restir_compile_init_aux_kernels(
                      BufferFloat rc_sum_Ltail,
                      BufferVar<RestirX2NeeGpu> x2_nee,
                      UInt pixel_count,
-                     UInt pass_id) noexcept {
+                     UInt pass_id,
+                     Var<sensors::RasterLayout> layout) noexcept {
       set_block_size(block_sz);
       const UInt pix = dispatch_x();
       $if(pix < pixel_count) {
@@ -314,7 +317,8 @@ inline void restir_compile_init_aux_kernels(
           const Float p_nee = restir_target_pdf(cur_di.xyz());
           const Float w_nee = p_nee * cur_di.w;
           const Float w_tot = w_nee + p_em;
-          UInt drng = bidir::dsl_mix_seed(pix ^ (pass_id * 0x9e3779b9u + 97u), 11u);
+          const UInt raster = sensors::full_raster_pixel(layout, pix);
+          UInt drng = bidir::dsl_mix_seed(raster ^ (pass_id * 0x9e3779b9u + 97u), 11u);
           $if(restir_next_u(drng) * w_tot < p_em) {
             di_fw.write(pix, make_float4(em_fw.xyz(), w_tot / max(p_em, 1.0e-20f)));
             di_geom.write(pix, di_em_geom.read(pix));
