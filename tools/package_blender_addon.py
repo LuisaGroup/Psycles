@@ -126,7 +126,7 @@ def _check_runtime_archive(
         if key.startswith(("LD_", "DYLD_")) or key == "PSYCLES_BLENDER_LIB_DIR":
             env.pop(key)
     if sys.platform == "win32":
-        system = pathlib.Path(env["SystemRoot"])
+        system = pathlib.Path(os.environ["SystemRoot"])
         env["PATH"] = os.pathsep.join([str(system / "System32"), str(system)])
     else:
         env["PATH"] = os.defpath
