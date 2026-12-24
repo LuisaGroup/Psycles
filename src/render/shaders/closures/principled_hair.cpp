@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "principled_hair.h"
+#include <psycles/platform/native_vector_math.h>
 
 #include "../../surfaces/microfacet_closure.h"
 #include "../../surfaces/simple_closure.h"
@@ -84,11 +85,8 @@ read_principled_hair_node(Cursor &cursor) noexcept {
           .attr_normal = cursor.word()};
 }
 
-[[nodiscard]] Float square(Expr<float> value) noexcept { return value * value; }
-
-[[nodiscard]] Bool is_zero(Expr<luisa::float3> value) noexcept {
-  return (value.x == 0.0f) & (value.y == 0.0f) & (value.z == 0.0f);
-}
+using native_vector_math::square;
+using native_vector_math::is_zero;
 
 [[nodiscard]] Bool is_finite(Expr<luisa::float3> value) noexcept {
   return !any(dsl::isnan(value)) & !any(dsl::isinf(value));

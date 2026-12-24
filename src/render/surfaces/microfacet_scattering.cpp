@@ -31,18 +31,9 @@ enum class MicrofacetDistribution : std::uint32_t {
   ggx,
 };
 
-[[nodiscard]] Float square(Expr<float> value) noexcept {
-  return value * value;
-}
-
-[[nodiscard]] Float average(Expr<luisa::float3> value) noexcept {
-  return (value.x + value.y + value.z) * (1.0f / 3.0f);
-}
-
-[[nodiscard]] Float safe_divide(Expr<float> numerator,
-                                Expr<float> denominator) noexcept {
-  return select(0.0f, numerator / denominator, denominator != 0.0f);
-}
+using native_vector_math::square;
+using native_vector_math::average;
+using native_vector_math::safe_divide;
 
 // Native rsqrt counterpart of safe_divide(1.0f, sqrt(value)): returns 0 for
 // an exact zero length-squared and keeps rsqrt off the zero domain.

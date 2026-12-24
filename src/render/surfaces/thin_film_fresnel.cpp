@@ -1,4 +1,5 @@
 #include "thin_film_fresnel.h"
+#include <psycles/platform/native_vector_math.h>
 
 #include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/platform/fast_math.h>
@@ -40,7 +41,7 @@ struct PolarizedConductorFresnel {
   return {.real = value.real * scale, .imaginary = value.imaginary * scale};
 }
 
-[[nodiscard]] Float square(Float value) noexcept { return value * value; }
+using native_vector_math::square;
 
 [[nodiscard]] Float f0_from_ior(Float ior) noexcept {
   const auto ratio = (ior - 1.0f) / (ior + 1.0f);

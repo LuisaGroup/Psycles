@@ -28,15 +28,9 @@ namespace {
 
 inline constexpr float two_pi = 6.28318530717958647692f;
 
-[[nodiscard]] Float average(Expr<luisa::float3> value) noexcept {
-    return (value.x + value.y + value.z) * (1.0f / 3.0f);
-}
-
-[[nodiscard]] Float square(Expr<float> value) noexcept { return value * value; }
-
-[[nodiscard]] Float safe_sqrt(Expr<float> value) noexcept {
-    return sqrt(max(value, 0.0f));
-}
+using native_vector_math::average;
+using native_vector_math::square;
+using native_vector_math::safe_sqrt;
 
 [[nodiscard]] Float3 color_power(Expr<luisa::float3> value,
                                  Expr<float> exponent) noexcept {
@@ -44,13 +38,7 @@ inline constexpr float two_pi = 6.28318530717958647692f;
                        pow(value.z, exponent));
 }
 
-[[nodiscard]] Float3 safe_divide(Expr<luisa::float3> numerator,
-                                 Expr<luisa::float3> denominator) noexcept {
-    return make_float3(
-        select(0.0f, numerator.x / denominator.x, denominator.x != 0.0f),
-        select(0.0f, numerator.y / denominator.y, denominator.y != 0.0f),
-        select(0.0f, numerator.z / denominator.z, denominator.z != 0.0f));
-}
+using native_vector_math::safe_divide;
 
 [[nodiscard]] Float3 reflect_direction(Expr<luisa::float3> incident,
                                        Expr<luisa::float3> normal) noexcept {

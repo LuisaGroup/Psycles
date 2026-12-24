@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include <psycles/render/shaders/context/shader.h>
+#include <psycles/platform/native_vector_math.h>
 
 #include <type_traits>
 
@@ -18,9 +19,7 @@ using namespace compiler::cycles_svm;
  * boundary below is kernel_image_interp_3d, matching Cycles' device image
  * resource boundary; attribute conversion remains in this SVM implementation. */
 
-[[nodiscard]] Float average(Expr<luisa::float3> value) noexcept {
-  return (value.x + value.y + value.z) * (1.0f / 3.0f);
-}
+using native_vector_math::average;
 
 template<typename T>
 [[nodiscard]] Var<T> zero_value() noexcept {

@@ -8,6 +8,50 @@
 
 namespace psycles::luisa_backend::native_vector_math {
 
+// Use the same expression order for shader nodes and closure evaluation.
+// In particular, average scales the sum by the rounded FP32 reciprocal.
+[[nodiscard]] inline luisa::compute::Float average(
+    luisa::compute::Expr<luisa::float3> value) noexcept {
+  return (value.x + value.y + value.z) * (1.0f / 3.0f);
+}
+
+[[nodiscard]] inline luisa::compute::Bool is_zero(
+    luisa::compute::Expr<luisa::float3> value) noexcept {
+  return (value.x == 0.0f) & (value.y == 0.0f) & (value.z == 0.0f);
+}
+
+[[nodiscard]] inline luisa::compute::Float square(
+    luisa::compute::Expr<float> value) noexcept {
+  return value * value;
+}
+
+[[nodiscard]] inline luisa::compute::Float4 square(
+    luisa::compute::Expr<luisa::float4> value) noexcept {
+  return value * value;
+}
+
+[[nodiscard]] inline luisa::compute::Float safe_sqrt(
+    luisa::compute::Expr<float> value) noexcept {
+  using namespace luisa::compute;
+  return sqrt(max(value, 0.0f));
+}
+
+[[nodiscard]] inline luisa::compute::Float safe_divide(
+    luisa::compute::Expr<float> numerator,
+    luisa::compute::Expr<float> denominator) noexcept {
+  using namespace luisa::compute;
+  return select(0.0f, numerator / denominator, denominator != 0.0f);
+}
+
+[[nodiscard]] inline luisa::compute::Float3 safe_divide(
+    luisa::compute::Expr<luisa::float3> numerator,
+    luisa::compute::Expr<luisa::float3> denominator) noexcept {
+  return luisa::compute::make_float3(
+      safe_divide(numerator.x, denominator.x),
+      safe_divide(numerator.y, denominator.y),
+      safe_divide(numerator.z, denominator.z));
+}
+
 namespace detail {
 
 [[nodiscard]] inline luisa::compute::Float3 normalize_in_domain(

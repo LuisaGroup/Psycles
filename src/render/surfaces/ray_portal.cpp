@@ -17,13 +17,8 @@ using namespace compiler::cycles_svm;
 
 namespace {
 
-[[nodiscard]] Float average(Expr<luisa::float3> value) noexcept {
-  return (value.x + value.y + value.z) * (1.0f / 3.0f);
-}
-
-[[nodiscard]] Bool is_zero(Expr<luisa::float3> value) noexcept {
-  return (value.x == 0.0f) & (value.y == 0.0f) & (value.z == 0.0f);
-}
+using native_vector_math::average;
+using native_vector_math::is_zero;
 
 } // namespace
 

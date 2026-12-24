@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "bsdf.h"
+#include <psycles/platform/native_vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 #include <psycles/render/shaders/closures/closure.h>
@@ -127,7 +128,7 @@ inline constexpr auto spectral_microfacet_type_mask =
   return (shader_data.type & primitive_curve) != 0u;
 }
 
-[[nodiscard]] Float square(Expr<float> value) noexcept { return value * value; }
+using native_vector_math::square;
 
 // wi points back to the previous vertex, wo towards the newly sampled
 // vertex. The value already includes abs(wo.Ns). The refractive half-vector

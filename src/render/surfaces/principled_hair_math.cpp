@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "principled_hair_math.h"
+#include <psycles/platform/native_vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -12,7 +13,7 @@ using namespace luisa::compute;
 
 namespace {
 
-[[nodiscard]] Float square(Expr<float> value) noexcept { return value * value; }
+using native_vector_math::square;
 
 } // namespace
 

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "../context/evaluation.h"
+#include <psycles/platform/native_vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -13,9 +14,7 @@ using namespace compiler::cycles_svm;
 
 namespace {
 
-[[nodiscard]] Bool is_zero(Expr<luisa::float3> value) noexcept {
-  return (value.x == 0.0f) & (value.y == 0.0f) & (value.z == 0.0f);
-}
+using native_vector_math::is_zero;
 
 [[nodiscard]] Bool is_finite(Expr<luisa::float3> value) noexcept {
   return !any(dsl::isnan(value)) & !any(dsl::isinf(value));

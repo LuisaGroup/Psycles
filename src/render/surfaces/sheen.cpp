@@ -22,11 +22,8 @@ namespace table_detail = ::psycles::luisa_backend::detail;
 
 namespace {
 
-[[nodiscard]] Float average(Expr<luisa::float3> value) noexcept {
-  return (value.x + value.y + value.z) * (1.0f / 3.0f);
-}
-
-[[nodiscard]] Float square(Expr<float> value) noexcept { return value * value; }
+using native_vector_math::average;
+using native_vector_math::square;
 
 struct SheenSetupResult {
   SheenParam param;

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "../context/evaluation.h"
+#include <psycles/platform/native_vector_math.h>
 
 #include <bit>
 #include <psycles/platform/transform.h>
@@ -88,9 +89,7 @@ is_attribute_found(const AttributeDescriptor &descriptor) noexcept {
   return descriptor;
 }
 
-[[nodiscard]] Float average(Expr<luisa::float3> value) noexcept {
-  return (value.x + value.y + value.z) * (1.0f / 3.0f);
-}
+using native_vector_math::average;
 
 [[nodiscard]] Dual1 average(const Dual3 &value) noexcept {
   return {.val = average(value.val),

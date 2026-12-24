@@ -332,7 +332,7 @@ public:
   }
 };
 
-[[nodiscard]] Float square(Expr<float> value) noexcept { return value * value; }
+using native_vector_math::square;
 
 [[nodiscard]] Float3 color_power(Expr<luisa::float3> value,
                                  Expr<float> exponent) noexcept {
@@ -349,10 +349,7 @@ public:
   return (1.0f + root) / (1.0f - root);
 }
 
-[[nodiscard]] Float safe_divide(Expr<float> numerator,
-                                Expr<float> denominator) noexcept {
-  return select(0.0f, numerator / denominator, denominator != 0.0f);
-}
+using native_vector_math::safe_divide;
 
 [[nodiscard]] Float3
 closure_layering_weight(Expr<luisa::float3> layer_albedo,

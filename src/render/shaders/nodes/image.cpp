@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "../context/evaluation.h"
+#include <psycles/platform/native_vector_math.h>
 
 #include "surface_image_sampling.h"
 
@@ -21,9 +22,7 @@ constexpr auto pi = 3.14159265358979323846f;
 constexpr auto inverse_pi = 1.0f / pi;
 constexpr auto inverse_two_pi = 0.5f / pi;
 
-[[nodiscard]] Bool is_zero(Expr<luisa::float3> value) noexcept {
-  return (value.x == 0.0f) & (value.y == 0.0f) & (value.z == 0.0f);
-}
+using native_vector_math::is_zero;
 
 [[nodiscard]] Dual3 load_coordinate(Stack &stack,
                                     Expr<std::uint32_t> offset,

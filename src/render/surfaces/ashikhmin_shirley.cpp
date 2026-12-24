@@ -20,9 +20,7 @@ namespace sample_mapping =
 
 namespace {
 
-[[nodiscard]] Float square(Expr<float> value) noexcept {
-  return value * value;
-}
+using native_vector_math::square;
 
 [[nodiscard]] Float roughness_to_exponent(Expr<float> roughness) noexcept {
   return 2.0f / square(roughness) - 2.0f;

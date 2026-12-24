@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "microfacet_fresnel.h"
+#include <psycles/platform/native_vector_math.h>
 
 #include "thin_film_fresnel.h"
 
@@ -21,13 +22,7 @@ namespace thin_film = ::psycles::luisa_backend::detail;
 
 namespace {
 
-[[nodiscard]] Float square(Expr<float> value) noexcept {
-  return value * value;
-}
-
-[[nodiscard]] Float4 square(Expr<luisa::float4> value) noexcept {
-  return value * value;
-}
+using native_vector_math::square;
 
 [[nodiscard]] Bool has_reflection(Expr<std::uint32_t> type) noexcept {
   return !closure_type::is_refraction_microfacet(type);

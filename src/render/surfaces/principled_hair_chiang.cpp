@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include <psycles/core/constants.h>
+#include <psycles/platform/native_vector_math.h>
 #include "principled_hair_chiang.h"
 
 #include "../shaders/context/evaluation.h"
@@ -32,7 +33,7 @@ inline constexpr std::uint32_t explicit_lobe_count = 3u;
 inline constexpr std::uint32_t lobe_count = 4u;
 inline constexpr std::uint32_t alpha_angle_count = 6u;
 
-[[nodiscard]] Float square(Expr<float> value) noexcept { return value * value; }
+using native_vector_math::square;
 
 [[nodiscard]] Float cos_from_sin(Expr<float> sine) noexcept {
   return sqrt(max(1.0f - square(sine), 0.0f));
@@ -46,17 +47,7 @@ inline constexpr std::uint32_t alpha_angle_count = 6u;
   return asin(clamp(value, -1.0f, 1.0f));
 }
 
-[[nodiscard]] Float safe_divide(Expr<float> numerator,
-                                Expr<float> denominator) noexcept {
-  return select(0.0f, numerator / denominator, denominator != 0.0f);
-}
-
-[[nodiscard]] Float3 safe_divide(Expr<luisa::float3> numerator,
-                                 Expr<luisa::float3> denominator) noexcept {
-  return make_float3(safe_divide(numerator.x, denominator.x),
-                     safe_divide(numerator.y, denominator.y),
-                     safe_divide(numerator.z, denominator.z));
-}
+using native_vector_math::safe_divide;
 
 [[nodiscard]] Float3 to_local(Expr<luisa::float3> value, Expr<luisa::float3> X,
                               Expr<luisa::float3> Y,

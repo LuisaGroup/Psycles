@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "../context/evaluation.h"
+#include <psycles/platform/native_vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -14,9 +15,7 @@ namespace {
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
 
-[[nodiscard]] Float average(Expr<luisa::float3> value) noexcept {
-  return (value.x + value.y + value.z) * (1.0f / 3.0f);
-}
+using native_vector_math::average;
 
 [[nodiscard]] Float linear_rgb_to_gray(const KernelGlobals &kernel_globals,
                                        Expr<luisa::float3> value) noexcept {

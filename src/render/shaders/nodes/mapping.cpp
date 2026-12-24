@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "../context/evaluation.h"
+#include <psycles/platform/native_vector_math.h>
 #include <psycles/render/spectra/illuminant_atlas.h>
 
 #include <psycles/platform/transform.h>
@@ -16,21 +17,7 @@ namespace {
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
 
-[[nodiscard]] Float3 safe_divide_components(Float3 numerator, Float3 denominator) noexcept {
-  return make_float3(
-      select(
-          0.0f,
-          numerator.x / denominator.x,
-          denominator.x != 0.0f),
-      select(
-          0.0f,
-          numerator.y / denominator.y,
-          denominator.y != 0.0f),
-      select(
-          0.0f,
-          numerator.z / denominator.z,
-          denominator.z != 0.0f));
-}
+using native_vector_math::safe_divide;
 
 struct EulerTrig {
   Float sx, cx, sy, cy, sz, cz;
@@ -120,12 +107,12 @@ struct EulerTrig {
   const auto rotated =
       rotate_dual(shifted, rotation, may_rotate, true, use_derivatives);
   return {
-      .val = safe_divide_components(rotated.val, scale),
+      .val = safe_divide(rotated.val, scale),
       .dx = use_derivatives
-                ? safe_divide_components(rotated.dx, scale)
+                ? safe_divide(rotated.dx, scale)
                 : make_float3(0.0f),
       .dy = use_derivatives
-                ? safe_divide_components(rotated.dy, scale)
+                ? safe_divide(rotated.dy, scale)
                 : make_float3(0.0f)};
 }
 
@@ -143,12 +130,12 @@ struct EulerTrig {
                                Float3 scale, bool may_rotate,
                                bool use_derivatives) noexcept {
   const Dual3 divided{
-      .val = safe_divide_components(vector.val, scale),
+      .val = safe_divide(vector.val, scale),
       .dx = use_derivatives
-                ? safe_divide_components(vector.dx, scale)
+                ? safe_divide(vector.dx, scale)
                 : make_float3(0.0f),
       .dy = use_derivatives
-                ? safe_divide_components(vector.dy, scale)
+                ? safe_divide(vector.dy, scale)
                 : make_float3(0.0f)};
   const auto rotated =
       rotate_dual(divided, rotation, may_rotate, false, use_derivatives);

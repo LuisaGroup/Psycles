@@ -21,9 +21,7 @@ namespace {
 inline constexpr float inverse_pi = 0.31830988618379067154f;
 inline constexpr float minimum_radius = 1.0e-8f;
 
-[[nodiscard]] Float average(Expr<luisa::float3> value) noexcept {
-  return (value.x + value.y + value.z) * (1.0f / 3.0f);
-}
+using native_vector_math::average;
 
 [[nodiscard]] Float dipole_rd(Expr<float> alpha_prime,
                               Expr<float> fourthird_a) noexcept {

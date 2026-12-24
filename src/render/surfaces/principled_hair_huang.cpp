@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "principled_hair_huang.h"
+#include <psycles/platform/native_vector_math.h>
 
 #include "microfacet_fresnel.h"
 #include "principled_hair_math.h"
@@ -26,11 +27,8 @@ namespace table_detail = ::psycles::luisa_backend::detail;
 
 namespace {
 
-[[nodiscard]] Float square(Expr<float> value) noexcept { return value * value; }
-
-[[nodiscard]] Float average(Expr<luisa::float3> value) noexcept {
-  return (value.x + value.y + value.z) * (1.0f / 3.0f);
-}
+using native_vector_math::square;
+using native_vector_math::average;
 
 [[nodiscard]] Float cos_from_sin(Expr<float> sine) noexcept {
   return sqrt(max(1.0f - square(sine), 0.0f));
@@ -101,10 +99,7 @@ namespace {
   return result;
 }
 
-[[nodiscard]] Float safe_divide(Expr<float> numerator,
-                                Expr<float> denominator) noexcept {
-  return select(0.0f, numerator / denominator, denominator != 0.0f);
-}
+using native_vector_math::safe_divide;
 
 [[nodiscard]] Float d_gamma_d_h(Expr<luisa::float2> phi_i, Expr<float> gamma,
                                 Expr<float> aspect_ratio) noexcept {
@@ -274,14 +269,6 @@ microfacet_visible(Expr<luisa::float3> wi, Expr<luisa::float3> wo,
 
 [[nodiscard]] Bool is_finite(Expr<luisa::float3> value) noexcept {
   return !any(dsl::isnan(value)) & !any(dsl::isinf(value));
-}
-
-[[nodiscard]] Float3 safe_divide(Expr<luisa::float3> numerator,
-                                 Expr<luisa::float3> denominator) noexcept {
-  return make_float3(
-      select(0.0f, numerator.x / denominator.x, denominator.x != 0.0f),
-      select(0.0f, numerator.y / denominator.y, denominator.y != 0.0f),
-      select(0.0f, numerator.z / denominator.z, denominator.z != 0.0f));
 }
 
 struct FloatInterval {

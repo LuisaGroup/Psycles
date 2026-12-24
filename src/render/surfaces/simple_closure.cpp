@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "simple_closure.h"
+#include <psycles/platform/native_vector_math.h>
 
 #include "microfacet_closure.h"
 
@@ -25,15 +26,9 @@ inline constexpr float half_pi = 1.57079632679489661923f;
 inline constexpr float inverse_pi = 0.31830988618379067154f;
 inline constexpr float two_pi = 6.28318530717958647692f;
 
-[[nodiscard]] Float average(Expr<luisa::float3> value) noexcept {
-  return (value.x + value.y + value.z) * (1.0f / 3.0f);
-}
-
-[[nodiscard]] Float square(Expr<float> value) noexcept { return value * value; }
-
-[[nodiscard]] Float safe_sqrt(Expr<float> value) noexcept {
-  return sqrt(max(value, 0.0f));
-}
+using native_vector_math::average;
+using native_vector_math::square;
+using native_vector_math::safe_sqrt;
 
 [[nodiscard]] Float oren_nayar_g(Expr<float> cos_theta) noexcept {
   Float result;
