@@ -18,6 +18,10 @@
 
 namespace psycles::adapter::usd {
 
+namespace stage_detail {
+struct ShaderArchive;
+}
+
 enum class UsdMaterialPurpose : std::uint8_t { all, preview, full };
 
 struct UsdCurveUvPair {
@@ -118,6 +122,12 @@ struct UsdReconcilePiEntry {
     std::string nested_xor_hex;
 };
 
+struct UsdShaderFileStats {
+    std::uint64_t files_read{};
+    std::uint64_t documents_parsed{};
+    std::uint64_t documents_reused{};
+};
+
 struct UsdLoadStats {
     double parse_ms{};
     std::uint64_t logical_meshes{};
@@ -153,6 +163,8 @@ struct UsdLoadStats {
     std::uint64_t skipped_volumes{};
     std::vector<UsdReconcilePiEntry> reconcile_pis;
     std::vector<std::string> unknown_shader_ids;
+    UsdShaderFileStats mdl;
+    UsdShaderFileStats material_x;
 };
 
 struct UsdStageTiming {
@@ -187,6 +199,8 @@ private:
     UsdStageTiming _timing{};
     std::uint64_t _next_id{1u};
     std::shared_ptr<void> _retained_openusd;
+    // Immutable documents referenced by the last successful OpenUSD import.
+    std::shared_ptr<const stage_detail::ShaderArchive> _shader_archive;
     std::map<std::string, scene::MaterialId, std::less<>> _material_ids;
     std::map<std::string, scene::ImageId, std::less<>> _image_ids;
     std::map<std::string, scene::GeometryId, std::less<>> _geometry_ids;

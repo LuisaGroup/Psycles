@@ -1,5 +1,13 @@
 find_package(pxr QUIET)
 
+if(PSYCLES_BUILD_TESTS)
+    find_package(Threads REQUIRED)
+    add_executable(psycles_usd_shader_assets_tests tests/test_usd_shader_assets.cpp)
+    target_link_libraries(psycles_usd_shader_assets_tests PRIVATE psycles_host_headers Threads::Threads)
+    add_test(NAME psycles.usd_shader_assets COMMAND psycles_usd_shader_assets_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/bridge/usd/import/shader_assets.h")
+endif()
+
 # Compile import once. A build with the imaging SDK still offers a reader
 # that does not link hd. Keep the original DLL's symbols for existing users.
 add_library(psycles_usd_import_objects OBJECT ${PSYCLES_FRONTEND_USD_SOURCES})

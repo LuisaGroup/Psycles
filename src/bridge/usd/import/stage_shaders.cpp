@@ -97,29 +97,17 @@ namespace {
 }
 
 [[nodiscard]] bool parse_mdl_wrapper_file(
-    ShaderFileCache<MdlWrapperParsed> &cache,
+    ShaderAssets &assets,
     const std::filesystem::path &mdl_path, std::string_view sub_id,
     MdlWrapperParsed &parsed_out) {
-    std::error_code ec;
-    const auto fsize = std::filesystem::file_size(mdl_path, ec);
-    const auto mtime = std::filesystem::last_write_time(mdl_path, ec);
-    if (ec || fsize == 0u || fsize > 4u * 1024u * 1024u) {
-        return false;
-    }
     const auto requested = trim_ascii(sub_id.substr(0u, sub_id.find('(')));
     const auto sep = requested.rfind("::");
     const auto name = requested.substr(sep == std::string::npos ? 0u : sep + 2u);
-    const std::string cache_key = io::image_path_utf8(mdl_path.lexically_normal()) +
-                                  '\0' + name;
-    if (cache.lookup(cache_key, fsize, mtime, parsed_out)) {
-        return parsed_out.ok;
-    }
-
-    MdlWrapperParsed parsed;
-    bool ok = false;
-    std::ifstream ifs(mdl_path, std::ios::binary);
-    if (ifs) {
-        std::string raw((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    const auto *previous = assets.previous ? &assets.previous->mdl : nullptr;
+    const auto *result = assets.current->mdl.get(
+        previous, mdl_path, 4u * 1024u * 1024u, name, [&](const std::string &raw) {
+        MdlWrapperParsed parsed;
+        bool ok = false;
         std::string clean;
         clean.reserve(raw.size());
         bool in_str = false;
@@ -284,12 +272,12 @@ namespace {
                 }
             }
         }
-    }
-
-    parsed.ok = ok;
-    cache.store(cache_key, fsize, mtime, parsed);
-    parsed_out = std::move(parsed);
-    return ok;
+        parsed.ok = ok;
+        return parsed;
+    });
+    if (!result) return false;
+    parsed_out = *result;
+    return result->ok;
 }
 
 [[nodiscard]] std::string decode_xml_entities(std::string_view sv) {
@@ -406,21 +394,15 @@ namespace {
 }
 
 [[nodiscard]] bool parse_mtlx_file(
-    ShaderFileCache<MaterialXDocument> &cache,
+    ShaderAssets &assets,
     const std::filesystem::path &mtlx_path,
     std::string_view preferred_mat_name,
     UsdShaderNetwork &net,
     std::set<std::string> &unknown_shaders) {
-    std::error_code ec;
-    const auto fsize = std::filesystem::file_size(mtlx_path, ec);
-    const auto mtime = std::filesystem::last_write_time(mtlx_path, ec);
-    if (ec || fsize == 0u || fsize > 16u * 1024u * 1024u) return false;
-    const std::string cache_key = io::image_path_utf8(mtlx_path.lexically_normal());
-    MaterialXDocument rec;
-    if (!cache.lookup(cache_key, fsize, mtime, rec)) {
-        std::ifstream ifs(mtlx_path, std::ios::binary);
-        if (!ifs) return false;
-        const std::string xml((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    const auto *previous = assets.previous ? &assets.previous->material_x : nullptr;
+    const auto *document = assets.current->material_x.get(
+        previous, mtlx_path, 16u * 1024u * 1024u, {}, [&](const std::string &xml) {
+        MaterialXDocument rec;
         const std::filesystem::path mtlx_dir = mtlx_path.parent_path();
 
         auto parse_attrs = [](std::string_view tag_text) {
@@ -579,10 +561,10 @@ namespace {
             if (!self_closing) ++depth;
         }
         rec.ok = !rec.nodes.empty() && !rec.surfacemats.empty();
-        cache.store(cache_key, fsize, mtime, rec);
-    }
-
-    if (!rec.ok) return false;
+        return rec;
+    });
+    if (!document || !document->ok) return false;
+    const auto &rec = *document;
     std::string chosen_surface;
     for (const auto &sm : rec.surfacemats) {
         if (!sm.surface_node.empty() && sm.name == preferred_mat_name) {
@@ -729,7 +711,7 @@ namespace {
         MdlWrapperParsed local_parsed;
         MdlWrapperParsed &dst = parsed_opt ? *parsed_opt : local_parsed;
         if (!disk_p.empty() && std::filesystem::exists(disk_p) &&
-            parse_mdl_wrapper_file(assets.mdl, disk_p, sub_id.GetString(), dst)) {
+            parse_mdl_wrapper_file(assets, disk_p, sub_id.GetString(), dst)) {
             if (!sub_id.IsEmpty() && sub_id.GetString().starts_with("OmniProject_Environment")) {
                 dst.shader_id = sub_id.GetString();
             }
@@ -816,7 +798,7 @@ namespace {
             mp = mp.lexically_normal();
             if (!std::filesystem::exists(mp)) return false;
             const auto name = target.IsEmpty() ? mat.GetPrim().GetName().GetString() : target.GetName();
-            return parse_mtlx_file(assets.material_x, mp, name, net, unknown_shaders);
+            return parse_mtlx_file(assets, mp, name, net, unknown_shaders);
         };
         for (const auto &spec : mat.GetPrim().GetPrimStack()) {
             const auto try_arcs = [&](const auto &arcs) {

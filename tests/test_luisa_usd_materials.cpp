@@ -583,6 +583,28 @@ def Xform "Stage" {
         expect(compiled.ok() && compiled.scene != nullptr,
                "MDL/Mtlx SVM compilation failed:" + diag);
     }
+    // Exercise the actual reload entry point, including parallel material
+    // extraction, multiple MDL exports and per-binding USD overrides.
+    UsdSceneSession reload;
+    const auto cold = reload.load_usd_file(usda_file, opts);
+    const auto warm = reload.load_usd_file(usda_file, opts);
+    expect(cold.ok && warm.ok &&
+               cold.stats.mdl.files_read == 1u &&
+               cold.stats.mdl.documents_parsed == 3u &&
+               warm.stats.mdl.documents_parsed == 0u &&
+               warm.stats.mdl.documents_reused == 3u,
+           "MDL reload should reuse all three presets from one source");
+    expect(cold.stats.material_x.files_read == 1u &&
+               cold.stats.material_x.documents_parsed == 1u &&
+               warm.stats.material_x.documents_parsed == 0u &&
+               warm.stats.material_x.documents_reused == 1u,
+           "MaterialX reload must reuse the shared source graph");
+    std::cout << "[PASS] USD reload reused " << warm.stats.mdl.documents_reused
+              << " MDL presets and " << warm.stats.material_x.documents_reused
+              << " MaterialX document\n";
+    check_mtlx(reload, "/MtlxMat", true, .75f);
+    check_mtlx(reload, "/OtherMtlx", false, .75f);
+
     // Editors and asset synchronizers can preserve both size and timestamp.
     // A second import must read new documents even with identical metadata.
     const auto edit = [](const std::filesystem::path &path, std::string_view before,
@@ -605,12 +627,18 @@ def Xform "Stage" {
                "shader fixture metadata changed");
     };
     edit(mdl_file, "0.35f", "0.47f");
-    edit(mtlx_file, R"(value="0.75")", R"(value="0.25")");
-    UsdSceneSession reload;
-    expect(reload.load_usd_file(usda_file, opts).ok, "second import failed");
+    const auto mdl_changed = reload.load_usd_file(usda_file, opts);
+    expect(mdl_changed.ok && mdl_changed.stats.mdl.documents_parsed == 3u &&
+               mdl_changed.stats.material_x.documents_reused == 1u,
+           "only the changed MDL file should be reparsed");
     expect(std::abs(preset_roughness(reload, "/MdlMat") - .47f) < 1.e-6f &&
                std::abs(preset_roughness(session, "/MdlMat") - .35f) < 1.e-6f,
            "MDL source cache leaked across imports");
+    edit(mtlx_file, R"(value="0.75")", R"(value="0.25")");
+    const auto mtlx_changed = reload.load_usd_file(usda_file, opts);
+    expect(mtlx_changed.ok && mtlx_changed.stats.mdl.documents_reused == 3u &&
+               mtlx_changed.stats.material_x.documents_parsed == 1u,
+           "only the changed MaterialX file should be reparsed");
     check_mtlx(reload, "/OtherMtlx", false, .25f);
     check_mtlx(reload, "/MtlxMat", true, .25f);
     check_mtlx(session, "/OtherMtlx", false, .75f);

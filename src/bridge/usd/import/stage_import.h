@@ -164,7 +164,7 @@ struct UsdSceneSession::StageImport {
         scene::ImageColorSpace cs,
         bool capture_env_preview,
         std::optional<Vec4f> missing = std::nullopt) -> std::optional<scene::ImageId>;
-    ShaderAssets shader_assets;
+    ShaderAssets shader_assets{session._shader_archive};
     std::unordered_map<std::string, scene::MaterialId> material_cache;
     // One immutable graph per full material path within this composed stage.
     // Mesh inputs, bindings and the lowered material remain per occurrence.

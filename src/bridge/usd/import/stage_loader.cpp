@@ -120,6 +120,10 @@ UsdLoadResult UsdSceneSession::load_usd_file(
     out.ok = importer.setup() && importer.traverse() &&
              importer.flush_prototypes() && importer.expand_instances() &&
              importer.finish();
+    const auto &assets = importer.shader_assets.current;
+    out.stats.mdl = assets->mdl.stats();
+    out.stats.material_x = assets->material_x.stats();
+    if (out.ok) _shader_archive = assets;
     return out;
 #endif
 }

@@ -499,6 +499,7 @@ UsdLoadResult UsdSceneSession::load_usda_stage(
     _timing = {};
     _next_id = 1u;
     _retained_openusd.reset();
+    _shader_archive.reset();
     _material_ids.clear();
     _image_ids.clear();
     _geometry_ids.clear();
