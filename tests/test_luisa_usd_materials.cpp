@@ -605,6 +605,17 @@ def Xform "Stage" {
     check_mtlx(reload, "/MtlxMat", true, .75f);
     check_mtlx(reload, "/OtherMtlx", false, .75f);
 
+    // A failed replacement cannot evict the last successful import.
+    UsdaStage incomplete;
+    incomplete.root_prims.push_back(
+        {.name = "Empty", .path = "/Empty", .type_name = "Mesh"});
+    const auto rejected = reload.load_usda_stage(incomplete);
+    expect(!rejected.ok && !rejected.diagnostics.empty(), "mesh without topology accepted");
+    const auto recovered = reload.load_usd_file(usda_file, opts);
+    expect(recovered.ok && recovered.stats.mdl.documents_reused == 3u &&
+               recovered.stats.material_x.documents_reused == 1u,
+           "an unsuccessful replacement evicted the shader archive");
+
     // Editors and asset synchronizers can preserve both size and timestamp.
     // A second import must read new documents even with identical metadata.
     const auto edit = [](const std::filesystem::path &path, std::string_view before,
@@ -642,6 +653,11 @@ def Xform "Stage" {
     check_mtlx(reload, "/OtherMtlx", false, .25f);
     check_mtlx(reload, "/MtlxMat", true, .25f);
     check_mtlx(session, "/OtherMtlx", false, .75f);
+    expect(reload.load_usda_stage(UsdaStage{}).ok, "empty text stage failed");
+    const auto replaced = reload.load_usd_file(usda_file, opts);
+    expect(replaced.ok && replaced.stats.mdl.documents_parsed == 3u &&
+               replaced.stats.material_x.documents_parsed == 1u,
+           "a successful replacement retained unreferenced shader documents");
     std::cout << "[PASS] Omniverse MDL wrappers, OmniGlass, and referenced MaterialX .mtlx\n";
 }
 

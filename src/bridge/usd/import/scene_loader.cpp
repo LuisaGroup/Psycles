@@ -499,7 +499,6 @@ UsdLoadResult UsdSceneSession::load_usda_stage(
     _timing = {};
     _next_id = 1u;
     _retained_openusd.reset();
-    _shader_archive.reset();
     _material_ids.clear();
     _image_ids.clear();
     _geometry_ids.clear();
@@ -1122,6 +1121,9 @@ UsdLoadResult UsdSceneSession::load_usda_stage(
         }
         return out;
     }
+    // A successful text import references no external shader documents.
+    // Keep the previous archive available if this replacement failed.
+    _shader_archive.reset();
     out.ok = true;
     return out;
 }
