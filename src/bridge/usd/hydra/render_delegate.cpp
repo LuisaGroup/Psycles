@@ -6,7 +6,7 @@
 #include <psycles/compiler/graph/usd_material_frontend.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/render/schedule/renderer.h>
 
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/imaging/hd/camera.h>

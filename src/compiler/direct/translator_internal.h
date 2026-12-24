@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/luisa/cycles_svm_translator.h>
+#include <psycles/compiler/lowering/translator.h>
 
 #include "../../render/shaders/context/evaluation.h"
 

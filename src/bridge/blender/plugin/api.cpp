@@ -1,7 +1,7 @@
 #include "internal.h"
 
 #include <psycles/core/parallel.h>
-#include <psycles/luisa/device_execution.h>
+#include <psycles/platform/device_execution.h>
 
 #include <algorithm>
 #include <cstdlib>

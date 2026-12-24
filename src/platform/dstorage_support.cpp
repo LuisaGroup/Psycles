@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include <psycles/luisa/dstorage_support.h>
+#include <psycles/platform/dstorage_support.h>
 
 #include <algorithm>
 #include <cstring>

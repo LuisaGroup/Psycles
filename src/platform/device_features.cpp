@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include <psycles/luisa/device_features.h>
+#include <psycles/platform/device_features.h>
 
 #include <cstddef>
 #include <cstdint>

@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include <psycles/luisa/cycles_svm_translator.h>
+#include <psycles/compiler/lowering/translator.h>
 
 #include "../lowering/op_dispatch.h"
 #include "translator_internal.h"

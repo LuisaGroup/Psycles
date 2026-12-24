@@ -3,7 +3,7 @@
 #include <psycles/bridge/capi/api.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/render/schedule/renderer.h>
 
 #include <atomic>
 #include <cstddef>

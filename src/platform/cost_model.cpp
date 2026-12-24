@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include <psycles/luisa/cost_model.h>
+#include <psycles/platform/cost_model.h>
 
 #ifdef PSYCLES_COST_MODEL_ENABLE
 #include <luisa/core/stl/format.h>

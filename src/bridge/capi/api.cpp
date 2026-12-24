@@ -3,7 +3,7 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/graph/direct_material_builder.h>
 #include <psycles/core/parallel.h>
-#include <psycles/luisa/device_execution.h>
+#include <psycles/platform/device_execution.h>
 
 #include <algorithm>
 #include <cmath>
