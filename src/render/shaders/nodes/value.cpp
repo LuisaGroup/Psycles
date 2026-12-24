@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "../context/evaluation.h"
+#include "derivatives.h"
 
 #include <luisa/dsl/sugar.h>
 
@@ -173,32 +174,8 @@ void node_geometry(Cursor &cursor, Stack &stack,
     }
     auto data =
         geometry_derivative(kernel_globals, shader_data, geometry_type);
-    if (cbo) {
-      if (*cbo == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DX)) {
-        data.val += data.dx * bump_filter_width;
-      } else if (*cbo == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DY)) {
-        data.val += data.dy * bump_filter_width;
-      }
-    } else {
-      $if(bump_offset == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DX)) {
-        data.val += data.dx * bump_filter_width;
-      }
-      $elif(bump_offset == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DY)) {
-        data.val += data.dy * bump_filter_width;
-      };
-    }
-    if (csd) {
-      if (*csd != 0u) {
-        stack_store_dual3(stack, output_offset, data);
-      } else {
-        stack_store_float3(stack, output_offset, data.val);
-      }
-    } else {
-      $if(store_derivatives != 0u) {
-        stack_store_dual3(stack, output_offset, data);
-      }
-      $else { stack_store_float3(stack, output_offset, data.val); };
-    }
+    apply_bump_offset(data, bump_offset, bump_filter_width);
+    store_vector_result(stack, output_offset, store_derivatives, data);
   } else {
     stack_store_float3(
         stack, output_offset,

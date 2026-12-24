@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "../context/evaluation.h"
+#include "derivatives.h"
 #include "../context/transform.h"
 #include <psycles/platform/vector_math.h>
 
@@ -511,20 +512,7 @@ void node_tex_coord(Cursor &cursor, Stack &stack,
     auto data = evaluate_derivative(
         cursor, type, kernel_globals, transform_state, shader_data, path_state,
         volume_enabled, object_motion_enabled, tex_coord_mask);
-    if (const auto cbo = platform::try_const_uint(bump_offset)) {
-      if (*cbo == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DX)) {
-        data.val += data.dx * bump_filter_width;
-      } else if (*cbo == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DY)) {
-        data.val += data.dy * bump_filter_width;
-      }
-    } else {
-      $if(bump_offset == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DX)) {
-        data.val += data.dx * bump_filter_width;
-      }
-      $elif(bump_offset == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DY)) {
-        data.val += data.dy * bump_filter_width;
-      };
-    }
+    apply_bump_offset(data, bump_offset, bump_filter_width);
     if (has_texco(tex_coord_mask, NODE_TEXCO_NORMAL)) {
       if (tex_coord_mask ==
           (1u << static_cast<std::uint32_t>(NODE_TEXCO_NORMAL))) {
@@ -535,18 +523,7 @@ void node_tex_coord(Cursor &cursor, Stack &stack,
         };
       }
     }
-    if (const auto csd = platform::try_const_uint(store_derivatives)) {
-      if (*csd != 0u) {
-        stack_store_dual3(stack, output_offset, data);
-      } else {
-        stack_store_float3(stack, output_offset, data.val);
-      }
-    } else {
-      $if(store_derivatives != 0u) {
-        stack_store_dual3(stack, output_offset, data);
-      }
-      $else { stack_store_float3(stack, output_offset, data.val); };
-    }
+    store_vector_result(stack, output_offset, store_derivatives, data);
   } else {
     stack_store_float3(
         stack, output_offset,

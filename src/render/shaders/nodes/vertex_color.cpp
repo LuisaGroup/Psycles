@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "../context/evaluation.h"
+#include "derivatives.h"
 
 #include <luisa/dsl/sugar.h>
 
@@ -68,14 +69,7 @@ void node_vertex_color_impl(Cursor &cursor, Stack &stack,
       if constexpr (use_derivatives) {
         auto vertex_color = primitive_surface_attribute_float4_derivative(
             kernel_globals, shader_data, descriptor);
-        $if(node.bump_offset ==
-            static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DX)) {
-          vertex_color.val += vertex_color.dx * node.bump_filter_width;
-        }
-        $elif(node.bump_offset ==
-              static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DY)) {
-          vertex_color.val += vertex_color.dy * node.bump_filter_width;
-        };
+        apply_bump_offset(vertex_color, node.bump_offset, node.bump_filter_width);
         color = vertex_color.val.xyz();
         alpha = vertex_color.val.w;
       } else {
@@ -89,14 +83,7 @@ void node_vertex_color_impl(Cursor &cursor, Stack &stack,
       if constexpr (use_derivatives) {
         auto vertex_color = primitive_surface_attribute_float3_derivative(
             kernel_globals, shader_data, descriptor);
-        $if(node.bump_offset ==
-            static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DX)) {
-          vertex_color.val += vertex_color.dx * node.bump_filter_width;
-        }
-        $elif(node.bump_offset ==
-              static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DY)) {
-          vertex_color.val += vertex_color.dy * node.bump_filter_width;
-        };
+        apply_bump_offset(vertex_color, node.bump_offset, node.bump_filter_width);
         color = vertex_color.val;
       } else {
         color = primitive_surface_attribute_float3(kernel_globals, shader_data,
