@@ -602,7 +602,6 @@ if(PSYCLES_ENABLE_LUISA)
         if(PSYCLES_BUILD_TESTS)
             add_executable(psycles_indexed_quad_packing_tests tests/test_indexed_quad_packing.cpp)
             target_compile_features(psycles_indexed_quad_packing_tests PRIVATE cxx_std_20)
-            target_include_directories(psycles_indexed_quad_packing_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
             set_target_properties(psycles_indexed_quad_packing_tests PROPERTIES
                 RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
             add_test(NAME psycles.indexed_quad_packing COMMAND psycles_indexed_quad_packing_tests)
@@ -610,7 +609,7 @@ if(PSYCLES_ENABLE_LUISA)
             add_executable(psycles_triangle_packing_tests tests/test_triangle_packing.cpp)
             target_compile_features(psycles_triangle_packing_tests PRIVATE cxx_std_20)
             target_include_directories(psycles_triangle_packing_tests PRIVATE
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa" "${CMAKE_CURRENT_SOURCE_DIR}/include")
+                "${CMAKE_CURRENT_SOURCE_DIR}/include")
             set_target_properties(psycles_triangle_packing_tests PROPERTIES
                 RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
             add_test(NAME psycles.triangle_packing COMMAND psycles_triangle_packing_tests)
@@ -624,9 +623,6 @@ if(PSYCLES_ENABLE_LUISA)
             target_compile_features(
                 psycles_luisa_path_scheduler_tests
                 PRIVATE cxx_std_20)
-            target_include_directories(
-                psycles_luisa_path_scheduler_tests
-                PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
             add_test(
                 NAME psycles.luisa_path_scheduler
                 COMMAND psycles_luisa_path_scheduler_tests)
@@ -691,9 +687,6 @@ if(PSYCLES_ENABLE_LUISA)
                     luisa_dstorage_support
                 LIBRARIES
                     Psycles::luisa)
-            target_include_directories(
-                psycles_luisa_fallback_parity_tests
-                PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
 
             psycles_add_luisa_backend_test(
                 TARGET
@@ -704,8 +697,6 @@ if(PSYCLES_ENABLE_LUISA)
                     luisa_scattering
                 LIBRARIES
                     Psycles::luisa)
-            target_include_directories(psycles_luisa_scattering_tests PRIVATE
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
             psycles_add_luisa_backend_test(
                 TARGET
                     psycles_luisa_scattering_packets_tests
@@ -715,8 +706,6 @@ if(PSYCLES_ENABLE_LUISA)
                     luisa_scattering_packets
                 LIBRARIES
                     Psycles::engine)
-            target_include_directories(psycles_luisa_scattering_packets_tests PRIVATE
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
 
             psycles_add_luisa_backend_test(
                 TARGET
@@ -813,10 +802,6 @@ if(PSYCLES_ENABLE_LUISA)
             target_link_libraries(
                 psycles_volume_scene_metadata_tests
                 PRIVATE Psycles::luisa_runtime)
-            target_include_directories(
-                psycles_volume_scene_metadata_tests
-                PRIVATE
-                    "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
             target_compile_features(
                 psycles_volume_scene_metadata_tests
                 PRIVATE cxx_std_20)
@@ -831,10 +816,6 @@ if(PSYCLES_ENABLE_LUISA)
             target_link_libraries(
                 psycles_generated_coordinates_tests
                 PRIVATE Psycles::luisa_runtime)
-            target_include_directories(
-                psycles_generated_coordinates_tests
-                PRIVATE
-                    "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
             target_compile_features(
                 psycles_generated_coordinates_tests
                 PRIVATE cxx_std_20)

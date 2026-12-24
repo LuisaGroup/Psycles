@@ -5,8 +5,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_film_routing.cpp
     TEST_STEM luisa_cycles_film_routing
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_film_routing_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 target_compile_definitions(psycles_luisa_cycles_film_routing_tests PRIVATE
     PSYCLES_FILM_ROUTING_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_film_routing.txt")
 if(TEST psycles.luisa_cycles_film_routing_vk)
@@ -19,8 +17,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_surface_emission.cpp
     TEST_STEM luisa_cycles_surface_emission
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_surface_emission_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 target_compile_definitions(psycles_luisa_cycles_surface_emission_tests PRIVATE
     PSYCLES_SURFACE_EMISSION_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_surface_emission.txt")
 if(TEST psycles.luisa_cycles_surface_emission_vk)
@@ -33,7 +29,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_light_parameters.cpp
     TEST_STEM luisa_cycles_light_parameters
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_light_parameters_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 target_compile_definitions(psycles_luisa_cycles_light_parameters_tests PRIVATE
     PSYCLES_LIGHT_PARAMETERS="${PROJECT_SOURCE_DIR}/tests/data/cycles_light_parameters.txt"
     PSYCLES_LIGHT_PARAMETER_STATE="${PROJECT_SOURCE_DIR}/tests/data/cycles_light_parameters_state.txt"
@@ -48,8 +43,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_lamp_routing.cpp
     TEST_STEM luisa_cycles_lamp_routing
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_lamp_routing_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 target_compile_definitions(psycles_luisa_cycles_lamp_routing_tests PRIVATE
     PSYCLES_LAMP_ROUTING_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_lamp_routing.txt")
 if(TEST psycles.luisa_cycles_lamp_routing_vk)
@@ -62,8 +55,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_light_endpoints.cpp
     TEST_STEM luisa_light_endpoints
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_light_endpoints_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 target_compile_definitions(psycles_luisa_light_endpoints_tests PRIVATE
     PSYCLES_LIGHT_ENDPOINT_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_light_endpoints.txt")
 if(TEST psycles.luisa_light_endpoints_vk)
@@ -76,8 +67,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_image_binding.cpp
     TEST_STEM luisa_cycles_svm_image_binding
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_image_binding_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 target_compile_definitions(psycles_luisa_cycles_svm_image_binding_tests PRIVATE
     PSYCLES_IMAGE_BINDING_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_svm_image_binding.txt")
 if(TEST psycles.luisa_cycles_svm_image_binding_vk)
@@ -100,8 +89,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_surface_nee_work.cpp
     TEST_STEM luisa_surface_nee_work
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_surface_nee_work_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_surface_nee_work_vk)
     set_tests_properties(psycles.luisa_surface_nee_work_vk PROPERTIES ENVIRONMENT
         "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
@@ -112,8 +99,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_shared_closure.cpp
     TEST_STEM luisa_cycles_svm_shared_closure
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_shared_closure_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 target_compile_definitions(psycles_luisa_cycles_svm_shared_closure_tests PRIVATE
     PSYCLES_SHARED_CLOSURE_STATE_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_svm_shared_closure_state.txt")
 if(TEST psycles.luisa_cycles_svm_shared_closure_vk)
@@ -126,8 +111,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_missing_image.cpp
     TEST_STEM luisa_cycles_svm_missing_image
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_missing_image_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 target_compile_definitions(psycles_luisa_cycles_svm_missing_image_tests PRIVATE
     PSYCLES_MISSING_IMAGE_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_svm_missing_image.txt")
 if(TEST psycles.luisa_cycles_svm_missing_image_vk)
@@ -140,8 +123,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_volume_density.cpp
     TEST_STEM luisa_cycles_svm_volume_density
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_volume_density_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 target_compile_definitions(psycles_luisa_cycles_svm_volume_density_tests PRIVATE
     PSYCLES_VOLUME_DENSITY_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_svm_volume_density.txt")
 if(TEST psycles.luisa_cycles_svm_volume_density_vk)
@@ -154,8 +135,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_volume_stack.cpp
     TEST_STEM luisa_cycles_svm_volume_stack
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_volume_stack_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 target_compile_definitions(psycles_luisa_cycles_svm_volume_stack_tests PRIVATE
     PSYCLES_VOLUME_STACK_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_svm_volume_stack.txt")
 if(TEST psycles.luisa_cycles_svm_volume_stack_vk)
@@ -168,8 +147,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_background.cpp
     TEST_STEM luisa_cycles_svm_background
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_background_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 target_compile_definitions(psycles_luisa_cycles_svm_background_tests PRIVATE
     PSYCLES_BACKGROUND_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_svm_background.txt")
 if(TEST psycles.luisa_cycles_svm_background_vk)
@@ -193,8 +170,6 @@ if(TARGET psycles_frontend_blender)
         SOURCE tests/test_luisa_cycles_zero_bsdf.cpp
         TEST_STEM luisa_cycles_zero_bsdf
         LIBRARIES Psycles::luisa_runtime)
-    target_include_directories(psycles_luisa_cycles_zero_bsdf_tests
-        PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
     target_compile_definitions(psycles_luisa_cycles_zero_bsdf_tests PRIVATE
         PSYCLES_ZERO_BSDF_SCENE="${PROJECT_SOURCE_DIR}/tests/data/cycles_zero_bsdf_scene.json"
         PSYCLES_ZERO_BSDF_GEOMETRY="${PROJECT_SOURCE_DIR}/tests/data/cycles_zero_bsdf_geometry.txt"
@@ -208,7 +183,6 @@ endif()
 if(PSYCLES_ENABLE_OPENIMAGEIO)
     add_executable(psycles_scene_jpeg_decode_tests tests/test_scene_jpeg_decode.cpp)
     target_link_libraries(psycles_scene_jpeg_decode_tests PRIVATE Psycles::luisa_runtime)
-    target_include_directories(psycles_scene_jpeg_decode_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
     target_compile_definitions(psycles_scene_jpeg_decode_tests PRIVATE
         PSYCLES_JPEG_ORACLE_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/data")
     add_test(NAME psycles.scene_jpeg_decode COMMAND psycles_scene_jpeg_decode_tests)
@@ -219,8 +193,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_subsurface_schedule.cpp
     TEST_STEM luisa_cycles_subsurface_schedule
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_subsurface_schedule_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_subsurface_schedule_vk)
     set_tests_properties(psycles.luisa_cycles_subsurface_schedule_vk PROPERTIES ENVIRONMENT
         "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
@@ -231,8 +203,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_curve_setup.cpp
     TEST_STEM luisa_cycles_svm_curve_setup
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_curve_setup_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 target_compile_definitions(psycles_luisa_cycles_svm_curve_setup_tests PRIVATE
     PSYCLES_CURVE_SETUP_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_svm_curve_setup.txt")
 if(TEST psycles.luisa_cycles_svm_curve_setup_vk)
@@ -245,8 +215,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_surface_geometry.cpp
     TEST_STEM luisa_cycles_svm_surface_geometry
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_surface_geometry_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 target_compile_definitions(psycles_luisa_cycles_svm_surface_geometry_tests PRIVATE
     PSYCLES_NATIVE_SHADOW_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_svm_native_shadow.txt")
 if(TEST psycles.luisa_cycles_svm_surface_geometry_vk)
@@ -259,8 +227,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_subsurface_exit.cpp
     TEST_STEM luisa_cycles_svm_subsurface_exit
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_subsurface_exit_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 target_compile_definitions(psycles_luisa_cycles_svm_subsurface_exit_tests PRIVATE
     PSYCLES_SUBSURFACE_EXIT_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_subsurface_exit.txt")
 if(TEST psycles.luisa_cycles_svm_subsurface_exit_vk)
@@ -323,8 +289,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_holdout_state.cpp
     TEST_STEM luisa_cycles_holdout_state
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_holdout_state_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 target_compile_definitions(psycles_luisa_cycles_holdout_state_tests PRIVATE
     PSYCLES_HOLDOUT_STATE_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_holdout_state.txt")
 if(TEST psycles.luisa_cycles_holdout_state_vk)
@@ -349,8 +313,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_ray_portal_state.cpp
     TEST_STEM luisa_cycles_ray_portal_state
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_ray_portal_state_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 target_compile_definitions(psycles_luisa_cycles_ray_portal_state_tests PRIVATE
     PSYCLES_RAY_PORTAL_STATE_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_ray_portal_state.txt")
 if(TEST psycles.luisa_cycles_ray_portal_state_vk)
@@ -391,8 +353,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_volume_emission.cpp
     TEST_STEM luisa_cycles_svm_volume_emission
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_volume_emission_tests
-    PRIVATE "${PROJECT_SOURCE_DIR}/src/luisa")
 target_compile_definitions(psycles_luisa_cycles_svm_volume_emission_tests PRIVATE
     PSYCLES_VOLUME_EMISSION_WORDS="${PROJECT_SOURCE_DIR}/tests/data/cycles_volume_emission_words.txt"
     PSYCLES_VOLUME_EMISSION_RUNTIME="${PROJECT_SOURCE_DIR}/tests/data/cycles_volume_emission_runtime.txt")
@@ -406,8 +366,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_volume.cpp
     TEST_STEM luisa_cycles_svm_volume
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_volume_tests
-    PRIVATE "${PROJECT_SOURCE_DIR}/src/luisa")
 target_compile_definitions(psycles_luisa_cycles_svm_volume_tests PRIVATE
     PSYCLES_VOLUME_SVM_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_svm_volume.txt")
 if(TEST psycles.luisa_cycles_svm_volume_vk)
@@ -420,8 +378,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_shadow_pipeline.cpp
     TEST_STEM luisa_cycles_shadow_pipeline
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_shadow_pipeline_tests
-    PRIVATE "${PROJECT_SOURCE_DIR}/src/luisa")
 target_compile_definitions(psycles_luisa_cycles_shadow_pipeline_tests PRIVATE
     PSYCLES_SHADOW_QUEUE_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_shadow_queue.txt")
 if(TEST psycles.luisa_cycles_shadow_pipeline_vk)
@@ -434,8 +390,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_shadow_queue.cpp
     TEST_STEM luisa_cycles_shadow_queue
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_shadow_queue_tests
-    PRIVATE "${PROJECT_SOURCE_DIR}/src/luisa")
 target_compile_definitions(psycles_luisa_cycles_shadow_queue_tests PRIVATE
     PSYCLES_SHADOW_QUEUE_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_shadow_queue.txt")
 if(TEST psycles.luisa_cycles_shadow_queue_vk)
@@ -448,8 +402,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_native_shadow.cpp
     TEST_STEM luisa_cycles_svm_native_shadow
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_native_shadow_tests
-    PRIVATE "${PROJECT_SOURCE_DIR}/src/luisa")
 target_compile_definitions(psycles_luisa_cycles_svm_native_shadow_tests PRIVATE
     PSYCLES_NATIVE_SHADOW_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_svm_native_shadow.txt")
 if(TEST psycles.luisa_cycles_svm_native_shadow_vk)
@@ -462,8 +414,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_shadow_surface.cpp
     TEST_STEM luisa_cycles_svm_shadow_surface
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_shadow_surface_tests
-    PRIVATE "${PROJECT_SOURCE_DIR}/src/luisa")
 target_compile_definitions(psycles_luisa_cycles_svm_shadow_surface_tests PRIVATE
     PSYCLES_SHADOW_SURFACE_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_svm_shadow_surface.txt")
 if(TEST psycles.luisa_cycles_svm_shadow_surface_vk)
@@ -476,8 +426,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_closure_budget.cpp
     TEST_STEM luisa_cycles_svm_closure_budget
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_closure_budget_tests
-    PRIVATE "${PROJECT_SOURCE_DIR}/src/luisa")
 if(TEST psycles.luisa_cycles_svm_closure_budget_vk)
     set_tests_properties(psycles.luisa_cycles_svm_closure_budget_vk PROPERTIES ENVIRONMENT
         "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
@@ -488,8 +436,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_stack_extent.cpp
     TEST_STEM luisa_cycles_svm_stack_extent
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_stack_extent_tests
-    PRIVATE "${PROJECT_SOURCE_DIR}/src/luisa")
 if(TEST psycles.luisa_cycles_svm_stack_extent_vk)
     set_tests_properties(psycles.luisa_cycles_svm_stack_extent_vk PROPERTIES ENVIRONMENT
         "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
@@ -500,8 +446,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_scene_metadata.cpp
     TEST_STEM luisa_cycles_svm_scene_metadata
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_scene_metadata_tests
-    PRIVATE "${PROJECT_SOURCE_DIR}/src/luisa")
 if(TEST psycles.luisa_cycles_svm_scene_metadata_vk)
     set_tests_properties(psycles.luisa_cycles_svm_scene_metadata_vk PROPERTIES ENVIRONMENT
         "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
@@ -512,8 +456,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_scene_admission.cpp
     TEST_STEM luisa_cycles_svm_scene_admission
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_scene_admission_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_scene_admission_vk)
     set_tests_properties(psycles.luisa_cycles_svm_scene_admission_vk PROPERTIES ENVIRONMENT
         "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
@@ -525,8 +467,6 @@ if(TARGET psycles_frontend_blender)
         SOURCE tests/test_luisa_cycles_svm_scene_compilation.cpp
         TEST_STEM luisa_cycles_svm_scene_compilation
         LIBRARIES Psycles::luisa_runtime)
-    target_include_directories(psycles_luisa_cycles_svm_scene_compilation_tests
-        PRIVATE "${PROJECT_SOURCE_DIR}/src/luisa")
     target_compile_definitions(psycles_luisa_cycles_svm_scene_compilation_tests PRIVATE
         PSYCLES_CAMERA_SCENE="${PROJECT_SOURCE_DIR}/tests/data/cycles_camera_data_scene.json"
         PSYCLES_CAMERA_WORDS="${PROJECT_SOURCE_DIR}/tests/data/cycles_camera_data_words.txt")
@@ -541,8 +481,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_camera_transform.cpp
     TEST_STEM luisa_cycles_camera_transform
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_camera_transform_tests
-    PRIVATE "${PROJECT_SOURCE_DIR}/src/luisa")
 target_compile_definitions(psycles_luisa_cycles_camera_transform_tests PRIVATE
     PSYCLES_CAMERA_TRANSFORM_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_camera_transform.txt")
 if(TEST psycles.luisa_cycles_camera_transform_vk)
@@ -555,8 +493,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_camera_ray.cpp
     TEST_STEM luisa_cycles_camera_ray
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_camera_ray_tests PRIVATE
-    "${PROJECT_SOURCE_DIR}/src/luisa")
 target_compile_definitions(psycles_luisa_cycles_camera_ray_tests PRIVATE
     PSYCLES_CAMERA_RAY_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_camera_ray.txt")
 if(TEST psycles.luisa_cycles_camera_ray_vk)
@@ -569,8 +505,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_surface_queue.cpp
     TEST_STEM luisa_cycles_surface_queue
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_surface_queue_tests
-    PRIVATE "${PROJECT_SOURCE_DIR}/src/luisa")
 target_compile_definitions(psycles_luisa_cycles_surface_queue_tests PRIVATE
     PSYCLES_SURFACE_QUEUE_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_wavefront_sort.txt")
 if(TEST psycles.luisa_cycles_surface_queue_vk)
@@ -583,8 +517,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_background_sun_sample.cpp
     TEST_STEM luisa_background_sun_sample
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_background_sun_sample_tests
-    PRIVATE "${PROJECT_SOURCE_DIR}/src/luisa")
 target_compile_definitions(psycles_luisa_background_sun_sample_tests PRIVATE
     PSYCLES_BACKGROUND_SUN_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_background_sun_sample.txt")
 if(TEST psycles.luisa_background_sun_sample_vk)
@@ -597,8 +529,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_nee_setup.cpp
     TEST_STEM luisa_cycles_svm_nee_setup
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_nee_setup_tests
-    PRIVATE "${PROJECT_SOURCE_DIR}/src/luisa")
 target_compile_definitions(psycles_luisa_cycles_svm_nee_setup_tests PRIVATE
     PSYCLES_NEE_SETUP_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_svm_nee_setup.txt")
 if(TEST psycles.luisa_cycles_svm_nee_setup_vk)
@@ -611,8 +541,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_nee.cpp
     TEST_STEM luisa_cycles_svm_nee
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_nee_tests
-    PRIVATE "${PROJECT_SOURCE_DIR}/src/luisa")
 target_compile_definitions(psycles_luisa_cycles_svm_nee_tests PRIVATE
     PSYCLES_LIGHT_EMISSION_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_svm_light_emission.txt")
 if(TEST psycles.luisa_cycles_svm_nee_vk)
@@ -625,9 +553,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_light_emission.cpp
     TEST_STEM luisa_cycles_svm_light_emission
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_light_emission_tests
-    PRIVATE "${PROJECT_SOURCE_DIR}/src/luisa")
 target_compile_definitions(
     psycles_luisa_cycles_svm_light_emission_tests PRIVATE
     PSYCLES_LIGHT_EMISSION_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_svm_light_emission.txt")
@@ -658,18 +583,12 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_random_walk.cpp
     TEST_STEM luisa_random_walk
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_random_walk_tests
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
 
 psycles_add_luisa_backend_test(
     TARGET psycles_luisa_thin_film_fresnel_tests
     SOURCE tests/test_luisa_thin_film_fresnel.cpp
     TEST_STEM luisa_thin_film_fresnel
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_thin_film_fresnel_tests
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
 if(TEST psycles.luisa_thin_film_fresnel_vk)
     set_tests_properties(
         psycles.luisa_thin_film_fresnel_vk
@@ -682,9 +601,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_spectrum.cpp
     TEST_STEM luisa_cycles_spectrum
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_spectrum_tests
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
 if(TEST psycles.luisa_cycles_spectrum_vk)
     set_tests_properties(
         psycles.luisa_cycles_spectrum_vk
@@ -699,8 +615,7 @@ psycles_add_luisa_backend_test(
     LIBRARIES Psycles::luisa_runtime)
 target_include_directories(
     psycles_luisa_spectral_furnace_tests
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 if(TEST psycles.luisa_spectral_furnace_vk)
     set_tests_properties(
         psycles.luisa_spectral_furnace_vk
@@ -725,18 +640,12 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_wireframe.cpp
     TEST_STEM luisa_cycles_svm_wireframe
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_wireframe_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 
 psycles_add_luisa_backend_test(
     TARGET psycles_luisa_cycles_svm_bump_state_tests
     SOURCE tests/test_luisa_cycles_svm_bump_state.cpp
     TEST_STEM luisa_cycles_svm_bump_state
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_bump_state_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_bump_state_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_bump_state_vk
@@ -749,9 +658,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_vector_displacement.cpp
     TEST_STEM luisa_cycles_svm_vector_displacement
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_vector_displacement_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_vector_displacement_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_vector_displacement_vk
@@ -764,9 +670,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_primitive_attribute.cpp
     TEST_STEM luisa_cycles_svm_primitive_attribute
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_primitive_attribute_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 
 # This fixture validates the transactional host-side DeviceScene projection;
 # it deliberately owns no device so one proof covers every backend upload.
@@ -776,9 +679,6 @@ add_executable(
 target_link_libraries(
     psycles_luisa_cycles_svm_geometry_scene_tests
     PRIVATE Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_geometry_scene_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 target_compile_features(
     psycles_luisa_cycles_svm_geometry_scene_tests
     PRIVATE cxx_std_20)
@@ -794,9 +694,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_geometry_runtime.cpp
     TEST_STEM luisa_cycles_svm_geometry_runtime
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_geometry_runtime_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_geometry_runtime_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_geometry_runtime_vk
@@ -809,9 +706,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_texture_coordinate.cpp
     TEST_STEM luisa_cycles_svm_texture_coordinate
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_texture_coordinate_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_texture_coordinate_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_texture_coordinate_vk
@@ -824,9 +718,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_image.cpp
     TEST_STEM luisa_cycles_svm_image
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_image_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_image_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_image_vk
@@ -839,9 +730,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_sky.cpp
     TEST_STEM luisa_cycles_svm_sky
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_sky_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_sky_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_sky_vk
@@ -854,9 +742,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_mapping.cpp
     TEST_STEM luisa_cycles_svm_mapping
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_mapping_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_mapping_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_mapping_vk
@@ -869,9 +754,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_vector_math.cpp
     TEST_STEM luisa_cycles_svm_vector_math
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_vector_math_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_vector_math_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_vector_math_vk
@@ -884,9 +766,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_noise.cpp
     TEST_STEM luisa_cycles_svm_noise
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_noise_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_noise_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_noise_vk
@@ -899,9 +778,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_white_noise.cpp
     TEST_STEM luisa_cycles_svm_white_noise
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_white_noise_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_white_noise_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_white_noise_vk
@@ -914,9 +790,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_gradient.cpp
     TEST_STEM luisa_cycles_svm_gradient
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_gradient_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_gradient_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_gradient_vk
@@ -929,9 +802,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_voronoi.cpp
     TEST_STEM luisa_cycles_svm_voronoi
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_voronoi_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_voronoi_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_voronoi_vk
@@ -944,8 +814,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_voronoi_octave.cpp
     TEST_STEM luisa_cycles_svm_voronoi_octave
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_voronoi_octave_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 target_compile_definitions(psycles_luisa_cycles_svm_voronoi_octave_tests PRIVATE
     PSYCLES_VORONOI_OCTAVE_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_svm_voronoi_octave_state.txt")
 if(TEST psycles.luisa_cycles_svm_voronoi_octave_vk)
@@ -959,9 +827,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_gabor.cpp
     TEST_STEM luisa_cycles_svm_gabor
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_gabor_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_gabor_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_gabor_vk
@@ -974,9 +839,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_spectral.cpp
     TEST_STEM luisa_cycles_svm_spectral
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_spectral_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_spectral_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_spectral_vk
@@ -989,9 +851,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_procedural_texture.cpp
     TEST_STEM luisa_cycles_svm_procedural_texture
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_procedural_texture_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_procedural_texture_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_procedural_texture_vk
@@ -1004,9 +863,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_rgb_ramp.cpp
     TEST_STEM luisa_cycles_svm_rgb_ramp
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_rgb_ramp_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_rgb_ramp_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_rgb_ramp_vk
@@ -1019,9 +875,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_rgb_curve.cpp
     TEST_STEM luisa_cycles_svm_rgb_curve
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_rgb_curve_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_rgb_curve_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_rgb_curve_vk
@@ -1034,9 +887,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_curve_family.cpp
     TEST_STEM luisa_cycles_svm_curve_family
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_curve_family_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_curve_family_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_curve_family_vk
@@ -1049,9 +899,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_camera.cpp
     TEST_STEM luisa_cycles_svm_camera
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_camera_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_camera_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_camera_vk
@@ -1064,9 +911,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_fresnel.cpp
     TEST_STEM luisa_cycles_svm_fresnel
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_fresnel_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_fresnel_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_fresnel_vk
@@ -1079,9 +923,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_light_path.cpp
     TEST_STEM luisa_cycles_svm_light_path
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_light_path_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_light_path_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_light_path_vk
@@ -1094,9 +935,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_info.cpp
     TEST_STEM luisa_cycles_svm_info
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_info_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_info_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_info_vk
@@ -1109,9 +947,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_normal.cpp
     TEST_STEM luisa_cycles_svm_normal
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_normal_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_normal_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_normal_vk
@@ -1124,9 +959,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_normal_map_tangent.cpp
     TEST_STEM luisa_cycles_svm_normal_map_tangent
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_normal_map_tangent_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_normal_map_tangent_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_normal_map_tangent_vk
@@ -1139,9 +971,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_closure_pool.cpp
     TEST_STEM luisa_cycles_svm_closure_pool
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_closure_pool_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 target_compile_definitions(
     psycles_luisa_cycles_svm_closure_pool_tests PRIVATE
     PSYCLES_CLOSURE_POOL_ORACLE_PATH="${PROJECT_SOURCE_DIR}/tests/data/cycles_svm_closure_pool.txt")
@@ -1157,9 +986,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_closure.cpp
     TEST_STEM luisa_cycles_svm_closure
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_closure_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_closure_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_closure_vk
@@ -1172,8 +998,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_closure_guards.cpp
     TEST_STEM luisa_cycles_svm_closure_guards
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_closure_guards_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 target_compile_definitions(psycles_luisa_cycles_svm_closure_guards_tests PRIVATE
     PSYCLES_CLOSURE_GUARDS_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_svm_closure_guards_state.txt")
 if(TEST psycles.luisa_cycles_svm_closure_guards_vk)
@@ -1186,9 +1010,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_principled.cpp
     TEST_STEM luisa_cycles_svm_principled
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_principled_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_principled_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_principled_vk
@@ -1201,9 +1022,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_principled_subsurface.cpp
     TEST_STEM luisa_cycles_svm_principled_subsurface
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_principled_subsurface_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_principled_subsurface_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_principled_subsurface_vk
@@ -1216,9 +1034,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_standalone_bssrdf.cpp
     TEST_STEM luisa_cycles_svm_standalone_bssrdf
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_standalone_bssrdf_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_standalone_bssrdf_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_standalone_bssrdf_vk
@@ -1231,9 +1046,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_standalone_sheen.cpp
     TEST_STEM luisa_cycles_svm_standalone_sheen
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_standalone_sheen_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_standalone_sheen_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_standalone_sheen_vk
@@ -1246,9 +1058,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_standalone_toon.cpp
     TEST_STEM luisa_cycles_svm_standalone_toon
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_standalone_toon_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_standalone_toon_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_standalone_toon_vk
@@ -1261,9 +1070,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_standalone_ray_portal.cpp
     TEST_STEM luisa_cycles_svm_standalone_ray_portal
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_standalone_ray_portal_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_standalone_ray_portal_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_standalone_ray_portal_vk
@@ -1276,9 +1082,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_standalone_hair.cpp
     TEST_STEM luisa_cycles_svm_standalone_hair
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_standalone_hair_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_standalone_hair_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_standalone_hair_vk
@@ -1291,9 +1094,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_hair_scattering.cpp
     TEST_STEM luisa_cycles_svm_hair_scattering
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_hair_scattering_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_hair_scattering_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_hair_scattering_vk
@@ -1306,9 +1106,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_simple_scattering.cpp
     TEST_STEM luisa_cycles_svm_simple_scattering
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_simple_scattering_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_simple_scattering_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_simple_scattering_vk
@@ -1321,9 +1118,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_toon_scattering.cpp
     TEST_STEM luisa_cycles_svm_toon_scattering
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_toon_scattering_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_toon_scattering_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_toon_scattering_vk
@@ -1336,9 +1130,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_sheen_scattering.cpp
     TEST_STEM luisa_cycles_svm_sheen_scattering
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_sheen_scattering_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_sheen_scattering_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_sheen_scattering_vk
@@ -1351,9 +1142,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_microfacet_scattering.cpp
     TEST_STEM luisa_cycles_svm_microfacet_scattering
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_microfacet_scattering_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_microfacet_scattering_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_microfacet_scattering_vk
@@ -1366,9 +1154,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_microfacet_union.cpp
     TEST_STEM luisa_cycles_svm_microfacet_union
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_microfacet_union_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_microfacet_union_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_microfacet_union_vk
@@ -1381,9 +1166,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_ashikhmin_shirley_scattering.cpp
     TEST_STEM luisa_cycles_svm_ashikhmin_shirley_scattering
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_ashikhmin_shirley_scattering_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_ashikhmin_shirley_scattering_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_ashikhmin_shirley_scattering_vk
@@ -1396,9 +1178,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_bsdf_dispatch.cpp
     TEST_STEM luisa_cycles_svm_bsdf_dispatch
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_bsdf_dispatch_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_bsdf_dispatch_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_bsdf_dispatch_vk
@@ -1411,9 +1190,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_surface_shader.cpp
     TEST_STEM luisa_cycles_svm_surface_shader
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_surface_shader_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_surface_shader_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_surface_shader_vk
@@ -1426,9 +1202,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_transport.cpp
     TEST_STEM luisa_cycles_svm_transport
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_transport_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_transport_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_transport_vk
@@ -1441,9 +1214,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_principled_hair_chiang.cpp
     TEST_STEM luisa_cycles_svm_principled_hair_chiang
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_principled_hair_chiang_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_principled_hair_chiang_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_principled_hair_chiang_vk
@@ -1456,9 +1226,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_principled_hair_chiang_scattering.cpp
     TEST_STEM luisa_cycles_svm_principled_hair_chiang_scattering
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_principled_hair_chiang_scattering_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_principled_hair_chiang_scattering_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_principled_hair_chiang_scattering_vk
@@ -1471,9 +1238,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_principled_hair_huang.cpp
     TEST_STEM luisa_cycles_svm_principled_hair_huang
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_principled_hair_huang_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_principled_hair_huang_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_principled_hair_huang_vk
@@ -1486,9 +1250,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_principled_hair_huang_scattering.cpp
     TEST_STEM luisa_cycles_svm_principled_hair_huang_scattering
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_principled_hair_huang_scattering_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_principled_hair_huang_scattering_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_principled_hair_huang_scattering_vk
@@ -1501,9 +1262,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_principled_sheen.cpp
     TEST_STEM luisa_cycles_svm_principled_sheen
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_principled_sheen_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_principled_sheen_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_principled_sheen_vk
@@ -1516,9 +1274,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_principled_coat.cpp
     TEST_STEM luisa_cycles_svm_principled_coat
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_principled_coat_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_principled_coat_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_principled_coat_vk
@@ -1531,9 +1286,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_principled_metallic.cpp
     TEST_STEM luisa_cycles_svm_principled_metallic
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_principled_metallic_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_principled_metallic_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_principled_metallic_vk
@@ -1546,9 +1298,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_principled_transmission.cpp
     TEST_STEM luisa_cycles_svm_principled_transmission
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_principled_transmission_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_principled_transmission_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_principled_transmission_vk
@@ -1561,9 +1310,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_principled_thin_wall.cpp
     TEST_STEM luisa_cycles_svm_principled_thin_wall
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_principled_thin_wall_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_principled_thin_wall_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_principled_thin_wall_vk
@@ -1576,9 +1322,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_light_falloff.cpp
     TEST_STEM luisa_cycles_svm_light_falloff
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_light_falloff_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_light_falloff_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_light_falloff_vk
@@ -1591,9 +1334,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_cycles_svm_ies.cpp
     TEST_STEM luisa_cycles_svm_ies
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_cycles_svm_ies_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 if(TEST psycles.luisa_cycles_svm_ies_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_ies_vk
@@ -1606,9 +1346,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_direct_lighting_plan.cpp
     TEST_STEM luisa_direct_lighting_plan
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_direct_lighting_plan_tests
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
 
 psycles_add_luisa_backend_test(
     TARGET psycles_luisa_fmod_tests
@@ -1635,8 +1372,7 @@ psycles_add_luisa_backend_test(
     LIBRARIES Psycles::luisa_runtime)
 target_include_directories(
     psycles_luisa_cycles_svm_direct_jit_stack_tests
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 
 psycles_add_luisa_backend_test(
     TARGET psycles_luisa_cycles_svm_bsdf_chi2_tests
@@ -1645,8 +1381,7 @@ psycles_add_luisa_backend_test(
     LIBRARIES Psycles::luisa_runtime)
 target_include_directories(
     psycles_luisa_cycles_svm_bsdf_chi2_tests
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 if(TEST psycles.luisa_cycles_svm_bsdf_chi2_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_bsdf_chi2_vk
@@ -1661,8 +1396,7 @@ psycles_add_luisa_backend_test(
     LIBRARIES Psycles::luisa_runtime)
 target_include_directories(
     psycles_luisa_cycles_svm_bsdf_invariants_tests
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 if(TEST psycles.luisa_cycles_svm_bsdf_invariants_vk)
     set_tests_properties(
         psycles.luisa_cycles_svm_bsdf_invariants_vk
@@ -1677,8 +1411,7 @@ psycles_add_luisa_backend_test(
     LIBRARIES Psycles::luisa_runtime)
 target_include_directories(
     psycles_luisa_bsdf_white_furnace_tests
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 if(TEST psycles.luisa_bsdf_white_furnace_vk)
     set_tests_properties(
         psycles.luisa_bsdf_white_furnace_vk

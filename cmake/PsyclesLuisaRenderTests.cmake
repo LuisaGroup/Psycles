@@ -32,10 +32,6 @@ psycles_add_luisa_backend_test(
     TEST_STEM
         luisa_surface_nee_normal
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_surface_nee_normal_tests
-    PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
 foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
     if(TEST psycles.luisa_surface_nee_normal_${_backend})
         set_tests_properties(
@@ -61,10 +57,6 @@ psycles_add_luisa_backend_test(
     TEST_STEM
         luisa_cycles_svm_osl
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_cycles_svm_osl_tests
-    PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
 foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
     if(TEST psycles.luisa_cycles_svm_osl_${_backend})
         set_tests_properties(
@@ -90,8 +82,6 @@ foreach(_method IN ITEMS mnee sms)
         TEST_STEM ${_stem}
         VARIANTS ${_groups}
         LIBRARIES Psycles::luisa_runtime)
-    target_include_directories(
-        ${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
     foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
         if(_backend STREQUAL "dx" OR
            (_backend STREQUAL "simd" AND _method STREQUAL "sms"))
@@ -126,7 +116,6 @@ psycles_add_luisa_backend_test(
 target_include_directories(
     psycles_luisa_spectral_volume_sss_tests
     PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
     if(TEST psycles.luisa_spectral_volume_sss_${_backend})
@@ -165,7 +154,6 @@ psycles_add_luisa_backend_test(
 target_include_directories(
     psycles_luisa_spectral_caustics_kitchen_sink_tests
     PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
     foreach(_pair IN LISTS _spectral_pairs)
@@ -197,7 +185,6 @@ endif()
 target_include_directories(
     psycles_luisa_spectral_xyz3_tests
     PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
     if(TEST psycles.luisa_spectral_xyz3_${_backend})
@@ -229,7 +216,6 @@ psycles_add_luisa_backend_test(
 target_include_directories(
     psycles_luisa_spectrum_plugins_tests
     PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
     if(TEST psycles.luisa_spectrum_plugins_${_backend})
@@ -261,7 +247,6 @@ psycles_add_luisa_backend_test(
 target_include_directories(
     psycles_luisa_sampler_plugins_tests
     PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
     if(TEST psycles.luisa_sampler_plugins_${_backend})
@@ -293,7 +278,6 @@ psycles_add_luisa_backend_test(
 target_include_directories(
     psycles_luisa_integrator_plugins_tests
     PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
     if(TEST psycles.luisa_integrator_plugins_${_backend})
@@ -314,7 +298,6 @@ psycles_add_luisa_backend_test(
 target_include_directories(
     psycles_luisa_bidir_mlt_tests
     PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
     if(TEST psycles.luisa_bidir_mlt_${_backend})
@@ -335,7 +318,6 @@ psycles_add_luisa_backend_test(
 target_include_directories(
     psycles_luisa_gdpt_tests
     PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
     if(TEST psycles.luisa_gdpt_${_backend})
@@ -356,7 +338,6 @@ psycles_add_luisa_backend_test(
 target_include_directories(
     psycles_luisa_restir_pt_tests
     PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
     if(TEST psycles.luisa_restir_pt_${_backend})
@@ -389,7 +370,6 @@ psycles_add_luisa_backend_test(
 target_include_directories(
     psycles_luisa_nrc_tests
     PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
     if(TEST psycles.luisa_nrc_${_backend})
@@ -429,7 +409,6 @@ psycles_add_luisa_backend_test(
 target_include_directories(
     psycles_luisa_scheduler_tiling_tests
     PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
     if(TEST psycles.luisa_scheduler_tiling_${_backend})
@@ -465,7 +444,6 @@ psycles_add_luisa_backend_test(
 target_include_directories(
     psycles_luisa_ooc_accel_cache_tests
     PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
     if(TEST psycles.luisa_ooc_accel_cache_${_backend})
@@ -499,7 +477,6 @@ psycles_add_luisa_backend_test(
 target_include_directories(
     psycles_vram_residency_planner_tests
     PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 if(TEST psycles.vram_residency_planner_vk)
     set_tests_properties(

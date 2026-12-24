@@ -66,9 +66,13 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     root = parse_args().root.resolve()
     source_roots = (
-        root / "src" / "luisa",
+        root / "src" / "platform",
+        root / "src" / "compiler" / "direct",
+        root / "src" / "compiler" / "lowering",
+        root / "src" / "compiler" / "svm" / "device",
+        root / "src" / "compiler" / "osl" / "device",
         root / "src" / "render",
-        root / "include" / "psycles" / "luisa",
+        root / "include" / "psycles" / "compiler" / "lowering",
         root / "include" / "psycles" / "render",
         root / "include" / "psycles" / "platform",
     )

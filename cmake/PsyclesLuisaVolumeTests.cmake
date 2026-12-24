@@ -321,9 +321,6 @@ add_executable(
 target_link_libraries(
     psycles_luisa_volume_majorant_prepass_tests
     PRIVATE Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_volume_majorant_prepass_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
 target_compile_features(
     psycles_luisa_volume_majorant_prepass_tests
     PRIVATE cxx_std_20)
@@ -369,10 +366,6 @@ add_executable(
 target_link_libraries(
     psycles_luisa_volume_majorant_scene_tests
     PRIVATE Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_volume_majorant_scene_tests
-    PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
 target_compile_features(
     psycles_luisa_volume_majorant_scene_tests
     PRIVATE cxx_std_20)
@@ -418,10 +411,6 @@ add_executable(
 target_link_libraries(
     psycles_luisa_volume_guiding_tests
     PRIVATE Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_volume_guiding_tests
-    PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
 target_compile_features(
     psycles_luisa_volume_guiding_tests
     PRIVATE cxx_std_20)
@@ -467,10 +456,6 @@ add_executable(
 target_link_libraries(
     psycles_luisa_triangle_primitive_tests
     PRIVATE Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_triangle_primitive_tests
-    PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
 target_compile_features(
     psycles_luisa_triangle_primitive_tests
     PRIVATE cxx_std_20)
@@ -516,10 +501,6 @@ add_executable(
 target_link_libraries(
     psycles_luisa_camera_volume_stack_tests
     PRIVATE Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_camera_volume_stack_tests
-    PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
 target_compile_features(
     psycles_luisa_camera_volume_stack_tests
     PRIVATE cxx_std_20)
@@ -565,10 +546,6 @@ add_executable(
 target_link_libraries(
     psycles_luisa_volume_point_tests
     PRIVATE Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_volume_point_tests
-    PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
 target_compile_features(
     psycles_luisa_volume_point_tests
     PRIVATE cxx_std_20)

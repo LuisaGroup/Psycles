@@ -338,9 +338,6 @@ if(TARGET luisa-compute-backend-fallback)
     add_executable(
         psycles_luisa_volume_triangle_tests
         tests/test_luisa_volume_triangle.cpp)
-    target_include_directories(
-        psycles_luisa_volume_triangle_tests
-        PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
     target_link_libraries(
         psycles_luisa_volume_triangle_tests
         PRIVATE Psycles::luisa_runtime)

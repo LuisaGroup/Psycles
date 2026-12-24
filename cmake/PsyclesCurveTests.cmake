@@ -5,9 +5,6 @@ psycles_add_luisa_backend_test(
     SOURCE tests/test_luisa_curve_round.cpp
     TEST_STEM luisa_curve_round
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_curve_round_tests
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
 
 psycles_add_luisa_backend_test(
     TARGET
@@ -17,10 +14,6 @@ psycles_add_luisa_backend_test(
     TEST_STEM
         luisa_curve_ribbon
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_curve_ribbon_tests
-    PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
 
 add_executable(
     psycles_curve_geometry_upload_tests
@@ -28,10 +21,6 @@ add_executable(
 target_link_libraries(
     psycles_curve_geometry_upload_tests
     PRIVATE Psycles::luisa_runtime)
-target_include_directories(
-    psycles_curve_geometry_upload_tests
-    PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
 target_compile_features(
     psycles_curve_geometry_upload_tests
     PRIVATE cxx_std_20)
@@ -47,10 +36,6 @@ psycles_add_luisa_backend_test(
     TEST_STEM
         luisa_scene_traversal
     LIBRARIES Psycles::luisa_runtime)
-target_include_directories(
-    psycles_luisa_scene_traversal_tests
-    PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
 
 # Run the same traversal and reordered coroutine-edge assertions with local
 # hit storage as well as the invocation-indexed SoA used by the default case.
@@ -70,7 +55,3 @@ psycles_add_luisa_backend_test(
     TEST_STEM
         luisa_transform_applied_surface
     LIBRARIES Psycles::luisa)
-target_include_directories(
-    psycles_luisa_transform_applied_surface_tests
-    PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")

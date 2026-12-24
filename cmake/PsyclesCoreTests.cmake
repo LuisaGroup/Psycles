@@ -25,8 +25,6 @@ if(PSYCLES_BUILD_TESTS)
 
     add_executable(psycles_cycles_wavefront_policy_tests
         tests/test_cycles_wavefront_policy.cpp)
-    target_include_directories(psycles_cycles_wavefront_policy_tests PRIVATE
-        "${CMAKE_CURRENT_LIST_DIR}/../src/luisa")
     target_compile_features(psycles_cycles_wavefront_policy_tests PRIVATE cxx_std_20)
     target_compile_definitions(psycles_cycles_wavefront_policy_tests PRIVATE
         PSYCLES_WAVEFRONT_POLICY_ORACLE="${CMAKE_CURRENT_LIST_DIR}/../tests/data/cycles_wavefront_policy.txt")
@@ -121,8 +119,6 @@ if(PSYCLES_BUILD_TESTS)
             tests/test_cycles_shading_terminator_scene.cpp)
         target_link_libraries(psycles_cycles_shading_terminator_scene_tests
             PRIVATE Psycles::luisa_runtime)
-        target_include_directories(psycles_cycles_shading_terminator_scene_tests
-            PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
         target_compile_features(psycles_cycles_shading_terminator_scene_tests PRIVATE cxx_std_20)
         add_test(NAME psycles.cycles_shading_terminator_scene
             COMMAND psycles_cycles_shading_terminator_scene_tests)
@@ -305,9 +301,6 @@ if(PSYCLES_BUILD_TESTS)
     target_link_libraries(
         psycles_cycles_svm_wireframe_tests
         PRIVATE Psycles::core)
-    target_include_directories(
-        psycles_cycles_svm_wireframe_tests
-        PRIVATE ${PROJECT_SOURCE_DIR}/src/compiler)
     target_compile_features(
         psycles_cycles_svm_wireframe_tests
         PRIVATE cxx_std_20)
@@ -349,7 +342,6 @@ if(PSYCLES_BUILD_TESTS)
             add_test(NAME psycles.cycles_svm_closure_inputs COMMAND psycles_cycles_svm_closure_inputs_tests)
             add_executable(psycles_cycles_svm_socket_types_tests tests/test_cycles_svm_socket_types.cpp)
             target_link_libraries(psycles_cycles_svm_socket_types_tests PRIVATE Psycles::luisa_runtime)
-            target_include_directories(psycles_cycles_svm_socket_types_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/compiler)
             target_compile_features(psycles_cycles_svm_socket_types_tests PRIVATE cxx_std_20)
             target_compile_definitions(psycles_cycles_svm_socket_types_tests PRIVATE
                 PSYCLES_SVM_IMPORT_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
@@ -434,8 +426,6 @@ if(PSYCLES_BUILD_TESTS)
             tests/test_cycles_svm_bsdf_case_groups.cpp)
         target_link_libraries(psycles_cycles_svm_bsdf_case_groups_tests
             PRIVATE Psycles::luisa_runtime)
-        target_include_directories(psycles_cycles_svm_bsdf_case_groups_tests
-            PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
         target_compile_features(psycles_cycles_svm_bsdf_case_groups_tests PRIVATE cxx_std_20)
         add_test(NAME psycles.cycles_svm_bsdf_case_groups
             COMMAND psycles_cycles_svm_bsdf_case_groups_tests)
@@ -444,8 +434,6 @@ if(PSYCLES_BUILD_TESTS)
             tests/test_cycles_svm_closure_dispatch.cpp)
         target_link_libraries(psycles_cycles_svm_closure_dispatch_tests
             PRIVATE Psycles::luisa_runtime)
-        target_include_directories(psycles_cycles_svm_closure_dispatch_tests
-            PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
         target_compile_features(psycles_cycles_svm_closure_dispatch_tests PRIVATE cxx_std_20)
         add_test(NAME psycles.cycles_svm_closure_dispatch
             COMMAND psycles_cycles_svm_closure_dispatch_tests)
@@ -454,8 +442,6 @@ if(PSYCLES_BUILD_TESTS)
             tests/test_cycles_svm_closure_guards.cpp)
         target_link_libraries(psycles_cycles_svm_closure_guards_tests
             PRIVATE Psycles::luisa_runtime)
-        target_include_directories(psycles_cycles_svm_closure_guards_tests
-            PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
         target_compile_features(psycles_cycles_svm_closure_guards_tests PRIVATE cxx_std_20)
         add_test(NAME psycles.cycles_svm_closure_guards
             COMMAND psycles_cycles_svm_closure_guards_tests)
@@ -480,8 +466,6 @@ if(PSYCLES_BUILD_TESTS)
             tests/test_cycles_surface_emission_structure.cpp)
         target_link_libraries(psycles_cycles_surface_emission_structure_tests
             PRIVATE Psycles::luisa_runtime)
-        target_include_directories(psycles_cycles_surface_emission_structure_tests
-            PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
         target_compile_features(psycles_cycles_surface_emission_structure_tests PRIVATE cxx_std_20)
         add_test(NAME psycles.cycles_surface_emission_structure
             COMMAND psycles_cycles_surface_emission_structure_tests)
@@ -489,8 +473,6 @@ if(PSYCLES_BUILD_TESTS)
         add_executable(psycles_cycles_film_routing_structure_tests
             tests/test_cycles_film_routing_structure.cpp)
         target_link_libraries(psycles_cycles_film_routing_structure_tests PRIVATE Psycles::luisa_runtime)
-        target_include_directories(psycles_cycles_film_routing_structure_tests
-            PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
         target_compile_features(psycles_cycles_film_routing_structure_tests PRIVATE cxx_std_20)
         target_compile_definitions(psycles_cycles_film_routing_structure_tests PRIVATE
             PSYCLES_FILM_ROUTING_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_film_routing.txt")
@@ -519,9 +501,6 @@ if(PSYCLES_BUILD_TESTS)
     target_link_libraries(
         psycles_cycles_svm_vertex_color_tests
         PRIVATE Psycles::core)
-    target_include_directories(
-        psycles_cycles_svm_vertex_color_tests
-        PRIVATE ${PROJECT_SOURCE_DIR}/src/compiler)
     target_compile_features(
         psycles_cycles_svm_vertex_color_tests
         PRIVATE cxx_std_20)
@@ -691,9 +670,6 @@ if(PSYCLES_BUILD_TESTS)
     target_link_libraries(
         psycles_cycles_svm_fresnel_tests
         PRIVATE Psycles::core)
-    target_include_directories(
-        psycles_cycles_svm_fresnel_tests
-        PRIVATE ${PROJECT_SOURCE_DIR}/src/compiler)
     target_compile_features(
         psycles_cycles_svm_fresnel_tests
         PRIVATE cxx_std_20)
@@ -707,9 +683,6 @@ if(PSYCLES_BUILD_TESTS)
     target_link_libraries(
         psycles_cycles_svm_light_path_tests
         PRIVATE Psycles::core)
-    target_include_directories(
-        psycles_cycles_svm_light_path_tests
-        PRIVATE ${PROJECT_SOURCE_DIR}/src/compiler)
     target_compile_features(
         psycles_cycles_svm_light_path_tests
         PRIVATE cxx_std_20)
@@ -723,9 +696,6 @@ if(PSYCLES_BUILD_TESTS)
     target_link_libraries(
         psycles_cycles_svm_info_tests
         PRIVATE Psycles::core)
-    target_include_directories(
-        psycles_cycles_svm_info_tests
-        PRIVATE ${PROJECT_SOURCE_DIR}/src/compiler)
     target_compile_features(
         psycles_cycles_svm_info_tests
         PRIVATE cxx_std_20)
@@ -752,9 +722,6 @@ if(PSYCLES_BUILD_TESTS)
     target_link_libraries(
         psycles_cycles_svm_normal_tests
         PRIVATE Psycles::core)
-    target_include_directories(
-        psycles_cycles_svm_normal_tests
-        PRIVATE ${PROJECT_SOURCE_DIR}/src/compiler)
     target_compile_features(
         psycles_cycles_svm_normal_tests
         PRIVATE cxx_std_20)
@@ -768,9 +735,6 @@ if(PSYCLES_BUILD_TESTS)
     target_link_libraries(
         psycles_cycles_svm_light_falloff_tests
         PRIVATE Psycles::core)
-    target_include_directories(
-        psycles_cycles_svm_light_falloff_tests
-        PRIVATE ${PROJECT_SOURCE_DIR}/src/compiler)
     target_compile_features(
         psycles_cycles_svm_light_falloff_tests
         PRIVATE cxx_std_20)
@@ -784,9 +748,6 @@ if(PSYCLES_BUILD_TESTS)
     target_link_libraries(
         psycles_cycles_svm_ies_tests
         PRIVATE Psycles::core)
-    target_include_directories(
-        psycles_cycles_svm_ies_tests
-        PRIVATE ${PROJECT_SOURCE_DIR}/src/compiler)
     target_compile_features(
         psycles_cycles_svm_ies_tests
         PRIVATE cxx_std_20)
@@ -800,9 +761,6 @@ if(PSYCLES_BUILD_TESTS)
     target_link_libraries(
         psycles_cycles_svm_procedural_texture_tests
         PRIVATE Psycles::core)
-    target_include_directories(
-        psycles_cycles_svm_procedural_texture_tests
-        PRIVATE ${PROJECT_SOURCE_DIR}/src/compiler)
     target_compile_features(
         psycles_cycles_svm_procedural_texture_tests
         PRIVATE cxx_std_20)
