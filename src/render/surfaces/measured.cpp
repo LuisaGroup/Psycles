@@ -1,5 +1,4 @@
 #include "measured_closure.h"
-#include "microfacet_closure.h"
 
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/platform/directions.h>
@@ -84,34 +83,6 @@ struct Frame {
     return {a,b,theta,phi,{sqrt(theta*(2.f/pi)),phi*(.5f/pi)+.5f}};
 }
 } // namespace
-
-void node_measured(const KernelGlobals &globals, Cursor &cursor, Stack &stack,
-                   Expr<luisa::float3> weight, Expr<float> mix_weight,
-                   ShaderData &sd, const PathState &path) noexcept {
-    const auto offset=cursor.word();
-    const auto normal=cursor.word();
-    if (sd.closure==nullptr) { return; }
-    const Bool indirect_diffuse=(path.visibility & path_ray_visibility_diffuse)!=0u;
-    $if(globals.caustics_reflective() | !indirect_diffuse) {
-        const auto allocated=bsdf_allocate(sd,weight*mix_weight);
-        $if(allocated.valid) {
-            const auto n=stack_load_float3_default(stack,cursor.byte(normal,0u),sd.N);
-            sd.closure->set_normal(allocated.index,native_vector_math::safe_normalize_nonzero_or(n,sd.N));
-            // A zero byte denotes an omitted tangent in the original table
-            // layout. Keep the decoded slot literal in statically compiled
-            // graphs so DirectJit never needs a dynamic stack read.
-            const auto packed=cursor.byte(normal,1u);
-            const auto tangent=[&]() -> Expr<std::uint32_t> {
-                if (const auto value=try_const_uint(packed)) { return (*value-1u)&255u; }
-                return (packed-1u)&255u;
-            }();
-            sd.closure->set_measured(allocated.index,offset,
-                stack_load_float3_default(stack,tangent,make_float3(0.f)));
-            sd.closure->set_type(allocated.index,cycles_closure::type_measured);
-            sd.flag|=shader_data_bsdf | shader_data_bsdf_has_eval;
-        };
-    };
-}
 
 BsdfEvaluation bsdf_measured_eval(const KernelGlobals &globals, const MeasuredClosure &closure,
                                   Expr<luisa::float3> wi, Expr<luisa::float3> wo,Expr<bool> back,

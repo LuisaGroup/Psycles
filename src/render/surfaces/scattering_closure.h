@@ -2,13 +2,8 @@
 #pragma once
 
 #include "bsdf.h"
-#include "../shaders/context/evaluation.h"
 
 namespace psycles::luisa_backend::cycles_svm::detail {
-
-void node_scattering(Cursor &cursor, Stack &stack, luisa::compute::Expr<unsigned> type,
-                     luisa::compute::Expr<luisa::float3> weight, luisa::compute::Expr<float> mix,
-                     ShaderData &sd, luisa::compute::Expr<unsigned> path_flags = 0u) noexcept;
 
 // Directional Cycles Multi-GGX tables evaluated after wavelength lookup.
 // No optional model may consume these unless directly requested by the material.

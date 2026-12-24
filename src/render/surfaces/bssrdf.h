@@ -1,17 +1,8 @@
 #pragma once
 
-#include "../shaders/context/evaluation.h"
+#include <psycles/render/shaders/context/shader.h>
 
 namespace psycles::luisa_backend::cycles_svm::detail {
-
-/* Cycles 5.2.1 svm_node_closure_bsdf standalone BSSRDF case. The cursor is
- * positioned at the first SVMNodeBssrdfData word and advances exactly eight
- * words, independent of allocation success. */
-void node_bssrdf(Cursor &cursor, Stack &stack,
-                 luisa::compute::Expr<std::uint32_t> type,
-                 luisa::compute::Expr<luisa::float3> closure_weight,
-                 luisa::compute::Expr<float> mix_weight,
-                 ShaderData &shader_data, const PathState &path_state) noexcept;
 
 /* Exact Cycles 5.2.1 Bssrdf allocation and setup transition. Input radius is
  * already scaled and clamped by the SVM node handler. */

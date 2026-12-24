@@ -1,7 +1,6 @@
 #pragma once
 
 #include "bsdf.h"
-#include "../shaders/context/evaluation.h"
 
 namespace psycles::luisa_backend::cycles_svm::detail {
 
@@ -10,11 +9,6 @@ struct MeasuredSpectralOutput {
     const SpectrumInstance &spectrum;
     const SampledWavelengths &swl;
 };
-
-void node_measured(const KernelGlobals &globals, Cursor &cursor, Stack &stack,
-                   luisa::compute::Expr<luisa::float3> weight,
-                   luisa::compute::Expr<float> mix_weight, ShaderData &sd,
-                   const PathState &path) noexcept;
 
 [[nodiscard]] BsdfEvaluation
 bsdf_measured_eval(const KernelGlobals &globals, const MeasuredClosure &closure,

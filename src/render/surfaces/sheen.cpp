@@ -103,59 +103,6 @@ void velvet_setup(ShaderData &shader_data, Expr<std::uint32_t> index,
   shader_data.flag |= shader_data_bsdf | shader_data_bsdf_has_eval;
 }
 
-void node_sheen(const KernelGlobals &kernel_globals, Cursor &cursor,
-                Stack &stack, Expr<std::uint32_t> type,
-                Expr<luisa::float3> closure_weight, Expr<float> mix_weight,
-                ShaderData &shader_data) noexcept {
-  const auto roughness_input = cursor.word();
-  const auto normal_packed = cursor.word();
-  if (shader_data.closure == nullptr) {
-    return;
-  }
-  const auto const_type = try_const_uint(type);
-  const auto usage = kernel_globals.closure_usage();
-  const bool may_sheen =
-      (!const_type.has_value() ||
-       *const_type == static_cast<std::uint32_t>(CLOSURE_BSDF_SHEEN_ID)) &&
-      ((usage.surface_closure_mask &
-        ClosureUsage::bit(CLOSURE_BSDF_SHEEN_ID)) != 0ull);
-  const bool may_velvet =
-      (!const_type.has_value() ||
-       *const_type != static_cast<std::uint32_t>(CLOSURE_BSDF_SHEEN_ID)) &&
-      ((usage.surface_closure_mask &
-        ClosureUsage::bit(CLOSURE_BSDF_ASHIKHMIN_VELVET_ID)) != 0ull);
-  if (!may_sheen && !may_velvet) {
-    return;
-  }
-  const auto normal_offset = cursor.byte(normal_packed, 0u);
-  auto normal =
-      stack_load_float3_default(stack, normal_offset, shader_data.N);
-  normal = native_vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
-
-  const auto allocated =
-      bsdf_allocate(shader_data, closure_weight * mix_weight);
-  $if(allocated.valid) {
-    const auto roughness =
-        clamp(stack_load_input_float(stack, roughness_input), 0.0f, 1.0f);
-    const auto emit_sheen = [&] noexcept {
-      sheen_setup(kernel_globals, shader_data, allocated.index, normal, roughness);
-    };
-    const auto emit_velvet = [&] noexcept {
-      velvet_setup(shader_data, allocated.index, normal, roughness);
-    };
-    if (may_sheen && may_velvet) {
-      $if(type == static_cast<std::uint32_t>(CLOSURE_BSDF_SHEEN_ID)) {
-        emit_sheen();
-      }
-      $else { emit_velvet(); };
-    } else if (may_sheen) {
-      emit_sheen();
-    } else {
-      emit_velvet();
-    }
-  };
-}
-
 Float3 principled_sheen_setup(const KernelGlobals &kernel_globals,
                               ShaderData &shader_data,
                               const PathState &path_state,

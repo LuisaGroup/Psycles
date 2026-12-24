@@ -1,6 +1,8 @@
 psycles_device_component(closures
     closures/closure.cpp
     closures/closure_dispatch.cpp
+    closures/microfacet_nodes.cpp
+    closures/surface_nodes.cpp
     closures/principled.cpp
     closures/principled_hair.cpp
     closures/surface_integrator.cpp

@@ -6,7 +6,6 @@
 #include <psycles/compiler/graph/scattering_options.h>
 #include <psycles/scene/beam_diffusion.h>
 #include <psycles/platform/directions.h>
-#include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/surfaces/scattering.h>
 #include <psycles/render/surfaces/layered.h>
 #include <psycles/render/surfaces/fiber.h>
@@ -60,68 +59,6 @@ static_assert(tag::type_scattering_coated_diffuse==CLOSURE_BSDF_SCATTERING_COATE
 static_assert(tag::type_scattering_coated_conductor==CLOSURE_BSDF_SCATTERING_COATED_CONDUCTOR_ID);
 static_assert(tag::type_scattering_fiber==CLOSURE_BSDF_SCATTERING_FIBER_ID);
 static_assert(tag::type_scattering_diffuse_transmission==CLOSURE_BSDF_SCATTERING_DIFFUSE_TRANSMISSION_ID);
-
-void node_scattering(Cursor &cursor,Stack &stack,Expr<unsigned> type,
-                     Expr<luisa::float3> weight,Expr<float> mix,ShaderData &sd,
-                     Expr<unsigned> path_flags) noexcept {
-    auto read3=[&]() {
-        const auto x=cursor.word(),y=cursor.word(),z=cursor.word();
-        return stack_load_input_float3(stack,x,y,z);
-    };
-    auto read=[&](){return stack_load_input_float(stack,cursor.word());};
-    const Float3 primary=read3(),secondary=read3(),albedo=read3();
-    Float alpha_u=read(),alpha_v=read(),base_u=read(),base_v=read();
-    const Float ior=read(),thickness=read(),phase_g=read(),tilt=read();
-    const auto depth=cursor.word(),samples=cursor.word(),optical=cursor.word(),packed=cursor.word();
-    if (!sd.closure) { return; }
-    auto &pool=*sd.closure;
-    const auto a=bsdf_allocate(sd,weight*mix);
-    const Bool valid=pool.allocate_extra(a,1u);
-    $if(valid) {
-        const auto normal=stack_load_float3_default(stack,cursor.byte(packed,0u),sd.N);
-        const auto tangent=stack_load_float3_default(stack,cursor.byte(packed,1u),sd.dPdu);
-        const auto n=native_vector_math::safe_normalize_nonzero_or(normal,sd.N);
-        const auto t=native_vector_math::safe_normalize_nonzero_or(
-            tangent-dot(tangent,n)*n,cycles_sample_mapping::make_orthonormals(n).tangent);
-        const Bool back=(sd.flag&shader_data_backfacing)!=0u;
-        const Bool glass=(type==tag::type_scattering_dielectric)|(type==tag::type_scattering_subsurface);
-        const Bool thin=type==tag::type_scattering_thin_dielectric;
-        const Bool diffuse=type==tag::type_scattering_diffuse_transmission;
-        const Float e=select(1.f,ior,ior>0.f);
-        const Float eta=select(e,1.f/e,glass&back);
-        const Bool from_reflectance=cursor.byte(packed,2u)!=0u;
-        // Apply the integrator's optional regularization to the resolved
-        // GGX axes before deciding whether this closure is delta. Evaluation,
-        // sampling and PDFs all consume the same, once-adjusted values.
-        const Bool regularize=(cursor.byte(packed,3u)!=0u) &
-            ((path_flags & cycles_path_state::flag_uncorrelated_footprint)!=0u);
-        const auto adjusted=[](Float a) {
-            return select(a,clamp(2.f*a,.1f,.3f),a<.3f);
-        };
-        $if(regularize) {
-            alpha_u=adjusted(alpha_u);
-            alpha_v=adjusted(alpha_v);
-            $if(type==tag::type_scattering_coated_conductor) {
-                base_u=adjusted(base_u);
-                base_v=adjusted(base_v);
-            };
-        };
-        pool.set_type(a.index,type);
-        pool.set_normal(a.index,n);
-        pool.set_scattering(a.index,{t,alpha_u,alpha_v,eta,tilt,primary,secondary,
-            clamp(albedo,0.f,1.f),max(thickness,1.e-20f),clamp(phase_g,-1.f,1.f),
-            base_u,base_v,depth,samples,optical,from_reflectance});
-        sd.flag|=shader_data_bsdf;
-        $if(type==tag::type_scattering_subsurface) { sd.flag|=unsigned(SD_BSSRDF); };
-        const Bool smooth=luisa::compute::max(alpha_u,alpha_v)<1.e-3f;
-        const Bool delta=thin | (glass&(smooth|(eta==1.f))) |
-                         ((type==tag::type_scattering_conductor)&smooth);
-        $if(!delta) { sd.flag|=shader_data_bsdf_has_eval; };
-        $if(glass|thin|diffuse|(type==tag::type_scattering_fiber)) {
-            sd.flag|=shader_data_bsdf_has_transmission;
-        };
-    };
-}
 
 void setup_diffusion_exit(ShaderData &sd,const KernelGlobals &kg,Expr<unsigned> table,
                           Expr<luisa::float3> normal) noexcept {

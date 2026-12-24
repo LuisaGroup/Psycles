@@ -4,12 +4,10 @@
 
 #include "toon.h"
 
-#include "microfacet_closure.h"
 
 #include <psycles/core/constants.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/platform/directions.h>
-#include <psycles/platform/native_vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -52,44 +50,6 @@ void toon_setup(ShaderData &shader_data, Expr<std::uint32_t> index,
   pool.set_toon_param(index, {.size = size, .smooth = smooth});
   pool.set_type(index, type);
   shader_data.flag |= shader_data_bsdf | shader_data_bsdf_has_eval;
-}
-
-void node_toon(const KernelGlobals &kernel_globals, Cursor &cursor,
-               Stack &stack, Expr<std::uint32_t> type,
-               Expr<luisa::float3> closure_weight, Expr<float> mix_weight,
-               ShaderData &shader_data, const PathState &path_state) noexcept {
-  /* svm_node_get advances over the complete typed record before Cycles tests
-   * the Glossy-caustics branch. Preserve that cursor transition even when no
-   * closure is allocated. */
-  const auto size_input = cursor.word();
-  const auto smooth_input = cursor.word();
-  const auto normal_packed = cursor.word();
-  if (shader_data.closure == nullptr) {
-    return;
-  }
-
-  const Bool glossy =
-      type == static_cast<std::uint32_t>(CLOSURE_BSDF_GLOSSY_TOON_ID);
-  const Bool diffuse_visibility =
-      (path_state.visibility & path_ray_visibility_diffuse) != 0u;
-  const Bool active =
-      !glossy | kernel_globals.caustics_reflective() | !diffuse_visibility;
-
-  $if(active) {
-    const auto normal_offset = cursor.byte(normal_packed, 0u);
-    auto normal =
-        stack_load_float3_default(stack, normal_offset, shader_data.N);
-    normal =
-        native_vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
-
-    const auto allocated =
-        bsdf_allocate(shader_data, closure_weight * mix_weight);
-    $if(allocated.valid) {
-      const auto size = stack_load_input_float(stack, size_input);
-      const auto smooth = stack_load_input_float(stack, smooth_input);
-      toon_setup(shader_data, allocated.index, type, normal, size, smooth);
-    };
-  };
 }
 
 BsdfEvaluation bsdf_diffuse_toon_eval(const ToonClosure &closure,

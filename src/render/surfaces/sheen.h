@@ -5,17 +5,8 @@
 #pragma once
 
 #include "bsdf.h"
-#include "../shaders/context/evaluation.h"
 
 namespace psycles::luisa_backend::cycles_svm::detail {
-
-/* Cycles 5.2.1 standalone Microfiber Sheen and Ashikhmin Velvet cases. The
- * cursor consumes exactly one SVMNodeSimpleBsdfData record. */
-void node_sheen(const KernelGlobals &kernel_globals, Cursor &cursor,
-                Stack &stack, luisa::compute::Expr<std::uint32_t> type,
-                luisa::compute::Expr<luisa::float3> closure_weight,
-                luisa::compute::Expr<float> mix_weight,
-                ShaderData &shader_data) noexcept;
 
 // The caller owns allocation and visibility. Both graph languages use
 // the same lookup, invalidation, weight and flag transitions.

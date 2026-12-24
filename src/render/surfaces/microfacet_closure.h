@@ -4,9 +4,6 @@
 
 namespace psycles::luisa_backend::cycles_svm::detail {
 
-class Cursor;
-class Stack;
-
 [[nodiscard]] ClosurePool::Allocation
 bsdf_allocate(ShaderData &shader_data,
               luisa::compute::Expr<luisa::float3> input_weight) noexcept;
@@ -154,33 +151,4 @@ void principled_thin_wall_setup(
     luisa::compute::Expr<float> thin_film_thickness,
     luisa::compute::Expr<float> thin_film_ior) noexcept;
 
-void node_glass_bsdf(const KernelGlobals& kernel_globals, Cursor& cursor,
-                     Stack& stack,
-                     luisa::compute::Expr<std::uint32_t> input_type,
-                     luisa::compute::Expr<float> mix_weight,
-                     ShaderData& shader_data,
-                     const PathState& path_state) noexcept;
-
-void node_glossy_bsdf(const KernelGlobals& kernel_globals, Cursor& cursor,
-                      Stack& stack,
-                      luisa::compute::Expr<std::uint32_t> input_type,
-                      luisa::compute::Expr<float> mix_weight,
-                      luisa::compute::Expr<luisa::float3> closure_weight,
-                      ShaderData& shader_data,
-                      const PathState& path_state) noexcept;
-
-void node_refraction_bsdf(const KernelGlobals& kernel_globals, Cursor& cursor,
-                          Stack& stack,
-                          luisa::compute::Expr<std::uint32_t> input_type,
-                          luisa::compute::Expr<float> mix_weight,
-                          luisa::compute::Expr<luisa::float3> closure_weight,
-                          ShaderData& shader_data,
-                          const PathState& path_state) noexcept;
-
-void node_metallic_bsdf(const KernelGlobals& kernel_globals, Cursor& cursor,
-                        Stack& stack,
-                        luisa::compute::Expr<std::uint32_t> input_type,
-                        luisa::compute::Expr<float> mix_weight,
-                        ShaderData& shader_data,
-                        const PathState& path_state) noexcept;
 }  // namespace psycles::luisa_backend::cycles_svm::detail
