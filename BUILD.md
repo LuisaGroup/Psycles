@@ -145,6 +145,22 @@ The full host test suite exercises SMS scene import and needs a yyjson CMake pac
 
 ---
 
+## Checking public headers
+
+The [module map](docs/module-layout.md) mirrors the new source paths.
+Old forwarding headers have been removed. For example, include
+`<psycles/scene/scene.h>`, `<psycles/compiler/svm/compiler.h>`,
+`<psycles/bridge/capi/api.h>` and `<psycles/render/schedule/renderer.h>`.
+Add each new public header to `cmake/PsyclesHeaders.cmake` in the host or
+device set. With `PSYCLES_BUILD_TESTS=ON`, CMake can [verify each header
+independently](https://cmake.org/cmake/help/latest/prop_tgt/VERIFY_INTERFACE_HEADER_SETS.html).
+These checks are separate from the default build.
+
+```bash
+cmake --build build-core --target psycles_host_headers_verify_interface_header_sets
+cmake --build build-headless --target psycles_dsl_config_verify_interface_header_sets
+```
+
 ## Relocatable runtime packages
 
 Use an empty output prefix for each configuration. The bundle target builds

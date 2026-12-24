@@ -109,6 +109,21 @@ class ModuleBoundaries(unittest.TestCase):
         self.assertEqual({relative(p).split("/")[1] for p in self.files if
                           p.is_relative_to(SOURCE / "render")}, RENDER_OWNERS)
 
+    def test_header_sets(self):
+        # CMake's standalone compile target must cover every public header
+        # exactly once. A host header must work with the renderer disabled.
+        manifest = (ROOT / "cmake/PsyclesHeaders.cmake").read_text(encoding="utf-8")
+        host, device = manifest.split("if(TARGET psycles_dsl_config)")
+        pattern = r"\binclude/psycles/([a-z0-9_./]+\.h)\b"
+        advertised = Counter(re.findall(pattern, manifest))
+        expected = Counter(relative(p) for p in self.files if p.is_relative_to(PUBLIC))
+        self.assertEqual(advertised, expected)
+        device_paths = {PUBLIC / name for name in re.findall(pattern, device)}
+        for name in re.findall(pattern, host):
+            path = PUBLIC / name
+            self.assertFalse(self.graph[path] & device_paths, name)
+            self.assertNotRegex(self.files[path], r"#\s*include\s*<luisa/", name)
+
     def test_application_includes(self):
         for directory in (ROOT / "examples", ROOT / "tests"):
             for path in sources(directory):

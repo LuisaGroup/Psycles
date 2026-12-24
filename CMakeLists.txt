@@ -875,6 +875,9 @@ if(PSYCLES_ENABLE_LUISA)
 endif()
 
 include(cmake/PsyclesCoreTests.cmake)
+if(PSYCLES_BUILD_TESTS)
+    include(cmake/PsyclesHeaders.cmake)
+endif()
 
 # Use the generated graph, including transitive and private link dependencies.
 # CMake 3.26 supports an external file API query. In 3.27+ request it here.
