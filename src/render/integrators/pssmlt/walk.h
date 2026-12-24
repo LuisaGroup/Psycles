@@ -111,7 +111,7 @@ struct Walk {
   template<typename Emit, typename Shadow>
   void shade(const std::shared_ptr<LuisaSceneData> &scene, CameraProjection proj,
              const BidirLightMeta &light_meta, const Var<RenderKernelParameters> &params,
-             UInt depth, UInt max_depth, UInt is_replay_u, UInt write_pss_u,
+             UInt depth, UInt max_depth, Bool is_replay, Bool write_pss,
              const Var<WfTraceHitGpu> &hit, Emit &&emit, Shadow &&emit_shadow) const noexcept {
     auto ws = walks.read(lane);
     const Float3 ray_o = ws.ray_o;
@@ -146,8 +146,6 @@ struct Walk {
       PcgRngDsl rng{};
       UInt cur_iter = 0u, last_large = 0u, max_dim = 0u;
       Bool is_large = false;
-      const Bool is_replay = is_replay_u != 0u;
-      const Bool write_pss = write_pss_u != 0u;
       $if(write_pss) {
         const auto ch = chains.read(lane);
         rng.state = ch.rng_state;

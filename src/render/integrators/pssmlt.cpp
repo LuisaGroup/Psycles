@@ -1,5 +1,5 @@
 #include "../schedule/coro/wavefront_step.h"
-#include "pssmlt/walk.h"
+#include "pssmlt/program.h"
 #include "../schedule/builder.h"
 #include "../schedule/executor.h"
 
@@ -29,11 +29,18 @@ public:
         _camera_projection{config.camera_projection},
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _int_cfg{std::move(int_cfg)},
-        _light_meta{build_bidir_light_meta(*config.scene)} {}
+        _light_meta{build_bidir_light_meta(*config.scene)} {
+    prepare_resident_subpath(config, exec_cfg);
+    if (scheduler::select_subpath_mode(_scene->device, exec_cfg.scheduler) !=
+        scheduler::SubpathMode::queued) {
+      _program.emplace();
+      pssmlt::compile_walk(*_program, exec_cfg, _scene, _camera_projection, _light_meta, _int_cfg);
+    }
+  }
 
   [[nodiscard]] core::RenderMemoryPlan
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
-    return _buffers.plan(mlt::planned_batch(request), true);
+    return _buffers.plan(mlt::planned_batch(request), !_program);
   }
 
   void render(Stream &stream,
@@ -45,29 +52,41 @@ public:
     const auto [pixel_count, n_boot, boot_tile, num_chains, max_depth] = batch;
     const auto n_mut_per_chain = batch.mutations_per_chain(dispatch.samples);
 
-    _tracer.initialize(_scene, _enable_cache);
-    _buffers.reserve(_scene->device, batch, true, _enable_cache);
-    auto &queue = _buffers.closest;
-    ensure_kernels(max_depth, is_cpu);
+    if (!_program) { _tracer.initialize(_scene, _enable_cache); }
+    _buffers.reserve(_scene->device, batch, !_program, _enable_cache);
+    ensure_kernels(is_cpu);
 
     const auto cam_params = build_bidir_camera_params(
         dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
     const std::uint32_t batch_seed =
         host_pcg_hash32(dispatch.parameters.seed ^ (dispatch.sample_first * 0x9e3779b9u + 17u));
 
-    const scheduler::ImmediateWavefront traversal{
-        stream, _tracer, queue.active_a, queue.active_b, queue.trace_rays, queue.trace_hits, _buffers.counters};
-    auto run_pt_wave = [&](std::uint32_t lanes, std::uint32_t mode,
-                           std::uint32_t boot_off, bool is_replay, bool write_pss) {
+    // Bootstrap, replay and mutation share the same walk. The following
+    // command on the stream observes the completed direct-light work.
+    auto walk = [&](std::uint32_t lanes, std::uint32_t phase, std::uint32_t offset) {
+      auto &storage = _buffers;
+      if (_program) {
+        _program->dispatch(stream, lanes, storage.pss_buffer, storage.chain_states,
+                           storage.chain_seeds, storage.walk_states, storage.prop_L,
+                           dispatch.parameters, cam_params, lanes, phase, offset, batch_seed, max_depth);
+        return;
+      }
+      auto &queue = storage.closest;
+      const scheduler::ImmediateWavefront traversal{
+          stream, _tracer, queue.active_a, queue.active_b,
+          queue.trace_rays, queue.trace_hits, storage.counters};
+      _tracer.clear_u32(stream, storage.counters, 4u);
+      stream << (*_start_k)(storage.pss_buffer, storage.chain_states, storage.chain_seeds,
+                            storage.walk_states, storage.prop_L, queue.active_a, queue.trace_rays,
+                            storage.counters, cam_params, lanes, phase, offset, batch_seed)
+                    .dispatch(lanes);
       traversal.walk(0u, max_depth + 1u, lanes, [&](std::uint32_t d, auto step) {
-        traversal.shadows(_buffers.shadow_items, 2u, lanes, _buffers.prop_L, [&] {
+        traversal.shadows(storage.shadow_items, 2u, lanes, storage.prop_L, [&] {
           auto [in_idx, out_idx, in_off, out_off] = step;
-          stream << (*_bounce_k)(_buffers.pss_buffer, _buffers.chain_states, _buffers.walk_states, _buffers.prop_L,
-                                 in_idx, queue.trace_hits, out_idx, queue.trace_rays,
-                                 _buffers.shadow_items, _buffers.counters, in_off, out_off, lanes,
-                                 dispatch.parameters, cam_params, d,
-                                 is_replay ? 1u : 0u, write_pss ? 1u : 0u,
-                                 mode == 0u ? boot_off : 0u)
+          stream << (*_bounce_k)(storage.pss_buffer, storage.chain_states,
+                                 storage.walk_states, storage.prop_L, in_idx, queue.trace_hits,
+                                 out_idx, queue.trace_rays, storage.shadow_items, storage.counters,
+                                 in_off, out_off, lanes, dispatch.parameters, d, max_depth, phase)
                         .dispatch(lanes);
         });
       });
@@ -76,12 +95,7 @@ public:
     // 1. Bootstrap pass
     for (std::uint32_t off = 0u; off < n_boot; off += boot_tile) {
       const std::uint32_t cnt = std::min(boot_tile, n_boot - off);
-      _tracer.clear_u32(stream, _buffers.counters, 4u);
-      stream << (*_start_k)(_buffers.pss_buffer, _buffers.chain_states, _buffers.chain_seeds, _buffers.walk_states, _buffers.prop_L,
-                            queue.active_a, queue.trace_rays, _buffers.counters,
-                            cam_params, cnt, 0u, off, batch_seed, 0u, 0u)
-                    .dispatch(cnt);
-      run_pt_wave(cnt, 0u, off, true, false);
+      walk(cnt, 0u, off);
       stream << (*_collect_boot_k)(_buffers.prop_L, _buffers.boot_weights, off, cnt).dispatch(cnt);
     }
 
@@ -111,23 +125,13 @@ public:
     }
 
     // 2. Initialize chains via replay
-    _tracer.clear_u32(stream, _buffers.counters, 4u);
-    stream << _buffers.chain_seeds.view(0u, num_chains).copy_from(init_seeds.data())
-           << (*_start_k)(_buffers.pss_buffer, _buffers.chain_states, _buffers.chain_seeds, _buffers.walk_states, _buffers.prop_L,
-                          queue.active_a, queue.trace_rays, _buffers.counters,
-                          cam_params, num_chains, 1u, 0u, batch_seed, 0u, 0u)
-                  .dispatch(num_chains);
-    run_pt_wave(num_chains, 1u, 0u, true, true);
+    stream << _buffers.chain_seeds.view(0u, num_chains).copy_from(init_seeds.data());
+    walk(num_chains, 1u, 0u);
     stream << (*_finish_init_k)(_buffers.chain_states, _buffers.prop_L, num_chains).dispatch(num_chains);
 
     // 3. Metropolis mutations
     for (std::uint64_t m = 0u; m < n_mut_per_chain; ++m) {
-      _tracer.clear_u32(stream, _buffers.counters, 4u);
-      stream << (*_start_k)(_buffers.pss_buffer, _buffers.chain_states, _buffers.chain_seeds, _buffers.walk_states, _buffers.prop_L,
-                            queue.active_a, queue.trace_rays, _buffers.counters,
-                            cam_params, num_chains, 2u, 0u, batch_seed, static_cast<std::uint32_t>(m), 0u)
-                    .dispatch(num_chains);
-      run_pt_wave(num_chains, 2u, 0u, false, true);
+      walk(num_chains, 2u, 0u);
       stream << (*_mh_step_k)(_buffers.splat.buffer(), _buffers.pss_buffer, _buffers.chain_states, _buffers.prop_L,
                               cam_params, num_chains, b)
                     .dispatch(num_chains);
@@ -141,8 +145,8 @@ public:
   }
 
 private:
-  void ensure_kernels(std::uint32_t max_depth, bool is_cpu) {
-    if (_bounce_k) {
+  void ensure_kernels(bool is_cpu) {
+    if (_mh_step_k) {
       return;
     }
     const auto scene = _scene;
@@ -153,7 +157,7 @@ private:
     const std::uint32_t block_sz = is_cpu ? 64u : 128u;
     const ShaderOption opt{.enable_cache = _enable_cache};
 
-    {
+    if (!_program) {
       Kernel1D k = [large_prob, sigma, block_sz](
                        BufferVar<PrimarySampleGpu> pss,
                        BufferVar<PssmltChainStateGpu> chains,
@@ -167,9 +171,7 @@ private:
                        UInt count,
                        UInt mode,
                        UInt boot_off,
-                       UInt batch_seed,
-                       UInt,
-                       UInt) noexcept {
+                       UInt batch_seed) noexcept {
         set_block_size(block_sz);
         const UInt lane = dispatch_x();
         $if(lane < count) {
@@ -186,8 +188,8 @@ private:
       _start_k = _scene->device.compile(k, opt);
     }
 
-    {
-      Kernel1D k = [scene, proj, light_meta, max_depth, sigma, block_sz](
+    if (!_program) {
+      Kernel1D k = [scene, proj, light_meta, sigma, block_sz](
                        BufferVar<PrimarySampleGpu> pss,
                        BufferVar<PssmltChainStateGpu> chains,
                        BufferVar<PssmltWalkStateGpu> walks,
@@ -202,11 +204,9 @@ private:
                        UInt out_cnt_off,
                        UInt count,
                        Var<RenderKernelParameters> params,
-                       Var<BidirCameraParams>,
                        UInt depth,
-                       UInt is_replay_u,
-                       UInt write_pss_u,
-                       UInt) noexcept {
+                       UInt max_depth,
+                       UInt phase) noexcept {
         set_block_size(block_sz);
         const UInt tid = dispatch_x();
         const UInt active_n = min(counters.read(in_cnt_off), count);
@@ -214,7 +214,7 @@ private:
           const UInt lane = active_in.read(tid);
           const auto hit = trace_hits.read(tid);
           const pssmlt::Walk path{pss, chains, walks, prop_L, lane, count, sigma};
-          path.shade(scene, proj, light_meta, params, depth, max_depth, is_replay_u, write_pss_u, hit,
+          path.shade(scene, proj, light_meta, params, depth, max_depth, phase != 2u, phase != 0u, hit,
                      [&](const auto &ray) noexcept {
                        const UInt slot = counters.atomic(out_cnt_off).fetch_add(1u);
                        active_out.write(slot, lane);
@@ -328,19 +328,20 @@ private:
   contract::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
   pssmlt::Storage _buffers;
+  std::optional<pssmlt::WalkProgram> _program;
   BidirWavefrontTracer _tracer;
 
   std::optional<Shader1D<
       Buffer<PrimarySampleGpu>, Buffer<PssmltChainStateGpu>, Buffer<luisa::uint>,
       Buffer<PssmltWalkStateGpu>, Buffer<float>, Buffer<luisa::uint>,
       Buffer<WfTraceRayGpu>, Buffer<luisa::uint>, BidirCameraParams,
-      std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _start_k;
+      std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _start_k;
   std::optional<Shader1D<
       Buffer<PrimarySampleGpu>, Buffer<PssmltChainStateGpu>, Buffer<PssmltWalkStateGpu>,
       Buffer<float>, Buffer<luisa::uint>, Buffer<WfTraceHitGpu>, Buffer<luisa::uint>,
       Buffer<WfTraceRayGpu>, Buffer<WfShadowItemGpu>, Buffer<luisa::uint>,
-      std::uint32_t, std::uint32_t, std::uint32_t, RenderKernelParameters, BidirCameraParams,
-      std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> _bounce_k;
+      std::uint32_t, std::uint32_t, std::uint32_t, RenderKernelParameters,
+      std::uint32_t, std::uint32_t, std::uint32_t>> _bounce_k;
   std::optional<Shader1D<Buffer<float>, Buffer<float>, std::uint32_t, std::uint32_t>> _collect_boot_k;
   std::optional<Shader1D<Buffer<PssmltChainStateGpu>, Buffer<float>, std::uint32_t>> _finish_init_k;
   std::optional<Shader1D<
@@ -377,13 +378,15 @@ private:
 class PssmltPlugin final : public IntegratorPlugin, public RenderMemoryProvider {
 public:
   [[nodiscard]] bool uses_wavefront_frames(
-      const RenderMemoryRequest &) const noexcept override {
-    return false;
+      const RenderMemoryRequest &request) const noexcept override {
+    return scheduler::select_subpath_mode(request.device, request.scheduler) ==
+           scheduler::SubpathMode::staged;
   }
 
   [[nodiscard]] core::RenderMemoryPlan
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
-    return pssmlt::Storage{}.plan(mlt::planned_batch(request), true);
+    const auto mode = scheduler::select_subpath_mode(request.device, request.scheduler);
+    return pssmlt::Storage{}.plan(mlt::planned_batch(request), mode == scheduler::SubpathMode::queued);
   }
 
   [[nodiscard]] std::string_view name() const noexcept override { return "pssmlt"; }
