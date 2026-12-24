@@ -142,7 +142,9 @@ class BidirWavefrontTracer {
 public:
   BidirWavefrontTracer() = default;
 
-  void initialize(std::shared_ptr<LuisaSceneData> scene, bool enable_cache = true);
+  enum class Tasks { all, shadows, clear_only };
+  void initialize(std::shared_ptr<LuisaSceneData> scene, bool enable_cache = true,
+                  Tasks tasks = Tasks::all);
 
   void clear_u32(Stream &stream, BufferView<luisa::uint> buf, std::uint32_t count);
   void clear_f32(Stream &stream, BufferView<float> buf, std::uint32_t count);

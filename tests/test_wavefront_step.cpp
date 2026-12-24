@@ -186,8 +186,9 @@ int main() {
     Recorder recorder;
     Counts counts{{7, 7, 13, 17}};
     unsigned seq = 0;
-    auto [in, out, src, dst] = begin_wavefront_step(
-        a, b, i, recorder, seq, rays, hits, counts, i * 3);
+    auto step = wavefront_step(a, b, i);
+    begin_wavefront_step(step, recorder, seq, rays, hits, counts, i * 3);
+    auto [in, out, src, dst] = step;
     if (&in != (i % 2 ? &b : &a) || &out != (i % 2 ? &a : &b) ||
         src != i % 2 || dst != 1 - src || recorder.read_slot != src ||
         recorder.capacity != i * 3 || recorder.trace_order != 1 ||

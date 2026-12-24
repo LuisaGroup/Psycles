@@ -1,12 +1,13 @@
 #include "../schedule/sample_waves.h"
 #include "../schedule/coro/wavefront_step.h"
 #include "../transport/bidir_wavefront_connect.h"
-#include "bdpt/walk.h"
+#include "bdpt/program.h"
 
 #include "../schedule/builder.h"
 #include "../schedule/executor.h"
 #include "../schedule/host_profiler_hook.h"
 
+#include <psycles/platform/device_execution.h>
 #include <psycles/render/integrators/integrator.h>
 
 #include <algorithm>
@@ -117,7 +118,14 @@ public:
         _camera_projection{config.camera_projection},
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _int_cfg{std::move(int_cfg)},
-        _light_meta{build_bidir_light_meta(*config.scene)} {}
+        _light_meta{build_bidir_light_meta(*config.scene)} {
+    prepare_resident_subpath(config, exec_cfg);
+    if (scheduler::uses_staged_subpath(exec_cfg.scheduler) &&
+        !execution_policy(_scene->device).is_scalar_cpu()) {
+      _walk_program.emplace();
+      bdpt::compile_walks(*_walk_program, exec_cfg, _scene, _camera_projection, _light_meta);
+    }
+  }
 
   void render(Stream &stream,
               const PathKernelDispatch &dispatch,
@@ -126,7 +134,7 @@ public:
     const std::uint32_t pixel_count = std::max(dispatch.pixel_count, 1u);
     const std::uint32_t max_depth = std::clamp(dispatch.parameters.max_bounces, 1u, 10u);
     const std::uint32_t max_verts = std::min(max_depth + 2u, kMaxSubpathVerts);
-    const bool is_cpu = _scene->device.backend_name() == "fallback";
+    const bool is_cpu = execution_policy(_scene->device).is_scalar_cpu();
     const std::uint32_t total_samples = std::max(dispatch.samples, 1u);
     const PixelWindow win{.x = 0u, .y = 0u, .width = dispatch.width, .height = dispatch.height};
     const auto cam_params = build_bidir_camera_params(dispatch.parameters, _camera_projection, win);
@@ -148,7 +156,7 @@ public:
     const std::uint32_t shadow_cap = alloc_lanes * 2u;
 
     ensure_buffers(pixel_count, alloc_lanes, max_verts, shadow_cap);
-    ensure_kernels(max_depth, max_verts, false);
+    ensure_kernels(max_depth, max_verts);
 
     _tracer.clear_f32(stream, _cam_rgb, pixel_count * 3u);
     _tracer.clear_f32(stream, _splat_rgb, pixel_count * 3u);
@@ -156,72 +164,42 @@ public:
     waves.record(dispatch.sample_first, [&](scheduler::SampleWaves::Wave wave) {
         const auto [sample_first, p_off, p_cnt, num_lanes] = wave;
 
-        // All passes run sequentially on the same GPU stream, so stream ordering alone
-        // guarantees hazard-free reuse of scratch buffers across tiles without host syncs.
-        // 1. Camera subpath wavefront
-        {
-          luisa::compute::CommandList cmd;
-          cmd.reserve(8u, 0u);
-          cmd << (*_clear_u32_k)(_counters, 4u).dispatch(4u);
-          cmd << (*_init_cam_k)(_cam_verts, _cam_counts, _walk_states,
-                                _active_a, _trace_rays, _counters,
-                                dispatch.parameters, cam_params,
-                                p_off, p_cnt, sample_first,
-                                num_lanes, max_verts)
-                     .dispatch(num_lanes);
-          stream << cmd.commit();
-        }
-
-        for (std::uint32_t bounce = 1u; bounce < max_verts; ++bounce) {
-          auto [in_idx, out_idx, in_cnt_off, out_cnt_off] =
-              scheduler::wavefront_step(_active_a, _active_b, bounce - 1u);
-
-          // Submit trace_closest first so GPU order is trace_closest -> clear -> walk.
-          _tracer.trace_closest(stream, _trace_rays, _trace_hits, _counters, in_cnt_off, num_lanes);
+        // Both walks launch in stream order. The light walk inherits the
+        // scratch arena, then hands its final RNG states to connections.
+        const auto walk = [&](auto &vertices, auto &counts, auto &init, auto &step,
+                              std::uint32_t from_light) {
+          if (_walk_program) {
+            _walk_program->dispatch(stream, num_lanes, vertices, counts, _walk_states,
+                                    dispatch.parameters, cam_params, p_off, p_cnt,
+                                    sample_first, num_lanes, max_verts, from_light);
+            return;
+          }
           luisa::compute::CommandList cmd;
           cmd.reserve(2u, 0u);
-          cmd << (*_clear_u32_k)(_counters.view(out_cnt_off, 1u), 1u).dispatch(1u);
-          cmd << (*_walk_cam_k)(_cam_verts, _cam_counts, _walk_states,
-                                in_idx, _trace_hits, out_idx, _trace_rays, _counters,
-                                in_cnt_off, out_cnt_off,
-                                dispatch.parameters, cam_params,
-                                num_lanes, bounce, max_verts)
-                     .dispatch(num_lanes);
-          stream << cmd.commit();
-        }
-
-        // 2. Light subpath wavefront
-        {
-          luisa::compute::CommandList cmd;
-          cmd.reserve(8u, 0u);
           cmd << (*_clear_u32_k)(_counters, 4u).dispatch(4u);
-          cmd << (*_init_light_k)(_light_verts, _light_counts, _walk_states,
-                                  _active_a, _trace_rays, _counters,
-                                  dispatch.parameters, cam_params,
-                                  p_off, p_cnt, sample_first,
-                                  num_lanes, max_verts)
-                     .dispatch(num_lanes);
+          cmd << (*init)(vertices, counts, _walk_states, _active_a, _trace_rays, _counters,
+                         dispatch.parameters, cam_params, p_off, p_cnt, sample_first,
+                         num_lanes, max_verts).dispatch(num_lanes);
           stream << cmd.commit();
-        }
+          scheduler::record_wavefront_steps(
+              _active_a, _active_b, 1u, max_verts,
+              [&](std::uint32_t bounce, auto queues) {
+                auto [input, output, src, dst] = queues;
+                _tracer.trace_closest(stream, _trace_rays, _trace_hits, _counters, src, num_lanes);
+                luisa::compute::CommandList commands;
+                commands.reserve(2u, 0u);
+                commands << (*_clear_u32_k)(_counters.view(dst, 1u), 1u).dispatch(1u);
+                commands << (*step)(vertices, counts, _walk_states, input, _trace_hits,
+                                    output, _trace_rays, _counters, src, dst,
+                                    dispatch.parameters, cam_params,
+                                    num_lanes, bounce, max_verts).dispatch(num_lanes);
+                stream << commands.commit();
+              });
+        };
+        walk(_cam_verts, _cam_counts, _init_cam_k, _walk_cam_k, 0u);
+        walk(_light_verts, _light_counts, _init_light_k, _walk_light_k, 1u);
 
-        for (std::uint32_t bounce = 1u; bounce < max_verts; ++bounce) {
-          auto [in_idx, out_idx, in_cnt_off, out_cnt_off] =
-              scheduler::wavefront_step(_active_a, _active_b, bounce - 1u);
-
-          _tracer.trace_closest(stream, _trace_rays, _trace_hits, _counters, in_cnt_off, num_lanes);
-          luisa::compute::CommandList cmd;
-          cmd.reserve(2u, 0u);
-          cmd << (*_clear_u32_k)(_counters.view(out_cnt_off, 1u), 1u).dispatch(1u);
-          cmd << (*_walk_light_k)(_light_verts, _light_counts, _walk_states,
-                                  in_idx, _trace_hits, out_idx, _trace_rays, _counters,
-                                  in_cnt_off, out_cnt_off,
-                                  dispatch.parameters, cam_params,
-                                  num_lanes, bounce, max_verts)
-                     .dispatch(num_lanes);
-          stream << cmd.commit();
-        }
-
-        // 3. Wavefront connections per (t, s) chunk so shadow queue stays bounded without host sync.
+        // Bound the shadow queue by chunking connections without host sync.
         const std::uint32_t max_s_per_chunk = std::max(1u, shadow_cap / std::max(num_lanes, 1u));
         for (std::uint32_t t = 1u; t <= max_verts; ++t) {
           if (_int_cfg.bdpt_debug_t >= 0 && static_cast<std::uint32_t>(_int_cfg.bdpt_debug_t) != t) {
@@ -255,7 +233,8 @@ private:
                       std::uint32_t alloc_lanes,
                       std::uint32_t max_verts,
                       std::uint32_t shadow_cap) {
-    _tracer.initialize(_scene, _enable_cache);
+    _tracer.initialize(_scene, _enable_cache, _walk_program
+        ? BidirWavefrontTracer::Tasks::shadows : BidirWavefrontTracer::Tasks::all);
     if (!_cam_rgb || _cam_rgb.size() < static_cast<std::size_t>(pixel_count) * 3u) {
       _cam_rgb = _scene->device.create_buffer<float>(static_cast<std::size_t>(pixel_count) * 3u);
       _splat_rgb = _scene->device.create_buffer<float>(static_cast<std::size_t>(pixel_count) * 3u);
@@ -272,41 +251,22 @@ private:
       _cam_counts = _scene->device.create_buffer<luisa::uint>(alloc_lanes);
       _light_counts = _scene->device.create_buffer<luisa::uint>(alloc_lanes);
       _walk_states = _scene->device.create_buffer<BdptWalkStateGpu>(alloc_lanes);
-      _active_a = _scene->device.create_buffer<luisa::uint>(alloc_lanes);
-      _active_b = _scene->device.create_buffer<luisa::uint>(alloc_lanes);
-      _trace_rays = _scene->device.create_buffer<WfTraceRayGpu>(alloc_lanes);
-      _trace_hits = _scene->device.create_buffer<WfTraceHitGpu>(alloc_lanes);
+      if (!_walk_program) {
+        _active_a = _scene->device.create_buffer<luisa::uint>(alloc_lanes);
+        _active_b = _scene->device.create_buffer<luisa::uint>(alloc_lanes);
+        _trace_rays = _scene->device.create_buffer<WfTraceRayGpu>(alloc_lanes);
+        _trace_hits = _scene->device.create_buffer<WfTraceHitGpu>(alloc_lanes);
+      }
     }
     if (!_shadow_items || _shadow_items.size() < shadow_cap) {
       _shadow_items = _scene->device.create_buffer<WfShadowItemGpu>(shadow_cap);
     }
   }
 
-  void ensure_kernels(std::uint32_t max_depth, std::uint32_t max_verts, bool is_cpu) {
-    if (!_clear_u32_k) {
-      Kernel1D k = [](BufferUInt buf, UInt count) noexcept {
-        set_block_size(64u);
-        const UInt tid = dispatch_x();
-        $if(tid < count) {
-          buf.write(tid, 0u);
-        };
-      };
-      k.function()->set_name("bdpt_wf_clear_u32_local");
-      _clear_u32_k = _scene->device.compile(k, ShaderOption{.enable_cache = _enable_cache});
-    }
-    if (_connect_k && _compiled_max_verts == max_verts) {
-      return;
-    }
-    _compiled_max_verts = max_verts;
+  void compile_queue_walks(std::uint32_t block_sz, const ShaderOption &opt) {
     const auto scene = _scene;
     const auto proj = _camera_projection;
     const auto light_meta = _light_meta;
-    const std::uint32_t block_sz = is_cpu ? 64u : 128u;
-    const std::int32_t dbg_s = _int_cfg.bdpt_debug_s;
-    const std::int32_t dbg_t = _int_cfg.bdpt_debug_t;
-    const bool debug_mode = (dbg_s >= 0 || dbg_t >= 0);
-    const ShaderOption opt{.enable_cache = _enable_cache};
-
     {
       Kernel1D k = [scene, proj, light_meta, block_sz](
                        BufferVar<BidirVertexGpu> cam_verts,
@@ -440,6 +400,36 @@ private:
       k.function()->set_name("bdpt_wf_walk_light");
       _walk_light_k = _scene->device.compile(k, opt);
     }
+  }
+
+  void ensure_kernels(std::uint32_t max_depth, std::uint32_t max_verts) {
+    if (!_clear_u32_k) {
+      Kernel1D k = [](BufferUInt buf, UInt count) noexcept {
+        set_block_size(64u);
+        const UInt tid = dispatch_x();
+        $if(tid < count) {
+          buf.write(tid, 0u);
+        };
+      };
+      k.function()->set_name("bdpt_wf_clear_u32_local");
+      _clear_u32_k = _scene->device.compile(k, ShaderOption{.enable_cache = _enable_cache});
+    }
+    if (_connect_k && _compiled_max_verts == max_verts) {
+      return;
+    }
+    _compiled_max_verts = max_verts;
+    const auto scene = _scene;
+    const auto proj = _camera_projection;
+    const auto light_meta = _light_meta;
+    const std::uint32_t block_sz = 128u;
+    const std::int32_t dbg_s = _int_cfg.bdpt_debug_s;
+    const std::int32_t dbg_t = _int_cfg.bdpt_debug_t;
+    const bool debug_mode = (dbg_s >= 0 || dbg_t >= 0);
+    const ShaderOption opt{.enable_cache = _enable_cache};
+
+    if (!_walk_program && !_init_cam_k) {
+      compile_queue_walks(block_sz, opt);
+    }
 
     {
       Kernel1D k = [scene, proj, light_meta, max_depth, dbg_s, debug_mode, block_sz](
@@ -525,7 +515,7 @@ private:
   void ensure_cpu_buffers_and_kernels(std::uint32_t pixel_count,
                                       std::uint32_t max_depth,
                                       std::uint32_t max_verts) {
-    _tracer.initialize(_scene, _enable_cache);
+    _tracer.initialize(_scene, _enable_cache, BidirWavefrontTracer::Tasks::clear_only);
     if (!_splat_rgb || _splat_rgb.size() < static_cast<std::size_t>(pixel_count) * 3u) {
       _splat_rgb = _scene->device.create_buffer<float>(static_cast<std::size_t>(pixel_count) * 3u);
     }
@@ -1235,6 +1225,7 @@ private:
   contract::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
   BidirWavefrontTracer _tracer;
+  std::optional<bdpt::WalkProgram> _walk_program;
 
   Buffer<float> _cam_rgb;
   Buffer<float> _splat_rgb;

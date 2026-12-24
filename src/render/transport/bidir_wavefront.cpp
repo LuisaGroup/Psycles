@@ -65,7 +65,8 @@ Bool shadow_task_visible(const std::shared_ptr<LuisaSceneData> &sc,
   return vis;
 }
 
-void BidirWavefrontTracer::initialize(std::shared_ptr<LuisaSceneData> scene, bool enable_cache) {
+void BidirWavefrontTracer::initialize(std::shared_ptr<LuisaSceneData> scene,
+                                       bool enable_cache, Tasks tasks) {
   if (_initialized) {
     return;
   }
@@ -74,7 +75,7 @@ void BidirWavefrontTracer::initialize(std::shared_ptr<LuisaSceneData> scene, boo
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
   const ShaderOption opt{.enable_cache = enable_cache};
 
-  {
+  if (tasks == Tasks::all) {
     const auto sc = _scene;
     Kernel1D k = [sc, block_sz](
                      BufferVar<WfTraceRayGpu> rays,
@@ -93,7 +94,7 @@ void BidirWavefrontTracer::initialize(std::shared_ptr<LuisaSceneData> scene, boo
     _trace_closest_kernel = _scene->device.compile(k, opt);
   }
 
-  {
+  if (tasks != Tasks::clear_only) {
     const auto sc = _scene;
     Kernel1D k = [sc, block_sz](
                      BufferVar<WfShadowItemGpu> items,
