@@ -4,8 +4,7 @@
 
 #include "../context/evaluation.h"
 
-#include "../../math/math.h"
-#include "../../math/vector_math.h"
+#include <psycles/platform/native_vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -17,6 +16,11 @@ namespace {
 
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
+
+struct VectorMathResult {
+  Float value;
+  Float3 vector;
+};
 
 struct DualVectorMathResult {
   Dual1 value;
@@ -297,13 +301,35 @@ struct DualVectorMathResult {
           .dy = derivative * value.dy};
 }
 
-[[nodiscard]] Float3 safe_power_vector(Float3 base,
-                                       Float3 exponent) noexcept {
-  return make_float3(
-      ::psycles::luisa_backend::detail::cycles_safe_power(base.x, exponent.x),
-      ::psycles::luisa_backend::detail::cycles_safe_power(base.y, exponent.y),
-      ::psycles::luisa_backend::detail::cycles_safe_power(base.z,
-                                                          exponent.z));
+[[nodiscard]] Float safe_power(Float base, Float exponent) noexcept {
+  const auto base_is_zero = base == 0.0f;
+  const auto exponent_is_zero = exponent == 0.0f;
+  const auto integer_exponent = exponent == trunc(exponent);
+
+  // Cycles returns before powf for a zero base. Selecting a benign operand
+  // models that total control-flow semantics without recording an invalid
+  // 0^negative operation into a branchless backend AST.
+  const auto magnitude = pow(select(abs(base), 1.0f, base_is_zero), exponent);
+  const auto odd_exponent = fmod(abs(exponent), 2.0f) != 0.0f;
+  const auto signed_magnitude = select(
+      magnitude,
+      -magnitude,
+      (base < 0.0f) & odd_exponent);
+  auto result = select(
+      0.0f,
+      signed_magnitude,
+      (base >= 0.0f) | integer_exponent);
+  result = select(
+      result,
+      0.0f,
+      base_is_zero & (exponent != 0.0f));
+  return select(result, 1.0f, exponent_is_zero);
+}
+
+[[nodiscard]] Float3 safe_power_vector(Float3 base, Float3 exponent) noexcept {
+  return make_float3(safe_power(base.x, exponent.x),
+                     safe_power(base.y, exponent.y),
+                     safe_power(base.z, exponent.z));
 }
 
 [[nodiscard]] Float3 safe_log_vector(Float3 value) noexcept {
@@ -333,54 +359,160 @@ struct DualVectorMathResult {
   return idx < 64u && (mask & (1ull << idx)) != 0ull;
 }
 
-[[nodiscard]] ::psycles::luisa_backend::detail::SurfaceVectorMathResult
-evaluate_primal(UInt type, Float3 a, Float3 b, Float3 c, Float param1,
-                std::uint64_t type_mask) noexcept {
-  using GraphOperation = compiler::VectorMathOperation;
-  ::psycles::luisa_backend::detail::SurfaceVectorMathResult result{
-      .value = 0.0f, .vector = make_float3(0.0f)};
-#define PSYCLES_PRIMAL_CASE(node, operation)                                 \
-  if (vector_math_enabled(type_mask, node)) {                                \
-    PSYCLES_VECTOR_MATH_CASE(node) {                                         \
-      result = ::psycles::luisa_backend::detail::                            \
-          evaluate_surface_vector_math_operation(GraphOperation::operation,  \
-                                                 a, b, c, param1);           \
-    };                                                                       \
-  }
+// Filter both primal and derivative cases with the same recorded SVM op mask.
+#define PSYCLES_VECTOR_OP(node) \
+  if (vector_math_enabled(type_mask, node)) PSYCLES_VECTOR_MATH_CASE(node)
+
+[[nodiscard]] VectorMathResult evaluate_primal(
+    UInt type, Float3 a, Float3 b, Float3 c, Float scale,
+    std::uint64_t type_mask) noexcept {
+  const auto safe_divide = [](Float numerator, Float denominator) noexcept {
+    const auto valid = denominator != 0.0f;
+    return select(0.0f,
+                  numerator / select(1.0f, denominator, valid),
+                  valid);
+  };
+  const auto safe_divide_vector = [&](Float3 numerator,
+                                    Float3 denominator) noexcept {
+    return make_float3(safe_divide(numerator.x, denominator.x),
+                       safe_divide(numerator.y, denominator.y),
+                       safe_divide(numerator.z, denominator.z));
+  };
+  const auto safe_normalize_zero = [](Float3 input) noexcept {
+    return native_vector_math::safe_normalize_nonzero(input);
+  };
+  const auto wrap_component = [](Float input,
+                               Float maximum,
+                               Float minimum) noexcept {
+    const auto range = maximum - minimum;
+    const auto valid = range != 0.0f;
+    return select(minimum,
+                  input - range *
+                              floor((input - minimum) /
+                                    select(1.0f, range, valid)),
+                  valid);
+  };
+
+  VectorMathResult result{.value = 0.0f, .vector = make_float3(0.0f)};
   $switch (type) {
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_ADD, add)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_SUBTRACT, subtract)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_MULTIPLY, multiply)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_DIVIDE, divide)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_CROSS_PRODUCT, cross_product)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_PROJECT, project)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_REFLECT, reflect)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_DOT_PRODUCT, dot_product)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_DISTANCE, distance)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_LENGTH, length)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_SCALE, scale)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_NORMALIZE, normalize)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_SNAP, snap)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_FLOOR, floor)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_CEIL, ceil)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_MODULO, modulo)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_FRACTION, fraction)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_ABSOLUTE, absolute)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_MINIMUM, minimum)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_MAXIMUM, maximum)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_WRAP, wrap)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_SINE, sine)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_COSINE, cosine)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_TANGENT, tangent)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_REFRACT, refract)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_FACEFORWARD, faceforward)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_MULTIPLY_ADD, multiply_add)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_POWER, power)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_SIGN, sign)
-    PSYCLES_PRIMAL_CASE(NODE_VECTOR_MATH_ROUND, round)
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_ADD) {
+      result.vector = a + b;
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_SUBTRACT) {
+      result.vector = a - b;
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_MULTIPLY) {
+      result.vector = a * b;
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_DIVIDE) {
+      result.vector = safe_divide_vector(a, b);
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_CROSS_PRODUCT) {
+      result.vector = cross(a, b);
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_PROJECT) {
+      const auto length_squared = dot(b, b);
+      const auto valid = length_squared != 0.0f;
+      result.vector = select(make_float3(0.0f),
+                             safe_divide(dot(a, b), length_squared) * b,
+                             valid);
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_REFLECT) {
+      const auto normal = safe_normalize_zero(b);
+      result.vector = a - 2.0f * normal * dot(a, normal);
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_DOT_PRODUCT) {
+      result.value = dot(a, b);
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_DISTANCE) {
+      const auto delta = a - b;
+      result.value = sqrt(dot(delta, delta));
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_LENGTH) {
+      result.value = sqrt(dot(a, a));
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_SCALE) {
+      result.vector = a * scale;
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_NORMALIZE) {
+      result.vector = safe_normalize_zero(a);
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_SNAP) {
+      result.vector = floor(safe_divide_vector(a, b)) * b;
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_FLOOR) {
+      result.vector = floor(a);
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_CEIL) {
+      result.vector = ceil(a);
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_MODULO) {
+      result.vector = make_float3(
+          select(0.0f, fmod(a.x, b.x), b.x != 0.0f),
+          select(0.0f, fmod(a.y, b.y), b.y != 0.0f),
+          select(0.0f, fmod(a.z, b.z), b.z != 0.0f));
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_FRACTION) {
+      result.vector = a - floor(a);
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_ABSOLUTE) {
+      result.vector = abs(a);
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_MINIMUM) {
+      result.vector = min(a, b);
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_MAXIMUM) {
+      result.vector = max(a, b);
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_WRAP) {
+      result.vector = make_float3(wrap_component(a.x, b.x, c.x),
+                                  wrap_component(a.y, b.y, c.y),
+                                  wrap_component(a.z, b.z, c.z));
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_SINE) {
+      result.vector = make_float3(sin(a.x), sin(a.y), sin(a.z));
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_COSINE) {
+      result.vector = make_float3(cos(a.x), cos(a.y), cos(a.z));
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_TANGENT) {
+      result.vector = make_float3(tan(a.x), tan(a.y), tan(a.z));
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_REFRACT) {
+      const auto normal = safe_normalize_zero(b);
+      const auto cosine = dot(normal, a);
+      const auto k =
+          1.0f - scale * scale * (1.0f - cosine * cosine);
+      result.vector = select(
+          make_float3(0.0f),
+          scale * a -
+              (scale * cosine + sqrt(max(k, 0.0f))) * normal,
+          k >= 0.0f);
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_FACEFORWARD) {
+      result.vector = select(-a, a, dot(c, b) < 0.0f);
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_MULTIPLY_ADD) {
+      result.vector = a * b + c;
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_POWER) {
+      result.vector = safe_power_vector(a, b);
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_SIGN) {
+      const auto sign_component = [](Float input) noexcept {
+          return select(select(1.0f, -1.0f, input < 0.0f),
+                        0.0f,
+                        input == 0.0f);
+      };
+      result.vector = make_float3(sign_component(a.x),
+                                  sign_component(a.y),
+                                  sign_component(a.z));
+    };
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_ROUND) {
+      result.vector = floor(a + 0.5f);
+    };
     $default {};
   };
-#undef PSYCLES_PRIMAL_CASE
   return result;
 }
 
@@ -389,93 +521,92 @@ evaluate_primal(UInt type, Float3 a, Float3 b, Float3 c, Float param1,
     const Dual1 &param1, std::uint64_t type_mask) noexcept {
   DualVectorMathResult result{.value = zero_dual1(),
                               .vector = zero_dual3()};
-#define PSYCLES_DUAL_IF(node) if (vector_math_enabled(type_mask, node)) PSYCLES_VECTOR_MATH_CASE(node)
   $switch (type) {
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_ADD) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_ADD) {
       result.vector = dual_add(a, b);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_SUBTRACT) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_SUBTRACT) {
       result.vector = dual_subtract(a, b);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_MULTIPLY) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_MULTIPLY) {
       result.vector = dual_multiply(a, b);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_DIVIDE) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_DIVIDE) {
       result.vector = safe_dual_divide(a, b);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_CROSS_PRODUCT) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_CROSS_PRODUCT) {
       result.vector = dual_cross(a, b);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_PROJECT) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_PROJECT) {
       result.vector = dual_project(a, b);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_REFLECT) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_REFLECT) {
       result.vector = dual_reflect(a, b);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_DOT_PRODUCT) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_DOT_PRODUCT) {
       result.value = dual_dot(a, b);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_DISTANCE) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_DISTANCE) {
       result.value = dual_length(dual_subtract(a, b));
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_LENGTH) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_LENGTH) {
       result.value = dual_length(a);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_SCALE) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_SCALE) {
       result.vector = dual_multiply(a, param1);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_NORMALIZE) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_NORMALIZE) {
       result.vector = safe_normalize_dual(a);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_SNAP) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_SNAP) {
       result.vector = dual_multiply(dual_floor(safe_dual_divide(a, b)), b);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_FLOOR) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_FLOOR) {
       result.vector = dual_floor(a);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_CEIL) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_CEIL) {
       result.vector = dual_ceil(a);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_MODULO) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_MODULO) {
       result.vector = dual_safe_fmod(a, b);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_FRACTION) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_FRACTION) {
       result.vector = dual_subtract(a, dual_floor(a));
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_ABSOLUTE) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_ABSOLUTE) {
       result.vector = dual_absolute(a);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_MINIMUM) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_MINIMUM) {
       result.vector = dual_minimum(a, b);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_MAXIMUM) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_MAXIMUM) {
       result.vector = dual_maximum(a, b);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_WRAP) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_WRAP) {
       result.vector = dual_wrap(a, b, c);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_SINE) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_SINE) {
       result.vector = dual_sine(a);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_COSINE) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_COSINE) {
       result.vector = dual_cosine(a);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_TANGENT) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_TANGENT) {
       result.vector = dual_tangent(a);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_REFRACT) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_REFRACT) {
       result.vector = dual_refract(a, b, param1);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_FACEFORWARD) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_FACEFORWARD) {
       result.vector = dual_faceforward(a, b, c);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_MULTIPLY_ADD) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_MULTIPLY_ADD) {
       result.vector = dual_add(dual_multiply(a, b), c);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_POWER) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_POWER) {
       result.vector = dual_safe_power(a, b);
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_SIGN) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_SIGN) {
       result.vector = constant_dual3(
           make_float3(select(select(1.0f, -1.0f, a.val.x < 0.0f), 0.0f,
                              a.val.x == 0.0f),
@@ -484,13 +615,13 @@ evaluate_primal(UInt type, Float3 a, Float3 b, Float3 c, Float param1,
                       select(select(1.0f, -1.0f, a.val.z < 0.0f), 0.0f,
                              a.val.z == 0.0f)));
     };
-    PSYCLES_DUAL_IF(NODE_VECTOR_MATH_ROUND) {
+    PSYCLES_VECTOR_OP(NODE_VECTOR_MATH_ROUND) {
       result.vector = dual_floor(
           dual_add(a, constant_dual3(make_float3(0.5f))));
     };
     $default {};
   };
-#undef PSYCLES_DUAL_IF
+#undef PSYCLES_VECTOR_OP
   return result;
 }
 

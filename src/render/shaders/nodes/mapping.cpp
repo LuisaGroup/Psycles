@@ -5,8 +5,6 @@
 #include "../context/evaluation.h"
 #include <psycles/render/spectra/illuminant_atlas.h>
 
-#include "../../math/vector_mapping.h"
-
 #include <psycles/platform/transform.h>
 
 #include <bit>
@@ -17,6 +15,22 @@ namespace {
 
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
+
+[[nodiscard]] Float3 safe_divide_components(Float3 numerator, Float3 denominator) noexcept {
+  return make_float3(
+      select(
+          0.0f,
+          numerator.x / denominator.x,
+          denominator.x != 0.0f),
+      select(
+          0.0f,
+          numerator.y / denominator.y,
+          denominator.y != 0.0f),
+      select(
+          0.0f,
+          numerator.z / denominator.z,
+          denominator.z != 0.0f));
+}
 
 struct EulerTrig {
   Float sx, cx, sy, cy, sz, cz;
@@ -106,12 +120,12 @@ struct EulerTrig {
   const auto rotated =
       rotate_dual(shifted, rotation, may_rotate, true, use_derivatives);
   return {
-      .val = luisa_backend::detail::safe_divide_components(rotated.val, scale),
+      .val = safe_divide_components(rotated.val, scale),
       .dx = use_derivatives
-                ? luisa_backend::detail::safe_divide_components(rotated.dx, scale)
+                ? safe_divide_components(rotated.dx, scale)
                 : make_float3(0.0f),
       .dy = use_derivatives
-                ? luisa_backend::detail::safe_divide_components(rotated.dy, scale)
+                ? safe_divide_components(rotated.dy, scale)
                 : make_float3(0.0f)};
 }
 
@@ -129,12 +143,12 @@ struct EulerTrig {
                                Float3 scale, bool may_rotate,
                                bool use_derivatives) noexcept {
   const Dual3 divided{
-      .val = luisa_backend::detail::safe_divide_components(vector.val, scale),
+      .val = safe_divide_components(vector.val, scale),
       .dx = use_derivatives
-                ? luisa_backend::detail::safe_divide_components(vector.dx, scale)
+                ? safe_divide_components(vector.dx, scale)
                 : make_float3(0.0f),
       .dy = use_derivatives
-                ? luisa_backend::detail::safe_divide_components(vector.dy, scale)
+                ? safe_divide_components(vector.dy, scale)
                 : make_float3(0.0f)};
   const auto rotated =
       rotate_dual(divided, rotation, may_rotate, false, use_derivatives);

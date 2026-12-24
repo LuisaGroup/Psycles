@@ -14,7 +14,7 @@ directory shared by both trees unless the public column says otherwise.
 
 | Directory | Public surface | Implementation ownership |
 |---|---|---|
-| `core` | Header-only | IDs, small math types, resource requests and budget arithmetic |
+| `core` | IDs, constants, matrices, fast division and memory budgets | Portable affine transforms and arithmetic. Link `Psycles::host_core` without scene or device libraries. |
 | `scene` | Scene descriptions, graph, snapshots and deltas | Scene database, graph invariants and derived host attributes |
 | `io` | Image and prescription IO, color transforms | Readers, writers and optional OIIO and OCIO integration |
 | `bridge/blender/import`, `bridge/blender/plugin` | Import and plugin entry points | JSON graph conversion and host lifecycle respectively |
@@ -28,7 +28,7 @@ directory shared by both trees unless the public column says otherwise.
 | `compiler/direct` | Private | Static specialization, dead-code elimination, structural sharing and direct JIT |
 | `compiler/lowering` | Translator strategy | Shared operation dispatch and backend selection |
 | `compiler/osl` | Script binding | Host bindings and separate device AST translation |
-| `platform` | Device features and storage capabilities | Device queries, OS memory counters and diagnostics |
+| `platform` | Device features, DSL vector and sampling operations | Device transforms, numerical intrinsics, storage and OS memory queries |
 
 | Directory under `render/` | Public surface | Implementation ownership |
 |---|---|---|
@@ -45,12 +45,11 @@ directory shared by both trees unless the public column says otherwise.
 | `shaders/nodes`, `shaders/closures` | Reusable node functions and closure types | Node evaluation and construction of scattering records |
 | `shaders/osl` | Private | Script invocation, attribute lookup and closure conversion |
 | `surfaces`, `volumes` | Surface and volume operations | BSDF, BSSRDF, hair and Fresnel, or medium tracking and phase functions |
-| `lights` | Sampling and light parameters | Environment, emitters, light distributions and light trees |
+| `lights` | Sampling and light parameters | Equal-area environment maps, spherical geometry, emitters, distributions and light trees |
 | `sensors` | Raster conventions, shutter and detector response | Pixel filter, time and pupil dimensions, ray assembly and reverse importance |
 | `lenses` | Aperture sampling, prescription calibration and tables | Projection, distortion, pupil acceptance, dispersion, ray differentials and weights |
 | `spectra`, `samplers` | Host plugin contracts | Wavelength representation and random addressing respectively |
 | `film` | Filter and light-pass operations | Accumulation, sample counts, AOVs, resolution and readback |
-| `math` | Device math | Shared vector, transform and geometric functions |
 
 ## Naming and compatibility
 

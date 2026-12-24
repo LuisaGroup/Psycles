@@ -87,7 +87,6 @@ def check(build, config, engine, headless, osl=True):
             "geometry",
             "light",
             "lowering",
-            "math",
             "nodes",
             "platform",
             "shader_context",
