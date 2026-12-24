@@ -1,5 +1,5 @@
-#include "blender_scene_geometry.h"
-#include "blender_scene_internal.h"
+#include "scene_geometry.h"
+#include "scene_internal.h"
 
 #include <psycles/core/parallel.h>
 

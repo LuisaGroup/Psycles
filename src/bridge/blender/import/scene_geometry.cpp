@@ -1,4 +1,4 @@
-#include "blender_scene_geometry.h"
+#include "scene_geometry.h"
 
 #include <algorithm>
 #include <numeric>

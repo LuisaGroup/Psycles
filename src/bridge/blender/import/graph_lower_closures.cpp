@@ -1,4 +1,4 @@
-#include "blender_graph_lowering_component.h"
+#include "graph_lowering_component.h"
 
 #include <algorithm>
 #include <cmath>

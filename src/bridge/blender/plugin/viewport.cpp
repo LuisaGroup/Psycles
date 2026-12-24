@@ -1,4 +1,4 @@
-#include "psycles_blender_internal.h"
+#include "internal.h"
 
 #include <algorithm>
 #include <atomic>

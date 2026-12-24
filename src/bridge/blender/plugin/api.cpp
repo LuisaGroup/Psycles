@@ -1,4 +1,4 @@
-#include "psycles_blender_internal.h"
+#include "internal.h"
 
 #include <psycles/core/parallel.h>
 #include <psycles/luisa/device_execution.h>

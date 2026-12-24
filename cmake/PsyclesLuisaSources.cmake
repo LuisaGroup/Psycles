@@ -1,19 +1,19 @@
 set(PSYCLES_CYCLES_GRAPH_SOURCES
-    src/bridge/cycles/cycles_shader_frontend.cpp
-    src/bridge/cycles/cycles_shader_graph.cpp)
+    src/bridge/cycles/shader_frontend.cpp
+    src/bridge/cycles/shader_graph.cpp)
 
 set(PSYCLES_FRONTEND_BLENDER_SOURCES
-    src/bridge/blender/import/blender_graph_lower_closures.cpp
-    src/bridge/blender/import/blender_graph_lower_inputs.cpp
-    src/bridge/blender/import/blender_graph_lower_osl.cpp
-    src/bridge/blender/import/blender_graph_lower_procedural.cpp
-    src/bridge/blender/import/blender_graph_lower_values.cpp
-    src/bridge/blender/import/blender_graph_lowering_components.cpp
-    src/bridge/blender/import/blender_graph_normalizer.cpp
-    src/bridge/blender/import/blender_graph_texture_mapping.cpp
-    src/bridge/blender/import/blender_scene.cpp
-    src/bridge/blender/import/blender_scene_geometry.cpp
-    src/bridge/blender/import/blender_scene_json.cpp)
+    src/bridge/blender/import/graph_lower_closures.cpp
+    src/bridge/blender/import/graph_lower_inputs.cpp
+    src/bridge/blender/import/graph_lower_osl.cpp
+    src/bridge/blender/import/graph_lower_procedural.cpp
+    src/bridge/blender/import/graph_lower_values.cpp
+    src/bridge/blender/import/graph_lowering_components.cpp
+    src/bridge/blender/import/graph_normalizer.cpp
+    src/bridge/blender/import/graph_texture_mapping.cpp
+    src/bridge/blender/import/scene.cpp
+    src/bridge/blender/import/scene_geometry.cpp
+    src/bridge/blender/import/scene_json.cpp)
 
 set(PSYCLES_OPENUSD_STAGE_SOURCES
     src/bridge/usd/import/openusd_import_geometry.cpp

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "blender_scene_internal.h"
+#include "scene_internal.h"
 
 #include <array>
 #include <cstddef>

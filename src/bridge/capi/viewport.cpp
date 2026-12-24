@@ -1,4 +1,4 @@
-#include "psycles_capi_internal.h"
+#include "internal.h"
 
 #include <algorithm>
 #include <atomic>

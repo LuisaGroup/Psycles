@@ -1,4 +1,4 @@
-#include "blender_scene_internal.h"
+#include "scene_internal.h"
 
 #include <psycles/compiler/core_nodes.h>
 
