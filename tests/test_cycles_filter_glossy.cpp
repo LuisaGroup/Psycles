@@ -1,4 +1,4 @@
-#include "../src/luisa/cycles_filter_glossy.h"
+#include "../src/render/surfaces/filter_glossy.h"
 
 #include <cstdlib>
 #include <iostream>

@@ -5,7 +5,7 @@
 /* Cycles 5.2.1 thin-film CMF source table. Generated upstream by
  * intern/cycles/doc/precompute/thin_film_table.py. */
 
-#include "cycles_thin_film_table_5_2_1.h"
+#include "thin_film_table_5_2_1.h"
 
 namespace psycles::luisa_backend::cycles52_thin_film_tables {
 

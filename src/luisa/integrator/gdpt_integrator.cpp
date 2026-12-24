@@ -8,7 +8,7 @@
 #include "gdpt_subsurface.h"
 #include "gdpt_types.h"
 
-#include "../curve_ribbon_component.h"
+#include "../../render/world/geometry/curve_ribbon_component.h"
 #include "../path_kernel_builder.h"
 #include "../path_kernel_executor.h"
 #include "../detail/host_profiler_hook.h"

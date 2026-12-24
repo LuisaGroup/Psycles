@@ -3,7 +3,7 @@
 
 #include "path_tracer_cycles_svm_curve.h"
 
-#include "curve_intersection.h"
+#include "../render/world/geometry/curve_intersection.h"
 #include "path_kernel_curve_primitive.h"
 #include "cycles_svm_internal.h"
 

@@ -1,4 +1,4 @@
-#include "curve_intersection.h"
+#include "../src/render/world/geometry/curve_intersection.h"
 #include "detail/curve_bezier_controls.h"
 
 #include <array>

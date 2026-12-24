@@ -21,7 +21,7 @@ DEBT_BUDGETS: dict[str, int] = {}
 HANDWRITTEN_INL_DEBT: set[str] = set()
 
 GENERATED_INL = {
-    "src/luisa/cycles_shader_tables_4_5_10.inl",
+    "src/render/surfaces/shader_tables_4_5_10.inl",
 }
 
 SOURCE_SUFFIXES = {

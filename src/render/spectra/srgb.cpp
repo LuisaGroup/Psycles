@@ -1,6 +1,6 @@
 #include <psycles/luisa/spectrum.h>
 
-#include "../../luisa/thin_film_fresnel.h"
+#include "../surfaces/thin_film_fresnel.h"
 
 namespace psycles::luisa_backend {
 

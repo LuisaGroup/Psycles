@@ -7,7 +7,7 @@
 #include "cycles_svm_sheen.h"
 #include "cycles_svm_simple_closure.h"
 #include "cycles_svm_toon.h"
-#include "microfacet_albedo.h"
+#include "../render/surfaces/microfacet_albedo.h"
 
 #include <psycles/luisa/cycles_bsdf_tables.h>
 #include <psycles/luisa/cycles_closure.h>

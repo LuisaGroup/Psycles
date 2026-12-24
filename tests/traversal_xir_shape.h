@@ -1,6 +1,6 @@
 #pragma once
 
-#include "curve_ribbon_component.h"
+#include "../src/render/world/geometry/curve_ribbon_component.h"
 #include "cycles_shader_identity.h"
 #include "detail/triangle_self_aliases.h"
 #include "detail/triangle_self_map.h"

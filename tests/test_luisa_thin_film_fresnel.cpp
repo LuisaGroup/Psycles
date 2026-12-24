@@ -1,6 +1,6 @@
 #include <psycles/luisa/cycles_bsdf_tables.h>
 #include "path_tracer_bsdf_tables.h"
-#include "thin_film_fresnel.h"
+#include "../src/render/surfaces/thin_film_fresnel.h"
 
 #include <algorithm>
 #include <array>

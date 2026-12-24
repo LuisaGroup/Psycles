@@ -1,7 +1,7 @@
 #include "path_kernel_curve_primitive.h"
 
 #include "cycles_shader_identity.h"
-#include "curve_intersection.h"
+#include "../render/world/geometry/curve_intersection.h"
 #include "path_kernel_primitive_material.h"
 
 #include <psycles/luisa/cycles_svm.h>

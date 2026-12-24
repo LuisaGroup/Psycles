@@ -1,7 +1,7 @@
 #include "bidir_wavefront.h"
 #include "bidir_surface.h"
 
-#include "../curve_ribbon_component.h"
+#include "../../render/world/geometry/curve_ribbon_component.h"
 
 namespace psycles::luisa_backend::detail::bidir {
 

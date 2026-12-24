@@ -5,7 +5,7 @@
 #include "gdpt_bsdf.h"
 #include "restir_pt_types.h"
 
-#include "../curve_ribbon_component.h"
+#include "../../render/world/geometry/curve_ribbon_component.h"
 
 namespace psycles::luisa_backend::detail::restir_pt {
 

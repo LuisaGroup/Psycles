@@ -6,7 +6,7 @@
 #include "gdpt_subsurface.h"
 #include "gdpt_types.h"
 
-#include "../curve_ribbon_component.h"
+#include "../../render/world/geometry/curve_ribbon_component.h"
 
 namespace psycles::luisa_backend::detail::gdpt {
 

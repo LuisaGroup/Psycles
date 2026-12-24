@@ -2,7 +2,7 @@
 #include "path_kernel_scene_traversal.h"
 #include "../render/lights/light_links.h"
 
-#include "curve_intersection.h"
+#include "../render/world/geometry/curve_intersection.h"
 #include "detail/indexed_quad_traversal.h"
 #include "detail/triangle_self_map.h"
 #include "ooc_accel_cache.h"

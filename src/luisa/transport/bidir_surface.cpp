@@ -1,8 +1,8 @@
 #include "bidir_surface.h"
 
 #include "../caustics/manifold_walk_core.h"
-#include "../curve_intersection.h"
-#include "../curve_ribbon_component.h"
+#include "../../render/world/geometry/curve_intersection.h"
+#include "../../render/world/geometry/curve_ribbon_component.h"
 #include "../detail/indexed_quad_access.h"
 #include "../detail/svm_compilation_policy.h"
 #include "../path_kernel_curve_primitive.h"

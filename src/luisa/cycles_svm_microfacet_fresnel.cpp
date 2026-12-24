@@ -4,7 +4,7 @@
 
 #include "cycles_svm_microfacet_fresnel.h"
 
-#include "thin_film_fresnel.h"
+#include "../render/surfaces/thin_film_fresnel.h"
 
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/microfacet_math.h>

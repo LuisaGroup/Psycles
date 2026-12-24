@@ -1,7 +1,7 @@
 #include "path_tracer_curve_scene.h"
 #include <psycles/luisa/device_execution.h>
 
-#include "curve_intersection.h"
+#include "../render/world/geometry/curve_intersection.h"
 #include "detail/curve_bezier_controls.h"
 #include "detail/curve_blas_stats.h"
 #include "detail/curve_bspline_bounds.h"

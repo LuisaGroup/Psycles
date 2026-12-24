@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "cycles_svm_internal.h"
-#include "curve_ribbon_component.h"
+#include "../render/world/geometry/curve_ribbon_component.h"
 #include "detail/packed_geometry_access.h"
 
 #include <cstdio>

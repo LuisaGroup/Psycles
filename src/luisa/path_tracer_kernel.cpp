@@ -1,8 +1,8 @@
 #include <psycles/luisa/device_execution.h>
 #include "caustics/sppm.h"
 #include <psycles/luisa/cost_model.h>
-#include "cycles_filter_glossy.h"
-#include "curve_ribbon_component.h"
+#include "../render/surfaces/filter_glossy.h"
+#include "../render/world/geometry/curve_ribbon_component.h"
 #include "cycles_integrator_limits.h"
 #include "execution/render_memory.h"
 #include "path_kernel_builder.h"

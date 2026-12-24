@@ -138,28 +138,28 @@ set(PSYCLES_LIGHT_SOURCES
     src/render/lights/triangle_light_sampling.cpp)
 
 set(PSYCLES_LUISA_SOURCES
-    src/luisa/cycles_bsdf_tables.cpp
+    src/render/surfaces/bsdf_tables.cpp
     src/render/spectra/spectral_tables.cpp
     src/render/spectra/spectrum_tables.cpp
     src/render/spectra/illuminant_atlas.cpp
     src/render/spectra/sampled.cpp
-    src/luisa/cycles_thin_film_table_5_2_1.cpp
+    src/render/surfaces/thin_film_table_5_2_1.cpp
     src/platform/cost_model.cpp
-    src/luisa/thin_film_fresnel.cpp
-    src/luisa/microfacet_albedo.cpp
-    src/luisa/surface_fresnel.cpp
+    src/render/surfaces/thin_film_fresnel.cpp
+    src/render/surfaces/microfacet_albedo.cpp
+    src/render/surfaces/surface_fresnel.cpp
     src/luisa/surface_image_sampling.cpp
     src/render/math/math.cpp
     src/render/math/vector_math.cpp
     src/render/math/vector_mapping.cpp
     src/render/math/transform.cpp
     src/luisa/cycles_magic.cpp
-    src/luisa/cycles_triangle_surface_component.cpp
+    src/render/world/geometry/triangle_surface_component.cpp
     src/luisa/cycles_wave.cpp
     src/luisa/cycles_voronoi.cpp
     src/luisa/cycles_gabor.cpp
-    src/luisa/curve_ribbon_component.cpp
-    src/luisa/curve_intersection.cpp
+    src/render/world/geometry/curve_ribbon_component.cpp
+    src/render/world/geometry/curve_intersection.cpp
     src/render/lights/area_light.cpp)
 
 set(PSYCLES_ENGINE_SPECTRUM_SOURCES

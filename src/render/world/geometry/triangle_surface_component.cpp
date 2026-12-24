@@ -1,4 +1,4 @@
-#include "cycles_triangle_surface_component.h"
+#include "triangle_surface_component.h"
 
 #include <psycles/luisa/cycles_transform.h>
 

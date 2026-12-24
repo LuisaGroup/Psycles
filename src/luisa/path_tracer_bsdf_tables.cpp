@@ -6,8 +6,8 @@
 
 #include <luisa/core/logging.h>
 
-#include "cycles_shader_tables_4_5_10.inl"
-#include "cycles_thin_film_table_5_2_1.h"
+#include "../render/surfaces/shader_tables_4_5_10.inl"
+#include "../render/surfaces/thin_film_table_5_2_1.h"
 
 namespace psycles::luisa_backend::detail {
 

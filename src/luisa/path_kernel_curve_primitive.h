@@ -1,6 +1,6 @@
 #pragma once
 
-#include "curve_ribbon_component.h"
+#include "../render/world/geometry/curve_ribbon_component.h"
 #include "path_tracer_internal.h"
 
 #include <memory>

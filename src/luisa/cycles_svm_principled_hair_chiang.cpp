@@ -6,7 +6,7 @@
 
 #include "cycles_svm_internal.h"
 #include "cycles_svm_principled_hair_math.h"
-#include "surface_fresnel.h"
+#include "../render/surfaces/surface_fresnel.h"
 
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_sample_mapping.h>

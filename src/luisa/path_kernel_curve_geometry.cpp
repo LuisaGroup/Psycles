@@ -1,6 +1,6 @@
 #include "path_kernel_curve_geometry.h"
 
-#include "curve_intersection.h"
+#include "../render/world/geometry/curve_intersection.h"
 
 #include <cmath>
 #include <utility>

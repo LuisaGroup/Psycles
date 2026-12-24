@@ -1,4 +1,4 @@
-#include "curve_ribbon_component.h"
+#include "../src/render/world/geometry/curve_ribbon_component.h"
 
 #include <array>
 #include <cmath>

@@ -1,4 +1,4 @@
-#include "cycles_triangle_surface_component.h"
+#include "../src/render/world/geometry/triangle_surface_component.h"
 
 #include <array>
 #include <cmath>
