@@ -2,6 +2,7 @@
 
 #include "../path_kernel_builder.h"
 #include "../path_kernel_caustics_manifold.h"
+#include "../path_kernel_coro_transitions.h"
 #include "../path_kernel_direct_light_task.h"
 #include "path_kernel_film.h"
 
@@ -15,16 +16,6 @@
 #include <utility>
 
 namespace psycles::luisa_backend::detail {
-
-// Host-dispatch suspension helper: emits `$suspend(...)` when recording a
-// coroutine scheduler (`is_coro == true`), and compiles to a host no-op when
-// recording an unsplit megakernel loop (`is_coro == false`).
-template <typename... Args>
-inline void maybe_suspend(bool is_coro, Args &&...args) noexcept {
-  if (is_coro) {
-    $suspend(std::forward<Args>(args)...);
-  }
-}
 
 // Host-polymorphic film sink abstraction selected at AST-recording time.
 // Serial megakernel uses LocalRegisterFilmAccumulator (thread-local registers,

@@ -5,9 +5,9 @@
 #include "../path_kernel_coro_transitions.h"
 #include "../path_kernel_direct_light_task.h"
 #include "../path_kernel_direct_light_trace.h"
-#include "../film/path_kernel_film_accumulator.h"
 #include "../path_kernel_transitions.h"
 #include "../path_tracer_cycles_svm_surface.h"
+#include "../transport/primary_closest.h"
 
 #include <psycles/sampling/light_distribution.h>
 
@@ -124,11 +124,8 @@ public:
           .random_state = nullptr,
           .hit = Var<luisa::compute::CommittedHit>{},
           .subsurface_exit = false};
-      maybe_suspend(is_coro, path_transition::intersect_closest);
-      const auto next = bounce_setup->emit(sample, path_step);
-      bounce.hit = next.hit;
-      bounce.subsurface_exit = next.subsurface_exit;
-      auto event = closest_event->emit(bounce, UInt{surface_ray::invalid_primitive});
+      auto event = emit_primary_closest(
+          bounce, *bounce_setup, *closest_event, cut_policy);
 
       const auto emit_surface_or_bg = [&]() noexcept {
         $if(!event.terminated & event.background) {

@@ -4,11 +4,22 @@
 #include "path_kernel_transitions.h"
 
 #include <functional>
+#include <utility>
 
 #include <luisa/dsl/coro_func.h>
 #include <luisa/dsl/sugar.h>
 
 namespace psycles::luisa_backend::detail {
+
+// Host-dispatch suspension helper: emits `$suspend(...)` when recording a
+// coroutine scheduler (`is_coro == true`), and compiles to a host no-op when
+// recording an unsplit megakernel loop (`is_coro == false`).
+template <typename... Args>
+inline void maybe_suspend(bool is_coro, Args &&...args) noexcept {
+  if (is_coro) {
+    $suspend(std::forward<Args>(args)...);
+  }
+}
 
 inline void suspend_before_closest_intersection(
     PathCoroutineCutPolicy policy, bool has_subsurface,

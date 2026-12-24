@@ -2,10 +2,10 @@
 
 #include "../path_kernel_builder.h"
 #include "../path_kernel_coro_transitions.h"
-#include "../film/path_kernel_film_accumulator.h"
 #include "../path_kernel_scene_traversal.h"
 #include "../path_kernel_transitions.h"
 #include "../path_tracer_cycles_svm_surface.h"
+#include "../transport/primary_closest.h"
 
 #include <psycles/luisa/cycles_sample_mapping.h>
 #include <psycles/luisa/cycles_sampler.h>
@@ -113,12 +113,8 @@ public:
           .random_state = nullptr,
           .hit = Var<luisa::compute::CommittedHit>{},
           .subsurface_exit = false};
-      maybe_suspend(is_coro, path_transition::intersect_closest);
-      const auto next = bounce_setup->emit(sample, path_step);
-      bounce.hit = next.hit;
-      bounce.subsurface_exit = next.subsurface_exit;
-      const auto event =
-          closest_event->emit(bounce, UInt{surface_ray::invalid_primitive});
+      const auto event = emit_primary_closest(
+          bounce, *bounce_setup, *closest_event, cut_policy);
 
       if (surface_geometry && surface_shading) {
         $if(!event.terminated & event.surface) {
