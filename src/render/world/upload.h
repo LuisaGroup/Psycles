@@ -114,18 +114,13 @@ struct IntersectableLightsAndGuide {
     std::uint32_t light_distribution_cdf_guide_bins{0u};
 };
 
-// OPT-12: scenes with strictly more intersectable analytic lights than this
-// threshold build and traverse the compact light BVH. Cached from
-// PSYCLES_INTERSECTABLE_LIGHT_BVH_THRESHOLD (default 16u; a large value such
-// as 999999 disables the BVH as an A/B kill switch).
-[[nodiscard]] std::uint32_t intersectable_light_bvh_threshold() noexcept;
-
 [[nodiscard]] IntersectableLightsAndGuide
 build_intersectable_lights_and_guide(
     std::uint32_t light_count,
     std::uint32_t light_distribution_count,
     std::span<const LightGpu> lights,
-    std::span<const LightDistributionGpu> light_distribution);
+    std::span<const LightDistributionGpu> light_distribution,
+    std::uint32_t bvh_threshold);
 
 [[nodiscard]] bool update_scene_lights_in_place(
     const std::shared_ptr<SceneData> &scene,

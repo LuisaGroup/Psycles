@@ -743,32 +743,13 @@ class IntersectableLightBvhBuilder {
 
 }// namespace
 
-std::uint32_t intersectable_light_bvh_threshold() noexcept {
-    static const std::uint32_t threshold = []() noexcept -> std::uint32_t {
-        const auto *text =
-            std::getenv("PSYCLES_INTERSECTABLE_LIGHT_BVH_THRESHOLD");
-        if (text == nullptr || *text == '\0') { return 16u; }
-        const auto *end = text + std::strlen(text);
-        std::uint64_t value{};
-        const auto result = std::from_chars(text, end, value);
-        if (result.ec != std::errc{} || result.ptr != end ||
-            value > std::numeric_limits<std::uint32_t>::max()) {
-            LUISA_WARNING(
-                "Invalid PSYCLES_INTERSECTABLE_LIGHT_BVH_THRESHOLD='{}', using 16.",
-                text);
-            return 16u;
-        }
-        return static_cast<std::uint32_t>(value);
-    }();
-    return threshold;
-}
-
 IntersectableLightsAndGuide
 build_intersectable_lights_and_guide(
     std::uint32_t light_count,
     std::uint32_t light_distribution_count,
     std::span<const LightGpu> lights,
-    std::span<const LightDistributionGpu> light_distribution) {
+    std::span<const LightDistributionGpu> light_distribution,
+    std::uint32_t bvh_threshold) {
     IntersectableLightsAndGuide out;
     const std::size_t regular_light_count = std::min<std::size_t>(
         light_count, lights.size());
@@ -930,8 +911,7 @@ build_intersectable_lights_and_guide(
     }
     out.intersectable_light_count =
         static_cast<std::uint32_t>(out.intersectable_light_indices.size());
-    if (out.intersectable_light_count >
-            intersectable_light_bvh_threshold() &&
+    if (out.intersectable_light_count > bvh_threshold &&
         out.intersectable_light_count >
             IntersectableLightBvhBuilder::max_leaf_size &&
         out.intersectable_light_count <= 0x0FFFFFFFu &&
@@ -1051,7 +1031,8 @@ bool update_scene_lights_in_place(const std::shared_ptr<SceneData> &scene,
         input.light_distribution_count,
         std::span<const LightGpu>{input.lights.data(), input.lights.size()},
         std::span<const LightDistributionGpu>{
-            input.light_distribution.data(), input.light_distribution.size()});
+            input.light_distribution.data(), input.light_distribution.size()},
+        scene->tuning.recording.intersectable_light_bvh_threshold);
 
     scene->intersectable_light_count = guide.intersectable_light_count;
     scene->intersectable_light_type_mask = guide.intersectable_light_type_mask;
@@ -1216,7 +1197,8 @@ SceneTableUploadComponent::upload(const std::shared_ptr<SceneData> &scene,
         scene->light_distribution_count,
         std::span<const LightGpu>{input.lights.data(), input.lights.size()},
         std::span<const LightDistributionGpu>{
-            input.light_distribution.data(), input.light_distribution.size()});
+            input.light_distribution.data(), input.light_distribution.size()},
+        scene->tuning.recording.intersectable_light_bvh_threshold);
     scene->intersectable_light_count = light_guide.intersectable_light_count;
     scene->intersectable_light_type_mask =
         light_guide.intersectable_light_type_mask;

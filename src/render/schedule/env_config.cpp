@@ -5,6 +5,8 @@
 #include <psycles/render/schedule/engine_config.h>
 #include <psycles/platform/cost_model.h>
 
+#include <luisa/core/logging.h>
+
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>
@@ -648,6 +650,13 @@ void apply_ooc_accel_env(EngineConfig &config) noexcept {
 } // namespace
 
 void apply_recording_env_overrides(RecordingOptions &options) noexcept {
+  constexpr auto threshold = "PSYCLES_INTERSECTABLE_LIGHT_BVH_THRESHOLD";
+  if (const auto value = parse_env_uint<std::uint32_t>(threshold)) {
+    options.intersectable_light_bvh_threshold = *value;
+  } else if (const auto *raw = std::getenv(threshold); raw && *raw) {
+    LUISA_WARNING("Invalid {}='{}', keeping {}.", threshold, raw,
+                  options.intersectable_light_bvh_threshold);
+  }
   read_ssa_limit("PSYCLES_CLOSURE_POOL_SSA_MAX_SLOTS", options.closure_ssa_slots);
   read_ssa_limit("PSYCLES_CLOSURE_POOL_SSA_MAX_COMPACT_SLOTS", options.compact_closure_ssa_slots);
   read_ssa_limit("PSYCLES_VOLUME_STACK_SSA_MAX_ENTRIES", options.volume_stack_ssa_entries);

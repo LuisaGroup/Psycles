@@ -16,6 +16,10 @@ struct RecordingOptions {
   std::uint32_t volume_stack_ssa_entries{2u};
   bool optional_light_passes{false};
 
+  // Above this light count the upload may build a BVH. The recorder uses
+  // the actual uploaded layout, including any fallback to a linear scan.
+  std::uint32_t intersectable_light_bvh_threshold{16u};
+
   // 0 uses direct atomics, 1 reduces a whole warp at one pixel, 2 also
   // combines adjacent matching lanes. An unset value follows pixel order.
   std::optional<std::uint32_t> film_warp_aggregation;

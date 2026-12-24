@@ -11,13 +11,13 @@
 namespace psycles::render::detail {
 
 class CacheQueueTrace {
+  bool _enabled{std::getenv("PSYCLES_OOC_QUEUE_TRACE") != nullptr};
   std::uint64_t _batches{0u};
 
 public:
   bool dispatch(std::string_view cache,
                 const luisa::compute::coro::WavefrontCoroExtensionDispatchContext &ctx) {
-    static const bool enabled = std::getenv("PSYCLES_OOC_QUEUE_TRACE") != nullptr;
-    if (!enabled) { return false; }
+    if (!_enabled) { return false; }
     ++_batches;
     if (_batches > 8u && !std::has_single_bit(_batches)) { return false; }
     const auto &boundary = *ctx.stage.boundary;

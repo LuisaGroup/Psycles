@@ -279,8 +279,17 @@ bool run(const char *program, const char *backend) {
     light.visibility_mask = psycles::scene::all_ray_visibility;
     bvh_lights.push_back(light);
   }
-  const auto guide = build_intersectable_lights_and_guide(
-      bvh_light_count, 0u, std::span<const LightGpu>{bvh_lights}, {});
+  const auto build_guide = [&](std::uint32_t threshold) {
+    return build_intersectable_lights_and_guide(
+        bvh_light_count, 0u, std::span<const LightGpu>{bvh_lights}, {}, threshold);
+  };
+  const auto linear = build_guide(bvh_light_count);
+  if (linear.intersectable_light_count != bvh_light_count ||
+      linear.intersectable_light_bvh_node_count || linear.intersectable_light_bvh_max_depth) {
+    std::cerr << "The light count must strictly exceed the BVH threshold\n";
+    return false;
+  }
+  const auto guide = build_guide(bvh_light_count - 1u);
   if (guide.intersectable_light_count != bvh_light_count ||
       guide.intersectable_light_bvh_node_count == 0u) {
     std::cerr << "OPT-12 Light BVH failed to build for " << bvh_light_count

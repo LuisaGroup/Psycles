@@ -5,7 +5,6 @@
 #include "../../../shaders/context/shader_identity.h"
 #include "../surface/curve_primitive.h"
 #include "../surface/triangle_primitive.h"
-#include "../../../world/upload.h"
 
 #include <psycles/render/lights/analytic_light_intersection.h>
 #include <psycles/render/surfaces/surface_ray.h>
@@ -120,8 +119,6 @@ class ClosestEventStageImpl final
             // (intersectable_light_bvh_node_count == 0) keep the linear
             // bounding-sphere loop unchanged.
             const bool use_light_bvh =
-                scene->intersectable_light_count >
-                    intersectable_light_bvh_threshold() &&
                 scene->intersectable_light_bvh_node_count > 0u &&
                 scene->intersectable_light_bvh_max_depth > 0u &&
                 static_cast<bool>(

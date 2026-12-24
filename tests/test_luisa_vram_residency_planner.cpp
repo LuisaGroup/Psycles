@@ -496,6 +496,8 @@ void test_vt_budget_overrides() {
     SavedVariable volume{"PSYCLES_VOLUME_STACK_SSA_MAX_ENTRIES"};
     SavedVariable storage{"PSYCLES_OPTIONAL_LIGHT_PASSES"};
     SavedVariable warp{"PSYCLES_FILM_ATOMIC_WARP_AGG"};
+    SavedVariable lights{"PSYCLES_INTERSECTABLE_LIGHT_BVH_THRESHOLD"};
+    lights.set("0");
     full.set("0");
     compact.set("99999999999999999999999");
     volume.set("3");
@@ -506,7 +508,9 @@ void test_vt_budget_overrides() {
     const auto &one = first.tuning.recording;
     require(one.closure_ssa_slots == 0u && one.compact_closure_ssa_slots == 4u &&
                 one.volume_stack_ssa_entries == 3u && one.optional_light_passes &&
-                one.film_warp_aggregation == 2u, "Recording overrides lost");
+                one.film_warp_aggregation == 2u && one.intersectable_light_bvh_threshold == 0u,
+            "Recording overrides lost");
+    lights.set("4294967296");
     full.set("-1");
     compact.set("3x");
     volume.set("5");
@@ -517,7 +521,9 @@ void test_vt_budget_overrides() {
     require(second.closure_ssa_slots == 1u && second.compact_closure_ssa_slots == 2u &&
                 second.volume_stack_ssa_entries == 4u && !second.optional_light_passes &&
                 !second.film_warp_aggregation && one.optional_light_passes &&
-                one.film_warp_aggregation == 2u, "Invalid or cross-session recording overrides");
+                one.film_warp_aggregation == 2u && one.intersectable_light_bvh_threshold == 0u &&
+                second.intersectable_light_bvh_threshold == 16u,
+            "Invalid or cross-session recording overrides");
   }
   SavedVariable mb{"PSYCLES_VIRTUAL_TEXTURE_CACHE_MB"};
   SavedVariable alias{"PSYCLES_VT_CACHE_MB"};

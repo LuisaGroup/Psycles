@@ -218,11 +218,8 @@ PlannerBudgetTelemetry query_planner_budget_telemetry(
 
 void trace_vram(const luisa::compute::Device &device, std::string_view phase,
                 luisa::compute::Stream *stream) {
-  static const bool enabled = []() noexcept {
-    const char *v = std::getenv("PSYCLES_VRAM_TRACE");
-    return v != nullptr && std::string_view{v} == "1";
-  }();
-  if (!enabled) {
+  const auto *trace = std::getenv("PSYCLES_VRAM_TRACE");
+  if (!trace || std::string_view{trace} != "1") {
     return;
   }
   if (stream != nullptr) {
