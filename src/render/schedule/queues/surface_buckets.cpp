@@ -320,7 +320,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
       scene, PathCyclesSvmShaderDomain::surface_only);
 
   const auto mode = configured_bucket_mode(scene);
-  const auto execution = execution_policy(scene.device);
+  const auto execution = platform::execution_policy(scene.device);
   std::size_t domain_active_nonempty = 0u;
   std::size_t domain_unique_jit_weight = 0u;
   const auto host_words = std::span<const std::uint32_t>{compilation.table.words};

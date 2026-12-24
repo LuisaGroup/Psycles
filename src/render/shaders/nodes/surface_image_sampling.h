@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/platform/dsl_types.h>
+#include <psycles/render/dsl/types.h>
 
 namespace psycles::render::detail {
 

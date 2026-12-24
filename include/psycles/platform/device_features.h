@@ -24,7 +24,7 @@ namespace luisa::compute {
 class CommandList;
 } // namespace luisa::compute
 
-namespace psycles::render {
+namespace psycles::platform {
 
 // Tri-state user tuning override for A/B experiments. `Auto` enables a feature
 // whenever the runtime capability probe reports it; `Off` keeps the portable
@@ -59,7 +59,7 @@ struct DeviceFeatureOverrides {
 // unit-tested without hardware.
 struct DeviceFeatureProbeInputs {
   luisa::optional<luisa::compute::CudaCapabilities> cuda_caps;
-  detail::ExecutionPolicy execution_policy{};
+  ExecutionPolicy execution_policy{};
   std::uint32_t warp_size{1u};
   bool has_pdl_ext:1{false};
   bool pdl_supported:1{false};
@@ -230,4 +230,4 @@ struct CounterWriteSlot {
     std::size_t byte_offset,
     std::uint32_t value) noexcept;
 
-} // namespace psycles::render
+} // namespace psycles::platform

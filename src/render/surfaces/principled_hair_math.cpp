@@ -13,7 +13,7 @@ using namespace luisa::compute;
 
 namespace {
 
-using native_vector_math::square;
+using platform::vector_math::square;
 
 } // namespace
 

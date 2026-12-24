@@ -15,7 +15,7 @@ namespace {
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
 
-using native_vector_math::average;
+using platform::vector_math::average;
 
 [[nodiscard]] Float linear_rgb_to_gray(const KernelGlobals &kernel_globals,
                                        Expr<luisa::float3> value) noexcept {
@@ -131,7 +131,7 @@ void node_convert(Cursor &cursor, Stack &stack,
   const auto from_offset = cursor.byte(packed_offsets, 0u);
   const auto to_offset = cursor.byte(packed_offsets, 1u);
 
-  if (const auto ct = try_const_uint(convert_type)) {
+  if (const auto ct = platform::try_const_uint(convert_type)) {
     emit_convert_case(*ct, stack, kernel_globals, from_offset, to_offset,
                       use_derivatives);
     return;

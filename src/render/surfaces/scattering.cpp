@@ -70,7 +70,7 @@ void setup_diffusion_exit(ShaderData &sd,const KernelGlobals &kg,Expr<unsigned> 
         const UInt offset=cycles45_tables::total_size+table-1u;
         const Float eta=kg.cycles_bsdf_data(offset+unsigned(beam::ior));
         const Float norm=kg.cycles_bsdf_data(offset+unsigned(beam::exit_normalization));
-        const auto t=cycles_sample_mapping::make_orthonormals(normal).tangent;
+        const auto t=platform::sampling::make_orthonormals(normal).tangent;
         pool.set_type(a.index,tag::type_scattering_fresnel_exit);
         pool.set_normal(a.index,normal);
         pool.set_scattering(a.index,{t,1.f,1.f,eta,0.f,make_float3(1.f),make_float3(0.f),

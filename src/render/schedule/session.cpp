@@ -452,8 +452,8 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
                          _settings.sample_limit->mode == FilmMode::consistent
                              ? _sample_combined : _combined;
   const bool want_dstorage_download =
-      (_options.tuning.film_download_dstorage == DStoragePathMode::Auto ||
-       _scene->tuning.film_download_dstorage == DStoragePathMode::Auto) &&
+      (_options.tuning.film_download_dstorage == platform::DStoragePathMode::Auto ||
+       _scene->tuning.film_download_dstorage == platform::DStoragePathMode::Auto) &&
       _scene->dstorage_runtime && _scene->dstorage_runtime->can_download();
   if (!want_dstorage_download) {
     // OPT-19: on the non-DStorage path, batch each chunk's resolve and
@@ -743,7 +743,7 @@ bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
               ? (half_floats / channels)
               : 0u;
       if (ring_chunk_pixels > 0u) {
-        DStorageDownloadRing ring{*_scene->dstorage_runtime,
+        platform::DStorageDownloadRing ring{*_scene->dstorage_runtime,
                                   ring_chunk_pixels * channels * sizeof(float)};
         if (ring.ready()) {
           bool ok = true;
@@ -886,7 +886,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
   }
   const bool tl_active =
       _scene && _scene->device &&
-      (execution_policy(_scene->device).properties.timeline_active);
+      (platform::execution_policy(_scene->device).properties.timeline_active);
   const auto integration_begin = std::chrono::steady_clock::now();
   if (tl_active) {
     static_cast<void>(
@@ -1106,7 +1106,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
                                   mode == FilmMode::hue ? "film_sensor_hue" :
                                                         "film_sensor_response");
       _sample_response.emplace(_scene->device.compile(
-          kernel, make_cost_model_option(_scene->device, "film_sensor_response")));
+          kernel, platform::make_cost_model_option(_scene->device, "film_sensor_response")));
       _sample_response_mode = mode;
     }
     const auto sensor_row = [&](Vec3f row) {
@@ -1153,7 +1153,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
   while (!pending.empty()) {
     if (can_replay_geometry && _scene && _scene->ooc_accel_cache &&
         _scene->ooc_accel_cache->has_ooc_geometries() &&
-        !execution_policy(_scene->device).is_cpu()) {
+        !platform::execution_policy(_scene->device).is_cpu()) {
       const auto &ooc_stats = _scene->ooc_accel_cache->stats();
       const auto telemetry = query_planner_budget_telemetry(
           _scene->device, _scene->ooc_accel_cache->peak_os_budget_bytes(),

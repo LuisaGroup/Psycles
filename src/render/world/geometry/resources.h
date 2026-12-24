@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../types.h"
-#include "../../../platform/dsl.h"
+#include "../../dsl/bindings.h"
 
 #include <cstdint>
 #include <optional>

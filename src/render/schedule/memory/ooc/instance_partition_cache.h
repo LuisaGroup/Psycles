@@ -142,7 +142,7 @@ struct PartitionInverseTransform {
   UInt a = core::lookup3::seed(1u);
   UInt b = a;
   UInt c = a + global_part_id;
-  lookup3::operations.finalize(a, b, c);
+  platform::lookup3::operations.finalize(a, b, c);
   return c.cast<float>() * (1.0f / 4294967296.0f);
 }
 

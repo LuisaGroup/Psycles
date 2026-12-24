@@ -5,12 +5,15 @@
 #pragma once
 
 #include <psycles/core/lookup3.h>
-#include <psycles/platform/dsl_types.h>
+#include <luisa/dsl/syntax.h>
 
 #include <array>
 #include <cstdint>
 
-namespace psycles::render::lookup3 {
+namespace psycles::platform::lookup3 {
+
+using luisa::compute::Float;
+using luisa::compute::UInt;
 
 inline constexpr auto operations = core::lookup3::Operations{
     [](UInt &a, const UInt &b) { a += b; },
@@ -32,4 +35,4 @@ template<typename... Values>
            (1.0f / static_cast<float>(0xffffffffu));
 }
 
-} // namespace psycles::render::lookup3
+} // namespace psycles::platform::lookup3

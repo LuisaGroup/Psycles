@@ -129,7 +129,7 @@ inline void restir_xor_pair_pixel(
     UInt skip_prim0,
     UInt skip_inst1,
     UInt skip_prim1) noexcept {
-  if (!scene->curve_geometries.empty() || execution_policy(scene->device).is_scalar_cpu()) {
+  if (!scene->curve_geometries.empty() || platform::execution_policy(scene->device).is_scalar_cpu()) {
     return bidir::segment_visible(scene, ray, skip_inst0, skip_prim0, skip_inst1, skip_prim1);
   }
   // Both endpoints have already been offset for hardware intersection.

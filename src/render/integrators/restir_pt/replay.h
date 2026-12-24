@@ -207,7 +207,7 @@ inline void restir_compile_shift_kernels(
         }
         $else {
           // Pure Lambertian rough partition: ZERO SVM, ZERO global atomics, direct hardware RT!
-          const UInt py = psycles::render::detail::fast_div_u32(pix, w_mul, w_shift);
+          const UInt py = psycles::platform::fast_div_u32(pix, w_mul, w_shift);
           const UInt px = pix - py * w;
           const Float4 ng_d_dst = prim_ng_depth.read(pix);
           const Float3 y_p = prim_p_flags.read(pix).xyz();

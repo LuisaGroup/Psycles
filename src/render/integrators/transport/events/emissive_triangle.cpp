@@ -14,7 +14,7 @@ namespace {
 [[nodiscard]] Float3 normalize_or(
     Float3 value,
     Float3 fallback) noexcept {
-    return native_vector_math::normalize_above_or(
+    return platform::vector_math::normalize_above_or(
         value, fallback, 1.0e-20f);
 }
 
@@ -81,7 +81,7 @@ class PathEmissiveTriangleComponent final
     _geometry(
         const std::shared_ptr<LuisaSceneData> &scene,
         UInt emitter_index) const noexcept {
-        maybe_prefetch_l2(scene->emissive_triangle_buffer, emitter_index);
+        platform::maybe_prefetch_l2(scene->emissive_triangle_buffer, emitter_index);
         Var<EmissiveTriangleGpu> emitter =
             scene->emissive_triangle_buffer
                 ->read(emitter_index);
@@ -175,9 +175,9 @@ class PathEmissiveTriangleComponent final
         UInt emitter_index,
         Float3 reference,
         Float2 random) const noexcept override {
-        maybe_prefetch_l2(scene->emissive_triangle_buffer, emitter_index);
+        platform::maybe_prefetch_l2(scene->emissive_triangle_buffer, emitter_index);
         if (scene->emissive_triangle_geometry_buffer.has_value()) {
-          maybe_prefetch_l2(*scene->emissive_triangle_geometry_buffer,
+          platform::maybe_prefetch_l2(*scene->emissive_triangle_geometry_buffer,
               emitter_index);
             const auto geom =
                 (*scene->emissive_triangle_geometry_buffer)->read(emitter_index);
@@ -264,9 +264,9 @@ class PathEmissiveTriangleComponent final
         const bool warp_uniform_branch =
             static_cast<bool>(scene->device) &&
             scene->device.compute_warp_size() > 1u;
-        maybe_prefetch_l2(scene->emissive_triangle_buffer, emitter_index);
+        platform::maybe_prefetch_l2(scene->emissive_triangle_buffer, emitter_index);
         if (scene->emissive_triangle_geometry_buffer.has_value()) {
-          maybe_prefetch_l2(*scene->emissive_triangle_geometry_buffer,
+          platform::maybe_prefetch_l2(*scene->emissive_triangle_geometry_buffer,
               emitter_index);
             const auto geom =
                 (*scene->emissive_triangle_geometry_buffer)->read(emitter_index);

@@ -94,7 +94,7 @@ class ClosestEventStageImpl final
             scene->intersectable_light_count > 0u) {
             const bool outline_lights =
                 static_cast<bool>(scene->device) &&
-                execution_policy(scene->device).is_wide_cpu();
+                platform::execution_policy(scene->device).is_wide_cpu();
             const Float3 ray_origin = ray->origin();
             const Float3 ray_direction = ray->direction();
             const Float ray_t_min = ray->t_min();

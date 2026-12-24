@@ -28,7 +28,7 @@ HOST = {
 DEVICE_COMPILER = ("compiler/direct/", "compiler/lowering/",
                    "compiler/osl/device/", "compiler/svm/device/")
 RENDER_OWNERS = {
-    "integrators", "lenses", "lights", "samplers",
+    "dsl", "integrators", "lenses", "lights", "samplers",
     "schedule", "sensors", "shaders", "spectra", "surfaces",
     "volumes", "world",
 }

@@ -21,7 +21,7 @@ namespace {
 inline constexpr float inverse_pi = 0.31830988618379067154f;
 inline constexpr float minimum_radius = 1.0e-8f;
 
-using native_vector_math::average;
+using platform::vector_math::average;
 
 [[nodiscard]] Float dipole_rd(Expr<float> alpha_prime,
                               Expr<float> fourthird_a) noexcept {

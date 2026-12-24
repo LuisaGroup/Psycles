@@ -599,20 +599,20 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
             auto *dstorage = data->dstorage_runtime.get();
             const auto ds_mode = data->tuning.scene_upload_dstorage;
             const auto ds_min = data->tuning.scene_upload_dstorage_min_bytes;
-            upload_buffer_span_maybe_dstorage(
+            platform::upload_buffer_span_maybe_dstorage(
                 dstorage, *state.stream, resource.positions,
                 luisa::span{upload.positions}, ds_mode, ds_min);
-            upload_buffer_span_maybe_dstorage(
+            platform::upload_buffer_span_maybe_dstorage(
                 dstorage, *state.stream, resource.triangles,
                 luisa::span{upload.triangles}, ds_mode, ds_min);
-            upload_buffer_span_maybe_dstorage(
+            platform::upload_buffer_span_maybe_dstorage(
                 dstorage, *state.stream, resource.triangle_material_slots,
                 luisa::span{upload.triangle_material_slots}, ds_mode, ds_min);
-            upload_buffer_span_maybe_dstorage(
+            platform::upload_buffer_span_maybe_dstorage(
                 dstorage, *state.stream, resource.triangle_smooth,
                 luisa::span{upload.triangle_smooth}, ds_mode, ds_min);
             if (resource.cycles_intersection_positions) {
-                upload_buffer_span_maybe_dstorage(
+                platform::upload_buffer_span_maybe_dstorage(
                     dstorage, *state.stream,
                     *resource.cycles_intersection_positions,
                     luisa::span{upload.cycles_intersection_positions},

@@ -20,7 +20,7 @@ struct SvmCompilationPolicy {
 [[nodiscard]] inline SvmCompilationPolicy svm_compilation_policy(
     const luisa::compute::Device &device, std::size_t wide_groups = 2u,
     std::size_t wide_weight = 180u) noexcept {
-  const auto execution = execution_policy(device);
+  const auto execution = platform::execution_policy(device);
   const bool wide = execution.is_wide_cpu();
   return {
       // Apply the translator's group and instruction budgets even when

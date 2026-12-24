@@ -591,7 +591,7 @@ void VtGpuBcCompressor::ensure_bc1_shader_locked() {
             encode_bc1_rgb_dsl(sh_rgba, tid, kBcLdrHeavyBlockSize);
         out_blocks.write(gid * 8u, make_uint2(blk.x, blk.y));
       },
-      make_cost_model_option(_device, "vt_gpu_bc1"));
+      platform::make_cost_model_option(_device, "vt_gpu_bc1"));
   _has_bc1_shader = true;
 }
 
@@ -619,7 +619,7 @@ void VtGpuBcCompressor::ensure_bc3_shader_locked() {
             gid * 16u,
             make_uint4(a_blk.x, a_blk.y, rgb_blk.x, rgb_blk.y));
       },
-      make_cost_model_option(_device, "vt_gpu_bc3"));
+      platform::make_cost_model_option(_device, "vt_gpu_bc3"));
   _has_bc3_shader = true;
 }
 
@@ -643,7 +643,7 @@ void VtGpuBcCompressor::ensure_bc4_shader_locked() {
             encode_bc4_channel_dsl(sh_rgba, tid, kBc4BlockSize, 0u);
         out_blocks.write(gid * 8u, make_uint2(blk.x, blk.y));
       },
-      make_cost_model_option(_device, "vt_gpu_bc4"));
+      platform::make_cost_model_option(_device, "vt_gpu_bc4"));
   _has_bc4_shader = true;
 }
 
@@ -673,7 +673,7 @@ void VtGpuBcCompressor::ensure_bc5_shader_locked() {
             gid * 16u,
             make_uint4(blk0.x, blk0.y, blk1.x, blk1.y));
       },
-      make_cost_model_option(_device, "vt_gpu_bc5"));
+      platform::make_cost_model_option(_device, "vt_gpu_bc5"));
   _has_bc5_shader = true;
 }
 

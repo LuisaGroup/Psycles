@@ -25,7 +25,7 @@ using namespace bidir;
 using bdpt::BdptWalkStateGpu;
 
 [[nodiscard]] bdpt::Execution select_execution(Device &device, LuisaPathScheduler schedule) {
-  if (execution_policy(device).is_scalar_cpu()) { return bdpt::Execution::scalar; }
+  if (platform::execution_policy(device).is_scalar_cpu()) { return bdpt::Execution::scalar; }
   return scheduler::uses_staged_subpath(schedule)
              ? bdpt::Execution::staged : bdpt::Execution::queued;
 }

@@ -35,25 +35,25 @@ struct Result {
 };
 
 [[nodiscard]] inline Float hash_float2(Float2 value) noexcept {
-    return lookup3::uint_to_float_inclusive(lookup3::hash(
+    return platform::lookup3::uint_to_float_inclusive(platform::lookup3::hash(
         as<luisa::uint>(value.x),
         as<luisa::uint>(value.y)));
 }
 
 [[nodiscard]] inline Float hash_float(Float value) noexcept {
-    return lookup3::uint_to_float_inclusive(
-        lookup3::hash(as<luisa::uint>(value)));
+    return platform::lookup3::uint_to_float_inclusive(
+        platform::lookup3::hash(as<luisa::uint>(value)));
 }
 
 [[nodiscard]] inline Float hash_float3(Float3 value) noexcept {
-    return lookup3::uint_to_float_inclusive(lookup3::hash(
+    return platform::lookup3::uint_to_float_inclusive(platform::lookup3::hash(
         as<luisa::uint>(value.x),
         as<luisa::uint>(value.y),
         as<luisa::uint>(value.z)));
 }
 
 [[nodiscard]] inline Float hash_float4(Float4 value) noexcept {
-    return lookup3::uint_to_float_inclusive(lookup3::hash(
+    return platform::lookup3::uint_to_float_inclusive(platform::lookup3::hash(
         as<luisa::uint>(value.x),
         as<luisa::uint>(value.y),
         as<luisa::uint>(value.z),
@@ -142,8 +142,8 @@ struct Result {
 
 [[nodiscard]] inline Float random_offset(Float seed) noexcept {
     return 100.0f +
-           lookup3::uint_to_float_inclusive(
-               lookup3::hash(as<luisa::uint>(seed))) *
+           platform::lookup3::uint_to_float_inclusive(
+               platform::lookup3::hash(as<luisa::uint>(seed))) *
                100.0f;
 }
 
@@ -274,9 +274,9 @@ struct Result {
     auto fx = p - floored;
     auto u = fade(fx);
     return lerp(
-        gradient1(lookup3::hash(cast<luisa::uint>(x)), fx),
+        gradient1(platform::lookup3::hash(cast<luisa::uint>(x)), fx),
         gradient1(
-            lookup3::hash(cast<luisa::uint>(x + 1)),
+            platform::lookup3::hash(cast<luisa::uint>(x + 1)),
             fx - 1.0f),
         u);
 }
@@ -295,11 +295,11 @@ struct Result {
     auto y0 = cast<luisa::uint>(y);
     auto y1 = cast<luisa::uint>(y + 1);
     return bilinear(
-        gradient2(lookup3::hash(x0, y0), fx, fy),
-        gradient2(lookup3::hash(x1, y0), fx - 1.0f, fy),
-        gradient2(lookup3::hash(x0, y1), fx, fy - 1.0f),
+        gradient2(platform::lookup3::hash(x0, y0), fx, fy),
+        gradient2(platform::lookup3::hash(x1, y0), fx - 1.0f, fy),
+        gradient2(platform::lookup3::hash(x0, y1), fx, fy - 1.0f),
         gradient2(
-            lookup3::hash(x1, y1),
+            platform::lookup3::hash(x1, y1),
             fx - 1.0f,
             fy - 1.0f),
         u,
@@ -326,39 +326,39 @@ struct Result {
     auto z0 = cast<luisa::uint>(z);
     auto z1 = cast<luisa::uint>(z + 1);
     return trilinear(
-        gradient3(lookup3::hash(x0, y0, z0), fx, fy, fz),
+        gradient3(platform::lookup3::hash(x0, y0, z0), fx, fy, fz),
         gradient3(
-            lookup3::hash(x1, y0, z0),
+            platform::lookup3::hash(x1, y0, z0),
             fx - 1.0f,
             fy,
             fz),
         gradient3(
-            lookup3::hash(x0, y1, z0),
+            platform::lookup3::hash(x0, y1, z0),
             fx,
             fy - 1.0f,
             fz),
         gradient3(
-            lookup3::hash(x1, y1, z0),
+            platform::lookup3::hash(x1, y1, z0),
             fx - 1.0f,
             fy - 1.0f,
             fz),
         gradient3(
-            lookup3::hash(x0, y0, z1),
+            platform::lookup3::hash(x0, y0, z1),
             fx,
             fy,
             fz - 1.0f),
         gradient3(
-            lookup3::hash(x1, y0, z1),
+            platform::lookup3::hash(x1, y0, z1),
             fx - 1.0f,
             fy,
             fz - 1.0f),
         gradient3(
-            lookup3::hash(x0, y1, z1),
+            platform::lookup3::hash(x0, y1, z1),
             fx,
             fy - 1.0f,
             fz - 1.0f),
         gradient3(
-            lookup3::hash(x1, y1, z1),
+            platform::lookup3::hash(x1, y1, z1),
             fx - 1.0f,
             fy - 1.0f,
             fz - 1.0f),
@@ -401,7 +401,7 @@ struct Result {
                       Float dz,
                       Float dw) noexcept {
         return gradient4(
-            lookup3::hash(sx, sy, sz, sw),
+            platform::lookup3::hash(sx, sy, sz, sw),
             dx,
             dy,
             dz,

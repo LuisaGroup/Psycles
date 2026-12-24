@@ -502,9 +502,9 @@ build_background_sampling_distribution(
             data->device.create_buffer<luisa::float2>(
                 static_cast<std::size_t>(height) + 1u);
 
-        const cycles_fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
+        const platform::fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
             data->tuning.native_sfu_fast_math};
-        const ScopedDeviceFeaturesGuard device_features_guard{
+        const platform::ScopedDeviceFeaturesGuard device_features_guard{
             data->device_features};
         auto evaluate_importance =
             make_background_importance_kernel(data, width, height);
@@ -584,15 +584,15 @@ build_background_sampling_distribution(
 #endif
         auto importance_shader = data->device.compile(
             evaluate_importance,
-            make_cost_model_option(
+            platform::make_cost_model_option(
                 data->device, "environment_importance_eval"));
         auto conditional_shader = data->device.compile(
             build_conditional_cdf,
-            make_cost_model_option(
+            platform::make_cost_model_option(
                 data->device, "environment_conditional_cdf"));
         auto marginal_shader = data->device.compile(
             build_marginal_cdf,
-            make_cost_model_option(
+            platform::make_cost_model_option(
                 data->device, "environment_marginal_cdf"));
         const auto conditional_blocks =
             std::min(height, background_cdf_max_blocks);
@@ -621,9 +621,9 @@ build_background_sampling_distribution(
                 pixel_count);
         luisa::vector<float> readback(pixel_count);
 
-        const cycles_fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
+        const platform::fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
             data->tuning.native_sfu_fast_math};
-        const ScopedDeviceFeaturesGuard device_features_guard{
+        const platform::ScopedDeviceFeaturesGuard device_features_guard{
             data->device_features};
         auto evaluate_importance =
             make_background_importance_kernel(data, width, height);
@@ -633,7 +633,7 @@ build_background_sampling_distribution(
         auto importance_shader =
             data->device.compile(
                 evaluate_importance,
-                make_cost_model_option(
+                platform::make_cost_model_option(
                     data->device, "environment_importance_eval"));
         stream
             << importance_shader(

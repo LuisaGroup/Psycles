@@ -96,7 +96,7 @@ struct DistantLightSample {
     const auto one_minus_cosine =
         2.0f * sine_quarter * sine_quarter;
     const auto normal_sample =
-        cycles_sample_mapping::sample_uniform_cone(
+        platform::sampling::sample_uniform_cone(
             -axis_z, one_minus_cosine, random);
     const auto finite = half_angle > 0.0f;
     const auto sine_half = sin(half_angle);
@@ -124,7 +124,7 @@ safe_divide(
 safe_normalize(
     luisa::compute::Float3 value,
     luisa::compute::Float3 fallback) noexcept {
-    return native_vector_math::normalize_above_or(
+    return platform::vector_math::normalize_above_or(
         value, fallback, 0.0f);
 }
 
@@ -289,7 +289,7 @@ sphere_light_pdf(
         core::inverse_two_pi /
         max(outside_one_minus_cosine, 1.0e-30f);
     const auto inside_pdf = select(
-        cycles_sample_mapping::
+        platform::sampling::
             cosine_hemisphere_pdf(
                 shading_normal,
                 direction),
@@ -443,7 +443,7 @@ sample_sphere_geometry(
 
     $if (outside) {
         const auto cone =
-            cycles_sample_mapping::
+            platform::sampling::
                 sample_uniform_cone(
                     outside_axis,
                     outside_one_minus_cosine,
@@ -470,14 +470,14 @@ sample_sphere_geometry(
     $else {
         $if (has_transmission) {
             direction =
-                cycles_sample_mapping::
+                platform::sampling::
                     sample_uniform_sphere(random);
             conditional_pdf =
                 0.5f * core::inverse_two_pi;
         }
         $else {
             const auto hemisphere =
-                cycles_sample_mapping::
+                platform::sampling::
                     sample_cosine_hemisphere(
                         shading_normal,
                         random);
@@ -538,10 +538,10 @@ sample_disk_geometry(
             1.0e-30f));
     light_normal /= center_distance;
     const auto basis =
-        cycles_sample_mapping::
+        platform::sampling::
             make_orthonormals(light_normal);
     const auto disk =
-        cycles_sample_mapping::
+        platform::sampling::
             sample_uniform_disk(random);
     const auto position =
         center +
@@ -874,7 +874,7 @@ sample_point_light(
         center_offset,
         make_float3(0.0f, 0.0f, -1.0f));
     const auto sphere_cap =
-        cycles_sample_mapping::
+        platform::sampling::
             sin_squared_to_one_minus_cosine(
                 radius_squared /
                 max(
@@ -958,7 +958,7 @@ sample_spot_light(
         center_offset,
         make_float3(0.0f, 0.0f, -1.0f));
     const auto sphere_cap =
-        cycles_sample_mapping::
+        platform::sampling::
             sin_squared_to_one_minus_cosine(
                 radius_squared /
                 max(

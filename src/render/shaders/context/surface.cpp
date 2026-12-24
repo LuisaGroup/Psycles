@@ -280,7 +280,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
         };
         const auto normal = select(
             _shader_data->N,
-            native_vector_math::normalize_with_length_floor(average_normal),
+            platform::vector_math::normalize_with_length_floor(average_normal),
             nonzero(average_normal));
         result.aov.albedo = diffuse;
         result.aov.glossy_albedo = glossy;
@@ -500,7 +500,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
                     .may_have_extra_fresnel = cu.has_fresnel(
                         abi::ClosureUsage::fresnel_extra),
                     .outline_transparent_merge =
-                        execution_policy(_scene->device).is_wide_cpu(),
+                        platform::execution_policy(_scene->device).is_wide_cpu(),
                     .spectral_dim =
                         (context.spectrum != nullptr &&
                          context.spectrum->is_spectral() &&
@@ -540,7 +540,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
               ? UInt{*context.cycles_object_flags}
               : _scene->cycles_svm->objects->object_flag_buffer->read(
                     context.cycles_object_index);
-      const auto lcg_state = lookup3::hash(
+      const auto lcg_state = platform::lookup3::hash(
           context.rng_hash ^ 0xb4bc3953u,
           context.rng_offset,
           context.sample_index);
@@ -815,7 +815,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
         Expr<luisa::float3> outgoing,
         const SurfaceLightQuery &query) const noexcept override {
       const bool outline_bsdf =
-          execution_policy(_scene->device).is_wide_cpu() &&
+          platform::execution_policy(_scene->device).is_wide_cpu() &&
           _scene->tuning.simd_outline_bsdf;
       Float3 eval_sum = make_float3(0.0f);
       Float3 eval_diffuse = make_float3(0.0f);

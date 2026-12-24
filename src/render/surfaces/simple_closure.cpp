@@ -26,9 +26,9 @@ inline constexpr float half_pi = 1.57079632679489661923f;
 inline constexpr float inverse_pi = 0.31830988618379067154f;
 inline constexpr float two_pi = 6.28318530717958647692f;
 
-using native_vector_math::average;
-using native_vector_math::square;
-using native_vector_math::safe_sqrt;
+using platform::vector_math::average;
+using platform::vector_math::square;
+using platform::vector_math::safe_sqrt;
 
 [[nodiscard]] Float oren_nayar_g(Expr<float> cos_theta) noexcept {
   Float result;
@@ -187,7 +187,7 @@ BsdfSample bsdf_diffuse_sample(const ShaderClosureCommon &closure,
                                Expr<luisa::float3> Ng, Expr<luisa::float3>,
                                Expr<luisa::float2> random) noexcept {
   const auto hemisphere =
-      cycles_sample_mapping::sample_cosine_hemisphere(closure.N, random);
+      platform::sampling::sample_cosine_hemisphere(closure.N, random);
   Float pdf = hemisphere.pdf;
   Float3 value = make_float3(0.0f);
   $if(dot(Ng, hemisphere.direction) > 0.0f) { value = make_float3(pdf); }
@@ -212,7 +212,7 @@ BsdfSample bsdf_translucent_sample(const ShaderClosureCommon &closure,
                                    Expr<luisa::float3> Ng, Expr<luisa::float3>,
                                    Expr<luisa::float2> random) noexcept {
   const auto hemisphere =
-      cycles_sample_mapping::sample_cosine_hemisphere(-closure.N, random);
+      platform::sampling::sample_cosine_hemisphere(-closure.N, random);
   Float pdf = hemisphere.pdf;
   Float3 value = make_float3(0.0f);
   $if(dot(Ng, hemisphere.direction) < 0.0f) { value = make_float3(pdf); }
@@ -243,7 +243,7 @@ BsdfSample bsdf_oren_nayar_sample(const OrenNayarClosure &closure,
                                   Expr<luisa::float3> wi,
                                   Expr<luisa::float2> random) noexcept {
   const auto hemisphere =
-      cycles_sample_mapping::sample_cosine_hemisphere(closure.common.N, random);
+      platform::sampling::sample_cosine_hemisphere(closure.common.N, random);
   Float pdf = hemisphere.pdf;
   Float3 value = make_float3(0.0f);
   $if(dot(Ng, hemisphere.direction) > 0.0f) {

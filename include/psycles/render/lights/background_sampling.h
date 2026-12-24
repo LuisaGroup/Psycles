@@ -47,7 +47,7 @@ read_cdf(const Cdf &cdf, Index index) noexcept {
 equirectangular_to_direction(luisa::compute::Float u,
                              luisa::compute::Float v) noexcept {
     // phi = pi - 2*pi*u => cos(phi) = -cos(2*pi*u), sin(phi) = sin(2*pi*u).
-    const auto azimuth = cycles_fast_math::sine_cosine_cycles(u);
+    const auto azimuth = platform::fast_math::sine_cosine_turns(u);
     const auto theta = pi * (1.0f - v);
     const auto sine_theta = sin(theta);
     return luisa::compute::make_float3(
@@ -264,7 +264,7 @@ map_pdf(const Conditional &conditional,
 sample_uniform_sphere(luisa::compute::Float2 random) noexcept {
     const auto z = 1.0f - 2.0f * random.x;
     const auto radius = sqrt(max(1.0f - z * z, 0.0f));
-    const auto azimuth = cycles_fast_math::sine_cosine_cycles(random.y);
+    const auto azimuth = platform::fast_math::sine_cosine_turns(random.y);
     return luisa::compute::make_float3(
         radius * azimuth.cosine, radius * azimuth.sine, z);
 }
@@ -276,8 +276,8 @@ sample_sun(luisa::compute::Float3 axis,
     axis = spherical_geometry::normalize_or(
         axis, luisa::compute::make_float3(0.0f, 0.0f, 1.0f));
     const auto one_minus_cosine =
-        cycles_sample_mapping::one_minus_cosine_from_angle(angular_radius);
-    const auto sample = cycles_sample_mapping::sample_uniform_cone(
+        platform::sampling::one_minus_cosine_from_angle(angular_radius);
+    const auto sample = platform::sampling::sample_uniform_cone(
         axis, one_minus_cosine, random);
     // Cycles keeps the selected sampler's PDF. Re-evaluating the rounded
     // direction can reject a cone-edge sample and drop its mixture density.
@@ -297,7 +297,7 @@ sun_pdf(luisa::compute::Float3 axis,
     const auto inside =
         spherical_geometry::precise_angle(axis, direction) < angular_radius;
     const auto one_minus_cosine =
-        cycles_sample_mapping::one_minus_cosine_from_angle(angular_radius);
+        platform::sampling::one_minus_cosine_from_angle(angular_radius);
     return luisa::compute::select(
         0.0f,
         core::inverse_two_pi / one_minus_cosine,

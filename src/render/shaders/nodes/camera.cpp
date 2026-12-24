@@ -25,11 +25,11 @@ void node_camera(Cursor &cursor, Stack &stack,
   // Direct projection of Cycles 5.2.1 svm_node_camera: transform sd->P once,
   // derive all three values unconditionally, then guard only the stack stores.
   const Float3 vector =
-      cycles_transform::point(transform_state.world_to_camera, shader_data.P);
+      platform::transform::point(transform_state.world_to_camera, shader_data.P);
   const Float zdepth = vector.z;
   const Float distance = length(vector);
 
-  stack_store_float3_if_valid(stack, vector_offset, native_vector_math::normalize_unchecked(vector));
+  stack_store_float3_if_valid(stack, vector_offset, platform::vector_math::normalize_unchecked(vector));
   stack_store_float_if_valid(stack, zdepth_offset, zdepth);
   stack_store_float_if_valid(stack, distance_offset, distance);
 }

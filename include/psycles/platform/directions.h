@@ -5,7 +5,7 @@
 #include <psycles/platform/frame.h>
 #include <cmath>
 
-namespace psycles::render::cycles_sample_mapping {
+namespace psycles::platform::sampling {
 
 struct CosineHemisphereSample {
     luisa::compute::Float3 direction;
@@ -143,4 +143,4 @@ sin_squared_to_one_minus_cosine(
         sine * cos(azimuth), sine * sin(azimuth), cosine);
 }
 
-} // namespace psycles::render::cycles_sample_mapping
+} // namespace psycles::platform::sampling

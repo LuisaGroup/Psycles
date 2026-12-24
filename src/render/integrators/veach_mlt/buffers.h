@@ -19,7 +19,7 @@ struct Shape {
   bool scalar;
 
   [[nodiscard]] static Shape for_render(const RenderMemoryRequest &request) noexcept {
-    const bool scalar = execution_policy(request.device).is_scalar_cpu();
+    const bool scalar = platform::execution_policy(request.device).is_scalar_cpu();
     const auto &cfg = request.integrator;
     // Preserve the original CPU occupancy threshold and normalization
     // sample count. A progressive query must cover the higher threshold.

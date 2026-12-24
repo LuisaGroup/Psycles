@@ -149,7 +149,7 @@ int main(int argc, char **argv) {
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(backend);
     LuisaPathTracerOptions options;
-    const auto execution = psycles::render::detail::execution_policy(device);
+    const auto execution = psycles::platform::execution_policy(device);
     options.scheduler = execution.is_cpu()
                             ? LuisaPathScheduler::megakernel
                             : LuisaPathScheduler::wavefront_staged;

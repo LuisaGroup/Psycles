@@ -3,7 +3,7 @@
 #include <luisa/runtime/device.h>
 #include <luisa/runtime/rhi/device_execution_info.h>
 
-namespace psycles::render::detail {
+namespace psycles::platform {
 
 struct ExecutionPolicy {
   using Info = luisa::compute::DeviceExecutionInfo;
@@ -31,4 +31,4 @@ struct ExecutionPolicy {
   return {*info, device.compute_warp_size()};
 }
 
-} // namespace psycles::render::detail
+} // namespace psycles::platform

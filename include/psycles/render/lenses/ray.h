@@ -21,8 +21,8 @@ struct CameraToWorldRay {
     luisa::compute::Float3 origin,
     luisa::compute::Float3 direction) noexcept {
     return {
-        .origin = cycles_transform::point(transform, origin),
-        .direction = cycles_transform::direction(transform, direction)};
+        .origin = platform::transform::point(transform, origin),
+        .direction = platform::transform::direction(transform, direction)};
 }
 
 // Cycles stores camera rays with the origin already advanced to the near

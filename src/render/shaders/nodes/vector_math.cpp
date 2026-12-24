@@ -379,7 +379,7 @@ struct DualVectorMathResult {
                        safe_divide(numerator.z, denominator.z));
   };
   const auto safe_normalize_zero = [](Float3 input) noexcept {
-    return native_vector_math::safe_normalize_nonzero(input);
+    return platform::vector_math::safe_normalize_nonzero(input);
   };
   const auto wrap_component = [](Float input,
                                Float maximum,

@@ -12,9 +12,6 @@
 
 namespace psycles::render::detail {
 
-[[nodiscard]] std::optional<std::uint64_t> query_adapter_dedicated_usage(
-    std::uint64_t luid) noexcept;
-
 // A fixed budget is the historical atlas + per-slot decode limit. In automatic
 // mode these resources compete with other allocations on the same heap.
 struct VtResidencyDemand {

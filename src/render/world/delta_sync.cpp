@@ -692,14 +692,14 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
         const auto ds_min = _data->tuning.scene_upload_dstorage_min_bytes;
         if (_data->cycles_svm->word_buffer &&
             !_data->cycles_svm->compilation.table.words.empty()) {
-            upload_buffer_span_maybe_dstorage(
+            platform::upload_buffer_span_maybe_dstorage(
                 dstorage, stream, *_data->cycles_svm->word_buffer,
                 luisa::span{_data->cycles_svm->compilation.table.words},
                 ds_mode, ds_min);
         }
         if (_data->cycles_svm->kernel_shader_buffer &&
             !_data->cycles_svm->compilation.kernel_shaders.empty()) {
-            upload_buffer_span_maybe_dstorage(
+            platform::upload_buffer_span_maybe_dstorage(
                 dstorage, stream, *_data->cycles_svm->kernel_shader_buffer,
                 luisa::span{_data->cycles_svm->compilation.kernel_shaders},
                 ds_mode, ds_min);
@@ -710,7 +710,7 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
                 _data->cycles_svm->compilation.ies.size()) {
             _data->cycles_svm->compilation.ies =
                 std::move(new_svm->compilation.ies);
-            upload_buffer_span_maybe_dstorage(
+            platform::upload_buffer_span_maybe_dstorage(
                 dstorage, stream, *_data->cycles_svm->ies_buffer,
                 luisa::span{_data->cycles_svm->compilation.ies},
                 ds_mode, ds_min);

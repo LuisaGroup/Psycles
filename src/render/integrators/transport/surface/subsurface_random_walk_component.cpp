@@ -838,7 +838,7 @@ SubsurfaceRandomWalkComponent::sample_entry(
     bool may_have_skin) const noexcept {
     const auto cosine = dot(closure.bssrdf_normal, point.incoming);
     if (!may_have_skin) {
-        const auto half = cycles_sample_mapping::sample_ggx_visible_normal(
+        const auto half = psycles::render::surfaces::sample_ggx_visible_normal(
             closure.bssrdf_normal,
             point.incoming,
             closure.bssrdf_roughness,
@@ -871,11 +871,11 @@ SubsurfaceRandomWalkComponent::sample_entry(
             skin),
         random.y);
     const auto diffuse_direction =
-        cycles_sample_mapping::sample_cosine_hemisphere(
+        platform::sampling::sample_cosine_hemisphere(
             -closure.bssrdf_normal, diffuse_random)
             .direction;
 
-    const auto half = cycles_sample_mapping::sample_ggx_visible_normal(
+    const auto half = psycles::render::surfaces::sample_ggx_visible_normal(
         closure.bssrdf_normal,
         point.incoming,
         closure.bssrdf_roughness,

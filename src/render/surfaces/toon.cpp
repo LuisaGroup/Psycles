@@ -63,7 +63,7 @@ BsdfEvaluation bsdf_diffuse_toon_eval(const ToonClosure &closure,
     const auto sample_angle = toon_sample_angle(closure);
     $if(angle < sample_angle) {
       pdf = core::inverse_two_pi /
-            cycles_sample_mapping::one_minus_cosine_from_angle(sample_angle);
+            platform::sampling::one_minus_cosine_from_angle(sample_angle);
       value = make_float3(pdf * toon_intensity(closure.param.size,
                                                closure.param.smooth, angle));
     };
@@ -75,9 +75,9 @@ BsdfSample bsdf_diffuse_toon_sample(const ToonClosure &closure,
                                     Expr<luisa::float3> Ng, Expr<luisa::float3>,
                                     Expr<luisa::float2> random) noexcept {
   const auto sample_angle = toon_sample_angle(closure);
-  const auto cone = cycles_sample_mapping::sample_uniform_cone(
+  const auto cone = platform::sampling::sample_uniform_cone(
       closure.common.N,
-      cycles_sample_mapping::one_minus_cosine_from_angle(sample_angle), random);
+      platform::sampling::one_minus_cosine_from_angle(sample_angle), random);
   Float3 value = make_float3(0.0f);
   Float pdf = cone.pdf;
   UInt label = cycles_closure::label_none;
@@ -109,7 +109,7 @@ BsdfEvaluation bsdf_glossy_toon_eval(const ToonClosure &closure,
     const auto sample_angle = toon_sample_angle(closure);
     $if(angle < sample_angle) {
       pdf = core::inverse_two_pi /
-            cycles_sample_mapping::one_minus_cosine_from_angle(sample_angle);
+            platform::sampling::one_minus_cosine_from_angle(sample_angle);
       value = make_float3(pdf * toon_intensity(closure.param.size,
                                                closure.param.smooth, angle));
     };
@@ -129,9 +129,9 @@ BsdfSample bsdf_glossy_toon_sample(const ToonClosure &closure,
   $if(incoming_cosine > 0.0f) {
     const auto reflection = (2.0f * incoming_cosine) * closure.common.N - wi;
     const auto sample_angle = toon_sample_angle(closure);
-    const auto cone = cycles_sample_mapping::sample_uniform_cone(
+    const auto cone = platform::sampling::sample_uniform_cone(
         reflection,
-        cycles_sample_mapping::one_minus_cosine_from_angle(sample_angle),
+        platform::sampling::one_minus_cosine_from_angle(sample_angle),
         random);
     wo = cone.direction;
     $if((dot(Ng, wo) > 0.0f) & (dot(closure.common.N, wo) > 0.0f)) {

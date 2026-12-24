@@ -1,7 +1,7 @@
 #include "pass_accessor.h"
 #include "light_pass.h"
 #include "optional_light_passes.h"
-#include "../../../platform/dsl.h"
+#include "../../dsl/bindings.h"
 
 #include <psycles/core/parallel.h>
 #include <psycles/platform/cost_model.h>
@@ -477,21 +477,21 @@ compile_film_pass_accessor(luisa::compute::Device &device,
     if (stage == 0u) {
       accessor->verify_sample_count = device.compile(
           verify_kernel,
-          with_cost_model_option(device, option, "film_verify_sample_count"));
+          platform::with_cost_model_option(device, option, "film_verify_sample_count"));
     } else if (stage == 1u) {
       if (byte_resolve_kernel.has_value()) {
         accessor->resolve_pass.byte_shader = device.compile(
             *byte_resolve_kernel,
-            with_cost_model_option(device, option, "film_resolve_pass"));
+            platform::with_cost_model_option(device, option, "film_resolve_pass"));
       } else {
         accessor->resolve_pass.typed_shader = device.compile(
             *typed_resolve_kernel,
-            with_cost_model_option(device, option, "film_resolve_pass"));
+            platform::with_cost_model_option(device, option, "film_resolve_pass"));
       }
     } else {
       accessor->clear_film = device.compile(
           clear_film_kernel,
-          with_cost_model_option(device, option, "film_clear"));
+          platform::with_cost_model_option(device, option, "film_clear"));
     }
   });
   return accessor;

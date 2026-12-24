@@ -27,7 +27,7 @@ VolumeMajorantCellExtrema evaluate_cycles_svm_volume_density_cell(
     const PathCyclesSvmVolumeShader shader{
         scene, parameters, sample_minimum, make_float3(0.0f), 0.0f, 0.5f,
         entry.object, state,
-        lookup3::hash(cell_index ^ 0x15b4f88du, 0u, 0u), false, true};
+        platform::lookup3::hash(cell_index ^ 0x15b4f88du, 0u, 0u), false, true};
     const auto samples = select(volume_majorant_samples_per_cell, 1u, shader.homogeneous(entry));
     Bool transform = false;
     $if(entry.object != cycles_svm::object_none) {

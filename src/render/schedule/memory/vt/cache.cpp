@@ -599,12 +599,12 @@ VirtualTextureCache::make_wavefront_extension_handler() noexcept {
       auto &emplaced = self->_impl->_collect_shader_cache.emplace_back(Impl::CollectShaderEntry{
           .key = key,
           .shader = ctx.device.compile(
-              collect, with_cost_model_option(ctx.device, ctx.shader_option, "vt_collect")),
+              collect, platform::with_cost_model_option(ctx.device, ctx.shader_option, "vt_collect")),
           .filter_shader = ctx.device.compile(
-              filter_ready, with_cost_model_option(ctx.device, ctx.shader_option, "vt_filter_ready"))});
+              filter_ready, platform::with_cost_model_option(ctx.device, ctx.shader_option, "vt_filter_ready"))});
       cached_ptr = &emplaced.shader;
       cached_filter_ptr = &emplaced.filter_shader;
-      if (execution_policy(ctx.device).properties.timeline_active) {
+      if (platform::execution_policy(ctx.device).properties.timeline_active) {
         char qbuf[192];
         std::snprintf(qbuf, sizeof(qbuf), "timeline_label:shader:%llu:vt_collect",
                       static_cast<unsigned long long>(emplaced.shader.handle()));

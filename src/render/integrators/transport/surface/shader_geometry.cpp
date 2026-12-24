@@ -134,17 +134,17 @@ public:
         const auto w2o = transforms.fetch_world_to_object();
         const auto o2w = transforms.fetch_object_to_world();
         const auto object_P =
-            cycles_transform::point(w2o, sd.P);
+            platform::transform::point(w2o, sd.P);
         const auto dP = svm::detail::differential_from_compact(sd.Ng, sd.dP);
         point.object_position = object_P;
-        point.object_location = cycles_transform::point(
+        point.object_location = platform::transform::point(
             o2w, make_float3(0.0f));
         point.dPdx = dP.dx;
         point.dPdy = dP.dy;
         point.object_dPdx =
-            cycles_transform::direction(w2o, dP.dx);
+            platform::transform::direction(w2o, dP.dx);
         point.object_dPdy =
-            cycles_transform::direction(w2o, dP.dy);
+            platform::transform::direction(w2o, dP.dy);
       };
     }
     point.geometric_normal = sd.Ng;

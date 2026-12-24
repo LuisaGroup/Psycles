@@ -26,7 +26,7 @@ Differential3 differential_from_compact(Expr<luisa::float3> direction,
         make_float3(direction.z - direction.y, direction.x + direction.z,
                     -direction.y - direction.x);
   };
-  orthogonal = native_vector_math::normalize_unchecked(orthogonal);
+  orthogonal = platform::vector_math::normalize_unchecked(orthogonal);
   return {.dx = differential * orthogonal,
           .dy = differential * cross(direction, orthogonal)};
 }

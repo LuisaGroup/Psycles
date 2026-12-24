@@ -487,7 +487,7 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
     auto sd = setup_cycles_svm_volume_shader_data(
         sample_minimum, make_float3(0.0f), 0.0f, 0.5f, entry.object, &closures);
     sd.flag = svm::shader_data_is_volume_shader_eval;
-    sd.lcg_state = lookup3::hash(cell_index ^ 0x15b4f88du, 0u, 0u);
+    sd.lcg_state = platform::lookup3::hash(cell_index ^ 0x15b4f88du, 0u, 0u);
 
     Float minimum = std::numeric_limits<float>::max();
     Float maximum = -std::numeric_limits<float>::max();
@@ -967,9 +967,9 @@ VolumeMajorantSceneComponent::build(
     const auto extrema_count =
         VolumeMajorantHierarchyBuilder::
             required_extrema_count();
-    const cycles_fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
+    const platform::fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
         scene->tuning.native_sfu_fast_math};
-    const ScopedDeviceFeaturesGuard device_features_guard{
+    const platform::ScopedDeviceFeaturesGuard device_features_guard{
         scene->device_features};
     luisa::compute::Kernel3D evaluate = [scene](
             luisa::compute::BufferVar<luisa::float2> output,
@@ -1007,7 +1007,7 @@ VolumeMajorantSceneComponent::build(
 #endif
     auto shader = scene->device.compile(
         evaluate,
-        with_cost_model_option(
+        platform::with_cost_model_option(
             scene->device, shader_options, "volume_majorant_eval"));
 
     std::vector<VolumeMajorantHierarchy>

@@ -68,9 +68,9 @@ struct Frame {
     Table::Point view;
 };
 [[nodiscard]] Frame view_frame(Float3 n,Float3 wi,Float cos_view,Float3 t,Bool back) noexcept {
-    const auto fallback=cycles_sample_mapping::make_orthonormals(n);
+    const auto fallback=platform::sampling::make_orthonormals(n);
     const Bool oriented=dot(t,t)>0.f;
-    const Float3 b=native_vector_math::safe_normalize_nonzero_or(
+    const Float3 b=platform::vector_math::safe_normalize_nonzero_or(
         cross(n,select(wi,t,oriented)),fallback.bitangent);
     // PBRT negates all three local components on a back hit. The
     // face-forwarded N already reversed B, leaving T to reverse here.

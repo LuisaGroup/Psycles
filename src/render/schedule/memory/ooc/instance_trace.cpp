@@ -777,9 +777,9 @@ OocInstancePartitionCache::make_wavefront_extension_handler() {
             Impl::CollectShaderEntry{
                 .key = key,
                 .shader = ctx.device.compile(
-                    collect, with_cost_model_option(ctx.device, ctx.shader_option, "ooc_partition_collect")),
+                    collect, platform::with_cost_model_option(ctx.device, ctx.shader_option, "ooc_partition_collect")),
                 .filter_shader = ctx.device.compile(
-                    filter_ready, with_cost_model_option(ctx.device, ctx.shader_option, "ooc_partition_filter_ready"))});
+                    filter_ready, platform::with_cost_model_option(ctx.device, ctx.shader_option, "ooc_partition_filter_ready"))});
         cached_collect = &emplaced.shader;
         cached_filter = &emplaced.filter_shader;
       }

@@ -23,7 +23,6 @@
 
 namespace {
 
-using namespace psycles::render;
 
 bool check(bool cond, const char *msg) {
   if (!cond) {
@@ -51,18 +50,18 @@ bool test_capability_gating_and_fail_closed(luisa::compute::Device &device) {
   // supports_download=false. D1 must fail closed without creating a Download
   // stream.
   {
-    DeviceFeatureSet upload_only{};
+    psycles::platform::DeviceFeatureSet upload_only{};
     upload_only.dstorage_upload = true;
     upload_only.dstorage_download = false;
     upload_only.dstorage_host_allocation = true;
-    DStorageRuntime rt{device, upload_only};
+    psycles::platform::DStorageRuntime rt{device, upload_only};
     if (!check(rt.can_upload_file(), "upload-only can_upload_file")) {
       return false;
     }
     if (!check(!rt.can_download(), "upload-only must not report can_download")) {
       return false;
     }
-    DStorageDownloadRing ring{rt, 256u * sizeof(float)};
+    psycles::platform::DStorageDownloadRing ring{rt, 256u * sizeof(float)};
     if (!check(!ring.ready(),
                "upload-only DStorageDownloadRing must fail closed")) {
       return false;
@@ -82,8 +81,8 @@ bool test_capability_gating_and_fail_closed(luisa::compute::Device &device) {
   // No-DStorage simulation (fallback/simd/hip): every helper falls back cleanly
   // and `upload_buffer_span_maybe_dstorage` still uploads bitwise identically.
   {
-    DeviceFeatureSet no_ds{};
-    DStorageRuntime rt{device, no_ds};
+    psycles::platform::DeviceFeatureSet no_ds{};
+    psycles::platform::DStorageRuntime rt{device, no_ds};
     if (!check(!rt.can_upload_file() && !rt.can_upload_memory() &&
                    !rt.can_download(),
                "no-DStorage capabilities must all be false")) {
@@ -94,9 +93,9 @@ bool test_capability_gating_and_fail_closed(luisa::compute::Device &device) {
     for (std::uint32_t i = 0u; i < 256u; ++i) {
       src[i] = 0xA5000000u ^ (i * 2654435761u);
     }
-    upload_buffer_span_maybe_dstorage(
+    psycles::platform::upload_buffer_span_maybe_dstorage(
         &rt, stream, dst, luisa::span<const std::uint32_t>{src},
-        DStoragePathMode::Auto, 16u);
+        psycles::platform::DStoragePathMode::Auto, 16u);
     luisa::vector<std::uint32_t> got(256u, 0u);
     stream << dst.copy_to(luisa::span{got}) << luisa::compute::synchronize();
     if (!check(std::memcmp(src.data(), got.data(),
@@ -114,7 +113,7 @@ bool test_capability_gating_and_fail_closed(luisa::compute::Device &device) {
 
 bool test_u1_file_slices_and_windows_rewrite(
     luisa::compute::Device &device,
-    const DeviceFeatureSet &features,
+    const psycles::platform::DeviceFeatureSet &features,
     const std::string &backend) {
   if (!features.dstorage_upload || !features.dstorage_host_allocation) {
     std::cout << "[SKIP] U1 file slice test: backend reports no DStorage upload\n";
@@ -139,8 +138,8 @@ bool test_u1_file_slices_and_windows_rewrite(
     }
   }
 
-  DStorageRuntime rt{device, features};
-  const DStorageFileSliceRequest slices[] = {
+  psycles::platform::DStorageRuntime rt{device, features};
+  const psycles::platform::DStorageFileSliceRequest slices[] = {
       {.offset_bytes = 0u, .size_bytes = 4096u},
       {.offset_bytes = 4096u, .size_bytes = 12345u},
       {.offset_bytes = 65536u, .size_bytes = 32768u},
@@ -201,7 +200,7 @@ bool test_u1_file_slices_and_windows_rewrite(
     }
   }
 
-  const DStorageFileSliceRequest appended_slice[] = {
+  const psycles::platform::DStorageFileSliceRequest appended_slice[] = {
       {.offset_bytes = kInitialBytes, .size_bytes = kAppendBytes},
   };
   luisa::vector<luisa::vector<std::byte>> out_appended;
@@ -221,7 +220,7 @@ bool test_u1_file_slices_and_windows_rewrite(
   // Recoverable error / out-of-range / missing-file fallback tests.
   const auto fallbacks_before = rt.stats().fallbacks;
   luisa::vector<luisa::vector<std::byte>> bad_out;
-  const DStorageFileSliceRequest oob_slice[] = {
+  const psycles::platform::DStorageFileSliceRequest oob_slice[] = {
       {.offset_bytes = kInitialBytes + kAppendBytes, .size_bytes = 64u},
   };
   if (!check(!rt.read_file_slices(path, luisa::span{oob_slice}, false, bad_out),
@@ -246,7 +245,7 @@ bool test_u1_file_slices_and_windows_rewrite(
 
 bool test_u1_path_alias_eviction_and_bypass_cache(
     luisa::compute::Device &device,
-    const DeviceFeatureSet &features,
+    const psycles::platform::DeviceFeatureSet &features,
     const std::string &backend) {
   if (!features.dstorage_upload || !features.dstorage_host_allocation) {
     std::cout << "[SKIP] U1 path-alias eviction test: backend reports no DStorage upload\n";
@@ -271,11 +270,11 @@ bool test_u1_path_alias_eviction_and_bypass_cache(
     }
   }
 
-  DStorageRuntime rt{device, features};
+  psycles::platform::DStorageRuntime rt{device, features};
   // Equivalent, un-normalized path alias: `<dir>/./<filename>`.
   const auto alias_path = path.parent_path() / "." / path.filename();
 
-  const DStorageFileSliceRequest first_slice[] = {
+  const psycles::platform::DStorageFileSliceRequest first_slice[] = {
       {.offset_bytes = 0u, .size_bytes = kChunkBytes},
   };
   luisa::vector<luisa::vector<std::byte>> out_alias;
@@ -309,7 +308,7 @@ bool test_u1_path_alias_eviction_and_bypass_cache(
 
   // Without path normalization in the cache key, drain_and_evict(path) misses
   // alias_path and the stale 4096-byte handle fails the range check.
-  const DStorageFileSliceRequest appended_slice[] = {
+  const psycles::platform::DStorageFileSliceRequest appended_slice[] = {
       {.offset_bytes = kChunkBytes, .size_bytes = kChunkBytes},
   };
   luisa::vector<luisa::vector<std::byte>> out_appended;
@@ -353,14 +352,14 @@ bool test_u1_path_alias_eviction_and_bypass_cache(
 
 bool test_u2_large_buffer_upload_equivalence(
     luisa::compute::Device &device,
-    const DeviceFeatureSet &features) {
+    const psycles::platform::DeviceFeatureSet &features) {
   if (!features.dstorage_upload || !features.dstorage_host_allocation) {
     std::cout << "[SKIP] U2 upload test: backend reports no DStorage upload\n";
     return true;
   }
 
   auto stream = device.create_stream();
-  DStorageRuntime rt{device, features};
+  psycles::platform::DStorageRuntime rt{device, features};
 
   constexpr std::size_t kCount = 65536u; // 256 KiB
   luisa::vector<std::uint32_t> src(kCount);
@@ -371,9 +370,9 @@ bool test_u2_large_buffer_upload_equivalence(
   auto buf_ds = device.create_buffer<std::uint32_t>(kCount);
   auto buf_ref = device.create_buffer<std::uint32_t>(kCount);
 
-  upload_buffer_span_maybe_dstorage(
+  psycles::platform::upload_buffer_span_maybe_dstorage(
       &rt, stream, buf_ds, luisa::span<const std::uint32_t>{src},
-      DStoragePathMode::Auto, 4096u);
+      psycles::platform::DStoragePathMode::Auto, 4096u);
   stream << buf_ref.copy_from(luisa::span{src});
 
   luisa::vector<std::uint32_t> got_ds(kCount, 0u);
@@ -397,9 +396,9 @@ bool test_u2_large_buffer_upload_equivalence(
   // Below threshold: must use copy_from without incrementing upload_batches.
   auto buf_small = device.create_buffer<std::uint32_t>(64u);
   luisa::vector<std::uint32_t> small_src(64u, 0x12345678u);
-  upload_buffer_span_maybe_dstorage(
+  psycles::platform::upload_buffer_span_maybe_dstorage(
       &rt, stream, buf_small, luisa::span<const std::uint32_t>{small_src},
-      DStoragePathMode::Auto, 4096u);
+      psycles::platform::DStoragePathMode::Auto, 4096u);
   luisa::vector<std::uint32_t> small_got(64u, 0u);
   stream << buf_small.copy_to(luisa::span{small_got})
          << luisa::compute::synchronize();
@@ -415,14 +414,14 @@ bool test_u2_large_buffer_upload_equivalence(
 
 bool test_d1_download_ring_equivalence(
     luisa::compute::Device &device,
-    const DeviceFeatureSet &features) {
+    const psycles::platform::DeviceFeatureSet &features) {
   if (!features.dstorage_download || !features.dstorage_host_allocation) {
     std::cout << "[SKIP] D1 download test: backend reports no DStorage download\n";
     return true;
   }
 
   auto stream = device.create_stream();
-  DStorageRuntime rt{device, features};
+  psycles::platform::DStorageRuntime rt{device, features};
 
   // Multi-chunk non-uniform tail (5 chunks across 2 alternating staging slots).
   constexpr std::size_t kChunkFloats = 32768u; // 128 KiB (256-byte aligned)
@@ -456,7 +455,7 @@ bool test_d1_download_ring_equivalence(
   // staging buffer (exact pattern used in `LuisaRenderSession::write_passes`).
   {
     auto staging = device.create_buffer<float>(kChunkFloats * 2u);
-    DStorageDownloadRing ring{rt, kChunkFloats * sizeof(float)};
+    psycles::platform::DStorageDownloadRing ring{rt, kChunkFloats * sizeof(float)};
     if (!check(ring.ready(), "DStorageDownloadRing must initialize")) {
       return false;
     }
@@ -492,7 +491,7 @@ bool test_d1_download_ring_equivalence(
 
 bool test_d1_download_offset_alignment_and_ring_slot_preservation(
     luisa::compute::Device &device,
-    const DeviceFeatureSet &features) {
+    const psycles::platform::DeviceFeatureSet &features) {
   if (!features.dstorage_download || !features.dstorage_host_allocation) {
     std::cout << "[SKIP] D1 alignment test: backend reports no DStorage download\n";
     return true;
@@ -500,7 +499,7 @@ bool test_d1_download_offset_alignment_and_ring_slot_preservation(
 
   auto aligned_features = features;
   aligned_features.dstorage_download_device_offset_alignment = 256u;
-  DStorageRuntime aligned_rt{device, aligned_features};
+  psycles::platform::DStorageRuntime aligned_rt{device, aligned_features};
 
   auto stream = device.create_stream();
   auto buf = device.create_buffer<float>(512u);
@@ -530,7 +529,7 @@ bool test_d1_download_offset_alignment_and_ring_slot_preservation(
     return false;
   }
 
-  DStorageDownloadRing ring{aligned_rt, 64u * sizeof(float)};
+  psycles::platform::DStorageDownloadRing ring{aligned_rt, 64u * sizeof(float)};
   if (!check(ring.ready(), "aligned DStorageDownloadRing must initialize")) {
     return false;
   }
@@ -562,7 +561,7 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  const auto features = query_device_features(device);
+  const auto features = psycles::platform::query_device_features(device);
   std::cout << "DStorage support test on " << backend << ": "
             << "upload=" << features.dstorage_upload
             << " download=" << features.dstorage_download

@@ -46,7 +46,7 @@ public:
 
     $outline_with_name(outline_name) {
       // Per-task 32-bit PCG PRNG.
-      UInt rng_state = lookup3::hash(
+      UInt rng_state = platform::lookup3::hash(
           task.rng_hash ^ (task.pixel * 0x9e3779b1u + 0x517cc1b7u),
           task.rng_offset ^ (task.path_depth * 0x85ebca6bu),
           task.sample_index ^ 0x27d4eb2fu) | 1u;
@@ -281,9 +281,9 @@ public:
                   make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
                   make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
                   make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
-              p0 = cycles_transform::point(o2w, p0);
-              p1 = cycles_transform::point(o2w, p1);
-              p2 = cycles_transform::point(o2w, p2);
+              p0 = platform::transform::point(o2w, p0);
+              p1 = platform::transform::point(o2w, p1);
+              p2 = platform::transform::point(o2w, p2);
             };
             const auto s_b = sqrt(ub0);
             const auto b0 = 1.0f - s_b;

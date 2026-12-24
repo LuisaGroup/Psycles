@@ -89,7 +89,7 @@ sample_ellipse(
     Float length_v,
     Float2 random) noexcept {
     const auto disk =
-        cycles_sample_mapping::
+        platform::sampling::
             sample_uniform_disk(random);
     return center +
            axis_u *

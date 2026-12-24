@@ -68,11 +68,11 @@ void setup_triangle(const svm::KernelGlobals &kg,
       (sd.object_flag & svm::shader_data_object_transform_applied) != 0u;
   $if(!transform_applied) {
     world_vertices.v0 =
-        cycles_transform::point(transforms.object_to_world, vertices.v0);
+        platform::transform::point(transforms.object_to_world, vertices.v0);
     world_vertices.v1 =
-        cycles_transform::point(transforms.object_to_world, vertices.v1);
+        platform::transform::point(transforms.object_to_world, vertices.v1);
     world_vertices.v2 =
-        cycles_transform::point(transforms.object_to_world, vertices.v2);
+        platform::transform::point(transforms.object_to_world, vertices.v2);
   };
   const auto uv =
       triangle_light_uv(task.ray_origin, task.ray_direction, world_vertices);
@@ -101,10 +101,10 @@ void setup_lamp(const LuisaSceneData &scene,
       $if((light.type == static_cast<unsigned>(LightType::point)) |
           (light.type == static_cast<unsigned>(LightType::spot))) {
         $if(((light.flags & light_flag_sphere) != 0u) & (light_gpu_radius(light) != 0.0f)) {
-          normal = native_vector_math::normalize_unchecked(sd.P - light_gpu_position(light));
+          normal = platform::vector_math::normalize_unchecked(sd.P - light_gpu_position(light));
         };
         $if(light.type == static_cast<unsigned>(LightType::spot)) {
-          auto local = native_vector_math::normalize_with_length_floor(
+          auto local = platform::vector_math::normalize_with_length_floor(
               analytic_light_sampling::world_to_light_direction(-task.ray_direction,
                                                                 transform));
           local.z = -local.z;
@@ -186,7 +186,7 @@ CyclesSvmLightShaderData setup_cycles_svm_light_shader_data(
                      make_float3(0.0f),
                      identity,
                      identity,
-                     lookup3::hash(task.rng_hash ^ 0xb4bc3953u,
+                     platform::lookup3::hash(task.rng_hash ^ 0xb4bc3953u,
                                               task.rng_offset,
                                               task.sample_index),
                      nullptr};

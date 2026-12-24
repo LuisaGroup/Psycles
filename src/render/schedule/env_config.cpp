@@ -48,7 +48,7 @@ template <typename T>
 }
 
 // Tri-state feature toggle: `off`/`0` -> Off, `auto` -> Auto, `on`/`1` -> On.
-[[nodiscard]] std::optional<FeatureToggle>
+[[nodiscard]] std::optional<platform::FeatureToggle>
 parse_env_feature_toggle(const char *name) noexcept {
   const char *raw = std::getenv(name);
   if (raw == nullptr || *raw == '\0') {
@@ -57,14 +57,14 @@ parse_env_feature_toggle(const char *name) noexcept {
   const std::string_view v{raw};
   if (v == "0" || v == "false" || v == "FALSE" || v == "off" || v == "OFF" ||
       v == "no" || v == "NO") {
-    return FeatureToggle::Off;
+    return platform::FeatureToggle::Off;
   }
   if (v == "auto" || v == "AUTO" || v == "Auto") {
-    return FeatureToggle::Auto;
+    return platform::FeatureToggle::Auto;
   }
   if (v == "1" || v == "true" || v == "TRUE" || v == "on" || v == "ON" ||
       v == "yes" || v == "YES") {
-    return FeatureToggle::On;
+    return platform::FeatureToggle::On;
   }
   return std::nullopt;
 }
@@ -510,7 +510,7 @@ void apply_tuning_env(RenderTuningConfig &t) noexcept {
     features.print_device_features = *v;
   }
   auto apply_feature_toggle = [&](const char *env_name,
-                                  FeatureToggle &dst) noexcept {
+                                  platform::FeatureToggle &dst) noexcept {
     if (const auto toggle = parse_env_feature_toggle(env_name)) {
       dst = *toggle;
     }
@@ -529,10 +529,10 @@ void apply_tuning_env(RenderTuningConfig &t) noexcept {
   // Plan 3 DirectStorage transport switches (default Off; auto enables when
   // runtime capability probe succeeds).
   auto parse_dstorage_mode = [&](const char *env_name,
-                                 DStoragePathMode &dst) noexcept {
+                                 platform::DStoragePathMode &dst) noexcept {
     if (const auto toggle = parse_env_feature_toggle(env_name)) {
-      dst = (*toggle == FeatureToggle::Off) ? DStoragePathMode::Off
-                                            : DStoragePathMode::Auto;
+      dst = (*toggle == platform::FeatureToggle::Off) ? platform::DStoragePathMode::Off
+                                            : platform::DStoragePathMode::Auto;
     }
   };
   parse_dstorage_mode("PSYCLES_FILM_DSTORAGE", t.film_download_dstorage);
@@ -603,7 +603,7 @@ void apply_ooc_accel_env(LuisaEngineConfig &config) noexcept {
   }
   if (const auto toggle =
           parse_env_feature_toggle("PSYCLES_OOC_ACCEL_DSTORAGE")) {
-    ooc.dstorage_upload = (*toggle != FeatureToggle::Off);
+    ooc.dstorage_upload = (*toggle != platform::FeatureToggle::Off);
   }
   if (const auto v = parse_env_bool("PSYCLES_OOC_ACCEL_PINNED_STAGING")) {
     ooc.use_pinned_staging = *v;
@@ -643,7 +643,7 @@ void apply_psycles_env_overrides(LuisaEngineConfig &config) noexcept {
     config.tuning.cost_model_dir = raw;
   }
   if (!config.tuning.cost_model_dir.empty()) {
-    set_cost_model_output_dir(config.tuning.cost_model_dir);
+    platform::set_cost_model_output_dir(config.tuning.cost_model_dir);
   }
 }
 

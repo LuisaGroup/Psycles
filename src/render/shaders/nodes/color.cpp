@@ -128,7 +128,7 @@ using namespace compiler::cycles_svm;
 
 [[nodiscard]] Float3 combine_color(Expr<std::uint32_t> color_type,
                                    Expr<luisa::float3> color_value) noexcept {
-  if (const auto ct = try_const_uint(color_type)) {
+  if (const auto ct = platform::try_const_uint(color_type)) {
     switch (*ct) {
       case NODE_COMBSEP_COLOR_HSV:
         return hsv_to_rgb(color_value);
@@ -153,7 +153,7 @@ using namespace compiler::cycles_svm;
 
 [[nodiscard]] Float3 separate_color(Expr<std::uint32_t> color_type,
                                     Expr<luisa::float3> color_value) noexcept {
-  if (const auto ct = try_const_uint(color_type)) {
+  if (const auto ct = platform::try_const_uint(color_type)) {
     switch (*ct) {
       case NODE_COMBSEP_COLOR_HSV:
         return rgb_to_hsv(color_value);
@@ -370,7 +370,7 @@ using namespace compiler::cycles_svm;
                              Expr<luisa::float3> color1,
                              Expr<luisa::float3> color2,
                              std::uint32_t blend_mask = ~0u) noexcept {
-  if (const auto ct = try_const_uint(type)) {
+  if (const auto ct = platform::try_const_uint(type)) {
     return svm_mix_const(*ct, t, color1, color2);
   }
   Float3 result = make_float3(0.0f);
@@ -633,7 +633,7 @@ void node_mix_color(Cursor &cursor, Stack &stack,
   const auto result_offset = cursor.byte(packed, 2u);
 
   Float t = stack_load_input_float(stack, factor_input);
-  if (const auto uc = try_const_uint(use_clamp)) {
+  if (const auto uc = platform::try_const_uint(use_clamp)) {
     if (*uc > 0u) {
       t = luisa::compute::clamp(t, 0.0f, 1.0f);
     }
@@ -643,7 +643,7 @@ void node_mix_color(Cursor &cursor, Stack &stack,
   const Float3 a = stack_load_input_float3(stack, a_x, a_y, a_z);
   const Float3 b = stack_load_input_float3(stack, b_x, b_y, b_z);
   Float3 result = svm_mix(blend_type, t, a, b, blend_mask);
-  if (const auto ucr = try_const_uint(use_clamp_result)) {
+  if (const auto ucr = platform::try_const_uint(use_clamp_result)) {
     if (*ucr != 0u) {
       result = luisa::compute::clamp(result, 0.0f, 1.0f);
     }
@@ -664,7 +664,7 @@ void node_mix_float(Cursor &cursor, Stack &stack) noexcept {
   const auto result_offset = cursor.byte(packed, 1u);
 
   Float t = stack_load_input_float(stack, factor_input);
-  if (const auto uc = try_const_uint(use_clamp)) {
+  if (const auto uc = platform::try_const_uint(use_clamp)) {
     if (*uc > 0u) {
       t = luisa::compute::clamp(t, 0.0f, 1.0f);
     }
@@ -690,7 +690,7 @@ void node_mix_vector(Cursor &cursor, Stack &stack) noexcept {
   const auto result_offset = cursor.byte(packed, 1u);
 
   Float t = stack_load_input_float(stack, factor_input);
-  if (const auto uc = try_const_uint(use_clamp)) {
+  if (const auto uc = platform::try_const_uint(use_clamp)) {
     if (*uc > 0u) {
       t = luisa::compute::clamp(t, 0.0f, 1.0f);
     }
@@ -720,7 +720,7 @@ void node_mix_vector_non_uniform(Cursor &cursor, Stack &stack) noexcept {
 
   Float3 t = stack_load_input_float3(
       stack, factor_x, factor_y, factor_z);
-  if (const auto uc = try_const_uint(use_clamp)) {
+  if (const auto uc = platform::try_const_uint(use_clamp)) {
     if (*uc > 0u) {
       t = luisa::compute::clamp(t, 0.0f, 1.0f);
     }
@@ -774,7 +774,7 @@ void node_clamp(Cursor &cursor, Stack &stack) noexcept {
   const Float value = stack_load_input_float(stack, value_input);
   const Float minimum = stack_load_input_float(stack, minimum_input);
   const Float maximum = stack_load_input_float(stack, maximum_input);
-  if (const auto ct = try_const_uint(clamp_type)) {
+  if (const auto ct = platform::try_const_uint(clamp_type)) {
     if (*ct == static_cast<std::uint32_t>(NODE_CLAMP_RANGE)) {
       stack_store_float(stack, output_offset,
                         clamp_value(value,

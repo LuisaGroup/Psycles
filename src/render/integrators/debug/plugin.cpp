@@ -86,7 +86,7 @@ public:
                 const auto u2 = config.sampler->sample_2d(
                     sample.sample_index, sample.rng_hash, dim);
                 const auto hemi =
-                    cycles_sample_mapping::sample_cosine_hemisphere(safe_n, u2);
+                    platform::sampling::sample_cosine_hemisphere(safe_n, u2);
                 const auto ao_ray = make_ray(surface.hit_position,
                                              hemi.direction, 0.0f, ao_distance);
                 const auto occluded = (*ao_query_callable)(

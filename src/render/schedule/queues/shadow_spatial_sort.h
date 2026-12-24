@@ -115,7 +115,7 @@ public:
       prepare.function()->set_name("shadow_spatial_sort_prepare");
     }
     _prepare = device.compile(
-        prepare, with_cost_model_option(device, options, "shadow_spatial_sort_prepare"));
+        prepare, platform::with_cost_model_option(device, options, "shadow_spatial_sort_prepare"));
     _prepare.set_name("psycles_shadow_spatial_ray_sort_prepare");
     if (_membership) {
       Kernel1D<unsigned, unsigned> check = [&](UInt upper, UInt kind) {
@@ -140,7 +140,7 @@ public:
         check.function()->set_name("shadow_spatial_sort_verify");
       }
       _verify = device.compile(
-          check, with_cost_model_option(device, options, "shadow_spatial_sort_verify"));
+          check, platform::with_cost_model_option(device, options, "shadow_spatial_sort_verify"));
       _verify.set_name("psycles_shadow_spatial_ray_sort_verify");
     }
     Callable<unsigned(unsigned, Buffer, Buffer)> key =
@@ -149,7 +149,7 @@ public:
         [](UInt x, BufferUInt, BufferUInt slots) { return slots.read(x); };
     _sort = NativeSort{device, capacity, _temporary, &key, &slot, &key, 0u, digits,
                        0u, high_bit, "psycles_shadow_spatial_ray_sort", false,
-                       with_cost_model_option(device, options, "shadow_spatial_sort_radix")};
+                       platform::with_cost_model_option(device, options, "shadow_spatial_sort_radix")};
     const auto bytes = _keys[0].size_bytes() * 4u + _temporary.bin_buffer.size_bytes() +
                        _temporary.launch_count.size_bytes() + _temporary.hist_buffer.size_bytes() +
                        counter_count * sizeof(unsigned) +

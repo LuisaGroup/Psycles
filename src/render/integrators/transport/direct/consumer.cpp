@@ -15,7 +15,7 @@ DirectLightTaskQueue::DirectLightTaskQueue(
     std::optional<std::uint32_t> shadow_chain_max_rounds,
     std::shared_ptr<OocAccelCache> ooc_accel_cache,
     std::shared_ptr<OocInstancePartitionCache> ooc_instance_partition_cache,
-    const DeviceFeatureSet &device_features) noexcept
+    const platform::DeviceFeatureSet &device_features) noexcept
     : _shadow_storage{shadow_storage
                           ? std::move(shadow_storage)
                           : std::make_shared<ShadowIntersectionBatchStorage>(
@@ -119,7 +119,7 @@ DirectLightTaskQueue::DirectLightTaskQueue(
     clear_count_slot.function()->set_name("shadow_queue_clear_count");
   }
   _clear_count_slot = device.compile(
-      clear_count_slot, with_cost_model_option(
+      clear_count_slot, platform::with_cost_model_option(
                             device, shader_option, "shadow_queue_clear_count"));
   luisa::compute::Kernel1D<luisa::uint, luisa::uint, luisa::uint>
       set_extent_and_clear_reloc =
@@ -1250,7 +1250,7 @@ DirectLightTaskQueue::DirectLightTaskQueue(
                stage_name(stage),
                (*consumer_kernels[stage]).function()->function().hash(),
                execution_block_size);
-    consumer_options[stage] = with_cost_model_option(
+    consumer_options[stage] = platform::with_cost_model_option(
         device, shader_option,
         luisa::string{"shadow_queue_stage_"} + luisa::string{stage_name(stage)});
   }
@@ -1273,29 +1273,29 @@ DirectLightTaskQueue::DirectLightTaskQueue(
     switch (idx) {
       case 0u:
         _initialize = device.compile(
-            initialize, with_cost_model_option(device, shader_option,
+            initialize, platform::with_cost_model_option(device, shader_option,
                                                "shadow_queue_init"));
         break;
       case 1u:
         _set_extent_and_clear_reloc = device.compile(
             set_extent_and_clear_reloc,
-            with_cost_model_option(device, shader_option,
+            platform::with_cost_model_option(device, shader_option,
                                    "shadow_queue_set_extent"));
         break;
       case 2u:
         _gather = device.compile(
-            *gather_kernel, with_cost_model_option(device, shader_option,
+            *gather_kernel, platform::with_cost_model_option(device, shader_option,
                                                    "shadow_queue_gather"));
         break;
       case 3u:
         _collect_relocations = device.compile(
             *collect_kernel,
-            with_cost_model_option(device, shader_option,
+            platform::with_cost_model_option(device, shader_option,
                                    "shadow_queue_collect_reloc"));
         break;
       case 4u:
         _compact = device.compile(
-            compact, with_cost_model_option(device, shader_option,
+            compact, platform::with_cost_model_option(device, shader_option,
                                             "shadow_queue_compact"));
         break;
       default: {
@@ -1316,7 +1316,7 @@ DirectLightTaskQueue::DirectLightTaskQueue(
     _consumers[stage].set_name(
         luisa::string{"aux_shadow_stage_"} + luisa::string{stage_name(stage)});
   }
-  if (execution_policy(device).properties.timeline_active) {
+  if (platform::execution_policy(device).properties.timeline_active) {
     auto lbl = [&](const char *name, std::uint64_t handle) noexcept {
       if (handle == 0ull || handle == luisa::compute::invalid_resource_handle) {
         return;

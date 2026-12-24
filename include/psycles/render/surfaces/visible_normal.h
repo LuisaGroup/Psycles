@@ -4,7 +4,7 @@
 #include <psycles/platform/frame.h>
 #include <psycles/render/surfaces/microfacet_math.h>
 
-namespace psycles::render::cycles_sample_mapping {
+namespace psycles::render::surfaces {
 
 [[nodiscard]] inline luisa::compute::Float3
 sample_ggx_visible_normal_local(
@@ -14,7 +14,7 @@ sample_ggx_visible_normal_local(
     luisa::compute::Float2 random) noexcept {
     using namespace luisa::compute;
 
-    const auto disk = sample_uniform_disk(random);
+    const auto disk = platform::sampling::sample_uniform_disk(random);
     return Microfacet::visible_normal<Microfacet::Domain::front>(
         local_incoming, alpha_x, alpha_y, disk.x, disk.y);
 }
@@ -25,7 +25,7 @@ sample_ggx_visible_normal_local(
 // path-by-path correlation with its sampler.
 [[nodiscard]] inline luisa::compute::Float3
 sample_ggx_visible_normal(luisa::compute::Float3 normal,
-    const OrthonormalBasis &world_basis,
+    const platform::sampling::OrthonormalBasis &world_basis,
     luisa::compute::Float3 incoming,
     luisa::compute::Float alpha_x,
     luisa::compute::Float alpha_y,
@@ -48,7 +48,7 @@ sample_ggx_visible_normal(luisa::compute::Float3 normal,
     luisa::compute::Float2 random) noexcept {
     return sample_ggx_visible_normal(
         normal,
-        make_orthonormals(normal),
+        platform::sampling::make_orthonormals(normal),
         incoming,
         alpha,
         alpha,
@@ -194,7 +194,7 @@ sample_beckmann_visible_normal_local(
 
 [[nodiscard]] inline luisa::compute::Float3
 sample_beckmann_visible_normal(luisa::compute::Float3 normal,
-    const OrthonormalBasis &world_basis,
+    const platform::sampling::OrthonormalBasis &world_basis,
     luisa::compute::Float3 incoming,
     luisa::compute::Float alpha_x,
     luisa::compute::Float alpha_y,
@@ -217,7 +217,7 @@ sample_beckmann_visible_normal(luisa::compute::Float3 normal,
     luisa::compute::Float2 random) noexcept {
     return sample_beckmann_visible_normal(
         normal,
-        make_orthonormals(normal),
+        platform::sampling::make_orthonormals(normal),
         incoming,
         alpha,
         alpha,
@@ -235,4 +235,4 @@ sample_ggx_visible_normal_reflection(luisa::compute::Float3 normal,
     return Microfacet::reflect(incoming, half_vector, dot(incoming, half_vector));
 }
 
-} // namespace psycles::render::cycles_sample_mapping
+} // namespace psycles::render::surfaces

@@ -17,7 +17,7 @@ namespace {
   return index.cast<std::int32_t>();
 }
 
-using native_vector_math::is_zero;
+using platform::vector_math::is_zero;
 
 } // namespace
 
@@ -87,7 +87,7 @@ Float3 triangle_smooth_normal_unnormalized_object_space(
                                     object_motion_enabled);
   };
   const auto interpolated =
-      native_vector_math::normalize_with_length_floor((1.0f - shader_data.u - shader_data.v) * normals.n0 +
+      platform::vector_math::normalize_with_length_floor((1.0f - shader_data.u - shader_data.v) * normals.n0 +
                             shader_data.u * normals.n1 +
                             shader_data.v * normals.n2);
   return select(interpolated, shader_data.Ng, is_zero(interpolated));

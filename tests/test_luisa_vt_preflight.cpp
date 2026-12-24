@@ -1053,7 +1053,7 @@ void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
       .width = width,
       .height = height,
       .shader_option =
-          psycles::render::make_cost_model_option(device, "vt_preflight")};
+          psycles::platform::make_cost_model_option(device, "vt_preflight")};
 
   auto dispatch_once = [&]() noexcept {
     auto handle = start_vt_preflight(scene_data, signature, filter_table, params,

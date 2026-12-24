@@ -49,7 +49,7 @@ public:
   void render(Stream &stream,
               const PathKernelDispatch &dispatch,
               bool) override {
-    const bool is_cpu = execution_policy(_scene->device).is_scalar_cpu();
+    const bool is_cpu = platform::execution_policy(_scene->device).is_scalar_cpu();
     const auto batch = mlt::Batch::for_render(_int_cfg, is_cpu, std::max(dispatch.pixel_count, 1u),
                                               dispatch.samples, dispatch.parameters.max_bounces);
     const auto [pixel_count, n_boot, boot_tile, num_chains, max_depth] = batch;

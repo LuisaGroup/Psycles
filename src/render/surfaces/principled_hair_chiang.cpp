@@ -19,7 +19,7 @@ namespace psycles::render::cycles_svm::detail {
 using namespace luisa::compute;
 namespace closure_type = ::psycles::render::cycles_closure;
 namespace hair_math = principled_hair_math;
-namespace sample_mapping = ::psycles::render::cycles_sample_mapping;
+namespace sample_mapping = ::psycles::platform::sampling;
 namespace surface_detail = ::psycles::render::detail;
 
 namespace {
@@ -32,7 +32,7 @@ inline constexpr std::uint32_t explicit_lobe_count = 3u;
 inline constexpr std::uint32_t lobe_count = 4u;
 inline constexpr std::uint32_t alpha_angle_count = 6u;
 
-using native_vector_math::square;
+using platform::vector_math::square;
 
 [[nodiscard]] Float cos_from_sin(Expr<float> sine) noexcept {
   return sqrt(max(1.0f - square(sine), 0.0f));
@@ -46,7 +46,7 @@ using native_vector_math::square;
   return asin(clamp(value, -1.0f, 1.0f));
 }
 
-using native_vector_math::safe_divide;
+using platform::vector_math::safe_divide;
 
 [[nodiscard]] Float3 to_local(Expr<luisa::float3> value, Expr<luisa::float3> X,
                               Expr<luisa::float3> Y,
@@ -205,8 +205,8 @@ struct HairGeometry {
 hair_geometry(const ChiangHairClosure &closure,
               const ShaderData &shader_data) noexcept {
   const auto Y = closure.common.N;
-  const auto X = native_vector_math::normalize_with_length_floor(shader_data.dPdu);
-  const auto Z = native_vector_math::normalize_with_length_floor(cross(X, Y));
+  const auto X = platform::vector_math::normalize_with_length_floor(shader_data.dPdu);
+  const auto Z = platform::vector_math::normalize_with_length_floor(cross(X, Y));
   const auto local_O = to_local(shader_data.wi, X, Y, Z);
   const auto sin_theta_o = local_O.x;
   const auto cos_theta_o = cos_from_sin(sin_theta_o);
@@ -371,7 +371,7 @@ void bsdf_hair_chiang_blur(ChiangHairClosure &closure,
 Float3 bsdf_hair_chiang_albedo(const ChiangHairClosure &closure,
                                const ShaderData &shader_data) noexcept {
   const auto cos_theta_o = cos_from_sin(
-      dot(shader_data.wi, native_vector_math::normalize_with_length_floor(shader_data.dPdu)));
+      dot(shader_data.wi, platform::vector_math::normalize_with_length_floor(shader_data.dPdu)));
   const auto cos_gamma_o = cos_from_sin(closure.param.h);
   const auto fresnel = surface_detail::fresnel_dielectric_cos(
       cos_theta_o * cos_gamma_o, closure.param.eta);

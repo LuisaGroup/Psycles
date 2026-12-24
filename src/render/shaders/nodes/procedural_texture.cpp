@@ -254,7 +254,7 @@ void node_tex_checker(Cursor &cursor, Stack &stack) noexcept {
         stack_load_input_float3(stack, color2_x, color2_y, color2_z);
     stack_store_float3(stack, co, select(color2, color1, first));
   };
-  if (const auto cco = try_const_uint(color_offset)) {
+  if (const auto cco = platform::try_const_uint(color_offset)) {
     if (*cco != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
       emit_checker_color(*cco);
     }
@@ -315,7 +315,7 @@ void node_tex_brick(Cursor &cursor, Stack &stack) noexcept {
                        color1 * (1.0f - evaluated.mortar) +
                            mortar * evaluated.mortar);
   };
-  if (const auto cco = try_const_uint(color_offset)) {
+  if (const auto cco = platform::try_const_uint(color_offset)) {
     if (*cco != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
       emit_brick_color(*cco);
     }

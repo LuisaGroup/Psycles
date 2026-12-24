@@ -44,7 +44,7 @@ void BidirWavefrontTracer::initialize(std::shared_ptr<LuisaSceneData> scene,
     return;
   }
   _scene = std::move(scene);
-  const bool is_cpu = execution_policy(_scene->device).is_scalar_cpu();
+  const bool is_cpu = platform::execution_policy(_scene->device).is_scalar_cpu();
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
   const ShaderOption opt{.enable_cache = enable_cache};
 

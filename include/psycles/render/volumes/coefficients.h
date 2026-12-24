@@ -4,7 +4,7 @@
 #error "Include <psycles/render/volumes/coefficients.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/platform/dsl_types.h>
+#include <psycles/render/dsl/types.h>
 #include <psycles/render/spectra/sampled.h>
 
 #include <optional>

@@ -32,7 +32,7 @@ namespace {
       default: return make_float3(0.0f);
     }
   };
-  if (const auto ct = try_const_uint(geometry_type)) {
+  if (const auto ct = platform::try_const_uint(geometry_type)) {
     return eval_one(*ct);
   }
   Float3 data = make_float3(0.0f);
@@ -97,7 +97,7 @@ namespace {
         return d;
     }
   };
-  if (const auto ct = try_const_uint(geometry_type)) {
+  if (const auto ct = platform::try_const_uint(geometry_type)) {
     return eval_one(*ct);
   }
   Dual3 data{.val = make_float3(0.0f),
@@ -162,8 +162,8 @@ void node_geometry(Cursor &cursor, Stack &stack,
   const auto bump_filter_width = cursor.floating();
 
   if (use_derivatives) {
-    const auto cbo = try_const_uint(bump_offset);
-    const auto csd = try_const_uint(store_derivatives);
+    const auto cbo = platform::try_const_uint(bump_offset);
+    const auto csd = platform::try_const_uint(store_derivatives);
     if (cbo && *cbo == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_CENTER) &&
         csd && *csd == 0u) {
       stack_store_float3(
@@ -269,7 +269,7 @@ void node_light_path(Cursor &cursor, Stack &stack,
         return Float{0.0f};
     }
   };
-  if (const auto ct = try_const_uint(path_type)) {
+  if (const auto ct = platform::try_const_uint(path_type)) {
     stack_store_float(stack, output_offset, eval_lp(*ct));
     return;
   }

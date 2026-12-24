@@ -37,7 +37,7 @@ namespace {
 
 [[nodiscard]] bool should_outline_simd_bsdf(const PathKernelConfig &config) noexcept {
   if (!config.scene || !static_cast<bool>(config.scene->device) ||
-      !execution_policy(config.scene->device).is_wide_cpu()) {
+      !platform::execution_policy(config.scene->device).is_wide_cpu()) {
     return false;
   }
   return config.tuning.simd_outline_bsdf;

@@ -19,7 +19,7 @@ namespace {
 using namespace luisa::compute;
 namespace closure = psycles::render::cycles_closure;
 namespace detail = psycles::render::cycles_svm::detail;
-namespace mapping = psycles::render::cycles_sample_mapping;
+namespace mapping = psycles::platform::sampling;
 namespace device_svm = psycles::render::cycles_svm;
 
 inline constexpr std::uint32_t output_count = 27u;

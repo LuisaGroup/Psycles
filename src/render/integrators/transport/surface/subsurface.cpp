@@ -229,7 +229,7 @@ struct BeamIntersection {
     const auto entry=triangles.emit(scene,pending.instance,pending.primitive);
     const auto &material=entry.primitive.material_binding;
     BeamIntersection out;
-    UInt state=lookup3::hash(path.rng_hash ^ local_intersection_scramble,
+    UInt state=platform::lookup3::hash(path.rng_hash ^ local_intersection_scramble,
                                        path.cycles_rng_offset,path.sample_index);
     const auto consider=[&](UInt instance,UInt triangle,Float distance,Float2 uv) {
         const auto point=triangles.emit(scene,instance,triangle);
@@ -587,7 +587,7 @@ private:
                 cycles_sampler::path_state_dimension(rng_offset, 0u));
             auto disk_random_y = random_disk.y;
 
-            const auto basis = cycles_sample_mapping::make_orthonormals(
+            const auto basis = platform::sampling::make_orthonormals(
                 state.normal);
             Float3 disk_normal = state.normal;
             Float3 disk_tangent = basis.tangent;
@@ -676,7 +676,7 @@ private:
             }
 
             UInt hit_count = 0u;
-            UInt lcg_state = lookup3::hash(
+            UInt lcg_state = platform::lookup3::hash(
                 path.rng_hash ^ local_intersection_scramble,
                 rng_offset,
                 path.sample_index);

@@ -60,10 +60,10 @@ void test_partition_random(Device &device) {
   Kernel1D probe = [](BufferUInt out, UInt index, UInt id) noexcept {
     out.write(index, as<unsigned>(b::detail::partition_object_random(id)));
     $if(index == 1u) {
-      out.write(4u, b::lookup3::hash(id));
-      out.write(5u, b::lookup3::hash(id, 0x80000001u));
-      out.write(6u, b::lookup3::hash(id, 0x80000001u, 17u));
-      out.write(7u, b::lookup3::hash(id, 0x80000001u, 17u, 0xfffffffeu));
+      out.write(4u, psycles::platform::lookup3::hash(id));
+      out.write(5u, psycles::platform::lookup3::hash(id, 0x80000001u));
+      out.write(6u, psycles::platform::lookup3::hash(id, 0x80000001u, 17u));
+      out.write(7u, psycles::platform::lookup3::hash(id, 0x80000001u, 17u, 0xfffffffeu));
     };
   };
   auto shader = device.compile(probe);
@@ -105,13 +105,13 @@ void test_device_queries() {
                        "model=0 instance_update_stride=4294967296", "model=3 batch_copy_cmd="}) {
     require(!Execution::decode(invalid), "Invalid execution reply accepted");
   }
-  constexpr b::detail::ExecutionPolicy scalar{{.model = Model::SCALAR_CPU}, 1u};
-  constexpr b::detail::ExecutionPolicy narrow{{.model = Model::VECTOR_CPU}, 1u};
-  constexpr b::detail::ExecutionPolicy wide{{.model = Model::VECTOR_CPU}, 8u};
-  constexpr b::detail::ExecutionPolicy gpu{properties, 32u};
+  constexpr psycles::platform::ExecutionPolicy scalar{{.model = Model::SCALAR_CPU}, 1u};
+  constexpr psycles::platform::ExecutionPolicy narrow{{.model = Model::VECTOR_CPU}, 1u};
+  constexpr psycles::platform::ExecutionPolicy wide{{.model = Model::VECTOR_CPU}, 8u};
+  constexpr psycles::platform::ExecutionPolicy gpu{properties, 32u};
   static_assert(scalar.is_cpu() && !scalar.is_wide_cpu() && !narrow.is_wide_cpu() && wide.is_wide_cpu());
   static_assert(!gpu.is_cpu() && gpu.is_gpu() && gpu.can_release_procedural_bounds());
-  static_assert(!b::detail::ExecutionPolicy{}.can_release_procedural_bounds());
+  static_assert(!psycles::platform::ExecutionPolicy{}.can_release_procedural_bounds());
   const auto memory = Memory::decode("total_bytes=4294967296 free_bytes=0 future=1");
   const auto roundtrip = memory ? Memory::decode(memory->encode()) : std::nullopt;
   require(roundtrip && roundtrip->free_bytes == 0u && !roundtrip->local_budget_bytes &&
@@ -1137,7 +1137,7 @@ int main(int argc, char **argv) {
     Context context{argv[0]};
     Device device = context.create_device(backend_name);
     test_partition_random(device);
-    const auto execution = b::detail::execution_policy(device);
+    const auto execution = psycles::platform::execution_policy(device);
     require(execution.is_gpu() || execution.is_cpu(), "Device execution model not reported");
     require(execution.width == device.compute_warp_size(), "Execution width mismatch");
     require(!Accel::query_static_sizes(device, 1u << 24u).host_bytes,

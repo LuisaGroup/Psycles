@@ -9,7 +9,7 @@
 #include <optional>
 
 #include <psycles/render/volumes/volume_phase.h>
-#include <psycles/platform/dsl_types.h>
+#include <psycles/render/dsl/types.h>
 
 #include <luisa/core/stl/vector.h>
 #include <luisa/dsl/local.h>

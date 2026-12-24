@@ -352,7 +352,7 @@ VirtualTextureCache::Impl::Impl(
   const bool parallel_probe = init_enabled("PSYCLES_PARALLEL_COMPILE");
   const bool profile_init = parallel_probe || init_enabled("PSYCLES_VRAM_TRACE");
   double probe_ms = 0.0, layout_ms = 0.0;
-  const auto capabilities = execution_policy(_device).properties;
+  const auto capabilities = platform::execution_policy(_device).properties;
   _timeline_active = capabilities.timeline_active;
   const bool supports_batch_copy = capabilities.batch_copy_cmd;
   _compression_mode = _options.compression_mode;

@@ -30,7 +30,7 @@ namespace psycles::render::detail {
     if (!scene.ooc_accel_cache || !count) { return false; }
     const auto *policy = std::getenv("PSYCLES_OOC_HOST_GEOMETRY");
     if (!host_geometry_enabled(policy)) { return false; }
-    if (execution_policy(scene.device).is_cpu()) { return false; }
+    if (platform::execution_policy(scene.device).is_cpu()) { return false; }
     const auto &ooc_stats = scene.ooc_accel_cache->stats();
     const auto telemetry = query_planner_budget_telemetry(
         scene.device, scene.ooc_accel_cache->peak_os_budget_bytes(),
@@ -511,7 +511,7 @@ void enqueue_light_buffer_copies(const std::shared_ptr<LuisaSceneData> &scene,
     const auto ds_mode = scene->tuning.scene_upload_dstorage;
     const auto ds_min = scene->tuning.scene_upload_dstorage_min_bytes;
     auto upload = [&](auto &dst, const auto &src) noexcept {
-        upload_buffer_span_maybe_dstorage(
+        platform::upload_buffer_span_maybe_dstorage(
             dstorage, stream, dst, luisa::span{src}, ds_mode, ds_min);
     };
     upload(scene->light_buffer, input.lights);

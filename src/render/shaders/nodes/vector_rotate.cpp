@@ -133,7 +133,7 @@ void node_vector_rotate(Cursor &cursor, Stack &stack) noexcept {
 
     stack_store_float3(stack, out_off, result);
   };
-  if (const auto cr = try_const_uint(result_offset)) {
+  if (const auto cr = platform::try_const_uint(result_offset)) {
     if (*cr != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
       emit_body(*cr);
     }

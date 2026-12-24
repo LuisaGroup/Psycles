@@ -108,12 +108,12 @@ struct RenderTuningConfig {
 
   // Plan 2A host-branch tuning overrides. Every toggle defaults to `Off`, so
   // the portable fallback path is recorded unless explicitly requested.
-  DeviceFeatureOverrides device_features{};
+  platform::DeviceFeatureOverrides device_features{};
 
   // Plan 3 DirectStorage transport switches (default Off; explicit opt-in
   // until benchmarked per scene/backend).
-  DStoragePathMode film_download_dstorage{DStoragePathMode::Off};
-  DStoragePathMode scene_upload_dstorage{DStoragePathMode::Off};
+  platform::DStoragePathMode film_download_dstorage{platform::DStoragePathMode::Off};
+  platform::DStoragePathMode scene_upload_dstorage{platform::DStoragePathMode::Off};
   std::size_t scene_upload_dstorage_min_bytes{4ull << 20u};
 };
 

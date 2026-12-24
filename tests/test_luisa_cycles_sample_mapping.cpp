@@ -15,7 +15,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace sample_mapping =
-    psycles::render::cycles_sample_mapping;
+    psycles::platform::sampling;
 
 struct SampleCase {
     luisa::float3 normal;
@@ -119,7 +119,7 @@ int main(int argc, char **argv) {
             // path oracle in Lone Monk. This locks the whole isotropic
             // VNDF mapping, not only its probability density.
             const auto ggx_direction =
-                sample_mapping::sample_ggx_visible_normal_reflection(
+                psycles::render::surfaces::sample_ggx_visible_normal_reflection(
                     make_float3(-0.9796296954154968f,
                         -0.1097114309668541f,
                         0.16819368302822113f),
@@ -138,7 +138,7 @@ int main(int argc, char **argv) {
             const auto near_normal =
                 normalize(make_float3(0.0002f, 0.0001f, 1.0f));
             const auto local_ggx =
-                sample_mapping::sample_ggx_visible_normal_local(
+                psycles::render::surfaces::sample_ggx_visible_normal_local(
                     near_normal, 0.4f, 0.7f, sample_random);
             ggx.write(1u, make_float4(local_ggx, 0.0f));
 
@@ -146,7 +146,7 @@ int main(int argc, char **argv) {
             const auto oblique_incoming =
                 normalize(make_float3(0.9539392f, 0.0f, 0.3f));
             const auto oblique_half =
-                sample_mapping::sample_beckmann_visible_normal(
+                psycles::render::surfaces::sample_beckmann_visible_normal(
                     normal, oblique_incoming, 0.64f, sample_random);
             const auto oblique_direction =
                 2.0f * dot(oblique_incoming, oblique_half) * oblique_half -
@@ -154,13 +154,13 @@ int main(int argc, char **argv) {
             beckmann.write(0u, make_float4(oblique_direction, 0.0f));
 
             const auto normal_half =
-                sample_mapping::sample_beckmann_visible_normal(
+                psycles::render::surfaces::sample_beckmann_visible_normal(
                     normal, normal, 0.64f, sample_random);
             const auto normal_direction =
                 2.0f * dot(normal, normal_half) * normal_half - normal;
             beckmann.write(1u, make_float4(normal_direction, 0.0f));
             const auto local_normal_half =
-                sample_mapping::sample_beckmann_visible_normal_local(
+                psycles::render::surfaces::sample_beckmann_visible_normal_local(
                     normal, 0.64f, 0.64f, sample_random);
             beckmann.write(2u, make_float4(local_normal_half, 0.0f));
         };

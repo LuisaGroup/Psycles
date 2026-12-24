@@ -22,7 +22,7 @@ namespace thin_film = ::psycles::render::detail;
 
 namespace {
 
-using native_vector_math::square;
+using platform::vector_math::square;
 
 [[nodiscard]] Bool has_reflection(Expr<std::uint32_t> type) noexcept {
   return !closure_type::is_refraction_microfacet(type);

@@ -164,7 +164,7 @@ struct PathKernelConfig {
     bool transparent_background{true};
     // Resolved device capabilities for this recording. Host/JIT branches read
     // only these booleans; kernel code never re-probes.
-    DeviceFeatureSet device_features{};
+    platform::DeviceFeatureSet device_features{};
 
     [[nodiscard]] bool is_spectral() const noexcept {
         return spectrum && spectrum->is_spectral();
@@ -347,7 +347,7 @@ enum class PathFilmAccumulation : std::uint8_t {
     if (!config.scene || !static_cast<bool>(config.scene->device)) {
         return false;
     }
-    if (!execution_policy(config.scene->device).is_vector_cpu() ||
+    if (!platform::execution_policy(config.scene->device).is_vector_cpu() ||
         config.scene->device.compute_warp_size() != 8u ||
         config.path_trace_enabled ||
         config.direct_light_task_sink != nullptr) {

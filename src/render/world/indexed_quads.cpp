@@ -351,7 +351,7 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
     const char *host_geom_env = std::getenv("PSYCLES_OOC_HOST_GEOMETRY");
     const bool allow_host_mapping =
         scene.ooc_accel_cache && host_geometry_enabled(host_geom_env) &&
-        !execution_policy(scene.device).is_cpu();
+        !platform::execution_policy(scene.device).is_cpu();
     auto *pinned = allow_host_mapping
         ? scene.device.extension<luisa::compute::PinnedMemoryExt>() : nullptr;
     if (pinned && pinned->device() != scene.device.impl()) { pinned = nullptr; }
@@ -581,7 +581,7 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
     std::size_t narrow_blocks{}, wide_blocks{};
     std::vector<PendingBuild> pending;
     std::size_t pending_bounds = 0u;
-    const bool release_bounds = execution_policy(scene.device).can_release_procedural_bounds();
+    const bool release_bounds = platform::execution_policy(scene.device).can_release_procedural_bounds();
     double prepare_s = 0., submit_s = 0.;
     const auto submit = [&] {
         if (pending.empty()) { return; }

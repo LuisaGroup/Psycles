@@ -4,8 +4,8 @@
 
 // Plan 2B parity and state-equivalence tests for the host/JIT fallback
 // branches:
-//   1. cycles_fast_math cyclic trig (sine_cycles/cosine_cycles/
-//      sine_cosine_cycles) portable vs CUDA shader_sin_2pi.
+//   1. fast_math turn-based trig (sine_turns/cosine_turns/
+//      sine_cosine_turns) portable vs CUDA shader_sin_2pi.
 //   2. warp leader checks (warp_is_first_active_lane) and queue aggregation
 //      (warp_append_slot / warp_atomic_add_token_count) warp vs scalar.
 //   3. maybe_prefetch_l2 off vs on bitwise-identical kernel output.
@@ -84,32 +84,32 @@ void expect(bool condition, const std::string &message) {
       std::cos(2.0 * kPi * static_cast<double>(turns)));
 }
 
-[[nodiscard]] DeviceFeatureOverrides
+[[nodiscard]] psycles::platform::DeviceFeatureOverrides
 plan_2b_on_overrides() noexcept {
-  DeviceFeatureOverrides overrides{};
-  overrides.shader_sin_2pi = FeatureToggle::On;
-  overrides.prefetch_l2 = FeatureToggle::On;
-  overrides.stream_mem_op_atomic = FeatureToggle::On;
+  psycles::platform::DeviceFeatureOverrides overrides{};
+  overrides.shader_sin_2pi = psycles::platform::FeatureToggle::On;
+  overrides.prefetch_l2 = psycles::platform::FeatureToggle::On;
+  overrides.stream_mem_op_atomic = psycles::platform::FeatureToggle::On;
   return overrides;
 }
 
 // ---------------------------------------------------------------------------
-// 1. cycles_fast_math cyclic trig
+// 1. fast_math turn-based trig
 // ---------------------------------------------------------------------------
 
 [[nodiscard]] std::vector<float>
 run_cyclic_trig(Device &device, Stream &stream,
                 const std::vector<float> &inputs,
-                const DeviceFeatureSet &features,
+                const psycles::platform::DeviceFeatureSet &features,
                 std::string_view label) {
-  cycles_fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{true};
-  ScopedDeviceFeaturesGuard features_guard{features};
+  psycles::platform::fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{true};
+  psycles::platform::ScopedDeviceFeaturesGuard features_guard{features};
   Kernel1D kernel = [](BufferFloat in, BufferFloat out) noexcept {
     const auto i = dispatch_x();
     const auto x = in.read(i);
-    out.write(i * 4u + 0u, cycles_fast_math::sine_cycles(x));
-    out.write(i * 4u + 1u, cycles_fast_math::cosine_cycles(x));
-    const auto sc = cycles_fast_math::sine_cosine_cycles(x);
+    out.write(i * 4u + 0u, psycles::platform::fast_math::sine_turns(x));
+    out.write(i * 4u + 1u, psycles::platform::fast_math::cosine_turns(x));
+    const auto sc = psycles::platform::fast_math::sine_cosine_turns(x);
     out.write(i * 4u + 2u, sc.sine);
     out.write(i * 4u + 3u, sc.cosine);
   };
@@ -130,8 +130,8 @@ run_cyclic_trig(Device &device, Stream &stream,
 }
 
 void test_cyclic_trig(Device &device, Stream &stream,
-                      const DeviceFeatureSet &off_features,
-                      const DeviceFeatureSet &on_features,
+                      const psycles::platform::DeviceFeatureSet &off_features,
+                      const psycles::platform::DeviceFeatureSet &on_features,
                       std::string_view backend) {
   std::vector<float> inputs{0.0f,   0.25f,  0.5f,    -0.25f,
                             100.25f, -37.125f, 1000.375f,
@@ -430,8 +430,8 @@ void test_warp_aggregation(Device &device, Stream &stream,
 // ---------------------------------------------------------------------------
 
 void test_prefetch_l2(Device &device, Stream &stream,
-                      const DeviceFeatureSet &off_features,
-                      const DeviceFeatureSet &on_features,
+                      const psycles::platform::DeviceFeatureSet &off_features,
+                      const psycles::platform::DeviceFeatureSet &on_features,
                       std::string_view backend) {
   constexpr std::uint32_t kCount = 256u;
   std::vector<std::uint32_t> input(4096u);
@@ -443,15 +443,15 @@ void test_prefetch_l2(Device &device, Stream &stream,
     order[i] = (i * 167u + 13u) % static_cast<std::uint32_t>(input.size());
   }
 
-  auto run = [&](const DeviceFeatureSet &features, const char *variant) {
-    ScopedDeviceFeaturesGuard features_guard{features};
+  auto run = [&](const psycles::platform::DeviceFeatureSet &features, const char *variant) {
+    psycles::platform::ScopedDeviceFeaturesGuard features_guard{features};
     Kernel1D kernel = [](BufferUInt input, BufferUInt order,
                          BufferUInt output) noexcept {
       set_block_size(64u);
       const auto x = dispatch_x();
       const auto index = order.read(x);
-      maybe_prefetch_l2(input, index);
-      maybe_prefetch_l2(input.device_address() +
+      psycles::platform::maybe_prefetch_l2(input, index);
+      psycles::platform::maybe_prefetch_l2(input.device_address() +
                         cast<std::uint64_t>(index) *
                             static_cast<std::uint64_t>(sizeof(std::uint32_t)));
       output.write(x, input.read(index) ^ (x * 2654435761u));
@@ -505,8 +505,8 @@ void test_prefetch_l2(Device &device, Stream &stream,
 // ---------------------------------------------------------------------------
 
 void test_stream_mem_op(Device &device, Stream &stream,
-                        const DeviceFeatureSet &off_features,
-                        const DeviceFeatureSet &on_features,
+                        const psycles::platform::DeviceFeatureSet &off_features,
+                        const psycles::platform::DeviceFeatureSet &on_features,
                         std::string_view backend) {
   constexpr std::uint32_t kSlotCount = 16u;
   std::vector<std::uint32_t> initial(kSlotCount);
@@ -547,7 +547,7 @@ void test_stream_mem_op(Device &device, Stream &stream,
                 .dispatch(1u)
          << synchronize();
 
-  const CounterWriteSlot slots[3u]{
+  const psycles::platform::CounterWriteSlot slots[3u]{
       {memop_buffer.handle(),
        selected_slots[0u] * sizeof(std::uint32_t), selected_values[0u]},
       {memop_buffer.handle(),
@@ -566,7 +566,7 @@ void test_stream_mem_op(Device &device, Stream &stream,
   bool used_mem_op = false;
   {
     auto commands = CommandList::create(1u);
-    used_mem_op = try_append_cuda_write_u32_slots(
+    used_mem_op = psycles::platform::try_append_cuda_write_u32_slots(
         commands, on_features, luisa::span{slots, 3u});
     expect(used_mem_op == on_features.stream_mem_op_atomic,
            std::string{backend} +
@@ -608,7 +608,7 @@ void test_stream_mem_op(Device &device, Stream &stream,
   // Off feature must return false and append nothing on every backend.
   {
     auto commands = CommandList::create(1u);
-    expect(!try_append_cuda_write_u32_slots(
+    expect(!psycles::platform::try_append_cuda_write_u32_slots(
                commands, off_features, luisa::span{slots, 3u}) &&
                commands.empty(),
            std::string{backend} +
@@ -617,10 +617,10 @@ void test_stream_mem_op(Device &device, Stream &stream,
   if (!on_features.probed_stream_mem_op_atomic) {
     // Includes dx/vk with FeatureToggle::On: probed capability stays false.
     auto commands = CommandList::create(1u);
-    expect(!try_append_cuda_write_u32_slots(
+    expect(!psycles::platform::try_append_cuda_write_u32_slots(
                commands, on_features, luisa::span{slots, 3u}) &&
                commands.empty() &&
-               !try_append_cuda_atomic_add_u32(commands, on_features,
+               !psycles::platform::try_append_cuda_atomic_add_u32(commands, on_features,
                                                memop_buffer.handle(), 0u,
                                                1u) &&
                commands.empty(),
@@ -639,13 +639,13 @@ void test_stream_mem_op(Device &device, Stream &stream,
     bool used_atomic = false;
     {
       auto commands = CommandList::create(1u);
-      used_atomic = try_append_cuda_atomic_add_u32(
+      used_atomic = psycles::platform::try_append_cuda_atomic_add_u32(
           commands, on_features, atomic_buffer.handle(),
           0u * sizeof(std::uint32_t), 5u);
-      const CounterWriteSlot additions[2u]{
+      const psycles::platform::CounterWriteSlot additions[2u]{
           {atomic_buffer.handle(), 2u * sizeof(std::uint32_t), 0x20u},
           {atomic_buffer.handle(), 3u * sizeof(std::uint32_t), 1u}};
-      used_atomic = try_append_cuda_atomic_add_u32(
+      used_atomic = psycles::platform::try_append_cuda_atomic_add_u32(
                         commands, on_features,
                         luisa::span{additions, 2u}) &&
                     used_atomic;
@@ -678,7 +678,7 @@ constexpr std::uint32_t kBackgroundImportanceMapHeight = 2u;
 // World shader: Background.Color * (|Gabor.Value| + 0.1) * 4.
 //
 // The 2D Gabor kernel evaluates
-// `cycles_fast_math::sine_cosine_cycles(dot(position, frequency_vector))`
+// `psycles::platform::fast_math::sine_cosine_turns(dot(position, frequency_vector))`
 // (src/render/shaders/nodes/gabor.cpp) with turn counts up to ~1000 when
 // Frequency = 1000. The portable fallback records `sin(turns * float(2*pi))`
 // through the native SFU fast-math path (`FMUL 2*pi`, `FMUL.RZ 1/(2*pi)`,
@@ -692,7 +692,7 @@ constexpr std::uint32_t kBackgroundImportanceMapHeight = 2u;
 // `setup_cycles_svm_background_shader_data` binds Geometry.Incoming to the
 // negated equirectangular background ray direction produced by
 // `background_sampling::equirectangular_to_direction`, which itself goes
-// through `cycles_fast_math::sine_cosine_cycles(u)`.
+// through `psycles::platform::fast_math::sine_cosine_turns(u)`.
 [[nodiscard]] psycles::contract::ShaderGraph
 make_background_importance_probe_shader() {
   using namespace psycles::contract;
@@ -789,7 +789,7 @@ make_background_importance_scene() {
 [[nodiscard]] std::shared_ptr<psycles::render::detail::LuisaSceneData>
 compile_background_importance_scene(
     Device &device, const psycles::contract::SceneSnapshot &snapshot,
-    FeatureToggle sin_2pi_toggle, std::string_view label) {
+    psycles::platform::FeatureToggle sin_2pi_toggle, std::string_view label) {
   LuisaPathTracerOptions options{};
   options.tuning.device_features.shader_sin_2pi = sin_2pi_toggle;
   options.tuning.native_sfu_fast_math = true;
@@ -831,9 +831,9 @@ struct DistributionReadback {
 // a separate `g_active_device_features` TLS slot; `ScopedDeviceFeaturesGuard`
 // here only affects the DSL recorded inside this function.
 [[nodiscard]] DistributionReadback run_gabor_reference_distribution(
-    Device &device, Stream &stream, const DeviceFeatureSet &features) {
-  cycles_fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{true};
-  ScopedDeviceFeaturesGuard features_guard{features};
+    Device &device, Stream &stream, const psycles::platform::DeviceFeatureSet &features) {
+  psycles::platform::fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{true};
+  psycles::platform::ScopedDeviceFeaturesGuard features_guard{features};
   constexpr auto pixel_count =
       static_cast<std::size_t>(kBackgroundImportanceMapWidth) *
       kBackgroundImportanceMapHeight;
@@ -898,14 +898,14 @@ struct DistributionReadback {
 
 void test_background_importance_uses_device_features(
     Device &device, Stream &stream,
-    const DeviceFeatureSet &off_features,
-    const DeviceFeatureSet &on_features, std::string_view backend) {
+    const psycles::platform::DeviceFeatureSet &off_features,
+    const psycles::platform::DeviceFeatureSet &on_features, std::string_view backend) {
   const auto snapshot = make_background_importance_scene();
   const auto data_off = compile_background_importance_scene(
-      device, snapshot, FeatureToggle::Off,
+      device, snapshot, psycles::platform::FeatureToggle::Off,
       std::string{backend} + " background_importance/off");
   const auto data_on = compile_background_importance_scene(
-      device, snapshot, FeatureToggle::On,
+      device, snapshot, psycles::platform::FeatureToggle::On,
       std::string{backend} + " background_importance/on");
 
   expect(!data_off->device_features.shader_sin_2pi,
@@ -1037,13 +1037,13 @@ int main(int argc, char **argv) {
            "failed to create device '" + backend + "'");
     auto stream = device.create_stream();
 
-    const auto off_features = query_device_features(device);
+    const auto off_features = psycles::platform::query_device_features(device);
     const auto on_features =
-        query_device_features(device, plan_2b_on_overrides());
+        psycles::platform::query_device_features(device, plan_2b_on_overrides());
     std::cout << "fallback_parity[" << backend << "] off: "
-              << format_device_features(off_features) << std::endl;
+              << psycles::platform::format_device_features(off_features) << std::endl;
     std::cout << "fallback_parity[" << backend << "] on: "
-              << format_device_features(on_features) << std::endl;
+              << psycles::platform::format_device_features(on_features) << std::endl;
 
     test_cyclic_trig(device, stream, off_features, on_features, backend);
     test_warp_aggregation(device, stream, backend);

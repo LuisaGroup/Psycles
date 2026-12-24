@@ -72,7 +72,7 @@ CameraRaySample ProjectiveLens<Classic>::project(const LensSample &sample) const
         // host-prepared projective transform. Keep Pcamera unnormalized for
         // focus-plane construction and for the independent ray differentials.
         const auto raster = make_float3(sample.raster, 0.0f);
-        const auto Pcamera = cycles_transform::perspective(
+        const auto Pcamera = platform::transform::perspective(
             parameters.camera_raster_to_camera, raster);
         const auto t = parameters.camera_transform;
         const auto camera_to_world = make_float4x4(t[0u], t[1u], -t[2u], t[3u]);
@@ -95,15 +95,15 @@ CameraRaySample ProjectiveLens<Classic>::project(const LensSample &sample) const
                     local = local * (parameters.camera_focal_distance / local.z) - pupil;
                 }
                 const Float inv_z = 1.0f / normalize(local).z;
-                const Float3 dir = normalize(cycles_transform::direction(camera_to_world, local));
+                const Float3 dir = normalize(platform::transform::direction(camera_to_world, local));
                 return {dir, dir * (parameters.camera_near * inv_z), inv_z};
             };
             const auto center = project(Pcamera);
-            const auto dx = project(cycles_transform::perspective(
+            const auto dx = project(platform::transform::perspective(
                 parameters.camera_raster_to_camera, raster + make_float3(1.0f, 0.0f, 0.0f)));
-            const auto dy = project(cycles_transform::perspective(
+            const auto dy = project(platform::transform::perspective(
                 parameters.camera_raster_to_camera, raster + make_float3(0.0f, 1.0f, 0.0f)));
-            origin = cycles_transform::point(camera_to_world, pupil) + center.near_offset;
+            origin = platform::transform::point(camera_to_world, pupil) + center.near_offset;
             dP = 0.5f * (length(dx.near_offset - center.near_offset) +
                          length(dy.near_offset - center.near_offset));
             dD = 0.5f * (length(dx.direction - center.direction) +
@@ -117,9 +117,9 @@ CameraRaySample ProjectiveLens<Classic>::project(const LensSample &sample) const
                 origin = make_float3(lens, 0.0f);
                 direction = normalize(focus - origin);
             }
-            origin = cycles_transform::point(camera_to_world, origin);
-            direction = normalize(cycles_transform::direction(camera_to_world, direction));
-            const auto center = cycles_transform::direction(camera_to_world, Pcamera);
+            origin = platform::transform::point(camera_to_world, origin);
+            direction = normalize(platform::transform::direction(camera_to_world, direction));
+            const auto center = platform::transform::direction(camera_to_world, Pcamera);
             const auto normalized_center = normalize(center);
             dD = 0.5f * (length(normalize(center + parameters.camera_dx) - normalized_center) +
                          length(normalize(center + parameters.camera_dy) - normalized_center));
@@ -138,8 +138,8 @@ CameraRaySample ProjectiveLens<Classic>::project(const LensSample &sample) const
             } else {
                 origin = Pcamera + make_float3(0.0f, 0.0f, parameters.camera_near);
             }
-            origin = cycles_transform::point(camera_to_world, origin);
-            direction = normalize(cycles_transform::direction(camera_to_world, direction));
+            origin = platform::transform::point(camera_to_world, origin);
+            direction = normalize(platform::transform::direction(camera_to_world, direction));
             dP = 0.5f * (length(parameters.camera_dx) + length(parameters.camera_dy));
         }
     } else {

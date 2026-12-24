@@ -711,32 +711,32 @@ public:
             case 0u:
               compiled->bucket = context.device.compile(
                   fused_bucket_kernel,
-                  with_cost_model_option(context.device, context.shader_option,
+                  platform::with_cost_model_option(context.device, context.shader_option,
                                          "surface_sort_fused_bucket"));
               break;
             case 1u:
               if (fused_prefix_kernel_bytes.has_value()) {
                 compiled->prefix_bytes = context.device.compile(
                     *fused_prefix_kernel_bytes,
-                    with_cost_model_option(context.device, context.shader_option,
+                    platform::with_cost_model_option(context.device, context.shader_option,
                                            "surface_sort_fused_prefix"));
               } else {
                 compiled->prefix_u32 = context.device.compile(
                     *fused_prefix_kernel_u32,
-                    with_cost_model_option(context.device, context.shader_option,
+                    platform::with_cost_model_option(context.device, context.shader_option,
                                            "surface_sort_fused_prefix"));
               }
               break;
             case 2u:
               compiled->scatter = context.device.compile(
                   fused_scatter_kernel,
-                  with_cost_model_option(context.device, context.shader_option,
+                  platform::with_cost_model_option(context.device, context.shader_option,
                                          "surface_sort_fused_scatter"));
               break;
             default:
               compiled->single_block_sort = context.device.compile(
                   fused_single_block_sort_kernel,
-                  with_cost_model_option(context.device, context.shader_option,
+                  platform::with_cost_model_option(context.device, context.shader_option,
                                          "surface_sort_fused_single_block"));
               break;
           }
@@ -803,7 +803,7 @@ public:
           high_bit,
           _domain.profile,
           false,
-          with_cost_model_option(context.device, context.shader_option,
+          platform::with_cost_model_option(context.device, context.shader_option,
                                  "surface_sort_radix")};
     }
     LUISA_INFO("Psycles {} Handler: boundary={} keys={} "
@@ -915,19 +915,19 @@ public:
       switch (idx) {
         case 0u:
           _bucket_clear_shader = _device->compile(
-              clear_kernel, with_cost_model_option(
+              clear_kernel, platform::with_cost_model_option(
                                 *_device, _shader_option,
                                 "surface_sort_bucket_clear"));
           break;
         case 1u:
           _bucket_hist_shader = _device->compile(
-              hist_kernel, with_cost_model_option(
+              hist_kernel, platform::with_cost_model_option(
                                 *_device, _shader_option,
                                 "surface_sort_bucket_hist"));
           break;
         default:
           _bucket_scatter_shader = _device->compile(
-              scatter_kernel, with_cost_model_option(
+              scatter_kernel, platform::with_cost_model_option(
                                   *_device, _shader_option,
                                   "surface_sort_bucket_scatter"));
           break;
@@ -1155,7 +1155,7 @@ public:
       read.function()->set_name("main_spatial_ray_sort_verify");
     }
     _read_keys = context.device.compile(
-        read, with_cost_model_option(context.device, context.shader_option,
+        read, platform::with_cost_model_option(context.device, context.shader_option,
                                      "main_spatial_ray_sort_verify"));
     _read_keys.set_name("psycles_main_spatial_ray_sort_verify");
   }

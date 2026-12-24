@@ -1,7 +1,7 @@
 #pragma once
 
 #if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/platform/dsl_types.h> through the Psycles::luisa target."
+#error "Include <psycles/render/dsl/types.h> through the Psycles::luisa target."
 #endif
 
 #include <luisa/dsl/syntax.h>

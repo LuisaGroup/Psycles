@@ -397,7 +397,7 @@ void node_volume_coefficients(const KernelGlobals &kg, Cursor &cursor,
                       const Bool found = stack.try_load_spectral_slot(off, slot_spd);
                       em_spd = spec_select(em_spd, slot_spd, found);
                     };
-                    if (const auto ex = try_const_uint(em_x)) {
+                    if (const auto ex = platform::try_const_uint(em_x)) {
                       if ((*ex >> 8u) == (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) {
                         try_slot(*ex & 0xffu);
                       }
@@ -441,7 +441,7 @@ void node_volume_coefficients(const KernelGlobals &kg, Cursor &cursor,
               };
             };
             const auto packed = node.word(volume_emission::tag_offset);
-            if (const auto tag = try_const_uint(packed)) {
+            if (const auto tag = platform::try_const_uint(packed)) {
               if (((*tag >> volume_emission::tag_shift) & 0xffu) ==
                   volume_emission::peak_blackbody) {
                 thermal();
@@ -554,7 +554,7 @@ void node_principled_volume(const KernelGlobals &kg, Cursor &cursor,
                     const Bool found = stack.try_load_spectral_slot(off, slot_spd);
                     em_spd = spec_select(em_spd, slot_spd, found);
                   };
-                  if (const auto ex = try_const_uint(em_x)) {
+                  if (const auto ex = platform::try_const_uint(em_x)) {
                     if ((*ex >> 8u) == (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) {
                       try_slot(*ex & 0xffu);
                     }

@@ -1051,7 +1051,7 @@ VtGpuBc6hBlockShader compile_vt_gpu_bc6h_shader(luisa::compute::Device &device) 
             make_uint4(best_bits.w0, best_bits.w1, best_bits.w2,
                        best_bits.w3));
       },
-      make_cost_model_option(device, "vt_gpu_bc6h"));
+      platform::make_cost_model_option(device, "vt_gpu_bc6h"));
 }
 
 } // namespace psycles::render::detail

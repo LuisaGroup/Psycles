@@ -8,7 +8,7 @@
 #include <optional>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render {
+namespace psycles::platform {
 
 // Host-side JIT queries. A missing literal must keep the dynamic DSL path.
 [[nodiscard]] std::optional<std::uint32_t>
@@ -18,4 +18,4 @@ try_const_int(luisa::compute::Expr<std::int32_t> expr) noexcept;
 [[nodiscard]] std::optional<float>
 try_const_float(luisa::compute::Expr<float> expr) noexcept;
 
-} // namespace psycles::render
+} // namespace psycles::platform

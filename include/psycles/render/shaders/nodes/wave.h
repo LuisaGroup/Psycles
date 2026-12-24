@@ -4,7 +4,7 @@
 #error "Include <psycles/render/shaders/nodes/wave.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/platform/dsl_types.h>
+#include <psycles/render/dsl/types.h>
 
 namespace psycles::render::cycles_wave {
 

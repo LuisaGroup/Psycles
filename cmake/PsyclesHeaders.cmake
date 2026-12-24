@@ -109,7 +109,7 @@ if(TARGET psycles_dsl_config)
         include/psycles/platform/disk.h
         include/psycles/platform/dstorage_support.h
         include/psycles/platform/fast_div.h
-        include/psycles/platform/dsl_types.h
+        include/psycles/render/dsl/types.h
         include/psycles/platform/fast_math.h
         include/psycles/platform/frame.h
         include/psycles/platform/lookup3.h

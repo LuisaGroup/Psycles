@@ -301,7 +301,7 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
   // A synchronized immutable build can discard its inputs only when
   // traversal no longer references the original procedural bounds.
   const bool release_bounds =
-      execution_policy(data->device).can_release_procedural_bounds();
+      platform::execution_policy(data->device).can_release_procedural_bounds();
   auto flush_batch_stream = [&]() {
     if (batch_stream) {
       const auto sync_begin = Clock::now();

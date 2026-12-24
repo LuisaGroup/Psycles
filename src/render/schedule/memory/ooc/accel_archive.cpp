@@ -431,7 +431,7 @@ void OocAccelCache::Impl::import_geometries_chunk_unlocked(
       effective_storage_mode == LuisaOocAccelStorageMode::disk &&
       !pack_path.empty() && dstorage_runtime &&
       dstorage_runtime->can_upload_file()) {
-    luisa::vector<DStorageFileSliceRequest> slice_reqs;
+    luisa::vector<platform::DStorageFileSliceRequest> slice_reqs;
     std::vector<std::uint32_t> slice_geoms;
     for (const auto g : geom_indices) {
       if (g >= geometries.size()) {
@@ -443,7 +443,7 @@ void OocAccelCache::Impl::import_geometries_chunk_unlocked(
           (e.has_memory_archive && !e.memory_archive.empty())) {
         continue;
       }
-      slice_reqs.push_back(DStorageFileSliceRequest{
+      slice_reqs.push_back(platform::DStorageFileSliceRequest{
           .offset_bytes = e.pack_file_offset,
           .size_bytes = static_cast<std::size_t>(e.pack_file_size)});
       slice_geoms.push_back(g);

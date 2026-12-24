@@ -22,7 +22,7 @@ namespace psycles::render::cycles_svm::detail {
 using namespace luisa::compute;
 namespace closure_type = ::psycles::render::cycles_closure;
 namespace sample_mapping =
-    ::psycles::render::cycles_sample_mapping;
+    ::psycles::platform::sampling;
 
 namespace {
 
@@ -31,9 +31,9 @@ enum class MicrofacetDistribution : std::uint32_t {
   ggx,
 };
 
-using native_vector_math::square;
-using native_vector_math::average;
-using native_vector_math::safe_divide;
+using platform::vector_math::square;
+using platform::vector_math::average;
+using platform::vector_math::safe_divide;
 
 // Native rsqrt counterpart of safe_divide(1.0f, sqrt(value)): returns 0 for
 // an exact zero length-squared and keeps rsqrt off the zero domain.
@@ -386,11 +386,11 @@ template<MicrofacetDistribution Distribution, typename Closure>
       local_incoming = make_float3(dot(basis_x, wi), dot(basis_y, wi),
                                    cosine_incoming);
       if constexpr (Distribution == MicrofacetDistribution::ggx) {
-        local_half = sample_mapping::sample_ggx_visible_normal_local(
+        local_half = psycles::render::surfaces::sample_ggx_visible_normal_local(
             local_incoming, microfacet.alpha_x, microfacet.alpha_y,
             random.xy());
       } else {
-        local_half = sample_mapping::sample_beckmann_visible_normal_local(
+        local_half = psycles::render::surfaces::sample_beckmann_visible_normal_local(
             local_incoming, microfacet.alpha_x, microfacet.alpha_y,
             random.xy());
       }
@@ -1127,11 +1127,11 @@ template<MicrofacetDistribution Distribution>
       local_incoming = make_float3(dot(basis_x, wi), dot(basis_y, wi),
                                    cosine_incoming);
       if constexpr (Distribution == MicrofacetDistribution::ggx) {
-        local_half = sample_mapping::sample_ggx_visible_normal_local(
+        local_half = psycles::render::surfaces::sample_ggx_visible_normal_local(
             local_incoming, microfacet.alpha_x, microfacet.alpha_y,
             random.xy());
       } else {
-        local_half = sample_mapping::sample_beckmann_visible_normal_local(
+        local_half = psycles::render::surfaces::sample_beckmann_visible_normal_local(
             local_incoming, microfacet.alpha_x, microfacet.alpha_y,
             random.xy());
       }

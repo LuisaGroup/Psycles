@@ -1,7 +1,7 @@
 #pragma once
 
 #include "scene_image.h"
-#include "../../../platform/dsl.h"
+#include "../../dsl/bindings.h"
 #include "../../schedule/memory/vt/udim_image.h"
 
 #include <psycles/compiler/svm/scene.h>

@@ -170,7 +170,7 @@ CyclesSvmShadowShaderData setup_cycles_svm_shadow_shader_data(
       scene, kg, ray, intersection.instance, intersection.primitive,
       intersection.barycentric, intersection.distance, ray_dP, ray_dD,
       context.ray_time,
-      lookup3::hash(context.rng_hash ^ 0xb4bc3953u,
+      platform::lookup3::hash(context.rng_hash ^ 0xb4bc3953u,
                                context.rng_offset, context.sample_index),
       parameters);
 }

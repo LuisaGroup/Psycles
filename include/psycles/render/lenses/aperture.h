@@ -43,7 +43,7 @@ sample_aperture(luisa::compute::Float2 random,
                 std::uint32_t blade_count,
                 float rotation) noexcept {
     if (blade_count == 0u) {
-        return cycles_sample_mapping::sample_uniform_disk(random);
+        return platform::sampling::sample_uniform_disk(random);
     }
     return sample_regular_polygon(random, blade_count, rotation);
 }

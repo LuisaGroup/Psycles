@@ -41,7 +41,7 @@ struct PolarizedConductorFresnel {
   return {.real = value.real * scale, .imaginary = value.imaginary * scale};
 }
 
-using native_vector_math::square;
+using platform::vector_math::square;
 
 [[nodiscard]] Float f0_from_ior(Float ior) noexcept {
   const auto ratio = (ior - 1.0f) / (ior + 1.0f);
@@ -302,7 +302,7 @@ template <std::uint32_t Channel>
                                                    ComplexFloat phase) noexcept {
   const auto turns =
       optical_path_difference / max(wavelength_nm, 1.0f);
-  const auto sc = cycles_fast_math::sine_cosine_cycles(turns);
+  const auto sc = platform::fast_math::sine_cosine_turns(turns);
   const auto c = phase.real * sc.cosine + phase.imaginary * sc.sine;
   const auto r123 = reflection_12 * reflection_23;
   const auto a123 = sqrt(max(r123, 0.0f));

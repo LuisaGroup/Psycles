@@ -36,7 +36,7 @@ struct TriangleSample {
 [[nodiscard]] inline luisa::compute::Float3
 normalize_or(luisa::compute::Float3 value,
              luisa::compute::Float3 fallback) noexcept {
-    return native_vector_math::normalize_above_or(
+    return platform::vector_math::normalize_above_or(
         value, fallback, 1.0e-20f);
 }
 

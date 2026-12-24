@@ -28,8 +28,8 @@ Float3 integrate_surface_ray_offset(const KernelGlobals &kg, const ShaderData &s
     Float3 local_P = P;
     Float3 local_D = D;
     $if((sd.object_flag & unsigned(abi::SD_OBJECT_TRANSFORM_APPLIED)) == 0u) {
-      local_P = cycles_transform::point(object_inverse_transform, local_P);
-      local_D = cycles_transform::direction(object_inverse_transform, local_D);
+      local_P = platform::transform::point(object_inverse_transform, local_P);
+      local_D = platform::transform::direction(object_inverse_transform, local_D);
     };
     result = surface_ray::origin_with_explicit_self_exclusion(
         P, sd.Ng, local_P, local_D, vertices.v0, vertices.v1, vertices.v2);

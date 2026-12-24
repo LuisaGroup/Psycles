@@ -451,7 +451,7 @@ void test_bc_encoder_decoder_quality() {
 
 void test_bc_gpu_hw_decode_parity(Device &device, Stream &stream) {
   std::cout << "[VT BC Test 2] Backend BC7/BC3/BC1 decode parity (Modes 1, 5, 6, 7)...\n";
-  if (!execution_policy(device).properties.batch_copy_cmd) {
+  if (!psycles::platform::execution_policy(device).properties.batch_copy_cmd) {
     std::cout << "  SKIPPED: backend does not support batch_copy_cmd\n";
     return;
   }
@@ -590,7 +590,7 @@ void test_bc_gpu_hw_decode_parity(Device &device, Stream &stream) {
 
 void test_vt_cache_bc_end_to_end(Device &device, Stream &stream) {
   std::cout << "[VT BC Test 3] VirtualTextureCache BC end-to-end (NPOT + FLOAT4 + prepack/disk + async eviction)...\n";
-  if (!execution_policy(device).properties.batch_copy_cmd) {
+  if (!psycles::platform::execution_policy(device).properties.batch_copy_cmd) {
     std::cout << "  SKIPPED: backend does not support batch_copy_cmd\n";
     return;
   }
@@ -955,7 +955,7 @@ void test_vt_cache_bc_end_to_end(Device &device, Stream &stream) {
 
 void test_multi_format_hw_decode_parity(Device &device, Stream &stream) {
   std::cout << "[VT BC Test 5] Multi-format device decode + swizzle parity (BC4/BC5/BC6H/SHORT/HALF/FLOAT1)...\n";
-  if (!execution_policy(device).properties.batch_copy_cmd) {
+  if (!psycles::platform::execution_policy(device).properties.batch_copy_cmd) {
     std::cout << "  SKIPPED: backend does not support batch_copy_cmd\n";
     return;
   }
@@ -1234,7 +1234,7 @@ void test_multi_format_hw_decode_parity(Device &device, Stream &stream) {
 
 void test_vt_cache_auto_multi_pool(Device &device, Stream &stream) {
   std::cout << "[VT BC Test 6] VirtualTextureCache multi-pool auto / auto_compact end-to-end...\n";
-  if (!execution_policy(device).properties.batch_copy_cmd) {
+  if (!psycles::platform::execution_policy(device).properties.batch_copy_cmd) {
     std::cout << "  SKIPPED: backend does not support batch_copy_cmd\n";
     return;
   }

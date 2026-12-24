@@ -35,7 +35,7 @@ struct OnlineCache::Impl {
         trace{compile_training(scene, projection, lights,
             ShaderOption{.enable_cache = cache, .enable_fast_math = true,
                          .name = "nrc_trace_train_paths"})},
-        scalar{execution_policy(scene->device).is_scalar_cpu()},
+        scalar{platform::execution_policy(scene->device).is_scalar_cpu()},
         requested_batch{config.nrc_train_batch_size},
         suffix_bounces{std::clamp(config.nrc_train_suffix_bounces, 1u, kMaxChainVerts)},
         steps{config.nrc_train_steps_per_pass},

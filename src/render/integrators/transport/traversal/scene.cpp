@@ -639,7 +639,7 @@ private:
     if (!scene || !static_cast<bool>(scene->device)) {
       return false;
     }
-    return execution_policy(scene->device).is_cpu();
+    return platform::execution_policy(scene->device).is_cpu();
   }
 
   [[nodiscard]] bool can_use_fast_triangle_shadow(

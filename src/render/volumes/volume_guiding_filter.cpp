@@ -399,20 +399,20 @@ VolumeGuidingFilter::VolumeGuidingFilter(
     if (device.backend_name() != "vk") {
         _filter_x = device.compile(
             make_filter_x<true>(),
-            with_cost_model_option(device, option,
+            platform::with_cost_model_option(device, option,
                                    "volume_guiding_filter_x"));
         _filter_y = device.compile(
             make_filter_y<true>(),
-            with_cost_model_option(device, option,
+            platform::with_cost_model_option(device, option,
                                    "volume_guiding_filter_y"));
     } else {
         _filter_x_typed = device.compile(
             make_filter_x<false>(),
-            with_cost_model_option(device, option,
+            platform::with_cost_model_option(device, option,
                                    "volume_guiding_filter_x"));
         _filter_y_typed = device.compile(
             make_filter_y<false>(),
-            with_cost_model_option(device, option,
+            platform::with_cost_model_option(device, option,
                                    "volume_guiding_filter_y"));
     }
 }

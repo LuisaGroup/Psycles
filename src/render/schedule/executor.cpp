@@ -867,9 +867,9 @@ PathKernelExecutor
 build_path_kernel_executor(luisa::compute::Device &device,
     const PathKernelConfig &path,
     const PathKernelExecutorConfig &config) {
-    const cycles_fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
+    const platform::fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
         config.tuning.native_sfu_fast_math};
-    const ScopedDeviceFeaturesGuard device_features_guard{
+    const platform::ScopedDeviceFeaturesGuard device_features_guard{
         path.device_features};
     const auto caps =
         path.integrator ? path.integrator->capabilities() : IntegratorCapabilities{};
@@ -907,7 +907,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
                                                .geometry = ooc_active,
                                                .partitions = ooc_part_active});
     const auto watchdog_limit =
-        backend_watchdog_max_pixel_samples(!execution_policy(device).is_cpu());
+        backend_watchdog_max_pixel_samples(!platform::execution_policy(device).is_cpu());
     switch (config.scheduler) {
         case LuisaPathScheduler::megakernel: {
             std::optional<luisa::compute::Buffer<luisa::ulong>> profile_buffer;
@@ -928,7 +928,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
             auto shader = luisa::compute::coro::detail::
                 coro_scheduler_label_shader(
                     device.compile(
-                        kernel, with_cost_model_option(
+                        kernel, platform::with_cost_model_option(
                                     device, config.shader_option,
                                     "path_megakernel")),
                     "path_megakernel");
@@ -945,7 +945,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
             auto shader = luisa::compute::coro::detail::
                 coro_scheduler_label_shader(
                     device.compile(
-                        kernel, with_cost_model_option(
+                        kernel, platform::with_cost_model_option(
                                     device, config.shader_option,
                                     "path_megakernel_per_sample")),
                     "path_megakernel_per_sample");
@@ -983,7 +983,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
     populate_common_wavefront_scheduler_config(
         scheduler_config, shadow_path, config,
         config.wavefront_execution_block_size, vt_active);
-    scheduler_config.shader_option = with_cost_model_option(
+    scheduler_config.shader_option = platform::with_cost_model_option(
         device, config.shader_option, "path_wavefront");
     if (config.on_after_coroutine_build) {
         config.on_after_coroutine_build();
@@ -1066,7 +1066,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
                 config.wavefront_graph_selective_scheduling &&
                 configure_surface_queue_hint(
                     shadow_path, coroutine, scheduler_config);
-            scheduler_config.shader_option = with_cost_model_option(
+            scheduler_config.shader_option = platform::with_cost_model_option(
                 device, config.shader_option, "path_wavefront_graph");
             auto scheduler =
                 std::make_unique<RenderSchedulers::GraphWavefront>(
@@ -1120,13 +1120,13 @@ build_path_kernel_executor(luisa::compute::Device &device,
         can_stage_direct_light_queue(config.staged_direct_light_queue,
                                      path.path_trace_enabled, stage_plan);
     const auto pso_t0 = VtProfileRecorder::steady_ns();
-    const auto execution = execution_policy(device);
+    const auto execution = platform::execution_policy(device);
     const auto effective_execution_block_size = scheduler::staged_block_size(config);
     if (can_publish_direct_light) {
       direct_light_queue = make_direct_light_task_queue(
           device, staged_path, config.wavefront_frame_capacity,
           effective_execution_block_size,
-          with_cost_model_option(device, config.shader_option, "shadow_queue"));
+          platform::with_cost_model_option(device, config.shader_option, "shadow_queue"));
       staged_path.direct_light_task_sink = direct_light_queue.sink;
     }
     if (caps.supports_caustics_queue && staged_path.caustics_active() &&
@@ -1134,7 +1134,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
       caustics_queue = make_caustics_task_queue(
           device, staged_path, config.wavefront_frame_capacity,
           effective_execution_block_size,
-          with_cost_model_option(device, config.shader_option, "caustics_queue"));
+          platform::with_cost_model_option(device, config.shader_option, "caustics_queue"));
       staged_path.caustics_task_sink = caustics_queue.sink;
     }
             auto coroutine =
@@ -1193,7 +1193,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
     populate_common_wavefront_scheduler_config(
         scheduler_config, staged_path, config, effective_execution_block_size,
         vt_active);
-    scheduler_config.shader_option = with_cost_model_option(
+    scheduler_config.shader_option = platform::with_cost_model_option(
         device, config.shader_option, "path_wavefront_staged");
     if (caps.supports_surface_sorting) {
       for (std::size_t b = 0u; b < surface_buckets.buckets.size(); ++b) {
@@ -1314,7 +1314,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
     scheduler_config.shared_memory_soa = config.persistent_shared_memory_soa;
             scheduler_config.global_memory_ext =
                 config.persistent_global_memory_extension;
-    scheduler_config.shader_option = with_cost_model_option(
+    scheduler_config.shader_option = platform::with_cost_model_option(
         device, config.shader_option, "path_persistent");
     auto scheduler = std::make_unique<RenderSchedulers::Persistent>(
                     device, coroutine, scheduler_config);

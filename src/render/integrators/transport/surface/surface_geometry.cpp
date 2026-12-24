@@ -218,9 +218,9 @@ SurfaceGeometryContext::resolve_world_triangle_vertices() noexcept {
       scene, cycles_object_index, cycles_primitive_index);
   $if(!cycles_transform_applied) {
     const auto o2w = fetch_object_to_world();
-    v0 = cycles_transform::point(o2w, v0);
-    v1 = cycles_transform::point(o2w, v1);
-    v2 = cycles_transform::point(o2w, v2);
+    v0 = platform::transform::point(o2w, v0);
+    v1 = platform::transform::point(o2w, v1);
+    v2 = platform::transform::point(o2w, v2);
   };
   return {std::move(v0), std::move(v1), std::move(v2)};
 }
@@ -289,8 +289,8 @@ Float3 SurfaceGeometryContext::make_ray_origin(Float3 direction) const noexcept 
     Float3 cycles_direction = direction;
     $if(!cycles_transform_applied) {
       const auto w2o = fetch_world_to_object();
-      cycles_origin = cycles_transform::point(w2o, hit_position);
-      cycles_direction = cycles_transform::direction(w2o, direction);
+      cycles_origin = platform::transform::point(w2o, hit_position);
+      cycles_direction = platform::transform::direction(w2o, direction);
     };
     origin = surface_ray::origin_with_explicit_self_exclusion(
         hit_position, geometric_normal, cycles_origin, cycles_direction,
@@ -411,8 +411,8 @@ Float3 SurfaceGeometryContext::apply_shadow_certificate(
       Float3 object_direction = direction;
       $if(!cycles_transform_applied) {
         const auto w2o = fetch_world_to_object();
-        object_origin = cycles_transform::point(w2o, position);
-        object_direction = cycles_transform::direction(w2o, direction);
+        object_origin = platform::transform::point(w2o, position);
+        object_direction = platform::transform::direction(w2o, direction);
       };
       result = surface_ray::origin_with_explicit_self_exclusion(
           position, geometric_normal, object_origin, object_direction,

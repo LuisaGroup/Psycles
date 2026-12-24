@@ -244,7 +244,7 @@ void check_storage(Device &device) {
     using NrcBuffers::visit_storage;
   };
   const auto shape = nrc_training_shape(100u, 127u,
-      transport::execution_policy(device).is_scalar_cpu());
+      psycles::platform::execution_policy(device).is_scalar_cpu());
   for (const bool cooperative : {false, true}) {
     Storage storage{10u, cooperative};
     const auto initial = storage.plan(100u, shape.rays, shape.batch_size);

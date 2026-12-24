@@ -14,7 +14,7 @@
 
 #include <psycles/platform/device_features.h>
 
-namespace psycles::render {
+namespace psycles::platform {
 
 // Recording-time host branch for the CUDA-only L2 prefetch hint
 // (`prefetch.global.L2`). Prefetch changes no state: when the active
@@ -69,4 +69,4 @@ inline void maybe_prefetch_l2(
                     element_index);
 }
 
-} // namespace psycles::render
+} // namespace psycles::platform

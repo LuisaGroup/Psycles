@@ -281,7 +281,7 @@ class PathVolumeSegmentStageImpl final
         }
         const auto outline_volume =
             _scene && static_cast<bool>(_scene->device) &&
-            execution_policy(_scene->device).is_wide_cpu() &&
+            platform::execution_policy(_scene->device).is_wide_cpu() &&
             _scene->tuning.simd_outline_volume && !sample.part_wait_resident &&
             !sample.ooc_wait_resident && !sample.vt_wait_resident;
         std::unique_ptr<
@@ -320,7 +320,7 @@ class PathVolumeSegmentStageImpl final
         const PathCyclesSvmVolumeShader volume_shader{
             _scene, parameters, ray->origin(), ray->direction(), segment_start,
             0.5f, stack.entry(0u).object, volume_state,
-            lookup3::hash(
+            platform::lookup3::hash(
                 sample.rng_hash ^ 0x15b4f88du, cycles_rng_offset, sample.sample_index),
             false, false, sample.is_spectral() ? &sample.spectrum() : nullptr,
             sample.sampled_wavelengths(), _scratch.closures};

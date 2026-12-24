@@ -305,7 +305,7 @@ int main(int argc, char **argv) {
         const auto regular_entry = random_walk.sample_entry(
             point, closure, regular_random);
         const auto regular_half =
-            cycles_sample_mapping::sample_ggx_visible_normal(
+            psycles::render::surfaces::sample_ggx_visible_normal(
                 closure.bssrdf_normal,
                 point.incoming,
                 closure.bssrdf_roughness,
@@ -334,7 +334,7 @@ int main(int argc, char **argv) {
         const auto diffuse_entry = random_walk.sample_entry(
             point, closure, make_float2(0.2f, 0.7f));
         const auto diffuse_reference =
-            cycles_sample_mapping::sample_cosine_hemisphere(
+            psycles::platform::sampling::sample_cosine_hemisphere(
                 -closure.bssrdf_normal, make_float2(0.4f, 0.7f))
                 .direction;
         output.write(15u, make_float4(
@@ -345,7 +345,7 @@ int main(int argc, char **argv) {
         const auto skin_refractive_entry = random_walk.sample_entry(
             point, closure, make_float2(0.75f, 0.19f));
         const auto skin_half =
-            cycles_sample_mapping::sample_ggx_visible_normal(
+            psycles::render::surfaces::sample_ggx_visible_normal(
                 closure.bssrdf_normal,
                 point.incoming,
                 closure.bssrdf_roughness,

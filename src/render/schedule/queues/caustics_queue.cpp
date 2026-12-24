@@ -141,7 +141,7 @@ private:
   std::shared_ptr<VirtualTextureCache> _vt_cache;
   std::shared_ptr<OocAccelCache> _ooc_cache;
   std::shared_ptr<OocInstancePartitionCache> _partition_cache;
-  DeviceFeatureSet _device_features{};
+  platform::DeviceFeatureSet _device_features{};
   std::uint32_t _capacity{};
   luisa::uint _warp_size{};
   std::uint32_t _spectral_columns{};
@@ -188,7 +188,7 @@ public:
                     std::uint32_t capacity, std::uint32_t execution_block_size,
                     const ShaderOption &shader_option,
                     std::span<const std::string_view> producer_continuations,
-                    const DeviceFeatureSet &device_features) noexcept
+                    const platform::DeviceFeatureSet &device_features) noexcept
       : _evaluator{std::move(evaluator)},
         _vt_cache{std::move(vt_cache)},
         _ooc_cache{std::move(ooc_cache)},
@@ -222,7 +222,7 @@ public:
       clear_kernel.function()->set_name("caustics_queue_clear_count");
     }
     _clear_count = device.compile(
-        clear_kernel, with_cost_model_option(device, shader_option,
+        clear_kernel, platform::with_cost_model_option(device, shader_option,
                                              "caustics_queue_clear_count"));
 
     Kernel1D clear_slot_kernel{[&](UInt slot) noexcept {
@@ -234,7 +234,7 @@ public:
     }
     _clear_count_slot = device.compile(
         clear_slot_kernel,
-        with_cost_model_option(device, shader_option, "caustics_queue_clear_count_slot"));
+        platform::with_cost_model_option(device, shader_option, "caustics_queue_clear_count_slot"));
 
     Kernel1D consumer_kernel{
         [&](BufferFloat4 combined, BufferFloat4 light_passes,
@@ -432,7 +432,7 @@ public:
     if (consumer_kernel.function()->name().empty()) {
       consumer_kernel.function()->set_name("caustics_queue_consumer");
     }
-    const auto consumer_option = with_cost_model_option(
+    const auto consumer_option = platform::with_cost_model_option(
         device, shader_option, "caustics_queue_consumer");
     _consumer = device.compile(consumer_kernel, consumer_option);
   }
@@ -607,10 +607,10 @@ public:
 
   void encode_reset(Stream &, CommandList &commands) noexcept override {
     _host_count = 0u;
-    const CounterWriteSlot slots[3]{{_count.handle(), 0u, 0u},
+    const platform::CounterWriteSlot slots[3]{{_count.handle(), 0u, 0u},
                                     {_count.handle(), sizeof(luisa::uint), 0u},
                                     {_count.handle(), 2u * sizeof(luisa::uint), 0u}};
-    if (!try_append_cuda_write_u32_slots(commands, _device_features,
+    if (!platform::try_append_cuda_write_u32_slots(commands, _device_features,
                                          luisa::span{slots, 3u})) {
       commands << _clear_count().dispatch(1u);
     }
@@ -690,7 +690,7 @@ public:
         auto *idx_in = &_retry_idx_a;
         auto *idx_out = &_retry_idx_b;
         std::uint32_t retry_count = 0u;
-        if (!try_append_cuda_write_u32_slot(commands, _device_features,
+        if (!platform::try_append_cuda_write_u32_slot(commands, _device_features,
                                             _count.handle(),
                                             2u * sizeof(luisa::uint), 0u)) {
           commands << _clear_count_slot(2u).dispatch(1u);
@@ -722,7 +722,7 @@ public:
           std::swap(idx_in, idx_out);
           const auto dispatch_count = retry_count;
           retry_count = 0u;
-          if (!try_append_cuda_write_u32_slot(commands, _device_features,
+          if (!platform::try_append_cuda_write_u32_slot(commands, _device_features,
                                               _count.handle(),
                                               2u * sizeof(luisa::uint), 0u)) {
             commands << _clear_count_slot(2u).dispatch(1u);
@@ -736,11 +736,11 @@ public:
         }
       }
     }
-    const CounterWriteSlot clear_slots[3]{
+    const platform::CounterWriteSlot clear_slots[3]{
         {_count.handle(), 0u, 0u},
         {_count.handle(), sizeof(luisa::uint), 0u},
         {_count.handle(), 2u * sizeof(luisa::uint), 0u}};
-    if (!try_append_cuda_write_u32_slots(commands, _device_features,
+    if (!platform::try_append_cuda_write_u32_slots(commands, _device_features,
                                          luisa::span{clear_slots, 3u})) {
       commands << _clear_count().dispatch(1u);
     }

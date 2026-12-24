@@ -43,9 +43,9 @@ Float4x4 packed_transform(Cursor &cursor) noexcept {
 
 Dual3 transform_point(Expr<luisa::float4x4> transform,
                       const Dual3 &value) noexcept {
-  return {.val = cycles_transform::point(transform, value.val),
-          .dx = cycles_transform::direction(transform, value.dx),
-          .dy = cycles_transform::direction(transform, value.dy)};
+  return {.val = platform::transform::point(transform, value.val),
+          .dx = platform::transform::direction(transform, value.dx),
+          .dy = platform::transform::direction(transform, value.dy)};
 }
 
 } // namespace psycles::render::cycles_svm::detail

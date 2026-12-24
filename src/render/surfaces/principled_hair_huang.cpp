@@ -20,15 +20,15 @@ namespace psycles::render::cycles_svm::detail {
 
 using namespace luisa::compute;
 namespace closure_type = ::psycles::render::cycles_closure;
-namespace fast_math = ::psycles::render::cycles_fast_math;
+namespace fast_math = ::psycles::platform::fast_math;
 namespace hair_math = principled_hair_math;
-namespace sample_mapping = ::psycles::render::cycles_sample_mapping;
+namespace sample_mapping = ::psycles::platform::sampling;
 namespace table_detail = ::psycles::render::detail;
 
 namespace {
 
-using native_vector_math::square;
-using native_vector_math::average;
+using platform::vector_math::square;
+using platform::vector_math::average;
 
 [[nodiscard]] Float cos_from_sin(Expr<float> sine) noexcept {
   return sqrt(max(1.0f - square(sine), 0.0f));
@@ -99,7 +99,7 @@ using native_vector_math::average;
   return result;
 }
 
-using native_vector_math::safe_divide;
+using platform::vector_math::safe_divide;
 
 [[nodiscard]] Float d_gamma_d_h(Expr<luisa::float2> phi_i, Expr<float> gamma,
                                 Expr<float> aspect_ratio) noexcept {
@@ -250,7 +250,7 @@ microfacet_visible(Expr<luisa::float3> wi, Expr<luisa::float3> wo,
   const auto basis = sample_mapping::make_orthonormals(mesonormal);
   const auto local_wi =
       to_local(wi, basis.tangent, basis.bitangent, mesonormal);
-  const auto local_wh = sample_mapping::sample_ggx_visible_normal_local(
+  const auto local_wh = psycles::render::surfaces::sample_ggx_visible_normal_local(
       local_wi, roughness, roughness, random);
   return to_global(local_wh, basis.tangent, basis.bitangent, mesonormal);
 }

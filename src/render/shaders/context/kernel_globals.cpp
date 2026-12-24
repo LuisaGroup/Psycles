@@ -131,9 +131,9 @@ namespace abi = ::psycles::compiler::cycles_svm;
 [[nodiscard]] svm::Dual3 transform_direction_transposed(
     Expr<luisa::float4x4> transform,
     const svm::Dual3 &value) noexcept {
-  return {.val = cycles_transform::direction_transposed(transform, value.val),
-          .dx = cycles_transform::direction_transposed(transform, value.dx),
-          .dy = cycles_transform::direction_transposed(transform, value.dy)};
+  return {.val = platform::transform::direction_transposed(transform, value.val),
+          .dx = platform::transform::direction_transposed(transform, value.dx),
+          .dy = platform::transform::direction_transposed(transform, value.dy)};
 }
 
 [[nodiscard]] bool shader_in_domain(
@@ -768,7 +768,7 @@ Float3 PathCyclesSvmKernelGlobals::film_rgb_to_y() const noexcept {
 
 Float3 PathCyclesSvmKernelGlobals::primitive_tangent(
     const svm::ShaderData &shader_data) const noexcept {
-  Float3 result = native_vector_math::normalize_unchecked(shader_data.dPdu);
+  Float3 result = platform::vector_math::normalize_unchecked(shader_data.dPdu);
   if (attribute_summary_for_id(
           static_cast<std::uint64_t>(abi::ATTR_STD_GENERATED))
           .element_mask == 0u) {
@@ -783,18 +783,18 @@ Float3 PathCyclesSvmKernelGlobals::primitive_tangent(
         *this, shader_data, generated);
     value = make_float3(-(value.y - 0.5f), value.x - 0.5f, 0.0f);
     const auto object = object_record(*_scene, shader_data.object);
-    value = native_vector_math::normalize_unchecked(
-        cycles_transform::direction_transposed(
+    value = platform::vector_math::normalize_unchecked(
+        platform::transform::direction_transposed(
             unpack_transform(object.itfm), value));
     result = cross(shader_data.N,
-                   native_vector_math::normalize_unchecked(cross(value, shader_data.N)));
+                   platform::vector_math::normalize_unchecked(cross(value, shader_data.N)));
   };
   return result;
 }
 
 svm::Dual3 PathCyclesSvmKernelGlobals::primitive_tangent_derivative(
     const svm::ShaderData &shader_data) const noexcept {
-  svm::Dual3 result{.val = native_vector_math::normalize_unchecked(shader_data.dPdu),
+  svm::Dual3 result{.val = platform::vector_math::normalize_unchecked(shader_data.dPdu),
                     .dx = make_float3(0.0f),
                     .dy = make_float3(0.0f)};
   if (attribute_summary_for_id(
@@ -897,7 +897,7 @@ PathCyclesSvmKernelGlobals::surface_attribute_buffers() const noexcept {
 }
 
 bool PathCyclesSvmKernelGlobals::prefers_outlined_loops() const noexcept {
-  return execution_policy(_scene->device).is_wide_cpu();
+  return platform::execution_policy(_scene->device).is_wide_cpu();
 }
 
 Float PathCyclesSvmKernelGlobals::attribute_float(
@@ -1066,14 +1066,14 @@ Float3 PathCyclesSvmKernelGlobals::camera_world_to_ndc(
     if (_camera_projection == CameraProjection::perspective) {
       $if(shader_data.object == svm::object_none) { P += _camera_to_world[3u].xyz(); };
     }
-    return cycles_transform::perspective(_parameters.camera_world_to_ndc, P);
+    return platform::transform::perspective(_parameters.camera_world_to_ndc, P);
   }
 
-  Float3 direction = cycles_transform::point(_world_to_camera, position);
+  Float3 direction = platform::transform::point(_world_to_camera, position);
   $if(shader_data.object == svm::object_none) {
-    direction = cycles_transform::direction(_world_to_camera, position);
+    direction = platform::transform::direction(_world_to_camera, position);
   };
-  direction = native_vector_math::normalize_with_length_floor(direction);
+  direction = platform::vector_math::normalize_with_length_floor(direction);
   const auto longitude = atan2(direction.x, -direction.z);
   const auto latitude = asin(clamp(direction.y, -1.0f, 1.0f));
   return make_float3(longitude * (0.5f / 3.14159265358979323846f) + 0.5f,
@@ -1153,7 +1153,7 @@ PathCyclesSvmKernelGlobals::object_inverse_position_transform_if_object(
     const auto part_inv = partition_w2o_and_neg_scale(
         _partition_hit->o2w_r0, _partition_hit->o2w_r1,
         _partition_hit->o2w_r2);
-    const auto part_p = cycles_transform::point(part_inv.w2o, value);
+    const auto part_p = platform::transform::point(part_inv.w2o, value);
     return select(
         buf_p, part_p,
         (shader_data.object != svm::object_none) &
@@ -1196,9 +1196,9 @@ svm::Dual3 PathCyclesSvmKernelGlobals::
     const auto part_inv = partition_w2o_and_neg_scale(
         _partition_hit->o2w_r0, _partition_hit->o2w_r1,
         _partition_hit->o2w_r2);
-    const auto part_val = cycles_transform::point(part_inv.w2o, value.val);
-    const auto part_dx = cycles_transform::direction(part_inv.w2o, value.dx);
-    const auto part_dy = cycles_transform::direction(part_inv.w2o, value.dy);
+    const auto part_val = platform::transform::point(part_inv.w2o, value.val);
+    const auto part_dx = platform::transform::direction(part_inv.w2o, value.dx);
+    const auto part_dy = platform::transform::direction(part_inv.w2o, value.dy);
     const auto is_part =
         (shader_data.object != svm::object_none) &
         _partition_hit->is_partitioned();
@@ -1233,7 +1233,7 @@ Float3 PathCyclesSvmKernelGlobals::object_inverse_position_transform(
     const auto part_inv = partition_w2o_and_neg_scale(
         _partition_hit->o2w_r0, _partition_hit->o2w_r1,
         _partition_hit->o2w_r2);
-    const auto part_p = cycles_transform::point(part_inv.w2o, value);
+    const auto part_p = platform::transform::point(part_inv.w2o, value);
     return select(
         buf_p, part_p,
         (shader_data.object != svm::object_none) &
@@ -1357,7 +1357,7 @@ Float PathCyclesSvmKernelGlobals::curve_thickness(
     $if((shader_data.object_flag &
          svm::shader_data_object_transform_applied) == 0u) {
       const auto radius = result * 0.5773502691896258f;
-      const auto direction = cycles_transform::direction(
+      const auto direction = platform::transform::direction(
           unpack_transform(object.tfm), make_float3(radius));
       result = length(direction);
     };
@@ -1376,7 +1376,7 @@ Float3 PathCyclesSvmKernelGlobals::point_position(
     result = make_float3(point.x, point.y, point.z);
     $if((shader_data.object_flag &
          svm::shader_data_object_transform_applied) == 0u) {
-      result = cycles_transform::point(unpack_transform(object.tfm), result);
+      result = platform::transform::point(unpack_transform(object.tfm), result);
     };
   };
   return result;
@@ -1394,7 +1394,7 @@ Float PathCyclesSvmKernelGlobals::point_radius(
     $if((shader_data.object_flag &
          svm::shader_data_object_transform_applied) == 0u) {
       const auto radius = result * 0.5773502691896258f;
-      result = length(cycles_transform::direction(
+      result = length(platform::transform::direction(
           unpack_transform(object.tfm), make_float3(radius)));
     };
   };
@@ -1455,7 +1455,7 @@ UInt PathCyclesSvmKernelGlobals::bevel_lcg_state_init() const noexcept {
   if (_ambient_occlusion == nullptr) {
     return 0u;
   }
-  return lookup3::hash(
+  return platform::lookup3::hash(
       _ambient_occlusion->rng_hash ^ 0x64c6a40eu,
       _ambient_occlusion->rng_offset, _ambient_occlusion->sample_index);
 }

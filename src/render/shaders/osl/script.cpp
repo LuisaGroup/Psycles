@@ -36,8 +36,8 @@ using namespace luisa::compute;
 using namespace compiler::cycles_svm;
 namespace table_detail = ::psycles::render::detail;
 
-using native_vector_math::average;
-using native_vector_math::square;
+using platform::vector_math::average;
+using platform::vector_math::square;
 
 [[nodiscard]] Var<OslAttrInput>
 fetch_osl_attribute(const KernelGlobals &kernel_globals,
@@ -267,7 +267,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
     const Float3 raw_w = max(entry.weight * mix_weight, make_float3(0.0f));
     const Float3 N =
         need_norm_N
-            ? native_vector_math::safe_normalize_nonzero_or(entry.N, shader_data.N)
+            ? platform::vector_math::safe_normalize_nonzero_or(entry.N, shader_data.N)
             : shader_data.N;
     const Float3 spec_N =
         need_spec_N ? maybe_ensure_valid_specular_reflection(shader_data, N)
@@ -1024,7 +1024,7 @@ void eval_one_osl_script(const OslScriptBinding &script, Stack &stack,
 
   if (compiled.writes_N) {
     $if(mut_state.wrote_N != 0u) {
-      shader_data.N = native_vector_math::normalize_with_length_floor(mut_state.N);
+      shader_data.N = platform::vector_math::normalize_with_length_floor(mut_state.N);
     };
   }
 
@@ -1104,7 +1104,7 @@ void node_osl_script(Cursor &cursor, Stack &stack,
                         node_feature_mask, mix_weight, transition);
   };
 
-  if (const auto const_id = try_const_uint(script_id)) {
+  if (const auto const_id = platform::try_const_uint(script_id)) {
     if (*const_id >= scripts.size()) {
       transition.unsupported();
       return;

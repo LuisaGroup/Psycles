@@ -945,7 +945,7 @@ void test_rename_invariance_and_budget_edge_cases() {
 
 void test_runtime_trim_parity(Device &device, std::string_view backend_name) {
   const auto scene = make_multi_mesh_test_scene("trim_parity");
-  const bool is_cpu = bd::execution_policy(device).is_cpu();
+  const bool is_cpu = psycles::platform::execution_policy(device).is_cpu();
 
   auto make_opts = [&](std::optional<std::uint32_t> init_limit) {
     b::LuisaPathTracerOptions opts{};

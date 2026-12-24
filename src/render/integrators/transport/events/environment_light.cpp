@@ -254,7 +254,7 @@ class PathEnvironmentLightComponent final
                     : UInt{cycles_svm::path_ray_emission},
             sample.path_depth, sample.transparent_depth, sample.diffuse_depth,
             sample.glossy_depth, sample.transmission_depth, sample.portal_depth};
-        const auto lcg_state = lookup3::hash(
+        const auto lcg_state = platform::lookup3::hash(
             sample.rng_hash ^ 0xb4bc3953u, sample.cycles_rng_offset, sample.sample_index);
         // The admitted scene domain is static: camera_sample uses time 0.5
         // when shuttertime == -1. Do not substitute a lens RNG dimension.
@@ -275,7 +275,7 @@ class PathEnvironmentLightComponent final
                     : UInt{cycles_svm::path_ray_emission},
             sample.path_depth, sample.transparent_depth, sample.diffuse_depth,
             sample.glossy_depth, sample.transmission_depth, sample.portal_depth};
-        const auto lcg_state = lookup3::hash(
+        const auto lcg_state = platform::lookup3::hash(
             sample.rng_hash ^ 0xb4bc3953u, sample.cycles_rng_offset, sample.sample_index);
         return evaluate_environment_emission_spectral(
             sample.invocation.config.scene, sample.invocation.parameters,

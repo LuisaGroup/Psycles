@@ -179,7 +179,7 @@ PlannerBudgetTelemetry query_planner_budget_telemetry(
     std::optional<std::uint64_t> explicit_ooc_budget_bytes,
     bool stale) noexcept {
   PlannerBudgetTelemetry t{};
-  t.is_cpu = execution_policy(device).is_cpu();
+  t.is_cpu = platform::execution_policy(device).is_cpu();
   t.explicit_ooc_budget_bytes = explicit_ooc_budget_bytes;
   t.stale = stale;
   if (peak_os_budget_bytes > 0ull) {
@@ -318,7 +318,7 @@ std::string OocAccelCacheStats::stats_json() const {
           ? (total - std::min(total, options.gpu_budget_bytes))
           : 0ull;
   const auto incoming = total - std::min(total, stats.resident_blas_bytes);
-  if (execution_policy(target_scene.device).is_cpu()) {
+  if (platform::execution_policy(target_scene.device).is_cpu()) {
     GeometryMemoryBudget live{};
     if (!query_geometry_budget(target_scene.device, live)) {
       LUISA_WARNING("OocAccelCache: cannot revalidate geometry budget, retaining mesh paging");
@@ -420,7 +420,7 @@ void OocAccelCache::Impl::prepare_initial_residency(LuisaSceneData &target_scene
   // whenever even one unpinned BLAS would still require paging.
   const bool admit_all = can_admit_all(target_scene);
   if (!admit_all) {
-    if (!execution_policy(target_scene.device).is_cpu() &&
+    if (!platform::execution_policy(target_scene.device).is_cpu() &&
         (options.gpu_budget_bytes == 0ull ||
          options.gpu_budget_bytes >= planner_synthetic_budget_threshold_bytes)) {
       auto telemetry = query_planner_budget_telemetry(
@@ -1531,9 +1531,9 @@ OocAccelCache::make_wavefront_extension_handler() {
             Impl::CollectShaderEntry{
                 .key = key,
                 .shader = ctx.device.compile(
-                    collect, with_cost_model_option(ctx.device, ctx.shader_option, "ooc_accel_collect")),
+                    collect, platform::with_cost_model_option(ctx.device, ctx.shader_option, "ooc_accel_collect")),
                 .filter_shader = ctx.device.compile(
-                    filter_ready, with_cost_model_option(ctx.device, ctx.shader_option, "ooc_accel_filter_ready"))});
+                    filter_ready, platform::with_cost_model_option(ctx.device, ctx.shader_option, "ooc_accel_filter_ready"))});
         cached_collect = &emplaced.shader;
         cached_filter = &emplaced.filter_shader;
       }

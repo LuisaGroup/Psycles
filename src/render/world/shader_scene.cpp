@@ -749,7 +749,7 @@ bool finalize_cycles_svm_scene_runtime(
           std::min(stats.gpu_budget_bytes, stats.resident_blas_bytes);
       SteadyBudgetEstimate steady_budget{};
       const auto estimate = [&]() -> std::optional<SceneMemoryPlan> {
-        if (execution_policy(scene->device).is_cpu()) {
+        if (platform::execution_policy(scene->device).is_cpu()) {
           return std::nullopt;
         }
         const auto info = scene->device.query<luisa::compute::DeviceMemoryInfo>();

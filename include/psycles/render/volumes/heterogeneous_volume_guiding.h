@@ -4,7 +4,7 @@
 #error "Include <psycles/render/volumes/heterogeneous_volume_guiding.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/platform/dsl_types.h>
+#include <psycles/render/dsl/types.h>
 
 namespace psycles::render {
 

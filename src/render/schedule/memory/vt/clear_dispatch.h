@@ -37,7 +37,7 @@ inline auto compile(luisa::compute::Device &device,
           x += stride;
         };
       },
-      make_cost_model_option(device, kernel_name));
+      platform::make_cost_model_option(device, kernel_name));
 }
 
 }// namespace psycles::render::detail::vt_clear

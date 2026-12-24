@@ -1,3 +1,4 @@
+#include "../../../../platform/adapter_memory.h"
 #include <psycles/platform/cost_model.h>
 #include <psycles/platform/device_execution.h>
 #include "cache.h"
@@ -83,7 +84,7 @@ using VtUploadFloat4Shader =
             cast<float>((packed >> 24u) & 0xffu) * inv255);
         atlas.write(make_uint2(m.y + coord.x, m.z + coord.y), rgba);
       },
-      make_cost_model_option(device, kernel_name));
+      platform::make_cost_model_option(device, kernel_name));
 }
 
 [[nodiscard]] VtUploadFloat4Shader compile_vt_upload_float4_shader(
@@ -100,7 +101,7 @@ using VtUploadFloat4Shader =
         const auto rgba = staging.read<luisa::float4>(texel_idx * 16u);
         atlas.write(make_uint2(m.y + coord.x, m.z + coord.y), rgba);
       },
-      make_cost_model_option(device, kernel_name));
+      platform::make_cost_model_option(device, kernel_name));
 }
 
 } // namespace
@@ -117,13 +118,13 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
   const auto &demands = prepared->pools;
   const auto parallel_probe = prepared->parallel_probe;
   constexpr auto probe_limit = PreparedStorage::probe_limit;
-  const auto capabilities = execution_policy(_device).properties;
+  const auto capabilities = platform::execution_policy(_device).properties;
   const bool supports_batch_copy = capabilities.batch_copy_cmd;
   auto telemetry = _options.gpu_cache_budget_bytes
       ? PlannerBudgetTelemetry{} : query_planner_budget_telemetry(_device);
   if (vt_needs_adapter_survey(demand, telemetry, plan_vt_residency(
           demand, _options.gpu_cache_budget_bytes, telemetry, ledger))) {
-    telemetry.adapter_usage_bytes = query_adapter_dedicated_usage(*telemetry.adapter_luid);
+    telemetry.adapter_usage_bytes = platform::query_adapter_dedicated_usage(*telemetry.adapter_luid);
   }
   if (frame) {
     const auto live = plan_vt_residency(demand, _options.gpu_cache_budget_bytes, telemetry, ledger);
@@ -904,7 +905,7 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
           page_table.write(u.x, u.y);
         };
       },
-      make_cost_model_option(_device, "vt_apply_page_table_updates"));
+      platform::make_cost_model_option(_device, "vt_apply_page_table_updates"));
 
   if (!_pages.empty()) {
     _sample_linear_repeat.emplace(record_linear_repeat_sampler(

@@ -39,16 +39,16 @@ void expect(bool condition, const std::string &message) {
   }
 }
 
-[[nodiscard]] detail::ExecutionPolicy make_gpu_policy(std::uint32_t warp_size) {
-  detail::ExecutionPolicy policy{};
+[[nodiscard]] psycles::platform::ExecutionPolicy make_gpu_policy(std::uint32_t warp_size) {
+  psycles::platform::ExecutionPolicy policy{};
   policy.properties.model = luisa::compute::DeviceExecutionInfo::Model::GPU;
   policy.width = warp_size;
   return policy;
 }
 
-[[nodiscard]] detail::ExecutionPolicy make_cpu_policy(bool vector_cpu,
+[[nodiscard]] psycles::platform::ExecutionPolicy make_cpu_policy(bool vector_cpu,
                                                       std::uint32_t width) {
-  detail::ExecutionPolicy policy{};
+  psycles::platform::ExecutionPolicy policy{};
   policy.properties.model =
       vector_cpu ? luisa::compute::DeviceExecutionInfo::Model::VECTOR_CPU
                  : luisa::compute::DeviceExecutionInfo::Model::SCALAR_CPU;
@@ -56,33 +56,33 @@ void expect(bool condition, const std::string &message) {
   return policy;
 }
 
-[[nodiscard]] DeviceFeatureOverrides all_on_overrides() {
-  DeviceFeatureOverrides overrides{};
-  overrides.shader_sin_2pi = FeatureToggle::On;
-  overrides.prefetch_l2 = FeatureToggle::On;
-  overrides.stream_mem_op_atomic = FeatureToggle::On;
-  overrides.memcpy_attributes = FeatureToggle::On;
-  overrides.graph_recapture = FeatureToggle::On;
-  overrides.cluster_launch = FeatureToggle::On;
-  overrides.cuda_tile = FeatureToggle::On;
-  overrides.green_context = FeatureToggle::On;
+[[nodiscard]] psycles::platform::DeviceFeatureOverrides all_on_overrides() {
+  psycles::platform::DeviceFeatureOverrides overrides{};
+  overrides.shader_sin_2pi = psycles::platform::FeatureToggle::On;
+  overrides.prefetch_l2 = psycles::platform::FeatureToggle::On;
+  overrides.stream_mem_op_atomic = psycles::platform::FeatureToggle::On;
+  overrides.memcpy_attributes = psycles::platform::FeatureToggle::On;
+  overrides.graph_recapture = psycles::platform::FeatureToggle::On;
+  overrides.cluster_launch = psycles::platform::FeatureToggle::On;
+  overrides.cuda_tile = psycles::platform::FeatureToggle::On;
+  overrides.green_context = psycles::platform::FeatureToggle::On;
   return overrides;
 }
 
-[[nodiscard]] DeviceFeatureOverrides all_auto_overrides() {
-  DeviceFeatureOverrides overrides{};
-  overrides.shader_sin_2pi = FeatureToggle::Auto;
-  overrides.prefetch_l2 = FeatureToggle::Auto;
-  overrides.stream_mem_op_atomic = FeatureToggle::Auto;
-  overrides.memcpy_attributes = FeatureToggle::Auto;
-  overrides.graph_recapture = FeatureToggle::Auto;
-  overrides.cluster_launch = FeatureToggle::Auto;
-  overrides.cuda_tile = FeatureToggle::Auto;
-  overrides.green_context = FeatureToggle::Auto;
+[[nodiscard]] psycles::platform::DeviceFeatureOverrides all_auto_overrides() {
+  psycles::platform::DeviceFeatureOverrides overrides{};
+  overrides.shader_sin_2pi = psycles::platform::FeatureToggle::Auto;
+  overrides.prefetch_l2 = psycles::platform::FeatureToggle::Auto;
+  overrides.stream_mem_op_atomic = psycles::platform::FeatureToggle::Auto;
+  overrides.memcpy_attributes = psycles::platform::FeatureToggle::Auto;
+  overrides.graph_recapture = psycles::platform::FeatureToggle::Auto;
+  overrides.cluster_launch = psycles::platform::FeatureToggle::Auto;
+  overrides.cuda_tile = psycles::platform::FeatureToggle::Auto;
+  overrides.green_context = psycles::platform::FeatureToggle::Auto;
   return overrides;
 }
 
-void expect_all_cuda_bits_false(const DeviceFeatureSet &f,
+void expect_all_cuda_bits_false(const psycles::platform::DeviceFeatureSet &f,
                                 const std::string &label) {
   expect(!f.probed_shader_sin_2pi && !f.shader_sin_2pi,
          label + ": shader_sin_2pi must be false");
@@ -135,7 +135,7 @@ struct CudaTierProbeOptions {
   bool attach_graph_ext{true};
 };
 
-[[nodiscard]] DeviceFeatureProbeInputs
+[[nodiscard]] psycles::platform::DeviceFeatureProbeInputs
 make_cuda_inputs(const CudaTierProbeOptions &options) {
   luisa::compute::CudaCapabilityProbeInputs probe{};
   probe.compute_capability = options.compute_capability;
@@ -151,7 +151,7 @@ make_cuda_inputs(const CudaTierProbeOptions &options) {
   probe.cig_vulkan_supported = options.cig_vulkan_supported;
   const auto caps = luisa::compute::derive_cuda_capabilities(probe);
 
-  DeviceFeatureProbeInputs inputs{};
+  psycles::platform::DeviceFeatureProbeInputs inputs{};
   inputs.cuda_caps = caps;
   inputs.execution_policy = make_gpu_policy(32u);
   inputs.warp_size = 32u;
@@ -169,7 +169,7 @@ make_cuda_inputs(const CudaTierProbeOptions &options) {
   return inputs;
 }
 
-void expect_toggle_features_match_probed(const DeviceFeatureSet &f,
+void expect_toggle_features_match_probed(const psycles::platform::DeviceFeatureSet &f,
                                          const std::string &label) {
   expect(f.shader_sin_2pi == f.probed_shader_sin_2pi,
          label + ": shader_sin_2pi must follow probe when enabled");
@@ -189,7 +189,7 @@ void expect_toggle_features_match_probed(const DeviceFeatureSet &f,
          label + ": green_context must follow probe when enabled");
 }
 
-void expect_always_on_features_match_probed(const DeviceFeatureSet &f,
+void expect_always_on_features_match_probed(const psycles::platform::DeviceFeatureSet &f,
                                             const std::string &label) {
   expect(f.elect_sync == f.probed_elect_sync,
          label + ": elect_sync must follow probe");
@@ -209,7 +209,7 @@ void expect_always_on_features_match_probed(const DeviceFeatureSet &f,
 }
 
 void test_non_cuda_dx_vk() {
-  DeviceFeatureProbeInputs in{};
+  psycles::platform::DeviceFeatureProbeInputs in{};
   in.execution_policy = make_gpu_policy(32u);
   in.warp_size = 32u;
   in.has_pinned_memory_ext = true;
@@ -228,7 +228,7 @@ void test_non_cuda_dx_vk() {
   in.dstorage_caps.upload_file_offset_alignment = 1u;
   in.dstorage_caps.download_device_offset_alignment = 1u;
 
-  const auto features = resolve_device_features(in, all_on_overrides());
+  const auto features = psycles::platform::resolve_device_features(in, all_on_overrides());
   expect_all_cuda_bits_false(features, "dx/vk");
   expect(features.compute_capability == 0u, "dx/vk: cc must be 0");
   expect(features.driver_version == 0, "dx/vk: driver must be 0");
@@ -267,7 +267,7 @@ void test_non_cuda_dx_vk() {
 }
 
 void test_non_cuda_upload_only_metal() {
-  DeviceFeatureProbeInputs in{};
+  psycles::platform::DeviceFeatureProbeInputs in{};
   in.execution_policy = make_gpu_policy(32u);
   in.warp_size = 32u;
   in.has_pinned_memory_ext = true;
@@ -275,7 +275,7 @@ void test_non_cuda_upload_only_metal() {
   in.dstorage_caps.supports_download = false;
   in.dstorage_caps.supports_host_allocation = false;
 
-  const auto features = resolve_device_features(in, all_on_overrides());
+  const auto features = psycles::platform::resolve_device_features(in, all_on_overrides());
   expect_all_cuda_bits_false(features, "metal upload-only");
   expect(features.dstorage_upload,
          "metal upload-only: dstorage_upload must be true");
@@ -287,10 +287,10 @@ void test_non_cuda_upload_only_metal() {
 
 void test_non_cuda_fallback_simd() {
   {
-    DeviceFeatureProbeInputs in{};
+    psycles::platform::DeviceFeatureProbeInputs in{};
     in.execution_policy = make_cpu_policy(false, 1u);
     in.warp_size = 1u;
-    const auto features = resolve_device_features(in, all_on_overrides());
+    const auto features = psycles::platform::resolve_device_features(in, all_on_overrides());
     expect_all_cuda_bits_false(features, "fallback");
     expect(features.is_cpu && !features.is_vector_cpu && !features.is_gpu,
            "fallback: execution policy telemetry");
@@ -305,10 +305,10 @@ void test_non_cuda_fallback_simd() {
            "fallback: conservative DStorage alignment defaults");
   }
   {
-    DeviceFeatureProbeInputs in{};
+    psycles::platform::DeviceFeatureProbeInputs in{};
     in.execution_policy = make_cpu_policy(true, 8u);
     in.warp_size = 8u;
-    const auto features = resolve_device_features(in, all_on_overrides());
+    const auto features = psycles::platform::resolve_device_features(in, all_on_overrides());
     expect_all_cuda_bits_false(features, "simd");
     expect(features.is_cpu && features.is_vector_cpu && !features.is_gpu,
            "simd: execution policy telemetry");
@@ -326,7 +326,7 @@ void test_cuda_sm80_sm89_tier() {
     options.atomic_reduction_supported = true;
     const auto in = make_cuda_inputs(options);
 
-    const auto off = resolve_device_features(in);
+    const auto off = psycles::platform::resolve_device_features(in);
     expect(off.compute_capability == cc, label + ": cc telemetry");
     expect(off.driver_version == 13050, label + ": driver telemetry");
     expect(off.nvrtc_version == 130500, label + ": nvrtc telemetry");
@@ -364,8 +364,8 @@ void test_cuda_sm80_sm89_tier() {
 
     // Auto and On both activate only probed features.
     const auto auto_resolved =
-        resolve_device_features(in, all_auto_overrides());
-    const auto on_resolved = resolve_device_features(in, all_on_overrides());
+        psycles::platform::resolve_device_features(in, all_auto_overrides());
+    const auto on_resolved = psycles::platform::resolve_device_features(in, all_on_overrides());
     expect_always_on_features_match_probed(auto_resolved, label + " (Auto)");
     expect_toggle_features_match_probed(auto_resolved, label + " (Auto)");
     expect_toggle_features_match_probed(on_resolved, label + " (On)");
@@ -398,7 +398,7 @@ void test_cuda_sm90_tier() {
   options.atomic_reduction_supported = true;
   const auto in = make_cuda_inputs(options);
 
-  const auto off = resolve_device_features(in);
+  const auto off = psycles::platform::resolve_device_features(in);
   expect(off.locality_domains == 1u, "sm_90: locality domains telemetry");
   expect(off.max_oversized_shared_memory_per_block == 0u,
          "sm_90: no oversized shared memory");
@@ -429,7 +429,7 @@ void test_cuda_sm90_tier() {
              off.graph_host_func_sync_mode,
          "sm_90: always-active probed features stay active");
 
-  const auto on_resolved = resolve_device_features(in, all_on_overrides());
+  const auto on_resolved = psycles::platform::resolve_device_features(in, all_on_overrides());
   expect_toggle_features_match_probed(on_resolved, "sm_90 (On)");
   expect(on_resolved.cluster_launch && on_resolved.cuda_tile &&
              on_resolved.memcpy_attributes && on_resolved.graph_recapture,
@@ -449,7 +449,7 @@ void test_cuda_sm107_tier() {
   options.cig_vulkan_supported = true;
   const auto in = make_cuda_inputs(options);
 
-  const auto off = resolve_device_features(in);
+  const auto off = psycles::platform::resolve_device_features(in);
   expect(off.compute_capability == 107u, "sm_107: cc telemetry");
   expect(off.locality_domains == 2u, "sm_107: locality domains");
   expect(off.max_oversized_shared_memory_per_block == 335872u,
@@ -467,7 +467,7 @@ void test_cuda_sm107_tier() {
          "sm_107: every probed capability true");
   expect(!off.green_context, "sm_107: green_context still opt-in by default");
 
-  const auto on_resolved = resolve_device_features(in, all_on_overrides());
+  const auto on_resolved = psycles::platform::resolve_device_features(in, all_on_overrides());
   expect_toggle_features_match_probed(on_resolved, "sm_107 (On)");
   expect(on_resolved.green_context,
          "sm_107: On activates probed green_context");
@@ -486,7 +486,7 @@ void test_cuda_sm120_sm121_per_attribute() {
     options.cig_d3d12_supported = false;
     options.cig_vulkan_supported = false;
     const auto in = make_cuda_inputs(options);
-    const auto features = resolve_device_features(in, all_on_overrides());
+    const auto features = psycles::platform::resolve_device_features(in, all_on_overrides());
     expect(!features.probed_stream_mem_op_atomic,
            "sm_121: stream_mem_op_atomic needs atomic reduction attribute");
     expect(!features.probed_green_context &&
@@ -515,7 +515,7 @@ void test_cuda_sm120_sm121_per_attribute() {
     options.cig_d3d12_supported = true;
     options.cig_vulkan_supported = false;
     const auto in = make_cuda_inputs(options);
-    const auto features = resolve_device_features(in, all_on_overrides());
+    const auto features = psycles::platform::resolve_device_features(in, all_on_overrides());
     expect(features.probed_stream_mem_op_atomic,
            "sm_120: atomic reduction attribute enables stream_mem_op_atomic");
     expect(features.probed_green_context && features.probed_cig_d3d12 &&
@@ -529,7 +529,7 @@ void test_cuda_sm120_sm121_per_attribute() {
     options.driver_version = 13050;
     options.nvrtc_version = 130300;
     const auto in = make_cuda_inputs(options);
-    const auto features = resolve_device_features(in, all_on_overrides());
+    const auto features = psycles::platform::resolve_device_features(in, all_on_overrides());
     expect(!features.probed_shader_sin_2pi,
            "sm_121: sin_2pi needs NVRTC >= 13.5");
     expect(!features.probed_cuda_tile,
@@ -551,7 +551,7 @@ void test_cuda_old_driver_13000() {
   options.cig_vulkan_supported = true;
   const auto in = make_cuda_inputs(options);
 
-  const auto features = resolve_device_features(in, all_on_overrides());
+  const auto features = psycles::platform::resolve_device_features(in, all_on_overrides());
   // All 13.5 runtime features degrade.
   expect(!features.probed_stream_mem_op_atomic,
          "driver 13.0: stream_mem_op_atomic degrades");
@@ -598,7 +598,7 @@ void test_cuda_old_driver_11080() {
   options.green_context_available = true;
   const auto in = make_cuda_inputs(options);
 
-  const auto features = resolve_device_features(in, all_on_overrides());
+  const auto features = psycles::platform::resolve_device_features(in, all_on_overrides());
   expect(!features.probed_pdl && !features.pdl,
          "driver 11.8: PDL degrades");
   expect(!features.probed_cluster_launch && !features.cluster_launch,
@@ -632,7 +632,7 @@ void test_extension_capability_conjunctions() {
     const auto in = make_cuda_inputs(options);
     expect(in.cuda_caps.has_value() && in.cuda_caps->pdl,
            "pdl capability probe true before extension gating");
-    const auto features = resolve_device_features(in, all_on_overrides());
+    const auto features = psycles::platform::resolve_device_features(in, all_on_overrides());
     expect(!features.probed_pdl && !features.pdl,
            "missing CUDAPdlStreamExt must gate probed_pdl");
   }
@@ -646,7 +646,7 @@ void test_extension_capability_conjunctions() {
     const auto in = make_cuda_inputs(options);
     expect(in.cuda_caps.has_value() && in.cuda_caps->graph_recapture,
            "graph capability probe true before extension gating");
-    const auto features = resolve_device_features(in, all_on_overrides());
+    const auto features = psycles::platform::resolve_device_features(in, all_on_overrides());
     expect(!features.has_cuda_graph_ext,
            "missing CudaGraphExt must be recorded");
     expect(!features.probed_graph_recapture &&
@@ -665,7 +665,7 @@ void test_extension_capability_conjunctions() {
     auto in = make_cuda_inputs(options);
     in.pdl_supported = false;
     in.graph_node_params_supported = false;
-    const auto features = resolve_device_features(in, all_on_overrides());
+    const auto features = psycles::platform::resolve_device_features(in, all_on_overrides());
     expect(!features.probed_pdl && !features.pdl,
            "pdl_supported=false must gate probed_pdl");
     expect(features.probed_graph_recapture &&
@@ -678,7 +678,7 @@ void test_stream_mem_op_atomic_requires_stream_mem_op() {
   // Inconsistent synthetic probe: `stream_mem_op_atomic` is advertised even
   // though the prerequisite basic `stream_mem_op` is not. Both the resolver
   // and the host-branch command helpers must fail closed.
-  DeviceFeatureProbeInputs in{};
+  psycles::platform::DeviceFeatureProbeInputs in{};
   luisa::compute::CudaCapabilities caps{};
   caps.compute_capability = 89u;
   caps.driver_version = 13050;
@@ -691,7 +691,7 @@ void test_stream_mem_op_atomic_requires_stream_mem_op() {
   in.has_pinned_memory_ext = true;
   in.has_tex_compress_ext = true;
 
-  const auto resolved = resolve_device_features(in, all_on_overrides());
+  const auto resolved = psycles::platform::resolve_device_features(in, all_on_overrides());
   expect(!resolved.probed_stream_mem_op,
          "inconsistent probe: probed_stream_mem_op must stay false");
   expect(!resolved.stream_mem_op,
@@ -702,28 +702,28 @@ void test_stream_mem_op_atomic_requires_stream_mem_op() {
          "unsupported");
 
   auto cmd = luisa::compute::CommandList::create(1u);
-  const CounterWriteSlot slot{1u, 0u, 42u};
-  expect(!try_append_cuda_write_u32_slots(cmd, resolved,
+  const psycles::platform::CounterWriteSlot slot{1u, 0u, 42u};
+  expect(!psycles::platform::try_append_cuda_write_u32_slots(cmd, resolved,
                                           luisa::span{&slot, 1u}),
          "try_append_cuda_write_u32_slots must fail closed when "
          "stream_mem_op is unsupported");
-  expect(!try_append_cuda_atomic_add_u32(cmd, resolved,
+  expect(!psycles::platform::try_append_cuda_atomic_add_u32(cmd, resolved,
                                          luisa::span{&slot, 1u}),
          "try_append_cuda_atomic_add_u32 must fail closed when "
          "stream_mem_op is unsupported");
 
   // Defensive guard: an active atomic bit without basic stream memory ops
   // must return false instead of aborting or appending a CUDA-only command.
-  DeviceFeatureSet half_broken{};
+  psycles::platform::DeviceFeatureSet half_broken{};
   half_broken.probed_stream_mem_op = false;
   half_broken.stream_mem_op = false;
   half_broken.probed_stream_mem_op_atomic = true;
   half_broken.stream_mem_op_atomic = true;
-  expect(!try_append_cuda_write_u32_slots(cmd, half_broken,
+  expect(!psycles::platform::try_append_cuda_write_u32_slots(cmd, half_broken,
                                           luisa::span{&slot, 1u}),
          "try_append_cuda_write_u32_slots must fail closed without aborting "
          "when stream_mem_op is false");
-  expect(!try_append_cuda_atomic_add_u32(cmd, half_broken,
+  expect(!psycles::platform::try_append_cuda_atomic_add_u32(cmd, half_broken,
                                          luisa::span{&slot, 1u}),
          "try_append_cuda_atomic_add_u32 must fail closed without aborting "
          "when stream_mem_op is false");
@@ -736,8 +736,8 @@ void test_format_device_features() {
   options.nvrtc_version = 130500;
   options.atomic_reduction_supported = true;
   const auto in = make_cuda_inputs(options);
-  const auto features = resolve_device_features(in, all_on_overrides());
-  const auto text = format_device_features(features, "cuda");
+  const auto features = psycles::platform::resolve_device_features(in, all_on_overrides());
+  const auto text = psycles::platform::format_device_features(features, "cuda");
   auto contains = [&](std::string_view needle) {
     expect(text.find(needle) != std::string::npos,
            "format_device_features missing '" + std::string{needle} +
@@ -759,7 +759,7 @@ void test_format_device_features() {
   expect(!text.empty() && text.back() != ';',
          "format_device_features must not have a trailing separator");
 
-  const auto unlabeled = format_device_features(DeviceFeatureSet{});
+  const auto unlabeled = psycles::platform::format_device_features(psycles::platform::DeviceFeatureSet{});
   expect(unlabeled.rfind("backend=", 0) != 0,
          "empty backend label must omit the backend key");
   expect(unlabeled.find("compute_capability=0;") != std::string::npos,
@@ -771,62 +771,62 @@ void test_format_device_features() {
 void test_default_tuning_overrides() {
   const RenderTuningConfig tuning{};
   const auto &f = tuning.device_features;
-  expect(f.shader_sin_2pi == FeatureToggle::Off &&
-             f.prefetch_l2 == FeatureToggle::Off &&
-             f.stream_mem_op_atomic == FeatureToggle::Off &&
-             f.memcpy_attributes == FeatureToggle::Off &&
-             f.graph_recapture == FeatureToggle::Off &&
-             f.cluster_launch == FeatureToggle::Off &&
-             f.cuda_tile == FeatureToggle::Off &&
-             f.green_context == FeatureToggle::Off,
+  expect(f.shader_sin_2pi == psycles::platform::FeatureToggle::Off &&
+             f.prefetch_l2 == psycles::platform::FeatureToggle::Off &&
+             f.stream_mem_op_atomic == psycles::platform::FeatureToggle::Off &&
+             f.memcpy_attributes == psycles::platform::FeatureToggle::Off &&
+             f.graph_recapture == psycles::platform::FeatureToggle::Off &&
+             f.cluster_launch == psycles::platform::FeatureToggle::Off &&
+             f.cuda_tile == psycles::platform::FeatureToggle::Off &&
+             f.green_context == psycles::platform::FeatureToggle::Off,
          "RenderTuningConfig device_features must default to Off");
   expect(!f.print_device_features,
          "RenderTuningConfig print_device_features must default false");
 }
 
 void test_scoped_guard() {
-  const auto &initial = active_device_features();
+  const auto &initial = psycles::platform::active_device_features();
   expect(!initial.shader_sin_2pi && !initial.prefetch_l2 &&
              !initial.elect_sync && initial.compute_capability == 0u,
          "active_device_features must start conservative");
 
-  DeviceFeatureSet outer{};
+  psycles::platform::DeviceFeatureSet outer{};
   outer.compute_capability = 90u;
   outer.shader_sin_2pi = true;
-  DeviceFeatureSet inner{};
+  psycles::platform::DeviceFeatureSet inner{};
   inner.compute_capability = 100u;
   inner.prefetch_l2 = true;
   {
-    ScopedDeviceFeaturesGuard outer_guard{outer};
-    expect(&active_device_features() == &outer,
+    psycles::platform::ScopedDeviceFeaturesGuard outer_guard{outer};
+    expect(&psycles::platform::active_device_features() == &outer,
            "outer guard must install the active feature set");
-    expect(active_device_features().shader_sin_2pi &&
-               !active_device_features().prefetch_l2,
+    expect(psycles::platform::active_device_features().shader_sin_2pi &&
+               !psycles::platform::active_device_features().prefetch_l2,
            "outer guard contents");
     {
-      ScopedDeviceFeaturesGuard inner_guard{inner};
-      expect(&active_device_features() == &inner,
+      psycles::platform::ScopedDeviceFeaturesGuard inner_guard{inner};
+      expect(&psycles::platform::active_device_features() == &inner,
              "inner guard must install the nested feature set");
-      expect(active_device_features().compute_capability == 100u &&
-                 active_device_features().prefetch_l2 &&
-                 !active_device_features().shader_sin_2pi,
+      expect(psycles::platform::active_device_features().compute_capability == 100u &&
+                 psycles::platform::active_device_features().prefetch_l2 &&
+                 !psycles::platform::active_device_features().shader_sin_2pi,
              "inner guard contents");
     }
-    expect(&active_device_features() == &outer,
+    expect(&psycles::platform::active_device_features() == &outer,
            "inner guard must restore the outer feature set");
   }
-  expect(&active_device_features() == &initial,
+  expect(&psycles::platform::active_device_features() == &initial,
          "outer guard must restore the initial feature set");
 
   // Must not fire when the feature is enabled.
-  assert_cuda_only_feature_allowed(true, "shader_sin_2pi");
+  psycles::platform::assert_cuda_only_feature_allowed(true, "shader_sin_2pi");
 }
 
 void test_live_device(luisa::compute::Device &device,
                       const std::string &backend) {
-  const auto features = query_device_features(device);
+  const auto features = psycles::platform::query_device_features(device);
   std::cout << "DeviceFeatureSet[" << backend << "]: "
-            << format_device_features(features, device.backend_name())
+            << psycles::platform::format_device_features(features, device.backend_name())
             << std::endl;
 
   // DStorage fields must mirror the runtime capability probe on every backend.
@@ -856,7 +856,7 @@ void test_live_device(luisa::compute::Device &device,
          "live: dstorage_multi_subresource_download must mirror the probe");
 
   // Overrides forced On must always resolve to the probed capability.
-  const auto forced = query_device_features(device, all_on_overrides());
+  const auto forced = psycles::platform::query_device_features(device, all_on_overrides());
   expect_toggle_features_match_probed(forced, "live forced On");
   expect_always_on_features_match_probed(forced, "live forced On");
 

@@ -4,11 +4,11 @@
 
 #include <psycles/platform/fast_math.h>
 
-namespace psycles::render::cycles_fast_math::detail {
+namespace psycles::platform::fast_math::detail {
 
 bool &native_sfu_fast_math_flag() noexcept {
   thread_local bool enabled = true;
   return enabled;
 }
 
-} // namespace psycles::render::cycles_fast_math::detail
+} // namespace psycles::platform::fast_math::detail

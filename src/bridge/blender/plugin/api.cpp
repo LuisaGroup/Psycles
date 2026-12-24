@@ -64,7 +64,7 @@ void configure_plugin_environment(std::string_view plugin,
             return S::persistent;
         case PSYCLES_SCHEDULER_AUTO:
         default:
-            return psycles::render::detail::execution_policy(device).is_cpu()
+            return psycles::platform::execution_policy(device).is_cpu()
                        ? S::megakernel
                        : S::wavefront_staged;
     }

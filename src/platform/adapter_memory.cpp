@@ -2,8 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include <cstdint>
-#include <optional>
+#include "adapter_memory.h"
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -21,7 +20,7 @@
 #include <string_view>
 #endif
 
-namespace psycles::render::detail {
+namespace psycles::platform {
 
 // The OS budget and usage exposed by DXGI belong to the calling process.
 // A one-shot query at a scene allocation fence complements them with the
@@ -68,4 +67,4 @@ std::optional<std::uint64_t> query_adapter_dedicated_usage(std::uint64_t luid) n
 #endif
 }
 
-}// namespace psycles::render::detail
+}// namespace psycles::platform

@@ -128,7 +128,7 @@ inline constexpr auto spectral_microfacet_type_mask =
   return (shader_data.type & primitive_curve) != 0u;
 }
 
-using native_vector_math::square;
+using platform::vector_math::square;
 
 // wi points back to the previous vertex, wo towards the newly sampled
 // vertex. The value already includes abs(wo.Ns). The refractive half-vector
@@ -266,7 +266,7 @@ void transport_value(BsdfTransport transport, const KernelGlobals &kg,
   const auto clamped_cosine = min(cosine, 1.0f);
   // Native shift_cos_in uses fast_acosf, the short approximation already
   // shared with Cycles hair. Do not substitute the standard transcendental.
-  const auto angle = cycles_fast_math::arc_cosine(clamped_cosine);
+  const auto angle = platform::fast_math::arc_cosine(clamped_cosine);
   return max(cos(angle * frequency), 0.0f) / clamped_cosine;
 }
 

@@ -17,7 +17,7 @@ namespace {
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
 
-using native_vector_math::safe_divide;
+using platform::vector_math::safe_divide;
 
 struct EulerTrig {
   Float sx, cx, sy, cy, sz, cz;
@@ -174,7 +174,7 @@ struct EulerTrig {
                           use_derivatives);
     }
   };
-  if (const auto ct = try_const_uint(mapping_type)) {
+  if (const auto ct = platform::try_const_uint(mapping_type)) {
     return eval_one(static_cast<NodeMappingType>(*ct));
   }
   static constexpr NodeMappingType all_types[] = {
@@ -229,9 +229,9 @@ void node_mapping(Cursor &cursor, Stack &stack, bool use_derivatives,
                             (1u << NODE_MAPPING_TYPE_TEXTURE))) != 0u;
   auto node_options = options;
   if (node_options.may_rotate) {
-    const auto rx = try_const_uint(rotation_x);
-    const auto ry = try_const_uint(rotation_y);
-    const auto rz = try_const_uint(rotation_z);
+    const auto rx = platform::try_const_uint(rotation_x);
+    const auto ry = platform::try_const_uint(rotation_y);
+    const auto rz = platform::try_const_uint(rotation_z);
     if (rx && ry && rz &&
         ((*rx >> 8u) != (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) &&
         std::bit_cast<float>(*rx) == 0.0f &&
@@ -271,7 +271,7 @@ void node_mapping(Cursor &cursor, Stack &stack, bool use_derivatives,
               .val);
     }
   };
-  if (const auto cr = try_const_uint(result_offset)) {
+  if (const auto cr = platform::try_const_uint(result_offset)) {
     if (*cr != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
       emit_body(*cr);
     }
@@ -305,7 +305,7 @@ void node_texture_mapping(Cursor &cursor, Stack &stack,
       stack.record_spectral_slot(
           result_offset, SampledSpectrum::from_chunks(w.dim(), std::move(chunks)));
     };
-    if (const auto word = try_const_uint(packed)) {
+    if (const auto word = platform::try_const_uint(packed)) {
       const auto slot = (*word >> 16u) & 255u;
       if (slot) { evaluate(slot); }
     } else {
@@ -326,18 +326,18 @@ void node_texture_mapping(Cursor &cursor, Stack &stack,
   const auto z2 = cursor.floating();
   const auto z3 = cursor.floating();
 
-  const auto cx0 = try_const_float(x0);
-  const auto cx1 = try_const_float(x1);
-  const auto cx2 = try_const_float(x2);
-  const auto cx3 = try_const_float(x3);
-  const auto cy0 = try_const_float(y0);
-  const auto cy1 = try_const_float(y1);
-  const auto cy2 = try_const_float(y2);
-  const auto cy3 = try_const_float(y3);
-  const auto cz0 = try_const_float(z0);
-  const auto cz1 = try_const_float(z1);
-  const auto cz2 = try_const_float(z2);
-  const auto cz3 = try_const_float(z3);
+  const auto cx0 = platform::try_const_float(x0);
+  const auto cx1 = platform::try_const_float(x1);
+  const auto cx2 = platform::try_const_float(x2);
+  const auto cx3 = platform::try_const_float(x3);
+  const auto cy0 = platform::try_const_float(y0);
+  const auto cy1 = platform::try_const_float(y1);
+  const auto cy2 = platform::try_const_float(y2);
+  const auto cy3 = platform::try_const_float(y3);
+  const auto cz0 = platform::try_const_float(z0);
+  const auto cz1 = platform::try_const_float(z1);
+  const auto cz2 = platform::try_const_float(z2);
+  const auto cz3 = platform::try_const_float(z3);
 
   if (cx0 && cx1 && cx2 && cx3 && cy0 && cy1 && cy2 && cy3 && cz0 && cz1 &&
       cz2 && cz3) {
@@ -393,7 +393,7 @@ void node_texture_mapping(Cursor &cursor, Stack &stack,
   } else {
     stack_store_float3(
         stack, result_offset,
-        cycles_transform::point(
+        platform::transform::point(
             transform, source));
   }
   record();

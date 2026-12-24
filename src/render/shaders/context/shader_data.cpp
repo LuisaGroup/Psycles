@@ -59,13 +59,13 @@ void cycles_svm_triangle_shader_setup(const svm::KernelGlobals &kg,
   sd.dPdv = vertices.v2 - vertices.v0;
   sd.P = vertices.v0 + sd.u * sd.dPdu + sd.v * sd.dPdv;
   $if(!transform_applied) {
-    sd.P = cycles_transform::point(transforms.fetch_object_to_world(), sd.P);
+    sd.P = platform::transform::point(transforms.fetch_object_to_world(), sd.P);
   };
   const auto negative_scale_applied =
       transform_applied &
       ((sd.object_flag &
         static_cast<unsigned>(abi::SD_OBJECT_NEGATIVE_SCALE)) != 0u);
-  sd.Ng = native_vector_math::normalize_unchecked(select(cross(sd.dPdu, sd.dPdv),
+  sd.Ng = platform::vector_math::normalize_unchecked(select(cross(sd.dPdu, sd.dPdv),
                                              cross(sd.dPdv, sd.dPdu),
                                              negative_scale_applied));
   sd.N = sd.Ng;
@@ -75,7 +75,7 @@ void cycles_svm_triangle_shader_setup(const svm::KernelGlobals &kg,
       *out_normals = normals;
     }
     const auto smooth =
-        native_vector_math::normalize_with_length_floor((1.0f - sd.u - sd.v) * normals.n0 +
+        platform::vector_math::normalize_with_length_floor((1.0f - sd.u - sd.v) * normals.n0 +
                                          sd.u * normals.n1 + sd.v * normals.n2);
     sd.N = select(smooth, sd.Ng, all(smooth == 0.0f));
   };

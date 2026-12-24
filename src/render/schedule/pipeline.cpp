@@ -471,7 +471,7 @@ void PathKernelPipeline::emit(
           config.tuning.post_closure_order.value_or(true) &&
           !config.path_trace_enabled && !has_portal &&
           config.surfaces.population != nullptr;
-      const bool cpu_post_closure_bssrdf = execution_policy(scene->device).is_cpu();
+      const bool cpu_post_closure_bssrdf = platform::execution_policy(scene->device).is_cpu();
       const bool force_post_closure_on_bssrdf =
           config.tuning.post_closure_order.value_or(cpu_post_closure_bssrdf);
       const bool use_multi_bucket =
@@ -984,7 +984,7 @@ void PathKernelPipeline::emit(
           }
           const bool outline_subsurface =
               !use_multi_bucket && scene != nullptr &&
-              execution_policy(scene->device).is_wide_cpu();
+              platform::execution_policy(scene->device).is_wide_cpu();
           emit_scatter_and_subsurface_exit(scatter, subsurface_preparation,
                                            spec.may_have_bssrdf,
                                            outline_subsurface, ctrl);

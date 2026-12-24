@@ -16,7 +16,7 @@ namespace {
 [[nodiscard]] Float4 rgb_ramp_lookup_clamped(
     Cursor &cursor, Expr<float> factor, Expr<std::uint32_t> interpolate_word,
     Expr<std::uint32_t> table_size) noexcept {
-  if (const auto ci = try_const_uint(interpolate_word)) {
+  if (const auto ci = platform::try_const_uint(interpolate_word)) {
     if (*ci == 0u) {
       static auto nearest_callable = []() noexcept {
         Callable result{[](BufferVar<luisa::uint> words, UInt base_offset,
@@ -255,7 +255,7 @@ void node_curves(Cursor &cursor, Stack &stack, bool may_extrapolate) noexcept {
   const auto extrapolate_word = cursor.byte(packed, 0u);
   const auto output_offset = cursor.byte(packed, 1u);
   bool effective_extrapolate = may_extrapolate;
-  if (const auto ce = try_const_uint(extrapolate_word)) {
+  if (const auto ce = platform::try_const_uint(extrapolate_word)) {
     effective_extrapolate = may_extrapolate && (*ce != 0u);
   }
   const auto extrapolate = extrapolate_word != 0u;
@@ -284,7 +284,7 @@ void node_float_curve(Cursor &cursor, Stack &stack) noexcept {
   const auto extrapolate_word = cursor.byte(packed, 0u);
   const auto output_offset = cursor.byte(packed, 1u);
   bool effective_extrapolate = true;
-  if (const auto ce = try_const_uint(extrapolate_word)) {
+  if (const auto ce = platform::try_const_uint(extrapolate_word)) {
     effective_extrapolate = (*ce != 0u);
   }
   const auto extrapolate = extrapolate_word != 0u;

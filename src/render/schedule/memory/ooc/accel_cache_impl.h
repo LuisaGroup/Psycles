@@ -266,7 +266,7 @@ struct OocAccelCache::Impl {
   luisa::compute::Device device;
   std::uint32_t warp_size{0u};
   LuisaOocAccelCacheOptions options;
-  std::unique_ptr<DStorageRuntime> dstorage_runtime;
+  std::unique_ptr<platform::DStorageRuntime> dstorage_runtime;
   luisa::compute::AccelArchiveExt *ext{nullptr};
   luisa::compute::AccelArchiveCapabilities caps{};
   LuisaOocAccelStorageMode effective_storage_mode{LuisaOocAccelStorageMode::memory};
@@ -320,8 +320,8 @@ struct OocAccelCache::Impl {
         warp_size{static_cast<std::uint32_t>(device.compute_warp_size())},
         options{opts} {
     stats.gpu_budget_bytes = options.gpu_budget_bytes;
-    dstorage_runtime = std::make_unique<DStorageRuntime>(
-        device, query_device_features(device));
+    dstorage_runtime = std::make_unique<platform::DStorageRuntime>(
+        device, platform::query_device_features(device));
     ext = device.extension<luisa::compute::AccelArchiveExt>();
     if (ext != nullptr) {
       caps = ext->capabilities();

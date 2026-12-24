@@ -491,9 +491,9 @@ MeshDisplacementSceneComponent::build(
 
             auto shader_iter = shader_cache.find(active_shader_mask);
             if (shader_iter == shader_cache.end()) {
-                const cycles_fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
+                const platform::fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
                     scene->tuning.native_sfu_fast_math};
-                const ScopedDeviceFeaturesGuard device_features_guard{
+                const platform::ScopedDeviceFeaturesGuard device_features_guard{
                     scene->device_features};
                 Kernel1D evaluate =
                 [scene,
@@ -657,7 +657,7 @@ MeshDisplacementSceneComponent::build(
                 evaluate.function()->set_name(cost_model_name);
                 auto compiled = scene->device.compile(
                     evaluate,
-                    with_cost_model_option(
+                    platform::with_cost_model_option(
                         scene->device, shader_options, cost_model_name));
 #else
                 auto compiled = scene->device.compile(evaluate, shader_options);

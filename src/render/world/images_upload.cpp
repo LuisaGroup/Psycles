@@ -900,7 +900,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
 #endif
         auto precompute_shader = data->device.compile(
             precompute_nishita,
-            make_cost_model_option(data->device, "nishita_sky_precompute"));
+            platform::make_cost_model_option(data->device, "nishita_sky_precompute"));
         auto sun_output = data->device.create_buffer<luisa::float4>(2u);
         luisa::vector<luisa::float4> sun_readback(2u);
         const auto precompute =

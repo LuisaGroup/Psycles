@@ -12,7 +12,7 @@
 
 #include <psycles/platform/device_features.h>
 
-namespace psycles::render::cycles_fast_math {
+namespace psycles::platform::fast_math {
 
 inline constexpr float pi = 3.14159265358979323846f;
 inline constexpr float inverse_pi = 0.31830988618379067154f;
@@ -227,7 +227,7 @@ sine_cosine(luisa::compute::Float value) noexcept {
 // recorded through the existing `sine`/`cosine`/`sine_cosine` contract.
 
 [[nodiscard]] inline luisa::compute::Float
-sine_cycles(luisa::compute::Float turns) noexcept {
+sine_turns(luisa::compute::Float turns) noexcept {
     using namespace luisa::compute;
     if (native_sfu_fast_math_enabled() &&
         active_device_features().shader_sin_2pi) {
@@ -239,7 +239,7 @@ sine_cycles(luisa::compute::Float turns) noexcept {
 }
 
 [[nodiscard]] inline luisa::compute::Float
-cosine_cycles(luisa::compute::Float turns) noexcept {
+cosine_turns(luisa::compute::Float turns) noexcept {
     using namespace luisa::compute;
     if (native_sfu_fast_math_enabled() &&
         active_device_features().shader_sin_2pi) {
@@ -251,7 +251,7 @@ cosine_cycles(luisa::compute::Float turns) noexcept {
 }
 
 [[nodiscard]] inline SineCosine
-sine_cosine_cycles(luisa::compute::Float turns) noexcept {
+sine_cosine_turns(luisa::compute::Float turns) noexcept {
     using namespace luisa::compute;
     if (native_sfu_fast_math_enabled() &&
         active_device_features().shader_sin_2pi) {
@@ -473,4 +473,4 @@ inverse_cube_root(luisa::compute::Float value) noexcept {
     return result;
 }
 
-}// namespace psycles::render::cycles_fast_math
+}// namespace psycles::platform::fast_math

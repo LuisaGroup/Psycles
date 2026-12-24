@@ -54,7 +54,7 @@ struct AnisotropicLobeParams {
 [[nodiscard]] Float3 rotate_around_axis_turns(
     Expr<luisa::float3> point, Expr<luisa::float3> axis,
     Expr<float> turns) noexcept {
-  const auto sc = cycles_fast_math::sine_cosine_cycles(turns);
+  const auto sc = platform::fast_math::sine_cosine_turns(turns);
   const auto cosine = sc.cosine;
   const auto sine = sc.sine;
   const auto one_minus_cosine = 1.0f - cosine;
@@ -239,7 +239,7 @@ public:
     const auto encoded = _cursor.byte(_cursor.word_at(thin_wall_offset_word),
                                       SVMNodePrincipledBsdfData::coat_base_attenuation_byte);
     // Decode literal offsets on the host to preserve direct JIT stack indexing.
-    if (const auto c = try_const_uint(encoded)) {
+    if (const auto c = platform::try_const_uint(encoded)) {
       if (*c == 0u) return make_float3(1.0f);
       return stack_load_float3(stack, *c - 1u);
     }
@@ -253,7 +253,7 @@ public:
   [[nodiscard]] Int thin_wall(Stack &stack) const noexcept {
     const auto offset =
         _cursor.byte(_cursor.word_at(thin_wall_offset_word), 0u);
-    if (const auto c = try_const_uint(offset)) {
+    if (const auto c = platform::try_const_uint(offset)) {
       if (*c == static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
         return _cursor.word_at(thin_wall_value_word).bitcast<std::int32_t>();
       }
@@ -270,11 +270,11 @@ public:
   try_const_thin_wall() const noexcept {
     const auto offset =
         _cursor.byte(_cursor.word_at(thin_wall_offset_word), 0u);
-    const auto c = try_const_uint(offset);
+    const auto c = platform::try_const_uint(offset);
     if (!c || *c != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
       return std::nullopt;
     }
-    const auto v = try_const_uint(_cursor.word_at(thin_wall_value_word));
+    const auto v = platform::try_const_uint(_cursor.word_at(thin_wall_value_word));
     if (!v) {
       return std::nullopt;
     }
@@ -295,7 +295,7 @@ public:
     if (offsets && (*offsets >> 24u) != 0u) { return false; }
     const auto read_const_float =
         [&](std::uint32_t word) noexcept -> std::optional<float> {
-      const auto bits = try_const_uint(_cursor.word_at(word));
+      const auto bits = platform::try_const_uint(_cursor.word_at(word));
       if (!bits || (*bits >> 8u) == (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) {
         return std::nullopt;
       }
@@ -332,7 +332,7 @@ public:
   }
 };
 
-using native_vector_math::square;
+using platform::vector_math::square;
 
 [[nodiscard]] Float3 color_power(Expr<luisa::float3> value,
                                  Expr<float> exponent) noexcept {
@@ -349,7 +349,7 @@ using native_vector_math::square;
   return (1.0f + root) / (1.0f - root);
 }
 
-using native_vector_math::safe_divide;
+using platform::vector_math::safe_divide;
 
 [[nodiscard]] Float3
 closure_layering_weight(Expr<luisa::float3> layer_albedo,
@@ -528,7 +528,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
     auto normal =
         stack_load_float3_default(stack, normal_offsets.normal, shader_data.N);
     normal =
-        native_vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
+        platform::vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
 
     // Presence scales the entire stack. Optical transparency leaves
     // emission, metal, clearcoat and dielectric reflection intact. A
@@ -564,11 +564,11 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
             clamp(data.sheen_roughness(stack), 0.0f, 1.0f);
         Float3 sheen_normal = normal;
         if (has_coat_normal) {
-          const auto coat_normal = native_vector_math::safe_normalize_nonzero_or(
+          const auto coat_normal = platform::vector_math::safe_normalize_nonzero_or(
               stack_load_float3_default(stack, normal_offsets.coat_normal,
                                         normal),
               shader_data.N);
-          sheen_normal = native_vector_math::safe_normalize_nonzero(
+          sheen_normal = platform::vector_math::safe_normalize_nonzero(
               lerp(normal, coat_normal, clamp(coat_weight, 0.0f, 1.0f)));
         }
         const auto layer_albedo = principled_sheen_setup(
@@ -594,7 +594,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
         const auto coat_ior = max(data.coat_ior(stack), 1.0f);
         Float3 valid_coat_normal = valid_reflection_normal;
         if (has_coat_normal) {
-          const auto coat_normal = native_vector_math::safe_normalize_nonzero_or(
+          const auto coat_normal = platform::vector_math::safe_normalize_nonzero_or(
               stack_load_float3_default(stack, normal_offsets.coat_normal,
                                         normal),
               shader_data.N);
@@ -619,7 +619,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                 const auto t = stack_load_float3_default(
                     stack, cursor.byte(closure_options, Data::coat_tangent_byte),
                     make_float3(0.0f));
-                tangent = cycles_sample_mapping::make_orthonormals_safe_tangent(
+                tangent = platform::sampling::make_orthonormals_safe_tangent(
                     valid_coat_normal, t).tangent;
                 axes = open_pbr_widths(alpha, min(amount, 1.0f));
               };
@@ -683,7 +683,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                     slot_spd * emission_strength_val * layer_atten;
               };
             };
-            if (const auto c = try_const_uint(em_bits)) {
+            if (const auto c = platform::try_const_uint(em_bits)) {
               if ((*c >> 8u) == (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) {
                 apply_direct(*c & 0xffu);
               }
@@ -804,7 +804,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
             using Data = SVMNodePrincipledBsdfData;
             const auto flags = data.flags();
             $if((flags & unsigned(Data::anisotropic_transmission)) != 0u) {
-              tan = cycles_sample_mapping::make_orthonormals_safe_tangent(
+              tan = platform::sampling::make_orthonormals_safe_tangent(
                         valid_reflection_normal, tan).tangent;
               $if((flags & unsigned(Data::open_pbr_anisotropy)) != 0u) {
                 const auto axes = open_pbr_widths(base_alpha, anisotropic);

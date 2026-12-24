@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <optional>
 
-#include <psycles/platform/dsl_types.h>
+#include <psycles/render/dsl/types.h>
 #include <psycles/scene/abi.h>
 #include <psycles/scene/surface.h>
 #include <psycles/render/spectra/spectrum.h>

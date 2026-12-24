@@ -243,7 +243,7 @@ namespace {
             return LuisaPathScheduler::persistent;
         case PSYCLES_CORE_SCHEDULER_AUTO:
         default:
-            return psycles::render::detail::execution_policy(device).is_cpu()
+            return psycles::platform::execution_policy(device).is_cpu()
                        ? LuisaPathScheduler::megakernel
                        : LuisaPathScheduler::wavefront_staged;
     }

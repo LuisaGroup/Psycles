@@ -78,7 +78,7 @@ private:
   std::shared_ptr<VirtualTextureCache> _vt_cache;
   std::shared_ptr<OocAccelCache> _ooc_accel_cache;
   std::shared_ptr<OocInstancePartitionCache> _ooc_instance_partition_cache;
-  DeviceFeatureSet _device_features{};
+  platform::DeviceFeatureSet _device_features{};
   std::uint32_t _capacity{};
   std::uint32_t _execution_block_size{};
   std::uint32_t _warp_size{};
@@ -163,7 +163,7 @@ private:
     }
   }
   void clear_count_slot(luisa::compute::CommandList &commands, luisa::uint slot) noexcept {
-    if (!try_append_cuda_write_u32_slot(commands, _device_features,
+    if (!platform::try_append_cuda_write_u32_slot(commands, _device_features,
                                         _count.handle(),
                                         slot * sizeof(luisa::uint), 0u)) {
       commands << _clear_count_slot(slot).dispatch(1u);
@@ -254,7 +254,7 @@ public:
       std::optional<std::uint32_t> shadow_chain_max_rounds = std::nullopt,
       std::shared_ptr<OocAccelCache> ooc_accel_cache = {},
       std::shared_ptr<OocInstancePartitionCache> ooc_instance_partition_cache = {},
-      const DeviceFeatureSet &device_features = {}) noexcept;
+      const platform::DeviceFeatureSet &device_features = {}) noexcept;
 
   [[nodiscard]] luisa::string_view name() const noexcept override {
     return "direct_light_shadow";

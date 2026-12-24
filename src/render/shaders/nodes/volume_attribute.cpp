@@ -19,7 +19,7 @@ using namespace compiler::cycles_svm;
  * boundary below is kernel_image_interp_3d, matching Cycles' device image
  * resource boundary; attribute conversion remains in this SVM implementation. */
 
-using native_vector_math::average;
+using platform::vector_math::average;
 
 template<typename T>
 [[nodiscard]] Var<T> zero_value() noexcept {

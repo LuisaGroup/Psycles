@@ -40,8 +40,8 @@ void cycles_svm_curve_shader_setup(
   Float3 P = ray->origin(), D = ray->direction();
   $if(!applied) {
     const auto w2o = transforms.fetch_world_to_object();
-    P = cycles_transform::point(w2o, P);
-    D = cycles_transform::direction(w2o, D);
+    P = platform::transform::point(w2o, P);
+    D = platform::transform::direction(w2o, D);
   };
   const auto ribbon = make_curve_ribbon_component();
   // A procedural CommittedHit has no u/v payload. Reconstruct the same
@@ -56,7 +56,7 @@ void cycles_svm_curve_shader_setup(
   // whereas the procedural intersection above permits a non-unit direction.
   Float t = sd.ray_length;
   $if(!applied) {
-    D = cycles_transform::direction(transforms.fetch_world_to_object(), ray->direction() * t);
+    D = platform::transform::direction(transforms.fetch_world_to_object(), ray->direction() * t);
     t = length(D);
     D = select(D, D / t, t != 0.0f);
   };
@@ -66,7 +66,7 @@ void cycles_svm_curve_shader_setup(
   sd.dPdu = frame.dpdu;
   sd.N = frame.normal;
   $if(!applied) {
-    P = cycles_transform::point(transforms.fetch_object_to_world(), P);
+    P = platform::transform::point(transforms.fetch_object_to_world(), P);
     svm::detail::object_normal_transform(sd.N, transforms, sd, false);
     svm::detail::object_dir_transform(sd.dPdu, transforms, sd, false);
   };

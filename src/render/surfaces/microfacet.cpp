@@ -26,9 +26,9 @@ namespace closure_type = ::psycles::render::cycles_closure;
 
 namespace microfacet_energy {
 
-using native_vector_math::average;
-using native_vector_math::square;
-using native_vector_math::safe_sqrt;
+using platform::vector_math::average;
+using platform::vector_math::square;
+using platform::vector_math::safe_sqrt;
 
 [[nodiscard]] Float3 color_power(Expr<luisa::float3> value,
                                  Expr<float> exponent) noexcept {
@@ -36,7 +36,7 @@ using native_vector_math::safe_sqrt;
                        pow(value.z, exponent));
 }
 
-using native_vector_math::safe_divide;
+using platform::vector_math::safe_divide;
 
 [[nodiscard]] Float3 reflect_direction(Expr<luisa::float3> incident,
                                        Expr<luisa::float3> normal) noexcept {
@@ -215,7 +215,7 @@ ensure_valid_specular_reflection(Expr<luisa::float3> geometric_normal,
             const auto incident_z = dot(wi, ng);
             const auto threshold = min(0.9f * incident_z, 0.01f);
             $if (dot(ng, reflection) < threshold) {
-                const auto x_axis = native_vector_math::safe_normalize_nonzero_or(
+                const auto x_axis = platform::vector_math::safe_normalize_nonzero_or(
                     n - dot(n, ng) * ng, n);
                 const auto incident_x = dot(wi, x_axis);
                 const auto a = square(incident_x) + square(incident_z);

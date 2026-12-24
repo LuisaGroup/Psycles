@@ -20,7 +20,7 @@ using namespace luisa::compute;
 namespace device_svm = psycles::render::cycles_svm;
 namespace hair = psycles::render::cycles_svm::detail;
 namespace closure = psycles::render::cycles_closure;
-namespace fast_math = psycles::render::cycles_fast_math;
+namespace fast_math = psycles::platform::fast_math;
 
 inline constexpr std::uint32_t output_count = 13u;
 inline constexpr std::uint32_t meta_count = 2u;

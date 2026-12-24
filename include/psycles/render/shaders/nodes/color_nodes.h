@@ -8,7 +8,7 @@
 #include <vector>
 
 #include <cstdint>
-#include <psycles/platform/dsl_types.h>
+#include <psycles/render/dsl/types.h>
 
 #include <luisa/dsl/sugar.h>
 

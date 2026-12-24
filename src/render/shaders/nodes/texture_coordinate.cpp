@@ -22,11 +22,11 @@ using namespace compiler::cycles_svm;
 
 namespace {
 
-using native_vector_math::is_zero;
+using platform::vector_math::is_zero;
 
 [[nodiscard]] Float3 safe_normalize_or(
     Expr<luisa::float3> value, Expr<luisa::float3> fallback) noexcept {
-  const auto normalized = native_vector_math::normalize_with_length_floor(value);
+  const auto normalized = platform::vector_math::normalize_with_length_floor(value);
   return select(normalized, fallback, is_zero(normalized));
 }
 
@@ -58,7 +58,7 @@ using native_vector_math::is_zero;
   $if(shader_data.object == object_none) {
     data += camera_position(transform_state);
   };
-  return cycles_transform::point(transform_state.world_to_camera, data);
+  return platform::transform::point(transform_state.world_to_camera, data);
 }
 
 [[nodiscard]] Dual3 texco_camera(const TransformState &transform_state,
@@ -160,9 +160,9 @@ using native_vector_math::is_zero;
   const auto next =
       motion_normals_at_step(kernel_globals, shader_data, step + 1, num_steps);
   return {
-      .n0 = native_vector_math::normalize_unchecked((1.0f - t) * current.n0 + t * next.n0),
-      .n1 = native_vector_math::normalize_unchecked((1.0f - t) * current.n1 + t * next.n1),
-      .n2 = native_vector_math::normalize_unchecked((1.0f - t) * current.n2 + t * next.n2)};
+      .n0 = platform::vector_math::normalize_unchecked((1.0f - t) * current.n0 + t * next.n0),
+      .n1 = platform::vector_math::normalize_unchecked((1.0f - t) * current.n1 + t * next.n1),
+      .n2 = platform::vector_math::normalize_unchecked((1.0f - t) * current.n2 + t * next.n2)};
 }
 
 [[nodiscard]] Float3 interpolate_normal(
@@ -254,7 +254,7 @@ using native_vector_math::is_zero;
       shader_data, position);
   $if(descriptor.offset !=
       static_cast<std::int32_t>(ATTR_STD_NOT_FOUND)) {
-    result = cycles_transform::point(
+    result = platform::transform::point(
         generated_transform(kernel_globals, descriptor), result);
   };
   return result;
@@ -302,8 +302,8 @@ using native_vector_math::is_zero;
   // The global proposal covers all portal directions. The actual light and
   // background evaluations below both use their own ray origins.
   if (sd.background_importance_bake) { return make_float3(1.0f); }
-  const auto origin = cycles_transform::point(matrix, sd.ray_P);
-  const auto direction = cycles_transform::direction(matrix, sd.P);
+  const auto origin = platform::transform::point(matrix, sd.ray_P);
+  const auto direction = platform::transform::direction(matrix, sd.P);
   return make_float3(select(0.0f, 1.0f,
       psycles::lights::environment_portal_visible(origin, direction)));
 }
@@ -320,7 +320,7 @@ using native_vector_math::is_zero;
   case NODE_TEXCO_PORTAL_MASK:
     return portal_mask(cursor, shader_data);
   case NODE_TEXCO_OBJECT_WITH_TRANSFORM:
-    return cycles_transform::point(packed_transform(cursor), shader_data.P);
+    return platform::transform::point(packed_transform(cursor), shader_data.P);
   case NODE_TEXCO_NORMAL: {
     Float3 data = shader_data.N;
     object_inverse_normal_transform(data, transform_state, shader_data,
@@ -532,7 +532,7 @@ void node_tex_coord(Cursor &cursor, Stack &stack,
     auto data = evaluate_derivative(
         cursor, type, kernel_globals, transform_state, shader_data, path_state,
         volume_enabled, object_motion_enabled, tex_coord_mask);
-    if (const auto cbo = try_const_uint(bump_offset)) {
+    if (const auto cbo = platform::try_const_uint(bump_offset)) {
       if (*cbo == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DX)) {
         data.val += data.dx * bump_filter_width;
       } else if (*cbo == static_cast<std::uint32_t>(NODE_BUMP_OFFSET_DY)) {
@@ -556,7 +556,7 @@ void node_tex_coord(Cursor &cursor, Stack &stack,
         };
       }
     }
-    if (const auto csd = try_const_uint(store_derivatives)) {
+    if (const auto csd = platform::try_const_uint(store_derivatives)) {
       if (*csd != 0u) {
         stack_store_dual3(stack, output_offset, data);
       } else {

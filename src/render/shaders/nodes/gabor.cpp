@@ -49,7 +49,7 @@ constexpr auto sqrt_two = 1.41421356237309504880f;
     const auto gaussian_envelope = exp(-pi * distance_squared);
     const auto windowed_gaussian_envelope = gaussian_envelope * hann_window;
     const auto frequency_vector = polar_to_cartesian(frequency, orientation);
-    const auto angle = cycles_fast_math::sine_cosine_cycles(
+    const auto angle = platform::fast_math::sine_cosine_turns(
         dot(position, frequency_vector));
     return make_float2(windowed_gaussian_envelope * angle.cosine,
                        windowed_gaussian_envelope * angle.sine);
@@ -117,7 +117,7 @@ constexpr auto sqrt_two = 1.41421356237309504880f;
     const auto gaussian_envelope = exp(-pi * distance_squared);
     const auto windowed_gaussian_envelope = gaussian_envelope * hann_window;
     const auto frequency_vector = frequency * orientation;
-    const auto angle = cycles_fast_math::sine_cosine_cycles(
+    const auto angle = platform::fast_math::sine_cosine_turns(
         dot(position, frequency_vector));
     return make_float2(windowed_gaussian_envelope * angle.cosine,
                        windowed_gaussian_envelope * angle.sine);

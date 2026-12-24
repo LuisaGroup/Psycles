@@ -20,8 +20,8 @@ namespace psycles::render::cycles_svm::detail {
 
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
-using native_vector_math::average;
-using native_vector_math::is_zero;
+using platform::vector_math::average;
+using platform::vector_math::is_zero;
 namespace tag = cycles_closure;
 
 void node_bssrdf(Cursor &cursor, Stack &stack, Expr<std::uint32_t> type,
@@ -38,7 +38,7 @@ void node_bssrdf(Cursor &cursor, Stack &stack, Expr<std::uint32_t> type,
   const auto normal_offset = cursor.byte(normal_packed, 0u);
   auto normal =
       stack_load_float3_default(stack, normal_offset, shader_data.N);
-  normal = native_vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
+  normal = platform::vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
 
   const auto radius = max(
       stack_load_input_float3(stack, radius_x, radius_y, radius_z) *
@@ -79,13 +79,13 @@ void node_hair(Cursor &cursor, Stack &stack, Expr<std::uint32_t> type,
     Float3 tangent;
 
     $if(tangent_offset != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
-      tangent = native_vector_math::normalize_unchecked(stack_load_float3(stack, tangent_offset));
+      tangent = platform::vector_math::normalize_unchecked(stack_load_float3(stack, tangent_offset));
     }
     $elif((shader_data.type & primitive_curve) == 0u) {
-      tangent = native_vector_math::normalize_unchecked(shader_data.dPdv);
+      tangent = platform::vector_math::normalize_unchecked(shader_data.dPdv);
       offset = 0.0f;
     }
-    $else { tangent = native_vector_math::normalize_unchecked(shader_data.dPdu); };
+    $else { tangent = platform::vector_math::normalize_unchecked(shader_data.dPdu); };
 
     pool.set_type(allocated.index, type);
     pool.set_normal(allocated.index, normal);
@@ -112,13 +112,13 @@ void node_measured(const KernelGlobals &globals, Cursor &cursor, Stack &stack,
         const auto allocated=bsdf_allocate(sd,weight*mix_weight);
         $if(allocated.valid) {
             const auto n=stack_load_float3_default(stack,cursor.byte(normal,0u),sd.N);
-            sd.closure->set_normal(allocated.index,native_vector_math::safe_normalize_nonzero_or(n,sd.N));
+            sd.closure->set_normal(allocated.index,platform::vector_math::safe_normalize_nonzero_or(n,sd.N));
             // A zero byte denotes an omitted tangent in the original table
             // layout. Keep the decoded slot literal in statically compiled
             // graphs so DirectJit never needs a dynamic stack read.
             const auto packed=cursor.byte(normal,1u);
             const auto tangent=[&]() -> Expr<std::uint32_t> {
-                if (const auto value=try_const_uint(packed)) { return (*value-1u)&255u; }
+                if (const auto value=platform::try_const_uint(packed)) { return (*value-1u)&255u; }
                 return (packed-1u)&255u;
             }();
             sd.closure->set_measured(allocated.index,offset,
@@ -161,7 +161,7 @@ void node_ray_portal(Cursor &cursor, Stack &stack,
         pool.set_ray_portal_param(
             allocated.index,
             {.P = position,
-             .D = native_vector_math::safe_normalize_nonzero(direction)});
+             .D = platform::vector_math::safe_normalize_nonzero(direction)});
         shader_data.flag |= shader_data_bsdf | shader_data_ray_portal;
       };
     }
@@ -187,9 +187,9 @@ void node_scattering(Cursor &cursor,Stack &stack,Expr<unsigned> type,
     $if(valid) {
         const auto normal=stack_load_float3_default(stack,cursor.byte(packed,0u),sd.N);
         const auto tangent=stack_load_float3_default(stack,cursor.byte(packed,1u),sd.dPdu);
-        const auto n=native_vector_math::safe_normalize_nonzero_or(normal,sd.N);
-        const auto t=native_vector_math::safe_normalize_nonzero_or(
-            tangent-dot(tangent,n)*n,cycles_sample_mapping::make_orthonormals(n).tangent);
+        const auto n=platform::vector_math::safe_normalize_nonzero_or(normal,sd.N);
+        const auto t=platform::vector_math::safe_normalize_nonzero_or(
+            tangent-dot(tangent,n)*n,platform::sampling::make_orthonormals(n).tangent);
         const Bool back=(sd.flag&shader_data_backfacing)!=0u;
         const Bool glass=(type==tag::type_scattering_dielectric)|(type==tag::type_scattering_subsurface);
         const Bool thin=type==tag::type_scattering_thin_dielectric;
@@ -239,7 +239,7 @@ void node_sheen(const KernelGlobals &kernel_globals, Cursor &cursor,
   if (shader_data.closure == nullptr) {
     return;
   }
-  const auto const_type = try_const_uint(type);
+  const auto const_type = platform::try_const_uint(type);
   const auto usage = kernel_globals.closure_usage();
   const bool may_sheen =
       (!const_type.has_value() ||
@@ -257,7 +257,7 @@ void node_sheen(const KernelGlobals &kernel_globals, Cursor &cursor,
   const auto normal_offset = cursor.byte(normal_packed, 0u);
   auto normal =
       stack_load_float3_default(stack, normal_offset, shader_data.N);
-  normal = native_vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
+  normal = platform::vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
 
   const auto allocated =
       bsdf_allocate(shader_data, closure_weight * mix_weight);
@@ -309,7 +309,7 @@ void node_toon(const KernelGlobals &kernel_globals, Cursor &cursor,
     auto normal =
         stack_load_float3_default(stack, normal_offset, shader_data.N);
     normal =
-        native_vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
+        platform::vector_math::safe_normalize_nonzero_or(normal, shader_data.N);
 
     const auto allocated =
         bsdf_allocate(shader_data, closure_weight * mix_weight);

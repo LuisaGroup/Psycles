@@ -285,7 +285,7 @@ sample_direction(
         sine * sin(phi),
         cosine);
     const auto basis =
-        cycles_sample_mapping::make_orthonormals(axis);
+        platform::sampling::make_orthonormals(axis);
     return local.x * basis.tangent +
            local.y * basis.bitangent +
            local.z * axis;
@@ -316,7 +316,7 @@ sample_rayleigh_cosine(
     using namespace luisa::compute;
     const auto a = 2.0f - 4.0f * random;
     const auto inverse_u =
-        -cycles_fast_math::inverse_cube_root(
+        -platform::fast_math::inverse_cube_root(
             sqrt(1.0f + a * a) + a);
     return 1.0f / inverse_u - inverse_u;
 }
@@ -334,7 +334,7 @@ sample_draine_cosine(
             (3.0f + alpha) * inverse_alpha *
             (0.5f - random);
         const auto inverse_u =
-            -cycles_fast_math::inverse_cube_root(
+            -platform::fast_math::inverse_cube_root(
                 b2 +
                 sqrt(
                     b2 * b2 +
@@ -382,7 +382,7 @@ sample_draine_cosine(
                 -4.0f * t4b * t4b * t4b +
                 t4a * t4a);
         const auto inverse_t4_cubed =
-            cycles_fast_math::inverse_cube_root(t4);
+            platform::fast_math::inverse_cube_root(t4);
         const auto t8 =
             48.0f * cube_root_two * t10;
         const auto t6 =
@@ -663,7 +663,7 @@ sample_fournier_forand_cosine(
             13.8f * diameter * diameter;
         draine_g =
             1.1456f * diameter *
-            cycles_fast_math::sine(
+            platform::fast_math::sine(
                 9.29044f * diameter);
         draine_alpha = 250.0f;
         draine_weight =
@@ -672,7 +672,7 @@ sample_fournier_forand_cosine(
     }
     $elif(diameter < 1.5f) {
         const auto logarithm =
-            cycles_fast_math::log(diameter);
+            platform::fast_math::log(diameter);
         henyey_greenstein_g =
             0.862f -
             0.143f * logarithm * logarithm;
@@ -684,17 +684,17 @@ sample_fournier_forand_cosine(
             0.15677f * logarithm;
         const auto c =
             1.19692f *
-                cycles_fast_math::cosine(a / b) +
+                platform::fast_math::cosine(a / b) +
             1.37932f * logarithm +
             0.0625835f;
         draine_g =
             0.379685f *
-                cycles_fast_math::cosine(c) +
+                platform::fast_math::cosine(c) +
             0.344213f;
         draine_alpha = 250.0f;
         draine_weight =
             0.146209f *
-                cycles_fast_math::cosine(
+                platform::fast_math::cosine(
                     3.38707f * logarithm +
                     2.11193f) +
             0.316072f +
@@ -702,9 +702,9 @@ sample_fournier_forand_cosine(
     }
     $elif(diameter < 5.0f) {
         const auto logarithm =
-            cycles_fast_math::log(diameter);
+            platform::fast_math::log(diameter);
         const auto log_logarithm =
-            cycles_fast_math::log(logarithm);
+            platform::fast_math::log(logarithm);
         henyey_greenstein_g =
             0.0604931f * log_logarithm +
             0.940256f;
@@ -712,14 +712,14 @@ sample_fournier_forand_cosine(
             0.500411f -
             0.081287f /
                 (-2.0f * logarithm +
-                 cycles_fast_math::tangent(
+                 platform::fast_math::tangent(
                      logarithm) +
                  1.27551f);
         draine_alpha =
             7.30354f * logarithm +
             6.31675f;
         const auto temporary =
-            cycles_fast_math::cosine(
+            platform::fast_math::cosine(
                 5.68947f *
                 (log_logarithm - 0.0292149f));
         draine_weight =
@@ -729,21 +729,21 @@ sample_fournier_forand_cosine(
     }
     $else {
         henyey_greenstein_g =
-            cycles_fast_math::exp(
+            platform::fast_math::exp(
                 -0.0990567f /
                 (diameter - 1.67154f));
         draine_g =
-            cycles_fast_math::exp(
+            platform::fast_math::exp(
                 -2.20679f /
                     (diameter + 3.91029f) -
                 0.428934f);
         draine_alpha =
-            cycles_fast_math::exp(
+            platform::fast_math::exp(
                 3.62489f -
                 8.29288f /
                     (diameter + 5.52825f));
         draine_weight =
-            cycles_fast_math::exp(
+            platform::fast_math::exp(
                 -0.599085f /
                     (diameter - 0.641583f) -
                 0.665888f);

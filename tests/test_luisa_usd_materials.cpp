@@ -569,7 +569,7 @@ def Xform "Stage" {
     expect(blend_id.has_value(), "missing MdlBlendMat material");
     if (compile_device != nullptr) {
         LuisaPathTracerOptions copts;
-        copts.scheduler = psycles::render::detail::execution_policy(*compile_device).is_cpu()
+        copts.scheduler = psycles::platform::execution_policy(*compile_device).is_cpu()
                               ? LuisaPathScheduler::megakernel
                               : LuisaPathScheduler::wavefront_staged;
         LuisaPathTracerBackend compiler_backend{
@@ -738,7 +738,7 @@ def Xform "Stage" {
     expect(loaded.ok, "check_banked_svm_geometry_buffers USD load failed");
 
     LuisaPathTracerOptions opts;
-    opts.scheduler = psycles::render::detail::execution_policy(device).is_cpu()
+    opts.scheduler = psycles::platform::execution_policy(device).is_cpu()
                          ? LuisaPathScheduler::megakernel
                          : LuisaPathScheduler::wavefront_staged;
     RenderSettings settings{
@@ -886,7 +886,7 @@ def Xform "Stage" {
            "primvars:invisibleToSecondaryRays=1 must clear secondary rays and preserve camera+shadow");
 
     LuisaPathTracerOptions opts;
-    opts.scheduler = psycles::render::detail::execution_policy(device).is_cpu()
+    opts.scheduler = psycles::platform::execution_policy(device).is_cpu()
                          ? LuisaPathScheduler::megakernel
                          : LuisaPathScheduler::wavefront_staged;
     LuisaPathTracerBackend backend{luisa::compute::Device{device.impl_shared()}, opts};
@@ -1065,7 +1065,7 @@ def Xform "Stage" {
     expect(loaded.ok, "mdl_overload_and_unmerged_st stage load failed");
 
     LuisaPathTracerOptions ropts;
-    ropts.scheduler = psycles::render::detail::execution_policy(*device).is_cpu()
+    ropts.scheduler = psycles::platform::execution_policy(*device).is_cpu()
                           ? LuisaPathScheduler::megakernel
                           : LuisaPathScheduler::wavefront_staged;
     LuisaPathTracerBackend renderer{

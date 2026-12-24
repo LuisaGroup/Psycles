@@ -376,7 +376,7 @@ bool check_mlt_storage(Device &device, std::string_view plugin) {
   using Scheduler = b::LuisaPathScheduler;
   const c::IntegratorConfig cfg{.plugin_name = std::string{plugin}, .mlt_bootstrap_samples = 19u, .mlt_num_chains = 37u};
   const auto make_batch = [&](unsigned samples, unsigned bounces = 4u) {
-    return impl::mlt::Batch::for_render(cfg, impl::execution_policy(device).is_scalar_cpu(),
+    return impl::mlt::Batch::for_render(cfg, psycles::platform::execution_policy(device).is_scalar_cpu(),
                                         13u, samples, bounces);
   };
   const auto first = make_batch(1u);
@@ -392,7 +392,7 @@ bool check_mlt_storage(Device &device, std::string_view plugin) {
       first.chains != 13u || progressive.chains != 37u) { return false; }
   const auto planned = impl::plan_integrator_memory({device, cfg, 13u, Scheduler::wavefront, 0u, 4u});
   if (planned.peak() != Storage{}.plan(progressive, true).peak()) { return false; }
-  const bool scalar = impl::execution_policy(device).is_scalar_cpu();
+  const bool scalar = psycles::platform::execution_policy(device).is_scalar_cpu();
   for (auto schedule : {Scheduler::wavefront, Scheduler::megakernel, Scheduler::wavefront_staged}) {
     const b::RenderMemoryRequest request{device, cfg, 13u, schedule, 1u, 4u};
     const auto expected = schedule == Scheduler::wavefront ? explicit_plan : local_plan;
@@ -423,7 +423,7 @@ bool check_bdpt_storage(Device &device) {
   using namespace impl::bdpt;
   using Scheduler = b::LuisaPathScheduler;
   const c::IntegratorConfig cfg{.plugin_name = "bdpt"};
-  const bool scalar = impl::execution_policy(device).is_scalar_cpu();
+  const bool scalar = psycles::platform::execution_policy(device).is_scalar_cpu();
   constexpr auto lane_bytes = 2u * sizeof(luisa::uint) +
       sizeof(impl::bidir::WfTraceRayGpu) + sizeof(impl::bidir::WfTraceHitGpu);
   const auto layout = [](Execution mode) {
@@ -488,7 +488,7 @@ bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed
   std::vector<float> reference;
   std::vector<Scheduler> modes{Scheduler::wavefront, Scheduler::wavefront_staged};
   if ((plugin == "mmlt" || plugin == "pssmlt") &&
-      !b::detail::execution_policy(device).is_scalar_cpu()) {
+      !psycles::platform::execution_policy(device).is_scalar_cpu()) {
     modes.push_back(Scheduler::megakernel);
   }
   for (auto schedule : modes) {

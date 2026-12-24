@@ -489,7 +489,7 @@ void evaluate_caster_surface_svm(
   svm::TriangleVertices vertices{};
   svm::TriangleNormals normals{};
   Var<InstanceGpu> inst_gpu{};
-  const auto lcg = lookup3::hash(
+  const auto lcg = platform::lookup3::hash(
       task.rng_hash ^ 0x6c8e9cf5u, task.rng_offset, task.sample_index);
   auto setup = setup_cycles_svm_ray_shader_data(
       eval.scene, ctx.kg_caster, ray, hit.inst, hit.prim, hit.bary, hit.t,
@@ -531,8 +531,8 @@ void build_caster_geometry_frame(
   Float3 dp_du = vertices.v1 - vertices.v0;
   Float3 dp_dv = vertices.v2 - vertices.v0;
   $if(!transform_applied) {
-    dp_du = cycles_transform::direction(o2w, dp_du);
-    dp_dv = cycles_transform::direction(o2w, dp_dv);
+    dp_du = platform::transform::direction(o2w, dp_du);
+    dp_dv = platform::transform::direction(o2w, dp_dv);
   };
 
   const auto L_u = max(length(dp_du), 1.0e-8f);
@@ -544,7 +544,7 @@ void build_caster_geometry_frame(
 
   const auto negative_scale_applied =
       (sd.object_flag & static_cast<unsigned>(abi::SD_OBJECT_NEGATIVE_SCALE)) != 0u;
-  const auto ng_raw = native_vector_math::normalize_with_length_floor(
+  const auto ng_raw = platform::vector_math::normalize_with_length_floor(
       select(cross(dp_du, dp_dv), cross(dp_dv, dp_du), negative_scale_applied));
   const auto side_sign = select(1.0f, -1.0f, backfacing);
   v.ng = side_sign * ng_raw;
@@ -559,9 +559,9 @@ void build_caster_geometry_frame(
     auto wn1 = normals.n1;
     auto wn2 = normals.n2;
     $if(!transform_applied) {
-      wn0 = cycles_transform::direction_transposed(w2o, wn0);
-      wn1 = cycles_transform::direction_transposed(w2o, wn1);
-      wn2 = cycles_transform::direction_transposed(w2o, wn2);
+      wn0 = platform::transform::direction_transposed(w2o, wn0);
+      wn1 = platform::transform::direction_transposed(w2o, wn1);
+      wn2 = platform::transform::direction_transposed(w2o, wn2);
     };
     const auto N_unnorm =
         (1.0f - sd.u - sd.v) * wn0 + sd.u * wn1 + sd.v * wn2;
@@ -1300,14 +1300,14 @@ LightTangentBasis compute_light_tangent_basis(
     light_e2 = light_gpu_axis_y(light);
   }
   $elif(is_distant) {
-    const auto basis = cycles_sample_mapping::make_orthonormals(last_wo);
+    const auto basis = platform::sampling::make_orthonormals(last_wo);
     light_e1 = basis.tangent;
     light_e2 = basis.bitangent;
   }
   $else {
     const auto basis_ref =
         select(last_wo, task.light_normal, light_gpu_radius(light) > 0.0f);
-    const auto basis = cycles_sample_mapping::make_orthonormals(basis_ref);
+    const auto basis = platform::sampling::make_orthonormals(basis_ref);
     light_e1 = basis.tangent;
     light_e2 = basis.bitangent;
   };
@@ -1472,7 +1472,7 @@ Bool evaluate_receiver_radiance(
     svm::ClosurePool recv_closures{ctx.closure_cap, recv_pool_opts};
     const auto recv_cam_ray =
         make_ray(task.receiver_p + task.receiver_wi, -task.receiver_wi, 0.0f, 2.0f);
-    const auto recv_lcg = lookup3::hash(
+    const auto recv_lcg = platform::lookup3::hash(
         task.rng_hash ^ 0x9e3779b9u, task.rng_offset, task.sample_index);
     auto recv_setup = setup_cycles_svm_ray_shader_data(
         eval.scene, kg_recv, recv_cam_ray, task.receiver_inst,

@@ -1029,7 +1029,7 @@ void test_native_exr_render(Device &device) {
   const auto bc_diff = compare_combined_pass(paged.sink, bc.sink);
   require(bc_diff.invalid_pixels == 0 && bc_diff.rmse < 0.0001,
           "per-mip constant EXR samples changed under adaptive BC");
-  const bool capable = execution_policy(device).properties.batch_copy_cmd;
+  const bool capable = psycles::platform::execution_policy(device).properties.batch_copy_cmd;
   require(bc.final_stats.active_compression_mode == (capable ?
       LuisaVirtualTextureCompressionMode::bc7 : LuisaVirtualTextureCompressionMode::off),
       "unexpected compression capability fallback");
@@ -1140,7 +1140,7 @@ void test_nonsquare_and_npot_with_transforms(Device &device) {
                 << " decoded=" << again.final_stats.images_decoded << " rmse=" << diff.rmse << '\n';
       auto changed = packed;
       changed.compression_mode = LuisaVirtualTextureCompressionMode::off;
-      if (execution_policy(device).properties.batch_copy_cmd) {
+      if (psycles::platform::execution_policy(device).properties.batch_copy_cmd) {
         const auto exact = run_scene(device, scene, changed, LuisaTextureMipMode::isotropic, 64u, 64u, 2u);
         require(!exact.final_stats.regular_pack_reads && exact.final_stats.images_decoded,
                 "a BC demand pack affected an uncompressed render");
@@ -1275,7 +1275,7 @@ void test_tight_eviction_dual_mip_misses(Device &device) {
       device, scene, {.enabled = false}, LuisaTextureMipMode::isotropic,
       96u, 96u, 4u);
 
-  const bool supports_bc_vt = execution_policy(device).properties.batch_copy_cmd;
+  const bool supports_bc_vt = psycles::platform::execution_policy(device).properties.batch_copy_cmd;
   for (const auto comp : {LuisaVirtualTextureCompressionMode::off,
                           LuisaVirtualTextureCompressionMode::auto_hq}) {
     if (comp != LuisaVirtualTextureCompressionMode::off && !supports_bc_vt) {

@@ -1332,7 +1332,7 @@ void test_vt_cache_multislot_parity_and_stress(Device &device, Stream &stream) {
   };
 
   const bool has_batch_copy =
-      execution_policy(device).properties.batch_copy_cmd;
+      psycles::platform::execution_policy(device).properties.batch_copy_cmd;
   struct ConfigCase {
     const char *label;
     std::uint64_t budget;

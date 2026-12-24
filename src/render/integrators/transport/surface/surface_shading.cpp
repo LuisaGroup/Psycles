@@ -356,7 +356,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                             // and the offset aperture of a thin lens.
                             const Float depth = config.camera.projection == CameraProjection::panorama
                                 ? length(point.position - kernel_parameters.camera_transform[3u].xyz())
-                                : -cycles_transform::point(kernel_parameters.camera_inverse_transform,
+                                : -platform::transform::point(kernel_parameters.camera_inverse_transform,
                                                            point.position).z;
                             if (invocation.film_accumulation == PathFilmAccumulation::atomic) {
                                 if (config.diagnostic_aovs_enabled) {

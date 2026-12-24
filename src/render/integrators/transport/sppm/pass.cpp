@@ -409,7 +409,7 @@ Int3 CausticPhotonMap::cell(Float3 p) const noexcept {
 
 UInt CausticPhotonMap::hash_cell(Int3 xyz) const noexcept {
     const auto v = xyz.bitcast<luisa::uint3>();
-    return lookup3::hash(v.x, v.y, v.z) & _hash_mask;
+    return platform::lookup3::hash(v.x, v.y, v.z) & _hash_mask;
 }
 
 void CausticPhotonMap::count(Counter i, UInt n) const noexcept {

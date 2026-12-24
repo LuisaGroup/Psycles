@@ -94,7 +94,7 @@ void emit_serial_path_program(
     invocation.stage_profile = std::move(state);
   }
   const bool persistent_simd_samples =
-      !sample_parallel && config.scene && execution_policy(config.scene->device).is_vector_cpu() &&
+      !sample_parallel && config.scene && platform::execution_policy(config.scene->device).is_vector_cpu() &&
       config.tuning.simd_persistent_samples;
   if (sample_parallel) {
     UInt sub_spp_index = luisa::compute::dispatch_x() & 7u;
@@ -188,11 +188,11 @@ void emit_per_sample_path_program(
       const UInt pixels = size.x * size.y;
       const UInt linear = luisa::compute::dispatch_z() * pixels +
                           luisa::compute::dispatch_y() * size.x + dispatch_x();
-      const auto local_pixel = fast_div_u32(
+      const auto local_pixel = platform::fast_div_u32(
           linear, parameters.soft_samples_div_mul,
           parameters.soft_samples_div_shift);
       sample = linear - local_pixel * size.z;
-      const auto ly = fast_div_u32(
+      const auto ly = platform::fast_div_u32(
           local_pixel, parameters.wavefront_tile_width_div_mul,
           parameters.wavefront_tile_width_div_shift);
       tile_x_local = local_pixel - ly * size.x;
@@ -228,7 +228,7 @@ void emit_per_sample_path_program(
     const auto tile_h_nom = min(UInt(edge), h);
     const auto tile_w_nom = min(UInt(edge), w);
     const auto band_size = w * tile_h_nom * s;
-    const auto band = fast_div_u32(
+    const auto band = platform::fast_div_u32(
         linear, parameters.soft_band_div_mul,
         parameters.soft_band_div_shift);
     const auto rem = linear - band * band_size;
@@ -239,7 +239,7 @@ void emit_per_sample_path_program(
     if (edge_is_pow2) {
       $if((bh == UInt(edge)) & (tile_w_nom == UInt(edge))) {
         const auto col_tile_size = UInt(edge_pixels) * s;
-        tx_raw = fast_div_u32(
+        tx_raw = platform::fast_div_u32(
             rem >> (edge_shift + edge_shift), parameters.soft_samples_div_mul,
             parameters.soft_samples_div_shift);
         rem2 = rem - tx_raw * col_tile_size;
@@ -280,7 +280,7 @@ void emit_per_sample_path_program(
       sub_spp_index = sub_spp;
     };
     if (order.mode == WavefrontPixelOrder::tile_spp) {
-      const auto p_in_tile = fast_div_u32(
+      const auto p_in_tile = platform::fast_div_u32(
           rem2, parameters.soft_samples_div_mul,
           parameters.soft_samples_div_shift);
       const auto sub_spp = rem2 - p_in_tile * s;
@@ -342,7 +342,7 @@ void emit_per_sample_path_program(
 RenderSerialKernel
 build_path_serial_kernel(const PathKernelConfig &config) noexcept {
   const auto block_size = resolve_megakernel_block_size(
-      config, config.scene && execution_policy(config.scene->device).is_vector_cpu());
+      config, config.scene && platform::execution_policy(config.scene->device).is_vector_cpu());
   RenderSerialKernel kernel =
       [&config, block_size](
           BufferFloat4 combined, BufferFloat4 normal, BufferFloat4 albedo,

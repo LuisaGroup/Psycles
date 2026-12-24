@@ -29,7 +29,7 @@ luisa::compute::Var<T> VolumePhaseSet::Channel<T>::read(
     Expr<std::uint32_t> index) const noexcept {
     if (local) { return local->read(index); }
     if (registers.size() == 1u) { return registers[0u]; }
-    if (const auto i = try_const_uint(index)) {
+    if (const auto i = platform::try_const_uint(index)) {
         return registers[*i == 1u ? 1u : 0u];
     }
     return select(registers[0u], registers[1u], index == 1u);
@@ -42,7 +42,7 @@ void VolumePhaseSet::Channel<T>::write(
         local->write(index, value);
     } else if (registers.size() == 1u) {
         registers[0u] = value;
-    } else if (const auto i = try_const_uint(index)) {
+    } else if (const auto i = platform::try_const_uint(index)) {
         if (*i < 2u) { registers[*i] = value; }
     } else {
         registers[0u] = select(registers[0u], value, index == 0u);

@@ -1084,7 +1084,7 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
               << main_max_diff << ", aux_filtered_max_abs=" << aux_max_diff
               << ")\n";
 
-    if (execution_policy(device).properties.batch_copy_cmd) {
+    if (psycles::platform::execution_policy(device).properties.batch_copy_cmd) {
       auto verify_cq = [&](LuisaVirtualTextureCopyQueueMode cq_mode,
                            bool async_w) {
         const std::string cq_name{
@@ -1459,7 +1459,7 @@ void test_vt_cache_async_multichunk_aux_interleave_parity(Device &device,
                 << " (0-ULP OK)\n";
 
       if (budget_mb == 16ull &&
-          execution_policy(device).properties.batch_copy_cmd) {
+          psycles::platform::execution_policy(device).properties.batch_copy_cmd) {
         for (const auto cq_mode :
              {LuisaVirtualTextureCopyQueueMode::direct,
               LuisaVirtualTextureCopyQueueMode::staged,

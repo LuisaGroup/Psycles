@@ -4,7 +4,7 @@
 #include <luisa/dsl/builtin.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::detail {
+namespace psycles::platform {
 
 [[nodiscard]] inline luisa::compute::UInt fast_div_u32(
     const luisa::compute::UInt &n,
@@ -32,4 +32,4 @@ namespace psycles::render::detail {
     return luisa::compute::select(general, pow2, mul == 0u);
 }
 
-} // namespace psycles::render::detail
+} // namespace psycles::platform

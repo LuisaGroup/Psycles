@@ -16,7 +16,7 @@ enum class SubpathMode { scalar, queued, staged };
     case LuisaPathScheduler::megakernel_per_sample:
       return SubpathMode::scalar;
     case LuisaPathScheduler::wavefront_staged:
-      return execution_policy(device).is_scalar_cpu() ? SubpathMode::scalar : SubpathMode::staged;
+      return platform::execution_policy(device).is_scalar_cpu() ? SubpathMode::scalar : SubpathMode::staged;
     default: return SubpathMode::queued;
   }
 }

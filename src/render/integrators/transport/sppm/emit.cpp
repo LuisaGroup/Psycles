@@ -38,7 +38,7 @@ struct PhotonSampler {
     UInt dimension{0u};
 
     [[nodiscard]] UInt bits() noexcept {
-        UInt value = lookup3::hash(key, dimension, 0x5ce85b11u);
+        UInt value = platform::lookup3::hash(key, dimension, 0x5ce85b11u);
         dimension += 1u;
         return value;
     }
@@ -76,9 +76,9 @@ struct PhotonSampler {
             make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
         const auto m = partition_select_float4x4(
             buf_m, partition_o2w_from_rows(r0, r1, r2), is_part);
-        v.v0 = cycles_transform::point(m, v.v0);
-        v.v1 = cycles_transform::point(m, v.v1);
-        v.v2 = cycles_transform::point(m, v.v2);
+        v.v0 = platform::transform::point(m, v.v0);
+        v.v1 = platform::transform::point(m, v.v1);
+        v.v2 = platform::transform::point(m, v.v2);
     };
     return v;
 }
@@ -101,9 +101,9 @@ struct PhotonSampler {
             make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
             make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
             make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
-        v.v0 = cycles_transform::point(m, v.v0);
-        v.v1 = cycles_transform::point(m, v.v1);
-        v.v2 = cycles_transform::point(m, v.v2);
+        v.v0 = platform::transform::point(m, v.v0);
+        v.v1 = platform::transform::point(m, v.v1);
+        v.v2 = platform::transform::point(m, v.v2);
     };
     return v;
 }
@@ -127,9 +127,9 @@ struct PhotonSampler {
             make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
             make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
             make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
-        v.v0 = cycles_transform::point(m, v.v0);
-        v.v1 = cycles_transform::point(m, v.v1);
-        v.v2 = cycles_transform::point(m, v.v2);
+        v.v0 = platform::transform::point(m, v.v0);
+        v.v1 = platform::transform::point(m, v.v1);
+        v.v2 = platform::transform::point(m, v.v2);
     };
     return v;
 }
@@ -1071,7 +1071,7 @@ void CausticPhotonMap::compile_emitter(
         $if(round != 0u) { id = indices.read(id); };
         const auto volume = _volume_records ? (domain != 0u) : def(false);
         const auto salt = select(0x79c58a1bu, 0x36bd712fu, volume);
-        PhotonSampler random{lookup3::hash(id, iteration, parameters.seed ^ salt)};
+        PhotonSampler random{platform::lookup3::hash(id, iteration, parameters.seed ^ salt)};
         PhotonAttempt attempt;
         Var<CausticTaskCall> task{};
         task.rng_hash = random.key;
@@ -1173,7 +1173,7 @@ void CausticPhotonMap::compile_emitter(
             };
 
             $for(cand, n_cand) {
-                PhotonSampler cand_rng{lookup3::hash(random.key, cand, 0x9e3779b9u)};
+                PhotonSampler cand_rng{platform::lookup3::hash(random.key, cand, 0x9e3779b9u)};
                 const auto light_slot = cand_rng.index(light_count);
                 const auto cand_light_idx = lights.read(light_slot);
                 const auto l_c = _scene->light_buffer->read(cand_light_idx);

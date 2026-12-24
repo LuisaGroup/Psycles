@@ -51,7 +51,7 @@ namespace {
     const luisa::compute::Device &device,
     LuisaPathScheduler scheduler,
     const RenderTuningConfig &tuning) noexcept {
-    if (!execution_policy(device).properties.driver_pipeline_optimization) {
+    if (!platform::execution_policy(device).properties.driver_pipeline_optimization) {
         return true;
     }
     if (tuning.vulkan_enable_driver_optimization.has_value()) {
@@ -579,12 +579,12 @@ void LuisaRenderSession::initialize_executor(
     }
     const bool tl_active =
         _scene && _scene->device &&
-        execution_policy(_scene->device).properties.timeline_active;
-    const cycles_fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
+        platform::execution_policy(_scene->device).properties.timeline_active;
+    const platform::fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
         _options.tuning.native_sfu_fast_math};
     const auto session_device_features =
-        _scene ? _scene->device_features : DeviceFeatureSet{};
-    const ScopedDeviceFeaturesGuard device_features_guard{
+        _scene ? _scene->device_features : platform::DeviceFeatureSet{};
+    const platform::ScopedDeviceFeaturesGuard device_features_guard{
         session_device_features};
     auto light_transport = make_light_transport_callables(
         signature.direct_light_sampling);
@@ -832,7 +832,7 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
                                     const CameraDesc *camera_override) {
     const bool tl_active =
         _scene && _scene->device &&
-        execution_policy(_scene->device).properties.timeline_active;
+        platform::execution_policy(_scene->device).properties.timeline_active;
     if (tl_active) {
         static_cast<void>(
             _scene->device.impl()->query("timeline_mark:session_init_begin"));
@@ -905,7 +905,7 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
     };
 
     if (_scene && _scene->ooc_accel_cache &&
-        !execution_policy(_scene->device).is_cpu()) {
+        !platform::execution_policy(_scene->device).is_cpu()) {
         const bool will_rebuild = compute_needs_rebuild(signature);
         const auto &ooc_stats = _scene->ooc_accel_cache->stats();
         const auto telemetry = query_planner_budget_telemetry(

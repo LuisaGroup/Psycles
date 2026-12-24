@@ -118,7 +118,7 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
   const Float cosine = dot(bssrdf_normal, wi);
   const Float inv_ior = 1.0f / max(bssrdf_ior, 1.0e-4f);
   if (!may_have_skin) {
-    const Float3 half = cycles_sample_mapping::sample_ggx_visible_normal(
+    const Float3 half = psycles::render::surfaces::sample_ggx_visible_normal(
         bssrdf_normal, wi, bssrdf_roughness, random);
     const Float cos_hi = dot(half, wi);
     const Float arg = 1.0f - inv_ior * inv_ior * (1.0f - cos_hi * cos_hi);
@@ -134,10 +134,10 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
   const Float2 diff_r = make_float2(random.x * 2.0f, random.y);
   const Float2 refr_r = make_float2(select(random.x, 2.0f * (random.x - 0.5f), is_skin),
                                     random.y);
-  const Float3 diff_d = cycles_sample_mapping::sample_cosine_hemisphere(
+  const Float3 diff_d = platform::sampling::sample_cosine_hemisphere(
                             -bssrdf_normal, diff_r)
                             .direction;
-  const Float3 half = cycles_sample_mapping::sample_ggx_visible_normal(
+  const Float3 half = psycles::render::surfaces::sample_ggx_visible_normal(
       bssrdf_normal, wi, bssrdf_roughness, refr_r);
   const Float cos_hi = dot(half, wi);
   const Float arg = 1.0f - inv_ior * inv_ior * (1.0f - cos_hi * cos_hi);

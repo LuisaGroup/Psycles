@@ -527,7 +527,7 @@ struct VtPreflightCacheEntry {
           UInt(static_cast<std::uint32_t>(abi::PATH_RAY_VISIBILITY_DIFFUSE)));
       const UInt demand_weight = ite(is_camera_step, 4u, 1u);
       const UInt bg_demand_weight = ite(is_camera_step, 2u, 1u);
-      const auto step_lcg = lookup3::hash(
+      const auto step_lcg = platform::lookup3::hash(
           rng_hash ^ 0xb4bc3953u, total_steps, 0u);
 
       auto eval_background = [&]() noexcept {
@@ -625,9 +625,9 @@ struct VtPreflightCacheEntry {
           const UInt bmode = bmode_word & preflight_bounce_mode_mask;
           const auto face_Ng =
               select(-sd.Ng, sd.Ng, dot(sd.Ng, ray->direction()) <= 0.0f);
-          const auto h0 = lookup3::hash(
+          const auto h0 = platform::lookup3::hash(
               gx ^ 0x9e3779b9u, gy ^ 0x85ebca6bu, total_steps + 1u);
-          const auto h1 = lookup3::hash(h0 ^ 0xc2b2ae35u);
+          const auto h1 = platform::lookup3::hash(h0 ^ 0xc2b2ae35u);
           const Bool can_bounce = bounce < max_bounces;
           const Bool do_pass_through =
               (bmode == preflight_bounce_transparent_pass) &
@@ -651,8 +651,8 @@ struct VtPreflightCacheEntry {
             const auto ndotr = dot(rd, face_Ng);
             const auto refl_dir = safe_normalize(
                 rd - (2.0f * ndotr) * face_Ng, face_Ng);
-            const auto u1 = lookup3::uint_to_float_inclusive(h0);
-            const auto u2 = lookup3::uint_to_float_inclusive(h1);
+            const auto u1 = platform::lookup3::uint_to_float_inclusive(h0);
+            const auto u2 = platform::lookup3::uint_to_float_inclusive(h1);
             const auto r_s = sqrt(clamp(u1, 0.0f, 1.0f));
             const auto phi = (2.0f * 3.14159265359f) * u2;
             const auto lx = r_s * cos(phi);
@@ -686,8 +686,8 @@ struct VtPreflightCacheEntry {
 
   auto shader = scene->device.compile<2>(
       std::move(kernel),
-      with_cost_model_option(scene->device, shader_option, "vt_preflight"));
-  if (execution_policy(scene->device).properties.timeline_active &&
+      platform::with_cost_model_option(scene->device, shader_option, "vt_preflight"));
+  if (platform::execution_policy(scene->device).properties.timeline_active &&
       shader.handle() != luisa::compute::invalid_resource_handle) {
     char qbuf[192];
     std::snprintf(qbuf, sizeof(qbuf),

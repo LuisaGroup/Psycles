@@ -18,7 +18,7 @@
 #include <luisa/core/logging.h>
 #include <luisa/runtime/command_list.h>
 
-namespace psycles::render {
+namespace psycles::platform {
 namespace {
 
 [[nodiscard]] constexpr bool feature_requested(FeatureToggle toggle) noexcept {
@@ -272,7 +272,7 @@ query_device_features(luisa::compute::Device &device,
   if (device) {
     inputs.cuda_caps =
         device.query<luisa::compute::CudaCapabilities>();
-    inputs.execution_policy = detail::execution_policy(device);
+    inputs.execution_policy = execution_policy(device);
     inputs.warp_size = device.compute_warp_size();
     if (auto *pdl =
             device.extension<luisa::compute::CUDAPdlStreamExt>()) {
@@ -397,4 +397,4 @@ bool try_append_cuda_atomic_add_u32(
                                         luisa::span{&addition, 1u});
 }
 
-} // namespace psycles::render
+} // namespace psycles::platform

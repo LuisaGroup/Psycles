@@ -10,7 +10,7 @@
 
 #include <psycles/render/lights/spherical_geometry.h>
 
-#include <psycles/platform/dsl_types.h>
+#include <psycles/render/dsl/types.h>
 
 #include <luisa/dsl/sugar.h>
 

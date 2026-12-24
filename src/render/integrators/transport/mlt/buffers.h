@@ -15,7 +15,7 @@
 namespace psycles::render::detail::mlt {
 
 [[nodiscard]] inline Batch planned_batch(const RenderMemoryRequest &request) noexcept {
-  return Batch::for_render(request.integrator, execution_policy(request.device).is_scalar_cpu(),
+  return Batch::for_render(request.integrator, platform::execution_policy(request.device).is_scalar_cpu(),
                            request.pixels, request.samples, request.max_bounces);
 }
 
