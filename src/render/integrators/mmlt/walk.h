@@ -256,20 +256,7 @@ struct Walk {
       };
       PssSamplerDsl sampler{pss, lane, num_lanes, cur_iter, last_large, max_dim,
                             is_large, is_replay, ws.replay_seed, &rng, sigma};
-      auto next_rand = [&]() -> Float {
-        Float u = 0.0f;
-        $if(write_pss) {
-          MltStreamAdapter sa{&sampler, stream_id, kMMLTStreams, ws.cursor};
-          u = sa.next_float();
-          ws.cursor = sa.cursor;
-        }
-        $else {
-          MltReplayStreamAdapter sr{ws.replay_seed, stream_id, kMMLTStreams, ws.cursor};
-          u = sr.next_float();
-          ws.cursor = sr.cursor;
-        };
-        return u;
-      };
+      const MltWalkStream next_rand{sampler, write_pss, ws.cursor, stream_id, kMMLTStreams};
 
       const Float3 ray_o = ws.ray_o;
       const Float3 ray_d = ws.ray_d;
@@ -302,7 +289,7 @@ struct Walk {
           BidirSurfaceContext surf_ctx{scene, params, proj};
           SurfaceStep step;
           step.record(edge, scene, surf_ctx, params, ray, hit, hit.t, ws.max_verts,
-                      [&] { return make_float3(next_rand(), next_rand(), next_rand()); });
+                      [&] { return samplers::draw_3d(next_rand); });
 
           if (is_cam) {
             $if(cur_idx >= 2u) {

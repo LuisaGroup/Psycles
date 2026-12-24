@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../../samplers/dimensions.h"
+
 #include "../bidir/common.h"
 
 namespace psycles::render::detail::bidir {
@@ -175,6 +177,31 @@ struct PssSamplerDsl {
   }
 };
 
+[[nodiscard]] inline UInt next_mlt_dimension(
+    UInt &cursor, std::uint32_t stream_id, std::uint32_t num_streams) noexcept {
+  const UInt dim = UInt{stream_id} + UInt{num_streams} * cursor;
+  cursor += 1u;
+  return dim;
+}
+
+// Resume from the logical chain's saved cursor. Bootstrap replay consumes
+// the identical dimensions without touching the primary-sample buffer.
+struct MltWalkStream {
+  PssSamplerDsl &sampler;
+  const Bool &write_pss;
+  UInt &cursor;
+  std::uint32_t stream_id;
+  std::uint32_t num_streams;
+
+  [[nodiscard]] Float operator()() const noexcept {
+    const UInt dim = next_mlt_dimension(cursor, stream_id, num_streams);
+    Float u = 0.0f;
+    $if(write_pss) { u = sampler.get_1d(dim); }
+    $else { u = dsl_hash_float(sampler.replay_seed, dim); };
+    return u;
+  }
+};
+
 struct MltStreamAdapter {
   PssSamplerDsl *sampler{nullptr};
   std::uint32_t stream_id{0u};
@@ -182,22 +209,12 @@ struct MltStreamAdapter {
   UInt cursor{0u};
 
   [[nodiscard]] Float next_float() noexcept {
-    const UInt dim = UInt{stream_id} + UInt{num_streams} * cursor;
-    cursor += 1u;
+    const UInt dim = next_mlt_dimension(cursor, stream_id, num_streams);
     return sampler->get_1d(dim);
   }
 
   [[nodiscard]] Float2 next_float2() noexcept {
-    const Float x = next_float();
-    const Float y = next_float();
-    return make_float2(x, y);
-  }
-
-  [[nodiscard]] Float3 next_float3() noexcept {
-    const Float x = next_float();
-    const Float y = next_float();
-    const Float z = next_float();
-    return make_float3(x, y, z);
+    return samplers::draw_2d([&] { return next_float(); });
   }
 };
 
@@ -209,22 +226,12 @@ struct MltReplayStreamAdapter {
   UInt cursor{0u};
 
   [[nodiscard]] Float next_float() noexcept {
-    const UInt dim = UInt{stream_id} + UInt{num_streams} * cursor;
-    cursor += 1u;
+    const UInt dim = next_mlt_dimension(cursor, stream_id, num_streams);
     return dsl_hash_float(replay_seed, dim);
   }
 
   [[nodiscard]] Float2 next_float2() noexcept {
-    const Float x = next_float();
-    const Float y = next_float();
-    return make_float2(x, y);
-  }
-
-  [[nodiscard]] Float3 next_float3() noexcept {
-    const Float x = next_float();
-    const Float y = next_float();
-    const Float z = next_float();
-    return make_float3(x, y, z);
+    return samplers::draw_2d([&] { return next_float(); });
   }
 };
 

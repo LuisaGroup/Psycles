@@ -157,20 +157,7 @@ struct Walk {
       };
       PssSamplerDsl sampler{pss, lane, count, cur_iter, last_large, max_dim,
                             is_large, is_replay, ws.replay_seed, &rng, sigma};
-      auto next_rand = [&]() -> Float {
-        Float u = 0.0f;
-        $if(write_pss) {
-          MltStreamAdapter s1{&sampler, 1u, kPSSMLTStreams, ws.s1_cursor};
-          u = s1.next_float();
-          ws.s1_cursor = s1.cursor;
-        }
-        $else {
-          MltReplayStreamAdapter s1{ws.replay_seed, 1u, kPSSMLTStreams, ws.s1_cursor};
-          u = s1.next_float();
-          ws.s1_cursor = s1.cursor;
-        };
-        return u;
-      };
+      const MltWalkStream next_rand{sampler, write_pss, ws.s1_cursor, 1u, kPSSMLTStreams};
 
       const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
       const Float3 hit_p = ray_o + ray_d * hit.t;
@@ -205,7 +192,7 @@ struct Walk {
 
             $if((depth < max_depth) & bidir_pool_has_connectable_bsdf(pool) & (light_meta.light_dist_count > 0u)) {
               const Float u_l = next_rand();
-              const Float2 u_2d = make_float2(next_rand(), next_rand());
+              const Float2 u_2d = samplers::draw_2d(next_rand);
               const auto li = bidir_light_sample_li(scene, light_meta, hit_p, u_l, u_2d);
               $if(li.valid & (li.pdf_solid > 0.0f)) {
                 const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, li.wi, physical_radiance);
@@ -225,7 +212,7 @@ struct Walk {
             };
 
             $if(depth < max_depth) {
-              const Float3 u3 = make_float3(next_rand(), next_rand(), next_rand());
+              const Float3 u3 = samplers::draw_3d(next_rand);
               const auto bs = bidir_bsdf_sample(surf_ctx, sd, pool, u3, physical_radiance);
               $if(bs.valid & (bs.pdf_w > 0.0f)) {
                 const Float3 cb = beta * bs.weight;

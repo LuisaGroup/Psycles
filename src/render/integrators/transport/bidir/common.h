@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../../samplers/dimensions.h"
+
 #include "../../../world/scene_data.h"
 #include "normalize.h"
 #include "../../../sensors/bidirectional.h"
@@ -145,16 +147,11 @@ struct PcgRngDsl {
   }
 
   [[nodiscard]] Float2 next_float2() noexcept {
-    const Float x = next_float();
-    const Float y = next_float();
-    return make_float2(x, y);
+    return samplers::draw_2d([&] { return next_float(); });
   }
 
   [[nodiscard]] Float3 next_float3() noexcept {
-    const Float x = next_float();
-    const Float y = next_float();
-    const Float z = next_float();
-    return make_float3(x, y, z);
+    return samplers::draw_3d([&] { return next_float(); });
   }
 };
 

@@ -57,7 +57,9 @@ struct SplitMix64 {
     SplitMix64 rng{base_seed + attempt * 0x9e3779b97f4a7c15ull};
     std::vector<luisa::float2> pts;
     pts.reserve(kPmjSamplesPerPattern);
-    pts.push_back(luisa::make_float2(rng.next_f32(), rng.next_f32()));
+    const float first_x = rng.next_f32();
+    const float first_y = rng.next_f32();
+    pts.push_back(luisa::make_float2(first_x, first_y));
 
     bool failed = false;
     for (std::uint32_t k = 0u; k < 8u && !failed; ++k) {

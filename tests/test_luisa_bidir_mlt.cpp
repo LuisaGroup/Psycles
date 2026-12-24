@@ -25,6 +25,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <luisa/luisa-compute.h>
@@ -47,6 +48,67 @@ using psycles::test_support::rel_err;
 using psycles::test_support::render_with;
 
 constexpr auto kTestScheduler = b::PathScheduler::megakernel;
+
+// Check the exact primary-sample address independently of image noise and of
+// how many physical frames a scheduler has available for the active chains.
+[[nodiscard]] bool check_stream_dimensions(Device &device) {
+  using namespace b::detail::bidir;
+  constexpr auto lanes = 4u;
+  constexpr auto first = 3u;
+  constexpr auto draws = 5u;
+  constexpr auto stride = draws + 2u;
+  auto stream = device.create_stream();
+  for (const auto [id, count] : {std::pair{1u, kPSSMLTStreams},
+                                std::pair{1u, kMMLTStreams},
+                                std::pair{2u, kMMLTStreams}}) {
+    Kernel1D sample = [=](BufferVar<PrimarySampleGpu> state, BufferFloat result) {
+      const UInt lane = dispatch_x();
+      const Bool store = (lane & 1u) != 0u;
+      const UInt seed = 42u + (lane / 2u) * 71u;
+      PcgRngDsl rng{};
+      PssSamplerDsl sampler{state, lane, lanes, 7u, 1u, 0u, false, true, seed, &rng};
+      UInt cursor = first;
+      const MltWalkStream next{sampler, store, cursor, id, count};
+      const auto xy = b::samplers::draw_2d(next);
+      const auto xyz = b::samplers::draw_3d(next);
+      const UInt base = lane * stride;
+      result.write(base, xy.x);
+      result.write(base + 1u, xy.y);
+      result.write(base + 2u, xyz.x);
+      result.write(base + 3u, xyz.y);
+      result.write(base + 4u, xyz.z);
+      result.write(base + 5u, cast<float>(cursor));
+      result.write(base + 6u, cast<float>(sampler.max_used_dim));
+    };
+    auto shader = device.compile(sample, ShaderOption{.enable_cache = false, .enable_fast_math = true});
+    std::array<PrimarySampleGpu, lanes * kMaxPSSDims> state{};
+    std::array<float, lanes * stride> result{};
+    auto primary = device.create_buffer<PrimarySampleGpu>(state.size());
+    auto output = device.create_buffer<float>(result.size());
+    stream << primary.copy_from(state.data()) << shader(primary, output).dispatch(lanes)
+           << output.copy_to(result.data()) << primary.copy_to(state.data()) << synchronize();
+    for (unsigned lane = 0u; lane < lanes; ++lane) {
+      const auto seed = lane < 2u ? 42u : 113u;
+      const auto store = (lane & 1u) != 0u;
+      const auto offset = lane * stride;
+      const auto last = id + (first + draws - 1u) * count;
+      if (result[offset + 5u] != first + draws ||
+          result[offset + 6u] != (store ? last + 1u : 0u)) { return false; }
+      for (unsigned dim = 0u; dim < kMaxPSSDims; ++dim) {
+        const auto &slot = state[dim * lanes + lane];
+        const bool read = dim % count == id && dim / count >= first && dim <= last;
+        const auto expected = host_hash_float(seed, dim);
+        if (read && result[offset + dim / count - first] != expected) { return false; }
+        const auto value = read && store ? expected : 0.f;
+        const auto iter = read && store ? 7u : 0u;
+        if (slot.value != value || slot.backup_value != value ||
+            slot.last_mod_iter != iter || slot.backup_iter != iter) { return false; }
+      }
+    }
+  }
+  std::cout << "[PASS] MLT stream dimensions, replay and primary-sample writes\n";
+  return true;
+}
 
 [[nodiscard]] c::SceneSnapshot make_cornell_box(bool with_glass_sphere) {
   c::SceneSnapshot scene;
@@ -399,6 +461,10 @@ int main(int argc, char **argv) {
   if (!device) {
     std::cerr << "Failed to create device for backend " << backend << "\n";
     return 1;
+  }
+
+  if (argc > 2 && std::string_view{argv[2]} == "--stream-dimensions") {
+    return check_stream_dimensions(device) ? 0 : 41;
   }
 
   if (argc > 2 && std::string{argv[2]} == "--independent-samples") {
