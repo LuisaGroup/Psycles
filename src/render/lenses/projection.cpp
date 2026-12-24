@@ -1,5 +1,5 @@
 #include "projection.h"
-#include "../math/math_constants.h"
+#include <psycles/core/constants.h>
 
 #include <psycles/render/film/raster.h>
 #include <psycles/render/lenses/aperture.h>
@@ -159,13 +159,13 @@ CameraRaySample ProjectiveLens<Classic>::project(const LensSample &sample) const
         const Float screen_y = 1.0f -
             2.0f * (cast<float>(full_y) + camera_sampling::output_filter_y(jitter_y)) / height +
             2.0f * parameters.camera_shift_y;
-        const auto longitude = screen_x * pi;
-        const auto latitude = screen_y * pi * 0.5f;
+        const auto longitude = screen_x * core::pi;
+        const auto latitude = screen_y * core::pi * 0.5f;
         const auto cosine_latitude = cos(latitude);
         const auto local = make_float3(cosine_latitude * sin(longitude), sin(latitude),
                                        -cosine_latitude * cos(longitude));
-        const auto longitude_dx = (screen_x + 2.0f / width) * pi;
-        const auto latitude_dy = (screen_y - 2.0f / height) * pi * 0.5f;
+        const auto longitude_dx = (screen_x + 2.0f / width) * core::pi;
+        const auto latitude_dy = (screen_y - 2.0f / height) * core::pi * 0.5f;
         const auto dx = make_float3(cosine_latitude * sin(longitude_dx), sin(latitude),
                                     -cosine_latitude * cos(longitude_dx));
         const auto dy = make_float3(cos(latitude_dy) * sin(longitude), sin(latitude_dy),

@@ -10,7 +10,7 @@
 #include "transitions.h"
 #include "queues/surface_sort.h"
 #include "backend_policy.h"
-#include "../math/fast_u32_div.h"
+#include <psycles/core/fast_div.h>
 #include <psycles/platform/device_execution.h>
 #include <psycles/platform/cost_model.h>
 #include "scheduler_tiling.h"
@@ -207,7 +207,7 @@ bind_path_program(Program &program,
   auto parameters = dispatch.parameters;
   auto set_div = [](std::uint32_t divisor, std::uint32_t &mul,
                     std::uint32_t &shift) noexcept {
-    const auto fd = make_fast_div_u32(std::max(divisor, 1u));
+    const auto fd = core::make_fast_div_u32(std::max(divisor, 1u));
     mul = fd.mul;
     shift = fd.shift;
   };
@@ -743,7 +743,7 @@ public:
                 tile_dispatch.parameters.wavefront_tile_reverse =
                     ((tile.y / _order.edge) & 1u) != 0u ? 1u : 0u;
                 {
-                  const auto width_div = make_fast_div_u32(std::max(tile.width, 1u));
+                  const auto width_div = core::make_fast_div_u32(std::max(tile.width, 1u));
                   tile_dispatch.parameters.wavefront_tile_width_div_mul = width_div.mul;
                   tile_dispatch.parameters.wavefront_tile_width_div_shift = width_div.shift;
                 }

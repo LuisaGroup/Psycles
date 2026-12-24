@@ -6,11 +6,12 @@ target_include_directories(psycles_host_headers INTERFACE
     $<INSTALL_INTERFACE:include>)
 target_compile_features(psycles_host_headers INTERFACE cxx_std_20)
 
+add_subdirectory(src/core)
+
 add_library(psycles_contract_objects OBJECT
     src/scene/pointiness.cpp
     src/scene/scene.cpp
-    src/scene/shader_graph.cpp
-    src/scene/transform.cpp)
+    src/scene/shader_graph.cpp)
 target_link_libraries(psycles_contract_objects PRIVATE psycles_host_headers)
 
 # Portable renderer code remains usable by host importers and tools with
@@ -19,7 +20,7 @@ add_library(psycles_host_sensors OBJECT
     src/render/sensors/pixel_filter.cpp
     src/render/sensors/projection.cpp)
 add_library(Psycles::host_sensors ALIAS psycles_host_sensors)
-target_link_libraries(psycles_host_sensors PUBLIC psycles_host_headers)
+target_link_libraries(psycles_host_sensors PUBLIC psycles_host_headers INTERFACE Psycles::host_core)
 
 add_library(psycles_host_lenses OBJECT src/render/lenses/calibration.cpp)
 add_library(Psycles::host_lenses ALIAS psycles_host_lenses)
@@ -110,13 +111,13 @@ target_link_libraries(psycles_io_objects PRIVATE psycles_host_headers)
 add_library(psycles_scene STATIC $<TARGET_OBJECTS:psycles_contract_objects>)
 add_library(Psycles::scene ALIAS psycles_scene)
 target_link_libraries(psycles_scene PUBLIC psycles_host_headers)
-target_link_libraries(psycles_host_sensors INTERFACE Psycles::scene)
 
 add_library(psycles_compiler STATIC $<TARGET_OBJECTS:psycles_compiler_objects>)
 add_library(Psycles::compiler ALIAS psycles_compiler)
-target_link_libraries(psycles_compiler PUBLIC Psycles::scene PRIVATE psycles_io_objects)
+target_link_libraries(psycles_compiler PUBLIC Psycles::scene PRIVATE Psycles::host_core psycles_io_objects)
 
 add_library(psycles_contract
+    $<TARGET_OBJECTS:psycles_core_objects>
     $<TARGET_OBJECTS:psycles_contract_objects>
     $<TARGET_OBJECTS:psycles_host_sensors>
     $<TARGET_OBJECTS:psycles_host_lenses>
@@ -130,7 +131,7 @@ target_include_directories(psycles_compiler_objects PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sky_hosek
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sky_nishita)
 
-foreach(_host_target IN ITEMS psycles_contract psycles_contract_objects
+foreach(_host_target IN ITEMS psycles_core_objects psycles_contract psycles_contract_objects
         psycles_host_sensors psycles_host_lenses psycles_lens_io
         psycles_host_lights psycles_host_samplers psycles_compiler_objects psycles_io_objects)
     if(BUILD_SHARED_LIBS)
@@ -150,6 +151,10 @@ if(PSYCLES_BUILD_TESTS)
         add_test(NAME psycles_host_layers
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_host_layers.py")
     endif()
+
+    add_executable(psycles_core_math_tests tests/test_core_math.cpp)
+    target_link_libraries(psycles_core_math_tests PRIVATE Psycles::host_core)
+    add_test(NAME psycles.core_math COMMAND psycles_core_math_tests)
 
     add_executable(psycles_scene_link_tests tests/test_scene_link.cpp)
     target_link_libraries(psycles_scene_link_tests PRIVATE Psycles::scene)

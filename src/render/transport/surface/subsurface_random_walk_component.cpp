@@ -1,4 +1,5 @@
 #include "../../world/geometry/indexed_quad_subsurface.h"
+#include <psycles/core/constants.h>
 #include <psycles/render/transport/dimensions.h>
 #include "subsurface_random_walk_component.h"
 #include "subsurface_intersection.h"
@@ -654,10 +655,10 @@ template<typename ScenePtr, typename AccelT>
                 walk_direction = next_direction;
 
                 forward_pdf_factor =
-                    cycles_sample_mapping::inverse_two_pi *
+                    core::inverse_two_pi *
                     dwivedi_pdf(guide_length, phase_log, cosine) / hg_pdf;
                 backward_pdf_factor =
-                    cycles_sample_mapping::inverse_two_pi *
+                    core::inverse_two_pi *
                     dwivedi_pdf(guide_length, phase_log, -cosine) / hg_pdf;
                 forward_stretching = 1.0f - cosine / guide_length;
                 backward_stretching = 1.0f + cosine / guide_length;
@@ -1087,10 +1088,10 @@ Bool SubsurfaceRandomWalkComponent::transport(
                 walk_direction = next_direction;
 
                 forward_pdf_factor =
-                    cycles_sample_mapping::inverse_two_pi *
+                    core::inverse_two_pi *
                     dwivedi_pdf(guide_length, phase_log, cosine) / hg_pdf;
                 backward_pdf_factor =
-                    cycles_sample_mapping::inverse_two_pi *
+                    core::inverse_two_pi *
                     dwivedi_pdf(guide_length, phase_log, -cosine) / hg_pdf;
                 forward_stretching = 1.0f - cosine / guide_length;
                 backward_stretching = 1.0f + cosine / guide_length;

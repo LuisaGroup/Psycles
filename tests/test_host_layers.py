@@ -140,8 +140,7 @@ class ModuleBoundaries(unittest.TestCase):
                 body = re.sub(r"/\*.*?\*/|//[^\n]*", "", data, flags=re.S)
                 self.assertTrue(re.sub(r"(?m)^\s*#\s*(?:include|pragma)\b.*$", "", body).strip(), path)
                 folder = path.parent.relative_to(PUBLIC)
-                if folder != Path("core"):
-                    self.assertTrue(any(sources(SOURCE / folder)), folder)
+                self.assertTrue(any(sources(SOURCE / folder)), folder)
                 for dep in self.graph[path]:
                     self.assertTrue(dep.is_relative_to(PUBLIC), f"{path} -> {dep}")
             self.assertFalse(path.name.startswith(("luisa_", "cycles_")), path)

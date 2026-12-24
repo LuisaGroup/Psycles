@@ -44,19 +44,21 @@ def check(build, config, engine, headless, osl=True):
             raise ValueError(f"{name} unexpected {sorted(extra)}, missing {sorted(required - closure)}")
         print(name, "->", ", ".join(sorted(local - {name})))
 
+    core = {"psycles_host_core", "psycles_core_objects"}
+    verify("psycles_core_math_tests", core, core)
     scene = {"psycles_scene", "psycles_contract_objects"}
-    compiler = scene | {"psycles_compiler", "psycles_compiler_objects", "psycles_io_objects"}
+    compiler = core | scene | {"psycles_compiler", "psycles_compiler_objects", "psycles_io_objects"}
     # The Windows payload checker has no link output. Only IO and PBRT
     # may bring it in, including builds with a standalone dynamic zlib.
     utility = {"psycles_image_runtime"} & by_name.keys()
     verify("psycles_scene_link_tests", scene, scene)
     verify("psycles_cycles_svm_compiler_color_tests", compiler, compiler | utility)
-    shared = (compiler - {"psycles_compiler", "psycles_scene"}) | {
+    shared = (compiler - {"psycles_compiler", "psycles_scene", "psycles_host_core"}) | {
         "psycles_host_lenses", "psycles_lens_io", "psycles_host_sensors",
         "psycles_host_lights", "psycles_host_samplers", "psycles_contract"} | utility
     lenses = {"psycles_host_lenses", "psycles_lens_io"}
     verify("psycles_lens_calibration_tests", lenses, lenses)
-    sensors = scene | {"psycles_host_sensors"}
+    sensors = core | {"psycles_host_sensors"}
     for test in ("psycles_pixel_filter_tests", "psycles_cycles_camera_projection_tests"):
         verify(test, sensors, sensors)
     verify("psycles_tabulated_sobol_tests", {"psycles_host_samplers"}, {"psycles_host_samplers"})

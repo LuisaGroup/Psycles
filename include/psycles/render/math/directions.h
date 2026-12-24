@@ -1,13 +1,11 @@
 #pragma once
 
+#include <psycles/core/constants.h>
 #include <psycles/render/math/disk.h>
 #include <psycles/render/math/frame.h>
 #include <cmath>
 
 namespace psycles::luisa_backend::cycles_sample_mapping {
-
-inline constexpr float inverse_pi = 0.31830988618379067154f;
-inline constexpr float inverse_two_pi = 0.15915494309189533577f;
 
 struct CosineHemisphereSample {
     luisa::compute::Float3 direction;
@@ -55,7 +53,7 @@ one_minus_cosine_from_angle(luisa::compute::Float angle) noexcept {
     const auto basis = make_orthonormals(normal);
     return {.direction = disk.x * basis.tangent +
                          disk.y * basis.bitangent + cosine * normal,
-        .pdf = cosine * inverse_pi};
+        .pdf = cosine * core::inverse_pi};
 }
 
 // Cycles' uniform-hemisphere map is not the usual polar parameterization.
@@ -72,7 +70,7 @@ one_minus_cosine_from_angle(luisa::compute::Float angle) noexcept {
     const auto basis = make_orthonormals(normal);
     return {.direction = disk.x * basis.tangent +
                          disk.y * basis.bitangent + z * normal,
-        .pdf = inverse_two_pi};
+        .pdf = core::inverse_two_pi};
 }
 
 [[nodiscard]] inline luisa::compute::Float cosine_hemisphere_pdf(
@@ -80,7 +78,7 @@ one_minus_cosine_from_angle(luisa::compute::Float angle) noexcept {
     luisa::compute::Float3 direction) noexcept {
     using namespace luisa::compute;
     const auto cosine = dot(normal, direction);
-    return select(0.0f, cosine * inverse_pi, cosine > 0.0f);
+    return select(0.0f, cosine * core::inverse_pi, cosine > 0.0f);
 }
 
 // Cycles evaluates 1 - cos(theta) directly from sin(theta)^2 so tiny
@@ -117,7 +115,7 @@ sin_squared_to_one_minus_cosine(
     const auto finite_direction = mapped.x * basis.tangent +
                                   mapped.y * basis.bitangent +
                                   cosine * axis;
-    const auto finite_pdf = inverse_two_pi / one_minus_cosine;
+    const auto finite_pdf = core::inverse_two_pi / one_minus_cosine;
     const auto finite = one_minus_cosine > 0.0f;
     return {.direction = select(axis, finite_direction, finite),
         .cosine = select(1.0f, cosine, finite),
@@ -129,7 +127,7 @@ sin_squared_to_one_minus_cosine(
     using namespace luisa::compute;
     const auto z = 1.0f - 2.0f * random.x;
     const auto radius = sqrt(max(1.0f - z * z, 0.0f));
-    const auto phi = 2.0f * pi * random.y;
+    const auto phi = 2.0f * core::pi * random.y;
     return make_float3(radius * cos(phi), radius * sin(phi), z);
 }
 

@@ -1,3 +1,4 @@
+#include <psycles/core/constants.h>
 #include <psycles/platform/device_execution.h>
 #include "../../lights/light_links.h"
 #include "../../lights/light_visibility.h"
@@ -25,7 +26,7 @@
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/render/volumes/volume_boundary.h>
 #include <psycles/render/lights/distribution.h>
-#include "../../math/fast_u32_div.h"
+#include <psycles/platform/fast_div.h>
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>
@@ -102,7 +103,7 @@ static void prepare_linked_direction(DirectLightingContext &lighting,
         // Keep at least 1/8 for the independently sampled light direction.
         const Float u = random.light_sample.x;
         const Float p = 0.5f + 0.375f *
-            (bs.evaluation.pdf / (bs.evaluation.pdf + cycles_sample_mapping::inverse_pi));
+            (bs.evaluation.pdf / (bs.evaluation.pdf + core::inverse_pi));
         linked.sample_bsdf = u < p;
         linked.candidate_probability = select(1.f - p, p, linked.sample_bsdf);
         random.light_sample.x = select((u - p) / (1.f - p), u / p, linked.sample_bsdf);
@@ -543,7 +544,7 @@ DirectLightTransportState emit_direct_light_nee(
                       config.scene->light_tree_emitter_buffer->read(map_idx);
                   env_flux = 4.0f * max(emitter.bounds_min_energy.w, 1.0e-4f);
                 } else {
-                  env_flux = 4.0f * cycles_sample_mapping::pi *
+                  env_flux = 4.0f * core::pi *
                              std::max(config.scene->background_map_weight +
                                           config.scene->background_guided_sun_weight,
                                       0.25f);

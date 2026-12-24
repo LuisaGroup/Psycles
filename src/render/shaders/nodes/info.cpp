@@ -4,6 +4,7 @@
 
 #include "../context/evaluation.h"
 
+#include <psycles/core/constants.h>
 #include <psycles/render/shaders/nodes/noise.h>
 #include <psycles/render/math/directions.h>
 
@@ -340,7 +341,7 @@ namespace {
   const auto rm5 = (radius * radius) * (radius * radius) * radius;
   const auto f = radius - r;
   const auto num = f * f * f;
-  return select(0.0f, (10.0f * num) / (rm5 * cycles_sample_mapping::pi),
+  return select(0.0f, (10.0f * num) / (rm5 * core::pi),
                 (r < radius) & (rm5 > 0.0f));
 }
 
@@ -395,7 +396,7 @@ void node_bevel(Cursor &cursor, Stack &stack,
         ((object_flag &
           static_cast<std::uint32_t>(
               compiler::cycles_svm::SD_OBJECT_NEGATIVE_SCALE)) != 0u);
-    constexpr float two_pi = 2.0f * cycles_sample_mapping::pi;
+    constexpr float two_pi = 2.0f * core::pi;
 
     UInt sample = 0u;
     $while(sample < num_samples) {

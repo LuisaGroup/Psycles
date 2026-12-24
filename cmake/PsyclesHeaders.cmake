@@ -39,11 +39,14 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/compiler/svm/scene.h
     include/psycles/compiler/svm/types.h
     include/psycles/compiler/svm/volume_emission.h
+    include/psycles/core/constants.h
+    include/psycles/core/fast_div.h
     include/psycles/core/id.h
     include/psycles/core/math.h
     include/psycles/core/parallel.h
     include/psycles/core/plugin_registry.h
     include/psycles/core/render_memory.h
+    include/psycles/core/transform.h
     include/psycles/io/illuminant_lut.h
     include/psycles/io/image.h
     include/psycles/io/image_path.h
@@ -102,6 +105,7 @@ if(TARGET psycles_dsl_config)
         include/psycles/platform/device_feature_dsl.h
         include/psycles/platform/device_features.h
         include/psycles/platform/dstorage_support.h
+        include/psycles/platform/fast_div.h
         include/psycles/render/film/film_light.h
         include/psycles/render/film/raster.h
         include/psycles/render/integrators/integrator.h

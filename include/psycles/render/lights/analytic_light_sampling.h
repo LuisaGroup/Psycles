@@ -4,6 +4,7 @@
 #error "Include <psycles/render/lights/analytic_light_sampling.h> through the Psycles::luisa target."
 #endif
 
+#include <psycles/core/constants.h>
 #include <psycles/render/math/directions.h>
 #include <psycles/render/lights/analytic_light_parameters.h>
 #include <psycles/render/math/native_vector_math.h>
@@ -285,7 +286,7 @@ sphere_light_pdf(
     luisa::compute::Float outside_one_minus_cosine) noexcept {
     using namespace luisa::compute;
     const auto outside_pdf =
-        cycles_sample_mapping::inverse_two_pi /
+        core::inverse_two_pi /
         max(outside_one_minus_cosine, 1.0e-30f);
     const auto inside_pdf = select(
         cycles_sample_mapping::

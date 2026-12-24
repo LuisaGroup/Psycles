@@ -2,7 +2,7 @@
 #include "../src/render/shaders/context/kernel_globals.h"
 #include "../src/render/shaders/context/light.h"
 
-#include <psycles/scene/transform.h>
+#include <psycles/core/transform.h>
 
 #include <luisa/xir/translators/ast2xir.h>
 
@@ -93,7 +93,7 @@ bool run(const char *program, const char *backend) {
     RenderKernelParameters parameters{};
     parameters.camera_transform = to_luisa(input.camera_to_world);
     parameters.camera_inverse_transform = to_luisa(
-        psycles::contract::inverse_affine_transform(input.camera_to_world));
+        psycles::core::inverse_affine_transform(input.camera_to_world));
     parameters.full_width = parameters.full_height = 1u;
     parameters.camera_ortho_vertical_span = 2.0f;
     // The oracle supplies a unit-aspect orthographic worldtondc. Production

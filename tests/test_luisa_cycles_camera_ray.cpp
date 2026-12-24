@@ -3,7 +3,7 @@
 #include "../src/render/shaders/context/kernel_globals.h"
 
 #include <psycles/render/sensors/projection.h>
-#include <psycles/scene/transform.h>
+#include <psycles/core/transform.h>
 #include <psycles/render/sensors/pixel_filter.h>
 #include <luisa/xir/translators/ast2xir.h>
 
@@ -163,7 +163,7 @@ bool run(const char *program, const char *backend_name) {
     p.camera_aperture_ratio = c.aperture_ratio;
     p.camera_transform = to_luisa(c.transform);
     p.camera_inverse_transform = to_luisa(
-        psycles::contract::inverse_affine_transform(c.transform));
+        psycles::core::inverse_affine_transform(c.transform));
     Kernel1D<RenderKernelParameters, luisa::float2, Buffer<float>, Buffer<luisa::float4>>
         kernel = [c, safe, scene](Var<RenderKernelParameters> parameters, Float2 raster,
                             BufferFloat filter_table, BufferFloat4 out) {

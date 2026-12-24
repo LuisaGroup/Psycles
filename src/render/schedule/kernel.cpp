@@ -9,7 +9,7 @@
 #include "memory/ooc/instance_partition_cache.h"
 #include "executor.h"
 #include "scheduler_tiling.h"
-#include "../math/fast_u32_div.h"
+#include <psycles/core/fast_div.h>
 #include "session.h"
 #include "../film/light_pass.h"
 #include "../film/layout.h"
@@ -22,7 +22,7 @@
 #include "memory/vt/preflight.h"
 #include <luisa/runtime/rhi/device_memory_info.h>
 
-#include <psycles/scene/transform.h>
+#include <psycles/core/transform.h>
 #include <psycles/render/sensors/projection.h>
 #include <psycles/render/math/fast_math.h>
 #include <psycles/platform/device_features.h>
@@ -419,7 +419,7 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
             ? wavefront_capacity_plan->effective_capacity
             : 1u;
     const auto window_width = std::max(render_window.width, 1u);
-    const auto window_width_div = make_fast_div_u32(window_width);
+    const auto window_width_div = core::make_fast_div_u32(window_width);
     _kernel_parameters = RenderKernelParameters{
         .window_x = render_window.x,
         .window_y = render_window.y,
@@ -472,7 +472,7 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         .background_guided_sun_axis = scene->background_guided_sun_axis,
         .camera_transform = camera_transform,
         .camera_inverse_transform = to_luisa(
-            contract::inverse_affine_transform(_camera.transform)),
+            core::inverse_affine_transform(_camera.transform)),
         .camera_raster_to_camera = to_luisa(camera_setup.raster_to_camera),
         .camera_world_to_ndc = to_luisa(camera_setup.world_to_ndc),
         .camera_dx = to_luisa(camera_setup.dx),

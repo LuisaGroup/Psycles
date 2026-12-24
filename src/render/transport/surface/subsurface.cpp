@@ -1,3 +1,4 @@
+#include <psycles/core/constants.h>
 #include <psycles/render/samplers/address.h>
 #include <psycles/render/transport/dimensions.h>
 #include "../../world/geometry/indexed_quad_subsurface.h"
@@ -324,7 +325,7 @@ struct BeamIntersection {
         const auto y=select(select(b,t,first),n,second);
         const auto z=select(select(n,b,first),t,second);
         const Float a=select((u.y-.5f)*2.f,select(4.f*u.y,4.f*u.y-1.f,second),u.y<.5f);
-        const Float phi=a*(2.f*cycles_sample_mapping::pi);
+        const Float phi=a*(2.f*core::pi);
         const Float half_length=sqrt(max(bound*bound-radius*radius,0.f));
         const Float3 start=center+radius*(cos(phi)*x+sin(phi)*y)-half_length*z;
         const auto probe=make_ray(start,z,0.f,2.f*half_length);
@@ -651,7 +652,7 @@ private:
                                                          random_disk.x)
                                   : sample_burley_disk(state.radius,
                                                        random_disk.x);
-            const auto phi = 2.0f * cycles_sample_mapping::pi *
+            const auto phi = 2.0f * core::pi *
                              disk_random_y;
             const auto disk_offset =
                 disk_tangent * (disk.radius * cos(phi)) +

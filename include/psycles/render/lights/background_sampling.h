@@ -7,6 +7,7 @@
 
 #include <cstdint>
 
+#include <psycles/core/constants.h>
 #include <psycles/render/math/fast_math.h>
 #include <psycles/render/math/directions.h>
 #include <psycles/render/math/equal_area.h>
@@ -299,7 +300,7 @@ sun_pdf(luisa::compute::Float3 axis,
         cycles_sample_mapping::one_minus_cosine_from_angle(angular_radius);
     return luisa::compute::select(
         0.0f,
-        cycles_sample_mapping::inverse_two_pi / one_minus_cosine,
+        core::inverse_two_pi / one_minus_cosine,
         inside);
 }
 

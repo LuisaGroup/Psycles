@@ -1,5 +1,5 @@
 #include "math.h"
-#include "math_constants.h"
+#include <psycles/core/constants.h>
 
 #include <cstdlib>
 
@@ -162,9 +162,9 @@ Float evaluate_surface_math_operation(
         case compiler::MathOperation::hyperbolic_tangent:
             return tanh(a);
         case compiler::MathOperation::radians:
-            return a * (pi / 180.0f);
+            return a * (core::pi / 180.0f);
         case compiler::MathOperation::degrees:
-            return a * (180.0f / pi);
+            return a * (180.0f / core::pi);
     }
     std::abort();
 }

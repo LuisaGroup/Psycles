@@ -1,4 +1,4 @@
-#include "../math/math_constants.h"
+#include <psycles/core/constants.h>
 #include "environment.h"
 #include "../schedule/memory/ooc/accel_cache.h"
 
@@ -212,9 +212,9 @@ Float3 evaluate_environment_emission(
                 scene->texture_heap->tex2d(*scene->environment_texture_slot),
                 direction, sky.sun_rotation)), make_float3(0.0f)) * sky.background_strength;
         } else {
-            const auto u = fract((pi - atan2(direction.y, direction.x)) / (2.0f * pi));
+            const auto u = fract((core::pi - atan2(direction.y, direction.x)) / (2.0f * core::pi));
             const auto half_texel_y = 0.5f / std::max(scene->environment_height, 1u);
-            const auto v = clamp(acos(clamp(direction.z, -1.0f, 1.0f)) / pi,
+            const auto v = clamp(acos(clamp(direction.z, -1.0f, 1.0f)) / core::pi,
                                  half_texel_y, 1.0f - half_texel_y);
             emission = scene->texture_heap->tex2d(*scene->environment_texture_slot)
                            .sample(make_float2(u, v)).xyz();

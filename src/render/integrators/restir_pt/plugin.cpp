@@ -8,6 +8,7 @@
 #include "../../schedule/host_profiler_hook.h"
 #include "../../lights/light_tree.h"
 
+#include <psycles/core/fast_div.h>
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/compiler/svm/types.h>
 #include <psycles/render/shaders/closures/closure.h>
@@ -245,8 +246,8 @@ public:
     double prof_fin_ms = 0.0, prof_acc_ms = 0.0;
     double prof_sp_lam_ms = 0.0, prof_sp_nl_ms = 0.0, prof_sp_vis_ms = 0.0;
     double prof_sp_x2_ms = 0.0, prof_sp_res_ms = 0.0;
-    const auto cam_wdiv = psycles::luisa_backend::detail::make_fast_div_u32(cam_params.window_w);
-    const auto spatial_wdiv = psycles::luisa_backend::detail::make_fast_div_u32(width);
+    const auto cam_wdiv = core::make_fast_div_u32(cam_params.window_w);
+    const auto spatial_wdiv = core::make_fast_div_u32(width);
 
     RestirBatchSubmitter batch{stream, false};
     auto prof_stamp = [&]() -> double {

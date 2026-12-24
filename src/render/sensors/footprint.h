@@ -2,7 +2,7 @@
 #pragma once
 #include "../world/types.h"
 #include <psycles/scene/scene.h>
-#include "../math/math_constants.h"
+#include <psycles/core/constants.h>
 
 namespace psycles::luisa_backend::detail {
 
@@ -24,7 +24,7 @@ namespace psycles::luisa_backend::detail {
     const Float angle = projection == CameraProjection::perspective
                             ? Float{p.camera_horizontal_tangent / width +
                                     p.camera_vertical_tangent / height}
-                            : Float{pi / width + (0.5f * pi) / height};
+                            : Float{core::pi / width + (0.5f * core::pi) / height};
     return distance * angle;
 }
 

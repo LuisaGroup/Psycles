@@ -6,6 +6,7 @@
 
 #include "microfacet_closure.h"
 
+#include <psycles/core/constants.h>
 #include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/math/directions.h>
@@ -225,7 +226,7 @@ BsdfEvaluation bsdf_sheen_eval(const SheenClosure &closure,
                                      b * local_outgoing.z) +
                               square(a * local_outgoing.y) +
                               square(local_outgoing.z);
-  const auto value = cycles_sample_mapping::inverse_pi *
+  const auto value = core::inverse_pi *
                      max(local_outgoing.z, 0.0f) *
                      square(a / length_squared);
   return {.value = make_float3(value), .pdf = value};
@@ -254,7 +255,7 @@ BsdfSample bsdf_sheen_sample(const SheenClosure &closure,
                                        b * local_outgoing.z) +
                                 square(a * local_outgoing.y) +
                                 square(local_outgoing.z);
-    pdf = cycles_sample_mapping::inverse_pi * local_outgoing.z *
+    pdf = core::inverse_pi * local_outgoing.z *
           square(a / length_squared);
     value = make_float3(pdf);
   };
@@ -289,13 +290,13 @@ BsdfEvaluation bsdf_ashikhmin_velvet_eval(const VelvetClosure &closure,
           (cos_nh * cos_nh) / sin_nh_squared;
       const auto distribution =
           exp(-cotangent_squared * closure.param.invsigma2) *
-          closure.param.invsigma2 * cycles_sample_mapping::inverse_pi /
+          closure.param.invsigma2 * core::inverse_pi /
           sin_nh_fourth;
       const auto masking = luisa::compute::min(
           1.0f, luisa::compute::min(fac1, fac2));
       const auto response = 0.25f * (distribution * masking) / cos_ni;
       result.value = make_float3(response);
-      result.pdf = cycles_sample_mapping::inverse_two_pi;
+      result.pdf = core::inverse_two_pi;
     };
   };
   return result;
@@ -330,7 +331,7 @@ BsdfSample bsdf_ashikhmin_velvet_sample(
           (cos_nh * cos_nh) / sin_nh_squared;
       const auto distribution =
           exp(-cotangent_squared * closure.param.invsigma2) *
-          closure.param.invsigma2 * cycles_sample_mapping::inverse_pi /
+          closure.param.invsigma2 * core::inverse_pi /
           sin_nh_fourth;
       const auto masking = luisa::compute::min(
           1.0f, luisa::compute::min(fac1, fac2));

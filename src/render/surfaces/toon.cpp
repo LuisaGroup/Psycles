@@ -6,6 +6,7 @@
 
 #include "microfacet_closure.h"
 
+#include <psycles/core/constants.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/math/directions.h>
 #include <psycles/render/math/native_vector_math.h>
@@ -99,7 +100,7 @@ BsdfEvaluation bsdf_diffuse_toon_eval(const ToonClosure &closure,
     const auto angle = safe_acos(max(cosine, 0.0f));
     const auto sample_angle = toon_sample_angle(closure);
     $if(angle < sample_angle) {
-      pdf = cycles_sample_mapping::inverse_two_pi /
+      pdf = core::inverse_two_pi /
             cycles_sample_mapping::one_minus_cosine_from_angle(sample_angle);
       value = make_float3(pdf * toon_intensity(closure.param.size,
                                                closure.param.smooth, angle));
@@ -145,7 +146,7 @@ BsdfEvaluation bsdf_glossy_toon_eval(const ToonClosure &closure,
     const auto angle = safe_acos(max(dot(reflection, wo), 0.0f));
     const auto sample_angle = toon_sample_angle(closure);
     $if(angle < sample_angle) {
-      pdf = cycles_sample_mapping::inverse_two_pi /
+      pdf = core::inverse_two_pi /
             cycles_sample_mapping::one_minus_cosine_from_angle(sample_angle);
       value = make_float3(pdf * toon_intensity(closure.param.size,
                                                closure.param.smooth, angle));

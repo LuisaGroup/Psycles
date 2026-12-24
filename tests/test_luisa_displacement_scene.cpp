@@ -8,7 +8,7 @@
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/render/sensors/projection.h>
-#include <psycles/scene/transform.h>
+#include <psycles/core/transform.h>
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
 #include <psycles/compiler/lowering/translator.h>
@@ -496,7 +496,7 @@ public:
 
   const auto camera_transform = to_luisa(scene->camera.transform);
   const auto camera_inverse_transform = to_luisa(
-      psycles::contract::inverse_affine_transform(scene->camera.transform));
+      psycles::core::inverse_affine_transform(scene->camera.transform));
   const auto camera_world_to_ndc = to_luisa(
       psycles::sensors::make_projection(scene->camera, 1u, 1u)
           .world_to_ndc);

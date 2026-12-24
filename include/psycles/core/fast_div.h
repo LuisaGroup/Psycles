@@ -1,15 +1,13 @@
 #pragma once
 
 #include <cstdint>
-#include <luisa/dsl/builtin.h>
-#include <luisa/dsl/sugar.h>
 
-namespace psycles::luisa_backend::detail {
+namespace psycles::core {
 
 // Exact unsigned 32-bit division by a runtime-invariant divisor using a
 // host-precomputed Granlund-Montgomery magic multiplier. For powers of two
 // (including 1), mul == 0 and the device path degrades to a plain shift.
-// Verified bit-exact against integer division over the full uint32 domain.
+// The caller supplies a nonzero divisor. As in the scheduler, zero maps to 1.
 struct FastDivU32 {
     std::uint32_t mul{0u};
     std::uint32_t shift{0u};
@@ -47,30 +45,4 @@ make_fast_div_u32(std::uint32_t divisor) noexcept {
             shift};
 }
 
-[[nodiscard]] inline luisa::compute::UInt fast_div_u32(
-    const luisa::compute::UInt &n,
-    std::uint32_t mul,
-    std::uint32_t shift) noexcept {
-    if (mul == 0u) {
-        return n >> shift;
-    }
-    const auto wide =
-        n.cast<luisa::ulong>() * static_cast<luisa::ulong>(mul);
-    const auto hi = (wide >> 32u).cast<std::uint32_t>();
-    const auto t = ((n - hi) >> 1u) + hi;
-    return t >> shift;
-}
-
-[[nodiscard]] inline luisa::compute::UInt fast_div_u32(
-    const luisa::compute::UInt &n,
-    const luisa::compute::Expr<std::uint32_t> &mul,
-    const luisa::compute::Expr<std::uint32_t> &shift) noexcept {
-    const auto wide = n.cast<luisa::ulong>() * mul.cast<luisa::ulong>();
-    const auto hi = (wide >> 32u).cast<std::uint32_t>();
-    const auto t = ((n - hi) >> 1u) + hi;
-    const auto general = t >> shift;
-    const auto pow2 = n >> shift;
-    return luisa::compute::select(general, pow2, mul == 0u);
-}
-
-} // namespace psycles::luisa_backend::detail
+} // namespace psycles::core

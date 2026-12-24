@@ -7,7 +7,7 @@
 #include "../compiler_internal.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
-#include <psycles/scene/transform.h>
+#include <psycles/core/transform.h>
 
 #include <optional>
 #include <variant>
@@ -103,7 +103,7 @@ public:
                         .out_offset = compiler.output("Mask"),
                         .bump_filter_width = bump_filter_width},
         need_derivatives);
-    compiler.add_node_data(make_transform(contract::inverse_affine_transform(*t)));
+    compiler.add_node_data(make_transform(core::inverse_affine_transform(*t)));
   }
 };
 
@@ -230,7 +230,7 @@ public:
                      bump_offset);
       if (*use_transform) {
         compiler.add_node_data(
-            make_transform(contract::inverse_affine_transform(*object_transform)));
+            make_transform(core::inverse_affine_transform(*object_transform)));
       }
     }
 

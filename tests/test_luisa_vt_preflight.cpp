@@ -6,7 +6,7 @@
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/render/sensors/projection.h>
-#include <psycles/scene/transform.h>
+#include <psycles/core/transform.h>
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
 #include <psycles/render/schedule/renderer.h>
@@ -1030,7 +1030,7 @@ void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
       .pass_alpha_threshold = 0.5f,
       .camera_transform = to_luisa(camera.transform),
       .camera_inverse_transform =
-          to_luisa(contract::inverse_affine_transform(camera.transform)),
+          to_luisa(core::inverse_affine_transform(camera.transform)),
       .camera_raster_to_camera = to_luisa(cam_setup.raster_to_camera),
       .camera_world_to_ndc = to_luisa(cam_setup.world_to_ndc),
       .camera_dx = to_luisa(cam_setup.dx),

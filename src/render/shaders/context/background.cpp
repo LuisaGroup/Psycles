@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2011-2024 Blender Foundation
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "../../math/math_constants.h"
+#include <psycles/core/constants.h>
 #include "background.h"
 #include "../../schedule/svm_compilation_policy.h"
 
@@ -36,8 +36,8 @@ svm::ShaderData setup_cycles_svm_background_shader_data(
     CyclesSvmBackgroundEvaluation evaluation) noexcept {
   if (evaluation != CyclesSvmBackgroundEvaluation::importance_bake) {
     const auto map_dD = scene.background_map_weight > 0.0f
-                           ? std::min(pi / scene.background_map_height,
-                                      2.0f * pi / scene.background_map_width)
+                           ? std::min(core::pi / scene.background_map_height,
+                                      2.0f * core::pi / scene.background_map_width)
                            : ray_maximum;
     if (evaluation == CyclesSvmBackgroundEvaluation::forward) {
       differential = select(min(differential, map_dD), differential,

@@ -9,6 +9,7 @@
 #include "../../shaders/context/shadow.h"
 #include "../../transport/surface/subsurface_random_walk_component.h"
 
+#include <psycles/core/constants.h>
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/math/directions.h>
@@ -261,9 +262,9 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
                                      dot(walk_dir, next_dir), anisotropy),
                                  1.0e-12f);
         walk_dir = next_dir;
-        fwd_pdf_fac = cycles_sample_mapping::inverse_two_pi *
+        fwd_pdf_fac = core::inverse_two_pi *
                       detail_sss::dwivedi_pdf(guide_len, phase_log, cos_gn) / hg_pdf;
-        bwd_pdf_fac = cycles_sample_mapping::inverse_two_pi *
+        bwd_pdf_fac = core::inverse_two_pi *
                       detail_sss::dwivedi_pdf(guide_len, phase_log, -cos_gn) / hg_pdf;
         fwd_stretch = 1.0f - cos_gn / guide_len;
         bwd_stretch = 1.0f + cos_gn / guide_len;

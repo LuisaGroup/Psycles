@@ -1,8 +1,8 @@
-#include <psycles/scene/transform.h>
+#include <psycles/core/transform.h>
 
 #include <limits>
 
-namespace psycles::contract {
+namespace psycles::core {
 namespace {
 
 [[nodiscard]] Vec3f cross(Vec3f a, Vec3f b) noexcept {
@@ -51,4 +51,4 @@ Mat4f inverse_affine_transform(const Mat4f &transform) noexcept {
   return result;
 }
 
-} // namespace psycles::contract
+} // namespace psycles::core
