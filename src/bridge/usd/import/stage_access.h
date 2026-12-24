@@ -308,7 +308,7 @@ struct UsdLoadProfile {
             return std::chrono::duration_cast<std::chrono::microseconds>(d).count();
         };
         std::ostringstream json;
-        json << "{\"fast\":" << (fast ? "true" : "false")
+        json << "PSYCLES_USD_LOAD_PROFILE_JSON={\"fast\":" << (fast ? "true" : "false")
              << ",\"parse_us\":" << us(end - start) << ",\"intervals\":[";
         Time previous = start;
         bool first = true;
@@ -368,7 +368,12 @@ struct UsdLoadProfile {
              << ",\"placement_hash_prefixes\":" << pi_hash_prefixes
              << ",\"placement_hash_reused_canonical_bytes\":" << pi_hash_reused_bytes
              << ",\"placement_hash_evaluations\":" << placements * (fast ? 1u : 2u) << '}';
-        std::cout << "PSYCLES_USD_LOAD_PROFILE_JSON=" << json.str() << '\n';
+        // Other runtime modules may write through separate CRT buffers.
+        // Flush this complete record before handing control back to them.
+        json << '\n';
+        const auto line = std::move(json).str();
+        std::fwrite(line.data(), 1u, line.size(), stdout);
+        std::fflush(stdout);
     }
 };
 [[nodiscard]] bool is_apple_double(const std::filesystem::path &p) noexcept;
