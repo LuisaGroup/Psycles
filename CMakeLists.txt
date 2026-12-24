@@ -626,10 +626,11 @@ if(PSYCLES_ENABLE_LUISA)
         add_library(psycles_luisa_runtime INTERFACE)
         add_library(Psycles::luisa_runtime ALIAS psycles_luisa_runtime)
         target_link_libraries(psycles_luisa_runtime
-            INTERFACE
-                Psycles::engine)
-        if(TARGET psycles_frontend_blender)
-            target_link_libraries(psycles_luisa_runtime INTERFACE Psycles::frontend_blender)
+            INTERFACE Psycles::engine Psycles::cycles_graph)
+        if(PSYCLES_BUILD_TESTS)
+            add_executable(psycles_runtime_link_tests tests/test_runtime_link.cpp)
+            target_link_libraries(psycles_runtime_link_tests PRIVATE Psycles::luisa_runtime)
+            add_test(NAME psycles.runtime_link COMMAND psycles_runtime_link_tests)
         endif()
 
         add_library(psycles_capi SHARED

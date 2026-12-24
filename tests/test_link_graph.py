@@ -51,6 +51,9 @@ def check(build, config, engine, headless):
             "psycles_sampling_objects", "psycles_contract", "psycles_luisa"}
         verify("psycles_engine", {"psycles_contract", "psycles_luisa"}, runtime, True)
         verify("psycles_capi", {"psycles_engine"}, runtime | {"psycles_engine"}, True)
+        if headless:
+            compat = {"psycles_engine", "psycles_cycles_graph"}
+            verify("psycles_runtime_link_tests", compat, runtime | compat, True)
     elif {"psycles_luisa", "psycles_engine", "psycles_capi"} & by_name.keys():
         raise ValueError("Device targets in a host-only configuration")
     if headless:
