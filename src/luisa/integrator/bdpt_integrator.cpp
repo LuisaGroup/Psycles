@@ -1,3 +1,4 @@
+#include "../scheduler/sample_waves.h"
 #include "../scheduler/wavefront_step.h"
 #include "../transport/bidir_wavefront_connect.h"
 
@@ -164,11 +165,8 @@ public:
       return;
     }
 
-    const std::uint64_t total_lanes =
-        static_cast<std::uint64_t>(pixel_count) * static_cast<std::uint64_t>(total_samples);
-    const std::uint32_t wave_cap = 131072u;
-    const std::uint32_t alloc_lanes = static_cast<std::uint32_t>(
-        std::min<std::uint64_t>(total_lanes, wave_cap));
+    const scheduler::SampleWaves waves{pixel_count, total_samples, 131072u};
+    const auto alloc_lanes = waves.capacity();
     const std::uint32_t shadow_cap = alloc_lanes * 2u;
 
     ensure_buffers(pixel_count, alloc_lanes, max_verts, shadow_cap);
@@ -177,14 +175,8 @@ public:
     _tracer.clear_f32(stream, _cam_rgb, pixel_count * 3u);
     _tracer.clear_f32(stream, _splat_rgb, pixel_count * 3u);
 
-    for (std::uint32_t s_off = 0u; s_off < total_samples;) {
-      const std::uint32_t max_s_this = std::max(1u, alloc_lanes / pixel_count);
-      const std::uint32_t s_batch = std::min(max_s_this, total_samples - s_off);
-      const std::uint32_t p_step = (s_batch == 1u && pixel_count > alloc_lanes) ? alloc_lanes : pixel_count;
-
-      for (std::uint32_t p_off = 0u; p_off < pixel_count; p_off += p_step) {
-        const std::uint32_t p_cnt = std::min(p_step, pixel_count - p_off);
-        const std::uint32_t num_lanes = p_cnt * s_batch;
+    waves.record(dispatch.sample_first, [&](scheduler::SampleWaves::Wave wave) {
+        const auto [sample_first, p_off, p_cnt, num_lanes] = wave;
 
         // All passes run sequentially on the same GPU stream, so stream ordering alone
         // guarantees hazard-free reuse of scratch buffers across tiles without host syncs.
@@ -196,7 +188,7 @@ public:
           cmd << (*_init_cam_k)(_cam_verts, _cam_counts, _walk_states,
                                 _active_a, _trace_rays, _counters,
                                 dispatch.parameters, cam_params,
-                                p_off, p_cnt, dispatch.sample_first + s_off,
+                                p_off, p_cnt, sample_first,
                                 num_lanes, max_verts)
                      .dispatch(num_lanes);
           stream << cmd.commit();
@@ -228,7 +220,7 @@ public:
           cmd << (*_init_light_k)(_light_verts, _light_counts, _walk_states,
                                   _active_a, _trace_rays, _counters,
                                   dispatch.parameters, cam_params,
-                                  p_off, p_cnt, dispatch.sample_first + s_off,
+                                  p_off, p_cnt, sample_first,
                                   num_lanes, max_verts)
                      .dispatch(num_lanes);
           stream << cmd.commit();
@@ -273,9 +265,7 @@ public:
             _tracer.trace_shadow(stream, _shadow_items, _counters, 2u, shadow_cap, _cam_rgb, _splat_rgb);
           }
         }
-      }
-      s_off += s_batch;
-    }
+    });
 
     stream << (*_combine_k)(_cam_rgb, _splat_rgb, dispatch.combined, dispatch.sample_count,
                             pixel_count, dispatch.samples)

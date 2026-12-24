@@ -134,7 +134,7 @@ if(PSYCLES_BUILD_TESTS)
     add_test(NAME psycles.nrc_transport COMMAND psycles_nrc_transport_tests)
 
     # These policy tests have no runtime or backend dependencies.
-    foreach(_policy IN ITEMS sample_dispatch_partition persistent_mesh_budget
+    foreach(_policy IN ITEMS sample_waves sample_dispatch_partition persistent_mesh_budget
             cycles_integrator_limits cycles_filter_glossy)
         add_executable(psycles_${_policy}_tests tests/test_${_policy}.cpp)
         target_compile_features(psycles_${_policy}_tests PRIVATE cxx_std_20)

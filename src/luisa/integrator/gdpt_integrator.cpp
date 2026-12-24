@@ -1,3 +1,4 @@
+#include "../scheduler/sample_waves.h"
 #include "../scheduler/wavefront_step.h"
 #include "../transport/bidir_light.h"
 #include "../transport/bidir_wavefront.h"
@@ -153,11 +154,8 @@ public:
       return;
     }
 
-    const std::uint64_t total_lanes =
-        static_cast<std::uint64_t>(pixel_count) * static_cast<std::uint64_t>(total_samples);
-    const std::uint32_t base_wave_cap = 32768u;
-    const std::uint32_t alloc_base = static_cast<std::uint32_t>(
-        std::min<std::uint64_t>(total_lanes, base_wave_cap));
+    const scheduler::SampleWaves waves{pixel_count, total_samples, 32768u};
+    const auto alloc_base = waves.capacity();
     const std::uint32_t alloc_shift = alloc_base * kGdptNeighborCount;
     const std::uint32_t base_shadow_cap = has_sss ? (alloc_base * 2u) : alloc_base;
     const std::uint32_t grad_shadow_cap = has_sss ? (alloc_shift * 3u) : (alloc_shift * 2u);
@@ -176,15 +174,8 @@ public:
       _accum_samples = 0u;
     }
 
-    for (std::uint32_t s_off = 0u; s_off < total_samples;) {
-      const std::uint32_t max_s_this = std::max(1u, alloc_base / pixel_count);
-      const std::uint32_t s_batch = std::min(max_s_this, total_samples - s_off);
-      const std::uint32_t p_step =
-          (s_batch == 1u && pixel_count > alloc_base) ? alloc_base : pixel_count;
-
-      for (std::uint32_t p_off = 0u; p_off < pixel_count; p_off += p_step) {
-        const std::uint32_t p_cnt = std::min(p_step, pixel_count - p_off);
-        const std::uint32_t num_base = p_cnt * s_batch;
+    waves.record(dispatch.sample_first, [&](scheduler::SampleWaves::Wave wave) {
+        const auto [sample_first, p_off, p_cnt, num_base] = wave;
         const std::uint32_t num_shift = num_base * kGdptNeighborCount;
 
         // Clear per-wave scratch buffers
@@ -203,7 +194,7 @@ public:
         stream << (*_base_init_k)(_base_walks, _base_recs, _rc_recs,
                                   _active_a, _trace_rays, _counters,
                                   dispatch.parameters, cam_params,
-                                  p_off, p_cnt, dispatch.sample_first + s_off,
+                                  p_off, p_cnt, sample_first,
                                   num_base, stride_d)
                       .dispatch(num_base);
 
@@ -237,7 +228,7 @@ public:
         _tracer.clear_u32(stream, _counters, 5u);
         stream << (*_shift_init_k)(_shift_walks, _active_a, _trace_rays, _counters,
                                    dispatch.parameters, cam_params,
-                                   p_off, p_cnt, dispatch.sample_first + s_off,
+                                   p_off, p_cnt, sample_first,
                                    num_base, num_shift)
                       .dispatch(num_shift);
 
@@ -278,9 +269,7 @@ public:
                                      dispatch.parameters, tau_r)
                         .dispatch(rc_vis_cap);
         });
-      }
-      s_off += s_batch;
-    }
+    });
 
     _accum_samples += total_samples;
     _poisson.solve(_scene->device, stream, _accum_primal, _accum_gx, _accum_gy,
