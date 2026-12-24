@@ -678,14 +678,9 @@ inline void compile_nrc_coop_network_kernels(
         rad = nrc_add_prediction(rad, thp_fac, y_out);
       };
 
-      const Float3 safe_rgb =
-          select(make_float3(0.0f), max(rad.xyz(), make_float3(0.0f)), is_finite3(rad.xyz()));
-      nrc_commit_sample(film_combined, film_sample_count, pid, make_float4(safe_rgb, rad.w));
-
-      $if(write_aux != 0u) {
-        film_normal.write(pid, film_normal.read(pid) + pass_normal.read(pid));
-        film_albedo.write(pid, film_albedo.read(pid) + pass_albedo.read(pid));
-      };
+      nrc_finish_sample(film_combined, film_sample_count, film_normal, film_albedo,
+                        pid, rad, write_aux, [&] { return pass_normal.read(pid); },
+                        [&] { return pass_albedo.read(pid); });
     };
     k.function()->set_name("nrc_eval_queries_and_accum_coop");
     out.eval_queries_k = std::make_unique<NrcCoopNetworkKernels::EvalQueriesCoopShader>(
