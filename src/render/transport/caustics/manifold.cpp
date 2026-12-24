@@ -4,7 +4,7 @@
 #include "../../schedule/memory/ooc/accel_cache.h"
 #include "../../schedule/builder.h"
 #include "../../film/film_accumulator.h"
-#include "../../../luisa/path_tracer_cycles_svm_light.h"
+#include "../../shaders/context/light.h"
 #include "../../schedule/memory/vt/cache.h"
 
 namespace psycles::luisa_backend::detail {

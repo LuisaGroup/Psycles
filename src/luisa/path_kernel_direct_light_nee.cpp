@@ -16,7 +16,7 @@
 #include "../render/schedule/queues/surface_buckets.h"
 #include "../render/schedule/queues/surface_queue.h"
 #include "../render/schedule/transitions.h"
-#include "path_tracer_cycles_svm_surface.h"
+#include "../render/shaders/context/surface.h"
 #include "../render/schedule/memory/ooc/accel_cache.h"
 #include "../render/schedule/memory/ooc/instance_partition_cache.h"
 #include "../render/schedule/memory/vt/cache.h"

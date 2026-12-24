@@ -1,12 +1,12 @@
-#include "path_tracer_cycles_svm_surface.h"
-#include "../render/schedule/svm_compilation_policy.h"
+#include "surface.h"
+#include "../../schedule/svm_compilation_policy.h"
 
-#include "path_tracer_cycles_svm_kernel_globals.h"
-#include "../render/transport/caustics/manifold.h"
-#include "../render/surfaces/bsdf.h"
-#include "../render/shaders/context/evaluation.h"
-#include "../render/shaders/closures/surface_shader.h"
-#include "../render/surfaces/subsurface.h"
+#include "kernel_globals.h"
+#include "../../transport/caustics/manifold.h"
+#include "../../surfaces/bsdf.h"
+#include "evaluation.h"
+#include "../closures/surface_shader.h"
+#include "../../surfaces/subsurface.h"
 
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_noise.h>

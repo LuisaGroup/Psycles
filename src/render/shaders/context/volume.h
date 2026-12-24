@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../render/schedule/session_internal.h"
+#include "../../schedule/session_internal.h"
 
 #include <psycles/luisa/cycles_svm.h>
 #include <psycles/luisa/spectrum.h>

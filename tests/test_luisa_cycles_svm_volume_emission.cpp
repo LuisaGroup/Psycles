@@ -1,5 +1,5 @@
 #include "cycles_svm_volume_emission_fixture.h"
-#include "path_tracer_cycles_svm_kernel_globals.h"
+#include "../src/render/shaders/context/kernel_globals.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <array>

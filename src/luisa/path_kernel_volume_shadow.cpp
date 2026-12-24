@@ -4,7 +4,7 @@
 #include "../render/transport/caustics/manifold_walk_core.h"
 #include "path_kernel_volume_majorant_provider.h"
 #include "path_kernel_volume_random.h"
-#include "path_tracer_cycles_svm_volume.h"
+#include "../render/shaders/context/volume.h"
 
 #include <psycles/luisa/cycles_noise.h>
 #include <psycles/luisa/cycles_path_state.h>

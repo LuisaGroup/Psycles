@@ -7,7 +7,7 @@
 #include "../render/schedule/memory/ooc/accel_cache.h"
 #include "../render/schedule/memory/ooc/instance_partition_cache.h"
 #include "../render/schedule/memory/vt/cache.h"
-#include "path_tracer_cycles_svm_light.h"
+#include "../render/shaders/context/light.h"
 
 #include <psycles/luisa/surface_ray.h>
 #include <luisa/dsl/coro_func.h>

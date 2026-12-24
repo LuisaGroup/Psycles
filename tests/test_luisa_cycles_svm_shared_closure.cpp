@@ -1,7 +1,7 @@
 #include "cycles_svm_shared_closure_test_support.h"
 #include "cycles_svm_test_ast_shape.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
-#include "path_tracer_cycles_svm_kernel_globals.h"
+#include "../src/render/shaders/context/kernel_globals.h"
 
 #include <psycles/compiler/cycles_svm_scene.h>
 #include <psycles/luisa/cycles_svm_translator.h>

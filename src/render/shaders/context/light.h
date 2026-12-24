@@ -1,6 +1,6 @@
 #pragma once
 
-#include "path_kernel_direct_light_task.h"
+#include "../../../luisa/path_kernel_direct_light_task.h"
 
 #include <psycles/luisa/cycles_svm.h>
 #include <psycles/luisa/spectrum.h>

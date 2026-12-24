@@ -6,8 +6,8 @@
 #include "../../schedule/memory/ooc/accel_cache.h"
 #include "../../lights/area_light.h"
 #include "../../schedule/builder.h"
-#include "../../../luisa/path_tracer_cycles_svm_light.h"
-#include "../../../luisa/path_tracer_cycles_svm_shadow.h"
+#include "../../shaders/context/light.h"
+#include "../../shaders/context/shadow.h"
 
 #include <psycles/luisa/analytic_light_sampling.h>
 #include <psycles/luisa/cycles_noise.h>

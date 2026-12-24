@@ -1,6 +1,6 @@
 #pragma once
 
-#include "path_tracer_cycles_svm_volume.h"
+#include "../render/shaders/context/volume.h"
 
 #include <psycles/luisa/volume_majorant_overlap.h>
 

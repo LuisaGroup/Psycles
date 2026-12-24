@@ -1,6 +1,6 @@
 #pragma once
 
-#include "path_tracer_cycles_svm_volume.h"
+#include "../src/render/shaders/context/volume.h"
 #include <array>
 #include <stdexcept>
 

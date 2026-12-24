@@ -1,7 +1,7 @@
 #include "../src/render/shaders/context/shader_identity.h"
 #include "../src/render/world/curve.h"
-#include "path_tracer_cycles_svm_geometry.h"
-#include "path_tracer_cycles_svm_object.h"
+#include "../src/render/shaders/context/geometry_services.h"
+#include "../src/render/shaders/context/object.h"
 #include "../src/render/schedule/session_internal.h"
 #include "../src/render/world/geometry.h"
 

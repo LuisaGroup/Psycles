@@ -258,7 +258,7 @@ set(PSYCLES_ENGINE_SOURCES
     src/render/schedule/setup.cpp
     src/luisa/path_kernel_surface_geometry.cpp
     src/luisa/path_kernel_cycles_svm_surface_geometry.cpp
-    src/luisa/path_tracer_cycles_svm_curve.cpp
+    src/render/shaders/context/curve.cpp
     src/render/schedule/queues/surface_queue.cpp
     src/render/schedule/queues/surface_buckets.cpp
     src/luisa/path_kernel_cycles_svm_surface_scatter.cpp
@@ -292,18 +292,18 @@ set(PSYCLES_ENGINE_SOURCES
     src/render/world/mesh_light.cpp
     src/render/lights/lighting.cpp
     src/render/schedule/memory/attribute_residency.cpp
-    src/luisa/path_tracer_cycles_svm_image_services.cpp
-    src/luisa/path_tracer_cycles_svm_kernel_globals.cpp
-    src/luisa/path_tracer_cycles_svm_light.cpp
-    src/luisa/path_tracer_cycles_svm_emission.cpp
-    src/luisa/path_tracer_cycles_svm_background.cpp
-    src/luisa/path_tracer_cycles_svm_volume.cpp
-    src/luisa/path_tracer_cycles_svm_shader_data.cpp
-    src/luisa/path_tracer_cycles_svm_shadow.cpp
+    src/render/shaders/context/image_services.cpp
+    src/render/shaders/context/kernel_globals.cpp
+    src/render/shaders/context/light.cpp
+    src/render/shaders/context/emission.cpp
+    src/render/shaders/context/background.cpp
+    src/render/shaders/context/volume.cpp
+    src/render/shaders/context/shader_data.cpp
+    src/render/shaders/context/shadow.cpp
     src/render/world/shader_scene.cpp
-    src/luisa/path_tracer_cycles_svm_geometry.cpp
-    src/luisa/path_tracer_cycles_svm_object.cpp
-    src/luisa/path_tracer_cycles_svm_surface.cpp
+    src/render/shaders/context/geometry_services.cpp
+    src/render/shaders/context/object.cpp
+    src/render/shaders/context/surface.cpp
     src/render/world/scene.cpp
     src/render/world/images_upload.cpp
     src/render/world/geometry_upload.cpp

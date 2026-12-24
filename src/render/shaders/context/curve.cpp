@@ -1,11 +1,11 @@
 /* SPDX-FileCopyrightText: 2011-2024 Blender Foundation
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "path_tracer_cycles_svm_curve.h"
+#include "curve.h"
 
-#include "../render/world/geometry/curve_intersection.h"
-#include "path_kernel_curve_primitive.h"
-#include "../render/shaders/context/evaluation.h"
+#include "../../world/geometry/curve_intersection.h"
+#include "../../../luisa/path_kernel_curve_primitive.h"
+#include "evaluation.h"
 
 #include <psycles/luisa/cycles_transform.h>
 

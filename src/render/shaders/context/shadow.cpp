@@ -1,12 +1,12 @@
-#include "../render/world/geometry/indexed_quad_access.h"
-#include "path_tracer_cycles_svm_shadow.h"
-#include "../render/schedule/svm_compilation_policy.h"
+#include "../../world/geometry/indexed_quad_access.h"
+#include "shadow.h"
+#include "../../schedule/svm_compilation_policy.h"
 
-#include "../render/shaders/context/evaluation.h"
-#include "path_tracer_cycles_svm_curve.h"
-#include "path_tracer_cycles_svm_kernel_globals.h"
-#include "../render/schedule/memory/vt/cache.h"
-#include "path_tracer_cycles_svm_shader_data.h"
+#include "evaluation.h"
+#include "curve.h"
+#include "kernel_globals.h"
+#include "../../schedule/memory/vt/cache.h"
+#include "shader_data.h"
 
 #include <psycles/luisa/cycles_noise.h>
 #include <psycles/luisa/cycles_svm_translator.h>

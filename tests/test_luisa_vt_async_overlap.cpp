@@ -1,5 +1,5 @@
 #include "../src/render/shaders/context/scene_image.h"
-#include "cycles_texture_sampling.h"
+#include "../src/render/shaders/context/texture_sampling.h"
 #include "../src/render/world/image_decode.h"
 #include "../src/render/schedule/session_internal.h"
 #include "../src/render/schedule/memory/vt/cache.h"

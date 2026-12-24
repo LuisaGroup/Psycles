@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../render/schedule/session_internal.h"
-#include "../render/schedule/memory/vt/cache_lod.h"
+#include "../../schedule/session_internal.h"
+#include "../../schedule/memory/vt/cache_lod.h"
 
 namespace psycles::luisa_backend::detail {
 

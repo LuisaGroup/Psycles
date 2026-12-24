@@ -1,7 +1,7 @@
 #include "cycles_svm_background_fixture.h"
-#include "path_tracer_cycles_svm_background.h"
-#include "path_tracer_cycles_svm_kernel_globals.h"
-#include "path_tracer_cycles_svm_light.h"
+#include "../src/render/shaders/context/background.h"
+#include "../src/render/shaders/context/kernel_globals.h"
+#include "../src/render/shaders/context/light.h"
 #include "../src/render/lights/environment.h"
 #include "psycles_kernel_bench_support.h"
 

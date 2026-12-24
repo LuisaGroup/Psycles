@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../render/shaders/context/scene_image.h"
+#include "scene_image.h"
 
 #include <map>
 #include <span>

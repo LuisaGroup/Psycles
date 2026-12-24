@@ -3,7 +3,7 @@
 #include "../render/passes/sppm/pass.h"
 #include "path_kernel_heterogeneous_volume.h"
 #include "path_kernel_volume_direct_light.h"
-#include "path_tracer_cycles_svm_volume.h"
+#include "../render/shaders/context/volume.h"
 
 #include <psycles/luisa/cycles_noise.h>
 

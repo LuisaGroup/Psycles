@@ -2,7 +2,7 @@
 
 #include "../shaders/context/evaluation.h"
 #include "../lights/area_light.h"
-#include "../../luisa/path_tracer_cycles_svm_emission.h"
+#include "../shaders/context/emission.h"
 #include "../lights/light_distribution.h"
 
 #include <psycles/compiler/cycles_svm_types.h>

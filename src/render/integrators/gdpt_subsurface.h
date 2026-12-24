@@ -6,7 +6,7 @@
 #include "gdpt_types.h"
 
 #include "../../luisa/path_kernel_subsurface_intersection.h"
-#include "../../luisa/path_tracer_cycles_svm_shadow.h"
+#include "../shaders/context/shadow.h"
 #include "../../luisa/subsurface_random_walk_component.h"
 
 #include <psycles/compiler/cycles_svm_closure_usage.h>

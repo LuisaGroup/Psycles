@@ -1,6 +1,6 @@
 #include "cycles_camera_projection_test_support.h"
 #include "../src/render/sensors/camera.h"
-#include "path_tracer_cycles_svm_kernel_globals.h"
+#include "../src/render/shaders/context/kernel_globals.h"
 
 #include <psycles/compiler/cycles_camera.h>
 #include <psycles/compiler/cycles_transform.h>

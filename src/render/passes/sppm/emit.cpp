@@ -14,7 +14,7 @@
 #include "../../../luisa/path_kernel_volume_shadow.h"
 #include "../../lights/light_links.h"
 #include "../../../luisa/path_tracer_geometry.h"
-#include "../../../luisa/path_tracer_cycles_svm_emission.h"
+#include "../../shaders/context/emission.h"
 #include "../../schedule/memory/vt/cache.h"
 
 #include <psycles/luisa/analytic_light_sampling.h>

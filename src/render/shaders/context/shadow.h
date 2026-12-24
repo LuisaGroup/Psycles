@@ -1,7 +1,7 @@
 #pragma once
 
-#include "path_tracer_geometry.h"
-#include "../render/schedule/memory/ooc/instance_partition_cache.h"
+#include "../../../luisa/path_tracer_geometry.h"
+#include "../../schedule/memory/ooc/instance_partition_cache.h"
 
 #include <psycles/luisa/cycles_svm.h>
 

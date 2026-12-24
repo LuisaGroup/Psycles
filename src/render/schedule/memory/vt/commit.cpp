@@ -7,7 +7,7 @@
 #include "../ooc/accel_cache.h"
 #include "preparation.h"
 
-#include "../../../../luisa/cycles_texture_sampling.h"
+#include "../../../shaders/context/texture_sampling.h"
 #include "../../../world/image_decode.h"
 #include "../../../shaders/context/shader_identity.h"
 #include "../../session_internal.h"

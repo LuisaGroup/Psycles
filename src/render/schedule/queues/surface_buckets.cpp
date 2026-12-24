@@ -3,7 +3,7 @@
 
 #include "surface_queue.h"
 #include "../transitions.h"
-#include "../../../luisa/path_tracer_cycles_svm_kernel_globals.h"
+#include "../../shaders/context/kernel_globals.h"
 #include "../memory/vt/cache.h"
 
 #include <psycles/compiler/cycles_svm_ir.h>

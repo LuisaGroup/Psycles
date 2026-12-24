@@ -8,7 +8,7 @@
 #include "path_kernel_volume_environment_light.h"
 #include "path_kernel_volume_mesh_light.h"
 #include "path_kernel_volume_shadow.h"
-#include "path_tracer_cycles_svm_light.h"
+#include "../render/shaders/context/light.h"
 #include "../render/schedule/memory/vt/cache.h"
 
 #include <psycles/luisa/cycles_light.h>

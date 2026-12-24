@@ -2,9 +2,9 @@
 #include "../schedule/svm_compilation_policy.h"
 
 #include "../shaders/context/evaluation.h"
-#include "../../luisa/path_tracer_cycles_svm_kernel_globals.h"
+#include "../shaders/context/kernel_globals.h"
 #include "shader_scene.h"
-#include "../../luisa/path_tracer_cycles_svm_shader_data.h"
+#include "../shaders/context/shader_data.h"
 #include "tangent_space.h"
 #include "../schedule/memory/ooc/accel_cache.h"
 #include "../schedule/memory/vt/cache.h"

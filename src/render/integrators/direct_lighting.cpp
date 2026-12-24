@@ -6,7 +6,7 @@
 #include "../../luisa/path_kernel_direct_light_task.h"
 #include "../../luisa/path_kernel_direct_light_trace.h"
 #include "../schedule/transitions.h"
-#include "../../luisa/path_tracer_cycles_svm_surface.h"
+#include "../shaders/context/surface.h"
 #include "../transport/primary_closest.h"
 
 #include <psycles/sampling/light_distribution.h>

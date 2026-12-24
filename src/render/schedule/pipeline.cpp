@@ -16,7 +16,7 @@
 #include "queues/surface_buckets.h"
 #include "queues/surface_queue.h"
 #include "transitions.h"
-#include "../../luisa/path_tracer_cycles_svm_surface.h"
+#include "../shaders/context/surface.h"
 #include "memory/ooc/accel_cache.h"
 #include "memory/ooc/instance_partition_cache.h"
 #include "memory/vt/cache.h"

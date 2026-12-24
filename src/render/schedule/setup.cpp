@@ -1,5 +1,5 @@
 #include "builder.h"
-#include "../../luisa/path_tracer_cycles_svm_emission.h"
+#include "../shaders/context/emission.h"
 #include "../volumes/volume_guiding_filter.h"
 
 #include <psycles/luisa/analytic_light_sampling.h>

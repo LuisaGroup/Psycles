@@ -1,7 +1,7 @@
 #include "environment.h"
 #include "../schedule/memory/ooc/accel_cache.h"
 
-#include "../../luisa/path_tracer_cycles_svm_emission.h"
+#include "../shaders/context/emission.h"
 #include "../schedule/memory/vt/cache.h"
 
 #include <algorithm>

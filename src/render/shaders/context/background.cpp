@@ -1,12 +1,12 @@
 /* SPDX-FileCopyrightText: 2011-2024 Blender Foundation
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "path_tracer_cycles_svm_background.h"
-#include "../render/schedule/svm_compilation_policy.h"
+#include "background.h"
+#include "../../schedule/svm_compilation_policy.h"
 
-#include "../render/shaders/context/evaluation.h"
-#include "path_tracer_cycles_svm_emission.h"
-#include "path_tracer_cycles_svm_kernel_globals.h"
+#include "evaluation.h"
+#include "emission.h"
+#include "kernel_globals.h"
 
 #include <psycles/luisa/background_sampling.h>
 #include <psycles/luisa/cycles_svm_translator.h>

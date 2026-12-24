@@ -4,7 +4,7 @@
 #include "../schedule/coro/coro_transitions.h"
 #include "../../luisa/path_kernel_scene_traversal.h"
 #include "../schedule/transitions.h"
-#include "../../luisa/path_tracer_cycles_svm_surface.h"
+#include "../shaders/context/surface.h"
 #include "../transport/primary_closest.h"
 
 #include <psycles/luisa/cycles_sample_mapping.h>

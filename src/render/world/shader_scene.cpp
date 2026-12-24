@@ -8,8 +8,8 @@
 #include "geometry/triangle_packing.h"
 #include "../schedule/memory/vram_residency_planner.h"
 #include "../schedule/memory/ooc/accel_cache.h"
-#include "../../luisa/path_tracer_cycles_svm_geometry.h"
-#include "../../luisa/path_tracer_cycles_svm_object.h"
+#include "../shaders/context/geometry_services.h"
+#include "../shaders/context/object.h"
 #include "geometry.h"
 
 #include <psycles/compiler/shader_program.h>

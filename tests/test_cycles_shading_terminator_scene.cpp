@@ -1,6 +1,6 @@
-#include "path_tracer_cycles_svm_geometry.h"
-#include "path_tracer_cycles_svm_kernel_globals.h"
-#include "path_tracer_cycles_svm_object.h"
+#include "../src/render/shaders/context/geometry_services.h"
+#include "../src/render/shaders/context/kernel_globals.h"
+#include "../src/render/shaders/context/object.h"
 #include "../src/render/schedule/session_internal.h"
 
 #include <array>

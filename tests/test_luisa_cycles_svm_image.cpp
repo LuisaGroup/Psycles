@@ -3,7 +3,7 @@
 
 #include "../src/render/shaders/nodes/image_sampling.h"
 #include "../src/render/shaders/context/evaluation.h"
-#include "cycles_texture_sampling.h"
+#include "../src/render/shaders/context/texture_sampling.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "luisa_shader_shape_test_support.h"
 #include "../src/render/shaders/nodes/surface_image_sampling.h"

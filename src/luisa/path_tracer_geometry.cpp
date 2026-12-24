@@ -4,7 +4,7 @@
 #include "../render/lights/light_links.h"
 #include "path_kernel_scene_traversal.h"
 #include "../render/schedule/queues/shadow_storage.h"
-#include "path_tracer_cycles_svm_shadow.h"
+#include "../render/shaders/context/shadow.h"
 #include "../render/schedule/memory/vt/cache.h"
 
 #include <psycles/luisa/surface_ray.h>

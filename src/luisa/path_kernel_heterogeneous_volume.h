@@ -1,6 +1,6 @@
 #pragma once
 
-#include "path_tracer_cycles_svm_volume.h"
+#include "../render/shaders/context/volume.h"
 
 #include <psycles/luisa/heterogeneous_volume_segment.h>
 #include <psycles/luisa/sampler.h>

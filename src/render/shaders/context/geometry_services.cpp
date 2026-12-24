@@ -1,12 +1,12 @@
-#include "path_tracer_cycles_svm_geometry.h"
+#include "geometry_services.h"
 
-#include "../render/schedule/session_internal.h"
-#include "../render/world/geometry.h"
+#include "../../schedule/session_internal.h"
+#include "../../world/geometry.h"
 
-#include "../render/shaders/context/shader_identity.h"
-#include "../render/world/geometry/curve_bezier_controls.h"
-#include "../render/world/generated_coordinates.h"
-#include "../render/schedule/memory/vt/cache.h"
+#include "shader_identity.h"
+#include "../../world/geometry/curve_bezier_controls.h"
+#include "../../world/generated_coordinates.h"
+#include "../../schedule/memory/vt/cache.h"
 
 #include <luisa/core/logging.h>
 #include <psycles/compiler/cycles_svm_attribute_request.h>

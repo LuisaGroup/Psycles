@@ -1,6 +1,6 @@
-#include "path_tracer_cycles_svm_shader_data.h"
+#include "shader_data.h"
 
-#include "../render/shaders/context/evaluation.h"
+#include "evaluation.h"
 
 #include <psycles/luisa/cycles_transform.h>
 

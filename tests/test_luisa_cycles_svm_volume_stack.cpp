@@ -1,5 +1,5 @@
 #include "cycles_svm_volume_stack_fixture.h"
-#include "path_tracer_cycles_svm_volume.h"
+#include "../src/render/shaders/context/volume.h"
 
 #include <array>
 #include <cmath>

@@ -2,8 +2,8 @@
 
 #include "bidir_common.h"
 #include "../shaders/closures/surface_shader.h"
-#include "../../luisa/path_tracer_cycles_svm_kernel_globals.h"
-#include "../../luisa/path_tracer_cycles_svm_shadow.h"
+#include "../shaders/context/kernel_globals.h"
+#include "../shaders/context/shadow.h"
 
 namespace psycles::luisa_backend::detail::bidir {
 

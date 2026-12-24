@@ -3,7 +3,7 @@
 #include "cycles_svm_light_emission_fixture.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/world/bsdf_tables.h"
-#include "path_tracer_cycles_svm_emission.h"
+#include "../src/render/shaders/context/emission.h"
 
 #include <algorithm>
 #include <array>

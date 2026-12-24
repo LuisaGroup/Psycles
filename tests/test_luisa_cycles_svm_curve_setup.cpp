@@ -1,7 +1,7 @@
 #include "cycles_svm_curve_setup_fixture.h"
 #include "path_kernel_surface_primitive.h"
-#include "path_tracer_cycles_svm_kernel_globals.h"
-#include "path_tracer_cycles_svm_shadow.h"
+#include "../src/render/shaders/context/kernel_globals.h"
+#include "../src/render/shaders/context/shadow.h"
 
 #include <algorithm>
 #include <array>

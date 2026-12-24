@@ -2,8 +2,8 @@
 #include "cycles_svm_stack_extent_test_support.h"
 #include "path_kernel_direct_light_task.h"
 #include "../src/render/world/bsdf_tables.h"
-#include "path_tracer_cycles_svm_kernel_globals.h"
-#include "path_tracer_cycles_svm_shadow.h"
+#include "../src/render/shaders/context/kernel_globals.h"
+#include "../src/render/shaders/context/shadow.h"
 
 #include <psycles/compiler/cycles_svm_geometry_scene.h>
 

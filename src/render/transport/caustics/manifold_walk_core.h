@@ -2,7 +2,7 @@
 
 #include "solver.h"
 #include "../../shaders/context/evaluation.h"
-#include "../../../luisa/path_tracer_cycles_svm_kernel_globals.h"
+#include "../../shaders/context/kernel_globals.h"
 
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_light.h>

@@ -1,13 +1,13 @@
-#include "../render/world/geometry/indexed_quad_access.h"
-#include "../render/integrators/gradient_cloud.h"
-#include "../render/world/geometry/packed_geometry_access.h"
-#include "path_tracer_cycles_svm_kernel_globals.h"
+#include "../../world/geometry/indexed_quad_access.h"
+#include "../../integrators/gradient_cloud.h"
+#include "../../world/geometry/packed_geometry_access.h"
+#include "kernel_globals.h"
 #include <psycles/luisa/device_execution.h>
 
-#include "../render/shaders/nodes/image_sampling.h"
-#include "../render/schedule/memory/vt/udim_lookup.h"
-#include "../render/shaders/context/evaluation.h"
-#include "../render/schedule/memory/vt/cache.h"
+#include "../nodes/image_sampling.h"
+#include "../../schedule/memory/vt/udim_lookup.h"
+#include "evaluation.h"
+#include "../../schedule/memory/vt/cache.h"
 
 #include <psycles/luisa/cycles_noise.h>
 #include <psycles/luisa/cycles_ray_differential.h>

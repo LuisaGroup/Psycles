@@ -1,12 +1,12 @@
-#include "../render/lights/cylinder_light.h"
-#include "path_tracer_cycles_svm_light.h"
-#include "../render/schedule/svm_compilation_policy.h"
-#include "path_tracer_cycles_svm_background.h"
-#include "path_tracer_cycles_svm_shader_data.h"
-#include "../render/schedule/memory/vt/cache.h"
+#include "../../lights/cylinder_light.h"
+#include "light.h"
+#include "../../schedule/svm_compilation_policy.h"
+#include "background.h"
+#include "shader_data.h"
+#include "../../schedule/memory/vt/cache.h"
 
-#include "../render/shaders/context/evaluation.h"
-#include "path_tracer_cycles_svm_kernel_globals.h"
+#include "evaluation.h"
+#include "kernel_globals.h"
 
 #include <psycles/luisa/analytic_light_sampling.h>
 #include <psycles/luisa/cycles_noise.h>

@@ -1,6 +1,6 @@
 #include "cycles_svm_stack_extent_test_support.h"
-#include "path_tracer_cycles_svm_light.h"
-#include "path_tracer_cycles_svm_shadow.h"
+#include "../src/render/shaders/context/light.h"
+#include "../src/render/shaders/context/shadow.h"
 
 #include <psycles/compiler/core_nodes.h>
 

@@ -3,7 +3,7 @@
 #include "../transport/bidir_wavefront.h"
 #include "restir_pt_shift.h"
 
-#include "../../luisa/path_tracer_cycles_svm_emission.h"
+#include "../shaders/context/emission.h"
 
 #include <psycles/luisa/pixel_filter.h>
 

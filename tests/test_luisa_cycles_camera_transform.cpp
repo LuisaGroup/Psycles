@@ -1,6 +1,6 @@
 #include "cycles_camera_transform_fixture.h"
-#include "path_tracer_cycles_svm_kernel_globals.h"
-#include "path_tracer_cycles_svm_light.h"
+#include "../src/render/shaders/context/kernel_globals.h"
+#include "../src/render/shaders/context/light.h"
 
 #include <psycles/compiler/cycles_transform.h>
 

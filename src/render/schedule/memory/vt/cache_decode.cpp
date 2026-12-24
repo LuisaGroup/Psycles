@@ -1,7 +1,7 @@
 #include "cache.h"
 #include "cache_detail.h"
 
-#include "../../../../luisa/cycles_texture_sampling.h"
+#include "../../../shaders/context/texture_sampling.h"
 #include "../../../world/image_decode.h"
 #include "../../session_internal.h"
 #include "cache_mipmap.h"
