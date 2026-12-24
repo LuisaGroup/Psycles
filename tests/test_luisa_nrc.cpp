@@ -294,7 +294,10 @@ namespace transport {
 
 using Output = psycles::io::MemoryOutputSink;
 using Scheduler = b::LuisaPathScheduler;
-enum class TestMode { path_only, delayed, online, visualization };
+enum class TestMode {
+  path_only, delayed, online, visualization,
+  cycles, attached_delayed, attached_online,
+};
 
 constexpr c::PixelWindow full{0u, 0u, 31u, 23u};
 constexpr std::array crops{c::PixelWindow{2u, 1u, 13u, 19u},
@@ -336,7 +339,16 @@ bool draw(Device &device, const c::CompiledScene &scene, Scheduler scheduler,
   integrator.integrator_config.kind = c::IntegratorKind::nrc;
   auto &config = integrator.integrator_config;
   config.nrc_mode = 0x102u; // Profile uncached transport without training.
-  if (mode != TestMode::path_only) {
+  if (mode == TestMode::cycles || mode == TestMode::attached_delayed ||
+      mode == TestMode::attached_online) {
+    config.kind = c::IntegratorKind::cycles_path;
+    config.use_nrc = mode != TestMode::cycles;
+    config.nrc_mode = 0x201u; // Force portable inference on the first non-delta surface.
+    config.nrc_hash_table_log2 = 10u;
+    config.nrc_train_batch_size = 128u;
+    config.nrc_train_steps_per_pass = mode == TestMode::attached_online ? 2u : 0u;
+    config.nrc_warmup_steps = mode == TestMode::attached_online ? 4u : 0u;
+  } else if (mode != TestMode::path_only) {
     // The delayed case has no published model. It exercises the complete
     // query buffer and resolve pipeline with the uncached estimator.
     config.nrc_mode = mode == TestMode::visualization ? 0x301u : 0x300u;
@@ -453,6 +465,46 @@ bool dump_pair(std::ofstream &dump, const Output &serial, const Output &staged) 
   }
   if (!dump) { std::cerr << "Failed to write NRC transport dump\n"; }
   return static_cast<bool>(dump);
+}
+
+int check_attachment(Device &device) {
+  b::LuisaPathTracerBackend compiler{Device{device.impl_shared()}};
+  const auto compiled = compiler.compile_scene(make_cornell_box(false, true));
+  if (!compiled.ok()) { return 1; }
+  c::RenderSettings invalid{.full_extent = {full.width, full.height}};
+  invalid.integrator.integrator_config.use_nrc = true;
+  invalid.integrator.spectrum.kind = c::SpectrumKind::hero_4;
+  if (compiler.create_session(*compiled.scene, invalid)) {
+    std::cerr << "An RGB cache was accepted for a spectral transport request\n";
+    return 2;
+  }
+  for (auto scheduler : {Scheduler::megakernel, Scheduler::wavefront_staged}) {
+    const auto seed = scheduler == Scheduler::megakernel ? 42u : 113u;
+    for (const auto window : {full, crops[0]}) {
+      Output reference, delayed, trained;
+      if (!draw(device, *compiled.scene, scheduler, seed, window, reference, TestMode::cycles) ||
+          !draw(device, *compiled.scene, scheduler, seed, window, delayed, TestMode::attached_delayed) ||
+          !compare(reference, delayed, window, "normal vs delayed Cycles transport")) {
+        return 3;
+      }
+      if (!draw(device, *compiled.scene, scheduler, seed, window, trained, TestMode::attached_online) ||
+          !compare(reference, trained, window, "online Cycles auxiliary passes", true)) {
+        return 4;
+      }
+      const auto &a = reference.find(c::PassKind::combined)->pixels;
+      const auto &b = trained.find(c::PassKind::combined)->pixels;
+      unsigned changed = 0u;
+      for (std::size_t k = 0; k < a.size(); ++k) {
+        if (k % 4u != 3u && std::abs(a[k] - b[k]) > 1.e-4f) { ++changed; }
+      }
+      if (changed < window.width * window.height / 10u) {
+        std::cerr << "No measurable first-hit cache response, changed channels=" << changed << '\n';
+        return 5;
+      }
+      std::cout << "[PASS] Cycles NRC attachment, changed RGB channels=" << changed << '\n';
+    }
+  }
+  return 0;
 }
 
 int run(Device &device, TestMode mode, const char *dump_path) {
@@ -634,6 +686,7 @@ int main(int argc, char **argv) {
       return transport::benchmark(device, static_cast<unsigned>(slots), option == "--timing-path");
     }
     const char *dump = argc > 3 ? argv[3] : nullptr;
+    if (option == "--attachment") { return transport::check_attachment(device); }
     if (option == "--transport") { return transport::run(device, Mode::path_only, dump); }
     if (option == "--delayed") { return transport::run(device, Mode::delayed, dump); }
     if (option == "--online") { return transport::run(device, Mode::online, dump); }
