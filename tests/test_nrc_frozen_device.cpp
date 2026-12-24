@@ -2,6 +2,8 @@
 // Record a synthetic transport prefix, then run the production inference and
 // film kernels against immutable parameters. No scene or optimizer is involved.
 #include "../src/luisa/passes/nrc/nrc_pass.h"
+#include "../src/luisa/execution/render_memory.h"
+#include <psycles/luisa/device_execution.h>
 #include "../src/luisa/passes/nrc/nrc_prefix.h"
 #include "../src/luisa/path_kernel_coro_transitions.h"
 
@@ -198,7 +200,61 @@ std::vector<Observation> check_window(Device &device, Stream &stream, Producer &
   return observed;
 }
 
+void check_storage(Device &device) {
+  namespace c = psycles::contract;
+  c::IntegratorConfig cfg{};
+  cfg.kind = c::IntegratorKind::nrc;
+  cfg.nrc_hash_table_log2 = 10u;
+  cfg.nrc_train_batch_size = 127u;
+  cfg.nrc_mode = 0x200u; // Portable layout regardless of native support.
+  const auto estimate = [&](unsigned n) {
+    return transport::plan_integrator_memory({device, cfg, n});
+  };
+  const auto cold = estimate(100u);
+  require(cold.current == 0u && cold.retained > 0u && cold.peak() == cold.retained,
+          "cold pass plan", 0u);
+  require(estimate(0u).peak() == 0u, "empty request", 0u);
+  cfg.plugin_name = "cycles_path";
+  require(estimate(100u).peak() == 0u, "explicit plugin override", 0u);
+  cfg.kind = c::IntegratorKind::custom;
+  cfg.plugin_name = "nrc";
+  require(estimate(100u).peak() == cold.peak(), "named plugin planning", 0u);
+  cfg.nrc_mode = 0x302u;
+  require(estimate(100u).peak() == 0u, "disabled pass plan", 0u);
+
+  // Allocate the real typed buffers without compiling a model. Stay below
+  // the minimum training-ray count so only the four per-pixel buffers grow.
+  struct Storage : NrcBuffers {
+    using NrcBuffers::NrcBuffers;
+    using NrcBuffers::visit_storage;
+  };
+  const auto shape = nrc_training_shape(100u, 127u,
+      transport::execution_policy(device).is_scalar_cpu());
+  for (const bool cooperative : {false, true}) {
+    Storage storage{10u, cooperative};
+    const auto initial = storage.plan(100u, shape.rays, shape.batch_size);
+    if (!cooperative) {
+      require(initial.peak() == cold.peak(), "registry vs payload layout", 0u);
+    }
+    // Measuring the alternate layout does not execute a cooperative kernel.
+    storage.visit_storage(100u, shape.rays, shape.batch_size, NrcAllocate{device});
+    const auto reuse = storage.plan(75u, shape.rays, shape.batch_size);
+    require(reuse.current == initial.retained && reuse.additional == 0u &&
+                reuse.retained == initial.retained, "live storage reuse", 0u);
+    constexpr auto stride = sizeof(NrcQueryRecordGpu) + 3u * sizeof(luisa::float4);
+    const auto growth = storage.plan(129u, shape.rays, shape.batch_size);
+    require(growth.additional == 129u * stride &&
+                growth.peak() == initial.retained + 129u * stride &&
+                growth.retained == initial.retained + 29u * stride, "replacement storage", 0u);
+    storage.visit_storage(129u, shape.rays, shape.batch_size, NrcAllocate{device});
+    const auto after = storage.plan(129u, shape.rays, shape.batch_size);
+    require(after.current == growth.retained && after.additional == 0u, "storage after growth", 0u);
+  }
+  std::cout << "[PASS] registered cold plan and live buffer growth" << std::endl;
+}
+
 void run(Device &device) {
+  check_storage(device);
   auto stream = device.create_stream();
   using Program = transport::scheduler::SubpathProgram<
       Buffer<NrcQueryRecordGpu>, Buffer<luisa::float4>, Buffer<luisa::float4>,
