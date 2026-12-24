@@ -363,7 +363,7 @@ bool check_bdpt_storage(Device &device) {
     storage.reserve(device, initial);
     const auto smaller = storage.plan(Shape::for_render(mode, 12u, 1u, 2u));
     if (smaller.current != cold.retained || smaller.additional != 0u ||
-        bool(storage.trace_rays) != (mode == Execution::queued)) {
+        bool(storage.closest.trace_rays) != (mode == Execution::queued)) {
       return false;
     }
     const auto deep = Shape::for_render(mode, 13u, 3u, 7u);

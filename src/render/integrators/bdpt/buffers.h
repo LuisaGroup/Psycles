@@ -3,6 +3,7 @@
 #include "state.h"
 #include "../../schedule/sample_waves.h"
 #include "../../schedule/memory/buffer_plan.h"
+#include "../../schedule/queues/subpath.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -41,10 +42,7 @@ struct Buffers {
   luisa::compute::Buffer<luisa::uint> cam_counts;
   luisa::compute::Buffer<luisa::uint> light_counts;
   luisa::compute::Buffer<BdptWalkStateGpu> walk_states;
-  luisa::compute::Buffer<luisa::uint> active_a;
-  luisa::compute::Buffer<luisa::uint> active_b;
-  luisa::compute::Buffer<bidir::WfTraceRayGpu> trace_rays;
-  luisa::compute::Buffer<bidir::WfTraceHitGpu> trace_hits;
+  scheduler::SubpathQueues<bidir::WfTraceRayGpu, bidir::WfTraceHitGpu> closest;
   luisa::compute::Buffer<bidir::WfShadowItemGpu> shadow_items;
 
   [[nodiscard]] core::RenderMemoryPlan plan(Shape shape) const noexcept {
@@ -77,10 +75,7 @@ private:
     request(self.walk_states, lanes);
     request(self.shadow_items, shape.shadows());
     if (shape.execution == Execution::queued) {
-      request(self.active_a, lanes);
-      request(self.active_b, lanes);
-      request(self.trace_rays, lanes);
-      request(self.trace_hits, lanes);
+      scheduler::visit_subpath_queues(self.closest, lanes, request);
     }
   }
 };

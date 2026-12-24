@@ -198,20 +198,21 @@ public:
           luisa::compute::CommandList cmd;
           cmd.reserve(2u, 0u);
           cmd << (*_clear_u32_k)(_buffers.counters, 4u).dispatch(4u);
-          cmd << (*init)(vertices, counts, _buffers.walk_states, _buffers.active_a, _buffers.trace_rays, _buffers.counters,
+          auto &queue = _buffers.closest;
+          cmd << (*init)(vertices, counts, _buffers.walk_states, queue.active_a, queue.trace_rays, _buffers.counters,
                          dispatch.parameters, cam_params, p_off, p_cnt, sample_first,
                          num_lanes, max_verts).dispatch(num_lanes);
           stream << cmd.commit();
           scheduler::record_wavefront_steps(
-              _buffers.active_a, _buffers.active_b, 1u, max_verts,
+              queue.active_a, queue.active_b, 1u, max_verts,
               [&](std::uint32_t bounce, auto queues) {
                 auto [input, output, src, dst] = queues;
-                _tracer.trace_closest(stream, _buffers.trace_rays, _buffers.trace_hits, _buffers.counters, src, num_lanes);
+                _tracer.trace_closest(stream, queue.trace_rays, queue.trace_hits, _buffers.counters, src, num_lanes);
                 luisa::compute::CommandList commands;
                 commands.reserve(2u, 0u);
                 commands << (*_clear_u32_k)(_buffers.counters.view(dst, 1u), 1u).dispatch(1u);
-                commands << (*step)(vertices, counts, _buffers.walk_states, input, _buffers.trace_hits,
-                                    output, _buffers.trace_rays, _buffers.counters, src, dst,
+                commands << (*step)(vertices, counts, _buffers.walk_states, input, queue.trace_hits,
+                                    output, queue.trace_rays, _buffers.counters, src, dst,
                                     dispatch.parameters, cam_params,
                                     num_lanes, bounce, max_verts).dispatch(num_lanes);
                 stream << commands.commit();
