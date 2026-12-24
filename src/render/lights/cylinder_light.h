@@ -1,6 +1,6 @@
 #pragma once
 
-#include "path_tracer_types.h"
+#include "../../luisa/path_tracer_types.h"
 #include <psycles/contract/scene.h>
 #include <psycles/luisa/analytic_light_sampling.h>
 

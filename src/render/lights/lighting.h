@@ -1,7 +1,7 @@
 #pragma once
 
-#include "path_tracer_internal.h"
-#include "../render/math/normalize.h"
+#include "../../luisa/path_tracer_internal.h"
+#include "../math/normalize.h"
 
 namespace psycles::luisa_backend::detail {
 

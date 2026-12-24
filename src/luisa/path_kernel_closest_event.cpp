@@ -1,5 +1,5 @@
 #include "detail/indexed_quad_access.h"
-#include "path_kernel_cylinder_light.h"
+#include "../render/lights/cylinder_light.h"
 #include "path_kernel_builder.h"
 #include <psycles/luisa/device_execution.h>
 #include "cycles_shader_identity.h"

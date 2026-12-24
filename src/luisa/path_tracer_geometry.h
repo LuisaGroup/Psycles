@@ -1,6 +1,6 @@
 #pragma once
 
-#include "path_tracer_lighting.h"
+#include "../render/lights/lighting.h"
 
 #include <variant>
 #include <optional>

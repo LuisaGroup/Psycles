@@ -1,6 +1,6 @@
 #pragma once
 
-#include "path_tracer_cycles_svm_background.h"
+#include "../../luisa/path_tracer_cycles_svm_background.h"
 
 #include <psycles/luisa/spectrum.h>
 

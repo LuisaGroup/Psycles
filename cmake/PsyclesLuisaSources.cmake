@@ -134,8 +134,8 @@ set(PSYCLES_VOLUME_SOURCES
     src/render/volumes/volume_stack.cpp)
 
 set(PSYCLES_LIGHT_SOURCES
-    src/luisa/light/area_light_sampling.cpp
-    src/luisa/light/triangle_light_sampling.cpp)
+    src/render/lights/area_light_sampling.cpp
+    src/render/lights/triangle_light_sampling.cpp)
 
 set(PSYCLES_LUISA_SOURCES
     src/luisa/cycles_bsdf_tables.cpp
@@ -160,7 +160,7 @@ set(PSYCLES_LUISA_SOURCES
     src/luisa/cycles_gabor.cpp
     src/luisa/curve_ribbon_component.cpp
     src/luisa/curve_intersection.cpp
-    src/luisa/path_kernel_area_light.cpp)
+    src/render/lights/area_light.cpp)
 
 set(PSYCLES_ENGINE_SPECTRUM_SOURCES
     src/render/spectra/registry.cpp
@@ -219,7 +219,7 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/path_tracer_ambient_occlusion_scene.cpp
     src/luisa/path_tracer_common.cpp
     src/luisa/path_tracer_curve_scene.cpp
-    src/luisa/path_tracer_environment.cpp
+    src/render/lights/environment.cpp
     src/luisa/path_tracer_generated_coordinates.cpp
     src/luisa/path_tracer_geometry.cpp
     src/luisa/path_kernel_background_event.cpp
@@ -284,13 +284,13 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/path_tracer_kernel.cpp
     src/luisa/path_tracer_bsdf_tables.cpp
     src/luisa/path_tracer_image_decode.cpp
-    src/luisa/path_tracer_light_distribution.cpp
+    src/render/lights/light_distribution.cpp
     src/luisa/path_tracer_light_sampling_scene.cpp
-    src/luisa/path_tracer_light_tree.cpp
-    src/luisa/path_tracer_light_tree_importance.cpp
+    src/render/lights/light_tree.cpp
+    src/render/lights/light_tree_importance.cpp
     src/luisa/path_tracer_light_tree_scene.cpp
     src/luisa/path_tracer_mesh_light_scene.cpp
-    src/luisa/path_tracer_lighting.cpp
+    src/render/lights/lighting.cpp
     src/luisa/residency/path_tracer_attribute_residency.cpp
     src/luisa/path_tracer_cycles_svm_image_services.cpp
     src/luisa/path_tracer_cycles_svm_kernel_globals.cpp

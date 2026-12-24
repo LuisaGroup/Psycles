@@ -1,5 +1,5 @@
 #include "path_kernel_builder.h"
-#include "path_light_links.h"
+#include "../render/lights/light_links.h"
 #include "path_kernel_environment_light.h"
 #include "virtual_texture_cache.h"
 

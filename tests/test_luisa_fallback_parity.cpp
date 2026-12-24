@@ -33,7 +33,7 @@
 #include <psycles/luisa/device_features.h>
 #include <psycles/sampling/background_distribution.h>
 
-#include "path_tracer_environment.h"
+#include "../src/render/lights/environment.h"
 #include "path_tracer_internal.h"
 #include "warp_append_task_queue.h"
 

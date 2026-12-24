@@ -1,4 +1,4 @@
-#include "path_tracer_lighting.h"
+#include "lighting.h"
 
 #include <psycles/luisa/cycles_film_light.h>
 

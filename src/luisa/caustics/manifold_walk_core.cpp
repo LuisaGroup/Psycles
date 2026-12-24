@@ -4,7 +4,7 @@
 #include "../cycles_svm_microfacet_fresnel.h"
 #include "../cycles_svm_surface_shader.h"
 #include "../ooc_accel_cache.h"
-#include "../path_kernel_area_light.h"
+#include "../../render/lights/area_light.h"
 #include "../path_kernel_builder.h"
 #include "../path_tracer_cycles_svm_light.h"
 #include "../path_tracer_cycles_svm_shadow.h"

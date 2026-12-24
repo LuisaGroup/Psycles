@@ -1,6 +1,6 @@
 #include "path_tracer_analytic_light_scene.h"
 
-#include "cylinder_light_geometry.h"
+#include "../render/lights/cylinder_light_geometry.h"
 #include "cycles_shader_identity.h"
 #include <stdexcept>
 #include "path_tracer_cycles_svm_scene.h"

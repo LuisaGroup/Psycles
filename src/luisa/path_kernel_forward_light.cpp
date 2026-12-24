@@ -1,5 +1,5 @@
-#include "cycles_light_visibility.h"
-#include "path_light_links.h"
+#include "../render/lights/light_visibility.h"
+#include "../render/lights/light_links.h"
 #include "path_kernel_builder.h"
 #include "virtual_texture_cache.h"
 

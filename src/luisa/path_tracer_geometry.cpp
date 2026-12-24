@@ -1,7 +1,7 @@
 #include "path_tracer_geometry.h"
 
 #include "ooc_accel_cache.h"
-#include "path_light_links.h"
+#include "../render/lights/light_links.h"
 #include "path_kernel_scene_traversal.h"
 #include "path_kernel_shadow_storage.h"
 #include "path_tracer_cycles_svm_shadow.h"

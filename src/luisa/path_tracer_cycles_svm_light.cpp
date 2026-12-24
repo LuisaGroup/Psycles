@@ -1,4 +1,4 @@
-#include "path_kernel_cylinder_light.h"
+#include "../render/lights/cylinder_light.h"
 #include "path_tracer_cycles_svm_light.h"
 #include "detail/svm_compilation_policy.h"
 #include "path_tracer_cycles_svm_background.h"

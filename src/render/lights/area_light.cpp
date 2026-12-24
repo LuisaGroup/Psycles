@@ -1,4 +1,4 @@
-#include "path_kernel_area_light.h"
+#include "area_light.h"
 
 #include <utility>
 

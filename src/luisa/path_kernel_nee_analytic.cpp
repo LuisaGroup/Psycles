@@ -1,7 +1,7 @@
-#include "path_kernel_cylinder_light.h"
+#include "../render/lights/cylinder_light.h"
 #include "path_kernel_builder.h"
 
-#include "path_kernel_area_light.h"
+#include "../render/lights/area_light.h"
 #include "path_kernel_direct_light_trace.h"
 
 #include <psycles/luisa/analytic_light_intersection.h>

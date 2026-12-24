@@ -2,7 +2,7 @@
 
 #include "../path_tracer_analytic_light_scene.h"
 #include "../path_tracer_cycles_svm_scene.h"
-#include "../path_tracer_environment.h"
+#include "../../render/lights/environment.h"
 #include "../path_tracer_light_sampling_scene.h"
 #include "path_tracer_scene_upload.h"
 #include "../path_tracer_volume_majorant_scene.h"

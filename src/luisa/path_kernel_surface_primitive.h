@@ -1,7 +1,7 @@
 #pragma once
 
 #include "path_kernel_scene_geometry_plan.h"
-#include "path_tracer_lighting.h"
+#include "../render/lights/lighting.h"
 #include "ooc_instance_partition_cache.h"
 
 #include <memory>

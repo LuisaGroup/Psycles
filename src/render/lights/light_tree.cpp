@@ -1,5 +1,5 @@
-#include "path_tracer_light_tree.h"
-#include "path_tracer_light_tree_importance.h"
+#include "light_tree.h"
+#include "light_tree_importance.h"
 
 #include <psycles/sampling/light_distribution.h>
 #include <psycles/sampling/light_tree.h>

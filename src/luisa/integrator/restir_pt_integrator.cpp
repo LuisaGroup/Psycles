@@ -6,7 +6,7 @@
 #include "../path_kernel_builder.h"
 #include "../path_kernel_executor.h"
 #include "../detail/host_profiler_hook.h"
-#include "../path_tracer_light_tree.h"
+#include "../../render/lights/light_tree.h"
 
 #include <psycles/compiler/cycles_svm_closure_usage.h>
 #include <psycles/compiler/cycles_svm_types.h>

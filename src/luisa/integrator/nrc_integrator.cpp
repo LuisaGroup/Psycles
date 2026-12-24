@@ -8,7 +8,7 @@
 #include "../transport/bidir_surface.h"
 #include "../path_kernel_builder.h"
 #include "../path_kernel_executor.h"
-#include "../path_tracer_light_tree.h"
+#include "../../render/lights/light_tree.h"
 
 #include <psycles/luisa/device_execution.h>
 #include <psycles/luisa/integrator.h>

@@ -1,6 +1,6 @@
 #include <psycles/luisa/device_execution.h>
-#include "path_light_links.h"
-#include "cycles_light_visibility.h"
+#include "../render/lights/light_links.h"
+#include "../render/lights/light_visibility.h"
 #include <psycles/luisa/cycles_noise.h>
 #include <psycles/luisa/cycles_sample_mapping.h>
 #include "path_kernel_builder.h"

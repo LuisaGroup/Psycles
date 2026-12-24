@@ -1,4 +1,4 @@
-#include "path_tracer_light_tree_importance.h"
+#include "light_tree_importance.h"
 #include <psycles/luisa/analytic_light_sampling.h>
 
 #include <cmath>

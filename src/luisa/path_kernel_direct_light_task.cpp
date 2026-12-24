@@ -1,5 +1,5 @@
 #include "path_kernel_direct_light_task.h"
-#include "path_light_links.h"
+#include "../render/lights/light_links.h"
 #include "path_kernel_builder.h"
 #include "film/path_kernel_film.h"
 #include "film/path_kernel_film_accumulator.h"

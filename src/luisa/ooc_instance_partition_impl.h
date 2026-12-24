@@ -2,7 +2,7 @@
 
 #include "detail/triangle_self_map.h"
 #include "ooc_instance_partition_cache.h"
-#include "path_light_links.h"
+#include "../render/lights/light_links.h"
 #include <psycles/luisa/device_execution.h>
 #include "detail/partition_heat.h"
 #include "ooc_partition_proxy_bvh.h"

@@ -6,7 +6,7 @@
 #include "curve_ribbon_component.h"
 #include "detail/curve_ribbon_audit.h"
 #include "scheduler/scheduler_tiling.h"
-#include "nee_ris_tile_table.h"
+#include "../render/lights/nee_ris_tile_table.h"
 #include "virtual_texture_cache.h"
 #include "ooc_accel_cache.h"
 #include "residency/geometry_replay.h"

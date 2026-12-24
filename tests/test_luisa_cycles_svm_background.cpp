@@ -2,7 +2,7 @@
 #include "path_tracer_cycles_svm_background.h"
 #include "path_tracer_cycles_svm_kernel_globals.h"
 #include "path_tracer_cycles_svm_light.h"
-#include "path_tracer_environment.h"
+#include "../src/render/lights/environment.h"
 #include "psycles_kernel_bench_support.h"
 
 #include <psycles/compiler/core_nodes.h>
@@ -319,7 +319,7 @@ bool run(const char *program, const char *backend) {
 }
 
 // Matches the production importance-bake kernel in
-// src/luisa/path_tracer_environment.cpp.
+// src/render/lights/environment.cpp.
 [[nodiscard]] auto make_bench_importance_eval(
     const std::shared_ptr<LuisaSceneData> &scene, std::uint32_t width,
     std::uint32_t height) {

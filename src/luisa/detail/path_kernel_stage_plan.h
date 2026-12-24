@@ -2,16 +2,16 @@
 
 #include <psycles/luisa/device_execution.h>
 #include "../path_kernel_direct_light_task.h"
-#include "../nee_ris_tile_table.h"
+#include "../../render/lights/nee_ris_tile_table.h"
 #include "../path_kernel_scene_geometry_plan.h"
 #include "../path_kernel_stage_policy.h"
 #include "../path_kernel_volume_state.h"
 #include "../../render/sensors/camera.h"
-#include "../path_tracer_environment.h"
+#include "../../render/lights/environment.h"
 #include "../path_tracer_geometry.h"
-#include "../path_tracer_light_distribution.h"
-#include "../path_tracer_light_tree.h"
-#include "../path_tracer_lighting.h"
+#include "../../render/lights/light_distribution.h"
+#include "../../render/lights/light_tree.h"
+#include "../../render/lights/lighting.h"
 #include "../path_tracer_surfaces.h"
 #include "../ray_spatial_order.h"
 

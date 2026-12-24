@@ -1,6 +1,6 @@
 #include "path_tracer_scene_upload.h"
 
-#include "../cylinder_light_geometry.h"
+#include "../../render/lights/cylinder_light_geometry.h"
 #include "../cycles_shader_identity.h"
 #include "../detail/geometry_residency_plan.h"
 #include "../detail/vram_residency_planner.h"

@@ -2,7 +2,7 @@
 
 #include <psycles/luisa/device_execution.h>
 #include "path_kernel_scene_traversal.h"
-#include "path_light_links.h"
+#include "../render/lights/light_links.h"
 
 #include "curve_intersection.h"
 #include "detail/indexed_quad_traversal.h"

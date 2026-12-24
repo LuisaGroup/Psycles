@@ -1,6 +1,6 @@
 #include "path_tracer_light_tree_scene.h"
 
-#include "cylinder_light_geometry.h"
+#include "../render/lights/cylinder_light_geometry.h"
 #include "path_tracer_scene_geometry.h"
 
 #include <algorithm>

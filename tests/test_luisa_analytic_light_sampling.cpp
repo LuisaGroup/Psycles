@@ -3,8 +3,8 @@
 #include <psycles/luisa/area_light_sampling.h>
 #include <psycles/luisa/cycles_light.h>
 #include "luisa_light_parameter_constants.h"
-#include "../src/luisa/cylinder_light_geometry.h"
-#include "../src/luisa/path_kernel_cylinder_light.h"
+#include "../src/render/lights/cylinder_light_geometry.h"
+#include "../src/render/lights/cylinder_light.h"
 
 #include <algorithm>
 #include <array>

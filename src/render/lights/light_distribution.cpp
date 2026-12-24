@@ -1,4 +1,4 @@
-#include "path_tracer_light_distribution.h"
+#include "light_distribution.h"
 
 #include <psycles/sampling/light_distribution.h>
 
