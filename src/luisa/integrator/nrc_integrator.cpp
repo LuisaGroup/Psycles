@@ -810,10 +810,14 @@ private:
       compile_training(make_opt("nrc_trace_train_paths"));
       PathKernelExecutorConfig serial;
       serial.shader_option = make_opt("nrc_trace_render_paths");
-      _cached.compile(dev, [this](auto cuts) { return record_prefix<CachedPrefix>(cuts); },
+      _cached.compile(dev, [this](PathCoroutineCutPolicy cuts) {
+                        return record_prefix<CachedPrefix>(cuts);
+                      },
                       "nrc_trace_render_paths", serial);
     } else {
-      _direct.compile(dev, [this](auto cuts) { return record_prefix<DirectFilm>(cuts); },
+      _direct.compile(dev, [this](PathCoroutineCutPolicy cuts) {
+                        return record_prefix<DirectFilm>(cuts);
+                      },
                       "nrc_direct", exec_cfg);
     }
   }
