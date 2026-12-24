@@ -1,4 +1,6 @@
+#include "cornell_scene.h"
 #include "independent_samples.h"
+#include "integrator_fixture.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/scene/render.h>
@@ -26,26 +28,20 @@ namespace {
 namespace b = psycles::render;
 namespace c = psycles::scene;
 using namespace luisa::compute;
+using psycles::test_support::cornell::background_graph;
+using psycles::test_support::cornell::diffuse_graph;
+using psycles::test_support::cornell::emission_graph;
+using psycles::test_support::cornell::glass_graph;
+using psycles::test_support::cornell::glossy_graph;
+using psycles::test_support::cornell::make_quad;
+using psycles::test_support::cornell::make_smooth_sphere;
+using psycles::test_support::lum;
+using psycles::test_support::mean_rgb;
+using psycles::test_support::mean_rgb_region;
+using psycles::test_support::rel_err;
+using psycles::test_support::render_with;
 
-[[nodiscard]] c::ShaderGraph diffuse_graph(psycles::Vec3f color) {
-  c::ShaderGraph graph;
-  const auto bsdf =
-      graph.add_node(psycles::compiler::node_type::diffuse_bsdf, "diff");
-  static_cast<void>(graph.set_input(bsdf, "Color", c::SocketValue::color(color)));
-  static_cast<void>(graph.set_input(bsdf, "Roughness", c::SocketValue::floating(0.0f)));
-  graph.set_root(c::ShaderDomain::surface, c::OutputRef{bsdf, "Closure"});
-  return graph;
-}
-
-[[nodiscard]] c::ShaderGraph glossy_graph(psycles::Vec3f color, float roughness) {
-  c::ShaderGraph graph;
-  const auto bsdf =
-      graph.add_node(psycles::compiler::node_type::glossy_bsdf, "glossy");
-  static_cast<void>(graph.set_input(bsdf, "Color", c::SocketValue::color(color)));
-  static_cast<void>(graph.set_input(bsdf, "Roughness", c::SocketValue::floating(roughness)));
-  graph.set_root(c::ShaderDomain::surface, c::OutputRef{bsdf, "Closure"});
-  return graph;
-}
+constexpr auto kTestScheduler = b::PathScheduler::megakernel;
 
 [[nodiscard]] c::ShaderGraph principled_coat_graph(psycles::Vec3f base_color,
                                                    float base_rough,
@@ -58,17 +54,6 @@ using namespace luisa::compute;
   static_cast<void>(graph.set_input(bsdf, "Roughness", c::SocketValue::floating(base_rough)));
   static_cast<void>(graph.set_input(bsdf, "CoatWeight", c::SocketValue::floating(coat_weight)));
   static_cast<void>(graph.set_input(bsdf, "CoatRoughness", c::SocketValue::floating(coat_rough)));
-  graph.set_root(c::ShaderDomain::surface, c::OutputRef{bsdf, "Closure"});
-  return graph;
-}
-
-[[nodiscard]] c::ShaderGraph glass_graph(psycles::Vec3f color, float ior, float roughness) {
-  c::ShaderGraph graph;
-  const auto bsdf =
-      graph.add_node(psycles::compiler::node_type::glass_bsdf, "glass");
-  static_cast<void>(graph.set_input(bsdf, "Color", c::SocketValue::color(color)));
-  static_cast<void>(graph.set_input(bsdf, "IOR", c::SocketValue::floating(ior)));
-  static_cast<void>(graph.set_input(bsdf, "Roughness", c::SocketValue::floating(roughness)));
   graph.set_root(c::ShaderDomain::surface, c::OutputRef{bsdf, "Closure"});
   return graph;
 }
@@ -90,36 +75,6 @@ using namespace luisa::compute;
   static_cast<void>(graph.set_input(bsdf, "CoatRoughness", c::SocketValue::floating(coat_rough)));
   graph.set_root(c::ShaderDomain::surface, c::OutputRef{bsdf, "Closure"});
   return graph;
-}
-
-[[nodiscard]] c::ShaderGraph emission_graph(psycles::Vec3f color, float strength) {
-  c::ShaderGraph graph;
-  const auto em =
-      graph.add_node(psycles::compiler::node_type::emission, "em");
-  static_cast<void>(graph.set_input(em, "Color", c::SocketValue::color(color)));
-  static_cast<void>(graph.set_input(em, "Strength", c::SocketValue::floating(strength)));
-  graph.set_root(c::ShaderDomain::surface, c::OutputRef{em, "Closure"});
-  return graph;
-}
-
-[[nodiscard]] c::ShaderGraph background_graph(psycles::Vec3f color, float strength) {
-  c::ShaderGraph graph;
-  const auto bg =
-      graph.add_node(psycles::compiler::node_type::background, "bg");
-  static_cast<void>(graph.set_input(bg, "Color", c::SocketValue::color(color)));
-  static_cast<void>(graph.set_input(bg, "Strength", c::SocketValue::floating(strength)));
-  graph.set_root(c::ShaderDomain::surface, c::OutputRef{bg, "Closure"});
-  return graph;
-}
-
-[[nodiscard]] c::TriangleMeshDesc make_quad(
-    std::array<psycles::Vec3f, 4> verts, c::MaterialId mat_id) {
-  c::TriangleMeshDesc mesh;
-  mesh.positions.assign(verts.begin(), verts.end());
-  mesh.triangles = {{0u, 1u, 2u}, {0u, 2u, 3u}};
-  mesh.material_slots = {mat_id};
-  mesh.triangle_material_slots = {0u, 0u};
-  return mesh;
 }
 
 [[nodiscard]] c::SceneSnapshot make_empty_cornell_box() {
@@ -175,52 +130,6 @@ using namespace luisa::compute;
                     .far_clip = 100.0f});
   scene.active_camera = c::CameraId{1u};
   return scene;
-}
-
-[[nodiscard]] c::TriangleMeshDesc make_uv_sphere(
-    psycles::Vec3f center, float radius, std::uint32_t rings,
-    std::uint32_t sectors, c::MaterialId mat_id) {
-  constexpr float kPi = 3.14159265358979323846f;
-  c::TriangleMeshDesc mesh;
-  mesh.material_slots = {mat_id};
-  for (std::uint32_t r = 0u; r <= rings; ++r) {
-    const float v = static_cast<float>(r) / static_cast<float>(rings);
-    const float theta = v * kPi;
-    const float st = std::sin(theta);
-    const float ct = std::cos(theta);
-    for (std::uint32_t s = 0u; s <= sectors; ++s) {
-      const float u = static_cast<float>(s) / static_cast<float>(sectors);
-      const float phi = u * 2.0f * kPi;
-      const float nx = st * std::cos(phi);
-      const float ny = st * std::sin(phi);
-      const float nz = ct;
-      mesh.positions.push_back({center.x + radius * nx,
-                                center.y + radius * ny,
-                                center.z + radius * nz});
-      mesh.normals.domain = c::MeshAttributeDomain::point;
-      mesh.normals.values.push_back({nx, ny, nz});
-    }
-  }
-  const std::uint32_t stride = sectors + 1u;
-  for (std::uint32_t r = 0u; r < rings; ++r) {
-    for (std::uint32_t s = 0u; s < sectors; ++s) {
-      const std::uint32_t i0 = r * stride + s;
-      const std::uint32_t i1 = i0 + 1u;
-      const std::uint32_t i2 = i0 + stride;
-      const std::uint32_t i3 = i2 + 1u;
-      if (r != 0u) {
-        mesh.triangles.push_back({i0, i2, i1});
-        mesh.triangle_material_slots.push_back(0u);
-        mesh.triangle_smooth.push_back(1u);
-      }
-      if (r + 1u != rings) {
-        mesh.triangles.push_back({i1, i2, i3});
-        mesh.triangle_material_slots.push_back(0u);
-        mesh.triangle_smooth.push_back(1u);
-      }
-    }
-  }
-  return mesh;
 }
 
 [[nodiscard]] c::SceneSnapshot make_cornell_box(bool hybrid_materials) {
@@ -291,7 +200,7 @@ using namespace luisa::compute;
   if (hybrid_materials) {
     scene.geometries.emplace(
         c::GeometryId{gid},
-        make_uv_sphere({0.0f, 0.50f, -0.1f}, 0.46f, 20u, 32u, c::MaterialId{5u}));
+        make_smooth_sphere({0.0f, 0.50f, -0.1f}, 0.46f, 20u, 32u, c::MaterialId{5u}));
     scene.instances.emplace(
         c::InstanceId{gid},
         c::InstanceDesc{.geometry = c::GeometryId{gid},
@@ -422,98 +331,6 @@ void write_signed_grad_ppm(const std::string &path,
   return count > 0u ? sum / static_cast<double>(count * 3u) : 0.0;
 }
 
-[[nodiscard]] bool render_with(
-    Device &device,
-    const c::CompiledScene &compiled,
-    const c::IntegratorConfig &int_cfg,
-    std::uint32_t width,
-    std::uint32_t height,
-    std::uint32_t spp,
-    std::uint32_t max_bounces,
-    std::vector<float> &out_pixels,
-    std::uint32_t batch_size = 0u) {
-  b::Engine renderer{
-      Device{device.impl_shared()},
-      {.next_event_estimation = true,
-       .scheduler = b::PathScheduler::megakernel,
-       .wavefront_frame_capacity = 4096u}};
-  c::RenderSettings settings{.full_extent = {width, height},
-                             .seed = 42u,
-                             .pixel_filter = c::PixelFilter::box,
-                             .filter_width = 1.0f};
-  settings.integrator.integrator_config = int_cfg;
-  settings.integrator.caustics_solver.clear();
-  settings.integrator.max_bounces = max_bounces;
-  settings.integrator.diffuse_bounces = max_bounces;
-  settings.integrator.glossy_bounces = max_bounces;
-  settings.integrator.transmission_bounces = max_bounces;
-  settings.integrator.direct_light_sampling =
-      c::DirectLightSampling::multiple_importance_sampling;
-  settings.passes = {{.kind = c::PassKind::combined, .channels = 4u}};
-
-  auto session = renderer.create_session(compiled, settings);
-  if (!session) {
-    return false;
-  }
-  psycles::io::MemoryOutputSink output;
-  const std::uint32_t step = (batch_size > 0u) ? batch_size : spp;
-  for (std::uint32_t s = 0u; s < spp; s += step) {
-    const std::uint32_t cnt = std::min(step, spp - s);
-    if (!session->render_samples(
-            {.first = s, .count = cnt, .offset = 0u, .total = spp}, output)) {
-      return false;
-    }
-  }
-  const auto tile = output.find(c::PassKind::combined);
-  if (!tile || tile->pixels.size() != static_cast<std::size_t>(width) * height * 4u) {
-    return false;
-  }
-  for (float v : tile->pixels) {
-    if (!std::isfinite(v)) {
-      return false;
-    }
-  }
-  out_pixels = tile->pixels;
-  return true;
-}
-
-[[nodiscard]] std::array<double, 3> mean_rgb_region(
-    const std::vector<float> &rgba,
-    std::uint32_t width,
-    std::uint32_t height,
-    std::uint32_t y0,
-    std::uint32_t y1,
-    std::uint32_t x0,
-    std::uint32_t x1) {
-  std::array<double, 3> sum{0.0, 0.0, 0.0};
-  std::size_t count = 0u;
-  const std::uint32_t ey = std::min(y1, height);
-  const std::uint32_t ex = std::min(x1, width);
-  for (std::uint32_t y = y0; y < ey; ++y) {
-    for (std::uint32_t x = x0; x < ex; ++x) {
-      const std::size_t i = static_cast<std::size_t>(y) * width + x;
-      sum[0] += rgba[i * 4u + 0u];
-      sum[1] += rgba[i * 4u + 1u];
-      sum[2] += rgba[i * 4u + 2u];
-      ++count;
-    }
-  }
-  const double inv = count > 0u ? 1.0 / static_cast<double>(count) : 0.0;
-  return {sum[0] * inv, sum[1] * inv, sum[2] * inv};
-}
-
-[[nodiscard]] std::array<double, 3> mean_rgb(const std::vector<float> &rgba) {
-  std::array<double, 3> sum{0.0, 0.0, 0.0};
-  const std::size_t n = rgba.size() / 4u;
-  for (std::size_t i = 0u; i < n; ++i) {
-    sum[0] += rgba[i * 4u + 0u];
-    sum[1] += rgba[i * 4u + 1u];
-    sum[2] += rgba[i * 4u + 2u];
-  }
-  const double inv = n > 0u ? 1.0 / static_cast<double>(n) : 0.0;
-  return {sum[0] * inv, sum[1] * inv, sum[2] * inv};
-}
-
 [[nodiscard]] double compute_rmse(const std::vector<float> &a,
                                   const std::vector<float> &ref) {
   const std::size_t n = a.size() / 4u;
@@ -552,14 +369,6 @@ void write_signed_grad_ppm(const std::string &path,
     }
   }
   return count > 0u ? std::sqrt(sum_sq / static_cast<double>(count * 3u)) : 0.0;
-}
-
-[[nodiscard]] double lum(const std::array<double, 3> &rgb) {
-  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
-}
-
-[[nodiscard]] double rel_err(double a, double ref) {
-  return std::abs(a - ref) / std::max(std::abs(ref), 1.0e-6);
 }
 
 } // namespace
@@ -620,16 +429,16 @@ int main(int argc, char **argv) {
     }
 
     std::vector<float> ref_px, primal_px, l2_px, l1_px;
-    if (!render_with(device, *compiled.scene, {.plugin_name = "path"}, W, H, ref_spp, 5u, ref_px)) {
+    if (!render_with(kTestScheduler, device, *compiled.scene, {.plugin_name = "path"}, W, H, ref_spp, 5u, ref_px)) {
       std::cerr << "path failed\n";
       return 4;
     }
     c::IntegratorConfig primal_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 2u};
     c::IntegratorConfig l2_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 0u, .gdpt_reconstruct_iters = 120u};
     c::IntegratorConfig l1_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 1u, .gdpt_reconstruct_iters = 100u};
-    if (!render_with(device, *compiled.scene, primal_cfg, W, H, test_spp, 5u, primal_px)) return 5;
-    if (!render_with(device, *compiled.scene, l2_cfg, W, H, test_spp, 5u, l2_px)) return 6;
-    if (!render_with(device, *compiled.scene, l1_cfg, W, H, test_spp, 5u, l1_px)) return 7;
+    if (!render_with(kTestScheduler, device, *compiled.scene, primal_cfg, W, H, test_spp, 5u, primal_px)) return 5;
+    if (!render_with(kTestScheduler, device, *compiled.scene, l2_cfg, W, H, test_spp, 5u, l2_px)) return 6;
+    if (!render_with(kTestScheduler, device, *compiled.scene, l1_cfg, W, H, test_spp, 5u, l1_px)) return 7;
 
     if (do_dump) {
       const std::string dir{dump_dir};
@@ -690,8 +499,8 @@ int main(int argc, char **argv) {
     std::vector<float> gdpt_gx_px, gdpt_gy_px;
     c::IntegratorConfig gx_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 3u};
     c::IntegratorConfig gy_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 4u};
-    if (!render_with(device, *compiled.scene, gx_cfg, W, H, test_spp, 5u, gdpt_gx_px)) return 21;
-    if (!render_with(device, *compiled.scene, gy_cfg, W, H, test_spp, 5u, gdpt_gy_px)) return 22;
+    if (!render_with(kTestScheduler, device, *compiled.scene, gx_cfg, W, H, test_spp, 5u, gdpt_gx_px)) return 21;
+    if (!render_with(kTestScheduler, device, *compiled.scene, gy_cfg, W, H, test_spp, 5u, gdpt_gy_px)) return 22;
 
     const auto ref_gx = finite_diff_gx(ref_px, W, H);
     const auto ref_gy = finite_diff_gy(ref_px, W, H);
@@ -780,11 +589,11 @@ int main(int argc, char **argv) {
     }
 
     std::vector<float> ref_px, primal_px, l2_px;
-    if (!render_with(device, *compiled.scene, {.plugin_name = "path"}, W, H, ref_spp, 6u, ref_px)) return 13;
+    if (!render_with(kTestScheduler, device, *compiled.scene, {.plugin_name = "path"}, W, H, ref_spp, 6u, ref_px)) return 13;
     c::IntegratorConfig primal_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 2u};
     c::IntegratorConfig l2_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 0u, .gdpt_reconstruct_iters = 120u};
-    if (!render_with(device, *compiled.scene, primal_cfg, W, H, test_spp, 6u, primal_px)) return 14;
-    if (!render_with(device, *compiled.scene, l2_cfg, W, H, test_spp, 6u, l2_px)) return 15;
+    if (!render_with(kTestScheduler, device, *compiled.scene, primal_cfg, W, H, test_spp, 6u, primal_px)) return 14;
+    if (!render_with(kTestScheduler, device, *compiled.scene, l2_cfg, W, H, test_spp, 6u, l2_px)) return 15;
 
     const double ref_l = lum(mean_rgb(ref_px));
     const double ref_low = lum(mean_rgb_region(ref_px, W, H, H / 3u, H, 0u, W));
@@ -815,8 +624,8 @@ int main(int argc, char **argv) {
     }
     c::IntegratorConfig l2_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 0u, .gdpt_reconstruct_iters = 80u};
     std::vector<float> single_px, multi_px;
-    if (!render_with(device, *compiled.scene, l2_cfg, 16u, 16u, 16u, 4u, single_px, 0u)) return 18;
-    if (!render_with(device, *compiled.scene, l2_cfg, 16u, 16u, 16u, 4u, multi_px, 4u)) return 19;
+    if (!render_with(kTestScheduler, device, *compiled.scene, l2_cfg, 16u, 16u, 16u, 4u, single_px, 0u)) return 18;
+    if (!render_with(kTestScheduler, device, *compiled.scene, l2_cfg, 16u, 16u, 16u, 4u, multi_px, 4u)) return 19;
 
     float max_diff = 0.0f;
     for (std::size_t i = 0u; i < single_px.size(); ++i) {
@@ -857,11 +666,11 @@ int main(int argc, char **argv) {
     }
 
     std::vector<float> ref_px, primal_px, l2_px;
-    if (!render_with(device, *compiled.scene, {.plugin_name = "path"}, W, H, ref_spp, 7u, ref_px)) return 27;
+    if (!render_with(kTestScheduler, device, *compiled.scene, {.plugin_name = "path"}, W, H, ref_spp, 7u, ref_px)) return 27;
     c::IntegratorConfig primal_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 2u};
     c::IntegratorConfig l2_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 0u, .gdpt_reconstruct_iters = 120u};
-    if (!render_with(device, *compiled.scene, primal_cfg, W, H, test_spp, 7u, primal_px)) return 28;
-    if (!render_with(device, *compiled.scene, l2_cfg, W, H, test_spp, 7u, l2_px)) return 29;
+    if (!render_with(kTestScheduler, device, *compiled.scene, primal_cfg, W, H, test_spp, 7u, primal_px)) return 28;
+    if (!render_with(kTestScheduler, device, *compiled.scene, l2_cfg, W, H, test_spp, 7u, l2_px)) return 29;
 
     const double ref_l = lum(mean_rgb(ref_px));
     const double l2_l = lum(mean_rgb(l2_px));
@@ -898,7 +707,7 @@ int main(int argc, char **argv) {
     const std::uint32_t gid = 30u;
     scene.geometries.emplace(
         c::GeometryId{gid},
-        make_uv_sphere({0.0f, 0.50f, -0.1f}, 0.45f, 18u, 28u, c::MaterialId{11u}));
+        make_smooth_sphere({0.0f, 0.50f, -0.1f}, 0.45f, 18u, 28u, c::MaterialId{11u}));
     scene.instances.emplace(
         c::InstanceId{gid},
         c::InstanceDesc{.geometry = c::GeometryId{gid},
@@ -914,11 +723,11 @@ int main(int argc, char **argv) {
     }
 
     std::vector<float> ref_px, primal_px, l2_px;
-    if (!render_with(device, *compiled.scene, {.plugin_name = "path"}, W, H, ref_spp, 6u, ref_px)) return 33;
+    if (!render_with(kTestScheduler, device, *compiled.scene, {.plugin_name = "path"}, W, H, ref_spp, 6u, ref_px)) return 33;
     c::IntegratorConfig primal_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 2u};
     c::IntegratorConfig l2_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 0u, .gdpt_reconstruct_iters = 120u};
-    if (!render_with(device, *compiled.scene, primal_cfg, W, H, test_spp, 6u, primal_px)) return 34;
-    if (!render_with(device, *compiled.scene, l2_cfg, W, H, test_spp, 6u, l2_px)) return 35;
+    if (!render_with(kTestScheduler, device, *compiled.scene, primal_cfg, W, H, test_spp, 6u, primal_px)) return 34;
+    if (!render_with(kTestScheduler, device, *compiled.scene, l2_cfg, W, H, test_spp, 6u, l2_px)) return 35;
 
     const double ref_l = lum(mean_rgb(ref_px));
     const double l2_l = lum(mean_rgb(l2_px));
@@ -993,11 +802,11 @@ int main(int argc, char **argv) {
     }
 
     std::vector<float> ref_px, primal_px, l2_px;
-    if (!render_with(device, *compiled.scene, {.plugin_name = "path"}, W, H, ref_spp, 5u, ref_px)) return 40;
+    if (!render_with(kTestScheduler, device, *compiled.scene, {.plugin_name = "path"}, W, H, ref_spp, 5u, ref_px)) return 40;
     c::IntegratorConfig primal_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 2u};
     c::IntegratorConfig l2_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 0u, .gdpt_reconstruct_iters = 120u};
-    if (!render_with(device, *compiled.scene, primal_cfg, W, H, test_spp, 5u, primal_px)) return 41;
-    if (!render_with(device, *compiled.scene, l2_cfg, W, H, test_spp, 5u, l2_px)) return 42;
+    if (!render_with(kTestScheduler, device, *compiled.scene, primal_cfg, W, H, test_spp, 5u, primal_px)) return 41;
+    if (!render_with(kTestScheduler, device, *compiled.scene, l2_cfg, W, H, test_spp, 5u, l2_px)) return 42;
 
     const double ref_l = lum(mean_rgb(ref_px));
     const double l2_l = lum(mean_rgb(l2_px));
