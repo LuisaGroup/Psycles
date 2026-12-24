@@ -80,6 +80,7 @@ cmake -S . -B build -G Ninja
 | `PSYCLES_ENABLE_LUISA_METAL` | `ON` on Apple | Build Apple Metal backend |
 | `PSYCLES_ENABLE_LUISA_METAL4` | `OFF` | Build Apple Metal 4 AIR backend |
 | `PSYCLES_ENABLE_USD` | `ON` | Build USD/Hydra frontend (`psycles_frontend_usd`, plus `HdPsyclesRenderDelegate` when OpenUSD `pxr` is found) |
+| `PSYCLES_ENABLE_BLENDER_IMPORT` | ON with Luisa or a host yyjson package | Build the Blender JSON scene importer and allow the Blender scene CLI and extension bridge |
 | `PSYCLES_BUILD_BLENDER_PLUGIN` | `ON` | Build `psycles_blender` C ABI v2 shared library for the Blender extension |
 | `PSYCLES_BUILD_TESTS` | `ON` | Build C++ test targets and register CTest gates |
 | `PSYCLES_BUILD_EXAMPLES` | `ON` | Build `psycles_luisa_render_demo`, `psycles_render_blender_scene`, `psycles_probe_nishita`, `psycles_render_core_minimal` |
@@ -91,8 +92,18 @@ CMake enforces strict backend postconditions: if an enabled `PSYCLES_ENABLE_LUIS
 ### Common Configure Presets
 
 ```bash
-# Dependency-free contract & SVM compiler core build only
-cmake -S . -B build-core -G Ninja -DPSYCLES_ENABLE_LUISA=OFF
+# Host scene and compiler without a rendering backend or DCC
+cmake -S . -B build-core -G Ninja -DPSYCLES_ENABLE_LUISA=OFF \
+  -DPSYCLES_ENABLE_USD=OFF -DPSYCLES_ENABLE_BLENDER_IMPORT=OFF \
+  -DPSYCLES_BUILD_BLENDER_PLUGIN=OFF -DPSYCLES_ENABLE_OPENIMAGEIO=OFF -DPSYCLES_ENABLE_OCIO=OFF
+cmake --build build-core --target psycles_scene_link_tests psycles_cycles_svm_compiler_color_tests
+ctest --test-dir build-core -R 'psycles[._](scene_link|cycles_svm_compiler_color|host_layers|link_graph)$'
+
+# Headless engine and C API with the usual Luisa backend options
+cmake -S . -B build-headless -G Ninja -DBUILD_SHARED_LIBS=ON -DPSYCLES_ENABLE_USD=OFF \
+  -DPSYCLES_BUILD_BLENDER_PLUGIN=OFF -DPSYCLES_ENABLE_BLENDER_IMPORT=OFF
+cmake --build build-headless --target psycles_capi psycles_runtime_link_tests
+ctest --test-dir build-headless -R 'psycles[._](capi_exports|runtime_link|host_layers|link_graph)$'
 
 # Workstation GPU + CPU SIMD build
 cmake -S . -B build -G Ninja -DPSYCLES_ENABLE_LUISA_SIMD=ON
@@ -110,8 +121,11 @@ cmake -S . -B build -G Ninja \
 
 ## Build Targets & Module Layout
 
-- `psycles_contract` (`Psycles::contract`) & `psycles_compiler`: immutable scene/graph/render contracts (`src/contract/`), core node schema, direct material builder, and Cycles SVM IR/bytecode compiler (`src/compiler/`), LightTree/Sobol/PMJ/pixel-filter sampling (`src/sampling/`), pass I/O & OpenEXR writer (`src/io/`), and Nishita/Hosek sky tables (`third_party/`).
-- `psycles_frontend_blender` (`Psycles::frontend_blender`) & `psycles_core` (`Psycles::core`): Blender scene adapter (`src/adapter/`) paired with `Psycles::contract`.
+The full host test suite exercises SMS scene import and needs a yyjson CMake package. Set `yyjson_DIR` to its config directory when building without Luisa. The scene and compiler checks above work without it. With CMake 3.26, create an empty `.cmake/api/v1/query/codemodel-v2` file inside the build directory before configure to enable the link graph check. Newer versions request the model automatically.
+
+- `Psycles::scene` provides the scene database and shader graph contracts. `Psycles::compiler` adds shader translation, IR, bytecode and color IO. Neither target requires a renderer or DCC.
+- `Psycles::contract` preserves the combined archive for existing clients, including sampling and IO. `Psycles::core` adds normalized Cycles graph adaptation through `Psycles::cycles_graph`.
+- With Blender import enabled, `Psycles::frontend_blender` contains both graph adaptation and Blender JSON import. The compatibility aliases `Psycles::core` and `Psycles::luisa_runtime` retain graph adaptation when import is off.
 - `psycles_frontend_usd` (`Psycles::frontend_usd`): Blender-free `.usda` loader/delta session (`UsdSceneSession`, `UsdStageSpace`) and optional OpenUSD/Hydra delegate (`src/frontend_usd/hydra/hd_psycles_render_delegate.cpp` when `pxr` is available).
 - `psycles_engine` / `psycles_luisa` / `psycles_luisa_runtime`: native Cycles SVM device handlers (`src/luisa/cycles_svm*.cpp`, including `NODE_OSL_SCRIPT` when `PSYCLES_WITH_LUISA_OSL=1`), `DirectJitTranslator` (`src/luisa/cycles_svm_translator.cpp`), host-polymorphic `Spectrum` / `Sampler` / `Integrator` / `Caustics` plugins, path-kernel stages (`src/luisa/path_kernel_*.cpp`), and backend session/scene runtime (`src/luisa/path_tracer_*.cpp`).
 - `psycles_capi` (`Psycles::capi`) & `python/psycles_core.py`: Blender-free C API shared library (`include/psycles/capi/psycles_capi.h`, `PSYCLES_CORE_CAPI_VERSION == 1`) with synchronous/asynchronous viewport sessions (`PsyclesCoreEngine`, `PsyclesCoreSceneBuilder`, `PsyclesCoreSession`, `PsyclesCoreViewportTask`) and Python `ctypes` bindings (`DirectMaterialBuilder`).

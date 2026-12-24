@@ -31,7 +31,7 @@ Do not introduce a device vtable or require a dynamic plugin loader.
 ## Actual execution paths
 
 Cycles path uses path_kernel_pipeline and its cut policy. Direct lighting and
-debug preview use maybe_suspend. None of these seven CustomIntegratorRunner
+debug preview share the primary closest-hit recorder and its cut policy. None of these seven CustomIntegratorRunner
 implementations enters that common coroutine path.
 
 | Runner | Local traversal today | Algorithm-owned work |
@@ -78,22 +78,88 @@ multiple seeds for estimator changes. Record cold/warm JIT, first pixel, peak
 memory, reloads, stage counts and timings on Moana, ALab, PBRT and Cycles.
 Keep ABI/export and host CTest gates separate from device acceptance.
 
-## Working on this branch
+## Implemented boundaries
 
-* Add host sources to the relevant object target in cmake/PsyclesHost.cmake.
-  IO owns optional codec dependencies. Keep their link dependencies on the
-  compatibility archive too. Run the psycles_host_layers CTest for direct include
-  rules and the psycles_wavefront_step test for queue ownership.
-* Add render plugins to PSYCLES_ENGINE_INTEGRATOR_SOURCES,
-  PSYCLES_ENGINE_SPECTRUM_SOURCES or PSYCLES_ENGINE_SAMPLER_SOURCES in
-  cmake/PsyclesLuisaSources.cmake. Declare the factory and add its instance in
-  the matching category registry. Shared bidirectional code belongs in transport.
-* For an immediate stream use begin_wavefront_step with a zero-based iteration.
-  Fused or batched recording uses wavefront_step and records the clear itself.
-  The returned queue references must stay alive through recording.
-* The NRC comparison runner owns one NrcPass. Initialize once with the device
-  and light bounds. Prepare storage before writing training chains, finalize
-  targets, run optimizer steps, then trace render records and evaluate into film.
-  All operations share one stream. Only this runner currently supplies the
-  required records. General path hooks and admission against the global memory
-  budget remain migration gates.
+`Psycles::scene` and `Psycles::compiler` are independently linkable host
+archives. `Psycles::contract` retains the original aggregate. Use
+`Psycles::cycles_graph` to adapt a normalized graph. The optional Blender JSON
+frontend supplies the same symbols when enabled. No engine dependency flows
+through the scene or compiler targets. The two configurations in
+[BUILD.md](../BUILD.md#common-configure-presets) exercise the real link lines.
+
+| Owner | Implementation and build boundary |
+|---|---|
+| Host contracts, sampling, IO, compiler | `cmake/PsyclesHost.cmake` owns objects and compatibility archive |
+| Device SVM | `psycles_device_svm_objects` owns the Cycles op implementations and JIT translator |
+| Volume and light sampling | `psycles_volume_objects` and `psycles_light_objects` feed the DSL archive |
+| Sensor | `psycles_sensor_objects` owns the bidirectional projective camera and reverse PDF |
+| Spectrum, sampler, integrator | Separate object targets supply factories in the engine |
+| Shared traversal | `psycles_transport_objects` owns bidirectional transport. The scheduler owns host recording and bounded batches |
+| Scene and residency | `scene/` owns upload, instances, acceleration and delta application. `residency/` owns attribute budgets. Other VT and OOC implementations remain at backend root |
+| Film and passes | `film/` owns pass routing. `passes/nrc/` owns the neural model, training records, inference and delayed resolve |
+
+All backend directories in this table are under `src/luisa`. See
+`cmake/PsyclesRenderTargets.cmake` for the target graph. Category objects
+enter the same final libraries as before. The File API test checks transitive
+target dependencies and the generated library arguments. The include test
+also guards private cross-category includes. These checks cover extracted
+layers. Existing private root headers remain a source of coupling.
+
+## Adding and testing a component
+
+1. Put host sources in the matching object target, and render sources in the
+   matching list in `cmake/PsyclesLuisaSources.cmake`. The DSL archive owns
+   device op implementations. The engine consumes it and records the renderer.
+2. For integrator, sampler and spectrum plugins, implement the host instance,
+   add its factory in the corresponding registry and keep existing names and
+   defaults. Resolve capabilities before recording. Exercise the registration
+   through a scene or CLI. Ensure the disabled path records no extra operations.
+3. Add an isolated backend fixture with `psycles_add_luisa_backend_test`.
+   Include a scalar reference and a staged case where supported. Run
+   `psycles_host_layers`, `psycles.link_graph` and `psycles.capi_exports`.
+4. Keep `sample_camera_dimensions` as the owner of filter, lens and time
+   dimensions. The projective bidirectional sensor has no pupil model.
+   Perspective supports projection in both directions. Orthographic currently
+   generates rays only. A future optical instance must declare reverse support,
+   consume the wavelength selected by the spectrum instance and return sensor
+   weights and rejection consistently. Do not silently substitute perspective
+   for an exact lens or polynomial fit.
+
+## Recording transport
+
+`SampleWaves` keeps the original plane order and caps BDPT at 131072 lanes
+and GDPT at 32768 base lanes. GDPT expands each base path into four shifts.
+MMLT, PSSMLT and GDPT use `ImmediateWavefront::walk`. Each walk restarts on A.
+The scheduler traces before clearing the output counter. PSSMLT and MMLT
+use `shadows` for a single destination. BDPT keeps paired command lists and
+two splat targets. ReSTIR keeps fused tracing. These are host dispatch loops.
+The reusable primary closest-hit recorder emits a real Coro cut for direct
+lighting and debug preview when staged recording is selected.
+
+The next subpath migration must carry camera or light origin and direction,
+logical sample and dimension, medium, wavelengths, path throughput, directional
+PDFs, vertex destination and pending shadow destination through a continuation.
+Trace, shade and shadow completion are scheduler boundaries. Keep MLT selection,
+reconstruction, spatial reuse and optimization outside individual ray programs.
+A queue drain must precede phase changes. Until replay support exists, do not
+evict pages on behalf of a custom runner based only on estimated free memory.
+
+## NRC session and tests
+
+Construct `NrcPass` once per device, grid and precision. Create a fresh pass
+when these change. `plan` and `prepare` use the same buffer list for retained
+bytes and peak replacement storage. This reports the allocation requirement.
+Global residency admission is still pending. The optimizer updates MLP and hash
+EMA on one stream before publishing a step. `NrcInference` binds the same
+query and film layout for portable FP32 and native cooperative-vector FP16.
+The standalone runner is the current production caller.
+
+At an eligible non-delta hit, first record analytic emission. A cache query
+replaces local NEE and scattering. Resolve the prefix plus the predicted
+suffix weighted by throughput and reflectance and commit the sample once.
+A delta hit continues. Local film indices and full-raster RNG keys are distinct.
+The synthetic frozen test exercises event routing, packed records, padding and
+delayed resolve in serial and Coro producers with a fixed network. The online
+NRC test checks convergence and persistence separately. Neither proves a
+general Cycles pass. Binding it to other estimators still requires a compatible
+pre-NEE hook, delayed completion and replay-safe training and film writes.
