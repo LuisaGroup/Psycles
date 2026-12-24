@@ -23,6 +23,7 @@ _SEMANTIC_SOURCES = (
     f"{_ADDON}/__init__.py",
     f"{_ADDON}/_export/__init__.py",
     f"{_ADDON}/_export/build_identity.py",
+    f"{_ADDON}/_export/geometry.py",
     f"{_ADDON}/_export/hashing.py",
     f"{_ADDON}/_export/manifest.py",
     f"{_ADDON}/_export/objects.py",

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import array
+import io
 import json
 import pathlib
 import runpy
@@ -11,6 +13,7 @@ import sys
 import tempfile
 
 import bpy
+import numpy as np
 
 
 def _clear_scene() -> None:
@@ -30,6 +33,42 @@ def _read_section(
     with path.open("rb") as stream:
         stream.seek(int(section["offset"]))
         return stream.read(int(section["bytes"]))
+
+
+def _check_geometry_sections() -> None:
+    from psycles._export.geometry import write_array, write_ndarray
+
+    # Native arrays and non-contiguous, explicitly big-endian NumPy inputs
+    # must both use the little-endian scene layout without modifying callers.
+    native = array.array("f", [1.5, -2.5])
+    swapped = np.array([[1, 2, 3], [4, 5, 6]], dtype=">u4")[:, ::2]
+    stream = io.BytesIO()
+    stream.write(b"geo")
+    sections = [
+        write_array(stream, native),
+        write_array(stream, swapped),
+        write_ndarray(stream, np.empty((0, 3), dtype=np.float32)),
+    ]
+    if sections != [
+        {"offset": 3, "bytes": 8},
+        {"offset": 11, "bytes": 16},
+        {"offset": 27, "bytes": 0},
+    ] or stream.getvalue() != b"geo" + struct.pack("<ffIIII", 1.5, -2.5, 1, 3, 4, 6):
+        raise AssertionError("geometry section offsets or little-endian bytes changed")
+    if native.tolist() != [1.5, -2.5] or swapped.tolist() != [[1, 3], [4, 6]]:
+        raise AssertionError("geometry serialization modified the source arrays")
+
+    class ShortWrite(io.BytesIO):
+        def write(self, payload):
+            return super().write(payload[:-1])
+
+    try:
+        write_array(ShortWrite(), swapped)
+    except OSError as error:
+        if "short geometry write" not in str(error):
+            raise
+    else:
+        raise AssertionError("geometry writer accepted an incomplete section")
 
 
 def _main() -> None:
@@ -215,6 +254,7 @@ def _main() -> None:
         finally:
             sys.argv = old_argv
 
+        _check_geometry_sections()
         scene = json.loads(
             (output / "scene.json").read_text(encoding="utf-8")
         )

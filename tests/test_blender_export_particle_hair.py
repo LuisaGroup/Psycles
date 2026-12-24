@@ -325,9 +325,9 @@ def _main() -> None:
     exporter_module = runpy.run_path(
         str(exporter), run_name="psycles_particle_hair_exporter_test"
     )
-    original_positions = exporter_module[
-        "_cycles_particle_hair_positions"
-    ]
+    from psycles._export import geometry
+
+    original_positions = geometry._cycles_particle_hair_positions
     captured_expected: list[tuple[list[Any], float]] = []
 
     def capture_positions(
@@ -350,9 +350,6 @@ def _main() -> None:
             )
         return positions
 
-    exporter_module["_particle_hair_geometry"].__globals__[
-        "_cycles_particle_hair_positions"
-    ] = capture_positions
     with tempfile.TemporaryDirectory(
         prefix="psycles-blender-particle-hair-"
     ) as temporary:
@@ -360,8 +357,10 @@ def _main() -> None:
         old_argv = sys.argv
         try:
             sys.argv = [str(exporter), "--", str(output)]
+            geometry._cycles_particle_hair_positions = capture_positions
             exporter_module["_main"]()
         finally:
+            geometry._cycles_particle_hair_positions = original_positions
             sys.argv = old_argv
 
         if len(captured_expected) != 1:

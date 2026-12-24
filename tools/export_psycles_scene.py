@@ -17,7 +17,6 @@ Cycles remain the semantic source; node evaluation is lowered to Luisa DSL.
 
 from __future__ import annotations
 
-import array
 import json
 import pathlib
 import struct
@@ -50,14 +49,15 @@ from psycles._export.objects import (  # noqa: E402
     shadow_catcher as _cycles_shadow_catcher,
     uses_light_linking as _cycles_object_uses_light_linking,
 )
+from psycles._export.geometry import (  # noqa: E402
+    extract_particle_hair_geometry,
+    object_has_particle_hair,
+    uses_adaptive_subdivision,
+    write_array,
+    write_ndarray,
+)
 from psycles._export.particle_hair import (  # noqa: E402
-    cycles_particle_hair_color as _cycles_particle_hair_color,
-    cycles_particle_hair_color_value as _cycles_particle_hair_color_value,
-    cycles_particle_hair_positions as _cycles_particle_hair_positions,
-    cycles_particle_hair_uv as _cycles_particle_hair_uv,
-    cycles_shape_radius as _cycles_shape_radius,
     material_named_color_attributes as _material_named_color_attributes,
-    particle_hair_systems as _particle_hair_systems,
 )
 from psycles._export.shader_nodes import (  # noqa: E402
     CYCLES_BACKGROUND_SHADER_INDEX,
@@ -74,48 +74,8 @@ import exporter_identity  # noqa: E402
 _EXPORTER_IDENTITY = exporter_identity.current(pathlib.Path(__file__))
 
 
-def _cycles_uint_to_float(value: int) -> float:
-    return float(hashing.u32(value)) / float(hashing.UINT32_MASK)
-
-
 def _column_major(matrix: Any) -> list[float]:
     return [float(matrix[row][column]) for column in range(4) for row in range(4)]
-
-
-def _write_array(stream: Any, values: Any) -> dict[str, int]:
-    if isinstance(values, np.ndarray):
-        return _write_ndarray(stream, values)
-    if sys.byteorder != "little":
-        values.byteswap()
-    offset = stream.tell()
-    # Do not mix ``array.tofile`` with writes to Python's buffered stream.
-    # Some Blender/Python builds let ``tofile`` bypass the buffered writer;
-    # the logical file position then advances while the last physical write
-    # is absent when the section table is validated.  A byte memoryview keeps
-    # every write on the same stream path without copying large meshes.
-    payload = memoryview(values).cast("B")
-    written = stream.write(payload)
-    if written != len(payload):
-        raise OSError(
-            f"short geometry write: expected {len(payload)} bytes, "
-            f"wrote {written}"
-        )
-    return {"offset": offset, "bytes": written}
-
-
-def _write_ndarray(stream: Any, values: np.ndarray[Any, Any]) -> dict[str, int]:
-    contiguous = np.ascontiguousarray(values)
-    if sys.byteorder != "little" and contiguous.dtype.itemsize > 1:
-        contiguous = contiguous.byteswap()
-    offset = stream.tell()
-    payload = memoryview(contiguous).cast("B")
-    written = stream.write(payload)
-    if written != len(payload):
-        raise OSError(
-            f"short geometry write: expected {len(payload)} bytes, "
-            f"wrote {written}"
-        )
-    return {"offset": offset, "bytes": written}
 
 
 def _geometry_cache_key(
@@ -149,27 +109,13 @@ def _geometry_cache_key(
             "inst_mesh",
             mesh_data.as_pointer(),
             material_slots,
-            _cycles_uses_adaptive_subdivision(original),
+            uses_adaptive_subdivision(original),
         )
     return (
         "object",
         original.as_pointer(),
         evaluated_obj.data.as_pointer() if evaluated_obj.data is not None else 0,
         material_slots,
-    )
-
-
-def _cycles_uses_adaptive_subdivision(obj: Any) -> bool:
-    """Match Cycles' render-time object_subdivision_type gate."""
-
-    modifiers = list(obj.modifiers)
-    if not modifiers:
-        return False
-    modifier = modifiers[-1]
-    return bool(
-        modifier.type == "SUBSURF"
-        and modifier.show_render
-        and getattr(modifier, "use_adaptive_subdivision", False)
     )
 
 
@@ -218,9 +164,9 @@ def _geometry(
             p_edges = np.empty(e_count * 2, dtype=np.uint32)
             mesh.edges.foreach_get("vertices", p_edges)
             pointiness_source = {
-                "point_normals": _write_ndarray(stream, p_normals),
+                "point_normals": write_ndarray(stream, p_normals),
                 "edge_count": e_count,
-                "edges": _write_ndarray(stream, p_edges),
+                "edges": write_ndarray(stream, p_edges),
             }
 
         tri_loops = np.empty(c_count, dtype=np.int32)
@@ -393,7 +339,7 @@ def _geometry(
             required_geometry_attributes,
             excluded_generic,
             rec709_to_rgb,
-            _write_array,
+            write_array,
             stream,
         )
         edge_count = len(mesh.edges)
@@ -402,24 +348,24 @@ def _geometry(
         return {
             "name": evaluated_obj.name,
             "uses_adaptive_subdivision": (
-                _cycles_uses_adaptive_subdivision(original)
+                uses_adaptive_subdivision(original)
             ),
             "point_count": v_count,
             "corner_count": c_count,
             "triangle_count": tri_count,
-            "positions": _write_ndarray(stream, positions),
+            "positions": write_ndarray(stream, positions),
             "normal_domain": normal_domain,
-            "normals": _write_ndarray(stream, normals),
+            "normals": write_ndarray(stream, normals),
             "uv_domain": "CORNER",
             "default_uv_available": default_uv_name in uv_layer_values,
-            "uv": _write_ndarray(stream, uvs),
+            "uv": write_ndarray(stream, uvs),
             "uv_tangent_domain": "CORNER",
             "uv_tangents": None,
             "uv_layers": [
                 {
                     "name": name,
                     "domain": "CORNER",
-                    "values": _write_ndarray(
+                    "values": write_ndarray(
                         stream, uv_layer_values[name]
                     ),
                     "tangents": None,
@@ -427,7 +373,7 @@ def _geometry(
                 for name in uv_layer_values
             ],
             "generated_domain": "POINT",
-            "generated": _write_ndarray(stream, generated),
+            "generated": write_ndarray(stream, generated),
             # Cycles' ATTR_STD_GENERATED_TRANSFORM. Volume shading points
             # use this object-space affine transform directly because there
             # is no surface primitive whose Generated values can be
@@ -441,11 +387,11 @@ def _geometry(
                     "name": attribute.name,
                     "domain": attribute.domain,
                     "data_type": attribute.data_type,
-                    "values": _write_ndarray(
+                    "values": write_ndarray(
                         stream, color_values[attribute.name]
                     ),
                     "byte_values": (
-                        _write_ndarray(
+                        write_ndarray(
                             stream,
                             byte_color_values[attribute.name],
                         )
@@ -457,13 +403,13 @@ def _geometry(
             ],
             "generic_attributes": generic_attributes,
             "pointiness_source": pointiness_source,
-            "indices": _write_ndarray(stream, indices),
-            "triangle_material_slots": _write_ndarray(stream, materials),
-            "triangle_smooth": _write_ndarray(stream, smooth),
+            "indices": write_ndarray(stream, indices),
+            "triangle_material_slots": write_ndarray(stream, materials),
+            "triangle_smooth": write_ndarray(stream, smooth),
             "triangle_random_per_island": None,
             "island_edges": {
                 "edge_count": edge_count,
-                "edges": _write_ndarray(stream, edge_vertices),
+                "edges": write_ndarray(stream, edge_vertices),
             },
             "material_slots": [
                 material_name(mat)
@@ -472,249 +418,6 @@ def _geometry(
         }
     finally:
         evaluated_obj.to_mesh_clear()
-
-
-def _object_has_particle_hair(obj: Any, depsgraph: Any) -> bool:
-    if obj.type != "MESH":
-        return False
-    return bool(_particle_hair_systems(obj.evaluated_get(depsgraph)))
-
-
-def _particle_hair_geometry(
-    obj: Any,
-    depsgraph: Any,
-    stream: Any,
-    shape: str,
-    subdivisions: int,
-    material_name: manifest.MaterialNames,
-) -> dict[str, Any] | None:
-    """Extract Cycles legacy particle hair without tessellating or baking it."""
-
-    evaluated = obj.evaluated_get(depsgraph)
-    systems = _particle_hair_systems(evaluated)
-    if not systems:
-        return None
-
-    requested_color_attributes = set().union(
-        *(
-            _material_named_color_attributes(slot.material)
-            for slot in obj.material_slots
-        )
-    )
-    emitter_mesh = evaluated.to_mesh(
-        preserve_all_data_layers=True,
-        depsgraph=depsgraph,
-    )
-    try:
-        uv_layer_names = [layer.name for layer in emitter_mesh.uv_layers]
-        # Cycles numbers color attributes in the complete filtered
-        # CORNER/BYTE_COLOR image, then exports only shader-demanded names.
-        # Preserve the original indices passed to mcol_on_emitter even when
-        # unrelated layers are omitted from the bundle.
-        eligible_color_attributes = [
-            attribute.name
-            for attribute in emitter_mesh.attributes
-            if attribute.data_type == "BYTE_COLOR"
-            and attribute.domain == "CORNER"
-        ]
-        color_attributes = [
-            (name, index)
-            for index, name in enumerate(eligible_color_attributes)
-            if name in requested_color_attributes
-        ]
-        default_uv_layer = (
-            emitter_mesh.uv_layers.active_render.name
-            if emitter_mesh.uv_layers.active_render is not None
-            else None
-        )
-    finally:
-        evaluated.to_mesh_clear()
-
-    object_to_world = np.asarray(evaluated.matrix_world, dtype=np.float32)
-    world_to_object = np.linalg.inv(object_to_world).astype(
-        np.float32, copy=False
-    )
-    keys = array.array("f")
-    curve_first_key = array.array("I")
-    curve_material_slots = array.array("I")
-    intercepts = array.array("f")
-    lengths = array.array("f")
-    randoms = array.array("f")
-    curve_uv_layers = {
-        name: array.array("f") for name in uv_layer_names
-    }
-    curve_color_attributes = {
-        name: array.array("f") for name, _ in color_attributes
-    }
-    segment_count = 0
-    curve_index = 0
-    material_slot_count = max(len(obj.material_slots), 1)
-
-    for modifier, particle_system, settings in systems:
-        parent_count = len(particle_system.particles)
-        child_count = len(particle_system.child_particles)
-        first_particle = (
-            parent_count
-            if settings.child_type != "NONE" and child_count != 0
-            else 0
-        )
-        particle_end = parent_count + child_count
-        key_count = (1 << int(settings.render_step)) + 1
-        if settings.kink == "SPIRAL":
-            key_count += int(settings.kink_extra_steps)
-        if particle_end <= first_particle or key_count < 2:
-            continue
-
-        base_radius = np.float32(
-            np.float32(settings.radius_scale) * np.float32(0.5)
-        )
-        root_radius = np.float32(
-            base_radius * np.float32(settings.root_radius)
-        )
-        tip_radius = np.float32(
-            base_radius * np.float32(settings.tip_radius)
-        )
-        radius_shape = np.float32(settings.shape)
-        close_tip = bool(settings.use_close_tip)
-        material_slot = min(
-            max(int(settings.material) - 1, 0),
-            material_slot_count - 1,
-        )
-
-        for particle_no in range(first_particle, particle_end):
-            curve_first_key.append(len(keys) // 4)
-            for uv_no, name in enumerate(uv_layer_names):
-                uv = _cycles_particle_hair_uv(
-                    modifier,
-                    particle_system,
-                    particle_no,
-                    uv_no,
-                )
-                curve_uv_layers[name].extend(
-                    (float(uv[0]), float(uv[1]))
-                )
-            for name, color_no in color_attributes:
-                color = _cycles_particle_hair_color(
-                    modifier,
-                    particle_system,
-                    particle_no,
-                    color_no,
-                )
-                curve_color_attributes[name].extend(
-                    _cycles_particle_hair_color_value(color)
-                )
-            world_positions = _cycles_particle_hair_positions(
-                particle_system,
-                evaluated,
-                particle_no,
-                key_count,
-            )
-            positions: list[np.ndarray[Any, np.dtype[np.float32]]] = []
-            curve_times: list[np.float32] = []
-            curve_length = np.float32(0.0)
-            previous: np.ndarray[Any, np.dtype[np.float32]] | None = None
-            for coordinate in world_positions:
-                world = np.asarray(
-                    (
-                        float(coordinate[0]),
-                        float(coordinate[1]),
-                        float(coordinate[2]),
-                        1.0,
-                    ),
-                    dtype=np.float32,
-                )
-                local = np.asarray(
-                    (world_to_object @ world)[:3],
-                    dtype=np.float32,
-                )
-                if previous is not None:
-                    delta = np.asarray(local - previous, dtype=np.float32)
-                    squared_length = np.float32(np.dot(delta, delta))
-                    curve_length = np.float32(
-                        curve_length
-                        + np.float32(np.sqrt(squared_length))
-                    )
-                positions.append(local)
-                curve_times.append(curve_length)
-                previous = local
-
-            for key, (position, curve_time) in enumerate(
-                zip(positions, curve_times, strict=True)
-            ):
-                intercept = np.float32(
-                    np.float32(curve_time / curve_length)
-                    if curve_length > np.float32(0.0)
-                    else np.float32(0.0)
-                )
-                radius = _cycles_shape_radius(
-                    radius_shape,
-                    root_radius,
-                    tip_radius,
-                    intercept,
-                )
-                if close_tip and key + 1 == key_count:
-                    radius = np.float32(0.0)
-                keys.extend(
-                    (
-                        float(position[0]),
-                        float(position[1]),
-                        float(position[2]),
-                        float(radius),
-                    )
-                )
-                intercepts.append(float(intercept))
-
-            curve_material_slots.append(material_slot)
-            lengths.append(float(curve_length))
-            randoms.append(
-                _cycles_uint_to_float(
-                    hashing.hash_uint2(curve_index, 0)
-                )
-            )
-            segment_count += key_count - 1
-            curve_index += 1
-
-    if curve_index == 0:
-        return None
-    return {
-        "name": f"{obj.name}.particle_hair",
-        "shape": {
-            "RIBBONS": "RIBBON",
-            "THICK": "THICK",
-            "THICK_LINEAR": "THICK_LINEAR",
-        }[shape],
-        "subdivisions": int(subdivisions),
-        "key_count": len(keys) // 4,
-        "curve_count": curve_index,
-        "segment_count": segment_count,
-        "keys": _write_array(stream, keys),
-        "curve_first_key": _write_array(stream, curve_first_key),
-        "curve_material_slots": _write_array(
-            stream, curve_material_slots
-        ),
-        "default_uv_layer": default_uv_layer,
-        "uv_layers": [
-            {
-                "name": name,
-                "values": _write_array(stream, values),
-            }
-            for name, values in curve_uv_layers.items()
-        ],
-        "color_attributes": [
-            {
-                "name": name,
-                "values": _write_array(stream, values),
-            }
-            for name, values in curve_color_attributes.items()
-        ],
-        "intercept": _write_array(stream, intercepts),
-        "length": _write_array(stream, lengths),
-        "random": _write_array(stream, randoms),
-        "material_slots": [
-            material_name(slot.material)
-            for slot in obj.material_slots
-        ],
-    }
 
 
 def _vec_hash_uint2_zero_to_float(count: int) -> np.ndarray[Any, Any]:
@@ -857,7 +560,7 @@ def _curves_object_geometry(
             uv_layers_data.append(
                 {
                     "name": attr.name,
-                    "values": _write_ndarray(stream, uv),
+                    "values": write_ndarray(stream, uv),
                 }
             )
         elif (
@@ -872,7 +575,7 @@ def _curves_object_geometry(
             color_attributes_data.append(
                 {
                     "name": attr.name,
-                    "values": _write_ndarray(stream, col),
+                    "values": write_ndarray(stream, col),
                 }
             )
 
@@ -897,17 +600,17 @@ def _curves_object_geometry(
         "key_count": int(point_count),
         "curve_count": int(curve_count),
         "segment_count": int(segment_count),
-        "keys": _write_ndarray(stream, keys),
-        "curve_first_key": _write_ndarray(stream, curve_first_key),
-        "curve_material_slots": _write_ndarray(
+        "keys": write_ndarray(stream, keys),
+        "curve_first_key": write_ndarray(stream, curve_first_key),
+        "curve_material_slots": write_ndarray(
             stream, curve_mat_slots.astype(np.uint32, copy=False)
         ),
         "default_uv_layer": default_uv_layer,
         "uv_layers": uv_layers_data,
         "color_attributes": color_attributes_data,
-        "intercept": _write_ndarray(stream, intercepts),
-        "length": _write_ndarray(stream, lengths),
-        "random": _write_ndarray(stream, randoms),
+        "intercept": write_ndarray(stream, intercepts),
+        "length": write_ndarray(stream, lengths),
+        "random": write_ndarray(stream, randoms),
         "material_slots": [
             material_name(slot.material)
             for slot in obj.material_slots
@@ -1206,7 +909,7 @@ def _export_scene(
             hair_object_index: int | None = None
             if (
                 bool(object_instance.show_particles)
-                and _object_has_particle_hair(original, depsgraph)
+                and object_has_particle_hair(original, depsgraph)
             ):
                 hair_object_index = cycles_object_index
                 cycles_object_index += 1
@@ -1376,13 +1079,13 @@ def _export_scene(
                     hair_key
                 )
                 if curve_geometry_index is None:
-                    curve_geometry = _particle_hair_geometry(
+                    curve_geometry = extract_particle_hair_geometry(
                         original,
                         depsgraph,
                         stream,
                         curve_shape,
                         curve_subdivisions,
-                        material_name,
+                        material_name=material_name,
                     )
                     if curve_geometry is not None:
                         curve_geometry["cycles_sync"] = {

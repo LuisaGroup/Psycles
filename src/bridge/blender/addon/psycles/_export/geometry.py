@@ -45,9 +45,9 @@ def column_major(matrix: Any) -> list[float]:
     return [float(matrix[row][column]) for column in range(4) for row in range(4)]
 
 
-def write_array(stream: Any, values: array.array[Any]) -> dict[str, int]:
-    if sys.byteorder != "little":
-        values.byteswap()
+def _write_section(stream: Any, values: Any) -> dict[str, int]:
+    # array.tofile can bypass a buffered stream in Blender. Write every
+    # section through that stream so its offsets match the physical bytes.
     offset = stream.tell()
     payload = memoryview(values).cast("B")
     written = stream.write(payload)
@@ -58,20 +58,18 @@ def write_array(stream: Any, values: array.array[Any]) -> dict[str, int]:
     return {"offset": offset, "bytes": written}
 
 
-def write_ndarray(stream: Any, arr: np.ndarray[Any, Any]) -> dict[str, int]:
-    contiguous = np.ascontiguousarray(arr)
-    if sys.byteorder != "little" and contiguous.dtype.itemsize > 1:
-        contiguous = contiguous.astype(
-            contiguous.dtype.newbyteorder("<"), copy=False
-        )
-    offset = stream.tell()
-    payload = memoryview(contiguous).cast("B")
-    written = stream.write(payload)
-    if written != len(payload):
-        raise OSError(
-            f"short geometry write: expected {len(payload)} bytes, wrote {written}"
-        )
-    return {"offset": offset, "bytes": written}
+def write_ndarray(stream: Any, values: np.ndarray[Any, Any]) -> dict[str, int]:
+    contiguous = np.ascontiguousarray(values, dtype=values.dtype.newbyteorder("<"))
+    return _write_section(stream, contiguous.reshape(-1))
+
+
+def write_array(stream: Any, values: array.array[Any] | np.ndarray[Any, Any]) -> dict[str, int]:
+    if isinstance(values, np.ndarray):
+        return write_ndarray(stream, values)
+    if sys.byteorder != "little" and values.itemsize > 1:
+        values = values[:]
+        values.byteswap()
+    return _write_section(stream, values)
 
 
 def _rebase_section(section: dict[str, int] | None, delta: int) -> None:
@@ -128,7 +126,7 @@ def geometry_cache_key(
     return ("object", obj.as_pointer())
 
 
-def _cycles_uses_adaptive_subdivision(
+def uses_adaptive_subdivision(
     obj: Any,
     is_viewport: bool = False,
 ) -> bool:
@@ -347,7 +345,7 @@ def _extract_mesh_geometry_to_local_stream(
 
         mesh_dict = {
             "name": obj.name,
-            "uses_adaptive_subdivision": _cycles_uses_adaptive_subdivision(
+            "uses_adaptive_subdivision": uses_adaptive_subdivision(
                 obj, is_viewport=is_viewport
             ),
             "point_count": n_verts,
@@ -420,7 +418,7 @@ def extract_mesh_geometry(
             if getattr(obj.data, "original", None)
             else obj.data.as_pointer()
         )
-        adaptive_subdiv = _cycles_uses_adaptive_subdivision(obj, is_viewport=is_viewport)
+        adaptive_subdiv = uses_adaptive_subdivision(obj, is_viewport=is_viewport)
         if not obj.is_modified(scene, settings_mode):
             cache_key: tuple[Any, ...] = (
                 "mesh",
@@ -524,6 +522,7 @@ def extract_particle_hair_geometry(
     material_name: MaterialNames,
     is_viewport: bool = False,
 ) -> dict[str, Any] | None:
+    """Extract Cycles legacy particle hair without tessellating or baking it."""
     evaluated = obj.evaluated_get(depsgraph)
     systems = _particle_hair_systems(evaluated, is_viewport=is_viewport)
     if not systems:
