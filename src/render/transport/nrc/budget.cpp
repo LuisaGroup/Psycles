@@ -1,8 +1,8 @@
 #include "budget.h"
 #include "buffers.h"
 
-#include <psycles/contract/render.h>
-#include <psycles/luisa/device_execution.h>
+#include <psycles/scene/render.h>
+#include <psycles/platform/device_execution.h>
 
 namespace psycles::luisa_backend::detail::nrc {
 

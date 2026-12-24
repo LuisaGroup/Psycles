@@ -2,7 +2,7 @@
 
 #include "../../shaders/context/volume.h"
 
-#include <psycles/luisa/volume_majorant_overlap.h>
+#include <psycles/render/volumes/volume_majorant_overlap.h>
 
 #include <memory>
 

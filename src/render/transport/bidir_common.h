@@ -4,7 +4,7 @@
 #include "../math/bidir_normalize.h"
 #include "../sensors/bidirectional.h"
 
-#include <psycles/luisa/cycles_transform.h>
+#include <psycles/render/math/transform.h>
 
 #include <cstdint>
 #include <vector>

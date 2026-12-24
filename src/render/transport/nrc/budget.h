@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/luisa/render_memory.h>
+#include <psycles/render/schedule/memory/render_memory.h>
 
 namespace psycles::luisa_backend::detail::nrc {
 

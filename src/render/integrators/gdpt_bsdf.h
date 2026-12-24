@@ -3,7 +3,7 @@
 #include "../transport/bidir_surface.h"
 #include "gdpt_types.h"
 
-#include <psycles/luisa/cycles_closure.h>
+#include <psycles/render/shaders/closures/closure.h>
 
 namespace psycles::luisa_backend::detail::gdpt {
 

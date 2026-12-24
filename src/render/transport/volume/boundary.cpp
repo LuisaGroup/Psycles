@@ -3,7 +3,7 @@
 #include "../../shaders/context/shader_identity.h"
 #include "../../schedule/contexts.h"
 
-#include <psycles/luisa/surface_ray.h>
+#include <psycles/render/surfaces/surface_ray.h>
 
 #include <algorithm>
 #include <limits>

@@ -3,7 +3,7 @@
 #include "../schedule/builder.h"
 #include "../schedule/memory/vt/cache.h"
 
-#include <psycles/luisa/surface_ray.h>
+#include <psycles/render/surfaces/surface_ray.h>
 
 #include <utility>
 

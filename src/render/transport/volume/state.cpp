@@ -1,6 +1,6 @@
 #include "state.h"
 
-#include <psycles/luisa/cycles_closure.h>
+#include <psycles/render/shaders/closures/closure.h>
 
 #include <utility>
 

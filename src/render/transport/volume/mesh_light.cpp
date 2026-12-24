@@ -3,8 +3,8 @@
 #include "../emissive_triangle.h"
 #include "../../shaders/context/shader_identity.h"
 
-#include <psycles/luisa/surface_ray.h>
-#include <psycles/luisa/volume_light_interval.h>
+#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/volumes/volume_light_interval.h>
 
 #include <optional>
 #include <utility>

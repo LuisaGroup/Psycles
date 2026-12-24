@@ -2,7 +2,7 @@
 
 #include "manifold.h"
 
-#include <psycles/contract/render.h>
+#include <psycles/scene/render.h>
 
 #include <memory>
 #include <mutex>

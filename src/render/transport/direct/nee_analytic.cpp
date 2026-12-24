@@ -4,10 +4,10 @@
 #include "../../lights/area_light.h"
 #include "trace.h"
 
-#include <psycles/luisa/analytic_light_intersection.h>
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_light.h>
-#include <psycles/luisa/surface_ray.h>
+#include <psycles/render/lights/analytic_light_intersection.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/lights/light.h>
+#include <psycles/render/surfaces/surface_ray.h>
 
 #include <utility>
 

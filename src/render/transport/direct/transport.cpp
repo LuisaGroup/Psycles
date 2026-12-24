@@ -8,8 +8,8 @@
 #include "../../schedule/transitions.h"
 #include "../volume/shadow.h"
 
-#include <psycles/luisa/cycles_ray_differential.h>
-#include <psycles/luisa/surface_ray.h>
+#include <psycles/render/transport/ray_differential.h>
+#include <psycles/render/surfaces/surface_ray.h>
 
 #include <utility>
 

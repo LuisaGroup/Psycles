@@ -2,8 +2,8 @@
 
 #include <cstdint>
 
-#include <psycles/luisa/heterogeneous_volume_candidate.h>
-#include <psycles/luisa/sampler.h>
+#include <psycles/render/volumes/heterogeneous_volume_candidate.h>
+#include <psycles/render/samplers/sampler.h>
 
 namespace psycles::luisa_backend::detail {
 

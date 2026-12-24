@@ -5,10 +5,10 @@
 #include "../shaders/context/emission.h"
 #include "../lights/light_distribution.h"
 
-#include <psycles/compiler/cycles_svm_types.h>
-#include <psycles/luisa/analytic_light_sampling.h>
-#include <psycles/luisa/cycles_light.h>
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/compiler/svm/types.h>
+#include <psycles/render/lights/analytic_light_sampling.h>
+#include <psycles/render/lights/light.h>
+#include <psycles/render/shaders/context/shader.h>
 #include <psycles/sampling/light_distribution.h>
 
 #include <algorithm>

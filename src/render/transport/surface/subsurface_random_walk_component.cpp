@@ -2,14 +2,14 @@
 #include "subsurface_random_walk_component.h"
 #include "subsurface_intersection.h"
 
-#include <psycles/compiler/cycles_svm_closure_usage.h>
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_path_state.h>
-#include <psycles/luisa/cycles_sample_mapping.h>
-#include <psycles/luisa/cycles_sampler.h>
-#include <psycles/luisa/cycles_spectrum.h>
-#include <psycles/luisa/cycles_volume_phase.h>
-#include <psycles/luisa/surface_ray.h>
+#include <psycles/compiler/svm/closure_usage.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/transport/path_state.h>
+#include <psycles/render/samplers/sample_mapping.h>
+#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/spectra/spectral_tables.h>
+#include <psycles/render/volumes/volume_phase.h>
+#include <psycles/render/surfaces/surface_ray.h>
 
 #include <psycles/sampling/tabulated_sobol.h>
 

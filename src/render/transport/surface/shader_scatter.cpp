@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "shader_scatter.h"
-#include <psycles/luisa/device_execution.h>
+#include <psycles/platform/device_execution.h>
 #include "../caustics/manifold.h"
 #include "../volume/boundary.h"
 #include "../../shaders/closures/surface_integrator.h"
@@ -14,8 +14,8 @@
 
 #include <luisa/dsl/sugar.h>
 
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_ray_differential.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/transport/ray_differential.h>
 
 namespace psycles::luisa_backend::detail {
 namespace {

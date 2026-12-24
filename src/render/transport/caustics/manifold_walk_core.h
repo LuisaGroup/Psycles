@@ -4,11 +4,11 @@
 #include "../../shaders/context/evaluation.h"
 #include "../../shaders/context/kernel_globals.h"
 
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_light.h>
-#include <psycles/luisa/cycles_svm_translator.h>
-#include <psycles/luisa/spectrum.h>
-#include <psycles/luisa/surface_ray.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/lights/light.h>
+#include <psycles/compiler/lowering/translator.h>
+#include <psycles/render/spectra/spectrum.h>
+#include <psycles/render/surfaces/surface_ray.h>
 
 #include <array>
 #include <cstddef>

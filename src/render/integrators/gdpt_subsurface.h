@@ -9,10 +9,10 @@
 #include "../shaders/context/shadow.h"
 #include "../transport/surface/subsurface_random_walk_component.h"
 
-#include <psycles/compiler/cycles_svm_closure_usage.h>
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_sample_mapping.h>
-#include <psycles/luisa/cycles_volume_phase.h>
+#include <psycles/compiler/svm/closure_usage.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/samplers/sample_mapping.h>
+#include <psycles/render/volumes/volume_phase.h>
 
 namespace psycles::luisa_backend::detail::gdpt {
 

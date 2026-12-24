@@ -5,7 +5,7 @@
 
 #include "../shaders/context/emission.h"
 
-#include <psycles/luisa/pixel_filter.h>
+#include <psycles/render/film/pixel_filter.h>
 
 #include <memory>
 #include <optional>

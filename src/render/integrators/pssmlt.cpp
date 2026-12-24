@@ -5,7 +5,7 @@
 #include "../schedule/builder.h"
 #include "../schedule/executor.h"
 
-#include <psycles/luisa/integrator.h>
+#include <psycles/render/integrators/integrator.h>
 
 #include <algorithm>
 #include <cmath>

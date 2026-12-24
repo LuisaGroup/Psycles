@@ -8,10 +8,10 @@
 #include "../schedule/host_profiler_hook.h"
 #include "../lights/light_tree.h"
 
-#include <psycles/compiler/cycles_svm_closure_usage.h>
-#include <psycles/compiler/cycles_svm_types.h>
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/integrator.h>
+#include <psycles/compiler/svm/closure_usage.h>
+#include <psycles/compiler/svm/types.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/integrators/integrator.h>
 #include <psycles/sampling/pixel_filter.h>
 
 #include <algorithm>

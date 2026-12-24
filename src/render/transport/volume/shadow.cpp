@@ -6,15 +6,15 @@
 #include "random.h"
 #include "../../shaders/context/volume.h"
 
-#include <psycles/luisa/cycles_noise.h>
-#include <psycles/luisa/cycles_path_state.h>
-#include <psycles/luisa/cycles_sampler.h>
-#include <psycles/luisa/cycles_spectrum.h>
-#include <psycles/luisa/heterogeneous_volume_collision.h>
-#include <psycles/luisa/heterogeneous_volume_shadow.h>
-#include <psycles/luisa/surface_ray.h>
-#include <psycles/luisa/volume_majorant_overlap.h>
-#include <psycles/luisa/volume_shadow_interval.h>
+#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/render/transport/path_state.h>
+#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/spectra/spectral_tables.h>
+#include <psycles/render/volumes/heterogeneous_volume_collision.h>
+#include <psycles/render/volumes/heterogeneous_volume_shadow.h>
+#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/volumes/volume_majorant_overlap.h>
+#include <psycles/render/volumes/volume_shadow_interval.h>
 
 #include <algorithm>
 #include <cstdlib>

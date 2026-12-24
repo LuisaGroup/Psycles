@@ -9,7 +9,7 @@
 #include "../../sensors/footprint.h"
 #include "../../lights/area_light.h"
 #include "../../lights/environment.h"
-#include <psycles/luisa/background_sampling.h>
+#include <psycles/render/lights/background_sampling.h>
 #include "../../transport/volume/boundary.h"
 #include "../../transport/volume/shadow.h"
 #include "../../lights/light_links.h"
@@ -17,13 +17,13 @@
 #include "../../shaders/context/emission.h"
 #include "../../schedule/memory/vt/cache.h"
 
-#include <psycles/luisa/analytic_light_sampling.h>
-#include <psycles/luisa/cycles_light.h>
-#include <psycles/luisa/cycles_noise.h>
-#include <psycles/luisa/cycles_path_state.h>
-#include <psycles/luisa/cycles_sample_mapping.h>
-#include <psycles/luisa/cycles_sampler.h>
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/render/lights/analytic_light_sampling.h>
+#include <psycles/render/lights/light.h>
+#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/render/transport/path_state.h>
+#include <psycles/render/samplers/sample_mapping.h>
+#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/shaders/context/shader.h>
 
 namespace psycles::luisa_backend::detail {
 namespace {

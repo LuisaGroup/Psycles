@@ -11,13 +11,13 @@
 #include "../../shaders/context/light.h"
 #include "../../schedule/memory/vt/cache.h"
 
-#include <psycles/luisa/cycles_light.h>
+#include <psycles/render/lights/light.h>
 
-#include <psycles/luisa/analytic_light_sampling.h>
-#include <psycles/luisa/cycles_path_state.h>
-#include <psycles/luisa/surface_ray.h>
-#include <psycles/luisa/volume_analytic_light_sampling.h>
-#include <psycles/luisa/volume_light_interval.h>
+#include <psycles/render/lights/analytic_light_sampling.h>
+#include <psycles/render/transport/path_state.h>
+#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/volumes/volume_analytic_light_sampling.h>
+#include <psycles/render/volumes/volume_light_interval.h>
 #include <psycles/sampling/light_distribution.h>
 
 #include <utility>

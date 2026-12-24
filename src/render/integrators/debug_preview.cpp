@@ -1,4 +1,4 @@
-#include <psycles/luisa/integrator.h>
+#include <psycles/render/integrators/integrator.h>
 
 #include "../schedule/builder.h"
 #include "../schedule/coro/coro_transitions.h"
@@ -7,8 +7,8 @@
 #include "../shaders/context/surface.h"
 #include "../transport/primary_closest.h"
 
-#include <psycles/luisa/cycles_sample_mapping.h>
-#include <psycles/luisa/cycles_sampler.h>
+#include <psycles/render/samplers/sample_mapping.h>
+#include <psycles/render/samplers/sample_dimensions.h>
 #include <psycles/sampling/tabulated_sobol.h>
 
 #include <luisa/dsl/func.h>

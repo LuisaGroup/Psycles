@@ -10,9 +10,9 @@
 #include "../schedule/executor.h"
 #include "../lights/light_tree.h"
 
-#include <psycles/luisa/device_execution.h>
-#include <psycles/luisa/integrator.h>
-#include <psycles/luisa/pixel_filter.h>
+#include <psycles/platform/device_execution.h>
+#include <psycles/render/integrators/integrator.h>
+#include <psycles/render/film/pixel_filter.h>
 #include <psycles/sampling/pixel_filter.h>
 
 #include <algorithm>

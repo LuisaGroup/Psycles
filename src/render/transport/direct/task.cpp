@@ -9,7 +9,7 @@
 #include "../../schedule/memory/vt/cache.h"
 #include "../../shaders/context/light.h"
 
-#include <psycles/luisa/surface_ray.h>
+#include <psycles/render/surfaces/surface_ray.h>
 #include <luisa/dsl/coro_func.h>
 
 #include <utility>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/luisa/device_execution.h>
+#include <psycles/platform/device_execution.h>
 #include "scene_traversal.h"
 #include "../lights/light_links.h"
 
@@ -12,7 +12,7 @@
 #include "../schedule/queues/shadow_storage.h"
 #include "../schedule/transitions.h"
 
-#include <psycles/luisa/surface_ray.h>
+#include <psycles/render/surfaces/surface_ray.h>
 #include <luisa/dsl/coro_func.h>
 
 namespace psycles::luisa_backend::detail::traversal {

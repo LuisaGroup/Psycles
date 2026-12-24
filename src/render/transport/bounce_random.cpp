@@ -1,6 +1,6 @@
 #include "../schedule/builder.h"
 
-#include <psycles/luisa/cycles_sampler.h>
+#include <psycles/render/samplers/sample_dimensions.h>
 
 #include <utility>
 

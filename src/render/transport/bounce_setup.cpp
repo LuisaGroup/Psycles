@@ -1,7 +1,7 @@
 #include "../schedule/builder.h"
 #include "scene_traversal.h"
 
-#include <psycles/luisa/surface_ray.h>
+#include <psycles/render/surfaces/surface_ray.h>
 
 #include <utility>
 

@@ -6,8 +6,8 @@
 #include "../../film/film_accumulator.h"
 #include "../../schedule/memory/vt/cache.h"
 
-#include <psycles/luisa/cycles_noise.h>
-#include <psycles/luisa/cycles_path_state.h>
+#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/render/transport/path_state.h>
 
 #include <algorithm>
 #include <bit>

@@ -3,7 +3,7 @@
 #include "scene_geometry_plan.h"
 #include "../schedule/session_internal.h"
 
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/render/shaders/context/shader.h>
 
 #include <memory>
 

@@ -3,8 +3,8 @@
 #include "majorant_provider.h"
 #include "random.h"
 
-#include <psycles/luisa/cycles_sampler.h>
-#include <psycles/luisa/volume_majorant_overlap.h>
+#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/volumes/volume_majorant_overlap.h>
 
 #include <utility>
 

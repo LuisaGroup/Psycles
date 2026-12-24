@@ -2,7 +2,7 @@
 
 #include "../schedule/coro/coro_transitions.h"
 
-#include <psycles/luisa/surface_ray.h>
+#include <psycles/render/surfaces/surface_ray.h>
 
 namespace psycles::luisa_backend::detail {
 

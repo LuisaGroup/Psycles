@@ -2,8 +2,8 @@
 
 #include "../../shaders/context/volume.h"
 
-#include <psycles/luisa/heterogeneous_volume_segment.h>
-#include <psycles/luisa/sampler.h>
+#include <psycles/render/volumes/heterogeneous_volume_segment.h>
+#include <psycles/render/samplers/sampler.h>
 
 #include <memory>
 

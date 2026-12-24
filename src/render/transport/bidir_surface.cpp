@@ -7,10 +7,10 @@
 #include "../schedule/svm_compilation_policy.h"
 #include "surface/curve_primitive.h"
 
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_noise.h>
-#include <psycles/luisa/cycles_svm_translator.h>
-#include <psycles/luisa/cycles_transform.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/compiler/lowering/translator.h>
+#include <psycles/render/math/transform.h>
 
 #include <algorithm>
 

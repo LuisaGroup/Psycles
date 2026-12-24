@@ -9,11 +9,11 @@
 #include "../../shaders/context/light.h"
 #include "../../shaders/context/shadow.h"
 
-#include <psycles/luisa/analytic_light_sampling.h>
-#include <psycles/luisa/cycles_noise.h>
-#include <psycles/luisa/cycles_path_state.h>
-#include <psycles/luisa/cycles_sample_mapping.h>
-#include <psycles/luisa/cycles_transform.h>
+#include <psycles/render/lights/analytic_light_sampling.h>
+#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/render/transport/path_state.h>
+#include <psycles/render/samplers/sample_mapping.h>
+#include <psycles/render/math/transform.h>
 
 #include <algorithm>
 #include <utility>

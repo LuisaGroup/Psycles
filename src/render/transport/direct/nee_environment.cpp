@@ -2,8 +2,8 @@
 #include "trace.h"
 #include "../environment_light.h"
 
-#include <psycles/luisa/cycles_light.h>
-#include <psycles/luisa/surface_ray.h>
+#include <psycles/render/lights/light.h>
+#include <psycles/render/surfaces/surface_ray.h>
 
 #include <utility>
 

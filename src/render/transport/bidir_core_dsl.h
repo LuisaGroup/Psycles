@@ -4,8 +4,8 @@
 #include "bidir_light.h"
 #include "bidir_surface.h"
 
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/transport.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/transport/transport.h>
 
 namespace psycles::luisa_backend::detail::bidir {
 

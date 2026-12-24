@@ -1,14 +1,14 @@
 #include "../world/geometry/indexed_quad_access.h"
 #include "../lights/cylinder_light.h"
 #include "../schedule/builder.h"
-#include <psycles/luisa/device_execution.h>
+#include <psycles/platform/device_execution.h>
 #include "../shaders/context/shader_identity.h"
 #include "surface/curve_primitive.h"
 #include "surface/triangle_primitive.h"
 #include "../world/upload.h"
 
-#include <psycles/luisa/analytic_light_intersection.h>
-#include <psycles/luisa/surface_ray.h>
+#include <psycles/render/lights/analytic_light_intersection.h>
+#include <psycles/render/surfaces/surface_ray.h>
 
 #include <utility>
 

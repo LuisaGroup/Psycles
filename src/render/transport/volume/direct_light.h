@@ -2,7 +2,7 @@
 
 #include "../../schedule/builder.h"
 
-#include <psycles/luisa/homogeneous_volume_segment.h>
+#include <psycles/render/volumes/homogeneous_volume_segment.h>
 
 #include <memory>
 #include <optional>

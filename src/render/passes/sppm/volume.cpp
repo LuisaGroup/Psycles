@@ -5,7 +5,7 @@
 #include "../../transport/direct/task.h"
 #include "../../transport/volume/shadow.h"
 
-#include <psycles/luisa/volume_phase_set.h>
+#include <psycles/render/volumes/volume_phase_set.h>
 
 namespace psycles::luisa_backend::detail {
 

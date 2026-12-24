@@ -2,7 +2,7 @@
 
 #include "gdpt_types.h"
 
-#include <psycles/contract/render.h>
+#include <psycles/scene/render.h>
 
 #include <optional>
 

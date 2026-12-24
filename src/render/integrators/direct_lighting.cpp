@@ -1,4 +1,4 @@
-#include <psycles/luisa/integrator.h>
+#include <psycles/render/integrators/integrator.h>
 
 #include "../schedule/builder.h"
 #include "../transport/caustics/manifold.h"

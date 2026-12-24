@@ -6,9 +6,9 @@
 #include "../schedule/executor.h"
 #include "../schedule/host_profiler_hook.h"
 
-#include <psycles/compiler/cycles_svm_closure_usage.h>
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/integrator.h>
+#include <psycles/compiler/svm/closure_usage.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/integrators/integrator.h>
 
 #include <algorithm>
 #include <cmath>

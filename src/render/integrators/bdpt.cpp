@@ -6,7 +6,7 @@
 #include "../schedule/executor.h"
 #include "../schedule/host_profiler_hook.h"
 
-#include <psycles/luisa/integrator.h>
+#include <psycles/render/integrators/integrator.h>
 
 #include <algorithm>
 #include <utility>

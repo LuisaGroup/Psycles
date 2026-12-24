@@ -1,10 +1,10 @@
 #include "environment_light.h"
 #include "background_portal.h"
 
-#include <psycles/luisa/cycles_noise.h>
+#include <psycles/render/shaders/nodes/noise.h>
 
-#include <psycles/luisa/background_sampling.h>
-#include <psycles/luisa/cycles_path_state.h>
+#include <psycles/render/lights/background_sampling.h>
+#include <psycles/render/transport/path_state.h>
 
 #include <utility>
 

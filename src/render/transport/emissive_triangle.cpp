@@ -2,9 +2,9 @@
 #include "../shaders/context/shader_identity.h"
 #include "../shaders/context/emission.h"
 
-#include <psycles/luisa/cycles_path_state.h>
-#include <psycles/luisa/device_feature_dsl.h>
-#include <psycles/luisa/native_vector_math.h>
+#include <psycles/render/transport/path_state.h>
+#include <psycles/platform/device_feature_dsl.h>
+#include <psycles/render/math/native_vector_math.h>
 
 #include <utility>
 

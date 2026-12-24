@@ -4,7 +4,7 @@
 #include "../../world/geometry/curve_intersection.h"
 #include "primitive_material.h"
 
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/render/shaders/context/shader.h>
 
 #include <utility>
 

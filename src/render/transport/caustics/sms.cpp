@@ -2,8 +2,8 @@
 
 #include "../../schedule/memory/ooc/accel_cache.h"
 
-#include <psycles/luisa/cycles_noise.h>
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/render/shaders/context/shader.h>
 
 #include <algorithm>
 

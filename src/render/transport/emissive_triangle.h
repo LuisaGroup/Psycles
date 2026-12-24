@@ -3,7 +3,7 @@
 #include "../schedule/builder.h"
 #include "surface/triangle_geometry.h"
 
-#include <psycles/luisa/triangle_light_sampling.h>
+#include <psycles/render/lights/triangle_light_sampling.h>
 
 #include <memory>
 #include <optional>

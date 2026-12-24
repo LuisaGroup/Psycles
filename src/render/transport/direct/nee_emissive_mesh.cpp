@@ -3,7 +3,7 @@
 #include "../emissive_triangle.h"
 #include "../../shaders/context/shader_identity.h"
 
-#include <psycles/luisa/surface_ray.h>
+#include <psycles/render/surfaces/surface_ray.h>
 
 #include <utility>
 

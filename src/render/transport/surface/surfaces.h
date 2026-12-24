@@ -5,7 +5,7 @@
 #include "../scene_traversal.h"
 #include "../../surfaces/bsdf.h"
 
-#include <psycles/luisa/sampler.h>
+#include <psycles/render/samplers/sampler.h>
 
 #include <limits>
 

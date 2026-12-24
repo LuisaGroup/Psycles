@@ -3,7 +3,7 @@
 #include "../surface/geometry.h"
 #include "../direct/task.h"
 
-#include <psycles/luisa/spectrum.h>
+#include <psycles/render/spectra/spectrum.h>
 
 #include <cstdint>
 #include <memory>

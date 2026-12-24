@@ -1,17 +1,17 @@
 #include "../../schedule/builder.h"
-#include <psycles/luisa/device_execution.h>
+#include <psycles/platform/device_execution.h>
 #include "../../passes/sppm/pass.h"
 #include "heterogeneous_volume.h"
 #include "direct_light.h"
 #include "../../shaders/context/volume.h"
 
-#include <psycles/luisa/cycles_noise.h>
+#include <psycles/render/shaders/nodes/noise.h>
 
-#include <psycles/luisa/cycles_path_state.h>
-#include <psycles/luisa/cycles_sampler.h>
-#include <psycles/luisa/cycles_spectrum.h>
-#include <psycles/luisa/homogeneous_volume_segment.h>
-#include <psycles/luisa/surface_ray.h>
+#include <psycles/render/transport/path_state.h>
+#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/spectra/spectral_tables.h>
+#include <psycles/render/volumes/homogeneous_volume_segment.h>
+#include <psycles/render/surfaces/surface_ray.h>
 #include <psycles/sampling/tabulated_sobol.h>
 
 #include <algorithm>

@@ -4,15 +4,15 @@
 #include "triangle_geometry.h"
 #include "subsurface_random_walk_component.h"
 
-#include <psycles/compiler/cycles_svm_closure_usage.h>
-#include <psycles/luisa/cycles_noise.h>
-#include <psycles/luisa/cycles_path_state.h>
-#include <psycles/luisa/cycles_sample_mapping.h>
-#include <psycles/luisa/cycles_spectrum.h>
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/compiler/svm/closure_usage.h>
+#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/render/transport/path_state.h>
+#include <psycles/render/samplers/sample_mapping.h>
+#include <psycles/render/spectra/spectral_tables.h>
+#include <psycles/render/shaders/context/shader.h>
 #include <psycles/sampling/tabulated_sobol.h>
 #include <psycles/sampling/beam_diffusion.h>
-#include <psycles/luisa/cycles_bsdf_tables.h>
+#include <psycles/render/surfaces/bsdf_tables.h>
 
 #include <array>
 #include <utility>

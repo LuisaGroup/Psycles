@@ -1,8 +1,8 @@
-#include <psycles/luisa/device_execution.h>
+#include <psycles/platform/device_execution.h>
 #include "../../lights/light_links.h"
 #include "../../lights/light_visibility.h"
-#include <psycles/luisa/cycles_noise.h>
-#include <psycles/luisa/cycles_sample_mapping.h>
+#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/render/samplers/sample_mapping.h>
 #include "../../schedule/builder.h"
 #include "../volume/boundary.h"
 #include "../../passes/sppm/pass.h"
@@ -21,9 +21,9 @@
 #include "../../schedule/memory/ooc/instance_partition_cache.h"
 #include "../../schedule/memory/vt/cache.h"
 
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_svm.h>
-#include <psycles/luisa/cycles_volume_boundary.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/shaders/context/shader.h>
+#include <psycles/render/volumes/volume_boundary.h>
 #include <psycles/sampling/light_distribution.h>
 #include "../../math/fast_u32_div.h"
 #include <algorithm>
