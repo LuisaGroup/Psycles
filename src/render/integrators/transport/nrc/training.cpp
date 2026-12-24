@@ -31,17 +31,7 @@ TraceTrainShader compile_training(
     const UInt pixel_count = width * height;
 
     // Stratified pixel assignment across the image.
-    UInt rng_s = pcg_hash32(tid ^ pass_seed ^ 0x6a09e667u);
-    auto next_f = [&]() noexcept -> Float {
-      rng_s = pcg_hash32(rng_s + 0x9e3779b9u);
-      return cast<float>(rng_s & 0x00ffffffu) * (1.0f / 16777216.0f);
-    };
-    auto next_f2 = [&]() noexcept -> Float2 {
-      return make_float2(next_f(), next_f());
-    };
-    auto next_f3 = [&]() noexcept -> Float3 {
-      return make_float3(next_f(), next_f(), next_f());
-    };
+    NrcStream rng{pcg_hash32(tid ^ pass_seed ^ 0x6a09e667u)};
 
     UInt pix = 0u;
     $if(pixel_count <= num_train_rays) {
@@ -56,7 +46,7 @@ TraceTrainShader compile_training(
 
     const UInt px = pix % width;
     const UInt py = pix / width;
-    const Float2 sub_u = nrc_sample_filter_uv(filter_table, has_filter, next_f2());
+    const Float2 sub_u = nrc_sample_filter_uv(filter_table, has_filter, rng.pair());
     const auto cr = bidir_camera_generate_ray(cam, px, py, sub_u);
 
     Var<NrcTrainChainMetaGpu> meta{};
@@ -195,7 +185,7 @@ TraceTrainShader compile_training(
                 // Record a new rough training vertex with local NEE direct lighting.
                 const Float3 L_dir = nrc_eval_nee(
                     scene, light_meta, surf_ctx, sd, pool,
-                    dg.p, dg.ng, hit.inst, hit.prim, next_f(), next_f2());
+                    dg.p, dg.ng, hit.inst, hit.prim, rng);
 
                 Var<NrcTrainVertexGpu> nv{};
                 nv.pos = dg.p;
@@ -214,13 +204,13 @@ TraceTrainShader compile_training(
                 chain_len += 1u;
                 pending_emit = make_float3(0.0f);
 
-                const auto bs = bidir_bsdf_sample(surf_ctx, sd, pool, next_f3(), cycles_radiance);
+                const auto bs = bidir_bsdf_sample(surf_ctx, sd, pool, rng.triple(), cycles_radiance);
                 $if(bs.valid & !is_black(bs.weight)) {
                   Float rr_prob = 1.0f;
                   $if(chain_len >= 3u) {
                     rr_prob = clamp(max(max(bs.weight.x, bs.weight.y), bs.weight.z), 0.1f, 0.95f);
                   };
-                  $if(next_f() < rr_prob) {
+                  $if(rng() < rr_prob) {
                     pending_beta = sanitize_radiance(bs.weight / rr_prob);
                     next_o = offset_ray_origin_dir(dg.p, dg.ng, bs.wo);
                     next_d = bs.wo;
@@ -233,7 +223,7 @@ TraceTrainShader compile_training(
             }
             $else {
               // Pure specular/delta surface: continue chain edge through mirror/glass.
-              const auto bs = bidir_bsdf_sample(surf_ctx, sd, pool, next_f3(), cycles_radiance);
+              const auto bs = bidir_bsdf_sample(surf_ctx, sd, pool, rng.triple(), cycles_radiance);
               $if(bs.valid & !is_black(bs.weight)) {
                 pending_beta = sanitize_radiance(pending_beta * bs.weight);
                 next_o = offset_ray_origin_dir(dg.p, dg.ng, bs.wo);

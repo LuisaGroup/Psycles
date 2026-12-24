@@ -1,11 +1,26 @@
 #pragma once
 
 #include "../bidir/traversal.h"
+#include "../../../samplers/dimensions.h"
 #include "types.h"
 
 #include <psycles/render/sensors/filter_sampling.h>
 
 namespace psycles::render::detail::nrc {
+
+// Camera paths and training rays use independent initial keys but advance
+// the same sequence. Draw the light choice before its two shape dimensions.
+struct NrcStream {
+  UInt state;
+
+  [[nodiscard]] Float operator()() noexcept {
+    state = pcg_hash32(state + 0x9e3779b9u);
+    return cast<float>(state & 0x00ffffffu) * (1.0f / 16777216.0f);
+  }
+
+  [[nodiscard]] Float2 pair() noexcept { return samplers::draw_2d(*this); }
+  [[nodiscard]] Float3 triple() noexcept { return samplers::draw_3d(*this); }
+};
 
 // Cranley-Patterson rotated R2 low-discrepancy 2D sequence (Roberts 2018)
 // for stratified subpixel anti-aliasing across progressive passes.
@@ -49,8 +64,9 @@ namespace psycles::render::detail::nrc {
     Float3 hit_ng,
     UInt hit_inst,
     UInt hit_prim,
-    Float u_light,
-    Float2 u_2d) noexcept {
+    NrcStream &rng) noexcept {
+  const Float u_light = rng();
+  const Float2 u_2d = rng.pair();
   Float3 L_nee = make_float3(0.0f);
   if (light_meta.light_dist_count == 0u) {
     return L_nee;

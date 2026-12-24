@@ -192,17 +192,7 @@ private:
         const UInt py = pid / width;
 
         const auto key = nrc_raster_key(cam, px, py);
-        UInt rng_s = pcg_hash32(key.path_input(pass_seed));
-        auto next_f = [&]() noexcept -> Float {
-          rng_s = pcg_hash32(rng_s + 0x9e3779b9u);
-          return cast<float>(rng_s & 0x00ffffffu) * (1.0f / 16777216.0f);
-        };
-        auto next_f2 = [&]() noexcept -> Float2 {
-          return make_float2(next_f(), next_f());
-        };
-        auto next_f3 = [&]() noexcept -> Float3 {
-          return make_float3(next_f(), next_f(), next_f());
-        };
+        NrcStream rng{pcg_hash32(key.path_input(pass_seed))};
 
         const Float2 u_aa = nrc_r2_2d(key.filter_input(params.seed), pass_id);
         const Float2 sub_u = nrc_sample_filter_uv(filter_table, has_filter, u_aa);
@@ -311,18 +301,18 @@ private:
                   const auto nee = [&] {
                     const Float3 L_nee = nrc_eval_nee(
                         scene, light_meta, surf_ctx, sd, pool,
-                        dg.p, dg.ng, hit.inst, hit.prim, next_f(), next_f2());
+                        dg.p, dg.ng, hit.inst, hit.prim, rng);
                     L += sanitize_radiance(beta * L_nee);
                   };
                   const auto scatter = [&] {
-                    const auto bs = bidir_bsdf_sample(surf_ctx, sd, pool, next_f3(), cycles_radiance);
+                    const auto bs = bidir_bsdf_sample(surf_ctx, sd, pool, rng.triple(), cycles_radiance);
                     $if(bs.valid & !is_black(bs.weight)) {
                       beta = sanitize_radiance(beta * bs.weight);
                       Float rr_prob = 1.0f;
                       $if(bounce >= 3u) {
                         rr_prob = clamp(max(max(beta.x, beta.y), beta.z), 0.05f, 0.95f);
                       };
-                      $if(next_f() < rr_prob) {
+                      $if(rng() < rr_prob) {
                         beta = sanitize_radiance(beta / rr_prob);
                         next_o = offset_ray_origin_dir(dg.p, dg.ng, bs.wo);
                         next_d = bs.wo;
