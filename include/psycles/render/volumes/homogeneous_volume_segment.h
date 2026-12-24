@@ -21,21 +21,12 @@ struct HomogeneousVolumeDirectInput {
     Bool enabled;
 };
 
+template<typename Color>
 struct HomogeneousVolumeSegmentResult {
     VolumeCoefficients coefficients;
-    HomogeneousVolumeSample transport;
+    HomogeneousVolumeSample<Color> transport;
     VolumePhaseSetSample phase;
-    HomogeneousVolumeDirectSample direct_transport;
-    VolumePhaseSetEvaluation direct_phase;
-    Bool scattered;
-    Bool phase_failed;
-};
-
-struct HomogeneousVolumeSegmentResultSpectral {
-    VolumeCoefficients coefficients;
-    HomogeneousVolumeSampleSpectral transport;
-    VolumePhaseSetSample phase;
-    HomogeneousVolumeDirectSampleSpectral direct_transport;
+    HomogeneousVolumeDirectSample<Color> direct_transport;
     VolumePhaseSetEvaluation direct_phase;
     Bool scattered;
     Bool phase_failed;
@@ -51,7 +42,7 @@ class HomogeneousVolumeSegmentComponent {
   public:
     virtual ~HomogeneousVolumeSegmentComponent() noexcept = default;
 
-    [[nodiscard]] virtual HomogeneousVolumeSegmentResult
+    [[nodiscard]] virtual HomogeneousVolumeSegmentResult<Float3>
     emit(const VolumeShaderEvaluator &shader,
          const VolumeStack &stack,
          Float3 position,
@@ -67,7 +58,7 @@ class HomogeneousVolumeSegmentComponent {
          const VolumeDirectLightProvider
              *direct_light) const noexcept = 0;
 
-    [[nodiscard]] virtual HomogeneousVolumeSegmentResultSpectral
+    [[nodiscard]] virtual HomogeneousVolumeSegmentResult<Float4>
     emit_spectral(
          const VolumeShaderEvaluator &shader,
          const VolumeStack &stack,
@@ -92,6 +83,6 @@ make_homogeneous_volume_segment_component(
 }// namespace psycles::luisa_backend
 
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::HomogeneousVolumeSegmentResult)
+    psycles::luisa_backend::HomogeneousVolumeSegmentResult<luisa::compute::Float3>)
 LUISA_DISABLE_DSL_ADDRESS_OF_OPERATOR(
-    psycles::luisa_backend::HomogeneousVolumeSegmentResultSpectral)
+    psycles::luisa_backend::HomogeneousVolumeSegmentResult<luisa::compute::Float4>)

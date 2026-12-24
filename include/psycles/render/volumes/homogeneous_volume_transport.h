@@ -9,19 +9,21 @@
 
 namespace psycles::luisa_backend {
 
+template<typename Color>
 struct VolumeChannelSample {
     UInt channel;
-    Float3 pdf;
+    Color pdf;
     Float random;
     Bool matched;
 };
 
+template<typename Color>
 struct HomogeneousVolumeSample {
-    Float3 transmittance;
-    Float3 emission;
-    Float3 throughput;
-    Float3 scatter_probability;
-    Float3 channel_pdf;
+    Color transmittance;
+    Color emission;
+    Color throughput;
+    Color scatter_probability;
+    Color channel_pdf;
     Float distance;
     Float event_pdf;
     Float scatter_random;
@@ -31,46 +33,11 @@ struct HomogeneousVolumeSample {
     Bool active;
 };
 
+template<typename Color>
 struct HomogeneousVolumeDirectSample {
-    Float3 transmittance;
-    Float3 throughput;
-    Float3 channel_pdf;
-    Float distance;
-    Float distance_pdf;
-    Float equiangular_pdf;
-    Float mis_weight;
-    UInt channel;
-    UInt sample_method;
-    Bool use_mis;
-    Bool scattered;
-};
-
-struct VolumeChannelSampleSpectral {
-    UInt channel;
-    Float4 pdf;
-    Float random;
-    Bool matched;
-};
-
-struct HomogeneousVolumeSampleSpectral {
-    Float4 transmittance;
-    Float4 emission;
-    Float4 throughput;
-    Float4 scatter_probability;
-    Float4 channel_pdf;
-    Float distance;
-    Float event_pdf;
-    Float scatter_random;
-    Float reservoir_random;
-    UInt channel;
-    Bool scattered;
-    Bool active;
-};
-
-struct HomogeneousVolumeDirectSampleSpectral {
-    Float4 transmittance;
-    Float4 throughput;
-    Float4 channel_pdf;
+    Color transmittance;
+    Color throughput;
+    Color channel_pdf;
     Float distance;
     Float distance_pdf;
     Float equiangular_pdf;
@@ -117,7 +84,7 @@ class HomogeneousVolumeTransport {
         Float3 albedo,
         Float3 throughput) const noexcept;
 
-    [[nodiscard]] VolumeChannelSample sample_channel(
+    [[nodiscard]] VolumeChannelSample<Float3> sample_channel(
         Float3 albedo,
         Float3 throughput,
         Float random) const noexcept;
@@ -139,7 +106,7 @@ class HomogeneousVolumeTransport {
         Float distance,
         Bool terminate) const noexcept;
 
-    [[nodiscard]] HomogeneousVolumeSample sample(
+    [[nodiscard]] HomogeneousVolumeSample<Float3> sample(
         const VolumeCoefficients &coefficients,
         Float distance,
         Float3 throughput,
@@ -151,7 +118,7 @@ class HomogeneousVolumeTransport {
     // estimator. Supplying that probability explicitly keeps the estimator
     // measure identical while allowing the path stage to source Cycles'
     // history-dependent primary-ray probability later.
-    [[nodiscard]] HomogeneousVolumeSample sample_with_probability(
+    [[nodiscard]] HomogeneousVolumeSample<Float3> sample_with_probability(
         const VolumeCoefficients &coefficients,
         Float distance,
         Float3 throughput,
@@ -164,7 +131,7 @@ class HomogeneousVolumeTransport {
     // scatter-vs-transmit decision used by the continuation path. Distant
     // emitters and the environment force this distance measure even when a
     // material requests equiangular or multiple-importance sampling.
-    [[nodiscard]] HomogeneousVolumeDirectSample
+    [[nodiscard]] HomogeneousVolumeDirectSample<Float3>
     sample_direct_distance(
         const VolumeCoefficients &coefficients,
         Float distance,
@@ -179,7 +146,7 @@ class HomogeneousVolumeTransport {
     // are the values left after that sampling. This distinction is required
     // by Cycles' coupled random-number measure. The equiangular sample is
     // prepared before coefficient evaluation, like volume_integrate_result_init.
-    [[nodiscard]] HomogeneousVolumeDirectSample
+    [[nodiscard]] HomogeneousVolumeDirectSample<Float3>
     sample_direct(
         const VolumeCoefficients &coefficients,
         Float distance,
@@ -206,7 +173,7 @@ class HomogeneousVolumeTransport {
         Float4 throughput,
         Bool secondary_terminated) const noexcept;
 
-    [[nodiscard]] VolumeChannelSampleSpectral sample_channel_spectral(
+    [[nodiscard]] VolumeChannelSample<Float4> sample_channel_spectral(
         Float4 albedo,
         Float4 throughput,
         Float random,
@@ -223,7 +190,7 @@ class HomogeneousVolumeTransport {
         Float distance,
         Bool terminate) const noexcept;
 
-    [[nodiscard]] HomogeneousVolumeSampleSpectral sample_spectral(
+    [[nodiscard]] HomogeneousVolumeSample<Float4> sample_spectral(
         const VolumeCoefficients &coefficients,
         Float distance,
         Float4 throughput,
@@ -232,7 +199,7 @@ class HomogeneousVolumeTransport {
         Bool terminate,
         Bool secondary_terminated) const noexcept;
 
-    [[nodiscard]] HomogeneousVolumeSampleSpectral
+    [[nodiscard]] HomogeneousVolumeSample<Float4>
     sample_with_probability_spectral(
         const VolumeCoefficients &coefficients,
         Float distance,
@@ -243,7 +210,7 @@ class HomogeneousVolumeTransport {
         Bool terminate,
         Bool secondary_terminated) const noexcept;
 
-    [[nodiscard]] HomogeneousVolumeDirectSampleSpectral
+    [[nodiscard]] HomogeneousVolumeDirectSample<Float4>
     sample_direct_spectral(
         const VolumeCoefficients &coefficients,
         Float distance,

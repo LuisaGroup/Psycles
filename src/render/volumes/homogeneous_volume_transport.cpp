@@ -80,7 +80,7 @@ Float3 HomogeneousVolumeTransport::channel_pdf(
         usable);
 }
 
-VolumeChannelSample
+VolumeChannelSample<Float3>
 HomogeneousVolumeTransport::sample_channel(
     Float3 albedo,
     Float3 throughput,
@@ -179,7 +179,7 @@ Float3 HomogeneousVolumeTransport::
         !terminate & has_scatter);
 }
 
-HomogeneousVolumeSample
+HomogeneousVolumeSample<Float3>
 HomogeneousVolumeTransport::sample(
     const VolumeCoefficients &coefficients,
     Float distance,
@@ -200,7 +200,7 @@ HomogeneousVolumeTransport::sample(
         terminate);
 }
 
-HomogeneousVolumeSample
+HomogeneousVolumeSample<Float3>
 HomogeneousVolumeTransport::sample_with_probability(
     const VolumeCoefficients &coefficients,
     Float distance,
@@ -226,7 +226,7 @@ HomogeneousVolumeTransport::sample_with_probability(
         !terminate &
         has_scatter &
         (distance > 0.0f);
-    HomogeneousVolumeSample result{
+    HomogeneousVolumeSample<Float3> result{
         .transmittance = segment_transmittance,
         .emission = segment_emission,
         .throughput = throughput * segment_transmittance,
@@ -286,7 +286,7 @@ HomogeneousVolumeTransport::sample_with_probability(
     return result;
 }
 
-HomogeneousVolumeDirectSample
+HomogeneousVolumeDirectSample<Float3>
 HomogeneousVolumeTransport::
     sample_direct_distance(
         const VolumeCoefficients &coefficients,
@@ -320,7 +320,7 @@ HomogeneousVolumeTransport::
         {.distance = 0.0f, .pdf = 0.0f, .valid = false});
 }
 
-HomogeneousVolumeDirectSample
+HomogeneousVolumeDirectSample<Float3>
 HomogeneousVolumeTransport::sample_direct(
     const VolumeCoefficients &coefficients,
     Float distance,
@@ -333,7 +333,7 @@ HomogeneousVolumeTransport::sample_direct(
     const VolumeEquiangularCoefficients
         &equiangular,
     const VolumeEquiangularSample &equiangular_sample) const noexcept {
-    HomogeneousVolumeDirectSample result{
+    HomogeneousVolumeDirectSample<Float3> result{
         .transmittance = make_float3(1.0f),
         .throughput = make_float3(0.0f),
         .channel_pdf = make_float3(0.0f),
@@ -494,7 +494,7 @@ Float4 HomogeneousVolumeTransport::channel_pdf_spectral(
     return select(fallback, normalized, usable);
 }
 
-VolumeChannelSampleSpectral HomogeneousVolumeTransport::sample_channel_spectral(
+VolumeChannelSample<Float4> HomogeneousVolumeTransport::sample_channel_spectral(
     Float4 albedo,
     Float4 throughput,
     Float random,
@@ -561,7 +561,7 @@ Float4 HomogeneousVolumeTransport::unguided_scatter_probability_spectral(
         !terminate & has_scatter);
 }
 
-HomogeneousVolumeSampleSpectral HomogeneousVolumeTransport::sample_spectral(
+HomogeneousVolumeSample<Float4> HomogeneousVolumeTransport::sample_spectral(
     const VolumeCoefficients &coefficients,
     Float distance,
     Float4 throughput,
@@ -580,7 +580,7 @@ HomogeneousVolumeSampleSpectral HomogeneousVolumeTransport::sample_spectral(
         secondary_terminated);
 }
 
-HomogeneousVolumeSampleSpectral
+HomogeneousVolumeSample<Float4>
 HomogeneousVolumeTransport::sample_with_probability_spectral(
     const VolumeCoefficients &coefficients,
     Float distance,
@@ -612,7 +612,7 @@ HomogeneousVolumeTransport::sample_with_probability_spectral(
         select(any(sigma_s != make_float4(0.0f)), sigma_s.x != 0.0f,
                secondary_terminated);
     const auto eligible = !terminate & has_scatter & (distance > 0.0f);
-    HomogeneousVolumeSampleSpectral result{
+    HomogeneousVolumeSample<Float4> result{
         .transmittance = segment_transmittance,
         .emission = segment_emission,
         .throughput = active_throughput * segment_transmittance,
@@ -672,7 +672,7 @@ HomogeneousVolumeTransport::sample_with_probability_spectral(
     return result;
 }
 
-HomogeneousVolumeDirectSampleSpectral
+HomogeneousVolumeDirectSample<Float4>
 HomogeneousVolumeTransport::sample_direct_spectral(
     const VolumeCoefficients &coefficients,
     Float distance,
@@ -685,7 +685,7 @@ HomogeneousVolumeTransport::sample_direct_spectral(
     const VolumeEquiangularCoefficients &equiangular,
     const VolumeEquiangularSample &equiangular_sample,
     Bool secondary_terminated) const noexcept {
-    HomogeneousVolumeDirectSampleSpectral result{
+    HomogeneousVolumeDirectSample<Float4> result{
         .transmittance = make_float4(1.0f),
         .throughput = make_float4(0.0f),
         .channel_pdf = make_float4(0.0f),
