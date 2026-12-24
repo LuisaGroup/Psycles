@@ -131,9 +131,21 @@ class ModuleBoundaries(unittest.TestCase):
         self.assertEqual({relative(p): (expected.get(p), listed[p])
                           for p in expected.keys() | listed.keys() if expected.get(p) != listed[p]}, {})
 
+    def test_bridge_and_tool_layout(self):
+        for moved in ["blender_addon", "python", "scripts"]:
+            # Ignore local bytecode caches left by a pre-migration checkout.
+            old = ROOT / moved
+            files = [p.relative_to(ROOT) for p in old.rglob("*")
+                     if p.is_file() and "__pycache__" not in p.parts]
+            self.assertFalse(files, files)
+        for module in ["src/bridge/blender/addon/psycles/__init__.py",
+                       "src/bridge/capi/psycles_core.py", "tools/package_blender_addon.py"]:
+            self.assertTrue((ROOT / module).is_file(), module)
+
     def test_public_layout(self):
         for root in (SOURCE, PUBLIC):
-            self.assertFalse(any(sources(root / "sampling")))
+            for moved in ["sampling", "render/math", "render/passes"]:
+                self.assertFalse(any(sources(root / moved)), root / moved)
         for path, data in self.files.items():
             if path.is_relative_to(PUBLIC):
                 # Public headers own declarations or definitions, not aliases.
