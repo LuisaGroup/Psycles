@@ -13,8 +13,8 @@
 #include <psycles/compiler/svm/noise_usage.h>
 #include <psycles/compiler/osl/binding.h>
 #include <psycles/luisa/cycles_bsdf_tables.h>
-#include <psycles/luisa/cycles_spectrum.h>
-#include <psycles/luisa/spectrum.h>
+#include <psycles/render/spectra/spectral_tables.h>
+#include <psycles/render/spectra/spectrum.h>
 
 #include <array>
 #include <cstddef>

@@ -24,7 +24,7 @@ Psycles lowers every Cycles shader domain — **surface, background, light emiss
    - DirectJit replaces `Local<float>` arrays with per-case virtual SSA scalar slots and lazy mutable variables (`src/luisa/cycles_svm_stack.cpp`) only inside conditional scopes, eliminating function-wide stack `alloca`s and cross-shader PHI merges.
 3. **Host-Side Plugin Polymorphism (Zero Device Virtual Dispatch):**
    - `SpectrumPlugin`, `SamplerPlugin`, `IntegratorPlugin`, and `Caustics` dispatch strictly on the host during Luisa DSL AST recording.
-   - `SampledSpectrum` (`include/psycles/luisa/spectrum.h`) uses chunked vector registers (`Float` for `one`, `Float3` for `srgb`/`xyz3`, `Float4` for `hero_4`, `std::array<Float4, 2>` for `hero_8`) rather than GPU `Local<float>`.
+   - `SampledSpectrum` (`include/psycles/render/spectra/spectrum.h`) uses chunked vector registers (`Float` for `one`, `Float3` for `srgb`/`xyz3`, `Float4` for `hero_4`, `std::array<Float4, 2>` for `hero_8`) rather than GPU `Local<float>`.
    - Default `srgb` uploads **0** spectral LUTs and keeps the `224 B` `DirectLightTaskCall` ABI and `bmw27` coroutine footprint (`frame_fields=49, frame_bytes=196`) at **0 extra overhead**.
 4. **Compile-Time Domain, Feature & Hemispherical Pruning:**
    - Single-pass structural routine grouping in `path_kernel_surface_buckets.cpp` (with `cached_surface_buckets` reuse across coroutine/executor builds) partitions heavy multi-material scenes cleanly and specializes closures/attributes (`ClosureUsage`, `KernelShader`, lazy `TransformState`).

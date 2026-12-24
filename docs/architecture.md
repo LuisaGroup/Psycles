@@ -56,8 +56,8 @@ All material evaluation consumers — **surface, background, light emission (inc
 ## 4. Pluggable Core & Unified Coroutine Scheduling
 
 - **Host-Polymorphic Plugins (Zero Device Virtual Dispatch):**
-  - **Spectrum (`include/psycles/luisa/spectrum.h`):** `srgb` (3-lane RGB default with zero spectral LUT uploads and zero extra sidecar bytes on `DirectLightTaskCall`), `xyz3` (3-channel CIE-XYZ importance sampling with mixed-PDF collapse for dispersion, rough-dispersion 3-lane MIS, and unbiased MNEE/SMS local collapse), `hero_4`, `hero_8`, and `one`. `SampledSpectrum` uses register-friendly `Float`/`Float3`/`Float4`/`std::array<Float4, 2>` variants (never GPU `Local<float>`).
-  - **Sampler (`include/psycles/luisa/sampler.h`):** `tabulated_sobol` (Cycles 5.3 parity), `sobol_burley`, `pmj02bn`, and `independent`.
+  - **Spectrum (`include/psycles/render/spectra/spectrum.h`):** `srgb` (3-lane RGB default with zero spectral LUT uploads and zero extra sidecar bytes on `DirectLightTaskCall`), `xyz3` (3-channel CIE-XYZ importance sampling with mixed-PDF collapse for dispersion, rough-dispersion 3-lane MIS, and unbiased MNEE/SMS local collapse), `hero_4`, `hero_8`, and `one`. `SampledSpectrum` uses register-friendly `Float`/`Float3`/`Float4`/`std::array<Float4, 2>` variants (never GPU `Local<float>`).
+  - **Sampler (`include/psycles/render/samplers/sampler.h`):** `tabulated_sobol` (Cycles 5.3 parity), `sobol_burley`, `pmj02bn`, and `independent`.
   - **Integrator (`include/psycles/luisa/integrator.h`):** `cycles_path` (full path transport), `direct_lighting`, `debug_ao`, `debug_albedo`, and `debug_normal` with `IntegratorCapabilities` controlling which queues/stages materialize.
   - **Caustics (`path_kernel_caustics*.cpp`):** `none`, `mnee`, and `sms` (biased or multi-trial unbiased) with detached GPU caustics queue support (`CausticsTaskCall`).
 - **Entrypoints & Multi-Instance Isolation (`include/psycles/luisa/path_tracer.h`, `engine_config.h`, `path_tracer_env_config.cpp`):**

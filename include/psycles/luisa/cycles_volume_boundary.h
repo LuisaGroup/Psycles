@@ -1,8 +1,8 @@
 #pragma once
 
 #include <psycles/luisa/cycles_path_state.h>
-#include <psycles/luisa/cycles_spectrum.h>
-#include <psycles/luisa/spectrum.h>
+#include <psycles/render/spectra/spectral_tables.h>
+#include <psycles/render/spectra/spectrum.h>
 #include <psycles/luisa/surface_ray.h>
 
 namespace psycles::luisa_backend::cycles_volume_boundary {

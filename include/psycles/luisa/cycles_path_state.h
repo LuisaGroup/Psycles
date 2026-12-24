@@ -8,8 +8,8 @@
 
 #include <psycles/scene/scene.h>
 #include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_spectrum.h>
-#include <psycles/luisa/spectrum.h>
+#include <psycles/render/spectra/spectral_tables.h>
+#include <psycles/render/spectra/spectrum.h>
 #include <psycles/luisa/surface.h>
 
 #include <luisa/dsl/sugar.h>
