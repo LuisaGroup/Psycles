@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterator
 from typing import Any
 
 import bpy
@@ -150,46 +151,75 @@ def serialize_shader_tree(
     return data
 
 
-def _node_tree_uses_pointiness(
-    tree: Any,
-    visited: set[int] | None = None,
-) -> bool:
+def _shader_nodes(tree: Any, visited: set[int]) -> Iterator[Any]:
     if tree is None:
-        return False
-    if visited is None:
-        visited = set()
+        return
     identity = int(tree.as_pointer())
     if identity in visited:
-        return False
+        return
     visited.add(identity)
     for node in tree.nodes:
-        if node.bl_idname == "ShaderNodeNewGeometry":
-            output = node.outputs.get("Pointiness")
-            if output is not None and output.is_linked:
-                return True
+        yield node
         nested = getattr(node, "node_tree", None)
-        if nested is not None and _node_tree_uses_pointiness(nested, visited):
-            return True
-    return False
+        if nested is not None:
+            yield from _shader_nodes(nested, visited)
 
 
-def material_uses_pointiness(
-    material: Any,
-    cache: dict[int, bool] | None = None,
-) -> bool:
-    if material is None:
-        return False
-    identity = int(material.as_pointer())
-    if cache is not None and identity in cache:
-        return cache[identity]
-    result = bool(
-        material is not None
-        and material.use_nodes
-        and _node_tree_uses_pointiness(material.node_tree)
-    )
-    if cache is not None:
-        cache[identity] = result
-    return result
+class GeometryRequests:
+    """Memoize geometry inputs while one evaluated graph is being read.
+
+    Blender keeps material pointers stable across node edits. A new graph
+    evaluation must inspect the updated nodes before looking up mesh data.
+    """
+
+    def __init__(self) -> None:
+        self._pointiness: dict[int, bool] = {}
+        self._colors: dict[int, frozenset[str]] = {}
+
+    def uses_pointiness(self, material: Any) -> bool:
+        if material is None or not material.use_nodes:
+            return False
+        identity = int(material.as_pointer())
+        if identity not in self._pointiness:
+            used = False
+            for node in _shader_nodes(material.node_tree, set()):
+                if node.bl_idname == "ShaderNodeNewGeometry":
+                    output = node.outputs.get("Pointiness")
+                    if output is not None and output.is_linked:
+                        used = True
+                        break
+            self._pointiness[identity] = used
+        return self._pointiness[identity]
+
+    def curve_colors(self, obj: Any) -> set[str]:
+        result: set[str] = set()
+        for slot in obj.material_slots:
+            material = slot.material
+            if material is None or not material.use_nodes:
+                continue
+            identity = int(material.as_pointer())
+            if identity not in self._colors:
+                self._colors[identity] = self._curve_colors(material.node_tree)
+            result.update(self._colors[identity])
+        return result
+
+    @staticmethod
+    def _curve_colors(tree: Any) -> frozenset[str]:
+        # Keep only requested emitter colors before projecting to curves.
+        names: set[str] = set()
+        for node in _shader_nodes(tree, set()):
+            if node.bl_idname == "ShaderNodeVertexColor":
+                name = str(getattr(node, "layer_name", ""))
+            elif (
+                node.bl_idname == "ShaderNodeAttribute"
+                and getattr(node, "attribute_type", "GEOMETRY") == "GEOMETRY"
+            ):
+                name = str(getattr(node, "attribute_name", ""))
+            else:
+                continue
+            if name:
+                names.add(name)
+        return frozenset(names)
 
 
 def original_id(value: Any) -> Any:

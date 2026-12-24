@@ -489,7 +489,6 @@ def export_depsgraph_with_hash(
         raise RuntimeError(f"Unsupported Blender depsgraph mode: {mode!r}")
 
     records = SceneExport(scene, view_layer, depsgraph, compile_scripts=False)
-    pointiness_cache: dict[int, bool] = {}
     instances: list[dict[str, Any]] = []
     stream = io.BytesIO()
     stream.write(b"PSYGEO2\0")
@@ -522,7 +521,7 @@ def export_depsgraph_with_hash(
                     stream,
                     records.rec709_to_rgb,
                     is_viewport=is_viewport,
-                    pointiness_cache=pointiness_cache,
+                    requests=records.requests,
                     mesh_cache=mesh_cache,
                     material_name=records.material_name,
                     scene=scene,

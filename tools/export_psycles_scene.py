@@ -45,11 +45,8 @@ from psycles._export.geometry import (  # noqa: E402
     write_ndarray,
 )
 from psycles._export.instances import extract_camera  # noqa: E402
-from psycles._export.particle_hair import (  # noqa: E402
-    material_named_color_attributes as _material_named_color_attributes,
-)
 from psycles._export.scene import SceneExport  # noqa: E402
-from psycles._export.shader_nodes import material_uses_pointiness  # noqa: E402
+from psycles._export.shader_nodes import GeometryRequests  # noqa: E402
 import exporter_identity  # noqa: E402
 
 
@@ -106,7 +103,7 @@ def _geometry(
     required_geometry_attributes: set[str],
     required_uv_map_names: set[str],
     material_name: manifest.MaterialNames,
-    pointiness_cache: dict[int, bool],
+    requests: GeometryRequests,
 ) -> dict[str, Any] | None:
     try:
         mesh = evaluated_obj.to_mesh(
@@ -128,7 +125,7 @@ def _geometry(
         if tri_count == 0:
             return None
         needs_pointiness = any(
-            material_uses_pointiness(mat, pointiness_cache)
+            requests.uses_pointiness(mat)
             for mat in resolved_slots
         )
         pointiness_source = None
@@ -427,6 +424,7 @@ def _curves_object_geometry(
     shape: str,
     subdivisions: int,
     material_name: manifest.MaterialNames,
+    requested_color_attributes: set[str],
 ) -> dict[str, Any] | None:
     """Export an evaluated Blender CURVES object vectorized with NumPy."""
     evaluated = obj.evaluated_get(depsgraph)
@@ -518,12 +516,6 @@ def _curves_object_geometry(
     randoms = _vec_hash_uint2_zero_to_float(curve_count)
     segment_count = int(point_count - curve_count)
 
-    requested_color_attributes = set().union(
-        *(
-            _material_named_color_attributes(slot.material)
-            for slot in obj.material_slots
-        )
-    )
     uv_layers_data: list[dict[str, Any]] = []
     color_attributes_data: list[dict[str, Any]] = []
     for attr in curves_data.attributes:
@@ -610,7 +602,6 @@ def _export_scene(
             f"graph, received {depsgraph.mode!r}"
         )
 
-    pointiness_cache: dict[int, bool] = {}
     records = SceneExport(scene, bpy.context.view_layer, depsgraph, compile_scripts=True)
     geometries = records.geometries
     curve_geometries = records.curve_geometries
@@ -665,6 +656,7 @@ def _export_scene(
                         records.curve_shape,
                         records.curve_subdivisions,
                         records.material_name,
+                        records.requests.curve_colors(obj),
                     )
                     if curve_geometry is not None:
                         curve_geometry_index = records.add_curves(curves_key, curve_geometry)
@@ -697,7 +689,7 @@ def _export_scene(
                         required_geometry_attributes,
                         required_uv_map_names,
                         records.material_name,
-                        pointiness_cache,
+                        records.requests,
                     )
                     if geometry_data is not None:
                         geometry_index = records.add_mesh(key, geometry_data)

@@ -12,6 +12,7 @@ from .instances import cycles_object_is_geometry, extract_geometry_instance, ext
 from .objects import ParticleSourceRegistry, uses_light_linking
 from .shader_nodes import (
     CYCLES_BACKGROUND_SHADER_INDEX,
+    GeometryRequests,
     cycles_shader_color_space,
     cycles_shader_indices,
     id_key,
@@ -33,6 +34,7 @@ class SceneExport:
             tuple(float(component) for component in row)
             for row in self.shader_color_space["rec709_to_rgb"]
         )
+        self.requests = GeometryRequests()
         self.material_name = manifest.MaterialNames(bpy.data.materials)
         self.light_shader_indices, self.material_shader_indices = cycles_shader_indices(depsgraph)
         self.light_groups = {
@@ -125,6 +127,7 @@ class SceneExport:
             data = extract_particle_hair_geometry(
                 original, self.depsgraph, stream, self.curve_shape, self.curve_subdivisions,
                 material_name=self.material_name, is_viewport=self.is_viewport,
+                requested_color_attributes=self.requests.curve_colors(original),
             )
             if data is None:
                 return

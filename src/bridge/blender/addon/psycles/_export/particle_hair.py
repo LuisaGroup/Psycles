@@ -46,62 +46,6 @@ def cycles_particle_hair_color_value(
     return tuple(float(component) for component in linear) + (1.0,)
 
 
-def _node_tree_named_color_attributes(
-    tree: Any,
-    result: set[str],
-    visited: set[int],
-) -> None:
-    """Collect static named color-attribute requests from a shader tree."""
-
-    if tree is None:
-        return
-    identity = int(tree.as_pointer())
-    if identity in visited:
-        return
-    visited.add(identity)
-    for node in tree.nodes:
-        if node.bl_idname == "ShaderNodeVertexColor":
-            name = str(getattr(node, "layer_name", ""))
-            if name:
-                result.add(name)
-        elif (
-            node.bl_idname == "ShaderNodeAttribute"
-            and str(getattr(node, "attribute_type", "GEOMETRY"))
-            == "GEOMETRY"
-        ):
-            name = str(getattr(node, "attribute_name", ""))
-            if name:
-                result.add(name)
-        nested = getattr(node, "node_tree", None)
-        if nested is not None:
-            _node_tree_named_color_attributes(nested, result, visited)
-
-
-_NAMED_COLOR_ATTRIBUTE_CACHE: dict[int, frozenset[str]] = {}
-
-
-def material_named_color_attributes(material: Any) -> frozenset[str]:
-    """Return raw curve-color attributes demanded by one material.
-
-    This is a geometry-residency query only. Shader nodes and closures remain
-    untouched and are still evaluated by the Luisa SVM. Cycles performs the
-    same demand filtering before projecting emitter byte colors to the curve
-    domain.
-    """
-
-    if material is None or not material.use_nodes:
-        return frozenset()
-    identity = int(material.as_pointer())
-    cached = _NAMED_COLOR_ATTRIBUTE_CACHE.get(identity)
-    if cached is not None:
-        return cached
-    result: set[str] = set()
-    _node_tree_named_color_attributes(material.node_tree, result, set())
-    frozen = frozenset(result)
-    _NAMED_COLOR_ATTRIBUTE_CACHE[identity] = frozen
-    return frozen
-
-
 def particle_hair_systems(
     evaluated: Any,
     is_viewport: bool = False,

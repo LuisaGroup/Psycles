@@ -350,18 +350,24 @@ def _main() -> None:
             )
         return positions
 
+    def export(output: pathlib.Path) -> dict[str, Any]:
+        old_argv = sys.argv
+        try:
+            sys.argv = [str(exporter), "--", str(output)]
+            exporter_module["_main"]()
+        finally:
+            sys.argv = old_argv
+        return json.loads((output / "scene.json").read_text(encoding="utf-8"))
+
     with tempfile.TemporaryDirectory(
         prefix="psycles-blender-particle-hair-"
     ) as temporary:
         output = pathlib.Path(temporary)
-        old_argv = sys.argv
         try:
-            sys.argv = [str(exporter), "--", str(output)]
             geometry._cycles_particle_hair_positions = capture_positions
-            exporter_module["_main"]()
+            scene = export(output)
         finally:
             geometry._cycles_particle_hair_positions = original_positions
-            sys.argv = old_argv
 
         if len(captured_expected) != 1:
             raise AssertionError(
@@ -369,9 +375,6 @@ def _main() -> None:
             )
         expected_positions, expected_length = captured_expected[0]
 
-        scene = json.loads(
-            (output / "scene.json").read_text(encoding="utf-8")
-        )
         if len(scene["geometries"]) != 1:
             raise AssertionError("emitter surface mesh was not exported once")
         if len(scene["curve_geometries"]) != 1:
@@ -503,6 +506,20 @@ def _main() -> None:
         # Cycles hash_uint2_to_float(0, 0), pinned independently of Blender's
         # dependency-graph random ids.
         _assert_near(float(random[0]), 0.8603127584467439, "curve Random")
+
+        # The material pointer survives this edit. A stale demand set would
+        # still export RootColor when the same Blender process renders again.
+        material = emitter.material_slots[0].material
+        attribute = next(
+            node for node in material.node_tree.nodes
+            if node.bl_idname == "ShaderNodeAttribute"
+        )
+        attribute.attribute_name = "UnusedColor"
+        bpy.context.view_layer.update()
+        changed = export(output / "changed")["curve_geometries"][0]
+        colors = {attr["name"] for attr in changed["color_attributes"]}
+        if colors != {"UnusedColor"}:
+            raise AssertionError(f"Stale curve attributes after a shader edit: {colors}")
 
     print("Psycles native particle-hair export regression passed")
 

@@ -18,10 +18,9 @@ from .particle_hair import (
     cycles_particle_hair_positions as _cycles_particle_hair_positions,
     cycles_particle_hair_uv as _cycles_particle_hair_uv,
     cycles_shape_radius as _cycles_shape_radius,
-    material_named_color_attributes as _material_named_color_attributes,
     particle_hair_systems as _particle_hair_systems,
 )
-from .shader_nodes import material_uses_pointiness
+from .shader_nodes import GeometryRequests
 
 
 def _cycles_uint_to_float(value: int) -> float:
@@ -132,7 +131,7 @@ def _extract_mesh_geometry_to_local_stream(
     *,
     is_viewport: bool,
     material_name: MaterialNames,
-    pointiness_cache: dict[int, bool] | None,
+    needs_pointiness: bool,
 ) -> tuple[dict[str, Any], bytes] | None:
     evaluated = obj.evaluated_get(depsgraph)
     try:
@@ -155,10 +154,6 @@ def _extract_mesh_geometry_to_local_stream(
         n_loops = len(mesh.loops)
         n_corners = n_tris * 3
 
-        needs_pointiness = any(
-            material_uses_pointiness(slot.material, pointiness_cache)
-            for slot in obj.material_slots
-        )
 
         positions = np.empty(n_verts * 3, dtype=np.float32)
         mesh.vertices.foreach_get("co", positions)
@@ -381,18 +376,15 @@ def extract_mesh_geometry(
     rec709_to_rgb: tuple[tuple[float, float, float], ...],
     *,
     is_viewport: bool = False,
-    pointiness_cache: dict[int, bool] | None = None,
+    requests: GeometryRequests,
     material_name: MaterialNames,
     mesh_cache: Any = None,
     scene: Any = None,
 ) -> dict[str, Any] | None:
+    needs_pointiness = any(requests.uses_pointiness(slot.material) for slot in obj.material_slots)
     cache_key: tuple[Any, ...] | None = None
     if mesh_cache is not None and scene is not None and obj.type == "MESH" and obj.data is not None:
         settings_mode = "PREVIEW" if is_viewport else "RENDER"
-        needs_pointiness = any(
-            material_uses_pointiness(slot.material, pointiness_cache)
-            for slot in obj.material_slots
-        )
         material_names = tuple(
             material_name(slot.material)
             for slot in obj.material_slots
@@ -449,7 +441,7 @@ def extract_mesh_geometry(
             depsgraph,
             rec709_to_rgb,
             is_viewport=is_viewport,
-            pointiness_cache=pointiness_cache,
+            needs_pointiness=needs_pointiness,
             material_name=material_name,
         )
         if extracted is None:
@@ -487,6 +479,7 @@ def extract_particle_hair_geometry(
     subdivisions: int,
     *,
     material_name: MaterialNames,
+    requested_color_attributes: set[str],
     is_viewport: bool = False,
 ) -> dict[str, Any] | None:
     """Extract Cycles legacy particle hair without tessellating or baking it."""
@@ -495,12 +488,6 @@ def extract_particle_hair_geometry(
     if not systems:
         return None
 
-    requested_color_attributes = set().union(
-        *(
-            _material_named_color_attributes(slot.material)
-            for slot in obj.material_slots
-        )
-    )
     emitter_mesh = evaluated.to_mesh(
         preserve_all_data_layers=True,
         depsgraph=depsgraph,
