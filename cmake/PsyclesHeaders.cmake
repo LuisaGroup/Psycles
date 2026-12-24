@@ -139,6 +139,7 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/shaders/nodes/voronoi.h
         include/psycles/render/shaders/nodes/wave.h
         include/psycles/render/spectra/illuminant_atlas.h
+        include/psycles/render/spectra/sampled.h
         include/psycles/render/spectra/spectral_tables.h
         include/psycles/render/spectra/spectrum.h
         include/psycles/render/surfaces/bsdf_tables.h

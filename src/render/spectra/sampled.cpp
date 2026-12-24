@@ -1,4 +1,5 @@
-#include <psycles/render/spectra/spectrum.h>
+#include <psycles/render/spectra/sampled.h>
+#include <luisa/core/logging.h>
 
 #include <algorithm>
 #include <utility>
