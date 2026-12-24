@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include "sampling.h"
+#include "../../../schedule/coro/coro_transitions.h"
+
+namespace psycles::render::detail::nrc {
+
+// A local recording context. These references never become a device payload.
+// Estimators can sample only the operations they need at this surface.
+struct RadianceHit {
+  const std::shared_ptr<SceneData> &scene;
+  const BidirLightMeta &lights;
+  const BidirSurfaceContext &surface;
+  shaders::ShaderData &sd;
+  const shaders::ClosurePool &pool;
+  const Var<BidirDiffGeom> &dg;
+  const Float3 &wi;
+  const Float &distance;
+  const UInt &inst;
+  const UInt &prim;
+  NrcStream &rng;
+
+  Bool continued = false;
+  Float3 origin = make_float3(0.0f);
+  Float3 direction = make_float3(0.0f);
+  Float pdf = 0.0f;
+  Bool delta = false;
+
+  [[nodiscard]] Float3 direct() const noexcept {
+    return nrc_eval_nee(scene, lights, surface, sd, pool, dg.p, dg.ng, inst, prim, rng);
+  }
+
+  [[nodiscard]] Var<BidirBsdfSample> sample() const noexcept {
+    return bidir_bsdf_sample(surface, sd, pool, rng.triple(), cycles_radiance);
+  }
+
+  void advance(const Var<BidirBsdfSample> &bs, const Bool &is_delta) noexcept {
+    origin = offset_ray_origin_dir(dg.p, dg.ng, bs.wo);
+    direction = bs.wo;
+    pdf = bs.pdf_w;
+    delta = is_delta;
+    continued = true;
+  }
+};
+
+// The standalone reference and training rays share traversal, visibility,
+// emission and MIS. A prefix accumulates camera radiance. A training path
+// resets its weight and radiance at every recorded rough vertex. The regular
+// path integrator attaches the surface cache to its own transport instead.
+struct RadianceWalk {
+  const std::shared_ptr<SceneData> &scene;
+  const BidirLightMeta &lights;
+  const BidirSurfaceContext &surface;
+  const Var<RenderKernelParameters> &params;
+  const UInt &max_bounces;
+  const Float &tri_area_pdf;
+  const Float &light_sel_pdf;
+
+  Float3 beta = make_float3(1.0f);
+  Float3 radiance = make_float3(0.0f);
+  UInt bounce = 0u;
+  Float prev_pdf = 0.0f;
+  Bool prev_delta = true;
+
+  [[nodiscard]] Float emission_weight(const Float &area_pdf, const Float &distance,
+                                      const Float3 &normal, const Float3 &wi,
+                                      bool triangle) const noexcept {
+    Float weight = 1.0f;
+    const auto evaluate = [&] {
+      const Float cosine = max(abs(dot(normal, wi)), 1.0e-6f);
+      const Float pdf = area_pdf * (distance * distance) / cosine;
+      weight = nrc_mis_weight(prev_pdf, pdf);
+    };
+    if (triangle) {
+      $if(!prev_delta & (bounce > 0u) & (area_pdf > 0.0f)) { evaluate(); };
+    } else {
+      $if(!prev_delta & (bounce > 0u)) { evaluate(); };
+    }
+    return weight;
+  }
+
+  void environment(const Float3 &ray_d) noexcept {
+    if (lights.has_background) {
+      const Float3 env = bidir_eval_env_radiance(scene, lights, ray_d);
+      Float weight = 1.0f;
+      $if(!prev_delta & (bounce > 0u) & (lights.has_env_in_dist != 0u)) {
+        const Float pdf = max(light_sel_pdf, 0.0f) * kInv4Pi;
+        weight = select(1.0f, nrc_mis_weight(prev_pdf, pdf), pdf > 0.0f);
+      };
+      radiance += sanitize_radiance(beta * env * weight);
+    }
+  }
+
+  template<typename Visit>
+  void trace(const Var<BidirCameraRay> &camera, NrcStream &rng,
+             PathCoroutineCutPolicy cuts, Float *background_alpha, Visit &&visit) noexcept {
+    Float3 ray_o = camera.origin;
+    Float3 ray_d = camera.dir;
+    UInt prev_inst = kInvalidId;
+    UInt prev_prim = kInvalidId;
+    $while(bounce <= max_bounces) {
+      maybe_suspend(cuts, path_transition::intersect_closest);
+      const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
+      const auto hit = bidir_trace_closest(scene, ray, prev_inst, prev_prim);
+      const Bool miss = hit->miss();
+      const Float distance = select(hit->committed_ray_t, kInfDist, miss);
+      const auto light = bidir_intersect_analytic_area_light(scene, lights, ray_o, ray_d, distance);
+      $if(light.valid) {
+        const Float weight = emission_weight(light.pdf_pos, light.t, light.ng, -ray_d, false);
+        radiance += sanitize_radiance(beta * light.Le * weight);
+        $break;
+      };
+      $if(miss) {
+        if (background_alpha) {
+          $if((bounce == 0u) & (params.transparent_background != 0u)) { *background_alpha = 1.0f; }
+          $else { environment(ray_d); };
+        } else {
+          environment(ray_d);
+        }
+        $break;
+      };
+
+      Bool continued = false;
+      bidir_with_ray_hit_svm(
+          scene, surface, params, ray, hit.inst, hit.prim, hit.bary, distance,
+          [&](shaders::ShaderData &sd, const shaders::ClosurePool &pool,
+              const shaders::TransformState &transforms,
+              const shaders::TriangleVertices &verts,
+              const shaders::TriangleNormals &norms, Bool backfacing) noexcept {
+            const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
+            const Float3 wi = -ray_d;
+            const Float3 em = bidir_shader_emission_radiance(sd);
+            $if(!is_black(em)) {
+              const Float weight = emission_weight(tri_area_pdf, distance, dg.ng, wi, true);
+              radiance += sanitize_radiance(beta * em * weight);
+            };
+            RadianceHit event{scene, lights, surface, sd, pool, dg, wi, distance,
+                              hit.inst, hit.prim, rng};
+            visit(event);
+            $if(event.continued) {
+              ray_o = event.origin;
+              ray_d = event.direction;
+              prev_inst = hit.inst;
+              prev_prim = hit.prim;
+              prev_pdf = event.pdf;
+              prev_delta = event.delta;
+              continued = true;
+            };
+          });
+      $if(!continued) { $break; };
+      bounce += 1u;
+    };
+  }
+};
+
+} // namespace psycles::render::detail::nrc

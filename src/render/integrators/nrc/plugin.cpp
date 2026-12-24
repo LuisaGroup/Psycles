@@ -2,9 +2,8 @@
 #include "../transport/nrc/online.h"
 #include "../transport/nrc/budget.h"
 #include "../transport/nrc/prefix.h"
-#include "../transport/nrc/sampling.h"
+#include "../transport/nrc/walk.h"
 #include "../../schedule/coro/subpath_program.h"
-#include "../../schedule/coro/coro_transitions.h"
 
 #include "../transport/bidir/light.h"
 #include "../transport/bidir/surface.h"
@@ -199,7 +198,6 @@ private:
         const auto cr = bidir_camera_generate_ray(cam, px, py, sub_u);
 
         Destination destination;
-        Float3 L = make_float3(0.0f);
         Float bg_alpha = 0.0f;
         Float4 aux_n = make_float4(0.0f);
         Float4 aux_a = make_float4(0.0f);
@@ -210,140 +208,46 @@ private:
           $return();
         };
 
-        BidirSurfaceContext surf_ctx{scene, params, proj};
-
-        Float3 ray_o = cr.origin;
-        Float3 ray_d = cr.dir;
-        Float3 beta = make_float3(1.0f);
-        UInt prev_inst = kInvalidId;
-        UInt prev_prim = kInvalidId;
-        Float prev_bsdf_pdf = 0.0f;
-        Bool prev_was_delta = true;
-
-        UInt bounce = 0u;
-        $while(bounce <= max_bounces) {
-          maybe_suspend(cuts, path_transition::intersect_closest);
-          const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
-          const auto hit = bidir_trace_closest(scene, ray, prev_inst, prev_prim);
-          const Bool hit_miss = hit->miss();
-          const Float hit_t = select(hit->committed_ray_t, kInfDist, hit_miss);
-          const auto al_hit = bidir_intersect_analytic_area_light(
-              scene, light_meta, ray_o, ray_d, hit_t);
-
-          $if(al_hit.valid) {
-            Float mis_w = 1.0f;
-            $if(!prev_was_delta & (bounce > 0u)) {
-              const Float cos_l = max(abs(dot(al_hit.ng, -ray_d)), 1.0e-6f);
-              const Float l_pdf_w = al_hit.pdf_pos * (al_hit.t * al_hit.t) / cos_l;
-              mis_w = nrc_mis_weight(prev_bsdf_pdf, l_pdf_w);
-            };
-            L += sanitize_radiance(beta * al_hit.Le * mis_w);
-            $break;
+        BidirSurfaceContext surface{scene, params, proj};
+        RadianceWalk walk{scene, light_meta, surface, params, max_bounces, tri_area_pdf, light_sel_pdf};
+        walk.trace(cr, rng, cuts, &bg_alpha, [&](RadianceHit &hit) {
+          const auto feat = nrc_extract_surface_features<
+              std::is_same_v<Destination, CachedPrefix>>(hit.pool);
+          $if((walk.bounce == 0u) & (write_aux != 0u)) {
+            aux_n = make_float4(hit.dg.ns, 1.0f);
+            aux_a = make_float4(feat.diffuse_albedo + feat.specular_albedo, 1.0f);
           };
 
-          $if(hit_miss) {
-            $if((bounce == 0u) & (params.transparent_background != 0u)) {
-              bg_alpha = 1.0f;
+          $if(feat.has_bsdf & (walk.bounce < max_bounces)) {
+            const auto nee = [&] {
+              walk.radiance += sanitize_radiance(walk.beta * hit.direct());
+            };
+            const auto scatter = [&] {
+              const auto bs = hit.sample();
+              $if(bs.valid & !is_black(bs.weight)) {
+                walk.beta = sanitize_radiance(walk.beta * bs.weight);
+                Float rr_prob = 1.0f;
+                $if(walk.bounce >= 3u) {
+                  rr_prob = clamp(max(max(walk.beta.x, walk.beta.y), walk.beta.z), 0.05f, 0.95f);
+                };
+                $if(rng() < rr_prob) {
+                  walk.beta = sanitize_radiance(walk.beta / rr_prob);
+                  hit.advance(bs, bs.is_delta);
+                };
+              };
+            };
+            if constexpr (std::is_same_v<Destination, DirectFilm>) {
+              destination.surface(feat, nee, scatter);
+            } else {
+              destination.surface(feat, nee, scatter, nrc_mode, cache_ready,
+                                  area_spread_c, walk.bounce, hit.distance, walk.prev_delta,
+                                  walk.prev_pdf, hit.dg.p, hit.wi, hit.dg.ns, walk.beta);
             }
-            $else {
-              if (light_meta.has_background) {
-                const Float3 env_L = bidir_eval_env_radiance(scene, light_meta, ray_d);
-                Float mis_w = 1.0f;
-                $if(!prev_was_delta & (bounce > 0u) & (light_meta.has_env_in_dist != 0u)) {
-                  const Float l_pdf_w = max(light_sel_pdf, 0.0f) * kInv4Pi;
-                  mis_w = select(1.0f, nrc_mis_weight(prev_bsdf_pdf, l_pdf_w), l_pdf_w > 0.0f);
-                };
-                L += sanitize_radiance(beta * env_L * mis_w);
-              }
-            };
-            $break;
           };
-
-          Bool keep_going = false;
-          Float3 next_o = make_float3(0.0f);
-          Float3 next_d = make_float3(0.0f);
-          UInt next_inst = hit.inst;
-          UInt next_prim = hit.prim;
-          Float next_pdf = 0.0f;
-          Bool next_delta = false;
-
-          bidir_with_ray_hit_svm(
-              scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit_t,
-              [&](shaders::ShaderData &sd,
-                  const shaders::ClosurePool &pool,
-                  const shaders::TransformState &transforms,
-                  const shaders::TriangleVertices &verts,
-                  const shaders::TriangleNormals &norms,
-                  Bool backfacing) noexcept {
-                const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
-                const Float3 wi = -ray_d;
-                const auto feat = nrc_extract_surface_features<
-                    std::is_same_v<Destination, CachedPrefix>>(pool);
-
-                $if((bounce == 0u) & (write_aux != 0u)) {
-                  aux_n = make_float4(dg.ns, 1.0f);
-                  aux_a = make_float4(feat.diffuse_albedo + feat.specular_albedo, 1.0f);
-                };
-
-                // Direct surface emission (always evaluated analytically, never cached).
-                const Float3 em = bidir_shader_emission_radiance(sd);
-                $if(!is_black(em)) {
-                  Float mis_w = 1.0f;
-                  $if(!prev_was_delta & (bounce > 0u) & (tri_area_pdf > 0.0f)) {
-                    const Float cos_l = max(abs(dot(dg.ng, wi)), 1.0e-6f);
-                    const Float l_pdf_w = tri_area_pdf * (hit_t * hit_t) / cos_l;
-                    mis_w = nrc_mis_weight(prev_bsdf_pdf, l_pdf_w);
-                  };
-                  L += sanitize_radiance(beta * em * mis_w);
-                };
-
-                $if(feat.has_bsdf & (bounce < max_bounces)) {
-                  const auto nee = [&] {
-                    const Float3 L_nee = nrc_eval_nee(
-                        scene, light_meta, surf_ctx, sd, pool,
-                        dg.p, dg.ng, hit.inst, hit.prim, rng);
-                    L += sanitize_radiance(beta * L_nee);
-                  };
-                  const auto scatter = [&] {
-                    const auto bs = bidir_bsdf_sample(surf_ctx, sd, pool, rng.triple(), cycles_radiance);
-                    $if(bs.valid & !is_black(bs.weight)) {
-                      beta = sanitize_radiance(beta * bs.weight);
-                      Float rr_prob = 1.0f;
-                      $if(bounce >= 3u) {
-                        rr_prob = clamp(max(max(beta.x, beta.y), beta.z), 0.05f, 0.95f);
-                      };
-                      $if(rng() < rr_prob) {
-                        beta = sanitize_radiance(beta / rr_prob);
-                        next_o = offset_ray_origin_dir(dg.p, dg.ng, bs.wo);
-                        next_d = bs.wo;
-                        next_pdf = bs.pdf_w;
-                        next_delta = bs.is_delta;
-                        keep_going = true;
-                      };
-                    };
-                  };
-                  if constexpr (std::is_same_v<Destination, DirectFilm>) {
-                    destination.surface(feat, nee, scatter);
-                  } else {
-                    destination.surface(feat, nee, scatter, nrc_mode, cache_ready,
-                                        area_spread_c, bounce, hit_t, prev_was_delta,
-                                        prev_bsdf_pdf, dg.p, wi, dg.ns, beta);
-                  }
-                };
-              });
-
-          $if(!keep_going) { $break; };
-          ray_o = next_o;
-          ray_d = next_d;
-          prev_inst = next_inst;
-          prev_prim = next_prim;
-          prev_bsdf_pdf = next_pdf;
-          prev_was_delta = next_delta;
-          bounce += 1u;
-        };
+        });
 
         destination.finish(target, pass_rad, pass_normal, pass_albedo, pid,
-                           make_float4(sanitize_radiance(L), bg_alpha), aux_n, aux_a,
+                           make_float4(sanitize_radiance(walk.radiance), bg_alpha), aux_n, aux_a,
                            write_aux);
       };
   }
