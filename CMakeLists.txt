@@ -550,8 +550,9 @@ if(PSYCLES_ENABLE_LUISA)
         endif()
 
         add_library(psycles_capi SHARED
-            src/capi/psycles_capi.cpp
-            src/capi/psycles_capi_viewport.cpp)
+            src/bridge/capi/psycles_capi.cpp
+            src/bridge/capi/psycles_capi_viewport.cpp)
+        add_library(Psycles::bridge_capi ALIAS psycles_capi)
         add_library(Psycles::capi ALIAS psycles_capi)
         target_compile_definitions(psycles_capi
             PRIVATE PSYCLES_CAPI_BUILD=1)
@@ -1030,8 +1031,9 @@ if(PSYCLES_ENABLE_LUISA)
 
         if(PSYCLES_BUILD_BLENDER_PLUGIN)
             add_library(psycles_blender SHARED
-                src/blender_bridge/psycles_blender_capi.cpp
-                src/blender_bridge/psycles_blender_viewport.cpp)
+                src/bridge/blender/plugin/psycles_blender_capi.cpp
+                src/bridge/blender/plugin/psycles_blender_viewport.cpp)
+            add_library(Psycles::bridge_blender_plugin ALIAS psycles_blender)
             add_library(Psycles::blender ALIAS psycles_blender)
             target_compile_definitions(psycles_blender
                 PRIVATE PSYCLES_BLENDER_BUILD=1)
