@@ -2,7 +2,7 @@
 
 #include "pass.h"
 #include "../../../luisa/path_kernel_builder.h"
-#include "../../../luisa/path_kernel_executor.h"
+#include "../../schedule/executor.h"
 
 #include <array>
 

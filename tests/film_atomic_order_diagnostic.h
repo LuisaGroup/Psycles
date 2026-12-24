@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../src/render/film/film.h"
-#include "../src/luisa/scheduler/scheduler_tiling.h"
+#include "../src/render/schedule/scheduler_tiling.h"
 
 #include <luisa/dsl/syntax.h>
 #include <luisa/runtime/context.h>

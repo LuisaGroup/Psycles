@@ -1,4 +1,4 @@
-#include "path_kernel_coro_transitions.h"
+#include "../src/render/schedule/coro/coro_transitions.h"
 
 #include <luisa/coro/schedulers/wavefront.h>
 #include <luisa/luisa-compute.h>

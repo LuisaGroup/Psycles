@@ -5,9 +5,9 @@
 #include "../src/render/schedule/memory/render_memory.h"
 #include <psycles/luisa/device_execution.h>
 #include "../src/render/transport/nrc/prefix.h"
-#include "../src/luisa/path_kernel_coro_transitions.h"
+#include "../src/render/schedule/coro/coro_transitions.h"
 
-#include "../src/luisa/scheduler/subpath_program.h"
+#include "../src/render/schedule/coro/subpath_program.h"
 
 #include <luisa/luisa-compute.h>
 

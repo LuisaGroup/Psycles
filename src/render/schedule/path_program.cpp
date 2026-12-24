@@ -1,7 +1,7 @@
-#include "../path_kernel_builder.h"
-#include "../../render/math/fast_u32_div.h"
-#include "../../render/film/film.h"
-#include "../../render/schedule/memory/ooc/instance_partition_cache.h"
+#include "../../luisa/path_kernel_builder.h"
+#include "../math/fast_u32_div.h"
+#include "../film/film.h"
+#include "memory/ooc/instance_partition_cache.h"
 
 #include <psycles/luisa/device_execution.h>
 #include <psycles/luisa/integrator.h>

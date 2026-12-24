@@ -4,7 +4,7 @@
 #include "../path_kernel_direct_light_task.h"
 #include "../../render/lights/nee_ris_tile_table.h"
 #include "../path_kernel_scene_geometry_plan.h"
-#include "../path_kernel_stage_policy.h"
+#include "../../render/schedule/stage_policy.h"
 #include "../path_kernel_volume_state.h"
 #include "../../render/sensors/camera.h"
 #include "../../render/lights/environment.h"

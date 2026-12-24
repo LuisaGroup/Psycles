@@ -1,11 +1,11 @@
-#include "../../luisa/scheduler/wavefront_step.h"
+#include "../schedule/coro/wavefront_step.h"
 #include "restir_pt_init_aux.h"
 #include "restir_pt_replay.h"
 #include "restir_pt_reuse.h"
 
 #include "../../luisa/path_kernel_builder.h"
-#include "../../luisa/path_kernel_executor.h"
-#include "../../luisa/detail/host_profiler_hook.h"
+#include "../schedule/executor.h"
+#include "../schedule/host_profiler_hook.h"
 #include "../lights/light_tree.h"
 
 #include <psycles/compiler/cycles_svm_closure_usage.h>

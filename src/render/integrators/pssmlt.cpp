@@ -1,9 +1,9 @@
-#include "../../luisa/scheduler/wavefront_step.h"
+#include "../schedule/coro/wavefront_step.h"
 #include "../transport/bidir_wavefront_connect.h"
 #include "mlt_sampler_dsl.h"
 
 #include "../../luisa/path_kernel_builder.h"
-#include "../../luisa/path_kernel_executor.h"
+#include "../schedule/executor.h"
 
 #include <psycles/luisa/integrator.h>
 

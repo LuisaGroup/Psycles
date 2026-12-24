@@ -5,7 +5,7 @@
 #include <psycles/luisa/device_features.h>
 #include "path_kernel_direct_light_queue.h"
 
-#include "cycles_wavefront_policy.h"
+#include "../render/schedule/wavefront_policy.h"
 #include "../render/film/film.h"
 #include "../render/film/film_accumulator.h"
 #include "path_kernel_shadow_storage.h"

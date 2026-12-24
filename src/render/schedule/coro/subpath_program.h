@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../path_kernel_stage_policy.h"
-#include "../path_kernel_transitions.h"
-#include "wavefront_config.h"
+#include "../stage_policy.h"
+#include "../../../luisa/path_kernel_transitions.h"
+#include "../wavefront_config.h"
 
 #include <luisa/core/logging.h>
 #include <luisa/coro/schedulers/wavefront.h>

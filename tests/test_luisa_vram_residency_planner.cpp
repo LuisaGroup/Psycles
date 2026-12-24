@@ -13,7 +13,7 @@
 #include "../src/render/film/optional_light_passes.h"
 #include "../src/render/film/film_sampling.h"
 #include "../src/render/schedule/memory/vt/cache_mipmap.h"
-#include "detail/tiled_frame_session.h"
+#include "../src/render/schedule/tiled_frame_session.h"
 #include "../src/render/schedule/memory/vram_residency_planner.h"
 #include "../src/render/schedule/memory/vt/residency.h"
 #include "../src/render/schedule/memory/ooc/accel_cache.h"

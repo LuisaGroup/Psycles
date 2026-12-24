@@ -3,7 +3,7 @@
 #include "detail/path_kernel_stage_plan.h"
 #include "detail/path_kernel_contexts.h"
 #include "detail/path_kernel_stages.h"
-#include "scheduler/scheduler_tiling.h"
+#include "../render/schedule/scheduler_tiling.h"
 
 namespace psycles::luisa_backend::detail {
 

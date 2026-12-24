@@ -1,10 +1,10 @@
-#include "../../luisa/scheduler/sample_waves.h"
-#include "../../luisa/scheduler/wavefront_step.h"
+#include "../schedule/sample_waves.h"
+#include "../schedule/coro/wavefront_step.h"
 #include "../transport/bidir_wavefront_connect.h"
 
 #include "../../luisa/path_kernel_builder.h"
-#include "../../luisa/path_kernel_executor.h"
-#include "../../luisa/detail/host_profiler_hook.h"
+#include "../schedule/executor.h"
+#include "../schedule/host_profiler_hook.h"
 
 #include <psycles/luisa/integrator.h>
 

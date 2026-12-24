@@ -63,7 +63,7 @@ All material evaluation consumers — **surface, background, light emission (inc
 - **Entrypoints & Multi-Instance Isolation (`include/psycles/render/schedule/renderer.h`, `engine_config.h`, `path_tracer_env_config.cpp`):**
   - `LuisaPathTracerBackend::compile_scene` specializes scene geometry, light distribution (`LightDistributionPayloadGpu`), LightTree (`src/sampling/`), and `cycles_svm` tables into an immutable compiled scene.
   - `create_session` isolates tuning inside per-session `RenderTuningConfig` (environment variables are parsed strictly once in `src/luisa/path_tracer_env_config.cpp`), enabling concurrent sessions inside one host process.
-- **Unified `is_coro` Pipeline & Scheduler-Owned Tiling (`src/luisa/path_kernel_pipeline.cpp`, `src/luisa/path_kernel_executor.cpp`):**
+- **Unified `is_coro` Pipeline & Scheduler-Owned Tiling (`src/luisa/path_kernel_pipeline.cpp`, `src/render/schedule/executor.cpp`):**
   - The same DSL path program records both **`megakernel`** (`is_coro == false`, unsplit loop with local register `LocalRegisterFilmAccumulator`) and **`wavefront-staged`** (`is_coro == true`, `$suspend` coroutine boundaries, `AtomicBufferFilmAccumulator`, and detached shadow/caustics queues).
   - `RenderSettings::window` defines region/border rendering, while GPU watchdog row splitting, `wavefront_frame_capacity` throttling, and cache-shared `SurfaceSortShaderCache` surface sorting are owned internally by the schedulers; guiding milestones belong to the `IntegratorInstance`.
 - **Pass Routing & Output (`src/luisa/path_kernel_film*.cpp`, `src/io/`):**

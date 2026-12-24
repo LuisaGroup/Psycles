@@ -1,6 +1,6 @@
-#include "../src/luisa/path_tracer_backend_policy.h"
+#include "../src/render/schedule/backend_policy.h"
 #include "../src/render/schedule/memory/geometry_residency_plan.h"
-#include "../src/luisa/scheduler/scheduler_tiling.h"
+#include "../src/render/schedule/scheduler_tiling.h"
 
 #include <array>
 #include <cstdint>

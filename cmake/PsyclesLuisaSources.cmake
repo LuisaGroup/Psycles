@@ -206,9 +206,9 @@ set(PSYCLES_ENGINE_PASS_SOURCES
     src/render/transport/nrc/budget.cpp)
 
 set(PSYCLES_ENGINE_EXECUTION_SOURCES
-    src/luisa/execution/path_program.cpp
+    src/render/schedule/path_program.cpp
     src/render/schedule/memory/render_memory.cpp
-    src/luisa/path_kernel_executor.cpp)
+    src/render/schedule/executor.cpp)
 
 set(PSYCLES_ENGINE_SOURCES
     src/luisa/volume_majorant_prepass.cpp

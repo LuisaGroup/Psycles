@@ -1,4 +1,4 @@
-#include "../src/luisa/scheduler/scheduler_tiling.h"
+#include "../src/render/schedule/scheduler_tiling.h"
 #include "../src/luisa/ray_spatial_order.h"
 
 #include <psycles/compiler/core_nodes.h>

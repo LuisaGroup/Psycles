@@ -2,7 +2,7 @@
 
 #include <psycles/luisa/path_tracer.h>
 
-#include "path_tracer_types.h"
+#include "../../luisa/path_tracer_types.h"
 
 #include <cstdint>
 #include <functional>

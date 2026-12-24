@@ -1,4 +1,4 @@
-#include "../src/luisa/scheduler/wavefront_step.h"
+#include "../src/render/schedule/coro/wavefront_step.h"
 
 #include <cstdint>
 #include <iostream>

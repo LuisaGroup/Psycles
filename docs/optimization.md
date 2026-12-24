@@ -41,7 +41,7 @@ Psycles lowers every Cycles shader domain — **surface, background, light emiss
 
 ## 3. Wavefront Coroutine Scheduling, Surface Sorting & Shadow Queue
 
-When running with `wavefront-staged` on GPU (`src/luisa/path_kernel_executor.cpp`, `src/luisa/path_kernel_pipeline.cpp`):
+When running with `wavefront-staged` on GPU (`src/render/schedule/executor.cpp`, `src/luisa/path_kernel_pipeline.cpp`):
 
 - **Unified `is_coro` Staged Path Coroutine:** Persistent per-path state lives in pool-managed coroutine frames (`AtomicBufferFilmAccumulator`), while `megakernel` records the same pipeline without `$suspend` cuts (`LocalRegisterFilmAccumulator`).
 - **Session-Cached Surface Sorting:** `make_surface_sort_handler_factory()` shares a `SurfaceSortShaderCache` across compatible bucket boundaries, avoiding duplicate radix-sort kernel compilation.

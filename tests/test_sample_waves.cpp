@@ -1,4 +1,4 @@
-#include "../src/luisa/scheduler/sample_waves.h"
+#include "../src/render/schedule/sample_waves.h"
 
 #include <cstdint>
 #include <iostream>

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "path_kernel_stage_policy.h"
-#include "path_kernel_transitions.h"
+#include "../stage_policy.h"
+#include "../../../luisa/path_kernel_transitions.h"
 
 #include <functional>
 #include <utility>

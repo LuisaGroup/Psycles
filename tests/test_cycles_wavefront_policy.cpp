@@ -1,4 +1,4 @@
-#include "cycles_wavefront_policy.h"
+#include "../src/render/schedule/wavefront_policy.h"
 
 #include <array>
 #include <cstdint>

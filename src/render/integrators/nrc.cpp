@@ -1,13 +1,13 @@
 #include "../transport/nrc/pass.h"
 #include "../transport/nrc/budget.h"
 #include "../transport/nrc/prefix.h"
-#include "../../luisa/scheduler/subpath_program.h"
-#include "../../luisa/path_kernel_coro_transitions.h"
+#include "../schedule/coro/subpath_program.h"
+#include "../schedule/coro/coro_transitions.h"
 
 #include "../transport/bidir_light.h"
 #include "../transport/bidir_surface.h"
 #include "../../luisa/path_kernel_builder.h"
-#include "../../luisa/path_kernel_executor.h"
+#include "../schedule/executor.h"
 #include "../lights/light_tree.h"
 
 #include <psycles/luisa/device_execution.h>

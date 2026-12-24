@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../path_kernel_executor.h"
+#include "executor.h"
 
 #include <algorithm>
 #include <cmath>

@@ -3,8 +3,8 @@
 #include "mlt_sampler_dsl.h"
 
 #include "../../luisa/path_kernel_builder.h"
-#include "../../luisa/path_kernel_executor.h"
-#include "../../luisa/detail/host_profiler_hook.h"
+#include "../schedule/executor.h"
+#include "../schedule/host_profiler_hook.h"
 
 #include <psycles/compiler/cycles_svm_closure_usage.h>
 #include <psycles/luisa/cycles_closure.h>
