@@ -571,21 +571,6 @@ Float3 xyz3_collapse_weight(const SpectralTablesGpu &tables,
                                          lambda_nm);
 }
 
-Float4 xyz3_rotate_eval(Expr<luisa::float3> v, Expr<std::uint32_t> h) noexcept {
-  // Build hero lane once and duplicate to lane w so compiler CSE folds w.
-  const Float x = select(select(v.z, v.y, h == 1u), v.x, h == 0u);
-  const Float y = select(select(v.x, v.z, h == 1u), v.y, h == 0u);
-  const Float z = select(select(v.y, v.x, h == 1u), v.z, h == 0u);
-  return make_float4(x, y, z, x);
-}
-
-Float3 xyz3_unrotate_eval(Expr<luisa::float4> v4,
-                          Expr<std::uint32_t> h) noexcept {
-  const auto h1 = make_float3(v4.z, v4.x, v4.y);
-  const auto h2 = make_float3(v4.y, v4.z, v4.x);
-  return select(select(h2, h1, h == 1u), v4.xyz(), h == 0u);
-}
-
 Float xyz3_hero(Expr<luisa::float3> v, Expr<std::uint32_t> h) noexcept {
   return select(select(v.z, v.y, h == 1u), v.x, h == 0u);
 }
@@ -611,35 +596,6 @@ Float xyz3_luminance(const SpectralTablesGpu &tables,
                      Expr<luisa::float3> lambdas_xyz) noexcept {
   return xyz3_luminance_callable()(
       tables.cie_illuminant_buffer, reflectance, lambdas_xyz);
-}
-
-SpectralContext make_spectral_context(
-    const SpectralTablesGpu *tables, contract::SpectralMode mode,
-    Expr<float> u_lambda, Expr<bool> secondary_terminated) noexcept {
-  LUISA_ASSERT(tables != nullptr,
-               "make_spectral_context requires uploaded SpectralTablesGpu.");
-  if (mode == contract::SpectralMode::xyz3) {
-    const auto decoded = xyz3_decode_u(u_lambda);
-    const Float3 base_lambdas = sample_xyz3_lambdas(*tables, decoded.u);
-    const Float h_lambda = xyz3_hero(base_lambdas, decoded.hero_index);
-    const Float3 eff_lambdas =
-        select(base_lambdas, make_float3(h_lambda), secondary_terminated);
-    const Float4 eval_lambdas =
-        select(xyz3_rotate_eval(base_lambdas, decoded.hero_index),
-               make_float4(h_lambda), secondary_terminated);
-    return SpectralContext{
-        .tables = tables,
-        .wavelengths = SampledWavelengths{.lambdas = eval_lambdas,
-                                          .pdfs = make_float4(1.0f)},
-        .secondary_terminated = secondary_terminated,
-        .mode = contract::SpectralMode::xyz3,
-        .hero_index = decoded.hero_index,
-        .lambdas_xyz = eff_lambdas};
-  }
-  return SpectralContext{
-      .tables = tables,
-      .wavelengths = sample_visible_wavelengths(u_lambda),
-      .secondary_terminated = secondary_terminated};
 }
 
 } // namespace psycles::luisa_backend::cycles_spectrum

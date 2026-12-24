@@ -1,3 +1,4 @@
+#include <psycles/render/spectra/spectrum.h>
 #include <psycles/render/spectra/spectral_tables.h>
 #include "../src/render/surfaces/thin_film_fresnel.h"
 
@@ -206,7 +207,13 @@ int main(int argc, char **argv) {
   Context context{argv[0]};
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
-  const auto gpu_tables = upload_spectral_tables(device, stream, cs);
+  psycles::luisa_backend::SpectrumTableCache cache{device, stream, cs};
+  const auto spectrum = cache.get_or_create({.plugin_name = "hero_4"}, &stream);
+  if (!spectrum || spectrum->dimension() != 4u || !spectrum->tables()) {
+    std::cerr << "Expected a four-lane hero spectrum with uploaded tables.\n";
+    return EXIT_FAILURE;
+  }
+  const auto *gpu_tables = spectrum->tables();
 
   // Test colors for Monte Carlo round-trip on GPU.
   constexpr std::array<luisa::float3, 8> test_colors{{
@@ -241,22 +248,19 @@ int main(int argc, char **argv) {
     const UInt sample_idx = gid % sample_count;
     const Float u_lambda = (cast<float>(sample_idx) + 0.5f) /
                            static_cast<float>(sample_count);
-    const auto sw = sample_visible_wavelengths(u_lambda);
+    const auto sw = spectrum->sample_wavelengths(u_lambda);
     const UInt color_idx = gid / sample_count;
     $if(color_idx < color_count) {
       const Float3 rgb = colors->read(color_idx);
-      const Spectrum s_refl = Spectrum::from_rgb_reflectance(
-          gpu_tables.get(), rgb, &sw, psycles::contract::SpectralMode::hero4);
-      const Spectrum s_illum = Spectrum::from_rgb_illuminant(
-          gpu_tables.get(), rgb, &sw, psycles::contract::SpectralMode::hero4);
-      out_refl->write(gid, reflectance_to_rgb(s_refl, gpu_tables.get(), &sw,
-                                              false));
-      out_illum->write(gid, to_rgb(s_illum, gpu_tables.get(), &sw, false));
+      const auto s_refl = spectrum->decode_reflectance(rgb, sw);
+      const auto s_illum = spectrum->decode_illuminant(rgb, sw);
+      out_refl->write(gid, spectrum->reflectance_to_rgb(s_refl, sw));
+      out_illum->write(gid, spectrum->to_rgb(s_illum, sw));
     };
     $if(color_idx < 4u) {
       const Float T = temps->read(color_idx);
-      const Float4 spd = blackbody_spd(*gpu_tables, T, sw.lambdas);
-      const Float3 rgb = spectrum_to_rgb(*gpu_tables, spd, sw, false);
+      const auto spd = spectrum->blackbody(T, sw);
+      const Float3 rgb = spectrum->to_rgb(spd, sw);
       const Float lum = dot(make_float3(gpu_tables->rgb_to_y), rgb);
       out_bb->write(color_idx * sample_count + sample_idx,
                     make_float4(rgb.x, rgb.y, rgb.z, lum));
