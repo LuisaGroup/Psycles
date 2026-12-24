@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <psycles/luisa/analytic_light_parameters.h>
+#include <psycles/render/lights/analytic_light_parameters.h>
 
 #include <luisa/core/basic_types.h>
 #include <luisa/dsl/sugar.h>

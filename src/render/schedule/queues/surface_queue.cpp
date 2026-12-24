@@ -7,8 +7,8 @@
 #include "warp_append_task_queue.h"
 
 #include <psycles/core/parallel.h>
-#include <psycles/luisa/cost_model.h>
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/platform/cost_model.h>
+#include <psycles/render/shaders/context/shader.h>
 
 #include <algorithm>
 #include <array>

@@ -1,5 +1,5 @@
 #include "curve.h"
-#include <psycles/luisa/device_execution.h>
+#include <psycles/platform/device_execution.h>
 
 #include "geometry/curve_intersection.h"
 #include "geometry/curve_bezier_controls.h"

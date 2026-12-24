@@ -2,7 +2,7 @@
 
 #include "attribute_packing.h"
 #include "triangle_packing.h"
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/render/shaders/context/shader.h>
 
 // Shared by scene-bound fetchers and the reusable interpolation callables.
 // Each helper is emitted only for a table that passed its storage test.

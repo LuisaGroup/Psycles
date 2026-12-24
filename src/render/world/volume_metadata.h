@@ -1,8 +1,8 @@
 #pragma once
 
-#include <psycles/contract/scene.h>
-#include <psycles/luisa/surface.h>
-#include <psycles/luisa/volume_stack.h>
+#include <psycles/scene/scene.h>
+#include <psycles/render/surfaces/surface.h>
+#include <psycles/render/volumes/volume_stack.h>
 
 #include <cstdint>
 #include <set>

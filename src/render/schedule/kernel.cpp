@@ -1,6 +1,6 @@
-#include <psycles/luisa/device_execution.h>
+#include <psycles/platform/device_execution.h>
 #include "../passes/sppm/pass.h"
-#include <psycles/luisa/cost_model.h>
+#include <psycles/platform/cost_model.h>
 #include "../surfaces/filter_glossy.h"
 #include "../world/geometry/curve_ribbon_component.h"
 #include "../transport/integrator_limits.h"
@@ -20,12 +20,12 @@
 #include "memory/vt/preflight.h"
 #include <luisa/runtime/rhi/device_memory_info.h>
 
-#include <psycles/compiler/cycles_transform.h>
-#include <psycles/compiler/cycles_camera.h>
-#include <psycles/luisa/camera_sampling.h>
-#include <psycles/luisa/cycles_fast_math.h>
-#include <psycles/luisa/device_features.h>
-#include <psycles/luisa/pixel_filter.h>
+#include <psycles/compiler/graph/transform.h>
+#include <psycles/compiler/graph/camera.h>
+#include <psycles/render/sensors/camera_sampling.h>
+#include <psycles/render/math/fast_math.h>
+#include <psycles/platform/device_features.h>
+#include <psycles/render/film/pixel_filter.h>
 #include <psycles/sampling/light_distribution.h>
 #include <psycles/sampling/compound_lens_table.h>
 #include <stdexcept>

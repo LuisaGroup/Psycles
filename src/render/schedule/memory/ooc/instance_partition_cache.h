@@ -2,8 +2,8 @@
 
 #include "../../queues/ray_spatial_order.h"
 
-#include <psycles/contract/scene.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/scene/scene.h>
+#include <psycles/render/schedule/renderer.h>
 
 #include <luisa/coro/schedulers/wavefront_extension.h>
 #include <luisa/dsl/sugar.h>

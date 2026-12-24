@@ -1,6 +1,6 @@
 #include "triangle_surface_component.h"
 
-#include <psycles/luisa/cycles_transform.h>
+#include <psycles/render/math/transform.h>
 
 namespace psycles::luisa_backend::detail {
 namespace {

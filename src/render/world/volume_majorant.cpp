@@ -9,13 +9,13 @@
 
 #include <luisa/core/logging.h>
 #include <luisa/runtime/command_list.h>
-#include <psycles/luisa/cost_model.h>
-#include <psycles/luisa/cycles_fast_math.h>
-#include <psycles/luisa/cycles_noise.h>
-#include <psycles/luisa/cycles_sampler.h>
-#include <psycles/luisa/cycles_svm_translator.h>
-#include <psycles/luisa/device_features.h>
-#include <psycles/luisa/volume_majorant_prepass.h>
+#include <psycles/platform/cost_model.h>
+#include <psycles/render/math/fast_math.h>
+#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/compiler/lowering/translator.h>
+#include <psycles/platform/device_features.h>
+#include <psycles/render/volumes/volume_majorant_prepass.h>
 
 #include <algorithm>
 #include <chrono>

@@ -10,8 +10,8 @@
 #include "queues/surface_sort.h"
 #include "backend_policy.h"
 #include "../math/fast_u32_div.h"
-#include <psycles/luisa/device_execution.h>
-#include <psycles/luisa/cost_model.h>
+#include <psycles/platform/device_execution.h>
+#include <psycles/platform/cost_model.h>
 #include "scheduler_tiling.h"
 #include "wavefront_config.h"
 #include "memory/ooc/accel_cache.h"
@@ -21,7 +21,7 @@
 #include "memory/vt/cache_profile.h"
 #include "memory/vt/cache_profile.h"
 
-#include <psycles/luisa/cycles_fast_math.h>
+#include <psycles/render/math/fast_math.h>
 
 #include <algorithm>
 #include <array>

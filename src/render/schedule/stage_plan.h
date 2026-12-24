@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/luisa/device_execution.h>
+#include <psycles/platform/device_execution.h>
 #include "../transport/direct/task.h"
 #include "../lights/nee_ris_tile_table.h"
 #include "../transport/scene_geometry_plan.h"
@@ -15,11 +15,11 @@
 #include "../transport/surface/surfaces.h"
 #include "queues/ray_spatial_order.h"
 
-#include <psycles/luisa/integrator.h>
-#include <psycles/luisa/sampler.h>
-#include <psycles/luisa/spectrum.h>
-#include <psycles/luisa/surface_ray.h>
-#include <psycles/luisa/volume_guiding.h>
+#include <psycles/render/integrators/integrator.h>
+#include <psycles/render/samplers/sampler.h>
+#include <psycles/render/spectra/spectrum.h>
+#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/volumes/volume_guiding.h>
 #include <psycles/sampling/light_distribution.h>
 
 #include <cstddef>

@@ -12,10 +12,10 @@
 #include "../shaders/context/object.h"
 #include "geometry.h"
 
-#include <psycles/compiler/shader_program.h>
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/luisa/cycles_svm.h>
-#include <psycles/luisa/device_execution.h>
+#include <psycles/compiler/graph/shader_program.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/render/shaders/context/shader.h>
+#include <psycles/platform/device_execution.h>
 
 #include <luisa/backends/ext/pinned_memory_ext.hpp>
 #include <luisa/core/logging.h>

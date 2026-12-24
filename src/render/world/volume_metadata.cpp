@@ -1,6 +1,6 @@
 #include "volume_metadata.h"
 
-#include <psycles/luisa/volume_stack.h>
+#include <psycles/render/volumes/volume_stack.h>
 
 #include <algorithm>
 #include <array>

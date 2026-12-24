@@ -3,8 +3,8 @@
 #include "../film/film.h"
 #include "memory/ooc/instance_partition_cache.h"
 
-#include <psycles/luisa/device_execution.h>
-#include <psycles/luisa/integrator.h>
+#include <psycles/platform/device_execution.h>
+#include <psycles/render/integrators/integrator.h>
 #include <luisa/core/logging.h>
 #include <luisa/dsl/coro_func.h>
 

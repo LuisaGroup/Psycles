@@ -1,8 +1,8 @@
 #pragma once
 
-#include <psycles/luisa/device_execution.h>
-#include <psycles/luisa/cost_model.h>
-#include <psycles/luisa/device_features.h>
+#include <psycles/platform/device_execution.h>
+#include <psycles/platform/cost_model.h>
+#include <psycles/platform/device_features.h>
 #include "direct_light_queue.h"
 
 #include "../wavefront_policy.h"

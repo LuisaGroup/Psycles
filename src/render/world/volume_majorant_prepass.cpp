@@ -2,8 +2,8 @@
  * SPDX-License-Identifier: Apache-2.0 */
 #include "../shaders/context/volume.h"
 
-#include <psycles/luisa/cycles_noise.h>
-#include <psycles/luisa/cycles_sampler.h>
+#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/render/samplers/sample_dimensions.h>
 #include <limits>
 
 namespace psycles::luisa_backend::detail {

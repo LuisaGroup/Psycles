@@ -2,9 +2,9 @@
 #include "../shaders/context/emission.h"
 #include "../volumes/volume_guiding_filter.h"
 
-#include <psycles/luisa/analytic_light_sampling.h>
-#include <psycles/luisa/cycles_path_state.h>
-#include <psycles/luisa/cycles_sampler.h>
+#include <psycles/render/lights/analytic_light_sampling.h>
+#include <psycles/render/transport/path_state.h>
+#include <psycles/render/samplers/sample_dimensions.h>
 
 #include <utility>
 

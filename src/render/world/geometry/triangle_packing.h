@@ -1,7 +1,7 @@
 #pragma once
 
-#include <psycles/compiler/cycles_svm_types.h>
-#include <psycles/contract/cycles_abi.h>
+#include <psycles/compiler/svm/types.h>
+#include <psycles/scene/abi.h>
 
 #include <algorithm>
 #include <cstdint>

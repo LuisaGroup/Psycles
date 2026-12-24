@@ -1,4 +1,4 @@
-#include <psycles/luisa/device_execution.h>
+#include <psycles/platform/device_execution.h>
 #include "preflight.h"
 
 #include "../../../transport/scene_geometry_plan.h"
@@ -12,12 +12,12 @@
 #include "cache_detail.h"
 #include "cache_profile.h"
 
-#include <psycles/compiler/cycles_svm_ir.h>
-#include <psycles/luisa/camera_sampling.h>
-#include <psycles/luisa/cost_model.h>
-#include <psycles/luisa/cycles_noise.h>
-#include <psycles/luisa/cycles_svm.h>
-#include <psycles/luisa/cycles_svm_translator.h>
+#include <psycles/compiler/svm/ir.h>
+#include <psycles/render/sensors/camera_sampling.h>
+#include <psycles/platform/cost_model.h>
+#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/render/shaders/context/shader.h>
+#include <psycles/compiler/lowering/translator.h>
 
 #include <algorithm>
 #include <array>

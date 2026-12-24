@@ -6,7 +6,7 @@
 #include <span>
 #include <vector>
 
-#include <psycles/contract/scene.h>
+#include <psycles/scene/scene.h>
 
 namespace psycles::luisa_backend::detail {
 

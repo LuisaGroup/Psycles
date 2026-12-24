@@ -1,7 +1,7 @@
 #include "caustics_queue.h"
 
-#include <psycles/luisa/cost_model.h>
-#include <psycles/luisa/device_features.h>
+#include <psycles/platform/cost_model.h>
+#include <psycles/platform/device_features.h>
 
 #include "../memory/ooc/accel_cache.h"
 #include "../memory/ooc/instance_partition_cache.h"

@@ -4,7 +4,7 @@
 #include "indexed_quad_packing.h"
 #include "indexed_vertex_packing.h"
 #include "packed_geometry_access.h"
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/render/shaders/context/shader.h>
 
 namespace psycles::luisa_backend::detail::indexed {
 

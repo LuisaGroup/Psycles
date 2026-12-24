@@ -1,6 +1,6 @@
 #include "bsdf_tables.h"
 
-#include <psycles/luisa/cycles_bsdf_tables.h>
+#include <psycles/render/surfaces/bsdf_tables.h>
 
 #include <iterator>
 

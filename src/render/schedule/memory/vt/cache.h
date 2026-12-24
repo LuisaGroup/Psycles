@@ -1,10 +1,10 @@
 #pragma once
 
-#include <psycles/compiler/cycles_svm_ir.h>
-#include <psycles/compiler/cycles_svm_scene.h>
-#include <psycles/contract/scene.h>
+#include <psycles/compiler/svm/ir.h>
+#include <psycles/compiler/svm/scene.h>
+#include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/render/schedule/renderer.h>
 
 #include "../../../shaders/context/scene_image.h"
 

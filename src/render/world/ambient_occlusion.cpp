@@ -1,7 +1,7 @@
 #include "ambient_occlusion.h"
 #include "../schedule/memory/ooc/accel_cache.h"
 
-#include <psycles/compiler/cycles_svm_node_types.h>
+#include <psycles/compiler/svm/node_types.h>
 
 #include <array>
 #include <span>

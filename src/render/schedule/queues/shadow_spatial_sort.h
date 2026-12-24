@@ -2,7 +2,7 @@
 
 #include "ray_spatial_order.h"
 
-#include <psycles/luisa/cost_model.h>
+#include <psycles/platform/cost_model.h>
 #include <luisa/coro/radix_sort.h>
 #include <luisa/dsl/sugar.h>
 #include <array>

@@ -1,7 +1,7 @@
 #pragma once
 
-#include <psycles/compiler/cycles_svm_compiler.h>
-#include <psycles/contract/scene.h>
+#include <psycles/compiler/svm/compiler.h>
+#include <psycles/scene/scene.h>
 #include <luisa/core/basic_types.h>
 
 #include <algorithm>

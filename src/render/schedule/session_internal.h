@@ -1,16 +1,16 @@
 #pragma once
 
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/render/schedule/renderer.h>
 
-#include <psycles/compiler/cycles_svm_scene.h>
-#include <psycles/compiler/cycles_svm_object_scene.h>
-#include <psycles/luisa/cycles_path_state.h>
-#include <psycles/luisa/cycles_sampler.h>
-#include <psycles/luisa/cycles_spectrum.h>
-#include <psycles/luisa/integrator.h>
-#include <psycles/luisa/sampler.h>
-#include <psycles/luisa/spectrum.h>
-#include <psycles/luisa/volume_majorant_hierarchy.h>
+#include <psycles/compiler/svm/scene.h>
+#include <psycles/compiler/svm/object_scene.h>
+#include <psycles/render/transport/path_state.h>
+#include <psycles/render/samplers/sample_dimensions.h>
+#include <psycles/render/spectra/spectral_tables.h>
+#include <psycles/render/integrators/integrator.h>
+#include <psycles/render/samplers/sampler.h>
+#include <psycles/render/spectra/spectrum.h>
+#include <psycles/render/volumes/volume_majorant_hierarchy.h>
 
 #include "executor.h"
 #include "../shaders/context/scene_image.h"

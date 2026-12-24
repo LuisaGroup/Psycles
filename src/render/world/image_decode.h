@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/contract/scene.h>
+#include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
 
 #include "../schedule/memory/vt/cache_mipmap.h"

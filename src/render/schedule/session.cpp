@@ -1,4 +1,4 @@
-#include <psycles/luisa/device_execution.h>
+#include <psycles/platform/device_execution.h>
 #include "../passes/sppm/pass.h"
 #include "session_internal.h"
 #include "../film/optional_light_passes.h"
@@ -19,8 +19,8 @@
 
 #include <psycles/core/parallel.h>
 #include <psycles/sampling/film_response.h>
-#include <psycles/luisa/cost_model.h>
-#include <psycles/luisa/volume_guiding.h>
+#include <psycles/platform/cost_model.h>
+#include <psycles/render/volumes/volume_guiding.h>
 
 #include <algorithm>
 #include <array>

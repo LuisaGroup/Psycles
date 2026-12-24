@@ -5,11 +5,11 @@
 #include "../schedule/memory/vt/cache.h"
 #include "../schedule/memory/vt/cache_mipmap.h"
 
-#include <psycles/compiler/cycles_nishita.h>
+#include <psycles/compiler/graph/nishita.h>
 #include <psycles/core/parallel.h>
 #include <psycles/io/image_path.h>
-#include <psycles/luisa/cost_model.h>
-#include <psycles/luisa/cycles_nishita.h>
+#include <psycles/platform/cost_model.h>
+#include <psycles/render/shaders/nodes/nishita.h>
 
 #include <algorithm>
 #include <cctype>

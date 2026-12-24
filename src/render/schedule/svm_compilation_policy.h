@@ -1,8 +1,8 @@
 #pragma once
 
-#include <psycles/luisa/device_execution.h>
+#include <psycles/platform/device_execution.h>
 
-#include <psycles/luisa/cycles_svm_translator.h>
+#include <psycles/compiler/lowering/translator.h>
 
 #include <cstddef>
 

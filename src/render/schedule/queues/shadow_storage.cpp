@@ -1,6 +1,6 @@
 #include "shadow_storage.h"
 
-#include <psycles/luisa/surface_ray.h>
+#include <psycles/render/surfaces/surface_ray.h>
 
 #include <luisa/core/logging.h>
 

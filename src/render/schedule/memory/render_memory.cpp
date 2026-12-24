@@ -1,7 +1,7 @@
 #include "render_memory.h"
 
-#include <psycles/luisa/integrator.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/render/integrators/integrator.h>
+#include <psycles/render/schedule/renderer.h>
 
 namespace psycles::luisa_backend::detail {
 

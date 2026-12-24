@@ -1,4 +1,4 @@
-#include <psycles/luisa/device_execution.h>
+#include <psycles/platform/device_execution.h>
 #include "surface_buckets.h"
 
 #include "surface_queue.h"
@@ -6,10 +6,10 @@
 #include "../../shaders/context/kernel_globals.h"
 #include "../memory/vt/cache.h"
 
-#include <psycles/compiler/cycles_svm_ir.h>
-#include <psycles/luisa/cycles_closure.h>
-#include <psycles/luisa/cycles_svm.h>
-#include <psycles/luisa/cycles_svm_translator.h>
+#include <psycles/compiler/svm/ir.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/render/shaders/context/shader.h>
+#include <psycles/compiler/lowering/translator.h>
 
 #include <algorithm>
 #include <bit>

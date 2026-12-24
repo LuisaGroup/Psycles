@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/render/schedule/renderer.h>
 #include "../vram_residency_planner.h"
 
 #include <luisa/coro/schedulers/wavefront_extension.h>

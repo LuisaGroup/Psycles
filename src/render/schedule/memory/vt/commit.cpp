@@ -1,5 +1,5 @@
-#include <psycles/luisa/cost_model.h>
-#include <psycles/luisa/device_execution.h>
+#include <psycles/platform/cost_model.h>
+#include <psycles/platform/device_execution.h>
 #include "cache.h"
 #include "../cache_queue_trace.h"
 #include "cache_detail.h"

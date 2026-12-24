@@ -3,7 +3,7 @@
 #include "../../../world/geometry/triangle_self_map.h"
 #include "instance_partition_cache.h"
 #include "../../../lights/light_links.h"
-#include <psycles/luisa/device_execution.h>
+#include <psycles/platform/device_execution.h>
 #include "partition_heat.h"
 #include "partition_proxy_bvh.h"
 #include "accel_cache.h"
@@ -19,8 +19,8 @@
 
 #include "../../session_internal.h"
 
-#include <psycles/luisa/cost_model.h>
-#include <psycles/luisa/surface_ray.h>
+#include <psycles/platform/cost_model.h>
+#include <psycles/render/surfaces/surface_ray.h>
 
 #include <luisa/core/logging.h>
 #include <luisa/coro/coro_frame_storage.h>

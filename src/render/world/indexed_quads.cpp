@@ -1,6 +1,6 @@
 #include "upload_internal.h"
 #include "generated_coordinates.h"
-#include <psycles/luisa/device_execution.h>
+#include <psycles/platform/device_execution.h>
 #include "../schedule/memory/geometry_residency_plan.h"
 #include "geometry/indexed_quads.h"
 #include "geometry/indexed_quad_batch.h"
@@ -14,7 +14,7 @@
 #include <luisa/backends/ext/pinned_memory_ext.hpp>
 #include <luisa/core/logging.h>
 #include <luisa/runtime/rhi/device_memory_info.h>
-#include <psycles/compiler/cycles_svm_geometry_scene.h>
+#include <psycles/compiler/svm/geometry_scene.h>
 
 #include <algorithm>
 #include <array>

@@ -2,8 +2,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include <psycles/luisa/path_tracer.h>
-#include <psycles/luisa/cost_model.h>
+#include <psycles/render/schedule/renderer.h>
+#include <psycles/platform/cost_model.h>
 
 #include <algorithm>
 #include <charconv>

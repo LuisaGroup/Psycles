@@ -17,14 +17,14 @@
 #include "../schedule/memory/render_memory.h"
 #include "../schedule/memory/vt/cache.h"
 #include "../schedule/memory/ooc/accel_cache.h"
-#include <psycles/luisa/cycles_color_nodes.h>
+#include <psycles/render/shaders/nodes/color_nodes.h>
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/contract/measured_brdf.h>
-#include <psycles/contract/optical_table.h>
-#include <psycles/contract/beam_diffusion.h>
-#include <psycles/luisa/cycles_bsdf_tables.h>
-#include <psycles/luisa/spectrum.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/scene/measured_brdf.h>
+#include <psycles/scene/optical_table.h>
+#include <psycles/scene/beam_diffusion.h>
+#include <psycles/render/surfaces/bsdf_tables.h>
+#include <psycles/render/spectra/spectrum.h>
 
 #include <cstdlib>
 #include <set>

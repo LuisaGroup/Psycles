@@ -9,13 +9,13 @@
 #include "../schedule/memory/ooc/accel_cache.h"
 #include "../schedule/memory/vt/cache.h"
 
-#include <psycles/compiler/cycles_camera.h>
-#include <psycles/compiler/cycles_transform.h>
-#include <psycles/luisa/cost_model.h>
-#include <psycles/luisa/cycles_fast_math.h>
-#include <psycles/luisa/cycles_svm.h>
-#include <psycles/luisa/cycles_svm_translator.h>
-#include <psycles/luisa/device_features.h>
+#include <psycles/compiler/graph/camera.h>
+#include <psycles/compiler/graph/transform.h>
+#include <psycles/platform/cost_model.h>
+#include <psycles/render/math/fast_math.h>
+#include <psycles/render/shaders/context/shader.h>
+#include <psycles/compiler/lowering/translator.h>
+#include <psycles/platform/device_features.h>
 
 #include <algorithm>
 #include <array>

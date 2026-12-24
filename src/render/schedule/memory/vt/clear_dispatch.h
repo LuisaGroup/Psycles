@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/luisa/cost_model.h>
+#include <psycles/platform/cost_model.h>
 
 #include <luisa/dsl/sugar.h>
 #include <luisa/dsl/syntax.h>

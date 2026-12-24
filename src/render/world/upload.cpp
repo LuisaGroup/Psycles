@@ -6,7 +6,7 @@
 #include "../schedule/memory/vram_residency_planner.h"
 #include "../schedule/memory/ooc/accel_cache.h"
 #include "../schedule/memory/ooc/instance_partition_cache.h"
-#include <psycles/luisa/device_execution.h>
+#include <psycles/platform/device_execution.h>
 #include <luisa/backends/ext/pinned_memory_ext.hpp>
 #include <luisa/runtime/rhi/device_memory_info.h>
 #include <algorithm>

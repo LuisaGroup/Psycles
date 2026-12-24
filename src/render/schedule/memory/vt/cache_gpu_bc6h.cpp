@@ -1,6 +1,6 @@
 #include "cache_gpu_bc.h"
 
-#include <psycles/luisa/cost_model.h>
+#include <psycles/platform/cost_model.h>
 
 #include <array>
 #include <cstdint>

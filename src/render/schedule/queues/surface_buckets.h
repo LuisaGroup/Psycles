@@ -2,7 +2,7 @@
 
 #include "../builder.h"
 
-#include <psycles/compiler/cycles_svm_compiler.h>
+#include <psycles/compiler/svm/compiler.h>
 
 #include <cstddef>
 #include <cstdint>

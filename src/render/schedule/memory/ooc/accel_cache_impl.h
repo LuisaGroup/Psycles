@@ -12,10 +12,10 @@
 
 #include "../../session_internal.h"
 
-#include <psycles/luisa/cost_model.h>
-#include <psycles/luisa/device_execution.h>
-#include <psycles/luisa/device_features.h>
-#include <psycles/luisa/dstorage_support.h>
+#include <psycles/platform/cost_model.h>
+#include <psycles/platform/device_execution.h>
+#include <psycles/platform/device_features.h>
+#include <psycles/platform/dstorage_support.h>
 
 #include <luisa/backends/ext/accel_archive_ext.hpp>
 #include <luisa/core/logging.h>

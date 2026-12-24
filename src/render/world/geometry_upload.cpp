@@ -14,8 +14,8 @@
 #include "tangent_space.h"
 
 #include <luisa/backends/ext/accel_archive_ext_interface.h>
-#include <psycles/compiler/cycles_svm_geometry_scene.h>
-#include <psycles/contract/cycles_pointiness.h>
+#include <psycles/compiler/svm/geometry_scene.h>
+#include <psycles/scene/pointiness.h>
 #include <psycles/core/parallel.h>
 
 #include <algorithm>
