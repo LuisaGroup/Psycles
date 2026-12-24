@@ -251,10 +251,24 @@ Note that `psycles_render_blender_scene` aggregates `integration_seconds`, `pass
 
 ### Shader Cache Behavior
 
-LuisaCompute stores compiled kernel objects in the runtime `.cache` directory (typically `build/bin/.cache`). Kernel keys capture structure, argument ABI, backend target identity, native includes, and compiler options; runtime inputs (seed, sample range, camera transforms, dynamic resource bindings) do not invalidate cached shaders.
+LuisaCompute stores compiled kernel objects in the runtime `.cache` directory,
+typically `build/bin/.cache`. Kernel keys include structure, argument ABI,
+backend target, native includes and compiler options. A new range of samples,
+seed, camera transform or resource binding can reuse a compatible program.
 
-- Delete `build/bin/.cache` (or run with `PSYCLES_DISABLE_SHADER_CACHE=1`) to measure cold JIT compilation.
-- Keep separate build/runtime `.cache` directories when comparing `vk-xir` vs `vk-dxc`.
+A re-import can change the shader graph. For example, the [PBRT importer](src/bridge/pbrt/material.cpp)
+sets the bump stencil scale to `max(0.125, 1 / sqrt(spp))`. Changing the
+total from 64 to 1 on a scene with displacement changes the two scale nodes.
+A separate 1 spp preview can therefore need its own shaders. Measure the
+first completed batch at the original settings as well as the preview.
+
+- Start with separate empty runtime directories for a cold comparison.
+  Repeat each command in its own directory to measure persistent cache hits.
+  `PSYCLES_DISABLE_SHADER_CACHE=1` disables shader caching for that run.
+- Separate `vk-xir` and `vk-dxc` artifacts. Keep a record of the Luisa
+  revision and options, shader files and pipeline cache seed size.
+- Track [USD document reuse](docs/render-architecture.md#material-reloads-and-cache-lifetime),
+  scene residency and shader compilation separately.
 
 ---
 
