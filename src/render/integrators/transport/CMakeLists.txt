@@ -40,6 +40,7 @@ psycles_engine_component(path_events
     events/primary_closest.cpp)
 
 psycles_engine_component(sppm
+    sppm/buffers.cpp
     sppm/emit.cpp
     sppm/pass.cpp
     sppm/volume.cpp)

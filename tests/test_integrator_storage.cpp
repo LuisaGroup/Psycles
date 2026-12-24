@@ -1,5 +1,6 @@
 #include "../src/render/integrators/gdpt/buffers.h"
 #include "../src/render/integrators/restir_pt/buffers.h"
+#include "../src/render/integrators/transport/sppm/buffers.h"
 #include "../src/render/schedule/memory/render_memory.h"
 
 #include <luisa/runtime/context.h>
@@ -143,6 +144,77 @@ void check_restir(Device &device) {
             << " retained=" << shrink.retained << '\n';
 }
 
+void check_sppm(Device &device) {
+  namespace sppm = impl::sppm;
+  sppm::BufferRequest request{
+      .config = {.enabled = false, .ris_candidates = 1u, .guiding = true},
+      .pixels = 13u, .surface_pass = false, .volume_pass = false,
+      .lights = 0u, .caster_triangles = 64u, .surface_receivers = true};
+  const auto check = [&](std::uint64_t expected) {
+    const auto cold = sppm::plan(request);
+    require(!cold.current && cold.additional == expected && cold.retained == expected,
+            "SPPM first allocation");
+    sppm::Buffers buffers{request};
+    buffers.reserve(device);
+    const auto live = buffers.plan();
+    require(live.current == expected && !live.additional && live.retained == expected,
+            "SPPM buffer sizes disagree with the cold reservation");
+    return buffers;
+  };
+  require(!check(0u).progress, "Disabled SPPM allocated device state");
+  request.config.enabled = true;
+  // Independent accounting for 13 default photons and a 16-cell CSR.
+  // Includes the last offset, one scan sum, 18 counters and an emitter sentinel.
+  constexpr auto core_bytes = [](std::uint64_t photons, std::uint64_t cells,
+                                 std::uint64_t scan, std::uint64_t emitters) {
+    return 13u * 12u + photons * (84u + 28u) +
+           (2u * cells + 1u + scan + 18u) * 4u + emitters * 12u;
+  };
+  const auto simple = core_bytes(13u, 16u, 1u, 1u);
+  auto minimal = check(simple);
+  require(!minimal.radiance && !minimal.volume_records && !minimal.guiding[0] &&
+              !minimal.caster_tri_cache && minimal.cell_offsets.size() == 17u &&
+              minimal.lights.size() == 1u && minimal.counters.size() == 18u,
+          "SPPM single-block layout");
+  const auto first = minimal.progress.handle();
+  minimal.reserve(device);
+  require(minimal.progress.handle() == first, "SPPM unnecessarily replaced a live allocation");
+  request.config.ris_candidates = 0u;
+  require(check(simple + 64u * 8u).caster_tri_cache->size() == 64u,
+          "Automatic RIS must allow a caster cache");
+  request.config.ris_candidates = 1u;
+  request.config.photons_per_iteration = 257u;
+  request.caster_triangles = 64u * 256u + 1u;
+  request.lights = 7u;
+  request.config.volume = true;
+  request.surface_pass = request.volume_pass = true;
+
+  // 257 caster blocks span two superblocks. Each domain owns six block
+  // arrays, two superblock arrays, a photon list, two counts and two totals.
+  constexpr auto block_bytes = 257u * 4u;
+  constexpr auto super_bytes = 2u * 4u;
+  constexpr auto domain = 257u * 4u + 6u * block_bytes + 2u * super_bytes + 8u + 32u;
+  constexpr auto volume = 257u * 68u + (512u + 1u) * 4u;
+  const auto unguided = core_bytes(257u, 512u, 2u, 7u) + volume + 2u * 13u * 16u;
+  const auto guided = unguided + request.caster_triangles * 8u + block_bytes + super_bytes;
+  const auto both = check(guided + 2u * domain);
+  require(both.guiding[0] && both.guiding[1] && both.block_count == 257u &&
+              both.super_count == 2u && both.volume_records->size() == 257u &&
+              both.scan_block_sums.size() == 2u && both.volume_radiance->size() == 13u &&
+              both.radiance->size() == 13u && both.light_meta.size() == 7u,
+          "SPPM volume, surface and dual-domain storage");
+  request.surface_receivers = false;
+  const auto volume_only = check(guided + domain);
+  require(!volume_only.guiding[0] && volume_only.guiding[1], "SPPM volume-only guiding");
+  request.config.guiding = false;
+  const auto no_guide = check(unguided);
+  require(!no_guide.caster_tri_cache && !no_guide.guiding[1], "SPPM unwanted caster storage");
+  request.pixels = UINT64_MAX;
+  require(sppm::plan(request).additional == UINT64_MAX, "SPPM planning narrowed the pixel count");
+  std::cout << "SPPM minimal=" << simple << " volume_guiding=" << guided + domain
+            << " both=" << guided + 2u * domain << '\n';
+}
+
 } // namespace
 
 int main(int argc, char **argv) try {
@@ -150,6 +222,7 @@ int main(int argc, char **argv) try {
   auto device = context.create_device(argc > 1 ? argv[1] : "fallback");
   check_gdpt(device);
   check_restir(device);
+  check_sppm(device);
   return 0;
 } catch (const std::exception &e) {
   std::cerr << e.what() << '\n';
