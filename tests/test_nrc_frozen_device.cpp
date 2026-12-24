@@ -2,6 +2,7 @@
 // Record a synthetic transport prefix, then run the production inference and
 // film kernels against immutable parameters. No scene or optimizer is involved.
 #include "../src/luisa/passes/nrc/nrc_pass.h"
+#include "../src/luisa/passes/nrc/nrc_prefix.h"
 #include "../src/luisa/path_kernel_coro_transitions.h"
 
 #include "../src/luisa/scheduler/subpath_program.h"
@@ -34,6 +35,8 @@ constexpr float kRed32 = 4.0009765625f;
 auto record_prefix(PathCoroutineCutPolicy cuts) {
   return [cuts](BufferVar<NrcQueryRecordGpu> queries,
                 BufferVar<luisa::float4> prefix,
+                BufferVar<luisa::float4> normals,
+                BufferVar<luisa::float4> albedo,
                 BufferVar<luisa::uint4> events,
                 Var<BidirCameraParams> cam) noexcept {
     if (cuts == PathCoroutineCutPolicy::none) { set_block_size(kNrcBlockSize); }
@@ -44,41 +47,45 @@ auto record_prefix(PathCoroutineCutPolicy cuts) {
     const auto key = nrc_raster_key(cam, x, y);
     // Carry the logical address across a real queue cut and compaction.
     transport::suspend_before_closest_intersection(cuts, false, Bool{false});
-    const UInt kind = key.pixel % 6u;
-    Var<NrcQueryRecordGpu> query = nrc_make_empty_query();
+    const UInt kind = key.pixel % 7u;
+    CachedPrefix destination;
     UInt visits = 0u;
     Float rad = 0.25f;
     Float alpha = 0.0f;
-
-    const auto branch = [](Bool condition, auto yes, auto no) noexcept {
-      $if(condition) { yes(); }
-      $else { no(); };
-    };
-    const auto shade = [&](Bool delta, Bool spread) {
-      visit_nrc_surface(UInt{0u}, Bool{true}, delta, spread, branch,
-          [&] {
-            visits += 1u;
-            const Float3 n = make_float3(0.0f, 0.0f, 1.0f);
-            query = nrc_pack_query(make_float3(0.25f), n, n, 0.5f,
-                                   make_float3(0.25f, 0.5f, 0.125f),
-                                   make_float3(0.25f, 0.25f, 0.125f),
-                                   make_float3(0.25f, 0.5f, 0.125f));
-          },
+    const auto shade = [&](Bool delta, UInt mode, UInt bounce, Bool prev_delta) {
+      Var<NrcSurfaceFeatures> feat{};
+      feat.is_delta_only = delta;
+      feat.has_bsdf = true;
+      feat.roughness = 0.5f;
+      feat.diffuse_albedo = make_float3(0.25f, 0.5f, 0.125f);
+      feat.specular_albedo = make_float3(0.25f, 0.25f, 0.125f);
+      const Float3 n = make_float3(0.0f, 0.0f, 1.0f);
+      destination.surface(feat,
           [&] { visits += 16u; rad += 2.0f; },
-          [&] { visits += 256u; rad += 1.0f; });
+          [&] { visits += 256u; rad += 1.0f; },
+          mode, 1u, 1.0f, bounce, 1.0f, prev_delta, 1.0f,
+          make_float3(0.25f), n, n, make_float3(0.25f, 0.5f, 0.125f));
+      $if(nrc_query_is_valid(destination.query)) { visits += 1u; };
     };
 
-    $if(kind == 0u) { alpha = 1.0f; }                    // miss
-    $elif(kind == 1u) { rad = 2.0f; }                    // emitter
-    $elif(kind == 2u) { rad = 0.75f; shade(false, true); } // emissive rough hit
-    $elif(kind == 3u) { shade(true, true); }             // delta only
-    $elif(kind == 4u) { shade(false, false); }           // rough below threshold
-    $else { shade(true, true); shade(false, true); };    // delta then cache
+    $if(kind == 0u) { alpha = 1.0f; }                            // miss
+    $elif(kind == 1u) { rad = 2.0f; }                            // emitter
+    $elif(kind == 2u) { rad = 0.75f; shade(false, 1u, 0u, true); } // emissive rough
+    $elif(kind == 3u) { shade(true, 1u, 0u, true); }              // delta only
+    $elif(kind == 4u) { shade(false, 0u, 0u, true); }             // no spread yet
+    $elif(kind == 5u) {                                          // delta then cache
+      shade(true, 1u, 0u, true);
+      shade(false, 1u, 1u, true);
+    }
+    $else {                                                      // secondary spread
+      shade(false, 0u, 0u, true);
+      shade(false, 0u, 1u, false);
+    };
 
     transport::maybe_suspend(cuts == PathCoroutineCutPolicy::cycles_wavefront,
                              "nrc_store_prefix");
-    queries.write(i, query);
-    prefix.write(i, make_float4(rad, rad, rad, alpha));
+    destination.finish(queries, prefix, normals, albedo, i, make_float4(rad, rad, rad, alpha),
+                       make_float4(0.0f), make_float4(0.0f), 0u);
     events.write(i, make_uint4(key.pixel, key.path_input(UInt{kPassSeed}),
                                key.filter_input(UInt{kSeed}), visits));
   };
@@ -136,22 +143,22 @@ std::vector<Observation> check_window(Device &device, Stream &stream, Producer &
   std::vector<NrcQueryRecordGpu> records(lanes);
 
   stream << film.copy_from(previous.data()) << counts.copy_from(previous_counts.data());
-  produce.dispatch(stream, lanes, queries, prefix, events, camera);
+  produce.dispatch(stream, lanes, queries, prefix, normals, albedo, events, camera);
   stream << events.copy_to(keys.data()) << queries.copy_to(records.data())
          << film.copy_to(pixels.data()) << counts.copy_to(samples.data()) << synchronize();
 
-  constexpr std::array<unsigned, 6> expected_visits{0u, 0u, 1u, 256u, 272u, 257u};
-  constexpr std::array<float, 6> expected_prefix{0.25f, 2.0f, 0.75f, 1.25f, 3.25f, 1.25f};
+  constexpr std::array<unsigned, 7> expected_visits{0u, 0u, 1u, 256u, 272u, 257u, 273u};
+  constexpr std::array<float, 7> expected_prefix{0.25f, 2.0f, 0.75f, 1.25f, 3.25f, 1.25f, 3.25f};
   for (unsigned i = 0u; i < lanes; ++i) {
     require(same(pixels[i], initial) && samples[i] == 11u, "premature commit", i);
     if (i >= n) { continue; }
     const unsigned global = (w.y + i / w.width) * kFullWidth + w.x + i % w.width;
-    const unsigned kind = global % 6u;
+    const unsigned kind = global % 7u;
     require(keys[i].x == global && keys[i].y == (global ^ kPassSeed ^ 0xbb67ae85u) &&
                 keys[i].z == (global ^ (kSeed * 0x9e3779b9u) ^ 0x13579bdfu),
             "full-raster event key", i);
     require(keys[i].w == expected_visits[kind], "query, NEE or scatter count", i);
-    require((records[i].mat.w != 0u) == (kind == 2u || kind == 5u), "packed query", i);
+    require((records[i].mat.w != 0u) == (kind == 2u || kind == 5u || kind == 6u), "packed query", i);
   }
 
   const NrcInference inference{
@@ -175,9 +182,9 @@ std::vector<Observation> check_window(Device &device, Stream &stream, Producer &
       require(same(pixels[i], initial) && samples[i] == 11u, "padded lane modified", i);
       continue;
     }
-    const unsigned kind = keys[i].x % 6u;
+    const unsigned kind = keys[i].x % 7u;
     const float p = expected_prefix[kind];
-    const bool hit = kind == 2u || kind == 5u;
+    const bool hit = kind == 2u || kind == 5u || kind == 6u;
     // beta * (rho_d + rho_s) = (1/8, 3/8, 1/32). No term is applied twice.
     const auto expected = luisa::make_float4(
         2.0f + p + (hit ? red / 8.0f : 0.0f),
@@ -194,7 +201,8 @@ std::vector<Observation> check_window(Device &device, Stream &stream, Producer &
 void run(Device &device) {
   auto stream = device.create_stream();
   using Program = transport::scheduler::SubpathProgram<
-      Buffer<NrcQueryRecordGpu>, Buffer<luisa::float4>, Buffer<luisa::uint4>, BidirCameraParams>;
+      Buffer<NrcQueryRecordGpu>, Buffer<luisa::float4>, Buffer<luisa::float4>,
+      Buffer<luisa::float4>, Buffer<luisa::uint4>, BidirCameraParams>;
   Program producer, staged;
   transport::PathKernelExecutorConfig config;
   producer.compile(device, record_prefix, "nrc_frozen_records", config);

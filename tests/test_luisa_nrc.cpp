@@ -332,7 +332,7 @@ bool draw(Device &device, const c::CompiledScene &scene, Scheduler scheduler,
                              .filter_width = 1.0f};
   auto &integrator = settings.integrator;
   integrator.integrator_config.kind = c::IntegratorKind::nrc;
-  integrator.integrator_config.nrc_mode = 2u; // Freeze transport without online updates.
+  integrator.integrator_config.nrc_mode = 0x102u; // Profile uncached transport without training.
   integrator.caustics_method = c::CausticsMethod::none;
   integrator.max_bounces = 6u;
   integrator.diffuse_bounces = 6u;
