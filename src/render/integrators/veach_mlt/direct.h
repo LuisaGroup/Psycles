@@ -1,0 +1,165 @@
+#pragma once
+
+#include "path.h"
+
+namespace psycles::luisa_backend::detail::bidir {
+
+// Unbiased direct-lighting pass covering ALL paths of length len == 2 (directly visible emitters/sky)
+// and len == 3 (1-bounce NEE + 1-bounce BSDF emitter hit with balance-heuristic MIS).
+// Pairs cleanly with indirect-only Veach MLT (len >= 4) for an exact partition of path space.
+inline Float3 veach_trace_direct_sample(
+    const std::shared_ptr<LuisaSceneData> &scene,
+    const BidirSurfaceContext &surf_ctx,
+    const BidirLightMeta &light_meta,
+    const Var<RenderKernelParameters> &params,
+    const Var<BidirCameraParams> &cam,
+    UInt px,
+    UInt py,
+    UInt max_depth,
+    bool may_have_emissive_mesh,
+    PcgRngDsl &rng) noexcept {
+  Float3 L = make_float3(0.0f);
+  const auto cam_ray = bidir_camera_generate_ray(cam, px, py, rng.next_float2());
+  $if(cam_ray.valid) {
+    const Float3 ray_o = cam_ray.origin;
+    const Float3 ray_d = cam_ray.dir;
+    const auto ray0 = make_ray(ray_o, ray_d, 0.0f, kInfDist);
+    const auto hit0 = bidir_trace_closest(scene, ray0, UInt{kInvalidId}, UInt{kInvalidId});
+    const Float tri_t0 = select(kInfDist, hit0->committed_ray_t, !hit0->miss());
+    const auto al_hit0 = bidir_intersect_analytic_area_light(
+        scene, light_meta, ray_o, ray_d, tri_t0);
+
+    $if(al_hit0.valid) {
+      L += sanitize_radiance(al_hit0.Le);
+    }
+    $elif(!!hit0->miss()) {
+      if (light_meta.has_background) {
+        L += sanitize_radiance(bidir_eval_env_radiance(scene, light_meta, ray_d));
+      }
+    }
+    $else {
+      const Float hit_t0 = hit0->committed_ray_t;
+      const Float3 hit_p0 = ray_o + ray_d * hit_t0;
+      const UInt inst0 = hit0.inst;
+      const UInt prim0 = hit0.prim;
+      const Float2 bary0 = hit0.bary;
+
+      Float3 next_o = make_float3(0.0f);
+      Float3 next_d = make_float3(0.0f);
+      Float3 next_beta = make_float3(0.0f);
+      Float next_pdf = 0.0f;
+      Bool next_is_delta = false;
+      Bool do_bsdf_cont = false;
+
+      bidir_with_ray_hit_svm(
+          scene, surf_ctx, params, ray0, inst0, prim0, bary0, hit_t0,
+          [&](cycles_svm::ShaderData &sd,
+              const cycles_svm::ClosurePool &pool,
+              const cycles_svm::TransformState &transforms,
+              const cycles_svm::TriangleVertices &verts,
+              const cycles_svm::TriangleNormals &norms,
+              Bool backfacing) noexcept {
+            const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
+            // len == 2: directly visible emissive surface
+            const Float3 em0 = bidir_shader_emission_radiance(sd);
+            $if(!is_black(em0)) {
+              L += sanitize_radiance(em0);
+            };
+
+            $if(max_depth >= 1u) {
+              // len == 3 (s == 1, t == 2): NEE direct lighting with MIS
+              if (light_meta.light_dist_count > 0u) {
+                $if(bidir_pool_has_connectable_bsdf(pool)) {
+                  const Float u_l = rng.next_float();
+                  const Float2 u_2d = rng.next_float2();
+                  const auto li = bidir_light_sample_li(scene, light_meta, hit_p0, u_l, u_2d);
+                  $if(li.valid & (li.pdf_solid > 0.0f)) {
+                    const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, li.wi, physical_radiance);
+                    $if(!is_black(ev.f_cos)) {
+                      const UInt prim1 = select(li.light_prim, UInt{kInvalidId}, (li.light_prim & kAnalyticLightTag) != 0u);
+                      const Bool vis = bidir_test_visibility(
+                          scene, hit_p0, dg.ng, inst0, prim0,
+                          li.light_p, li.light_ng, kInvalidId, prim1, li.is_infinite);
+                      $if(vis) {
+                        const Float mis_w = select(
+                            li.pdf_solid / max(li.pdf_solid + ev.pdf_w, 1.0e-12f),
+                            1.0f, li.is_delta);
+                        L += sanitize_radiance(ev.f_cos * li.Le * (mis_w / li.pdf_solid));
+                      };
+                    };
+                  };
+                };
+              }
+
+              // len == 3 (s == 0, t == 3): BSDF sample to check direct emitter/sky hit
+              const auto bs = bidir_bsdf_sample(
+                  surf_ctx, sd, pool, rng.next_float3(), physical_radiance);
+              $if(bs.valid & (bs.pdf_w > 0.0f) & is_finite3(bs.weight) & !is_black(bs.weight)) {
+                next_d = bs.wo;
+                next_o = offset_ray_origin_dir(hit_p0, dg.ng, next_d);
+                next_beta = bs.weight;
+                next_pdf = bs.pdf_w;
+                next_is_delta = bs.is_delta;
+                do_bsdf_cont = true;
+              };
+            };
+          });
+
+      $if(do_bsdf_cont) {
+        const auto ray1 = make_ray(next_o, next_d, 0.0f, kInfDist);
+        const auto hit1 = bidir_trace_closest(scene, ray1, inst0, prim0);
+        const Float tri_t1 = select(kInfDist, hit1->committed_ray_t, !hit1->miss());
+        const auto al_hit1 = bidir_intersect_analytic_area_light(
+            scene, light_meta, next_o, next_d, tri_t1);
+        $if(al_hit1.valid) {
+          Float mis_w = 1.0f;
+          $if(!next_is_delta) {
+            const Float cos_l = max(abs(dot(al_hit1.ng, -next_d)), 1.0e-6f);
+            const Float l_pdf_w = al_hit1.pdf_pos * (al_hit1.t * al_hit1.t) / cos_l;
+            mis_w = next_pdf / max(next_pdf + l_pdf_w, 1.0e-12f);
+          };
+          L += sanitize_radiance(next_beta * al_hit1.Le * mis_w);
+        }
+        $elif(!!hit1->miss()) {
+          if (light_meta.has_background) {
+            const Float3 env_L = bidir_eval_env_radiance(scene, light_meta, next_d);
+            Float mis_w = 1.0f;
+            $if(!next_is_delta & (light_meta.has_env_in_dist != 0u)) {
+              const Float l_pdf = std::max(light_meta.light_selection_pdf, 0.0f) * kInv4Pi;
+              mis_w = next_pdf / max(next_pdf + l_pdf, 1.0e-12f);
+            };
+            L += sanitize_radiance(next_beta * env_L * mis_w);
+          }
+        }
+        $else {
+          if (may_have_emissive_mesh) {
+            const Float hit_t1 = hit1->committed_ray_t;
+            bidir_with_ray_hit_svm(
+                scene, surf_ctx, params, ray1, hit1.inst, hit1.prim, hit1.bary, hit_t1,
+                [&](cycles_svm::ShaderData &sd,
+                    const cycles_svm::ClosurePool &,
+                    const cycles_svm::TransformState &transforms,
+                    const cycles_svm::TriangleVertices &verts,
+                    const cycles_svm::TriangleNormals &norms,
+                    Bool backfacing) noexcept {
+                  const Float3 em1 = bidir_shader_emission_radiance(sd);
+                  $if(!is_black(em1)) {
+                    const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
+                    Float mis_w = 1.0f;
+                    $if(!next_is_delta & (light_meta.triangle_area_pdf > 0.0f)) {
+                      const Float cos_l = max(abs(dot(dg.ng, -next_d)), 1.0e-6f);
+                      const Float l_pdf_w = light_meta.triangle_area_pdf * (hit_t1 * hit_t1) / cos_l;
+                      mis_w = next_pdf / max(next_pdf + l_pdf_w, 1.0e-12f);
+                    };
+                    L += sanitize_radiance(next_beta * em1 * mis_w);
+                  };
+                });
+          }
+        };
+      };
+    };
+  };
+  return sanitize_radiance(L);
+}
+
+} // namespace psycles::luisa_backend::detail::bidir

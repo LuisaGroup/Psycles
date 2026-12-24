@@ -1,5 +1,6 @@
 #include "veach_mlt/bootstrap.h"
 #include "veach_mlt/buffers.h"
+#include "veach_mlt/direct.h"
 #include "veach_mlt/mutations.h"
 #include "mlt/sampler.h"
 
@@ -305,8 +306,9 @@ private:
           PcgRngDsl rng{dsl_mlt_boot_seed(batch_seed, i), i + 1u};
           Var<VeachPathHeaderGpu> hdr{};
           Float total_w = 0.0f;
-          veach_sample_bdpt_path_local(
-              scene, surf_ctx, light_meta, params, cam,
+          LocalVertices camera_vertices, light_vertices;
+          veach_sample_bdpt_path(
+              camera_vertices, light_vertices, scene, surf_ctx, light_meta, params, cam,
               UInt{kVeachIndirectMinLen}, max_depth, max_verts,
               boot_verts, i * kVeachMaxVerts, hdr, total_w, rng);
           boot_w.write(i, select(0.0f, total_w, !isnan(total_w) & !isinf(total_w)));
