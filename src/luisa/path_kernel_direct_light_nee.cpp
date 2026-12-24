@@ -12,7 +12,7 @@
 #include "path_kernel_direct_light_task.h"
 #include "path_kernel_direct_light_trace.h"
 #include "../render/film/film_accumulator.h"
-#include "path_kernel_scene_traversal.h"
+#include "../render/transport/scene_traversal.h"
 #include "../render/schedule/queues/surface_buckets.h"
 #include "../render/schedule/queues/surface_queue.h"
 #include "../render/schedule/transitions.h"

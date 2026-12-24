@@ -1,14 +1,14 @@
 #include <psycles/luisa/device_execution.h>
-#include "path_kernel_scene_traversal.h"
-#include "../render/lights/light_links.h"
+#include "scene_traversal.h"
+#include "../lights/light_links.h"
 
-#include "../render/world/geometry/curve_intersection.h"
-#include "../render/world/geometry/indexed_quad_traversal.h"
-#include "../render/world/geometry/triangle_self_map.h"
-#include "../render/schedule/memory/ooc/accel_cache.h"
-#include "path_kernel_curve_primitive.h"
-#include "../render/schedule/queues/shadow_storage.h"
-#include "../render/schedule/transitions.h"
+#include "../world/geometry/curve_intersection.h"
+#include "../world/geometry/indexed_quad_traversal.h"
+#include "../world/geometry/triangle_self_map.h"
+#include "../schedule/memory/ooc/accel_cache.h"
+#include "../../luisa/path_kernel_curve_primitive.h"
+#include "../schedule/queues/shadow_storage.h"
+#include "../schedule/transitions.h"
 
 #include <psycles/luisa/surface_ray.h>
 #include <luisa/dsl/coro_func.h>

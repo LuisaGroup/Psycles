@@ -1,4 +1,4 @@
-#include "../src/luisa/path_kernel_background_portal.h"
+#include "../src/render/transport/background_portal.h"
 
 #include <psycles/luisa/background_sampling.h>
 #include <psycles/sampling/background_distribution.h>

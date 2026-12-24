@@ -3,7 +3,7 @@
 #include <psycles/luisa/cost_model.h>
 #include "../surfaces/filter_glossy.h"
 #include "../world/geometry/curve_ribbon_component.h"
-#include "../../luisa/cycles_integrator_limits.h"
+#include "../transport/integrator_limits.h"
 #include "memory/render_memory.h"
 #include "builder.h"
 #include "memory/ooc/instance_partition_cache.h"

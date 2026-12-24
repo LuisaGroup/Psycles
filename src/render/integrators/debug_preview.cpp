@@ -2,7 +2,7 @@
 
 #include "../schedule/builder.h"
 #include "../schedule/coro/coro_transitions.h"
-#include "../../luisa/path_kernel_scene_traversal.h"
+#include "../transport/scene_traversal.h"
 #include "../schedule/transitions.h"
 #include "../shaders/context/surface.h"
 #include "../transport/primary_closest.h"

@@ -1,4 +1,4 @@
-#include "../render/schedule/builder.h"
+#include "../schedule/builder.h"
 
 #include <psycles/luisa/cycles_sampler.h>
 

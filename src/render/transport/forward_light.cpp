@@ -1,7 +1,7 @@
-#include "../render/lights/light_visibility.h"
-#include "../render/lights/light_links.h"
-#include "../render/schedule/builder.h"
-#include "../render/schedule/memory/vt/cache.h"
+#include "../lights/light_visibility.h"
+#include "../lights/light_links.h"
+#include "../schedule/builder.h"
+#include "../schedule/memory/vt/cache.h"
 
 #include <psycles/luisa/surface_ray.h>
 

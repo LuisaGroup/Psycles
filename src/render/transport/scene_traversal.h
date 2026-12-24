@@ -1,7 +1,7 @@
 #pragma once
 
-#include "path_kernel_scene_geometry_plan.h"
-#include "../render/schedule/session_internal.h"
+#include "scene_geometry_plan.h"
+#include "../schedule/session_internal.h"
 
 #include <psycles/luisa/cycles_svm.h>
 

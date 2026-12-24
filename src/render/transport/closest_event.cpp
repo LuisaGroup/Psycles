@@ -1,11 +1,11 @@
-#include "../render/world/geometry/indexed_quad_access.h"
-#include "../render/lights/cylinder_light.h"
-#include "../render/schedule/builder.h"
+#include "../world/geometry/indexed_quad_access.h"
+#include "../lights/cylinder_light.h"
+#include "../schedule/builder.h"
 #include <psycles/luisa/device_execution.h>
-#include "../render/shaders/context/shader_identity.h"
-#include "path_kernel_curve_primitive.h"
-#include "path_kernel_triangle_primitive.h"
-#include "../render/world/upload.h"
+#include "../shaders/context/shader_identity.h"
+#include "../../luisa/path_kernel_curve_primitive.h"
+#include "../../luisa/path_kernel_triangle_primitive.h"
+#include "../world/upload.h"
 
 #include <psycles/luisa/analytic_light_intersection.h>
 #include <psycles/luisa/surface_ray.h>

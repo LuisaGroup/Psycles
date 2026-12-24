@@ -222,10 +222,10 @@ set(PSYCLES_ENGINE_SOURCES
     src/render/lights/environment.cpp
     src/render/world/generated_coordinates.cpp
     src/luisa/path_tracer_geometry.cpp
-    src/luisa/path_kernel_background_event.cpp
-    src/luisa/path_kernel_background_portal.cpp
-    src/luisa/path_kernel_bounce_random.cpp
-    src/luisa/path_kernel_bounce_setup.cpp
+    src/render/transport/background_event.cpp
+    src/render/transport/background_portal.cpp
+    src/render/transport/bounce_random.cpp
+    src/render/transport/bounce_setup.cpp
     src/render/transport/caustics/manifold.cpp
     src/render/transport/caustics/manifold_walk_core.cpp
     src/render/transport/caustics/mnee.cpp
@@ -234,7 +234,7 @@ set(PSYCLES_ENGINE_SOURCES
     src/render/passes/sppm/emit.cpp
     src/render/passes/sppm/volume.cpp
     src/render/schedule/queues/caustics_queue.cpp
-    src/luisa/path_kernel_closest_event.cpp
+    src/render/transport/closest_event.cpp
     src/luisa/path_kernel_curve_geometry.cpp
     src/luisa/path_kernel_curve_primitive.cpp
     src/luisa/path_kernel_direct_light_consumer.cpp
@@ -242,10 +242,10 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/path_kernel_direct_light_trace.cpp
     src/luisa/path_kernel_direct_light_task.cpp
     src/luisa/path_kernel_direct_light_transport.cpp
-    src/luisa/path_kernel_emissive_triangle.cpp
-    src/luisa/path_kernel_environment_light.cpp
+    src/render/transport/emissive_triangle.cpp
+    src/render/transport/environment_light.cpp
     src/render/film/film.cpp
-    src/luisa/path_kernel_forward_light.cpp
+    src/render/transport/forward_light.cpp
     src/luisa/path_kernel_heterogeneous_volume.cpp
     src/luisa/path_kernel_nee_analytic.cpp
     src/luisa/path_kernel_nee_emissive_mesh.cpp
@@ -253,7 +253,7 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/path_kernel_direct_light_nee.cpp
     src/render/schedule/pipeline.cpp
     src/luisa/path_kernel_primitive_material.cpp
-    src/luisa/path_kernel_scene_traversal.cpp
+    src/render/transport/scene_traversal.cpp
     src/render/schedule/queues/shadow_storage.cpp
     src/render/schedule/setup.cpp
     src/luisa/path_kernel_surface_geometry.cpp

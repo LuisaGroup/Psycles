@@ -1,5 +1,5 @@
-#include "path_kernel_environment_light.h"
-#include "path_kernel_background_portal.h"
+#include "environment_light.h"
+#include "background_portal.h"
 
 #include <psycles/luisa/cycles_noise.h>
 

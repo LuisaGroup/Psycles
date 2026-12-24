@@ -3,8 +3,8 @@
 #include <psycles/io/image.h>
 #include <psycles/luisa/path_tracer.h>
 
-#include "../src/luisa/path_kernel_emissive_triangle.h"
-#include "../src/luisa/path_kernel_environment_light.h"
+#include "../src/render/transport/emissive_triangle.h"
+#include "../src/render/transport/environment_light.h"
 
 #include <algorithm>
 #include <array>

@@ -1,5 +1,5 @@
-#include "../render/schedule/builder.h"
-#include "path_kernel_scene_traversal.h"
+#include "../schedule/builder.h"
+#include "scene_traversal.h"
 
 #include <psycles/luisa/surface_ray.h>
 

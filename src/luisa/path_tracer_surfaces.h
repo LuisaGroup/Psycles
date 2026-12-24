@@ -2,7 +2,7 @@
 
 #include "../render/schedule/session_internal.h"
 #include "../render/schedule/memory/ooc/instance_partition_cache.h"
-#include "path_kernel_scene_traversal.h"
+#include "../render/transport/scene_traversal.h"
 #include "../render/surfaces/bsdf.h"
 
 #include <psycles/luisa/sampler.h>

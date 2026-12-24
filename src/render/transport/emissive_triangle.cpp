@@ -1,6 +1,6 @@
-#include "path_kernel_emissive_triangle.h"
-#include "../render/shaders/context/shader_identity.h"
-#include "../render/shaders/context/emission.h"
+#include "emissive_triangle.h"
+#include "../shaders/context/shader_identity.h"
+#include "../shaders/context/emission.h"
 
 #include <psycles/luisa/cycles_path_state.h>
 #include <psycles/luisa/device_feature_dsl.h>

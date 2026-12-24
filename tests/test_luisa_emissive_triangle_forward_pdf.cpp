@@ -1,4 +1,4 @@
-#include "../src/luisa/path_kernel_emissive_triangle.h"
+#include "../src/render/transport/emissive_triangle.h"
 
 #include <algorithm>
 #include <array>

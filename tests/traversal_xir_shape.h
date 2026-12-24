@@ -6,7 +6,7 @@
 #include "../src/render/world/geometry/triangle_self_map.h"
 #include "path_kernel_curve_geometry.h"
 #include "path_kernel_curve_primitive.h"
-#include "path_kernel_scene_traversal.h"
+#include "../src/render/transport/scene_traversal.h"
 #include "../src/render/schedule/queues/shadow_storage.h"
 #include "path_kernel_subsurface_intersection.h"
 #include "../src/render/world/curve.h"

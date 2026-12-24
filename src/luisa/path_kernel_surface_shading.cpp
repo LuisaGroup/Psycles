@@ -1,5 +1,5 @@
 #include "../render/schedule/builder.h"
-#include "path_kernel_emissive_triangle.h"
+#include "../render/transport/emissive_triangle.h"
 #include "path_kernel_surface_emission.h"
 #include "../render/shaders/closures/surface_shader.h"
 #include "../render/schedule/memory/ooc/accel_cache.h"

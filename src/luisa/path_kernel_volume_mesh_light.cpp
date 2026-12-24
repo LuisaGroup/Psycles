@@ -1,6 +1,6 @@
 #include "path_kernel_volume_mesh_light.h"
 
-#include "path_kernel_emissive_triangle.h"
+#include "../render/transport/emissive_triangle.h"
 #include "../render/shaders/context/shader_identity.h"
 
 #include <psycles/luisa/surface_ray.h>

@@ -2,7 +2,7 @@
 
 #include "../render/schedule/memory/ooc/accel_cache.h"
 #include "../render/lights/light_links.h"
-#include "path_kernel_scene_traversal.h"
+#include "../render/transport/scene_traversal.h"
 #include "../render/schedule/queues/shadow_storage.h"
 #include "../render/shaders/context/shadow.h"
 #include "../render/schedule/memory/vt/cache.h"

@@ -12,7 +12,7 @@
 #include "../../luisa/path_kernel_direct_light_task.h"
 #include "../../luisa/path_kernel_direct_light_trace.h"
 #include "../film/film_accumulator.h"
-#include "../../luisa/path_kernel_scene_traversal.h"
+#include "../transport/scene_traversal.h"
 #include "queues/surface_buckets.h"
 #include "queues/surface_queue.h"
 #include "transitions.h"

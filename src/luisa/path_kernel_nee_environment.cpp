@@ -1,6 +1,6 @@
 #include "../render/schedule/builder.h"
 #include "path_kernel_direct_light_trace.h"
-#include "path_kernel_environment_light.h"
+#include "../render/transport/environment_light.h"
 
 #include <psycles/luisa/cycles_light.h>
 #include <psycles/luisa/surface_ray.h>
