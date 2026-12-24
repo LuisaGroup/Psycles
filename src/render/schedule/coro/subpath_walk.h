@@ -6,6 +6,16 @@
 
 namespace psycles::luisa_backend::detail::scheduler {
 
+// Each statically distinct ray site needs a unique continuation. Multiple
+// iterations of the same site reuse that queue. The trace callable owns
+// geometry-specific payloads and skip/visibility rules.
+template<typename Trace>
+[[nodiscard]] auto record_intersection(PathCoroutineCutPolicy cuts, const char *queue,
+                                       Trace &&trace) noexcept {
+  maybe_suspend(cuts == PathCoroutineCutPolicy::cycles_wavefront, queue);
+  return trace();
+}
+
 // One lane may publish at most one successor per step. No publication
 // completes the walk, including an invalid start or an absorbed ray.
 // Use logical dispatch IDs for all payload addresses, never frame indices.
@@ -25,8 +35,8 @@ void record_subpath_walk(PathCoroutineCutPolicy cuts,
   start(emit);
   UInt depth = first_depth;
   $while(active & (depth < end_depth)) {
-    suspend_before_closest_intersection(cuts, false, Bool{false});
-    const auto hit = intersect(pending);
+    const auto hit = record_intersection(cuts, path_transition::intersect_closest,
+                                         [&] { return intersect(pending); });
     active = false;
     shade(depth, hit, emit);
     depth += 1u;

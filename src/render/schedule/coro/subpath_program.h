@@ -10,6 +10,7 @@
 #include <luisa/luisa-compute.h>
 
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <utility>
 
@@ -36,7 +37,8 @@ class SubpathProgram {
 public:
   template<typename Recorder>
   void compile(luisa::compute::Device &device, Recorder record, const char *label,
-               const PathKernelExecutorConfig &execution) {
+               const PathKernelExecutorConfig &execution,
+               std::initializer_list<const char *> refill = {path_transition::intersect_closest}) {
     using namespace luisa::compute;
     LUISA_ASSERT(!_scalar && !_staged, "Subpath program was already compiled.");
     if (!uses_staged_subpath(execution.scheduler)) {
@@ -46,9 +48,6 @@ public:
       return;
     }
     const typename Staged::Coro program{record(PathCoroutineCutPolicy::cycles_wavefront)};
-    const auto *hit = program.graph().node_by_name(path_transition::intersect_closest);
-    LUISA_ASSERT(hit && hit->index > 0u && hit->index < program.subroutine_count(),
-                 "Staged subpath '{}' did not record a closest-hit continuation.", label);
     const auto block_size = staged_block_size(execution);
     LUISA_ASSERT(execution.wavefront_frame_capacity > 0u &&
                      valid_luisa_execution_block_size(block_size),
@@ -56,7 +55,13 @@ public:
     coro::WavefrontCoroSchedulerConfig config;
     configure_wavefront(config, execution, block_size);
     configure_staged_frames(config, execution);
-    config.refill_continuations = {path_transition::intersect_closest};
+    LUISA_ASSERT(refill.size() > 0u, "Missing subpath admission point for '{}'.", label);
+    for (const auto *name : refill) {
+      const auto *hit = program.graph().node_by_name(name);
+      LUISA_ASSERT(hit && hit->index > 0u && hit->index < program.subroutine_count(),
+                   "Staged subpath '{}' did not record continuation '{}'.", label, name);
+      config.refill_continuations.emplace_back(name);
+    }
     _subroutines = static_cast<std::uint32_t>(program.subroutine_count());
     _capacity = config.thread_count;
     _frame_bytes = static_cast<std::uint32_t>(program.frame().frame_type()->size());

@@ -1,6 +1,9 @@
 #pragma once
 
 #include "path.h"
+#include "../mlt/sampler.h"
+#include "buffers.h"
+#include "../../schedule/coro/subpath_walk.h"
 
 namespace psycles::luisa_backend::detail::bidir {
 
@@ -120,7 +123,7 @@ inline void veach_sample_bdpt_path(
     UInt out_base,
     Var<VeachPathHeaderGpu> &out_hdr,
     Float &out_total_w,
-    PcgRngDsl &rng) noexcept {
+    PcgRngDsl &rng, PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
   out_total_w = 0.0f;
   out_hdr.len = 0u;
   out_hdr.lum = 0.0f;
@@ -164,7 +167,8 @@ inline void veach_sample_bdpt_path(
     UInt cur_idx = 1u;
     $while(cur_idx < max_verts) {
       const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
-      const auto hit = bidir_trace_closest(scene, ray, skip_inst, skip_prim);
+      const auto hit = scheduler::record_intersection(
+          cuts, path_transition::intersect_camera_subpath, [&] { return bidir_trace_closest(scene, ray, skip_inst, skip_prim); });
       const Float tri_t = select(kInfDist, hit->committed_ray_t, !hit->miss());
       const auto al_hit = bidir_intersect_analytic_area_light(
           scene, light_meta, ray_o, ray_d, tri_t);
@@ -365,7 +369,8 @@ inline void veach_sample_bdpt_path(
         UInt cur_idx = 1u;
         $while(cur_idx < max_verts) {
           const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
-          const auto hit = bidir_trace_closest(scene, ray, skip_inst, skip_prim);
+          const auto hit = scheduler::record_intersection(
+              cuts, path_transition::intersect_light_subpath, [&] { return bidir_trace_closest(scene, ray, skip_inst, skip_prim); });
           $if(!!hit->miss()) { $break; };
 
           const Float hit_t = hit->committed_ray_t;
@@ -753,6 +758,26 @@ inline void veach_sample_bdpt_path(
 
     t += 1u;
   };
+}
+
+template<typename Vertices>
+inline void veach_bootstrap_sample(
+    Vertices &camera_vertices, Vertices &light_vertices,
+    const std::shared_ptr<LuisaSceneData> &scene, CameraProjection proj, const BidirLightMeta &light_meta,
+    const BufferFloat &boot_w, const BufferVar<VeachPathHeaderGpu> &boot_hdrs,
+    const BufferVar<VeachVertexGpu> &boot_verts, const Var<RenderKernelParameters> &params,
+    const Var<BidirCameraParams> &cam, UInt i, UInt batch_seed, UInt max_depth, UInt max_verts,
+    PathCoroutineCutPolicy cuts) noexcept {
+  BidirSurfaceContext surf_ctx{scene, params, proj};
+  PcgRngDsl rng{dsl_mlt_boot_seed(batch_seed, i), i + 1u};
+  Var<VeachPathHeaderGpu> hdr{};
+  Float total_w = 0.0f;
+  veach_sample_bdpt_path(
+      camera_vertices, light_vertices, scene, surf_ctx, light_meta, params, cam,
+      UInt{veach_mlt::kVeachIndirectMinLen}, max_depth, max_verts,
+      boot_verts, i * kVeachMaxVerts, hdr, total_w, rng, cuts);
+  boot_w.write(i, select(0.0f, total_w, !isnan(total_w) & !isinf(total_w)));
+  boot_hdrs.write(i, hdr);
 }
 
 } // namespace psycles::luisa_backend::detail::bidir

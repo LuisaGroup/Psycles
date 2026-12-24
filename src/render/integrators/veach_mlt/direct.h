@@ -1,6 +1,7 @@
 #pragma once
 
 #include "path.h"
+#include "../../schedule/coro/subpath_walk.h"
 
 namespace psycles::luisa_backend::detail::bidir {
 
@@ -17,14 +18,15 @@ inline Float3 veach_trace_direct_sample(
     UInt py,
     UInt max_depth,
     bool may_have_emissive_mesh,
-    PcgRngDsl &rng) noexcept {
+    PcgRngDsl &rng, PathCoroutineCutPolicy cuts = PathCoroutineCutPolicy::none) noexcept {
   Float3 L = make_float3(0.0f);
   const auto cam_ray = bidir_camera_generate_ray(cam, px, py, rng.next_float2());
   $if(cam_ray.valid) {
     const Float3 ray_o = cam_ray.origin;
     const Float3 ray_d = cam_ray.dir;
     const auto ray0 = make_ray(ray_o, ray_d, 0.0f, kInfDist);
-    const auto hit0 = bidir_trace_closest(scene, ray0, UInt{kInvalidId}, UInt{kInvalidId});
+    const auto hit0 = scheduler::record_intersection(
+        cuts, path_transition::intersect_closest, [&] { return bidir_trace_closest(scene, ray0, UInt{kInvalidId}, UInt{kInvalidId}); });
     const Float tri_t0 = select(kInfDist, hit0->committed_ray_t, !hit0->miss());
     const auto al_hit0 = bidir_intersect_analytic_area_light(
         scene, light_meta, ray_o, ray_d, tri_t0);
@@ -107,7 +109,8 @@ inline Float3 veach_trace_direct_sample(
 
       $if(do_bsdf_cont) {
         const auto ray1 = make_ray(next_o, next_d, 0.0f, kInfDist);
-        const auto hit1 = bidir_trace_closest(scene, ray1, inst0, prim0);
+        const auto hit1 = scheduler::record_intersection(
+            cuts, path_transition::intersect_bsdf, [&] { return bidir_trace_closest(scene, ray1, inst0, prim0); });
         const Float tri_t1 = select(kInfDist, hit1->committed_ray_t, !hit1->miss());
         const auto al_hit1 = bidir_intersect_analytic_area_light(
             scene, light_meta, next_o, next_d, tri_t1);
@@ -160,6 +163,34 @@ inline Float3 veach_trace_direct_sample(
     };
   };
   return sanitize_radiance(L);
+}
+
+inline void veach_direct_pixel(
+    const std::shared_ptr<LuisaSceneData> &scene, CameraProjection proj,
+    const BidirLightMeta &light_meta, const Var<RenderKernelParameters> &params,
+    const Var<BidirCameraParams> &cam, const BufferFloat4 &combined,
+    UInt pix, UInt sample_first, UInt total_samples, UInt max_depth,
+    PathCoroutineCutPolicy cuts) noexcept {
+  const bool may_have_emissive_mesh =
+      light_meta.emissive_tri_count > 0u || scene->emissive_triangle_count > 0u;
+  const UInt px = pix % cam.window_w;
+  const UInt py = pix / cam.window_w;
+  BidirSurfaceContext surf_ctx{scene, params, proj};
+  Float3 acc = make_float3(0.0f);
+  UInt s_i = 0u;
+  $while(s_i < total_samples) {
+    const UInt sample_id = sample_first + s_i;
+    PcgRngDsl rng{dsl_mix_seed(params.seed ^ (pix * 0x9e3779b9u + 31u), sample_id + 1u), pix + 3u};
+    acc += veach_trace_direct_sample(
+        scene, surf_ctx, light_meta, params, cam, px, py,
+        max_depth, may_have_emissive_mesh, rng, cuts);
+    s_i += 1u;
+  };
+  Float4 prev = combined.read(pix);
+  prev.x += acc.x;
+  prev.y += acc.y;
+  prev.z += acc.z;
+  combined.write(pix, prev);
 }
 
 } // namespace psycles::luisa_backend::detail::bidir

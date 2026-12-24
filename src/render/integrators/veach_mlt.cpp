@@ -241,13 +241,11 @@ private:
     const auto scene = _scene;
     const auto proj = _camera_projection;
     const auto light_meta = _light_meta;
-    const bool may_have_emissive_mesh =
-        light_meta.emissive_tri_count > 0u || scene->emissive_triangle_count > 0u;
     const std::uint32_t block_sz = is_cpu ? 64u : 128u;
     ShaderOption opt{};
     opt.enable_cache = _enable_cache;
 
-    Kernel1D dk = [scene, proj, light_meta, may_have_emissive_mesh, block_sz](
+    Kernel1D dk = [scene, proj, light_meta, block_sz](
                       BufferFloat4 combined,
                       Var<RenderKernelParameters> params,
                       Var<BidirCameraParams> cam,
@@ -258,24 +256,8 @@ private:
       set_block_size(block_sz);
       const UInt pix = dispatch_x();
       $if(pix < pixel_count) {
-        const UInt px = pix % cam.window_w;
-        const UInt py = pix / cam.window_w;
-        BidirSurfaceContext surf_ctx{scene, params, proj};
-        Float3 acc = make_float3(0.0f);
-        UInt s_i = 0u;
-        $while(s_i < total_samples) {
-          const UInt sample_id = sample_first + s_i;
-          PcgRngDsl rng{dsl_mix_seed(params.seed ^ (pix * 0x9e3779b9u + 31u), sample_id + 1u), pix + 3u};
-          acc += veach_trace_direct_sample(
-              scene, surf_ctx, light_meta, params, cam, px, py,
-              max_depth, may_have_emissive_mesh, rng);
-          s_i += 1u;
-        };
-        Float4 prev = combined.read(pix);
-        prev.x += acc.x;
-        prev.y += acc.y;
-        prev.z += acc.z;
-        combined.write(pix, prev);
+        veach_direct_pixel(scene, proj, light_meta, params, cam, combined, pix,
+                           sample_first, total_samples, max_depth, PathCoroutineCutPolicy::none);
       };
     };
     dk.function()->set_name("veach_mlt_direct");
@@ -302,17 +284,10 @@ private:
         set_block_size(64u);
         const UInt i = dispatch_x();
         $if(i < boot_count) {
-          BidirSurfaceContext surf_ctx{scene, params, proj};
-          PcgRngDsl rng{dsl_mlt_boot_seed(batch_seed, i), i + 1u};
-          Var<VeachPathHeaderGpu> hdr{};
-          Float total_w = 0.0f;
           LocalVertices camera_vertices, light_vertices;
-          veach_sample_bdpt_path(
-              camera_vertices, light_vertices, scene, surf_ctx, light_meta, params, cam,
-              UInt{kVeachIndirectMinLen}, max_depth, max_verts,
-              boot_verts, i * kVeachMaxVerts, hdr, total_w, rng);
-          boot_w.write(i, select(0.0f, total_w, !isnan(total_w) & !isinf(total_w)));
-          boot_hdrs.write(i, hdr);
+          veach_bootstrap_sample(camera_vertices, light_vertices, scene, proj, light_meta,
+                                 boot_w, boot_hdrs, boot_verts, params, cam, i, batch_seed,
+                                 max_depth, max_verts, PathCoroutineCutPolicy::none);
         };
       };
       bk.function()->set_name("veach_mlt_bootstrap_indirect");
