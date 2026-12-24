@@ -63,6 +63,67 @@ LUISA_STRUCT(psycles::render::detail::gdpt::GdptSssExitResult,
 
 namespace psycles::render::detail::gdpt {
 
+// Both GDPT schedulers use the same sampled exit direction and visibility
+// segment. Only the final reduction differs for primal and shifted samples.
+struct ExitLighting {
+  const Var<GdptSssExitResult> &exit;
+  const Var<bidir::BidirLightLiSample> &light;
+  const Float &pdf;
+  const Float &mis;
+
+  [[nodiscard]] Float3 unit() const noexcept {
+    return bidir::sanitize_radiance(make_float3(pdf) * (light.Le / light.pdf_solid) * mis);
+  }
+
+  [[nodiscard]] Float3 shifted(const Float3 &beta) const noexcept {
+    // Preserve the shifted estimator's multiplication and clamp order.
+    return bidir::sanitize_radiance(beta * make_float3(pdf) * (light.Le / light.pdf_solid) * mis);
+  }
+
+  template<typename Item>
+  void set_ray(Item &item) const noexcept {
+    const UInt prim = select(light.light_prim, UInt{kInvalidId},
+                             (light.light_prim & bidir::kAnalyticLightTag) != 0u);
+    bidir::set_shadow_ray(item, exit.exit_p, exit.exit_ng, exit.exit_inst, exit.exit_prim,
+                          light.wi, light.dist, kInvalidId, prim, light.is_infinite);
+  }
+
+  [[nodiscard]] Bool visible(const std::shared_ptr<SceneData> &scene) const noexcept {
+    Var<bidir::WfShadowItemGpu> ray{};
+    set_ray(ray);
+    return bidir::segment_visible(scene, make_ray(ray.origin, ray.dir, 0.0f, ray.t_max),
+                                  ray.skip_inst0, ray.skip_prim0, ray.skip_inst1, ray.skip_prim1);
+  }
+};
+
+template<typename Visit>
+inline void visit_exit_light(const std::shared_ptr<SceneData> &scene,
+                             const bidir::BidirLightMeta &lights,
+                             const Var<GdptSssExitResult> &exit,
+                             const UInt &seed, Visit &&visit) noexcept {
+  if (lights.light_dist_count == 0u) { return; }
+  const Float choice = gdpt_rand_sss_nee_light(seed);
+  const Float2 uv = gdpt_rand_sss_nee_2d(seed);
+  const auto light = bidir::bidir_light_sample_li(scene, lights, exit.exit_p, choice, uv);
+  $if(light.valid & (light.pdf_solid > 0.0f) & (dot(exit.exit_ng, light.wi) > 0.0f)) {
+    const Float cosine = max(dot(exit.exit_ns, light.wi), 0.0f);
+    $if(cosine > 0.0f) {
+      const Float pdf = cosine * kInvPi;
+      const Float mis = select(light.pdf_solid / max(light.pdf_solid + pdf, 1.0e-12f),
+                               1.0f, light.is_delta);
+      visit(ExitLighting{exit, light, pdf, mis});
+    };
+  };
+}
+
+[[nodiscard]] inline Float3 sample_exit_direction(const Float3 &normal, const UInt &seed) noexcept {
+  const Float3 local = bidir::sample_cosine_hemisphere(gdpt_rand_sss_exit_bsdf(seed));
+  Float3 tangent = make_float3(1.0f, 0.0f, 0.0f);
+  Float3 bitangent = make_float3(0.0f, 1.0f, 0.0f);
+  bidir::build_onb(normal, tangent, bitangent);
+  return bidir::safe_normalize(tangent * local.x + bitangent * local.y + normal * local.z);
+}
+
 namespace detail_sss {
 
 inline constexpr std::uint32_t kMaxSssSteps = 64u;
@@ -544,53 +605,27 @@ using GdptShiftSssShader = Shader1D<
       $if(res.valid) {
         const Float3 exit_beta = bidir::sanitize_radiance(it.beta * res.walk_throughput);
         const Float3 exit_beta_sub = bidir::sanitize_radiance(it.beta_sub * res.walk_throughput);
-        if (light_meta.light_dist_count > 0u) {
-          const Float u_l = gdpt_rand_sss_nee_light(sss_seed);
-          const Float2 u_2d = gdpt_rand_sss_nee_2d(sss_seed);
-          const auto li = bidir::bidir_light_sample_li(scene, light_meta, res.exit_p, u_l, u_2d);
-          $if(li.valid & (li.pdf_solid > 0.0f) & (dot(res.exit_ng, li.wi) > 0.0f)) {
-            const Float cos_l = max(dot(res.exit_ns, li.wi), 0.0f);
-            $if(cos_l > 0.0f) {
-              const Float pdf_w = cos_l * kInvPi;
-              const Float mis_w = select(
-                  li.pdf_solid / max(li.pdf_solid + pdf_w, 1.0e-12f),
-                  1.0f, li.is_delta);
-              const Float3 unit_nee = bidir::sanitize_radiance(
-                  make_float3(pdf_w) * (li.Le / li.pdf_solid) * mis_w);
-              const Float3 contrib_p = bidir::sanitize_radiance(exit_beta * unit_nee);
-              $if(!bidir::is_black(contrib_p)) {
-                const Float3 o = bidir::offset_ray_origin_dir(res.exit_p, res.exit_ng, li.wi);
-                const Float tmax = select(max(li.dist - 2.0f * kRayEps, 0.0f), kInfDist, li.is_infinite);
-                const UInt prim1 = select(li.light_prim, UInt{kInvalidId}, (li.light_prim & bidir::kAnalyticLightTag) != 0u);
-                const UInt slot = counters.atomic(2u).fetch_add(1u);
-                $if(slot < shadow_cap) {
-                  Var<GdptBaseShadowItemGpu> si{};
-                  si.origin = o;
-                  si.t_max = tmax;
-                  si.dir = li.wi;
-                  si.skip_inst0 = res.exit_inst;
-                  si.skip_prim0 = res.exit_prim;
-                  si.skip_inst1 = kInvalidId;
-                  si.skip_prim1 = prim1;
-                  si.contrib_primal = contrib_p;
-                  si.contrib_sub = select(
-                      make_float3(0.0f), bidir::sanitize_radiance(exit_beta_sub * unit_nee), it.rc_state >= 2u);
-                  si.base_lane = it.base_lane;
-                  si.depth = it.depth;
-                  si.pixel_idx = it.pixel_idx;
-                  si.target_mode = select(UInt{2u}, UInt{3u}, it.rc_state == 0u);
-                  shadow_items.write(slot, si);
-                };
-              };
+        visit_exit_light(scene, light_meta, res, sss_seed, [&](const ExitLighting &light) {
+          const Float3 unit_nee = light.unit();
+          const Float3 contrib_p = bidir::sanitize_radiance(exit_beta * unit_nee);
+          $if(!bidir::is_black(contrib_p)) {
+            const UInt slot = counters.atomic(2u).fetch_add(1u);
+            $if(slot < shadow_cap) {
+              Var<GdptBaseShadowItemGpu> si{};
+              light.set_ray(si);
+              si.contrib_primal = contrib_p;
+              si.contrib_sub = select(
+                  make_float3(0.0f), bidir::sanitize_radiance(exit_beta_sub * unit_nee), it.rc_state >= 2u);
+              si.base_lane = it.base_lane;
+              si.depth = it.depth;
+              si.pixel_idx = it.pixel_idx;
+              si.target_mode = select(UInt{2u}, UInt{3u}, it.rc_state == 0u);
+              shadow_items.write(slot, si);
             };
           };
-        }
+        });
 
-        const Float3 d_local = bidir::sample_cosine_hemisphere(gdpt_rand_sss_exit_bsdf(sss_seed));
-        Float3 t1 = make_float3(1.0f, 0.0f, 0.0f);
-        Float3 t2 = make_float3(0.0f, 1.0f, 0.0f);
-        bidir::build_onb(res.exit_ns, t1, t2);
-        const Float3 wo = bidir::safe_normalize(t1 * d_local.x + t2 * d_local.y + res.exit_ns * d_local.z);
+        const Float3 wo = sample_exit_direction(res.exit_ns, sss_seed);
         const Float cos_o = dot(res.exit_ns, wo);
         $if((dot(res.exit_ng, wo) > 0.0f) & (cos_o > 0.0f) &
             bidir::is_finite3(exit_beta) & !bidir::is_black(exit_beta)) {
@@ -682,56 +717,30 @@ using GdptShiftSssShader = Shader1D<
         const Float3 exit_beta = bidir::sanitize_radiance(it.beta * res.walk_throughput);
         $if(!bidir::is_black(C_sss_x)) {
           Bool enqueued = false;
-          if (light_meta.light_dist_count > 0u) {
-            const Float u_l = gdpt_rand_sss_nee_light(sss_seed);
-            const Float2 u_2d = gdpt_rand_sss_nee_2d(sss_seed);
-            const auto li = bidir::bidir_light_sample_li(scene, light_meta, res.exit_p, u_l, u_2d);
-            $if(li.valid & (li.pdf_solid > 0.0f) & (dot(res.exit_ng, li.wi) > 0.0f)) {
-              const Float cos_l = max(dot(res.exit_ns, li.wi), 0.0f);
-              $if(cos_l > 0.0f) {
-                const Float pdf_w = cos_l * kInvPi;
-                const Float mis_w = select(
-                    li.pdf_solid / max(li.pdf_solid + pdf_w, 1.0e-12f),
-                    1.0f, li.is_delta);
-                const Float3 C_sss_y = bidir::sanitize_radiance(
-                    exit_beta * make_float3(pdf_w) * (li.Le / li.pdf_solid) * mis_w);
-                $if(!bidir::is_black(C_sss_y)) {
-                  const Float3 o = bidir::offset_ray_origin_dir(res.exit_p, res.exit_ng, li.wi);
-                  const Float tmax = select(max(li.dist - 2.0f * kRayEps, 0.0f), kInfDist, li.is_infinite);
-                  const UInt prim1 = select(li.light_prim, UInt{kInvalidId}, (li.light_prim & bidir::kAnalyticLightTag) != 0u);
-                  const UInt slot = counters.atomic(2u).fetch_add(1u);
-                  $if(slot < grad_shadow_cap) {
-                    Var<GdptGradShadowItemGpu> gi{};
-                    gi.origin = o;
-                    gi.t_max = tmax;
-                    gi.dir = li.wi;
-                    gi.skip_inst0 = res.exit_inst;
-                    gi.skip_prim0 = res.exit_prim;
-                    gi.skip_inst1 = kInvalidId;
-                    gi.skip_prim1 = prim1;
-                    gi.C_base = C_sss_x;
-                    gi.C_off = C_sss_y;
-                    gi.grad_idx = it.grad_idx;
-                    gi.grad_axis_and_sign = it.grad_axis_and_sign;
-                    gi.shift_w = 0.5f;
-                    grad_shadows.write(slot, gi);
-                  };
-                  enqueued = true;
-                };
+          visit_exit_light(scene, light_meta, res, sss_seed, [&](const ExitLighting &light) {
+            const Float3 C_sss_y = light.shifted(exit_beta);
+            $if(!bidir::is_black(C_sss_y)) {
+              const UInt slot = counters.atomic(2u).fetch_add(1u);
+              $if(slot < grad_shadow_cap) {
+                Var<GdptGradShadowItemGpu> gi{};
+                light.set_ray(gi);
+                gi.C_base = C_sss_x;
+                gi.C_off = C_sss_y;
+                gi.grad_idx = it.grad_idx;
+                gi.grad_axis_and_sign = it.grad_axis_and_sign;
+                gi.shift_w = 0.5f;
+                grad_shadows.write(slot, gi);
               };
+              enqueued = true;
             };
-          }
+          });
           $if(!enqueued) {
             gdpt_accum_grad(accum_gx, accum_gy, it.grad_idx, it.grad_axis_and_sign, -C_sss_x);
           };
         };
 
         $if(it.depth + 1u <= base_max_d) {
-          const Float3 d_local = bidir::sample_cosine_hemisphere(gdpt_rand_sss_exit_bsdf(sss_seed));
-          Float3 t1 = make_float3(1.0f, 0.0f, 0.0f);
-          Float3 t2 = make_float3(0.0f, 1.0f, 0.0f);
-          bidir::build_onb(res.exit_ns, t1, t2);
-          const Float3 wo = bidir::safe_normalize(t1 * d_local.x + t2 * d_local.y + res.exit_ns * d_local.z);
+          const Float3 wo = sample_exit_direction(res.exit_ns, sss_seed);
           const Float cos_o = dot(res.exit_ns, wo);
           Bool replayed = false;
           $if((dot(res.exit_ng, wo) > 0.0f) & (cos_o > 0.0f) &

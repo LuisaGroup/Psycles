@@ -91,20 +91,29 @@ inline void wf_atomic_add_rgb3(const BufferVar<float> &buf,
 
 // Both local continuations and explicit queues use this representation.
 // Preserve the two endpoint exclusions and the finite-light epsilon.
+// The contribution and destination are estimator-specific. Visibility
+// uses the same segment and skip IDs for all shadow payloads.
+template<typename Item>
+inline void set_shadow_ray(Item &item, const Float3 &p0, const Float3 &ng0,
+                           UInt inst0, UInt prim0, const Float3 &dir, const Float &dist,
+                           UInt inst1, UInt prim1, const Bool &is_infinite_p1) noexcept {
+  item.origin = offset_ray_origin_dir(p0, ng0, dir);
+  item.t_max = select(max(dist - 2.0f * kRayEps, 0.0f), kInfDist, is_infinite_p1);
+  item.dir = dir;
+  item.skip_inst0 = inst0;
+  item.skip_prim0 = prim0;
+  item.skip_inst1 = inst1;
+  item.skip_prim1 = prim1;
+}
+
 [[nodiscard]] inline Var<WfShadowItemGpu> make_shadow_task(
     Float3 p0, Float3 ng0, UInt inst0, UInt prim0,
     Float3 dir, Float dist, UInt inst1, UInt prim1, Bool is_infinite_p1,
     UInt target_idx, Bool is_splat, Float3 contrib) noexcept {
   Var<WfShadowItemGpu> item{};
-  item.origin = offset_ray_origin_dir(p0, ng0, dir);
-  item.t_max = select(max(dist - 2.0f * kRayEps, 0.0f), kInfDist, is_infinite_p1);
-  item.dir = dir;
+  set_shadow_ray(item, p0, ng0, inst0, prim0, dir, dist, inst1, prim1, is_infinite_p1);
   item.target_and_flag = (target_idx & kWfTargetMask) | select(0u, kWfSplatFlag, is_splat);
   item.contrib = max(contrib, make_float3(0.0f));
-  item.skip_inst0 = inst0;
-  item.skip_prim0 = prim0;
-  item.skip_inst1 = inst1;
-  item.skip_prim1 = prim1;
   return item;
 }
 
