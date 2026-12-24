@@ -230,45 +230,16 @@ std::shared_ptr<const SpectrumInstance> SpectrumTableCache::get_or_create(
 }
 
 SpectrumRegistry::SpectrumRegistry() noexcept {
-  _plugins.push_back(detail::make_srgb_spectrum_plugin());
-  _plugins.push_back(detail::make_xyz3_spectrum_plugin());
-  _plugins.push_back(detail::make_hero_4_spectrum_plugin());
-  _plugins.push_back(detail::make_hero_8_spectrum_plugin());
-  _plugins.push_back(detail::make_one_wavelength_spectrum_plugin());
+  register_plugin(detail::make_srgb_spectrum_plugin());
+  register_plugin(detail::make_xyz3_spectrum_plugin());
+  register_plugin(detail::make_hero_4_spectrum_plugin());
+  register_plugin(detail::make_hero_8_spectrum_plugin());
+  register_plugin(detail::make_one_wavelength_spectrum_plugin());
 }
 
 SpectrumRegistry &SpectrumRegistry::instance() noexcept {
   static SpectrumRegistry registry;
   return registry;
-}
-
-void SpectrumRegistry::register_plugin(
-    std::shared_ptr<const SpectrumPlugin> plugin) {
-  LUISA_ASSERT(plugin != nullptr, "Cannot register null SpectrumPlugin.");
-  std::lock_guard lock{_mutex};
-  for (auto &existing : _plugins) {
-    if (existing->name() == plugin->name()) {
-      existing = std::move(plugin);
-      return;
-    }
-  }
-  _plugins.push_back(std::move(plugin));
-}
-
-std::shared_ptr<const SpectrumPlugin> SpectrumRegistry::find(
-    std::string_view name) const noexcept {
-  std::lock_guard lock{_mutex};
-  for (const auto &p : _plugins) {
-    if (p->name() == name) {
-      return p;
-    }
-  }
-  return nullptr;
-}
-
-std::shared_ptr<const SpectrumPlugin> SpectrumRegistry::find(
-    const contract::SpectrumConfig &config) const noexcept {
-  return find(config.plugin_name);
 }
 
 std::shared_ptr<SpectrumInstance> SpectrumRegistry::create(

@@ -4,13 +4,12 @@
 #error "Include <psycles/render/samplers/sampler.h> through the Psycles::luisa target."
 #endif
 
+#include <psycles/core/plugin_registry.h>
 #include <psycles/scene/render.h>
 
 #include <cstdint>
 #include <memory>
-#include <mutex>
 #include <string_view>
-#include <vector>
 
 #include <luisa/dsl/syntax.h>
 #include <luisa/luisa-compute.h>
@@ -82,20 +81,17 @@ public:
       const contract::SamplerConfig &config) const = 0;
 };
 
-class SamplerRegistry final {
-private:
-  mutable std::mutex _mutex;
-  std::vector<std::shared_ptr<const SamplerPlugin>> _plugins;
+class SamplerRegistry final : public core::PluginRegistry<SamplerPlugin> {
   SamplerRegistry() noexcept;
 
 public:
   [[nodiscard]] static SamplerRegistry &instance() noexcept;
 
-  void register_plugin(std::shared_ptr<const SamplerPlugin> plugin);
-  [[nodiscard]] std::shared_ptr<const SamplerPlugin> find(
-      std::string_view name) const noexcept;
-  [[nodiscard]] std::shared_ptr<const SamplerPlugin> find(
-      const contract::SamplerConfig &config) const noexcept;
+  using core::PluginRegistry<SamplerPlugin>::find;
+  [[nodiscard]] std::shared_ptr<const SamplerPlugin>
+  find(const contract::SamplerConfig &config) const noexcept {
+    return find(config.plugin_name);
+  }
   [[nodiscard]] std::shared_ptr<SamplerInstance> create(
       luisa::compute::Device &device,
       luisa::compute::Stream &stream,

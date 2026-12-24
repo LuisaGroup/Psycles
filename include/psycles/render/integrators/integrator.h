@@ -4,12 +4,12 @@
 #error "Include <psycles/render/integrators/integrator.h> through the Psycles::luisa target."
 #endif
 
+#include <psycles/core/plugin_registry.h>
 #include <psycles/scene/render.h>
 
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -117,11 +117,7 @@ public:
   create(const contract::IntegratorConfig &config) const = 0;
 };
 
-class IntegratorRegistry final {
-private:
-  mutable std::mutex _mutex;
-  std::vector<std::shared_ptr<const IntegratorPlugin>> _plugins;
-
+class IntegratorRegistry final : public core::PluginRegistry<IntegratorPlugin> {
   IntegratorRegistry() noexcept;
 
 public:
@@ -130,13 +126,11 @@ public:
 
   [[nodiscard]] static IntegratorRegistry &instance() noexcept;
 
-  void register_plugin(std::shared_ptr<const IntegratorPlugin> plugin);
+  using core::PluginRegistry<IntegratorPlugin>::find;
   [[nodiscard]] std::shared_ptr<const IntegratorPlugin>
-  find(std::string_view name) const noexcept;
-  [[nodiscard]] std::shared_ptr<const IntegratorPlugin>
-  find(const contract::IntegratorConfig &config) const noexcept;
-  [[nodiscard]] std::vector<std::string_view>
-  registered_names() const noexcept;
+  find(const contract::IntegratorConfig &config) const noexcept {
+    return find(config.plugin_name);
+  }
   [[nodiscard]] std::shared_ptr<IntegratorInstance>
   create(const contract::IntegratorConfig &config) const;
 };

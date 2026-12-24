@@ -44,6 +44,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/core/id.h
     include/psycles/core/math.h
     include/psycles/core/parallel.h
+    include/psycles/core/plugin_registry.h
     include/psycles/core/render_memory.h
     include/psycles/io/illuminant_lut.h
     include/psycles/io/image.h

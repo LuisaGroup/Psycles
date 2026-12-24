@@ -16,44 +16,15 @@ make_independent_sampler_plugin() noexcept;
 } // namespace detail
 
 SamplerRegistry::SamplerRegistry() noexcept {
-  _plugins.push_back(detail::make_tabulated_sobol_sampler_plugin());
-  _plugins.push_back(detail::make_sobol_burley_sampler_plugin());
-  _plugins.push_back(detail::make_pmj02bn_sampler_plugin());
-  _plugins.push_back(detail::make_independent_sampler_plugin());
+  register_plugin(detail::make_tabulated_sobol_sampler_plugin());
+  register_plugin(detail::make_sobol_burley_sampler_plugin());
+  register_plugin(detail::make_pmj02bn_sampler_plugin());
+  register_plugin(detail::make_independent_sampler_plugin());
 }
 
 SamplerRegistry &SamplerRegistry::instance() noexcept {
   static SamplerRegistry registry;
   return registry;
-}
-
-void SamplerRegistry::register_plugin(
-    std::shared_ptr<const SamplerPlugin> plugin) {
-  LUISA_ASSERT(plugin != nullptr, "Cannot register null SamplerPlugin.");
-  std::lock_guard lock{_mutex};
-  for (auto &existing : _plugins) {
-    if (existing->name() == plugin->name()) {
-      existing = std::move(plugin);
-      return;
-    }
-  }
-  _plugins.push_back(std::move(plugin));
-}
-
-std::shared_ptr<const SamplerPlugin> SamplerRegistry::find(
-    std::string_view name) const noexcept {
-  std::lock_guard lock{_mutex};
-  for (const auto &p : _plugins) {
-    if (p->name() == name) {
-      return p;
-    }
-  }
-  return nullptr;
-}
-
-std::shared_ptr<const SamplerPlugin> SamplerRegistry::find(
-    const contract::SamplerConfig &config) const noexcept {
-  return find(config.plugin_name);
 }
 
 std::shared_ptr<SamplerInstance> SamplerRegistry::create(

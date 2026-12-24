@@ -1,4 +1,5 @@
 #pragma once
+#include <psycles/core/plugin_registry.h>
 #include <psycles/io/linear_light.h>
 #include <span>
 
@@ -618,21 +619,18 @@ public:
       const contract::SpectrumConfig &config) const = 0;
 };
 
-class SpectrumRegistry final {
-private:
-  mutable std::mutex _mutex;
-  std::vector<std::shared_ptr<const SpectrumPlugin>> _plugins;
+class SpectrumRegistry final : public core::PluginRegistry<SpectrumPlugin> {
   SpectrumRegistry() noexcept;
 
 public:
   [[nodiscard]] static SpectrumRegistry &instance() noexcept;
 
-  void register_plugin(std::shared_ptr<const SpectrumPlugin> plugin);
+  using core::PluginRegistry<SpectrumPlugin>::find;
+  [[nodiscard]] std::shared_ptr<const SpectrumPlugin>
+  find(const contract::SpectrumConfig &config) const noexcept {
+    return find(config.plugin_name);
+  }
   [[nodiscard]] SpectrumSupport support(const contract::SpectrumConfig &config) const noexcept;
-  [[nodiscard]] std::shared_ptr<const SpectrumPlugin> find(
-      std::string_view name) const noexcept;
-  [[nodiscard]] std::shared_ptr<const SpectrumPlugin> find(
-      const contract::SpectrumConfig &config) const noexcept;
   [[nodiscard]] std::shared_ptr<SpectrumInstance> create(
       SpectrumTableCache &table_cache,
       const contract::SpectrumConfig &config) const;

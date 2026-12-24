@@ -141,6 +141,10 @@ if(PSYCLES_BUILD_TESTS)
     add_test(NAME psycles.nrc_transport COMMAND psycles_nrc_transport_tests)
 
     # These policy tests have no runtime or backend dependencies.
+    add_executable(psycles_plugin_registry_tests tests/test_plugin_registry.cpp)
+    target_link_libraries(psycles_plugin_registry_tests PRIVATE psycles_host_headers)
+    add_test(NAME psycles.plugin_registry COMMAND psycles_plugin_registry_tests)
+
     add_executable(psycles_mlt_batch_tests tests/test_mlt_batch.cpp)
     target_link_libraries(psycles_mlt_batch_tests PRIVATE psycles_host_headers)
     add_test(NAME psycles.mlt_batch COMMAND psycles_mlt_batch_tests)
