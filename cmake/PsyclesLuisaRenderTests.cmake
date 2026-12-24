@@ -307,6 +307,9 @@ target_include_directories(
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
     if(TEST psycles.luisa_bidir_mlt_${_backend})
+        add_test(NAME psycles.bdpt_samples_${_backend}
+            COMMAND psycles_luisa_bidir_mlt_tests ${_backend} --independent-samples)
+        set_tests_properties(psycles.bdpt_samples_${_backend} PROPERTIES TIMEOUT 300)
         add_test(NAME psycles.bdpt_subpaths_${_backend}
                  COMMAND psycles_luisa_bidir_mlt_tests ${_backend} subpaths)
         foreach(_mlt IN ITEMS pssmlt mmlt veach_mlt)
@@ -341,6 +344,9 @@ target_include_directories(
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
     if(TEST psycles.luisa_gdpt_${_backend})
+        add_test(NAME psycles.gdpt_samples_${_backend}
+            COMMAND psycles_luisa_gdpt_tests ${_backend} --independent-samples)
+        set_tests_properties(psycles.gdpt_samples_${_backend} PROPERTIES TIMEOUT 300)
         set_tests_properties(
             psycles.luisa_gdpt_${_backend}
             PROPERTIES TIMEOUT 300)

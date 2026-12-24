@@ -3,6 +3,9 @@
 #include <psycles/io/image.h>
 #include <psycles/render/schedule/renderer.h>
 #include <psycles/scene/render.h>
+#include <psycles/scene/scene.h>
+
+#include <luisa/runtime/device.h>
 
 #include <algorithm>
 #include <cmath>
@@ -89,6 +92,31 @@ inline bool check_independent_samples(render::Engine &engine,
   // One accumulation and normalization per channel versus independent readback.
   constexpr auto limit = 16.0 * std::numeric_limits<float>::epsilon();
   return signal > 0.0 && split_error <= limit && crop_error <= limit;
+}
+
+inline bool check_seeded_samples(luisa::compute::Device &device,
+                                 const scene::SceneSnapshot &source,
+                                 const scene::IntegratorConfig &config,
+                                 bool compare_full = true) {
+  render::Engine engine{luisa::compute::Device{device.impl_shared()},
+                        {.next_event_estimation = true,
+                         .scheduler = render::PathScheduler::wavefront_staged,
+                         .wavefront_frame_capacity = 64u}};
+  const auto compiled = engine.compile_scene(source);
+  if (!compiled.ok()) { return false; }
+  bool ok = true;
+  for (const auto seed : {42u, 113u}) {
+    scene::RenderSettings settings{.seed = seed, .pixel_filter = scene::PixelFilter::box,
+                                   .filter_width = 1.0f};
+    auto &integrator = settings.integrator;
+    integrator.caustics_solver.clear();
+    integrator.max_bounces = integrator.diffuse_bounces = 6u;
+    integrator.glossy_bounces = integrator.transmission_bounces = 6u;
+    integrator.direct_light_sampling = scene::DirectLightSampling::multiple_importance_sampling;
+    integrator.integrator_config = config;
+    ok &= check_independent_samples(engine, *compiled.scene, settings, compare_full);
+  }
+  return ok;
 }
 
 } // namespace psycles::test_support

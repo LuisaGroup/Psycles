@@ -1,3 +1,5 @@
+#include "independent_samples.h"
+
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
@@ -573,6 +575,12 @@ int main(int argc, char **argv) {
   if (!device) {
     std::cerr << "Failed to create device for backend " << backend << "\n";
     return 1;
+  }
+
+  if (argc > 2 && std::string{argv[2]} == "--independent-samples") {
+    // Compare primal radiance before neighbor gradients and reconstruction.
+    return psycles::test_support::check_seeded_samples(
+        device, make_cornell_box(false), {.plugin_name = "gdpt", .gdpt_reconstruct_mode = 2u}) ? 0 : 40;
   }
 
   // Test 1: Registry and named config lookup

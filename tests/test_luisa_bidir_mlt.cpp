@@ -1,3 +1,5 @@
+#include "independent_samples.h"
+
 #include "../src/render/integrators/bdpt/buffers.h"
 #include "../src/render/integrators/mmlt/state.h"
 #include "../src/render/integrators/pssmlt/state.h"
@@ -564,6 +566,12 @@ int main(int argc, char **argv) {
   if (!device) {
     std::cerr << "Failed to create device for backend " << backend << "\n";
     return 1;
+  }
+
+  if (argc > 2 && std::string{argv[2]} == "--independent-samples") {
+    // Exclude splats, which couple the window to emitters outside it.
+    return psycles::test_support::check_seeded_samples(
+        device, make_cornell_box(false), {.plugin_name = "bdpt", .bdpt_debug_s = 1, .bdpt_debug_t = 2}) ? 0 : 40;
   }
 
   // Test 1: Registry contains all 9 integrators

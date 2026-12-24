@@ -278,28 +278,13 @@ using namespace luisa::compute;
 // No sample can determine whether a later one will encounter an eligible
 // glossy or smooth event. Exercise a small crop where a queue may be empty.
 bool check_sample_isolation(Device &device) {
-  b::Engine engine{Device{device.impl_shared()},
-                   {.next_event_estimation = true,
-                    .scheduler = b::PathScheduler::wavefront_staged,
-                    .wavefront_frame_capacity = 64u}};
-  const auto compiled = engine.compile_scene(make_cornell_box(true, true));
-  if (!compiled.ok()) { return false; }
+  const auto source = make_cornell_box(true, true);
   bool ok = true;
-  for (const auto seed : {42u, 113u}) {
-    c::RenderSettings settings{.seed = seed, .pixel_filter = c::PixelFilter::box,
-                               .filter_width = 1.0f};
-    auto &integrator = settings.integrator;
-    integrator.caustics_solver.clear();
-    integrator.max_bounces = integrator.diffuse_bounces = 6u;
-    integrator.glossy_bounces = integrator.transmission_bounces = 6u;
-    integrator.direct_light_sampling = c::DirectLightSampling::multiple_importance_sampling;
-    for (const auto rounds : {0u, 2u}) {
-      integrator.integrator_config = {.plugin_name = "restir_pt",
-                                      .restir_spatial_rounds = rounds,
-                                      .restir_temporal_reuse = false};
-      ok &= psycles::test_support::check_independent_samples(
-          engine, *compiled.scene, settings, rounds == 0u);
-    }
+  for (const auto rounds : {0u, 2u}) {
+    const c::IntegratorConfig config{.plugin_name = "restir_pt",
+                                     .restir_spatial_rounds = rounds,
+                                     .restir_temporal_reuse = false};
+    ok &= psycles::test_support::check_seeded_samples(device, source, config, rounds == 0u);
   }
   return ok;
 }
