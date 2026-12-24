@@ -21,6 +21,45 @@ def _clear_scene() -> None:
             datablocks.remove(datablock, do_unlink=True)
 
 
+def _check_reuse(scene, camera, mesh) -> None:
+    from psycles import scene_cache, scene_sync
+
+    cache = scene_cache.MeshExtractionCache()
+
+    def synchronize():
+        return scene_sync.export_depsgraph_with_hash(
+            bpy.context.evaluated_depsgraph_get(), scene=scene, mesh_cache=cache
+        )
+
+    def invalidate(_scene, graph):
+        cache.invalidate_from_depsgraph(graph)
+
+    handlers = bpy.app.handlers.depsgraph_update_post
+    handlers.append(invalidate)
+    try:
+        before, geometry, _, key = synchronize()
+        cold = cache.stats()
+        camera.location.x += 2.0
+        bpy.context.view_layer.update()
+        moved, reused, _, moved_key = synchronize()
+        warm = cache.stats()
+        if cold[:3] != (0, 1, 1) or warm[:3] != (1, 1, 1):
+            raise AssertionError(f"Camera-only edit did not reuse the mesh: {cold}, {warm}")
+        if geometry != reused or key != moved_key:
+            raise AssertionError("Moving the camera invalidated unchanged scene content")
+        if json.loads(before)["camera"] == json.loads(moved)["camera"]:
+            raise AssertionError("Reusing a mesh lost the camera update")
+
+        mesh.vertices[0].co.x -= 1.0
+        mesh.update()
+        bpy.context.view_layer.update()
+        _, edited, _, edited_key = synchronize()
+        if edited == reused or edited_key == key or cache.stats()[:3] != (1, 2, 1):
+            raise AssertionError(f"Stale geometry after editing a vertex: {cache.stats()}")
+    finally:
+        handlers.remove(invalidate)
+
+
 def _main() -> None:
     args = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     if len(args) != 1:
@@ -132,6 +171,7 @@ def _main() -> None:
         or actual_outputs != expected_outputs
     ):
         raise AssertionError(f"Camera Data export contract changed: {exported}")
+    _check_reuse(scene, source_camera, mesh)
     print("Psycles Camera Data export regression passed")
 
 

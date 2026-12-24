@@ -386,6 +386,7 @@ def extract_mesh_geometry(
     mesh_cache: Any = None,
     scene: Any = None,
 ) -> dict[str, Any] | None:
+    cache_key: tuple[Any, ...] | None = None
     if mesh_cache is not None and scene is not None and obj.type == "MESH" and obj.data is not None:
         settings_mode = "PREVIEW" if is_viewport else "RENDER"
         needs_pointiness = any(
@@ -403,7 +404,7 @@ def extract_mesh_geometry(
         )
         adaptive_subdiv = uses_adaptive_subdivision(obj, is_viewport=is_viewport)
         if not obj.is_modified(scene, settings_mode):
-            cache_key: tuple[Any, ...] = (
+            cache_key = (
                 "mesh",
                 mesh_ptr,
                 settings_mode,
@@ -441,15 +442,8 @@ def extract_mesh_geometry(
                 mod_sig,
             )
 
-        cached = mesh_cache.get(cache_key)
-        if cached is not None:
-            template_dict, raw_bytes = cached
-            mesh_dict = copy.deepcopy(template_dict)
-            mesh_dict["name"] = obj.name
-            base_offset = stream.tell()
-            stream.write(raw_bytes)
-            return rebase_geometry_sections(mesh_dict, base_offset)
-
+    extracted = mesh_cache.get(cache_key) if cache_key is not None else None
+    if extracted is None:
         extracted = _extract_mesh_geometry_to_local_stream(
             obj,
             depsgraph,
@@ -460,27 +454,17 @@ def extract_mesh_geometry(
         )
         if extracted is None:
             return None
-        template_dict, raw_bytes = extracted
-        mesh_cache.put(cache_key, template_dict, raw_bytes)
-        mesh_dict = copy.deepcopy(template_dict)
-        base_offset = stream.tell()
-        stream.write(raw_bytes)
-        return rebase_geometry_sections(mesh_dict, base_offset)
+        if cache_key is not None:
+            mesh_cache.put(cache_key, *extracted)
 
-    extracted = _extract_mesh_geometry_to_local_stream(
-        obj,
-        depsgraph,
-        rec709_to_rgb,
-        is_viewport=is_viewport,
-        pointiness_cache=pointiness_cache,
-        material_name=material_name,
-    )
-    if extracted is None:
-        return None
     mesh_dict, raw_bytes = extracted
-    base_offset = stream.tell()
-    stream.write(raw_bytes)
-    return rebase_geometry_sections(mesh_dict, base_offset)
+    if cache_key is not None:
+        # The template keeps offsets relative to its own buffer. The same
+        # mesh can appear under another name at a different stream offset.
+        mesh_dict = copy.deepcopy(mesh_dict)
+        mesh_dict["name"] = obj.name
+    section = _write_section(stream, raw_bytes)
+    return rebase_geometry_sections(mesh_dict, section["offset"])
 
 
 def object_has_particle_hair(
