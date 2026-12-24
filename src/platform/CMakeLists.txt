@@ -4,6 +4,7 @@
 add_library(psycles_platform
     adapter_memory.cpp
     cost_model.cpp
+    device_execution.cpp
     device_features.cpp
     dstorage_support.cpp
     expression.cpp

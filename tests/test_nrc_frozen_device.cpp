@@ -323,7 +323,7 @@ void run(Device &device) {
   check(*portable.eval_queries_k, weights, kRed32);
   std::cout << "[PASS] FP32 frozen NRC" << std::endl;
 
-  if (nrc_device_supports_coop_vec_f16(device)) {
+  if (use_cooperative_model(device, 0u)) {
     std::vector<std::uint8_t> packed, transposed;
     pack_mlp_weights_coop_host(parameters, packed, transposed);
     auto weights16 = device.create_byte_buffer(packed.size());

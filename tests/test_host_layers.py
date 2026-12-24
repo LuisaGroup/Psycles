@@ -385,10 +385,11 @@ class ModuleBoundaries(unittest.TestCase):
             rel = relative(path)
             reader = rel.startswith(("bridge/pbrt/", "bridge/sms/", "bridge/blender/cycles/",
                                      "bridge/blender/import/", "bridge/usd/import/"))
-            if reader:
-                for _, name in INCLUDE.findall(self.files[path]):
-                    if name.startswith(("pxr/imaging/", "luisa/")):
-                        errors.append(f"{rel} -> {name}")
+            for _, name in INCLUDE.findall(self.files[path]):
+                if reader and name.startswith(("pxr/imaging/", "luisa/")):
+                    errors.append(f"{rel} -> {name}")
+                if rel.startswith("render/integrators/") and name.startswith("luisa/backends/"):
+                    errors.append(f"{rel} -> {name} (query capabilities through platform)")
             for dep in deps:
                 target = relative(dep)
                 if (rel.startswith("bridge/blender/cycles/") and

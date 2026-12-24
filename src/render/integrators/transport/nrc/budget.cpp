@@ -15,9 +15,7 @@ core::RenderMemoryPlan cold_plan(const RenderMemoryRequest &request) noexcept {
   }
   const auto shape = nrc_training_shape(pixels, config.nrc_train_batch_size,
                                         platform::execution_policy(device).is_scalar_cpu());
-  const bool coop = nrc_use_cooperative(config.nrc_mode, [&] {
-    return nrc_device_supports_coop_vec_f16(device);
-  });
+  const bool coop = use_cooperative_model(device, config.nrc_mode);
   NrcBuffers buffers{config.nrc_hash_table_log2, coop};
   return buffers.plan(pixels, shape.rays, shape.batch_size);
 }

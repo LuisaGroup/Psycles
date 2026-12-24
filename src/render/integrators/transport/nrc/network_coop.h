@@ -2,8 +2,6 @@
 
 #include "network.h"
 
-#include <luisa/backends/ext/vk_extension_ext.h>
-
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -11,17 +9,6 @@
 #include <vector>
 
 namespace psycles::render::detail::nrc {
-
-// Detect whether the active LuisaCompute device supports VK_NV_cooperative_vector
-// FP16 Tensor Core ops (config[0] FLOAT16xFLOAT16->FLOAT16 + FP32 outer-product accum).
-[[nodiscard]] inline bool nrc_device_supports_coop_vec_f16(Device &device) noexcept {
-  auto *vk_ext = device.extension<VulkanExtensionStatusExt>();
-  if (vk_ext == nullptr) {
-    return false;
-  }
-  const auto st = vk_ext->cooperative_status();
-  return st.vector_enabled && (st.vector_config_count > 0u);
-}
 
 // Host-side packer: converts flat FP32 MLP weights (kMlpParamCount) into
 // packed FP16 forward ByteBuffer (kCoopF16TotalBytes) and transposed FP16

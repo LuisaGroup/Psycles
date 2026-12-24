@@ -31,4 +31,8 @@ struct ExecutionPolicy {
   return {*info, device.compute_warp_size()};
 }
 
+// The current Luisa capability record exposes extension negotiation and
+// configuration count, not individual FP16 training shapes.
+[[nodiscard]] bool has_nv_cooperative_vector_config(luisa::compute::Device &device) noexcept;
+
 } // namespace psycles::platform

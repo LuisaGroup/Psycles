@@ -1,9 +1,18 @@
 #pragma once
 
-#include "network_coop.h"
+#include "transport.h"
+#include "types.h"
+#include <psycles/platform/device_execution.h>
 #include "../../../schedule/memory/buffer_plan.h"
 
 namespace psycles::render::detail::nrc {
+
+// Budgeting and the online pass must agree on the physical model layout.
+[[nodiscard]] inline bool use_cooperative_model(Device &device, std::uint32_t mode) {
+  return nrc_use_cooperative(mode, [&] {
+    return platform::has_nv_cooperative_vector_config(device);
+  });
+}
 
 // Shape is shared by scene admission and the online pass. Only the
 // scalar CPU has the small training budget used by standalone NRC.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "buffers.h"
+#include "network_coop.h"
 
 namespace psycles::render::detail::nrc {
 
@@ -53,9 +54,7 @@ public:
 
   NrcPass(Device &dev, const BidirLightMeta &light_meta, std::uint32_t hash_log2,
           std::uint32_t mode, bool enable_cache)
-      : NrcBuffers{hash_log2, nrc_use_cooperative(mode, [&] {
-          return nrc_device_supports_coop_vec_f16(dev);
-        })},
+      : NrcBuffers{hash_log2, use_cooperative_model(dev, mode)},
         _device{dev},
         _grid_params{make_grid_params(light_meta, hash_log2)} {
     if (_use_coop_vec) {
