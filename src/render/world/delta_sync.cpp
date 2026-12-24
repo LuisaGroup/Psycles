@@ -1,3 +1,4 @@
+#include <psycles/platform/cost_model.h>
 #include "compiled_scene.h"
 #include "upload_internal.h"
 #include "light_links.h"
@@ -211,6 +212,7 @@ scene::SceneUpdateResult DeviceScene::apply_delta(
             {.message = "Compiled scene state is uninitialized."});
         return result;
     }
+    [[maybe_unused]] const platform::CostModelScope cost_output{_data->tuning.cost_model_dir};
     if (snapshot.revision == _data->revision &&
         change_mask == 0u &&
         delta.commands.empty()) {

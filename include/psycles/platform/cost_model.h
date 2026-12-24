@@ -10,15 +10,32 @@
 
 #include <luisa/runtime/device.h>
 #include <luisa/runtime/rhi/resource.h>
+#include <string>
 #include <string_view>
 #include <utility>
 
 namespace psycles::platform {
 
-// Optional runtime directory override (default: "cost_model").
-// No-op when PSYCLES_COST_MODEL_ENABLE is not defined.
-void set_cost_model_output_dir(std::string_view dir) noexcept;
-[[nodiscard]] std::string_view cost_model_output_dir() noexcept;
+// The directory belongs to the operation compiling a kernel. Nested sessions
+// restore the previous directory. An asynchronous worker carries a copy.
+class CostModelScope final {
+#ifdef PSYCLES_COST_MODEL_ENABLE
+  const CostModelScope *_previous;
+  std::string _directory;
+#endif
+
+public:
+#ifdef PSYCLES_COST_MODEL_ENABLE
+  explicit CostModelScope(std::string_view directory) noexcept;
+  ~CostModelScope() noexcept;
+  [[nodiscard]] static std::string capture() noexcept;
+#else
+  explicit constexpr CostModelScope(std::string_view) noexcept {}
+  [[nodiscard]] static constexpr std::string_view capture() noexcept { return {}; }
+#endif
+  CostModelScope(const CostModelScope &) = delete;
+  CostModelScope &operator=(const CostModelScope &) = delete;
+};
 
 // Returns a copy of `base` with `stats_file_path` populated to:
 //   <output_dir>/<backend_name>/<sanitized_kernel_name>.json

@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include <psycles/render/schedule/engine_config.h>
-#include <psycles/platform/cost_model.h>
 
 #include <luisa/core/logging.h>
 
@@ -676,9 +675,6 @@ void apply_psycles_env_overrides(EngineConfig &config) noexcept {
   if (const char *raw = std::getenv("PSYCLES_COST_MODEL_DIR");
       raw != nullptr && *raw != '\0') {
     config.tuning.cost_model_dir = raw;
-  }
-  if (!config.tuning.cost_model_dir.empty()) {
-    platform::set_cost_model_output_dir(config.tuning.cost_model_dir);
   }
 }
 

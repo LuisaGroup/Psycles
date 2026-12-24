@@ -830,6 +830,7 @@ void DeviceSession::refresh_environment_and_volume_runtime() {
 
 void DeviceSession::initialize(const RenderSettings &settings,
                                     const CameraDesc *camera_override) {
+    [[maybe_unused]] const platform::CostModelScope cost_output{_options.tuning.cost_model_dir};
     const bool tl_active =
         _scene && _scene->device &&
         platform::execution_policy(_scene->device).properties.timeline_active;
@@ -1083,6 +1084,7 @@ void DeviceSession::initialize(const RenderSettings &settings,
 bool DeviceSession::update_camera(
     const CameraDesc &camera,
     const RenderSettings &settings) {
+    [[maybe_unused]] const platform::CostModelScope cost_output{_options.tuning.cost_model_dir};
     if (!valid_transport_settings(*_scene, settings)) { return false; }
     _camera = camera;
     _cancelled.store(false);

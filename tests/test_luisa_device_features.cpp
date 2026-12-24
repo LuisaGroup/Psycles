@@ -14,6 +14,7 @@
 //
 // Run with: test_luisa_device_features cuda | dx | vk
 
+#include <psycles/platform/cost_model.h>
 #include <psycles/platform/recording.h>
 #include <memory>
 #include <psycles/platform/device_features.h>
@@ -30,6 +31,7 @@
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <thread>
 
 namespace {
 
@@ -857,8 +859,47 @@ void test_scoped_guard() {
   psycles::platform::assert_cuda_only_feature_allowed(true, "shader_sin_2pi");
 }
 
+void test_cost_model_output(luisa::compute::Device &device) {
+  using psycles::platform::CostModelScope;
+  const auto output = [&]() {
+    const auto opt = psycles::platform::make_cost_model_option(device, "test/filter");
+    return std::string{opt.stats_file_path.data(), opt.stats_file_path.size()};
+  };
+#ifdef PSYCLES_COST_MODEL_ENABLE
+  const std::string suffix = "/" + std::string{device.backend_name()} + "/test_filter.json";
+  const auto default_path = "cost_model" + suffix;
+  expect(output() == default_path, "Unexpected initial cost model output");
+  {
+    std::string configured{"first"};
+    const CostModelScope first{configured};
+    configured.clear();
+    expect(output() == "first" + suffix, "Directory depended on a mutable option");
+    const auto snapshot = CostModelScope::capture();
+    {
+      const CostModelScope second{"second"};
+      bool independent = false;
+      std::jthread worker{[&] {
+        const bool clean = output() == default_path;
+        const CostModelScope inherited{snapshot};
+        independent = clean && output() == "first" + suffix;
+      }};
+      worker.join();
+      expect(independent && output() == "second" + suffix, "Worker changed another session");
+      const CostModelScope fallback{""};
+      expect(output() == default_path, "An empty option inherited the last session");
+    }
+    expect(output() == "first" + suffix, "Nested cost model output was not restored");
+  }
+  expect(output() == default_path, "The engine kept a previous cost model directory");
+#else
+  const CostModelScope disabled{"unused"};
+  expect(output().empty(), "Disabled statistics emitted a path");
+#endif
+}
+
 void test_live_device(luisa::compute::Device &device,
                       const std::string &backend) {
+  test_cost_model_output(device);
   const auto features = psycles::platform::query_device_features(device);
   std::cout << "DeviceFeatureSet[" << backend << "]: "
             << psycles::platform::format_device_features(features, device.backend_name())

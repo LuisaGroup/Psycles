@@ -1,3 +1,4 @@
+#include <psycles/platform/cost_model.h>
 #include "cache.h"
 #include "cache_detail.h"
 
@@ -42,7 +43,8 @@ void VirtualTextureCache::Impl::ensure_async_worker_started() noexcept {
     return;
   }
   _vt_worker_stop = false;
-  _vt_worker_thread = std::thread([this]() noexcept {
+  _vt_worker_thread = std::thread([this, directory = platform::CostModelScope::capture()]() noexcept {
+    [[maybe_unused]] const platform::CostModelScope cost_output{directory};
     vt_async_worker_loop();
   });
 }

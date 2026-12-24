@@ -859,6 +859,7 @@ void DeviceSession::reset(const RenderSettings &settings) {
 
 bool DeviceSession::render_samples(const SampleRange &samples,
                                         scene::OutputSink &output) {
+  [[maybe_unused]] const platform::CostModelScope cost_output{_options.tuning.cost_model_dir};
   maybe_register_host_profile_dump();
   [[maybe_unused]] auto _hp_render = detail::host_profile_zone("psycles.session.render_samples");
   _last_render_timings.reset();

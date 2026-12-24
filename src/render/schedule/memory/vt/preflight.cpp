@@ -860,7 +860,8 @@ PreflightOverlapHandle start_vt_preflight(
   st->start_ns = start_ns;
   st->compile_ms = compile_ms;
 
-  auto run_sync_and_service = [st]() noexcept {
+  auto run_sync_and_service = [st, directory = platform::CostModelScope::capture()]() noexcept {
+    [[maybe_unused]] const platform::CostModelScope cost_output{directory};
     auto &stream = st->scene->vt_preflight_cache->stream;
     auto &vtc = *st->scene->virtual_texture_cache;
     const auto sync_t0 = VtProfileRecorder::steady_ns();

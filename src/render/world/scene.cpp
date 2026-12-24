@@ -1,3 +1,4 @@
+#include <psycles/platform/cost_model.h>
 #include <psycles/render/schedule/renderer.h>
 #include "geometry_upload.h"
 #include "light_links.h"
@@ -828,6 +829,7 @@ scene::SceneCompilation Engine::compile_scene(
 
 scene::SceneCompilation Engine::compile_scene(
     const SceneSnapshot &snapshot, const scene::RenderSettings &initial_render) {
+    [[maybe_unused]] const platform::CostModelScope cost_output{_options.tuning.cost_model_dir};
     scene::SceneCompilation result;
     auto compiled = detail::compile_scene_data(
         luisa::compute::Device{_device.impl_shared()}, _options, snapshot, initial_render);

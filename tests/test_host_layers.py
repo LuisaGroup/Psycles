@@ -220,9 +220,12 @@ class ModuleBoundaries(unittest.TestCase):
             r"\bstatic\s+(?:(?:inline|const|thread_local)\s+)*"
             r"(?:(?:[:\w]*Callable(?:\s*<[^;{}]*?>)?|std::(?:unordered_)?map<[^;{}]*?>)\s*&?\s*\w+\s*[={;]"
             r"|auto\s+\w+\s*=\s*(?:[:\w]*Callable|[:\w]*record_(?:once|variant))\b)")
+        frozen_env = re.compile(
+            r"\bstatic\s+[^;(){}=]+=\s*(?:\[\s*\][^{;]*\{)?[^;}]*\b(?:getenv|_dupenv_s)\(")
         for path, data in self.files.items():
             if relative(path).startswith(("render/", "compiler/", "platform/")):
                 self.assertNotRegex(data, cached, str(path))
+                self.assertNotRegex(data, frozen_env, str(path))
 
     def test_public_layout(self):
         for root in (SOURCE, PUBLIC):
