@@ -58,9 +58,9 @@ All material evaluation consumers — **surface, background, light emission (inc
 - **Host-Polymorphic Plugins (Zero Device Virtual Dispatch):**
   - **Spectrum (`include/psycles/render/spectra/spectrum.h`):** `srgb` (3-lane RGB default with zero spectral LUT uploads and zero extra sidecar bytes on `DirectLightTaskCall`), `xyz3` (3-channel CIE-XYZ importance sampling with mixed-PDF collapse for dispersion, rough-dispersion 3-lane MIS, and unbiased MNEE/SMS local collapse), `hero_4`, `hero_8`, and `one`. `SampledSpectrum` uses register-friendly `Float`/`Float3`/`Float4`/`std::array<Float4, 2>` variants (never GPU `Local<float>`).
   - **Sampler (`include/psycles/render/samplers/sampler.h`):** `tabulated_sobol` (Cycles 5.3 parity), `sobol_burley`, `pmj02bn`, and `independent`.
-  - **Integrator (`include/psycles/luisa/integrator.h`):** `cycles_path` (full path transport), `direct_lighting`, `debug_ao`, `debug_albedo`, and `debug_normal` with `IntegratorCapabilities` controlling which queues/stages materialize.
+  - **Integrator (`include/psycles/render/integrators/integrator.h`):** `cycles_path` (full path transport), `direct_lighting`, `debug_ao`, `debug_albedo`, and `debug_normal` with `IntegratorCapabilities` controlling which queues/stages materialize.
   - **Caustics (`path_kernel_caustics*.cpp`):** `none`, `mnee`, and `sms` (biased or multi-trial unbiased) with detached GPU caustics queue support (`CausticsTaskCall`).
-- **Entrypoints & Multi-Instance Isolation (`include/psycles/luisa/path_tracer.h`, `engine_config.h`, `path_tracer_env_config.cpp`):**
+- **Entrypoints & Multi-Instance Isolation (`include/psycles/render/schedule/renderer.h`, `engine_config.h`, `path_tracer_env_config.cpp`):**
   - `LuisaPathTracerBackend::compile_scene` specializes scene geometry, light distribution (`LightDistributionPayloadGpu`), LightTree (`src/sampling/`), and `cycles_svm` tables into an immutable compiled scene.
   - `create_session` isolates tuning inside per-session `RenderTuningConfig` (environment variables are parsed strictly once in `src/luisa/path_tracer_env_config.cpp`), enabling concurrent sessions inside one host process.
 - **Unified `is_coro` Pipeline & Scheduler-Owned Tiling (`src/luisa/path_kernel_pipeline.cpp`, `src/luisa/path_kernel_executor.cpp`):**

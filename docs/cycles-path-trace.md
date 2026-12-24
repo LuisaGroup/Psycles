@@ -11,7 +11,7 @@ Image-space EXR comparisons show *which* pass diverges, not *where* along a path
 - Cycles Blender trace rendering (`tools/render_cycles_path_trace.py`)
 - OpenEXR multipart/channel decoding (`tools/decode_cycles_path_trace.py`)
 - Field-by-field comparison (`tools/compare_cycles_path_traces.py`)
-- Luisa device capture (`include/psycles/luisa/path_trace_schema.h`, verified byte-identical to the schema generator by CTest)
+- Luisa device capture (`include/psycles/render/transport/path_trace_schema.h`, verified byte-identical to the schema generator by CTest)
 
 Schema version 3 allocates **344 RGB records** (`PsyTrace000`–`PsyTrace343`):
 

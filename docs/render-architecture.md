@@ -193,7 +193,7 @@ For example, growing a 32-byte buffer to 64 bytes requires a 64-byte new
 allocation and can temporarily use 96 bytes. A later 16-byte request reuses
 that 64-byte buffer. Include only growth when adding to live telemetry.
 
-The [optional provider](../include/psycles/luisa/render_memory.h) is a second
+The [optional provider](../include/psycles/render/schedule/memory/render_memory.h) is a second
 host interface on a plugin factory and its running instance. Implement
 `plan_render_memory` on the factory using empty buffer handles. Implement the
 same method on the runner using its current buffers, and use the same typed
