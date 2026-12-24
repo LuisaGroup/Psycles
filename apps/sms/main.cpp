@@ -42,7 +42,7 @@ struct Options {
     bool vt_auto{};
     std::string ooc_dir;
     bool copy_source_blocks{true};
-    LuisaTextureMipMode mip{LuisaTextureMipMode::anisotropic};
+    TextureMipMode mip{TextureMipMode::anisotropic};
     std::string scheduler;
     float exposure{};
     std::optional<float> subdiv_pixel_error;
@@ -146,8 +146,8 @@ Options parse(int argc, char **argv) {
         }
         else if (key == "--mip-mode") {
             const std::string_view mode{arg()};
-            if (mode == "isotropic") { o.mip = LuisaTextureMipMode::isotropic; }
-            else if (mode == "mip0") { o.mip = LuisaTextureMipMode::mip0; }
+            if (mode == "isotropic") { o.mip = TextureMipMode::isotropic; }
+            else if (mode == "mip0") { o.mip = TextureMipMode::mip0; }
             else if (mode != "anisotropic") { throw std::runtime_error{"invalid mip mode"}; }
         }
         else if (key == "--out-png") { o.png = arg(); }
@@ -304,13 +304,13 @@ int main(int argc, char **argv) try {
     }
     if (o.inspect) { return 0; }
     if (!scene.active_camera) { throw std::runtime_error{"no camera in scene"}; }
-    LuisaEngineConfig config{};
+    EngineConfig config{};
     if (!o.fast_math) { config.enable_fast_math = false; }
     if (o.queue_size) { config.wavefront_frame_capacity = o.queue_size; }
     config.direct_texture_mip_mode = o.mip;
     config.virtual_texture_cache.mip_mode = o.mip;
     if (!o.scheduler.empty()) {
-        auto sched = parse_luisa_path_scheduler(o.scheduler);
+        auto sched = parse_path_scheduler(o.scheduler);
         if (!sched) { throw std::runtime_error{"invalid scheduler"}; }
         config.scheduler = *sched;
     }
@@ -325,7 +325,7 @@ int main(int argc, char **argv) try {
         config.ooc_accel_cache.gpu_budget_bytes = std::uint64_t{o.ooc_mib} << 20;
         config.ooc_accel_cache.report_stats = true;
         if (!o.ooc_dir.empty()) {
-            config.ooc_accel_cache.storage_mode = LuisaOocAccelStorageMode::disk;
+            config.ooc_accel_cache.storage_mode = OocAccelStorageMode::disk;
             config.ooc_accel_cache.disk_dir = o.ooc_dir;
         }
     }
@@ -421,7 +421,7 @@ int main(int argc, char **argv) try {
         std::cout << std::endl;
     };
     report_memory("before_scene");
-    LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()}, config};
+    Engine renderer{luisa::compute::Device{device.impl_shared()}, config};
     auto program = renderer.compile_scene(scene, settings);
     for (const auto &d : program.diagnostics) { std::cerr << d.message << '\n'; }
     if (!program.ok()) { return 1; }

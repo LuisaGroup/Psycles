@@ -269,7 +269,7 @@ build_curve_geometry_upload(const scene::CurveGeometryDesc &geometry,
 }
 
 CurveSceneUploadResult CurveSceneUploadComponent::upload(
-    const std::shared_ptr<LuisaSceneData> &data, const SceneSnapshot &snapshot,
+    const std::shared_ptr<SceneData> &data, const SceneSnapshot &snapshot,
     Stream &stream,
     std::map<scene::GeometryId, std::uint32_t> &geometry_indices,
     luisa::vector<GeometryGpu> &geometry_gpu,

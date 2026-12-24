@@ -35,7 +35,7 @@ bool run(const char *program, const char *backend) {
   Context context{program};
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
-  auto scene = std::make_shared<LuisaSceneData>();
+  auto scene = std::make_shared<SceneData>();
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
   scene->curve_geometries.emplace_back();
   auto &runtime = *scene->shader_runtime;

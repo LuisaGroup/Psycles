@@ -56,14 +56,14 @@ class EmissiveTriangleComponent {
 
     [[nodiscard]] virtual EmissiveTriangleSegmentSample
     from_segment(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         UInt emitter_index,
         Float3 reference,
         Float2 random) const noexcept = 0;
 
     [[nodiscard]] virtual EmissiveTriangleLightProposal
     from_position(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         UInt emitter_index,
         Float3 reference,
         Float2 random,

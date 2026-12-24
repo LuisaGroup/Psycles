@@ -84,7 +84,7 @@ void setup_triangle(const shaders::KernelGlobals &kg,
   cycles_svm_shader_setup_dudv(sd);
 }
 
-void setup_lamp(const LuisaSceneData &scene,
+void setup_lamp(const SceneData &scene,
                 const Var<DirectLightTaskCall> &task,
                 shaders::ShaderData &sd) noexcept {
   const auto light = scene.light_buffer->read(task.light_primitive);
@@ -153,7 +153,7 @@ void setup_lamp(const LuisaSceneData &scene,
 } // namespace
 
 CyclesSvmLightShaderData setup_cycles_svm_light_shader_data(
-    const std::shared_ptr<LuisaSceneData> &scene, const shaders::KernelGlobals &kg,
+    const std::shared_ptr<SceneData> &scene, const shaders::KernelGlobals &kg,
     const Var<DirectLightTaskCall> &task,
     const Var<RenderKernelParameters> &parameters) noexcept {
   const auto identity = make_float4x4(1.0f);
@@ -235,13 +235,13 @@ CyclesSvmLightShaderData setup_cycles_svm_light_shader_data(
 namespace {
 
 class CyclesSvmLightEmission final : public DirectLightEmissionComponent {
-  std::shared_ptr<LuisaSceneData> _scene;
+  std::shared_ptr<SceneData> _scene;
   CameraProjection _camera_projection;
   bool _reflective_caustics;
   bool _refractive_caustics;
 
 public:
-  CyclesSvmLightEmission(std::shared_ptr<LuisaSceneData> scene,
+  CyclesSvmLightEmission(std::shared_ptr<SceneData> scene,
                          CameraProjection camera_projection,
                          bool reflective_caustics, bool refractive_caustics)
       : _scene{std::move(scene)}, _camera_projection{camera_projection},
@@ -362,7 +362,7 @@ public:
 
 std::shared_ptr<const DirectLightEmissionComponent>
 make_cycles_svm_light_emission_component(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     CameraProjection camera_projection, bool reflective_caustics,
     bool refractive_caustics) noexcept {
   return std::make_shared<CyclesSvmLightEmission>(

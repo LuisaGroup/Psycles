@@ -34,7 +34,7 @@
 namespace psycles::render::detail {
 [[nodiscard]] std::uint32_t volume_majorant_eval_block_size() noexcept;
 [[nodiscard]] VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const luisa::compute::Var<RenderKernelParameters> &parameters,
     const VolumeStackEntry &entry,
     const VolumeMajorantGrid &grid,
@@ -764,7 +764,7 @@ void run_scene_build(
     auto device = context.create_device(backend);
     auto stream = device.create_stream();
     auto scene =
-        std::make_shared<LuisaSceneData>();
+        std::make_shared<SceneData>();
     scene->device =
         Device{device.impl_shared()};
 
@@ -1445,7 +1445,7 @@ void run_scene_build(
 // src/render/world/volume_majorant.cpp so pure GPU dispatch
 // timing excludes the host octree reduction and readback inside build().
 [[nodiscard]] auto make_bench_majorant_eval(
-    const std::shared_ptr<LuisaSceneData> &scene) {
+    const std::shared_ptr<SceneData> &scene) {
     return Kernel3D{[scene](
                BufferVar<luisa::float2> output,
                Var<RenderKernelParameters> parameters,
@@ -1524,7 +1524,7 @@ void run_scene_build(
         {},
         91u);
 
-    auto scene = std::make_shared<LuisaSceneData>();
+    auto scene = std::make_shared<SceneData>();
     scene->device = Device{device.impl_shared()};
     const std::array units{
         abi::ShaderTableCompileUnit{

@@ -6,66 +6,65 @@
 #include <limits>
 
 int main() {
-  using psycles::render::luisa_path_scheduler_name;
-  using psycles::render::
-      luisa_path_scheduler_uses_cycles_stage_partition;
-  using psycles::render::luisa_path_scheduler_uses_per_sample_dispatch;
-  using psycles::render::LuisaPathScheduler;
-  using psycles::render::LuisaPathTracerOptions;
-  using psycles::render::parse_luisa_path_scheduler;
-  using psycles::render::valid_luisa_persistent_scheduler_shape;
-  using psycles::render::valid_luisa_wavefront_execution_block_size;
-  constexpr std::array schedulers{LuisaPathScheduler::megakernel,
-                                  LuisaPathScheduler::megakernel_per_sample,
-                                  LuisaPathScheduler::wavefront,
-                                  LuisaPathScheduler::wavefront_graph,
-                                  LuisaPathScheduler::wavefront_staged,
-                                  LuisaPathScheduler::persistent};
+  using psycles::render::path_scheduler_name;
+  using psycles::render::uses_coro_stages;
+  using psycles::render::uses_per_sample_dispatch;
+  using psycles::render::PathScheduler;
+  using psycles::render::EngineConfig;
+  using psycles::render::parse_path_scheduler;
+  using psycles::render::valid_persistent_scheduler_shape;
+  using psycles::render::valid_execution_block_size;
+  constexpr std::array schedulers{PathScheduler::megakernel,
+                                  PathScheduler::megakernel_per_sample,
+                                  PathScheduler::wavefront,
+                                  PathScheduler::wavefront_graph,
+                                  PathScheduler::wavefront_staged,
+                                  PathScheduler::persistent};
   for (const auto scheduler : schedulers) {
-    const auto name = luisa_path_scheduler_name(scheduler);
-    if (name.empty() || parse_luisa_path_scheduler(name) != scheduler) {
+    const auto name = path_scheduler_name(scheduler);
+    if (name.empty() || parse_path_scheduler(name) != scheduler) {
       return EXIT_FAILURE;
     }
   }
-  if (parse_luisa_path_scheduler("state-machine") ||
-      parse_luisa_path_scheduler("") ||
-      !luisa_path_scheduler_name(static_cast<LuisaPathScheduler>(255u))
+  if (parse_path_scheduler("state-machine") ||
+      parse_path_scheduler("") ||
+      !path_scheduler_name(static_cast<PathScheduler>(255u))
            .empty()) {
     return EXIT_FAILURE;
   }
-  static_assert(!luisa_path_scheduler_uses_per_sample_dispatch(
-      LuisaPathScheduler::megakernel));
-  static_assert(luisa_path_scheduler_uses_per_sample_dispatch(
-      LuisaPathScheduler::megakernel_per_sample));
-  static_assert(luisa_path_scheduler_uses_per_sample_dispatch(
-      LuisaPathScheduler::wavefront));
-  static_assert(luisa_path_scheduler_uses_per_sample_dispatch(
-      LuisaPathScheduler::wavefront_graph));
-  static_assert(luisa_path_scheduler_uses_per_sample_dispatch(
-      LuisaPathScheduler::wavefront_staged));
-  static_assert(luisa_path_scheduler_uses_per_sample_dispatch(
-      LuisaPathScheduler::persistent));
-  static_assert(!luisa_path_scheduler_uses_cycles_stage_partition(
-      LuisaPathScheduler::megakernel));
-  static_assert(!luisa_path_scheduler_uses_cycles_stage_partition(
-      LuisaPathScheduler::megakernel_per_sample));
-  static_assert(luisa_path_scheduler_uses_cycles_stage_partition(
-      LuisaPathScheduler::wavefront));
-  static_assert(luisa_path_scheduler_uses_cycles_stage_partition(
-      LuisaPathScheduler::wavefront_graph));
-  static_assert(luisa_path_scheduler_uses_cycles_stage_partition(
-      LuisaPathScheduler::wavefront_staged));
-  static_assert(luisa_path_scheduler_uses_cycles_stage_partition(
-      LuisaPathScheduler::persistent));
-  static_assert(!luisa_path_scheduler_uses_cycles_stage_partition(
-      static_cast<LuisaPathScheduler>(255u)));
+  static_assert(!uses_per_sample_dispatch(
+      PathScheduler::megakernel));
+  static_assert(uses_per_sample_dispatch(
+      PathScheduler::megakernel_per_sample));
+  static_assert(uses_per_sample_dispatch(
+      PathScheduler::wavefront));
+  static_assert(uses_per_sample_dispatch(
+      PathScheduler::wavefront_graph));
+  static_assert(uses_per_sample_dispatch(
+      PathScheduler::wavefront_staged));
+  static_assert(uses_per_sample_dispatch(
+      PathScheduler::persistent));
+  static_assert(!uses_coro_stages(
+      PathScheduler::megakernel));
+  static_assert(!uses_coro_stages(
+      PathScheduler::megakernel_per_sample));
+  static_assert(uses_coro_stages(
+      PathScheduler::wavefront));
+  static_assert(uses_coro_stages(
+      PathScheduler::wavefront_graph));
+  static_assert(uses_coro_stages(
+      PathScheduler::wavefront_staged));
+  static_assert(uses_coro_stages(
+      PathScheduler::persistent));
+  static_assert(!uses_coro_stages(
+      static_cast<PathScheduler>(255u)));
 
   // The production wavefront capacity matches Cycles' 2^20 maximum path
   // states. Persistent defaults retain the scheduler experiment's 2^15
   // workers with SoA and global-memory extension enabled.
-  const LuisaPathTracerOptions options;
+  const EngineConfig options;
   if (!options.enable_fast_math ||
-      options.scheduler != LuisaPathScheduler::megakernel ||
+      options.scheduler != PathScheduler::megakernel ||
       options.wavefront_frame_capacity != (1u << 20u) ||
       options.wavefront_execution_block_size != 32u ||
       options.wavefront_graph_worker_count != 0u ||
@@ -74,7 +73,7 @@ int main() {
       options.wavefront_counter_readback_batch_size != 4u ||
       options.wavefront_counter_readback_pipeline_depth != 2u ||
       options.wavefront_tail_megakernel_threshold !=
-          psycles::render::luisa_wavefront_auto_tail_threshold ||
+          psycles::render::wavefront_auto_tail_threshold ||
       !options.staged_surface_sorting ||
       !options.staged_direct_light_queue ||
       options.persistent_worker_count != (1u << 15u) ||
@@ -84,17 +83,17 @@ int main() {
       !options.persistent_global_memory_extension) {
     return EXIT_FAILURE;
   }
-  static_assert(!valid_luisa_wavefront_execution_block_size(0u));
-  static_assert(!valid_luisa_wavefront_execution_block_size(16u));
-  static_assert(valid_luisa_wavefront_execution_block_size(32u));
-  static_assert(valid_luisa_wavefront_execution_block_size(64u));
-  static_assert(valid_luisa_wavefront_execution_block_size(1024u));
-  static_assert(!valid_luisa_wavefront_execution_block_size(1056u));
-  static_assert(valid_luisa_persistent_scheduler_shape(1u, 32u, 1u));
-  static_assert(!valid_luisa_persistent_scheduler_shape(0u, 32u, 1u));
-  static_assert(!valid_luisa_persistent_scheduler_shape(1u, 16u, 1u));
-  static_assert(!valid_luisa_persistent_scheduler_shape(1u, 32u, 0u));
-  static_assert(!valid_luisa_persistent_scheduler_shape(
+  static_assert(!valid_execution_block_size(0u));
+  static_assert(!valid_execution_block_size(16u));
+  static_assert(valid_execution_block_size(32u));
+  static_assert(valid_execution_block_size(64u));
+  static_assert(valid_execution_block_size(1024u));
+  static_assert(!valid_execution_block_size(1056u));
+  static_assert(valid_persistent_scheduler_shape(1u, 32u, 1u));
+  static_assert(!valid_persistent_scheduler_shape(0u, 32u, 1u));
+  static_assert(!valid_persistent_scheduler_shape(1u, 16u, 1u));
+  static_assert(!valid_persistent_scheduler_shape(1u, 32u, 0u));
+  static_assert(!valid_persistent_scheduler_shape(
       1u, 1024u, std::numeric_limits<std::uint32_t>::max()));
   return EXIT_SUCCESS;
 }

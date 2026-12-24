@@ -25,7 +25,7 @@ class MeshLightTreeSceneComponent {
   public:
     [[nodiscard]] MeshLightTreeScene build(
         const scene::SceneSnapshot &snapshot,
-        const LuisaSceneData &scene,
+        const SceneData &scene,
         std::span<const GeometryUpload> geometry_uploads,
         std::span<const EmissiveTriangleGpu> triangles) const noexcept;
 };

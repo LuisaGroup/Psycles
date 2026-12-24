@@ -14,7 +14,7 @@ namespace psycles::render::detail::bidir {
 template<typename Vertices>
 inline void veach_sample_bdpt_path(
     Vertices &cam_verts, Vertices &light_verts,
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
@@ -666,7 +666,7 @@ inline void veach_sample_bdpt_path(
 template<typename Vertices>
 inline void veach_bootstrap_sample(
     Vertices &camera_vertices, Vertices &light_vertices,
-    const std::shared_ptr<LuisaSceneData> &scene, CameraProjection proj, const BidirLightMeta &light_meta,
+    const std::shared_ptr<SceneData> &scene, CameraProjection proj, const BidirLightMeta &light_meta,
     const BufferFloat &boot_w, const BufferVar<VeachPathHeaderGpu> &boot_hdrs,
     const BufferVar<VeachVertexGpu> &boot_verts, const Var<RenderKernelParameters> &params,
     const Var<BidirCameraParams> &cam, UInt i, UInt batch_seed, UInt max_depth, UInt max_verts,

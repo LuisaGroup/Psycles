@@ -330,42 +330,42 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
     return false;
   }(capabilities);
   switch (_copy_queue_mode) {
-    case LuisaVirtualTextureCopyQueueMode::off:
+    case VirtualTextureCopyQueueMode::off:
       break;
-    case LuisaVirtualTextureCopyQueueMode::direct:
+    case VirtualTextureCopyQueueMode::direct:
       if (!supports_batch_copy) {
         LUISA_WARNING(
             "VT copy_queue_mode=direct requires batch_copy_cmd; falling back to off.");
-        _copy_queue_mode = LuisaVirtualTextureCopyQueueMode::off;
+        _copy_queue_mode = VirtualTextureCopyQueueMode::off;
       }
       break;
-    case LuisaVirtualTextureCopyQueueMode::staged:
+    case VirtualTextureCopyQueueMode::staged:
       if (_pinned_ext == nullptr) {
         LUISA_WARNING(
             "VT copy_queue_mode=staged requires PinnedMemoryExt; falling back to off.");
-        _copy_queue_mode = LuisaVirtualTextureCopyQueueMode::off;
+        _copy_queue_mode = VirtualTextureCopyQueueMode::off;
       } else if (!supports_batch_copy) {
         LUISA_WARNING(
             "VT copy_queue_mode=staged requires batch_copy_cmd; falling back to staged_shader.");
-        _copy_queue_mode = LuisaVirtualTextureCopyQueueMode::staged_shader;
+        _copy_queue_mode = VirtualTextureCopyQueueMode::staged_shader;
       }
       break;
-    case LuisaVirtualTextureCopyQueueMode::staged_shader:
+    case VirtualTextureCopyQueueMode::staged_shader:
       if (_pinned_ext == nullptr) {
         LUISA_WARNING(
             "VT copy_queue_mode=staged_shader requires PinnedMemoryExt; falling back to off.");
-        _copy_queue_mode = LuisaVirtualTextureCopyQueueMode::off;
+        _copy_queue_mode = VirtualTextureCopyQueueMode::off;
       }
       break;
   }
   _use_copy_stream =
-      (_copy_queue_mode != LuisaVirtualTextureCopyQueueMode::off);
+      (_copy_queue_mode != VirtualTextureCopyQueueMode::off);
   _use_host_cached_staging =
-      (_copy_queue_mode == LuisaVirtualTextureCopyQueueMode::staged ||
-       _copy_queue_mode == LuisaVirtualTextureCopyQueueMode::staged_shader);
+      (_copy_queue_mode == VirtualTextureCopyQueueMode::staged ||
+       _copy_queue_mode == VirtualTextureCopyQueueMode::staged_shader);
   _use_batch_texture_copy =
-      (_copy_queue_mode == LuisaVirtualTextureCopyQueueMode::direct ||
-       _copy_queue_mode == LuisaVirtualTextureCopyQueueMode::staged);
+      (_copy_queue_mode == VirtualTextureCopyQueueMode::direct ||
+       _copy_queue_mode == VirtualTextureCopyQueueMode::staged);
   for (auto &pr : _pools) {
     pr.config.use_batch_copy_upload =
         _use_batch_texture_copy ||
@@ -380,13 +380,13 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
     _copy_done_event = _device.create_event();
   }
 
-  if (_options.dstorage_mode != LuisaVirtualTextureDStorageMode::off) {
-    if (_options.prepack_mode != LuisaVirtualTexturePrepackMode::disk) {
+  if (_options.dstorage_mode != VirtualTextureDStorageMode::off) {
+    if (_options.prepack_mode != VirtualTexturePrepackMode::disk) {
       if (_options.dstorage_mode !=
-          LuisaVirtualTextureDStorageMode::auto_select) {
+          VirtualTextureDStorageMode::auto_select) {
         LUISA_WARNING(
             "VT dstorage_mode={} requires prepack_mode=disk; falling back to off.",
-            luisa_virtual_texture_dstorage_mode_name(_options.dstorage_mode));
+            virtual_texture_dstorage_mode_name(_options.dstorage_mode));
       }
     } else if (!_pages.empty() && !_pools.empty()) {
 #if __has_include(<luisa/runtime/dstorage.h>)
@@ -403,10 +403,10 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
 #endif
       if (!_dstorage_stream) {
         if (_options.dstorage_mode !=
-            LuisaVirtualTextureDStorageMode::auto_select) {
+            VirtualTextureDStorageMode::auto_select) {
           LUISA_WARNING(
               "VT dstorage_mode={} requires DStorage upload support; falling back to off.",
-              luisa_virtual_texture_dstorage_mode_name(_options.dstorage_mode));
+              virtual_texture_dstorage_mode_name(_options.dstorage_mode));
         }
       } else {
         _stats.dstorage_hardware_direct_io =
@@ -415,23 +415,23 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
         std::size_t n_staging = 0u;
         std::size_t n_direct = 0u;
         for (auto &pr : _pools) {
-          LuisaVirtualTextureDStorageMode chosen = _options.dstorage_mode;
-          if (chosen == LuisaVirtualTextureDStorageMode::auto_select) {
-            chosen = LuisaVirtualTextureDStorageMode::staging;
+          VirtualTextureDStorageMode chosen = _options.dstorage_mode;
+          if (chosen == VirtualTextureDStorageMode::auto_select) {
+            chosen = VirtualTextureDStorageMode::staging;
           }
           pr.config.dstorage_mode = chosen;
-          if (chosen == LuisaVirtualTextureDStorageMode::staging) {
+          if (chosen == VirtualTextureDStorageMode::staging) {
             ++n_staging;
-          } else if (chosen == LuisaVirtualTextureDStorageMode::direct_atlas) {
+          } else if (chosen == VirtualTextureDStorageMode::direct_atlas) {
             ++n_direct;
           }
         }
         if (n_staging > 0u && n_direct > 0u) {
-          _dstorage_mode = LuisaVirtualTextureDStorageMode::auto_select;
+          _dstorage_mode = VirtualTextureDStorageMode::auto_select;
         } else if (n_direct > 0u) {
-          _dstorage_mode = LuisaVirtualTextureDStorageMode::direct_atlas;
+          _dstorage_mode = VirtualTextureDStorageMode::direct_atlas;
         } else if (n_staging > 0u) {
-          _dstorage_mode = LuisaVirtualTextureDStorageMode::staging;
+          _dstorage_mode = VirtualTextureDStorageMode::staging;
         }
       }
     }
@@ -454,7 +454,7 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
             : kSyncUploadRingSize;
     pr.staging.resize(pool_upload_slots);
     if (_use_host_cached_staging ||
-        pr.config.dstorage_mode == LuisaVirtualTextureDStorageMode::staging) {
+        pr.config.dstorage_mode == VirtualTextureDStorageMode::staging) {
       pr.device_staging.resize(pool_upload_slots);
     }
     pr.upload_meta.resize(pool_upload_slots);
@@ -587,15 +587,15 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
       _use_host_cached_staging = false;
       for (auto &pr : _pools) {
         if (pr.config.dstorage_mode !=
-            LuisaVirtualTextureDStorageMode::staging) {
+            VirtualTextureDStorageMode::staging) {
           pr.device_staging.clear();
         }
       }
       _copy_queue_mode = _use_batch_texture_copy
-                             ? LuisaVirtualTextureCopyQueueMode::direct
-                             : LuisaVirtualTextureCopyQueueMode::off;
+                             ? VirtualTextureCopyQueueMode::direct
+                             : VirtualTextureCopyQueueMode::off;
       _use_copy_stream =
-          (_copy_queue_mode != LuisaVirtualTextureCopyQueueMode::off);
+          (_copy_queue_mode != VirtualTextureCopyQueueMode::off);
     }
     for (auto &pr : _pools) {
       const std::size_t st_len = std::max<std::size_t>(
@@ -617,7 +617,7 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
   }
   for (auto &pr : _pools) {
     if (_use_host_cached_staging ||
-        pr.config.dstorage_mode == LuisaVirtualTextureDStorageMode::staging) {
+        pr.config.dstorage_mode == VirtualTextureDStorageMode::staging) {
       const std::size_t st_len = std::max<std::size_t>(
           static_cast<std::size_t>(pr.config.staging_capacity) *
               pr.config.tile_staging_u32s,
@@ -919,7 +919,7 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
         "vt_sample_general", decode_words != 0u, _warp_size));
     _preflight_demand_callable.emplace(record_preflight_demand_callable(
         _logical_tile_size, "vt_preflight_demand", _warp_size));
-    if (luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode)) {
+    if (texture_mip_mode_uses_mipmaps(_options.mip_mode)) {
       _sample_mip_linear_repeat.emplace(record_mip_sampler(
           _physical_tile_size, _tile_border, _logical_tile_size, true,
           "vt_sample_mip_linear_repeat", decode_words != 0u, _warp_size));
@@ -932,7 +932,7 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
     }
   }
   if (_has_ptex_images) {
-    if (_options.mip_mode == LuisaTextureMipMode::anisotropic) {
+    if (_options.mip_mode == TextureMipMode::anisotropic) {
       const auto max_aniso = std::max(_options.ptex_max_anisotropy, 1u);
       _sample_ptex_aniso.emplace(record_ptex_sampler(
           _physical_tile_size, _tile_border, _logical_tile_size, true,
@@ -940,7 +940,7 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
       _preflight_ptex_aniso.emplace(record_preflight_ptex_demand_callable(
           _logical_tile_size, true, max_aniso, "vt_preflight_ptex_aniso",
           _warp_size));
-    } else if (_options.mip_mode == LuisaTextureMipMode::isotropic) {
+    } else if (_options.mip_mode == TextureMipMode::isotropic) {
       _sample_ptex_iso.emplace(record_ptex_sampler(
           _physical_tile_size, _tile_border, _logical_tile_size, true, 1u, true,
           "vt_sample_ptex_iso", _warp_size));
@@ -956,32 +956,8 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
   }
 
   if (!_pages.empty()) {
-    const auto gpu_bc_quality = [&]() noexcept -> VtGpuBcQuality {
-      switch (_options.compression_quality) {
-        case LuisaVirtualTextureCompressionQuality::fast:
-          return VtGpuBcQuality::fast;
-        case LuisaVirtualTextureCompressionQuality::high:
-          return VtGpuBcQuality::high;
-        case LuisaVirtualTextureCompressionQuality::balanced:
-        default:
-          return VtGpuBcQuality::balanced;
-      }
-    }();
-    const auto gpu_bc_mode = [&]() noexcept -> VtGpuBcMode {
-      switch (_tuning.vt_gpu_bc_mode) {
-        case LuisaVtGpuBcMode::force_ext:
-          return VtGpuBcMode::force_ext;
-        case LuisaVtGpuBcMode::force_dsl:
-          return VtGpuBcMode::force_dsl;
-        case LuisaVtGpuBcMode::off:
-          return VtGpuBcMode::off;
-        case LuisaVtGpuBcMode::auto_select:
-        default:
-          return VtGpuBcMode::auto_select;
-      }
-    }();
-    _gpu_bc = std::make_unique<VtGpuBcCompressor>(_device, gpu_bc_mode,
-                                                  gpu_bc_quality);
+    _gpu_bc = std::make_unique<VtGpuBcCompressor>(
+        _device, _tuning.vt_gpu_bc_mode, _options.compression_quality);
     _stats.gpu_bc_backend = _gpu_bc->backend_name();
     std::vector<VtTileFormat> pool_formats;
     pool_formats.reserve(_pools.size());
@@ -993,10 +969,10 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
     _gpu_bc->warmup(pool_formats);
   }
 
-  if (_options.prepack_mode != LuisaVirtualTexturePrepackMode::off) {
+  if (_options.prepack_mode != VirtualTexturePrepackMode::off) {
     _prepack_cache = std::make_unique<VtPrepackedPageCache>(
         _options.host_prepacked_cache_budget_bytes);
-    if (_options.prepack_mode == LuisaVirtualTexturePrepackMode::disk &&
+    if (_options.prepack_mode == VirtualTexturePrepackMode::disk &&
         !_options.prepack_disk_dir.empty()) {
       _prepack_disk = std::make_unique<VtPrepackedDiskStore>(
           _options.prepack_disk_dir);
@@ -1026,14 +1002,14 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
   }
   init_ptex_reuse(*this);
   const bool regular = _options.pack_regular_images && !_options.native_page_file.empty() &&
-      _options.prepack_mode == LuisaVirtualTexturePrepackMode::off;
+      _options.prepack_mode == VirtualTexturePrepackMode::off;
   const bool native = std::any_of(_sources.begin(), _sources.end(), native_page_source);
   if (_options.enable_async_worker && !_options.native_page_file.empty()) {
     LUISA_WARNING("VT demand packs require synchronous cache service, using source images.");
   }
   const bool native_cache = !_options.enable_async_worker && (regular || native);
   auto &host_cap = _options.host_decoded_cache_budget_bytes;
-  const bool automatic_host = host_cap == LuisaVirtualTextureCacheOptions::automatic_host_budget;
+  const bool automatic_host = host_cap == VirtualTextureCacheOptions::automatic_host_budget;
   std::optional<std::uint64_t> available_host;
   if (automatic_host || native_cache) {
     // Query after atlas allocation so shared heaps and driver commit
@@ -1043,7 +1019,7 @@ void VirtualTextureCache::Impl::commit_storage(Stream &stream, StageLifetimeLedg
     }
   }
   if (automatic_host) {
-    const bool mips = luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode);
+    const bool mips = texture_mip_mode_uses_mipmaps(_options.mip_mode);
     std::uint64_t decoded = 0u;
     for (const auto &s : _sources) {
       if (s.load_failed || s.force_direct || s.is_ptex || native_page_source(s) || s.copy_blocks) continue;
@@ -1107,7 +1083,7 @@ void VirtualTextureCache::Impl::warm_prepack_on_init() noexcept {
   const std::uint32_t P = _physical_tile_size;
   const std::uint64_t saved_decode_evictions = _stats.host_decode_evictions;
 
-  if (_options.prepack_mode == LuisaVirtualTexturePrepackMode::disk &&
+  if (_options.prepack_mode == VirtualTexturePrepackMode::disk &&
       _prepack_disk && _prepack_disk->enabled()) {
     // A disk file holds one mip/extension of one source. Collect missing
     // files by source so we only decode the image once, even for many mips.
@@ -1170,7 +1146,7 @@ void VirtualTextureCache::Impl::warm_prepack_on_init() noexcept {
       if (missing[i].empty() || src.load_failed) {
         continue;
       }
-      const auto levels = luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode)
+      const auto levels = texture_mip_mode_uses_mipmaps(_options.mip_mode)
                               ? (src.blocks.levels ? src.blocks.levels
                                                    : vt_compute_mip_count(src.width, src.height))
                               : 1u;
@@ -1223,7 +1199,7 @@ void VirtualTextureCache::Impl::warm_prepack_on_init() noexcept {
         std::uint8_t *dst = scratch.data() + off * max_tb;
         const std::size_t tb = _pools[pm.pool_index].config.tile_bytes;
         if (!pm.is_ptex &&
-            _options.prepack_mode == LuisaVirtualTexturePrepackMode::disk &&
+            _options.prepack_mode == VirtualTexturePrepackMode::disk &&
             _prepack_disk &&
             _prepack_disk->has_valid_file(_page_prepack_keys[pid].image,
                                           pm.tiles_x, pm.tiles_y)) {
@@ -1292,7 +1268,7 @@ DirectPtexStore::Impl::Impl(
     std::span<const VtProbedSceneImage> probed_images,
     std::span<const compiler::svm::ImageBinding> svm_image_handles,
     std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
-    LuisaTextureMipMode mip_mode,
+    TextureMipMode mip_mode,
     std::uint32_t physical_tile_size,
     std::vector<std::string> &diagnostics,
     std::uint32_t ptex_max_anisotropy)
@@ -1694,12 +1670,12 @@ DirectPtexStore::Impl::Impl(
 #endif
 
   const auto ptex_warp_size = _device.compute_warp_size();
-  if (_mip_mode == LuisaTextureMipMode::anisotropic) {
+  if (_mip_mode == TextureMipMode::anisotropic) {
     _sample_ptex_aniso.emplace(VirtualTextureCache::Impl::record_ptex_sampler(
         _physical_tile_size, _tile_border, _logical_tile_size, true,
         _ptex_max_anisotropy, false, "direct_ptex_sample_aniso",
         ptex_warp_size));
-  } else if (_mip_mode == LuisaTextureMipMode::isotropic) {
+  } else if (_mip_mode == TextureMipMode::isotropic) {
     _sample_ptex_iso.emplace(VirtualTextureCache::Impl::record_ptex_sampler(
         _physical_tile_size, _tile_border, _logical_tile_size, true, 1u, false,
         "direct_ptex_sample_iso", ptex_warp_size));
@@ -1721,7 +1697,7 @@ DirectPtexStore::DirectPtexStore(
     std::span<const VtProbedSceneImage> probed_images,
     std::span<const compiler::svm::ImageBinding> svm_image_handles,
     std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
-    LuisaTextureMipMode mip_mode,
+    TextureMipMode mip_mode,
     std::uint32_t physical_tile_size,
     std::vector<std::string> &diagnostics,
     std::uint32_t ptex_max_anisotropy)
@@ -1738,7 +1714,7 @@ std::shared_ptr<DirectPtexStore> DirectPtexStore::create(
     std::span<const VtProbedSceneImage> probed_images,
     std::span<const compiler::svm::ImageBinding> svm_image_handles,
     std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
-    LuisaTextureMipMode mip_mode,
+    TextureMipMode mip_mode,
     std::uint32_t physical_tile_size,
     std::vector<std::string> &diagnostics,
     std::uint32_t ptex_max_anisotropy) {
@@ -1754,8 +1730,8 @@ std::shared_ptr<DirectPtexStore> DirectPtexStore::create(
 bool DirectPtexStore::has_ptex_images() const noexcept {
   return _impl && _impl->_has_ptex_images;
 }
-LuisaTextureMipMode DirectPtexStore::mip_mode() const noexcept {
-  return _impl ? _impl->_mip_mode : LuisaTextureMipMode::mip0;
+TextureMipMode DirectPtexStore::mip_mode() const noexcept {
+  return _impl ? _impl->_mip_mode : TextureMipMode::mip0;
 }
 std::uint64_t DirectPtexStore::allocated_vram_bytes() const noexcept {
   return _impl ? _impl->_allocated_vram_bytes : 0ull;

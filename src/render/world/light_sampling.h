@@ -43,7 +43,7 @@ struct LightSamplingSceneUpload {
 // legacy material-cache residency; neither fact is inferred from sampled color.
 [[nodiscard]] std::set<scene::MaterialId>
 collect_emission_sampling_materials(
-    const LuisaSceneData &scene);
+    const SceneData &scene);
 
 // Builds selection metadata after displacement has finalized GeometryUpload.
 // This ordering is required: Cycles constructs emitter bounds and areas from
@@ -51,7 +51,7 @@ collect_emission_sampling_materials(
 [[nodiscard]] LightSamplingSceneUpload
 build_light_sampling_scene_upload(
     const scene::SceneSnapshot &snapshot,
-    const LuisaSceneData &scene,
+    const SceneData &scene,
     std::span<const GeometryUpload> geometry_uploads,
     std::span<const LightGpu> lights,
     std::span<const scene::LightId> analytic_light_ids,

@@ -12,6 +12,6 @@ using LightDistributionSampleCallable =
 // the selection algorithm.
 [[nodiscard]] LightDistributionSampleCallable
 make_light_distribution_sample_callable(
-    const std::shared_ptr<LuisaSceneData> &scene) noexcept;
+    const std::shared_ptr<SceneData> &scene) noexcept;
 
 }// namespace psycles::render::detail

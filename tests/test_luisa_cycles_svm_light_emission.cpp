@@ -135,7 +135,7 @@ bool is_near(float actual, float expected) {
 
 bool production_lamp(Device &device, Stream &stream) {
   namespace backend = psycles::render::detail;
-  auto scene = std::make_shared<backend::LuisaSceneData>();
+  auto scene = std::make_shared<backend::SceneData>();
   scene->device = Device{device.impl_shared()};
   scene->shader_runtime = std::make_unique<backend::ShaderRuntime>();
   auto &runtime = *scene->shader_runtime;

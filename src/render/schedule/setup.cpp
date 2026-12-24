@@ -436,7 +436,7 @@ void PathSampleContext::trace_write_closure(UInt event,
 void PathSampleContext::record_surface_closure_count(
     UInt count) const noexcept {
     static_assert(
-        luisa_surface_closure_count_histogram_max ==
+        surface_closure_count_histogram_max ==
         maximum_surface_closure_capacity);
     const auto &config = invocation.config;
     if (!config.surface_closure_count_histogram_enabled) {
@@ -449,7 +449,7 @@ void PathSampleContext::record_surface_closure_count(
     // chunking and scheduler order can only permute atomic arrival order and
     // therefore cannot change the lane sums.
     const auto bin = min(
-        count, luisa_surface_closure_count_histogram_max);
+        count, surface_closure_count_histogram_max);
     const auto lane = (invocation.pixel + sample_index) & 3u;
     auto destination = invocation.path_trace.atomic(
         config.surface_closure_count_histogram_base + bin);

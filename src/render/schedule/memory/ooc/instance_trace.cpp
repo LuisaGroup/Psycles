@@ -60,7 +60,7 @@ public:
 
 void OocInstancePartitionCache::Impl::emit_trace_closest_step_impl(
     const std::shared_ptr<const TriangleSelfMap> &triangle_self_map,
-    const LuisaSceneData *caustics_receiver_scene,
+    const SceneData *caustics_receiver_scene,
     const luisa::compute::Var<luisa::compute::Ray> &ray,
     luisa::compute::Expr<luisa::uint> visibility_mask,
     luisa::compute::Expr<luisa::uint> source_object,
@@ -388,7 +388,7 @@ void OocInstancePartitionCache::emit_trace_closest_step(
 }
 
 void OocInstancePartitionCache::emit_trace_caustics_receiver_step(
-    const LuisaSceneData &scene,
+    const SceneData &scene,
     const luisa::compute::Var<luisa::compute::Ray> &ray,
     luisa::compute::Expr<luisa::uint> visibility_mask,
     luisa::compute::Expr<luisa::uint> source_object,
@@ -413,7 +413,7 @@ void OocInstancePartitionCache::emit_trace_caustics_receiver_step(
 }
 
 void OocInstancePartitionCache::bind_shadow_scene(
-    std::weak_ptr<const LuisaSceneData> owner) noexcept {
+    std::weak_ptr<const SceneData> owner) noexcept {
   _impl->shadow_scene = std::move(owner);
 }
 

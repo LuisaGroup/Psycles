@@ -25,38 +25,15 @@ namespace {
 
 namespace abi = compiler::svm;
 
-enum class SurfaceBucketMode : std::uint8_t {
-  auto_select = 0u,
-  off = 1u,
-  large_only = 2u,
-  split_closures = 3u,
-};
-
-[[nodiscard]] SurfaceBucketMode
-configured_bucket_mode(const LuisaSceneData &scene) noexcept {
-  switch (scene.tuning.surface_bucket_mode) {
-    case LuisaSurfaceBucketMode::single_bucket:
-      return SurfaceBucketMode::off;
-    case LuisaSurfaceBucketMode::multi_bucket:
-    case LuisaSurfaceBucketMode::large_only:
-      return SurfaceBucketMode::large_only;
-    case LuisaSurfaceBucketMode::split_closures:
-      return SurfaceBucketMode::split_closures;
-    case LuisaSurfaceBucketMode::auto_select:
-    default:
-      return SurfaceBucketMode::auto_select;
-  }
-}
-
 [[nodiscard]] std::size_t
-configured_bucket_max_shaders(const LuisaSceneData &scene) noexcept {
+configured_bucket_max_shaders(const SceneData &scene) noexcept {
   return scene.tuning.surface_bucket_max_shaders >= 8u
              ? static_cast<std::size_t>(scene.tuning.surface_bucket_max_shaders)
              : std::size_t{44u};
 }
 
 [[nodiscard]] bool configured_post_closure_substage(
-    const LuisaSceneData &scene, bool staged_surface_sort_annotation,
+    const SceneData &scene, bool staged_surface_sort_annotation,
     bool path_trace_enabled) noexcept {
   if (!staged_surface_sort_annotation ||
       path_trace_enabled || scene.shader_runtime == nullptr) {
@@ -129,7 +106,7 @@ void populate_bucket_bitmasks(PathSurfaceBucketSpec &spec,
       sort_key_running + (has_collapsed_empty ? 1u : 0u), 1u);
 }
 
-void finalize_bucket_metadata(const LuisaSceneData &scene,
+void finalize_bucket_metadata(const SceneData &scene,
                               PathSurfaceBucketSpec &spec) noexcept {
   const auto &compilation = scene.shader_runtime->compilation;
   const auto count = compilation.table.shader_count;
@@ -279,7 +256,7 @@ UInt PathSurfaceBucketPlan::emit_dense_sort_key(
 }
 
 PathSurfaceBucketPlan make_path_surface_bucket_plan(
-    const LuisaSceneData &scene, bool staged_surface_sorting,
+    const SceneData &scene, bool staged_surface_sorting,
     bool staged_surface_sort_annotation, bool path_trace_enabled,
     bool has_subsurface, bool force_large_bucket_split) noexcept {
   PathSurfaceBucketPlan plan{};
@@ -318,7 +295,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
   const auto domain_mask = cycles_svm_domain_shader_mask(
       scene, PathCyclesSvmShaderDomain::surface_only);
 
-  const auto mode = configured_bucket_mode(scene);
+  const auto mode = scene.tuning.surface_bucket_mode;
   const auto execution = platform::execution_policy(scene.device);
   std::size_t domain_active_nonempty = 0u;
   std::size_t domain_unique_jit_weight = 0u;
@@ -326,9 +303,9 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
   const auto &img_bindings = scene.shader_runtime->image_bindings;
   const auto &vt = scene.virtual_texture_cache;
   const bool direct_isotropic =
-      luisa_texture_mip_mode_uses_mipmaps(scene.direct_texture_mip_mode) ||
+      texture_mip_mode_uses_mipmaps(scene.direct_texture_mip_mode) ||
       (vt && !vt->eager_fallback_active() &&
-       luisa_texture_mip_mode_uses_mipmaps(vt->mip_mode()));
+       texture_mip_mode_uses_mipmaps(vt->mip_mode()));
   const auto direct_slot_query =
       [&](std::int32_t image_id) noexcept
       -> std::optional<shaders::DirectImageSlotInfo> {
@@ -453,13 +430,13 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
     if (!has_subsurface && execution.is_gpu() &&
         groups.size() <= scene.tuning.svm_jit_max_shaders &&
         domain_unique_jit_weight <= bucket_weight_cap) {
-      return SurfaceBucketMode::off;
+      return SurfaceBucketMode::single_bucket;
     }
     return SurfaceBucketMode::large_only;
   }();
   const bool allow_multi_bucket =
       staged_surface_sort_annotation && staged_surface_sorting &&
-      effective_mode != SurfaceBucketMode::off && count > 1u;
+      effective_mode != SurfaceBucketMode::single_bucket && count > 1u;
 
   if (!allow_multi_bucket) {
     PathSurfaceBucketSpec single{};

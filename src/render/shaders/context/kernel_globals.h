@@ -24,18 +24,18 @@ enum class PathCyclesSvmShaderDomain : std::uint8_t {
 };
 
 [[nodiscard]] bool cycles_svm_has_domain_metadata(
-    const LuisaSceneData &scene) noexcept;
+    const SceneData &scene) noexcept;
 
 [[nodiscard]] compiler::svm::ShaderEntryUsage
-cycles_svm_domain_entry_usage(const LuisaSceneData &scene,
+cycles_svm_domain_entry_usage(const SceneData &scene,
                               PathCyclesSvmShaderDomain domain) noexcept;
 
 [[nodiscard]] compiler::svm::ShaderEntryUsage
-cycles_svm_masked_entry_usage(const LuisaSceneData &scene,
+cycles_svm_masked_entry_usage(const SceneData &scene,
                               std::span<const std::uint8_t> active_shader_mask) noexcept;
 
 [[nodiscard]] std::vector<std::uint8_t>
-cycles_svm_domain_shader_mask(const LuisaSceneData &scene,
+cycles_svm_domain_shader_mask(const SceneData &scene,
                               PathCyclesSvmShaderDomain domain) noexcept;
 
 // Host/JIT adapter from Psycles' uploaded scene resources to the exact
@@ -54,7 +54,7 @@ class PathCyclesSvmKernelGlobals final
         shaders::ShaderData &shader_data,
         Expr<std::int32_t> binding,
         const shaders::Dual2 &uv) const noexcept;
-    std::shared_ptr<LuisaSceneData> _scene;
+    std::shared_ptr<SceneData> _scene;
     const Var<RenderKernelParameters> &_parameters;
     CameraProjection _camera_projection;
     bool _has_shadow_terminator_shading_offset{true};
@@ -104,7 +104,7 @@ class PathCyclesSvmKernelGlobals final
     }
 
     PathCyclesSvmKernelGlobals(
-        std::shared_ptr<LuisaSceneData> scene,
+        std::shared_ptr<SceneData> scene,
         const Var<RenderKernelParameters> &parameters,
         CameraProjection camera_projection,
         Expr<bool> reflective_caustics,
@@ -119,7 +119,7 @@ class PathCyclesSvmKernelGlobals final
         std::optional<Expr<bool>> is_primary_camera_ray = std::nullopt,
         const PartitionHitPayload *partition_hit = nullptr) noexcept;
     PathCyclesSvmKernelGlobals(
-        std::shared_ptr<LuisaSceneData> scene,
+        std::shared_ptr<SceneData> scene,
         const SurfacePopulationContext &context,
         std::span<const std::uint8_t> explicit_shader_mask = {},
         bool force_direct_textures = false,
@@ -327,7 +327,7 @@ class PathCyclesSvmKernelGlobals final
 };
 
 [[nodiscard]] inline compiler::lowering::SvmTranslationRequest
-with_cycles_svm_tuning(const LuisaSceneData &scene,
+with_cycles_svm_tuning(const SceneData &scene,
                        compiler::lowering::SvmTranslationRequest request) noexcept {
   const auto &t = scene.tuning;
   request.structural_dedup = t.svm_structural_dedup;
@@ -338,13 +338,13 @@ with_cycles_svm_tuning(const LuisaSceneData &scene,
       t.svm_jit_max_shaders == compiler::lowering::direct_jit_max_shaders() &&
       t.svm_jit_max_weight == compiler::lowering::direct_jit_max_weight();
   switch (t.svm_backend) {
-    case LuisaSvmBackendMode::bytecode_vm:
+    case SvmBackendMode::bytecode_vm:
       request.backend_override = compiler::lowering::SvmBackendStrategy::bytecode_vm;
       break;
-    case LuisaSvmBackendMode::direct_jit:
+    case SvmBackendMode::direct_jit:
       request.backend_override = compiler::lowering::SvmBackendStrategy::direct_jit;
       break;
-    case LuisaSvmBackendMode::auto_select:
+    case SvmBackendMode::auto_select:
     default:
       request.backend_override = compiler::lowering::SvmBackendStrategy::auto_select;
       break;

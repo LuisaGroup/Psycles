@@ -1011,7 +1011,7 @@ Float4 VirtualTextureCache::Impl::sample_2d_const_mip(
     UInt *miss_page_out,
     bool record_bitset,
     VtLodSampleInfo *lod_out) const noexcept {
-  if (!luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode)) {
+  if (!texture_mip_mode_uses_mipmaps(_options.mip_mode)) {
     return sample_2d_const(binding_id, uv, miss_page_out, record_bitset, lod_out);
   }
   static_cast<void>(record_bitset);
@@ -1064,7 +1064,7 @@ Float4 VirtualTextureCache::Impl::sample_2d_dynamic_mip(
     UInt *miss_page_out,
     bool record_bitset,
     VtLodSampleInfo *lod_out) const noexcept {
-  if (!luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode)) {
+  if (!texture_mip_mode_uses_mipmaps(_options.mip_mode)) {
     return sample_2d_dynamic(
         image_texture_id, uv, direct_heap, miss_page_out, record_bitset,
         lod_out);
@@ -1129,7 +1129,7 @@ void VirtualTextureCache::Impl::record_preflight_demand_2d(
     Expr<luisa::float2> duv_dx,
     Expr<luisa::float2> duv_dy,
     Expr<luisa::uint> weight) const noexcept {
-  if (!luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode) ||
+  if (!texture_mip_mode_uses_mipmaps(_options.mip_mode) ||
       !_preflight_mip_demand_callable) {
     record_preflight_demand_2d(image_texture_id, uv, weight);
     return;
@@ -1660,9 +1660,9 @@ Float4 VirtualTextureCache::Impl::sample_ptex_const(
     return make_float4(1.0f, 0.0f, 1.0f, 1.0f);
   }
   const auto &fn =
-      (_options.mip_mode == LuisaTextureMipMode::anisotropic)
+      (_options.mip_mode == TextureMipMode::anisotropic)
           ? _sample_ptex_aniso
-          : ((_options.mip_mode == LuisaTextureMipMode::isotropic)
+          : ((_options.mip_mode == TextureMipMode::isotropic)
                  ? _sample_ptex_iso
                  : _sample_ptex_mip0);
   if (!fn) {
@@ -1704,9 +1704,9 @@ Float4 VirtualTextureCache::Impl::sample_ptex_dynamic(
     return result;
   }
   const auto &fn =
-      (_options.mip_mode == LuisaTextureMipMode::anisotropic)
+      (_options.mip_mode == TextureMipMode::anisotropic)
           ? _sample_ptex_aniso
-          : ((_options.mip_mode == LuisaTextureMipMode::isotropic)
+          : ((_options.mip_mode == TextureMipMode::isotropic)
                  ? _sample_ptex_iso
                  : _sample_ptex_mip0);
   if (!fn) {
@@ -1753,9 +1753,9 @@ void VirtualTextureCache::Impl::record_preflight_demand_ptex(
     return;
   }
   const auto &fn =
-      (_options.mip_mode == LuisaTextureMipMode::anisotropic)
+      (_options.mip_mode == TextureMipMode::anisotropic)
           ? _preflight_ptex_aniso
-          : ((_options.mip_mode == LuisaTextureMipMode::isotropic)
+          : ((_options.mip_mode == TextureMipMode::isotropic)
                  ? _preflight_ptex_iso
                  : _preflight_ptex_mip0);
   if (!fn) {
@@ -1825,9 +1825,9 @@ Float4 DirectPtexStore::Impl::sample_ptex_const(
     return make_float4(1.0f, 0.0f, 1.0f, 1.0f);
   }
   const auto &fn =
-      (_mip_mode == LuisaTextureMipMode::anisotropic)
+      (_mip_mode == TextureMipMode::anisotropic)
           ? _sample_ptex_aniso
-          : ((_mip_mode == LuisaTextureMipMode::isotropic)
+          : ((_mip_mode == TextureMipMode::isotropic)
                  ? _sample_ptex_iso
                  : _sample_ptex_mip0);
   if (!fn) {
@@ -1862,9 +1862,9 @@ Float4 DirectPtexStore::Impl::sample_ptex_dynamic(
     return result;
   }
   const auto &fn =
-      (_mip_mode == LuisaTextureMipMode::anisotropic)
+      (_mip_mode == TextureMipMode::anisotropic)
           ? _sample_ptex_aniso
-          : ((_mip_mode == LuisaTextureMipMode::isotropic)
+          : ((_mip_mode == TextureMipMode::isotropic)
                  ? _sample_ptex_iso
                  : _sample_ptex_mip0);
   if (!fn) {

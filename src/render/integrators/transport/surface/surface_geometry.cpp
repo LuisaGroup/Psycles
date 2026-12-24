@@ -175,7 +175,7 @@ namespace svm_abi = compiler::svm;
 }
 
 [[nodiscard]] std::tuple<Float3, Float3, Float3> fetch_cycles_triangle_vertices(
-    const LuisaSceneData &scene, Expr<std::uint32_t> object_index,
+    const SceneData &scene, Expr<std::uint32_t> object_index,
     Expr<std::uint32_t> prim_index) noexcept {
   const auto object =
       scene.shader_runtime->objects->read_object(object_index);
@@ -186,7 +186,7 @@ namespace svm_abi = compiler::svm;
 }
 
 [[nodiscard]] bool scene_has_shadow_terminator_geometry_offset(
-    const LuisaSceneData &scene) noexcept {
+    const SceneData &scene) noexcept {
   if (!scene.shader_runtime || !scene.shader_runtime->objects ||
       !scene.shader_runtime->objects->image.valid) {
     return true;

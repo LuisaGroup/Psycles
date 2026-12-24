@@ -168,10 +168,10 @@ void verify_tiling_math() {
 
 [[nodiscard]] std::vector<float> render_chunks(
     Device &device, const c::CompiledScene &compiled,
-    b::LuisaPathScheduler scheduler, std::uint32_t width, std::uint32_t height,
+    b::PathScheduler scheduler, std::uint32_t width, std::uint32_t height,
     c::PixelWindow window, std::uint32_t total_spp, std::uint32_t chunk_size,
     bool extra_passes = false) {
-  b::LuisaPathTracerBackend renderer{
+  b::Engine renderer{
       Device{device.impl_shared()},
       {.next_event_estimation = true,
        .scheduler = scheduler,
@@ -227,7 +227,7 @@ int main(int argc, char **argv) {
     Context context{argv[0]};
     auto device = context.create_device(backend);
     verify_spatial_ray_keys(device);
-    b::LuisaPathTracerBackend compiler{Device{device.impl_shared()}, {}};
+    b::Engine compiler{Device{device.impl_shared()}, {}};
     auto compiled = compiler.compile_scene(make_tiling_scene());
     require(compiled.ok(), "scene compile failed");
 
@@ -237,8 +237,8 @@ int main(int argc, char **argv) {
     constexpr std::uint32_t kSpp = 8u;
     const c::PixelWindow region{.x = 119u, .y = 120u, .width = 18u, .height = 16u};
 
-    for (const auto sched : {b::LuisaPathScheduler::megakernel,
-                             b::LuisaPathScheduler::wavefront_staged}) {
+    for (const auto sched : {b::PathScheduler::megakernel,
+                             b::PathScheduler::wavefront_staged}) {
       const auto one_shot =
           render_chunks(device, *compiled.scene, sched, kW, kH, {}, kSpp, kSpp);
       const auto chunked_2x4 =
@@ -279,7 +279,7 @@ int main(int argc, char **argv) {
         }
       }
       std::cout << "  [PASS] Scheduler tiling & PixelWindow parity verified for "
-                << b::luisa_path_scheduler_name(sched) << " on " << backend
+                << b::path_scheduler_name(sched) << " on " << backend
                 << '\n';
     }
     // Both RGBA and RGB cross 8 MiB partway through a row. Two disjoint
@@ -287,7 +287,7 @@ int main(int argc, char **argv) {
     if (backend == "vk") {
       constexpr std::uint32_t w = 937, h = 819, split = 411;
       const auto draw = [&](c::PixelWindow window) {
-        return render_chunks(device, *compiled.scene, b::LuisaPathScheduler::megakernel,
+        return render_chunks(device, *compiled.scene, b::PathScheduler::megakernel,
                              w, h, window, 1u, 1u, true);
       };
       const auto full = draw({});

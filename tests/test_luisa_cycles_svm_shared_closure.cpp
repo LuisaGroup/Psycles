@@ -137,7 +137,7 @@ void test_auto_direct_jit_weight_fallback() {
     request.max_groups_per_outlined_chunk = 1u;
     require(!request.allow_larger_outlined_programs && strategy(request) == bytecode_vm,
             "untuned requests must preserve the direct JIT limit");
-    auto scene = std::make_shared<detail::LuisaSceneData>();
+    auto scene = std::make_shared<detail::SceneData>();
     const auto tuned = [&] { return detail::with_cycles_svm_tuning(*scene, request); };
     auto outlined = tuned();
     require(outlined.allow_larger_outlined_programs && strategy(outlined) == direct_jit,

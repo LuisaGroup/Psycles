@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cache_formats.h"
+#include <psycles/render/schedule/memory/options.h>
 
 #include <cstdint>
 #include <mutex>
@@ -19,32 +20,6 @@ class TexCompressExt;
 } // namespace luisa::compute
 
 namespace psycles::render::detail {
-
-enum class VtGpuBcMode : std::uint8_t {
-  auto_select = 0u,
-  force_ext = 1u,
-  force_dsl = 2u,
-  off = 3u,
-};
-
-enum class VtGpuBcQuality : std::uint8_t {
-  fast = 0u,
-  balanced = 1u,
-  high = 2u,
-};
-
-[[nodiscard]] constexpr const char *vt_gpu_bc_quality_name(
-    VtGpuBcQuality quality) noexcept {
-  switch (quality) {
-    case VtGpuBcQuality::fast:
-      return "fast";
-    case VtGpuBcQuality::high:
-      return "high";
-    case VtGpuBcQuality::balanced:
-    default:
-      return "balanced";
-  }
-}
 
 struct VtGpuBcTileJob {
   const std::uint8_t *unorm8_pixels{nullptr};
@@ -109,11 +84,11 @@ public:
   explicit VtGpuBcCompressor(luisa::compute::Device &device) noexcept;
   VtGpuBcCompressor(
       luisa::compute::Device &device,
-      VtGpuBcQuality quality_override) noexcept;
+      VirtualTextureCompressionQuality quality_override) noexcept;
   VtGpuBcCompressor(
       luisa::compute::Device &device,
       VtGpuBcMode mode_override,
-      VtGpuBcQuality quality_override = VtGpuBcQuality::balanced) noexcept;
+      VirtualTextureCompressionQuality quality_override = VirtualTextureCompressionQuality::balanced) noexcept;
 
   [[nodiscard]] bool available() const noexcept {
     return _backend != Backend::none;
@@ -121,11 +96,11 @@ public:
   [[nodiscard]] Backend backend() const noexcept { return _backend; }
   [[nodiscard]] const char *backend_name() const noexcept;
   [[nodiscard]] VtGpuBcMode mode() const noexcept { return _mode; }
-  [[nodiscard]] VtGpuBcQuality quality() const noexcept { return _quality; }
+  [[nodiscard]] VirtualTextureCompressionQuality quality() const noexcept { return _quality; }
   [[nodiscard]] const char *quality_name() const noexcept {
-    return vt_gpu_bc_quality_name(_quality);
+    return virtual_texture_compression_quality_name(_quality).data();
   }
-  void set_quality(VtGpuBcQuality quality) noexcept { _quality = quality; }
+  void set_quality(VirtualTextureCompressionQuality quality) noexcept { _quality = quality; }
   [[nodiscard]] std::uint32_t min_batch_tiles() const noexcept {
     return _min_batch_tiles;
   }
@@ -204,7 +179,7 @@ private:
 
   luisa::compute::Device &_device;
   VtGpuBcMode _mode{VtGpuBcMode::auto_select};
-  VtGpuBcQuality _quality{VtGpuBcQuality::balanced};
+  VirtualTextureCompressionQuality _quality{VirtualTextureCompressionQuality::balanced};
   Backend _backend{Backend::none};
   std::uint32_t _min_batch_tiles{1u};
   luisa::compute::TexCompressExt *_tex_compress_ext{nullptr};

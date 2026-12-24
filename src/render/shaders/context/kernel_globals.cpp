@@ -63,14 +63,14 @@ namespace abi = ::psycles::compiler::svm;
 }
 
 [[nodiscard]] Var<abi::KernelObject> object_record(
-    const LuisaSceneData &scene, Expr<std::uint32_t> object) noexcept {
+    const SceneData &scene, Expr<std::uint32_t> object) noexcept {
   const UInt index = select(0u, object,
                             object != shaders::object_none);
   return scene.shader_runtime->objects->read_object(index);
 }
 
 [[nodiscard]] Var<CyclesSvmParticleGpu> particle_record(
-    const LuisaSceneData &scene, Expr<std::int32_t> particle) noexcept {
+    const SceneData &scene, Expr<std::int32_t> particle) noexcept {
   const Expr<Buffer<CyclesSvmParticleGpu>> records{
       *scene.shader_runtime->particle_buffer};
   return records->read(
@@ -136,7 +136,7 @@ namespace abi = ::psycles::compiler::svm;
 }
 
 [[nodiscard]] bool shader_in_domain(
-    const LuisaSceneData &scene, std::uint32_t shader_index,
+    const SceneData &scene, std::uint32_t shader_index,
     PathCyclesSvmShaderDomain domain) noexcept {
   const auto &compilation = scene.shader_runtime->compilation;
   const auto bg_idx =
@@ -178,7 +178,7 @@ namespace abi = ::psycles::compiler::svm;
          static_cast<std::int32_t>(abi::ATTR_STD_NOT_FOUND);
 }
 
-bool cycles_svm_has_domain_metadata(const LuisaSceneData &scene) noexcept {
+bool cycles_svm_has_domain_metadata(const SceneData &scene) noexcept {
   if (!scene.shader_runtime) {
     return false;
   }
@@ -191,7 +191,7 @@ bool cycles_svm_has_domain_metadata(const LuisaSceneData &scene) noexcept {
 }
 
 abi::ShaderEntryUsage cycles_svm_domain_entry_usage(
-    const LuisaSceneData &scene,
+    const SceneData &scene,
     PathCyclesSvmShaderDomain domain) noexcept {
   const auto &compilation = scene.shader_runtime->compilation;
   const auto table_usage =
@@ -228,7 +228,7 @@ abi::ShaderEntryUsage cycles_svm_domain_entry_usage(
 }
 
 abi::ShaderEntryUsage cycles_svm_masked_entry_usage(
-    const LuisaSceneData &scene,
+    const SceneData &scene,
     std::span<const std::uint8_t> active_shader_mask) noexcept {
   const auto &compilation = scene.shader_runtime->compilation;
   const auto table_usage =
@@ -259,7 +259,7 @@ abi::ShaderEntryUsage cycles_svm_masked_entry_usage(
 }
 
 std::vector<std::uint8_t> cycles_svm_domain_shader_mask(
-    const LuisaSceneData &scene,
+    const SceneData &scene,
     PathCyclesSvmShaderDomain domain) noexcept {
   if (!cycles_svm_has_domain_metadata(scene) ||
       domain == PathCyclesSvmShaderDomain::all_shaders) {
@@ -274,7 +274,7 @@ std::vector<std::uint8_t> cycles_svm_domain_shader_mask(
 }
 
 PathCyclesSvmKernelGlobals::PathCyclesSvmKernelGlobals(
-    std::shared_ptr<LuisaSceneData> scene,
+    std::shared_ptr<SceneData> scene,
     const SurfacePopulationContext &context,
     std::span<const std::uint8_t> explicit_shader_mask,
     bool force_direct_textures,
@@ -299,7 +299,7 @@ PathCyclesSvmKernelGlobals::PathCyclesSvmKernelGlobals(
 }
 
 PathCyclesSvmKernelGlobals::PathCyclesSvmKernelGlobals(
-    std::shared_ptr<LuisaSceneData> scene,
+    std::shared_ptr<SceneData> scene,
     const Var<RenderKernelParameters> &parameters,
     CameraProjection camera_projection, Expr<bool> reflective_caustics,
     Expr<bool> refractive_caustics,

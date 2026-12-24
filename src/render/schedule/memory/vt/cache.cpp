@@ -654,7 +654,7 @@ VirtualTextureCache::Impl::~Impl() noexcept {
 VirtualTextureCache::VirtualTextureCache(
     Device device,
     Stream &stream,
-    const LuisaVirtualTextureCacheOptions &options,
+    const VirtualTextureCacheOptions &options,
     std::span<const VtProbedSceneImage> probed_images,
     std::span<const compiler::svm::ImageBinding> svm_image_handles,
     std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
@@ -674,7 +674,7 @@ bool VirtualTextureCache::has_virtual_images() const noexcept {
 bool VirtualTextureCache::has_ptex_images() const noexcept {
   return _impl->has_ptex_images();
 }
-LuisaTextureMipMode VirtualTextureCache::mip_mode() const noexcept {
+TextureMipMode VirtualTextureCache::mip_mode() const noexcept {
   return _impl->mip_mode();
 }
 bool VirtualTextureCache::async_worker_enabled() const noexcept {
@@ -686,10 +686,10 @@ std::uint32_t VirtualTextureCache::async_batch_slots() const noexcept {
 std::uint32_t VirtualTextureCache::current_async_in_flight_limit() const noexcept {
   return _impl->current_async_in_flight_limit();
 }
-LuisaVirtualTextureCopyQueueMode VirtualTextureCache::active_copy_queue_mode() const noexcept {
+VirtualTextureCopyQueueMode VirtualTextureCache::active_copy_queue_mode() const noexcept {
   return _impl->active_copy_queue_mode();
 }
-LuisaVirtualTextureCompressionMode VirtualTextureCache::active_compression_mode() const noexcept {
+VirtualTextureCompressionMode VirtualTextureCache::active_compression_mode() const noexcept {
   return _impl->active_compression_mode();
 }
 bool VirtualTextureCache::prefer_deferred_entry_drain() const noexcept {

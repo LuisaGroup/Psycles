@@ -31,7 +31,7 @@ SubsurfaceScenePlan SubsurfaceSceneComponent::plan(
 }
 
 void SubsurfaceSceneComponent::initialize_accel(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const SubsurfaceScenePlan &plan) const {
     scene->subsurface_instance_count =
         plan.triangle_instance_count;
@@ -50,7 +50,7 @@ void SubsurfaceSceneComponent::initialize_accel(
 }
 
 void SubsurfaceSceneComponent::append_triangle_instance(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const SubsurfaceScenePlan &plan,
     std::uint32_t primary_instance,
     std::uint32_t geometry_index,

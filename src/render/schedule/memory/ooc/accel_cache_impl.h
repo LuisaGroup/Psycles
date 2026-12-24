@@ -265,11 +265,11 @@ struct OocAccelCache::Impl {
 
   luisa::compute::Device device;
   std::uint32_t warp_size{0u};
-  LuisaOocAccelCacheOptions options;
+  OocAccelCacheOptions options;
   std::unique_ptr<platform::DStorageRuntime> dstorage_runtime;
   luisa::compute::AccelArchiveExt *ext{nullptr};
   luisa::compute::AccelArchiveCapabilities caps{};
-  LuisaOocAccelStorageMode effective_storage_mode{LuisaOocAccelStorageMode::memory};
+  OocAccelStorageMode effective_storage_mode{OocAccelStorageMode::memory};
   std::filesystem::path disk_dir;
   std::filesystem::path env_stamp_path;
   std::filesystem::path pack_path;
@@ -280,7 +280,7 @@ struct OocAccelCache::Impl {
   bool supported{false};
 
   std::mutex mutex;
-  LuisaSceneData *scene{nullptr};
+  SceneData *scene{nullptr};
   // Each procedural primitive keeps a view, so its storage must outlive
   // the entries (including on CPU backends that retain the source pointer).
   luisa::compute::Buffer<luisa::compute::AABB> proxy_aabbs;
@@ -315,7 +315,7 @@ struct OocAccelCache::Impl {
   std::uint64_t memory_archive_tick{0ull};
   std::uint64_t peak_os_budget_bytes{0ull};
 
-  Impl(luisa::compute::Device dev, const LuisaOocAccelCacheOptions &opts)
+  Impl(luisa::compute::Device dev, const OocAccelCacheOptions &opts)
       : device{std::move(dev)},
         warp_size{static_cast<std::uint32_t>(device.compute_warp_size())},
         options{opts} {
@@ -341,16 +341,16 @@ struct OocAccelCache::Impl {
     stats.backend_supports_pinned_staging = caps.supports_pinned_staging;
     stats.backend_requires_geometry_rebind = caps.requires_geometry_rebind;
 
-    if (options.storage_mode == LuisaOocAccelStorageMode::disk ||
-        (options.storage_mode == LuisaOocAccelStorageMode::auto_select &&
+    if (options.storage_mode == OocAccelStorageMode::disk ||
+        (options.storage_mode == OocAccelStorageMode::auto_select &&
          !options.disk_dir.empty())) {
-      effective_storage_mode = LuisaOocAccelStorageMode::disk;
+      effective_storage_mode = OocAccelStorageMode::disk;
     } else {
-      effective_storage_mode = LuisaOocAccelStorageMode::memory;
+      effective_storage_mode = OocAccelStorageMode::memory;
     }
     stats.storage_mode = effective_storage_mode;
 
-    if (effective_storage_mode == LuisaOocAccelStorageMode::disk) {
+    if (effective_storage_mode == OocAccelStorageMode::disk) {
       if (!options.disk_dir.empty()) {
         disk_dir = std::filesystem::path{options.disk_dir};
       } else {
@@ -364,7 +364,7 @@ struct OocAccelCache::Impl {
 
     if (supported) {
       compat_tag_hex = blas_storage::format_hex64(blas_storage::compute_compat_tag(caps));
-      if (effective_storage_mode == LuisaOocAccelStorageMode::disk) {
+      if (effective_storage_mode == OocAccelStorageMode::disk) {
         const auto kind_sv = luisa::compute::to_string(caps.backend_kind);
         env_stamp_path =
             disk_dir / ("env_" + std::string{kind_sv} + "_" + compat_tag_hex +
@@ -398,7 +398,7 @@ struct OocAccelCache::Impl {
   }
 
   void ensure_env_stamp_written() noexcept {
-    if (effective_storage_mode != LuisaOocAccelStorageMode::disk ||
+    if (effective_storage_mode != OocAccelStorageMode::disk ||
         env_stamp_matches || env_stamp_path.empty()) {
       return;
     }
@@ -565,7 +565,7 @@ struct OocAccelCache::Impl {
     pack_records.clear();
     pack_index_map.clear();
     pack_file_committed_bytes = 0ull;
-    if (effective_storage_mode != LuisaOocAccelStorageMode::disk ||
+    if (effective_storage_mode != OocAccelStorageMode::disk ||
         pack_path.empty() || pack_index_path.empty()) {
       return;
     }
@@ -625,7 +625,7 @@ struct OocAccelCache::Impl {
     return blas_storage::write_file_atomic(pack_index_path, out);
   }
 
-  void build_and_archive_all(LuisaSceneData &target_scene,
+  void build_and_archive_all(SceneData &target_scene,
                              luisa::compute::Stream &stream,
                              std::span<const OocAccelGeometryInit> inits);
 
@@ -705,9 +705,9 @@ struct OocAccelCache::Impl {
   }
 
   [[nodiscard]] bool can_admit_all(
-      LuisaSceneData &target_scene) const noexcept;
+      SceneData &target_scene) const noexcept;
 
-  void prepare_initial_residency(LuisaSceneData &target_scene,
+  void prepare_initial_residency(SceneData &target_scene,
                                  luisa::compute::Stream &stream);
 
   [[nodiscard]] std::uint64_t trim_to_target_bytes(
@@ -724,7 +724,7 @@ struct OocAccelCache::Impl {
       std::vector<std::pair<std::uint32_t, std::uint32_t>> &demands,
       bool from_aux) noexcept;
 
-  void ensure_all_resident_eager(LuisaSceneData &target_scene);
+  void ensure_all_resident_eager(SceneData &target_scene);
 };
 
 } // namespace psycles::render::detail

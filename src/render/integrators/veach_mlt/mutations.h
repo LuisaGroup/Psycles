@@ -47,7 +47,7 @@ inline Float3 veach_perturb_direction(
 
 // Evaluate Q_lens such that S_unchanged(a-1, len) * Q_lens = path_contrib / p_cam_walk(v[a] | pixel).
 [[nodiscard]] inline Float3 veach_eval_lens_Q(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
@@ -178,7 +178,7 @@ inline Float3 veach_perturb_direction(
 
 // Evaluate Q_caustic such that S_unchanged(a, len) * Q_caustic = path_contrib / p_omega_walk(w_a -> v[len-2]).
 [[nodiscard]] inline Float3 veach_eval_caustic_Q(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
@@ -293,7 +293,7 @@ inline Float3 veach_perturb_direction(
 
 // Re-trace camera specular chain E S* onto vertex `target_idx` (e.g., lens `a` or manifold `b`).
 inline void veach_retrace_camera_chain(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
@@ -422,7 +422,7 @@ inline void veach_retrace_camera_chain(
 
 // 1. Lens Perturbation
 inline Float veach_mutate_lens(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
@@ -513,7 +513,7 @@ inline Float veach_mutate_lens(
 
 // 2. Caustic Perturbation
 inline Float veach_mutate_caustic(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
@@ -645,7 +645,7 @@ inline Float veach_mutate_caustic(
 
 // 3. Multi-Chain Perturbation Q evaluator: E S_1^+ D_1 S_2^+ ... v[b] -> v[b-1].
 [[nodiscard]] inline Float3 veach_eval_multichain_Q(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
@@ -787,7 +787,7 @@ inline Float veach_mutate_caustic(
 
 // 3. Multi-Chain Perturbation (matching rrender_ref:3301-3450).
 inline Float veach_mutate_multichain(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
@@ -1002,7 +1002,7 @@ inline Float veach_mutate_multichain(
 
 // 4. Manifold Exploration Perturbation (Jakob & Marschner 2012) with strict two-way reversibility!
 inline Float veach_mutate_manifold(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
@@ -1187,7 +1187,7 @@ struct VeachFullSplitCache {
 
 // Exact full-path strategy evaluation C_full(s_add) using precomputed per-vertex tables (no SVM here).
 [[nodiscard]] inline Float3 veach_eval_full_C_from_cache(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &light_meta,
     const BufferVar<VeachVertexGpu> &verts,
     UInt base,
@@ -1348,7 +1348,7 @@ struct VeachFullSplitCache {
 
 // Compute exact I(path) / T_gen(path) over all allowed full-path splits s' in [0, len - 1].
 [[nodiscard]] inline Float veach_eval_full_R_gen(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
@@ -1532,7 +1532,7 @@ struct VeachFullSplitCache {
 // Also outputs `out_norm_est = len_cnt * R_y` (0 on invalid proposal), an exact unbiased estimator of the
 // global normalization factor b = integral_{len >= min_len} I(x) dmu(x) over the MLT path domain.
 inline Float veach_mutate_bidir_full(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
@@ -1758,7 +1758,7 @@ inline Float veach_mutate_bidir_full(
 
 // Helper: build a full Veach path from BDPT subpaths using reservoir sampling over all (s, t) strategies.
 inline void veach_sample_bdpt_path(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,

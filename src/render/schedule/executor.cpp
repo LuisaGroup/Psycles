@@ -54,7 +54,7 @@ namespace psycles::render::detail {
 namespace {
 
 static_assert(
-    luisa_wavefront_auto_tail_threshold ==
+    wavefront_auto_tail_threshold ==
     luisa::compute::coro::graph_wavefront_auto_tail_threshold);
 
 template <typename Signature> struct RenderSchedulerTypes;
@@ -382,11 +382,11 @@ void validate_cycles_stage_partition_abi(
 
 [[nodiscard]] RenderCoroutine build_cycles_stage_coroutine(
     const PathKernelConfig &path,
-    LuisaPathScheduler scheduler, WavefrontPixelOrder order = {}) {
+    PathScheduler scheduler, WavefrontPixelOrder order = {}) {
     LUISA_ASSERT(
-        luisa_path_scheduler_uses_cycles_stage_partition(scheduler),
+        uses_coro_stages(scheduler),
         "Scheduler '{}' does not own a Cycles-stage coroutine partition.",
-        luisa_path_scheduler_name(scheduler));
+        path_scheduler_name(scheduler));
     const auto stage_plan = make_path_kernel_scene_stage_plan(
         *path.scene, path.next_event_estimation, path.enable_ooc_accel_cache);
     const auto surface_buckets = make_path_surface_bucket_plan(path);
@@ -414,7 +414,7 @@ class PathKernelExecutorImpl {
 
 public:
     virtual ~PathKernelExecutorImpl() noexcept = default;
-  [[nodiscard]] virtual LuisaPathScheduler scheduler() const noexcept = 0;
+  [[nodiscard]] virtual PathScheduler scheduler() const noexcept = 0;
   virtual void dispatch(luisa::compute::Stream &stream,
         const PathKernelDispatch &dispatch) noexcept = 0;
 };
@@ -443,8 +443,8 @@ public:
         _simd_sample_parallel{simd_sample_parallel},
         _max_pixel_samples{std::max(1u, max_pixel_samples)} {}
 
-  [[nodiscard]] LuisaPathScheduler scheduler() const noexcept override {
-        return LuisaPathScheduler::megakernel;
+  [[nodiscard]] PathScheduler scheduler() const noexcept override {
+        return PathScheduler::megakernel;
     }
 
   void dispatch(luisa::compute::Stream &stream,
@@ -579,8 +579,8 @@ public:
       : _shader{std::move(shader)},
         _max_pixel_samples{std::max(1u, max_pixel_samples)} {}
 
-  [[nodiscard]] LuisaPathScheduler scheduler() const noexcept override {
-        return LuisaPathScheduler::megakernel_per_sample;
+  [[nodiscard]] PathScheduler scheduler() const noexcept override {
+        return PathScheduler::megakernel_per_sample;
     }
 
   void dispatch(luisa::compute::Stream &stream,
@@ -681,13 +681,13 @@ public:
 class CoroutineExecutor final : public PathKernelExecutorImpl {
 
 private:
-    LuisaPathScheduler _scheduler_kind;
+    PathScheduler _scheduler_kind;
     std::unique_ptr<RenderSchedulers::Base> _scheduler;
     std::shared_ptr<DirectLightQueueWork> _trace_queue;
     WavefrontPixelOrder _order;
 
 public:
-  CoroutineExecutor(LuisaPathScheduler scheduler_kind,
+  CoroutineExecutor(PathScheduler scheduler_kind,
                     std::unique_ptr<RenderSchedulers::Base> scheduler,
                     std::shared_ptr<DirectLightQueueWork> trace_queue = {},
                     WavefrontPixelOrder order = {}) noexcept
@@ -695,7 +695,7 @@ public:
         _scheduler{std::move(scheduler)}, _trace_queue{std::move(trace_queue)},
         _order{order} {}
 
-  [[nodiscard]] LuisaPathScheduler scheduler() const noexcept override {
+  [[nodiscard]] PathScheduler scheduler() const noexcept override {
         return _scheduler_kind;
     }
 
@@ -791,8 +791,8 @@ PathKernelExecutor::operator=(PathKernelExecutor &&) noexcept = default;
 
 PathKernelExecutor::operator bool() const noexcept { return _impl != nullptr; }
 
-LuisaPathScheduler PathKernelExecutor::scheduler() const noexcept {
-  return _impl == nullptr ? LuisaPathScheduler::megakernel : _impl->scheduler();
+PathScheduler PathKernelExecutor::scheduler() const noexcept {
+  return _impl == nullptr ? PathScheduler::megakernel : _impl->scheduler();
 }
 
 void PathKernelExecutor::dispatch(
@@ -843,7 +843,7 @@ void prepare_path_inputs(luisa::compute::Device &device,
       LUISA_ERROR(
           "Scheduler '{}' requires all partitioned cells resident "
           "(cells={} > slots={}); choose a traversal with partition replay.",
-          luisa_path_scheduler_name(config.scheduler),
+          path_scheduler_name(config.scheduler),
           path.scene->ooc_instance_partition_cache->cell_count(),
           path.scene->ooc_instance_partition_cache->active_slots());
   }
@@ -872,8 +872,8 @@ build_path_kernel_executor(luisa::compute::Device &device,
     const auto caps =
         path.integrator ? path.integrator->capabilities() : IntegratorCapabilities{};
     const bool vt_supported_scheduler =
-        config.scheduler == LuisaPathScheduler::wavefront ||
-        config.scheduler == LuisaPathScheduler::wavefront_staged;
+        config.scheduler == PathScheduler::wavefront ||
+        config.scheduler == PathScheduler::wavefront_staged;
     WavefrontPixelOrder order{};
     if (vt_supported_scheduler) {
       if (const auto *setting = std::getenv("PSYCLES_WAVEFRONT_PIXEL_ORDER")) {
@@ -907,7 +907,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
     const auto watchdog_limit =
         backend_watchdog_max_pixel_samples(!platform::execution_policy(device).is_cpu());
     switch (config.scheduler) {
-        case LuisaPathScheduler::megakernel: {
+        case PathScheduler::megakernel: {
             std::optional<luisa::compute::Buffer<luisa::ulong>> profile_buffer;
             auto profiled_path = path;
             if (config.tuning.megakernel_stage_profile) {
@@ -935,7 +935,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
                     std::move(shader), std::move(profile_buffer),
                     sample_parallel, watchdog_limit)};
         }
-        case LuisaPathScheduler::megakernel_per_sample: {
+        case PathScheduler::megakernel_per_sample: {
             auto kernel = build_path_sample_kernel(path);
             if (kernel.function()->name().empty()) {
                 kernel.function()->set_name("path_megakernel_per_sample");
@@ -951,7 +951,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
                 std::make_unique<SampleMegakernelExecutor>(
                     std::move(shader), watchdog_limit)};
         }
-        case LuisaPathScheduler::wavefront: {
+        case PathScheduler::wavefront: {
     LUISA_ASSERT(config.wavefront_frame_capacity != 0u,
                 "Wavefront frame capacity must be positive.");
     auto shadow_path = make_local_shadow_path(path, vt_active, ooc_active);
@@ -1027,7 +1027,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
     return PathKernelExecutor{std::make_unique<CoroutineExecutor>(
         config.scheduler, std::move(scheduler), nullptr, order)};
         }
-        case LuisaPathScheduler::wavefront_graph: {
+        case PathScheduler::wavefront_graph: {
             LUISA_ASSERT(config.wavefront_frame_capacity != 0u,
                          "Graph-wavefront frame capacity must be positive.");
             auto shadow_path = make_local_shadow_path(path);
@@ -1091,7 +1091,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
             return PathKernelExecutor{std::make_unique<CoroutineExecutor>(
                 config.scheduler, std::move(scheduler))};
         }
-        case LuisaPathScheduler::wavefront_staged: {
+        case PathScheduler::wavefront_staged: {
     LUISA_ASSERT(config.wavefront_frame_capacity != 0u,
                 "Staged wavefront frame capacity must be positive.");
     auto staged_path = make_local_shadow_path(path, vt_active, ooc_active);
@@ -1171,14 +1171,14 @@ build_path_kernel_executor(luisa::compute::Device &device,
       shade_surface_block_size = 256u;
     }
     if (config.tuning.shade_surface_block_size.has_value() &&
-        valid_luisa_execution_block_size(
+        valid_execution_block_size(
             *config.tuning.shade_surface_block_size)) {
       shade_surface_block_size = *config.tuning.shade_surface_block_size;
     }
     bool has_bucket0_block_override = false;
     auto bucket0_block_size = shade_surface_block_size;
     if (config.tuning.shade_surface_bucket0_block_size.has_value() &&
-        valid_luisa_execution_block_size(
+        valid_execution_block_size(
             *config.tuning.shade_surface_bucket0_block_size)) {
       bucket0_block_size = *config.tuning.shade_surface_bucket0_block_size;
       has_bucket0_block_override = true;
@@ -1294,7 +1294,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
         config.scheduler, std::move(scheduler),
         trace_queue ? direct_light_queue.work : nullptr, order)};
         }
-        case LuisaPathScheduler::persistent: {
+        case PathScheduler::persistent: {
     LUISA_ASSERT(config.persistent_worker_count != 0u,
                 "Persistent worker count must be positive.");
     LUISA_ASSERT(config.persistent_block_size != 0u,

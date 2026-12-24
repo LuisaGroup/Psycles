@@ -201,7 +201,7 @@ void update_kernel_object_transform(
 
 }// namespace
 
-scene::SceneUpdateResult LuisaCompiledScene::apply_delta(
+scene::SceneUpdateResult DeviceScene::apply_delta(
     const scene::SceneSnapshot &snapshot,
     const scene::SceneDelta &delta,
     std::uint64_t change_mask) {
@@ -662,10 +662,10 @@ scene::SceneUpdateResult LuisaCompiledScene::apply_delta(
         }
         std::string svm_diagnostic;
         const bool enable_texture_derivatives =
-            luisa_texture_mip_mode_uses_mipmaps(
+            texture_mip_mode_uses_mipmaps(
                 _delta_state->options.direct_texture_mip_mode) ||
             (_delta_state->options.virtual_texture_cache.enabled &&
-             luisa_texture_mip_mode_uses_mipmaps(
+             texture_mip_mode_uses_mipmaps(
                  _delta_state->options.virtual_texture_cache.mip_mode));
         auto new_svm = build_cycles_svm_runtime(
             _data, snapshot, svm_diagnostic, enable_texture_derivatives);

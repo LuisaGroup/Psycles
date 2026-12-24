@@ -12,7 +12,7 @@ namespace psycles::render::detail::scheduler {
 [[nodiscard]] inline std::uint32_t staged_block_size(
     const PathKernelExecutorConfig &config) noexcept {
   const auto size = config.tuning.wavefront_execution_block_size_override;
-  return size && valid_luisa_execution_block_size(*size)
+  return size && valid_execution_block_size(*size)
              ? *size : config.wavefront_execution_block_size;
 }
 

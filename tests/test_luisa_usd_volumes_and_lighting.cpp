@@ -4,7 +4,7 @@ namespace psycles::test_support::usd_import {
 
 #ifdef PSYCLES_HAS_OPENUSD
 void exercise_volumes_and_lighting(
-    const fs::path &tmp_dir, LuisaPathTracerBackend &renderer,
+    const fs::path &tmp_dir, Engine &renderer,
     bool scalar_cpu) {
     // Test F: Heterogeneous 3D dense_float32 voxel volume (`ATTR_ELEMENT_VOXEL` +
     // `PrincipledVolume`) renders spatially varying turquoise scatter vs empty half,

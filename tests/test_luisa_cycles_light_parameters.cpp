@@ -20,7 +20,7 @@ namespace scene = psycles::scene;
 
 auto prepare_scene(const std::vector<f::Record> &records) {
   scene::SceneSnapshot snapshot;
-  LuisaSceneData scene;
+  SceneData scene;
   scene.shader_runtime = std::make_unique<ShaderRuntime>();
   for (unsigned i = 0; i < records.size(); ++i) {
     const auto &r = records[i]; const auto &v = r.v;

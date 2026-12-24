@@ -362,13 +362,13 @@ inline constexpr float kPi = 3.14159265358979323846f;
 
 [[nodiscard]] bool render_rgba(
     Device &device, const c::SceneSnapshot &scene,
-    b::LuisaPathScheduler scheduler, bool spectral,
+    b::PathScheduler scheduler, bool spectral,
     std::string_view caustics_solver, bool sms_unbiased,
     std::uint32_t sms_max_trials, std::uint32_t size, std::uint32_t spp,
     std::vector<float> &out_rgba, bool allow_pt_caustics = false,
     float filter_glossy = 0.0f,
     c::SpectralMode spectral_mode = c::SpectralMode::hero4) {
-  b::LuisaPathTracerBackend renderer{
+  b::Engine renderer{
       Device{device.impl_shared()},
       {.next_event_estimation = true,
        .scheduler = scheduler,
@@ -550,22 +550,22 @@ inline constexpr float kPi = 3.14159265358979323846f;
 
   constexpr std::uint32_t kSize = 24u;
   std::vector<float> base_none, ref_pt, out_mnee, out_bia, out_mega, out_wf;
-  if (!render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged, false,
+  if (!render_rgba(device, scene, b::PathScheduler::wavefront_staged, false,
                    "", true, 8u, kSize, 64u, base_none,
                    false) ||
-      !render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged, false,
+      !render_rgba(device, scene, b::PathScheduler::wavefront_staged, false,
                    "", true, 8u, kSize, 512u, ref_pt,
                    true) ||
-      !render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged, false,
+      !render_rgba(device, scene, b::PathScheduler::wavefront_staged, false,
                    "mnee", true, 8u, kSize, 32u, out_mnee,
                    false) ||
-      !render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged, false,
+      !render_rgba(device, scene, b::PathScheduler::wavefront_staged, false,
                    "sms", false, 16u, kSize, 64u, out_bia,
                    false) ||
-      !render_rgba(device, scene, b::LuisaPathScheduler::megakernel, false,
+      !render_rgba(device, scene, b::PathScheduler::megakernel, false,
                    "sms", true, 8u, kSize, 64u, out_mega,
                    false) ||
-      !render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged,
+      !render_rgba(device, scene, b::PathScheduler::wavefront_staged,
                    false, "sms", true, 8u, kSize, 64u, out_wf,
                    false)) {
     return false;
@@ -661,16 +661,16 @@ inline constexpr float kPi = 3.14159265358979323846f;
 
   constexpr std::uint32_t kSize = 24u;
   std::vector<float> base_none, ref_pt, out_mega, out_wf;
-  if (!render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged, false,
+  if (!render_rgba(device, scene, b::PathScheduler::wavefront_staged, false,
                    "", true, 8u, kSize, 64u, base_none,
                    false) ||
-      !render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged, false,
+      !render_rgba(device, scene, b::PathScheduler::wavefront_staged, false,
                    "", true, 8u, kSize, 512u, ref_pt,
                    true) ||
-      !render_rgba(device, scene, b::LuisaPathScheduler::megakernel, false,
+      !render_rgba(device, scene, b::PathScheduler::megakernel, false,
                    "sms", true, 8u, kSize, 64u, out_mega,
                    false) ||
-      !render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged,
+      !render_rgba(device, scene, b::PathScheduler::wavefront_staged,
                    false, "sms", true, 8u, kSize, 64u, out_wf,
                    roughness > 0.0f, roughness > 0.0f ? 1.0f : 0.0f)) {
     return false;
@@ -765,13 +765,13 @@ inline constexpr float kPi = 3.14159265358979323846f;
 
   constexpr std::uint32_t kSize = 24u;
   std::vector<float> ref_pt, out_mega, out_wf;
-  if (!render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged, false,
+  if (!render_rgba(device, scene, b::PathScheduler::wavefront_staged, false,
                    "", true, 8u, kSize, 512u, ref_pt,
                    true) ||
-      !render_rgba(device, scene, b::LuisaPathScheduler::megakernel, false,
+      !render_rgba(device, scene, b::PathScheduler::megakernel, false,
                    "sms", true, 8u, kSize, 64u, out_mega,
                    false) ||
-      !render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged,
+      !render_rgba(device, scene, b::PathScheduler::wavefront_staged,
                    false, "sms", true, 8u, kSize, 64u, out_wf,
                    false)) {
     return false;
@@ -850,13 +850,13 @@ inline constexpr float kPi = 3.14159265358979323846f;
 
     constexpr std::uint32_t kSize = 24u;
     std::vector<float> unb_wf, b_mega, b_wf;
-    if (!render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged,
+    if (!render_rgba(device, scene, b::PathScheduler::wavefront_staged,
                      false, "sms", true, 8u, kSize, 64u,
                      unb_wf, false) ||
-        !render_rgba(device, scene, b::LuisaPathScheduler::megakernel, false,
+        !render_rgba(device, scene, b::PathScheduler::megakernel, false,
                      "sms", false, 8u, kSize, 32u, b_mega,
                      false) ||
-        !render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged,
+        !render_rgba(device, scene, b::PathScheduler::wavefront_staged,
                      false, "sms", false, 8u, kSize, 32u, b_wf,
                      false)) {
       return false;
@@ -929,10 +929,10 @@ inline constexpr float kPi = 3.14159265358979323846f;
     for (const auto mode : {c::SpectralMode::hero4, c::SpectralMode::xyz3}) {
       const char *mode_name = mode == c::SpectralMode::hero4 ? "hero4" : "xyz3";
       std::vector<float> out_mega, out_wf;
-      if (!render_rgba(device, scene, b::LuisaPathScheduler::megakernel, true,
+      if (!render_rgba(device, scene, b::PathScheduler::megakernel, true,
                        "sms", true, 8u, kSize, 32u, out_mega,
                        false, 0.0f, mode) ||
-          !render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged,
+          !render_rgba(device, scene, b::PathScheduler::wavefront_staged,
                        true, "sms", true, 8u, kSize, 32u,
                        out_wf, false, 0.0f, mode)) {
         return false;

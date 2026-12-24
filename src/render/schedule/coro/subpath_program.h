@@ -17,8 +17,8 @@
 namespace psycles::render::detail::scheduler {
 
 // Keep memory admission and recording on the same scheduler selection.
-[[nodiscard]] constexpr bool uses_staged_subpath(LuisaPathScheduler scheduler) noexcept {
-  return scheduler == LuisaPathScheduler::wavefront_staged;
+[[nodiscard]] constexpr bool uses_staged_subpath(PathScheduler scheduler) noexcept {
+  return scheduler == PathScheduler::wavefront_staged;
 }
 
 // A logical lane runs the same recorder in both modes. The caller decides
@@ -50,7 +50,7 @@ public:
     const typename Staged::Coro program{record(PathCoroutineCutPolicy::cycles_wavefront)};
     const auto block_size = staged_block_size(execution);
     LUISA_ASSERT(execution.wavefront_frame_capacity > 0u &&
-                     valid_luisa_execution_block_size(block_size),
+                     valid_execution_block_size(block_size),
                  "Invalid frame capacity or block size for staged subpath '{}'.", label);
     coro::WavefrontCoroSchedulerConfig config;
     configure_wavefront(config, execution, block_size);

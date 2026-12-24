@@ -303,10 +303,10 @@ void print_usage(const char *argv0) {
         } else if (a == "--vt-copy-queue") {
             const auto v = next_val(a);
             if (!v) return false;
-            using Mode = LuisaVirtualTextureCopyQueueMode;
+            using Mode = VirtualTextureCopyQueueMode;
             bool found = false;
             for (auto mode : {Mode::off, Mode::direct, Mode::staged, Mode::staged_shader}) {
-                if (*v == luisa_virtual_texture_copy_queue_mode_name(mode)) {
+                if (*v == virtual_texture_copy_queue_mode_name(mode)) {
                     args.vt_copy_queue = mode;
                     found = true;
                     break;
@@ -320,8 +320,8 @@ void print_usage(const char *argv0) {
             const auto v = next_val(a);
             if (!v) return false;
             args.vt_adaptive_bc = *v == "bc";
-            if (*v == "off") args.vt_compression = LuisaVirtualTextureCompressionMode::off;
-            else if (*v == "bc7" || args.vt_adaptive_bc) args.vt_compression = LuisaVirtualTextureCompressionMode::bc7;
+            if (*v == "off") args.vt_compression = VirtualTextureCompressionMode::off;
+            else if (*v == "bc7" || args.vt_adaptive_bc) args.vt_compression = VirtualTextureCompressionMode::bc7;
             else {
                 std::cerr << "Invalid --vt-compression (expected off|bc7|bc)\n";
                 return false;
@@ -330,7 +330,7 @@ void print_usage(const char *argv0) {
             const auto v = next_val(a);
             if (!v) return false;
             if (a == "--vt-host-cache-mb" && *v == "auto") {
-                args.vt_host_bytes = LuisaVirtualTextureCacheOptions::automatic_host_budget;
+                args.vt_host_bytes = VirtualTextureCacheOptions::automatic_host_budget;
                 continue;
             }
             std::uint64_t mb{};
@@ -383,11 +383,11 @@ void print_usage(const char *argv0) {
             const auto v = next_val(a);
             if (!v) return false;
             if (*v == "mip0") {
-                args.mip_mode = LuisaTextureMipMode::mip0;
+                args.mip_mode = TextureMipMode::mip0;
             } else if (*v == "isotropic") {
-                args.mip_mode = LuisaTextureMipMode::isotropic;
+                args.mip_mode = TextureMipMode::isotropic;
             } else if (*v == "anisotropic" || *v == "aniso") {
-                args.mip_mode = LuisaTextureMipMode::anisotropic;
+                args.mip_mode = TextureMipMode::anisotropic;
             } else {
                 std::cerr << "Invalid --mip-mode (expected mip0|isotropic|anisotropic): "
                           << *v << '\n';

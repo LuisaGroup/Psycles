@@ -68,9 +68,9 @@ int main(int argc, char **argv) {
 #endif
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(argc > 1 ? argv[1] : "fallback");
-    LuisaPathTracerOptions opts;
+    EngineConfig opts;
     opts.tuning.disable_shader_cache = true;
-    LuisaPathTracerBackend renderer{
+    Engine renderer{
         luisa::compute::Device{device.impl_shared()}, std::move(opts)};
     for (const auto folded : {false, true}) {
       auto result = renderer.compile_scene(snapshot(folded));
@@ -78,7 +78,7 @@ int main(int argc, char **argv) {
         require(result.ok(), diagnostic.message);
       }
       require(result.ok(), "native closure-budget scene did not compile");
-      const auto *scene = dynamic_cast<const LuisaCompiledScene *>(result.scene.get());
+      const auto *scene = dynamic_cast<const DeviceScene *>(result.scene.get());
       require(scene != nullptr && scene->data()->shader_runtime != nullptr,
               "scene compilation did not activate native Cycles SVM");
       const auto &data = *scene->data();

@@ -4,7 +4,7 @@ namespace psycles::test_support::usd_import {
 
 #ifdef PSYCLES_HAS_OPENUSD
 void exercise_primvars_and_instances(
-    const fs::path &tmp_dir, LuisaPathTracerBackend &renderer) {
+    const fs::path &tmp_dir, Engine &renderer) {
     // Test A: Shading normals (indexed faceVarying primvars:normals) + hard cube edges under
     // non-uniform mirror transform scale = (-2, 1, 0.5) (det < 0), both merged and unmerged.
     {

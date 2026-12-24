@@ -197,15 +197,15 @@ void check_basis_curve_domains(const std::filesystem::path &dir);
 void check_cubic_nurbs(const std::filesystem::path &dir);
 
 void exercise_primvars_and_instances(
-    const fs::path &tmp_dir, LuisaPathTracerBackend &renderer);
+    const fs::path &tmp_dir, Engine &renderer);
 
 void exercise_volumes_and_lighting(
-    const fs::path &tmp_dir, LuisaPathTracerBackend &renderer,
+    const fs::path &tmp_dir, Engine &renderer,
     bool scalar_cpu);
 
 void exercise_partition_parity(
     const fs::path &tmp_dir, luisa::compute::Device &device,
-    const LuisaPathTracerOptions &options, const std::string &backend, bool has_static_tlas);
+    const EngineConfig &options, const std::string &backend, bool has_static_tlas);
 #endif
 
 } // namespace psycles::test_support::usd_import

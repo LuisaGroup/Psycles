@@ -33,7 +33,7 @@ namespace psycles::render::detail::bidir {
 // (A_j, B_j, C_jmat) for vertex z[j] (1 <= j <= m) using Psycles' smooth differential geometry.
 // Note: stores z[0..m+1] in buffer scratch `work` (at `work_base`).
 inline void mf_eval_system(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const Var<RenderKernelParameters> &params,
     const BufferVar<VeachVertexGpu> &z_buf,
@@ -248,7 +248,7 @@ inline void mf_solve_tridiag(
 
 // Analytical manifold Jacobian dw_{b -> b-1} / dA_c (matching rrender/veach_mlt_core.hpp:1901-1937).
 [[nodiscard]] inline Float mf_eval_jacobian_det(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const Var<RenderKernelParameters> &params,
     const BufferVar<VeachVertexGpu> &z_buf,
@@ -308,7 +308,7 @@ inline void mf_solve_tridiag(
 
 // Damped Newton Manifold Walk projecting specular vertices onto same instance (`orig_inst`).
 inline void mf_walk(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const Var<RenderKernelParameters> &params,
     const BufferVar<VeachVertexGpu> &z_buf,
@@ -485,7 +485,7 @@ inline void mf_walk(
 
 // Evaluate Q_manifold such that S_unchanged(c, len) * Q_manifold = path contribution / manifold proposal pdf.
 [[nodiscard]] inline Float3 mf_eval_Q(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,

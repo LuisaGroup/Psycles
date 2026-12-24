@@ -41,14 +41,14 @@ class TrianglePrimitiveComponent {
 
     [[nodiscard]] virtual TrianglePrimitiveContext
     emit(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         Expr<std::uint32_t> instance_id,
         Expr<std::uint32_t> primitive_id)
         const noexcept = 0;
 };
 
 [[nodiscard]] inline luisa::compute::Float4x4 instance_normal_to_world(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     Expr<std::uint32_t> instance_id,
     const Var<InstanceGpu> &instance) noexcept {
     // Compiled scenes always populate

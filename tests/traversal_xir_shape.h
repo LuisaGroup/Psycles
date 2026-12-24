@@ -58,7 +58,7 @@ struct TraversalXirShape {
 };
 
 [[nodiscard]] inline TraversalXirShape
-traversal_xir_shape(const std::shared_ptr<LuisaSceneData> &scene,
+traversal_xir_shape(const std::shared_ptr<SceneData> &scene,
                     SceneTraversalStagePlan plan, bool collect_shadow = false) {
   const auto traversal = make_scene_traversal_component(plan);
   Kernel1D shape = [scene, traversal,

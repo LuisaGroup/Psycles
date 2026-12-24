@@ -30,7 +30,7 @@ std::uint32_t cycles_svm_background_feature_mask(
 }
 
 shaders::ShaderData setup_cycles_svm_background_shader_data(
-    const LuisaSceneData &scene, Float3 origin, Float3 direction,
+    const SceneData &scene, Float3 origin, Float3 direction,
     Float differential, Float time, UInt visibility,
     CyclesSvmBackgroundEvaluation evaluation) noexcept {
   if (evaluation != CyclesSvmBackgroundEvaluation::importance_bake) {
@@ -74,7 +74,7 @@ CyclesSvmBackgroundBakeRay cycles_svm_background_bake_ray(
 }
 
 Float3 evaluate_cycles_svm_background_emission(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
     const shaders::PathState &state, UInt lcg_state,
@@ -150,7 +150,7 @@ Float3 evaluate_cycles_svm_background_emission(
 }
 
 SampledSpectrum evaluate_cycles_svm_background_emission_spectral(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
     const shaders::PathState &state, UInt lcg_state,

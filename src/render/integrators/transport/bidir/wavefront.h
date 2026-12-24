@@ -57,10 +57,10 @@ namespace psycles::render::detail::bidir {
 // Shared device recorders. Ray ownership (a frame or an explicit queue)
 // does not affect skip IDs, curve traversal or the miss representation.
 [[nodiscard]] Var<WfTraceHitGpu> intersect_closest_task(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<WfTraceRayGpu> &ray) noexcept;
 [[nodiscard]] Bool shadow_task_visible(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<WfShadowItemGpu> &item) noexcept;
 
 // Atomically accumulate RGB into a flat float buffer of stride 3.
@@ -139,7 +139,7 @@ public:
   BidirWavefrontTracer() = default;
 
   enum class Tasks { all, shadows, clear_only };
-  void initialize(std::shared_ptr<LuisaSceneData> scene, bool enable_cache = true,
+  void initialize(std::shared_ptr<SceneData> scene, bool enable_cache = true,
                   Tasks tasks = Tasks::all);
 
   void clear_u32(Stream &stream, BufferView<luisa::uint> buf, std::uint32_t count);
@@ -170,7 +170,7 @@ public:
   }
 
 private:
-  std::shared_ptr<LuisaSceneData> _scene;
+  std::shared_ptr<SceneData> _scene;
   bool _initialized{false};
   std::optional<Shader1D<
       Buffer<WfTraceRayGpu>, Buffer<WfTraceHitGpu>,

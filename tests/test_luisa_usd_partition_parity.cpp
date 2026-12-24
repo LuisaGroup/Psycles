@@ -5,7 +5,7 @@ namespace psycles::test_support::usd_import {
 #ifdef PSYCLES_HAS_OPENUSD
 void exercise_partition_parity(
     const fs::path &tmp_dir, luisa::compute::Device &device,
-    const LuisaPathTracerOptions &options, const std::string &backend, bool has_static_tlas) {
+    const EngineConfig &options, const std::string &backend, bool has_static_tlas) {
     const fs::path part_usda = tmp_dir / "test_ooc_partition_parity.usda";
     {
         std::ofstream out(part_usda);
@@ -389,18 +389,18 @@ def Xform "World"
     apply_parity_a_delta(db_unpart_a);
     apply_parity_a_delta(db_part_a);
 
-    LuisaPathTracerOptions opts_unpart = options;
-    opts_unpart.scheduler = LuisaPathScheduler::wavefront_staged;
+    EngineConfig opts_unpart = options;
+    opts_unpart.scheduler = PathScheduler::wavefront_staged;
     opts_unpart.ooc_instance_partition.enabled = true;
     opts_unpart.ooc_instance_partition.max_resident_slots = 8u;
     opts_unpart.ooc_instance_partition.report_stats = true;
 
-    LuisaPathTracerOptions opts_part_s1 = opts_unpart;
+    EngineConfig opts_part_s1 = opts_unpart;
     opts_part_s1.ooc_instance_partition.max_resident_slots = 1u;
 
-    LuisaPathTracerBackend backend_unpart{
+    Engine backend_unpart{
         luisa::compute::Device{device.impl_shared()}, opts_unpart};
-    LuisaPathTracerBackend backend_part_s1{
+    Engine backend_part_s1{
         luisa::compute::Device{device.impl_shared()}, opts_part_s1};
 
     auto comp_unpart_a = backend_unpart.compile_scene(db_unpart_a.snapshot());
@@ -459,7 +459,7 @@ def Xform "World"
                   << " rmse=" << pre_rmse << " mad=" << pre_mad << " max=" << pre_max << std::endl;
     }
 
-    const auto s1_stats = luisa_compiled_scene_ooc_partition_stats_json(*comp_part_a.scene);
+    const auto s1_stats = compiled_scene_ooc_partition_stats_json(*comp_part_a.scene);
     expect(s1_stats.has_value(), "Test I missing OocInstancePartition stats JSON");
     const auto stats_cells = parse_json_u64_field(*s1_stats, "cells");
     const auto stats_loads = parse_json_u64_field(*s1_stats, "loads");
@@ -581,9 +581,9 @@ def Xform "World"
     };
     apply_random_material(db_part_b);
 
-    LuisaPathTracerOptions opts_part_s16 = opts_unpart;
+    EngineConfig opts_part_s16 = opts_unpart;
     opts_part_s16.ooc_instance_partition.max_resident_slots = 16u;
-    LuisaPathTracerBackend backend_part_s16{
+    Engine backend_part_s16{
         luisa::compute::Device{device.impl_shared()}, opts_part_s16};
     auto comp_b_s1 = backend_part_s1.compile_scene(db_part_b.snapshot());
     auto comp_b_s16 = backend_part_s16.compile_scene(db_part_b.snapshot());
@@ -612,8 +612,8 @@ def Xform "World"
         expect(write_random(img_b_s1, "parity_b_slots1.pfm") &&
                    write_random(img_b_s16, "parity_b_slots16.pfm"), "Test I Parity B image export failed");
     }
-    const auto b_s1_stats = luisa_compiled_scene_ooc_partition_stats_json(*comp_b_s1.scene);
-    const auto b_s16_stats = luisa_compiled_scene_ooc_partition_stats_json(*comp_b_s16.scene);
+    const auto b_s1_stats = compiled_scene_ooc_partition_stats_json(*comp_b_s1.scene);
+    const auto b_s16_stats = compiled_scene_ooc_partition_stats_json(*comp_b_s16.scene);
     expect(b_s1_stats.has_value() && b_s16_stats.has_value(),
            "Test I Parity B missing stats JSON");
     expect(parse_json_u64_field(*b_s1_stats, "cells") == 16ull &&
@@ -712,7 +712,7 @@ def Xform "World"
         const auto *host_limit = std::getenv("PSYCLES_OOC_PART_HOST_LIMIT_MIB");
         const bool force_fallback = host_limit && std::string_view{host_limit} == "0";
         const bool mapped_as = has_static_tlas && host_mode && std::string_view{host_mode} == "1" && !force_fallback;
-        auto run_subpages = [&](LuisaPathTracerBackend &rt, const SceneSnapshot &snapshot,
+        auto run_subpages = [&](Engine &rt, const SceneSnapshot &snapshot,
                                 std::uint32_t expected_banks = 1u) {
             auto compiled = rt.compile_scene(snapshot);
             expect(compiled.ok() && compiled.scene, "Subpage scene compilation failed");
@@ -720,7 +720,7 @@ def Xform "World"
             expect(session != nullptr, "Subpage session creation failed");
             auto pixels = render_frame(*session, rset_a, 16u);
             if (snapshot.partitioned_instances) {
-                const auto stats = luisa_compiled_scene_ooc_partition_stats_json(*compiled.scene);
+                const auto stats = compiled_scene_ooc_partition_stats_json(*compiled.scene);
                 expect(stats && parse_json_u64_field(*stats, "cells") == spatial->cells.size(),
                        "Subpage fixture lost pages");
                 if (mapped_as) {
@@ -811,7 +811,7 @@ def Xform "World"
             by_gid[record.global_id] = nullptr;
         }
         enum class IdentityProbe { full, first_surface, separate_off_camera };
-        auto identity_pixels = [&](LuisaPathTracerBackend &rt, SceneDatabase db, bool use_boundary_pages,
+        auto identity_pixels = [&](Engine &rt, SceneDatabase db, bool use_boundary_pages,
                                    IdentityProbe probe = IdentityProbe::full) {
             apply_random_material(db);
             auto snapshot = db.snapshot();

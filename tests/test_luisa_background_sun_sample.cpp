@@ -42,7 +42,7 @@ bool run(const char *program, const char *backend) {
     stream << buffer.copy_from(values.data()) << synchronize();
     return buffer;
   };
-  auto scene = std::make_shared<detail::LuisaSceneData>();
+  auto scene = std::make_shared<detail::SceneData>();
   auto distribution = std::make_shared<detail::BackgroundSamplingDistribution>();
   distribution->conditional = upload(conditional);
   distribution->marginal = upload(marginal);

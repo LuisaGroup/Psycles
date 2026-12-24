@@ -18,14 +18,14 @@ namespace psycles::render::detail {
 namespace {
 
 [[nodiscard]] Vec3f emission_estimate(
-    const LuisaSceneData &scene,
+    const SceneData &scene,
     scene::MaterialId material) {
     return cycles_svm_material_metadata(scene, material).emission_estimate;
 }
 
 [[nodiscard]] Vec3f environment_emission_estimate(
     const scene::SceneSnapshot &snapshot,
-    const LuisaSceneData &scene) {
+    const SceneData &scene) {
     auto estimate = Vec3f{1.0f, 1.0f, 1.0f};
     if (snapshot.world_shader) {
         estimate = emission_estimate(scene, *snapshot.world_shader);
@@ -91,7 +91,7 @@ void append_flat_distribution(
 
 std::set<scene::MaterialId>
 collect_emission_sampling_materials(
-    const LuisaSceneData &scene) {
+    const SceneData &scene) {
     std::set<scene::MaterialId> result;
     for (const auto &[material_id, binding] : scene.material_bindings) {
         if (binding.emission_sampling !=
@@ -105,7 +105,7 @@ collect_emission_sampling_materials(
 
 LightSamplingSceneUpload build_light_sampling_scene_upload(
     const scene::SceneSnapshot &snapshot,
-    const LuisaSceneData &scene,
+    const SceneData &scene,
     std::span<const GeometryUpload> geometry_uploads,
     std::span<const LightGpu> lights,
     std::span<const scene::LightId> analytic_light_ids,

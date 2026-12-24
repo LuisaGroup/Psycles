@@ -13,7 +13,7 @@ template <typename Function> Function unbound() {
 }
 
 inline PathKernelConfig config(bool nee, bool trace) {
-  auto scene = std::make_shared<LuisaSceneData>();
+  auto scene = std::make_shared<SceneData>();
   scene->emissive_triangle_count = 1;
   scene->triangle_area_pdf = 0.25f;
   return {.scene = scene,

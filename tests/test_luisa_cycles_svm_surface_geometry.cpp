@@ -28,7 +28,7 @@ bool run(const char *program, const char *backend) {
   Context context{program};
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
-  auto scene = std::make_shared<LuisaSceneData>();
+  auto scene = std::make_shared<SceneData>();
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
   auto &runtime = *scene->shader_runtime;
   runtime.geometry = std::make_unique<CyclesSvmGeometryRuntime>();

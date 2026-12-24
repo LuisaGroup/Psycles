@@ -153,7 +153,7 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
 // RT-only Cycles-exact Dwivedi-guided volumetric BSSRDF random walk with deterministic
 // primary sample stream for exact neighbor-shift replay in GDPT.
 [[nodiscard]] inline Var<GdptSssExitResult> gdpt_run_sss_random_walk(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &params,
     CameraProjection proj,
     const Var<GdptSssWalkItemGpu> &it,
@@ -517,7 +517,7 @@ using GdptShiftSssShader = Shader1D<
     RenderKernelParameters>;
 
 [[nodiscard]] inline GdptBaseSssShader gdpt_compile_base_sss_kernel(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     CameraProjection proj,
     const bidir::BidirLightMeta &light_meta,
     std::uint32_t block_sz,
@@ -628,7 +628,7 @@ using GdptShiftSssShader = Shader1D<
 }
 
 [[nodiscard]] inline GdptShiftSssShader gdpt_compile_shift_sss_kernel(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     CameraProjection proj,
     const bidir::BidirLightMeta &light_meta,
     std::uint32_t block_sz,

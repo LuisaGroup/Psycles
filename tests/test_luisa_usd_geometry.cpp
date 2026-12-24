@@ -408,14 +408,14 @@ def Xform "World" {
             }
         }
         expect(orientation_cases == 2u, "Ptex UV regression lost local prototype meshes");
-        LuisaPathTracerOptions options;
-        options.scheduler = LuisaPathScheduler::wavefront_staged;
+        EngineConfig options;
+        options.scheduler = PathScheduler::wavefront_staged;
         options.virtual_texture_cache.enabled = true;
         options.virtual_texture_cache.gpu_cache_budget_bytes = 4ull * 1024ull * 1024ull;
         options.ooc_instance_partition.enabled = partitioned;
         options.ooc_instance_partition.max_resident_slots = 1u;
         options.ooc_instance_partition.report_stats = true;
-        LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()}, options};
+        Engine renderer{luisa::compute::Device{device.impl_shared()}, options};
         auto compiled = renderer.compile_scene(usd.snapshot());
         expect(compiled.ok() && compiled.scene, "Ptex face regression compile failed");
         RenderSettings settings{
@@ -430,7 +430,7 @@ def Xform "World" {
         expect(pass && pass->channels == 4u && pass->pixels.size() == 72u * 36u * 4u,
                "Ptex face regression albedo missing");
         if (partitioned) {
-            const auto stats = luisa_compiled_scene_ooc_partition_stats_json(*compiled.scene);
+            const auto stats = compiled_scene_ooc_partition_stats_json(*compiled.scene);
             expect(stats && parse_json_u64_field(*stats, "evictions") > 0u, "Ptex face regression did not evict");
         }
         // Each card spans the two halves of its screen band. Explicit face

@@ -48,7 +48,7 @@ bool run(const char *program, const char *backend, bool no_cache) {
   auto stream = device.create_stream();
   ShaderOption options;
   options.enable_cache = !no_cache;
-  auto scene = std::make_shared<LuisaSceneData>();
+  auto scene = std::make_shared<SceneData>();
   scene->device = Device{device.impl_shared()};
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
   auto &runtime = *scene->shader_runtime;

@@ -72,17 +72,17 @@ public:
 };
 
 class MemoryPathTraceSink final
-    : public psycles::render::LuisaPathTraceSink {
+    : public psycles::render::PathTraceSink {
 
 private:
-    std::optional<psycles::render::LuisaPathTrace> _trace;
+    std::optional<psycles::render::PathTrace> _trace;
 
 public:
-  void write(const psycles::render::LuisaPathTrace &trace) override {
+  void write(const psycles::render::PathTrace &trace) override {
         _trace = trace;
     }
 
-  [[nodiscard]] const std::optional<psycles::render::LuisaPathTrace> &
+  [[nodiscard]] const std::optional<psycles::render::PathTrace> &
     trace() const noexcept {
         return _trace;
     }
@@ -90,22 +90,22 @@ public:
 
 class MemorySurfaceClosureCountHistogramSink final
     : public psycles::render::
-          LuisaSurfaceClosureCountHistogramSink {
+          SurfaceClosureCountHistogramSink {
 
 private:
     std::optional<psycles::render::
-                      LuisaSurfaceClosureCountHistogram>
+                      SurfaceClosureCountHistogram>
         _histogram;
 
 public:
     void write(
         const psycles::render::
-            LuisaSurfaceClosureCountHistogram &histogram) override {
+            SurfaceClosureCountHistogram &histogram) override {
         _histogram = histogram;
     }
 
     [[nodiscard]] const std::optional<
-        psycles::render::LuisaSurfaceClosureCountHistogram> &
+        psycles::render::SurfaceClosureCountHistogram> &
     histogram() const noexcept {
         return _histogram;
     }
@@ -113,7 +113,7 @@ public:
 
 
 [[nodiscard]] bool
-write_raw_path_trace(const psycles::render::LuisaPathTrace &trace,
+write_raw_path_trace(const psycles::render::PathTrace &trace,
     const std::filesystem::path &path) {
     auto *document = yyjson_mut_doc_new(nullptr);
     if (document == nullptr) {
@@ -149,7 +149,7 @@ write_raw_path_trace(const psycles::render::LuisaPathTrace &trace,
 }
 
 [[nodiscard]] bool write_surface_closure_count_histogram(
-    const psycles::render::LuisaSurfaceClosureCountHistogram
+    const psycles::render::SurfaceClosureCountHistogram
         &histogram,
     const std::filesystem::path &path) {
     auto *document = yyjson_mut_doc_new(nullptr);
@@ -552,10 +552,10 @@ int psycles::apps::blender::Command::run() {
         }
         probe_full_frame = *value != 0u;
     }
-  auto scheduler = psycles::render::LuisaPathScheduler::megakernel;
+  auto scheduler = psycles::render::PathScheduler::megakernel;
     if (argc > 17) {
         const auto parsed =
-        psycles::render::parse_luisa_path_scheduler(argv[17]);
+        psycles::render::parse_path_scheduler(argv[17]);
         if (!parsed) {
       std::cerr << "error: invalid path scheduler '" << argv[17]
                 << "' (expected megakernel, megakernel-per-sample, "
@@ -569,7 +569,7 @@ int psycles::apps::blender::Command::run() {
     if (argc > 18) {
         auto value = parse_unsigned<std::uint32_t>(argv[18]);
         if (!value ||
-        !psycles::render::valid_luisa_wavefront_execution_block_size(
+        !psycles::render::valid_execution_block_size(
             *value)) {
       std::cerr << "error: wavefront execution block size must be a "
                    "multiple of 32 in [32, 1024]\n";
@@ -590,7 +590,7 @@ int psycles::apps::blender::Command::run() {
     if (argc > 20) {
         auto value = parse_unsigned<std::uint32_t>(argv[20]);
         if (!value ||
-        !psycles::render::valid_luisa_execution_block_size(*value)) {
+        !psycles::render::valid_execution_block_size(*value)) {
       std::cerr << "error: persistent block size must be a multiple of 32 "
                    "in [32, 1024]\n";
             return EXIT_FAILURE;
@@ -645,7 +645,7 @@ int psycles::apps::blender::Command::run() {
     wavefront_counter_readback_pipeline_depth = *value;
   }
   auto wavefront_tail_megakernel_threshold =
-      psycles::render::luisa_wavefront_auto_tail_threshold;
+      psycles::render::wavefront_auto_tail_threshold;
   if (argc > 26) {
     if (std::string_view{argv[26]} != "auto") {
       auto value = parse_unsigned<std::uint32_t>(argv[26]);
@@ -711,7 +711,7 @@ int psycles::apps::blender::Command::run() {
           return EXIT_FAILURE;
       }
   }
-  if (!psycles::render::valid_luisa_persistent_scheduler_shape(
+  if (!psycles::render::valid_persistent_scheduler_shape(
           persistent_worker_count, persistent_block_size,
                 persistent_fetch_size)) {
     std::cerr << "error: persistent block-size times fetch-size exceeds "
@@ -725,21 +725,21 @@ int psycles::apps::blender::Command::run() {
       surface_closure_count_histogram_output
           ? std::make_shared<MemorySurfaceClosureCountHistogramSink>()
           : std::shared_ptr<MemorySurfaceClosureCountHistogramSink>{};
-  std::optional<psycles::render::LuisaPathTraceRequest>
+  std::optional<psycles::render::PathTraceRequest>
         path_trace_request;
     if (path_trace_sink) {
-    path_trace_request = psycles::render::LuisaPathTraceRequest{
+    path_trace_request = psycles::render::PathTraceRequest{
                 .pixel_x = path_trace_x,
                 .pixel_y = path_trace_y,
                 .sample = path_trace_sample,
                 .sink = path_trace_sink};
     }
   std::optional<psycles::render::
-                    LuisaSurfaceClosureCountHistogramRequest>
+                    SurfaceClosureCountHistogramRequest>
       surface_closure_count_histogram_request;
   if (surface_closure_count_histogram_sink) {
     surface_closure_count_histogram_request =
-        psycles::render::LuisaSurfaceClosureCountHistogramRequest{
+        psycles::render::SurfaceClosureCountHistogramRequest{
             .sink = surface_closure_count_histogram_sink};
   }
 
@@ -764,7 +764,7 @@ int psycles::apps::blender::Command::run() {
     emit_phase("device_created", "backend=" + std::string{backend_name} +
                                      " device_s=" +
                                      std::to_string(device_seconds));
-    psycles::render::LuisaEngineConfig backend_options{
+    psycles::render::EngineConfig backend_options{
         .next_event_estimation = true,
         .enable_fast_math = enable_fast_math,
         .scheduler = scheduler,
@@ -794,7 +794,7 @@ int psycles::apps::blender::Command::run() {
     backend_options.adaptive_wavefront_capacity =
         backend_options.ooc_accel_cache.enabled && auto_capacity;
     psycles::render::apply_psycles_env_overrides(backend_options);
-    psycles::render::LuisaPathTracerBackend renderer{
+    psycles::render::Engine renderer{
         luisa::compute::Device{device.impl_shared()}, std::move(backend_options)};
     psycles::scene::RenderSettings settings{
         .full_extent = {.width = width, .height = height},
@@ -1002,7 +1002,7 @@ int psycles::apps::blender::Command::run() {
             has_chunk_integration_timings ? chunk_integration_seconds
                                           : render_call_seconds;
     std::cout << "Luisa/" << backend_name << '/'
-              << psycles::render::luisa_path_scheduler_name(scheduler)
+              << psycles::render::path_scheduler_name(scheduler)
               << " compiled " << imported.scene->geometries.size()
               << " geometries, " << imported.scene->instances.size()
               << " instances, " << imported.scene->materials.size()
@@ -1067,7 +1067,7 @@ int psycles::apps::blender::Command::run() {
                    (imported.integrator.caustics_solver.empty() ? "none" :
                        imported.integrator.caustics_solver) +
                    " scheduler=" +
-                   std::string{psycles::render::luisa_path_scheduler_name(
+                   std::string{psycles::render::path_scheduler_name(
                        scheduler)});
     const auto render_begin = std::chrono::steady_clock::now();
     bool render_ok = true;
@@ -1279,7 +1279,7 @@ int psycles::apps::blender::Command::run() {
 
     std::cout
         << "Luisa/" << backend_name << '/'
-        << psycles::render::luisa_path_scheduler_name(scheduler)
+        << psycles::render::path_scheduler_name(scheduler)
         << " compiled " << imported.scene->geometries.size() << " geometries, "
         << imported.scene->instances.size() << " instances, "
         << imported.scene->materials.size() << " materials in "

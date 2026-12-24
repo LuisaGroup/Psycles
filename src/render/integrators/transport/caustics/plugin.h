@@ -7,7 +7,7 @@
 
 namespace psycles::render::detail {
 
-struct LuisaSceneData;
+struct SceneData;
 class CausticsSolver;
 
 class CausticsSolverPlugin {
@@ -15,7 +15,7 @@ public:
   virtual ~CausticsSolverPlugin() noexcept = default;
   [[nodiscard]] virtual std::string_view name() const noexcept = 0;
   [[nodiscard]] virtual bool tracks_receiver() const noexcept { return false; }
-  [[nodiscard]] virtual std::string_view fallback(const LuisaSceneData &) const noexcept {
+  [[nodiscard]] virtual std::string_view fallback(const SceneData &) const noexcept {
     return {};
   }
   [[nodiscard]] virtual std::shared_ptr<const CausticsSolver> create() const = 0;
@@ -27,7 +27,7 @@ class CausticsSolverRegistry final : public core::PluginRegistry<CausticsSolverP
 public:
   [[nodiscard]] static CausticsSolverRegistry &instance() noexcept;
   [[nodiscard]] std::shared_ptr<const CausticsSolverPlugin>
-  resolve(std::string_view name, const LuisaSceneData &scene) const;
+  resolve(std::string_view name, const SceneData &scene) const;
 };
 
 } // namespace psycles::render::detail

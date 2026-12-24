@@ -28,7 +28,7 @@ class PathVolumeStateComponent {
 
     [[nodiscard]] virtual PathVolumeState
     initialize(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         Expr<luisa::float3> camera_origin,
         Expr<std::uint32_t> visibility,
         std::size_t stack_size,
@@ -36,7 +36,7 @@ class PathVolumeStateComponent {
 
     virtual void reset(
         PathVolumeState &state,
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         Expr<luisa::float3> camera_origin,
         Expr<std::uint32_t> visibility,
         bool probe_camera_enclosures) const noexcept = 0;

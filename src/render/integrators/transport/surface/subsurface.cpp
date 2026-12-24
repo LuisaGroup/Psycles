@@ -209,7 +209,7 @@ struct BeamReader {
     }
 };
 
-[[nodiscard]] bool beam_enabled(const LuisaSceneData &scene) {
+[[nodiscard]] bool beam_enabled(const SceneData &scene) {
     return scene.shader_runtime && (scene.shader_runtime->compilation.surface_closure_usage.surface_closure_mask &
         compiler::svm::ClosureUsage::bit(shaders::closure::type_scattering_subsurface))!=0ull;
 }

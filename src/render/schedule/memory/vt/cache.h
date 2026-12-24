@@ -33,7 +33,7 @@
 
 namespace psycles::render::detail {
 
-struct LuisaSceneData;
+struct SceneData;
 
 inline constexpr std::uint32_t vt_invalid_page = ~std::uint32_t{0u};
 inline constexpr std::uint32_t vt_border_size = 2u;
@@ -226,10 +226,10 @@ struct VirtualTextureCacheStats {
   double async_wait_ms{};
   double async_worker_busy_ms{};
   std::uint64_t async_aux_drains{};
-  LuisaVirtualTextureCopyQueueMode active_copy_queue_mode{
-      LuisaVirtualTextureCopyQueueMode::off};
-  LuisaVirtualTextureCompressionMode active_compression_mode{
-      LuisaVirtualTextureCompressionMode::off};
+  VirtualTextureCopyQueueMode active_copy_queue_mode{
+      VirtualTextureCopyQueueMode::off};
+  VirtualTextureCompressionMode active_compression_mode{
+      VirtualTextureCompressionMode::off};
   std::uint32_t byte4_tile_bytes{};
   std::uint32_t float4_tile_bytes{};
   std::string pool_summary;
@@ -258,7 +258,7 @@ struct VirtualTextureCacheStats {
   double preflight_service_ms{0.0};
   double preflight_total_ms{0.0};
   double pso_compile_ms{0.0};
-  LuisaTextureMipMode active_mip_mode{LuisaTextureMipMode::mip0};
+  TextureMipMode active_mip_mode{TextureMipMode::mip0};
   std::uint64_t total_mip_pages{};
   std::uint64_t unique_pages_loaded{};
   std::uint64_t tiles_reloaded{};
@@ -270,8 +270,8 @@ struct VirtualTextureCacheStats {
   const char *gpu_bc_backend{"off"};
   std::uint64_t gpu_bc_tiles_encoded{};
   double gpu_bc_ms{};
-  LuisaVirtualTextureDStorageMode active_dstorage_mode{
-      LuisaVirtualTextureDStorageMode::off};
+  VirtualTextureDStorageMode active_dstorage_mode{
+      VirtualTextureDStorageMode::off};
   bool dstorage_hardware_direct_io{false};
   std::uint64_t dstorage_staging_reads{};
   std::uint64_t dstorage_staging_bytes{};
@@ -291,7 +291,7 @@ struct VirtualTextureCacheStats {
     std::span<const std::uint32_t> shader_indices,
     compiler::svm::ShaderType routine_type);
 
-[[nodiscard]] std::set<scene::ImageId> world_surface_image_ids(const LuisaSceneData &scene);
+[[nodiscard]] std::set<scene::ImageId> world_surface_image_ids(const SceneData &scene);
 
 // RAII guard for pre-render standalone passes (displacement bake and
 // background importance bake) that need direct access to a small subset of
@@ -299,7 +299,7 @@ struct VirtualTextureCacheStats {
 class TemporaryDirectTextureScope {
 
 private:
-  std::shared_ptr<LuisaSceneData> _scene;
+  std::shared_ptr<SceneData> _scene;
   std::vector<luisa::compute::Image<float>> _temp_images;
   std::vector<std::uint32_t> _rebound_slots;
   bool _active{false};
@@ -307,7 +307,7 @@ private:
 public:
   TemporaryDirectTextureScope() noexcept = default;
   TemporaryDirectTextureScope(
-      std::shared_ptr<LuisaSceneData> scene,
+      std::shared_ptr<SceneData> scene,
       luisa::compute::Stream &stream,
       const std::set<scene::ImageId> &image_ids);
   TemporaryDirectTextureScope(const TemporaryDirectTextureScope &) = delete;
@@ -437,7 +437,7 @@ public:
   VirtualTextureCache(
       luisa::compute::Device device,
       luisa::compute::Stream &stream,
-      const LuisaVirtualTextureCacheOptions &options,
+      const VirtualTextureCacheOptions &options,
       std::span<const VtProbedSceneImage> probed_images,
       std::span<const compiler::svm::ImageBinding> svm_image_handles,
       std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
@@ -450,7 +450,7 @@ public:
   [[nodiscard]] static std::shared_ptr<VirtualTextureCache> create(
       luisa::compute::Device &device,
       luisa::compute::Stream &stream,
-      const LuisaVirtualTextureCacheOptions &options,
+      const VirtualTextureCacheOptions &options,
       std::span<const VtProbedSceneImage> probed_images,
       std::span<const compiler::svm::ImageBinding> svm_image_handles,
       std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
@@ -469,14 +469,14 @@ public:
 
   [[nodiscard]] bool has_virtual_images() const noexcept;
   [[nodiscard]] bool has_ptex_images() const noexcept;
-  [[nodiscard]] LuisaTextureMipMode mip_mode() const noexcept;
+  [[nodiscard]] TextureMipMode mip_mode() const noexcept;
   [[nodiscard]] bool async_worker_enabled() const noexcept;
   [[nodiscard]] std::uint32_t async_batch_slots() const noexcept;
   [[nodiscard]] std::uint32_t
   current_async_in_flight_limit() const noexcept;
-  [[nodiscard]] LuisaVirtualTextureCopyQueueMode
+  [[nodiscard]] VirtualTextureCopyQueueMode
   active_copy_queue_mode() const noexcept;
-  [[nodiscard]] LuisaVirtualTextureCompressionMode
+  [[nodiscard]] VirtualTextureCompressionMode
   active_compression_mode() const noexcept;
   [[nodiscard]] bool prefer_deferred_entry_drain() const noexcept;
   [[nodiscard]] bool filtered_advance_enabled() const noexcept;
@@ -630,10 +630,10 @@ public:
   void publish_async_wavefront(
       const luisa::compute::coro::WavefrontCoroAsyncPublishContext &ctx) noexcept;
 
-  void ensure_eager_direct_textures_uploaded(LuisaSceneData &scene);
+  void ensure_eager_direct_textures_uploaded(SceneData &scene);
 
   void populate_temporary_direct_textures(
-      LuisaSceneData &scene,
+      SceneData &scene,
       luisa::compute::Stream &stream,
       const std::set<scene::ImageId> &image_ids,
       std::vector<luisa::compute::Image<float>> &temp_images,
@@ -652,7 +652,7 @@ public:
       std::span<const VtProbedSceneImage> probed_images,
       std::span<const compiler::svm::ImageBinding> svm_image_handles,
       std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
-      LuisaTextureMipMode mip_mode,
+      TextureMipMode mip_mode,
       std::uint32_t physical_tile_size,
       std::vector<std::string> &diagnostics,
       std::uint32_t ptex_max_anisotropy = 8u);
@@ -664,13 +664,13 @@ public:
       std::span<const VtProbedSceneImage> probed_images,
       std::span<const compiler::svm::ImageBinding> svm_image_handles,
       std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
-      LuisaTextureMipMode mip_mode,
+      TextureMipMode mip_mode,
       std::uint32_t physical_tile_size,
       std::vector<std::string> &diagnostics,
       std::uint32_t ptex_max_anisotropy = 8u);
 
   [[nodiscard]] bool has_ptex_images() const noexcept;
-  [[nodiscard]] LuisaTextureMipMode mip_mode() const noexcept;
+  [[nodiscard]] TextureMipMode mip_mode() const noexcept;
   [[nodiscard]] std::uint64_t allocated_vram_bytes() const noexcept;
   [[nodiscard]] std::uint64_t total_pages() const noexcept;
   [[nodiscard]] std::uint64_t total_const_faces() const noexcept;

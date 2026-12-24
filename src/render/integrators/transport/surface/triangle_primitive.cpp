@@ -20,7 +20,7 @@ public:
       : _material{make_primitive_material_component()} {}
 
   TrianglePrimitiveContext
-  emit(const std::shared_ptr<LuisaSceneData> &scene,
+  emit(const std::shared_ptr<SceneData> &scene,
        Expr<std::uint32_t> instance_id,
        Expr<std::uint32_t> primitive_id) const noexcept override {
     UInt resolved_instance_id = instance_id;

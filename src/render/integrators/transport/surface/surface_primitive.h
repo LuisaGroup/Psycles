@@ -39,7 +39,7 @@ public:
   virtual ~SurfacePrimitiveGeometryComponent() noexcept = default;
 
   [[nodiscard]] virtual SurfacePrimitiveGeometryContext
-  emit(const std::shared_ptr<LuisaSceneData> &scene,
+  emit(const std::shared_ptr<SceneData> &scene,
        const Var<luisa::compute::CommittedHit> &hit,
        const Var<luisa::compute::Ray> &ray, Expr<float> ray_dP,
        Expr<float> ray_dD, Expr<float> ray_time,

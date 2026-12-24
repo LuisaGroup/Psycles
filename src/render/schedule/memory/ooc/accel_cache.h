@@ -27,7 +27,7 @@
 
 namespace psycles::render::detail {
 
-struct LuisaSceneData;
+struct SceneData;
 
 inline constexpr std::uint32_t ooc_invalid_geometry = ~std::uint32_t{0u};
 inline constexpr std::uint32_t shadow_result_ooc_miss = 2u;
@@ -112,7 +112,7 @@ struct OocAccelCacheStats {
   bool backend_supports_direct_file{false};
   bool backend_supports_pinned_staging{false};
   bool backend_requires_geometry_rebind{false};
-  LuisaOocAccelStorageMode storage_mode{LuisaOocAccelStorageMode::memory};
+  OocAccelStorageMode storage_mode{OocAccelStorageMode::memory};
   bool host_geometry_full_residency{false};
   bool full_residency{false};
 
@@ -150,7 +150,7 @@ public:
       luisa::compute::Buffer<luisa::uint>, luisa::uint, luisa::uint>;
 
   OocAccelCache(luisa::compute::Device device,
-                const LuisaOocAccelCacheOptions &options);
+                const OocAccelCacheOptions &options);
   ~OocAccelCache() noexcept;
 
   [[nodiscard]] bool supported() const noexcept;
@@ -163,12 +163,12 @@ public:
       std::uint64_t target_resident_bytes,
       luisa::compute::Stream &stream,
       bool allow_disable_full_residency = false);
-  [[nodiscard]] const LuisaOocAccelCacheOptions &options() const noexcept;
+  [[nodiscard]] const OocAccelCacheOptions &options() const noexcept;
 
   // Builds/validates/exports archives for all static triangle geometries in
   // compile_batch-sized groups. Automatic placement defers paging proxies.
   void build_and_archive_all(
-      LuisaSceneData &scene, luisa::compute::Stream &stream,
+      SceneData &scene, luisa::compute::Stream &stream,
       std::span<const OocAccelGeometryInit> inits);
 
   // On a projected paging scene, build the proxies before retaining
@@ -182,7 +182,7 @@ public:
   // Loads pins and warms up to initial_resident_limit meshes before TLAS
   // emplacement. The cache alone, or the cache plus measured host-backed
   // geometry credit, may fund complete residency after a live budget check.
-  void prepare_initial_residency(LuisaSceneData &scene,
+  void prepare_initial_residency(SceneData &scene,
                                  luisa::compute::Stream &stream);
 
   // Records a primary or ambient-occlusion-local TLAS slot backed by this
@@ -204,7 +204,7 @@ public:
   // Eagerly restores every evicted geometry into VRAM and rebuilds TLASes
   // (used by non-wavefront schedulers and caustics solvers to keep warm-start
   // disk archive benefits without proxy suspensions).
-  void ensure_all_resident_eager(LuisaSceneData &scene);
+  void ensure_all_resident_eager(SceneData &scene);
 
   // Services accumulated primary/surface/shadow misses from the device tables.
   void service_demands(luisa::compute::Stream &stream);

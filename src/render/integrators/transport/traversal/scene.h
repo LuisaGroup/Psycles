@@ -37,14 +37,14 @@ public:
   virtual ~SceneTraversalComponent() noexcept = default;
 
   [[nodiscard]] virtual Var<luisa::compute::CommittedHit>
-  closest(const std::shared_ptr<LuisaSceneData> &scene,
+  closest(const std::shared_ptr<SceneData> &scene,
           const Var<luisa::compute::Ray> &ray,
           Expr<std::uint32_t> visibility_mask,
           const ScenePrimitiveIdentity &source,
           bool page_geometries = false) const noexcept = 0;
 
   [[nodiscard]] virtual Var<luisa::compute::CommittedHit>
-  closest_shadow(const std::shared_ptr<LuisaSceneData> &scene,
+  closest_shadow(const std::shared_ptr<SceneData> &scene,
                  const Var<luisa::compute::Ray> &ray,
                  Expr<std::uint32_t> visibility_mask,
                  const ScenePrimitiveIdentity &source,
@@ -56,7 +56,7 @@ public:
   // deliberately ignores normal instance visibility. Exact self identity is
   // rejected in either domain, so the ray begins at ShaderData::P with tmin 0.
   [[nodiscard]] virtual Bool
-  ambient_occluded(const std::shared_ptr<LuisaSceneData> &scene,
+  ambient_occluded(const std::shared_ptr<SceneData> &scene,
                    const Var<luisa::compute::Ray> &ray,
                    const ScenePrimitiveIdentity &source,
                    Expr<bool> only_local,
@@ -66,7 +66,7 @@ public:
   // current object (including the originating triangle, ray.self = NONE) using
   // reservoir sampling over ambient_occlusion_local_accel.
   [[nodiscard]] virtual shaders::BevelLocalHitReservoir
-  trace_bevel_local(const std::shared_ptr<LuisaSceneData> &scene,
+  trace_bevel_local(const std::shared_ptr<SceneData> &scene,
                     const Var<luisa::compute::Ray> &ray,
                     Expr<std::uint32_t> source_object,
                     UInt &lcg_state) const noexcept = 0;
@@ -76,7 +76,7 @@ public:
   // scheduler. `transparent_maximum` is the remaining transparent-bounce
   // budget; exceeding it is an opaque terminal result.
   [[nodiscard]] virtual Var<ShadowIntersectionBatchCall> collect_shadow(
-      const std::shared_ptr<LuisaSceneData> &scene,
+      const std::shared_ptr<SceneData> &scene,
       const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
       Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum) const noexcept = 0;
@@ -88,7 +88,7 @@ public:
   // convention that a later refactor can accidentally violate.
   [[nodiscard]] virtual Var<ShadowIntersectionSummaryCall>
   collect_shadow_summary(
-      const std::shared_ptr<LuisaSceneData> &scene,
+      const std::shared_ptr<SceneData> &scene,
       const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
       Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum,
@@ -100,7 +100,7 @@ public:
   // Append one resident geometry interval to the queue slot's retained hits.
   // Returns count, total, blocked/missing status, and the first unresolved ID.
   [[nodiscard]] virtual luisa::compute::UInt4 collect_shadow_prefix(
-      const std::shared_ptr<LuisaSceneData> &scene,
+      const std::shared_ptr<SceneData> &scene,
       const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
       Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum,
@@ -111,7 +111,7 @@ public:
 
   // Inline coroutine rays own their partial batch across scheduler relocation.
   [[nodiscard]] virtual UInt collect_local_shadow_prefix(
-      const std::shared_ptr<LuisaSceneData> &scene,
+      const std::shared_ptr<SceneData> &scene,
       const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
       Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum, Expr<std::uint32_t> first_geometry,

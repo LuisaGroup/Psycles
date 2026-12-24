@@ -140,7 +140,7 @@ struct ImageStats {
     }
 };
 
-[[nodiscard]] ImageStats render_and_stats(LuisaPathTracerBackend &renderer,
+[[nodiscard]] ImageStats render_and_stats(Engine &renderer,
                                           const SceneSnapshot &snapshot,
                                           std::string_view spectrum_name,
                                           std::uint32_t samples = 8u) {
@@ -190,7 +190,7 @@ struct ImageStats {
 }
 
 [[nodiscard]] ImageStats render_single_object_scene(
-    LuisaPathTracerBackend &renderer,
+    Engine &renderer,
     const MaterialDesc &surface_mat,
     bool closed_box,
     Vec3f world_color,
@@ -291,12 +291,12 @@ int main(int argc, char **argv) {
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(backend);
 
-    LuisaPathTracerOptions options;
+    EngineConfig options;
     options.scheduler = (backend == "fallback" || backend == "simd")
-                            ? LuisaPathScheduler::megakernel
-                            : LuisaPathScheduler::wavefront_staged;
+                            ? PathScheduler::megakernel
+                            : PathScheduler::wavefront_staged;
     options.wavefront_frame_capacity = 4096u;
-    LuisaPathTracerBackend renderer{std::move(device), options};
+    Engine renderer{std::move(device), options};
 
     const UsdMaterialFrontend usd_fe;
     const DirectMaterialBuilder dmb;

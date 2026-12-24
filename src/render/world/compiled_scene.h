@@ -9,15 +9,15 @@ namespace psycles::render::detail {
 
 struct SceneDeltaHostState;
 
-class LuisaCompiledScene final : public scene::CompiledScene {
+class DeviceScene final : public scene::CompiledScene {
 
 private:
-    std::shared_ptr<LuisaSceneData> _data;
+    std::shared_ptr<SceneData> _data;
     std::shared_ptr<SceneDeltaHostState> _delta_state;
 
 public:
-    explicit LuisaCompiledScene(
-        std::shared_ptr<LuisaSceneData> data,
+    explicit DeviceScene(
+        std::shared_ptr<SceneData> data,
         std::shared_ptr<SceneDeltaHostState> delta_state = {}) noexcept
         : _data{std::move(data)},
           _delta_state{std::move(delta_state)} {}
@@ -27,7 +27,7 @@ public:
         return _data->revision;
     }
 
-    [[nodiscard]] const std::shared_ptr<LuisaSceneData> &
+    [[nodiscard]] const std::shared_ptr<SceneData> &
     data() const noexcept {
         return _data;
     }

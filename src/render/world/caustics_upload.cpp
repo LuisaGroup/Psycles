@@ -10,7 +10,7 @@
 
 namespace psycles::render::detail {
 
-void initialize_caustics_shader_masks(LuisaSceneData &data) {
+void initialize_caustics_shader_masks(SceneData &data) {
     if (data.shader_runtime && data.shader_runtime->objects) {
         for (const auto flags :
              data.shader_runtime->objects->image.object_flags) {

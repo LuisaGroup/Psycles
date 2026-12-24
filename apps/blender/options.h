@@ -25,15 +25,15 @@ template<typename T>
 
 // Own the positional argv view together with the storage for parsed options.
 struct Command {
-    psycles::render::LuisaVirtualTextureCacheOptions vt_options{};
+    psycles::render::VirtualTextureCacheOptions vt_options{};
     bool trace_vram = false;
     bool combined_only = false;
     bool depth_pass = false;
     std::optional<psycles::scene::PixelWindow> crop;
     std::uint32_t required_free_mib = 0u;
-    psycles::render::LuisaOocAccelCacheOptions ooc_accel_options{};
-    psycles::render::LuisaTextureMipMode direct_texture_mip_mode =
-        psycles::render::LuisaTextureMipMode::mip0;
+    psycles::render::OocAccelCacheOptions ooc_accel_options{};
+    psycles::render::TextureMipMode direct_texture_mip_mode =
+        psycles::render::TextureMipMode::mip0;
     std::optional<bool> spectral_override;
     std::optional<psycles::scene::SpectralMode> spectral_mode_override;
     std::optional<psycles::scene::SpectrumConfig> spectrum_override;

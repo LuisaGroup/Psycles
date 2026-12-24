@@ -99,23 +99,23 @@ int main(int argc, char **argv) {
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(backend);
     const auto sched = (backend == "fallback" || backend == "simd")
-                           ? LuisaPathScheduler::megakernel
-                           : LuisaPathScheduler::wavefront_staged;
+                           ? PathScheduler::megakernel
+                           : PathScheduler::wavefront_staged;
 
-    LuisaPathTracerOptions opts_a;
+    EngineConfig opts_a;
     opts_a.scheduler = sched;
     opts_a.wavefront_frame_capacity = 4096u;
     opts_a.tuning.xyz3_force_collapse = false;
     opts_a.tuning.dynamic_material_parameters = true;
 
-    LuisaPathTracerOptions opts_b;
+    EngineConfig opts_b;
     opts_b.scheduler = sched;
     opts_b.wavefront_frame_capacity = 4096u;
     opts_b.tuning.xyz3_force_collapse = true;
     opts_b.tuning.dynamic_material_parameters = false;
 
-    LuisaPathTracerBackend renderer_a{device, opts_a};
-    LuisaPathTracerBackend renderer_b{device, opts_b};
+    Engine renderer_a{device, opts_a};
+    Engine renderer_b{device, opts_b};
 
     const auto db_a = make_colored_panel_scene({0.90f, 0.05f, 0.05f}, 1u);
     const auto db_b = make_colored_panel_scene({0.05f, 0.05f, 0.90f}, 2u);

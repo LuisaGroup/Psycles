@@ -6,7 +6,7 @@
 
 namespace psycles::render::detail {
 
-void OocAccelCache::Impl::build_and_archive_all(LuisaSceneData &target_scene,
+void OocAccelCache::Impl::build_and_archive_all(SceneData &target_scene,
                            luisa::compute::Stream &stream,
                            std::span<const OocAccelGeometryInit> inits) {
   std::lock_guard lock{mutex};
@@ -66,7 +66,7 @@ void OocAccelCache::Impl::build_and_archive_all(LuisaSceneData &target_scene,
 
     const auto desc = make_desc(entry);
     entry.archive_key = luisa::compute::accel_archive::compute_archive_key(desc);
-    if (effective_storage_mode == LuisaOocAccelStorageMode::disk) {
+    if (effective_storage_mode == OocAccelStorageMode::disk) {
       const auto t_val0 = std::chrono::steady_clock::now();
       bool pack_hit = false;
       if (const auto it = pack_index_map.find(blas_storage::pack_key_string(entry.archive_key.data().data()));
@@ -177,7 +177,7 @@ void OocAccelCache::Impl::build_and_archive_all(LuisaSceneData &target_scene,
   std::uint64_t pack_write_pos = pack_file_committed_bytes;
   bool pack_append_active = false;
   bool pack_dirty = false;
-  if (effective_storage_mode == LuisaOocAccelStorageMode::disk && !uncached.empty() &&
+  if (effective_storage_mode == OocAccelStorageMode::disk && !uncached.empty() &&
       !pack_path.empty()) {
     if (dstorage_runtime) {
       dstorage_runtime->drain_and_evict(pack_path);
@@ -286,7 +286,7 @@ void OocAccelCache::Impl::build_and_archive_all(LuisaSceneData &target_scene,
                       entry.serialized_bytes,
                       static_cast<std::uint64_t>(entry.triangle_count) * 64ull);
         bool stored_disk = false;
-        if (effective_storage_mode == LuisaOocAccelStorageMode::disk) {
+        if (effective_storage_mode == OocAccelStorageMode::disk) {
           if (pack_append_active &&
               archive_bytes.size() >= sizeof(luisa::compute::accel_archive::AccelArchiveEnvelopeHeader)) {
             const std::uint64_t aligned_off =
@@ -428,7 +428,7 @@ void OocAccelCache::Impl::import_geometries_chunk_unlocked(
   luisa::vector<luisa::vector<std::byte>> dstorage_pack_slices;
   std::unordered_map<std::uint32_t, std::size_t> dstorage_slice_by_geom;
   if (options.dstorage_upload &&
-      effective_storage_mode == LuisaOocAccelStorageMode::disk &&
+      effective_storage_mode == OocAccelStorageMode::disk &&
       !pack_path.empty() && dstorage_runtime &&
       dstorage_runtime->can_upload_file()) {
     luisa::vector<platform::DStorageFileSliceRequest> slice_reqs;
@@ -496,7 +496,7 @@ void OocAccelCache::Impl::import_geometries_chunk_unlocked(
       continue;
     }
 
-    if (effective_storage_mode == LuisaOocAccelStorageMode::disk &&
+    if (effective_storage_mode == OocAccelStorageMode::disk &&
         entry.has_disk_archive && entry.in_pack_file &&
         (options.prefer_direct_storage || !caps.supports_direct_file_import)) {
       luisa::compute::AccelArchiveBatchImportItem item{};
@@ -517,7 +517,7 @@ void OocAccelCache::Impl::import_geometries_chunk_unlocked(
       continue;
     }
 
-    if (effective_storage_mode == LuisaOocAccelStorageMode::disk &&
+    if (effective_storage_mode == OocAccelStorageMode::disk &&
         entry.has_disk_archive && !entry.in_pack_file &&
         options.prefer_direct_storage && caps.supports_direct_file_import) {
       temp_file_paths.push_back(entry.disk_path.string());
@@ -545,7 +545,7 @@ void OocAccelCache::Impl::import_geometries_chunk_unlocked(
       continue;
     }
 
-    if (effective_storage_mode == LuisaOocAccelStorageMode::disk &&
+    if (effective_storage_mode == OocAccelStorageMode::disk &&
         entry.has_disk_archive) {
       luisa::vector<std::byte> slice_bytes;
       bool read_ok = false;
@@ -692,7 +692,7 @@ void OocAccelCache::Impl::import_geometry_unlocked(GeometryEntry &entry, Geometr
   import_opts.bypass_os_file_cache = options.bypass_os_file_cache;
 
   bool imported = false;
-  if (effective_storage_mode == LuisaOocAccelStorageMode::disk &&
+  if (effective_storage_mode == OocAccelStorageMode::disk &&
       entry.has_disk_archive && options.prefer_direct_storage &&
       caps.supports_direct_file_import) {
     const auto path_str = entry.disk_path.string();

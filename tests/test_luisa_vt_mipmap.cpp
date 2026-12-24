@@ -429,16 +429,16 @@ struct RenderOutcome {
 [[nodiscard]] RenderOutcome run_scene(
     Device &device,
     const SceneSnapshot &scene,
-    const LuisaVirtualTextureCacheOptions &vt_options,
-    LuisaTextureMipMode direct_mip_mode,
+    const VirtualTextureCacheOptions &vt_options,
+    TextureMipMode direct_mip_mode,
     std::uint32_t width,
     std::uint32_t height,
     std::uint32_t spp) {
-  LuisaPathTracerBackend renderer{
+  Engine renderer{
       Device{device.impl_shared()},
       {.next_event_estimation = true,
        .enable_fast_math = true,
-       .scheduler = LuisaPathScheduler::wavefront_staged,
+       .scheduler = PathScheduler::wavefront_staged,
        .wavefront_frame_capacity = 8192u,
        .virtual_texture_cache = vt_options,
        .direct_texture_mip_mode = direct_mip_mode}};
@@ -464,7 +464,7 @@ struct RenderOutcome {
 
   RenderOutcome out;
   const auto *native =
-      dynamic_cast<const LuisaCompiledScene *>(compilation.scene.get());
+      dynamic_cast<const DeviceScene *>(compilation.scene.get());
   if (native != nullptr && native->data()->virtual_texture_cache != nullptr) {
     out.has_vt = true;
     out.post_init_stats = native->data()->virtual_texture_cache->stats();
@@ -1006,13 +1006,13 @@ void test_native_exr_render(Device &device) {
       .field_of_view = 0.85f});
   scene.active_camera = CameraId{1u};
   scene.world_sampling = WorldSampling::none;
-  const LuisaVirtualTextureCacheOptions direct{.enabled = false};
-  const LuisaVirtualTextureCacheOptions vt{.enabled = true,
+  const VirtualTextureCacheOptions direct{.enabled = false};
+  const VirtualTextureCacheOptions vt{.enabled = true,
       .gpu_cache_budget_bytes = 16ull * 1024ull * 1024ull,
-      .physical_tile_size = 64u, .mip_mode = LuisaTextureMipMode::isotropic};
-  const auto fine = run_scene(device, scene, direct, LuisaTextureMipMode::mip0, 64u, 64u, 2u);
-  const auto full = run_scene(device, scene, direct, LuisaTextureMipMode::isotropic, 64u, 64u, 2u);
-  const auto paged = run_scene(device, scene, vt, LuisaTextureMipMode::isotropic, 64u, 64u, 2u);
+      .physical_tile_size = 64u, .mip_mode = TextureMipMode::isotropic};
+  const auto fine = run_scene(device, scene, direct, TextureMipMode::mip0, 64u, 64u, 2u);
+  const auto full = run_scene(device, scene, direct, TextureMipMode::isotropic, 64u, 64u, 2u);
+  const auto paged = run_scene(device, scene, vt, TextureMipMode::isotropic, 64u, 64u, 2u);
   const auto parity = compare_combined_pass(full.sink, paged.sink);
   const auto separation = compare_combined_pass(fine.sink, full.sink);
   require(paged.final_stats.native_exr_page_decodes > 0u,
@@ -1022,16 +1022,16 @@ void test_native_exr_render(Device &device) {
   require(separation.invalid_pixels == 0 && separation.rmse > 0.03,
           "authored EXR mips were silently generated from black mip zero");
   auto compressed = vt;
-  compressed.compression_mode = LuisaVirtualTextureCompressionMode::bc7;
+  compressed.compression_mode = VirtualTextureCompressionMode::bc7;
   compressed.native_adaptive_bc = true;
   compressed.native_page_limit_bytes = 0;
-  const auto bc = run_scene(device, scene, compressed, LuisaTextureMipMode::isotropic, 64u, 64u, 2u);
+  const auto bc = run_scene(device, scene, compressed, TextureMipMode::isotropic, 64u, 64u, 2u);
   const auto bc_diff = compare_combined_pass(paged.sink, bc.sink);
   require(bc_diff.invalid_pixels == 0 && bc_diff.rmse < 0.0001,
           "per-mip constant EXR samples changed under adaptive BC");
   const bool capable = psycles::platform::execution_policy(device).properties.batch_copy_cmd;
   require(bc.final_stats.active_compression_mode == (capable ?
-      LuisaVirtualTextureCompressionMode::bc7 : LuisaVirtualTextureCompressionMode::off),
+      VirtualTextureCompressionMode::bc7 : VirtualTextureCompressionMode::off),
       "unexpected compression capability fallback");
   if (!capable) return;
 
@@ -1043,7 +1043,7 @@ void test_native_exr_render(Device &device) {
   scene.materials.at(MaterialId{1u}).shader = make_mapped_image_emission_shader(
       ImageId{1u}, {}, {}, {0.5f, 0.5f, 1.f}, "Linear", "REPEAT");
   compressed.physical_tile_size = 128u;
-  const auto iso = LuisaTextureMipMode::isotropic;
+  const auto iso = TextureMipMode::isotropic;
   const auto wide = run_scene(device, scene, compressed, iso, 160u, 160u, 2u);
   const auto raw = run_scene(device, scene, vt, iso, 160u, 160u, 2u);
   const auto err = compare_combined_pass(raw.sink, wide.sink);
@@ -1110,28 +1110,28 @@ void test_nonsquare_and_npot_with_transforms(Device &device) {
     scene.active_camera = CameraId{1u};
     scene.world_sampling = WorldSampling::none;
 
-    LuisaVirtualTextureCacheOptions vt_off{.enabled = false};
-    LuisaVirtualTextureCacheOptions vt_m0{
+    VirtualTextureCacheOptions vt_off{.enabled = false};
+    VirtualTextureCacheOptions vt_m0{
         .enabled = true,
         .gpu_cache_budget_bytes = 64ull * 1024ull * 1024ull,
         .physical_tile_size = 64u,
         .enable_async_worker = true,
-        .mip_mode = LuisaTextureMipMode::mip0};
-    LuisaVirtualTextureCacheOptions vt_iso = vt_m0;
-    vt_iso.mip_mode = LuisaTextureMipMode::isotropic;
+        .mip_mode = TextureMipMode::mip0};
+    VirtualTextureCacheOptions vt_iso = vt_m0;
+    vt_iso.mip_mode = TextureMipMode::isotropic;
     if (sh.w == 257) {
       auto packed = vt_iso;
-      packed.compression_mode = LuisaVirtualTextureCompressionMode::bc7;
+      packed.compression_mode = VirtualTextureCompressionMode::bc7;
       packed.enable_async_worker = false;
       packed.pack_regular_images = true;
       const auto pack = std::filesystem::temp_directory_path() /
           ("psycles-vt-pack-" + std::to_string(
               std::chrono::steady_clock::now().time_since_epoch().count()) + ".bin");
       packed.native_page_file = pack.string();
-      const auto first = run_scene(device, scene, packed, LuisaTextureMipMode::isotropic, 64u, 64u, 2u);
+      const auto first = run_scene(device, scene, packed, TextureMipMode::isotropic, 64u, 64u, 2u);
       require(first.final_stats.regular_pack_writes && std::filesystem::exists(pack),
               "no regular texture pages were published");
-      const auto again = run_scene(device, scene, packed, LuisaTextureMipMode::isotropic, 64u, 64u, 2u);
+      const auto again = run_scene(device, scene, packed, TextureMipMode::isotropic, 64u, 64u, 2u);
       const auto diff = compare_combined_pass(first.sink, again.sink);
       require(again.final_stats.regular_pack_reads == again.final_stats.tiles_loaded &&
               again.final_stats.images_decoded == 0u && diff.invalid_pixels == 0 &&
@@ -1139,9 +1139,9 @@ void test_nonsquare_and_npot_with_transforms(Device &device) {
       std::cout << "[VT pack] reads=" << again.final_stats.regular_pack_reads
                 << " decoded=" << again.final_stats.images_decoded << " rmse=" << diff.rmse << '\n';
       auto changed = packed;
-      changed.compression_mode = LuisaVirtualTextureCompressionMode::off;
+      changed.compression_mode = VirtualTextureCompressionMode::off;
       if (psycles::platform::execution_policy(device).properties.batch_copy_cmd) {
-        const auto exact = run_scene(device, scene, changed, LuisaTextureMipMode::isotropic, 64u, 64u, 2u);
+        const auto exact = run_scene(device, scene, changed, TextureMipMode::isotropic, 64u, 64u, 2u);
         require(!exact.final_stats.regular_pack_reads && exact.final_stats.images_decoded,
                 "a BC demand pack affected an uncompressed render");
       }
@@ -1149,13 +1149,13 @@ void test_nonsquare_and_npot_with_transforms(Device &device) {
     }
 
     const auto dir_m0 = run_scene(
-        device, scene, vt_off, LuisaTextureMipMode::mip0, 128u, 128u, 8u);
+        device, scene, vt_off, TextureMipMode::mip0, 128u, 128u, 8u);
     const auto dir_iso = run_scene(
-        device, scene, vt_off, LuisaTextureMipMode::isotropic, 128u, 128u, 8u);
+        device, scene, vt_off, TextureMipMode::isotropic, 128u, 128u, 8u);
     const auto vt_m0_res = run_scene(
-        device, scene, vt_m0, LuisaTextureMipMode::mip0, 128u, 128u, 8u);
+        device, scene, vt_m0, TextureMipMode::mip0, 128u, 128u, 8u);
     const auto vt_iso_res = run_scene(
-        device, scene, vt_iso, LuisaTextureMipMode::isotropic, 128u, 128u, 8u);
+        device, scene, vt_iso, TextureMipMode::isotropic, 128u, 128u, 8u);
 
     const auto d_m0 = compare_combined_pass(dir_m0.sink, vt_m0_res.sink);
     const auto d_iso = compare_combined_pass(dir_iso.sink, vt_iso_res.sink);
@@ -1171,7 +1171,7 @@ void test_nonsquare_and_npot_with_transforms(Device &device) {
             "isotropic VT vs direct reference failed on " + sh.name);
     require(d_m0_vs_iso.rmse > 0.03,
             "expected distinct filtering between mip0 and isotropic on " + sh.name);
-    require(vt_iso_res.final_stats.active_mip_mode == LuisaTextureMipMode::isotropic,
+    require(vt_iso_res.final_stats.active_mip_mode == TextureMipMode::isotropic,
             "active_mip_mode mismatch");
     std::uint64_t coarse_unique = 0ull;
     for (std::size_t m = 1u; m < vt_iso_res.final_stats.unique_pages_per_mip.size(); ++m) {
@@ -1219,17 +1219,17 @@ void test_tile_boundaries_extensions_and_filters(Device &device) {
               .shader = make_mapped_image_emission_shader(
                   ImageId{1u}, {-0.35f, -0.25f, 0.0f}, {0.0f, 0.0f, 0.15f},
                   {2.8f, 2.4f, 1.0f}, interp, ext)});
-      LuisaVirtualTextureCacheOptions vt_off{.enabled = false};
-      LuisaVirtualTextureCacheOptions vt_iso{
+      VirtualTextureCacheOptions vt_off{.enabled = false};
+      VirtualTextureCacheOptions vt_iso{
           .enabled = true,
           .gpu_cache_budget_bytes = 64ull * 1024ull * 1024ull,
           .physical_tile_size = 64u,
           .enable_async_worker = true,
-          .mip_mode = LuisaTextureMipMode::isotropic};
+          .mip_mode = TextureMipMode::isotropic};
       const auto ref = run_scene(
-          device, s, vt_off, LuisaTextureMipMode::isotropic, 96u, 96u, 4u);
+          device, s, vt_off, TextureMipMode::isotropic, 96u, 96u, 4u);
       const auto vt = run_scene(
-          device, s, vt_iso, LuisaTextureMipMode::isotropic, 96u, 96u, 4u);
+          device, s, vt_iso, TextureMipMode::isotropic, 96u, 96u, 4u);
       const auto d = compare_combined_pass(ref.sink, vt.sink);
       std::cout << "  [" << ext << "/" << interp << "] rmse=" << d.rmse
                 << " max_abs=" << d.max_abs << '\n';
@@ -1272,34 +1272,34 @@ void test_tight_eviction_dual_mip_misses(Device &device) {
   scene.world_sampling = WorldSampling::none;
 
   const auto ref = run_scene(
-      device, scene, {.enabled = false}, LuisaTextureMipMode::isotropic,
+      device, scene, {.enabled = false}, TextureMipMode::isotropic,
       96u, 96u, 4u);
 
   const bool supports_bc_vt = psycles::platform::execution_policy(device).properties.batch_copy_cmd;
-  for (const auto comp : {LuisaVirtualTextureCompressionMode::off,
-                          LuisaVirtualTextureCompressionMode::auto_hq}) {
-    if (comp != LuisaVirtualTextureCompressionMode::off && !supports_bc_vt) {
+  for (const auto comp : {VirtualTextureCompressionMode::off,
+                          VirtualTextureCompressionMode::auto_hq}) {
+    if (comp != VirtualTextureCompressionMode::off && !supports_bc_vt) {
       continue;
     }
     for (const std::uint32_t slots : {1u, 2u}) {
       // physical_tile_size=128: RGBA8 tile=64 KiB -> 320 KiB = 5 slots;
       // BC7 tile=16 KiB -> 80 KiB = 5 slots (both >= 64 KiB minimum).
       const std::uint64_t budget =
-          (comp == LuisaVirtualTextureCompressionMode::off)
+          (comp == VirtualTextureCompressionMode::off)
               ? 320ull * 1024ull
               : 80ull * 1024ull;
-      LuisaVirtualTextureCacheOptions opts{
+      VirtualTextureCacheOptions opts{
           .enabled = true,
           .gpu_cache_budget_bytes = budget,
           .physical_tile_size = 128u,
           .enable_async_worker = true,
           .async_batch_slots = slots,
           .compression_mode = comp,
-          .mip_mode = LuisaTextureMipMode::isotropic};
+          .mip_mode = TextureMipMode::isotropic};
       const auto res = run_scene(
-          device, scene, opts, LuisaTextureMipMode::isotropic, 96u, 96u, 4u);
+          device, scene, opts, TextureMipMode::isotropic, 96u, 96u, 4u);
       const auto d = compare_combined_pass(ref.sink, res.sink);
-      std::cout << "  [comp=" << luisa_virtual_texture_compression_mode_name(comp)
+      std::cout << "  [comp=" << virtual_texture_compression_mode_name(comp)
                 << ", slots=" << slots << "] loaded=" << res.final_stats.tiles_loaded
                 << " evicted=" << res.final_stats.tiles_evicted
                 << " reloaded=" << res.final_stats.tiles_reloaded
@@ -1313,7 +1313,7 @@ void test_tight_eviction_dual_mip_misses(Device &device) {
       require(res.final_stats.fault_frames_total > 0u,
               "expected fault_frames_total > 0 under 5-slot pressure");
       const double max_rmse =
-          (comp == LuisaVirtualTextureCompressionMode::off) ? 0.005 : 0.05;
+          (comp == VirtualTextureCompressionMode::off) ? 0.005 : 0.05;
       require(d.rmse < max_rmse,
               "tight eviction dual-mip render deviated from direct reference");
     }
@@ -1352,28 +1352,28 @@ void test_preflight_isotropic_shared_lod_consistency(Device &device) {
   scene.world_sampling = WorldSampling::none;
 
   const auto ref = run_scene(
-      device, scene, {.enabled = false}, LuisaTextureMipMode::isotropic,
+      device, scene, {.enabled = false}, TextureMipMode::isotropic,
       96u, 96u, 4u);
 
-  LuisaVirtualTextureCacheOptions base_opts{
+  VirtualTextureCacheOptions base_opts{
       .enabled = true,
       .gpu_cache_budget_bytes = 64ull * 1024ull * 1024ull,
       .physical_tile_size = 64u,
       .enable_async_worker = true,
-      .mip_mode = LuisaTextureMipMode::isotropic};
-  LuisaVirtualTextureCacheOptions pf_s2 = base_opts;
+      .mip_mode = TextureMipMode::isotropic};
+  VirtualTextureCacheOptions pf_s2 = base_opts;
   pf_s2.enable_preflight = true;
   pf_s2.preflight_stride = 2u;
   pf_s2.preflight_bounces = 0u;
-  LuisaVirtualTextureCacheOptions pf_s1 = pf_s2;
+  VirtualTextureCacheOptions pf_s1 = pf_s2;
   pf_s1.preflight_stride = 1u;
 
   const auto no_pf = run_scene(
-      device, scene, base_opts, LuisaTextureMipMode::isotropic, 96u, 96u, 4u);
+      device, scene, base_opts, TextureMipMode::isotropic, 96u, 96u, 4u);
   const auto s2_res = run_scene(
-      device, scene, pf_s2, LuisaTextureMipMode::isotropic, 96u, 96u, 4u);
+      device, scene, pf_s2, TextureMipMode::isotropic, 96u, 96u, 4u);
   const auto s1_res = run_scene(
-      device, scene, pf_s1, LuisaTextureMipMode::isotropic, 96u, 96u, 4u);
+      device, scene, pf_s1, TextureMipMode::isotropic, 96u, 96u, 4u);
 
   const auto d_s1 = compare_combined_pass(ref.sink, s1_res.sink);
   const auto d_s2 = compare_combined_pass(ref.sink, s2_res.sink);

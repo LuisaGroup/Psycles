@@ -838,7 +838,7 @@ public:
 
   [[nodiscard]] bool tracks_receiver() const noexcept override { return true; }
 
-  [[nodiscard]] std::string_view fallback(const LuisaSceneData &scene) const noexcept override {
+  [[nodiscard]] std::string_view fallback(const SceneData &scene) const noexcept override {
     // Without explicit caster samples SMS reduces to the deterministic solver.
     if (!scene.caustics_caster_triangles || scene.caustics_caster_triangle_count == 0u ||
         !scene.caustics_caster_objects || scene.caustics_caster_object_count == 0u) {

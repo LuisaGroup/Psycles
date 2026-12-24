@@ -24,7 +24,7 @@ class MeshDisplacementSceneComponent {
 
 public:
     [[nodiscard]] MeshDisplacementSceneBuildResult build(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         Stream &stream,
         const scene::SceneSnapshot &snapshot,
         std::span<const CyclesInstanceIntersectionPlan> intersection_plans,

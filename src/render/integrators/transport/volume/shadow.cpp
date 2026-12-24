@@ -28,7 +28,7 @@ class VolumeShadowComponentImpl final
     : public VolumeShadowComponent {
 
   private:
-    std::shared_ptr<LuisaSceneData> _scene;
+    std::shared_ptr<SceneData> _scene;
     std::shared_ptr<const VolumeMajorantRuntime> _majorants;
     std::size_t _stack_size;
     std::uint32_t _max_volume_shadow_steps;
@@ -49,7 +49,7 @@ class VolumeShadowComponentImpl final
     }
 
     [[nodiscard]] static bool _may_have_heterogeneous_volume(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         const std::shared_ptr<const VolumeMajorantRuntime> &majorants) noexcept {
         if (!majorants || majorants->node_count == 0u ||
             majorants->root_count == 0u || majorants->range_count == 0u ||
@@ -393,7 +393,7 @@ class VolumeShadowComponentImpl final
 
 }// namespace
 
-UInt2 photon_medium_key(const LuisaSceneData &scene, const VolumeStack &stack) noexcept {
+UInt2 photon_medium_key(const SceneData &scene, const VolumeStack &stack) noexcept {
     // A gather must not merge across a nested medium merely because the
     // two points share an outer boundary. Local indices are dense and
     // independent of the eye/light order of entry. Bit 63 is the world.

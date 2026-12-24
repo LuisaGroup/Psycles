@@ -14,7 +14,7 @@ using WalkProgram = scheduler::SubpathProgram<
     luisa::uint, luisa::uint, luisa::uint, luisa::uint, luisa::uint, luisa::uint>;
 
 inline void compile_walks(WalkProgram &program, const PathKernelExecutorConfig &execution,
-                          const std::shared_ptr<LuisaSceneData> &scene,
+                          const std::shared_ptr<SceneData> &scene,
                           CameraProjection proj, const BidirLightMeta &light_meta) {
   program.compile(scene->device, [&](PathCoroutineCutPolicy cuts) {
     return [scene, proj, light_meta, cuts](

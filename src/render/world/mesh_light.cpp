@@ -132,7 +132,7 @@ namespace {
 }
 
 [[nodiscard]] Vec3f emission_estimate(
-    const LuisaSceneData &scene,
+    const SceneData &scene,
     scene::MaterialId material) {
     return cycles_svm_material_metadata(scene, material).emission_estimate;
 }
@@ -200,7 +200,7 @@ struct InstanceTriangle {
 
 MeshLightTreeScene MeshLightTreeSceneComponent::build(
     const scene::SceneSnapshot &snapshot,
-    const LuisaSceneData &scene,
+    const SceneData &scene,
     std::span<const GeometryUpload> geometry_uploads,
     std::span<const EmissiveTriangleGpu> triangles) const noexcept {
     MeshLightTreeScene result;

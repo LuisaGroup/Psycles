@@ -32,7 +32,7 @@ void vt_build_ptex_source_layout(
     std::uint32_t source_index,
     std::uint32_t ptex_source_index,
     std::string_view source_path,
-    LuisaTextureMipMode mip_mode,
+    TextureMipMode mip_mode,
     std::uint32_t physical_tile_size,
     std::uint32_t logical_tile_size,
     std::vector<VtPtexFaceGpu> &ptex_faces,

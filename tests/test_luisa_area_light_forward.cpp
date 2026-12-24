@@ -38,7 +38,7 @@ concept CarriesRadiance = requires(T value) {
 using EmissiveProposalFunction =
     EmissiveTriangleLightProposal (
         EmissiveTriangleComponent::*)(
-        const std::shared_ptr<LuisaSceneData> &,
+        const std::shared_ptr<SceneData> &,
         UInt,
         Float3,
         Float2,
@@ -54,7 +54,7 @@ using EmissiveConstantEvaluationFunction =
 using EnvironmentProposalFunction =
     EnvironmentLightProposal (
         EnvironmentLightComponent::*)(
-        const std::shared_ptr<LuisaSceneData> &,
+        const std::shared_ptr<SceneData> &,
         const BackgroundSamplingDistribution &,
         Float3,
         Float2,
@@ -676,15 +676,15 @@ constexpr std::string_view zero_emission_attribute{
 }
 
 class CapturingPathTraceSink final
-    : public psycles::render::LuisaPathTraceSink {
+    : public psycles::render::PathTraceSink {
 
   private:
-    std::optional<psycles::render::LuisaPathTrace>
+    std::optional<psycles::render::PathTrace>
         _trace;
 
   public:
     void write(
-        const psycles::render::LuisaPathTrace &trace)
+        const psycles::render::PathTrace &trace)
         override {
         _trace = trace;
     }
@@ -968,7 +968,7 @@ struct DirectLightTraceOracle {
 
 [[nodiscard]] bool render_fixture(
     psycles::render::
-        LuisaPathTracerBackend &renderer,
+        Engine &renderer,
     SceneSnapshot scene,
     const RenderSettings &settings,
     std::string_view label,
@@ -1174,11 +1174,11 @@ int main(int argc, char **argv) {
     auto device = context.create_device(backend);
     auto trace_sink =
         std::make_shared<CapturingPathTraceSink>();
-    psycles::render::LuisaPathTracerBackend renderer{
+    psycles::render::Engine renderer{
         std::move(device),
         {.next_event_estimation = true,
          .path_trace =
-             psycles::render::LuisaPathTraceRequest{
+             psycles::render::PathTraceRequest{
                  .pixel_x = 20u,
                  .pixel_y = 14u,
                  .sample = 0u,

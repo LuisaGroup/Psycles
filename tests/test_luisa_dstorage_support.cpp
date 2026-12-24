@@ -452,7 +452,7 @@ bool test_d1_download_ring_equivalence(
   }
 
   // Test 2: double-buffered DStorageDownloadRing over 2 disjoint halves of one
-  // staging buffer (exact pattern used in `LuisaRenderSession::write_passes`).
+  // staging buffer (exact pattern used in `DeviceSession::write_passes`).
   {
     auto staging = device.create_buffer<float>(kChunkFloats * 2u);
     psycles::platform::DStorageDownloadRing ring{rt, kChunkFloats * sizeof(float)};

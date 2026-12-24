@@ -13,7 +13,7 @@ struct RenderMemoryRequest {
   luisa::compute::Device &device;
   const scene::IntegratorConfig &integrator;
   std::uint32_t pixels;
-  LuisaPathScheduler scheduler{};
+  PathScheduler scheduler{};
   // Zero samples describes a progressive session with unknown batches.
   // The kernel limit includes direct illumination, after scene conversion.
   std::uint32_t samples{};

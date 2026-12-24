@@ -20,7 +20,7 @@ namespace abi = compiler::svm;
 namespace cc = shaders::closure;
 
 BidirSurfaceContext::BidirSurfaceContext(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     CameraProjection projection) noexcept
     : kg{scene,
@@ -42,7 +42,7 @@ BidirSurfaceContext::BidirSurfaceContext(
           *scene, PathCyclesSvmShaderDomain::surface_only)} {}
 
 Float3 bidir_triangle_world_pos(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     UInt inst_id,
     UInt prim_id,
     Float2 bary) noexcept {
@@ -85,7 +85,7 @@ Float3 bidir_triangle_world_pos(
 namespace {
 
 void eval_surface_svm_nodes(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &ctx,
     const shaders::TransformState &transforms,
     shaders::ShaderData &sd,
@@ -121,7 +121,7 @@ void eval_surface_svm_nodes(
 } // namespace
 
 void bidir_with_ray_hit_svm(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &ctx,
     const Var<RenderKernelParameters> &parameters,
     const Var<luisa::compute::Ray> &ray,
@@ -155,7 +155,7 @@ void bidir_with_ray_hit_svm(
 }
 
 void bidir_with_surface_svm_at(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &ctx,
     const Var<RenderKernelParameters> &parameters,
     Float3 world_p,
@@ -177,7 +177,7 @@ void bidir_with_surface_svm_at(
 }
 
 void bidir_with_surface_svm(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &ctx,
     const Var<RenderKernelParameters> &parameters,
     UInt inst_id,

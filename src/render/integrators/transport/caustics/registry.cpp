@@ -23,7 +23,7 @@ CausticsSolverRegistry &CausticsSolverRegistry::instance() noexcept {
 // Resolve before recording so receiver tracking, queue admission and
 // evaluation all use the same factory, including scene-specific fallbacks.
 std::shared_ptr<const CausticsSolverPlugin>
-CausticsSolverRegistry::resolve(std::string_view name, const LuisaSceneData &scene) const {
+CausticsSolverRegistry::resolve(std::string_view name, const SceneData &scene) const {
   if (name.empty() || !scene.scene_has_mnee_caustics()) return {};
   auto plugin = find(name);
   LUISA_ASSERT(plugin != nullptr, "Unknown manifold solver '{}'.", name);

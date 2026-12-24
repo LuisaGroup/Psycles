@@ -1001,7 +1001,7 @@ void VirtualTextureCache::Impl::plan_pool_misses_host(
         out_plan.victim_slots[k] = used_slots++;
       }
     } else {
-      const bool protect_sources = !is_aux && luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode);
+      const bool protect_sources = !is_aux && texture_mip_mode_uses_mipmaps(_options.mip_mode);
       victims.choose(out_plan.victim_slots, max_load, cap, next_wf, is_aux,
                      [&](std::uint32_t slot) {
                        if (!protect_sources) { return false; }
@@ -1529,7 +1529,7 @@ void VirtualTextureCache::Impl::service_misses_impl(
           (wavefront_cmd != nullptr) && is_final_pool &&
           (chunk_end == total_load);
       const bool use_direct_copy_queue =
-          (_copy_queue_mode == LuisaVirtualTextureCopyQueueMode::direct) &&
+          (_copy_queue_mode == VirtualTextureCopyQueueMode::direct) &&
           !packed.used_device_staging && (packed.cpu_upload_count > 0u);
       const bool fuse_last_chunk =
           !use_direct_copy_queue && !isolate_pub && would_fuse_final;

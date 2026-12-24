@@ -4,7 +4,7 @@
 
 namespace psycles::render::detail {
 
-void initialize_caustics_shader_masks(LuisaSceneData &data);
+void initialize_caustics_shader_masks(SceneData &data);
 
 void accumulate_caustics_caster_instance(
     SceneUploadBuildState &state,

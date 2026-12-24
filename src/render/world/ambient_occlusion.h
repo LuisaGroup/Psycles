@@ -36,16 +36,16 @@ public:
         const std::set<scene::MaterialId> &surface_materials) const;
 
     void initialize(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         bool dynamic_tlas = false) const;
 
     void upload_distance(
         Stream &stream,
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         float distance) const;
 
     void append_triangle_instance(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         std::uint32_t primary_instance,
         std::uint32_t geometry_index,
         const Mat4f &transform) const;

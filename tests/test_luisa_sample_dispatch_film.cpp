@@ -241,24 +241,24 @@ constexpr std::array pass_kinds{PassKind::combined,
   return settings;
 }
 
-class TraceSink final : public psycles::render::LuisaPathTraceSink {
+class TraceSink final : public psycles::render::PathTraceSink {
 
 public:
-  std::optional<psycles::render::LuisaPathTrace> trace;
+  std::optional<psycles::render::PathTrace> trace;
 
-  void write(const psycles::render::LuisaPathTrace &value) override {
+  void write(const psycles::render::PathTrace &value) override {
     trace = value;
   }
 };
 
 class ClosureHistogramSink final
-    : public psycles::render::LuisaSurfaceClosureCountHistogramSink {
+    : public psycles::render::SurfaceClosureCountHistogramSink {
 
 public:
-  std::optional<psycles::render::LuisaSurfaceClosureCountHistogram>
+  std::optional<psycles::render::SurfaceClosureCountHistogram>
       histogram;
 
-  void write(const psycles::render::LuisaSurfaceClosureCountHistogram
+  void write(const psycles::render::SurfaceClosureCountHistogram
                  &value) override {
     histogram = value;
   }
@@ -267,19 +267,19 @@ public:
 
 struct RenderResult {
   psycles::io::MemoryOutputSink output;
-  std::optional<psycles::render::LuisaPathTrace> trace;
-  std::optional<psycles::render::LuisaSurfaceClosureCountHistogram>
+  std::optional<psycles::render::PathTrace> trace;
+  std::optional<psycles::render::SurfaceClosureCountHistogram>
       closure_histogram;
 };
 
 [[nodiscard]] std::optional<RenderResult>
 render(luisa::compute::Context &context, std::string_view backend,
-       psycles::render::LuisaPathScheduler scheduler,
+       psycles::render::PathScheduler scheduler,
        std::uint32_t samples_per_dispatch, bool split_request,
        bool staged_surface_sorting = true, bool path_trace_enabled = true,
        bool staged_direct_light_queue = false,
        std::uint32_t wavefront_tail_megakernel_threshold =
-           psycles::render::luisa_wavefront_auto_tail_threshold,
+           psycles::render::wavefront_auto_tail_threshold,
        std::uint32_t wavefront_counter_readback_batch_size = 4u,
        std::uint32_t wavefront_counter_readback_pipeline_depth = 2u,
        std::uint32_t wavefront_frame_capacity = 128u,
@@ -293,21 +293,21 @@ render(luisa::compute::Context &context, std::string_view backend,
                                     : std::shared_ptr<ClosureHistogramSink>{};
   const auto trace_request =
       trace_sink
-          ? std::optional{psycles::render::LuisaPathTraceRequest{
+          ? std::optional{psycles::render::PathTraceRequest{
                 .pixel_x = 1u,
                 .pixel_y = 1u,
                 .sample = traced_sample,
                 .sink = trace_sink}}
-          : std::optional<psycles::render::LuisaPathTraceRequest>{};
+          : std::optional<psycles::render::PathTraceRequest>{};
   std::optional<
-      psycles::render::LuisaSurfaceClosureCountHistogramRequest>
+      psycles::render::SurfaceClosureCountHistogramRequest>
       closure_histogram_request;
   if (closure_histogram_sink) {
     closure_histogram_request =
-        psycles::render::LuisaSurfaceClosureCountHistogramRequest{
+        psycles::render::SurfaceClosureCountHistogramRequest{
             .sink = closure_histogram_sink};
   }
-  psycles::render::LuisaPathTracerBackend renderer{
+  psycles::render::Engine renderer{
       std::move(device),
       {.next_event_estimation = true,
        .scheduler = scheduler,
@@ -315,7 +315,7 @@ render(luisa::compute::Context &context, std::string_view backend,
        .wavefront_graph_worker_count = 5u,
        .wavefront_graph_selective_scheduling =
            scheduler ==
-           psycles::render::LuisaPathScheduler::wavefront_graph,
+           psycles::render::PathScheduler::wavefront_graph,
        .wavefront_counter_readback_batch_size =
            wavefront_counter_readback_batch_size,
        .wavefront_counter_readback_pipeline_depth =
@@ -487,7 +487,7 @@ render(luisa::compute::Context &context, std::string_view backend,
 // highlights back into the bounded sum, reset moments, or change other AOVs.
 [[nodiscard]] bool test_progressive_response(luisa::compute::Context &context,
                                              std::string_view backend) {
-  psycles::render::LuisaPathTracerBackend renderer{
+  psycles::render::Engine renderer{
       context.create_device(backend), {.next_event_estimation = true}};
   auto settings = make_settings();
   settings.sample_limit = FilmSampleLimit{.max_component = .025f};
@@ -848,19 +848,19 @@ void init_film_buffers(Device &device, Stream &stream,
 
 [[nodiscard]] bool run_path_render_bench(
     Context &context, std::string_view backend,
-    psycles::render::LuisaPathScheduler scheduler,
+    psycles::render::PathScheduler scheduler,
     std::string_view name, std::uint32_t width, std::uint32_t height,
     const psycles_bench::BenchOptions &bench_opt,
     std::vector<psycles_bench::BenchCaseResult> &results) {
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
-  psycles::render::LuisaPathTracerOptions options{
+  psycles::render::EngineConfig options{
       .next_event_estimation = true,
       .scheduler = scheduler,
       .wavefront_frame_capacity = 1u << 20u};
   psycles::render::apply_psycles_env_overrides(options);
   auto device_copy = luisa::compute::Device{device};
-  psycles::render::LuisaPathTracerBackend renderer{std::move(device), options};
+  psycles::render::Engine renderer{std::move(device), options};
   auto compilation = renderer.compile_scene(make_scene());
   if (!compilation.ok()) {
     for (const auto &diag : compilation.diagnostics) { std::cerr << diag.message << '\n'; }
@@ -925,7 +925,7 @@ void init_film_buffers(Device &device, Stream &stream,
   result.shape = std::to_string(width) + "x" + std::to_string(height) + "x" +
                  std::to_string(kBenchSpp);
   const bool per_sample =
-      scheduler == psycles::render::LuisaPathScheduler::megakernel_per_sample;
+      scheduler == psycles::render::PathScheduler::megakernel_per_sample;
   result.block_size = per_sample ? 64u : options.wavefront_execution_block_size;
   result.dispatch_size = per_sample
                              ? luisa::uint3{(width + 7u) / 8u, (height + 7u) / 8u, kBenchSpp}
@@ -1106,12 +1106,12 @@ void init_film_buffers(Device &device, Stream &stream,
   bool path_ok = true;
   if (selected("path_megakernel_per_sample")) {
     path_ok = run_path_render_bench(
-                  context, backend, psycles::render::LuisaPathScheduler::megakernel_per_sample,
+                  context, backend, psycles::render::PathScheduler::megakernel_per_sample,
                   "path_megakernel_per_sample", path_w, path_h, bench_opt, results) && path_ok;
   }
   if (selected("path_wavefront_staged")) {
     path_ok = run_path_render_bench(
-                  context, backend, psycles::render::LuisaPathScheduler::wavefront_staged,
+                  context, backend, psycles::render::PathScheduler::wavefront_staged,
                   "path_wavefront_staged", path_w, path_h, bench_opt, results) && path_ok;
   }
   return finish(path_ok);
@@ -1142,24 +1142,24 @@ int main(int argc, char **argv) {
     return EXIT_FAILURE;
   }
   const auto reference = render(
-      context, backend, psycles::render::LuisaPathScheduler::megakernel,
+      context, backend, psycles::render::PathScheduler::megakernel,
       sample_count, false);
   // The serial film path is the deterministic diagnostic oracle. Splitting
   // the same ordered sample range across host dispatches must remain
   // bit-exact for every pass; this catches accidental changes to exact-hash
   // validation without imposing bit identity on floating-point atomics.
   const auto deterministic = render(
-      context, backend, psycles::render::LuisaPathScheduler::megakernel,
+      context, backend, psycles::render::PathScheduler::megakernel,
       sample_count, true);
   const auto single_plane =
       render(context, backend,
-             psycles::render::LuisaPathScheduler::megakernel_per_sample,
+             psycles::render::PathScheduler::megakernel_per_sample,
              1u, false);
   const auto per_sample =
       render(context, backend,
-             psycles::render::LuisaPathScheduler::megakernel_per_sample,
+             psycles::render::PathScheduler::megakernel_per_sample,
              sample_count, false, true, true, false,
-             psycles::render::luisa_wavefront_auto_tail_threshold, 4u,
+             psycles::render::wavefront_auto_tail_threshold, 4u,
              2u, 128u, true);
   // Same atomic per-(pixel,sample) film topology as the deferred shadow
   // coroutine below, but without coroutine cuts. This isolates the semantic
@@ -1167,50 +1167,50 @@ int main(int argc, char **argv) {
   // machine from host chunking and serial-vs-atomic accumulation order.
   const auto per_sample_no_trace =
       render(context, backend,
-             psycles::render::LuisaPathScheduler::megakernel_per_sample,
+             psycles::render::PathScheduler::megakernel_per_sample,
              sample_count, false, true, false);
   const auto chunked =
       render(context, backend,
-             psycles::render::LuisaPathScheduler::megakernel_per_sample,
+             psycles::render::PathScheduler::megakernel_per_sample,
              sample_count, true, true, true, false,
-             psycles::render::luisa_wavefront_auto_tail_threshold, 4u,
+             psycles::render::wavefront_auto_tail_threshold, 4u,
              2u, 128u, true);
   const auto wavefront = render(
-      context, backend, psycles::render::LuisaPathScheduler::wavefront,
+      context, backend, psycles::render::PathScheduler::wavefront,
       sample_count, false);
   const auto graph_wavefront =
       render(context, backend,
-             psycles::render::LuisaPathScheduler::wavefront_graph,
+             psycles::render::PathScheduler::wavefront_graph,
              sample_count, false, true, true, false, 0u);
   // Exercise the CoroGraph-derived state-machine tail on the same graph and
   // all-pass film contract. The threshold exceeds this fixture's 48 logical
   // invocations, so any residual work after admission is eligible.
   const auto graph_wavefront_tail =
       render(context, backend,
-             psycles::render::LuisaPathScheduler::wavefront_graph,
+             psycles::render::PathScheduler::wavefront_graph,
              sample_count, false, true, true, false, 128u, 1u, 1u);
   const auto staged_wavefront =
       render(context, backend,
-             psycles::render::LuisaPathScheduler::wavefront_staged,
+             psycles::render::PathScheduler::wavefront_staged,
              sample_count, false);
   const auto staged_wavefront_unsorted =
       render(context, backend,
-             psycles::render::LuisaPathScheduler::wavefront_staged,
+             psycles::render::PathScheduler::wavefront_staged,
              sample_count, false, false);
   // Same staged per-(pixel,sample) topology, with only the host/JIT
   // direct-light execution policy changed. No diagnostic trace is requested
   // because it intentionally keeps shadow evaluation inline and ordered.
   const auto staged_direct_inline =
       render(context, backend,
-             psycles::render::LuisaPathScheduler::wavefront_staged,
+             psycles::render::PathScheduler::wavefront_staged,
              sample_count, false, true, false, false);
   const auto staged_direct_queued =
       render(context, backend,
-             psycles::render::LuisaPathScheduler::wavefront_staged,
+             psycles::render::PathScheduler::wavefront_staged,
              sample_count, false, true, false, true);
   const auto staged_direct_queued_chunked =
       render(context, backend,
-             psycles::render::LuisaPathScheduler::wavefront_staged, 3u,
+             psycles::render::PathScheduler::wavefront_staged, 3u,
              true, true, false, true);
   // A capacity below the six simultaneously resident pixel frames forces
   // refill and direct-light queue back-pressure across the 48 logical
@@ -1218,15 +1218,15 @@ int main(int argc, char **argv) {
   // while the shader structure remains capacity-independent.
   const auto staged_direct_queued_small_capacity =
       render(context, backend,
-             psycles::render::LuisaPathScheduler::wavefront_staged,
+             psycles::render::PathScheduler::wavefront_staged,
              sample_count, false, true, false, true, 4096u, 4u, 2u, 3u);
   const auto persistent = render(
-      context, backend, psycles::render::LuisaPathScheduler::persistent,
+      context, backend, psycles::render::PathScheduler::persistent,
       sample_count, false);
   const auto zero_nee = render(
-      context, backend, psycles::render::LuisaPathScheduler::megakernel,
+      context, backend, psycles::render::PathScheduler::megakernel,
       1u, false, true, true, false,
-      psycles::render::luisa_wavefront_auto_tail_threshold, 4u, 2u,
+      psycles::render::wavefront_auto_tail_threshold, 4u, 2u,
       128u, false, true);
   if (!reference || !deterministic || !single_plane || !per_sample ||
       !per_sample_no_trace || !chunked || !wavefront || !graph_wavefront ||

@@ -13,12 +13,12 @@ using WalkProgram = scheduler::SubpathProgram<
     luisa::uint, luisa::uint, luisa::uint, luisa::uint, luisa::uint>;
 
 inline void compile_walk(WalkProgram &program, PathKernelExecutorConfig execution,
-                         const std::shared_ptr<LuisaSceneData> &scene,
+                         const std::shared_ptr<SceneData> &scene,
                          CameraProjection proj, const BidirLightMeta &lights,
                          const scene::IntegratorConfig &config) {
   if (scheduler::select_subpath_mode(scene->device, execution.scheduler) ==
       scheduler::SubpathMode::scalar) {
-    execution.scheduler = LuisaPathScheduler::megakernel;
+    execution.scheduler = PathScheduler::megakernel;
   }
   const float probability = std::clamp(config.mlt_large_step_prob, 0.0f, 1.0f);
   const float sigma = std::max(config.mlt_sigma, 1.0e-5f);

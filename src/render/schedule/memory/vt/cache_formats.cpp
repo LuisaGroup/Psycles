@@ -397,7 +397,7 @@ float vt_half_bits_to_float(std::uint16_t h) noexcept {
 }
 
 VtTileFormat vt_select_tile_format(
-    LuisaVirtualTextureCompressionMode mode,
+    VirtualTextureCompressionMode mode,
     const io::ProbedImageInfo &probed,
     scene::ImageAlphaType alpha_type,
     scene::ImageColorSpace color_space,
@@ -406,7 +406,7 @@ VtTileFormat vt_select_tile_format(
   const bool is_float =
       (probed.storage == io::DecodedImageStorage::float32);
   if (!supports_batch_copy ||
-      mode == LuisaVirtualTextureCompressionMode::off) {
+      mode == VirtualTextureCompressionMode::off) {
     return is_float ? VtTileFormat::float4 : VtTileFormat::rgba8;
   }
   // BYTE4 and BC7 have sRGB sampling views. BC1/3 and scalar BC4/5
@@ -416,21 +416,21 @@ VtTileFormat vt_select_tile_format(
     return VtTileFormat::bc7;
   }
   switch (mode) {
-    case LuisaVirtualTextureCompressionMode::off:
+    case VirtualTextureCompressionMode::off:
       return is_float ? VtTileFormat::float4 : VtTileFormat::rgba8;
-    case LuisaVirtualTextureCompressionMode::bc7:
+    case VirtualTextureCompressionMode::bc7:
       return is_float ? VtTileFormat::float4 : VtTileFormat::bc7;
-    case LuisaVirtualTextureCompressionMode::bc3:
+    case VirtualTextureCompressionMode::bc3:
       return is_float ? VtTileFormat::float4 : VtTileFormat::bc3;
-    case LuisaVirtualTextureCompressionMode::bc1:
+    case VirtualTextureCompressionMode::bc1:
       return is_float ? VtTileFormat::float4 : VtTileFormat::bc1;
-    case LuisaVirtualTextureCompressionMode::auto_hq:
-    case LuisaVirtualTextureCompressionMode::auto_compact:
+    case VirtualTextureCompressionMode::auto_hq:
+    case VirtualTextureCompressionMode::auto_compact:
       break;
   }
 
   const bool compact =
-      (mode == LuisaVirtualTextureCompressionMode::auto_compact);
+      (mode == VirtualTextureCompressionMode::auto_compact);
   const bool is_clip = (extension == 1u);
   const bool eff_alpha =
       is_clip ||

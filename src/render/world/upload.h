@@ -76,10 +76,10 @@ struct SceneTableUploadResult {
 };
 
 // Reserve the final mapped table before building temporary instance records.
-[[nodiscard]] bool map_shading_instances(LuisaSceneData &scene, std::size_t count);
+[[nodiscard]] bool map_shading_instances(SceneData &scene, std::size_t count);
 
 // The initial upload and transform deltas must use the same transfer path.
-void write_shading_instances(LuisaSceneData &scene, Stream &stream,
+void write_shading_instances(SceneData &scene, Stream &stream,
                              std::span<const InstanceGpu> records, bool mapped);
 
 struct SceneLightTableUpdateInput {
@@ -128,7 +128,7 @@ build_intersectable_lights_and_guide(
     std::span<const LightDistributionGpu> light_distribution);
 
 [[nodiscard]] bool update_scene_lights_in_place(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     Stream &stream,
     SceneLightTableUpdateInput input);
 
@@ -138,7 +138,7 @@ class SceneTableUploadComponent {
 
   public:
     [[nodiscard]] SceneTableUploadResult upload(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         Stream &stream,
         SceneTableUploadInput input) const;
 };

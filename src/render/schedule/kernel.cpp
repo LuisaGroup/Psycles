@@ -51,7 +51,7 @@ namespace {
 
 [[nodiscard]] bool render_shader_driver_optimization_enabled(
     const luisa::compute::Device &device,
-    LuisaPathScheduler scheduler,
+    PathScheduler scheduler,
     const RenderTuningConfig &tuning) noexcept {
     if (!platform::execution_policy(device).properties.driver_pipeline_optimization) {
         return true;
@@ -63,14 +63,14 @@ namespace {
     // whose full driver optimization can consume unbounded host memory on a cold
     // compile. Wavefront schedulers decompose shading into bounded per-stage
     // kernels and benefit directly from full driver optimization.
-    return scheduler == LuisaPathScheduler::wavefront ||
-           scheduler == LuisaPathScheduler::wavefront_staged ||
-           scheduler == LuisaPathScheduler::wavefront_graph;
+    return scheduler == PathScheduler::wavefront ||
+           scheduler == PathScheduler::wavefront_staged ||
+           scheduler == PathScheduler::wavefront_graph;
 }
 
 }// namespace
 
-void LuisaRenderSession::clear_film_buffers(std::size_t count) {
+void DeviceSession::clear_film_buffers(std::size_t count) {
     const auto diagnostic_layout = path_diagnostic_buffer_layout(_options);
     if (_off_camera_partition_witness) {
         static constexpr luisa::uint zero = 0u;
@@ -121,7 +121,7 @@ void LuisaRenderSession::clear_film_buffers(std::size_t count) {
     _stream << synchronize();
 }
 
-void LuisaRenderSession::prepare_camera_sample_table(const RenderSettings &settings) {
+void DeviceSession::prepare_camera_sample_table(const RenderSettings &settings) {
     const auto lens = _camera.model.effective_kind() == scene::CameraModelKind::compound_lens
                           ? _camera.model.compound_lens : nullptr;
     const bool rebuild_filter =
@@ -149,13 +149,13 @@ void LuisaRenderSession::prepare_camera_sample_table(const RenderSettings &setti
     }
 }
 
-void LuisaRenderSession::prepare_film_buffers(
+void DeviceSession::prepare_film_buffers(
     std::size_t count,
     const RenderSettings &settings,
     bool clear_now) {
     const auto diagnostic_layout = path_diagnostic_buffer_layout(_options);
     const bool optional_staged = optional_light_passes() &&
-        _options.scheduler == LuisaPathScheduler::wavefront_staged;
+        _options.scheduler == PathScheduler::wavefront_staged;
     const auto &volumes = _scene->volume_metadata;
     const auto film = plan_film_storage(
         count, settings.passes, optional_staged,
@@ -284,7 +284,7 @@ void LuisaRenderSession::prepare_film_buffers(
 }
 
 SessionKernelSignature
-LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
+DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
     auto scene = _scene;
     const auto render_window = _window;
     const auto count = std::max<std::size_t>(pixel_count(), 1u);
@@ -494,7 +494,7 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         _kernel_parameters.nee_ris_max_candidates;
 
     const auto diagnostics = diagnostic_pass_storage(
-        optional_light_passes() && _options.scheduler == LuisaPathScheduler::wavefront_staged,
+        optional_light_passes() && _options.scheduler == PathScheduler::wavefront_staged,
         settings.passes);
     const auto &spectrum_cfg = integrator.spectrum;
     const bool xyz3_force_collapse =
@@ -546,7 +546,7 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         .valid = true};
 }
 
-void LuisaRenderSession::initialize_executor(
+void DeviceSession::initialize_executor(
     const SessionKernelSignature &signature,
     std::size_t count,
     bool clear_film_on_build,
@@ -593,8 +593,8 @@ void LuisaRenderSession::initialize_executor(
         _scene, _scene->volume_metadata.stack_size != 0u);
     auto surface_callables = make_surface_callables(_scene);
     const bool needs_initial_shadow_trace =
-        _options.scheduler == LuisaPathScheduler::megakernel ||
-        _options.scheduler == LuisaPathScheduler::megakernel_per_sample;
+        _options.scheduler == PathScheduler::megakernel ||
+        _options.scheduler == PathScheduler::megakernel_per_sample;
     using NullFnBuilder =
         luisa::shared_ptr<const luisa::compute::detail::FunctionBuilder>;
     auto shadow_trace_callables =
@@ -724,8 +724,8 @@ void LuisaRenderSession::initialize_executor(
 
     PreflightOverlapHandle preflight_handle;
     const bool vt_sched =
-        (_options.scheduler == LuisaPathScheduler::wavefront ||
-         _options.scheduler == LuisaPathScheduler::wavefront_staged);
+        (_options.scheduler == PathScheduler::wavefront ||
+         _options.scheduler == PathScheduler::wavefront_staged);
     const bool run_preflight =
         !skip_vt_preflight &&
         vt_sched && _options.virtual_texture_cache.enable_preflight &&
@@ -812,7 +812,7 @@ void LuisaRenderSession::initialize_executor(
     }
 }
 
-void LuisaRenderSession::refresh_environment_and_volume_runtime() {
+void DeviceSession::refresh_environment_and_volume_runtime() {
     _background_sampling = build_background_sampling_distribution(
         _scene, _stream, _kernel_parameters);
     if (_scene && _scene->volume_majorant_plan) {
@@ -826,7 +826,7 @@ void LuisaRenderSession::refresh_environment_and_volume_runtime() {
     }
 }
 
-void LuisaRenderSession::initialize(const RenderSettings &settings,
+void DeviceSession::initialize(const RenderSettings &settings,
                                     const CameraDesc *camera_override) {
     const bool tl_active =
         _scene && _scene->device &&
@@ -853,7 +853,7 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
     }
     prepare_film_buffers(count, settings, /*clear_now=*/false);
     LUISA_ASSERT(_scene && _scene->spectrum_cache,
-                 "LuisaSceneData requires SpectrumCache.");
+                 "SceneData requires SpectrumCache.");
     if (!_spectrum || _spectrum->config() != signature.spectrum) {
         _spectrum = _scene->spectrum_cache->get_or_create(
             signature.spectrum, &_stream);
@@ -1077,7 +1077,7 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
     }
 }
 
-bool LuisaRenderSession::update_camera(
+bool DeviceSession::update_camera(
     const CameraDesc &camera,
     const RenderSettings &settings) {
     if (!valid_transport_settings(*_scene, settings)) { return false; }

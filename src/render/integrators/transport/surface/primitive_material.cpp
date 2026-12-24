@@ -12,7 +12,7 @@ class BindlessPrimitiveMaterialComponent final
 
 public:
   UInt triangle_material_slot(
-      const std::shared_ptr<LuisaSceneData> &scene,
+      const std::shared_ptr<SceneData> &scene,
       const Var<GeometryGpu> &geometry,
       Expr<std::uint32_t> primitive_id) const noexcept override {
     return scene->heap
@@ -21,7 +21,7 @@ public:
   }
 
   UInt curve_material_slot(
-      const std::shared_ptr<LuisaSceneData> &scene,
+      const std::shared_ptr<SceneData> &scene,
       const Var<GeometryGpu> &geometry,
       const Var<CurveSegmentGpu> &segment) const noexcept override {
     return scene->heap
@@ -30,7 +30,7 @@ public:
   }
 
   Var<MaterialBindingGpu> resolve_binding(
-      const std::shared_ptr<LuisaSceneData> &scene,
+      const std::shared_ptr<SceneData> &scene,
       const Var<InstanceGpu> &instance,
       const Var<GeometryGpu> &geometry,
       Expr<std::uint32_t> material_slot) const noexcept override {
@@ -54,7 +54,7 @@ public:
                       shaders::identity::invalid_index);
   }
 
-  PrimitiveMaterialContext emit(const std::shared_ptr<LuisaSceneData> &scene,
+  PrimitiveMaterialContext emit(const std::shared_ptr<SceneData> &scene,
                                 Expr<std::uint32_t> instance_id,
                                 const Var<InstanceGpu> &instance,
                                 const Var<GeometryGpu> &geometry,

@@ -132,7 +132,7 @@ bool run(const char *program, const char *backend_name) {
   auto device = context.create_device(backend_name);
   auto stream = device.create_stream();
   auto output = device.create_buffer<luisa::float4>(5u);
-  auto scene = std::make_shared<LuisaSceneData>();
+  auto scene = std::make_shared<SceneData>();
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
   scene->shader_runtime->geometry = std::make_unique<CyclesSvmGeometryRuntime>();
   scene->shader_runtime->objects = std::make_unique<CyclesSvmObjectRuntime>();

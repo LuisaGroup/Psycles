@@ -237,7 +237,7 @@ bool check_joint_surface_queue(Device &device, Stream &stream, const Oracle &ora
 bool check_multi_bucket_surface_routing(Device &device, Stream &stream) {
   using namespace luisa::compute::coro;
   constexpr unsigned shader_count = 78u;
-  auto scene = std::make_shared<LuisaSceneData>();
+  auto scene = std::make_shared<SceneData>();
   scene->device = device;
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
   auto &comp = scene->shader_runtime->compilation;
@@ -473,7 +473,7 @@ bool check_single_block_small_batch_sort(Device &device, Stream &stream) {
 }
 
 bool check_heavy_tail_barbershop_bucketing(Device &device) {
-  auto scene = std::make_shared<LuisaSceneData>();
+  auto scene = std::make_shared<SceneData>();
   scene->device = device;
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
   auto &comp = scene->shader_runtime->compilation;
@@ -941,7 +941,7 @@ int main(int argc, char **argv) {
   Context context{argv[0]};
   auto device = context.create_device(argc > 1 ? argv[1] : "fallback");
   auto stream = device.create_stream();
-  auto scene = std::make_shared<LuisaSceneData>();
+  auto scene = std::make_shared<SceneData>();
 
   // Two materials share a topology tag, but not Cycles shader identity.
   // The second instance uses a geometry image with material overrides baked

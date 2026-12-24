@@ -125,7 +125,7 @@ struct DirectLightTaskEvaluator {
   std::shared_ptr<const SpectrumInstance> spectrum;
   std::shared_ptr<const OocInstancePartitionCache> ooc_part_cache;
   bool defer_mis{};
-  std::shared_ptr<const LuisaSceneData> photon_scene;
+  std::shared_ptr<const SceneData> photon_scene;
   bool volume_guiding{};
   NeeRisTileTableBinding nee_ris_table{};
 

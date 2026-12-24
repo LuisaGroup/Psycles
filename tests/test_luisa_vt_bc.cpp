@@ -366,8 +366,8 @@ void write_bc7_mode7_probe_block(
 void test_bc_encoder_decoder_quality() {
   std::cout << "[VT BC Test 1] CPU BC1/BC3/BC7 encoder + decoder quality...\n";
   constexpr std::uint32_t P = 64u;
-  std::vector<std::uint8_t> zero_buf(vt_byte4_tile_bytes(P, LuisaVirtualTextureCompressionMode::bc7), 0u);
-  vt_fill_zero_byte4_tile(P, LuisaVirtualTextureCompressionMode::bc7, zero_buf);
+  std::vector<std::uint8_t> zero_buf(vt_byte4_tile_bytes(P, VirtualTextureCompressionMode::bc7), 0u);
+  vt_fill_zero_byte4_tile(P, VirtualTextureCompressionMode::bc7, zero_buf);
   for (std::size_t b = 0u; b < zero_buf.size(); b += 16u) {
     require(zero_buf[b] == 0x40u, "BC7 zero tile byte 0 must be valid Mode 6 (0x40)");
     std::uint8_t dec[64]{};
@@ -378,9 +378,9 @@ void test_bc_encoder_decoder_quality() {
   }
 
   const auto rgba = make_synthetic_tile_rgba(P);
-  const std::size_t bc7_bytes = vt_byte4_tile_bytes(P, LuisaVirtualTextureCompressionMode::bc7);
-  const std::size_t bc3_bytes = vt_byte4_tile_bytes(P, LuisaVirtualTextureCompressionMode::bc3);
-  const std::size_t bc1_bytes = vt_byte4_tile_bytes(P, LuisaVirtualTextureCompressionMode::bc1);
+  const std::size_t bc7_bytes = vt_byte4_tile_bytes(P, VirtualTextureCompressionMode::bc7);
+  const std::size_t bc3_bytes = vt_byte4_tile_bytes(P, VirtualTextureCompressionMode::bc3);
+  const std::size_t bc1_bytes = vt_byte4_tile_bytes(P, VirtualTextureCompressionMode::bc1);
   require(bc7_bytes == 4096u && bc3_bytes == 4096u && bc1_bytes == 2048u,
           "Unexpected 64x64 BC tile byte sizes");
 
@@ -392,17 +392,17 @@ void test_bc_encoder_decoder_quality() {
   vt_encode_bc1_tile(rgba.data(), P, enc_bc1);
 
   auto untile_decode = [&](const std::vector<std::uint8_t> &enc,
-                           LuisaVirtualTextureCompressionMode mode) {
+                           VirtualTextureCompressionMode mode) {
     std::vector<std::uint8_t> out(rgba.size(), 0u);
     const std::uint32_t bpa = P / 4u;
-    const std::size_t bsz = (mode == LuisaVirtualTextureCompressionMode::bc1) ? 8u : 16u;
+    const std::size_t bsz = (mode == VirtualTextureCompressionMode::bc1) ? 8u : 16u;
     std::uint8_t blk[64]{};
     for (std::uint32_t by = 0u; by < bpa; ++by) {
       for (std::uint32_t bx = 0u; bx < bpa; ++bx) {
         const std::uint8_t *src_b = enc.data() + (by * bpa + bx) * bsz;
-        if (mode == LuisaVirtualTextureCompressionMode::bc7) {
+        if (mode == VirtualTextureCompressionMode::bc7) {
           vt_decode_bc7_block(src_b, blk);
-        } else if (mode == LuisaVirtualTextureCompressionMode::bc3) {
+        } else if (mode == VirtualTextureCompressionMode::bc3) {
           vt_decode_bc3_block(src_b, blk);
         } else {
           vt_decode_bc1_block(src_b, blk);
@@ -417,9 +417,9 @@ void test_bc_encoder_decoder_quality() {
     return out;
   };
 
-  const auto dec7 = untile_decode(enc_bc7, LuisaVirtualTextureCompressionMode::bc7);
-  const auto dec3 = untile_decode(enc_bc3, LuisaVirtualTextureCompressionMode::bc3);
-  const auto dec1 = untile_decode(enc_bc1, LuisaVirtualTextureCompressionMode::bc1);
+  const auto dec7 = untile_decode(enc_bc7, VirtualTextureCompressionMode::bc7);
+  const auto dec3 = untile_decode(enc_bc3, VirtualTextureCompressionMode::bc3);
+  const auto dec1 = untile_decode(enc_bc1, VirtualTextureCompressionMode::bc1);
 
   // Verify mixed-LSB solid block at (bx=1, by=0).
   int solid_max_err = 0;
@@ -460,14 +460,14 @@ void test_bc_gpu_hw_decode_parity(Device &device, Stream &stream) {
     const auto rgba = make_synthetic_tile_rgba(P);
     const std::uint32_t bpa = P / 4u;
 
-    for (const auto mode : {LuisaVirtualTextureCompressionMode::bc7,
-                            LuisaVirtualTextureCompressionMode::bc3,
-                            LuisaVirtualTextureCompressionMode::bc1}) {
+    for (const auto mode : {VirtualTextureCompressionMode::bc7,
+                            VirtualTextureCompressionMode::bc3,
+                            VirtualTextureCompressionMode::bc1}) {
       const std::uint32_t tile_bytes = vt_byte4_tile_bytes(P, mode);
       const std::size_t bsz =
-          (mode == LuisaVirtualTextureCompressionMode::bc1) ? 8u : 16u;
+          (mode == VirtualTextureCompressionMode::bc1) ? 8u : 16u;
       std::vector<std::uint8_t> enc(tile_bytes);
-      if (mode == LuisaVirtualTextureCompressionMode::bc7) {
+      if (mode == VirtualTextureCompressionMode::bc7) {
         vt_encode_bc7_tile(rgba.data(), P, enc);
         if (P == 64u) {
           // Overwrite blocks 0..15 with Mode 1 partitions 0..15, blocks 16..19 with
@@ -483,7 +483,7 @@ void test_bc_gpu_hw_decode_parity(Device &device, Stream &stream) {
             write_bc7_mode7_probe_block(p, enc.data() + (20u + p) * 16u);
           }
         }
-      } else if (mode == LuisaVirtualTextureCompressionMode::bc3) {
+      } else if (mode == VirtualTextureCompressionMode::bc3) {
         vt_encode_bc3_tile(rgba.data(), P, enc);
       } else {
         vt_encode_bc1_tile(rgba.data(), P, enc);
@@ -495,9 +495,9 @@ void test_bc_gpu_hw_decode_parity(Device &device, Stream &stream) {
       for (std::uint32_t by = 0u; by < bpa; ++by) {
         for (std::uint32_t bx = 0u; bx < bpa; ++bx) {
           const std::uint8_t *src_b = enc.data() + (by * bpa + bx) * bsz;
-          if (mode == LuisaVirtualTextureCompressionMode::bc7) {
+          if (mode == VirtualTextureCompressionMode::bc7) {
             vt_decode_bc7_block(src_b, blk);
-          } else if (mode == LuisaVirtualTextureCompressionMode::bc3) {
+          } else if (mode == VirtualTextureCompressionMode::bc3) {
             vt_decode_bc3_block(src_b, blk);
           } else {
             vt_decode_bc1_block(src_b, blk);
@@ -569,7 +569,7 @@ void test_bc_gpu_hw_decode_parity(Device &device, Stream &stream) {
               const std::uint32_t x = i % P;
               const std::uint32_t y = i / P;
               std::cerr << "  HW PARITY MISMATCH mode="
-                        << luisa_virtual_texture_compression_mode_name(mode)
+                        << virtual_texture_compression_mode_name(mode)
                         << " P=" << P << " bx=" << (x / 4u) << " by=" << (y / 4u)
                         << " lx=" << (x % 4u) << " ly=" << (y % 4u) << " ch=" << ch
                         << " got=" << (g * 255.0) << " ref=" << (ref_f * 255.0)
@@ -579,11 +579,11 @@ void test_bc_gpu_hw_decode_parity(Device &device, Stream &stream) {
           }
         }
       }
-      std::cout << "  mode=" << luisa_virtual_texture_compression_mode_name(mode)
+      std::cout << "  mode=" << virtual_texture_compression_mode_name(mode)
                 << " P=" << P << " max_diff_lsb=" << (max_diff * 255.0) << '\n';
       require(mismatches == 0u,
               "Backend BC decode parity failed for " +
-                  std::string{luisa_virtual_texture_compression_mode_name(mode)});
+                  std::string{virtual_texture_compression_mode_name(mode)});
     }
   }
 }
@@ -708,7 +708,7 @@ void test_vt_cache_bc_end_to_end(Device &device, Stream &stream) {
   const TempDirGuard disk_guard{
       std::filesystem::temp_directory_path() / "psycles_vt_bc_disk_test"};
 
-  auto run_sync_matrix = [&](const LuisaVirtualTextureCacheOptions &opts) {
+  auto run_sync_matrix = [&](const VirtualTextureCacheOptions &opts) {
     auto vt = VirtualTextureCache::create(device, stream, opts, probed, handles,
                                           gpu_bindings);
     auto k = device.compile<1>(
@@ -745,17 +745,17 @@ void test_vt_cache_bc_end_to_end(Device &device, Stream &stream) {
   };
 
   for (const std::uint32_t P : {64u, 128u}) {
-    const LuisaVirtualTextureCacheOptions base_opts{
+    const VirtualTextureCacheOptions base_opts{
         .enabled = true,
         .gpu_cache_budget_bytes = 32ull * 1024ull * 1024ull,
         .physical_tile_size = P,
-        .prepack_mode = LuisaVirtualTexturePrepackMode::disk,
+        .prepack_mode = VirtualTexturePrepackMode::disk,
         .prepack_disk_dir = disk_guard.dir.string()};
     const auto [ref_stats, ref_px] = run_sync_matrix(base_opts);
 
-    for (const auto mode : {LuisaVirtualTextureCompressionMode::bc7,
-                            LuisaVirtualTextureCompressionMode::bc3,
-                            LuisaVirtualTextureCompressionMode::bc1}) {
+    for (const auto mode : {VirtualTextureCompressionMode::bc7,
+                            VirtualTextureCompressionMode::bc3,
+                            VirtualTextureCompressionMode::bc1}) {
       auto opts = base_opts;
       opts.compression_mode = mode;
       const auto [cold_stats, cold_px] = run_sync_matrix(opts);
@@ -770,7 +770,7 @@ void test_vt_cache_bc_end_to_end(Device &device, Stream &stream) {
       double b4_sum_sq = 0.0;
       std::size_t b4_cnt = 0u;
       double f4_max_abs = 0.0;
-      const int ch_end = (mode == LuisaVirtualTextureCompressionMode::bc1) ? 3 : 4;
+      const int ch_end = (mode == VirtualTextureCompressionMode::bc1) ? 3 : 4;
       for (std::uint32_t b = 0u; b < 12u; ++b) {
         for (std::uint32_t u = 0u; u < u_count; ++u) {
           const std::size_t i = static_cast<std::size_t>(b) * u_count + u;
@@ -798,12 +798,12 @@ void test_vt_cache_bc_end_to_end(Device &device, Stream &stream) {
       }
       const double b4_rmse = std::sqrt(b4_sum_sq / static_cast<double>(b4_cnt));
       std::cout << "  P=" << P
-                << " mode=" << luisa_virtual_texture_compression_mode_name(mode)
+                << " mode=" << virtual_texture_compression_mode_name(mode)
                 << " b4_rmse=" << b4_rmse << " f4_max_abs=" << f4_max_abs
                 << " upload_bytes=" << cold_stats.gpu_upload_bytes
                 << " atlas_bytes=" << cold_stats.gpu_allocated_atlas_bytes << '\n';
       require(f4_max_abs <= 1e-4, "FLOAT4 should remain lossless under BC");
-      if (mode == LuisaVirtualTextureCompressionMode::bc7) {
+      if (mode == VirtualTextureCompressionMode::bc7) {
         require(b4_rmse < 0.015, "BC7 VT RMSE >= 0.015");
       } else {
         require(b4_rmse < 0.035, "BC3/BC1 VT RGB RMSE >= 0.035");
@@ -851,14 +851,14 @@ void test_vt_cache_bc_end_to_end(Device &device, Stream &stream) {
           img, ImageInterpolation::linear, ImageExtension::repeat));
     }
 
-    auto run_coro_evict = [&](LuisaVirtualTextureCompressionMode mode,
+    auto run_coro_evict = [&](VirtualTextureCompressionMode mode,
                               bool async_worker,
-                              LuisaVirtualTextureCopyQueueMode cq_mode) {
-      const LuisaVirtualTextureCacheOptions opts{
+                              VirtualTextureCopyQueueMode cq_mode) {
+      const VirtualTextureCacheOptions opts{
           .enabled = true,
           .gpu_cache_budget_bytes = 256ull * 1024ull,
           .physical_tile_size = 64u,
-          .prepack_mode = LuisaVirtualTexturePrepackMode::memory,
+          .prepack_mode = VirtualTexturePrepackMode::memory,
           .host_prepacked_cache_budget_bytes = 16ull * 1024ull * 1024ull,
           .prepack_warm_on_init = true,
           .enable_async_worker = async_worker,
@@ -915,14 +915,14 @@ void test_vt_cache_bc_end_to_end(Device &device, Stream &stream) {
     };
 
     const auto [s_off, p_off] = run_coro_evict(
-        LuisaVirtualTextureCompressionMode::off, false,
-        LuisaVirtualTextureCopyQueueMode::off);
+        VirtualTextureCompressionMode::off, false,
+        VirtualTextureCopyQueueMode::off);
     const auto [s_bc7_aw, p_bc7_aw] = run_coro_evict(
-        LuisaVirtualTextureCompressionMode::bc7, true,
-        LuisaVirtualTextureCopyQueueMode::off);
+        VirtualTextureCompressionMode::bc7, true,
+        VirtualTextureCopyQueueMode::off);
     const auto [s_bc7_cq, p_bc7_cq] = run_coro_evict(
-        LuisaVirtualTextureCompressionMode::bc7, true,
-        LuisaVirtualTextureCopyQueueMode::staged_shader);
+        VirtualTextureCompressionMode::bc7, true,
+        VirtualTextureCopyQueueMode::staged_shader);
     require(s_bc7_aw.byte4_cache_capacity >= s_off.byte4_cache_capacity * 4u,
             "Expected >= 4x cache capacity under BC7");
     require(s_bc7_aw.tiles_evicted > 0ull && s_bc7_aw.async_batches > 0ull,
@@ -1381,9 +1381,9 @@ void test_vt_cache_auto_multi_pool(Device &device, Stream &stream) {
   std::error_code ec;
   std::filesystem::remove_all(disk_dir, ec);
 
-  auto run_mode = [&](LuisaVirtualTextureCompressionMode mode,
-                      LuisaVirtualTexturePrepackMode pp_mode) {
-    const LuisaVirtualTextureCacheOptions opts{
+  auto run_mode = [&](VirtualTextureCompressionMode mode,
+                      VirtualTexturePrepackMode pp_mode) {
+    const VirtualTextureCacheOptions opts{
         .enabled = true,
         .gpu_cache_budget_bytes = 32ull * 1024ull * 1024ull,
         .physical_tile_size = 64u,
@@ -1424,17 +1424,17 @@ void test_vt_cache_auto_multi_pool(Device &device, Stream &stream) {
   };
 
   const auto [s_off, p_off] =
-      run_mode(LuisaVirtualTextureCompressionMode::off,
-               LuisaVirtualTexturePrepackMode::off);
+      run_mode(VirtualTextureCompressionMode::off,
+               VirtualTexturePrepackMode::off);
   const auto [s_hq, p_hq] =
-      run_mode(LuisaVirtualTextureCompressionMode::auto_hq,
-               LuisaVirtualTexturePrepackMode::disk);
+      run_mode(VirtualTextureCompressionMode::auto_hq,
+               VirtualTexturePrepackMode::disk);
   const auto [s_hq_warm, p_hq_warm] =
-      run_mode(LuisaVirtualTextureCompressionMode::auto_hq,
-               LuisaVirtualTexturePrepackMode::disk);
+      run_mode(VirtualTextureCompressionMode::auto_hq,
+               VirtualTexturePrepackMode::disk);
   const auto [s_cp, p_cp] =
-      run_mode(LuisaVirtualTextureCompressionMode::auto_compact,
-               LuisaVirtualTexturePrepackMode::off);
+      run_mode(VirtualTextureCompressionMode::auto_compact,
+               VirtualTexturePrepackMode::off);
 
   std::filesystem::remove_all(disk_dir, ec);
 

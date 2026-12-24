@@ -27,7 +27,7 @@ class EnvironmentLightComponent {
     [[nodiscard]] virtual EnvironmentLightProposal
     from_position(
         const std::shared_ptr<
-            LuisaSceneData> &scene,
+            SceneData> &scene,
         const BackgroundSamplingDistribution &distribution,
         Float3 reference,
         Float2 random,
@@ -62,7 +62,7 @@ class EnvironmentLightComponent {
     [[nodiscard]] virtual Float
     from_direction(
         const std::shared_ptr<
-            LuisaSceneData> &scene,
+            SceneData> &scene,
         const BackgroundSamplingDistribution &distribution,
         Float3 reference,
         Float3 direction,

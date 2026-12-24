@@ -85,13 +85,13 @@ int main(int argc, char **argv) {
     const std::string_view backend{argc > 1 ? argv[1] : "fallback"};
     Context context{argv[0]};
     auto device = context.create_device(backend);
-    LuisaPathTracerBackend renderer{Device{device.impl_shared()}, {}};
+    Engine renderer{Device{device.impl_shared()}, {}};
     const auto compiled = renderer.compile_scene(snapshot());
     for (const auto &diagnostic : compiled.diagnostics) {
       std::cerr << diagnostic.message << '\n';
     }
     require(compiled.ok(), "image binding scene was rejected");
-    const auto *native = dynamic_cast<const LuisaCompiledScene *>(compiled.scene.get());
+    const auto *native = dynamic_cast<const DeviceScene *>(compiled.scene.get());
     require(native != nullptr, "missing native scene");
     const auto &scene = *native->data();
     const auto &runtime = *scene.shader_runtime;
@@ -223,7 +223,7 @@ int main(int argc, char **argv) {
       const auto empty_compiled = renderer.compile_scene(missing_snapshot);
       require(empty_compiled.ok(), "unassigned image resource 0 was rejected");
       const auto *empty_native =
-          dynamic_cast<const LuisaCompiledScene *>(empty_compiled.scene.get());
+          dynamic_cast<const DeviceScene *>(empty_compiled.scene.get());
       require(empty_native != nullptr && empty_native->data()->shader_runtime != nullptr &&
                   empty_native->data()->shader_runtime->image_bindings.size() == 1u &&
                   (empty_native->data()->shader_runtime->image_bindings[0u].sampler &

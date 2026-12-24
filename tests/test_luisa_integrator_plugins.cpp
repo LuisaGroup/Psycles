@@ -250,10 +250,10 @@ public:
 
 [[nodiscard]] bool render_with(
     Device &device, const c::CompiledScene &compiled,
-    b::LuisaPathScheduler scheduler, const c::IntegratorConfig &int_cfg,
+    b::PathScheduler scheduler, const c::IntegratorConfig &int_cfg,
     std::uint32_t width, std::uint32_t height, std::uint32_t spp,
     std::vector<float> &out_pixels) {
-  b::LuisaPathTracerBackend renderer{
+  b::Engine renderer{
       Device{device.impl_shared()},
       {.next_event_estimation = true,
        .scheduler = scheduler,
@@ -365,8 +365,8 @@ public:
     return false;
   }
 
-  for (const auto sched : {b::LuisaPathScheduler::megakernel,
-                           b::LuisaPathScheduler::wavefront_staged}) {
+  for (const auto sched : {b::PathScheduler::megakernel,
+                           b::PathScheduler::wavefront_staged}) {
     std::vector<float> pixels;
     if (!render_with(device, compiled, sched, custom_cfg, 8u, 8u, 2u, pixels)) {
       std::cerr << "Custom integrator render failed on " << backend << '\n';
@@ -410,9 +410,9 @@ public:
   std::vector<std::vector<float>> wf_images(cases.size());
   for (std::size_t idx = 0u; idx < cases.size(); ++idx) {
     std::cout << "  Comparing schedulers for " << cases[idx].label << '\n';
-    if (!render_with(device, compiled, b::LuisaPathScheduler::megakernel,
+    if (!render_with(device, compiled, b::PathScheduler::megakernel,
                      cases[idx].cfg, kW, kH, kSpp, mk_images[idx]) ||
-        !render_with(device, compiled, b::LuisaPathScheduler::wavefront_staged,
+        !render_with(device, compiled, b::PathScheduler::wavefront_staged,
                      cases[idx].cfg, kW, kH, kSpp, wf_images[idx])) {
       std::cerr << "Integrator render failed for '" << cases[idx].label
                 << "' on " << backend << '\n';
@@ -528,7 +528,7 @@ int main(int argc, char **argv) {
     const std::string_view backend{argc > 1 ? argv[1] : "fallback"};
     Context context{argv[0]};
     auto device = context.create_device(backend);
-    b::LuisaPathTracerBackend scene_compiler{
+    b::Engine scene_compiler{
         Device{device.impl_shared()}, {}};
     auto compiled = scene_compiler.compile_scene(make_integrator_test_scene());
     if (!compiled.ok()) {

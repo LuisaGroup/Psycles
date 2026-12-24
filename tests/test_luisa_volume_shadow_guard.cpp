@@ -333,7 +333,7 @@ struct RenderedResult {
 };
 
 [[nodiscard]] bool run_render(
-    LuisaPathTracerBackend &renderer,
+    Engine &renderer,
     const SceneSnapshot &scene,
     const RenderSettings &settings,
     RenderedResult &out) {
@@ -362,7 +362,7 @@ struct RenderedResult {
     }
     out.volume_direct.assign(vol->pixels.begin(), vol->pixels.end());
     auto *compiled_impl =
-        dynamic_cast<const psycles::render::detail::LuisaCompiledScene *>(
+        dynamic_cast<const psycles::render::detail::DeviceScene *>(
             compilation.scene.get());
     out.guard_hits = compiled_impl != nullptr
                          ? compiled_impl->data()->last_volume_shadow_guard_hits
@@ -443,7 +443,7 @@ int main(int argc, char **argv) {
 
     {
         auto dev = context.create_device(backend);
-        LuisaPathTracerBackend renderer{
+        Engine renderer{
             std::move(dev),
             {.next_event_estimation = true}};
         if (!run_render(renderer, make_multi_instance_absorber_scene(1u, false),
@@ -516,7 +516,7 @@ int main(int argc, char **argv) {
     // Force step guard trigger on the 7-boundary multi-instance scene by capping steps to 3.
     {
         auto dev = context.create_device(backend);
-        LuisaPathTracerBackend renderer{
+        Engine renderer{
             std::move(dev),
             {.next_event_estimation = true,
              .tuning = {.disable_shader_cache = true,

@@ -33,17 +33,17 @@ public:
   // gives shading, volume traversal, and scheduler metadata one definition
   // for the primitive -> material-slot relation.
   [[nodiscard]] virtual UInt
-  triangle_material_slot(const std::shared_ptr<LuisaSceneData> &scene,
+  triangle_material_slot(const std::shared_ptr<SceneData> &scene,
                          const Var<GeometryGpu> &geometry,
                          Expr<std::uint32_t> primitive_id) const noexcept = 0;
 
   [[nodiscard]] virtual UInt
-  curve_material_slot(const std::shared_ptr<LuisaSceneData> &scene,
+  curve_material_slot(const std::shared_ptr<SceneData> &scene,
                       const Var<GeometryGpu> &geometry,
                       const Var<CurveSegmentGpu> &segment) const noexcept = 0;
 
   [[nodiscard]] virtual Var<MaterialBindingGpu>
-  resolve_binding(const std::shared_ptr<LuisaSceneData> &scene,
+  resolve_binding(const std::shared_ptr<SceneData> &scene,
                   const Var<InstanceGpu> &instance,
                   const Var<GeometryGpu> &geometry,
                   Expr<std::uint32_t> material_slot) const noexcept = 0;
@@ -53,7 +53,7 @@ public:
                       const Var<InstanceGpu> &instance) const noexcept = 0;
 
   [[nodiscard]] virtual PrimitiveMaterialContext
-  emit(const std::shared_ptr<LuisaSceneData> &scene,
+  emit(const std::shared_ptr<SceneData> &scene,
        Expr<std::uint32_t> instance_id, const Var<InstanceGpu> &instance,
        const Var<GeometryGpu> &geometry, Expr<std::uint32_t> material_slot,
        Expr<bool> smooth) const noexcept = 0;

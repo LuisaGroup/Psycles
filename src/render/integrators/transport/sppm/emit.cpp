@@ -55,7 +55,7 @@ struct PhotonSampler {
 };
 
 [[nodiscard]] shaders::TriangleVertices partitioned_world_triangle(
-    const LuisaSceneData &scene, const PathCyclesSvmKernelGlobals &kg,
+    const SceneData &scene, const PathCyclesSvmKernelGlobals &kg,
     const MnTraceHit &hit, const Bool &is_part,
     const Float4 &r0, const Float4 &r1, const Float4 &r2) noexcept {
     const auto instance = scene.instance_buffer->read(hit.inst);
@@ -83,7 +83,7 @@ struct PhotonSampler {
 }
 
 [[nodiscard]] shaders::TriangleVertices world_triangle(
-    const LuisaSceneData &scene, const PathCyclesSvmKernelGlobals &kg,
+    const SceneData &scene, const PathCyclesSvmKernelGlobals &kg,
     const MnTraceHit &hit) noexcept {
     const auto instance = scene.instance_buffer->read(hit.inst);
     const auto indices = kg.triangle_vertex_indices(
@@ -108,7 +108,7 @@ struct PhotonSampler {
 }
 
 [[nodiscard]] shaders::TriangleVertices world_triangle_direct(
-    const LuisaSceneData &scene, const Var<CausticsCasterTriangleGpu> &tri,
+    const SceneData &scene, const Var<CausticsCasterTriangleGpu> &tri,
     UInt &object_flags) noexcept {
     const auto instance = scene.instance_buffer->read(tri.instance_id);
     const auto indices = indexed::triangle(
@@ -212,7 +212,7 @@ struct MediumDomain {
     float scale{};
     bool unbounded{};
 
-    explicit MediumDomain(const LuisaSceneData &scene, float radius)
+    explicit MediumDomain(const SceneData &scene, float radius)
         : scale{radius * 16.f}, unbounded{scene.volume_metadata.has_world_volume} {
         bool first = true;
         for (const auto &object : scene.volume_metadata.objects) {
@@ -317,7 +317,7 @@ struct CasterChoice {
 };
 
 [[nodiscard]] CasterChoice choose_world_caster(
-    const LuisaSceneData &scene, PhotonSampler &random) noexcept {
+    const SceneData &scene, PhotonSampler &random) noexcept {
     const auto n = scene.caustics_caster_object_count;
     const auto obj = (*scene.caustics_caster_objects)->read(random.index(n));
     const auto base = obj.tri_offset;

@@ -20,7 +20,7 @@ public:
         _ribbon{make_curve_ribbon_component()} {}
 
   CurveGeometryContext
-  emit(const std::shared_ptr<LuisaSceneData> &scene,
+  emit(const std::shared_ptr<SceneData> &scene,
        Expr<std::uint32_t> instance_id, Expr<std::uint32_t> segment_id,
        const Var<luisa::compute::Ray> &world_ray,
        Expr<float> committed_distance) const noexcept override {

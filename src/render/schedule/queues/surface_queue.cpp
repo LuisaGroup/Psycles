@@ -1274,7 +1274,7 @@ public:
       : _plan{plan} {}
 
   [[nodiscard]] UInt
-  emit(const std::shared_ptr<LuisaSceneData> &scene,
+  emit(const std::shared_ptr<SceneData> &scene,
        const Var<luisa::compute::CommittedHit> &hit) const noexcept override {
     const UInt instance_id = hit->inst;
     Var<InstanceGpu> instance = scene->instance_buffer->read(instance_id);
@@ -1377,7 +1377,7 @@ make_surface_queue_key_stage(ScenePrimitiveStagePlan plan) {
   return std::make_unique<SurfaceQueueKeyStageImpl>(plan);
 }
 
-std::uint32_t surface_queue_key_range(const LuisaSceneData &scene) noexcept {
+std::uint32_t surface_queue_key_range(const SceneData &scene) noexcept {
   LUISA_ASSERT(scene.shader_runtime,
                "Native surface sorting requires a Cycles shader table.");
   const auto count = scene.shader_runtime->compilation.kernel_shaders.size();

@@ -10,7 +10,7 @@ namespace psycles::render::detail::bidir {
 // and len == 3 (1-bounce NEE + 1-bounce BSDF emitter hit with balance-heuristic MIS).
 // Pairs cleanly with indirect-only Veach MLT (len >= 4) for an exact partition of path space.
 inline Float3 veach_trace_direct_sample(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
@@ -167,7 +167,7 @@ inline Float3 veach_trace_direct_sample(
 }
 
 inline void veach_direct_pixel(
-    const std::shared_ptr<LuisaSceneData> &scene, CameraProjection proj,
+    const std::shared_ptr<SceneData> &scene, CameraProjection proj,
     const BidirLightMeta &light_meta, const Var<RenderKernelParameters> &params,
     const Var<BidirCameraParams> &cam, const BufferFloat4 &combined,
     UInt pix, UInt sample_first, UInt total_samples, UInt max_depth,

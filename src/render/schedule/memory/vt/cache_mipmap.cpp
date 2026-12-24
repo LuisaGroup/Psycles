@@ -410,18 +410,18 @@ std::vector<VtFloat4MipLevel> vt_build_float4_tail_mips(
 
 std::string VirtualTextureCache::Impl::stats_json() const {
   const char *mode_str = "off";
-  if (_options.prepack_mode == LuisaVirtualTexturePrepackMode::memory) {
+  if (_options.prepack_mode == VirtualTexturePrepackMode::memory) {
     mode_str = "memory";
-  } else if (_options.prepack_mode == LuisaVirtualTexturePrepackMode::disk) {
+  } else if (_options.prepack_mode == VirtualTexturePrepackMode::disk) {
     mode_str = "disk";
   }
   const auto cq_str =
-      luisa_virtual_texture_copy_queue_mode_name(_stats.active_copy_queue_mode);
+      virtual_texture_copy_queue_mode_name(_stats.active_copy_queue_mode);
   const auto comp_str =
-      luisa_virtual_texture_compression_mode_name(_stats.active_compression_mode);
-  const auto mip_str = luisa_texture_mip_mode_name(_stats.active_mip_mode);
+      virtual_texture_compression_mode_name(_stats.active_compression_mode);
+  const auto mip_str = texture_mip_mode_name(_stats.active_mip_mode);
   const auto ds_str =
-      luisa_virtual_texture_dstorage_mode_name(_stats.active_dstorage_mode);
+      virtual_texture_dstorage_mode_name(_stats.active_dstorage_mode);
   char buf[8192];
   const int written = std::snprintf(
       buf, sizeof(buf),

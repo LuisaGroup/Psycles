@@ -349,8 +349,8 @@ void test_frame_residency() {
 void test_host_vt_budget() {
   using namespace bd;
   constexpr std::uint64_t GiB = 1ull << 30u;
-  constexpr auto automatic = b::LuisaVirtualTextureCacheOptions::automatic_host_budget;
-  require(b::LuisaVirtualTextureCacheOptions{}.host_decoded_cache_budget_bytes == automatic,
+  constexpr auto automatic = b::VirtualTextureCacheOptions::automatic_host_budget;
+  require(b::VirtualTextureCacheOptions{}.host_decoded_cache_budget_bytes == automatic,
           "Host VT budget defaults to automatic");
   const auto demand = vt_decoded_level_bytes(16384, 16384, false, 0, 1) * 6u +
                       vt_decoded_level_bytes(8192, 4096, true, 0, 1);
@@ -495,7 +495,7 @@ void test_vt_budget_overrides() {
   SavedVariable bytes{"PSYCLES_VIRTUAL_TEXTURE_CACHE_BYTES"};
   constexpr std::uint64_t MiB = 1ull << 20u;
   const auto resolve = [](std::uint64_t preset) {
-    b::LuisaEngineConfig o{};
+    b::EngineConfig o{};
     o.virtual_texture_cache.enabled = true;
     if (preset) o.virtual_texture_cache.gpu_cache_budget_bytes = preset;
     b::apply_psycles_env_overrides(o);
@@ -515,7 +515,7 @@ void test_vt_budget_overrides() {
 }
 
 void test_pass_budget() {
-  using Scheduler = b::LuisaPathScheduler;
+  using Scheduler = b::PathScheduler;
   constexpr b::IntegratorCapabilities resident{.uses_cycles_stage_partition = false};
   static_assert(bd::supports_geometry_replay(Scheduler::wavefront, {}));
   static_assert(bd::supports_geometry_replay(Scheduler::wavefront_staged, {}));
@@ -948,23 +948,23 @@ void test_runtime_trim_parity(Device &device, std::string_view backend_name) {
   const bool is_cpu = psycles::platform::execution_policy(device).is_cpu();
 
   auto make_opts = [&](std::optional<std::uint32_t> init_limit) {
-    b::LuisaPathTracerOptions opts{};
+    b::EngineConfig opts{};
     opts.next_event_estimation = true;
-    opts.scheduler = b::LuisaPathScheduler::wavefront_staged;
+    opts.scheduler = b::PathScheduler::wavefront_staged;
     opts.wavefront_frame_capacity = 4096u;
     opts.ooc_accel_cache.enabled = true;
-    opts.ooc_accel_cache.storage_mode = b::LuisaOocAccelStorageMode::memory;
+    opts.ooc_accel_cache.storage_mode = b::OocAccelStorageMode::memory;
     opts.ooc_accel_cache.gpu_budget_bytes = 64ull * 1024ull * 1024ull;
     opts.ooc_accel_cache.initial_resident_limit = init_limit;
     opts.ooc_accel_cache.max_imports_per_step = 2u;
     return opts;
   };
 
-  auto render_pixels = [&](b::LuisaPathTracerOptions opts, bool invoke_trim) {
-    b::LuisaPathTracerBackend backend{Device{device.impl_shared()}, std::move(opts)};
+  auto render_pixels = [&](b::EngineConfig opts, bool invoke_trim) {
+    b::Engine backend{Device{device.impl_shared()}, std::move(opts)};
     auto comp = backend.compile_scene(scene);
     require(comp.ok(), "compile_scene failed in trim parity test");
-    auto *native = dynamic_cast<b::detail::LuisaCompiledScene *>(comp.scene.get());
+    auto *native = dynamic_cast<b::detail::DeviceScene *>(comp.scene.get());
     require(native != nullptr && native->data() != nullptr &&
                 native->data()->ooc_accel_cache != nullptr,
             "OocAccelCache was not created");

@@ -202,7 +202,7 @@ enum class VtChannelSwizzle : std::uint32_t {
 }
 
 [[nodiscard]] VtTileFormat vt_select_tile_format(
-    LuisaVirtualTextureCompressionMode mode,
+    VirtualTextureCompressionMode mode,
     const io::ProbedImageInfo &probed,
     scene::ImageAlphaType alpha_type,
     scene::ImageColorSpace color_space,

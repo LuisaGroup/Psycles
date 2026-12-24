@@ -3,7 +3,7 @@
 namespace psycles::render::detail {
 
 UInt subsurface_primary_instance(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     Expr<std::uint32_t> local_instance) noexcept {
     LUISA_ASSERT(
         scene->subsurface_accel.has_value(),

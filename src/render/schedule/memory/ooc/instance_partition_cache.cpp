@@ -33,7 +33,7 @@ std::string OocInstancePartitionStats::stats_json() const {
 
 OocInstancePartitionCache::OocInstancePartitionCache(
     luisa::compute::Device device,
-    const LuisaOocInstancePartitionOptions &options,
+    const OocInstancePartitionOptions &options,
     std::shared_ptr<const scene::InstancedPartitionSet> partition_set,
     luisa::vector<OocInstancePartitionTemplateInit> templates,
     std::shared_ptr<const TriangleSelfMap> triangle_self_map)
@@ -330,7 +330,7 @@ void OocInstancePartitionCache::begin_aux_intersections(luisa::compute::CommandL
 }
 
 bool OocInstancePartitionCache::has_caustics_receiver_templates(
-    const LuisaSceneData &scene) const noexcept {
+    const SceneData &scene) const noexcept {
   if (!scene.has_caustics_receivers || !_impl->partition_set ||
       !scene.shader_runtime || !scene.shader_runtime->objects) {
     return false;

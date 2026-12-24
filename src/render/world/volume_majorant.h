@@ -95,7 +95,7 @@ class VolumeMajorantSceneComponent {
 
     [[nodiscard]] VolumeMajorantSceneBuildResult
     build(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         Stream &stream,
         const VolumeMajorantScenePlan &plan,
         const RenderKernelParameters &parameters) const;
@@ -105,7 +105,7 @@ class VolumeMajorantSceneComponent {
     // delegates to the independently testable plan/build stages above.
     [[nodiscard]] VolumeMajorantScenePlan
     plan(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         const SceneSnapshot &snapshot) const;
 };
 

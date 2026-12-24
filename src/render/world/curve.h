@@ -58,7 +58,7 @@ class CurveSceneUploadComponent {
 
 public:
   [[nodiscard]] CurveSceneUploadResult
-  upload(const std::shared_ptr<LuisaSceneData> &data,
+  upload(const std::shared_ptr<SceneData> &data,
          const SceneSnapshot &snapshot, Stream &stream,
          std::map<scene::GeometryId, std::uint32_t> &geometry_indices,
          luisa::vector<GeometryGpu> &geometry_gpu,

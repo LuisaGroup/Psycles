@@ -45,10 +45,10 @@ void configure_plugin_environment(std::string_view plugin,
     }
 }
 
-[[nodiscard]] psycles::render::LuisaPathScheduler resolve_scheduler(
+[[nodiscard]] psycles::render::PathScheduler resolve_scheduler(
     std::uint32_t raw_scheduler,
     const luisa::compute::Device &device) noexcept {
-    using S = psycles::render::LuisaPathScheduler;
+    using S = psycles::render::PathScheduler;
     switch (raw_scheduler) {
         case PSYCLES_SCHEDULER_MEGAKERNEL:
             return S::megakernel;
@@ -589,7 +589,7 @@ PsyclesEngine *psycles_engine_create(
 
         configure_plugin_environment(backend, cfg);
         auto device = engine->context->create_device(backend);
-        psycles::render::LuisaPathTracerOptions options;
+        psycles::render::EngineConfig options;
         options.next_event_estimation = true;
         options.scheduler = resolve_scheduler(
             cfg != nullptr ? cfg->scheduler : PSYCLES_SCHEDULER_AUTO,
@@ -605,14 +605,14 @@ PsyclesEngine *psycles_engine_create(
             }
             if (cfg->wavefront_execution_block_size > 0u &&
                 psycles::render::
-                    valid_luisa_wavefront_execution_block_size(
+                    valid_execution_block_size(
                         cfg->wavefront_execution_block_size)) {
                 options.wavefront_execution_block_size =
                     cfg->wavefront_execution_block_size;
             }
         }
         engine->renderer =
-            std::make_unique<psycles::render::LuisaPathTracerBackend>(
+            std::make_unique<psycles::render::Engine>(
                 std::move(device), options);
         return new PsyclesEngine{.impl = std::move(engine)};
     } catch (const std::exception &e) {

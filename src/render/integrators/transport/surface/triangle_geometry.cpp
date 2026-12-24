@@ -16,7 +16,7 @@ class BindlessTriangleGeometryComponent final
 
 public:
     TriangleGeometryContext emit(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         Expr<std::uint32_t> instance_id,
         Expr<std::uint32_t> primitive_index)
         const noexcept override {

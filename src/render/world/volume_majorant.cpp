@@ -370,7 +370,7 @@ std::uint32_t volume_majorant_eval_block_size() noexcept {
 }
 
 VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     const VolumeStackEntry &entry,
     const VolumeMajorantGrid &grid,
@@ -937,7 +937,7 @@ VolumeMajorantSceneComponent::flatten(
 
 VolumeMajorantSceneBuildResult
 VolumeMajorantSceneComponent::build(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     Stream &stream,
     const VolumeMajorantScenePlan &plan,
     const RenderKernelParameters &parameters) const {
@@ -1221,7 +1221,7 @@ VolumeMajorantSceneComponent::build(
 }
 
 VolumeMajorantScenePlan VolumeMajorantSceneComponent::plan(
-    const std::shared_ptr<LuisaSceneData> &scene, const SceneSnapshot &snapshot) const {
+    const std::shared_ptr<SceneData> &scene, const SceneSnapshot &snapshot) const {
     VolumeMajorantScenePlan result;
     if (!scene || !scene->shader_runtime) {
         result.diagnostic = "volume majorants require a native Cycles shader image";

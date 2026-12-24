@@ -655,7 +655,7 @@ void analytic_parameters(
 }
 
 [[nodiscard]] Float2 exact_emitter_importance(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     Var<LightTreeEmitterGpu> emitter,
     Float3 point,
     Float3 normal_or_direction,
@@ -845,7 +845,7 @@ Float3 cycles_light_tree_volume_projection_direction(
 }
 
 LightTreeImportanceComponent::LightTreeImportanceComponent(
-    std::shared_ptr<LuisaSceneData> scene,
+    std::shared_ptr<SceneData> scene,
     bool in_volume) noexcept
     : _scene{std::move(scene)}, _in_volume{in_volume} {
     auto captured_scene = _scene;

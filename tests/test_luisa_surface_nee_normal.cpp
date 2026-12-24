@@ -226,11 +226,11 @@ struct CompiledSubsurfaceCapability {
     std::uint32_t local_instance_count{};
 };
 
-[[nodiscard]] const psycles::render::detail::LuisaSceneData &
+[[nodiscard]] const psycles::render::detail::SceneData &
 compiled_scene_data(
     const SceneCompilation &compilation) {
     const auto *compiled = dynamic_cast<
-        const psycles::render::detail::LuisaCompiledScene *>(
+        const psycles::render::detail::DeviceScene *>(
         compilation.scene.get());
     if (compiled == nullptr || !compiled->data()) {
         throw std::runtime_error{
@@ -255,7 +255,7 @@ int main(int argc, char **argv) {
         argc > 1 ? argv[1] : "fallback"};
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(backend);
-    psycles::render::LuisaPathTracerBackend renderer{
+    psycles::render::Engine renderer{
         std::move(device),
         {.next_event_estimation = true}};
 

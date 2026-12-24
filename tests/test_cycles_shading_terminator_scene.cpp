@@ -20,7 +20,7 @@ void require(bool condition, std::string_view message) {
 
 void check_production_kernel_globals(const CyclesSvmObjectSceneImage &image,
                                      bool expected) {
-  auto scene = std::make_shared<LuisaSceneData>();
+  auto scene = std::make_shared<SceneData>();
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
   scene->shader_runtime->geometry = std::make_unique<CyclesSvmGeometryRuntime>();
   scene->shader_runtime->objects = std::make_unique<CyclesSvmObjectRuntime>();

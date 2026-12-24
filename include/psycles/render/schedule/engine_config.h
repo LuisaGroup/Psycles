@@ -15,7 +15,7 @@
 
 namespace psycles::render {
 
-struct LuisaPathTracerOptions {
+struct EngineConfig {
   bool next_event_estimation{true};
   // Cycles' HIP kernels are compiled with fast math and explicitly select
   // device fast transcendental functions. Keep that as the production
@@ -26,7 +26,7 @@ struct LuisaPathTracerOptions {
   // side execution policy and is never inferred from the backend name, so a
   // GPU can use the megakernel baseline and fallback can exercise both
   // coroutine schedulers as well.
-  LuisaPathScheduler scheduler{LuisaPathScheduler::megakernel};
+  PathScheduler scheduler{PathScheduler::megakernel};
   // Maximum number of live global frames in the wavefront scheduler. More
   // logical pixel/sample instances are admitted by backpressured refills.
   // Cycles' production wavefront benchmark admits at most 2^20 path states;
@@ -56,7 +56,7 @@ struct LuisaPathTracerOptions {
   // automatic sentinel resolves from active dispatch capacity on the host;
   // zero disables and avoids compiling the optional tail kernel.
   std::uint32_t wavefront_tail_megakernel_threshold{
-      luisa_wavefront_auto_tail_threshold};
+      wavefront_auto_tail_threshold};
   // Host/JIT policy for ordering the staged shade_surface queue by the
   // shader queue key. False preserves the same continuation cuts without
   // recording a key resolver, frame export, or sorting kernel, providing a
@@ -84,20 +84,20 @@ struct LuisaPathTracerOptions {
   bool persistent_global_memory_extension{true};
   // Diagnostic-only, observational trace. The kernel writes this fixed
   // schema only for the requested full-film pixel and absolute sample.
-  std::optional<LuisaPathTraceRequest> path_trace;
+  std::optional<PathTraceRequest> path_trace;
   // Diagnostic-only, hit-weighted count distribution. Presence is a
   // host/JIT specialization: production shaders contain neither the atomic
   // write nor a device-side enable branch. The sink receives cumulative
   // counts after each completed render_samples() call.
-  std::optional<LuisaSurfaceClosureCountHistogramRequest>
+  std::optional<SurfaceClosureCountHistogramRequest>
       surface_closure_count_histogram;
-  LuisaVirtualTextureCacheOptions virtual_texture_cache{};
-  LuisaOocAccelCacheOptions ooc_accel_cache{};
-  LuisaOocInstancePartitionOptions ooc_instance_partition{};
-  LuisaTextureMipMode direct_texture_mip_mode{LuisaTextureMipMode::mip0};
+  VirtualTextureCacheOptions virtual_texture_cache{};
+  OocAccelCacheOptions ooc_accel_cache{};
+  OocInstancePartitionOptions ooc_instance_partition{};
+  TextureMipMode direct_texture_mip_mode{TextureMipMode::mip0};
   std::uint32_t ptex_max_anisotropy{8u};
   bool ptex_legacy_compact_derivatives{false};
-  std::optional<LuisaTextureLodTelemetryRequest> texture_lod_telemetry{};
+  std::optional<TextureLodTelemetryRequest> texture_lod_telemetry{};
   bool build_light_tree{true};
   RenderTuningConfig tuning{};
   // Opt into a live memory limit for OOC wavefront rendering. The requested
@@ -115,11 +115,9 @@ struct LuisaPathTracerOptions {
   } batch_film{};
 };
 
-using LuisaEngineConfig = LuisaPathTracerOptions;
-
 // Explicitly overlays PSYCLES_* / LUISA_SIMD_WARP_WIDTH process environment
 // overrides onto `config`. CLI binaries call this during startup; library
 // embedders and multi-session processes should configure `config` directly.
-void apply_psycles_env_overrides(LuisaEngineConfig &config) noexcept;
+void apply_psycles_env_overrides(EngineConfig &config) noexcept;
 
 } // namespace psycles::render

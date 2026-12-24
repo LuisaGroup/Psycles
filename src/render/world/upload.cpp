@@ -26,7 +26,7 @@ namespace psycles::render::detail {
 
 // The small, frequently probed traversal records stay local. Shading-only
 // instance records can live in mapped memory if both memory budgets permit it.
-[[nodiscard]] bool map_shading_instances(LuisaSceneData &scene, std::size_t count) {
+[[nodiscard]] bool map_shading_instances(SceneData &scene, std::size_t count) {
     if (!scene.ooc_accel_cache || !count) { return false; }
     const auto *policy = std::getenv("PSYCLES_OOC_HOST_GEOMETRY");
     if (!host_geometry_enabled(policy)) { return false; }
@@ -446,7 +446,7 @@ bool prepare_optional_light_buffer(luisa::compute::Device &device,
 }
 
 template<typename InputLike>
-bool prepare_all_light_buffers(const std::shared_ptr<LuisaSceneData> &scene,
+bool prepare_all_light_buffers(const std::shared_ptr<SceneData> &scene,
                                const InputLike &input,
                                const IntersectableLightsAndGuide &guide,
                                bool force_recreate) {
@@ -503,7 +503,7 @@ bool prepare_all_light_buffers(const std::shared_ptr<LuisaSceneData> &scene,
 }
 
 template<typename InputLike>
-void enqueue_light_buffer_copies(const std::shared_ptr<LuisaSceneData> &scene,
+void enqueue_light_buffer_copies(const std::shared_ptr<SceneData> &scene,
                                Stream &stream,
                                const InputLike &input,
                                const IntersectableLightsAndGuide &guide) {
@@ -1032,7 +1032,7 @@ build_intersectable_lights_and_guide(
     return out;
 }
 
-bool update_scene_lights_in_place(const std::shared_ptr<LuisaSceneData> &scene,
+bool update_scene_lights_in_place(const std::shared_ptr<SceneData> &scene,
                                   Stream &stream,
                                   SceneLightTableUpdateInput input) {
     ensure_non_empty_light_vector(input.lights);
@@ -1073,7 +1073,7 @@ bool update_scene_lights_in_place(const std::shared_ptr<LuisaSceneData> &scene,
     return reused_all;
 }
 
-void write_shading_instances(LuisaSceneData &scene, Stream &stream,
+void write_shading_instances(SceneData &scene, Stream &stream,
                              std::span<const InstanceGpu> records, bool mapped) {
     auto &buffer = scene.instance_buffer;
     LUISA_ASSERT(records.size() == buffer.size(), "Inconsistent shading instance table");
@@ -1090,7 +1090,7 @@ void write_shading_instances(LuisaSceneData &scene, Stream &stream,
 }
 
 SceneTableUploadResult
-SceneTableUploadComponent::upload(const std::shared_ptr<LuisaSceneData> &scene,
+SceneTableUploadComponent::upload(const std::shared_ptr<SceneData> &scene,
                                   Stream &stream,
                                   SceneTableUploadInput input) const {
     const auto mapped = input.instances_mapped;

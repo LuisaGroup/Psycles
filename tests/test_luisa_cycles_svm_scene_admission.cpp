@@ -63,7 +63,7 @@ SceneSnapshot object_index_scene() {
   snapshot.world_sampling = WorldSampling::none;
   return snapshot;
 }
-void test_primitive_identity(LuisaPathTracerBackend &renderer) {
+void test_primitive_identity(Engine &renderer) {
   auto snapshot = object_index_scene();
   auto &mesh = snapshot.geometries.at(GeometryId{2u});
   mesh.triangles.push_back({1u, 2u, 0u});
@@ -77,7 +77,7 @@ void test_primitive_identity(LuisaPathTracerBackend &renderer) {
   snapshot.instances.emplace(InstanceId{6u}, InstanceDesc{.geometry = GeometryId{5u}});
   const auto result = renderer.compile_scene(snapshot);
   require(result.ok(), "could not compile coincident face fixture");
-  const auto *compiled = dynamic_cast<const LuisaCompiledScene *>(result.scene.get());
+  const auto *compiled = dynamic_cast<const DeviceScene *>(result.scene.get());
   require(compiled != nullptr, "missing compiled coincident face fixture");
   const auto &map = compiled->data()->triangle_self_map;
   require(map && map->geometry_offsets == std::vector<std::uint32_t>{2u},
@@ -89,14 +89,14 @@ int main(int argc, char **argv) {
   try {
     const std::string_view backend{argc > 1 ? argv[1] : "fallback"};
     luisa::compute::Context context{argv[0]};
-    LuisaPathTracerBackend renderer{context.create_device(backend), {}};
+    Engine renderer{context.create_device(backend), {}};
     const auto snapshot = object_index_scene();
     const auto result = renderer.compile_scene(snapshot);
     for (const auto &diagnostic : result.diagnostics) {
       std::cerr << diagnostic.message << '\n';
     }
     require(result.ok(), "native Object Index was rejected by the scene loader");
-    const auto *compiled = dynamic_cast<const LuisaCompiledScene *>(result.scene.get());
+    const auto *compiled = dynamic_cast<const DeviceScene *>(result.scene.get());
     require(compiled != nullptr, "missing native compiled scene");
     const auto &scene = *compiled->data();
     require(scene.shader_runtime && scene.shader_runtime->geometry && scene.shader_runtime->objects,

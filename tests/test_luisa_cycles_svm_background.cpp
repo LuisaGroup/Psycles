@@ -38,7 +38,7 @@ bool run(const char *program, const char *backend) {
   Context context{program};
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
-  auto scene = std::make_shared<LuisaSceneData>();
+  auto scene = std::make_shared<SceneData>();
   scene->device = Device{device.impl_shared()};
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
   auto &r = *scene->shader_runtime;
@@ -321,7 +321,7 @@ bool run(const char *program, const char *backend) {
 // Matches the production importance-bake kernel in
 // src/render/lights/environment.cpp.
 [[nodiscard]] auto make_bench_importance_eval(
-    const std::shared_ptr<LuisaSceneData> &scene, std::uint32_t width,
+    const std::shared_ptr<SceneData> &scene, std::uint32_t width,
     std::uint32_t height) {
   return Kernel2D{
       [scene, width, height](BufferFloat4 output,
@@ -392,7 +392,7 @@ bool run(const char *program, const char *backend) {
     return false;
   }
 
-  auto scene = std::make_shared<LuisaSceneData>();
+  auto scene = std::make_shared<SceneData>();
   scene->device = Device{device.impl_shared()};
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
   auto &r = *scene->shader_runtime;

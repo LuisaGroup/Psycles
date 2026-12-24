@@ -17,7 +17,7 @@ struct CyclesSvmLightShaderData {
 };
 
 [[nodiscard]] CyclesSvmLightShaderData setup_cycles_svm_light_shader_data(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const shaders::KernelGlobals &kernel_globals,
     const Var<DirectLightTaskCall> &task,
     const Var<RenderKernelParameters> &parameters) noexcept;
@@ -41,7 +41,7 @@ public:
 
 [[nodiscard]] std::shared_ptr<const DirectLightEmissionComponent>
 make_cycles_svm_light_emission_component(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     CameraProjection camera_projection, bool reflective_caustics,
     bool refractive_caustics) noexcept;
 

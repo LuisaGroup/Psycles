@@ -26,7 +26,7 @@ struct LeafBlock {
     UInt4 header;
 };
 
-[[nodiscard]] inline LeafBlock leaf_block(const LuisaSceneData &scene, Expr<luisa::uint> index) noexcept {
+[[nodiscard]] inline LeafBlock leaf_block(const SceneData &scene, Expr<luisa::uint> index) noexcept {
     using namespace luisa::compute;
     if (!scene.indexed_quads->has_delta_pages()) {
         return {0u, make_uint4(0u)};
@@ -52,7 +52,7 @@ struct LeafBlock {
     return {base, read(scene, Layout::leaf_bounds, base)};
 }
 
-[[nodiscard]] inline LeafBounds read_delta_leaf(const LuisaSceneData &scene, Expr<luisa::uint> local,
+[[nodiscard]] inline LeafBounds read_delta_leaf(const SceneData &scene, Expr<luisa::uint> local,
                                                 Expr<luisa::uint> remap, const LeafBlock &group) noexcept {
     using namespace luisa::compute;
     namespace vp = vertex_packing;
@@ -74,7 +74,7 @@ struct LeafBlock {
             make_float3(upper.x.as<float>(), upper.y.as<float>(), upper.z.as<float>()), remap};
 }
 
-[[nodiscard]] inline LeafBounds read_xyz_leaf(const LuisaSceneData &scene, Expr<luisa::uint> index,
+[[nodiscard]] inline LeafBounds read_xyz_leaf(const SceneData &scene, Expr<luisa::uint> index,
                                               Expr<luisa::uint> remap) noexcept {
     using namespace luisa::compute;
     // Two adjacent leaves share the middle word. Each still needs exactly
@@ -95,7 +95,7 @@ struct LeafBlock {
     return {lo, hi, remap};
 }
 
-[[nodiscard]] inline LeafBounds read_leaf(const LuisaSceneData &scene, Expr<luisa::uint> index,
+[[nodiscard]] inline LeafBounds read_leaf(const SceneData &scene, Expr<luisa::uint> index,
                                           Expr<luisa::uint> payload, Expr<luisa::uint> local,
                                           const LeafBlock &group) noexcept {
     using namespace luisa::compute;
@@ -131,7 +131,7 @@ struct LeafBlock {
 // particular, its interval still measures world-space distance after shear
 // and non-uniform scale. The caller decides how to reduce the exact hits.
 template<typename Visit>
-inline void visit_block(const LuisaSceneData &scene, const Var<luisa::compute::Ray> &ray,
+inline void visit_block(const SceneData &scene, const Var<luisa::compute::Ray> &ray,
                         Expr<luisa::uint> base, Expr<luisa::uint> block, Visit &&visit,
                         luisa::compute::Float *closest_t = nullptr) noexcept {
     using namespace luisa::compute;

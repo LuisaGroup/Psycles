@@ -54,7 +54,7 @@ void vt_build_ptex_source_layout(
     std::uint32_t source_index,
     std::uint32_t ptex_source_index,
     std::string_view source_path,
-    LuisaTextureMipMode mip_mode,
+    TextureMipMode mip_mode,
     std::uint32_t physical_tile_size,
     std::uint32_t logical_tile_size,
     std::vector<VtPtexFaceGpu> &ptex_faces,
@@ -115,7 +115,7 @@ void vt_build_ptex_source_layout(
   const std::uint32_t nfaces = nfaces_i > 0 ? static_cast<std::uint32_t>(nfaces_i) : 0u;
   const int nch = std::max(tx->numChannels(), 1);
   const int alpha_ch = tx->alphaChannel();
-  const bool iso_mips = luisa_texture_mip_mode_uses_mipmaps(mip_mode);
+  const bool iso_mips = texture_mip_mode_uses_mipmaps(mip_mode);
 
   out_layout.face_offset = static_cast<std::uint32_t>(ptex_faces.size());
   out_layout.face_count = nfaces;
@@ -1077,7 +1077,7 @@ void init_ptex_reuse(VirtualTextureCache::Impl &vt) noexcept {
   }
   if (!mib) { return; }
   if (vt._options.enable_async_worker ||
-      vt._options.prepack_mode != LuisaVirtualTexturePrepackMode::off ||
+      vt._options.prepack_mode != VirtualTexturePrepackMode::off ||
       vt.has_fatal_error() || vt._ptex_pages.empty() ||
       std::none_of(vt._sources.begin(), vt._sources.end(), [](const auto &s) {
         return s.is_ptex && !s.load_failed && s.ptex_format == VtTileFormat::rgba8;
@@ -1212,7 +1212,7 @@ static void pack_ptex_hints(VirtualTextureCache::Impl &vt, VtPtexHintCache &hint
 bool start_ptex_hints(VirtualTextureCache::Impl &vt, const char *file) noexcept {
   try {
     if (vt._options.enable_async_worker || vt._prepack_cache || !vt._has_ptex_images ||
-        vt._options.prepack_mode != LuisaVirtualTexturePrepackMode::off ||
+        vt._options.prepack_mode != VirtualTexturePrepackMode::off ||
         vt.has_fatal_error()) {
       return false;
     }

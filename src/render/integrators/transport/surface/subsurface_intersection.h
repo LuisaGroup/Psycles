@@ -9,7 +9,7 @@ namespace psycles::render::detail {
 // as a host-side injection, so no lookup table or scene-specific shader switch
 // is required.
 [[nodiscard]] UInt subsurface_primary_instance(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     Expr<std::uint32_t> local_instance) noexcept;
 
 }// namespace psycles::render::detail

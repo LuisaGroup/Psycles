@@ -75,9 +75,9 @@ SceneSnapshot make_snapshot() {
   return snapshot;
 }
 
-std::shared_ptr<LuisaSceneData> make_scene(Device &device,
+std::shared_ptr<SceneData> make_scene(Device &device,
                                            const SceneSnapshot &snapshot) {
-  auto scene = std::make_shared<LuisaSceneData>();
+  auto scene = std::make_shared<SceneData>();
   scene->device = Device{device.impl_shared()};
   std::string diagnostic;
   scene->shader_runtime = build_cycles_svm_runtime(scene, snapshot, diagnostic);
@@ -89,7 +89,7 @@ std::shared_ptr<LuisaSceneData> make_scene(Device &device,
   return scene;
 }
 
-void verify_lights(const SceneSnapshot &snapshot, const LuisaSceneData &scene) {
+void verify_lights(const SceneSnapshot &snapshot, const SceneData &scene) {
   const auto lights = AnalyticLightSceneComponent{}.build(snapshot, scene);
   require(lights.ok(), lights.diagnostic);
   require(lights.regular_count == 1u &&
@@ -100,7 +100,7 @@ void verify_lights(const SceneSnapshot &snapshot, const LuisaSceneData &scene) {
           "analytic light estimate does not match the native Cycles shader");
 }
 
-void verify_mesh(const SceneSnapshot &snapshot, const LuisaSceneData &scene) {
+void verify_mesh(const SceneSnapshot &snapshot, const SceneData &scene) {
   require(collect_emission_sampling_materials(scene) ==
               std::set<MaterialId>{emitter},
           "native emitter membership depends on legacy material presence");

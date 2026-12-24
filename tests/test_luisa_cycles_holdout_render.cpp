@@ -22,8 +22,8 @@ constexpr std::array passes{PassKind::combined, PassKind::normal, PassKind::albe
 bool render_case(luisa::compute::Device &device, std::string_view name,
             const scene::CompiledScene &compiled,
             const psycles::adapter::blender::BlenderSceneImport &imported,
-            render::LuisaPathScheduler scheduler) {
-  render::LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()},
+            render::PathScheduler scheduler) {
+  render::Engine renderer{luisa::compute::Device{device.impl_shared()},
       {.scheduler = scheduler, .wavefront_frame_capacity = 64u}};
   scene::RenderSettings settings{
       .full_extent = {16u, 16u}, .seed = imported.seed,
@@ -66,7 +66,7 @@ bool render_case(luisa::compute::Device &device, std::string_view name,
   }
   std::string extra;
   f::require(!(oracle >> extra) && oracle.eof(), "extra original film rows");
-  std::cout << name << " scheduler=" << render::luisa_path_scheduler_name(scheduler)
+  std::cout << name << " scheduler=" << render::path_scheduler_name(scheduler)
             << " original film lanes=11776 mismatches=" << mismatches << '\n';
   return mismatches == 0u;
 }
@@ -79,9 +79,9 @@ int main(int argc, char **argv) {
 #endif
   luisa::compute::Context context{argv[0]};
   auto device = context.create_device(argc > 1 ? argv[1] : "hip");
-  render::LuisaPathTracerOptions opts;
+  render::EngineConfig opts;
   opts.tuning.disable_shader_cache = true;
-  render::LuisaPathTracerBackend compiler{
+  render::Engine compiler{
       luisa::compute::Device{device.impl_shared()}, std::move(opts)};
   bool passed = true;
   for (const auto name : f::cases) {
@@ -93,8 +93,8 @@ int main(int argc, char **argv) {
       const auto compiled = compiler.compile_scene(*imported.scene);
       for (const auto &d : compiled.diagnostics) { std::cerr << d.message << '\n'; }
       f::require(compiled.ok(), "original holdout compilation failed");
-      for (const auto scheduler : {render::LuisaPathScheduler::megakernel,
-                                   render::LuisaPathScheduler::wavefront_staged}) {
+      for (const auto scheduler : {render::PathScheduler::megakernel,
+                                   render::PathScheduler::wavefront_staged}) {
         passed = render_case(device, name, *compiled.scene, imported, scheduler) && passed;
       }
     } catch (const std::exception &error) {

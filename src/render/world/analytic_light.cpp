@@ -22,7 +22,7 @@ namespace {
   return {Vec3f{axis.x / length, axis.y / length, axis.z / length}, length};
 }
 
-[[nodiscard]] Vec3f shader_emission_estimate(const LuisaSceneData &scene,
+[[nodiscard]] Vec3f shader_emission_estimate(const SceneData &scene,
                                              const scene::LightDesc &light) {
   if (!light.shader) {
     return {1.0f, 1.0f, 1.0f};
@@ -32,7 +32,7 @@ namespace {
 
 [[nodiscard]] LightGpu make_device_light(scene::LightId light_id,
                                          const scene::LightDesc &light,
-                                         const LuisaSceneData &scene) {
+                                         const SceneData &scene) {
   const auto [axis_x, axis_x_length] =
       normalized_axis(matrix_axis(light.transform, 0u));
   const auto [axis_y, axis_y_length] =
@@ -189,7 +189,7 @@ classify_analytic_light(const scene::LightDesc &light,
 
 AnalyticLightSceneUpload
 AnalyticLightSceneComponent::build(const scene::SceneSnapshot &snapshot,
-                                   const LuisaSceneData &scene) const noexcept {
+                                   const SceneData &scene) const noexcept {
   AnalyticLightSceneUpload result;
   try {
     luisa::vector<LightGpu> regular;
@@ -279,7 +279,7 @@ AnalyticLightSceneComponent::build(const scene::SceneSnapshot &snapshot,
 }
 
 void mark_caustics_shadow_lights(AnalyticLightSceneUpload &upload,
-                                 const LuisaSceneData &scene) noexcept {
+                                 const SceneData &scene) noexcept {
   const auto photon_begin = upload.regular_count + upload.portal_count;
   const auto photon_end = photon_begin + upload.photon_only_count;
   const auto is_directional_caustic = [](std::uint32_t type) noexcept {

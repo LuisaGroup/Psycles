@@ -19,16 +19,15 @@ namespace detail {
 class FilmPassCache;
 } // namespace detail
 
-class LuisaPathTracerBackend final : public scene::RendererBackend {
+class Engine final : public scene::RendererBackend {
 
 private:
   luisa::compute::Device _device;
-  LuisaPathTracerOptions _options;
+  EngineConfig _options;
   std::shared_ptr<detail::FilmPassCache> _film_pass_cache;
 
 public:
-  explicit LuisaPathTracerBackend(luisa::compute::Device device,
-                                  LuisaPathTracerOptions options = {}) noexcept;
+  explicit Engine(luisa::compute::Device device, EngineConfig options = {}) noexcept;
 
   [[nodiscard]] scene::SceneCompilation
   compile_scene(const scene::SceneSnapshot &snapshot) override;
@@ -46,10 +45,10 @@ public:
 };
 
 [[nodiscard]] std::string
-luisa_compiled_scene_fatal_error(const scene::CompiledScene &scene);
+compiled_scene_fatal_error(const scene::CompiledScene &scene);
 
 [[nodiscard]] std::optional<std::string>
-luisa_compiled_scene_ooc_partition_stats_json(
+compiled_scene_ooc_partition_stats_json(
     const scene::CompiledScene &scene);
 
 } // namespace psycles::render

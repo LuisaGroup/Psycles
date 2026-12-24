@@ -56,7 +56,7 @@ namespace psycles::render::detail::bidir {
 // Compute solid-angle PDF at vertex `v` with explicit incoming direction `wi_dir`
 // scattering toward `target` (using SVM evaluation).
 [[nodiscard]] inline Float bidir_eval_vertex_pdf_area(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const Var<RenderKernelParameters> &params,
     const Var<BidirCameraParams> &cam,
@@ -102,7 +102,7 @@ namespace psycles::render::detail::bidir {
 
 // Compute reverse area PDF at `target` for light origin/direction densities.
 [[nodiscard]] inline Float bidir_eval_light_pdf_dir_area(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &light_meta,
     const Var<BidirVertexGpu> &v_light,
     const Var<BidirVertexGpu> &target) noexcept {
@@ -123,7 +123,7 @@ namespace psycles::render::detail::bidir {
 }
 
 [[nodiscard]] inline Float bidir_eval_light_origin_pdf(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &light_meta,
     const Var<BidirVertexGpu> &v_light,
     const Var<BidirVertexGpu> &prev_on_cam) noexcept {
@@ -140,7 +140,7 @@ namespace psycles::render::detail::bidir {
 // Generate camera subpath into `cam_verts[base .. base + max_verts)`. Returns vertex count.
 template <typename SamplerT>
 [[nodiscard]] UInt bidir_generate_camera_subpath(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
@@ -375,7 +375,7 @@ template <typename SamplerT>
 // Generate light subpath into `light_verts[base .. base + max_verts)`. Returns vertex count.
 template <typename SamplerT>
 [[nodiscard]] UInt bidir_generate_light_subpath(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
@@ -560,7 +560,7 @@ template <typename SamplerT>
 
 // Balance-heuristic MIS weight matching rrender/core/bdpt_core.hpp:513-635.
 [[nodiscard]] inline Float bidir_mis_weight(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
@@ -647,7 +647,7 @@ template <typename SamplerT>
 // Connect light subpath prefix of length `s` with camera subpath prefix of length `t`.
 template <typename SamplerT>
 [[nodiscard]] Var<BidirConnectResult> bidir_connect(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
@@ -860,7 +860,7 @@ template <typename SamplerT>
 // Unidirectional path tracer with NEE + MIS (used by PSSMLT).
 template <typename SamplerT>
 [[nodiscard]] Float3 bidir_trace_unidir_path(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,

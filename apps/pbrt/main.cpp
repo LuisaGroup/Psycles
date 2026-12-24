@@ -249,10 +249,10 @@ std::string quote(std::string_view value) {
 }
 
 #ifdef PSYCLES_PBRT_RENDER
-class PbrtPathSink final : public render::LuisaPathTraceSink {
+class PbrtPathSink final : public render::PathTraceSink {
 public:
-    std::optional<render::LuisaPathTrace> value;
-    void write(const render::LuisaPathTrace &v) override { value=v; }
+    std::optional<render::PathTrace> value;
+    void write(const render::PathTrace &v) override { value=v; }
     void save(const fs::path &path,unsigned height) const {
         if (!value) { throw std::runtime_error("missing path trace"); }
         const auto &t=*value;
@@ -527,11 +527,11 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
         throw std::runtime_error("GBuffer transform export requires a static camera");
     }
     const auto before=Clock::now();
-    LuisaEngineConfig config;
+    EngineConfig config;
     if (o.frame_capacity) { config.wavefront_frame_capacity=*o.frame_capacity; }
     config.adaptive_wavefront_capacity=o.adaptive_capacity;
     if (!o.scheduler.empty()) {
-        const auto scheduler=parse_luisa_path_scheduler(o.scheduler);
+        const auto scheduler=parse_path_scheduler(o.scheduler);
         if (!scheduler) { throw std::runtime_error("unknown scheduler"); }
         config.scheduler=*scheduler;
     }
@@ -553,7 +553,7 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
             throw std::runtime_error("trace lies outside sample or film window");
         }
         trace=std::make_shared<PbrtPathSink>();
-        config.path_trace=LuisaPathTraceRequest{tx,m.h-1u-ty,ts,trace};
+        config.path_trace=PathTraceRequest{tx,m.h-1u-ty,ts,trace};
     }
     auto device=o.devices.create_device(program);
     std::optional<apps::VramPeakMonitor> memory;
@@ -566,7 +566,7 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
     };
     const auto motion=animated(scene.instances) || animated(scene.cameras);
     config.batch_film=apps::batch_film(o.film_tile,m.spp,!motion);
-    LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()},config};
+    Engine renderer{luisa::compute::Device{device.impl_shared()},config};
     if (motion && o.load.mark_caustics) {
         throw std::runtime_error("progressive photon estimates require static transforms");
     }

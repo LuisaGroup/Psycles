@@ -234,11 +234,11 @@ inline constexpr float kPi = 3.14159265358979323846f;
 
 [[nodiscard]] bool render_rgba(
     Device &device, const c::SceneSnapshot &scene,
-    b::LuisaPathScheduler scheduler, bool spectral,
+    b::PathScheduler scheduler, bool spectral,
     std::string_view caustics_solver, std::uint32_t size, std::uint32_t spp,
     std::vector<float> &out_rgba, bool allow_pt_caustics = false,
     c::SpectralMode spectral_mode = c::SpectralMode::hero4) {
-  b::LuisaPathTracerBackend renderer{
+  b::Engine renderer{
       Device{device.impl_shared()},
       {.next_event_estimation = true,
        .scheduler = scheduler,
@@ -381,8 +381,8 @@ inline constexpr float kPi = 3.14159265358979323846f;
 
     const float expected = (0.8f / kPi) * 10.0f * t_slab; // 2.34684
     for (const bool spectral : {false, true}) {
-      for (const auto sched : {b::LuisaPathScheduler::megakernel,
-                               b::LuisaPathScheduler::wavefront_staged}) {
+      for (const auto sched : {b::PathScheduler::megakernel,
+                               b::PathScheduler::wavefront_staged}) {
         std::vector<float> rgba;
         if (!render_rgba(device, scene, sched, spectral, "mnee",
                          kSize, kSpp, rgba)) {
@@ -394,7 +394,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
         if (!finite || rel_err > 0.03f) {
           std::cerr << "FAIL Test 1a distant slab (spectral=" << spectral
                     << ", sched="
-                    << (sched == b::LuisaPathScheduler::megakernel ? "mega"
+                    << (sched == b::PathScheduler::megakernel ? "mega"
                                                                    : "wf")
                     << ") on " << backend << ": got=(" << m[0] << ", " << m[1]
                     << ", " << m[2] << ") expected=" << expected
@@ -403,14 +403,14 @@ inline constexpr float kPi = 3.14159265358979323846f;
         }
         std::cout << "  [PASS] Slab distant MNEE (spectral=" << spectral
                   << ", "
-                  << (sched == b::LuisaPathScheduler::megakernel ? "mega" : "wf")
+                  << (sched == b::PathScheduler::megakernel ? "mega" : "wf")
                   << "): got=" << m[0] << " expected=" << expected << '\n';
       }
     }
 
     // Test 4: caustics_solver = none guard (same delta sun -> must stay dark).
     std::vector<float> rgba_off;
-    if (!render_rgba(device, scene, b::LuisaPathScheduler::wavefront_staged,
+    if (!render_rgba(device, scene, b::PathScheduler::wavefront_staged,
                      false, "", kSize, kSpp, rgba_off,
                      true)) {
       return false;
@@ -449,8 +449,8 @@ inline constexpr float kPi = 3.14159265358979323846f;
     const float d_app = 1.0f + 0.5f / 1.5f + 1.0f; // 7/3
     const float expected =
         (0.8f / kPi) * (100.0f / (4.0f * kPi * d_app * d_app)) * t_slab;
-    for (const auto sched : {b::LuisaPathScheduler::megakernel,
-                             b::LuisaPathScheduler::wavefront_staged}) {
+    for (const auto sched : {b::PathScheduler::megakernel,
+                             b::PathScheduler::wavefront_staged}) {
       std::vector<float> rgba;
       if (!render_rgba(device, scene, sched, false, "mnee",
                        kSize, kSpp, rgba)) {
@@ -461,14 +461,14 @@ inline constexpr float kPi = 3.14159265358979323846f;
       const float rel_err = std::abs(m[0] - expected) / expected;
       if (!finite || rel_err > 0.03f) {
         std::cerr << "FAIL Test 1b point slab ("
-                  << (sched == b::LuisaPathScheduler::megakernel ? "mega"
+                  << (sched == b::PathScheduler::megakernel ? "mega"
                                                                  : "wf")
                   << ") on " << backend << ": got=" << m[0]
                   << " expected=" << expected << " rel_err=" << rel_err << '\n';
         return false;
       }
       std::cout << "  [PASS] Slab point MNEE ("
-                << (sched == b::LuisaPathScheduler::megakernel ? "mega" : "wf")
+                << (sched == b::PathScheduler::megakernel ? "mega" : "wf")
                 << "): got=" << m[0] << " expected=" << expected << '\n';
     }
   }
@@ -536,8 +536,8 @@ inline constexpr float kPi = 3.14159265358979323846f;
     constexpr std::uint32_t kSpp = 16u;
     std::array<float, 2u> focus_vals{};
     std::size_t idx = 0u;
-    for (const auto sched : {b::LuisaPathScheduler::megakernel,
-                             b::LuisaPathScheduler::wavefront_staged}) {
+    for (const auto sched : {b::PathScheduler::megakernel,
+                             b::PathScheduler::wavefront_staged}) {
       std::vector<float> rgba;
       if (!render_rgba(device, scene, sched, false, "mnee",
                        kSize, kSpp, rgba)) {
@@ -567,7 +567,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
       }
       focus_vals[idx++] = center[0];
       std::cout << "  [PASS] Sphere focus ("
-                << (sched == b::LuisaPathScheduler::megakernel ? "mega" : "wf")
+                << (sched == b::PathScheduler::megakernel ? "mega" : "wf")
                 << "): center=" << center[0] << " outer=" << outer << '\n';
     }
     const float diff = std::abs(focus_vals[0] - focus_vals[1]);
@@ -640,12 +640,12 @@ inline constexpr float kPi = 3.14159265358979323846f;
 
       constexpr std::uint32_t kSize = 32u;
       std::vector<float> rgba_ref, rgba_mnee;
-      if (!render_rgba(device, slab_scene, b::LuisaPathScheduler::wavefront_staged,
+      if (!render_rgba(device, slab_scene, b::PathScheduler::wavefront_staged,
                        false, "", kSize, 512u, rgba_ref,
                        true)) {
         return false;
       }
-      if (!render_rgba(device, slab_scene, b::LuisaPathScheduler::wavefront_staged,
+      if (!render_rgba(device, slab_scene, b::PathScheduler::wavefront_staged,
                        false, "mnee", kSize, 32u, rgba_mnee,
                        true)) {
         return false;
@@ -725,12 +725,12 @@ inline constexpr float kPi = 3.14159265358979323846f;
 
       constexpr std::uint32_t kSize = 32u;
       std::vector<float> rgba_ref, rgba_mnee;
-      if (!render_rgba(device, lens_scene, b::LuisaPathScheduler::wavefront_staged,
+      if (!render_rgba(device, lens_scene, b::PathScheduler::wavefront_staged,
                        false, "", kSize, 512u, rgba_ref,
                        true)) {
         return false;
       }
-      if (!render_rgba(device, lens_scene, b::LuisaPathScheduler::wavefront_staged,
+      if (!render_rgba(device, lens_scene, b::PathScheduler::wavefront_staged,
                        false, "mnee", kSize, 32u, rgba_mnee,
                        true)) {
         return false;
@@ -815,8 +815,8 @@ inline constexpr float kPi = 3.14159265358979323846f;
     std::array<double, 2u> expansions{};
     std::size_t idx = 0u;
     const char *mode_name = mode == c::SpectralMode::hero4 ? "hero4" : "xyz3";
-    for (const auto sched : {b::LuisaPathScheduler::megakernel,
-                             b::LuisaPathScheduler::wavefront_staged}) {
+    for (const auto sched : {b::PathScheduler::megakernel,
+                             b::PathScheduler::wavefront_staged}) {
       std::vector<float> rgba;
       if (!render_rgba(device, scene, sched, true, "mnee",
                        kSize, kSpp, rgba, false, mode)) {
@@ -871,7 +871,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
       }
       expansions[idx++] = rel_expansion;
       std::cout << "  [PASS] Dispersive spectral caustic (" << mode_name << ", "
-                << (sched == b::LuisaPathScheduler::megakernel ? "mega" : "wf")
+                << (sched == b::PathScheduler::megakernel ? "mega" : "wf")
                 << "): r_red=" << mean_r_red << " r_blue=" << mean_r_blue
                 << " expansion=" << rel_expansion << '\n';
     }

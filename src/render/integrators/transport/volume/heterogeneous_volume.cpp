@@ -15,7 +15,7 @@ class PathHeterogeneousVolumeComponentImpl final
     : public PathHeterogeneousVolumeComponent {
 
   private:
-    std::shared_ptr<LuisaSceneData> _scene;
+    std::shared_ptr<SceneData> _scene;
     std::shared_ptr<const VolumeMajorantRuntime> _majorants;
     std::unique_ptr<
         HeterogeneousVolumeSegmentComponent>
@@ -25,7 +25,7 @@ class PathHeterogeneousVolumeComponentImpl final
 
   public:
     PathHeterogeneousVolumeComponentImpl(
-        std::shared_ptr<LuisaSceneData> scene,
+        std::shared_ptr<SceneData> scene,
         std::shared_ptr<const VolumeMajorantRuntime> majorants,
         std::size_t phase_capacity)
         : _scene{std::move(scene)}, _majorants{std::move(majorants)},
@@ -211,7 +211,7 @@ class PathHeterogeneousVolumeComponentImpl final
 
 std::unique_ptr<PathHeterogeneousVolumeComponent>
 make_path_heterogeneous_volume_component(
-    std::shared_ptr<LuisaSceneData> scene,
+    std::shared_ptr<SceneData> scene,
     std::shared_ptr<const VolumeMajorantRuntime> majorants,
     std::size_t phase_capacity) {
     return std::make_unique<

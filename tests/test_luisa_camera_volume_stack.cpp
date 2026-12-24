@@ -49,7 +49,7 @@ int main(int argc, char **argv) {
     Context context{argv[0]};
     auto device = context.create_device(backend);
     auto stream = device.create_stream();
-    auto scene = std::make_shared<LuisaSceneData>();
+    auto scene = std::make_shared<SceneData>();
 
     constexpr std::array positions_0{
         luisa::float3{-1.0f, -1.0f, 1.0f},

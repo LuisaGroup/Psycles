@@ -31,7 +31,7 @@ struct LightTreeCallables {
 // A Cycles transform-applied subtree already lives in world space and is the
 // identity branch of this relation.
 void cycles_light_tree_to_mesh_local_space(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     UInt instance_index,
     Float3 &point,
     Float3 &normal_or_direction,
@@ -42,7 +42,7 @@ void cycles_light_tree_to_mesh_local_space(
 // the two importance equations while tracing the kernel AST. No per-query
 // volume-mode branch remains in generated code.
 [[nodiscard]] LightTreeCallables make_light_tree_callables(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     bool allow_volume_origin = true) noexcept;
 
 }// namespace psycles::render::detail

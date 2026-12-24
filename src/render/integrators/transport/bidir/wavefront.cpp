@@ -7,7 +7,7 @@
 namespace psycles::render::detail::bidir {
 
 Var<WfTraceHitGpu> intersect_closest_task(
-    const std::shared_ptr<LuisaSceneData> &sc,
+    const std::shared_ptr<SceneData> &sc,
     const Var<WfTraceRayGpu> &r) noexcept {
   const auto ray = make_ray(r.origin, r.dir, 0.0f, r.t_max);
   const auto q = bidir_trace_closest(sc, ray, r.skip_inst, r.skip_prim);
@@ -28,7 +28,7 @@ Var<WfTraceHitGpu> intersect_closest_task(
   return out;
 }
 
-Bool shadow_task_visible(const std::shared_ptr<LuisaSceneData> &sc,
+Bool shadow_task_visible(const std::shared_ptr<SceneData> &sc,
                          const Var<WfShadowItemGpu> &it) noexcept {
   Bool vis = true;
   $if(it.t_max > 0.0f) {
@@ -38,7 +38,7 @@ Bool shadow_task_visible(const std::shared_ptr<LuisaSceneData> &sc,
   return vis;
 }
 
-void BidirWavefrontTracer::initialize(std::shared_ptr<LuisaSceneData> scene,
+void BidirWavefrontTracer::initialize(std::shared_ptr<SceneData> scene,
                                        bool enable_cache, Tasks tasks) {
   if (_initialized) {
     return;

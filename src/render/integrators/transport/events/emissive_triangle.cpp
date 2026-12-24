@@ -79,7 +79,7 @@ class PathEmissiveTriangleComponent final
     [[nodiscard]]
     EmissiveTriangleGeometryContext
     _geometry(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         UInt emitter_index) const noexcept {
         platform::maybe_prefetch_l2(scene->emissive_triangle_buffer, emitter_index);
         Var<EmissiveTriangleGpu> emitter =
@@ -171,7 +171,7 @@ class PathEmissiveTriangleComponent final
   public:
     EmissiveTriangleSegmentSample
     from_segment(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         UInt emitter_index,
         Float3 reference,
         Float2 random) const noexcept override {
@@ -253,7 +253,7 @@ class PathEmissiveTriangleComponent final
 
     EmissiveTriangleLightProposal
     from_position(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         UInt emitter_index,
         Float3 reference,
         Float2 random,

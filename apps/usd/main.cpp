@@ -191,7 +191,7 @@ void report_cpu(const char *name, double start_ms, double wall_ms) {
 
 [[nodiscard]] bool write_lod_telemetry_outputs(
     const std::filesystem::path &dir,
-    const LuisaTextureLodTelemetry &lod,
+    const TextureLodTelemetry &lod,
     const CliArgs &args) {
     if (lod.width == 0u || lod.height == 0u) {
         std::cerr << "ERROR: Empty LOD telemetry dimensions.\n";
@@ -357,7 +357,7 @@ void report_cpu(const char *name, double start_ms, double wall_ms) {
             jf << "]" << (comma ? "," : "") << '\n';
         };
         jf << "{\n"
-           << "  \"mip_mode\": \"" << luisa_texture_mip_mode_name(args.mip_mode) << "\",\n"
+           << "  \"mip_mode\": \"" << texture_mip_mode_name(args.mip_mode) << "\",\n"
            << "  \"ptex_max_aniso\": " << args.ptex_max_aniso << ",\n"
            << "  \"legacy_ptex_lod\": " << (args.legacy_ptex_lod ? "true" : "false") << ",\n"
            << "  \"width\": " << lod.width << ",\n"
@@ -404,7 +404,7 @@ struct ViewRenderer {
     RenderSession &session;
     const SceneCompilation &compilation;
     const SceneSnapshot *parity_source;
-    const std::optional<LuisaTextureLodTelemetry> &captured_lod;
+    const std::optional<TextureLodTelemetry> &captured_lod;
     VramPeakMonitor &vram_monitor;
     std::chrono::steady_clock::time_point t_wall0;
     double compile_ms;
@@ -698,8 +698,8 @@ int main(int argc, char **argv) {
         return EXIT_SUCCESS;
     }
 
-    LuisaEngineConfig backend_opts{};
-    if (const auto sched = parse_luisa_path_scheduler(args.scheduler)) {
+    EngineConfig backend_opts{};
+    if (const auto sched = parse_path_scheduler(args.scheduler)) {
         backend_opts.scheduler = *sched;
     } else {
         std::cerr << "Invalid scheduler: " << args.scheduler << '\n';
@@ -725,11 +725,11 @@ int main(int argc, char **argv) {
     backend_opts.virtual_texture_cache.ptex_legacy_compact_derivatives = args.legacy_ptex_lod;
     backend_opts.virtual_texture_cache.physical_tile_size = args.vt_tile_size;
     backend_opts.virtual_texture_cache.enable_preflight = args.vt_preflight;
-    std::optional<LuisaTextureLodTelemetry> captured_lod;
+    std::optional<TextureLodTelemetry> captured_lod;
     if (!args.dump_lod_dir.empty()) {
-        backend_opts.texture_lod_telemetry = LuisaTextureLodTelemetryRequest{
+        backend_opts.texture_lod_telemetry = TextureLodTelemetryRequest{
             .capture_per_pixel = true,
-            .callback = [&](const LuisaTextureLodTelemetry &t) { captured_lod = t; }};
+            .callback = [&](const TextureLodTelemetry &t) { captured_lod = t; }};
     }
     if (args.vt_budget_mb > 0u || args.vt_auto) {
         backend_opts.virtual_texture_cache.enabled = true;
@@ -744,11 +744,11 @@ int main(int argc, char **argv) {
         backend_opts.ooc_accel_cache.report_stats = true;
     }
     if (args.ooc_storage == "disk") {
-        backend_opts.ooc_accel_cache.storage_mode = LuisaOocAccelStorageMode::disk;
+        backend_opts.ooc_accel_cache.storage_mode = OocAccelStorageMode::disk;
     } else if (args.ooc_storage == "memory") {
-        backend_opts.ooc_accel_cache.storage_mode = LuisaOocAccelStorageMode::memory;
+        backend_opts.ooc_accel_cache.storage_mode = OocAccelStorageMode::memory;
     } else if (args.ooc_storage == "auto") {
-        backend_opts.ooc_accel_cache.storage_mode = LuisaOocAccelStorageMode::auto_select;
+        backend_opts.ooc_accel_cache.storage_mode = OocAccelStorageMode::auto_select;
     } else {
         std::cerr << "Invalid --ooc-storage '" << args.ooc_storage
                   << "' (expected auto|disk|memory)\n";
@@ -775,7 +775,7 @@ int main(int argc, char **argv) {
     const std::filesystem::path vram_anchor =
         args.anim_out_dir.empty() ? args.out_exr : (args.anim_out_dir / "combined.exr");
     VramPeakMonitor vram_monitor{device, vram_anchor};
-    LuisaPathTracerBackend backend{luisa::compute::Device{device.impl_shared()}, backend_opts};
+    Engine backend{luisa::compute::Device{device.impl_shared()}, backend_opts};
     const auto t_dev1 = std::chrono::steady_clock::now();
     const double device_init_ms =
         std::chrono::duration<double, std::milli>(t_dev1 - t_dev0).count();
@@ -1220,7 +1220,7 @@ int ViewRenderer::render(const CliArgs &args, const CameraDesc &camera, bool las
     if (!ok) {
         const std::string vt_fatal =
             compilation.scene
-                ? luisa_compiled_scene_fatal_error(*compilation.scene)
+                ? compiled_scene_fatal_error(*compilation.scene)
                 : std::string{};
         if (!vt_fatal.empty()) {
             std::cerr << "ERROR: Render failed (VT fatal): " << vt_fatal << '\n';
@@ -1370,7 +1370,7 @@ int ViewRenderer::render(const CliArgs &args, const CameraDesc &camera, bool las
             std::cerr << "ERROR: --dump-lod-dir requested but no LOD telemetry was delivered.\n";
             return EXIT_FAILURE;
         }
-        std::cout << "LOD TELEMETRY (" << luisa_texture_mip_mode_name(args.mip_mode)
+        std::cout << "LOD TELEMETRY (" << texture_mip_mode_name(args.mip_mode)
                   << ", max_aniso=" << args.ptex_max_aniso
                   << (args.legacy_ptex_lod ? ", legacy_lod=1" : "")
                   << ") primary_hits=" << captured_lod->primary_hit_count

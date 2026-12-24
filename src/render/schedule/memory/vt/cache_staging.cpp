@@ -179,7 +179,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     hints->join();
   }
   const bool use_prepack =
-      (_options.prepack_mode != LuisaVirtualTexturePrepackMode::off) &&
+      (_options.prepack_mode != VirtualTexturePrepackMode::off) &&
       (_prepack_cache != nullptr) &&
       (_page_prepack_keys.size() == _pages.size());
   auto *const reuse = _ptex_reuse && !use_prepack && pool.format == VtTileFormat::rgba8 &&
@@ -187,7 +187,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
                           ? _ptex_reuse.get() : nullptr;
   const bool use_disk_prepack =
       use_prepack &&
-      (_options.prepack_mode == LuisaVirtualTexturePrepackMode::disk) &&
+      (_options.prepack_mode == VirtualTexturePrepackMode::disk) &&
       (_prepack_disk != nullptr) && _prepack_disk->enabled();
 
   auto *const upload_dst = reinterpret_cast<std::uint8_t *>(target.pack_base);
@@ -279,7 +279,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     slot_dstorage_ok.assign(chunk_count, std::uint8_t{0u});
     const bool ds_enabled =
         use_disk_prepack && _dstorage_stream &&
-        (pool.dstorage_mode != LuisaVirtualTextureDStorageMode::off);
+        (pool.dstorage_mode != VirtualTextureDStorageMode::off);
     if (ds_enabled) {
       dstorage_slots.assign(chunk_count, DStorageTileDesc{});
     }
@@ -948,7 +948,7 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
     DecodeFootprint size;
   };
   const auto estimate = [&](const SourceImageEntry &src, std::uint32_t mip) {
-    const bool mips = luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode);
+    const bool mips = texture_mip_mode_uses_mipmaps(_options.mip_mode);
     const auto levels = mips ? vt_compute_mip_count(src.width, src.height) : 1u;
     const auto first = mips && src.probed_info.native_mip_count > 1u ? mip : 0u;
     const bool floats = src.storage == io::DecodedImageStorage::float32 ||
@@ -1117,10 +1117,10 @@ VirtualTextureCache::Impl::prepare_chunk_staging(
   out_chunk.chunk_count = static_cast<std::uint32_t>(chunk_count);
   const bool ds_chunk_enabled =
       use_disk_prepack && _dstorage_stream &&
-      (pool.dstorage_mode != LuisaVirtualTextureDStorageMode::off);
+      (pool.dstorage_mode != VirtualTextureDStorageMode::off);
   const bool ds_direct =
       ds_chunk_enabled &&
-      (pool.dstorage_mode == LuisaVirtualTextureDStorageMode::direct_atlas);
+      (pool.dstorage_mode == VirtualTextureDStorageMode::direct_atlas);
   std::uint32_t cpu_upload_count = 0u;
   out_chunk.atlas_counts.assign(num_atlases, 0u);
   for (const auto &a : assigned) {

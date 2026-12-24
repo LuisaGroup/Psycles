@@ -19,7 +19,7 @@ struct PathKernelConfig;
 class PathKernelExecutorImpl;
 
 struct PathKernelExecutorConfig {
-  LuisaPathScheduler scheduler{LuisaPathScheduler::megakernel};
+  PathScheduler scheduler{PathScheduler::megakernel};
     std::uint32_t render_pixel_count{0u};
     std::uint32_t wavefront_frame_capacity{1u << 20u};
     std::uint32_t wavefront_execution_block_size{32u};
@@ -29,7 +29,7 @@ struct PathKernelExecutorConfig {
     std::uint32_t wavefront_counter_readback_batch_size{4u};
     std::uint32_t wavefront_counter_readback_pipeline_depth{2u};
     std::uint32_t wavefront_tail_megakernel_threshold{
-        luisa_wavefront_auto_tail_threshold};
+        wavefront_auto_tail_threshold};
     bool staged_direct_light_queue{true};
     std::uint32_t persistent_worker_count{1u << 15u};
     std::uint32_t persistent_block_size{32u};
@@ -92,7 +92,7 @@ public:
     PathKernelExecutor &operator=(const PathKernelExecutor &) = delete;
 
     [[nodiscard]] explicit operator bool() const noexcept;
-    [[nodiscard]] LuisaPathScheduler scheduler() const noexcept;
+    [[nodiscard]] PathScheduler scheduler() const noexcept;
 
   void dispatch(luisa::compute::Stream &stream,
         const PathKernelDispatch &dispatch) const noexcept;

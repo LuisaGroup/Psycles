@@ -55,21 +55,21 @@ struct BidirSurfaceContext {
   std::vector<std::uint8_t> shader_mask;
   compiler::svm::ShaderEntryUsage entry_usage{};
 
-  BidirSurfaceContext(const std::shared_ptr<LuisaSceneData> &scene,
+  BidirSurfaceContext(const std::shared_ptr<SceneData> &scene,
                       const Var<RenderKernelParameters> &parameters,
                       CameraProjection projection) noexcept;
 };
 
 // Compute world-space triangle position for (inst, prim, bary).
 [[nodiscard]] Float3 bidir_triangle_world_pos(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     UInt inst_id,
     UInt prim_id,
     Float2 bary) noexcept;
 
 // Evaluate Cycles SVM shader at a known world-space hit point (supports triangles and curves).
 void bidir_with_surface_svm_at(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &ctx,
     const Var<RenderKernelParameters> &parameters,
     Float3 world_p,
@@ -86,7 +86,7 @@ void bidir_with_surface_svm_at(
 
 // Evaluate Cycles SVM shader at a surface hit and pass populated ShaderData & ClosurePool to callback.
 void bidir_with_surface_svm(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &ctx,
     const Var<RenderKernelParameters> &parameters,
     UInt inst_id,
@@ -102,7 +102,7 @@ void bidir_with_surface_svm(
 
 // Same, taking a concrete ray + hit distance (used when tracing primary/bounce rays).
 void bidir_with_ray_hit_svm(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &ctx,
     const Var<RenderKernelParameters> &parameters,
     const Var<luisa::compute::Ray> &ray,

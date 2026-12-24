@@ -55,11 +55,11 @@ bool camera_integration(Device &device, const Oracle &oracle) {
   scene.active_camera = c::CameraId{1};
   scene.world_sampling = c::WorldSampling::none;
   for (bool nee : {false, true}) {
-    for (auto scheduler : {b::LuisaPathScheduler::megakernel,
-                           b::LuisaPathScheduler::wavefront_staged}) {
+    for (auto scheduler : {b::PathScheduler::megakernel,
+                           b::PathScheduler::wavefront_staged}) {
       // Keep a single native Device. Vulkan's process-global Volk dispatch
       // tables do not permit a second live Device alongside the probe.
-      b::LuisaPathTracerBackend renderer{Device{device.impl_shared()},
+      b::Engine renderer{Device{device.impl_shared()},
                                          {.next_event_estimation = nee,
                                           .scheduler = scheduler,
                                           .wavefront_frame_capacity = 32u}};

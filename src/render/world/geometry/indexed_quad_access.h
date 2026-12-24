@@ -15,7 +15,7 @@ using luisa::compute::make_uint3;
 
 // The choice to include the extra address space is made while building the
 // kernel. Ordinary scenes keep the original direct reads and no extra buffers.
-[[nodiscard]] inline UInt4 read(const LuisaSceneData &scene, Layout::Field field,
+[[nodiscard]] inline UInt4 read(const SceneData &scene, Layout::Field field,
                                 Expr<luisa::uint> index) noexcept {
     const auto slot = scene.indexed_quads->slot(field) + (index >> Layout::page_bits);
     return scene.heap->buffer<luisa::uint4>(slot).read(index & (Layout::page_size - 1u));
@@ -23,7 +23,7 @@ using luisa::compute::make_uint3;
 
 // Decode by source quad id in both traversal and shading. All decisions
 // about whether a directory exists happen while constructing the kernel.
-[[nodiscard]] inline UInt4 quad_indices(const LuisaSceneData &scene, Expr<luisa::uint> q) noexcept {
+[[nodiscard]] inline UInt4 quad_indices(const SceneData &scene, Expr<luisa::uint> q) noexcept {
     using luisa::compute::make_uint4;
     const auto &directory = scene.indexed_quads->packed_indices;
     if (!directory) { return read(scene, Layout::indices, q); }
@@ -76,7 +76,7 @@ using luisa::compute::make_uint3;
 // Every page begins with fixed-stride groups. Fetch the header and main
 // record without a serial directory lookup. The normal stream never needs
 // to read (or decode) XYZ. Wide groups append one uncompressed axis.
-[[nodiscard]] inline Float3 vertex_position(const LuisaSceneData &scene,
+[[nodiscard]] inline Float3 vertex_position(const SceneData &scene,
                                            Expr<luisa::uint> vertex) noexcept {
     namespace vp = vertex_packing;
     if (!scene.indexed_quads->packed_positions) {
@@ -102,7 +102,7 @@ using luisa::compute::make_uint3;
     return make_float3(v.x.as<float>(), v.y.as<float>(), v.z.as<float>());
 }
 
-[[nodiscard]] inline UInt vertex_normal(const LuisaSceneData &scene,
+[[nodiscard]] inline UInt vertex_normal(const SceneData &scene,
                                         Expr<luisa::uint> vertex) noexcept {
     namespace vp = vertex_packing;
     if (!scene.indexed_quads->packed_positions) {
@@ -126,7 +126,7 @@ template<typename Table>
 
 // Tangents and generated coordinates are distinct SVM lookups. Fetch the
 // group owner alone for generated coordinates, without unpacking a tangent.
-[[nodiscard]] inline UInt4 split_frame(const LuisaSceneData &scene, Expr<luisa::uint> vertex,
+[[nodiscard]] inline UInt4 split_frame(const SceneData &scene, Expr<luisa::uint> vertex,
                                        Expr<bool> owner_only) noexcept {
     using namespace luisa::compute;
     namespace vp = vertex_packing;
@@ -164,7 +164,7 @@ template<typename Table>
 
 // Both encodings use the same logical vertex page. The mixed case is
 // specialized to the nonzero mask words when building the kernel.
-[[nodiscard]] inline UInt4 packed_frame(const LuisaSceneData &scene, Expr<luisa::uint> vertex,
+[[nodiscard]] inline UInt4 packed_frame(const SceneData &scene, Expr<luisa::uint> vertex,
                                         Expr<bool> owner_only) noexcept {
     using namespace luisa::compute;
     const auto &layout = *scene.indexed_quads;
@@ -194,7 +194,7 @@ template<typename Table>
     return result;
 }
 
-[[nodiscard]] inline Float2 vertex_uv(const LuisaSceneData &scene,
+[[nodiscard]] inline Float2 vertex_uv(const SceneData &scene,
                                       Expr<luisa::uint> vertex) noexcept {
     namespace vp = vertex_packing;
     if (!scene.indexed_quads->packed_uv) {
@@ -228,12 +228,12 @@ template<typename Table>
     return make_float2(s.as<float>(), t.as<float>());
 }
 
-[[nodiscard]] inline Bool is_primitive(const LuisaSceneData &scene, Expr<luisa::uint> id) noexcept {
+[[nodiscard]] inline Bool is_primitive(const SceneData &scene, Expr<luisa::uint> id) noexcept {
     const auto first = scene.indexed_quads->primitive_base;
     return (id - first) < (0x80000000u - first);
 }
 
-[[nodiscard]] inline UInt shader(const LuisaSceneData &scene, Expr<luisa::uint> prim) noexcept {
+[[nodiscard]] inline UInt shader(const SceneData &scene, Expr<luisa::uint> prim) noexcept {
     const auto &geometry = *scene.shader_runtime->geometry;
     const auto &buffer = geometry.triangle_shader_buffer;
     UInt index = prim;
@@ -246,7 +246,7 @@ template<typename Table>
     return packed_geometry::shader(buffer, index);
 }
 
-[[nodiscard]] inline UInt3 triangle(const LuisaSceneData &scene, Expr<luisa::uint> prim) noexcept {
+[[nodiscard]] inline UInt3 triangle(const SceneData &scene, Expr<luisa::uint> prim) noexcept {
     const auto dense = [&]() -> UInt3 {
         const auto &geometry = *scene.shader_runtime->geometry;
         const auto &buffer = geometry.triangle_index_buffer;
@@ -267,7 +267,7 @@ template<typename Table>
     return result;
 }
 
-[[nodiscard]] inline Float3 position(const LuisaSceneData &scene, Expr<luisa::uint> offset) noexcept {
+[[nodiscard]] inline Float3 position(const SceneData &scene, Expr<luisa::uint> offset) noexcept {
     const auto dense = [&] {
         const auto v = scene.shader_runtime->geometry->triangle_vertex_buffer.read(offset);
         return make_float3(v.x, v.y, v.z);
@@ -282,7 +282,7 @@ template<typename Table>
 }
 
 [[nodiscard]] inline Var<compiler::svm::packed_normal> normal(
-    const LuisaSceneData &scene, Expr<luisa::uint> offset) noexcept {
+    const SceneData &scene, Expr<luisa::uint> offset) noexcept {
     const auto &buffer = scene.shader_runtime->geometry->attribute_normal_buffer;
     if (!scene.indexed_quads) { return buffer.read(offset); }
     Var<compiler::svm::packed_normal> result;

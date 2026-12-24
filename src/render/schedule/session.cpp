@@ -171,14 +171,14 @@ constexpr std::size_t max_1d_dispatch_threads = 65535u * 256u;
 } // namespace
 
 PathDiagnosticBufferLayout path_diagnostic_buffer_layout(
-    const LuisaPathTracerOptions &options) noexcept {
+    const EngineConfig &options) noexcept {
   PathDiagnosticBufferLayout layout;
   layout.path_trace_slot_count =
       options.path_trace ? integrators::transport::trace::slot_count : 0u;
   layout.surface_closure_count_histogram_base = layout.path_trace_slot_count;
   layout.surface_closure_count_histogram_slot_count =
       options.surface_closure_count_histogram
-          ? luisa_surface_closure_count_histogram_bin_count
+          ? surface_closure_count_histogram_bin_count
           : 0u;
   if (layout.surface_closure_count_histogram_base >
       std::numeric_limits<std::size_t>::max() -
@@ -196,12 +196,12 @@ PathDiagnosticBufferLayout path_diagnostic_buffer_layout(
   return layout;
 }
 
-std::size_t LuisaRenderSession::pixel_count() const noexcept {
+std::size_t DeviceSession::pixel_count() const noexcept {
   return static_cast<std::size_t>(_window.width) *
          static_cast<std::size_t>(_window.height);
 }
 
-void LuisaRenderSession::deliver_path_trace() {
+void DeviceSession::deliver_path_trace() {
   if (_path_trace_delivered || !_options.path_trace ||
       !_options.path_trace->sink) {
     return;
@@ -210,7 +210,7 @@ void LuisaRenderSession::deliver_path_trace() {
   _stream << _path_trace.view(0u, integrators::transport::trace::slot_count)
                  .copy_to(luisa::span{slots})
           << synchronize();
-  LuisaPathTrace trace{.pixel_x = _options.path_trace->pixel_x,
+  PathTrace trace{.pixel_x = _options.path_trace->pixel_x,
                        .pixel_y = _options.path_trace->pixel_y,
                        .sample = _options.path_trace->sample};
   for (auto index = std::size_t{0u}; index < slots.size(); ++index) {
@@ -221,13 +221,13 @@ void LuisaRenderSession::deliver_path_trace() {
   _path_trace_delivered = true;
 }
 
-void LuisaRenderSession::deliver_surface_closure_count_histogram() {
+void DeviceSession::deliver_surface_closure_count_histogram() {
   if (!_options.surface_closure_count_histogram ||
       !_options.surface_closure_count_histogram->sink) {
     return;
   }
   luisa::vector<luisa::float4> bins(
-      luisa_surface_closure_count_histogram_bin_count);
+      surface_closure_count_histogram_bin_count);
   const auto layout = path_diagnostic_buffer_layout(_options);
   _stream << _path_trace
                  .view(layout.surface_closure_count_histogram_base, bins.size())
@@ -235,7 +235,7 @@ void LuisaRenderSession::deliver_surface_closure_count_histogram() {
           << synchronize();
 
   constexpr auto largest_consecutive_float_integer = 16777216.0f;
-  LuisaSurfaceClosureCountHistogram histogram;
+  SurfaceClosureCountHistogram histogram;
   histogram.exact = true;
   for (auto bin = std::size_t{0u}; bin < bins.size(); ++bin) {
     const std::array lanes{bins[bin].x, bins[bin].y, bins[bin].z, bins[bin].w};
@@ -256,7 +256,7 @@ void LuisaRenderSession::deliver_surface_closure_count_histogram() {
   _options.surface_closure_count_histogram->sink->write(histogram);
 }
 
-void LuisaRenderSession::deliver_texture_lod_telemetry() {
+void DeviceSession::deliver_texture_lod_telemetry() {
   if (!_options.texture_lod_telemetry ||
       !_options.texture_lod_telemetry->callback ||
       !_lod_telemetry_pixels || !_lod_telemetry_stats) {
@@ -271,7 +271,7 @@ void LuisaRenderSession::deliver_texture_lod_telemetry() {
           << _lod_telemetry_stats.view(0u, stat_data.size()).copy_to(luisa::span{stat_data})
           << synchronize();
 
-  LuisaTextureLodTelemetry out{};
+  TextureLodTelemetry out{};
   out.width = w;
   out.height = h;
   for (std::size_t shard = 0u; shard < 64u; ++shard) {
@@ -378,7 +378,7 @@ void LuisaRenderSession::deliver_texture_lod_telemetry() {
 // still receives a single contiguous, full precision tile for each pass.
 static constexpr std::size_t film_chunk_floats = (8u << 20u) / sizeof(float);
 
-void LuisaRenderSession::prepare_pass_staging() {
+void DeviceSession::prepare_pass_staging() {
   std::uint32_t max_channels = 4u;
   for (const auto &pass : _settings.passes) {
     if (supported_pass(pass.kind)) {
@@ -398,7 +398,7 @@ void LuisaRenderSession::prepare_pass_staging() {
   _resolved_pass_host.reserve(staging_floats);
 }
 
-bool LuisaRenderSession::write_passes(scene::OutputSink &output) {
+bool DeviceSession::write_passes(scene::OutputSink &output) {
   [[maybe_unused]] auto _hp_write = detail::host_profile_zone("psycles.session.write_passes");
   const auto count = pixel_count();
   if (count > static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max())) {
@@ -837,8 +837,8 @@ bool LuisaRenderSession::write_passes(scene::OutputSink &output) {
   return true;
 }
 
-LuisaRenderSession::LuisaRenderSession(
-    std::shared_ptr<LuisaSceneData> scene, LuisaPathTracerOptions options,
+DeviceSession::DeviceSession(
+    std::shared_ptr<SceneData> scene, EngineConfig options,
     const RenderSettings &settings,
     std::shared_ptr<const FilmPassAccessorGpu> film_pass_accessor)
     : _scene{std::move(scene)}, _film_pass_accessor{std::move(film_pass_accessor)},
@@ -848,7 +848,7 @@ LuisaRenderSession::LuisaRenderSession(
   initialize(settings);
 }
 
-void LuisaRenderSession::reset(const RenderSettings &settings) {
+void DeviceSession::reset(const RenderSettings &settings) {
   if (!valid_transport_settings(*_scene, settings)) {
     _cancelled.store(true);
     return;
@@ -857,7 +857,7 @@ void LuisaRenderSession::reset(const RenderSettings &settings) {
   initialize(settings);
 }
 
-bool LuisaRenderSession::render_samples(const SampleRange &samples,
+bool DeviceSession::render_samples(const SampleRange &samples,
                                         scene::OutputSink &output) {
   maybe_register_host_profile_dump();
   [[maybe_unused]] auto _hp_render = detail::host_profile_zone("psycles.session.render_samples");
@@ -1195,7 +1195,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
     if (profile_partition) {
       partition->begin_dispatch_telemetry(_stream, batch.first, batch.count,
           static_cast<std::uint32_t>(total_pixels),
-          _render_executor.scheduler() == LuisaPathScheduler::wavefront_staged);
+          _render_executor.scheduler() == PathScheduler::wavefront_staged);
       if (_scene->ooc_accel_cache) {
         LUISA_INFO("PSYCLES_BATCH_BLAS_BEGIN_JSON={}", _scene->ooc_accel_cache->stats_json());
       }
@@ -1467,10 +1467,10 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
   return true;
 }
 
-void LuisaRenderSession::cancel() noexcept { _cancelled.store(true); }
+void DeviceSession::cancel() noexcept { _cancelled.store(true); }
 
 std::optional<scene::RenderSampleTimings>
-LuisaRenderSession::last_render_timings() const noexcept {
+DeviceSession::last_render_timings() const noexcept {
   return _last_render_timings;
 }
 

@@ -23,13 +23,13 @@ class LightTreeImportanceComponent {
         luisa::uint, luisa::float3, luisa::float3, float, bool)>;
 
   private:
-    std::shared_ptr<LuisaSceneData> _scene;
+    std::shared_ptr<SceneData> _scene;
     bool _in_volume;
     std::shared_ptr<EmitterCallable> _emitter_callable;
 
   public:
     LightTreeImportanceComponent(
-        std::shared_ptr<LuisaSceneData> scene,
+        std::shared_ptr<SceneData> scene,
         bool in_volume) noexcept;
 
     [[nodiscard]] Float2 emitter(

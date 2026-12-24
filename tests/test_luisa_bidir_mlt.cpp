@@ -247,10 +247,10 @@ void write_ppm(const std::string &path,
     std::uint32_t spp,
     std::uint32_t max_bounces,
     std::vector<float> &out_pixels) {
-  b::LuisaPathTracerBackend renderer{
+  b::Engine renderer{
       Device{device.impl_shared()},
       {.next_event_estimation = true,
-       .scheduler = b::LuisaPathScheduler::megakernel,
+       .scheduler = b::PathScheduler::megakernel,
        .wavefront_frame_capacity = 4096u}};
   c::RenderSettings settings{.full_extent = {width, height},
                              .seed = 42u,
@@ -336,7 +336,7 @@ void write_ppm(const std::string &path,
 bool check_veach_storage(Device &device) {
   namespace impl = b::detail;
   namespace veach = impl::veach_mlt;
-  using Scheduler = b::LuisaPathScheduler;
+  using Scheduler = b::PathScheduler;
   c::IntegratorConfig cfg{.plugin_name = "veach_mlt"};
   const b::RenderMemoryRequest defaults{device, cfg, 5000u, Scheduler::wavefront_staged};
   const auto max_batch = veach::Shape::for_render(defaults);
@@ -373,7 +373,7 @@ bool check_veach_storage(Device &device) {
 template<typename Storage>
 bool check_mlt_storage(Device &device, std::string_view plugin) {
   namespace impl = b::detail;
-  using Scheduler = b::LuisaPathScheduler;
+  using Scheduler = b::PathScheduler;
   const c::IntegratorConfig cfg{.plugin_name = std::string{plugin}, .mlt_bootstrap_samples = 19u, .mlt_num_chains = 37u};
   const auto make_batch = [&](unsigned samples, unsigned bounces = 4u) {
     return impl::mlt::Batch::for_render(cfg, psycles::platform::execution_policy(device).is_scalar_cpu(),
@@ -421,7 +421,7 @@ bool check_mlt_storage(Device &device, std::string_view plugin) {
 bool check_bdpt_storage(Device &device) {
   namespace impl = b::detail;
   using namespace impl::bdpt;
-  using Scheduler = b::LuisaPathScheduler;
+  using Scheduler = b::PathScheduler;
   const c::IntegratorConfig cfg{.plugin_name = "bdpt"};
   const bool scalar = psycles::platform::execution_policy(device).is_scalar_cpu();
   constexpr auto lane_bytes = 2u * sizeof(luisa::uint) +
@@ -471,7 +471,7 @@ bool check_bdpt_storage(Device &device) {
 
 bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed,
                     c::PixelWindow window, std::string_view plugin, std::string_view label, unsigned bounces = 4u) {
-  using Scheduler = b::LuisaPathScheduler;
+  using Scheduler = b::PathScheduler;
   constexpr unsigned width = 27u, height = 21u, spp = 3u;
   c::RenderSettings settings{.full_extent = {width, height}, .window = window, .seed = seed};
   auto &cfg = settings.integrator.integrator_config;
@@ -492,10 +492,10 @@ bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed
     modes.push_back(Scheduler::megakernel);
   }
   for (auto schedule : modes) {
-    const auto mode = b::luisa_path_scheduler_name(schedule);
+    const auto mode = b::path_scheduler_name(schedule);
     // Force refills and an incomplete final block. Keep the sample and
     // logical lane indices identical across the two schedule choices.
-    b::LuisaPathTracerBackend renderer{
+    b::Engine renderer{
         Device{device.impl_shared()},
         {.next_event_estimation = true, .scheduler = schedule,
          .wavefront_frame_capacity = 128u, .wavefront_tail_megakernel_threshold = 0u}};
@@ -585,9 +585,9 @@ int main(int argc, char **argv) {
   const std::uint32_t test_spp = is_cpu ? 24u : 64u;
   const std::uint32_t boot_n = is_cpu ? 2048u : 16384u;
 
-  b::LuisaPathTracerBackend compiler_backend{
+  b::Engine compiler_backend{
       Device{device.impl_shared()},
-      {.next_event_estimation = true, .scheduler = b::LuisaPathScheduler::megakernel}};
+      {.next_event_estimation = true, .scheduler = b::PathScheduler::megakernel}};
 
   const std::string_view test = argc > 2 ? argv[2] : "";
   if (test == "subpaths" || test == "pssmlt_subpaths" ||

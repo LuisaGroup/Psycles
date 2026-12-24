@@ -46,7 +46,7 @@ struct InstanceDeltaRecord {
 };
 
 struct SceneDeltaHostState {
-    LuisaPathTracerOptions options{};
+    EngineConfig options{};
     bool apply_static_mesh_bvh{false};
     bool has_partitioned_instances{false};
     // Both upload and delta validation walk SceneSnapshot's ordered instance
@@ -74,8 +74,8 @@ struct SceneDeltaHostState {
 
 struct SceneUploadBuildState {
     luisa::compute::Device device;
-    LuisaPathTracerOptions options{};
-    std::shared_ptr<LuisaSceneData> data;
+    EngineConfig options{};
+    std::shared_ptr<SceneData> data;
     std::shared_ptr<SceneDeltaHostState> delta_state;
     std::optional<Stream> stream;
     std::vector<scene::RenderDiagnostic> diagnostics;
@@ -113,14 +113,14 @@ struct SceneUploadBuildState {
 };
 
 struct CompiledSceneDataResult {
-    std::shared_ptr<LuisaSceneData> data;
+    std::shared_ptr<SceneData> data;
     std::shared_ptr<SceneDeltaHostState> delta_state;
     std::vector<scene::RenderDiagnostic> diagnostics;
 };
 
 [[nodiscard]] CompiledSceneDataResult compile_scene_data(
     luisa::compute::Device device,
-    const LuisaPathTracerOptions &options,
+    const EngineConfig &options,
     const scene::SceneSnapshot &snapshot,
     const scene::RenderSettings &initial_render = {});
 

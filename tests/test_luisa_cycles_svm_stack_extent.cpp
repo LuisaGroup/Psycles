@@ -77,14 +77,14 @@ SceneSnapshot snapshot(bool second_shader) {
   return scene;
 }
 
-std::size_t verify(LuisaPathTracerBackend &renderer, bool second_shader) {
+std::size_t verify(Engine &renderer, bool second_shader) {
   const auto compilation = renderer.compile_scene(snapshot(second_shader));
   for (const auto &diagnostic : compilation.diagnostics) {
     require(compilation.ok(), diagnostic.message);
   }
   require(compilation.ok(), "static stack scene failed to compile");
   const auto *compiled =
-      dynamic_cast<const LuisaCompiledScene *>(compilation.scene.get());
+      dynamic_cast<const DeviceScene *>(compilation.scene.get());
   require(compiled != nullptr && compiled->data()->shader_runtime != nullptr,
           "scene compilation did not produce a native SVM image");
   const auto &scene = compiled->data();
@@ -128,7 +128,7 @@ int main(int argc, char **argv) {
 #endif
     Context context{argv[0]};
     auto device = context.create_device(argc > 1 ? argv[1] : "fallback");
-    LuisaPathTracerBackend renderer{Device{device.impl_shared()}};
+    Engine renderer{Device{device.impl_shared()}};
     const auto simple = verify(renderer, false);
     const auto with_second = verify(renderer, true);
     require(with_second > simple,

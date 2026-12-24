@@ -5,7 +5,7 @@
 namespace psycles::render::detail::nrc {
 
 TraceTrainShader compile_training(
-    const std::shared_ptr<LuisaSceneData> &scene, CameraProjection proj,
+    const std::shared_ptr<SceneData> &scene, CameraProjection proj,
     const BidirLightMeta &light_meta, const ShaderOption &option) {
   Kernel1D k = [scene, light_meta, proj](
       BufferVar<NrcTrainVertexGpu> chains,

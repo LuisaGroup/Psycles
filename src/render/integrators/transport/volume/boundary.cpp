@@ -27,7 +27,7 @@ class TriangleVolumeBoundaryComponentImpl final
         : _primitive{std::move(primitive)} {}
 
     Bool has_volume(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         Expr<std::uint32_t> instance_id,
         Expr<std::uint32_t> primitive_id)
         const noexcept override {
@@ -40,7 +40,7 @@ class TriangleVolumeBoundaryComponentImpl final
     }
 
     TriangleVolumeBoundary resolve(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         Expr<std::uint32_t> instance_id,
         Expr<std::uint32_t> primitive_id,
         Expr<luisa::float3> ray_direction)
@@ -94,7 +94,7 @@ class TriangleVolumeBoundaryComponentImpl final
 // the ray fixed matters when different objects share a face. Each word
 // covers a group of local TLAS indices, not a scene-wide instance cap.
 template<typename Visitor>
-void visit_volume_instances(const std::shared_ptr<LuisaSceneData> &scene,
+void visit_volume_instances(const std::shared_ptr<SceneData> &scene,
                             const TriangleVolumeBoundaryComponent &boundary,
                             const Var<luisa::compute::Ray> &probe,
                             Expr<std::uint32_t> visibility,
@@ -146,7 +146,7 @@ class CameraVolumeStackComponentImpl final
         _boundary;
 
     void _initialize_background(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         VolumeStack &stack) const noexcept {
         if (!scene->world_surface) {
             return;
@@ -203,14 +203,14 @@ class CameraVolumeStackComponentImpl final
         : _boundary{std::move(boundary)} {}
 
     void initialize_background(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         VolumeStack &stack) const noexcept override {
         _initialize_background(scene, stack);
     }
 
     CameraVolumeStackInitialization
     initialize(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         Expr<luisa::float3> camera_origin,
         Expr<std::uint32_t> visibility,
         VolumeStack &stack) const noexcept override {
@@ -342,7 +342,7 @@ void assign_outgoing_medium(
 }
 
 void cross_coincident_volume_boundaries(
-    const std::shared_ptr<LuisaSceneData> &scene, VolumeStack &stack,
+    const std::shared_ptr<SceneData> &scene, VolumeStack &stack,
     const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility,
     UInt primary, Float distance) noexcept {
     // With an explicit medium interface only the committed interaction

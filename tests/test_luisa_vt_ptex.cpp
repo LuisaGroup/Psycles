@@ -17,9 +17,9 @@ void test_deferred_ptex_hints(Device &device, const std::filesystem::path &path)
   std::vector<CyclesSvmImageBindingGpu> bindings{
       make_cycles_svm_image_binding(0u, handles[0].interpolation, handles[0].extension)};
   bindings.front().sampler |= cycles_svm_image_ptex_flag;
-  const LuisaVirtualTextureCacheOptions opts{
+  const VirtualTextureCacheOptions opts{
       .enabled = true, .gpu_cache_budget_bytes = 0u, .physical_tile_size = 64u,
-      .mip_mode = LuisaTextureMipMode::mip0};
+      .mip_mode = TextureMipMode::mip0};
   auto prepare = [&] {
     return VirtualTextureCache::create(
         device, stream, opts, images, handles, bindings, nullptr, {}, nullptr, true);
@@ -261,16 +261,16 @@ void test_ptex_native_parity_and_eviction(Device &device) {
   };
 
   auto render_ptex_case = [&](const SceneSnapshot &sc,
-                              LuisaTextureMipMode mip_mode,
+                              TextureMipMode mip_mode,
                               bool use_vt,
                               std::uint64_t vt_budget_b,
                               VirtualTextureCacheStats *out_stats,
                               std::uint32_t res_w = 64u,
                               std::uint32_t res_h = 64u) {
-    LuisaPathTracerOptions opts{
+    EngineConfig opts{
         .next_event_estimation = true,
         .enable_fast_math = true,
-        .scheduler = LuisaPathScheduler::wavefront_staged,
+        .scheduler = PathScheduler::wavefront_staged,
         .wavefront_frame_capacity = 4096u,
         .virtual_texture_cache =
             {.enabled = use_vt,
@@ -278,7 +278,7 @@ void test_ptex_native_parity_and_eviction(Device &device) {
              .physical_tile_size = 64u,
              .mip_mode = mip_mode},
         .direct_texture_mip_mode = mip_mode};
-    LuisaPathTracerBackend renderer{Device{device.impl_shared()}, opts};
+    Engine renderer{Device{device.impl_shared()}, opts};
     const auto comp = renderer.compile_scene(sc);
     for (const auto &d : comp.diagnostics) {
       std::cerr << "ptex compile diag: " << d.message << '\n';
@@ -298,7 +298,7 @@ void test_ptex_native_parity_and_eviction(Device &device) {
     require(session->render_samples({.first = 0u, .count = 1u, .offset = 0u, .total = 1u}, sink),
             "Test 8 render failed");
     if (out_stats != nullptr) {
-      const auto *native = dynamic_cast<const LuisaCompiledScene *>(comp.scene.get());
+      const auto *native = dynamic_cast<const DeviceScene *>(comp.scene.get());
       require(native != nullptr && native->data()->virtual_texture_cache, "missing VT");
       *out_stats = native->data()->virtual_texture_cache->stats();
     }
@@ -340,7 +340,7 @@ void test_ptex_native_parity_and_eviction(Device &device) {
       ~CloseTx() { if (p) p->release(); }
     } close_tx{tx};
 
-    for (const auto mode : {LuisaTextureMipMode::mip0, LuisaTextureMipMode::isotropic}) {
+    for (const auto mode : {TextureMipMode::mip0, TextureMipMode::isotropic}) {
       const auto direct_sink = render_ptex_case(raw_scene, mode, false, 0ull, nullptr);
       const auto *comb = direct_sink.find(PassKind::combined);
       require(comb != nullptr && comb->pixels.size() == 64u * 64u * 4u, "missing output");
@@ -352,8 +352,8 @@ void test_ptex_native_parity_and_eviction(Device &device) {
         const std::size_t off = (static_cast<std::size_t>(py) * 64u + px) * 4u;
         std::array<float, 3> ref{};
         const Ptex::PtexFilter::Options fopts(
-            Ptex::PtexFilter::f_bilinear, mode == LuisaTextureMipMode::isotropic, 0.0f, false);
-        const float fw = (mode == LuisaTextureMipMode::isotropic) ? (1.0f / 32.0f) : 0.0f;
+            Ptex::PtexFilter::f_bilinear, mode == TextureMipMode::isotropic, 0.0f, false);
+        const float fw = (mode == TextureMipMode::isotropic) ? (1.0f / 32.0f) : 0.0f;
         Ptex::PtexFilter::eval(tx, fopts, ref.data(), 0, 3, expected_fid, fu, fv,
                                fw, 0.0f, 0.0f, fw);
         for (int c = 0; c < 3; ++c) {
@@ -386,7 +386,7 @@ void test_ptex_native_parity_and_eviction(Device &device) {
           render_ptex_case(raw_scene, mode, true, 64ull * 1024ull, &evict_stats);
       const auto diff_evict = compare_combined_pass(vt_evict, direct_sink);
 
-      std::cout << "  raw mode=" << (mode == LuisaTextureMipMode::isotropic ? "iso" : "mip0")
+      std::cout << "  raw mode=" << (mode == TextureMipMode::isotropic ? "iso" : "mip0")
                 << " gen_loaded=" << gen_stats.tiles_loaded
                 << " gen_rmse=" << diff_gen.rmse
                 << " tiny_loaded=" << evict_stats.tiles_loaded
@@ -395,13 +395,13 @@ void test_ptex_native_parity_and_eviction(Device &device) {
       require(gen_stats.tiles_loaded > 0u && diff_gen.invalid_pixels == 0u &&
                   diff_gen.rmse <= 1.0e-5,
               "Test 8 generous VT parity failed");
-      if (mode == LuisaTextureMipMode::mip0) {
+      if (mode == TextureMipMode::mip0) {
         require(evict_stats.tiles_evicted > 0u,
                 "Test 8 mip0 expected eviction at 64 KiB");
       }
       require(diff_evict.invalid_pixels == 0u && diff_evict.rmse <= 1.0e-5,
               "Test 8 tiny eviction VT parity failed");
-      if (mode == LuisaTextureMipMode::isotropic) {
+      if (mode == TextureMipMode::isotropic) {
         VirtualTextureCacheStats evict_hi_stats{};
         const auto direct_hi =
             render_ptex_case(raw_scene, mode, false, 0ull, nullptr, 320u, 320u);
@@ -453,10 +453,10 @@ void test_ptex_native_parity_and_eviction(Device &device) {
     col_scene.world_sampling = WorldSampling::none;
 
     const auto direct_sink =
-        render_ptex_case(col_scene, LuisaTextureMipMode::mip0, false, 0ull, nullptr);
+        render_ptex_case(col_scene, TextureMipMode::mip0, false, 0ull, nullptr);
     VirtualTextureCacheStats vt_stats{};
     const auto vt_sink =
-        render_ptex_case(col_scene, LuisaTextureMipMode::mip0, true, 64ull * 1024ull, &vt_stats);
+        render_ptex_case(col_scene, TextureMipMode::mip0, true, 64ull * 1024ull, &vt_stats);
     const auto diff = compare_combined_pass(vt_sink, direct_sink);
     const auto *comb = direct_sink.find(PassKind::combined);
     require(comb != nullptr, "missing col_scene output");
@@ -840,15 +840,15 @@ void test_analytic_ptex_lod_and_resolution_doubling(Device &device) {
 
   struct RunRes {
     io::MemoryOutputSink sink;
-    LuisaTextureLodTelemetry lod;
+    TextureLodTelemetry lod;
   };
-  auto run_arm = [&](LuisaTextureMipMode mip_mode, bool use_vt, bool legacy_lod,
+  auto run_arm = [&](TextureMipMode mip_mode, bool use_vt, bool legacy_lod,
                      std::uint32_t max_aniso, std::uint32_t w, std::uint32_t h) -> RunRes {
     RunRes res;
-    LuisaPathTracerOptions opts{
+    EngineConfig opts{
         .next_event_estimation = true,
         .enable_fast_math = true,
-        .scheduler = LuisaPathScheduler::wavefront_staged,
+        .scheduler = PathScheduler::wavefront_staged,
         .wavefront_frame_capacity = 8192u,
         .virtual_texture_cache =
             {.enabled = use_vt,
@@ -860,10 +860,10 @@ void test_analytic_ptex_lod_and_resolution_doubling(Device &device) {
         .direct_texture_mip_mode = mip_mode,
         .ptex_max_anisotropy = max_aniso,
         .ptex_legacy_compact_derivatives = legacy_lod,
-        .texture_lod_telemetry = LuisaTextureLodTelemetryRequest{
+        .texture_lod_telemetry = TextureLodTelemetryRequest{
             .capture_per_pixel = true,
-            .callback = [&](const LuisaTextureLodTelemetry &t) { res.lod = t; }}};
-    LuisaPathTracerBackend renderer{Device{device.impl_shared()}, opts};
+            .callback = [&](const TextureLodTelemetry &t) { res.lod = t; }}};
+    Engine renderer{Device{device.impl_shared()}, opts};
     const auto comp = renderer.compile_scene(scene);
     require(comp.ok(), "Test 9 compile failed");
     RenderSettings settings;
@@ -884,11 +884,11 @@ void test_analytic_ptex_lod_and_resolution_doubling(Device &device) {
 
   constexpr std::uint32_t W = 128u, H = 128u;
   const auto ind_ref = build_independent_ref(W, H);
-  const auto r_legacy = run_arm(LuisaTextureMipMode::isotropic, false, true, 1u, W, H);
-  const auto r_iso_dir = run_arm(LuisaTextureMipMode::isotropic, false, false, 1u, W, H);
-  const auto r_iso_vt = run_arm(LuisaTextureMipMode::isotropic, true, false, 1u, W, H);
-  const auto r_aniso_dir = run_arm(LuisaTextureMipMode::anisotropic, false, false, 8u, W, H);
-  const auto r_aniso_vt = run_arm(LuisaTextureMipMode::anisotropic, true, false, 8u, W, H);
+  const auto r_legacy = run_arm(TextureMipMode::isotropic, false, true, 1u, W, H);
+  const auto r_iso_dir = run_arm(TextureMipMode::isotropic, false, false, 1u, W, H);
+  const auto r_iso_vt = run_arm(TextureMipMode::isotropic, true, false, 1u, W, H);
+  const auto r_aniso_dir = run_arm(TextureMipMode::anisotropic, false, false, 8u, W, H);
+  const auto r_aniso_vt = run_arm(TextureMipMode::anisotropic, true, false, 8u, W, H);
 
   auto rmse_vs_ind = [&](const io::MemoryOutputSink &s, int target_face, bool use_gt) -> double {
     const auto *comb = s.find(PassKind::combined);
@@ -966,8 +966,8 @@ void test_analytic_ptex_lod_and_resolution_doubling(Device &device) {
 
   // Resolution doubling: 64x64 -> 128x128 -> 256x256 should shift continuous LOD by -1.0 each
   // on matched pixels that stay strictly unclamped (requested_mip > 0.05 at the finer resolution).
-  auto unclamped_delta = [](const LuisaTextureLodTelemetry &coarse,
-                            const LuisaTextureLodTelemetry &fine,
+  auto unclamped_delta = [](const TextureLodTelemetry &coarse,
+                            const TextureLodTelemetry &fine,
                             std::size_t &matched_out) -> double {
     double sum_delta = 0.0;
     matched_out = 0u;
@@ -989,14 +989,14 @@ void test_analytic_ptex_lod_and_resolution_doubling(Device &device) {
     }
     return matched_out > 0u ? (sum_delta / static_cast<double>(matched_out)) : 0.0;
   };
-  for (const auto mode : {LuisaTextureMipMode::isotropic, LuisaTextureMipMode::anisotropic}) {
+  for (const auto mode : {TextureMipMode::isotropic, TextureMipMode::anisotropic}) {
     const auto lod_64 = run_arm(mode, true, false, 8u, 64u, 64u).lod;
     const auto lod_128 = run_arm(mode, true, false, 8u, 128u, 128u).lod;
     const auto lod_256 = run_arm(mode, true, false, 8u, 256u, 256u).lod;
     std::size_t n1 = 0u, n2 = 0u;
     const double d1 = unclamped_delta(lod_64, lod_128, n1);
     const double d2 = unclamped_delta(lod_128, lod_256, n2);
-    std::cout << "  Res doubling mode=" << (mode == LuisaTextureMipMode::anisotropic ? "aniso" : "iso")
+    std::cout << "  Res doubling mode=" << (mode == TextureMipMode::anisotropic ? "aniso" : "iso")
               << " mean=(" << lod_64.primary_mean_continuous_lod
               << "," << lod_128.primary_mean_continuous_lod
               << "," << lod_256.primary_mean_continuous_lod << ")"
@@ -1029,13 +1029,13 @@ void test_vt_forced_miss_parity_and_fatal_errors(Device &device, Stream &stream)
   };
 
   auto run_forced_miss_case = [&](const char *label, const SceneSnapshot &sc,
-                                  LuisaTextureMipMode mip_mode, bool uses_nee,
+                                  TextureMipMode mip_mode, bool uses_nee,
                                   std::uint32_t minimum_volume_fault_batches = 0u,
                                   bool spectral_volume = false) {
-    const LuisaPathTracerOptions opts{
+    const EngineConfig opts{
         .next_event_estimation = uses_nee,
         .enable_fast_math = true,
-        .scheduler = LuisaPathScheduler::wavefront_staged,
+        .scheduler = PathScheduler::wavefront_staged,
         .wavefront_frame_capacity = 8192u,
         .virtual_texture_cache =
             {.enabled = true,
@@ -1046,19 +1046,19 @@ void test_vt_forced_miss_parity_and_fatal_errors(Device &device, Stream &stream)
              .ptex_max_anisotropy = 8u},
         .direct_texture_mip_mode = mip_mode,
         .ptex_max_anisotropy = 8u};
-    LuisaTextureLodTelemetry miss_lod{};
+    TextureLodTelemetry miss_lod{};
     auto miss_opts = opts;
-    miss_opts.texture_lod_telemetry = LuisaTextureLodTelemetryRequest{
+    miss_opts.texture_lod_telemetry = TextureLodTelemetryRequest{
         .capture_per_pixel = false,
-        .callback = [&](const LuisaTextureLodTelemetry &t) { miss_lod = t; }};
+        .callback = [&](const TextureLodTelemetry &t) { miss_lod = t; }};
 
-    LuisaPathTracerBackend backend{Device{device.impl_shared()}, opts};
+    Engine backend{Device{device.impl_shared()}, opts};
     const auto comp = backend.compile_scene(sc);
     for (const auto &d : comp.diagnostics) {
       std::cerr << label << " diag: " << d.message << '\n';
     }
     require(comp.ok(), std::string{label} + " compile failed");
-    const auto *native = dynamic_cast<const LuisaCompiledScene *>(comp.scene.get());
+    const auto *native = dynamic_cast<const DeviceScene *>(comp.scene.get());
     require(native != nullptr && native->data()->virtual_texture_cache,
             std::string{label} + " missing VT");
     const auto &vt = native->data()->virtual_texture_cache;
@@ -1107,7 +1107,7 @@ void test_vt_forced_miss_parity_and_fatal_errors(Device &device, Stream &stream)
     const auto pre_miss_stats = vt->stats();
 
     // Session 3: forced-miss render with telemetry via second backend sharing same scene cache.
-    LuisaPathTracerBackend miss_backend{Device{device.impl_shared()}, miss_opts};
+    Engine miss_backend{Device{device.impl_shared()}, miss_opts};
     io::MemoryOutputSink miss_sink;
     {
       auto sess3 = miss_backend.create_session(*comp.scene, rset);
@@ -1206,7 +1206,7 @@ void test_vt_forced_miss_parity_and_fatal_errors(Device &device, Stream &stream)
                                  .far_clip = 100.0f});
     s2d.active_camera = CameraId{1u};
     s2d.world_sampling = WorldSampling::none;
-    run_forced_miss_case("10A_2D_forced_miss", s2d, LuisaTextureMipMode::isotropic, false);
+    run_forced_miss_case("10A_2D_forced_miss", s2d, TextureMipMode::isotropic, false);
   }
 
   // 10B: Ptex forced-miss with transparent shadow DirectLightQueue NEE.
@@ -1347,7 +1347,7 @@ void test_vt_forced_miss_parity_and_fatal_errors(Device &device, Stream &stream)
                                  .far_clip = 100.0f});
     s_ptex.active_camera = CameraId{1u};
     s_ptex.world_sampling = WorldSampling::none;
-    run_forced_miss_case("10B_Ptex_Shadow_forced_miss", s_ptex, LuisaTextureMipMode::anisotropic, true);
+    run_forced_miss_case("10B_Ptex_Shadow_forced_miss", s_ptex, TextureMipMode::anisotropic, true);
 
     if (device.backend_name() == "vk") {
       // Every volume-to-light segment crosses both shadow-only cards. Each
@@ -1386,7 +1386,7 @@ void test_vt_forced_miss_parity_and_fatal_errors(Device &device, Stream &stream)
           .geometry = GeometryId{3u}, .visibility_mask = visibility_bit(RayVisibility::shadow)});
       s_ptex.lights.at(LightId{1u}) = LightDesc{.name = "Fog light", .type = LightType::point,
           .transform = translated(0.0f, 0.0f, 0.5f), .power = 24.0f};
-      run_forced_miss_case("10B_Ptex_Volume_Shadow", s_ptex, LuisaTextureMipMode::anisotropic, true, 2u);
+      run_forced_miss_case("10B_Ptex_Volume_Shadow", s_ptex, TextureMipMode::anisotropic, true, 2u);
 
       // The dome is visible only to volume scattering. With zero volume
       // continuation bounces, only a deferred NEE emission lookup can fault.
@@ -1404,8 +1404,8 @@ void test_vt_forced_miss_parity_and_fatal_errors(Device &device, Stream &stream)
       dome.world_shader = MaterialId{2u};
       dome.world_sampling = WorldSampling::automatic;
       dome.world_visibility_mask = visibility_bit(RayVisibility::volume_scatter);
-      run_forced_miss_case("10B_Volume_Dome_RGB", dome, LuisaTextureMipMode::anisotropic, true, 1u);
-      run_forced_miss_case("10B_Volume_Dome_Spectral", dome, LuisaTextureMipMode::anisotropic, true, 1u, true);
+      run_forced_miss_case("10B_Volume_Dome_RGB", dome, TextureMipMode::anisotropic, true, 1u);
+      run_forced_miss_case("10B_Volume_Dome_Spectral", dome, TextureMipMode::anisotropic, true, 1u, true);
     }
   }
 
@@ -1436,9 +1436,9 @@ void test_vt_forced_miss_parity_and_fatal_errors(Device &device, Stream &stream)
     bad_comp.active_camera = CameraId{1u};
     bad_comp.world_sampling = WorldSampling::none;
 
-    LuisaPathTracerBackend bad_be{
+    Engine bad_be{
         Device{device.impl_shared()},
-        {.scheduler = LuisaPathScheduler::wavefront_staged,
+        {.scheduler = PathScheduler::wavefront_staged,
          .virtual_texture_cache = {.enabled = true, .gpu_cache_budget_bytes = 64ull * 1024ull * 1024ull}}};
     const auto comp = bad_be.compile_scene(bad_comp);
     require(!comp.ok() && !comp.diagnostics.empty(),
@@ -1495,16 +1495,16 @@ void test_vt_forced_miss_parity_and_fatal_errors(Device &device, Stream &stream)
     rt_ptx.active_camera = CameraId{1u};
     rt_ptx.world_sampling = WorldSampling::none;
 
-    LuisaPathTracerBackend be{
+    Engine be{
         Device{device.impl_shared()},
-        {.scheduler = LuisaPathScheduler::wavefront_staged,
+        {.scheduler = PathScheduler::wavefront_staged,
          .virtual_texture_cache = {.enabled = true,
                                    .gpu_cache_budget_bytes = 64ull * 1024ull * 1024ull,
                                    .enable_preflight = false,
-                                   .mip_mode = LuisaTextureMipMode::isotropic}}};
+                                   .mip_mode = TextureMipMode::isotropic}}};
     const auto comp = be.compile_scene(rt_ptx);
     require(comp.ok(), "Test 10C valid ptex compile failed");
-    const auto *native = dynamic_cast<const LuisaCompiledScene *>(comp.scene.get());
+    const auto *native = dynamic_cast<const DeviceScene *>(comp.scene.get());
     require(native != nullptr && native->data()->virtual_texture_cache, "missing VT");
     {
       std::ofstream bf(fm_ptx, std::ios::binary | std::ios::trunc);
@@ -1557,16 +1557,16 @@ void test_vt_forced_miss_parity_and_fatal_errors(Device &device, Stream &stream)
     rt_png.active_camera = CameraId{1u};
     rt_png.world_sampling = WorldSampling::none;
 
-    LuisaPathTracerBackend be{
+    Engine be{
         Device{device.impl_shared()},
-        {.scheduler = LuisaPathScheduler::wavefront_staged,
+        {.scheduler = PathScheduler::wavefront_staged,
          .virtual_texture_cache = {.enabled = true,
                                    .gpu_cache_budget_bytes = 64ull * 1024ull * 1024ull,
                                    .enable_preflight = false,
-                                   .mip_mode = LuisaTextureMipMode::isotropic}}};
+                                   .mip_mode = TextureMipMode::isotropic}}};
     const auto comp = be.compile_scene(rt_png);
     require(comp.ok(), "Test 10C valid path-only png compile failed");
-    const auto *native = dynamic_cast<const LuisaCompiledScene *>(comp.scene.get());
+    const auto *native = dynamic_cast<const DeviceScene *>(comp.scene.get());
     require(native != nullptr && native->data()->virtual_texture_cache, "missing VT");
     std::filesystem::remove(disk_png);
     native->data()->virtual_texture_cache->invalidate_host_cache_for_test(stream);

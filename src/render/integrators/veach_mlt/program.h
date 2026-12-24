@@ -24,7 +24,7 @@ class Traversal {
       RenderKernelParameters, BidirCameraParams, luisa::uint, luisa::uint, luisa::uint,
       luisa::uint, luisa::uint, luisa::uint, luisa::uint>;
 
-  std::shared_ptr<LuisaSceneData> _scene;
+  std::shared_ptr<SceneData> _scene;
   CameraProjection _projection;
   BidirLightMeta _lights;
   PathKernelExecutorConfig _execution;
@@ -83,7 +83,7 @@ class Traversal {
   }
 
 public:
-  Traversal(const std::shared_ptr<LuisaSceneData> &scene, CameraProjection projection,
+  Traversal(const std::shared_ptr<SceneData> &scene, CameraProjection projection,
             BidirLightMeta lights, const PathKernelExecutorConfig &execution)
       : _scene{scene}, _projection{projection}, _lights{lights}, _execution{execution} {
     // Session construction callbacks may refer to stack-bound preflight

@@ -146,13 +146,13 @@ using namespace psycles::scene;
 }
 
 class CapturingPathTraceSink final
-    : public psycles::render::LuisaPathTraceSink {
+    : public psycles::render::PathTraceSink {
 
 private:
-  std::optional<psycles::render::LuisaPathTrace> _trace;
+  std::optional<psycles::render::PathTrace> _trace;
 
 public:
-  void write(const psycles::render::LuisaPathTrace &trace) override {
+  void write(const psycles::render::PathTrace &trace) override {
     _trace = trace;
   }
 
@@ -260,7 +260,7 @@ public:
 // src/render/world/displacement.cpp so the timed loop measures
 // pure GPU vertex evaluation without host tangent recomputation or BLAS builds.
 [[nodiscard]] auto make_bench_displacement_eval(
-    const std::shared_ptr<psycles::render::detail::LuisaSceneData> &scene,
+    const std::shared_ptr<psycles::render::detail::SceneData> &scene,
     std::span<const std::uint8_t> active_shader_mask,
     luisa::float4x4 camera_transform,
     luisa::float4x4 camera_inverse_transform,
@@ -384,7 +384,7 @@ public:
           : std::max(2u, (target_vertices + grid_width - 1u) / grid_width);
 
   const auto snapshot = displacement_grid_scene(grid_width, grid_height);
-  auto scene = std::make_shared<LuisaSceneData>();
+  auto scene = std::make_shared<SceneData>();
   scene->device = Device{device.impl_shared()};
   scene->camera = snapshot.cameras.find(camera_id)->second;
   scene->heap = device.create_bindless_array(16u);
@@ -598,10 +598,10 @@ int main(int argc, char **argv) {
   luisa::compute::Context context{argv[0]};
   auto device = context.create_device(backend);
   auto trace_sink = std::make_shared<CapturingPathTraceSink>();
-  psycles::render::LuisaPathTracerBackend renderer{
+  psycles::render::Engine renderer{
       std::move(device),
       {.next_event_estimation = false,
-       .path_trace = psycles::render::LuisaPathTraceRequest{
+       .path_trace = psycles::render::PathTraceRequest{
            .pixel_x = 0u, .pixel_y = 0u, .sample = 0u, .sink = trace_sink}}};
 
   auto compilation = renderer.compile_scene(displacement_scene());

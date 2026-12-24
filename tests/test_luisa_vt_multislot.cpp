@@ -1163,18 +1163,18 @@ void test_vt_cache_multislot_parity_and_stress(Device &device, Stream &stream) {
   };
 
   auto run_vt_case = [&](std::uint64_t budget_bytes,
-                         LuisaVirtualTextureCompressionMode comp_mode,
-                         LuisaVirtualTexturePrepackMode prepack_mode,
-                         LuisaVirtualTextureCopyQueueMode cq_mode,
+                         VirtualTextureCompressionMode comp_mode,
+                         VirtualTexturePrepackMode prepack_mode,
+                         VirtualTextureCopyQueueMode cq_mode,
                          std::uint32_t slots) -> VtRunResult {
-    LuisaVirtualTextureCacheOptions opts{
+    VirtualTextureCacheOptions opts{
         .enabled = true,
         .gpu_cache_budget_bytes = budget_bytes,
         .physical_tile_size = 64u,
         .prepack_mode = prepack_mode,
         .host_prepacked_cache_budget_bytes = 64ull * 1024ull * 1024ull,
         .prepack_warm_on_init =
-            (prepack_mode != LuisaVirtualTexturePrepackMode::off),
+            (prepack_mode != VirtualTexturePrepackMode::off),
         .enable_async_worker = true,
         .async_batch_slots = slots,
         .copy_queue_mode = cq_mode,
@@ -1336,35 +1336,35 @@ void test_vt_cache_multislot_parity_and_stress(Device &device, Stream &stream) {
   struct ConfigCase {
     const char *label;
     std::uint64_t budget;
-    LuisaVirtualTextureCompressionMode comp;
-    LuisaVirtualTexturePrepackMode pp;
-    LuisaVirtualTextureCopyQueueMode cq;
+    VirtualTextureCompressionMode comp;
+    VirtualTexturePrepackMode pp;
+    VirtualTextureCopyQueueMode cq;
   };
   std::vector<ConfigCase> cases{
       {.label = "1MiB_comp=off_pp=off_cq=off",
        .budget = 1024ull * 1024ull,
-       .comp = LuisaVirtualTextureCompressionMode::off,
-       .pp = LuisaVirtualTexturePrepackMode::off,
-       .cq = LuisaVirtualTextureCopyQueueMode::off},
+       .comp = VirtualTextureCompressionMode::off,
+       .pp = VirtualTexturePrepackMode::off,
+       .cq = VirtualTextureCopyQueueMode::off},
       {.label = "256KiB_comp=off_pp=off_cq=off",
        .budget = 256ull * 1024ull,
-       .comp = LuisaVirtualTextureCompressionMode::off,
-       .pp = LuisaVirtualTexturePrepackMode::off,
-       .cq = LuisaVirtualTextureCopyQueueMode::off},
+       .comp = VirtualTextureCompressionMode::off,
+       .pp = VirtualTexturePrepackMode::off,
+       .cq = VirtualTextureCopyQueueMode::off},
   };
   if (has_batch_copy) {
     cases.push_back(ConfigCase{
         .label = "1MiB_comp=auto_hq_pp=mem_cq=staged",
         .budget = 1024ull * 1024ull,
-        .comp = LuisaVirtualTextureCompressionMode::auto_hq,
-        .pp = LuisaVirtualTexturePrepackMode::memory,
-        .cq = LuisaVirtualTextureCopyQueueMode::staged});
+        .comp = VirtualTextureCompressionMode::auto_hq,
+        .pp = VirtualTexturePrepackMode::memory,
+        .cq = VirtualTextureCopyQueueMode::staged});
     cases.push_back(ConfigCase{
         .label = "256KiB_comp=auto_hq_pp=off_cq=off",
         .budget = 256ull * 1024ull,
-        .comp = LuisaVirtualTextureCompressionMode::auto_hq,
-        .pp = LuisaVirtualTexturePrepackMode::off,
-        .cq = LuisaVirtualTextureCopyQueueMode::off});
+        .comp = VirtualTextureCompressionMode::auto_hq,
+        .pp = VirtualTexturePrepackMode::off,
+        .cq = VirtualTextureCopyQueueMode::off});
   }
 
   for (const auto &c : cases) {

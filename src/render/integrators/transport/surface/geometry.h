@@ -139,14 +139,14 @@ using ShadowTraceEmitter = std::function<Var<ShadowTraceResultCall>(
     Var<luisa::compute::Ray>, Float, Float, UInt, UInt, UInt, UInt, UInt, UInt, UInt,
     Float3, Var<ShadowShaderContextCall>, Var<RenderKernelParameters>)>;
 inline constexpr unsigned shadow_skip_caustic = 2u;
-[[nodiscard]] UInt shadow_skip_mask(const std::shared_ptr<const LuisaSceneData> &photons,
+[[nodiscard]] UInt shadow_skip_mask(const std::shared_ptr<const SceneData> &photons,
                                      UInt skipped, UInt object, UInt light_object) noexcept;
 
 [[nodiscard]] ShadowTraceEmitter make_fused_shadow_trace_emitter(
     std::shared_ptr<const ShadowIntersectionComponent> intersection,
     EvaluateShadowSurfaceCallable evaluate_shadow_surface, bool enable_vt,
     ShadowCacheWait wait_geometry = {}, ShadowCacheWait wait_texture = {},
-    std::shared_ptr<const LuisaSceneData> photons = {}) noexcept;
+    std::shared_ptr<const SceneData> photons = {}) noexcept;
 
 [[nodiscard]] TraceShadowCallable make_fused_shadow_trace_callable(
     std::shared_ptr<const ShadowIntersectionComponent> intersection,
@@ -169,13 +169,13 @@ void sort_shadow_intersection_batch(
 // must not instantiate the separate SHADE_SHADOW material program.
 [[nodiscard]] std::shared_ptr<const ShadowIntersectionComponent>
 make_shadow_intersection_component(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     std::shared_ptr<const ShadowIntersectionBatchStorage> storage = {},
     std::uint32_t max_transparent_bounces = ~0u,
     bool enable_ooc_accel_cache = false) noexcept;
 
 [[nodiscard]] ShadowTraceCallables make_shadow_trace_callables(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     std::shared_ptr<const ShadowIntersectionBatchStorage> storage = {},
     bool enable_vt = false,
     bool enable_ooc_accel_cache = false) noexcept;

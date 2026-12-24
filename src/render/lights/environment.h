@@ -14,13 +14,13 @@ struct BackgroundSamplingDistribution {
 };
 
 [[nodiscard]] Float3 constant_environment_emission(
-    const LuisaSceneData &scene, Float3 background) noexcept;
+    const SceneData &scene, Float3 background) noexcept;
 [[nodiscard]] SampledSpectrum constant_environment_emission_spectral(
-    const LuisaSceneData &scene, Float3 background,
+    const SceneData &scene, Float3 background,
     const SpectrumInstance &spectrum,
     const SampledWavelengths &swl) noexcept;
 [[nodiscard]] Float3 evaluate_environment_emission(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
     const shaders::PathState &state, UInt lcg_state,
@@ -28,7 +28,7 @@ struct BackgroundSamplingDistribution {
     UInt *vt_miss_page = nullptr,
     bool force_direct_textures = false) noexcept;
 [[nodiscard]] SampledSpectrum evaluate_environment_emission_spectral(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
     const shaders::PathState &state, UInt lcg_state,
@@ -38,17 +38,17 @@ struct BackgroundSamplingDistribution {
     UInt *vt_miss_page = nullptr,
     bool force_direct_textures = false) noexcept;
 [[nodiscard]] Float3 evaluate_background_importance(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters, Float u, Float v) noexcept;
 
 void configure_background_sampling(
-    LuisaSceneData &scene,
+    SceneData &scene,
     const SceneSnapshot &snapshot,
     bool include_environment) noexcept;
 
 [[nodiscard]] std::shared_ptr<const BackgroundSamplingDistribution>
 build_background_sampling_distribution(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     Stream &stream, const RenderKernelParameters &parameters);
 
 }// namespace psycles::render::detail

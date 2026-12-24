@@ -11,7 +11,7 @@
 
 namespace psycles::render {
 
-struct LuisaPathTrace {
+struct PathTrace {
   using Slot = std::array<float, 4u>;
 
   std::uint32_t pixel_x{};
@@ -21,19 +21,19 @@ struct LuisaPathTrace {
   std::array<Slot, integrators::transport::trace::slot_count> slots{};
 };
 
-class LuisaPathTraceSink {
+class PathTraceSink {
 
 public:
-  virtual ~LuisaPathTraceSink() noexcept = default;
-  virtual void write(const LuisaPathTrace &trace) = 0;
+  virtual ~PathTraceSink() noexcept = default;
+  virtual void write(const PathTrace &trace) = 0;
 };
 
-struct LuisaPathTraceRequest {
+struct PathTraceRequest {
   std::uint32_t pixel_x{};
   // Cycles film convention: zero is the lower row of the full image.
   std::uint32_t pixel_y{};
   std::uint32_t sample{};
-  std::shared_ptr<LuisaPathTraceSink> sink;
+  std::shared_ptr<PathTraceSink> sink;
 };
 
 // Hit-weighted diagnostic over the post-population ShaderData-equivalent
@@ -41,12 +41,12 @@ struct LuisaPathTraceRequest {
 // sequence at 64, so the map is injective: bin i records exactly count == i.
 // This is intentionally not a material census; one event is recorded for
 // every surface-shading invocation that reaches closure population.
-inline constexpr std::uint32_t luisa_surface_closure_count_histogram_max = 64u;
-inline constexpr std::size_t luisa_surface_closure_count_histogram_bin_count =
-    static_cast<std::size_t>(luisa_surface_closure_count_histogram_max) + 1u;
+inline constexpr std::uint32_t surface_closure_count_histogram_max = 64u;
+inline constexpr std::size_t surface_closure_count_histogram_bin_count =
+    static_cast<std::size_t>(surface_closure_count_histogram_max) + 1u;
 
-struct LuisaSurfaceClosureCountHistogram {
-  std::array<std::uint64_t, luisa_surface_closure_count_histogram_bin_count>
+struct SurfaceClosureCountHistogram {
+  std::array<std::uint64_t, surface_closure_count_histogram_bin_count>
       counts{};
   // Device counters are four-way sharded IEEE-754 floats. `exact` is false
   // if any shard reached the largest consecutive integer or contained an
@@ -54,18 +54,18 @@ struct LuisaSurfaceClosureCountHistogram {
   bool exact{};
 };
 
-class LuisaSurfaceClosureCountHistogramSink {
+class SurfaceClosureCountHistogramSink {
 
 public:
-  virtual ~LuisaSurfaceClosureCountHistogramSink() noexcept = default;
-  virtual void write(const LuisaSurfaceClosureCountHistogram &histogram) = 0;
+  virtual ~SurfaceClosureCountHistogramSink() noexcept = default;
+  virtual void write(const SurfaceClosureCountHistogram &histogram) = 0;
 };
 
-struct LuisaSurfaceClosureCountHistogramRequest {
-  std::shared_ptr<LuisaSurfaceClosureCountHistogramSink> sink;
+struct SurfaceClosureCountHistogramRequest {
+  std::shared_ptr<SurfaceClosureCountHistogramSink> sink;
 };
 
-struct LuisaTextureLodTelemetry {
+struct TextureLodTelemetry {
   std::uint32_t width{0};
   std::uint32_t height{0};
   std::uint64_t primary_hit_count{0};
@@ -94,12 +94,12 @@ struct LuisaTextureLodTelemetry {
   std::vector<float> secondary_extra_rgba;
 };
 
-using LuisaTextureLodTelemetrySink =
-    std::function<void(const LuisaTextureLodTelemetry &)>;
+using TextureLodTelemetrySink =
+    std::function<void(const TextureLodTelemetry &)>;
 
-struct LuisaTextureLodTelemetryRequest {
+struct TextureLodTelemetryRequest {
   bool capture_per_pixel{true};
-  LuisaTextureLodTelemetrySink callback{};
+  TextureLodTelemetrySink callback{};
 };
 
 } // namespace psycles::render

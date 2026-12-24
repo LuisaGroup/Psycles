@@ -11,7 +11,7 @@ using namespace bidir;
 // intersection lives in an explicit queue or in the suspended lane's frame.
 // The lane stays stable across compaction, vertex writes and RNG draws.
 struct Walk {
-  const std::shared_ptr<LuisaSceneData> &scene;
+  const std::shared_ptr<SceneData> &scene;
   CameraProjection proj;
   const BidirLightMeta &light_meta;
   const BufferVar<BidirVertexGpu> &vertices;

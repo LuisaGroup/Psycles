@@ -833,14 +833,14 @@ make_background_importance_scene() {
   return snapshot;
 }
 
-[[nodiscard]] std::shared_ptr<psycles::render::detail::LuisaSceneData>
+[[nodiscard]] std::shared_ptr<psycles::render::detail::SceneData>
 compile_background_importance_scene(
     Device &device, const psycles::scene::SceneSnapshot &snapshot,
     psycles::platform::FeatureToggle sin_2pi_toggle, std::string_view label) {
-  LuisaPathTracerOptions options{};
+  EngineConfig options{};
   options.tuning.device_features.shader_sin_2pi = sin_2pi_toggle;
   options.tuning.native_sfu_fast_math = true;
-  LuisaPathTracerBackend backend{
+  Engine backend{
       luisa::compute::Device{device.impl_shared()}, std::move(options)};
   auto compilation = backend.compile_scene(snapshot);
   if (!compilation.ok()) {
@@ -851,11 +851,11 @@ compile_background_importance_scene(
     fail(std::string{label} + ": compile_scene failed: " + diagnostic);
   }
   const auto *compiled =
-      dynamic_cast<const lb_detail::LuisaCompiledScene *>(
+      dynamic_cast<const lb_detail::DeviceScene *>(
           compilation.scene.get());
   if (compiled == nullptr || !compiled->data()) {
     fail(std::string{label} +
-         ": compile_scene did not produce a LuisaCompiledScene");
+         ": compile_scene did not produce a DeviceScene");
   }
   auto data = compiled->data();
   // 4x2 map = 8 pixel centers at varied (u, v) so no single accidental zero
@@ -973,7 +973,7 @@ void test_background_importance_uses_device_features(
       parameters.camera_inverse_transform = luisa::make_float4x4(1.0f);
 
   const auto read_distribution =
-      [&](const std::shared_ptr<lb_detail::LuisaSceneData> &data) {
+      [&](const std::shared_ptr<lb_detail::SceneData> &data) {
         auto distribution =
             lb_detail::build_background_sampling_distribution(
                 data, stream, parameters);

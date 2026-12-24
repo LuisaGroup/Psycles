@@ -121,6 +121,6 @@ struct SurfaceCallables {
 };
 
 [[nodiscard]] SurfaceCallables make_surface_callables(
-    const std::shared_ptr<LuisaSceneData> &scene) noexcept;
+    const std::shared_ptr<SceneData> &scene) noexcept;
 
 }// namespace psycles::render::detail

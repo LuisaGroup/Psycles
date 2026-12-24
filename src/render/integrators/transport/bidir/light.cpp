@@ -32,7 +32,7 @@ struct EmissiveTriGeom {
 };
 
 [[nodiscard]] EmissiveTriGeom read_emissive_tri_geom(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     UInt tri_idx) noexcept {
   EmissiveTriGeom g{};
   const auto emitter = scene->emissive_triangle_buffer->read(tri_idx);
@@ -90,7 +90,7 @@ struct EmissiveTriGeom {
 }
 
 [[nodiscard]] Var<LightDistributionGpu> sample_light_dist(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     Float u) noexcept {
   Var<LightDistributionGpu> res{};
   if (scene->light_distribution_count == 0u) {
@@ -105,7 +105,7 @@ struct EmissiveTriGeom {
 } // namespace
 
 BidirLightMeta build_bidir_light_meta(
-    const LuisaSceneData &scene,
+    const SceneData &scene,
     const Var<RenderKernelParameters> *) noexcept {
   BidirLightMeta meta{};
   meta.emissive_tri_count = scene.emissive_triangle_count;
@@ -157,7 +157,7 @@ BidirLightMeta build_bidir_light_meta(
 }
 
 Float3 bidir_eval_light_emission(
-    const LuisaSceneData &scene,
+    const SceneData &scene,
     UInt shader_id,
     Float3 color,
     Float power) noexcept {
@@ -170,7 +170,7 @@ Float3 bidir_eval_light_emission(
 }
 
 Var<BidirLightLeSample> bidir_light_sample_le(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
     Float u_light,
     Float2 u_pos,
@@ -325,7 +325,7 @@ Var<BidirLightLeSample> bidir_light_sample_le(
 }
 
 Var<BidirLightLiSample> bidir_light_sample_li_selected(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
     Float3 ref_p,
     const Var<LightDistributionGpu> &sel,
@@ -493,7 +493,7 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
 }
 
 Var<BidirLightLiSample> bidir_light_sample_li(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
     Float3 ref_p,
     Float u_light,
@@ -504,7 +504,7 @@ Var<BidirLightLiSample> bidir_light_sample_li(
 }
 
 Var<BidirLightPdfPair> bidir_light_pdf_le(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
     const Var<BidirVertexGpu> &v_light,
     Float3 dir_out) noexcept {
@@ -568,7 +568,7 @@ Var<BidirLightPdfPair> bidir_light_pdf_le(
 }
 
 Float3 bidir_eval_area_emission(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &,
     UInt cycles_shader_id,
     Float3 ng,
@@ -583,7 +583,7 @@ Float3 bidir_eval_area_emission(
 }
 
 Float3 bidir_eval_env_radiance(
-    const std::shared_ptr<LuisaSceneData> &,
+    const std::shared_ptr<SceneData> &,
     const BidirLightMeta &meta,
     Float3) noexcept {
   if (!meta.has_background) {
@@ -593,7 +593,7 @@ Float3 bidir_eval_env_radiance(
 }
 
 Float3 bidir_eval_vertex_emission(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
     UInt prim_id,
     UInt shader_id,
@@ -636,7 +636,7 @@ Float3 bidir_eval_vertex_emission(
 }
 
 Var<BidirAnalyticAreaHit> bidir_intersect_analytic_area_light(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
     Float3 ray_o,
     Float3 ray_d,

@@ -33,7 +33,7 @@ constexpr auto safe_distance = 1.0e-20f;
 }// namespace
 
 void cycles_light_tree_to_mesh_local_space(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     UInt instance_index,
     Float3 &point,
     Float3 &normal_or_direction,
@@ -72,7 +72,7 @@ namespace {
 
 [[nodiscard]] Float2 child_importance(
     const LightTreeImportanceComponent &importance,
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     UInt node_index,
     Float3 point,
     Float3 normal_or_direction,
@@ -104,7 +104,7 @@ namespace {
 
 [[nodiscard]] Float2 left_probability(
     const LightTreeImportanceComponent &importance,
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     UInt left,
     UInt right,
     Float3 point,
@@ -269,7 +269,7 @@ void initialize_invalid_light_selection(
 }
 
 [[nodiscard]] LightTreeSampleCallable make_sample_callable(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const LightTreeImportanceComponent &importance,
     bool in_volume) noexcept {
     return [scene, in_volume, importance](
@@ -410,7 +410,7 @@ void initialize_invalid_light_selection(
 
 [[nodiscard]] Float tree_path_pdf(
     const LightTreeImportanceComponent &importance_component,
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     UInt target_emitter,
     UInt leaf_index,
     UInt root_index,
@@ -506,7 +506,7 @@ void initialize_invalid_light_selection(
 }
 
 [[nodiscard]] LightTreePdfCallable make_pdf_callable(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const LightTreeImportanceComponent &importance,
     bool in_volume) noexcept {
     return [scene, in_volume, importance](
@@ -596,7 +596,7 @@ void initialize_invalid_light_selection(
 
 [[nodiscard]] LightTreeTriangleEmitterCallable
 make_triangle_emitter_callable(
-    const std::shared_ptr<LuisaSceneData> &scene) noexcept {
+    const std::shared_ptr<SceneData> &scene) noexcept {
     if (scene->light_tree_triangle_lookup_count == 0u) {
         return [](UInt, UInt) noexcept {
             return UInt{lights::invalid_light_tree_index};
@@ -696,7 +696,7 @@ make_triangle_emitter_callable(
 }// namespace
 
 LightTreeCallables make_light_tree_callables(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     bool allow_volume_origin) noexcept {
     const auto surface_importance =
         LightTreeImportanceComponent{scene, false};

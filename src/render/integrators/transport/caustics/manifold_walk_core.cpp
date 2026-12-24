@@ -434,7 +434,7 @@ shaders::ClosurePool::Options closure_pool_options_for_kg(
 }
 
 void evaluate_masked_svm(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const PathCyclesSvmKernelGlobals &kg,
     const shaders::TransformState &transforms,
     shaders::ShaderData &sd,
@@ -589,7 +589,7 @@ void build_caster_geometry_frame(
 }
 
 MnTraceHit trace_mnee_surface(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<luisa::compute::Ray> &ray,
     Expr<std::uint32_t> skip_inst0, Expr<std::uint32_t> skip_prim0,
     Expr<std::uint32_t> skip_inst1, Expr<std::uint32_t> skip_prim1,
@@ -1072,7 +1072,7 @@ Bool validate_and_clamp_caustic_rgb(
 }
 
 Bool run_newton_walk(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<CausticTaskCall> &task,
     std::array<CasterVertexVar, kMaxChainLen> &v,
     Expr<std::uint32_t> chain_len,
@@ -1219,7 +1219,7 @@ Bool run_newton_walk(
 }
 
 Bool check_chain_visibility(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<CausticTaskCall> &task,
     const std::array<CasterVertexVar, kMaxChainLen> &v,
     Expr<std::uint32_t> chain_len,

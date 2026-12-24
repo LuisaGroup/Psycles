@@ -11,7 +11,7 @@ namespace psycles::render::detail::bidir {
 //           zero SVM inside MIS, enqueues shadow ray into shadow_items.
 template <typename SamplerT>
 inline void bidir_connect_wf_enqueue(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,

@@ -82,7 +82,7 @@ using RenderCoroutine = RenderProgramTypes<RenderKernelSignature>::Coroutine;
 // AST. Components may use ordinary C++ dispatch over it; the device still sees
 // one fused path-tracing kernel and no extra Callable boundary.
 struct PathKernelConfig {
-    std::shared_ptr<LuisaSceneData> scene;
+    std::shared_ptr<SceneData> scene;
     CameraProgram camera{};
     bool project_secondary_footprint{};
     bool medium_emission_requires_bounce{};
@@ -313,7 +313,7 @@ make_path_kernel_scene_stage_plan(
 // Use the same uploaded populations for JIT recording, dispatch planning
 // and stage validation. The caller supplies its actual traversal policy.
 [[nodiscard]] inline PathKernelSceneStagePlan make_path_kernel_scene_stage_plan(
-    const LuisaSceneData &scene, bool next_event_estimation, bool ooc_accel_cache) noexcept {
+    const SceneData &scene, bool next_event_estimation, bool ooc_accel_cache) noexcept {
   return make_path_kernel_scene_stage_plan(
       next_event_estimation, scene.environment_in_light_distribution,
       scene.emissive_triangle_count, scene.light_count,

@@ -16,12 +16,12 @@ using WalkProgram = scheduler::SubpathProgram<
 // The two launches share a frame arena. Camera strategy selection must
 // finish before light replay starts, and both walks must precede connection.
 inline void compile_walks(WalkProgram &program, PathKernelExecutorConfig execution,
-                          const std::shared_ptr<LuisaSceneData> &scene,
+                          const std::shared_ptr<SceneData> &scene,
                           CameraProjection proj, const BidirLightMeta &lights,
                           const scene::IntegratorConfig &config) {
   if (scheduler::select_subpath_mode(scene->device, execution.scheduler) ==
       scheduler::SubpathMode::scalar) {
-    execution.scheduler = LuisaPathScheduler::megakernel;
+    execution.scheduler = PathScheduler::megakernel;
   }
   const float probability = std::clamp(config.mlt_large_step_prob, 0.0f, 1.0f);
   const float sigma = std::max(config.mlt_sigma, 1.0e-5f);

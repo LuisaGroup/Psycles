@@ -5,7 +5,7 @@
 namespace psycles::render::detail::indexed {
 
 template<typename Accept, typename OnSurface, typename OnProcedural>
-inline void traverse_subsurface_impl(const LuisaSceneData &scene, const Var<luisa::compute::Ray> &ray,
+inline void traverse_subsurface_impl(const SceneData &scene, const Var<luisa::compute::Ray> &ray,
                                      Expr<luisa::uint> primary, Expr<luisa::uint> source_object,
                                      OnSurface &&on_surface, OnProcedural &&on_procedural,
                                      Accept &&) noexcept {
@@ -46,7 +46,7 @@ inline void traverse_subsurface_impl(const LuisaSceneData &scene, const Var<luis
 // object id and mask as the dense local TLAS. Both kinds of BLAS produce local
 // triangle numbers and the same barycentric convention for the two estimators.
 template<typename Visit>
-inline void visit_subsurface(const LuisaSceneData &scene, const Var<luisa::compute::Ray> &ray,
+inline void visit_subsurface(const SceneData &scene, const Var<luisa::compute::Ray> &ray,
                              Expr<luisa::uint> primary, Expr<luisa::uint> source_object,
                              Visit &&visit) noexcept {
     const auto on_surface = [&](auto &candidate, auto &&match) noexcept {
@@ -71,7 +71,7 @@ inline void visit_subsurface(const LuisaSceneData &scene, const Var<luisa::compu
 // Random-walk subsurface tracing needs only the closest accepted surface/procedural
 // intersection and must commit candidates so hardware BVH traversal prunes distant nodes.
 template<typename Filter>
-inline void trace_closest_subsurface(const LuisaSceneData &scene, const Var<luisa::compute::Ray> &ray,
+inline void trace_closest_subsurface(const SceneData &scene, const Var<luisa::compute::Ray> &ray,
                                      Expr<luisa::uint> primary, Expr<luisa::uint> source_object,
                                      Var<luisa::compute::CommittedHit> &out_hit,
                                      UInt &out_primary, Filter &&accept_hit) noexcept {

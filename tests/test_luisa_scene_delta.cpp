@@ -234,21 +234,21 @@ int main(int argc, char **argv) {
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(backend);
 
-    LuisaPathTracerOptions options;
+    EngineConfig options;
     options.scheduler = (backend == "fallback" || backend == "simd")
-                            ? LuisaPathScheduler::megakernel
-                            : LuisaPathScheduler::wavefront_staged;
+                            ? PathScheduler::megakernel
+                            : PathScheduler::wavefront_staged;
     options.wavefront_frame_capacity = 4096u;
     options.tuning.dynamic_material_parameters = true;
     // Also exercise mapped shading-instance writes during transform deltas
     // with --ooc and PSYCLES_OOC_LOCAL_INSTANCE_LIMIT_MIB=0.
     if (argc > 2 && std::string{argv[2]} == "--ooc") {
         options.ooc_accel_cache.enabled = true;
-        options.ooc_accel_cache.storage_mode = LuisaOocAccelStorageMode::memory;
+        options.ooc_accel_cache.storage_mode = OocAccelStorageMode::memory;
         options.ooc_accel_cache.gpu_budget_bytes = 128ull << 20u;
         options.ooc_accel_cache.initial_resident_limit = 16u;
     }
-    LuisaPathTracerBackend renderer{std::move(device), options};
+    Engine renderer{std::move(device), options};
 
     const MaterialId panel_mat{1u};
     const MaterialId floor_mat{2u};

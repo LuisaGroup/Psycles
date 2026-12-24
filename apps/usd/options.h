@@ -62,8 +62,8 @@ struct CliArgs {
     std::uint32_t texture_limit{2048u};
     std::uint64_t vt_budget_mb{0u};
     bool vt_auto{};
-    LuisaVirtualTextureCompressionMode vt_compression{LuisaVirtualTextureCompressionMode::off};
-    LuisaVirtualTextureCopyQueueMode vt_copy_queue{LuisaVirtualTextureCopyQueueMode::off};
+    VirtualTextureCompressionMode vt_compression{VirtualTextureCompressionMode::off};
+    VirtualTextureCopyQueueMode vt_copy_queue{VirtualTextureCopyQueueMode::off};
     bool vt_adaptive_bc{false};
     bool vt_pack_regular{false};
     std::uint64_t vt_native_bytes{UINT64_MAX};
@@ -93,7 +93,7 @@ struct CliArgs {
     bool inspect_prims{false};
     bool load_only{false};
     std::filesystem::path inspect_ptex_path;
-    LuisaTextureMipMode mip_mode{LuisaTextureMipMode::mip0};
+    TextureMipMode mip_mode{TextureMipMode::mip0};
     bool sample_scaled_differentials{false};
     SecondaryFootprint secondary_footprint{SecondaryFootprint::ray_cone};
     std::uint32_t ptex_max_aniso{8u};

@@ -29,7 +29,7 @@ template <typename Function> Function unbound() {
 }
 
 PathKernelConfig make_config(
-    std::shared_ptr<LuisaSceneData> scene,
+    std::shared_ptr<SceneData> scene,
     std::shared_ptr<const psycles::render::SamplerInstance> sampler) {
   return {
       .scene = scene,
@@ -126,7 +126,7 @@ bool run(const char *program, const char *backend) {
   Context context{program};
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
-  psycles::render::LuisaPathTracerBackend compiler{
+  psycles::render::Engine compiler{
       Device{device.impl_shared()}};
   const auto compilation = compiler.compile_scene(fixture());
   for (const auto &d : compilation.diagnostics) {
@@ -136,7 +136,7 @@ bool run(const char *program, const char *backend) {
     return false;
   }
   const auto scene =
-      dynamic_cast<const LuisaCompiledScene &>(*compilation.scene).data();
+      dynamic_cast<const DeviceScene &>(*compilation.scene).data();
   if (scene->light_count != f::light_count) {
     return false;
   }

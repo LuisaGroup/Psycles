@@ -28,11 +28,11 @@ public:
             bssrdf_materials) const;
 
     void initialize_accel(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         const SubsurfaceScenePlan &plan) const;
 
     void append_triangle_instance(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         const SubsurfaceScenePlan &plan,
         std::uint32_t primary_instance,
         std::uint32_t geometry_index,

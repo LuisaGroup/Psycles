@@ -160,14 +160,14 @@ public:
 
   OocInstancePartitionCache(
       luisa::compute::Device device,
-      const LuisaOocInstancePartitionOptions &options,
+      const OocInstancePartitionOptions &options,
       std::shared_ptr<const scene::InstancedPartitionSet> partition_set,
       luisa::vector<OocInstancePartitionTemplateInit> templates,
       std::shared_ptr<const struct TriangleSelfMap> triangle_self_map = {});
   ~OocInstancePartitionCache() noexcept;
   // Only used when generating a linked shadow traversal. A structural
   // scene update can move the cache to a different owning scene.
-  void bind_shadow_scene(std::weak_ptr<const struct LuisaSceneData> owner) noexcept;
+  void bind_shadow_scene(std::weak_ptr<const struct SceneData> owner) noexcept;
 
   [[nodiscard]] std::uint32_t cell_count() const noexcept;
   [[nodiscard]] RaySpatialGrid ray_spatial_grid() const noexcept;
@@ -217,10 +217,10 @@ public:
           &part_wait_resident) const noexcept;
 
   [[nodiscard]] bool has_caustics_receiver_templates(
-      const struct LuisaSceneData &scene) const noexcept;
+      const struct SceneData &scene) const noexcept;
 
   void emit_trace_caustics_receiver_step(
-      const struct LuisaSceneData &scene,
+      const struct SceneData &scene,
       const luisa::compute::Var<luisa::compute::Ray> &ray,
       luisa::compute::Expr<luisa::uint> visibility_mask,
       luisa::compute::Expr<luisa::uint> source_object,

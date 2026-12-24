@@ -210,7 +210,7 @@ void check_storage(Device &device) {
   const auto estimate = [&](unsigned n) {
     return transport::plan_integrator_memory({device, cfg, n});
   };
-  using Scheduler = psycles::render::LuisaPathScheduler;
+  using Scheduler = psycles::render::PathScheduler;
   for (const auto mode : {0x200u, 0x201u}) {
     cfg.nrc_mode = mode;
     require(transport::uses_wavefront_frames({device, cfg, 0u, Scheduler::wavefront_staged}) &&
@@ -277,7 +277,7 @@ void run(Device &device) {
   Program producer, staged;
   transport::PathKernelExecutorConfig config;
   producer.compile(device, record_prefix, "nrc_frozen_records", config);
-  config.scheduler = psycles::render::LuisaPathScheduler::wavefront_staged;
+  config.scheduler = psycles::render::PathScheduler::wavefront_staged;
   config.wavefront_frame_capacity = 64u;
   config.wavefront_execution_block_size = 64u;
   config.tuning.wavefront_frame_compaction = true;

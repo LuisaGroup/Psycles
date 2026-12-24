@@ -105,7 +105,7 @@ class PathVolumeSegmentStageImpl final
     : public PathVolumeSegmentStage {
 
   private:
-    std::shared_ptr<LuisaSceneData> _scene;
+    std::shared_ptr<SceneData> _scene;
     VolumeScratchSizes _scratch;
     std::unique_ptr<
         HomogeneousVolumeSegmentComponent>

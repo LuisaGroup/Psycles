@@ -389,7 +389,7 @@ void VirtualTextureCache::Impl::decode_sources_batch(
     return;
   }
   const bool build_mips =
-      luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode);
+      texture_mip_mode_uses_mipmaps(_options.mip_mode);
   const auto t0 = std::chrono::steady_clock::now();
   std::vector<DecodedSourcePayload> payloads(source_indices.size());
   const auto decode = [&](std::size_t i) {
@@ -426,7 +426,7 @@ void VirtualTextureCache::Impl::bg_decode_worker_loop() noexcept {
       _bg_source_queued[idx] = 2u;
     }
     const bool build_mips =
-        luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode);
+        texture_mip_mode_uses_mipmaps(_options.mip_mode);
     DecodedSourcePayload payload =
         decode_source_payload(_sources[idx], build_mips);
     {
@@ -629,7 +629,7 @@ void VirtualTextureCache::Impl::trim_host_decoded_cache(
 }
 
 void VirtualTextureCache::Impl::ensure_eager_direct_textures_uploaded(
-    LuisaSceneData &scene) {
+    SceneData &scene) {
   if (_eager_fallback_uploaded || _sources.empty() || !scene.shader_runtime) {
     _eager_fallback_uploaded = true;
     return;
@@ -740,7 +740,7 @@ void VirtualTextureCache::Impl::ensure_eager_direct_textures_uploaded(
 }
 
 void VirtualTextureCache::Impl::populate_temporary_direct_textures(
-    LuisaSceneData &scene,
+    SceneData &scene,
     Stream &stream,
     const std::set<scene::ImageId> &image_ids,
     std::vector<Image<float>> &temp_images,
@@ -825,11 +825,11 @@ void VirtualTextureCache::Impl::populate_temporary_direct_textures(
 }
 
 
-void VirtualTextureCache::ensure_eager_direct_textures_uploaded(LuisaSceneData &scene) {
+void VirtualTextureCache::ensure_eager_direct_textures_uploaded(SceneData &scene) {
   _impl->ensure_eager_direct_textures_uploaded(scene);
 }
 void VirtualTextureCache::populate_temporary_direct_textures(
-    LuisaSceneData &scene,
+    SceneData &scene,
     Stream &stream,
     const std::set<scene::ImageId> &image_ids,
     std::vector<Image<float>> &temp_images,

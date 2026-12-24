@@ -53,7 +53,7 @@ struct RestirInitAuxKernels {
 };
 
 inline void restir_compile_init_aux_kernels(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     bool is_cpu,
     bool has_nonconst_em,
     const ShaderOption &opt,

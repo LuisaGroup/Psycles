@@ -130,13 +130,13 @@ int Command::parse(int argc, char **argv) {
             }
             if (mode == "auto") {
                 ooc_accel_options.storage_mode =
-                    psycles::render::LuisaOocAccelStorageMode::auto_select;
+                    psycles::render::OocAccelStorageMode::auto_select;
             } else if (mode == "disk") {
                 ooc_accel_options.storage_mode =
-                    psycles::render::LuisaOocAccelStorageMode::disk;
+                    psycles::render::OocAccelStorageMode::disk;
             } else if (mode == "memory") {
                 ooc_accel_options.storage_mode =
-                    psycles::render::LuisaOocAccelStorageMode::memory;
+                    psycles::render::OocAccelStorageMode::memory;
             } else {
                 std::cerr << "error: --ooc-accel-storage must be auto, disk, or memory\n";
                 return EXIT_FAILURE;
@@ -259,7 +259,7 @@ int Command::parse(int argc, char **argv) {
                 return EXIT_FAILURE;
             }
             const auto ts = parse_unsigned<std::uint32_t>(argv[++i]);
-            if (!ts || !psycles::render::valid_luisa_virtual_texture_tile_size(*ts)) {
+            if (!ts || !psycles::render::valid_virtual_texture_tile_size(*ts)) {
                 std::cerr << "error: --vt-tile-size must be 64 or 128\n";
                 return EXIT_FAILURE;
             }
@@ -287,13 +287,13 @@ int Command::parse(int argc, char **argv) {
             const std::string_view mode{argv[++i]};
             if (mode == "off") {
                 vt_options.prepack_mode =
-                    psycles::render::LuisaVirtualTexturePrepackMode::off;
+                    psycles::render::VirtualTexturePrepackMode::off;
             } else if (mode == "memory") {
                 vt_options.prepack_mode =
-                    psycles::render::LuisaVirtualTexturePrepackMode::memory;
+                    psycles::render::VirtualTexturePrepackMode::memory;
             } else if (mode == "disk") {
                 vt_options.prepack_mode =
-                    psycles::render::LuisaVirtualTexturePrepackMode::disk;
+                    psycles::render::VirtualTexturePrepackMode::disk;
             } else {
                 std::cerr << "error: --vt-prepack must be off, memory, or disk\n";
                 return EXIT_FAILURE;
@@ -355,16 +355,16 @@ int Command::parse(int argc, char **argv) {
             const std::string_view mode{argv[++i]};
             if (mode == "off") {
                 vt_options.copy_queue_mode =
-                    psycles::render::LuisaVirtualTextureCopyQueueMode::off;
+                    psycles::render::VirtualTextureCopyQueueMode::off;
             } else if (mode == "direct") {
                 vt_options.copy_queue_mode =
-                    psycles::render::LuisaVirtualTextureCopyQueueMode::direct;
+                    psycles::render::VirtualTextureCopyQueueMode::direct;
             } else if (mode == "staged") {
                 vt_options.copy_queue_mode =
-                    psycles::render::LuisaVirtualTextureCopyQueueMode::staged;
+                    psycles::render::VirtualTextureCopyQueueMode::staged;
             } else if (mode == "staged_shader") {
                 vt_options.copy_queue_mode =
-                    psycles::render::LuisaVirtualTextureCopyQueueMode::staged_shader;
+                    psycles::render::VirtualTextureCopyQueueMode::staged_shader;
             } else {
                 std::cerr << "error: --vt-copy-queue must be off, direct, staged, or staged_shader\n";
                 return EXIT_FAILURE;
@@ -373,7 +373,7 @@ int Command::parse(int argc, char **argv) {
         }
         if (arg == "--no-vt-copy-queue") {
             vt_options.copy_queue_mode =
-                psycles::render::LuisaVirtualTextureCopyQueueMode::off;
+                psycles::render::VirtualTextureCopyQueueMode::off;
             continue;
         }
         if (arg == "--vt-compression") {
@@ -384,22 +384,22 @@ int Command::parse(int argc, char **argv) {
             const std::string_view mode{argv[++i]};
             if (mode == "off") {
                 vt_options.compression_mode =
-                    psycles::render::LuisaVirtualTextureCompressionMode::off;
+                    psycles::render::VirtualTextureCompressionMode::off;
             } else if (mode == "auto" || mode == "auto_hq") {
                 vt_options.compression_mode =
-                    psycles::render::LuisaVirtualTextureCompressionMode::auto_hq;
+                    psycles::render::VirtualTextureCompressionMode::auto_hq;
             } else if (mode == "auto_compact") {
                 vt_options.compression_mode =
-                    psycles::render::LuisaVirtualTextureCompressionMode::auto_compact;
+                    psycles::render::VirtualTextureCompressionMode::auto_compact;
             } else if (mode == "bc7") {
                 vt_options.compression_mode =
-                    psycles::render::LuisaVirtualTextureCompressionMode::bc7;
+                    psycles::render::VirtualTextureCompressionMode::bc7;
             } else if (mode == "bc3") {
                 vt_options.compression_mode =
-                    psycles::render::LuisaVirtualTextureCompressionMode::bc3;
+                    psycles::render::VirtualTextureCompressionMode::bc3;
             } else if (mode == "bc1") {
                 vt_options.compression_mode =
-                    psycles::render::LuisaVirtualTextureCompressionMode::bc1;
+                    psycles::render::VirtualTextureCompressionMode::bc1;
             } else {
                 std::cerr << "error: --vt-compression must be off, auto, auto_compact, bc7, bc3, or bc1\n";
                 return EXIT_FAILURE;
@@ -408,7 +408,7 @@ int Command::parse(int argc, char **argv) {
         }
         if (arg == "--no-vt-compression") {
             vt_options.compression_mode =
-                psycles::render::LuisaVirtualTextureCompressionMode::off;
+                psycles::render::VirtualTextureCompressionMode::off;
             continue;
         }
         if (arg == "--vt-compression-quality") {
@@ -419,13 +419,13 @@ int Command::parse(int argc, char **argv) {
             const std::string_view qual{argv[++i]};
             if (qual == "fast" || qual == "low") {
                 vt_options.compression_quality =
-                    psycles::render::LuisaVirtualTextureCompressionQuality::fast;
+                    psycles::render::VirtualTextureCompressionQuality::fast;
             } else if (qual == "balanced" || qual == "medium") {
                 vt_options.compression_quality =
-                    psycles::render::LuisaVirtualTextureCompressionQuality::balanced;
+                    psycles::render::VirtualTextureCompressionQuality::balanced;
             } else if (qual == "high" || qual == "hq" || qual == "slow") {
                 vt_options.compression_quality =
-                    psycles::render::LuisaVirtualTextureCompressionQuality::high;
+                    psycles::render::VirtualTextureCompressionQuality::high;
             } else {
                 std::cerr << "error: --vt-compression-quality must be fast, balanced, or high\n";
                 return EXIT_FAILURE;
@@ -483,18 +483,18 @@ int Command::parse(int argc, char **argv) {
             if (mode == "off" || mode == "0" || mode == "false" ||
                 mode == "none") {
                 vt_options.dstorage_mode =
-                    psycles::render::LuisaVirtualTextureDStorageMode::off;
+                    psycles::render::VirtualTextureDStorageMode::off;
             } else if (mode == "staging" || mode == "stage" || mode == "1") {
                 vt_options.dstorage_mode =
-                    psycles::render::LuisaVirtualTextureDStorageMode::staging;
+                    psycles::render::VirtualTextureDStorageMode::staging;
             } else if (mode == "direct_atlas" || mode == "direct-atlas" ||
                        mode == "direct" || mode == "2") {
                 vt_options.dstorage_mode =
-                    psycles::render::LuisaVirtualTextureDStorageMode::direct_atlas;
+                    psycles::render::VirtualTextureDStorageMode::direct_atlas;
             } else if (mode == "auto" || mode == "auto_select" ||
                        mode == "auto-select" || mode == "3") {
                 vt_options.dstorage_mode =
-                    psycles::render::LuisaVirtualTextureDStorageMode::auto_select;
+                    psycles::render::VirtualTextureDStorageMode::auto_select;
             } else {
                 std::cerr << "error: --vt-dstorage must be off, staging, direct_atlas, or auto\n";
                 return EXIT_FAILURE;
@@ -503,7 +503,7 @@ int Command::parse(int argc, char **argv) {
         }
         if (arg == "--no-vt-dstorage") {
             vt_options.dstorage_mode =
-                psycles::render::LuisaVirtualTextureDStorageMode::off;
+                psycles::render::VirtualTextureDStorageMode::off;
             continue;
         }
         if (arg == "--vt-dstorage-bypass-os-cache") {
@@ -522,16 +522,16 @@ int Command::parse(int argc, char **argv) {
                 return EXIT_FAILURE;
             }
             const std::string_view mode{argv[++i]};
-            psycles::render::LuisaTextureMipMode parsed_mode{};
+            psycles::render::TextureMipMode parsed_mode{};
             if (mode == "mip0") {
                 parsed_mode =
-                    psycles::render::LuisaTextureMipMode::mip0;
+                    psycles::render::TextureMipMode::mip0;
             } else if (mode == "isotropic") {
                 parsed_mode =
-                    psycles::render::LuisaTextureMipMode::isotropic;
+                    psycles::render::TextureMipMode::isotropic;
             } else if (mode == "anisotropic" || mode == "aniso") {
                 parsed_mode =
-                    psycles::render::LuisaTextureMipMode::anisotropic;
+                    psycles::render::TextureMipMode::anisotropic;
             } else {
                 std::cerr << "error: " << arg
                           << " must be mip0, isotropic, or anisotropic\n";

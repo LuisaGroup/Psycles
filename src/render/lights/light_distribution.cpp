@@ -6,7 +6,7 @@ namespace psycles::render::detail {
 
 LightDistributionSampleCallable
 make_light_distribution_sample_callable(
-    const std::shared_ptr<LuisaSceneData> &scene) noexcept {
+    const std::shared_ptr<SceneData> &scene) noexcept {
     using lights::LightDistributionEmitterKind;
 
     return [scene](Float sample) noexcept {

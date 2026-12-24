@@ -69,7 +69,7 @@ inline constexpr std::size_t record_count = 23u;
   auto triangles = upload(faces);
   auto single = device.create_mesh(vertices, triangles.view(0u, 1u));
   auto duplicated = device.create_mesh(vertices, triangles);
-  auto scene = std::make_shared<LuisaSceneData>(device);
+  auto scene = std::make_shared<SceneData>(device);
   scene->geometries.resize(2u);
   scene->triangle_self_map = map;
   scene->has_transparent_shadow_materials = false;
@@ -267,7 +267,7 @@ inline constexpr std::size_t record_count = 23u;
     inputs[i] = luisa::make_float4(2*p.x - dx*p.distance, .5f*p.y,
                                    -dz*p.distance, static_cast<float>(p.mode));
   }
-  auto scene = std::make_shared<LuisaSceneData>();
+  auto scene = std::make_shared<SceneData>();
   scene->curve_geometries.resize(1u);
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
   auto &svm = *scene->shader_runtime;
@@ -438,7 +438,7 @@ int main(int argc, char **argv) {
        !check_bspline_shadows(device, stream, "guarded"))) {
     return EXIT_FAILURE;
   }
-  auto scene = std::make_shared<LuisaSceneData>();
+  auto scene = std::make_shared<SceneData>();
   // Production traversal plans are derived from these host capability lists;
   // the synthetic test populates device buffers manually, so mirror the one
   // triangle and one curve resource represented below.
@@ -1700,7 +1700,7 @@ int main(int argc, char **argv) {
       return false;
     }
 
-    auto b_scene = std::make_shared<LuisaSceneData>(device);
+    auto b_scene = std::make_shared<SceneData>(device);
     b_scene->geometry_buffer =
         device.create_buffer<GeometryGpu>(bevel_geometries.size());
     b_scene->instance_buffer =
@@ -1741,7 +1741,7 @@ int main(int argc, char **argv) {
            << b_mesh.build()
            << b_scene->ambient_occlusion_local_accel->build();
 
-    auto b_scene_no_table = std::make_shared<LuisaSceneData>(device);
+    auto b_scene_no_table = std::make_shared<SceneData>(device);
     b_scene_no_table->geometry_buffer =
         device.create_buffer<GeometryGpu>(bevel_geometries.size());
     b_scene_no_table->instance_buffer =

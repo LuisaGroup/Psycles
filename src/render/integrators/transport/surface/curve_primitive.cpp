@@ -21,7 +21,7 @@ public:
       : _material{make_primitive_material_component()} {}
 
   CurveSegmentMetadata
-  emit_metadata(const std::shared_ptr<LuisaSceneData> &scene,
+  emit_metadata(const std::shared_ptr<SceneData> &scene,
                 Expr<std::uint32_t> instance_id,
                 Expr<std::uint32_t> segment_id) const noexcept override {
     UInt resolved_instance_id = instance_id;
@@ -41,7 +41,7 @@ public:
   }
 
   CurveControlPoints emit_control_points(
-      const std::shared_ptr<LuisaSceneData> &scene,
+      const std::shared_ptr<SceneData> &scene,
       const CurveSegmentMetadata &metadata) const noexcept override {
     const auto cobj = select(
         metadata.instance_id, metadata.instance.cycles_object_index,
@@ -53,7 +53,7 @@ public:
   }
 
   CurvePrimitiveContext
-  emit(const std::shared_ptr<LuisaSceneData> &scene,
+  emit(const std::shared_ptr<SceneData> &scene,
        Expr<std::uint32_t> instance_id,
        Expr<std::uint32_t> segment_id) const noexcept override {
     auto curve = emit_segment(scene, instance_id, segment_id);
@@ -85,7 +85,7 @@ public:
 } // namespace
 
 CurveSegmentContext CurvePrimitiveComponent::emit_segment(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     Expr<std::uint32_t> instance_id,
     Expr<std::uint32_t> segment_id) const noexcept {
   auto metadata = emit_metadata(scene, instance_id, segment_id);
@@ -109,7 +109,7 @@ VolumeStackEntry CurvePrimitiveContext::volume_stack_entry() const noexcept {
 }
 
 std::optional<CurveNormalKeys> load_curve_normals(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     Expr<std::uint32_t> bindless_base, Expr<std::uint32_t> tag,
     const Var<CurveSegmentGpu> &segment) noexcept {
   if (!(scene->curve_models & curve_oriented_strips)) { return std::nullopt; }
@@ -125,7 +125,7 @@ std::optional<CurveNormalKeys> load_curve_normals(
 }
 
 CurveControlPoints load_curve_control_points(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     Expr<std::uint32_t> bindless_base,
     Expr<std::uint32_t> cycles_object_index, Expr<std::uint32_t> tag,
     const Var<CurveSegmentGpu> &segment) noexcept {

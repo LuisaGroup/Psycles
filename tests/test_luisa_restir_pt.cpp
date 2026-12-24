@@ -213,10 +213,10 @@ using namespace luisa::compute;
     std::uint32_t spp,
     std::uint32_t max_bounces,
     std::vector<float> &out_pixels) {
-  b::LuisaPathTracerBackend renderer{
+  b::Engine renderer{
       Device{device.impl_shared()},
       {.next_event_estimation = true,
-       .scheduler = b::LuisaPathScheduler::wavefront_staged,
+       .scheduler = b::PathScheduler::wavefront_staged,
        .wavefront_frame_capacity = 4096u}};
   c::RenderSettings settings{.full_extent = {width, height},
                              .seed = 42u,
@@ -302,9 +302,9 @@ int main(int argc, char **argv) {
   const std::uint32_t ref_spp = is_cpu ? 64u : 256u;
   const std::uint32_t test_spp = is_cpu ? 16u : 32u;
 
-  b::LuisaPathTracerBackend compiler_backend{
+  b::Engine compiler_backend{
       Device{device.impl_shared()},
-      {.next_event_estimation = true, .scheduler = b::LuisaPathScheduler::wavefront_staged}};
+      {.next_event_estimation = true, .scheduler = b::PathScheduler::wavefront_staged}};
 
   // Test 2: Cornell diffuse + rough glossy floor (exercises both Lambertian fast-path & non-Lambertian x2 SVM!)
   {

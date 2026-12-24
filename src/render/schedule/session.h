@@ -28,18 +28,18 @@ struct PathDiagnosticBufferLayout {
 };
 
 [[nodiscard]] PathDiagnosticBufferLayout path_diagnostic_buffer_layout(
-    const LuisaPathTracerOptions &options) noexcept;
+    const EngineConfig &options) noexcept;
 
 [[nodiscard]] bool valid_transport_settings(
-    const LuisaSceneData &scene, const RenderSettings &settings) noexcept;
+    const SceneData &scene, const RenderSettings &settings) noexcept;
 
-class LuisaRenderSession final : public scene::RenderSession {
+class DeviceSession final : public scene::RenderSession {
     friend struct TileGuidingTestAccess;
 
 private:
-    std::shared_ptr<LuisaSceneData> _scene;
+    std::shared_ptr<SceneData> _scene;
     std::shared_ptr<const FilmPassAccessorGpu> _film_pass_accessor;
-    LuisaPathTracerOptions _options;
+    EngineConfig _options;
     RenderSettings _settings;
     CameraDesc _camera;
     PixelWindow _window;
@@ -153,9 +153,9 @@ private:
     void deliver_texture_lod_telemetry();
 
   public:
-    LuisaRenderSession(
-        std::shared_ptr<LuisaSceneData> scene,
-        LuisaPathTracerOptions options,
+    DeviceSession(
+        std::shared_ptr<SceneData> scene,
+        EngineConfig options,
         const RenderSettings &settings,
         std::shared_ptr<const FilmPassAccessorGpu> film_pass_accessor);
 

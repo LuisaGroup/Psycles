@@ -248,22 +248,22 @@ struct RenderOutcome {
 
 [[nodiscard]] RenderOutcome run_scene_with_options(
     Device &device, const SceneSnapshot &scene,
-    const LuisaVirtualTextureCacheOptions &vt_options,
+    const VirtualTextureCacheOptions &vt_options,
     std::uint32_t width, std::uint32_t height, std::uint32_t spp,
     bool test_second_session = false,
     const RenderTuningConfig &tuning = {}) {
-  LuisaPathTracerBackend renderer{
+  Engine renderer{
       Device{device.impl_shared()},
       {.next_event_estimation = true,
        .enable_fast_math = true,
-       .scheduler = LuisaPathScheduler::wavefront_staged,
+       .scheduler = PathScheduler::wavefront_staged,
        .wavefront_frame_capacity = 4096u,
        .virtual_texture_cache = vt_options,
        .tuning = tuning}};
   const auto compilation = renderer.compile_scene(scene);
   require(compilation.ok(), "scene compilation failed");
   const auto *native =
-      dynamic_cast<const LuisaCompiledScene *>(compilation.scene.get());
+      dynamic_cast<const DeviceScene *>(compilation.scene.get());
   require(native != nullptr && native->data()->virtual_texture_cache != nullptr,
           "missing VT cache in compiled scene");
 
@@ -418,7 +418,7 @@ void verify_json_braces_balanced(std::string_view json_text) {
 void test_preflight_discovery_and_miss_elimination(Device &device) {
   std::cout << "[Preflight Test 1] Discovery & runtime miss elimination...\n";
   const auto prim_scene = make_primary_emissive_scene();
-  LuisaVirtualTextureCacheOptions base_opts{
+  VirtualTextureCacheOptions base_opts{
       .enabled = true,
       .gpu_cache_budget_bytes = 64ull * 1024ull * 1024ull,
       .physical_tile_size = 64u,
@@ -427,7 +427,7 @@ void test_preflight_discovery_and_miss_elimination(Device &device) {
   const auto off_res =
       run_scene_with_options(device, prim_scene, base_opts, 32u, 32u, 1u);
 
-  LuisaVirtualTextureCacheOptions s1_opts = base_opts;
+  VirtualTextureCacheOptions s1_opts = base_opts;
   s1_opts.enable_preflight = true;
   s1_opts.preflight_stride = 1u;
   s1_opts.preflight_bounces = 1u;
@@ -451,7 +451,7 @@ void test_preflight_discovery_and_miss_elimination(Device &device) {
   require(d1.invalid_pixels == 0u && d1.rmse < 1e-5,
           "stride=1 parity failed: rmse=" + std::to_string(d1.rmse));
 
-  LuisaVirtualTextureCacheOptions s2_opts = s1_opts;
+  VirtualTextureCacheOptions s2_opts = s1_opts;
   s2_opts.preflight_stride = 2u;
   const auto s2_res =
       run_scene_with_options(device, prim_scene, s2_opts, 32u, 32u, 1u);
@@ -466,9 +466,9 @@ void test_preflight_discovery_and_miss_elimination(Device &device) {
 
   // Verify 1-bounce discovers indirect back-wall tiles in addition to bounce-0 tiles.
   const auto bounce_scene = make_twobounce_scene();
-  LuisaVirtualTextureCacheOptions b0_opts = s1_opts;
+  VirtualTextureCacheOptions b0_opts = s1_opts;
   b0_opts.preflight_bounces = 0u;
-  LuisaVirtualTextureCacheOptions b1_opts = s1_opts;
+  VirtualTextureCacheOptions b1_opts = s1_opts;
   b1_opts.preflight_bounces = 1u;
   const auto b_off_res =
       run_scene_with_options(device, bounce_scene, base_opts, 32u, 32u, 4u);
@@ -495,7 +495,7 @@ void test_preflight_discovery_and_miss_elimination(Device &device) {
 void test_preflight_tight_budget_cap_and_zero_eviction(Device &device) {
   std::cout << "[Preflight Test 2] Tight budget cap & zero eviction...\n";
   const auto bounce_scene = make_twobounce_scene();
-  LuisaVirtualTextureCacheOptions base_tight{
+  VirtualTextureCacheOptions base_tight{
       .enabled = true,
       .gpu_cache_budget_bytes = 256ull * 1024ull,
       .physical_tile_size = 64u,
@@ -504,7 +504,7 @@ void test_preflight_tight_budget_cap_and_zero_eviction(Device &device) {
       run_scene_with_options(device, bounce_scene, base_tight, 16u, 16u, 4u);
 
   for (const std::uint32_t bounces : {1u, 0u}) {
-    LuisaVirtualTextureCacheOptions pf_tight = base_tight;
+    VirtualTextureCacheOptions pf_tight = base_tight;
     pf_tight.enable_preflight = true;
     pf_tight.preflight_stride = 1u;
     pf_tight.preflight_bounces = bounces;
@@ -545,7 +545,7 @@ void test_preflight_pso_overlap_and_profile_json(Device &device) {
   const auto prof_ovl = (temp_dir / "vt_profile_ovl.json").string();
 
   const auto bounce_scene = make_twobounce_scene();
-  LuisaVirtualTextureCacheOptions opts{
+  VirtualTextureCacheOptions opts{
       .enabled = true,
       .gpu_cache_budget_bytes = 64ull * 1024ull * 1024ull,
       .physical_tile_size = 64u,
@@ -622,7 +622,7 @@ make_pattern_png_checker_alpha(std::uint32_t s, std::uint8_t r_bias,
 
 void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
   std::cout << "[Preflight Test 4] Transparent pass-through, glossy mirror, MixShader flattening, & runtime bounce reuse...\n";
-  const LuisaVirtualTextureCacheOptions base_opts{
+  const VirtualTextureCacheOptions base_opts{
       .enabled = true,
       .gpu_cache_budget_bytes = 64ull * 1024ull * 1024ull,
       .physical_tile_size = 64u,
@@ -666,7 +666,7 @@ void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
     scene.world_sampling = WorldSampling::none;
 
     const auto off_res = run_scene_with_options(device, scene, base_opts, 32u, 32u, 1u);
-    LuisaVirtualTextureCacheOptions pf_b0 = base_opts;
+    VirtualTextureCacheOptions pf_b0 = base_opts;
     pf_b0.enable_preflight = true;
     pf_b0.preflight_stride = 1u;
     pf_b0.preflight_bounces = 0u;
@@ -723,11 +723,11 @@ void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
     scene.active_camera = CameraId{1u};
     scene.world_sampling = WorldSampling::none;
 
-    LuisaVirtualTextureCacheOptions b0 = base_opts;
+    VirtualTextureCacheOptions b0 = base_opts;
     b0.enable_preflight = true;
     b0.preflight_stride = 1u;
     b0.preflight_bounces = 0u;
-    LuisaVirtualTextureCacheOptions b1 = b0;
+    VirtualTextureCacheOptions b1 = b0;
     b1.preflight_bounces = 1u;
     const auto off_res = run_scene_with_options(device, scene, base_opts, 32u, 32u, 2u);
     const auto b0_res = run_scene_with_options(device, scene, b0, 32u, 32u, 2u);
@@ -807,10 +807,10 @@ void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
                 std::to_string(off_res.final_stats.tiles_loaded));
 
     // Reuse one clean CompiledScene across preflight bounces=0, 1, 2.
-    LuisaPathTracerOptions pf_opt{
+    EngineConfig pf_opt{
         .next_event_estimation = true,
         .enable_fast_math = true,
-        .scheduler = LuisaPathScheduler::wavefront_staged,
+        .scheduler = PathScheduler::wavefront_staged,
         .wavefront_frame_capacity = 4096u,
         .virtual_texture_cache = base_opts};
     pf_opt.virtual_texture_cache.enable_preflight = true;
@@ -823,18 +823,18 @@ void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
     s.seed = 42u;
     s.passes = {{.kind = PassKind::combined, .name = "Combined", .channels = 4u}};
 
-    LuisaPathTracerBackend init_backend{Device{device.impl_shared()}, pf_opt};
+    Engine init_backend{Device{device.impl_shared()}, pf_opt};
     const auto compilation = init_backend.compile_scene(scene);
     require(compilation.ok(), "MixShader scene compilation failed");
     const auto *native =
-        dynamic_cast<const LuisaCompiledScene *>(compilation.scene.get());
+        dynamic_cast<const DeviceScene *>(compilation.scene.get());
     require(native != nullptr && native->data()->virtual_texture_cache != nullptr,
             "missing VT cache");
 
     std::array<double, 3> compile_ms{};
     for (std::uint32_t b = 0u; b < 3u; ++b) {
       pf_opt.virtual_texture_cache.preflight_bounces = b;
-      LuisaPathTracerBackend pf_renderer{Device{device.impl_shared()}, pf_opt};
+      Engine pf_renderer{Device{device.impl_shared()}, pf_opt};
       auto sess = pf_renderer.create_session(*compilation.scene, s);
       require(bool(sess), "preflight reuse session failed");
       const auto init_st = native->data()->virtual_texture_cache->stats();
@@ -972,20 +972,20 @@ void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
   const uint64_t rays = static_cast<uint64_t>(grid_w) * grid_h * (1u + bounces);
 
   const auto scene = make_twobounce_scene();
-  LuisaPathTracerOptions tracer_opts{};
+  EngineConfig tracer_opts{};
   tracer_opts.next_event_estimation = true;
   tracer_opts.enable_fast_math = true;
-  tracer_opts.scheduler = LuisaPathScheduler::wavefront_staged;
+  tracer_opts.scheduler = PathScheduler::wavefront_staged;
   tracer_opts.wavefront_frame_capacity = 4096u;
   tracer_opts.virtual_texture_cache.enabled = true;
   tracer_opts.virtual_texture_cache.gpu_cache_budget_bytes = 64ull * 1024ull * 1024ull;
   tracer_opts.virtual_texture_cache.physical_tile_size = 64u;
   tracer_opts.virtual_texture_cache.enable_async_worker = true;
   tracer_opts.virtual_texture_cache.enable_preflight = false;
-  LuisaPathTracerBackend renderer{Device{device.impl_shared()}, std::move(tracer_opts)};
+  Engine renderer{Device{device.impl_shared()}, std::move(tracer_opts)};
   const auto compilation = renderer.compile_scene(scene);
   const auto *native =
-      dynamic_cast<const LuisaCompiledScene *>(compilation.scene.get());
+      dynamic_cast<const DeviceScene *>(compilation.scene.get());
   if (!compilation.ok() || native == nullptr || !native->data() ||
       !native->data()->virtual_texture_cache) {
     std::cerr << "vt_preflight benchmark scene compilation failed\n";

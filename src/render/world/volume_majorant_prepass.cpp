@@ -9,7 +9,7 @@
 namespace psycles::render::detail {
 
 VolumeMajorantCellExtrema evaluate_cycles_svm_volume_density_cell(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     const VolumeStackEntry &entry, const VolumeMajorantGrid &grid,
     UInt cell_index, bool grid_in_object_space) noexcept {

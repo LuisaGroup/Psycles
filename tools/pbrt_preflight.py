@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 MIB = 1 << 20
-FRAMES = 1 << 20  # frozen default, LuisaPathTracerOptions::wavefront_frame_capacity
+FRAMES = 1 << 20  # frozen default, EngineConfig::wavefront_frame_capacity
 
 
 def device_samples(directory):

@@ -242,7 +242,7 @@ std::string OocAccelCacheStats::stats_json() const {
   os << "{"
      << "\"supported\":" << (supported ? "true" : "false")
      << ",\"storage_mode\":\""
-     << luisa_ooc_accel_storage_mode_name(storage_mode) << "\""
+     << ooc_accel_storage_mode_name(storage_mode) << "\""
      << ",\"total_geometries\":" << total_geometries
      << ",\"ooc_eligible_geometries\":" << ooc_eligible_geometries
      << ",\"pinned_geometries\":" << pinned_geometries
@@ -292,7 +292,7 @@ std::string OocAccelCacheStats::stats_json() const {
 }
 
 [[nodiscard]] bool OocAccelCache::Impl::can_admit_all(
-    LuisaSceneData &target_scene) const noexcept {
+    SceneData &target_scene) const noexcept {
   // Both automatic and explicitly requested placement use the same
   // allocations. Disabled or unsupported placement contributes no bytes.
   const auto *geometry = target_scene.shader_runtime
@@ -379,7 +379,7 @@ std::string OocAccelCacheStats::stats_json() const {
   return admit;
 }
 
-void OocAccelCache::Impl::prepare_initial_residency(LuisaSceneData &target_scene,
+void OocAccelCache::Impl::prepare_initial_residency(SceneData &target_scene,
                                luisa::compute::Stream &stream) {
   std::lock_guard lock{mutex};
   scene = &target_scene;
@@ -1007,7 +1007,7 @@ void OocAccelCache::Impl::service_demands_locked(
   stream << luisa::compute::synchronize();
 }
 
-void OocAccelCache::Impl::ensure_all_resident_eager(LuisaSceneData &target_scene) {
+void OocAccelCache::Impl::ensure_all_resident_eager(SceneData &target_scene) {
   std::lock_guard lock{mutex};
   scene = &target_scene;
   if (geometries.empty()) {
@@ -1105,7 +1105,7 @@ public:
 } // namespace
 
 OocAccelCache::OocAccelCache(luisa::compute::Device device,
-                             const LuisaOocAccelCacheOptions &options)
+                             const OocAccelCacheOptions &options)
     : _impl{std::make_unique<Impl>(std::move(device), options)} {}
 
 OocAccelCache::~OocAccelCache() noexcept = default;
@@ -1137,12 +1137,12 @@ std::uint64_t OocAccelCache::trim_to_target_bytes(
       target_resident_bytes, stream, allow_disable_full_residency);
 }
 
-const LuisaOocAccelCacheOptions &OocAccelCache::options() const noexcept {
+const OocAccelCacheOptions &OocAccelCache::options() const noexcept {
   return _impl->options;
 }
 
 void OocAccelCache::build_and_archive_all(
-    LuisaSceneData &scene, luisa::compute::Stream &stream,
+    SceneData &scene, luisa::compute::Stream &stream,
     std::span<const OocAccelGeometryInit> inits) {
   _impl->build_and_archive_all(scene, stream, inits);
 }
@@ -1174,7 +1174,7 @@ bool OocAccelCache::has_archive(std::uint32_t geometry_index) const noexcept {
   return entry.has_memory_archive || entry.has_disk_archive;
 }
 
-void OocAccelCache::prepare_initial_residency(LuisaSceneData &scene,
+void OocAccelCache::prepare_initial_residency(SceneData &scene,
                                               luisa::compute::Stream &stream) {
   _impl->prepare_initial_residency(scene, stream);
 }
@@ -1212,7 +1212,7 @@ void OocAccelCache::upload_device_tables(luisa::compute::Stream &stream) {
   _impl->upload_device_tables(stream);
 }
 
-void OocAccelCache::ensure_all_resident_eager(LuisaSceneData &scene) {
+void OocAccelCache::ensure_all_resident_eager(SceneData &scene) {
   _impl->ensure_all_resident_eager(scene);
 }
 

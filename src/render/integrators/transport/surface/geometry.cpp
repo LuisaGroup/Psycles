@@ -28,7 +28,7 @@ LUISA_STRUCT(psycles::render::detail::PagedShadowState,
 
 namespace psycles::render::detail {
 
-UInt shadow_skip_mask(const std::shared_ptr<const LuisaSceneData> &photons,
+UInt shadow_skip_mask(const std::shared_ptr<const SceneData> &photons,
                       UInt skipped, UInt object, UInt light_object) noexcept {
   if (!photons) { return skipped; }
   UInt mask = skipped;
@@ -177,7 +177,7 @@ namespace {
 
 [[nodiscard]] EvaluateShadowSurfaceCallable
 make_evaluate_shadow_surface_callable(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     bool enable_vt = false) noexcept {
   if (!scene->geometries.empty() || !scene->curve_geometries.empty()) {
     return make_cycles_svm_shadow_surface_callable(scene, enable_vt);
@@ -198,7 +198,7 @@ make_evaluate_shadow_surface_callable(
 
 std::shared_ptr<const ShadowIntersectionComponent>
 make_shadow_intersection_component(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     std::shared_ptr<const ShadowIntersectionBatchStorage> storage,
     std::uint32_t max_transparent_bounces,
     bool enable_ooc_accel_cache) noexcept {
@@ -267,7 +267,7 @@ make_shadow_intersection_component(
 }
 
 ShadowTraceCallables make_shadow_trace_callables(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     std::shared_ptr<const ShadowIntersectionBatchStorage> storage,
     bool enable_vt,
     bool enable_ooc_accel_cache) noexcept {
@@ -295,7 +295,7 @@ namespace {
 ShadowTraceEmitter make_paged_shadow_trace_emitter(
     const LocalShadowPrefixCallable &collect_prefix, EvaluateShadowSurfaceCallable shade_surface,
     ShadowCacheWait wait_geometry, ShadowCacheWait wait_texture,
-    std::shared_ptr<const LuisaSceneData> photons) noexcept {
+    std::shared_ptr<const SceneData> photons) noexcept {
   static constexpr luisa::uint collecting = ~0u, geometry_request = 1u, texture_request = 2u;
   // Only the small request loop crosses coroutine boundaries. A device call
   // owns the entire run from the last exact checkpoint to the next fault.
@@ -409,7 +409,7 @@ ShadowTraceEmitter make_fused_shadow_trace_emitter(
     std::shared_ptr<const ShadowIntersectionComponent> intersection,
     EvaluateShadowSurfaceCallable evaluate_shadow_surface,
     bool enable_vt, ShadowCacheWait wait_geometry, ShadowCacheWait wait_texture,
-    std::shared_ptr<const LuisaSceneData> photons) noexcept {
+    std::shared_ptr<const SceneData> photons) noexcept {
   if (wait_geometry) {
     return make_paged_shadow_trace_emitter(intersection->local_prefix_callable(),
         std::move(evaluate_shadow_surface), std::move(wait_geometry), std::move(wait_texture), photons);

@@ -707,7 +707,7 @@ struct HysteresisTrimDecision {
   return d;
 }
 
-/// Complete scene-compile to Stage-3 runtime planner state stored on LuisaSceneData.
+/// Complete scene-compile to Stage-3 runtime planner state stored on SceneData.
 struct VramResidencyPlanContext {
   bool initialized{false};
   bool ooc_enabled{false};

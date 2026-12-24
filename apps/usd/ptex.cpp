@@ -447,13 +447,13 @@ struct ParityBvhNode {
             out_mip0 = 0u;
             return read_px(static_cast<int>(fid), 0u, 0u, 0, 0, 0, read_px);
         }
-        const bool uses_mips = luisa_texture_mip_mode_uses_mipmaps(args.mip_mode);
+        const bool uses_mips = texture_mip_mode_uses_mipmaps(args.mip_mode);
         const std::uint32_t max_mip =
             uses_mips
                 ? static_cast<std::uint32_t>(std::max<int>(fi.res.ulog2, fi.res.vlog2))
                 : 0u;
         const std::uint32_t eff_aniso =
-            (args.mip_mode == LuisaTextureMipMode::anisotropic)
+            (args.mip_mode == TextureMipMode::anisotropic)
                 ? std::max(args.ptex_max_aniso, 1u)
                 : 1u;
         float lod = 0.0f;
@@ -846,7 +846,7 @@ struct ParityBvhNode {
                     pix_info[pidx].mip_selected = mip_sel;
 
                     std::array<float, 4> filt_vals{};
-                    const bool use_fp = luisa_texture_mip_mode_uses_mipmaps(args.mip_mode);
+                    const bool use_fp = texture_mip_mode_uses_mipmaps(args.mip_mode);
                     const Ptex::PtexFilter::Options fopts(
                         Ptex::PtexFilter::f_bilinear,
                         use_fp,
@@ -979,7 +979,7 @@ struct ParityBvhNode {
         return oss.str();
     };
     std::cout << "PTEX PARITY (" << (args.raw_ptex_only ? "RAW_PTEX" : "ALBEDO_GAMMA")
-              << ", mip=" << luisa_texture_mip_mode_name(args.mip_mode)
+              << ", mip=" << texture_mip_mode_name(args.mip_mode)
               << ", max_aniso=" << args.ptex_max_aniso
               << (args.legacy_ptex_lod ? ", legacy_lod=1" : "")
               << ") hits=" << hit_total << " pos_matched=" << matched_total
@@ -1048,7 +1048,7 @@ struct ParityBvhNode {
         };
         jf << "{\n"
            << "  \"mode\": \"" << (args.raw_ptex_only ? "raw_ptex" : "albedo_gamma") << "\",\n"
-           << "  \"mip_mode\": \"" << luisa_texture_mip_mode_name(args.mip_mode) << "\",\n"
+           << "  \"mip_mode\": \"" << texture_mip_mode_name(args.mip_mode) << "\",\n"
            << "  \"ptex_max_aniso\": " << args.ptex_max_aniso << ",\n"
            << "  \"legacy_ptex_lod\": " << (args.legacy_ptex_lod ? "true" : "false") << ",\n"
            << "  \"hits\": " << hit_total << ",\n"

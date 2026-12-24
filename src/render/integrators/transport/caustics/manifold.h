@@ -83,7 +83,7 @@ public:
 };
 
 struct CausticsTaskEvaluator {
-  std::shared_ptr<LuisaSceneData> scene;
+  std::shared_ptr<SceneData> scene;
   ClampLightContributionCallable clamp_contribution;
   LightComponentRatioCallable light_component_ratio;
   std::shared_ptr<const DirectLightEmissionComponent> light_emission;

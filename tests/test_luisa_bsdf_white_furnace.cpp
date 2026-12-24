@@ -377,12 +377,12 @@ inline constexpr std::array<TileSpec, kTiles> kTileSpecs{{
     std::array<TileMeans, 2u> sched_means{};
 
     for (std::size_t si = 0u; si < 2u; ++si) {
-      const auto scheduler = si == 0u ? b::LuisaPathScheduler::megakernel
-                                      : b::LuisaPathScheduler::wavefront_staged;
+      const auto scheduler = si == 0u ? b::PathScheduler::megakernel
+                                      : b::PathScheduler::wavefront_staged;
       const char *sched_name =
           si == 0u ? "megakernel" : "wavefront_staged";
 
-      b::LuisaPathTracerBackend renderer{
+      b::Engine renderer{
           Device{device.impl_shared()},
           {.next_event_estimation = true,
            .scheduler = scheduler,

@@ -89,19 +89,19 @@ LUISA_STRUCT(psycles::render::detail::bidir::BidirAnalyticAreaHit,
 namespace psycles::render::detail::bidir {
 
 [[nodiscard]] BidirLightMeta build_bidir_light_meta(
-    const LuisaSceneData &scene,
+    const SceneData &scene,
     const Var<RenderKernelParameters> * = nullptr) noexcept;
 
 // Evaluate constant emission for a scene light or emissive triangle shader.
 [[nodiscard]] Float3 bidir_eval_light_emission(
-    const LuisaSceneData &scene,
+    const SceneData &scene,
     UInt shader_id,
     Float3 color,
     Float power) noexcept;
 
 // Sample an outgoing light ray (position + direction) for light subpaths.
 [[nodiscard]] Var<BidirLightLeSample> bidir_light_sample_le(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
     Float u_light,
     Float2 u_pos,
@@ -109,7 +109,7 @@ namespace psycles::render::detail::bidir {
 
 // Sample a point on a light for NEE (s = 1) connections.
 [[nodiscard]] Var<BidirLightLiSample> bidir_light_sample_li(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
     Float3 ref_p,
     Float u_light,
@@ -118,7 +118,7 @@ namespace psycles::render::detail::bidir {
 // Sample a point on a pre-selected emitter (e.g. from Light Tree), also returning
 // canonical uniform-distribution solid-angle PDF for position-independent MIS.
 [[nodiscard]] Var<BidirLightLiSample> bidir_light_sample_li_selected(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
     Float3 ref_p,
     const Var<LightDistributionGpu> &sel,
@@ -127,14 +127,14 @@ namespace psycles::render::detail::bidir {
 
 // Evaluate emission PDFs (pdf_pos, pdf_dir) for a light vertex v_light emitting along dir_out.
 [[nodiscard]] Var<BidirLightPdfPair> bidir_light_pdf_le(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
     const Var<BidirVertexGpu> &v_light,
     Float3 dir_out) noexcept;
 
 // Evaluate direct radiance from an emissive surface vertex (s = 0) given outgoing direction toward camera.
 [[nodiscard]] Float3 bidir_eval_area_emission(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
     UInt cycles_shader_id,
     Float3 ng,
@@ -143,13 +143,13 @@ namespace psycles::render::detail::bidir {
 
 // Evaluate background/environment radiance along world direction ray_dir.
 [[nodiscard]] Float3 bidir_eval_env_radiance(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
     Float3 ray_dir) noexcept;
 
 // Evaluate radiance emitted by any light vertex (analytic light, infinite environment, or emissive triangle).
 [[nodiscard]] Float3 bidir_eval_vertex_emission(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
     UInt prim_id,
     UInt shader_id,
@@ -160,7 +160,7 @@ namespace psycles::render::detail::bidir {
 
 // Intersect a ray against forward-intersectable analytic area lights within (1e-4, max_t).
 [[nodiscard]] Var<BidirAnalyticAreaHit> bidir_intersect_analytic_area_light(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &meta,
     Float3 ray_o,
     Float3 ray_d,

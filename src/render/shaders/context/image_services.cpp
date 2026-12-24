@@ -47,9 +47,9 @@ PathCyclesSvmKernelGlobals::direct_image_slot_info(
     return std::nullopt;
   }
   const bool vt_isotropic =
-      use_vt && luisa_texture_mip_mode_uses_mipmaps(vt->mip_mode());
+      use_vt && texture_mip_mode_uses_mipmaps(vt->mip_mode());
   const bool direct_isotropic =
-      luisa_texture_mip_mode_uses_mipmaps(_scene->direct_texture_mip_mode) ||
+      texture_mip_mode_uses_mipmaps(_scene->direct_texture_mip_mode) ||
       vt_isotropic;
   if (direct_isotropic && _scene->direct_image_mip_descs) {
     return std::nullopt;
@@ -396,7 +396,7 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
                   ptex_uv.dy, *_vt_preflight_weight);
             };
           } $else {
-            if (luisa_texture_mip_mode_uses_mipmaps(vt->mip_mode())) {
+            if (texture_mip_mode_uses_mipmaps(vt->mip_mode())) {
               vt->record_preflight_demand_2d(
                   image_texture_id, sample_uv, duv_dx, duv_dy,
                   *_vt_preflight_weight);
@@ -407,7 +407,7 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
           };
         };
       } else {
-        if (luisa_texture_mip_mode_uses_mipmaps(vt->mip_mode())) {
+        if (texture_mip_mode_uses_mipmaps(vt->mip_mode())) {
           vt->record_preflight_demand_2d(
               image_texture_id, sample_uv, duv_dx, duv_dy,
               *_vt_preflight_weight);
@@ -420,9 +420,9 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
     return make_float4(0.5f, 0.5f, 0.5f, 0.5f);
   }
   const bool vt_isotropic =
-      use_vt && luisa_texture_mip_mode_uses_mipmaps(vt->mip_mode());
+      use_vt && texture_mip_mode_uses_mipmaps(vt->mip_mode());
   const bool direct_isotropic =
-      luisa_texture_mip_mode_uses_mipmaps(_scene->direct_texture_mip_mode) ||
+      texture_mip_mode_uses_mipmaps(_scene->direct_texture_mip_mode) ||
       vt_isotropic;
 
   if (const auto cid = platform::try_const_int(image_texture_id)) {

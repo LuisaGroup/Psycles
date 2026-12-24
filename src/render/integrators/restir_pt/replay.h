@@ -75,7 +75,7 @@ struct RestirShiftKernels {
 };
 
 inline void restir_compile_shift_kernels(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     CameraProjection proj,
     bool is_cpu,
     const ShaderOption &opt,

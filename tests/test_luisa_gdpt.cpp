@@ -430,10 +430,10 @@ void write_signed_grad_ppm(const std::string &path,
     std::uint32_t max_bounces,
     std::vector<float> &out_pixels,
     std::uint32_t batch_size = 0u) {
-  b::LuisaPathTracerBackend renderer{
+  b::Engine renderer{
       Device{device.impl_shared()},
       {.next_event_estimation = true,
-       .scheduler = b::LuisaPathScheduler::megakernel,
+       .scheduler = b::PathScheduler::megakernel,
        .wavefront_frame_capacity = 4096u}};
   c::RenderSettings settings{.full_extent = {width, height},
                              .seed = 42u,
@@ -595,9 +595,9 @@ int main(int argc, char **argv) {
   const std::uint32_t ref_spp = is_cpu ? 128u : 512u;
   const std::uint32_t test_spp = is_cpu ? 24u : 32u;
 
-  b::LuisaPathTracerBackend compiler_backend{
+  b::Engine compiler_backend{
       Device{device.impl_shared()},
-      {.next_event_estimation = true, .scheduler = b::LuisaPathScheduler::megakernel}};
+      {.next_event_estimation = true, .scheduler = b::PathScheduler::megakernel}};
 
   // Test 2: Diffuse Cornell box unbiasedness + variance reduction (L2 & L1 vs primal-only)
   {

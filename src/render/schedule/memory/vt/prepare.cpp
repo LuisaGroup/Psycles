@@ -214,7 +214,7 @@ std::set<scene::ImageId> collect_shader_routine_image_ids(
   return result;
 }
 
-std::set<scene::ImageId> world_surface_image_ids(const LuisaSceneData &scene) {
+std::set<scene::ImageId> world_surface_image_ids(const SceneData &scene) {
   if (!scene.world_surface || !scene.shader_runtime ||
       scene.world_surface->cycles_shader_index == shaders::identity::invalid_index) {
     return {};
@@ -225,7 +225,7 @@ std::set<scene::ImageId> world_surface_image_ids(const LuisaSceneData &scene) {
 }
 
 TemporaryDirectTextureScope::TemporaryDirectTextureScope(
-    std::shared_ptr<LuisaSceneData> scene,
+    std::shared_ptr<SceneData> scene,
     Stream &stream,
     const std::set<scene::ImageId> &image_ids)
     : _scene{std::move(scene)} {
@@ -307,7 +307,7 @@ void VirtualTextureCache::commit_storage(Stream &stream, StageLifetimeLedger &le
 std::shared_ptr<VirtualTextureCache> VirtualTextureCache::create(
     Device &device,
     Stream &stream,
-    const LuisaVirtualTextureCacheOptions &options,
+    const VirtualTextureCacheOptions &options,
     std::span<const VtProbedSceneImage> probed_images,
     std::span<const compiler::svm::ImageBinding> svm_image_handles,
     std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
@@ -322,7 +322,7 @@ std::shared_ptr<VirtualTextureCache> VirtualTextureCache::create(
 VirtualTextureCache::Impl::Impl(
     Device device,
     Stream &stream,
-    const LuisaVirtualTextureCacheOptions &options,
+    const VirtualTextureCacheOptions &options,
     std::span<const VtProbedSceneImage> probed_images,
     std::span<const compiler::svm::ImageBinding> svm_image_handles,
     std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
@@ -332,7 +332,7 @@ VirtualTextureCache::Impl::Impl(
     : _device{std::move(device)},
       _options{options},
       _tuning{tuning},
-      _physical_tile_size{valid_luisa_virtual_texture_tile_size(options.physical_tile_size)
+      _physical_tile_size{valid_virtual_texture_tile_size(options.physical_tile_size)
                               ? options.physical_tile_size
                               : 64u},
       _tile_border{vt_border_size},
@@ -356,12 +356,12 @@ VirtualTextureCache::Impl::Impl(
   _timeline_active = capabilities.timeline_active;
   const bool supports_batch_copy = capabilities.batch_copy_cmd;
   _compression_mode = _options.compression_mode;
-  if (_compression_mode != LuisaVirtualTextureCompressionMode::off &&
+  if (_compression_mode != VirtualTextureCompressionMode::off &&
       !supports_batch_copy) {
     LUISA_WARNING(
         "VT compression={} requires batch_copy_cmd; falling back to off.",
-        luisa_virtual_texture_compression_mode_name(_compression_mode));
-    _compression_mode = LuisaVirtualTextureCompressionMode::off;
+        virtual_texture_compression_mode_name(_compression_mode));
+    _compression_mode = VirtualTextureCompressionMode::off;
   }
   _filtered_advance_enabled = _tuning.vt_filtered_advance;
   // Each probe opens and releases its own texture. Only immutable input and
@@ -469,9 +469,9 @@ VirtualTextureCache::Impl::Impl(
     entry.identity_key = vt_make_source_identity_key(
         entry.encoded_data, entry.width, entry.height, entry.storage,
         entry.alpha_type, entry.color_space, entry.source_path,
-        luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode)
+        texture_mip_mode_uses_mipmaps(_options.mip_mode)
             ? entry.probed_info.native_mip_count : std::uint8_t{0});
-    if (entry.blocks.levels && luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode)) {
+    if (entry.blocks.levels && texture_mip_mode_uses_mipmaps(_options.mip_mode)) {
       // Previous versions synthesized the entire tail from level zero.
       entry.identity_key.content_hash_hi ^= 0xe673bc29ad921ab1ull;
     }
@@ -549,7 +549,7 @@ VirtualTextureCache::Impl::Impl(
   // BC guards must start on block boundaries. Select the larger guard
   // only if an actual binding can reuse compressed texels unchanged.
   if (_options.copy_source_blocks && supports_batch_copy &&
-      _options.prepack_mode == LuisaVirtualTexturePrepackMode::off) {
+      _options.prepack_mode == VirtualTexturePrepackMode::off) {
     for (std::size_t i = 0; i < svm_image_handles.size(); ++i) {
       const auto &h = svm_image_handles[i];
       const auto flags = svm_image_bindings[i].sampler;
@@ -563,7 +563,7 @@ VirtualTextureCache::Impl::Impl(
       const auto it = _id_to_source.find(h.resource_id);
       if (it == _id_to_source.end()) { continue; }
       auto &src = _sources[it->second];
-      const auto required = luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode)
+      const auto required = texture_mip_mode_uses_mipmaps(_options.mip_mode)
                                 ? src.blocks.levels : 1u;
       if (src.force_direct || !src.blocks.levels ||
           src.blocks.aligned_levels < required) { continue; }
@@ -677,7 +677,7 @@ VirtualTextureCache::Impl::Impl(
     }
     if (src.force_direct) {
       desc.mip_count =
-          luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode)
+          texture_mip_mode_uses_mipmaps(_options.mip_mode)
               ? (src.blocks.levels ? src.blocks.levels
                                    : vt_compute_mip_count(src.width, src.height))
               : 1u;
@@ -741,7 +741,7 @@ VirtualTextureCache::Impl::Impl(
     std::uint32_t mip_count{1u};
     std::uint32_t base_page_offset{};
   };
-  const bool use_mips = luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode);
+  const bool use_mips = texture_mip_mode_uses_mipmaps(_options.mip_mode);
   std::array<std::vector<PendingRangeAlloc>, pool_key_count>
       allocs_by_format;
   std::array<std::uint32_t, pool_key_count> world_pages{};
@@ -983,7 +983,7 @@ VirtualTextureCache::Impl::Impl(
   }
   auto &prepared = *(_pending_storage = std::make_unique<PreparedStorage>());
   prepared.pools = std::move(demands);
-  prepared.simultaneous_pages = _options.mip_mode == LuisaTextureMipMode::mip0 ? 1u : 2u;
+  prepared.simultaneous_pages = _options.mip_mode == TextureMipMode::mip0 ? 1u : 2u;
   prepared.parallel_probe = parallel_probe;
   prepared.profile_init = profile_init;
   prepared.probe_count = probe_count;

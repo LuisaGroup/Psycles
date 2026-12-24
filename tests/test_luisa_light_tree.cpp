@@ -74,8 +74,8 @@ constexpr std::uint32_t sample_count = 8192u;
 }
 
 [[nodiscard]] bool compile_native_scene(
-    Device &device, LuisaSceneData &scene, const SceneSnapshot &snapshot) {
-    auto owner = std::make_shared<LuisaSceneData>();
+    Device &device, SceneData &scene, const SceneSnapshot &snapshot) {
+    auto owner = std::make_shared<SceneData>();
     owner->device = Device{device.impl_shared()};
     std::string diagnostic;
     scene.shader_runtime = build_cycles_svm_runtime(owner, snapshot, diagnostic);
@@ -135,7 +135,7 @@ constexpr std::uint32_t sample_count = 8192u;
         light_id,
         LightDesc{.name = "point emitter", .type = LightType::point});
 
-    LuisaSceneData scene;
+    SceneData scene;
     if (!compile_native_scene(device, scene, snapshot)) {
         std::cerr << "light-tree scene material compilation failed\n";
         return false;
@@ -295,7 +295,7 @@ constexpr std::uint32_t sample_count = 8192u;
     snapshot.lights.emplace(LightId{5u}, zero_shader);
     snapshot.lights.emplace(LightId{6u}, background);
 
-    LuisaSceneData scene;
+    SceneData scene;
     if (!compile_native_scene(device, scene, snapshot)) {
         std::cerr << "analytic-light material compilation failed\n";
         return false;
@@ -435,7 +435,7 @@ constexpr std::uint32_t sample_count = 8192u;
                      .transform = nonuniform,
                      .material_overrides = {override_material}});
 
-    LuisaSceneData scene;
+    SceneData scene;
     if (!compile_native_scene(device, scene, snapshot)) {
         std::cerr << "mesh-light quotient material compilation failed\n";
         return false;
@@ -527,7 +527,7 @@ constexpr std::uint32_t sample_count = 8192u;
         InstanceId{3u},
         InstanceDesc{.geometry = geometry_id, .transform = Mat4f{}});
 
-    LuisaSceneData scene;
+    SceneData scene;
     if (!compile_native_scene(device, scene, snapshot)) {
         std::cerr << "mesh-proxy material compilation failed\n";
         return false;
@@ -742,7 +742,7 @@ int main(int argc, char **argv) {
         distribution[id].emitter_id = id;
     }
 
-    auto scene = std::make_shared<LuisaSceneData>();
+    auto scene = std::make_shared<SceneData>();
     scene->device = Device{device.impl_shared()};
     scene->light_tree_node_count =
         static_cast<std::uint32_t>(upload.nodes.size());

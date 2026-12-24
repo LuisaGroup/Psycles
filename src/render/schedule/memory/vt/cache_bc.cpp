@@ -1454,13 +1454,13 @@ void decode_bc4_channel_block(
 
 void vt_fill_zero_byte4_tile(
     std::uint32_t physical_tile_size,
-    LuisaVirtualTextureCompressionMode mode,
+    VirtualTextureCompressionMode mode,
     std::span<std::uint8_t> dst) noexcept {
   const std::uint32_t needed = vt_byte4_tile_bytes(physical_tile_size, mode);
   if (dst.size() < needed) {
     return;
   }
-  if (mode == LuisaVirtualTextureCompressionMode::bc7) {
+  if (mode == VirtualTextureCompressionMode::bc7) {
     for (std::size_t off = 0u; off < needed; off += 16u) {
       std::memcpy(dst.data() + off, kBc7Mode6ZeroBlock.data(), 16u);
     }
@@ -1624,9 +1624,9 @@ void vt_pack_byte4_tile_compressed(
     std::uint32_t physical_tile_size,
     std::uint32_t logical_tile_size,
     std::uint32_t border,
-    LuisaVirtualTextureCompressionMode compression,
+    VirtualTextureCompressionMode compression,
     std::span<std::uint8_t> dst_bytes) noexcept {
-  if (compression == LuisaVirtualTextureCompressionMode::off) {
+  if (compression == VirtualTextureCompressionMode::off) {
     const std::size_t texels =
         static_cast<std::size_t>(physical_tile_size) * physical_tile_size;
     if (dst_bytes.size() < texels * sizeof(luisa::uint)) {
@@ -1653,18 +1653,18 @@ void vt_pack_byte4_tile_compressed(
       std::span<luisa::uint>{raw_tile.data(), texels});
   const auto *rgba = reinterpret_cast<const std::uint8_t *>(raw_tile.data());
   switch (compression) {
-    case LuisaVirtualTextureCompressionMode::bc7:
+    case VirtualTextureCompressionMode::bc7:
       vt_encode_bc7_tile(rgba, physical_tile_size, dst_bytes);
       break;
-    case LuisaVirtualTextureCompressionMode::bc3:
+    case VirtualTextureCompressionMode::bc3:
       vt_encode_bc3_tile(rgba, physical_tile_size, dst_bytes);
       break;
-    case LuisaVirtualTextureCompressionMode::bc1:
+    case VirtualTextureCompressionMode::bc1:
       vt_encode_bc1_tile(rgba, physical_tile_size, dst_bytes);
       break;
-    case LuisaVirtualTextureCompressionMode::off:
-    case LuisaVirtualTextureCompressionMode::auto_hq:
-    case LuisaVirtualTextureCompressionMode::auto_compact:
+    case VirtualTextureCompressionMode::off:
+    case VirtualTextureCompressionMode::auto_hq:
+    case VirtualTextureCompressionMode::auto_compact:
       break;
   }
 }

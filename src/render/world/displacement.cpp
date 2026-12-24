@@ -235,7 +235,7 @@ constexpr std::uint32_t k_max_dispatch_lanes = 65535u * k_block_size;
 
 MeshDisplacementSceneBuildResult
 MeshDisplacementSceneComponent::build(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     Stream &stream,
     const scene::SceneSnapshot &snapshot,
     std::span<const CyclesInstanceIntersectionPlan> intersection_plans,

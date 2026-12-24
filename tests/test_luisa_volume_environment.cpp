@@ -458,7 +458,7 @@ make_settings() {
 
 [[nodiscard]] bool render_scene(
     psycles::render::
-        LuisaPathTracerBackend &renderer,
+        Engine &renderer,
     SceneSnapshot scene,
     const RenderSettings &settings,
     psycles::io::MemoryOutputSink
@@ -513,7 +513,7 @@ int main(int argc, char **argv) {
         context.create_device(
             backend);
     psycles::render::
-        LuisaPathTracerBackend renderer{
+        Engine renderer{
             std::move(device),
             {.next_event_estimation =
                  true}};

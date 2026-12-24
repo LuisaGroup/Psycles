@@ -15,31 +15,31 @@ using namespace detail;
 namespace {
 
 [[nodiscard]] bool valid_scheduler_options(
-    const LuisaPathTracerOptions &options) noexcept {
+    const EngineConfig &options) noexcept {
     if (options.virtual_texture_cache.enabled &&
-        (!valid_luisa_virtual_texture_tile_size(
+        (!valid_virtual_texture_tile_size(
              options.virtual_texture_cache.physical_tile_size) ||
          (options.virtual_texture_cache.gpu_cache_budget_bytes != 0u &&
           options.virtual_texture_cache.gpu_cache_budget_bytes < 64ull * 1024ull))) {
         return false;
     }
     switch (options.scheduler) {
-        case LuisaPathScheduler::megakernel:
-        case LuisaPathScheduler::megakernel_per_sample:
+        case PathScheduler::megakernel:
+        case PathScheduler::megakernel_per_sample:
             return true;
-        case LuisaPathScheduler::wavefront:
-        case LuisaPathScheduler::wavefront_staged:
+        case PathScheduler::wavefront:
+        case PathScheduler::wavefront_staged:
             return options.wavefront_frame_capacity != 0u &&
-                   valid_luisa_wavefront_execution_block_size(
+                   valid_execution_block_size(
                        options.wavefront_execution_block_size);
-        case LuisaPathScheduler::wavefront_graph:
+        case PathScheduler::wavefront_graph:
             return options.wavefront_frame_capacity != 0u &&
                    options.wavefront_counter_readback_batch_size != 0u &&
                    options.wavefront_counter_readback_pipeline_depth != 0u &&
-                   valid_luisa_wavefront_execution_block_size(
+                   valid_execution_block_size(
                        options.wavefront_execution_block_size);
-        case LuisaPathScheduler::persistent:
-            return valid_luisa_persistent_scheduler_shape(
+        case PathScheduler::persistent:
+            return valid_persistent_scheduler_shape(
                 options.persistent_worker_count,
                 options.persistent_block_size,
                 options.persistent_fetch_size);
@@ -50,7 +50,7 @@ namespace {
 }// namespace
 
 bool detail::valid_transport_settings(
-    const LuisaSceneData &scene, const RenderSettings &settings) noexcept {
+    const SceneData &scene, const RenderSettings &settings) noexcept {
     const auto &config = settings.integrator.integrator_config;
     const auto plugin = IntegratorRegistry::instance().find(config);
     if (!plugin) {
@@ -88,20 +88,20 @@ bool detail::valid_transport_settings(
     return true;
 }
 
-LuisaPathTracerBackend::LuisaPathTracerBackend(
+Engine::Engine(
     luisa::compute::Device device,
-    LuisaPathTracerOptions options) noexcept
+    EngineConfig options) noexcept
     : _device{std::move(device)},
       _options{std::move(options)},
       _film_pass_cache{std::make_shared<FilmPassCache>(
           _device, !_options.tuning.disable_shader_cache)} {}
 
 std::unique_ptr<scene::RenderSession>
-LuisaPathTracerBackend::create_session(
+Engine::create_session(
     const scene::CompiledScene &scene,
     const RenderSettings &settings) {
     const auto &compiled =
-        static_cast<const LuisaCompiledScene &>(scene);
+        static_cast<const DeviceScene &>(scene);
     if (settings.full_extent.width == 0u ||
         settings.full_extent.height == 0u ||
         !valid_scheduler_options(_options) ||
@@ -156,10 +156,10 @@ LuisaPathTracerBackend::create_session(
         first.window = grid.tile(0u).work;
         return std::make_unique<TiledFrameSession>(
             grid, _options.batch_film.samples, settings,
-            std::make_unique<LuisaRenderSession>(
+            std::make_unique<DeviceSession>(
                 compiled.data(), _options, first, _film_pass_cache->get()));
     }
-    return std::make_unique<LuisaRenderSession>(
+    return std::make_unique<DeviceSession>(
         compiled.data(), _options, settings, _film_pass_cache->get());
 }
 

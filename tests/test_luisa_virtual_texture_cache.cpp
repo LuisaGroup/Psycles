@@ -239,7 +239,7 @@ void test_auxiliary_demand_overflow(Device &device, Stream &stream) {
       {.resource_id = 1u, .interpolation = ImageInterpolation::closest, .extension = ImageExtension::repeat}};
   std::vector<CyclesSvmImageBindingGpu> gpu_bindings{
       make_cycles_svm_image_binding(0u, handles[0].interpolation, handles[0].extension)};
-  const LuisaVirtualTextureCacheOptions options{
+  const VirtualTextureCacheOptions options{
       .enabled = true, .gpu_cache_budget_bytes = 8ull << 20u, .physical_tile_size = 64u};
   auto vt = VirtualTextureCache::create(device, stream, options, images, handles, gpu_bindings);
   const auto pages = vt->stats().byte4_virtual_pages;
@@ -302,10 +302,10 @@ void test_transfer_views(Device &device, Stream &stream) {
       bindings.push_back(make_cycles_svm_image_binding(
           i, handles[i].interpolation, handles[i].extension));
     }
-    LuisaVirtualTextureCacheOptions options{
+    VirtualTextureCacheOptions options{
         .enabled = true, .gpu_cache_budget_bytes = 4ull << 20u, .physical_tile_size = 64u};
-    options.compression_mode = compressed ? LuisaVirtualTextureCompressionMode::bc7
-                                          : LuisaVirtualTextureCompressionMode::off;
+    options.compression_mode = compressed ? VirtualTextureCompressionMode::bc7
+                                          : VirtualTextureCompressionMode::off;
     auto vt = VirtualTextureCache::create(device, stream, options, images, handles, bindings);
     auto result = device.create_buffer<luisa::float4>(1u);
     auto missing = device.create_buffer<luisa::uint>(1u);
@@ -364,7 +364,7 @@ void test_linear_slot_invariance(Device &device, Stream &stream) {
   for (std::uint32_t i = 0; i < 2u; ++i) {
     bindings.push_back(make_cycles_svm_image_binding(i, handles[i].interpolation, handles[i].extension));
   }
-  LuisaVirtualTextureCacheOptions options{
+  VirtualTextureCacheOptions options{
       .enabled = true, .gpu_cache_budget_bytes = 4ull << 20u, .physical_tile_size = 64u};
   auto vt = VirtualTextureCache::create(device, stream, options, images, handles, bindings);
   // Independent reference: an ordinary unpaged copy of the first image.
@@ -533,7 +533,7 @@ void test_byte4_and_float4_roundtrip(Device &device, Stream &stream) {
         i, handles[i].interpolation, handles[i].extension));
   }
 
-  LuisaVirtualTextureCacheOptions vt_opts{
+  VirtualTextureCacheOptions vt_opts{
       .enabled = true,
       .gpu_cache_budget_bytes = 64ull * 1024ull * 1024ull,
       .physical_tile_size = 64u};
@@ -749,7 +749,7 @@ void test_npot_wrap_filter_matrix(Device &device, Stream &stream) {
   };
 
   auto run_vt_matrix_case = [&](std::string_view tag,
-                                const LuisaVirtualTextureCacheOptions &vt_opts,
+                                const VirtualTextureCacheOptions &vt_opts,
                                 const std::vector<luisa::float4> *expected_c,
                                 const std::vector<luisa::float4> *expected_d) {
     auto vt = VirtualTextureCache::create(device, stream, vt_opts, probed_images,
@@ -863,16 +863,16 @@ void test_npot_wrap_filter_matrix(Device &device, Stream &stream) {
 
   for (const std::uint32_t tile_size : {64u, 128u}) {
     const std::string ptag = "P=" + std::to_string(tile_size);
-    LuisaVirtualTextureCacheOptions off_opts{
+    VirtualTextureCacheOptions off_opts{
         .enabled = true,
         .gpu_cache_budget_bytes = 64ull * 1024ull * 1024ull,
         .physical_tile_size = tile_size,
-        .prepack_mode = LuisaVirtualTexturePrepackMode::off};
+        .prepack_mode = VirtualTexturePrepackMode::off};
     const auto off_res =
         run_vt_matrix_case(ptag + "_off", off_opts, nullptr, nullptr);
 
-    LuisaVirtualTextureCacheOptions mem_warm_opts = off_opts;
-    mem_warm_opts.prepack_mode = LuisaVirtualTexturePrepackMode::memory;
+    VirtualTextureCacheOptions mem_warm_opts = off_opts;
+    mem_warm_opts.prepack_mode = VirtualTexturePrepackMode::memory;
     mem_warm_opts.host_prepacked_cache_budget_bytes = 64ull * 1024ull * 1024ull;
     mem_warm_opts.prepack_warm_on_init = true;
     const auto mem_warm_res = run_vt_matrix_case(
@@ -881,15 +881,15 @@ void test_npot_wrap_filter_matrix(Device &device, Stream &stream) {
                 mem_warm_res.stats.prepack_misses == 0u,
             "Test 2 " + ptag + " mem_warm expected hits>0 and misses==0");
 
-    LuisaVirtualTextureCacheOptions mem_lazy_opts = mem_warm_opts;
+    VirtualTextureCacheOptions mem_lazy_opts = mem_warm_opts;
     mem_lazy_opts.prepack_warm_on_init = false;
     const auto mem_lazy_res = run_vt_matrix_case(
         ptag + "_mem_lazy", mem_lazy_opts, &off_res.h_c, &off_res.h_d);
     require(mem_lazy_res.stats.prepack_misses > 0u,
             "Test 2 " + ptag + " mem_lazy expected misses>0");
 
-    LuisaVirtualTextureCacheOptions disk_opts = mem_lazy_opts;
-    disk_opts.prepack_mode = LuisaVirtualTexturePrepackMode::disk;
+    VirtualTextureCacheOptions disk_opts = mem_lazy_opts;
+    disk_opts.prepack_mode = VirtualTexturePrepackMode::disk;
     disk_opts.prepack_disk_dir = disk_guard.dir.string();
     const auto disk_cold_res = run_vt_matrix_case(
         ptag + "_disk_cold", disk_opts, &off_res.h_c, &off_res.h_d);
@@ -904,19 +904,19 @@ void test_npot_wrap_filter_matrix(Device &device, Stream &stream) {
                 " disk_warm expected images_decoded==0 and disk_reads>0");
 
     if (supports_dstorage_upload(device)) {
-      LuisaVirtualTextureCacheOptions ds_staging = disk_opts;
+      VirtualTextureCacheOptions ds_staging = disk_opts;
       ds_staging.host_prepacked_cache_budget_bytes = 0ull;
-      ds_staging.dstorage_mode = LuisaVirtualTextureDStorageMode::staging;
+      ds_staging.dstorage_mode = VirtualTextureDStorageMode::staging;
       const auto ds_st_res = run_vt_matrix_case(
           ptag + "_dstorage_staging", ds_staging, &off_res.h_c, &off_res.h_d);
       require(ds_st_res.stats.active_dstorage_mode ==
-                      LuisaVirtualTextureDStorageMode::staging &&
+                      VirtualTextureDStorageMode::staging &&
                   ds_st_res.stats.images_decoded == 0u &&
                   ds_st_res.stats.dstorage_staging_reads > 0u &&
                   ds_st_res.stats.dstorage_staging_bytes > 0u,
               "Test 2 " + ptag + " dstorage staging assertions failed");
 
-      LuisaVirtualTextureCacheOptions ds_bypass = ds_staging;
+      VirtualTextureCacheOptions ds_bypass = ds_staging;
       ds_bypass.dstorage_bypass_os_cache = true;
       const auto ds_bp_res = run_vt_matrix_case(
           ptag + "_dstorage_staging_bypass", ds_bypass, &off_res.h_c,
@@ -925,36 +925,36 @@ void test_npot_wrap_filter_matrix(Device &device, Stream &stream) {
                   ds_bp_res.stats.dstorage_staging_reads > 0u,
               "Test 2 " + ptag + " dstorage bypass_os_cache assertions failed");
 
-      LuisaVirtualTextureCacheOptions ds_direct = ds_staging;
-      ds_direct.dstorage_mode = LuisaVirtualTextureDStorageMode::direct_atlas;
+      VirtualTextureCacheOptions ds_direct = ds_staging;
+      ds_direct.dstorage_mode = VirtualTextureDStorageMode::direct_atlas;
       const auto ds_dir_res = run_vt_matrix_case(
           ptag + "_dstorage_direct_atlas", ds_direct, &off_res.h_c,
           &off_res.h_d);
       require(ds_dir_res.stats.active_dstorage_mode ==
-                      LuisaVirtualTextureDStorageMode::direct_atlas &&
+                      VirtualTextureDStorageMode::direct_atlas &&
                   ds_dir_res.stats.images_decoded == 0u &&
                   ds_dir_res.stats.dstorage_direct_reads > 0u &&
                   ds_dir_res.stats.dstorage_direct_bytes > 0u,
               "Test 2 " + ptag + " dstorage direct_atlas assertions failed");
 
-      LuisaVirtualTextureCacheOptions ds_auto = ds_staging;
-      ds_auto.dstorage_mode = LuisaVirtualTextureDStorageMode::auto_select;
+      VirtualTextureCacheOptions ds_auto = ds_staging;
+      ds_auto.dstorage_mode = VirtualTextureDStorageMode::auto_select;
       const auto ds_auto_res = run_vt_matrix_case(
           ptag + "_dstorage_auto", ds_auto, &off_res.h_c, &off_res.h_d);
       require(ds_auto_res.stats.active_dstorage_mode !=
-                      LuisaVirtualTextureDStorageMode::off &&
+                      VirtualTextureDStorageMode::off &&
                   ds_auto_res.stats.images_decoded == 0u &&
                   (ds_auto_res.stats.dstorage_staging_reads +
                    ds_auto_res.stats.dstorage_direct_reads) > 0u,
               "Test 2 " + ptag + " dstorage auto assertions failed");
 
-      LuisaVirtualTextureCacheOptions ds_fallback = off_opts;
-      ds_fallback.dstorage_mode = LuisaVirtualTextureDStorageMode::staging;
+      VirtualTextureCacheOptions ds_fallback = off_opts;
+      ds_fallback.dstorage_mode = VirtualTextureDStorageMode::staging;
       const auto ds_fb_res = run_vt_matrix_case(
           ptag + "_dstorage_prepack_off_fallback", ds_fallback, &off_res.h_c,
           &off_res.h_d);
       require(ds_fb_res.stats.active_dstorage_mode ==
-                  LuisaVirtualTextureDStorageMode::off,
+                  VirtualTextureDStorageMode::off,
               "Test 2 " + ptag +
                   " dstorage without prepack=disk must fall back to off");
     }
@@ -1013,11 +1013,11 @@ void test_lazy_decode_proof(Device &device) {
   scene.world_sampling = WorldSampling::none;
 
   const auto baseline = render_test_scene(
-      device, scene, LuisaPathScheduler::wavefront_staged, {.enabled = false},
+      device, scene, PathScheduler::wavefront_staged, {.enabled = false},
       16u, 16u, 2u);
 
   for (const auto sched :
-       {LuisaPathScheduler::wavefront, LuisaPathScheduler::wavefront_staged}) {
+       {PathScheduler::wavefront, PathScheduler::wavefront_staged}) {
     VirtualTextureCacheStats stats{};
     const auto vt_sink = render_test_scene(
         device, scene, sched,
@@ -1075,11 +1075,11 @@ void test_tiny_budget_eviction_stress(Device &device) {
   scene.world_sampling = WorldSampling::none;
 
   const auto baseline = render_test_scene(
-      device, scene, LuisaPathScheduler::wavefront_staged, {.enabled = false},
+      device, scene, PathScheduler::wavefront_staged, {.enabled = false},
       32u, 32u, 8u);
 
   for (const auto sched :
-       {LuisaPathScheduler::wavefront, LuisaPathScheduler::wavefront_staged}) {
+       {PathScheduler::wavefront, PathScheduler::wavefront_staged}) {
     VirtualTextureCacheStats stats{};
     const auto vt_sink = render_test_scene(
         device, scene, sched,
@@ -1301,11 +1301,11 @@ void test_multistage_parity(Device &device) {
   scene.world_sample_map_resolution = 64u;
 
   const auto baseline = render_test_scene(
-      device, scene, LuisaPathScheduler::wavefront_staged, {.enabled = false},
+      device, scene, PathScheduler::wavefront_staged, {.enabled = false},
       48u, 32u, 4u);
 
   const auto baseline_wf = render_test_scene(
-      device, scene, LuisaPathScheduler::wavefront, {.enabled = false},
+      device, scene, PathScheduler::wavefront, {.enabled = false},
       48u, 32u, 4u);
   {
     const auto wf_diff = compare_combined_pass(baseline_wf, baseline);
@@ -1313,7 +1313,7 @@ void test_multistage_parity(Device &device) {
               << " max_abs=" << wf_diff.max_abs << '\n';
   }
 
-  const LuisaVirtualTextureCacheOptions vt_opts{
+  const VirtualTextureCacheOptions vt_opts{
       .enabled = true,
       .gpu_cache_budget_bytes = 64ull * 1024ull * 1024ull,
       .physical_tile_size = 64u};
@@ -1349,20 +1349,20 @@ void test_multistage_parity(Device &device) {
                 << " ref=(" << p.b[0] << "," << p.b[1] << "," << p.b[2] << "," << p.b[3] << ")\n";
     }
   };
-  for (const auto sched : {LuisaPathScheduler::wavefront,
-                           LuisaPathScheduler::wavefront_staged,
-                           LuisaPathScheduler::megakernel}) {
+  for (const auto sched : {PathScheduler::wavefront,
+                           PathScheduler::wavefront_staged,
+                           PathScheduler::megakernel}) {
     VirtualTextureCacheStats stats{};
     VirtualTextureCacheStats warm_stats{};
     bool eager = false;
     const bool do_warm =
-        (sched == LuisaPathScheduler::wavefront ||
-         sched == LuisaPathScheduler::wavefront_staged);
+        (sched == PathScheduler::wavefront ||
+         sched == PathScheduler::wavefront_staged);
     io::MemoryOutputSink warm_sink;
     const auto sink = render_test_scene(
         device, scene, sched, vt_opts, 48u, 32u, 4u, &stats, &eager,
         do_warm ? &warm_sink : nullptr, do_warm ? &warm_stats : nullptr);
-    if (sched == LuisaPathScheduler::megakernel) {
+    if (sched == PathScheduler::megakernel) {
       require(eager, "expected megakernel to activate eager VT fallback");
     } else {
       require(!eager, "expected wavefront scheduler to keep VT active");
@@ -1432,9 +1432,9 @@ void test_tiered_host_cache(Device &device, Stream &stream) {
       {.resource_id = 1u, .interpolation = ImageInterpolation::linear,
        .extension = ImageExtension::repeat}};
   const auto run = [&](std::uint64_t budget) {
-    LuisaVirtualTextureCacheOptions opts{
+    VirtualTextureCacheOptions opts{
         .enabled = true, .gpu_cache_budget_bytes = 4ull << 20u,
-        .physical_tile_size = 64u, .mip_mode = LuisaTextureMipMode::isotropic};
+        .physical_tile_size = 64u, .mip_mode = TextureMipMode::isotropic};
     opts.host_decoded_cache_budget_bytes = budget;
     opts.host_prepacked_cache_budget_bytes = 0u;
     std::vector<CyclesSvmImageBindingGpu> bindings{

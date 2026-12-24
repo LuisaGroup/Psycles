@@ -573,16 +573,16 @@ struct RenderOutcome {
 
 [[nodiscard]] RenderOutcome run_render(
     Device &device, const c::SceneSnapshot &scene,
-    b::LuisaPathScheduler scheduler,
-    const b::LuisaOocAccelCacheOptions &ooc_opts, std::uint32_t size = 32u,
+    b::PathScheduler scheduler,
+    const b::OocAccelCacheOptions &ooc_opts, std::uint32_t size = 32u,
     std::uint32_t spp = 8u, std::uint32_t max_bounces = 2u,
     std::uint32_t diffuse_bounces = 1u, std::uint32_t frame_capacity = 4096u) {
-  b::LuisaPathTracerOptions opts{
+  b::EngineConfig opts{
       .next_event_estimation = true,
       .scheduler = scheduler,
       .wavefront_frame_capacity = frame_capacity,
       .ooc_accel_cache = ooc_opts};
-  b::LuisaPathTracerBackend backend{Device{device.impl_shared()}, std::move(opts)};
+  b::Engine backend{Device{device.impl_shared()}, std::move(opts)};
   auto compilation = backend.compile_scene(scene);
   if (!compilation.ok()) {
     std::string msg = "compile_scene failed:";
@@ -621,7 +621,7 @@ struct RenderOutcome {
   RenderOutcome out;
   out.pixels = img->pixels;
   const auto *native =
-      dynamic_cast<const b::detail::LuisaCompiledScene *>(compilation.scene.get());
+      dynamic_cast<const b::detail::DeviceScene *>(compilation.scene.get());
   if (native != nullptr && native->data()->ooc_accel_cache != nullptr) {
     out.has_ooc = true;
     out.stats = native->data()->ooc_accel_cache->stats();
@@ -975,24 +975,24 @@ void run_ooc_frame_cases(
 
   const uint32_t n = std::clamp(opt.scale != 0u ? opt.scale : 262144u, 1u, 1u << 24u);
   const auto scene = make_ooc_bench_scene();
-  b::LuisaOocAccelCacheOptions ooc_opts{};
+  b::OocAccelCacheOptions ooc_opts{};
   ooc_opts.enabled = true;
   ooc_opts.gpu_budget_bytes = 256ull * 1024ull;
-  ooc_opts.storage_mode = b::LuisaOocAccelStorageMode::memory;
+  ooc_opts.storage_mode = b::OocAccelStorageMode::memory;
   ooc_opts.initial_resident_limit = 4u;
   ooc_opts.max_imports_per_step = 2u;
-  b::LuisaOocInstancePartitionOptions part_opts{};
+  b::OocInstancePartitionOptions part_opts{};
   part_opts.enabled = true;
   part_opts.max_resident_slots = 4u;
 
-  b::LuisaPathTracerOptions tracer_opts{};
-  tracer_opts.scheduler = b::LuisaPathScheduler::wavefront_staged;
+  b::EngineConfig tracer_opts{};
+  tracer_opts.scheduler = b::PathScheduler::wavefront_staged;
   tracer_opts.ooc_accel_cache = ooc_opts;
   tracer_opts.ooc_instance_partition = part_opts;
-  b::LuisaPathTracerBackend backend{Device{device.impl_shared()}, std::move(tracer_opts)};
+  b::Engine backend{Device{device.impl_shared()}, std::move(tracer_opts)};
   const auto comp = backend.compile_scene(scene);
   const auto *native =
-      dynamic_cast<const b::detail::LuisaCompiledScene *>(comp.scene.get());
+      dynamic_cast<const b::detail::DeviceScene *>(comp.scene.get());
   if (!comp.ok() || native == nullptr || !native->data() ||
       !native->data()->ooc_accel_cache || !native->data()->ooc_instance_partition_cache) {
     std::cerr << "OOC benchmark scene compilation failed\n";
@@ -1154,7 +1154,7 @@ int main(int argc, char **argv) {
 
     const auto multi_scene = make_tiled_multi_mesh_scene();
     const auto ref_multi = run_render(
-        device, multi_scene, b::LuisaPathScheduler::wavefront_staged, {});
+        device, multi_scene, b::PathScheduler::wavefront_staged, {});
 
     const auto alignment = backend_name == "dx" ? placement : 1ull;
     if (backend_name == "dx" || backend_name == "hip" || backend_name == "vk") {
@@ -1172,10 +1172,10 @@ int main(int argc, char **argv) {
     std::uint64_t cold_unpacked{}, cold_charged{};
     // Test 1: Bounded-VRAM disk streaming parity on wavefront-staged.
     {
-      b::LuisaOocAccelCacheOptions opts{};
+      b::OocAccelCacheOptions opts{};
       opts.enabled = true;
       opts.gpu_budget_bytes = 350ull * 1024ull;
-      opts.storage_mode = b::LuisaOocAccelStorageMode::disk;
+      opts.storage_mode = b::OocAccelStorageMode::disk;
       opts.disk_dir = disk_dir;
       opts.build_batch_size = 3u;
       opts.max_imports_per_step = 2u;
@@ -1185,7 +1185,7 @@ int main(int argc, char **argv) {
       opts.report_stats = true;
 
       const auto ooc = run_render(
-          device, multi_scene, b::LuisaPathScheduler::wavefront_staged, opts);
+          device, multi_scene, b::PathScheduler::wavefront_staged, opts);
       require(ooc.has_ooc && ooc.stats.supported,
               "Test 1: AccelArchiveExt not active");
       std::cout << "  [Test 1 Disk Cold Stats] " << ooc.stats.stats_json()
@@ -1211,10 +1211,10 @@ int main(int argc, char **argv) {
 
     // Test 2: Warm-start disk cache hits (0 BLAS builds, 10 cache hits).
     {
-      b::LuisaOocAccelCacheOptions opts{};
+      b::OocAccelCacheOptions opts{};
       opts.enabled = true;
       opts.gpu_budget_bytes = 350ull * 1024ull;
-      opts.storage_mode = b::LuisaOocAccelStorageMode::disk;
+      opts.storage_mode = b::OocAccelStorageMode::disk;
       opts.disk_dir = disk_dir;
       opts.max_imports_per_step = 2u;
       opts.initial_resident_limit = 0u;
@@ -1223,7 +1223,7 @@ int main(int argc, char **argv) {
       opts.report_stats = true;
 
       const auto warm = run_render(
-          device, multi_scene, b::LuisaPathScheduler::wavefront_staged, opts);
+          device, multi_scene, b::PathScheduler::wavefront_staged, opts);
       std::cout << "  [Test 2 Disk Warm Stats] " << warm.stats.stats_json()
                 << '\n';
       require(warm.stats.archive_cache_hits == 10ull &&
@@ -1240,7 +1240,7 @@ int main(int argc, char **argv) {
       // set fits. At the exact charge, admission additionally needs OS room.
       opts.gpu_budget_bytes = cold_charged;
       const auto lazy = run_render(
-          device, multi_scene, b::LuisaPathScheduler::wavefront_staged, opts);
+          device, multi_scene, b::PathScheduler::wavefront_staged, opts);
       require(!lazy.stats.full_residency && lazy.stats.initial_resident_geometries == 0ull &&
                   lazy.stats.paging_proxies_built == 10ull &&
                   lazy.stats.demand_service_passes > 0ull,
@@ -1248,7 +1248,7 @@ int main(int argc, char **argv) {
       verify_parity("Test 2 Explicit Demand Paging", ref_multi, lazy, is_cpu_embree);
       opts.initial_resident_limit.reset();
       const auto full = run_render(
-          device, multi_scene, b::LuisaPathScheduler::wavefront_staged, opts);
+          device, multi_scene, b::PathScheduler::wavefront_staged, opts);
       std::cout << "  [Test 2 Automatic Residency] " << full.stats.stats_json() << '\n';
       require(full.stats.archive_cache_hits == 10ull &&
                   full.stats.blas_imports <= 10ull && full.stats.evictions == 0ull &&
@@ -1271,10 +1271,10 @@ int main(int argc, char **argv) {
 
     // Test 3: Memory archive backing + pinned staging + non-staged wavefront.
     {
-      b::LuisaOocAccelCacheOptions opts{};
+      b::OocAccelCacheOptions opts{};
       opts.enabled = true;
       opts.gpu_budget_bytes = 350ull * 1024ull;
-      opts.storage_mode = b::LuisaOocAccelStorageMode::memory;
+      opts.storage_mode = b::OocAccelStorageMode::memory;
       opts.use_pinned_staging = true;
       opts.prefer_direct_storage = false;
       opts.max_imports_per_step = 3u;
@@ -1282,7 +1282,7 @@ int main(int argc, char **argv) {
       opts.lru_pin_steps = 1u;
 
       const auto mem = run_render(
-          device, multi_scene, b::LuisaPathScheduler::wavefront, opts);
+          device, multi_scene, b::PathScheduler::wavefront, opts);
       std::cout << "  [Test 3 Memory Wavefront Stats] "
                 << mem.stats.stats_json() << '\n';
       require(mem.stats.blas_imports > 0ull && mem.stats.evictions > 0ull,
@@ -1294,18 +1294,18 @@ int main(int argc, char **argv) {
     {
       const auto shadow_scene = make_offscreen_shadow_blocker_scene();
       const auto ref_shadow = run_render(
-          device, shadow_scene, b::LuisaPathScheduler::wavefront_staged, {},
+          device, shadow_scene, b::PathScheduler::wavefront_staged, {},
           32u, 8u, 1u, 0u);
-      b::LuisaOocAccelCacheOptions opts{};
+      b::OocAccelCacheOptions opts{};
       opts.enabled = true;
       opts.gpu_budget_bytes = 64ull * 1024ull * 1024ull;
-      opts.storage_mode = b::LuisaOocAccelStorageMode::disk;
+      opts.storage_mode = b::OocAccelStorageMode::disk;
       opts.disk_dir = (cache_root / "shadow_archives").string();
       opts.initial_resident_limit = 0u;
       opts.max_imports_per_step = 1u;
 
       const auto ooc_shadow = run_render(
-          device, shadow_scene, b::LuisaPathScheduler::wavefront_staged, opts,
+          device, shadow_scene, b::PathScheduler::wavefront_staged, opts,
           32u, 8u, 1u, 0u);
       std::cout << "  [Test 4 Offscreen Shadow Stats] "
                 << ooc_shadow.stats.stats_json() << '\n';
@@ -1320,17 +1320,17 @@ int main(int argc, char **argv) {
     {
       const auto overlap_scene = make_overlapping_aabb_scene();
       const auto ref_overlap = run_render(
-          device, overlap_scene, b::LuisaPathScheduler::wavefront_staged, {});
-      b::LuisaOocAccelCacheOptions opts{};
+          device, overlap_scene, b::PathScheduler::wavefront_staged, {});
+      b::OocAccelCacheOptions opts{};
       opts.enabled = true;
       opts.gpu_budget_bytes = 250ull * 1024ull;
-      opts.storage_mode = b::LuisaOocAccelStorageMode::memory;
+      opts.storage_mode = b::OocAccelStorageMode::memory;
       opts.max_imports_per_step = 1u;
       opts.initial_resident_limit = 0u;
       opts.lru_pin_steps = 2u;
 
       const auto thrash = run_render(
-          device, overlap_scene, b::LuisaPathScheduler::wavefront_staged, opts);
+          device, overlap_scene, b::PathScheduler::wavefront_staged, opts);
       std::cout << "  [Test 5 Overlapping Thrash Guard Stats] "
                 << thrash.stats.stats_json() << '\n';
       require(thrash.stats.blas_imports > 0ull && thrash.stats.evictions > 0ull,
@@ -1363,15 +1363,15 @@ int main(int argc, char **argv) {
       second_red.cycles_compat->object_index = 3u;
       scene.instances.emplace(c::InstanceId{4u}, std::move(second_red));
       attach_orthographic_camera(scene, 5.0f, 3.5f);
-      const auto ref = run_render(device, scene, b::LuisaPathScheduler::wavefront_staged,
+      const auto ref = run_render(device, scene, b::PathScheduler::wavefront_staged,
                                   {}, 32u, 1u, 1u, 0u);
-      b::LuisaOocAccelCacheOptions opts{};
+      b::OocAccelCacheOptions opts{};
       opts.enabled = true;
       opts.gpu_budget_bytes = 64ull * 1024ull;
-      opts.storage_mode = b::LuisaOocAccelStorageMode::memory;
+      opts.storage_mode = b::OocAccelStorageMode::memory;
       opts.max_imports_per_step = 1u;
       opts.lru_pin_steps = 0u;
-      const auto paged = run_render(device, scene, b::LuisaPathScheduler::wavefront_staged,
+      const auto paged = run_render(device, scene, b::PathScheduler::wavefront_staged,
                                     opts, 32u, 1u, 1u, 0u);
       std::array<std::size_t, 3u> visible{};
       for (std::size_t px = 0u; px < ref.pixels.size(); px += 4u) {
@@ -1391,15 +1391,15 @@ int main(int argc, char **argv) {
 
     // Test 6: Megakernel eager warm-start from disk archives.
     {
-      b::LuisaOocAccelCacheOptions opts{};
+      b::OocAccelCacheOptions opts{};
       opts.enabled = true;
       opts.gpu_budget_bytes = 350ull * 1024ull;
-      opts.storage_mode = b::LuisaOocAccelStorageMode::disk;
+      opts.storage_mode = b::OocAccelStorageMode::disk;
       opts.disk_dir = disk_dir;
       opts.initial_resident_limit = 0u;
 
       const auto mega = run_render(
-          device, multi_scene, b::LuisaPathScheduler::megakernel, opts);
+          device, multi_scene, b::PathScheduler::megakernel, opts);
       std::cout << "  [Test 6 Megakernel Warm Stats] "
                 << mega.stats.stats_json() << '\n';
       require(mega.stats.archive_cache_hits == 10ull &&
@@ -1423,13 +1423,13 @@ int main(int argc, char **argv) {
                              .bounds_max = {0.6f, 0.6f, 0.1f}, .record_count = 1u});
       part->records.push_back({.transform_3x4 = {1,0,0,0, 0,1,0,0, 0,0,1,0}});
       scene.partitioned_instances = std::move(part);
-      b::LuisaOocAccelCacheOptions opts{};
+      b::OocAccelCacheOptions opts{};
       opts.enabled = true;
       opts.pin_auxiliary_geometries = false;
       opts.gpu_budget_bytes = 350ull * 1024ull;
       opts.max_imports_per_step = 2u;
-      opts.storage_mode = b::LuisaOocAccelStorageMode::memory;
-      const auto result = run_render(device, scene, b::LuisaPathScheduler::wavefront_staged, opts);
+      opts.storage_mode = b::OocAccelStorageMode::memory;
+      const auto result = run_render(device, scene, b::PathScheduler::wavefront_staged, opts);
       require(result.stats.required_resident_geometries == 1u &&
                   result.stats.initial_resident_geometries == 1u && result.stats.evictions > 0u,
               "Test 7: expected a permanently resident partition template under eviction");
@@ -1439,7 +1439,7 @@ int main(int argc, char **argv) {
     if (test_partition_traversal) {
       // A single wave tests a working set larger than the cache. This keeps
       // repeat requests from separate admissions out of the footprint proof.
-      constexpr auto scheduler = b::LuisaPathScheduler::wavefront_staged;
+      constexpr auto scheduler = b::PathScheduler::wavefront_staged;
       auto scene = make_layered_shadow_scene();
       auto clear = scene;
       std::erase_if(clear.instances, [](const auto &entry) { return entry.first != c::InstanceId{1u}; });
@@ -1475,9 +1475,9 @@ int main(int argc, char **argv) {
                              .record_count = 1u});
       part->records.push_back({.transform_3x4 = {1,0,0,0, 0,1,0,0, 0,0,1,0}});
       scene.partitioned_instances = std::move(part);
-      b::LuisaOocAccelCacheOptions opts{};
+      b::OocAccelCacheOptions opts{};
       opts.enabled = true;
-      opts.storage_mode = b::LuisaOocAccelStorageMode::memory;
+      opts.storage_mode = b::OocAccelStorageMode::memory;
       opts.initial_resident_limit = 0u;
       opts.pin_auxiliary_geometries = false;
       opts.gpu_budget_bytes = 24ull * 1024ull;

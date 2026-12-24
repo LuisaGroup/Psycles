@@ -10,7 +10,7 @@ namespace psycles::render::detail {
 // curve_shader_setup. Geometry is read from KernelCurve/curve_keys, not from
 // the former eager SurfacePoint attribute projection.
 void cycles_svm_curve_shader_setup(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const shaders::KernelGlobals &kernel_globals,
     const shaders::TransformState &transforms,
     const Var<InstanceGpu> &instance, Expr<unsigned> segment_id,

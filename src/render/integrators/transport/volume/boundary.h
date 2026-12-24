@@ -23,14 +23,14 @@ class TriangleVolumeBoundaryComponent {
         default;
 
     [[nodiscard]] virtual Bool has_volume(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         Expr<std::uint32_t> instance_id,
         Expr<std::uint32_t> primitive_id)
         const noexcept = 0;
 
     [[nodiscard]] virtual TriangleVolumeBoundary
     resolve(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         Expr<std::uint32_t> instance_id,
         Expr<std::uint32_t> primitive_id,
         Expr<luisa::float3> ray_direction)
@@ -46,7 +46,7 @@ void assign_outgoing_medium(
     Expr<luisa::float3> direction) noexcept;
 
 void cross_coincident_volume_boundaries(
-    const std::shared_ptr<LuisaSceneData> &scene, VolumeStack &stack,
+    const std::shared_ptr<SceneData> &scene, VolumeStack &stack,
     const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility,
     UInt primary, Float distance) noexcept;
 
@@ -65,13 +65,13 @@ class CameraVolumeStackComponent {
     // when the camera view plane cannot overlap an object volume and the
     // enclosure probe can be skipped.
     virtual void initialize_background(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         VolumeStack &stack) const noexcept = 0;
 
     [[nodiscard]]
     virtual CameraVolumeStackInitialization
     initialize(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         Expr<luisa::float3> camera_origin,
         Expr<std::uint32_t> visibility,
         VolumeStack &stack) const noexcept = 0;

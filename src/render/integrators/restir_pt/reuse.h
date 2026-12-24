@@ -114,7 +114,7 @@ struct RestirReuseKernels {
 };
 
 inline void restir_compile_reuse_kernels(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     CameraProjection proj,
     bool is_cpu,
     bool compile_temporal,

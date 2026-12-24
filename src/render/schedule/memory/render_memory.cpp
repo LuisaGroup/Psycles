@@ -7,9 +7,9 @@ namespace psycles::render::detail {
 
 bool uses_wavefront_frames(const RenderMemoryRequest &request) {
   const auto scheduler = request.scheduler;
-  if (scheduler != LuisaPathScheduler::wavefront &&
-      scheduler != LuisaPathScheduler::wavefront_graph &&
-      scheduler != LuisaPathScheduler::wavefront_staged) {
+  if (scheduler != PathScheduler::wavefront &&
+      scheduler != PathScheduler::wavefront_graph &&
+      scheduler != PathScheduler::wavefront_staged) {
     return false;
   }
   const auto plugin = IntegratorRegistry::instance().find(request.integrator);

@@ -240,7 +240,7 @@ inline void for_each_bank_record(const scene::InstancedPartitionSet &set,
 } // namespace partition_storage
 
 struct OocInstancePartitionCache::Impl {
-  std::weak_ptr<const LuisaSceneData> shadow_scene;
+  std::weak_ptr<const SceneData> shadow_scene;
   // Observations are grouped by the service call that read the demand buffer.
   // A re-request counts even if that service could not admit the requested page.
   struct ServiceMetrics {
@@ -436,7 +436,7 @@ struct OocInstancePartitionCache::Impl {
 
   luisa::compute::Device device;
   std::uint32_t warp_size{0u};
-  LuisaOocInstancePartitionOptions options;
+  OocInstancePartitionOptions options;
   std::shared_ptr<const scene::InstancedPartitionSet> partition_set;
   luisa::vector<OocInstancePartitionTemplateInit> templates;
 
@@ -494,7 +494,7 @@ struct OocInstancePartitionCache::Impl {
   std::mutex mutex;
 
   Impl(luisa::compute::Device dev,
-       const LuisaOocInstancePartitionOptions &opts,
+       const OocInstancePartitionOptions &opts,
        std::shared_ptr<const scene::InstancedPartitionSet> pset,
        luisa::vector<OocInstancePartitionTemplateInit> tpls, bool allow_static = true)
       : device{std::move(dev)},
@@ -1573,7 +1573,7 @@ struct OocInstancePartitionCache::Impl {
 
   void emit_trace_closest_step_impl(
       const std::shared_ptr<const TriangleSelfMap> &triangle_self_map,
-      const LuisaSceneData *caustics_receiver_scene,
+      const SceneData *caustics_receiver_scene,
       const luisa::compute::Var<luisa::compute::Ray> &ray,
       luisa::compute::Expr<luisa::uint> visibility_mask,
       luisa::compute::Expr<luisa::uint> source_object,

@@ -109,7 +109,7 @@ AmbientOcclusionSceneComponent::collect_local_raytrace_materials(
 }
 
 void AmbientOcclusionSceneComponent::initialize(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     bool dynamic_tlas) const {
     scene->has_ambient_occlusion = _plan.enabled;
     scene->has_local_ambient_occlusion = _plan.local_requested;
@@ -132,7 +132,7 @@ void AmbientOcclusionSceneComponent::initialize(
 
 void AmbientOcclusionSceneComponent::upload_distance(
     Stream &stream,
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     float distance) const {
     if (!_plan.enabled) {
         return;
@@ -146,7 +146,7 @@ void AmbientOcclusionSceneComponent::upload_distance(
 }
 
 void AmbientOcclusionSceneComponent::append_triangle_instance(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     std::uint32_t primary_instance,
     std::uint32_t geometry_index,
     const Mat4f &transform) const {

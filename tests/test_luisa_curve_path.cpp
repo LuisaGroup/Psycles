@@ -265,19 +265,19 @@ inline constexpr std::string_view curve_uv_name = "RootUV";
 }
 
 class CurvePathTraceSink final
-    : public psycles::render::LuisaPathTraceSink {
+    : public psycles::render::PathTraceSink {
 
   public:
-    std::optional<psycles::render::LuisaPathTrace> trace;
+    std::optional<psycles::render::PathTrace> trace;
 
     void write(
-        const psycles::render::LuisaPathTrace &value) override {
+        const psycles::render::PathTrace &value) override {
         trace = value;
     }
 };
 
 [[nodiscard]] std::optional<std::array<float, 4u>> render_pixel(
-    psycles::render::LuisaPathTracerBackend &renderer,
+    psycles::render::Engine &renderer,
     const SceneSnapshot &scene,
     std::string_view backend,
     std::string_view label) {
@@ -317,10 +317,10 @@ int main(int argc, char **argv) {
     luisa::compute::Context context{argv[0]};
     auto device = context.create_device(backend);
     auto trace_sink = std::make_shared<CurvePathTraceSink>();
-    psycles::render::LuisaPathTracerBackend renderer{
+    psycles::render::Engine renderer{
         std::move(device),
         {.next_event_estimation = true,
-         .path_trace = psycles::render::LuisaPathTraceRequest{
+         .path_trace = psycles::render::PathTraceRequest{
              .pixel_x = 0u,
              .pixel_y = 0u,
              .sample = 0u,

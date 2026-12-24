@@ -699,18 +699,18 @@ void test_dstorage_integration(Device &device) {
   const TempDirGuard ds_guard{
       std::filesystem::temp_directory_path() / "psycles_vt_dstorage_int_test"};
 
-  LuisaVirtualTextureCacheOptions base_opts{
+  VirtualTextureCacheOptions base_opts{
       .enabled = true,
       .gpu_cache_budget_bytes = 256ull * 1024ull,
       .physical_tile_size = 64u,
-      .prepack_mode = LuisaVirtualTexturePrepackMode::disk,
+      .prepack_mode = VirtualTexturePrepackMode::disk,
       .host_prepacked_cache_budget_bytes = 0ull,
       .prepack_disk_dir = ds_guard.dir.string(),
       .enable_async_worker = false};
   // Cold pass builds .vtpages cache files.
   VirtualTextureCacheStats cold_stats{};
   const auto cold_sink = render_test_scene(
-      device, scene, LuisaPathScheduler::wavefront_staged, base_opts,
+      device, scene, PathScheduler::wavefront_staged, base_opts,
       48u, 48u, 4u, &cold_stats);
   require(cold_stats.prepack_disk_writes >= 2u,
           "Test 6 expected >= 2 .vtpages files written in warm-up");
@@ -718,7 +718,7 @@ void test_dstorage_integration(Device &device) {
   // Warm CPU disk prepack baseline under tiny GPU cache (forces eviction/reloads).
   VirtualTextureCacheStats off_stats{};
   const auto warm_off = render_test_scene(
-      device, scene, LuisaPathScheduler::wavefront_staged, base_opts,
+      device, scene, PathScheduler::wavefront_staged, base_opts,
       48u, 48u, 4u, &off_stats);
   require(off_stats.images_decoded == 0u && off_stats.prepack_disk_reads > 0u,
           "Test 6 warm_off expected disk reads with 0 decodes");
@@ -732,10 +732,10 @@ void test_dstorage_integration(Device &device) {
   bounded.host_prepacked_cache_budget_bytes = 64ull * 1024ull;
   VirtualTextureCacheStats build_stats{}, reopen_stats{};
   const auto built = render_test_scene(
-      device, scene, LuisaPathScheduler::wavefront_staged, bounded,
+      device, scene, PathScheduler::wavefront_staged, bounded,
       48u, 48u, 4u, &build_stats);
   const auto reopened = render_test_scene(
-      device, scene, LuisaPathScheduler::wavefront_staged, bounded,
+      device, scene, PathScheduler::wavefront_staged, bounded,
       48u, 48u, 4u, &reopen_stats);
   require(build_stats.images_decoded == 2u &&
               build_stats.prepack_disk_writes >= 2u &&
@@ -753,10 +753,10 @@ void test_dstorage_integration(Device &device) {
             "Test 6 bounded warm init changed sampled pixels");
   }
   const auto single_lazy = render_test_scene(
-      device, scene, LuisaPathScheduler::wavefront_staged, base_opts,
+      device, scene, PathScheduler::wavefront_staged, base_opts,
       48u, 48u, 1u);
   const auto single_warm = render_test_scene(
-      device, scene, LuisaPathScheduler::wavefront_staged, bounded,
+      device, scene, PathScheduler::wavefront_staged, bounded,
       48u, 48u, 1u);
   const auto exact = compare_combined_pass(single_lazy, single_warm);
   require(exact.invalid_pixels == 0u && exact.max_abs == 0.0,
@@ -768,16 +768,16 @@ void test_dstorage_integration(Device &device) {
 
   // (a) Sync modes: staging, staging+bypass_os_cache, direct_atlas, auto_select.
   for (const auto &[label, ds_mode, bypass] : std::array{
-           std::tuple{"sync_staging", LuisaVirtualTextureDStorageMode::staging, false},
-           std::tuple{"sync_staging_bypass", LuisaVirtualTextureDStorageMode::staging, true},
-           std::tuple{"sync_direct_atlas", LuisaVirtualTextureDStorageMode::direct_atlas, false},
-           std::tuple{"sync_auto", LuisaVirtualTextureDStorageMode::auto_select, false}}) {
+           std::tuple{"sync_staging", VirtualTextureDStorageMode::staging, false},
+           std::tuple{"sync_staging_bypass", VirtualTextureDStorageMode::staging, true},
+           std::tuple{"sync_direct_atlas", VirtualTextureDStorageMode::direct_atlas, false},
+           std::tuple{"sync_auto", VirtualTextureDStorageMode::auto_select, false}}) {
     auto opts = base_opts;
     opts.dstorage_mode = ds_mode;
     opts.dstorage_bypass_os_cache = bypass;
     VirtualTextureCacheStats stats{};
     const auto sink = render_test_scene(
-        device, scene, LuisaPathScheduler::wavefront_staged, opts,
+        device, scene, PathScheduler::wavefront_staged, opts,
         48u, 48u, 4u, &stats);
     const auto diff = compare_combined_pass(sink, warm_off);
     const std::uint64_t total_ds =
@@ -795,8 +795,8 @@ void test_dstorage_integration(Device &device) {
   // (b) Async worker + non-zero host_prepacked_cache_budget_bytes across 2 passes
   //     (guards skip_populate against exposing unpopulated RAM cache slots on reuse).
   for (const auto &[label, ds_mode] : std::array{
-           std::pair{"async_staging_skip_pop", LuisaVirtualTextureDStorageMode::staging},
-           std::pair{"async_direct_skip_pop", LuisaVirtualTextureDStorageMode::direct_atlas}}) {
+           std::pair{"async_staging_skip_pop", VirtualTextureDStorageMode::staging},
+           std::pair{"async_direct_skip_pop", VirtualTextureDStorageMode::direct_atlas}}) {
     auto opts = base_opts;
     opts.dstorage_mode = ds_mode;
     opts.enable_async_worker = true;
@@ -805,7 +805,7 @@ void test_dstorage_integration(Device &device) {
     VirtualTextureCacheStats s1{}, s2{};
     io::MemoryOutputSink sink2;
     const auto sink1 = render_test_scene(
-        device, scene, LuisaPathScheduler::wavefront_staged, opts,
+        device, scene, PathScheduler::wavefront_staged, opts,
         48u, 48u, 4u, &s1, nullptr, &sink2, &s2);
     const auto d1 = compare_combined_pass(sink1, warm_off);
     const auto d2 = compare_combined_pass(sink2, warm_off);
@@ -830,14 +830,14 @@ void test_dstorage_integration(Device &device) {
     pf_off_opts.gpu_cache_budget_bytes = 4ull * 1024ull * 1024ull;
     VirtualTextureCacheStats pf_off_stats{};
     const auto pf_off_sink = render_test_scene(
-        device, scene, LuisaPathScheduler::wavefront_staged, pf_off_opts,
+        device, scene, PathScheduler::wavefront_staged, pf_off_opts,
         48u, 48u, 4u, &pf_off_stats);
 
     auto opts = pf_off_opts;
-    opts.dstorage_mode = LuisaVirtualTextureDStorageMode::staging;
+    opts.dstorage_mode = VirtualTextureDStorageMode::staging;
     VirtualTextureCacheStats pf_stats{};
     const auto pf_sink = render_test_scene(
-        device, scene, LuisaPathScheduler::wavefront_staged, opts,
+        device, scene, PathScheduler::wavefront_staged, opts,
         48u, 48u, 4u, &pf_stats);
     const auto diff_pf = compare_combined_pass(pf_sink, pf_off_sink);
     const auto diff_cold = compare_combined_pass(pf_sink, cold_sink);
@@ -870,12 +870,12 @@ void test_dstorage_integration(Device &device) {
     }
     require(removed == 1u, "Test 6 mixed chunk failed to remove one .vtpages file");
     auto opts = base_opts;
-    opts.dstorage_mode = LuisaVirtualTextureDStorageMode::staging;
+    opts.dstorage_mode = VirtualTextureDStorageMode::staging;
     opts.enable_async_worker = true;
     opts.async_batch_slots = 2u;
     VirtualTextureCacheStats mixed_stats{};
     const auto mixed_sink = render_test_scene(
-        device, scene, LuisaPathScheduler::wavefront_staged, opts,
+        device, scene, PathScheduler::wavefront_staged, opts,
         48u, 48u, 4u, &mixed_stats);
     const auto diff = compare_combined_pass(mixed_sink, warm_off);
     std::cout << "  mixed_cold_warm decodes=" << mixed_stats.images_decoded
@@ -952,7 +952,7 @@ void test_path_only_2d_disk_streaming(Device &device) {
     }
     scene.geometries.insert_or_assign(GeometryId{1u}, std::move(quad));
     const auto baseline = render_test_scene(
-        device, scene, LuisaPathScheduler::wavefront_staged, {.enabled = false},
+        device, scene, PathScheduler::wavefront_staged, {.enabled = false},
         32u, 32u, 1u);
 
     auto embedded = scene;
@@ -962,14 +962,14 @@ void test_path_only_2d_disk_streaming(Device &device) {
 
     for (const auto budget_b : {64ull * 1024ull * 1024ull, 128ull * 1024ull}) {
       VirtualTextureCacheStats stats{};
-      LuisaVirtualTextureCacheOptions opts{
+      VirtualTextureCacheOptions opts{
           .enabled = true,
           .gpu_cache_budget_bytes = budget_b};
       const auto vt_sink = render_test_scene(
-          device, scene, LuisaPathScheduler::wavefront_staged, opts,
+          device, scene, PathScheduler::wavefront_staged, opts,
           32u, 32u, 1u, &stats);
       const auto from_memory = render_test_scene(
-          device, embedded, LuisaPathScheduler::wavefront_staged, opts,
+          device, embedded, PathScheduler::wavefront_staged, opts,
           32u, 32u, 1u);
       const auto source_diff = compare_combined_pass(vt_sink, from_memory);
       const auto diff = compare_combined_pass(vt_sink, baseline);

@@ -23,7 +23,7 @@ struct CyclesSvmSurfaceBucketSpecialization {
 // into one retained ShaderData closure pool per path hit.
 [[nodiscard]] std::shared_ptr<const SurfacePopulationComponent>
 make_cycles_svm_surface_population_component(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     CyclesSvmSurfaceBucketSpecialization bucket = {}) noexcept;
 
 } // namespace psycles::render::detail

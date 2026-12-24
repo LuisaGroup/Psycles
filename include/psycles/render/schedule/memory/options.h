@@ -7,13 +7,13 @@
 
 namespace psycles::render {
 
-enum class LuisaVirtualTexturePrepackMode : std::uint8_t {
+enum class VirtualTexturePrepackMode : std::uint8_t {
   off = 0u,
   memory = 1u,
   disk = 2u,
 };
 
-enum class LuisaVirtualTextureCopyQueueMode : std::uint8_t {
+enum class VirtualTextureCopyQueueMode : std::uint8_t {
   off = 0u,
   direct = 1u,
   staged = 2u,
@@ -21,22 +21,22 @@ enum class LuisaVirtualTextureCopyQueueMode : std::uint8_t {
 };
 
 [[nodiscard]] constexpr std::string_view
-luisa_virtual_texture_copy_queue_mode_name(
-    LuisaVirtualTextureCopyQueueMode mode) noexcept {
+virtual_texture_copy_queue_mode_name(
+    VirtualTextureCopyQueueMode mode) noexcept {
   switch (mode) {
-  case LuisaVirtualTextureCopyQueueMode::off:
+  case VirtualTextureCopyQueueMode::off:
     return "off";
-  case LuisaVirtualTextureCopyQueueMode::direct:
+  case VirtualTextureCopyQueueMode::direct:
     return "direct";
-  case LuisaVirtualTextureCopyQueueMode::staged:
+  case VirtualTextureCopyQueueMode::staged:
     return "staged";
-  case LuisaVirtualTextureCopyQueueMode::staged_shader:
+  case VirtualTextureCopyQueueMode::staged_shader:
     return "staged_shader";
   }
   return "off";
 }
 
-enum class LuisaVirtualTextureCompressionMode : std::uint8_t {
+enum class VirtualTextureCompressionMode : std::uint8_t {
   off = 0u,
   auto_hq = 1u,
   auto_compact = 2u,
@@ -46,40 +46,47 @@ enum class LuisaVirtualTextureCompressionMode : std::uint8_t {
 };
 
 [[nodiscard]] constexpr std::string_view
-luisa_virtual_texture_compression_mode_name(
-    LuisaVirtualTextureCompressionMode mode) noexcept {
+virtual_texture_compression_mode_name(
+    VirtualTextureCompressionMode mode) noexcept {
   switch (mode) {
-  case LuisaVirtualTextureCompressionMode::off:
+  case VirtualTextureCompressionMode::off:
     return "off";
-  case LuisaVirtualTextureCompressionMode::auto_hq:
+  case VirtualTextureCompressionMode::auto_hq:
     return "auto";
-  case LuisaVirtualTextureCompressionMode::auto_compact:
+  case VirtualTextureCompressionMode::auto_compact:
     return "auto_compact";
-  case LuisaVirtualTextureCompressionMode::bc7:
+  case VirtualTextureCompressionMode::bc7:
     return "bc7";
-  case LuisaVirtualTextureCompressionMode::bc3:
+  case VirtualTextureCompressionMode::bc3:
     return "bc3";
-  case LuisaVirtualTextureCompressionMode::bc1:
+  case VirtualTextureCompressionMode::bc1:
     return "bc1";
   }
   return "off";
 }
 
-enum class LuisaVirtualTextureCompressionQuality : std::uint8_t {
+enum class VtGpuBcMode : std::uint8_t {
+  auto_select = 0u,
+  force_ext = 1u,
+  force_dsl = 2u,
+  off = 3u,
+};
+
+enum class VirtualTextureCompressionQuality : std::uint8_t {
   fast = 0u,
   balanced = 1u,
   high = 2u,
 };
 
 [[nodiscard]] constexpr std::string_view
-luisa_virtual_texture_compression_quality_name(
-    LuisaVirtualTextureCompressionQuality quality) noexcept {
+virtual_texture_compression_quality_name(
+    VirtualTextureCompressionQuality quality) noexcept {
   switch (quality) {
-  case LuisaVirtualTextureCompressionQuality::fast:
+  case VirtualTextureCompressionQuality::fast:
     return "fast";
-  case LuisaVirtualTextureCompressionQuality::balanced:
+  case VirtualTextureCompressionQuality::balanced:
     return "balanced";
-  case LuisaVirtualTextureCompressionQuality::high:
+  case VirtualTextureCompressionQuality::high:
     return "high";
   }
   return "balanced";
@@ -89,13 +96,13 @@ luisa_virtual_texture_compression_quality_name(
 // `isotropic` computes ray-differential texel footprints and samples trilinearly;
 // `anisotropic` computes the elliptical texel footprint and samples multiple
 // points along the major axis.
-enum class LuisaTextureMipMode : std::uint8_t {
+enum class TextureMipMode : std::uint8_t {
   mip0 = 0,
   isotropic = 1,
   anisotropic = 2,
 };
 
-enum class LuisaVirtualTextureDStorageMode : std::uint8_t {
+enum class VirtualTextureDStorageMode : std::uint8_t {
   off = 0u,
   staging = 1u,
   direct_atlas = 2u,
@@ -103,44 +110,44 @@ enum class LuisaVirtualTextureDStorageMode : std::uint8_t {
 };
 
 [[nodiscard]] constexpr std::string_view
-luisa_virtual_texture_dstorage_mode_name(
-    LuisaVirtualTextureDStorageMode mode) noexcept {
+virtual_texture_dstorage_mode_name(
+    VirtualTextureDStorageMode mode) noexcept {
   switch (mode) {
-  case LuisaVirtualTextureDStorageMode::off:
+  case VirtualTextureDStorageMode::off:
     return "off";
-  case LuisaVirtualTextureDStorageMode::staging:
+  case VirtualTextureDStorageMode::staging:
     return "staging";
-  case LuisaVirtualTextureDStorageMode::direct_atlas:
+  case VirtualTextureDStorageMode::direct_atlas:
     return "direct_atlas";
-  case LuisaVirtualTextureDStorageMode::auto_select:
+  case VirtualTextureDStorageMode::auto_select:
     return "auto";
   }
   return "off";
 }
 
 [[nodiscard]] constexpr std::string_view
-luisa_texture_mip_mode_name(LuisaTextureMipMode mode) noexcept {
+texture_mip_mode_name(TextureMipMode mode) noexcept {
   switch (mode) {
-  case LuisaTextureMipMode::mip0:
+  case TextureMipMode::mip0:
     return "mip0";
-  case LuisaTextureMipMode::isotropic:
+  case TextureMipMode::isotropic:
     return "isotropic";
-  case LuisaTextureMipMode::anisotropic:
+  case TextureMipMode::anisotropic:
     return "anisotropic";
   }
   return "mip0";
 }
 
 [[nodiscard]] constexpr bool
-luisa_texture_mip_mode_uses_mipmaps(LuisaTextureMipMode mode) noexcept {
-  return mode != LuisaTextureMipMode::mip0;
+texture_mip_mode_uses_mipmaps(TextureMipMode mode) noexcept {
+  return mode != TextureMipMode::mip0;
 }
 
 // Bounded-VRAM tiled virtual texture cache and on-demand texture streaming for
 // wavefront schedulers. When enabled, scene images are only header-probed at
 // compile_scene() time and decoded/uploaded on demand at tile granularity via
 // the wavefront extension stage protocol.
-struct LuisaVirtualTextureCacheOptions {
+struct VirtualTextureCacheOptions {
   bool enabled{false};
   // Zero negotiates a device-local budget after geometry upload. Positive
   // values select the fixed atlas + per-slot decode budget (bytes).
@@ -154,28 +161,28 @@ struct LuisaVirtualTextureCacheOptions {
   static constexpr std::uint64_t automatic_host_budget = UINT64_MAX;
   std::uint64_t host_decoded_cache_budget_bytes{automatic_host_budget};
   bool report_stats{false};
-  LuisaVirtualTexturePrepackMode prepack_mode{
-      LuisaVirtualTexturePrepackMode::off};
+  VirtualTexturePrepackMode prepack_mode{
+      VirtualTexturePrepackMode::off};
   std::uint64_t host_prepacked_cache_budget_bytes{512ull * 1024ull * 1024ull};
   bool prepack_warm_on_init{false};
   std::string prepack_disk_dir{};
   bool enable_async_worker{false};
   std::uint32_t async_batch_slots{1u};
-  LuisaVirtualTextureCopyQueueMode copy_queue_mode{
-      LuisaVirtualTextureCopyQueueMode::off};
-  LuisaVirtualTextureCompressionMode compression_mode{
-      LuisaVirtualTextureCompressionMode::off};
-  LuisaVirtualTextureCompressionQuality compression_quality{
-      LuisaVirtualTextureCompressionQuality::balanced};
+  VirtualTextureCopyQueueMode copy_queue_mode{
+      VirtualTextureCopyQueueMode::off};
+  VirtualTextureCompressionMode compression_mode{
+      VirtualTextureCompressionMode::off};
+  VirtualTextureCompressionQuality compression_quality{
+      VirtualTextureCompressionQuality::balanced};
   bool enable_preflight{false};
   std::uint32_t preflight_stride{2u};
   std::uint32_t preflight_bounces{1u};
   bool preflight_overlap_pso{true};
-  LuisaTextureMipMode mip_mode{LuisaTextureMipMode::mip0};
+  TextureMipMode mip_mode{TextureMipMode::mip0};
   std::uint32_t ptex_max_anisotropy{8u};
   bool ptex_legacy_compact_derivatives{false};
-  LuisaVirtualTextureDStorageMode dstorage_mode{
-      LuisaVirtualTextureDStorageMode::off};
+  VirtualTextureDStorageMode dstorage_mode{
+      VirtualTextureDStorageMode::off};
   bool dstorage_bypass_os_cache{false};
   // Native tiled EXRs. The automatic RAM cache is part of the host decode
   // budget. A zero limit disables it. Disk preparation and BC are opt-in.
@@ -196,30 +203,30 @@ struct LuisaVirtualTextureCacheOptions {
 };
 
 [[nodiscard]] constexpr bool
-valid_luisa_virtual_texture_tile_size(std::uint32_t tile_size) noexcept {
+valid_virtual_texture_tile_size(std::uint32_t tile_size) noexcept {
   return tile_size == 64u || tile_size == 128u;
 }
 
-enum class LuisaOocAccelStorageMode : std::uint8_t {
+enum class OocAccelStorageMode : std::uint8_t {
   auto_select = 0u,
   disk,
   memory,
 };
 
 [[nodiscard]] constexpr std::string_view
-luisa_ooc_accel_storage_mode_name(LuisaOocAccelStorageMode mode) noexcept {
+ooc_accel_storage_mode_name(OocAccelStorageMode mode) noexcept {
   switch (mode) {
-    case LuisaOocAccelStorageMode::auto_select:
+    case OocAccelStorageMode::auto_select:
       return "auto";
-    case LuisaOocAccelStorageMode::disk:
+    case OocAccelStorageMode::disk:
       return "disk";
-    case LuisaOocAccelStorageMode::memory:
+    case OocAccelStorageMode::memory:
       return "memory";
   }
   return "auto";
 }
 
-struct LuisaOocInstancePartitionOptions {
+struct OocInstancePartitionOptions {
   bool enabled{true};
   std::uint32_t max_resident_slots{12u};
   bool report_stats{false};
@@ -230,10 +237,10 @@ struct LuisaOocInstancePartitionOptions {
 // via single-AABB ProceduralPrimitive proxies; misses trigger demand loading on
 // host via the wavefront extension stage protocol, or eager archive loading on
 // non-wavefront schedulers.
-struct LuisaOocAccelCacheOptions {
+struct OocAccelCacheOptions {
   bool enabled{false};
   std::uint64_t gpu_budget_bytes{512ull * 1024ull * 1024ull};
-  LuisaOocAccelStorageMode storage_mode{LuisaOocAccelStorageMode::auto_select};
+  OocAccelStorageMode storage_mode{OocAccelStorageMode::auto_select};
   std::string disk_dir{};
   std::uint64_t host_archive_budget_bytes{0ull};
   std::uint32_t build_batch_size{8u};

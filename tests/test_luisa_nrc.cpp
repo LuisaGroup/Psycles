@@ -215,10 +215,10 @@ using namespace luisa::compute;
     std::uint32_t spp,
     std::uint32_t max_bounces,
     std::vector<float> &out_pixels) {
-  b::LuisaPathTracerBackend renderer{
+  b::Engine renderer{
       Device{device.impl_shared()},
       {.next_event_estimation = true,
-       .scheduler = b::LuisaPathScheduler::wavefront_staged,
+       .scheduler = b::PathScheduler::wavefront_staged,
        .wavefront_frame_capacity = 4096u}};
   c::RenderSettings settings{.full_extent = {width, height},
                              .seed = 42u,
@@ -293,7 +293,7 @@ using namespace luisa::compute;
 namespace transport {
 
 using Output = psycles::io::MemoryOutputSink;
-using Scheduler = b::LuisaPathScheduler;
+using Scheduler = b::PathScheduler;
 enum class TestMode {
   path_only, delayed, online, visualization,
   path, attached_delayed, attached_online,
@@ -319,12 +319,12 @@ constexpr std::array passes{Pass{c::PassKind::combined, "Combined", 4u},
 
 bool draw(Device &device, const c::CompiledScene &scene, Scheduler scheduler,
           unsigned seed, c::PixelWindow window, Output &output, TestMode mode) {
-  std::cout << "NRC transport scheduler=" << b::luisa_path_scheduler_name(scheduler)
+  std::cout << "NRC transport scheduler=" << b::path_scheduler_name(scheduler)
             << " seed=" << seed << " window=(" << window.x << ',' << window.y
             << ") " << window.width << 'x' << window.height << " spp=" << spp
             << " capacity=" << capacity << std::endl;
   // Fresh sessions keep the frame number identical across cropped calls.
-  b::LuisaPathTracerBackend renderer{
+  b::Engine renderer{
       Device{device.impl_shared()},
       {.next_event_estimation = true,
        .scheduler = scheduler,
@@ -468,7 +468,7 @@ bool dump_pair(std::ofstream &dump, const Output &serial, const Output &staged) 
 }
 
 int check_attachment(Device &device) {
-  b::LuisaPathTracerBackend compiler{Device{device.impl_shared()}};
+  b::Engine compiler{Device{device.impl_shared()}};
   const auto compiled = compiler.compile_scene(make_cornell_box(false, true));
   if (!compiled.ok()) { return 1; }
   c::RenderSettings invalid{.full_extent = {full.width, full.height}};
@@ -519,7 +519,7 @@ int run(Device &device, TestMode mode, const char *dump_path) {
     std::cerr << "Online comparisons require a dump for analysis of independent models\n";
     return 1;
   }
-  b::LuisaPathTracerBackend compiler{Device{device.impl_shared()}};
+  b::Engine compiler{Device{device.impl_shared()}};
   const auto cornell = make_cornell_box(false, true);
   const auto compiled = compiler.compile_scene(cornell);
   if (!compiled.ok()) {
@@ -586,7 +586,7 @@ int benchmark(Device &device, unsigned slots, bool path_only) {
   };
   constexpr unsigned width = 512u, height = 384u;
   constexpr unsigned batch = 4u, batches = 6u;
-  b::LuisaPathTracerBackend compiler{Device{device.impl_shared()}};
+  b::Engine compiler{Device{device.impl_shared()}};
   const auto scene = make_cornell_box(false, true);
   const auto scene_start = Clock::now();
   const auto compiled = compiler.compile_scene(scene);
@@ -598,7 +598,7 @@ int benchmark(Device &device, unsigned slots, bool path_only) {
       // Reverse the order for the second seed.
       for (bool staged : {seed == 113u, seed != 113u}) {
         const auto schedule = staged ? Scheduler::wavefront_staged : Scheduler::megakernel;
-        b::LuisaPathTracerBackend renderer{
+        b::Engine renderer{
             Device{device.impl_shared()},
             {.next_event_estimation = true,
              .scheduler = schedule,
@@ -651,7 +651,7 @@ int benchmark(Device &device, unsigned slots, bool path_only) {
             if (p % 4u != 3u) { rgb += image->pixels[p]; }
           }
           if (!(rgb > 0.0)) { return 6; }
-          std::cout << "NRC_TIMING scheduler=" << b::luisa_path_scheduler_name(schedule)
+          std::cout << "NRC_TIMING scheduler=" << b::path_scheduler_name(schedule)
                     << " mode=" << (path_only ? "path" : "online")
                     << " profile=" << profile << " slots=" << slots
                     << " width=" << width << " height=" << height
@@ -714,9 +714,9 @@ int main(int argc, char **argv) {
   const std::uint32_t ref_spp = is_cpu ? 64u : 256u;
   const std::uint32_t nrc_spp = is_cpu ? 8u : 16u;
 
-  b::LuisaPathTracerBackend compiler_backend{
+  b::Engine compiler_backend{
       Device{device.impl_shared()},
-      {.next_event_estimation = true, .scheduler = b::LuisaPathScheduler::wavefront_staged}};
+      {.next_event_estimation = true, .scheduler = b::PathScheduler::wavefront_staged}};
 
   // Test 2: Cornell diffuse + rough glossy floor (standard NRC + primary cache visualization + RMSE)
   {
@@ -798,9 +798,9 @@ int main(int argc, char **argv) {
     const auto compiled = compiler_backend.compile_scene(scene);
     if (!compiled.ok()) return 14;
 
-    b::LuisaPathTracerBackend renderer{
+    b::Engine renderer{
         Device{device.impl_shared()},
-        {.next_event_estimation = true, .scheduler = b::LuisaPathScheduler::wavefront_staged}};
+        {.next_event_estimation = true, .scheduler = b::PathScheduler::wavefront_staged}};
     c::RenderSettings settings{.full_extent = {W, H},
                                .seed = 7u,
                                .pixel_filter = c::PixelFilter::box,
@@ -852,10 +852,10 @@ int main(int argc, char **argv) {
     const auto scene = make_cornell_box(false, false);
     const auto compiled = compiler_backend.compile_scene(scene);
     if (!compiled.ok()) { return 22; }
-    b::LuisaPathTracerBackend renderer{
+    b::Engine renderer{
         Device{device.impl_shared()},
         {.next_event_estimation = true,
-         .scheduler = b::LuisaPathScheduler::wavefront_staged,
+         .scheduler = b::PathScheduler::wavefront_staged,
          .wavefront_frame_capacity = transport::capacity}};
     c::RenderSettings settings{.full_extent = {transport::full.width, transport::full.height},
                                .window = transport::crops[0],

@@ -204,8 +204,8 @@ struct VirtualTextureCache::Impl final {
     bool is_high_precision{false};
     bool eviction_possible{false};
     bool use_batch_copy_upload{false};
-    LuisaVirtualTextureDStorageMode dstorage_mode{
-        LuisaVirtualTextureDStorageMode::off};
+    VirtualTextureDStorageMode dstorage_mode{
+        VirtualTextureDStorageMode::off};
     luisa::compute::PixelStorage atlas_storage{
         luisa::compute::PixelStorage::BYTE4};
     std::uint32_t tile_bytes{0u};
@@ -519,7 +519,7 @@ struct VirtualTextureCache::Impl final {
   };
 
   luisa::compute::Device _device;
-  LuisaVirtualTextureCacheOptions _options{};
+  VirtualTextureCacheOptions _options{};
   RenderTuningConfig _tuning{};
   std::uint32_t _physical_tile_size{64u};
   std::uint32_t _tile_border{vt_border_size};
@@ -598,11 +598,11 @@ struct VirtualTextureCache::Impl final {
   luisa::compute::PinnedMemoryExt *_pinned_ext{nullptr};
   bool _use_pinned_upload{false};
   bool _use_pinned_readback{false};
-  LuisaVirtualTextureCopyQueueMode _copy_queue_mode{
-      LuisaVirtualTextureCopyQueueMode::off};
+  VirtualTextureCopyQueueMode _copy_queue_mode{
+      VirtualTextureCopyQueueMode::off};
   bool _filtered_advance_enabled{true};
-  LuisaVirtualTextureCompressionMode _compression_mode{
-      LuisaVirtualTextureCompressionMode::off};
+  VirtualTextureCompressionMode _compression_mode{
+      VirtualTextureCompressionMode::off};
   bool _use_copy_stream{false};
   bool _use_host_cached_staging{false};
   bool _use_batch_texture_copy{false};
@@ -622,8 +622,8 @@ struct VirtualTextureCache::Impl final {
   using VtDStorageCommandList = luisa::compute::CommandList;
 #endif
   luisa::compute::DStorageCapabilities _dstorage_caps{};
-  LuisaVirtualTextureDStorageMode _dstorage_mode{
-      LuisaVirtualTextureDStorageMode::off};
+  VirtualTextureDStorageMode _dstorage_mode{
+      VirtualTextureDStorageMode::off};
   luisa::compute::Event _dstorage_event;
   mutable std::mutex _dstorage_mtx;
   std::unordered_map<std::string, luisa::compute::DStorageFile> _dstorage_files;
@@ -779,10 +779,10 @@ struct VirtualTextureCache::Impl final {
     return s.probed_info.native_mip_count > 1u && !s.is_ptex && !s.force_direct &&
            !s.has_mip() && !s.load_failed && s.encoded_data.empty() && !s.source_path.empty() &&
            s.width == s.probed_info.width && s.height == s.probed_info.height &&
-           _options.prepack_mode == LuisaVirtualTexturePrepackMode::off &&
-           (_compression_mode == LuisaVirtualTextureCompressionMode::off ||
-            _compression_mode == LuisaVirtualTextureCompressionMode::bc7) &&
-           luisa_texture_mip_mode_uses_mipmaps(_options.mip_mode);
+           _options.prepack_mode == VirtualTexturePrepackMode::off &&
+           (_compression_mode == VirtualTextureCompressionMode::off ||
+            _compression_mode == VirtualTextureCompressionMode::bc7) &&
+           texture_mip_mode_uses_mipmaps(_options.mip_mode);
   }
   [[nodiscard]] static bool native_page_source(const SourceImageEntry &s) noexcept {
     return s.sparse_native;
@@ -1072,7 +1072,7 @@ struct VirtualTextureCache::Impl final {
   Impl(
       luisa::compute::Device device,
       luisa::compute::Stream &stream,
-      const LuisaVirtualTextureCacheOptions &options,
+      const VirtualTextureCacheOptions &options,
       std::span<const VtProbedSceneImage> probed_images,
       std::span<const compiler::svm::ImageBinding> svm_image_handles,
       std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
@@ -1093,7 +1093,7 @@ struct VirtualTextureCache::Impl final {
   [[nodiscard]] bool has_ptex_images() const noexcept {
     return _has_ptex_images;
   }
-  [[nodiscard]] LuisaTextureMipMode mip_mode() const noexcept {
+  [[nodiscard]] TextureMipMode mip_mode() const noexcept {
     return _options.mip_mode;
   }
   [[nodiscard]] bool async_worker_enabled() const noexcept {
@@ -1108,11 +1108,11 @@ struct VirtualTextureCache::Impl final {
                ? 1u
                : _async_batch_slots;
   }
-  [[nodiscard]] LuisaVirtualTextureCopyQueueMode
+  [[nodiscard]] VirtualTextureCopyQueueMode
   active_copy_queue_mode() const noexcept {
     return _copy_queue_mode;
   }
-  [[nodiscard]] LuisaVirtualTextureCompressionMode
+  [[nodiscard]] VirtualTextureCompressionMode
   active_compression_mode() const noexcept {
     return _compression_mode;
   }
@@ -1265,9 +1265,9 @@ struct VirtualTextureCache::Impl final {
       luisa::compute::coro::WavefrontCoroAsyncBatchTicket &out_ticket) noexcept;
   void publish_async_wavefront(
       const luisa::compute::coro::WavefrontCoroAsyncPublishContext &ctx) noexcept;
-  void ensure_eager_direct_textures_uploaded(LuisaSceneData &scene);
+  void ensure_eager_direct_textures_uploaded(SceneData &scene);
   void populate_temporary_direct_textures(
-      LuisaSceneData &scene,
+      SceneData &scene,
       luisa::compute::Stream &stream,
       const std::set<scene::ImageId> &image_ids,
       std::vector<luisa::compute::Image<float>> &temp_images,
@@ -1287,7 +1287,7 @@ void vt_init_pool_geometry(
 
 struct DirectPtexStore::Impl final {
   luisa::compute::Device _device;
-  LuisaTextureMipMode _mip_mode{LuisaTextureMipMode::mip0};
+  TextureMipMode _mip_mode{TextureMipMode::mip0};
   std::uint32_t _ptex_max_anisotropy{8u};
   std::uint32_t _physical_tile_size{64u};
   std::uint32_t _tile_border{vt_border_size};
@@ -1326,7 +1326,7 @@ struct DirectPtexStore::Impl final {
       std::span<const VtProbedSceneImage> probed_images,
       std::span<const compiler::svm::ImageBinding> svm_image_handles,
       std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
-      LuisaTextureMipMode mip_mode,
+      TextureMipMode mip_mode,
       std::uint32_t physical_tile_size,
       std::vector<std::string> &diagnostics,
       std::uint32_t ptex_max_anisotropy = 8u);

@@ -841,20 +841,20 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
     std::vector<luisa::uint> indep_out;
   };
 
-  auto run_vt_case = [&](LuisaVirtualTexturePrepackMode prepack_mode,
+  auto run_vt_case = [&](VirtualTexturePrepackMode prepack_mode,
                          bool async_worker,
-                         LuisaVirtualTextureCopyQueueMode cq_mode =
-                             LuisaVirtualTextureCopyQueueMode::off,
+                         VirtualTextureCopyQueueMode cq_mode =
+                             VirtualTextureCopyQueueMode::off,
                          std::uint32_t dispatch_repeats = 1u)
       -> VtRunResult {
-    LuisaVirtualTextureCacheOptions opts{
+    VirtualTextureCacheOptions opts{
         .enabled = true,
         .gpu_cache_budget_bytes = 1024ull * 1024ull, // 1 MiB forces eviction on ~6.5 MiB demand
         .physical_tile_size = 64u,
         .prepack_mode = prepack_mode,
         .host_prepacked_cache_budget_bytes = 64ull * 1024ull * 1024ull,
         .prepack_warm_on_init =
-            (prepack_mode != LuisaVirtualTexturePrepackMode::off),
+            (prepack_mode != VirtualTexturePrepackMode::off),
         .enable_async_worker = async_worker,
         .async_batch_slots = 1u,
         .copy_queue_mode = cq_mode};
@@ -1036,10 +1036,10 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
     return filtered_max_abs;
   };
 
-  for (const auto prepack_mode : {LuisaVirtualTexturePrepackMode::off,
-                                   LuisaVirtualTexturePrepackMode::memory}) {
+  for (const auto prepack_mode : {VirtualTexturePrepackMode::off,
+                                   VirtualTexturePrepackMode::memory}) {
     const std::string tag =
-        prepack_mode == LuisaVirtualTexturePrepackMode::off ? "prepack=off"
+        prepack_mode == VirtualTexturePrepackMode::off ? "prepack=off"
                                                             : "prepack=mem_warm";
     const auto sync_res = run_vt_case(prepack_mode, false);
     const auto async_res = run_vt_case(prepack_mode, true);
@@ -1085,10 +1085,10 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
               << ")\n";
 
     if (psycles::platform::execution_policy(device).properties.batch_copy_cmd) {
-      auto verify_cq = [&](LuisaVirtualTextureCopyQueueMode cq_mode,
+      auto verify_cq = [&](VirtualTextureCopyQueueMode cq_mode,
                            bool async_w) {
         const std::string cq_name{
-            luisa_virtual_texture_copy_queue_mode_name(cq_mode)};
+            virtual_texture_copy_queue_mode_name(cq_mode)};
         const std::string sub_tag =
             tag + " cq=" + cq_name + (async_w ? " async" : " sync");
         const auto cq_res = run_vt_case(prepack_mode, async_w, cq_mode);
@@ -1104,13 +1104,13 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
                 sub_tag + " active_copy_queue_mode mismatch");
         require(cq_res.stats.copy_queue_batches > 0ull,
                 sub_tag + " expected copy_queue_batches > 0");
-        if (cq_mode == LuisaVirtualTextureCopyQueueMode::staged ||
-            cq_mode == LuisaVirtualTextureCopyQueueMode::staged_shader) {
+        if (cq_mode == VirtualTextureCopyQueueMode::staged ||
+            cq_mode == VirtualTextureCopyQueueMode::staged_shader) {
           require(cq_res.stats.copy_queue_h2d_bytes > 0ull,
                   sub_tag + " expected copy_queue_h2d_bytes > 0");
         }
-        if (cq_mode == LuisaVirtualTextureCopyQueueMode::direct ||
-            cq_mode == LuisaVirtualTextureCopyQueueMode::staged) {
+        if (cq_mode == VirtualTextureCopyQueueMode::direct ||
+            cq_mode == VirtualTextureCopyQueueMode::staged) {
           require(cq_res.stats.copy_queue_atlas_bytes > 0ull,
                   sub_tag + " expected copy_queue_atlas_bytes > 0");
         }
@@ -1132,9 +1132,9 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
                   << " aux_max_abs=" << cq_aux_diff << " (0-ULP OK)\n";
       };
       for (const auto cq_mode :
-           {LuisaVirtualTextureCopyQueueMode::direct,
-            LuisaVirtualTextureCopyQueueMode::staged,
-            LuisaVirtualTextureCopyQueueMode::staged_shader}) {
+           {VirtualTextureCopyQueueMode::direct,
+            VirtualTextureCopyQueueMode::staged,
+            VirtualTextureCopyQueueMode::staged_shader}) {
         verify_cq(cq_mode, false);
         verify_cq(cq_mode, true);
       }
@@ -1144,11 +1144,11 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
   {
     const std::string tag = "multi_dispatch(3x)";
     const auto sync3 = run_vt_case(
-        LuisaVirtualTexturePrepackMode::memory, false,
-        LuisaVirtualTextureCopyQueueMode::off, 3u);
+        VirtualTexturePrepackMode::memory, false,
+        VirtualTextureCopyQueueMode::off, 3u);
     const auto async3 = run_vt_case(
-        LuisaVirtualTexturePrepackMode::memory, true,
-        LuisaVirtualTextureCopyQueueMode::off, 3u);
+        VirtualTexturePrepackMode::memory, true,
+        VirtualTextureCopyQueueMode::off, 3u);
     const double m3 = check_f4_parity(
         tag, "main_out", sync3.main_out, async3.main_out, 0u);
     const double a3 = check_f4_parity(
@@ -1259,18 +1259,18 @@ void test_vt_cache_async_multichunk_aux_interleave_parity(Device &device,
   };
 
   auto run_case = [&](std::uint64_t budget_mb,
-                      LuisaVirtualTexturePrepackMode prepack_mode,
+                      VirtualTexturePrepackMode prepack_mode,
                       bool async_worker,
-                      LuisaVirtualTextureCopyQueueMode cq_mode =
-                          LuisaVirtualTextureCopyQueueMode::off) -> RunRes {
-    LuisaVirtualTextureCacheOptions opts{
+                      VirtualTextureCopyQueueMode cq_mode =
+                          VirtualTextureCopyQueueMode::off) -> RunRes {
+    VirtualTextureCacheOptions opts{
         .enabled = true,
         .gpu_cache_budget_bytes = budget_mb * 1024ull * 1024ull,
         .physical_tile_size = 64u,
         .prepack_mode = prepack_mode,
         .host_prepacked_cache_budget_bytes = 64ull * 1024ull * 1024ull,
         .prepack_warm_on_init =
-            (prepack_mode != LuisaVirtualTexturePrepackMode::off),
+            (prepack_mode != VirtualTexturePrepackMode::off),
         .enable_async_worker = async_worker,
         .copy_queue_mode = cq_mode};
 
@@ -1394,11 +1394,11 @@ void test_vt_cache_async_multichunk_aux_interleave_parity(Device &device,
   };
 
   for (const std::uint64_t budget_mb : {24ull, 16ull}) {
-    for (const auto prepack_mode : {LuisaVirtualTexturePrepackMode::off,
-                                     LuisaVirtualTexturePrepackMode::memory}) {
+    for (const auto prepack_mode : {VirtualTexturePrepackMode::off,
+                                     VirtualTexturePrepackMode::memory}) {
       const std::string tag =
           "mb=" + std::to_string(budget_mb) + " " +
-          (prepack_mode == LuisaVirtualTexturePrepackMode::off
+          (prepack_mode == VirtualTexturePrepackMode::off
                ? "prepack=off"
                : "prepack=mem_warm");
       const auto sync_res = run_case(budget_mb, prepack_mode, false);
@@ -1461,9 +1461,9 @@ void test_vt_cache_async_multichunk_aux_interleave_parity(Device &device,
       if (budget_mb == 16ull &&
           psycles::platform::execution_policy(device).properties.batch_copy_cmd) {
         for (const auto cq_mode :
-             {LuisaVirtualTextureCopyQueueMode::direct,
-              LuisaVirtualTextureCopyQueueMode::staged,
-              LuisaVirtualTextureCopyQueueMode::staged_shader}) {
+             {VirtualTextureCopyQueueMode::direct,
+              VirtualTextureCopyQueueMode::staged,
+              VirtualTextureCopyQueueMode::staged_shader}) {
           for (const bool aw : {false, true}) {
             const auto cq_res =
                 run_case(budget_mb, prepack_mode, aw, cq_mode);
@@ -1476,7 +1476,7 @@ void test_vt_cache_async_multichunk_aux_interleave_parity(Device &device,
             require(cq_res.stats.tiles_loaded > 512ull,
                     tag + " multichunk expected tiles_loaded > 512");
             std::cout << "    [" << tag << " cq="
-                      << luisa_virtual_texture_copy_queue_mode_name(cq_mode)
+                      << virtual_texture_copy_queue_mode_name(cq_mode)
                       << (aw ? " async" : " sync") << "] cq_batches="
                       << cq_res.stats.copy_queue_batches
                       << " loaded=" << cq_res.stats.tiles_loaded

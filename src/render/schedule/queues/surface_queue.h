@@ -22,14 +22,14 @@ public:
   virtual ~SurfaceQueueKeyStage() noexcept = default;
 
   [[nodiscard]] virtual UInt
-  emit(const std::shared_ptr<LuisaSceneData> &scene,
+  emit(const std::shared_ptr<SceneData> &scene,
        const Var<luisa::compute::CommittedHit> &hit) const noexcept = 0;
 };
 
 [[nodiscard]] std::unique_ptr<SurfaceQueueKeyStage>
 make_surface_queue_key_stage(ScenePrimitiveStagePlan plan);
 
-[[nodiscard]] std::uint32_t surface_queue_key_range(const LuisaSceneData &scene) noexcept;
+[[nodiscard]] std::uint32_t surface_queue_key_range(const SceneData &scene) noexcept;
 
 [[nodiscard]] luisa::compute::CoroSuspendExtensionPtr
 make_surface_sort_annotation(

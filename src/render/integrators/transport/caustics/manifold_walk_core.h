@@ -283,7 +283,7 @@ void solve_block_tridiagonal(
     const PathCyclesSvmKernelGlobals &kg, std::uint32_t spectral_dim) noexcept;
 
 void evaluate_masked_svm(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const PathCyclesSvmKernelGlobals &kg,
     const shaders::TransformState &transforms,
     shaders::ShaderData &sd,
@@ -315,7 +315,7 @@ void build_caster_geometry_frame(
     CasterVertexVar &v) noexcept;
 
 [[nodiscard]] MnTraceHit trace_mnee_surface(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const luisa::compute::Var<luisa::compute::Ray> &ray,
     luisa::compute::Expr<std::uint32_t> skip_inst0,
     luisa::compute::Expr<std::uint32_t> skip_prim0,
@@ -417,7 +417,7 @@ using ProjectCasterVertexFn = std::function<luisa::compute::Bool(
     CasterVertexVar &proj_v)>;
 
 [[nodiscard]] luisa::compute::Bool run_newton_walk(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const luisa::compute::Var<CausticTaskCall> &task,
     std::array<CasterVertexVar, kMaxChainLen> &v,
     luisa::compute::Expr<std::uint32_t> chain_len,
@@ -427,7 +427,7 @@ using ProjectCasterVertexFn = std::function<luisa::compute::Bool(
     luisa::compute::UInt *ooc_miss_geom = nullptr) noexcept;
 
 [[nodiscard]] luisa::compute::Bool check_chain_visibility(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const luisa::compute::Var<CausticTaskCall> &task,
     const std::array<CasterVertexVar, kMaxChainLen> &v,
     luisa::compute::Expr<std::uint32_t> chain_len,

@@ -24,7 +24,7 @@ using GdptCpuMegaShader = Shader1D<
 // Runs all base bounces, inline shadow/SSS/reconnection rays, and all 4 neighbor shifts
 // in stack-local L1 memory with zero per-bounce dispatches and at most 4 gradient atomics per pixel.
 [[nodiscard]] inline GdptCpuMegaShader gdpt_compile_cpu_megakernel(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     CameraProjection proj,
     const bidir::BidirLightMeta &light_meta,
     bool has_sss,

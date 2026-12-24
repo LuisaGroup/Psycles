@@ -366,10 +366,10 @@ struct ImageMetrics {
 
 [[nodiscard]] bool render_kitchen_sink(
     Device &device, const c::SceneSnapshot &scene,
-    b::LuisaPathScheduler scheduler, std::string_view caustics_solver,
+    b::PathScheduler scheduler, std::string_view caustics_solver,
     std::uint32_t size, std::uint32_t spp, std::vector<float> &out_rgba,
     c::SpectralMode spectral_mode = c::SpectralMode::hero4) {
-  b::LuisaPathTracerBackend renderer{
+  b::Engine renderer{
       Device{device.impl_shared()},
       {.next_event_estimation = true,
        .scheduler = scheduler,
@@ -551,8 +551,8 @@ struct ImageMetrics {
         pair.method == "mnee" ? "MNEE" : "SMS";
     std::array<ImageMetrics, 2u> stats{};
     for (std::size_t i = 0u; i < stats.size(); ++i) {
-      const auto scheduler = i == 0u ? b::LuisaPathScheduler::megakernel
-                                     : b::LuisaPathScheduler::wavefront_staged;
+      const auto scheduler = i == 0u ? b::PathScheduler::megakernel
+                                     : b::PathScheduler::wavefront_staged;
       const auto label = std::string{pair.name} + (i == 0u ? "_mega" : "_wf");
       std::vector<float> rgba;
       if (!render_kitchen_sink(device, scene, scheduler, pair.method, kSize,
@@ -762,7 +762,7 @@ constexpr std::uint32_t kDefaultSpp = 16u;
 
 struct ConfigSpec {
   const char *label;
-  b::LuisaPathScheduler scheduler;
+  b::PathScheduler scheduler;
   std::string_view caustics;
   c::SpectralMode spectral;
   const char *cost_root;
@@ -771,21 +771,21 @@ struct ConfigSpec {
 [[nodiscard]] int run_benchmarks(Device &device, std::string_view backend,
                                  const psycles_bench::BenchOptions &bench_opt) {
   constexpr std::array<ConfigSpec, 8u> kConfigs{{
-      {"mnee_srgb_megakernel", b::LuisaPathScheduler::megakernel,
+      {"mnee_srgb_megakernel", b::PathScheduler::megakernel,
        "mnee", c::SpectralMode::none, "path_megakernel"},
-      {"mnee_hero4_megakernel", b::LuisaPathScheduler::megakernel,
+      {"mnee_hero4_megakernel", b::PathScheduler::megakernel,
        "mnee", c::SpectralMode::hero4, "path_megakernel"},
-      {"sms_srgb_megakernel", b::LuisaPathScheduler::megakernel,
+      {"sms_srgb_megakernel", b::PathScheduler::megakernel,
        "sms", c::SpectralMode::none, "path_megakernel"},
-      {"sms_hero4_megakernel", b::LuisaPathScheduler::megakernel,
+      {"sms_hero4_megakernel", b::PathScheduler::megakernel,
        "sms", c::SpectralMode::hero4, "path_megakernel"},
-      {"mnee_srgb_wavefront_staged", b::LuisaPathScheduler::wavefront_staged,
+      {"mnee_srgb_wavefront_staged", b::PathScheduler::wavefront_staged,
        "mnee", c::SpectralMode::none, "path_wavefront_staged"},
-      {"mnee_hero4_wavefront_staged", b::LuisaPathScheduler::wavefront_staged,
+      {"mnee_hero4_wavefront_staged", b::PathScheduler::wavefront_staged,
        "mnee", c::SpectralMode::hero4, "path_wavefront_staged"},
-      {"sms_srgb_wavefront_staged", b::LuisaPathScheduler::wavefront_staged,
+      {"sms_srgb_wavefront_staged", b::PathScheduler::wavefront_staged,
        "sms", c::SpectralMode::none, "path_wavefront_staged"},
-      {"sms_hero4_wavefront_staged", b::LuisaPathScheduler::wavefront_staged,
+      {"sms_hero4_wavefront_staged", b::PathScheduler::wavefront_staged,
        "sms", c::SpectralMode::hero4, "path_wavefront_staged"},
   }};
   constexpr std::size_t kCausticQueueConfig = 5u; // mnee_hero4_wavefront_staged
@@ -808,12 +808,12 @@ struct ConfigSpec {
   const auto measure_config = [&](std::size_t idx) -> const psycles_bench::BenchCaseResult & {
     if (cache[idx].has_value()) { return *cache[idx]; }
     const auto &cfg = kConfigs[idx];
-    b::LuisaPathTracerOptions options{
+    b::EngineConfig options{
         .next_event_estimation = true,
         .scheduler = cfg.scheduler,
         .wavefront_frame_capacity =
             std::max<std::uint32_t>(kBenchWidth * kBenchHeight * 4u, 4096u)};
-    b::LuisaPathTracerBackend renderer{Device{device.impl_shared()}, options};
+    b::Engine renderer{Device{device.impl_shared()}, options};
     auto compiled = renderer.compile_scene(*scene);
     if (!compiled.ok()) {
       for (const auto &d : compiled.diagnostics) { std::cerr << d.message << '\n'; }
@@ -837,7 +837,7 @@ struct ConfigSpec {
     bool render_ok = true;
     bool verified_ok = true;
     auto render_once = [&]() noexcept {
-      // LuisaRenderSession::reset() unconditionally rebuilds the volume
+      // DeviceSession::reset() unconditionally rebuilds the volume
       // majorant and background-sampling runtimes even when the kernel
       // signature is unchanged, leaving the cached executor's captured
       // buffer bindings pointing at freed buffers on heterogeneous-volume
@@ -905,10 +905,10 @@ struct ConfigSpec {
     r.kernel = cfg.label;
     r.shape = std::to_string(kBenchWidth) + "x" + std::to_string(kBenchHeight) + "x" +
               std::to_string(spp);
-    r.block_size = cfg.scheduler == b::LuisaPathScheduler::megakernel
+    r.block_size = cfg.scheduler == b::PathScheduler::megakernel
                        ? 64u
                        : options.wavefront_execution_block_size;
-    r.dispatch_size = cfg.scheduler == b::LuisaPathScheduler::megakernel
+    r.dispatch_size = cfg.scheduler == b::PathScheduler::megakernel
                           ? luisa::uint3{(kBenchWidth + 7u) / 8u, (kBenchHeight + 7u) / 8u, 1u}
                           : luisa::uint3{std::min<std::uint32_t>(
                                              kBenchWidth * kBenchHeight * spp,

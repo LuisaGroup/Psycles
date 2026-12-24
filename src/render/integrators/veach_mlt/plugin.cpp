@@ -871,7 +871,7 @@ private:
       Buffer<VeachVertexGpu>, Buffer<luisa::uint>,
       BidirCameraParams, std::uint32_t>;
 
-  std::shared_ptr<LuisaSceneData> _scene;
+  std::shared_ptr<SceneData> _scene;
   CameraProjection _camera_projection;
   bool _enable_cache{true};
   scene::IntegratorConfig _int_cfg;

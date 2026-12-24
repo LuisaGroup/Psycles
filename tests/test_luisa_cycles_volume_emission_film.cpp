@@ -43,8 +43,8 @@ struct Bundle {
 
 void render_case(luisa::compute::Context &context, std::string_view device_name,
             const psycles::adapter::blender::BlenderSceneImport &imported,
-            render::LuisaPathScheduler scheduler) {
-  render::LuisaPathTracerBackend renderer{
+            render::PathScheduler scheduler) {
+  render::Engine renderer{
       context.create_device(device_name),
       {.scheduler = scheduler,
        .wavefront_frame_capacity = 64u,
@@ -103,8 +103,8 @@ int main(int argc, char **argv) {
     require(imported.ok(), "external volume bundle failed to import");
     luisa::compute::Context context{argv[0]};
     const std::string_view device = argc > 1 ? argv[1] : "hip";
-    render_case(context, device, imported, render::LuisaPathScheduler::megakernel);
-    render_case(context, device, imported, render::LuisaPathScheduler::wavefront_staged);
+    render_case(context, device, imported, render::PathScheduler::megakernel);
+    render_case(context, device, imported, render::PathScheduler::wavefront_staged);
     std::cout << "External Cycles volume film passed megakernel and staged coroutine paths\n";
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

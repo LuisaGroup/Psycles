@@ -19,7 +19,7 @@ using namespace luisa::compute;
 namespace abi = compiler::svm;
 
 CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
-    const std::shared_ptr<LuisaSceneData> &scene, const shaders::KernelGlobals &kg,
+    const std::shared_ptr<SceneData> &scene, const shaders::KernelGlobals &kg,
     const Var<luisa::compute::Ray> &ray,
     Expr<unsigned> instance_id, Expr<unsigned> primitive_id,
     Expr<luisa::float2> barycentric, Expr<float> distance,
@@ -160,7 +160,7 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
 }
 
 CyclesSvmShadowShaderData setup_cycles_svm_shadow_shader_data(
-    const std::shared_ptr<LuisaSceneData> &scene, const shaders::KernelGlobals &kg,
+    const std::shared_ptr<SceneData> &scene, const shaders::KernelGlobals &kg,
     const Var<luisa::compute::Ray> &ray,
     const Var<ShadowIntersectionCall> &intersection, Expr<float> ray_dP,
     Expr<float> ray_dD, const Var<ShadowShaderContextCall> &context,
@@ -175,7 +175,7 @@ CyclesSvmShadowShaderData setup_cycles_svm_shadow_shader_data(
 }
 
 EvaluateShadowSurfaceCallable make_cycles_svm_shadow_surface_callable(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     bool enable_vt) noexcept {
   LUISA_ASSERT(
       scene->shader_runtime && scene->shader_runtime->geometry &&

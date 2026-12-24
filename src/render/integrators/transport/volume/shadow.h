@@ -13,7 +13,7 @@ namespace psycles::render::detail {
 struct CausticTaskCall;
 // At a volume photon, identify a common enclosing region independently
 // of the order in which eye and light rays crossed its boundaries.
-[[nodiscard]] UInt2 photon_medium_key(const LuisaSceneData &scene, const VolumeStack &stack) noexcept;
+[[nodiscard]] UInt2 photon_medium_key(const SceneData &scene, const VolumeStack &stack) noexcept;
 [[nodiscard]] SampledSpectrum photon_volume_transmittance(
     const PathKernelConfig &config, const Var<CausticTaskCall> &task,
     const Var<RenderKernelParameters> &parameters, Var<luisa::compute::Ray> ray,

@@ -128,7 +128,7 @@ void test_packed_vertices(Device &device, bool split) {
   require(pos_stats.spills && pos_stats.spills < pos_stats.blocks &&
               uv_stats.spills && uv_stats.spills < uv_stats.blocks,
           "vertex test did not exercise both block formats");
-  auto scene = std::make_shared<LuisaSceneData>();
+  auto scene = std::make_shared<SceneData>();
   scene->device = Device{device.impl_shared()};
   scene->indexed_quads = std::make_shared<IndexedQuads>();
   auto &layout = *scene->indexed_quads;
@@ -222,7 +222,7 @@ void test_packed_leaf_bounds(Device &device, IndexedQuads::LeafFormat format) {
   }
   flat[1] = 0x80000000u;
   flat[2] = 0u;
-  auto scene = std::make_shared<LuisaSceneData>();
+  auto scene = std::make_shared<SceneData>();
   scene->device = Device{device.impl_shared()};
   scene->indexed_quads = std::make_shared<IndexedQuads>();
   auto &layout = *scene->indexed_quads;
@@ -307,7 +307,7 @@ void test_indexed_leaf_mask(Device &device, bool packed) {
   constexpr auto blocks = (256u + 64u) * 2u;
   constexpr auto stride = 65u;
   constexpr auto rays = blocks * 4u;
-  auto scene = std::make_shared<LuisaSceneData>();
+  auto scene = std::make_shared<SceneData>();
   scene->device = Device{device.impl_shared()};
   scene->indexed_quads = std::make_shared<Layout>();
   auto &layout = *scene->indexed_quads;
@@ -692,7 +692,7 @@ void verify_kernel_shader_device_view(
 
 void test_runtime(Device &device) {
   constexpr GeometryId geometry_id{2u};
-  auto scene = std::make_shared<LuisaSceneData>();
+  auto scene = std::make_shared<SceneData>();
   scene->device = Device{device.impl_shared()};
   const auto snapshot = make_scene();
 
@@ -892,7 +892,7 @@ void test_geometry_feature_projection(Device &device) {
             InstanceId{7u}, InstanceDesc{.geometry = curve_id, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 1u}});
         ::psycles::scene::ensure_cycles_compat(snapshot).object_count = 2u;
       }
-      auto scene = std::make_shared<LuisaSceneData>();
+      auto scene = std::make_shared<SceneData>();
       scene->device = Device{device.impl_shared()};
       std::string diagnostic;
       scene->shader_runtime = build_cycles_svm_runtime(scene, snapshot, diagnostic);

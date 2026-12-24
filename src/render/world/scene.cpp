@@ -103,7 +103,7 @@ namespace {
 
 CompiledSceneDataResult compile_scene_data(
     luisa::compute::Device device,
-    const LuisaPathTracerOptions &options,
+    const EngineConfig &options,
     const scene::SceneSnapshot &snapshot,
     const scene::RenderSettings &initial_render) {
     CompiledSceneDataResult result;
@@ -149,7 +149,7 @@ CompiledSceneDataResult compile_scene_data(
     SceneUploadBuildState state;
     state.device = device;
     state.options = options;
-    state.data = std::make_shared<LuisaSceneData>();
+    state.data = std::make_shared<SceneData>();
     state.delta_state = std::make_shared<SceneDeltaHostState>();
     state.delta_state->options = options;
 
@@ -209,10 +209,10 @@ CompiledSceneDataResult compile_scene_data(
     {
         std::string diagnostic;
         const bool enable_texture_derivatives =
-            luisa_texture_mip_mode_uses_mipmaps(
+            texture_mip_mode_uses_mipmaps(
                 options.direct_texture_mip_mode) ||
             (options.virtual_texture_cache.enabled &&
-             luisa_texture_mip_mode_uses_mipmaps(
+             texture_mip_mode_uses_mipmaps(
                  options.virtual_texture_cache.mip_mode));
         data->shader_runtime = build_cycles_svm_runtime(
             data, snapshot, diagnostic, enable_texture_derivatives);
@@ -402,7 +402,7 @@ CompiledSceneDataResult compile_scene_data(
     frame.film_bytes = [&](std::uint64_t pixels) {
         const auto film = plan_film_storage(
             std::min<std::uint64_t>(pixels, UINT32_MAX), initial_render.passes,
-            optional_light_passes() && options.scheduler == LuisaPathScheduler::wavefront_staged,
+            optional_light_passes() && options.scheduler == PathScheduler::wavefront_staged,
             volume_enabled,
             light_pass_buffer_count);
         return film.bytes() + (initial_render.sample_limit
@@ -820,12 +820,12 @@ CompiledSceneDataResult compile_scene_data(
 
 }// namespace detail
 
-scene::SceneCompilation LuisaPathTracerBackend::compile_scene(
+scene::SceneCompilation Engine::compile_scene(
     const SceneSnapshot &snapshot) {
     return compile_scene(snapshot, scene::RenderSettings{});
 }
 
-scene::SceneCompilation LuisaPathTracerBackend::compile_scene(
+scene::SceneCompilation Engine::compile_scene(
     const SceneSnapshot &snapshot, const scene::RenderSettings &initial_render) {
     scene::SceneCompilation result;
     auto compiled = detail::compile_scene_data(
@@ -834,13 +834,13 @@ scene::SceneCompilation LuisaPathTracerBackend::compile_scene(
     if (!result.diagnostics.empty() || !compiled.data) {
         return result;
     }
-    result.scene = std::make_unique<LuisaCompiledScene>(
+    result.scene = std::make_unique<DeviceScene>(
         std::move(compiled.data), std::move(compiled.delta_state));
     return result;
 }
 
-std::string luisa_compiled_scene_fatal_error(const scene::CompiledScene &scene) {
-    const auto *luisa_scene = dynamic_cast<const LuisaCompiledScene *>(&scene);
+std::string compiled_scene_fatal_error(const scene::CompiledScene &scene) {
+    const auto *luisa_scene = dynamic_cast<const DeviceScene *>(&scene);
     if (luisa_scene != nullptr && luisa_scene->data() &&
         luisa_scene->data()->virtual_texture_cache &&
         luisa_scene->data()->virtual_texture_cache->has_fatal_error()) {
@@ -849,9 +849,9 @@ std::string luisa_compiled_scene_fatal_error(const scene::CompiledScene &scene) 
     return {};
 }
 
-std::optional<std::string> luisa_compiled_scene_ooc_partition_stats_json(
+std::optional<std::string> compiled_scene_ooc_partition_stats_json(
     const scene::CompiledScene &scene) {
-    const auto *luisa_scene = dynamic_cast<const LuisaCompiledScene *>(&scene);
+    const auto *luisa_scene = dynamic_cast<const DeviceScene *>(&scene);
     if (luisa_scene != nullptr && luisa_scene->data() &&
         luisa_scene->data()->ooc_instance_partition_cache) {
         return luisa_scene->data()->ooc_instance_partition_cache->stats_json();

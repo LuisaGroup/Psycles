@@ -15,7 +15,7 @@ template<typename T> auto upload_volume_fixture(
 }
 
 inline void initialize_volume_fixture(
-    const std::shared_ptr<render::detail::LuisaSceneData> &scene,
+    const std::shared_ptr<render::detail::SceneData> &scene,
     luisa::compute::Stream &stream, volume_abi::CompiledShaderTable table,
     const std::vector<volume_abi::KernelObject> &objects,
     const std::vector<unsigned> &flags) {
@@ -48,7 +48,7 @@ inline void initialize_volume_fixture(
 }
 
 inline void volume_generated_fixture(
-    const std::shared_ptr<render::detail::LuisaSceneData> &scene,
+    const std::shared_ptr<render::detail::SceneData> &scene,
     luisa::compute::Stream &stream,
     const std::array<volume_abi::packed_float4, 3u> &rows) {
     const std::array maps{

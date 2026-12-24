@@ -471,7 +471,7 @@ struct Result {
 
 [[nodiscard]] bool render_scene(
     psycles::render::
-        LuisaPathTracerBackend &renderer,
+        Engine &renderer,
     SceneSnapshot scene,
     const RenderSettings &settings,
     psycles::io::MemoryOutputSink
@@ -491,7 +491,7 @@ struct Result {
     if (require_deferred) {
         namespace detail = psycles::render::detail;
         namespace svm = psycles::compiler::svm;
-        const auto *compiled = dynamic_cast<const detail::LuisaCompiledScene *>(
+        const auto *compiled = dynamic_cast<const detail::DeviceScene *>(
             compilation.scene.get());
         if (compiled == nullptr || !compiled->data()->shader_runtime) { return false; }
         const auto &native = *compiled->data()->shader_runtime;
@@ -530,7 +530,7 @@ int main(int argc, char **argv) {
         context.create_device(
             backend);
     psycles::render::
-        LuisaPathTracerBackend renderer{
+        Engine renderer{
             std::move(device),
             {.next_event_estimation =
                  true}};

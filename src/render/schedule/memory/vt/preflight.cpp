@@ -239,7 +239,7 @@ struct PreflightSvmBytecode {
 };
 
 [[nodiscard]] PreflightSvmBytecode build_preflight_svm_bytecode(
-    const LuisaSceneData &scene) {
+    const SceneData &scene) {
   PreflightSvmBytecode result;
   if (!scene.shader_runtime) {
     result.table.words = {static_cast<std::uint32_t>(abi::NODE_END)};
@@ -411,7 +411,7 @@ struct VtPreflightCacheKey {
   bool enable_fast_math{false};
   bool assume_no_packed_textures{false};
   bool enable_driver_optimization{false};
-  LuisaTextureMipMode mip_mode{LuisaTextureMipMode::mip0};
+  TextureMipMode mip_mode{TextureMipMode::mip0};
   std::uint32_t ptex_max_anisotropy{8u};
   bool ptex_legacy_compact_derivatives{false};
 
@@ -424,7 +424,7 @@ struct VtPreflightCacheEntry {
 };
 
 [[nodiscard]] PreflightShader compile_vt_preflight_shader(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const PreflightSvmBytecode &preflight_svm,
     const VtPreflightCacheKey &key,
     const luisa::compute::ShaderOption &shader_option) {
@@ -710,7 +710,7 @@ struct VtPreflightShaderCache {
 };
 
 struct PreflightOverlapHandle::State {
-  std::shared_ptr<LuisaSceneData> scene;
+  std::shared_ptr<SceneData> scene;
   std::thread worker;
   std::atomic<bool> joined{false};
   bool overlapped{false};
@@ -750,7 +750,7 @@ void PreflightOverlapHandle::join() noexcept {
 }
 
 PreflightOverlapHandle start_vt_preflight(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const SessionKernelSignature &signature,
     const luisa::compute::Buffer<float> &filter_table,
     const RenderKernelParameters &parameters,
@@ -1077,12 +1077,12 @@ void VirtualTextureCache::Impl::service_preflight_misses(
   const std::uint64_t saved_decode_evictions = _stats.host_decode_evictions;
 
   const bool use_prepack =
-      (_options.prepack_mode != LuisaVirtualTexturePrepackMode::off) &&
+      (_options.prepack_mode != VirtualTexturePrepackMode::off) &&
       (_prepack_cache != nullptr) &&
       (_page_prepack_keys.size() == _pages.size());
   const bool use_disk_prepack =
       use_prepack &&
-      (_options.prepack_mode == LuisaVirtualTexturePrepackMode::disk) &&
+      (_options.prepack_mode == VirtualTexturePrepackMode::disk) &&
       _prepack_disk && _prepack_disk->enabled();
 
   // Bounded caches decode only after staging has resolved actual page hits.
@@ -1236,7 +1236,7 @@ void VirtualTextureCache::Impl::service_preflight_misses(
 
       std::uint64_t atlas_bytes = packed.dstorage_direct_bytes;
       const bool use_direct_copy_queue =
-          (_copy_queue_mode == LuisaVirtualTextureCopyQueueMode::direct) &&
+          (_copy_queue_mode == VirtualTextureCopyQueueMode::direct) &&
           !packed.used_device_staging && (packed.cpu_upload_count > 0u);
       if (use_direct_copy_queue) {
         if (ds_fence != 0ull) {

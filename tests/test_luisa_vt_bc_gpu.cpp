@@ -32,6 +32,8 @@ namespace psycles::test_support::vt_bc {
 namespace {
 
 using namespace psycles::render::detail;
+using psycles::render::VirtualTextureCompressionQuality;
+using psycles::render::VtGpuBcMode;
 using namespace luisa::compute;
 
 void require(bool condition, std::string_view message) {
@@ -1384,10 +1386,10 @@ void test_gpu_bc_compressor_only(Device &device, Stream &stream) {
           "Expected default auto backend to be pure Luisa DSL");
 
   constexpr std::uint32_t P = 64u;
-  VtGpuBcCompressor dsl_bc{device, VtGpuBcMode::force_dsl, VtGpuBcQuality::balanced};
+  VtGpuBcCompressor dsl_bc{device, VtGpuBcMode::force_dsl, VirtualTextureCompressionQuality::balanced};
   require(dsl_bc.available() && std::string_view{dsl_bc.backend_name()} == "dsl",
           "Expected force_dsl backend to be dsl");
-  require(dsl_bc.quality() == VtGpuBcQuality::balanced,
+  require(dsl_bc.quality() == VirtualTextureCompressionQuality::balanced,
           "Expected default force_dsl quality to be balanced");
   verify_bc7_compressor_mode(device, stream, dsl_bc, P);
   verify_bc6h_compressor_mode(device, stream, dsl_bc, P);
@@ -1396,7 +1398,7 @@ void test_gpu_bc_compressor_only(Device &device, Stream &stream) {
           "Expected tiles_encoded == 20 across BC7 + partition + solid + BC6H + "
           "solid + BC1/3/4/5");
 
-  for (const VtGpuBcQuality q : {VtGpuBcQuality::fast, VtGpuBcQuality::high}) {
+  for (const VirtualTextureCompressionQuality q : {VirtualTextureCompressionQuality::fast, VirtualTextureCompressionQuality::high}) {
     dsl_bc.set_quality(q);
     require(dsl_bc.quality() == q, "Expected set_quality to update quality");
     verify_bc7_compressor_mode(device, stream, dsl_bc, P);
@@ -1404,7 +1406,7 @@ void test_gpu_bc_compressor_only(Device &device, Stream &stream) {
   }
   require(dsl_bc.tiles_encoded() == 44u,
           "Expected tiles_encoded == 44 after fast and high quality passes");
-  dsl_bc.set_quality(VtGpuBcQuality::balanced);
+  dsl_bc.set_quality(VirtualTextureCompressionQuality::balanced);
 
   if (device.extension<TexCompressExt>() != nullptr) {
     VtGpuBcCompressor ext_bc{device, VtGpuBcMode::force_ext};
@@ -1525,8 +1527,8 @@ void run_gpu_bc_benchmark(Device &device, Stream &stream) {
 
       // 2. GPU DSL (all 3 quality levels for BC7 and BC6H)
       if (fmt == VtTileFormat::bc7 || fmt == VtTileFormat::bc6h) {
-        for (const VtGpuBcQuality q :
-             {VtGpuBcQuality::fast, VtGpuBcQuality::balanced, VtGpuBcQuality::high}) {
+        for (const VirtualTextureCompressionQuality q :
+             {VirtualTextureCompressionQuality::fast, VirtualTextureCompressionQuality::balanced, VirtualTextureCompressionQuality::high}) {
           dsl_bc.set_quality(q);
           for (int w = 0; w < kWarmup; ++w) {
             require(dsl_bc.compress_batch(jobs), "DSL bench compress_batch failed");
@@ -1552,7 +1554,7 @@ void run_gpu_bc_benchmark(Device &device, Stream &stream) {
                     << " gpu_mpix_s=" << (mpix / (std::max(med_gpu, 1e-6) * 1e-3))
                     << " quality=" << qual << std::endl;
         }
-        dsl_bc.set_quality(VtGpuBcQuality::balanced);
+        dsl_bc.set_quality(VirtualTextureCompressionQuality::balanced);
       } else {
         for (int w = 0; w < kWarmup; ++w) {
           require(dsl_bc.compress_batch(jobs), "DSL bench compress_batch failed");
@@ -1665,7 +1667,7 @@ int run_vt_bc_gpu_benchmarks(int argc, char **argv) noexcept {
   const auto hdr_rgba = make_hdr_tile(P);
 
   VtGpuBcCompressor dsl_bc{device, VtGpuBcMode::force_dsl,
-                           VtGpuBcQuality::balanced};
+                           VirtualTextureCompressionQuality::balanced};
 
   std::vector<psycles_bench::BenchCaseResult> results;
   bool all_ok = true;

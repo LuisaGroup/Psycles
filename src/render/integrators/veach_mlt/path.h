@@ -71,7 +71,7 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
 
 // Convert a BidirVertexGpu hit into a VeachVertexGpu by computing its SVM diff geom.
 [[nodiscard]] inline Var<VeachVertexGpu> veach_vertex_from_hit(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const Var<RenderKernelParameters> &params,
     const Var<luisa::compute::Ray> &ray,
@@ -288,7 +288,7 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
 
 // Compute path-space measurement contribution factor for unchanged prefix/suffix, normalized by max_component.
 [[nodiscard]] inline Float3 veach_eval_unchanged_spectrum(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirSurfaceContext &surf_ctx,
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,

@@ -32,14 +32,14 @@ struct VolumeScratchSizes {
 // Returns false only at SHADER_NONE. An invisible shadow entry remains in
 // the stack and returns true without executing the shader.
 [[nodiscard]] Bool evaluate_cycles_svm_volume_entry(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     const VolumeStackEntry &entry, shaders::ShaderData &sd,
     const shaders::PathState &state, bool shadow,
     std::uint32_t node_feature_mask = shaders::kernel_feature_node_mask_volume) noexcept;
 
 void evaluate_cycles_svm_volume_stack(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters, const VolumeStack &stack,
     shaders::ShaderData &sd, const shaders::PathState &state,
     bool shadow) noexcept;
@@ -48,13 +48,13 @@ void evaluate_cycles_svm_volume_stack(
     const shaders::ShaderData &sd) noexcept;
 
 [[nodiscard]] Bool cycles_svm_volume_is_homogeneous(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const VolumeStackEntry &entry) noexcept;
 
 // One ShaderData lifetime for a complete volume ray/interval. In particular,
 // stochastic texture LCG state survives successive entries and candidates.
 class PathCyclesSvmVolumeShader final : public VolumeShaderEvaluator {
-  std::shared_ptr<LuisaSceneData> _scene;
+  std::shared_ptr<SceneData> _scene;
   const Var<RenderKernelParameters> &_parameters;
   shaders::ClosurePool _closures;
   mutable shaders::ShaderData _sd;
@@ -62,7 +62,7 @@ class PathCyclesSvmVolumeShader final : public VolumeShaderEvaluator {
   bool _shadow;
 public:
   PathCyclesSvmVolumeShader(
-      std::shared_ptr<LuisaSceneData> scene,
+      std::shared_ptr<SceneData> scene,
       const Var<RenderKernelParameters> &parameters,
       Float3 origin, Float3 direction, Float minimum, Float time, UInt object,
       const shaders::PathState &state, UInt lcg_state, bool shadow,
@@ -85,7 +85,7 @@ public:
 };
 
 [[nodiscard]] VolumeMajorantCellExtrema evaluate_cycles_svm_volume_density_cell(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     const VolumeStackEntry &entry, const VolumeMajorantGrid &grid,
     UInt cell_index, bool grid_in_object_space = false) noexcept;

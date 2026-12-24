@@ -19,7 +19,7 @@ namespace psycles::render::detail::traversal {
 
 template<typename Hit>
 [[nodiscard]] std::optional<CurveRibbonProbe> curve_probe(
-    const LuisaSceneData &scene, CurveRibbonProbe::Domain domain,
+    const SceneData &scene, CurveRibbonProbe::Domain domain,
     const Var<luisa::compute::Ray> &ray, const Hit &hit,
     Expr<bool> rejected, CurveRibbonProbe::Field reason = CurveRibbonProbe::excluded) noexcept {
   if (!scene.curve_profile) { return std::nullopt; }
@@ -69,7 +69,7 @@ struct ResolvedTriangleIdentity {
   }
 };
 
-[[nodiscard]] inline Bool matches_surface(const LuisaSceneData &scene,
+[[nodiscard]] inline Bool matches_surface(const SceneData &scene,
                                    const ScenePrimitiveIdentity &identity,
                                    Expr<luisa::uint> object, Expr<luisa::uint> primitive) noexcept {
   return matches_triangle_endpoint(scene.triangle_self_map.get(), identity.object == object,
@@ -77,7 +77,7 @@ struct ResolvedTriangleIdentity {
 }
 
 [[nodiscard]] inline ResolvedTriangleIdentity resolve_excluded_triangle_identity(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const ScenePrimitiveIdentity &identity) noexcept {
   UInt inst = surfaces::ray::invalid_primitive;
   UInt prim = surfaces::ray::invalid_primitive;
@@ -96,7 +96,7 @@ struct ResolvedTriangleIdentity {
 }
 
 [[nodiscard]] inline TraversalPrimitiveMetadata emit_primitive_metadata(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     Expr<std::uint32_t> instance_id) noexcept {
   UInt resolved_instance_id = instance_id;
   auto instance =
@@ -112,7 +112,7 @@ struct ResolvedTriangleIdentity {
 }
 
 [[nodiscard]] inline TraversalCurveMetadata emit_curve_metadata(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     Expr<std::uint32_t> instance_id,
     Expr<std::uint32_t> segment_id) noexcept {
   auto primitive = emit_primitive_metadata(scene, instance_id);
@@ -123,7 +123,7 @@ struct ResolvedTriangleIdentity {
 }
 
 [[nodiscard]] inline CurveControlPoints emit_curve_control_points(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const TraversalCurveMetadata &curve) noexcept {
   return load_curve_control_points(
       scene, curve.primitive.instance.bindless_base,
@@ -132,7 +132,7 @@ struct ResolvedTriangleIdentity {
 }
 
 [[nodiscard]] inline UInt resolve_material_flags(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const TraversalPrimitiveMetadata &primitive,
     Expr<std::uint32_t> material_slot) noexcept {
   UInt resolved_material_slot = material_slot;
@@ -153,7 +153,7 @@ struct OocProxySlabHit {
 };
 
 [[nodiscard]] inline OocProxySlabHit emit_ooc_proxy_aabb_test(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<luisa::compute::Ray> &object_ray,
     Expr<std::uint32_t> geometry_index) noexcept {
   const auto bounds = scene->ooc_accel_cache->proxy_bounds(geometry_index);

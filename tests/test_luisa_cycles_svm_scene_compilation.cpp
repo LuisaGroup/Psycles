@@ -68,8 +68,8 @@ ShaderGraph constant_shader() {
   return graph;
 }
 
-std::shared_ptr<LuisaSceneData> empty_scene(Device &device) {
-  auto scene = std::make_shared<LuisaSceneData>();
+std::shared_ptr<SceneData> empty_scene(Device &device) {
+  auto scene = std::make_shared<SceneData>();
   scene->device = Device{device.impl_shared()};
   return scene;
 }

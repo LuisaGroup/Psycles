@@ -22,7 +22,7 @@ class PathVolumeStateComponentImpl final
         : _camera_stack{std::move(camera_stack)} {}
 
     PathVolumeState initialize(
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         Expr<luisa::float3> camera_origin,
         Expr<std::uint32_t> visibility,
         std::size_t stack_size,
@@ -57,7 +57,7 @@ class PathVolumeStateComponentImpl final
 
     void reset(
         PathVolumeState &state,
-        const std::shared_ptr<LuisaSceneData> &scene,
+        const std::shared_ptr<SceneData> &scene,
         Expr<luisa::float3> camera_origin,
         Expr<std::uint32_t> visibility,
         bool probe_camera_enclosures)

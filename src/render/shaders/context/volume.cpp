@@ -28,7 +28,7 @@ shaders::ShaderData setup_cycles_svm_volume_shader_data(
 }
 
 Bool evaluate_cycles_svm_volume_entry(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     const VolumeStackEntry &entry, shaders::ShaderData &sd,
     const shaders::PathState &state, bool shadow, std::uint32_t node_feature_mask) noexcept {
@@ -106,7 +106,7 @@ Bool evaluate_cycles_svm_volume_entry(
 }
 
 void evaluate_cycles_svm_volume_stack(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters, const VolumeStack &stack,
     shaders::ShaderData &sd, const shaders::PathState &state, bool shadow) noexcept {
   if (sd.closure != nullptr) {
@@ -191,7 +191,7 @@ VolumeCoefficients cycles_svm_volume_coefficients(const shaders::ShaderData &sd)
   return result;
 }
 Bool cycles_svm_volume_is_homogeneous(
-    const std::shared_ptr<LuisaSceneData> &scene, const VolumeStackEntry &entry) noexcept {
+    const std::shared_ptr<SceneData> &scene, const VolumeStackEntry &entry) noexcept {
   const auto flags = (*scene->shader_runtime->kernel_shader_buffer)
       ->read(entry.shader & shaders::shader_mask).flags.cast<unsigned>();
   Bool homogeneous = (flags & static_cast<unsigned>(abi::SD_HETEROGENEOUS_VOLUME)) == 0u;
@@ -204,7 +204,7 @@ Bool cycles_svm_volume_is_homogeneous(
 }
 
 PathCyclesSvmVolumeShader::PathCyclesSvmVolumeShader(
-    std::shared_ptr<LuisaSceneData> scene,
+    std::shared_ptr<SceneData> scene,
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float minimum, Float time, UInt object,
     const shaders::PathState &state, UInt lcg_state, bool shadow,

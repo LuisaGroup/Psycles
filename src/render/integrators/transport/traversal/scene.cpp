@@ -39,7 +39,7 @@ private:
   std::shared_ptr<const CurveRibbonComponent> _ribbons;
 
   [[nodiscard]] Var<luisa::compute::CommittedHit>
-  trace(const std::shared_ptr<LuisaSceneData> &scene,
+  trace(const std::shared_ptr<SceneData> &scene,
         const Var<luisa::compute::Ray> &ray,
         Expr<std::uint32_t> visibility_mask,
         const ScenePrimitiveIdentity &source,
@@ -308,7 +308,7 @@ private:
   };
 
   [[nodiscard]] Var<ShadowIntersectionSummaryCall> reduce_shadow_candidates(
-      const std::shared_ptr<LuisaSceneData> &scene,
+      const std::shared_ptr<SceneData> &scene,
       const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
       Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum,
@@ -635,7 +635,7 @@ private:
   }
 
   [[nodiscard]] static bool is_cpu_scene(
-      const std::shared_ptr<LuisaSceneData> &scene) noexcept {
+      const std::shared_ptr<SceneData> &scene) noexcept {
     if (!scene || !static_cast<bool>(scene->device)) {
       return false;
     }
@@ -643,14 +643,14 @@ private:
   }
 
   [[nodiscard]] bool can_use_fast_triangle_shadow(
-      const std::shared_ptr<LuisaSceneData> &scene) const noexcept {
+      const std::shared_ptr<SceneData> &scene) const noexcept {
     return !scene->indexed_quads && !scene->has_shadow_links && _plan.primitives.triangles && !_plan.primitives.curves &&
            scene->traversal_object_instance_buffer.has_value() &&
            scene->traversal_shadow_opacity_buffer.has_value();
   }
 
   [[nodiscard]] bool can_use_fast_shadow_collect(
-      const std::shared_ptr<LuisaSceneData> &scene) const noexcept {
+      const std::shared_ptr<SceneData> &scene) const noexcept {
     return !scene->indexed_quads && !scene->has_shadow_links && _plan.primitives.triangles &&
            (!_plan.primitives.curves || is_cpu_scene(scene)) &&
            scene->traversal_object_instance_buffer.has_value() &&
@@ -658,7 +658,7 @@ private:
   }
 
   [[nodiscard]] Var<CompactTriangleShadowState> reduce_triangle_shadow_fast(
-      const std::shared_ptr<LuisaSceneData> &scene,
+      const std::shared_ptr<SceneData> &scene,
       const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
       Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum,
@@ -1049,7 +1049,7 @@ private:
   }
 
   [[nodiscard]] Bool trace_ambient_occlusion(
-      const std::shared_ptr<LuisaSceneData> &scene,
+      const std::shared_ptr<SceneData> &scene,
       const Var<luisa::compute::Ray> &ray,
       const ScenePrimitiveIdentity &source,
       Expr<bool> only_local,
@@ -1358,7 +1358,7 @@ private:
   }
 
   [[nodiscard]] shaders::BevelLocalHitReservoir trace_bevel_local_impl(
-      const std::shared_ptr<LuisaSceneData> &scene,
+      const std::shared_ptr<SceneData> &scene,
       const Var<luisa::compute::Ray> &ray,
       Expr<std::uint32_t> source_object,
       UInt &lcg_state) const noexcept {
@@ -1457,7 +1457,7 @@ public:
                                         : nullptr} {}
 
   Var<luisa::compute::CommittedHit>
-  closest(const std::shared_ptr<LuisaSceneData> &scene,
+  closest(const std::shared_ptr<SceneData> &scene,
           const Var<luisa::compute::Ray> &ray,
           Expr<std::uint32_t> visibility_mask,
           const ScenePrimitiveIdentity &source,
@@ -1502,7 +1502,7 @@ public:
   }
 
   Var<luisa::compute::CommittedHit>
-  closest_shadow(const std::shared_ptr<LuisaSceneData> &scene,
+  closest_shadow(const std::shared_ptr<SceneData> &scene,
                  const Var<luisa::compute::Ray> &ray,
                  Expr<std::uint32_t> visibility_mask,
                  const ScenePrimitiveIdentity &source,
@@ -1511,7 +1511,7 @@ public:
   }
 
   Bool ambient_occluded(
-      const std::shared_ptr<LuisaSceneData> &scene,
+      const std::shared_ptr<SceneData> &scene,
       const Var<luisa::compute::Ray> &ray,
       const ScenePrimitiveIdentity &source,
       Expr<bool> only_local,
@@ -1521,7 +1521,7 @@ public:
   }
 
   shaders::BevelLocalHitReservoir trace_bevel_local(
-      const std::shared_ptr<LuisaSceneData> &scene,
+      const std::shared_ptr<SceneData> &scene,
       const Var<luisa::compute::Ray> &ray,
       Expr<std::uint32_t> source_object,
       UInt &lcg_state) const noexcept override {
@@ -1530,7 +1530,7 @@ public:
   }
 
   Var<ShadowIntersectionBatchCall> collect_shadow(
-      const std::shared_ptr<LuisaSceneData> &scene,
+      const std::shared_ptr<SceneData> &scene,
       const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
       Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum) const noexcept override {
@@ -1598,7 +1598,7 @@ public:
   }
 
   luisa::compute::UInt4 append_shadow_prefix(
-      const std::shared_ptr<LuisaSceneData> &scene,
+      const std::shared_ptr<SceneData> &scene,
       const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
       Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum,
@@ -1658,7 +1658,7 @@ public:
   }
 
   luisa::compute::UInt4 collect_shadow_prefix(
-      const std::shared_ptr<LuisaSceneData> &scene,
+      const std::shared_ptr<SceneData> &scene,
       const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
       Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum, const ShadowIntersectionBatchStorage &storage,
@@ -1671,7 +1671,7 @@ public:
   }
 
   UInt collect_local_shadow_prefix(
-      const std::shared_ptr<LuisaSceneData> &scene,
+      const std::shared_ptr<SceneData> &scene,
       const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
       Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum, Expr<std::uint32_t> first_geometry,
@@ -1688,7 +1688,7 @@ public:
   }
 
   Var<ShadowIntersectionSummaryCall> collect_shadow_summary(
-      const std::shared_ptr<LuisaSceneData> &scene,
+      const std::shared_ptr<SceneData> &scene,
       const Var<luisa::compute::Ray> &ray, Expr<std::uint32_t> visibility_mask,
       const ScenePrimitiveIdentity &source, const ScenePrimitiveIdentity &light,
       Expr<luisa::uint2> previous_triangle, Expr<std::uint32_t> transparent_maximum,

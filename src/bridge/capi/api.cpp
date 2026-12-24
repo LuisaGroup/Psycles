@@ -224,28 +224,28 @@ psycles::scene::RenderSettings make_render_settings(
 
 namespace {
 
-[[nodiscard]] psycles::render::LuisaPathScheduler resolve_scheduler(
+[[nodiscard]] psycles::render::PathScheduler resolve_scheduler(
     std::uint32_t value,
     const luisa::compute::Device &device) noexcept {
-    using psycles::render::LuisaPathScheduler;
+    using psycles::render::PathScheduler;
     switch (value) {
         case PSYCLES_CORE_SCHEDULER_MEGAKERNEL:
-            return LuisaPathScheduler::megakernel;
+            return PathScheduler::megakernel;
         case PSYCLES_CORE_SCHEDULER_MEGAKERNEL_PER_SAMPLE:
-            return LuisaPathScheduler::megakernel_per_sample;
+            return PathScheduler::megakernel_per_sample;
         case PSYCLES_CORE_SCHEDULER_WAVEFRONT:
-            return LuisaPathScheduler::wavefront;
+            return PathScheduler::wavefront;
         case PSYCLES_CORE_SCHEDULER_WAVEFRONT_GRAPH:
-            return LuisaPathScheduler::wavefront_graph;
+            return PathScheduler::wavefront_graph;
         case PSYCLES_CORE_SCHEDULER_WAVEFRONT_STAGED:
-            return LuisaPathScheduler::wavefront_staged;
+            return PathScheduler::wavefront_staged;
         case PSYCLES_CORE_SCHEDULER_PERSISTENT:
-            return LuisaPathScheduler::persistent;
+            return PathScheduler::persistent;
         case PSYCLES_CORE_SCHEDULER_AUTO:
         default:
             return psycles::platform::execution_policy(device).is_cpu()
-                       ? LuisaPathScheduler::megakernel
-                       : LuisaPathScheduler::wavefront_staged;
+                       ? PathScheduler::megakernel
+                       : PathScheduler::wavefront_staged;
     }
 }
 
@@ -362,7 +362,7 @@ PsyclesCoreEngine *psycles_core_engine_create(
             rt_path.string(), data_path.string());
         auto device = engine->context->create_device(engine->backend_name);
 
-        psycles::render::LuisaPathTracerOptions options;
+        psycles::render::EngineConfig options;
         options.next_event_estimation = true;
         options.scheduler = resolve_scheduler(
             cfg != nullptr ? cfg->scheduler : PSYCLES_CORE_SCHEDULER_AUTO,
@@ -381,14 +381,14 @@ PsyclesCoreEngine *psycles_core_engine_create(
             }
             if (cfg->wavefront_execution_block_size > 0u &&
                 psycles::render::
-                    valid_luisa_wavefront_execution_block_size(
+                    valid_execution_block_size(
                         cfg->wavefront_execution_block_size)) {
                 options.wavefront_execution_block_size =
                     cfg->wavefront_execution_block_size;
             }
         }
         engine->renderer =
-            std::make_unique<psycles::render::LuisaPathTracerBackend>(
+            std::make_unique<psycles::render::Engine>(
                 std::move(device), options);
         return new PsyclesCoreEngine{.impl = std::move(engine)};
     } catch (const std::exception &e) {

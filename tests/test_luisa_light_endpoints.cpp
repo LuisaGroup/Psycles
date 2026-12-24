@@ -25,7 +25,7 @@ template <typename Function> Function unbound() {
 }
 
 PathKernelConfig make_config(
-    std::shared_ptr<LuisaSceneData> scene,
+    std::shared_ptr<SceneData> scene,
     std::shared_ptr<const psycles::render::SamplerInstance> sampler) {
   return {.scene = std::move(scene),
           .sampler = std::move(sampler),
@@ -76,7 +76,7 @@ bool run(const char *program, const char *backend) {
   Context context{program};
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
-  auto scene = std::make_shared<LuisaSceneData>();
+  auto scene = std::make_shared<SceneData>();
   scene->light_count = 1u;
   scene->intersectable_light_count = 1u;
   scene->intersectable_light_type_mask =
@@ -290,7 +290,7 @@ bool run(const char *program, const char *backend) {
   }
 
   auto make_bvh_scene = [&](bool enable_bvh) {
-    auto s = std::make_shared<LuisaSceneData>();
+    auto s = std::make_shared<SceneData>();
     s->light_count = bvh_light_count;
     s->intersectable_light_count = guide.intersectable_light_count;
     s->intersectable_light_type_mask = guide.intersectable_light_type_mask;

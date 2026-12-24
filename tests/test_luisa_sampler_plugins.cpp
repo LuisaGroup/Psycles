@@ -278,10 +278,10 @@ public:
 [[nodiscard]] bool test_furnace_across_samplers(Device &device,
                                                 std::string_view backend) {
   const auto scene = make_furnace_scene();
-  b::LuisaPathTracerBackend renderer{
+  b::Engine renderer{
       Device{device.impl_shared()},
       {.next_event_estimation = true,
-       .scheduler = b::LuisaPathScheduler::wavefront_staged,
+       .scheduler = b::PathScheduler::wavefront_staged,
        .wavefront_frame_capacity = 4096u}};
   auto compiled = renderer.compile_scene(scene);
   if (!compiled.ok()) {

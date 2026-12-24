@@ -791,12 +791,12 @@ def Xform "Stage" {
                load_res.timing.end_time_code == 2.0,
            "failed to load animated USD scene");
 
-    LuisaPathTracerOptions options;
+    EngineConfig options;
     const auto execution = psycles::platform::execution_policy(device);
     options.scheduler = execution.is_cpu()
-                            ? LuisaPathScheduler::megakernel
-                            : LuisaPathScheduler::wavefront_staged;
-    LuisaPathTracerBackend renderer{
+                            ? PathScheduler::megakernel
+                            : PathScheduler::wavefront_staged;
+    Engine renderer{
         luisa::compute::Device{device.impl_shared()}, options};
 
     RenderSettings settings{

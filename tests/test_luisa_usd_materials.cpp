@@ -569,11 +569,11 @@ def Xform "Stage" {
     const auto blend_id = session.find_material("/MdlBlendMat");
     expect(blend_id.has_value(), "missing MdlBlendMat material");
     if (compile_device != nullptr) {
-        LuisaPathTracerOptions copts;
+        EngineConfig copts;
         copts.scheduler = psycles::platform::execution_policy(*compile_device).is_cpu()
-                              ? LuisaPathScheduler::megakernel
-                              : LuisaPathScheduler::wavefront_staged;
-        LuisaPathTracerBackend compiler_backend{
+                              ? PathScheduler::megakernel
+                              : PathScheduler::wavefront_staged;
+        Engine compiler_backend{
             luisa::compute::Device{compile_device->impl_shared()}, copts};
         const auto compiled = compiler_backend.compile_scene(session.snapshot());
         std::string diag;
@@ -797,10 +797,10 @@ def Xform "Stage" {
     const auto loaded = usd.load_usd_file(usda_path, load_opts);
     expect(loaded.ok, "check_banked_svm_geometry_buffers USD load failed");
 
-    LuisaPathTracerOptions opts;
+    EngineConfig opts;
     opts.scheduler = psycles::platform::execution_policy(device).is_cpu()
-                         ? LuisaPathScheduler::megakernel
-                         : LuisaPathScheduler::wavefront_staged;
+                         ? PathScheduler::megakernel
+                         : PathScheduler::wavefront_staged;
     RenderSettings settings{
         .full_extent = {.width = 32u, .height = 32u},
         .seed = 23u,
@@ -828,7 +828,7 @@ def Xform "Stage" {
             }
         } guard{limit_override};
 
-        LuisaPathTracerBackend backend{luisa::compute::Device{device.impl_shared()}, opts};
+        Engine backend{luisa::compute::Device{device.impl_shared()}, opts};
         const auto compiled = backend.compile_scene(usd.snapshot());
         expect(compiled.ok() && compiled.scene != nullptr,
                "check_banked_svm_geometry_buffers compile failed");
@@ -945,11 +945,11 @@ def Xform "Stage" {
                (invis_mask & (cam_bit | sh_bit)) == (cam_bit | sh_bit),
            "primvars:invisibleToSecondaryRays=1 must clear secondary rays and preserve camera+shadow");
 
-    LuisaPathTracerOptions opts;
+    EngineConfig opts;
     opts.scheduler = psycles::platform::execution_policy(device).is_cpu()
-                         ? LuisaPathScheduler::megakernel
-                         : LuisaPathScheduler::wavefront_staged;
-    LuisaPathTracerBackend backend{luisa::compute::Device{device.impl_shared()}, opts};
+                         ? PathScheduler::megakernel
+                         : PathScheduler::wavefront_staged;
+    Engine backend{luisa::compute::Device{device.impl_shared()}, opts};
     const auto compiled = backend.compile_scene(snap);
     expect(compiled.ok() && compiled.scene != nullptr,
            "check_omniverse_ray_visibility_primvars compile failed");
@@ -1124,11 +1124,11 @@ def Xform "Stage" {
     const auto loaded = usd.load_usd_file(usda, opts);
     expect(loaded.ok, "mdl_overload_and_unmerged_st stage load failed");
 
-    LuisaPathTracerOptions ropts;
+    EngineConfig ropts;
     ropts.scheduler = psycles::platform::execution_policy(*device).is_cpu()
-                          ? LuisaPathScheduler::megakernel
-                          : LuisaPathScheduler::wavefront_staged;
-    LuisaPathTracerBackend renderer{
+                          ? PathScheduler::megakernel
+                          : PathScheduler::wavefront_staged;
+    Engine renderer{
         luisa::compute::Device{device->impl_shared()}, ropts};
     const auto compiled = renderer.compile_scene(usd.snapshot());
     std::string diag;

@@ -54,10 +54,10 @@ class AnalyticLightSceneComponent {
 public:
   [[nodiscard]] AnalyticLightSceneUpload
   build(const scene::SceneSnapshot &snapshot,
-        const LuisaSceneData &scene) const noexcept;
+        const SceneData &scene) const noexcept;
 };
 
 void mark_caustics_shadow_lights(AnalyticLightSceneUpload &upload,
-                                 const LuisaSceneData &scene) noexcept;
+                                 const SceneData &scene) noexcept;
 
 } // namespace psycles::render::detail

@@ -82,7 +82,7 @@ parse_env_feature_toggle(const char *name) noexcept {
   return value;
 }
 
-void apply_vt_and_mip_env(LuisaEngineConfig &config) noexcept {
+void apply_vt_and_mip_env(EngineConfig &config) noexcept {
   auto &vt = config.virtual_texture_cache;
   if (const auto v = parse_env_bool("PSYCLES_VIRTUAL_TEXTURE_CACHE")) {
     vt.enabled = *v;
@@ -109,12 +109,12 @@ void apply_vt_and_mip_env(LuisaEngineConfig &config) noexcept {
   }
   if (const auto ts =
           parse_env_uint<std::uint32_t>("PSYCLES_VIRTUAL_TEXTURE_TILE_SIZE")) {
-    if (valid_luisa_virtual_texture_tile_size(*ts)) {
+    if (valid_virtual_texture_tile_size(*ts)) {
       vt.physical_tile_size = *ts;
     }
   }
   if (const auto ts = parse_env_uint<std::uint32_t>("PSYCLES_VT_TILE_SIZE")) {
-    if (valid_luisa_virtual_texture_tile_size(*ts)) {
+    if (valid_virtual_texture_tile_size(*ts)) {
       vt.physical_tile_size = *ts;
     }
   }
@@ -136,11 +136,11 @@ void apply_vt_and_mip_env(LuisaEngineConfig &config) noexcept {
     if (const char *raw = std::getenv(env_name); raw != nullptr && *raw != '\0') {
       const std::string_view v{raw};
       if (v == "off" || v == "0" || v == "false" || v == "none") {
-        vt.prepack_mode = LuisaVirtualTexturePrepackMode::off;
+        vt.prepack_mode = VirtualTexturePrepackMode::off;
       } else if (v == "memory" || v == "mem" || v == "ram" || v == "1") {
-        vt.prepack_mode = LuisaVirtualTexturePrepackMode::memory;
+        vt.prepack_mode = VirtualTexturePrepackMode::memory;
       } else if (v == "disk" || v == "file") {
-        vt.prepack_mode = LuisaVirtualTexturePrepackMode::disk;
+        vt.prepack_mode = VirtualTexturePrepackMode::disk;
       }
     }
   };
@@ -173,45 +173,45 @@ void apply_vt_and_mip_env(LuisaEngineConfig &config) noexcept {
       raw != nullptr && *raw != '\0') {
     const std::string_view v{raw};
     if (v == "off" || v == "0" || v == "false") {
-      vt.copy_queue_mode = LuisaVirtualTextureCopyQueueMode::off;
+      vt.copy_queue_mode = VirtualTextureCopyQueueMode::off;
     } else if (v == "direct" || v == "1") {
-      vt.copy_queue_mode = LuisaVirtualTextureCopyQueueMode::direct;
+      vt.copy_queue_mode = VirtualTextureCopyQueueMode::direct;
     } else if (v == "staged" || v == "stage" || v == "2") {
-      vt.copy_queue_mode = LuisaVirtualTextureCopyQueueMode::staged;
+      vt.copy_queue_mode = VirtualTextureCopyQueueMode::staged;
     } else if (v == "staged_shader" || v == "staged-shader" ||
                v == "shader" || v == "3") {
-      vt.copy_queue_mode = LuisaVirtualTextureCopyQueueMode::staged_shader;
+      vt.copy_queue_mode = VirtualTextureCopyQueueMode::staged_shader;
     }
   }
   if (const char *raw = std::getenv("PSYCLES_VT_COMPRESSION");
       raw != nullptr && *raw != '\0') {
     const std::string_view v{raw};
     if (v == "off" || v == "0" || v == "false" || v == "rgba8") {
-      vt.compression_mode = LuisaVirtualTextureCompressionMode::off;
+      vt.compression_mode = VirtualTextureCompressionMode::off;
     } else if (v == "auto" || v == "auto_hq" || v == "on" || v == "1" ||
                v == "true") {
-      vt.compression_mode = LuisaVirtualTextureCompressionMode::auto_hq;
+      vt.compression_mode = VirtualTextureCompressionMode::auto_hq;
     } else if (v == "auto_compact" || v == "compact") {
-      vt.compression_mode = LuisaVirtualTextureCompressionMode::auto_compact;
+      vt.compression_mode = VirtualTextureCompressionMode::auto_compact;
     } else if (v == "bc7") {
-      vt.compression_mode = LuisaVirtualTextureCompressionMode::bc7;
+      vt.compression_mode = VirtualTextureCompressionMode::bc7;
     } else if (v == "bc3") {
-      vt.compression_mode = LuisaVirtualTextureCompressionMode::bc3;
+      vt.compression_mode = VirtualTextureCompressionMode::bc3;
     } else if (v == "bc1") {
-      vt.compression_mode = LuisaVirtualTextureCompressionMode::bc1;
+      vt.compression_mode = VirtualTextureCompressionMode::bc1;
     }
   }
   if (const char *raw = std::getenv("PSYCLES_VT_GPU_BC_QUALITY");
       raw != nullptr && *raw != '\0') {
     const std::string_view v{raw};
     if (v == "fast" || v == "FAST" || v == "low" || v == "0") {
-      vt.compression_quality = LuisaVirtualTextureCompressionQuality::fast;
+      vt.compression_quality = VirtualTextureCompressionQuality::fast;
     } else if (v == "balanced" || v == "default" || v == "medium" ||
                v == "normal" || v == "1") {
-      vt.compression_quality = LuisaVirtualTextureCompressionQuality::balanced;
+      vt.compression_quality = VirtualTextureCompressionQuality::balanced;
     } else if (v == "high" || v == "HIGH" || v == "hq" || v == "slow" ||
                v == "2") {
-      vt.compression_quality = LuisaVirtualTextureCompressionQuality::high;
+      vt.compression_quality = VirtualTextureCompressionQuality::high;
     }
   }
   if (const auto v = parse_env_bool("PSYCLES_VT_PREFLIGHT")) {
@@ -231,16 +231,16 @@ void apply_vt_and_mip_env(LuisaEngineConfig &config) noexcept {
   if (const auto v = parse_env_bool("PSYCLES_VT_PREFLIGHT_OVERLAP_PSO")) {
     vt.preflight_overlap_pso = *v;
   }
-  auto apply_mip = [&](const char *env_name, LuisaTextureMipMode &dst) noexcept {
+  auto apply_mip = [&](const char *env_name, TextureMipMode &dst) noexcept {
     if (const char *raw = std::getenv(env_name); raw != nullptr && *raw != '\0') {
       const std::string_view v{raw};
       if (v == "mip0" || v == "0" || v == "off") {
-        dst = LuisaTextureMipMode::mip0;
+        dst = TextureMipMode::mip0;
       } else if (v == "isotropic" || v == "trilinear" || v == "mip" ||
                  v == "1") {
-        dst = LuisaTextureMipMode::isotropic;
+        dst = TextureMipMode::isotropic;
       } else if (v == "anisotropic" || v == "aniso" || v == "2") {
-        dst = LuisaTextureMipMode::anisotropic;
+        dst = TextureMipMode::anisotropic;
       }
     }
   };
@@ -252,15 +252,15 @@ void apply_vt_and_mip_env(LuisaEngineConfig &config) noexcept {
       raw != nullptr && *raw != '\0') {
     const std::string_view v{raw};
     if (v == "off" || v == "0" || v == "false" || v == "none") {
-      vt.dstorage_mode = LuisaVirtualTextureDStorageMode::off;
+      vt.dstorage_mode = VirtualTextureDStorageMode::off;
     } else if (v == "staging" || v == "stage" || v == "1") {
-      vt.dstorage_mode = LuisaVirtualTextureDStorageMode::staging;
+      vt.dstorage_mode = VirtualTextureDStorageMode::staging;
     } else if (v == "direct_atlas" || v == "direct-atlas" || v == "direct" ||
                v == "2") {
-      vt.dstorage_mode = LuisaVirtualTextureDStorageMode::direct_atlas;
+      vt.dstorage_mode = VirtualTextureDStorageMode::direct_atlas;
     } else if (v == "auto" || v == "auto_select" || v == "auto-select" ||
                v == "3") {
-      vt.dstorage_mode = LuisaVirtualTextureDStorageMode::auto_select;
+      vt.dstorage_mode = VirtualTextureDStorageMode::auto_select;
     }
   }
   if (const auto v = parse_env_bool("PSYCLES_VT_DSTORAGE_BYPASS_OS_CACHE")) {
@@ -274,12 +274,12 @@ void apply_tuning_env(RenderTuningConfig &t) noexcept {
     const std::string_view v{raw};
     if (v == "bytecode" || v == "vm" || v == "bytecode_vm" ||
         v == "bytecode-vm") {
-      t.svm_backend = LuisaSvmBackendMode::bytecode_vm;
+      t.svm_backend = SvmBackendMode::bytecode_vm;
     } else if (v == "jit" || v == "direct" || v == "direct_jit" ||
                v == "direct-jit") {
-      t.svm_backend = LuisaSvmBackendMode::direct_jit;
+      t.svm_backend = SvmBackendMode::direct_jit;
     } else if (v == "auto" || v == "auto_select") {
-      t.svm_backend = LuisaSvmBackendMode::auto_select;
+      t.svm_backend = SvmBackendMode::auto_select;
     }
   }
   if (const char *raw = std::getenv("PSYCLES_SVM_STRUCTURAL_DEDUP");
@@ -327,15 +327,13 @@ void apply_tuning_env(RenderTuningConfig &t) noexcept {
       raw != nullptr && *raw != '\0') {
     const std::string_view v{raw};
     if (v == "single" || v == "1" || v == "0" || v == "off" || v == "none") {
-      t.surface_bucket_mode = LuisaSurfaceBucketMode::single_bucket;
-    } else if (v == "large" || v == "large_only") {
-      t.surface_bucket_mode = LuisaSurfaceBucketMode::large_only;
+      t.surface_bucket_mode = SurfaceBucketMode::single_bucket;
+    } else if (v == "large" || v == "large_only" || v == "multi" || v == "2") {
+      t.surface_bucket_mode = SurfaceBucketMode::large_only;
     } else if (v == "split" || v == "split_closures" || v == "aggressive") {
-      t.surface_bucket_mode = LuisaSurfaceBucketMode::split_closures;
-    } else if (v == "multi" || v == "2") {
-      t.surface_bucket_mode = LuisaSurfaceBucketMode::multi_bucket;
+      t.surface_bucket_mode = SurfaceBucketMode::split_closures;
     } else if (v == "auto") {
-      t.surface_bucket_mode = LuisaSurfaceBucketMode::auto_select;
+      t.surface_bucket_mode = SurfaceBucketMode::auto_select;
     }
   }
   if (const auto n = parse_env_uint<std::uint32_t>(
@@ -353,19 +351,19 @@ void apply_tuning_env(RenderTuningConfig &t) noexcept {
   }
   if (const auto v =
           parse_env_uint<std::uint32_t>("PSYCLES_SHADE_SURFACE_BLOCK_SIZE")) {
-    if (valid_luisa_execution_block_size(*v)) {
+    if (valid_execution_block_size(*v)) {
       t.shade_surface_block_size = *v;
     }
   }
   if (const auto v = parse_env_uint<std::uint32_t>(
           "PSYCLES_SHADE_SURFACE_BUCKET0_BLOCK_SIZE")) {
-    if (valid_luisa_execution_block_size(*v)) {
+    if (valid_execution_block_size(*v)) {
       t.shade_surface_bucket0_block_size = *v;
     }
   }
   if (const auto v = parse_env_uint<std::uint32_t>(
           "PSYCLES_WAVEFRONT_EXECUTION_BLOCK_SIZE")) {
-    if (valid_luisa_execution_block_size(*v)) {
+    if (valid_execution_block_size(*v)) {
       t.wavefront_execution_block_size_override = *v;
     }
   }
@@ -476,13 +474,13 @@ void apply_tuning_env(RenderTuningConfig &t) noexcept {
       raw != nullptr && *raw != '\0') {
     const std::string_view v{raw};
     if (v == "ext" || v == "tex_compress_ext") {
-      t.vt_gpu_bc_mode = LuisaVtGpuBcMode::force_ext;
+      t.vt_gpu_bc_mode = VtGpuBcMode::force_ext;
     } else if (v == "dsl") {
-      t.vt_gpu_bc_mode = LuisaVtGpuBcMode::force_dsl;
+      t.vt_gpu_bc_mode = VtGpuBcMode::force_dsl;
     } else if (v == "off" || v == "0" || v == "false") {
-      t.vt_gpu_bc_mode = LuisaVtGpuBcMode::off;
+      t.vt_gpu_bc_mode = VtGpuBcMode::off;
     } else if (v == "auto") {
-      t.vt_gpu_bc_mode = LuisaVtGpuBcMode::auto_select;
+      t.vt_gpu_bc_mode = VtGpuBcMode::auto_select;
     }
   }
   if (const char *raw = std::getenv("PSYCLES_VT_PROFILE_JSON");
@@ -543,7 +541,7 @@ void apply_tuning_env(RenderTuningConfig &t) noexcept {
   }
 }
 
-void apply_ooc_accel_env(LuisaEngineConfig &config) noexcept {
+void apply_ooc_accel_env(EngineConfig &config) noexcept {
   auto &ooc = config.ooc_accel_cache;
   if (const auto v = parse_env_bool("PSYCLES_OOC_ACCEL")) {
     ooc.enabled = *v;
@@ -563,11 +561,11 @@ void apply_ooc_accel_env(LuisaEngineConfig &config) noexcept {
       raw != nullptr && *raw != '\0') {
     const std::string_view mode{raw};
     if (mode == "auto") {
-      ooc.storage_mode = LuisaOocAccelStorageMode::auto_select;
+      ooc.storage_mode = OocAccelStorageMode::auto_select;
     } else if (mode == "disk") {
-      ooc.storage_mode = LuisaOocAccelStorageMode::disk;
+      ooc.storage_mode = OocAccelStorageMode::disk;
     } else if (mode == "memory") {
-      ooc.storage_mode = LuisaOocAccelStorageMode::memory;
+      ooc.storage_mode = OocAccelStorageMode::memory;
     }
   }
   if (const char *raw = std::getenv("PSYCLES_OOC_ACCEL_DIR");
@@ -634,7 +632,7 @@ void apply_ooc_accel_env(LuisaEngineConfig &config) noexcept {
 
 } // namespace
 
-void apply_psycles_env_overrides(LuisaEngineConfig &config) noexcept {
+void apply_psycles_env_overrides(EngineConfig &config) noexcept {
   apply_vt_and_mip_env(config);
   apply_ooc_accel_env(config);
   apply_tuning_env(config.tuning);

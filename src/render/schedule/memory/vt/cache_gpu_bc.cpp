@@ -423,13 +423,13 @@ void stage_block_rgba_dsl(
 VtGpuBcCompressor::VtGpuBcCompressor(Device &device) noexcept
     : _device{device},
       _mode{VtGpuBcMode::auto_select},
-      _quality{VtGpuBcQuality::balanced} {
+      _quality{VirtualTextureCompressionQuality::balanced} {
   init_backend();
 }
 
 VtGpuBcCompressor::VtGpuBcCompressor(
     Device &device,
-    VtGpuBcQuality quality_override) noexcept
+    VirtualTextureCompressionQuality quality_override) noexcept
     : _device{device},
       _mode{VtGpuBcMode::auto_select},
       _quality{quality_override} {
@@ -439,7 +439,7 @@ VtGpuBcCompressor::VtGpuBcCompressor(
 VtGpuBcCompressor::VtGpuBcCompressor(
     Device &device,
     VtGpuBcMode mode_override,
-    VtGpuBcQuality quality_override) noexcept
+    VirtualTextureCompressionQuality quality_override) noexcept
     : _device{device}, _mode{mode_override}, _quality{quality_override} {
   init_backend();
 }

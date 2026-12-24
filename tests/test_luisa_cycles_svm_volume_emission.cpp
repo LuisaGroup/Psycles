@@ -45,7 +45,7 @@ void run(Device &device, bool have_object_table) {
   auto word_buffer = device.create_buffer<unsigned>(words.size());
   auto output = device.create_buffer<luisa::float4>(volume_emission_case_count);
   auto metadata = device.create_buffer<luisa::uint4>(volume_emission_case_count);
-  auto scene = std::make_shared<detail::LuisaSceneData>();
+  auto scene = std::make_shared<detail::SceneData>();
   scene->device = Device{device.impl_shared()};
   scene->shader_runtime = std::make_unique<detail::ShaderRuntime>();
   scene->shader_runtime->geometry = std::make_unique<detail::CyclesSvmGeometryRuntime>();

@@ -36,7 +36,7 @@ struct NishitaEnvironmentRuntime {
     float angular_radius{};
 };
 
-struct LuisaSceneData {
+struct SceneData {
     luisa::compute::Device device;
     RenderTuningConfig tuning{};
     // Resolved once at scene compile; every host/JIT branch reads this object.
@@ -101,7 +101,7 @@ struct LuisaSceneData {
     std::uint32_t curve_models{};
     std::vector<Image<float>> images;
     BindlessArray texture_heap;
-    LuisaTextureMipMode direct_texture_mip_mode{LuisaTextureMipMode::mip0};
+    TextureMipMode direct_texture_mip_mode{TextureMipMode::mip0};
     std::uint32_t ptex_max_anisotropy{8u};
     bool ptex_legacy_compact_derivatives{false};
     Buffer<luisa::uint4> direct_image_mip_descs;

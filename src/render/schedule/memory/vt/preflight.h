@@ -10,7 +10,7 @@
 
 namespace psycles::render::detail {
 
-struct LuisaSceneData;
+struct SceneData;
 struct RenderKernelParameters;
 struct SessionKernelSignature;
 struct VtPreflightShaderCache;
@@ -42,7 +42,7 @@ public:
 
 private:
   friend PreflightOverlapHandle start_vt_preflight(
-      const std::shared_ptr<LuisaSceneData> &scene,
+      const std::shared_ptr<SceneData> &scene,
       const SessionKernelSignature &signature,
       const luisa::compute::Buffer<float> &filter_table,
       const RenderKernelParameters &parameters,
@@ -52,7 +52,7 @@ private:
 };
 
 [[nodiscard]] PreflightOverlapHandle start_vt_preflight(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const SessionKernelSignature &signature,
     const luisa::compute::Buffer<float> &filter_table,
     const RenderKernelParameters &parameters,

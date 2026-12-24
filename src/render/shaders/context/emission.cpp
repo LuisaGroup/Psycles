@@ -17,7 +17,7 @@
 namespace psycles::render::detail {
 namespace abi = compiler::svm;
 
-Bool cycles_svm_constant_emission(const LuisaSceneData &scene, UInt shader,
+Bool cycles_svm_constant_emission(const SceneData &scene, UInt shader,
                                   Float3 &emission) noexcept {
   const auto record = (*scene.shader_runtime->kernel_shader_buffer)->read(
       shader & shaders::shader_mask);
@@ -44,7 +44,7 @@ struct SpectralLamp {
 
 template<typename Output>
 void evaluate_lamp_graph(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     const UInt &shader, const UInt &object, const UInt &primitive,
     const Float3 &position, const Float3 &normal, const Float3 &incoming, const Float2 &uv,
@@ -149,7 +149,7 @@ void evaluate_lamp_graph(
 } // namespace
 
 Float3 evaluate_cycles_svm_lamp_emission(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     UInt shader, UInt object, UInt primitive,
     Float3 position, Float3 normal, Float3 incoming, Float2 uv,
@@ -166,7 +166,7 @@ Float3 evaluate_cycles_svm_lamp_emission(
 }
 
 SampledSpectrum evaluate_cycles_svm_lamp_emission_spectral(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     UInt shader, UInt object, UInt primitive,
     Float3 position, Float3 normal, Float3 incoming, Float2 uv,

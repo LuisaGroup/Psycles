@@ -43,7 +43,7 @@ namespace psycles::render::detail {
 namespace {
 
 [[nodiscard]] std::uint32_t material_shader_index(
-    const LuisaSceneData &scene, scene::MaterialId material) {
+    const SceneData &scene, scene::MaterialId material) {
   if (!scene.shader_runtime || !scene.shader_runtime->compilation.table.valid) {
     throw std::invalid_argument{"native material metadata has no compiled "
                                 "Cycles shader table"};
@@ -311,14 +311,14 @@ void CyclesSvmObjectRuntime::update_objects(Stream &stream) noexcept {
 }
 
 const compiler::svm::ShaderCompileMetadata &
-cycles_svm_material_metadata(const LuisaSceneData &scene,
+cycles_svm_material_metadata(const SceneData &scene,
                              scene::MaterialId material) {
   const auto index = material_shader_index(scene, material);
   return scene.shader_runtime->compilation.shader_metadata.at(index);
 }
 
 MaterialBinding make_cycles_svm_material_binding(
-    const LuisaSceneData &scene, scene::MaterialId material,
+    const SceneData &scene, scene::MaterialId material,
     std::uint32_t surface_tag, std::uint32_t parameter_block,
     std::uint32_t material_identity) {
   namespace svm = compiler::svm;
@@ -355,7 +355,7 @@ MaterialBinding make_cycles_svm_material_binding(
 }
 
 std::unique_ptr<ShaderRuntime>
-build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
+build_cycles_svm_runtime(const std::shared_ptr<SceneData> &scene,
                          const scene::SceneSnapshot &snapshot,
                          std::string &diagnostic,
                          bool enable_texture_derivatives) {
@@ -634,7 +634,7 @@ void upload_cycles_svm_runtime(Stream &stream,
 }
 
 bool finalize_cycles_svm_scene_runtime(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const scene::SceneSnapshot &snapshot,
     std::span<const CyclesInstanceIntersectionPlan> intersection_plans,
     std::span<const GeometryUpload> mesh_uploads,

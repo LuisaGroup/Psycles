@@ -162,7 +162,7 @@ void build_background_cdf_block_256(
 }// namespace
 
 Float3 constant_environment_emission(
-    const LuisaSceneData &scene, Float3 background) noexcept {
+    const SceneData &scene, Float3 background) noexcept {
     Float3 emission = make_float3(0.0f);
     if (scene.cycles_background_shader_id != ~0u) {
         const auto constant = cycles_svm_constant_emission(
@@ -173,7 +173,7 @@ Float3 constant_environment_emission(
 }
 
 SampledSpectrum constant_environment_emission_spectral(
-    const LuisaSceneData &scene, Float3 background,
+    const SceneData &scene, Float3 background,
     const SpectrumInstance &spectrum,
     const SampledWavelengths &swl) noexcept {
     return spectrum.decode_illuminant_eval(
@@ -181,7 +181,7 @@ SampledSpectrum constant_environment_emission_spectral(
 }
 
 Float3 evaluate_environment_emission(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
     const shaders::PathState &state, UInt lcg_state,
@@ -246,7 +246,7 @@ Float3 evaluate_environment_emission(
 }
 
 SampledSpectrum evaluate_environment_emission_spectral(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
     const shaders::PathState &state, UInt lcg_state,
@@ -269,7 +269,7 @@ SampledSpectrum evaluate_environment_emission_spectral(
 }
 
 Float3 evaluate_background_importance(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<RenderKernelParameters> &parameters, Float u, Float v) noexcept {
     // One bake ray per original point-sampled texel. In particular, a
     // sub-degree solar disc must not disappear between lat-long samples.
@@ -292,7 +292,7 @@ Float3 evaluate_background_importance(
 namespace {
 
 [[nodiscard]] auto make_background_importance_kernel(
-    const std::shared_ptr<LuisaSceneData> &data,
+    const std::shared_ptr<SceneData> &data,
     std::uint32_t width, std::uint32_t height) noexcept {
     Kernel2D kernel =
         [data, width, height](
@@ -363,7 +363,7 @@ namespace {
 }// namespace
 
 void configure_background_sampling(
-    LuisaSceneData &data,
+    SceneData &data,
     const SceneSnapshot &snapshot,
     bool include_environment) noexcept {
     data.background_equal_area_frame.reset();
@@ -469,7 +469,7 @@ void configure_background_sampling(
 
 std::shared_ptr<const BackgroundSamplingDistribution>
 build_background_sampling_distribution(
-    const std::shared_ptr<LuisaSceneData> &data,
+    const std::shared_ptr<SceneData> &data,
     Stream &stream, const RenderKernelParameters &parameters) {
     const auto env_image_ids = data->virtual_texture_cache
         ? world_surface_image_ids(*data) : std::set<scene::ImageId>{};

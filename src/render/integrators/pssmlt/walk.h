@@ -109,7 +109,7 @@ struct Walk {
   }
 
   template<typename Emit, typename Shadow>
-  void shade(const std::shared_ptr<LuisaSceneData> &scene, CameraProjection proj,
+  void shade(const std::shared_ptr<SceneData> &scene, CameraProjection proj,
              const BidirLightMeta &light_meta, const Var<RenderKernelParameters> &params,
              UInt depth, UInt max_depth, Bool is_replay, Bool write_pss,
              const Var<WfTraceHitGpu> &hit, Emit &&emit, Shadow &&emit_shadow) const noexcept {

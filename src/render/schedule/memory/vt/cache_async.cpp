@@ -1237,7 +1237,7 @@ void VirtualTextureCache::Impl::publish_prepared_batch(
       atlas_bytes += c.dstorage_direct_bytes;
       emit_mixed_dstorage_cpu_staging_copy(cmd, c);
     }
-    if (_copy_queue_mode == LuisaVirtualTextureCopyQueueMode::direct) {
+    if (_copy_queue_mode == VirtualTextureCopyQueueMode::direct) {
       std::vector<PackedChunkMeta> direct_chunks;
       for (const auto &c : batch.chunks) {
         if (c.used_device_staging) {

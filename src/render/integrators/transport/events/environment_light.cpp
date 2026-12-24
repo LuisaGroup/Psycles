@@ -19,7 +19,7 @@ class PathEnvironmentLightComponent final
     lights::background::BackgroundSample
     _sample_direction(
         const std::shared_ptr<
-            LuisaSceneData> &scene,
+            SceneData> &scene,
         const BackgroundSamplingDistribution &distribution,
         Float3 reference,
         Float2 random,
@@ -154,7 +154,7 @@ class PathEnvironmentLightComponent final
     [[nodiscard]] static Float
     _direction_pdf(
         const std::shared_ptr<
-            LuisaSceneData> &scene,
+            SceneData> &scene,
         const BackgroundSamplingDistribution &distribution,
         Float3 reference,
         Float3 direction,
@@ -220,7 +220,7 @@ class PathEnvironmentLightComponent final
     EnvironmentLightProposal
     from_position(
         const std::shared_ptr<
-            LuisaSceneData> &scene,
+            SceneData> &scene,
         const BackgroundSamplingDistribution &distribution,
         Float3 reference,
         Float2 random,
@@ -300,7 +300,7 @@ class PathEnvironmentLightComponent final
 
     Float from_direction(
         const std::shared_ptr<
-            LuisaSceneData> &scene,
+            SceneData> &scene,
         const BackgroundSamplingDistribution &distribution,
         Float3 reference,
         Float3 direction,

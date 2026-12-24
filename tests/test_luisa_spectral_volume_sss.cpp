@@ -181,12 +181,12 @@ struct ImageStats {
 
 [[nodiscard]] bool render_mean_rgb(Device &device, const c::SceneSnapshot &scene,
                                    const c::RenderSettings &settings,
-                                   b::LuisaPathScheduler scheduler,
+                                   b::PathScheduler scheduler,
                                    bool nee_enabled, std::uint32_t spp,
                                    ImageStats &out_stats,
                                    std::string_view label,
                                    std::string_view backend) {
-  b::LuisaPathTracerBackend renderer{
+  b::Engine renderer{
       Device{device.impl_shared()},
       {.next_event_estimation = nee_enabled,
        .scheduler = scheduler,
@@ -529,11 +529,11 @@ struct ImageStats {
     const auto settings = make_render_settings(
         16u, 16u, true, 8u, 8u, c::DirectLightSampling::forward_path_tracing);
     ImageStats mega_stats{}, wf_stats{};
-    if (!render_mean_rgb(device, scene, settings, b::LuisaPathScheduler::megakernel,
+    if (!render_mean_rgb(device, scene, settings, b::PathScheduler::megakernel,
                          false, 64u, mega_stats, "HomogeneousBeerLambertMega",
                          backend) ||
         !render_mean_rgb(device, scene, settings,
-                         b::LuisaPathScheduler::wavefront_staged, false, 64u,
+                         b::PathScheduler::wavefront_staged, false, 64u,
                          wf_stats, "HomogeneousBeerLambertWF", backend)) {
       return false;
     }
@@ -614,11 +614,11 @@ struct ImageStats {
         16u, 16u, true, 64u, 64u,
         c::DirectLightSampling::multiple_importance_sampling);
     ImageStats mega_stats{}, wf_stats{};
-    if (!render_mean_rgb(device, scene, settings, b::LuisaPathScheduler::megakernel,
+    if (!render_mean_rgb(device, scene, settings, b::PathScheduler::megakernel,
                          true, 64u, mega_stats, "HomogeneousFurnaceMega",
                          backend) ||
         !render_mean_rgb(device, scene, settings,
-                         b::LuisaPathScheduler::wavefront_staged, true, 64u,
+                         b::PathScheduler::wavefront_staged, true, 64u,
                          wf_stats, "HomogeneousFurnaceWF", backend)) {
       return false;
     }
@@ -683,11 +683,11 @@ struct ImageStats {
     const auto settings = make_render_settings(
         16u, 16u, true, 4u, 4u, c::DirectLightSampling::forward_path_tracing);
     ImageStats mega_stats{}, wf_stats{};
-    if (!render_mean_rgb(device, scene, settings, b::LuisaPathScheduler::megakernel,
+    if (!render_mean_rgb(device, scene, settings, b::PathScheduler::megakernel,
                          false, 64u, mega_stats, "HomogeneousBlackbodyMega",
                          backend) ||
         !render_mean_rgb(device, scene, settings,
-                         b::LuisaPathScheduler::wavefront_staged, false, 64u,
+                         b::PathScheduler::wavefront_staged, false, 64u,
                          wf_stats, "HomogeneousBlackbodyWF", backend)) {
       return false;
     }
@@ -861,13 +861,13 @@ struct ImageStats {
 
     ImageStats mega_mis{}, wf_mis{}, wf_pt{};
     if (!render_mean_rgb(device, scene, mis_settings,
-                         b::LuisaPathScheduler::megakernel, true, 128u,
+                         b::PathScheduler::megakernel, true, 128u,
                          mega_mis, "HetVolMIS_Mega", backend) ||
         !render_mean_rgb(device, scene, mis_settings,
-                         b::LuisaPathScheduler::wavefront_staged, true, 128u,
+                         b::PathScheduler::wavefront_staged, true, 128u,
                          wf_mis, "HetVolMIS_WF", backend) ||
         !render_mean_rgb(device, scene, pt_settings,
-                         b::LuisaPathScheduler::wavefront_staged, false, 512u,
+                         b::PathScheduler::wavefront_staged, false, 512u,
                          wf_pt, "HetVolPT_WF", backend)) {
       return false;
     }
@@ -961,10 +961,10 @@ struct ImageStats {
         c::DirectLightSampling::multiple_importance_sampling);
     ImageStats het_stats{}, hom_stats{};
     if (!render_mean_rgb(device, het_const, settings,
-                         b::LuisaPathScheduler::wavefront_staged, true, 128u,
+                         b::PathScheduler::wavefront_staged, true, 128u,
                          het_stats, "HetConstVol", backend) ||
         !render_mean_rgb(device, hom_ref, settings,
-                         b::LuisaPathScheduler::wavefront_staged, true, 128u,
+                         b::PathScheduler::wavefront_staged, true, 128u,
                          hom_stats, "HomRefVol", backend)) {
       return false;
     }
@@ -1040,10 +1040,10 @@ struct ImageStats {
         16u, 16u, true, 32u, 4u,
         c::DirectLightSampling::multiple_importance_sampling);
     ImageStats mega_stats{}, wf_stats{};
-    if (!render_mean_rgb(device, scene, settings, b::LuisaPathScheduler::megakernel,
+    if (!render_mean_rgb(device, scene, settings, b::PathScheduler::megakernel,
                          true, 64u, mega_stats, "SSSWhiteFurnaceMega", backend) ||
         !render_mean_rgb(device, scene, settings,
-                         b::LuisaPathScheduler::wavefront_staged, true, 64u,
+                         b::PathScheduler::wavefront_staged, true, 64u,
                          wf_stats, "SSSWhiteFurnaceWF", backend)) {
       return false;
     }
@@ -1105,11 +1105,11 @@ struct ImageStats {
         16u, 16u, true, 16u, 4u,
         c::DirectLightSampling::multiple_importance_sampling);
     ImageStats mega_stats{}, wf_stats{};
-    if (!render_mean_rgb(device, scene, settings, b::LuisaPathScheduler::megakernel,
+    if (!render_mean_rgb(device, scene, settings, b::PathScheduler::megakernel,
                          true, 128u, mega_stats, "SSSBacklitSlabMega",
                          backend) ||
         !render_mean_rgb(device, scene, settings,
-                         b::LuisaPathScheduler::wavefront_staged, true, 128u,
+                         b::PathScheduler::wavefront_staged, true, 128u,
                          wf_stats, "SSSBacklitSlabWF", backend)) {
       return false;
     }

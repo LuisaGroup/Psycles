@@ -122,7 +122,7 @@ inline void restir_xor_pair_pixel(
 }
 
 [[nodiscard]] inline Bool restir_traverse_any_visible(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const Var<luisa::compute::Ray> &ray,
     UInt skip_inst0,
     UInt skip_prim0,

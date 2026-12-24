@@ -29,7 +29,7 @@ struct TileGuidingTestAccess {
     };
 
     static Snapshot read(scene::RenderSession &base) {
-        auto &session = static_cast<LuisaRenderSession &>(base);
+        auto &session = static_cast<DeviceSession &>(base);
         Snapshot result;
         result.raw.resize(session._volume_guiding_raw.size());
         result.denoised.resize(session._volume_guiding_denoised.size());
@@ -64,7 +64,7 @@ template<std::size_t N>
 [[nodiscard]] bool
 render_direct_fixture(
     psycles::render::
-        LuisaPathTracerBackend &renderer,
+        Engine &renderer,
     SceneSnapshot scene,
     const RenderSettings &settings,
     std::string_view backend,
@@ -108,7 +108,7 @@ render_direct_fixture(
     const auto *volume =
         sink.find(PassKind::volume_direct);
     if (expect_cold_shadow_caches) {
-        const auto *native = dynamic_cast<const psycles::render::detail::LuisaCompiledScene *>(
+        const auto *native = dynamic_cast<const psycles::render::detail::DeviceScene *>(
             compilation.scene.get());
         if (!native || !native->data()->ooc_accel_cache || !native->data()->virtual_texture_cache) {
             std::cerr << label << " missing OOC or VT cache\n";
@@ -315,12 +315,12 @@ struct TileComparisonError {
     graph.set_root(ShaderDomain::volume, OutputRef{.node = emit, .socket = "Volume"});
     material.shader = std::move(graph);
 
-    b::LuisaPathTracerOptions options{
+    b::EngineConfig options{
         .next_event_estimation = true,
-        .scheduler = b::LuisaPathScheduler::wavefront_staged,
+        .scheduler = b::PathScheduler::wavefront_staged,
         .wavefront_frame_capacity = 64u};
     options.virtual_texture_cache.enabled = false;
-    b::LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()}, options};
+    b::Engine renderer{luisa::compute::Device{device.impl_shared()}, options};
     const auto compilation = renderer.compile_scene(scene);
     if (!compilation.ok()) {
         for (const auto &diagnostic : compilation.diagnostics) std::cerr << diagnostic.message << '\n';
@@ -373,8 +373,8 @@ struct TileComparisonError {
         if (!ok) throw std::runtime_error(why);
     };
     try {
-        LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()},
-            {.next_event_estimation = true, .scheduler = LuisaPathScheduler::wavefront_staged,
+        Engine renderer{luisa::compute::Device{device.impl_shared()},
+            {.next_event_estimation = true, .scheduler = PathScheduler::wavefront_staged,
              .wavefront_frame_capacity = 128u}};
         const auto scene = make_tile_guiding_scene(true);
         const auto original = scene.cameras.at(*scene.active_camera);
@@ -452,8 +452,8 @@ struct TileComparisonError {
         if (!ok) throw std::runtime_error(why);
     };
     try {
-        LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()},
-            {.next_event_estimation = true, .scheduler = LuisaPathScheduler::wavefront_staged,
+        Engine renderer{luisa::compute::Device{device.impl_shared()},
+            {.next_event_estimation = true, .scheduler = PathScheduler::wavefront_staged,
              .wavefront_frame_capacity = 128u}};
         auto compiled = renderer.compile_scene(make_tile_guiding_scene(volume));
         if (!compiled.ok() || !compiled.scene) {
@@ -688,7 +688,7 @@ int main(int argc, char **argv) {
     if (argc > 2 && std::string_view{argv[2]} == "tile_order") {
         return test_tile_guiding(device, argc > 3 ? argv[3] : "", argc > 4 ? argv[4] : "") ? EXIT_SUCCESS : EXIT_FAILURE;
     }
-    psycles::render::LuisaPathTracerBackend
+    psycles::render::Engine
         renderer{
             luisa::compute::Device{device.impl_shared()},
             {.next_event_estimation = true}};
@@ -746,7 +746,7 @@ int main(int argc, char **argv) {
     const auto *heterogeneous_scene =
         dynamic_cast<
             const psycles::render::detail::
-                LuisaCompiledScene *>(
+                DeviceScene *>(
             heterogeneous_compilation
                 .scene.get());
     if (heterogeneous_scene == nullptr ||
@@ -777,7 +777,7 @@ int main(int argc, char **argv) {
     const auto *compiled_scene =
         dynamic_cast<
             const psycles::render::detail::
-                LuisaCompiledScene *>(
+                DeviceScene *>(
             compilation.scene.get());
     if (compiled_scene == nullptr || !compiled_scene->data()->volume_majorant_plan ||
         compiled_scene->data()->volume_majorant_plan->roots.size() != 1u ||
@@ -1167,11 +1167,11 @@ int main(int argc, char **argv) {
         const auto layered = make_layered_volume_shadow_scene();
         auto attenuated = cycles_direct;
         for (auto &value : attenuated) value *= 0.5f;
-        b::LuisaPathTracerOptions options{
+        b::EngineConfig options{
             .next_event_estimation = true,
-            .scheduler = b::LuisaPathScheduler::wavefront_staged,
+            .scheduler = b::PathScheduler::wavefront_staged,
             .wavefront_frame_capacity = 64u};
-        b::LuisaPathTracerBackend resident{luisa::compute::Device{device.impl_shared()}, options};
+        b::Engine resident{luisa::compute::Device{device.impl_shared()}, options};
         psycles::io::MemoryOutputSink plain_sink, resident_sink;
         const bool plain_passed = render_direct_fixture(
             resident, make_direct_scene(), direct_settings, backend, "plain staged volume", cycles_direct, plain_sink);
@@ -1185,8 +1185,8 @@ int main(int argc, char **argv) {
         options.ooc_accel_cache.gpu_budget_bytes = 24ull * 1024ull;
         options.ooc_accel_cache.lru_pin_steps = 0u;
         options.ooc_accel_cache.pin_auxiliary_geometries = false;
-        options.ooc_accel_cache.storage_mode = b::LuisaOocAccelStorageMode::memory;
-        b::LuisaPathTracerBackend streamed{
+        options.ooc_accel_cache.storage_mode = b::OocAccelStorageMode::memory;
+        b::Engine streamed{
             luisa::compute::Device{device.impl_shared()}, options};
         psycles::io::MemoryOutputSink streamed_sink;
         // Exercise mixed suspension even when an independent eager oracle reports

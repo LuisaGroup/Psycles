@@ -128,7 +128,7 @@ void run_fixture(
     auto device =
         context.create_device(backend);
     auto stream = device.create_stream();
-    auto scene = std::make_shared<LuisaSceneData>();
+    auto scene = std::make_shared<SceneData>();
     scene->device = Device{device.impl_shared()};
     const std::array units{abi::ShaderTableCompileUnit{.shader_index = 23u, .shader = shader.program.get()}};
     std::vector<abi::KernelObject> objects(18u);

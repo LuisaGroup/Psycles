@@ -40,7 +40,7 @@ namespace psycles::render::detail::nrc {
 
 // Evaluate Next-Event Estimation (direct lighting with MIS) at a rough surface hit.
 [[nodiscard]] inline Float3 nrc_eval_nee(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &light_meta,
     const BidirSurfaceContext &surf_ctx,
     shaders::ShaderData &sd,

@@ -158,9 +158,9 @@ bool upload_scene_images(SceneUploadBuildState &state,
     const bool use_vt =
         options.virtual_texture_cache.enabled && !snapshot.images.empty();
     const bool build_direct_mips =
-        luisa_texture_mip_mode_uses_mipmaps(options.direct_texture_mip_mode) ||
+        texture_mip_mode_uses_mipmaps(options.direct_texture_mip_mode) ||
         (use_vt &&
-         luisa_texture_mip_mode_uses_mipmaps(
+         texture_mip_mode_uses_mipmaps(
              options.virtual_texture_cache.mip_mode));
     std::set<scene::ImageId> vt_force_direct_ids;
     if (use_vt && data->shader_runtime) {

@@ -362,14 +362,14 @@ struct ImageDiffMetrics {
 }
 
 [[nodiscard]] inline io::MemoryOutputSink render_test_scene(
-    Device &device, const SceneSnapshot &scene, LuisaPathScheduler scheduler,
-    const LuisaVirtualTextureCacheOptions &vt_options,
+    Device &device, const SceneSnapshot &scene, PathScheduler scheduler,
+    const VirtualTextureCacheOptions &vt_options,
     std::uint32_t width, std::uint32_t height, std::uint32_t spp,
     VirtualTextureCacheStats *out_stats = nullptr,
     bool *out_eager_fallback = nullptr,
     io::MemoryOutputSink *out_warm_sink = nullptr,
     VirtualTextureCacheStats *out_warm_stats = nullptr) {
-  LuisaPathTracerBackend renderer{
+  Engine renderer{
       Device{device.impl_shared()},
       {.next_event_estimation = true,
        .enable_fast_math = true,
@@ -400,8 +400,8 @@ struct ImageDiffMetrics {
           "render_samples failed");
 
   const auto *native =
-      dynamic_cast<const LuisaCompiledScene *>(compilation.scene.get());
-  require(native != nullptr, "missing LuisaCompiledScene");
+      dynamic_cast<const DeviceScene *>(compilation.scene.get());
+  require(native != nullptr, "missing DeviceScene");
   if (native->data()->virtual_texture_cache) {
     if (out_stats != nullptr) {
       *out_stats = native->data()->virtual_texture_cache->stats();

@@ -137,7 +137,7 @@ namespace abi = ::psycles::compiler::svm;
 class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
 
   private:
-    std::shared_ptr<LuisaSceneData> _scene;
+    std::shared_ptr<SceneData> _scene;
     SurfacePoint _point;
     PathCyclesSvmKernelGlobals _kernel_globals;
     std::unique_ptr<shaders::ClosurePool> _closures;
@@ -455,7 +455,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
     }
 
     CyclesSvmPopulatedSurface(
-        std::shared_ptr<LuisaSceneData> scene,
+        std::shared_ptr<SceneData> scene,
         const SurfacePopulationContext &context,
         const CyclesSvmSurfaceBucketSpecialization &bucket) noexcept
         : _scene{std::move(scene)},
@@ -940,12 +940,12 @@ class CyclesSvmSurfacePopulationComponent final
     : public SurfacePopulationComponent {
 
   private:
-    std::shared_ptr<LuisaSceneData> _scene;
+    std::shared_ptr<SceneData> _scene;
     CyclesSvmSurfaceBucketSpecialization _bucket;
 
   public:
     CyclesSvmSurfacePopulationComponent(
-        std::shared_ptr<LuisaSceneData> scene,
+        std::shared_ptr<SceneData> scene,
         CyclesSvmSurfaceBucketSpecialization bucket) noexcept
         : _scene{std::move(scene)}, _bucket{std::move(bucket)} {}
 
@@ -960,14 +960,14 @@ class CyclesSvmSurfacePopulationComponent final
 
 std::shared_ptr<const SurfacePopulationComponent>
 make_cycles_svm_surface_population_component(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     CyclesSvmSurfaceBucketSpecialization bucket) noexcept {
   return std::make_shared<CyclesSvmSurfacePopulationComponent>(
       scene, std::move(bucket));
 }
 
 SurfaceCallables make_surface_callables(
-    const std::shared_ptr<LuisaSceneData> &scene) noexcept {
+    const std::shared_ptr<SceneData> &scene) noexcept {
   return {make_cycles_svm_surface_population_component(scene)};
 }
 

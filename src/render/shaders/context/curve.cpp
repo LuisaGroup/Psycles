@@ -13,7 +13,7 @@ namespace psycles::render::detail {
 namespace abi = compiler::svm;
 
 void cycles_svm_curve_shader_setup(
-    const std::shared_ptr<LuisaSceneData> &scene,
+    const std::shared_ptr<SceneData> &scene,
     const shaders::KernelGlobals &kg, const shaders::TransformState &transforms,
     const Var<InstanceGpu> &instance, Expr<unsigned> segment_id,
     const Var<luisa::compute::Ray> &ray, shaders::ShaderData &sd) noexcept {

@@ -19,7 +19,7 @@ using namespace luisa::compute;
 // Always use the normal executor, including its scalar or coroutine sampler,
 // closure population, transport stages, direct-light tasks and film layout.
 class CachedPath final : public CustomIntegratorRunner, public RenderMemoryProvider {
-  std::shared_ptr<LuisaSceneData> _scene;
+  std::shared_ptr<SceneData> _scene;
   CameraProjection _projection;
   nrc::OnlineCache _cache;
   Buffer<luisa::uint> _prefix_counts;

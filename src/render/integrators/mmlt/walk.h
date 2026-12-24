@@ -140,7 +140,7 @@ struct Walk {
   }
 
   template<typename Emit>
-  void start_light(const std::shared_ptr<LuisaSceneData> &scene, const BidirLightMeta &light_meta,
+  void start_light(const std::shared_ptr<SceneData> &scene, const BidirLightMeta &light_meta,
                    const BufferUInt &chain_seeds, UInt max_verts, UInt mode, UInt boot_off,
                    UInt batch_seed, Emit &&emit) const noexcept {
     counts.write(lane, 0u);
@@ -235,7 +235,7 @@ struct Walk {
   }
 
   template<typename Emit>
-  void shade(bool is_cam, const std::shared_ptr<LuisaSceneData> &scene, CameraProjection proj,
+  void shade(bool is_cam, const std::shared_ptr<SceneData> &scene, CameraProjection proj,
              const BidirLightMeta &light_meta, const Var<RenderKernelParameters> &params,
              const Var<BidirCameraParams> &cam, UInt cur_idx, Bool is_replay, Bool write_pss,
              const Var<WfTraceHitGpu> &hit, Emit &&emit) const noexcept {

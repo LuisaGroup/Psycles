@@ -360,9 +360,9 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
       0.03f, 0.05f, 0.02f, 0.05f, 0.05f, 0.06f, 0.04f, 0.05f};
 
   for (const auto mode : {c::SpectralMode::hero4, c::SpectralMode::xyz3}) {
-    for (const auto scheduler : {b::LuisaPathScheduler::megakernel,
-                                 b::LuisaPathScheduler::wavefront_staged}) {
-      b::LuisaPathTracerBackend renderer{
+    for (const auto scheduler : {b::PathScheduler::megakernel,
+                                 b::PathScheduler::wavefront_staged}) {
+      b::Engine renderer{
           Device{device.impl_shared()},
           {.next_event_estimation = true,
            .scheduler = scheduler,
@@ -437,7 +437,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
             std::abs(bch - 1.0f) > tol) {
           std::cerr << "FAIL furnace [" << kNames[tile] << "][" << mode_name
                     << "] sched="
-                    << (scheduler == b::LuisaPathScheduler::megakernel
+                    << (scheduler == b::PathScheduler::megakernel
                             ? "megakernel"
                             : "wavefront_staged")
                     << " on " << backend << ": rgb=(" << r << ", " << g << ", "
@@ -446,7 +446,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
         }
         std::cout << "  [PASS] Furnace " << kNames[tile] << " (" << mode_name
                   << ", "
-                  << (scheduler == b::LuisaPathScheduler::megakernel
+                  << (scheduler == b::PathScheduler::megakernel
                           ? "megakernel"
                           : "wavefront_staged")
                   << "): rgb=(" << r << ", " << g << ", " << bch << ")"
@@ -539,9 +539,9 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
 
   std::array<std::array<float, 3u>, 2u> means{};
   std::size_t s_idx = 0u;
-  for (const auto scheduler : {b::LuisaPathScheduler::megakernel,
-                               b::LuisaPathScheduler::wavefront_staged}) {
-    b::LuisaPathTracerBackend renderer{
+  for (const auto scheduler : {b::PathScheduler::megakernel,
+                               b::PathScheduler::wavefront_staged}) {
+    b::Engine renderer{
         Device{device.impl_shared()},
         {.next_event_estimation = true,
          .scheduler = scheduler,
@@ -603,7 +603,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
       return false;
     }
     std::cout << "  [PASS] Blackbody NEE + transparent shadow ("
-              << (scheduler == b::LuisaPathScheduler::megakernel
+              << (scheduler == b::PathScheduler::megakernel
                       ? "megakernel"
                       : "wavefront_staged")
               << "): rgb=(" << m[0] << ", " << m[1] << ", " << m[2] << ")"
@@ -718,9 +718,9 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
   for (const auto mode :
        {c::SpectralMode::none, c::SpectralMode::hero4, c::SpectralMode::xyz3}) {
     const bool spectral = mode != c::SpectralMode::none;
-    for (const auto scheduler : {b::LuisaPathScheduler::megakernel,
-                                 b::LuisaPathScheduler::wavefront_staged}) {
-      b::LuisaPathTracerBackend renderer{
+    for (const auto scheduler : {b::PathScheduler::megakernel,
+                                 b::PathScheduler::wavefront_staged}) {
+      b::Engine renderer{
           Device{device.impl_shared()},
           {.next_event_estimation = true,
            .scheduler = scheduler,
@@ -785,7 +785,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
       }
       std::cout << "  [PASS] Non-constant point NEE (mode=" << mode_name
                 << ", "
-                << (scheduler == b::LuisaPathScheduler::megakernel
+                << (scheduler == b::PathScheduler::megakernel
                         ? "megakernel"
                         : "wavefront_staged")
                 << "): rgb=(" << m[0] << ", " << m[1] << ", " << m[2] << ")"

@@ -253,12 +253,12 @@ public:
 
 [[nodiscard]] bool render_scene(
     Device &device, const c::SceneSnapshot &scene,
-    b::LuisaPathScheduler scheduler, c::SpectralMode spectral_mode,
+    b::PathScheduler scheduler, c::SpectralMode spectral_mode,
     std::string_view caustics_solver, std::uint32_t width,
     std::uint32_t height, std::uint32_t spp, std::vector<float> &out_rgba,
     bool allow_pt_caustics = true, bool sms_unbiased = true,
     float filter_glossy = 0.0f, std::uint32_t max_bounces = 8u) {
-  b::LuisaPathTracerBackend renderer{
+  b::Engine renderer{
       Device{device.impl_shared()},
       {.next_event_estimation = true,
        .scheduler = scheduler,
@@ -634,8 +634,8 @@ struct Stats {
 
   constexpr std::uint32_t kSize = 16u;
   constexpr std::uint32_t kSpp = 96u;
-  for (const auto sched : {b::LuisaPathScheduler::megakernel,
-                           b::LuisaPathScheduler::wavefront_staged}) {
+  for (const auto sched : {b::PathScheduler::megakernel,
+                           b::PathScheduler::wavefront_staged}) {
     std::vector<float> rgba;
     if (!render_scene(device, scene, sched, c::SpectralMode::xyz3,
                       "", kSize, kSize, kSpp, rgba, true,
@@ -647,13 +647,13 @@ struct Stats {
         std::abs(st.mean[1u] - 1.0) > 0.02 ||
         std::abs(st.mean[2u] - 1.0) > 0.02) {
       std::cerr << "FAIL Test 3 white furnace xyz3 ("
-                << (sched == b::LuisaPathScheduler::megakernel ? "mk" : "wf")
+                << (sched == b::PathScheduler::megakernel ? "mk" : "wf")
                 << ") on " << backend << ": rgb=(" << st.mean[0u] << ", "
                 << st.mean[1u] << ", " << st.mean[2u] << ")\n";
       return false;
     }
     std::cout << "  [PASS] Test 3: xyz3 white furnace ("
-              << (sched == b::LuisaPathScheduler::megakernel ? "mk" : "wf")
+              << (sched == b::PathScheduler::megakernel ? "mk" : "wf")
               << ") rgb=(" << st.mean[0u] << ", " << st.mean[1u] << ", "
               << st.mean[2u] << ")\n";
   }
@@ -719,13 +719,13 @@ struct Stats {
   constexpr std::uint32_t kSize = 20u;
   constexpr std::uint32_t kSpp = 128u;
   std::vector<float> h_wf, x_mk, x_wf;
-  if (!render_scene(device, scene, b::LuisaPathScheduler::wavefront_staged,
+  if (!render_scene(device, scene, b::PathScheduler::wavefront_staged,
                     c::SpectralMode::hero4, "", kSize,
                     kSize, kSpp, h_wf) ||
-      !render_scene(device, scene, b::LuisaPathScheduler::megakernel,
+      !render_scene(device, scene, b::PathScheduler::megakernel,
                     c::SpectralMode::xyz3, "", kSize,
                     kSize, kSpp, x_mk) ||
-      !render_scene(device, scene, b::LuisaPathScheduler::wavefront_staged,
+      !render_scene(device, scene, b::PathScheduler::wavefront_staged,
                     c::SpectralMode::xyz3, "", kSize,
                     kSize, kSpp, x_wf)) {
     return false;
@@ -810,15 +810,15 @@ struct Stats {
   constexpr std::uint32_t kSpp = 96u;
   std::vector<float> nodisp, disp_x, disp_h;
   if (!render_scene(device, make_refl_scene(0.0f),
-                    b::LuisaPathScheduler::wavefront_staged,
+                    b::PathScheduler::wavefront_staged,
                     c::SpectralMode::xyz3, "", kSize,
                     kSize, kSpp, nodisp) ||
       !render_scene(device, make_refl_scene(15.0f),
-                    b::LuisaPathScheduler::wavefront_staged,
+                    b::PathScheduler::wavefront_staged,
                     c::SpectralMode::xyz3, "", kSize,
                     kSize, kSpp, disp_x) ||
       !render_scene(device, make_refl_scene(15.0f),
-                    b::LuisaPathScheduler::wavefront_staged,
+                    b::PathScheduler::wavefront_staged,
                     c::SpectralMode::hero4, "", kSize,
                     kSize, kSpp, disp_h)) {
     return false;
@@ -906,13 +906,13 @@ struct Stats {
   constexpr std::uint32_t kSize = 20u;
   constexpr std::uint32_t kSpp = 96u;
   std::vector<float> h_wf, x_mk, x_wf;
-  if (!render_scene(device, scene, b::LuisaPathScheduler::wavefront_staged,
+  if (!render_scene(device, scene, b::PathScheduler::wavefront_staged,
                     c::SpectralMode::hero4, "", kSize,
                     kSize, kSpp, h_wf, true, true, 0.0f, 12u) ||
-      !render_scene(device, scene, b::LuisaPathScheduler::megakernel,
+      !render_scene(device, scene, b::PathScheduler::megakernel,
                     c::SpectralMode::xyz3, "", kSize,
                     kSize, kSpp, x_mk, true, true, 0.0f, 12u) ||
-      !render_scene(device, scene, b::LuisaPathScheduler::wavefront_staged,
+      !render_scene(device, scene, b::PathScheduler::wavefront_staged,
                     c::SpectralMode::xyz3, "", kSize,
                     kSize, kSpp, x_wf, true, true, 0.0f, 12u)) {
     return false;
@@ -996,14 +996,14 @@ struct Stats {
   for (const std::string_view method : {"mnee", "sms"}) {
     std::vector<float> h_wf, x_mk, x_wf;
     if (!render_scene(device, non_disp_scene,
-                      b::LuisaPathScheduler::wavefront_staged,
+                      b::PathScheduler::wavefront_staged,
                       c::SpectralMode::hero4, method, kSize, kSize, kSpp, h_wf,
                       false) ||
-        !render_scene(device, non_disp_scene, b::LuisaPathScheduler::megakernel,
+        !render_scene(device, non_disp_scene, b::PathScheduler::megakernel,
                       c::SpectralMode::xyz3, method, kSize, kSize, kSpp, x_mk,
                       false) ||
         !render_scene(device, non_disp_scene,
-                      b::LuisaPathScheduler::wavefront_staged,
+                      b::PathScheduler::wavefront_staged,
                       c::SpectralMode::xyz3, method, kSize, kSize, kSpp, x_wf,
                       false)) {
       return false;
@@ -1029,11 +1029,11 @@ struct Stats {
   const auto disp_scene = make_caustic_scene(15.0f);
   for (const std::string_view method : {"mnee", "sms"}) {
     std::vector<float> x_mk, x_wf;
-    if (!render_scene(device, disp_scene, b::LuisaPathScheduler::megakernel,
+    if (!render_scene(device, disp_scene, b::PathScheduler::megakernel,
                       c::SpectralMode::xyz3, method, kSize, kSize, 64u, x_mk,
                       false) ||
         !render_scene(device, disp_scene,
-                      b::LuisaPathScheduler::wavefront_staged,
+                      b::PathScheduler::wavefront_staged,
                       c::SpectralMode::xyz3, method, kSize, kSize, 64u, x_wf,
                       false)) {
       return false;
@@ -1110,10 +1110,10 @@ struct Stats {
   nb_scene.active_camera = c::CameraId{1u};
 
   std::vector<float> nb_h, nb_x;
-  if (!render_scene(device, nb_scene, b::LuisaPathScheduler::wavefront_staged,
+  if (!render_scene(device, nb_scene, b::PathScheduler::wavefront_staged,
                     c::SpectralMode::hero4, "", 16u, 16u,
                     64u, nb_h) ||
-      !render_scene(device, nb_scene, b::LuisaPathScheduler::wavefront_staged,
+      !render_scene(device, nb_scene, b::PathScheduler::wavefront_staged,
                     c::SpectralMode::xyz3, "", 16u, 16u,
                     64u, nb_x)) {
     return false;

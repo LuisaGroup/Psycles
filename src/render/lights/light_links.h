@@ -8,18 +8,18 @@ namespace psycles::render::detail {
 // placement IDs used for self-intersection. Both columns and rows are indexed
 // by the canonical Cycles object ID, with a sentinel for primary rays.
 [[nodiscard]] inline UInt light_link_column(
-    const LuisaSceneData &scene, Expr<luisa::uint> emitter) noexcept {
+    const SceneData &scene, Expr<luisa::uint> emitter) noexcept {
     const auto count = scene.light_link_object_count;
     return (*scene.light_link_table)->read(count + 1u + min(emitter, count));
 }
 
 [[nodiscard]] inline Bool uses_linked_shadows(
-    const LuisaSceneData &scene, Expr<luisa::uint> emitter) noexcept {
+    const SceneData &scene, Expr<luisa::uint> emitter) noexcept {
     return (light_link_column(scene, emitter) & 0x80000000u) != 0u;
 }
 
 [[nodiscard]] inline Bool excludes_light_path(
-    const LuisaSceneData &scene, Expr<luisa::uint> emitter,
+    const SceneData &scene, Expr<luisa::uint> emitter,
     Expr<luisa::uint> object, bool shadow) noexcept {
     const auto col = light_link_column(scene, emitter) & 0x7fffffffu;
     const auto base = (*scene.light_link_table)->read(min(object, scene.light_link_object_count));
@@ -28,21 +28,21 @@ namespace psycles::render::detail {
 }
 
 [[nodiscard]] inline Bool excluded_shadow_instance(
-    const LuisaSceneData &scene, Expr<luisa::uint> emitter,
+    const SceneData &scene, Expr<luisa::uint> emitter,
     Expr<luisa::uint> instance) noexcept {
     const auto object = scene.traversal_instance_buffer->read(instance).cycles_object_index;
     return excludes_light_path(scene, emitter, object, true);
 }
 
 [[nodiscard]] inline Float2 light_contribution_weights(
-    const LuisaSceneData &scene, Expr<luisa::uint> emitter) noexcept {
+    const SceneData &scene, Expr<luisa::uint> emitter) noexcept {
     return (*scene.light_contributions)->read(min(emitter, scene.light_link_object_count));
 }
 
 // Match the lobe factors used at direct light sampling. Do not tint
 // primary or transmitted views of the emitter by the reflection control.
 [[nodiscard]] inline Float forward_light_contribution(
-    const LuisaSceneData &scene, Expr<luisa::uint> emitter,
+    const SceneData &scene, Expr<luisa::uint> emitter,
     Expr<luisa::uint> visibility, Expr<luisa::uint> flags) noexcept {
     namespace path = integrators::transport::state;
     const auto w = light_contribution_weights(scene, emitter);
