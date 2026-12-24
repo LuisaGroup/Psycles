@@ -301,7 +301,7 @@ struct UsdLoadProfile {
         dst.reserve(std::max(requested, capacity + growth));
     }
 
-    void report(Time end, std::uint64_t placements) {
+    void report(Time end, std::uint64_t placements, const UsdLoadStats &stats) {
         if (!active) { return; }
         intervals.emplace_back("database_apply", end);
         const auto us = [](Clock::duration d) {
@@ -336,6 +336,15 @@ struct UsdLoadProfile {
         json << ','; metric("build_curves", curve);
         json << ','; metric("volume", volume);
         json << ','; metric("pi_transforms", transforms);
+        json << "},\"shader_files\":{";
+        const auto files = [&](const char *name, const UsdShaderFileStats &s) {
+            json << '"' << name << "\":{\"files_read\":" << s.files_read
+                 << ",\"documents_parsed\":" << s.documents_parsed
+                 << ",\"documents_reused\":" << s.documents_reused << '}';
+        };
+        files("mdl", stats.mdl);
+        json << ',';
+        files("material_x", stats.material_x);
         json << "},\"network_hits\":" << network_hits
              << ",\"fast_materials\":" << (fast_materials ? "true" : "false")
              << ",\"material_batches\":" << material_batches

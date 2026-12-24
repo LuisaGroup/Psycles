@@ -170,7 +170,9 @@ A failed replacement keeps the previous archive available. Closing the
 session releases the archive. Compiled shaders, device residency and on-disk
 pipeline caches have separate lifetimes. Use the per-format `files_read`,
 `documents_parsed` and `documents_reused` counters in `UsdLoadStats`
-to diagnose import work. Exercise parallel reads with `psycles.usd_shader_assets`
+to diagnose import work. Set `PSYCLES_USD_LOAD_PROFILE=1` to see the same
+counts under `shader_files` in `PSYCLES_USD_LOAD_PROFILE_JSON`. A fresh CLI
+process starts a new import session. Exercise parallel reads with `psycles.usd_shader_assets`
 and real OpenUSD reloads with `psycles.luisa_frontend_usd_fallback`.
 
 ## Recording transport

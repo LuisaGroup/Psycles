@@ -117,12 +117,14 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         root_prim ? root_prim.GetPath().GetString() : std::string{};
     StageImport importer{*this, options, usd_path, stage_dir, stage, sample, purposes,
                          effective_enable_dof, out, profile, t_start, root_path_str};
-    out.ok = importer.setup() && importer.traverse() &&
-             importer.flush_prototypes() && importer.expand_instances() &&
-             importer.finish();
+    const bool imported = importer.setup() && importer.traverse() &&
+                          importer.flush_prototypes() && importer.expand_instances();
+    // All material workers have joined. Publish the same counters in the
+    // optional load profile and in the result returned to the session.
     const auto &assets = importer.shader_assets.current;
     out.stats.mdl = assets->mdl.stats();
     out.stats.material_x = assets->material_x.stats();
+    out.ok = imported && importer.finish();
     if (out.ok) _shader_archive = assets;
     return out;
 #endif
@@ -606,7 +608,7 @@ bool UsdSceneSession::StageImport::finish() {
     const auto t_end = std::chrono::steady_clock::now();
     out.stats.parse_ms =
         std::chrono::duration<double, std::milli>(t_end - t_start).count();
-    profile.report(t_end, global_pi_depth0_hash.count + global_pi_nested_hash.count);
+    profile.report(t_end, global_pi_depth0_hash.count + global_pi_nested_hash.count, out.stats);
 
     if (!apply_res.committed) {
         for (const auto &d : apply_res.diagnostics) {
