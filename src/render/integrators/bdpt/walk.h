@@ -1,6 +1,8 @@
 #pragma once
 
 #include "state.h"
+#include "sampling.h"
+#include "../../sensors/pixel_index.h"
 #include "../transport/bidir/core_dsl.h"
 
 namespace psycles::render::detail::bdpt {
@@ -9,7 +11,7 @@ using namespace bidir;
 
 // Per-logical-lane BDPT state. Only the emitter knows whether the next
 // intersection lives in an explicit queue or in the suspended lane's frame.
-// The lane stays stable across compaction, vertex writes and RNG draws.
+// The lane identifies storage across compaction. It never seeds the path.
 struct Walk {
   const std::shared_ptr<SceneData> &scene;
   CameraProjection proj;
@@ -29,7 +31,7 @@ struct Walk {
     const UInt sample_id = sample_first + (lane / p_cnt);
     const UInt px = pix % cam.window_w;
     const UInt py = pix / cam.window_w;
-    PcgRngDsl rng{dsl_mix_seed(params.seed ^ (pix * 0x9e3779b9u + 1u), sample_id + 1u), lane + 1u};
+    auto rng = camera_rng(params.seed, sensors::full_raster_pixel(cam, px, py), sample_id);
     const auto cam_ray = bidir_camera_generate_ray(cam, px, py, rng.next_float2());
     $if(!cam_ray.valid | (max_v == 0u)) {
       counts.write(lane, 0u);
@@ -249,7 +251,9 @@ struct Walk {
   void start_light(UInt p_off, UInt p_cnt, UInt sample_first, Emit &&emit) const noexcept {
     const UInt pix = p_off + (lane % p_cnt);
     const UInt sample_id = sample_first + (lane / p_cnt);
-    PcgRngDsl rng{dsl_mix_seed(params.seed ^ (pix * 0x85ebca6bu + 71u), sample_id + 101u), lane + 17u};
+    const UInt px = pix % cam.window_w;
+    const UInt py = pix / cam.window_w;
+    auto rng = light_rng(params.seed, sensors::full_raster_pixel(cam, px, py), sample_id);
     counts.write(lane, 0u);
     $if((max_v > 0u) & (light_meta.light_dist_count > 0u)) {
       const Float u_l = rng.next_float();

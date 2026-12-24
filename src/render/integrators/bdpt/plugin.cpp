@@ -5,6 +5,8 @@
 #include "../../schedule/queues/command_batch.h"
 #include "../transport/bidir/wavefront_connect.h"
 #include "program.h"
+#include "sampling.h"
+#include "../../sensors/pixel_index.h"
 #include "buffers.h"
 
 #include "../../schedule/builder.h"
@@ -441,6 +443,7 @@ private:
         $if(pix < pixel_count) {
           const UInt px = pix % cam.window_w;
           const UInt py = pix / cam.window_w;
+          const UInt raster = sensors::full_raster_pixel(cam, px, py);
           BidirSurfaceContext surf_ctx{scene, params, proj};
           Float3 cam_acc = make_float3(0.0f);
 
@@ -453,7 +456,7 @@ private:
 
             // 1. Camera subpath walk (stack-local)
             UInt cam_cnt = 0u;
-            PcgRngDsl rng{dsl_mix_seed(params.seed ^ (pix * 0x9e3779b9u + 1u), sample_id + 1u), pix + 1u};
+            auto rng = bdpt::camera_rng(params.seed, raster, sample_id);
             const auto cam_ray = bidir_camera_generate_ray(cam, px, py, rng.next_float2());
             $if(cam_ray.valid & (max_v > 0u)) {
               Var<BidirVertexGpu> v0{};
@@ -640,7 +643,7 @@ private:
 
             // 2. Light subpath walk (stack-local)
             UInt light_cnt = 0u;
-            PcgRngDsl lrng{dsl_mix_seed(params.seed ^ (pix * 0x85ebca6bu + 71u), sample_id + 101u), pix + 17u};
+            auto lrng = bdpt::light_rng(params.seed, raster, sample_id);
             $if((max_v > 0u) & (light_meta.light_dist_count > 0u)) {
               const Float u_l = lrng.next_float();
               const Float2 u_p = lrng.next_float2();
