@@ -1,7 +1,8 @@
 #include "path_trace_comparison_test_support.h"
 #include "psycles_kernel_bench_support.h"
 
-#include "../src/render/schedule/session_internal.h"
+#include "../src/render/film/pass_accessor.h"
+#include "../src/render/film/light_pass.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/scene/scene.h>

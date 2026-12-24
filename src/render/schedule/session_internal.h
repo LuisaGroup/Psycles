@@ -18,6 +18,8 @@
 #include "memory/geometry_residency_plan.h"
 #include "memory/vram_residency_planner.h"
 #include "../film/film_grid.h"
+#include "../film/pass_accessor.h"
+#include "../film/light_pass.h"
 #include "../world/types.h"
 #include "../world/accel.h"
 #include "../world/volume_metadata.h"
@@ -42,24 +44,7 @@
 #include <deque>
 #include <vector>
 
-#include <luisa/core/basic_types.h>
-#include <luisa/core/stl/vector.h>
-#include <luisa/dsl/builtin.h>
-#include <luisa/dsl/rtx/accel.h>
-#include <luisa/dsl/rtx/hit.h>
-#include <luisa/dsl/rtx/ray.h>
-#include <luisa/dsl/rtx/ray_query.h>
-#include <luisa/dsl/sugar.h>
-#include <luisa/dsl/syntax.h>
-#include <luisa/luisa-compute.h>
-#include <luisa/runtime/bindless_array.h>
-#include <luisa/runtime/buffer.h>
-#include <luisa/runtime/image.h>
-#include <luisa/runtime/rtx/accel.h>
-#include <luisa/runtime/rtx/mesh.h>
-#include <luisa/runtime/rtx/procedural_primitive.h>
-#include <luisa/runtime/shader.h>
-#include <luisa/runtime/stream.h>
+#include "../../platform/dsl.h"
 
 namespace psycles::luisa_backend::detail {
 
@@ -92,59 +77,6 @@ using contract::RenderDiagnostic;
 using contract::RenderSettings;
 using contract::SampleRange;
 using contract::SceneSnapshot;
-using luisa::compute::Accel;
-using luisa::compute::AccelVar;
-using luisa::compute::BindlessArray;
-using luisa::compute::BindlessVar;
-using luisa::compute::Bool;
-using luisa::compute::Buffer;
-using luisa::compute::BufferFloat;
-using luisa::compute::BufferFloat3;
-using luisa::compute::BufferFloat4;
-using luisa::compute::BufferUInt;
-using luisa::compute::Callable;
-using luisa::compute::cast;
-using luisa::compute::clamp;
-using luisa::compute::cross;
-using luisa::compute::def;
-using luisa::compute::dispatch_id;
-using luisa::compute::dispatch_x;
-using luisa::compute::dot;
-using luisa::compute::Expr;
-using luisa::compute::Float;
-using luisa::compute::Float2;
-using luisa::compute::Float3;
-using luisa::compute::Float4;
-using luisa::compute::Image;
-using luisa::compute::ImageFloat;
-using luisa::compute::Int;
-using luisa::compute::inverse;
-using luisa::compute::Kernel1D;
-using luisa::compute::Kernel2D;
-using luisa::compute::length_squared;
-using luisa::compute::make_float2;
-using luisa::compute::make_float3;
-using luisa::compute::make_float4;
-using luisa::compute::make_float4x4;
-using luisa::compute::make_ray;
-using luisa::compute::make_uint2;
-using luisa::compute::max;
-using luisa::compute::Mesh;
-using luisa::compute::min;
-using luisa::compute::normalize;
-using luisa::compute::offset_ray_origin;
-using luisa::compute::ProceduralPrimitive;
-using luisa::compute::select;
-using luisa::compute::set_block_size;
-using luisa::compute::Shader1D;
-using luisa::compute::Stream;
-using luisa::compute::synchronize;
-using luisa::compute::transpose;
-using luisa::compute::Triangle;
-using luisa::compute::triangle_interpolate;
-using luisa::compute::UInt;
-using luisa::compute::UInt2;
-using luisa::compute::Var;
 
 // Cycles uses FLT_MAX both as the unbounded ray interval and as the observable
 // distant/background shader distance. A smaller finite sentinel changes the
@@ -744,180 +676,7 @@ public:
     }
 };
 
-enum class LightPassBuffer : std::uint32_t {
-    diffuse_direct,
-    diffuse_indirect,
-    glossy_direct,
-    glossy_indirect,
-    transmission_direct,
-    transmission_indirect,
-    volume_direct,
-    volume_indirect,
-    emission,
-    environment,
-    glossy_color,
-    transmission_color,
-    count
-};
-
-[[nodiscard]] constexpr std::uint32_t light_pass_index(
-    LightPassBuffer pass) noexcept {
-    return static_cast<std::uint32_t>(pass);
-}
-
-inline constexpr auto light_pass_buffer_count =
-    light_pass_index(LightPassBuffer::count);
-
-
 struct BackgroundSamplingDistribution;
-
-using FilmSampleVerifyShader = luisa::compute::Shader1D<
-    luisa::compute::Buffer<luisa::uint>,
-    luisa::compute::Buffer<luisa::uint>,
-    std::uint32_t,
-    std::uint32_t>;
-
-using FilmPassResolveShader = luisa::compute::Shader1D<
-    luisa::compute::Buffer<luisa::float4>,
-    luisa::compute::Buffer<luisa::float4>,
-    luisa::compute::Buffer<luisa::float4>,
-    luisa::compute::Buffer<luisa::float4>,
-    luisa::compute::Buffer<luisa::float4>,
-    luisa::compute::Buffer<luisa::uint>,
-    luisa::compute::Buffer<float>,
-    std::uint32_t,
-    std::uint32_t,
-    std::uint32_t,
-    std::uint32_t,
-    float>;
-
-using FilmPassResolveByteShader = luisa::compute::Shader1D<
-    luisa::compute::Buffer<luisa::float4>,
-    luisa::compute::Buffer<luisa::float4>,
-    luisa::compute::Buffer<luisa::float4>,
-    luisa::compute::Buffer<luisa::float4>,
-    luisa::compute::Buffer<luisa::float4>,
-    luisa::compute::Buffer<luisa::uint>,
-    luisa::compute::ByteBuffer,
-    std::uint32_t,
-    std::uint32_t,
-    std::uint32_t,
-    std::uint32_t,
-    float>;
-
-using FilmClearShader = luisa::compute::Shader1D<
-    luisa::compute::Buffer<luisa::float4>,
-    luisa::compute::Buffer<luisa::float4>,
-    luisa::compute::Buffer<luisa::float4>,
-    luisa::compute::Buffer<luisa::float4>,
-    luisa::compute::Buffer<luisa::uint>,
-    luisa::compute::Buffer<luisa::float4>,
-    luisa::compute::Buffer<luisa::uint>,
-    luisa::compute::Buffer<luisa::uint>,
-    luisa::compute::Buffer<luisa::float4>,
-    luisa::compute::Buffer<luisa::float4>,
-    std::uint32_t,
-    std::uint32_t,
-    std::uint32_t>;
-
-// SPIR-V codegen gives kernel-argument ByteBuffers a direct-buffer bias
-// alignment of 1, so byte-splitting stores/loads lose vectorization on Vulkan.
-// Compile a typed Buffer<float> resolve pass on SPIR-V and keep the ByteBuffer
-// pass on DXIL/CUDA, where it lowers to coalesced 16-byte stores. Only the
-// active backend's shader is compiled; operator() yields a tiny dispatch
-// proxy so callers keep the usual `resolve_pass(...).dispatch(n)` syntax.
-struct FilmPassResolvePass {
-    struct DispatchProxy {
-        const FilmPassResolvePass *self;
-        luisa::compute::BufferView<luisa::float4> combined;
-        luisa::compute::BufferView<luisa::float4> normal;
-        luisa::compute::BufferView<luisa::float4> albedo;
-        luisa::compute::BufferView<luisa::float4> light_passes;
-        luisa::compute::BufferView<luisa::float4> diagnostic_aovs;
-        luisa::compute::BufferView<luisa::uint> sample_count;
-        luisa::compute::BufferView<float> resolved_out;
-        std::uint32_t first_pixel;
-        std::uint32_t count;
-        std::uint32_t pass_kind;
-        std::uint32_t channels;
-        float exposure;
-
-        [[nodiscard]] luisa::unique_ptr<luisa::compute::ShaderDispatchCommand>
-        dispatch(std::size_t size_x) const noexcept {
-            const auto dispatch_x = static_cast<std::uint32_t>(size_x);
-            if (self->typed_shader) {
-                return self->typed_shader(
-                    combined, normal, albedo, light_passes, diagnostic_aovs,
-                    sample_count, resolved_out, first_pixel, count, pass_kind,
-                    channels, exposure)
-                    .dispatch(dispatch_x);
-            }
-            return self->byte_shader(
-                combined, normal, albedo, light_passes, diagnostic_aovs,
-                sample_count, luisa::compute::ByteBufferView{resolved_out},
-                first_pixel, count, pass_kind, channels, exposure)
-                .dispatch(dispatch_x);
-        }
-    };
-
-    FilmPassResolveShader typed_shader;
-    FilmPassResolveByteShader byte_shader;
-
-    [[nodiscard]] explicit operator bool() const noexcept {
-        return static_cast<bool>(typed_shader) ||
-               static_cast<bool>(byte_shader);
-    }
-
-    [[nodiscard]] DispatchProxy operator()(
-        luisa::compute::BufferView<luisa::float4> combined,
-        luisa::compute::BufferView<luisa::float4> normal,
-        luisa::compute::BufferView<luisa::float4> albedo,
-        luisa::compute::BufferView<luisa::float4> light_passes,
-        luisa::compute::BufferView<luisa::float4> diagnostic_aovs,
-        luisa::compute::BufferView<luisa::uint> sample_count,
-        luisa::compute::BufferView<float> resolved_out,
-        std::uint32_t first_pixel,
-        std::uint32_t count,
-        std::uint32_t pass_kind,
-        std::uint32_t channels,
-        float exposure) const noexcept {
-        return DispatchProxy{
-            this, combined, normal, albedo, light_passes, diagnostic_aovs,
-            sample_count, resolved_out, first_pixel, count, pass_kind,
-            channels, exposure};
-    }
-};
-
-struct FilmPassAccessorGpu {
-    // All lanes must reach the RGB transpose barrier. The last block
-    // uses count to suppress out-of-range reads and writes. Clamp to
-    // D3D12's 65,535-group 1D dispatch limit; the kernel's grid-stride
-    // loop resolves any remaining blocks while keeping every block full.
-    static constexpr unsigned resolve_block_size = 256u;
-    static constexpr std::size_t max_resolve_dispatch_threads =
-        65535u * resolve_block_size;
-    [[nodiscard]] static constexpr std::size_t resolve_dispatch_size(std::size_t count) noexcept {
-        const auto rounded =
-            (count + resolve_block_size - 1u) / resolve_block_size * resolve_block_size;
-        return rounded < max_resolve_dispatch_threads ? rounded : max_resolve_dispatch_threads;
-    }
-
-    FilmSampleVerifyShader verify_sample_count;
-    FilmPassResolvePass resolve_pass;
-    FilmClearShader clear_film;
-};
-
-[[nodiscard]] std::shared_ptr<const FilmPassAccessorGpu>
-get_or_compile_film_pass_accessor(
-    luisa::compute::Device &device,
-    std::shared_ptr<const FilmPassAccessorGpu> &slot,
-    bool enable_shader_cache = true);
-
-void attach_scene_film_pass_accessor(
-    luisa::compute::Device &device,
-    std::shared_ptr<const FilmPassAccessorGpu> &device_cache,
-    std::shared_ptr<const FilmPassAccessorGpu> &scene_slot,
-    bool enable_shader_cache = true);
 
 struct SessionKernelSignature {
     CameraProjection camera_projection{CameraProjection::perspective};
