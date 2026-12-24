@@ -46,7 +46,7 @@ if(refresh)
             find_file(zlib_dll NAMES "${zlib_name}"
                 PATHS ${directories} ${EXTRA_DIRS} NO_DEFAULT_PATH NO_CACHE)
             if(NOT zlib_dll)
-                message(FATAL_ERROR "Missing ${zlib_name} imported by ${ZLIB_IMPORT}. Check PSYCLES_WINDOWS_RUNTIME_DIRS.")
+                message(FATAL_ERROR "Missing ${zlib_name} imported by ${ZLIB_IMPORT}. Check PSYCLES_RUNTIME_DIRS.")
             endif()
             list(APPEND IMAGE_DLLS "${zlib_dll}")
         endif()

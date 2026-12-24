@@ -898,6 +898,8 @@ if(PSYCLES_BUILD_TESTS AND Python3_Interpreter_FOUND AND
             "${CMAKE_BINARY_DIR}" "--config=$<CONFIG>" ${_graph_options})
 endif()
 
+set(PSYCLES_RUNTIME_DIRS "" CACHE STRING
+    "Extra SDK library directories for native runtime staging and packaging")
 if(WIN32)
     include(cmake/PsyclesWindowsRuntime.cmake)
     if(_psycles_image_libraries)
@@ -905,6 +907,7 @@ if(WIN32)
     endif()
 endif()
 
-if(WIN32 AND PROJECT_IS_TOP_LEVEL AND NOT CMAKE_CROSSCOMPILING)
-    include(cmake/PsyclesWindowsPackage.cmake)
+if(PROJECT_IS_TOP_LEVEL AND NOT CMAKE_CROSSCOMPILING AND
+        (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin"))
+    include(cmake/PsyclesPackage.cmake)
 endif()

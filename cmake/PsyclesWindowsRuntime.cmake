@@ -1,5 +1,7 @@
-set(PSYCLES_WINDOWS_RUNTIME_DIRS "" CACHE STRING
-    "Additional Windows SDK bin directories to resolve imports during staging and installation")
+# Accept the first experimental spelling in existing CMake caches.
+if(PSYCLES_WINDOWS_RUNTIME_DIRS)
+    list(APPEND PSYCLES_RUNTIME_DIRS ${PSYCLES_WINDOWS_RUNTIME_DIRS})
+endif()
 find_program(PSYCLES_DUMPBIN NAMES dumpbin)
 mark_as_advanced(PSYCLES_DUMPBIN)
 
@@ -48,7 +50,7 @@ function(psycles_windows_image_runtime)
         add_custom_target(psycles_image_runtime
             COMMAND "${CMAKE_COMMAND}" "-DIMAGE_DLLS=${dlls}" "-DZLIB_IMPORT=${zlib_import}"
                 "-DDESTINATION=${output}" "-DMANIFEST=${manifest}"
-                "-DDUMPBIN=${PSYCLES_DUMPBIN}" "-DEXTRA_DIRS=${PSYCLES_WINDOWS_RUNTIME_DIRS}"
+                "-DDUMPBIN=${PSYCLES_DUMPBIN}" "-DEXTRA_DIRS=${PSYCLES_RUNTIME_DIRS}"
                 -P "${script}"
             BYPRODUCTS "${manifest}"
             DEPENDS "${script}" ${dlls} ${zlib_import}
@@ -69,7 +71,7 @@ function(psycles_windows_image_runtime)
             add_test(NAME psycles.windows_image_runtime
                 COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tests/test_windows_runtime.py"
                     "--cmake=${CMAKE_COMMAND}" "--script=${script}" "--dumpbin=${PSYCLES_DUMPBIN}"
-                    "--images=${dlls}" "--zlib=${zlib_import}" "--extra=${PSYCLES_WINDOWS_RUNTIME_DIRS}"
+                    "--images=${dlls}" "--zlib=${zlib_import}" "--extra=${PSYCLES_RUNTIME_DIRS}"
                     "--library=$<TARGET_FILE:psycles_contract>"
                     "--library=$<TARGET_FILE:psycles_frontend_pbrt>"
                     "--pbrt=$<TARGET_FILE:psycles_frontend_pbrt_tests>"

@@ -21,7 +21,12 @@ _ADDON_SOURCE = _REPO_ROOT / "blender_addon" / "psycles"
 
 _EXCLUDE_DIR_NAMES = {"__pycache__", ".git", ".cache", ".data", "tests"}
 _EXCLUDE_FILE_SUFFIXES = {".pyc", ".pyo", ".pdb", ".lib", ".exp", ".ilk", ".exe", ".a"}
-_BLENDER_PROVIDED_PREFIXES = ("openimageio", "embree", "tbb")
+
+
+def _bridge_filename() -> str:
+    return {"win32": "psycles_blender.dll", "darwin": "libpsycles_blender.dylib"}.get(
+        sys.platform, "libpsycles_blender.so"
+    )
 
 
 def detect_platform_tag() -> str:
@@ -36,10 +41,7 @@ def detect_platform_tag() -> str:
 def _is_runtime_payload(path: pathlib.Path) -> bool:
     if not path.is_file():
         return False
-    lower_name = path.name.lower()
     if path.suffix.lower() in _EXCLUDE_FILE_SUFFIXES:
-        return False
-    if sys.platform != "win32" and lower_name.startswith(_BLENDER_PROVIDED_PREFIXES):
         return False
     if sys.platform == "win32":
         return path.suffix.lower() in {".dll", ".bc", ".hipfb"}
@@ -61,7 +63,7 @@ def _copy_addon_tree(src: pathlib.Path, dst: pathlib.Path) -> None:
     shutil.copytree(src, dst, ignore=_ignore, dirs_exist_ok=True)
 
 
-def _stage_windows_component(
+def _stage_runtime_component(
     build_dir: pathlib.Path, dst_bin: pathlib.Path, config: str | None
 ) -> bool:
     cache = build_dir / "CMakeCache.txt"
@@ -91,7 +93,7 @@ def _stage_windows_component(
     return True
 
 
-def _check_windows_archive(
+def _check_runtime_archive(
     archive: pathlib.Path, scratch: pathlib.Path, source_bin: pathlib.Path
 ) -> None:
     """Load the actual zip payload without the developer SDK or a running Blender."""
@@ -111,34 +113,43 @@ def _check_windows_archive(
             if item.filename.startswith("bin/") and not item.is_dir():
                 zf.extract(item, scratch)
     folder = scratch / "bin"
-    if not (folder / "psycles_blender.dll").is_file():
-        raise FileNotFoundError("Packaged archive is missing bin/psycles_blender.dll")
+    bridge = _bridge_filename()
+    if not (folder / bridge).is_file():
+        raise FileNotFoundError(f"Packaged archive is missing bin/{bridge}")
     for source in source_bin.rglob("*"):
         if source.is_file():
             delivered = folder / source.relative_to(source_bin)
             if not delivered.is_file() or not filecmp.cmp(source, delivered, shallow=False):
                 raise ValueError(f"Archive omitted or changed {source.relative_to(source_bin)}")
     env = os.environ.copy()
-    system = pathlib.Path(env["SystemRoot"])
-    env["PATH"] = os.pathsep.join([str(system / "System32"), str(system)])
+    for key in list(env):
+        if key.startswith(("LD_", "DYLD_")) or key == "PSYCLES_BLENDER_LIB_DIR":
+            env.pop(key)
+    if sys.platform == "win32":
+        system = pathlib.Path(env["SystemRoot"])
+        env["PATH"] = os.pathsep.join([str(system / "System32"), str(system)])
+    else:
+        env["PATH"] = os.defpath
     check = """
 import ctypes
 import os
 import pathlib
 import sys
-ctypes.windll.kernel32.SetErrorMode(0x8003)
 root = pathlib.Path.cwd()
-with os.add_dll_directory(str(root)):
-    plugin = ctypes.CDLL(str(root / 'psycles_blender.dll'))
-    plugin.psycles_capi_version.restype = ctypes.c_uint32
-    version = plugin.psycles_capi_version()
-    if version != int(sys.argv[1]):
-        raise RuntimeError(f'Blender C API version {version}, expected {sys.argv[1]}')
-    for dll in sorted(root.iterdir()):
-        if dll.name.lower().startswith('luisa-backend-') and dll.suffix.lower() == '.dll':
-            ctypes.CDLL(str(dll))
+if sys.platform == 'win32':
+    ctypes.windll.kernel32.SetErrorMode(0x8003)
+    directory = os.add_dll_directory(str(root))
+plugin = ctypes.CDLL(str(root / sys.argv[2]))
+plugin.psycles_capi_version.restype = ctypes.c_uint32
+version = plugin.psycles_capi_version()
+if version != int(sys.argv[1]):
+    raise RuntimeError(f'Blender C API version {version}, expected {sys.argv[1]}')
+for binary in sorted(root.iterdir()):
+    if (binary.name.startswith(('libluisa-backend-', 'luisa-backend-'))
+            and binary.suffix.lower() in {'.dll', '.dylib', '.so'}):
+        ctypes.CDLL(str(binary))
 """
-    subprocess.run([sys.executable, "-I", "-B", "-c", check, str(versions[0])],
+    subprocess.run([sys.executable, "-I", "-B", "-c", check, str(versions[0]), bridge],
                    cwd=folder, env=env, check=True)
 
 
@@ -146,12 +157,12 @@ def _copy_runtime_binaries(
     build_dir: pathlib.Path, dst_bin: pathlib.Path, config: str | None = None
 ) -> int:
     dst_bin.mkdir(parents=True, exist_ok=True)
-    if sys.platform == "win32" and _stage_windows_component(build_dir, dst_bin, config):
-        if not (dst_bin / "psycles_blender.dll").is_file():
-            raise FileNotFoundError("CMake did not install psycles_blender.dll")
+    required = _bridge_filename()
+    if _stage_runtime_component(build_dir, dst_bin, config):
+        if not (dst_bin / required).is_file():
+            raise FileNotFoundError(f"CMake did not install {required}")
         return sum(p.is_file() for p in dst_bin.iterdir())
-    # Backward-compatible staging for pre-component builds. Windows DLLs
-    # cannot be assumed to match another application's SDK version.
+    # Legacy flat builds may already contain deployed libraries.
     search_dirs = [build_dir / "bin", build_dir]
     copied: set[str] = set()
     for directory in search_dirs:
@@ -162,11 +173,6 @@ def _copy_runtime_binaries(
                 continue
             shutil.copy2(entry, dst_bin / entry.name)
             copied.add(entry.name)
-    required = (
-        "psycles_blender.dll"
-        if sys.platform == "win32"
-        else ("libpsycles_blender.dylib" if sys.platform == "darwin" else "libpsycles_blender.so")
-    )
     if required not in copied:
         raise FileNotFoundError(
             f"Required bridge library {required!r} not found under {build_dir}"
@@ -276,8 +282,7 @@ def main() -> int:
         else:
             _build_zip_fallback(staging, pending)
 
-        if sys.platform == "win32":
-            _check_windows_archive(pending, pathlib.Path(tmp_dir) / "verify", staging / "bin")
+        _check_runtime_archive(pending, pathlib.Path(tmp_dir) / "verify", staging / "bin")
         pending.replace(output_zip)
         if args.install:
             subprocess.run(

@@ -62,7 +62,7 @@ function(psycles_resolve_windows_imports output)
         CONFLICTING_DEPENDENCIES_PREFIX conflicts)
     set(ENV{PATH} "${saved_path}")
     if(missing)
-        message(FATAL_ERROR "Unresolved Windows imports [${missing}]. Check PSYCLES_WINDOWS_RUNTIME_DIRS.")
+        message(FATAL_ERROR "Unresolved Windows imports [${missing}]. Check PSYCLES_RUNTIME_DIRS.")
     endif()
     # Nested SDKs (for example Embree) can ship their own TBB next to the
     # library. The application directory and selected package targets have

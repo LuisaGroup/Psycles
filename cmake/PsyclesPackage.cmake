@@ -1,6 +1,6 @@
-# Entry points and dynamically loaded backends must be explicit. The PE
-# dependency resolver follows their imports, including transitive codecs.
-function(psycles_windows_package component)
+# Entry points and dynamically loaded backends must be explicit. Resolve
+# transitive codecs from the resulting binaries, including optional backends.
+function(psycles_runtime_package component)
     set(executables)
     set(libraries)
     set(roots)
@@ -9,7 +9,7 @@ function(psycles_windows_package component)
     set(usd_dir)
     set(backend_dir)
     set(backends)
-    foreach(backend IN ITEMS fallback simd vk dx hip cuda)
+    foreach(backend IN ITEMS fallback simd metal metal4 vk dx hip cuda)
         if(TARGET luisa-compute-backend-${backend})
             list(APPEND backends luisa-compute-backend-${backend})
         endif()
@@ -24,11 +24,11 @@ function(psycles_windows_package component)
     endif()
     if(TARGET psycles_engine)
         list(APPEND roots ${backends})
-        # Only HIP needs loose bitcode on Windows. Copying the entire
-        # runtime directory tree would bring empty caches into archives.
-        if(TARGET luisa-compute-backend-hip)
-            set(backend_dir "$<TARGET_FILE_DIR:luisa-compute-backend-hip>")
-        endif()
+        foreach(backend IN ITEMS hip metal metal4)
+            if(TARGET luisa-compute-backend-${backend})
+                list(APPEND backend_dir "$<TARGET_FILE_DIR:luisa-compute-backend-${backend}>")
+            endif()
+        endforeach()
     endif()
     foreach(target IN LISTS roots)
         get_target_property(kind ${target} TYPE)
@@ -41,6 +41,14 @@ function(psycles_windows_package component)
         endif()
         list(APPEND directories "$<TARGET_FILE_DIR:${target}>")
         list(APPEND names "$<TARGET_FILE_NAME:${target}>")
+    endforeach()
+    # Shared first-party libraries need not live in bin on Unix. Supply
+    # their directories without forcing unrelated plugins into a package.
+    foreach(target IN ITEMS psycles_contract psycles_engine psycles_frontend_pbrt
+            psycles_frontend_sms psycles_frontend_blender psycles_frontend_usd)
+        if(TARGET ${target})
+            list(APPEND directories "$<TARGET_FILE_DIR:${target}>")
+        endif()
     endforeach()
     # Prefer package targets over inferred prefix paths, especially when two
     # different SDKs provide a zlib import. Never search a developer's PATH.
@@ -58,14 +66,21 @@ function(psycles_windows_package component)
         endif()
     endforeach()
     if("psycles_render_usd_scene" IN_LIST roots AND TARGET usd)
-        set(usd_dir "$<TARGET_FILE_DIR:usd>")
-        list(APPEND directories "${usd_dir}")
+        get_target_property(usd_kind usd TYPE)
+        if(usd_kind MATCHES "^(SHARED|UNKNOWN)_LIBRARY$")
+            set(usd_dir "$<TARGET_FILE_DIR:usd>")
+            list(APPEND directories "${usd_dir}")
+        endif()
     endif()
     foreach(prefix IN LISTS CMAKE_PREFIX_PATH)
         file(TO_CMAKE_PATH "${prefix}" prefix)
-        list(APPEND directories "${prefix}/bin")
+        if(WIN32)
+            list(APPEND directories "${prefix}/bin")
+        else()
+            list(APPEND directories "${prefix}/lib" "${prefix}/lib64")
+        endif()
     endforeach()
-    list(APPEND directories ${PSYCLES_WINDOWS_RUNTIME_DIRS})
+    list(APPEND directories ${PSYCLES_RUNTIME_DIRS})
     list(REMOVE_DUPLICATES directories)
 
     # Generate a per-configuration install input. The Blender packager uses
@@ -78,21 +93,27 @@ set(runtime_directories [==[@directories@]==])
 set(runtime_usd_dir [==[@usd_dir@]==])
 set(runtime_backend_dir [==[@backend_dir@]==])
 set(runtime_dumpbin [==[@PSYCLES_DUMPBIN@]==])
-include([==[@CMAKE_CURRENT_FUNCTION_LIST_DIR@/InstallWindowsRuntime.cmake]==])
+set(runtime_stage [==[@CMAKE_CURRENT_BINARY_DIR@/packaging/@component@-$<CONFIG>]==])
+include([==[@CMAKE_CURRENT_FUNCTION_LIST_DIR@/InstallRuntime.cmake]==])
 ]=])
     string(CONFIGURE "${content}" content @ONLY)
     file(GENERATE OUTPUT "${script}" CONTENT "${content}")
     if(component STREQUAL "PsyclesBlenderRuntime")
-        set(group windows_blender)
+        set(group blender)
         install(SCRIPT "${script}" COMPONENT ${component} EXCLUDE_FROM_ALL)
     else()
-        set(group windows_runtime)
-        install(SCRIPT "${script}" COMPONENT ${component})
+        set(group runtime)
+        if(WIN32)
+            install(SCRIPT "${script}" COMPONENT ${component})
+        else()
+            # Relocation tools are only needed by an explicit package build.
+            install(SCRIPT "${script}" COMPONENT ${component} EXCLUDE_FROM_ALL)
+        endif()
     endif()
-    add_custom_target(psycles_${group} DEPENDS ${roots})
+    add_custom_target(psycles_${group}_bundle DEPENDS ${roots})
     if(PSYCLES_BUILD_TESTS AND Python3_Interpreter_FOUND)
         add_test(NAME psycles.${group}_package
-            COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tests/test_windows_package.py"
+            COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tests/test_runtime_package.py"
                 "--cmake=${CMAKE_COMMAND}" "--component=${component}"
                 "--build=${CMAKE_BINARY_DIR}" "--config=$<CONFIG>" ${names})
         # Both components use CMake's install manifests in the build tree.
@@ -101,7 +122,7 @@ include([==[@CMAKE_CURRENT_FUNCTION_LIST_DIR@/InstallWindowsRuntime.cmake]==])
     endif()
 endfunction()
 
-psycles_windows_package(PsyclesRuntime
+psycles_runtime_package(PsyclesRuntime
     psycles_capi psycles_pbrt_inspect psycles_render_pbrt_scene
     psycles_render_sms_scene psycles_render_blender_scene psycles_render_usd_scene)
-psycles_windows_package(PsyclesBlenderRuntime psycles_blender)
+psycles_runtime_package(PsyclesBlenderRuntime psycles_blender)
