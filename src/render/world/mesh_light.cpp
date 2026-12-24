@@ -1,7 +1,7 @@
-#include "path_tracer_mesh_light_scene.h"
+#include "mesh_light.h"
 
-#include "path_tracer_scene_geometry.h"
-#include "path_tracer_cycles_svm_scene.h"
+#include "geometry.h"
+#include "shader_scene.h"
 
 
 #include <algorithm>

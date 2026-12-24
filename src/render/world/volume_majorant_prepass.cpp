@@ -1,6 +1,6 @@
 /* SPDX-FileCopyrightText: 2011-2024 Blender Foundation
  * SPDX-License-Identifier: Apache-2.0 */
-#include "path_tracer_cycles_svm_volume.h"
+#include "../../luisa/path_tracer_cycles_svm_volume.h"
 
 #include <psycles/luisa/cycles_noise.h>
 #include <psycles/luisa/cycles_sampler.h>

@@ -2,8 +2,8 @@
 #include "../src/render/shaders/context/shader_identity.h"
 #include "path_kernel_heterogeneous_volume.h"
 #include "path_kernel_volume_majorant_provider.h"
-#include "path_tracer_generated_coordinates.h"
-#include "path_tracer_volume_majorant_scene.h"
+#include "../src/render/world/generated_coordinates.h"
+#include "../src/render/world/volume_majorant.h"
 #include "psycles_kernel_bench_support.h"
 
 #include <psycles/compiler/core_nodes.h>
@@ -1443,7 +1443,7 @@ void run_scene_build(
 }
 
 // Matches the production density-bake kernel in
-// src/luisa/path_tracer_volume_majorant_scene.cpp so pure GPU dispatch
+// src/render/world/volume_majorant.cpp so pure GPU dispatch
 // timing excludes the host octree reduction and readback inside build().
 [[nodiscard]] auto make_bench_majorant_eval(
     const std::shared_ptr<LuisaSceneData> &scene) {

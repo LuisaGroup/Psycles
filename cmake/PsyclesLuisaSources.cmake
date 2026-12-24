@@ -211,16 +211,16 @@ set(PSYCLES_ENGINE_EXECUTION_SOURCES
     src/render/schedule/executor.cpp)
 
 set(PSYCLES_ENGINE_SOURCES
-    src/luisa/volume_majorant_prepass.cpp
+    src/render/world/volume_majorant_prepass.cpp
     src/luisa/path_tracer.cpp
     src/luisa/path_tracer_env_config.cpp
-    src/luisa/path_tracer_analytic_light_scene.cpp
-    src/luisa/path_tracer_subsurface_scene.cpp
-    src/luisa/path_tracer_ambient_occlusion_scene.cpp
+    src/render/world/analytic_light.cpp
+    src/render/world/subsurface.cpp
+    src/render/world/ambient_occlusion.cpp
     src/luisa/path_tracer_common.cpp
-    src/luisa/path_tracer_curve_scene.cpp
+    src/render/world/curve.cpp
     src/render/lights/environment.cpp
-    src/luisa/path_tracer_generated_coordinates.cpp
+    src/render/world/generated_coordinates.cpp
     src/luisa/path_tracer_geometry.cpp
     src/luisa/path_kernel_background_event.cpp
     src/luisa/path_kernel_background_portal.cpp
@@ -282,14 +282,14 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/path_kernel_volume_shadow.cpp
     src/luisa/path_kernel_volume_state.cpp
     src/luisa/path_tracer_kernel.cpp
-    src/luisa/path_tracer_bsdf_tables.cpp
-    src/luisa/path_tracer_image_decode.cpp
+    src/render/world/bsdf_tables.cpp
+    src/render/world/image_decode.cpp
     src/render/lights/light_distribution.cpp
-    src/luisa/path_tracer_light_sampling_scene.cpp
+    src/render/world/light_sampling.cpp
     src/render/lights/light_tree.cpp
     src/render/lights/light_tree_importance.cpp
-    src/luisa/path_tracer_light_tree_scene.cpp
-    src/luisa/path_tracer_mesh_light_scene.cpp
+    src/render/world/light_tree.cpp
+    src/render/world/mesh_light.cpp
     src/render/lights/lighting.cpp
     src/render/schedule/memory/attribute_residency.cpp
     src/luisa/path_tracer_cycles_svm_image_services.cpp
@@ -300,11 +300,11 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/path_tracer_cycles_svm_volume.cpp
     src/luisa/path_tracer_cycles_svm_shader_data.cpp
     src/luisa/path_tracer_cycles_svm_shadow.cpp
-    src/luisa/path_tracer_cycles_svm_scene.cpp
+    src/render/world/shader_scene.cpp
     src/luisa/path_tracer_cycles_svm_geometry.cpp
     src/luisa/path_tracer_cycles_svm_object.cpp
     src/luisa/path_tracer_cycles_svm_surface.cpp
-    src/luisa/path_tracer_scene.cpp
+    src/render/world/scene.cpp
     src/render/world/images_upload.cpp
     src/render/world/geometry_upload.cpp
     src/render/world/indexed_quads.cpp
@@ -314,13 +314,13 @@ set(PSYCLES_ENGINE_SOURCES
     src/render/world/lights_upload.cpp
     src/render/world/delta_sync.cpp
     src/render/world/upload.cpp
-    src/luisa/path_tracer_displacement_plan.cpp
-    src/luisa/path_tracer_displacement_scene.cpp
-    src/luisa/path_tracer_scene_geometry.cpp
-    src/luisa/path_tracer_tangent_space.cpp
+    src/render/world/displacement_plan.cpp
+    src/render/world/displacement.cpp
+    src/render/world/geometry.cpp
+    src/render/world/tangent_space.cpp
     src/luisa/path_tracer_session.cpp
-    src/luisa/path_tracer_volume_majorant_scene.cpp
-    src/luisa/path_tracer_volume_metadata.cpp
+    src/render/world/volume_majorant.cpp
+    src/render/world/volume_metadata.cpp
     src/render/schedule/memory/vt/ptex_layout.cpp
     src/render/schedule/memory/vt/prepare.cpp
     src/render/schedule/memory/vt/commit.cpp

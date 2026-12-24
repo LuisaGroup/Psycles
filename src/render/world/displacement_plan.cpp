@@ -1,4 +1,4 @@
-#include "path_tracer_displacement_plan.h"
+#include "displacement_plan.h"
 
 #include <algorithm>
 #include <optional>

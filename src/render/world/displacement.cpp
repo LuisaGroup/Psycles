@@ -1,13 +1,13 @@
-#include "path_tracer_displacement_scene.h"
-#include "detail/svm_compilation_policy.h"
+#include "displacement.h"
+#include "../../luisa/detail/svm_compilation_policy.h"
 
-#include "../render/shaders/context/evaluation.h"
-#include "path_tracer_cycles_svm_kernel_globals.h"
-#include "path_tracer_cycles_svm_scene.h"
-#include "path_tracer_cycles_svm_shader_data.h"
-#include "path_tracer_tangent_space.h"
-#include "../render/schedule/memory/ooc/accel_cache.h"
-#include "../render/schedule/memory/vt/cache.h"
+#include "../shaders/context/evaluation.h"
+#include "../../luisa/path_tracer_cycles_svm_kernel_globals.h"
+#include "shader_scene.h"
+#include "../../luisa/path_tracer_cycles_svm_shader_data.h"
+#include "tangent_space.h"
+#include "../schedule/memory/ooc/accel_cache.h"
+#include "../schedule/memory/vt/cache.h"
 
 #include <psycles/compiler/cycles_camera.h>
 #include <psycles/compiler/cycles_transform.h>

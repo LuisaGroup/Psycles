@@ -1,4 +1,4 @@
-#include "path_tracer_image_decode.h"
+#include "../src/render/world/image_decode.h"
 
 #include <cmath>
 #include <filesystem>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../luisa/path_tracer_types.h"
+#include "../world/types.h"
 
 #include <luisa/dsl/rtx/ray.h>
 #include <luisa/dsl/syntax.h>

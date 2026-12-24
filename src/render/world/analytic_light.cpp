@@ -1,9 +1,9 @@
-#include "path_tracer_analytic_light_scene.h"
+#include "analytic_light.h"
 
-#include "../render/lights/cylinder_light_geometry.h"
-#include "../render/shaders/context/shader_identity.h"
+#include "../lights/cylinder_light_geometry.h"
+#include "../shaders/context/shader_identity.h"
 #include <stdexcept>
-#include "path_tracer_cycles_svm_scene.h"
+#include "shader_scene.h"
 
 #include <cmath>
 #include <exception>

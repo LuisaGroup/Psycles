@@ -1,6 +1,6 @@
 #pragma once
 
-#include "path_tracer_light_tree_scene.h"
+#include "light_tree.h"
 
 #include <span>
 #include <string>

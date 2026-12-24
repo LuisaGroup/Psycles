@@ -511,8 +511,8 @@ endif()
 add_executable(
     psycles_cycles_shader_identity_tests
     tests/test_cycles_shader_identity.cpp
-    src/luisa/path_tracer_displacement_plan.cpp
-    src/luisa/path_tracer_scene_geometry.cpp)
+    src/render/world/displacement_plan.cpp
+    src/render/world/geometry.cpp)
 target_link_libraries(
     psycles_cycles_shader_identity_tests
     PRIVATE Psycles::core)

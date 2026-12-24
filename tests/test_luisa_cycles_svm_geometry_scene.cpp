@@ -1,9 +1,9 @@
 #include "../src/render/shaders/context/shader_identity.h"
-#include "path_tracer_curve_scene.h"
+#include "../src/render/world/curve.h"
 #include "path_tracer_cycles_svm_geometry.h"
 #include "path_tracer_cycles_svm_object.h"
 #include "path_tracer_internal.h"
-#include "path_tracer_scene_geometry.h"
+#include "../src/render/world/geometry.h"
 
 #include <psycles/compiler/core_nodes.h>
 

@@ -1,11 +1,11 @@
-#include "path_tracer_volume_majorant_scene.h"
-#include "../render/volumes/volume_density_bounds.h"
+#include "volume_majorant.h"
+#include "../volumes/volume_density_bounds.h"
 
-#include "../render/shaders/context/shader_identity.h"
-#include "../render/shaders/context/evaluation.h"
-#include "detail/svm_compilation_policy.h"
-#include "path_tracer_cycles_svm_kernel_globals.h"
-#include "path_tracer_cycles_svm_volume.h"
+#include "../shaders/context/shader_identity.h"
+#include "../shaders/context/evaluation.h"
+#include "../../luisa/detail/svm_compilation_policy.h"
+#include "../../luisa/path_tracer_cycles_svm_kernel_globals.h"
+#include "../../luisa/path_tracer_cycles_svm_volume.h"
 
 #include <luisa/core/logging.h>
 #include <luisa/runtime/command_list.h>

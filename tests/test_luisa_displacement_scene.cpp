@@ -1,9 +1,9 @@
 #include "../src/luisa/detail/svm_compilation_policy.h"
 #include "../src/luisa/path_tracer_cycles_svm_kernel_globals.h"
-#include "../src/luisa/path_tracer_cycles_svm_scene.h"
+#include "../src/render/world/shader_scene.h"
 #include "../src/luisa/path_tracer_cycles_svm_shader_data.h"
-#include "../src/luisa/path_tracer_displacement_scene.h"
-#include "../src/luisa/path_tracer_tangent_space.h"
+#include "../src/render/world/displacement.h"
+#include "../src/render/world/tangent_space.h"
 #include "psycles_kernel_bench_support.h"
 
 #include <psycles/compiler/core_nodes.h>
@@ -257,7 +257,7 @@ public:
 }
 
 // Matches the production evaluate kernel in
-// src/luisa/path_tracer_displacement_scene.cpp so the timed loop measures
+// src/render/world/displacement.cpp so the timed loop measures
 // pure GPU vertex evaluation without host tangent recomputation or BLAS builds.
 [[nodiscard]] auto make_bench_displacement_eval(
     const std::shared_ptr<psycles::luisa_backend::detail::LuisaSceneData> &scene,

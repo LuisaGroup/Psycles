@@ -1,4 +1,4 @@
-#include "path_tracer_scene_geometry.h"
+#include "geometry.h"
 
 #include <algorithm>
 #include <cmath>

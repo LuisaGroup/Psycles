@@ -3,12 +3,12 @@
 
 #include "../shaders/context/shader_identity.h"
 #include "../schedule/memory/ooc/instance_partition_cache.h"
-#include "../../luisa/path_tracer_analytic_light_scene.h"
-#include "../../luisa/path_tracer_cycles_svm_scene.h"
+#include "analytic_light.h"
+#include "shader_scene.h"
 #include "../lights/environment.h"
-#include "../../luisa/path_tracer_light_sampling_scene.h"
+#include "light_sampling.h"
 #include "upload.h"
-#include "../../luisa/path_tracer_volume_majorant_scene.h"
+#include "volume_majorant.h"
 #include "../schedule/memory/vt/cache.h"
 
 #include <psycles/compiler/cycles_transform.h>

@@ -13,7 +13,7 @@
 #include "path_tracer_internal.h"
 #include "../render/film/optional_light_passes.h"
 #include "../render/schedule/memory/vt/clear_dispatch.h"
-#include "path_tracer_volume_majorant_scene.h"
+#include "../render/world/volume_majorant.h"
 #include "../render/schedule/memory/ooc/accel_cache.h"
 #include "../render/schedule/memory/geometry_replay.h"
 #include "../render/schedule/memory/vt/cache.h"

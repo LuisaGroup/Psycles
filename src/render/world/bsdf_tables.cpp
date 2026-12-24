@@ -1,4 +1,4 @@
-#include "path_tracer_bsdf_tables.h"
+#include "bsdf_tables.h"
 
 #include <psycles/luisa/cycles_bsdf_tables.h>
 
@@ -6,8 +6,8 @@
 
 #include <luisa/core/logging.h>
 
-#include "../render/surfaces/shader_tables_4_5_10.inl"
-#include "../render/surfaces/thin_film_table_5_2_1.h"
+#include "../surfaces/shader_tables_4_5_10.inl"
+#include "../surfaces/thin_film_table_5_2_1.h"
 
 namespace psycles::luisa_backend::detail {
 

@@ -1,6 +1,6 @@
 #include "images_upload.h"
 
-#include "../../luisa/path_tracer_image_decode.h"
+#include "image_decode.h"
 #include "../schedule/memory/ooc/accel_cache.h"
 #include "../schedule/memory/vt/cache.h"
 #include "../schedule/memory/vt/cache_mipmap.h"

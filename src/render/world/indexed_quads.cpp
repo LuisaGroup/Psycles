@@ -1,5 +1,5 @@
 #include "upload_internal.h"
-#include "../../luisa/path_tracer_generated_coordinates.h"
+#include "generated_coordinates.h"
 #include <psycles/luisa/device_execution.h>
 #include "../schedule/memory/geometry_residency_plan.h"
 #include "geometry/indexed_quads.h"

@@ -1,4 +1,4 @@
-#include "path_tracer_volume_metadata.h"
+#include "../src/render/world/volume_metadata.h"
 
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/compiler/shader_program.h>

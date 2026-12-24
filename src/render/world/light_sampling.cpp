@@ -1,8 +1,8 @@
-#include "path_tracer_light_sampling_scene.h"
+#include "light_sampling.h"
 
-#include "path_tracer_light_tree_scene.h"
-#include "path_tracer_mesh_light_scene.h"
-#include "path_tracer_cycles_svm_scene.h"
+#include "light_tree.h"
+#include "mesh_light.h"
+#include "shader_scene.h"
 
 #include <psycles/sampling/light_distribution.h>
 

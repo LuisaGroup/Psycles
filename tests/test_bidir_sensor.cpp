@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../src/render/sensors/bidirectional.h"
-#include "../src/luisa/path_tracer_types.h"
+#include "../src/render/world/types.h"
 
 #include <luisa/luisa-compute.h>
 

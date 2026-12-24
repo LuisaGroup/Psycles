@@ -19,7 +19,7 @@
 #include "../src/render/surfaces/simple_closure.h"
 #include "../src/render/shaders/closures/surface_shader.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
-#include "path_tracer_bsdf_tables.h"
+#include "../src/render/world/bsdf_tables.h"
 
 #include <algorithm>
 #include <array>

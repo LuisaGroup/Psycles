@@ -2,7 +2,7 @@
 #include "cache_detail.h"
 
 #include "../../../../luisa/cycles_texture_sampling.h"
-#include "../../../../luisa/path_tracer_image_decode.h"
+#include "../../../world/image_decode.h"
 #include "../../../../luisa/path_tracer_internal.h"
 #include "cache_mipmap.h"
 #include <luisa/core/logging.h>

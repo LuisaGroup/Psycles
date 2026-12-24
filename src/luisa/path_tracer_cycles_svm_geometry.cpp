@@ -1,11 +1,11 @@
 #include "path_tracer_cycles_svm_geometry.h"
 
 #include "path_tracer_internal.h"
-#include "path_tracer_scene_geometry.h"
+#include "../render/world/geometry.h"
 
 #include "../render/shaders/context/shader_identity.h"
 #include "../render/world/geometry/curve_bezier_controls.h"
-#include "path_tracer_generated_coordinates.h"
+#include "../render/world/generated_coordinates.h"
 #include "../render/schedule/memory/vt/cache.h"
 
 #include <luisa/core/logging.h>

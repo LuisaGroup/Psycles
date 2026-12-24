@@ -9,7 +9,7 @@
 #include <OpenImageIO/filesystem.h>
 #include <OpenImageIO/imageio.h>
 #include "native_exr_fixture.h"
-#include "path_tracer_image_decode.h"
+#include "../src/render/world/image_decode.h"
 #include "../src/render/schedule/memory/vt/cache_prepack.h"
 #include "../src/render/schedule/memory/vt/native_pages.h"
 #endif

@@ -1,8 +1,8 @@
 #pragma once
 
-#include "path_tracer_displacement_plan.h"
-#include "path_tracer_internal.h"
-#include "path_tracer_scene_geometry.h"
+#include "displacement_plan.h"
+#include "../../luisa/path_tracer_internal.h"
+#include "geometry.h"
 
 #include <map>
 #include <span>

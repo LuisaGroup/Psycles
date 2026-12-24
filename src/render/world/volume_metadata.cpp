@@ -1,4 +1,4 @@
-#include "path_tracer_volume_metadata.h"
+#include "volume_metadata.h"
 
 #include <psycles/luisa/volume_stack.h>
 

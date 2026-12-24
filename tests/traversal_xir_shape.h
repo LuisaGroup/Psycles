@@ -9,9 +9,9 @@
 #include "path_kernel_scene_traversal.h"
 #include "../src/render/schedule/queues/shadow_storage.h"
 #include "path_kernel_subsurface_intersection.h"
-#include "path_tracer_curve_scene.h"
+#include "../src/render/world/curve.h"
 #include "path_tracer_geometry.h"
-#include "path_tracer_scene_geometry.h"
+#include "../src/render/world/geometry.h"
 #include "../src/render/world/upload.h"
 
 #include <psycles/luisa/surface_ray.h>

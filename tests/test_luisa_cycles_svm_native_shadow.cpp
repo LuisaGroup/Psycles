@@ -1,7 +1,7 @@
 #include "cycles_svm_native_shadow_fixture.h"
 #include "cycles_svm_stack_extent_test_support.h"
 #include "path_kernel_direct_light_task.h"
-#include "path_tracer_bsdf_tables.h"
+#include "../src/render/world/bsdf_tables.h"
 #include "path_tracer_cycles_svm_kernel_globals.h"
 #include "path_tracer_cycles_svm_shadow.h"
 

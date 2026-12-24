@@ -8,7 +8,7 @@
 #include "preparation.h"
 
 #include "../../../../luisa/cycles_texture_sampling.h"
-#include "../../../../luisa/path_tracer_image_decode.h"
+#include "../../../world/image_decode.h"
 #include "../../../shaders/context/shader_identity.h"
 #include "../../../../luisa/path_tracer_internal.h"
 #include "cache_bc.h"

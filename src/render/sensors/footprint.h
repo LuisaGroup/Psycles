@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "../../luisa/path_tracer_types.h"
+#include "../world/types.h"
 #include <psycles/contract/scene.h>
 #include "../math/math_constants.h"
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../../luisa/path_tracer_types.h"
+#include "../../world/types.h"
 
 #include <cstdint>
 

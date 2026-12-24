@@ -8,7 +8,7 @@
 #include <bit>
 #include <fstream>
 #include <iomanip>
-#include "path_tracer_bsdf_tables.h"
+#include "../src/render/world/bsdf_tables.h"
 #include <psycles/compiler/scattering_options.h>
 #include <psycles/sampling/layered_surface.h>
 #include "luisa_cycles_svm_test_kernel_globals.h"

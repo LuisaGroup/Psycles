@@ -1,4 +1,4 @@
-#include "path_tracer_curve_scene.h"
+#include "../src/render/world/curve.h"
 
 #include <algorithm>
 #include <array>

@@ -1,4 +1,4 @@
-#include "path_tracer_generated_coordinates.h"
+#include "../src/render/world/generated_coordinates.h"
 
 #include <cmath>
 #include <cstdlib>

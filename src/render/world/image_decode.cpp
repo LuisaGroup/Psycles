@@ -1,4 +1,4 @@
-#include "path_tracer_image_decode.h"
+#include "image_decode.h"
 
 #include <psycles/core/parallel.h>
 #include <psycles/io/image_path.h>

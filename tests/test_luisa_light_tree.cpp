@@ -1,11 +1,11 @@
-#include "../src/luisa/path_tracer_analytic_light_scene.h"
-#include "../src/luisa/path_tracer_cycles_svm_scene.h"
+#include "../src/render/world/analytic_light.h"
+#include "../src/render/world/shader_scene.h"
 #include "../src/render/lights/light_tree.h"
 #include "../src/render/lights/light_tree_importance.h"
-#include "../src/luisa/path_tracer_light_tree_scene.h"
-#include "../src/luisa/path_tracer_light_sampling_scene.h"
-#include "../src/luisa/path_tracer_mesh_light_scene.h"
-#include "../src/luisa/path_tracer_scene_geometry.h"
+#include "../src/render/world/light_tree.h"
+#include "../src/render/world/light_sampling.h"
+#include "../src/render/world/mesh_light.h"
+#include "../src/render/world/geometry.h"
 
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/luisa/cycles_path_state.h>

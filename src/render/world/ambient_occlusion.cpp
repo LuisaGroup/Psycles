@@ -1,5 +1,5 @@
-#include "path_tracer_ambient_occlusion_scene.h"
-#include "../render/schedule/memory/ooc/accel_cache.h"
+#include "ambient_occlusion.h"
+#include "../schedule/memory/ooc/accel_cache.h"
 
 #include <psycles/compiler/cycles_svm_node_types.h>
 

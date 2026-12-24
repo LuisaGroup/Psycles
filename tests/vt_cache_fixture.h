@@ -2,7 +2,7 @@
 
 #include "../src/render/shaders/context/scene_image.h"
 #include "cycles_texture_sampling.h"
-#include "path_tracer_image_decode.h"
+#include "../src/render/world/image_decode.h"
 #include "path_tracer_internal.h"
 #include "../src/render/schedule/memory/vt/cache.h"
 #include "../src/render/schedule/memory/vt/clear_dispatch.h"

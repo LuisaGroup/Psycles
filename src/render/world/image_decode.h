@@ -3,8 +3,8 @@
 #include <psycles/contract/scene.h>
 #include <psycles/io/image.h>
 
-#include "../render/schedule/memory/vt/cache_mipmap.h"
-#include "../render/schedule/memory/vt/source_blocks.h"
+#include "../schedule/memory/vt/cache_mipmap.h"
+#include "../schedule/memory/vt/source_blocks.h"
 
 #include <cstdint>
 #include <optional>

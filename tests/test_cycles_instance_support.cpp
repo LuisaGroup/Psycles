@@ -1,5 +1,5 @@
-#include "../src/luisa/path_tracer_scene_geometry.h"
-#include "../src/luisa/path_tracer_subsurface_scene.h"
+#include "../src/render/world/geometry.h"
+#include "../src/render/world/subsurface.h"
 
 #include <cstdlib>
 #include <iostream>

@@ -1,8 +1,8 @@
-#include "path_tracer_tangent_space.h"
+#include "tangent_space.h"
 
-#include "../render/schedule/memory/attribute_residency.h"
-#include "path_tracer_internal.h"
-#include "../render/world/upload.h"
+#include "../schedule/memory/attribute_residency.h"
+#include "../../luisa/path_tracer_internal.h"
+#include "upload.h"
 
 #include <algorithm>
 #include <cmath>

@@ -6,12 +6,12 @@
 
 #include "caustics_upload.h"
 #include "../schedule/memory/ooc/accel_cache.h"
-#include "../../luisa/path_tracer_displacement_plan.h"
-#include "../../luisa/path_tracer_displacement_scene.h"
-#include "../../luisa/path_tracer_generated_coordinates.h"
-#include "../../luisa/path_tracer_light_sampling_scene.h"
+#include "displacement_plan.h"
+#include "displacement.h"
+#include "generated_coordinates.h"
+#include "light_sampling.h"
 #include "upload.h"
-#include "../../luisa/path_tracer_tangent_space.h"
+#include "tangent_space.h"
 
 #include <luisa/backends/ext/accel_archive_ext_interface.h>
 #include <psycles/compiler/cycles_svm_geometry_scene.h>

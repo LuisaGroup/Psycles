@@ -7,7 +7,7 @@
 
 #include "cycles_svm_closure_guards_test_data.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
-#include "path_tracer_bsdf_tables.h"
+#include "../src/render/world/bsdf_tables.h"
 
 namespace {
 using namespace luisa::compute;

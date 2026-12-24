@@ -1,16 +1,16 @@
-#include "path_tracer_cycles_svm_scene.h"
+#include "shader_scene.h"
 
-#include "../render/shaders/context/scene_image.h"
-#include "../render/world/geometry/attribute_packing.h"
-#include "../render/schedule/memory/geometry_residency_plan.h"
-#include "../render/schedule/memory/persistent_mesh_budget.h"
-#include "../render/world/geometry/indexed_quads.h"
-#include "../render/world/geometry/triangle_packing.h"
-#include "../render/schedule/memory/vram_residency_planner.h"
-#include "../render/schedule/memory/ooc/accel_cache.h"
-#include "path_tracer_cycles_svm_geometry.h"
-#include "path_tracer_cycles_svm_object.h"
-#include "path_tracer_scene_geometry.h"
+#include "../shaders/context/scene_image.h"
+#include "geometry/attribute_packing.h"
+#include "../schedule/memory/geometry_residency_plan.h"
+#include "../schedule/memory/persistent_mesh_budget.h"
+#include "geometry/indexed_quads.h"
+#include "geometry/triangle_packing.h"
+#include "../schedule/memory/vram_residency_planner.h"
+#include "../schedule/memory/ooc/accel_cache.h"
+#include "../../luisa/path_tracer_cycles_svm_geometry.h"
+#include "../../luisa/path_tracer_cycles_svm_object.h"
+#include "geometry.h"
 
 #include <psycles/compiler/shader_program.h>
 #include <psycles/compiler/core_nodes.h>

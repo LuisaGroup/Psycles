@@ -2,7 +2,7 @@
 #include "cycles_svm_stack_extent_test_support.h"
 #include "path_kernel_builder.h"
 #include "path_kernel_direct_light_task.h"
-#include "path_tracer_bsdf_tables.h"
+#include "../src/render/world/bsdf_tables.h"
 
 #include <psycles/compiler/cycles_svm_geometry_scene.h>
 #include <psycles/luisa/cycles_svm.h>

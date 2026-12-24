@@ -1,6 +1,6 @@
 #include "../src/render/shaders/context/shader_identity.h"
-#include "../src/luisa/path_tracer_displacement_plan.h"
-#include "../src/luisa/path_tracer_scene_geometry.h"
+#include "../src/render/world/displacement_plan.h"
+#include "../src/render/world/geometry.h"
 
 #include <array>
 #include <cstdlib>

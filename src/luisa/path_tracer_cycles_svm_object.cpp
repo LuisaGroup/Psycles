@@ -1,8 +1,8 @@
 #include "path_tracer_cycles_svm_object.h"
 
-#include "path_tracer_curve_scene.h"
+#include "../render/world/curve.h"
 #include "path_tracer_internal.h"
-#include "path_tracer_scene_geometry.h"
+#include "../render/world/geometry.h"
 
 #include <luisa/core/logging.h>
 #include <psycles/core/parallel.h>

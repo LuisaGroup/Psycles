@@ -1,7 +1,7 @@
-#include "../render/world/geometry/indexed_quads.h"
-#include "path_tracer_subsurface_scene.h"
+#include "geometry/indexed_quads.h"
+#include "subsurface.h"
 
-#include "path_tracer_scene_geometry.h"
+#include "geometry.h"
 
 namespace psycles::luisa_backend::detail {
 

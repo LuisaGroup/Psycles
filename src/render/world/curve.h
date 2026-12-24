@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../render/schedule/memory/attribute_residency.h"
-#include "path_tracer_internal.h"
+#include "../schedule/memory/attribute_residency.h"
+#include "../../luisa/path_tracer_internal.h"
 
 #include <map>
 #include <optional>

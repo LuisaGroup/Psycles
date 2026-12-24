@@ -1,5 +1,5 @@
 #include "cycles_light_parameters_fixture.h"
-#include "path_tracer_analytic_light_scene.h"
+#include "../src/render/world/analytic_light.h"
 #include <psycles/luisa/area_light_sampling.h>
 #include <psycles/luisa/volume_analytic_light_sampling.h>
 #include <psycles/luisa/volume_light_interval.h>

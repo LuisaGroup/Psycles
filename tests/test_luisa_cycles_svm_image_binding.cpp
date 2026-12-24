@@ -1,5 +1,5 @@
 #include "../src/render/shaders/nodes/image_sampling.h"
-#include "path_tracer_cycles_svm_scene.h"
+#include "../src/render/world/shader_scene.h"
 
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/luisa/path_tracer.h>

@@ -1,4 +1,4 @@
-#include "path_tracer_generated_coordinates.h"
+#include "generated_coordinates.h"
 
 #include <algorithm>
 #include <cmath>

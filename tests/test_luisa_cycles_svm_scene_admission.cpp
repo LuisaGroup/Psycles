@@ -1,5 +1,5 @@
 #include "../src/render/world/geometry/triangle_self_map.h"
-#include "path_tracer_cycles_svm_scene.h"
+#include "../src/render/world/shader_scene.h"
 #include "path_tracer_surfaces.h"
 
 #include <psycles/compiler/core_nodes.h>
