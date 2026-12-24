@@ -128,13 +128,7 @@ struct Walk {
         ws.replay_seed = rseed;
         walks.write(lane, ws);
 
-        Var<WfTraceRayGpu> tr{};
-        tr.origin = cr.origin;
-        tr.dir = cr.dir;
-        tr.t_max = kInfDist;
-        tr.skip_inst = kInvalidId;
-        tr.skip_prim = kInvalidId;
-        emit(tr);
+        emit_trace_ray(emit, cr.origin, cr.dir);
       };
     };
   }
@@ -220,13 +214,7 @@ struct Walk {
               ws.prev_is_inf = select(0u, 1u, le.is_infinite);
               walks.write(lane, ws);
 
-              Var<WfTraceRayGpu> tr{};
-              tr.origin = ray_o;
-              tr.dir = le.dir;
-              tr.t_max = kInfDist;
-              tr.skip_inst = kInvalidId;
-              tr.skip_prim = kInvalidId;
-              emit(tr);
+              emit_trace_ray(emit, ray_o, le.dir);
             };
           };
         };
@@ -317,13 +305,7 @@ struct Walk {
               ws.skip_prim = hit.prim;
               ws.prev_is_inf = 0u;
               walks.write(lane, ws);
-              Var<WfTraceRayGpu> tr{};
-              tr.origin = step.origin;
-              tr.dir = step.direction;
-              tr.t_max = kInfDist;
-              tr.skip_inst = hit.inst;
-              tr.skip_prim = hit.prim;
-              emit(tr);
+              emit_trace_ray(emit, step.origin, step.direction, hit.inst, hit.prim);
             };
           };
         };

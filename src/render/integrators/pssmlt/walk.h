@@ -98,13 +98,7 @@ struct Walk {
       ws.spec_bounce = 1u;
       walks.write(lane, ws);
 
-      Var<WfTraceRayGpu> tr{};
-      tr.origin = cr.origin;
-      tr.dir = cr.dir;
-      tr.t_max = kInfDist;
-      tr.skip_inst = kInvalidId;
-      tr.skip_prim = kInvalidId;
-      emit(tr);
+      emit_trace_ray(emit, cr.origin, cr.dir);
     };
   }
 
@@ -244,13 +238,7 @@ struct Walk {
           ws.skip_inst = hit.inst;
           ws.skip_prim = hit.prim;
           walks.write(lane, ws);
-          Var<WfTraceRayGpu> tr{};
-          tr.origin = next_o;
-          tr.dir = next_d;
-          tr.t_max = kInfDist;
-          tr.skip_inst = hit.inst;
-          tr.skip_prim = hit.prim;
-          emit(tr);
+          emit_trace_ray(emit, next_o, next_d, hit.inst, hit.prim);
         };
       };
 

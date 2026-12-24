@@ -54,6 +54,19 @@ LUISA_STRUCT(psycles::render::detail::bidir::WfShadowItemGpu,
 
 namespace psycles::render::detail::bidir {
 
+// Construct the same trace payload for explicit queues and Coro frames.
+template<typename Emit>
+inline void emit_trace_ray(Emit &&emit, const Float3 &origin, const Float3 &direction,
+                           UInt skip_inst = kInvalidId, UInt skip_prim = kInvalidId) noexcept {
+  Var<WfTraceRayGpu> ray{};
+  ray.origin = origin;
+  ray.dir = direction;
+  ray.t_max = kInfDist;
+  ray.skip_inst = skip_inst;
+  ray.skip_prim = skip_prim;
+  emit(ray);
+}
+
 // Shared device recorders. Ray ownership (a frame or an explicit queue)
 // does not affect skip IDs, curve traversal or the miss representation.
 [[nodiscard]] Var<WfTraceHitGpu> intersect_closest_task(

@@ -66,13 +66,7 @@ struct Walk {
       walk_states.write(lane, ws);
 
       $if(max_v > 1u) {
-        Var<WfTraceRayGpu> tr{};
-        tr.origin = cam_ray.origin;
-        tr.dir = cam_ray.dir;
-        tr.t_max = kInfDist;
-        tr.skip_inst = kInvalidId;
-        tr.skip_prim = kInvalidId;
-        emit(tr);
+        emit_trace_ray(emit, cam_ray.origin, cam_ray.dir);
       };
     };
   }
@@ -131,13 +125,7 @@ struct Walk {
           ws.pdf_fwd = step.pdf;
           ws.skip_inst = hit.inst;
           ws.skip_prim = hit.prim;
-          Var<WfTraceRayGpu> tr{};
-          tr.origin = step.origin;
-          tr.dir = step.direction;
-          tr.t_max = kInfDist;
-          tr.skip_inst = hit.inst;
-          tr.skip_prim = hit.prim;
-          emit(tr);
+          emit_trace_ray(emit, step.origin, step.direction, hit.inst, hit.prim);
         };
       };
     };
@@ -196,13 +184,7 @@ struct Walk {
             ws.rng_inc = rng.inc;
             walk_states.write(lane, ws);
 
-            Var<WfTraceRayGpu> tr{};
-            tr.origin = ray_o;
-            tr.dir = le.dir;
-            tr.t_max = kInfDist;
-            tr.skip_inst = kInvalidId;
-            tr.skip_prim = kInvalidId;
-            emit(tr);
+            emit_trace_ray(emit, ray_o, le.dir);
           };
         };
       };
@@ -244,13 +226,7 @@ struct Walk {
           ws.skip_inst = hit.inst;
           ws.skip_prim = hit.prim;
           ws.prev_is_inf = 0u;
-          Var<WfTraceRayGpu> tr{};
-          tr.origin = step.origin;
-          tr.dir = step.direction;
-          tr.t_max = kInfDist;
-          tr.skip_inst = hit.inst;
-          tr.skip_prim = hit.prim;
-          emit(tr);
+          emit_trace_ray(emit, step.origin, step.direction, hit.inst, hit.prim);
         };
       };
       ws.rng_state = rng.state;
