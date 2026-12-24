@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Record a synthetic transport prefix, then run the production inference and
-// film kernels against immutable parameters. No scene or optimizer is involved.
+// film and training-target kernels against immutable parameters. No scene or optimizer is involved.
 #include "../src/render/integrators/transport/nrc/pass.h"
 #include "../src/render/schedule/memory/render_memory.h"
 #include <psycles/platform/device_execution.h>
@@ -267,6 +267,61 @@ void check_storage(Device &device) {
   std::cout << "[PASS] registered cold plan and live buffer growth" << std::endl;
 }
 
+// Finalization walks the chain backwards. Local emission is already weighted,
+// and the network tail contains reflectance but no camera throughput.
+template<typename Shader, typename Model>
+void check_targets(Device &device, Stream &stream, Shader &finalize, Model &model,
+                   Buffer<luisa::half2> &hash, const NrcGridParamsGpu &grid,
+                   const NrcQueryRecordGpu &query, float red) {
+  std::array<NrcTrainVertexGpu, kMaxChainVerts> vertices{};
+  for (unsigned i = 0u; i < 2u; ++i) {
+    auto &v = vertices[i];
+    v.valid = 1u;
+    v.pos = luisa::make_float3(static_cast<float>(i));
+    v.direct_rad = luisa::make_float3(i ? 1.0f : 2.0f);
+    v.edge_emit = luisa::make_float3(i ? 0.25f : 0.5f);
+    v.edge_beta = i ? luisa::make_float3(0.5f, 0.25f, 0.125f)
+                    : luisa::make_float3(0.25f, 0.5f, 1.0f);
+  }
+  auto chains = device.create_buffer<NrcTrainVertexGpu>(vertices.size());
+  auto meta = device.create_buffer<NrcTrainChainMetaGpu>(1u);
+  auto tails = device.create_buffer<NrcQueryRecordGpu>(1u);
+  auto samples = device.create_buffer<NrcTrainSampleGpu>(2u);
+  auto counter = device.create_buffer<luisa::uint>(1u);
+  stream << chains.copy_from(vertices.data()) << synchronize();
+  const auto run = [&](bool enable, bool has_tail, bool valid, unsigned capacity) {
+    const NrcTrainChainMetaGpu description{2u, has_tail ? 1u : 0u};
+    const auto tail = valid ? query : NrcQueryRecordGpu{};
+    unsigned count = 0u;
+    std::array<NrcTrainSampleGpu, 2> out{};
+    out[1].target_rad = luisa::make_float3(-1.0f);
+    stream << meta.copy_from(&description) << tails.copy_from(&tail)
+           << counter.copy_from(&count) << samples.copy_from(out.data())
+           << finalize(chains, meta, tails, samples, counter, hash, model,
+                       grid, 1u, capacity, enable ? 1u : 0u).dispatch(kNrcBlockSize)
+           << counter.copy_to(&count) << samples.copy_to(out.data()) << synchronize();
+    require(count == 2u, "number of valid rough vertices", count);
+    const bool predict = enable && has_tail && valid;
+    const auto last = predict ? luisa::make_float3(1.25f + red * 0.25f, 1.625f, 1.5f)
+                              : luisa::make_float3(1.25f);
+    const auto first = luisa::make_float3(2.5f + last.x * 0.25f, 2.5f + last.y * 0.5f, 2.5f + last.z);
+    const auto check = [&](unsigned i, luisa::float3 target) {
+      const auto actual = out[i].target_rad;
+      require(actual.x == target.x && actual.y == target.y && actual.z == target.z,
+              "direct light plus weighted edge and tail", i);
+    };
+    require(out[0].pos.x == 1.f && out[1].pos.x == 0.f, "reverse training order", 0u);
+    check(0u, last);
+    check(1u, capacity == 2u ? first : luisa::make_float3(-1.0f));
+  };
+  run(false, true, true, 2u);
+  run(true, false, true, 2u);
+  run(true, true, false, 2u);
+  run(true, true, true, 2u);
+  run(true, true, true, 1u);
+  std::cout << "[PASS] frozen NRC training targets and bounded writes" << std::endl;
+}
+
 void run(Device &device) {
   check_storage(device);
   auto stream = device.create_stream();
@@ -299,7 +354,7 @@ void run(Device &device) {
 
   // Full frame spans two blocks. The nonzero-origin crop is repeated as
   // three uneven tiles, all compared to the same global per-pixel oracle.
-  const auto check = [&](auto &shader, auto &model, float red) {
+  const auto check = [&](auto &shader, auto &finalize, auto &model, float red) {
     std::vector<Observation> reference;
     for (Window w : {Window{0u, 0u, kFullWidth, kFullHeight}, Window{2u, 1u, 13u, 7u},
                      Window{2u, 1u, 6u, 6u}, Window{8u, 1u, 7u, 6u}, Window{2u, 7u, 13u, 1u}}) {
@@ -317,10 +372,11 @@ void run(Device &device) {
         }
       }
     }
+    check_targets(device, stream, finalize, model, hash, grid, reference.at(2u).query, red);
   };
   NrcNetworkKernels portable;
   compile_nrc_network_kernels(device, false, portable);
-  check(*portable.eval_queries_k, weights, kRed32);
+  check(*portable.eval_queries_k, *portable.finalize_train_k, weights, kRed32);
   std::cout << "[PASS] FP32 frozen NRC" << std::endl;
 
   if (use_cooperative_model(device, 0u)) {
@@ -330,7 +386,7 @@ void run(Device &device) {
     stream << weights16.copy_from(packed.data()) << synchronize();
     NrcCoopNetworkKernels cooperative;
     compile_nrc_coop_network_kernels(device, false, cooperative);
-    check(*cooperative.eval_queries_k, weights16, 4.0f);
+    check(*cooperative.eval_queries_k, *cooperative.finalize_train_k, weights16, 4.0f);
     std::cout << "[PASS] native cooperative-vector FP16 frozen NRC" << std::endl;
   } else {
     std::cout << "Native cooperative-vector FP16 unavailable on this device" << std::endl;
