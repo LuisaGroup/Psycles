@@ -3,11 +3,6 @@
 add_library(psycles_dsl_config INTERFACE)
 target_link_libraries(psycles_dsl_config INTERFACE Psycles::contract)
 target_compile_features(psycles_dsl_config INTERFACE cxx_std_20)
-target_compile_definitions(psycles_dsl_config INTERFACE PSYCLES_WITH_LUISA=1)
-if(PSYCLES_COST_MODEL_ENABLE)
-    target_compile_definitions(psycles_dsl_config INTERFACE PSYCLES_COST_MODEL_ENABLE=1)
-    message(STATUS "Psycles shader cost model output ENABLED (PSYCLES_COST_MODEL_ENABLE=1)")
-endif()
 set(_psycles_osl_default OFF)
 if(TARGET luisa-compute-osl)
     set(_psycles_osl_default ON)
@@ -40,15 +35,17 @@ function(psycles_render_warnings target)
     endif()
 endfunction()
 
+# A recording can span application, DSL and engine translation units.
+# Link them to one platform owner even when the DSL is a static archive.
+add_subdirectory(src/platform)
+target_link_libraries(psycles_dsl_config INTERFACE Psycles::platform)
+
 # The public archives still collect the factories and retain DLL export
 # behavior. Components only inherit usage requirements from lower layers.
 add_library(psycles_luisa STATIC)
 add_library(Psycles::luisa ALIAS psycles_luisa)
 target_link_libraries(psycles_luisa PUBLIC psycles_dsl_config)
 set_target_properties(psycles_luisa PROPERTIES POSITION_INDEPENDENT_CODE ON)
-if(WIN32)
-    target_link_libraries(psycles_luisa PRIVATE pdh)
-endif()
 
 add_library(psycles_engine)
 add_library(Psycles::engine ALIAS psycles_engine)
@@ -82,7 +79,6 @@ function(psycles_engine_component name)
     target_sources(psycles_engine PRIVATE $<TARGET_OBJECTS:${target}>)
 endfunction()
 
-add_subdirectory(src/platform)
 add_subdirectory(src/compiler)
 add_subdirectory(src/render)
 message(STATUS "Psycles Luisa DSL surface compiler enabled")

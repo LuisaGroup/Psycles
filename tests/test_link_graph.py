@@ -83,6 +83,15 @@ def check(build, config, engine, headless, osl=True):
             verify("psycles_frontend_usd", {"psycles_bridge_hydra", "psycles_usd_import_objects"},
                    usd | {"psycles_bridge_hydra"})
     if engine:
+        # Both consumers of the DSL archive must share one recording owner.
+        platform = {"psycles_platform"}
+        verify("psycles_platform", set(), set(), True)
+
+        def library_type(name):
+            return json.loads((reply / by_name[name]["jsonFile"]).read_text())["type"]
+
+        if library_type("psycles_platform") != library_type("psycles_engine"):
+            raise ValueError("Recording and engine libraries disagree on linkage")
         device = {f"psycles_{category}_objects" for category in (
             "closures",
             "device_svm",
@@ -91,7 +100,6 @@ def check(build, config, engine, headless, osl=True):
             "light",
             "lowering",
             "nodes",
-            "platform",
             "shader_context",
             "spectral_math",
             "surfaces",
@@ -103,9 +111,9 @@ def check(build, config, engine, headless, osl=True):
         elif optional & by_name.keys():
             raise ValueError("OSL component built when disabled")
         for name in sorted(device):
-            verify(name, {"psycles_contract"}, shared, True)
-        dsl = shared | device | {"psycles_luisa"}
-        verify("psycles_luisa", device, dsl, True)
+            verify(name, {"psycles_contract"} | platform, shared | platform, True)
+        dsl = shared | device | platform | {"psycles_luisa"}
+        verify("psycles_luisa", device | platform, dsl, True)
         categories = {f"psycles_{category}_objects" for category in (
             "caustics",
             "direct_lighting",
@@ -149,7 +157,7 @@ def check(build, config, engine, headless, osl=True):
         if headless:
             compat = {"psycles_engine"} | graph
             verify("psycles_runtime_link_tests", compat, runtime | compat, True)
-    elif {"psycles_luisa", "psycles_engine", "psycles_capi"} & by_name.keys():
+    elif {"psycles_platform", "psycles_luisa", "psycles_engine", "psycles_capi"} & by_name.keys():
         raise ValueError("Device targets in a host-only configuration")
     if headless:
         unexpected = {"psycles_frontend_blender", "psycles_frontend_usd", "psycles_blender",

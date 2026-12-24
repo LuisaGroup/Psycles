@@ -28,7 +28,7 @@ directory shared by both trees unless the public column says otherwise.
 | `compiler/direct` | Private | Static specialization, dead-code elimination, structural sharing and direct JIT |
 | `compiler/lowering` | Translator strategy | Shared translator selection and lowering strategy |
 | `compiler/osl` | Script binding | Host bindings and separate device AST translation |
-| `platform` | Portable device options, probes, DSL vector and sampling operations | Device transforms, numerical intrinsics, storage and OS memory queries |
+| `platform` | Portable device options, probes, DSL vector and sampling operations | `Psycles::platform` owns recording state, transforms, numerical intrinsics, storage and OS memory queries |
 
 | Directory under `render/` | Public surface | Implementation ownership |
 |---|---|---|
