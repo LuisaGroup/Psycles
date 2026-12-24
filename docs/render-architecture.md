@@ -1,10 +1,8 @@
 # Render ownership and migration
 
-The initial inventory at Psycles 2f79b1bc, LuisaCompute ece16c7f, found
-380 files directly under `src/luisa`. The branch also contains the upstream
-source splits and Coro fixes at Psycles 8dc86939, LuisaCompute 7b55122b.
-[Module map](module-layout.md) lists the current public and private paths.
-Update old include paths to the module names and rebuild C++ consumers. The exported C entry points are unchanged.
+The [module map](module-layout.md) lists public and private paths. Update C++
+includes and rebuild consumers after a module move. Exported C entry points,
+serialized plugin identifiers and CLI switches keep their existing names.
 
 ## Dependency direction
 
@@ -15,15 +13,14 @@ Update old include paths to the module names and rebuild C++ consumers. The expo
   Lens file parsing belongs to IO and uses host lens calibration. Lens tables are relative
   to their own base, so the optics code has no dependency on pixel filter storage.
   The host compiler consumes contracts and IO (linear light and illuminants)
-  and emits SVM IR and bytecode. Device SVM evaluation stays in the backend.
+  and emits SVM IR and bytecode. Device SVM evaluation belongs to `render/shaders/svm`.
   Keep Psycles::contract as the compatibility archive. Psycles::core already
-  aggregates frontends and is not a suitable dependency for these leaves.
+  aggregates adapters. Leaf targets link the smaller host archives.
 * PBRT, SMS, USD and Blender adapters produce inputs. Scene preparation owns
   derived geometry, upload and invalidation. Residency owns page lifetime,
   VT/OOC requests and replay eligibility. Neither chooses an estimator.
 * Render owns sensors, spectra, samplers, film, surfaces, lights, volumes,
-  transport, scheduling, passes and integrators. Keep the existing engine link
-  boundary during moves. Blender bridge, Hydra, C API and CLI are outer clients.
+  transport, scheduling and integrators. Blender, Hydra, the C API and CLI are outer clients.
   USD import and the Hydra delegate have separate targets.
 
 [LuisaRender base](https://github.com/LuisaGroup/LuisaRender/blob/next/src/base/CMakeLists.txt)
@@ -38,25 +35,28 @@ contains only selected operations and has no plugin loader or vtable.
 
 ## Actual execution paths
 
-Cycles path uses `render/schedule/pipeline.cpp` and its cut policy. Direct lighting and
-debug preview share the primary closest-hit recorder and its cut policy.
-All seven custom runners below use explicit dispatch on the public base.
-The last column identifies work that still needs a phase boundary.
+The shared path uses `render/schedule/pipeline.cpp`. Direct lighting and
+debug preview reuse the primary closest-hit recorder. On the reference
+revision `8dc86939` with LuisaCompute `7b55122b`, all seven custom runners
+below used explicit dispatch loops. Sharing a tracing kernel did not give
+them a common suspension or refill policy.
 
-| Runner | Local traversal before migration | Algorithm-owned work |
-|---|---|---|
-| BDPT | BidirWavefrontTracer closest and shadow, CPU mega | camera/light vertices, connections, MIS and splats |
-| PSSMLT | closest and single-output shadow | bootstrap, primary sample replay, mutations and acceptance |
-| MMLT | camera/light closest and single-output shadow | depth/strategy selection, bootstrap and chain updates |
-| Veach MLT | dedicated direct, bootstrap and mutation kernels | mutation selection and acceptance |
-| GDPT | closest for base and offsets, CPU mega | correlated shifts, gradients and Poisson reconstruction |
-| ReSTIR PT | tracer clears, separate batched trace_closest_gs_k | reservoir generation, shifts and spatial reuse |
-| NRC | dedicated train and render tracing | suffix targets, optimization, EMA and inference |
+| Estimator | Current independent work | Phase boundary |
+| --- | --- | --- |
+| BDPT | Paired camera and light walks with staged Coro and scalar or queued comparison paths | Connections, MIS and splats |
+| PSSMLT | Camera walk and single-output visibility through the subpath recorder | Bootstrap, primary-sample replay, mutation and acceptance |
+| MMLT | Camera and light walks with a separate connection phase | Depth and strategy selection, bootstrap and chain update |
+| Veach MLT | Staged direct, bootstrap and mutation traversal with the original reference available | Selection and acceptance |
+| GDPT | Scalar megakernel or explicit base and neighbor queues, with shared scheduling and memory planning | Offset replay, gradient accumulation and Poisson reconstruction |
+| ReSTIR PT | Explicit batched candidate tracing and fused counter clears, with shared scheduling and memory planning | Temporal and spatial reuse and estimator accumulation |
+| NRC | Serial or staged camera prefix, model inference and delayed resolve | Suffix targets, optimization and EMA publication |
 
-Shared intersection kernels do not imply identical BSDF, volume, spectral,
-sensor or miss handling. Require explicit capability checks before substitution.
+GDPT and ReSTIR PT use explicit queues. Their factories report zero shared
+Coro frames. Their private queues are counted by the same typed visitors as
+their actual allocations. The distinct traversal and material capabilities
+of each estimator still apply. See the registration and memory tests below.
 
-## Migration gates
+## Transport invariants
 
 1. Isolate host compilation, then move shared bidirectional code and NRC model
    internals out of integrators. Keep installed headers and link surfaces stable.
@@ -125,8 +125,11 @@ also checks private headers, public ownership and application include paths.
    add its factory in the corresponding registry and keep existing names and
    defaults. Resolve capabilities before recording. Exercise the registration
    through a scene or CLI. Ensure the disabled path records no extra operations.
-   Built-in factories live in `registry.cpp` under `render/integrators`,
-   `render/samplers` and `render/spectra`. External host code calls the corresponding
+   Register a built-in in [integrators](../src/render/integrators/registry/registry.cpp),
+   [samplers](../src/render/samplers/registry.cpp), [spectra](../src/render/spectra/registry.cpp),
+   [lenses](../src/render/lenses/lens.cpp), [sensors](../src/render/sensors/sensor.cpp)
+   or [caustics](../src/render/integrators/transport/caustics/registry.cpp).
+   External host code calls the corresponding
    registry’s `register_plugin` before creating a session. For an integrator,
    set `IntegratorConfig::plugin_name` to its unique factory name. The default
    is `path`. Return tile and cache support from the plugin before planning.
@@ -215,17 +218,26 @@ The [optional provider](../include/psycles/render/schedule/memory/render_memory.
 host interface on a plugin factory and its running instance. Implement
 `plan_render_memory` on the factory using empty buffer handles. Implement the
 same method on the runner using its current buffers, and use the same typed
-buffer visitor to allocate them. The registry resolves explicit plugin names
-before default kinds. A plugin without this interface contributes no declared
+buffer visitor to allocate them. The registry resolves an explicit plugin key or the configured default. A plugin without this interface contributes no declared
 pass bytes. Override `uses_wavefront_frames` on a factory that specializes
 a requested wavefront schedule to a serial kernel. The planning decision
-must match the selected recorder. Test explicit names and kind defaults.
+must match the selected recorder. Test explicit names and the default selection.
 An extent change re-enters the live audit even with a reusable kernel.
-The request carries the selected schedule, pixel and sample counts, and
-bounce limit. A progressive request with no finite sample count must cover
+The request carries the scheduler, pixel and sample counts, bounce limit,
+subsurface capability and shader count. A progressive request with no finite sample count must cover
 the capped batch. Use `MeasureBuffers` and `ReserveBuffers` from
 `schedule/memory/buffer_plan.h` on one list. BDPT and NRC show how to avoid
 charging for both a retired explicit queue and its Coro replacement.
+
+[GDPT](../src/render/integrators/gdpt/buffers.h) counts reconstruction
+and gradient storage even on scalar CPU. The queued layout adds one shared
+intersection queue pair for the base and shifted phases. Surface visibility
+and subsurface capacities depend on scene facts. [ReSTIR PT](../src/render/integrators/restir_pt/buffers.h)
+budgets current and next reservoirs, previous reservoirs and primary data
+when temporal reuse is enabled, and per-shader emission records. Its device
+queue sizes must fit 32-bit indices before any allocation.
+[The storage test](../tests/test_integrator_storage.cpp) exercises fresh
+reservations, growth, retained storage and history rotation on a real device.
 
 `schedule/memory/render_memory.cpp` performs host queries. Scene admission reserves
 the retained pass payload in the Stage D ledger. During the live OOC budget

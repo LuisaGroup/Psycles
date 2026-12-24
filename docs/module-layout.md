@@ -9,7 +9,7 @@ identical.
 
 ## Module map
 
-The following map describes the target layout. Each row names a relative
+The map describes the compiled targets. Each row names a relative
 directory shared by both trees unless the public column says otherwise.
 
 | Directory | Public surface | Implementation ownership |
@@ -24,18 +24,19 @@ directory shared by both trees unless the public column says otherwise.
 | `bridge/pbrt`, `bridge/sms` | Loaders | Format conversion |
 | `bridge/capi` | `api.h` | Native sessions, viewport tasks and the `psycles_core.py` binding |
 | `compiler/graph` | Graph and program construction | Graph normalization, differentiation, constant folding and material lowering |
-| `compiler/svm` | IR and bytecode | Host encoding and validation. The private `device` target records the VM |
+| `compiler/svm` | IR and bytecode | Host encoding and validation. The private device translator selects the VM recorder |
 | `compiler/direct` | Private | Static specialization, dead-code elimination, structural sharing and direct JIT |
-| `compiler/lowering` | Translator strategy | Shared operation dispatch and backend selection |
+| `compiler/lowering` | Translator strategy | Shared translator selection and lowering strategy |
 | `compiler/osl` | Script binding | Host bindings and separate device AST translation |
-| `platform` | Device features, DSL vector and sampling operations | Device transforms, numerical intrinsics, storage and OS memory queries |
+| `platform` | Portable device options, probes, DSL vector and sampling operations | Device transforms, numerical intrinsics, storage and OS memory queries |
 
 | Directory under `render/` | Public surface | Implementation ownership |
 |---|---|---|
+| `dsl` | Portable recording options and device types | Bind immutable recording choices to the current shader graph |
 | `world` | Private | Prepare and update geometry, instances, resources and acceleration structures |
-| `schedule` | Renderer, session options and policies | Select an execution mode and manage submission, tiles and retries |
+| `schedule` | Engine, host configuration, diagnostics and scheduler policies | Select an execution mode and manage submission, tiles and retries |
 | `schedule/coro`, `schedule/queues` | Private | Frames, continuations, compaction, ordering, storage and dispatch |
-| `schedule/memory` | Memory provider | Plan capacity and lifetimes. Private `ooc` and `vt` service misses |
+| `schedule/memory` | Portable OOC and VT options and the memory provider | Plan capacity and lifetimes. Private `ooc` and `vt` service misses |
 | `integrators` | Host plugin contract | Estimators, phase boundaries and a standalone NRC reference entry |
 | `integrators/registry` | Private | Built-in factories, runner adapters and registration |
 | `integrators/transport/bidir`, `integrators/transport/mlt` | Private | Shared subpaths, endpoint visibility, primary sample storage and batches |
@@ -47,12 +48,13 @@ directory shared by both trees unless the public column says otherwise.
 | `integrators/transport/sppm` | Private | Photon emission, persistent photon maps and gathers |
 | `shaders/context` | Shading data and service interfaces | Stack, cursor, attributes, scene lookups and invocation state |
 | `shaders/nodes`, `shaders/closures` | Reusable node functions and closure types | Node evaluation and construction of scattering records |
+| `shaders/svm` | Private | Execute compiled bytecode using the common shader operations |
 | `shaders/osl` | Private | Script invocation, attribute lookup and closure conversion |
 | `surfaces`, `volumes` | Surface and volume operations | BSDF, BSSRDF, hair and Fresnel, or medium tracking and phase functions |
 | `lights` | Sampling and light parameters | Equal-area environment maps, spherical geometry, emitters, distributions and light trees |
 | `sensors` | Raster conventions, shutter and detector response | Pixel filter, time and pupil dimensions, ray assembly and reverse importance |
 | `lenses` | Aperture sampling, prescription calibration and tables | Projection, distortion, pupil acceptance, dispersion, ray differentials and weights |
-| `spectra`, `samplers` | Host plugin contracts | Wavelength representation and random addressing respectively |
+| `spectra`, `samplers` | Host plugin contracts | Sampled values, LUTs, wavelength sampling and conversion, or random sequences and addressing |
 | `sensors/film` | Filter and light-pass operations | Accumulation, sample counts, AOVs, resolution and readback |
 
 ## Naming and compatibility

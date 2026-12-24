@@ -103,8 +103,8 @@ CMake enforces strict backend postconditions: if an enabled `PSYCLES_ENABLE_LUIS
 cmake -S . -B build-core -G Ninja -DPSYCLES_ENABLE_LUISA=OFF \
   -DPSYCLES_ENABLE_USD=OFF -DPSYCLES_ENABLE_BLENDER_IMPORT=OFF \
   -DPSYCLES_BUILD_BLENDER_PLUGIN=OFF -DPSYCLES_ENABLE_OPENIMAGEIO=OFF -DPSYCLES_ENABLE_OCIO=OFF
-cmake --build build-core --target psycles_scene_link_tests psycles_cycles_svm_compiler_color_tests
-ctest --test-dir build-core -R 'psycles[._](scene_link|cycles_svm_compiler_color|host_layers|link_graph)$'
+cmake --build build-core --target psycles_scene_link_tests psycles_cycles_svm_compiler_color_tests psycles_path_scheduler_tests
+ctest --test-dir build-core -R 'psycles[._](scene_link|cycles_svm_compiler_color|path_scheduler|host_layers|link_graph)$'
 
 # Headless engine and C API with the usual Luisa backend options
 cmake -S . -B build-headless -G Ninja -DBUILD_SHARED_LIBS=ON -DPSYCLES_ENABLE_USD=OFF \
@@ -132,7 +132,7 @@ The full host test suite exercises SMS scene import and needs a yyjson CMake pac
 
 - `Psycles::scene` provides the scene database and shader graph contracts. `Psycles::compiler` adds shader translation, IR, bytecode and color IO. Neither target requires a renderer or DCC.
 - `Psycles::contract` preserves the combined archive for existing clients, including sampling and IO. `Psycles::core` adds normalized Cycles graph adaptation through `Psycles::cycles_graph`.
-- With Blender import enabled, `Psycles::frontend_blender` contains both graph adaptation and Blender JSON import. The compatibility aliases `Psycles::core` and `Psycles::luisa_runtime` retain graph adaptation when import is off.
+- With Blender import enabled, `Psycles::bridge_blender_import` exposes the JSON reader. `Psycles::bridge_cycles` owns normalized graph conversion. The compatibility aliases `Psycles::core` and `Psycles::luisa_runtime` retain graph adaptation when import is off.
 - `psycles_frontend_usd` (`Psycles::frontend_usd`): Blender-free `.usda` loader/delta session (`UsdSceneSession`, `UsdStageSpace`) and optional OpenUSD/Hydra delegate (`src/bridge/usd/hydra/render_delegate.cpp` when `pxr` is available).
 - `psycles_luisa` groups device translators (`src/compiler/`), shader nodes and surface, light and volume functions. `psycles_engine` assembles the recorded path, estimator plugins, scheduler and world. `Psycles::luisa_runtime` remains the application link target. See the [module map](docs/module-layout.md) and [extension guide](docs/render-architecture.md#adding-and-testing-a-component).
 - `psycles_capi` (`Psycles::capi`) & `src/bridge/capi/psycles_core.py`: Blender-free C API shared library (`include/psycles/bridge/capi/api.h`, `PSYCLES_CORE_CAPI_VERSION == 1`) with synchronous/asynchronous viewport sessions (`PsyclesCoreEngine`, `PsyclesCoreSceneBuilder`, `PsyclesCoreSession`, `PsyclesCoreViewportTask`) and Python `ctypes` bindings (`DirectMaterialBuilder`).

@@ -1,75 +1,136 @@
-# System Architecture
+# Psycles architecture
 
-Psycles translates Blender Cycles scenes, OpenUSD stages, or standalone API scenes into an immutable typed scene/graph contract, compiles shader networks directly into Cycles 5.2/5.3 SVM bytecode, and executes the complete renderer on LuisaCompute across GPU (`hip`, `dx`, `vk`, `metal`, `metal4`) and CPU (`fallback`, `simd`) backends using a host-polymorphic pluggable render core.
-
-For performance strategies and verified post-merge measurements, see [optimization.md](optimization.md). For compatibility boundaries, see [cycles-compatibility.md](cycles-compatibility.md).
-
----
-
-## 1. End-to-end pipeline
+A client submits a host scene and a render request. A compiled scene owns the
+device resources. A session renders absolute sample ranges into a film. The
+following diagram shows data flow. CMake dependency direction is described
+in [the module map](module-layout.md).
 
 ```text
-bridge/{blender/import,cycles,usd/import,pbrt,sms,capi}
-  -> scene/{SceneSnapshot,SceneDelta,ShaderGraph,RenderSettings}
-  -> compiler/{graph,svm,osl} and host sampling data
-  -> render/world with schedule/memory
-  -> compiler/{lowering,svm/device,direct,osl/device} and render/shaders
-  -> render/{integrators,transport,sensors,lenses,spectra,samplers}
-  -> render/schedule and render/sensors/film
-  -> io, bridge/{blender/plugin,usd/hydra,capi} or CLI
+apps / DCC / Python
+        |
+bridge adapters  -->  scene snapshot + deltas  -->  compiler
+                              |                        |
+                              v                        v
+                        render/world  <---  shader programs and bindings
+                              |
+                     render/schedule  <-->  schedule/memory
+                              |
+                     render/integrators
+                              |
+                  integrators/transport
+                   /          |          \
+       sensors + lenses    shaders      lights
+       spectra + samplers  surfaces     volumes
+                              |
+                       sensors/film  -->  IO or client output
 ```
 
-This is the data flow. See [module boundaries](module-layout.md) for link
-direction and [execution paths](render-architecture.md) for the distinction
-between a recorded coroutine, an explicit queue and a global estimator phase.
-Shader consumers share node and closure implementations across surfaces,
-background, light emission, volumes and displacement. Scene and host compiler
-libraries build independently of Blender, USD and LuisaCompute.
+## Host inputs and public APIs
 
-## 2. Scene Contract & Frontends
+The [scene contract](../include/psycles/scene/scene.h) uses stable IDs.
+A `SceneSnapshot` describes a consistent input revision. Updates through
+`SceneDelta` preserve object identity and let clients keep unchanged work.
+The scene and host compiler have independent link tests with Luisa disabled.
 
-- **Contracts (`include/psycles/scene/`):**
-  - Immutable `SceneSnapshot` produced from atomic `SceneDelta` updates with stable resource IDs (never raw Luisa handles or GPU pointers).
-  - Typed `ShaderGraph` (`surface`, `volume`, `displacement` roots plus bump projection), domain-aware mesh attributes (`point`, `corner`, `face`), ribbon and round curves, and `RenderSettings` (`PixelWindow` region render, plugin configs, caustics settings).
-- **Blender Adapter & C API v2 (`src/bridge/blender/import/`, `src/bridge/blender/plugin/`, `src/bridge/blender/addon/psycles/`):**
-  - Preserves Blender node sockets, defaults, node-group recursion, mapping transforms, and light/world trees. Explicit diagnostics report unsupported nodes/sockets cleanly.
-  - `PsyclesRenderParams` exposes `spectrum_model`, `sampler_model`, `caustics_method`, `sms_unbiased`, and `sms_max_trials`. `psycles_session_update_camera` enables fast camera-only viewport re-renders.
-- **Standalone C API & USD Frontend (`src/bridge/capi/`, `src/bridge/usd/import/`):**
-  - `psycles_capi` (`PSYCLES_CORE_CAPI_VERSION == 1`) provides synchronous and async viewport sessions (`PsyclesCoreEngine`, `PsyclesCoreSceneBuilder`, `PsyclesCoreSession`, `PsyclesCoreViewportTask`) wrapped by `src/bridge/capi/psycles_core.py`.
-  - `psycles_frontend_usd` parses `.usda` stages (`UsdSceneSession`) into `SceneDatabase`/`SceneDelta` and optionally compiles `HdPsyclesRenderDelegate` when OpenUSD (`pxr`) is present.
+Adapters under `bridge/` translate external formats and normalize input
+spellings. Blender bundle import and normalized Cycles graph conversion
+share `psycles::adapter::blender`. The normalized graph can be used without
+the JSON reader. USD import is independent of the optional Hydra imaging
+delegate. PBRT and SMS loaders produce the same scene contract.
 
----
+The [standalone C API](../include/psycles/bridge/capi/api.h) is version 1.
+Its [Python binding](../src/bridge/capi/psycles_core.py) covers construction,
+synchronous rendering and asynchronous viewport work. The separate
+[Blender ABI](../include/psycles/bridge/blender/plugin/api.h) is version 3.
+The extension lives beside that bridge under `src/bridge/blender/addon/psycles`.
+Test both ABIs independently of the C++ namespace layout.
 
-## 3. Native Cycles SVM Compiler & Material Runtime
+## Compilation and execution
 
-- **Compiler (`src/compiler/`):**
-  - Performs Cycles graph transformations, constant folding, stack liveness/allocation, and emits typed SVM words + `ShaderJump` tables (`surface`, `volume`, `displacement` offsets).
-  - `BOTH` displacement shaders emit bump prefix evaluation (`P` + derivative save/restore with updated shading normal `N`) falling through cleanly into the surface SVM stream.
-  - Emits both linear word streams (for `BytecodeVmTranslator`) and structured `SvmBlockIr` (for `DirectJitTranslator`), alongside `ShaderEntryUsage` per-domain opcode/stack/noise bounds.
-- **Scene Upload & Binding (`src/render/world/`, `src/render/shaders/context/`):**
-  - Translates static meshes (with true native SVM displacement prepass in `src/render/world/`), ribbon and round curves, `KernelObject` transforms/flags, `KernelShader` closure/emission metadata, and texture/attribute heap bindings.
-  - `PathCyclesSvmKernelGlobals` supplies lazy transform and triangle/curve attribute lookups directly from device buffers without eager per-hit vertex expansion.
-- **Volume Execution (`src/render/integrators/transport/volume/`, `src/render/volumes/`):**
-  - Ordered volume stack tracking up to 8 active phases sharing a unified closure allocator.
-  - Camera-dependent majorant hierarchy (`src/render/volumes/`) and native SVM density/absorption/scattering/emission evaluation for both main and shadow rays.
-- **Subsurface Scattering (`src/render/integrators/transport/surface/subsurface_random_walk_component.cpp`, `src/render/integrators/transport/surface/subsurface.cpp`):**
-  - Random-walk and Burley BSSRDF continuation integrated with the staged coroutine path without repeating primary ray traversal after a subsurface exit hit.
+`compiler/graph` normalizes and analyzes the host graph. `compiler/svm`
+owns typed bytecode, stack allocation and surface, volume and displacement
+entries. Preserve the bump prefix and fallthrough into the surface entry.
+`compiler/lowering` selects a translator. `compiler/direct` specializes
+structured IR and `compiler/osl` binds and translates supported scripts.
 
----
+Runtime interpretation lives in
+[render/shaders/svm](../src/render/shaders/svm/interpreter.cpp).
+Direct lowering and the VM share node operations under `render/shaders/nodes`.
+Shader services resolve attributes, textures and transforms. Closure nodes
+construct records. `surfaces` and `volumes` own physical evaluation, sampling
+and PDFs. Shared transport applies those operations to path state.
 
-## 4. Pluggable Core & Unified Coroutine Scheduling
+[Engine](../include/psycles/render/schedule/renderer.h) takes a device and
+[EngineConfig](../include/psycles/render/schedule/engine_config.h).
+`compile_scene` prepares meshes, curves, materials, textures, lights,
+displacement and acceleration structures in `render/world`. An optional
+initial request informs memory planning. `create_session` binds the compiled
+scene, render settings, selected host plugins and film resources. Capability
+checks precede kernel recording. Virtual calls and plugin lookup happen on
+the host. A disabled feature contributes no device dispatch.
 
-- **Host-Polymorphic Plugins (Zero Device Virtual Dispatch):**
-  - **Spectrum (`include/psycles/render/spectra/spectrum.h`):** `srgb` (3-lane RGB default with zero spectral LUT uploads and zero extra sidecar bytes on `DirectLightTaskCall`), `xyz3` (3-channel CIE-XYZ importance sampling with mixed-PDF collapse for dispersion, rough-dispersion 3-lane MIS, and unbiased MNEE/SMS local collapse), `hero_4`, `hero_8`, and `one`. `SampledSpectrum` uses register-friendly `Float`/`Float3`/`Float4`/`std::array<Float4, 2>` variants (never GPU `Local<float>`).
-  - **Sampler (`include/psycles/render/samplers/sampler.h`):** `tabulated_sobol` (Cycles 5.3 parity), `sobol_burley`, `pmj02bn`, and `independent`.
-  - **Integrator (`include/psycles/render/integrators/integrator.h`):** `path` (full path transport), `direct_lighting`, `debug_ao`, `debug_albedo`, and `debug_normal` with `IntegratorCapabilities` controlling which queues/stages materialize.
-  - **Custom runners** implement BDPT, PSSMLT, MMLT, Veach MLT, GDPT, ReSTIR PT and the standalone NRC comparison. The optional `--nrc-cache` attachment to `path` shares the normal recorder and delays the final film commit.
-  - **Caustics (`src/render/integrators/transport/caustics/`):** `none`, `mnee`, and `sms` (biased or multi-trial unbiased) with detached GPU caustics queue support (`CausticsTaskCall`).
-- **Entrypoints & Multi-Instance Isolation (`include/psycles/render/schedule/renderer.h`, `engine_config.h`, `src/render/schedule/env_config.cpp`):**
-  - `Engine::compile_scene` specializes scene geometry, light distribution (`LightDistributionPayloadGpu`), LightTree (`src/render/lights/tree.cpp`), and `cycles_svm` tables into an immutable compiled scene.
-  - `create_session` isolates tuning inside per-session `RenderTuningConfig` (environment variables are parsed strictly once in `src/render/schedule/env_config.cpp`), enabling concurrent sessions inside one host process.
-- **Unified `is_coro` Pipeline & Scheduler-Owned Tiling (`src/render/schedule/pipeline.cpp`, `src/render/schedule/executor.cpp`):**
-  - The same DSL path program records both **`megakernel`** (`is_coro == false`, unsplit loop with local register `LocalRegisterFilmAccumulator`) and **`wavefront-staged`** (`is_coro == true`, `$suspend` coroutine boundaries, `AtomicBufferFilmAccumulator`, and detached shadow/caustics queues).
-  - `RenderSettings::window` defines region/border rendering, while GPU watchdog row splitting, `wavefront_frame_capacity` throttling, and cache-shared `SurfaceSortShaderCache` surface sorting are owned internally by the schedulers. Guiding milestones belong to the `IntegratorInstance`.
-- **Pass Routing & Output (`src/render/sensors/film/`, `src/io/`):**
-  - Supports Combined, Normal, Albedo, Diffuse/Glossy/Transmission direct/indirect, Emission, Background, Volume Direct/Indirect, and diagnostic 344-AOV `PsyTraceNNN` capture, writing 32-bit float multilayer OpenEXR (`ViewLayer.<pass>.<component>`) alongside diagnostic PFM outputs.
+## Scheduling and transport
+
+The scheduler specializes the path recorder into a scalar megakernel or a
+supported Coro execution mode. The shared bidirectional walks also have
+explicit queued references. The scheduler controls dispatch, queue
+compaction, sorting, frame capacity, internal tiles and residency replay.
+A client window remains a crop in full-raster coordinates. Each sample keeps
+its absolute random address across suspension, compaction and retry.
+
+The estimator owns path contributions and phase boundaries. For example,
+mutations wait for bootstrap, spatial reuse waits for its candidate set and
+Poisson reconstruction waits for the complete gradient image. The optional
+NRC pass predicts a suffix at an eligible path event. The final film resolve
+applies the prefix weight once. The [transport guide](render-architecture.md)
+lists execution modes, restrictions, tests and the standalone comparison.
+
+### Storage accounting
+
+Before allocating, query a plugin's `RenderMemoryProvider`. Before growing
+an existing session, ask the live runner. The same typed list drives
+`MeasureBuffers` and `ReserveBuffers`. Already resident bytes contribute to
+`current`. A replacement contributes its entire new size to `additional`
+while the old allocation remains live. The peak is their saturated sum.
+`retained` describes the capacity after retirement. Shared Coro frames and
+scheduler scratch have separate owners. See [residency](partition-residency.md)
+for OOC and VT.
+
+## Sensors, lenses and spectra
+
+The sensor maps raster, filter, time and random dimensions into a camera
+sample. A lens samples the aperture, projects the primary and differential
+rays and supplies optical weights. Keep the same pupil point, path, time and
+wavelength for neighboring rays. Preserve the forward and reverse PDF
+conventions. Apply the optical weight once. The spectrum plugin owns
+wavelength representation, hero collapse and film conversion.
+
+| File pair under `render/spectra` | Responsibility |
+| --- | --- |
+| `value.h`, `value.cpp` | Register-backed values and wavelength packets |
+| `sample.h`, `sample.cpp` | Wavelength sampling and spectral evaluation |
+| `lut.h`, `lut.cpp` | Host and device lookup tables |
+| `cache.h`, `cache.cpp` | Owned table reuse and uploads |
+| `conversion.h`, `conversion.cpp` | Color conversion operations |
+
+The film owns accumulation, pass routing, per-pixel counts and readback.
+Optional storage uses the same immutable layout in the planner, allocator,
+path kernels and resolve kernels. A one-pixel window still has a real pixel.
+The output sink receives the requested passes in the requested window.
+
+## Cache lifetime
+
+| Owner | Reused work | Invalidation boundary |
+| --- | --- | --- |
+| USD import | One read per referenced shader file and one parse per requested preset across workers | Current load completes |
+| `UsdSceneSession` | Immutable MDL and MaterialX documents from the last successful load | A new load compares bytes, reparses changed documents and drops unreferenced entries |
+| Recording scope | Outlined DSL functions and keyed variants for one immutable policy | Recording exits, leaving compiled kernels with their callees |
+| Engine | Compiled film accessors shared by its sessions | A new engine has its own device and layout |
+| Compiled scene and render session | Device data, compatible kernels, estimator buffers and cache state | Relevant scene changes, specialization changes, capacity growth or owner destruction |
+| Luisa and backend caches | Persistent compatible shader and pipeline artifacts | Backend cache keys and configured cache policy |
+
+Rendering more samples does not re-import USD materials. Reopening the same
+asset in the same USD session reads the referenced files to detect edits even
+when their sizes and timestamps are unchanged. Inspect `UsdLoadStats` for
+file reads, parses and reuse. Separate these counters from shader JIT and
+texture or geometry page traffic when measuring a warm render.

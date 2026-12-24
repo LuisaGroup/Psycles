@@ -102,6 +102,30 @@ class ModuleBoundaries(unittest.TestCase):
                     deps.add(dep)
             cls.graph[path] = deps
 
+    def test_developer_documentation(self):
+        """The module map and contributor guides must follow renamed source files."""
+        guides = ("AGENTS.md", "DEVELOP.md", "BUILD.md", "docs/module-layout.md",
+                  "docs/architecture.md", "docs/render-architecture.md")
+        source_path = re.compile(
+            r"(?<![\w./-])((?:src|include/psycles|cmake|tools|tests|apps)/"
+            r"[\w./-]+\.(?:h|hpp|cpp|inl|cmake|py|patch|json|txt))\b")
+        for name in guides:
+            path = ROOT / name
+            data = path.read_text(encoding="utf-8")
+            for ref in source_path.findall(data):
+                self.assertTrue((ROOT / ref).is_file(), f"{name} references {ref}")
+            prose = re.sub(r"(?ms)^~~~.*?^~~~|^```.*?^```", "", data)
+            for link in re.findall(r"\[[^\]\n]+\]\(([^)\n]+)\)", prose):
+                if link.startswith(("https://", "http://", "mailto:")):
+                    continue
+                ref, _, anchor = link.partition("#")
+                target = path.parent / ref if ref else path
+                self.assertTrue(target.exists(), f"{name} links to {link}")
+                if anchor and target.suffix == ".md":
+                    headings = re.findall(r"^#+\s+(.+)$", target.read_text(encoding="utf-8"), re.M)
+                    names = {re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-") for h in headings}
+                    self.assertIn(anchor, names, f"{name} links to {link}")
+
     def test_explicit_source_lists(self):
         for path in (ROOT / "CMakeLists.txt", ROOT / "apps/CMakeLists.txt", *(ROOT / "cmake").rglob("*.cmake"),
                      *(ROOT / "src").rglob("CMakeLists.txt")):

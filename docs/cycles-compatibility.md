@@ -53,7 +53,7 @@ For post-merge benchmark verification across `hip`, `dx`, `vk-xir`, `fallback`, 
   - `NODE_AOV_START`, `NODE_AOV_COLOR`, `NODE_AOV_VALUE`
   - `NODE_SCENE_TIME`
   - Non-executable markers: `NODE_NONE`, `NODE_PAD1`
-  *(All 104 other opcodes in `src/compiler/svm/device/interpreter.cpp` — including `NODE_OSL_SCRIPT`, `NODE_BEVEL`, `NODE_AMBIENT_OCCLUSION`, and `NODE_RADIAL_TILING` — have AST/device handlers.)*
+  *(All 104 other opcodes in `src/render/shaders/svm/interpreter.cpp` — including `NODE_OSL_SCRIPT`, `NODE_BEVEL`, `NODE_AMBIENT_OCCLUSION`, and `NODE_RADIAL_TILING` — have AST/device handlers.)*
 - **Unadmitted Features:**
   - OpenVDB / `VolumeGridDesc` sparse external volume grids (volumes currently admit procedural/SVM density fields)
   - Deforming / rigid object motion blur and point clouds
