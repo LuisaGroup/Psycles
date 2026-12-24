@@ -6,11 +6,11 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 namespace {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 [[nodiscard]] Float3 rotate_around_axis(Expr<luisa::float3> point,
                                         Expr<luisa::float3> axis,
@@ -144,4 +144,4 @@ void node_vector_rotate(Cursor &cursor, Stack &stack) noexcept {
   };
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

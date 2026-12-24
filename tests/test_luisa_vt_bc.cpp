@@ -646,9 +646,9 @@ void test_vt_cache_bc_end_to_end(Device &device, Stream &stream) {
                          .color_space = ImageColorSpace::data,
                          .probed = *exr_probe}};
 
-  using compiler::cycles_svm::ImageBinding;
-  using compiler::cycles_svm::ImageExtension;
-  using compiler::cycles_svm::ImageInterpolation;
+  using compiler::svm::ImageBinding;
+  using compiler::svm::ImageExtension;
+  using compiler::svm::ImageInterpolation;
   constexpr std::array exts{ImageExtension::repeat, ImageExtension::clip,
                             ImageExtension::extend, ImageExtension::mirror};
   constexpr std::array interps{ImageInterpolation::closest,
@@ -1242,9 +1242,9 @@ void test_vt_cache_auto_multi_pool(Device &device, Stream &stream) {
   std::cout << "  SKIPPED: OpenImageIO disabled\n";
   return;
 #else
-  using compiler::cycles_svm::ImageBinding;
-  using compiler::cycles_svm::ImageExtension;
-  using compiler::cycles_svm::ImageInterpolation;
+  using compiler::svm::ImageBinding;
+  using compiler::svm::ImageExtension;
+  using compiler::svm::ImageInterpolation;
 
   constexpr std::uint32_t W = 64u;
   constexpr std::uint32_t H = 48u;

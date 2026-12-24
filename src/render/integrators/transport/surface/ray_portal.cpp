@@ -10,9 +10,9 @@
 
 #include <limits>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 using namespace luisa::compute;
-namespace abi = compiler::cycles_svm;
+namespace abi = compiler::svm;
 
 Float3 integrate_surface_ray_offset(const KernelGlobals &kg, const ShaderData &sd,
                                    Expr<luisa::float4x4> object_inverse_transform,
@@ -80,4 +80,4 @@ UInt integrate_surface_ray_portal(const KernelGlobals &kg, const ShaderData &sd,
   return label;
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

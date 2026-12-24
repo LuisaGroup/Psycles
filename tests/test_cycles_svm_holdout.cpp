@@ -10,7 +10,7 @@
 
 namespace f = psycles::test_support::holdout;
 using namespace psycles::compiler;
-using namespace psycles::compiler::cycles_svm;
+using namespace psycles::compiler::svm;
 
 void check_entry_pruning(const ShaderImage &image, const std::vector<unsigned> &original,
                          std::string_view name) {

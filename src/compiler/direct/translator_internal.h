@@ -15,7 +15,7 @@
 
 #include <luisa/dsl/syntax.h>
 
-namespace psycles::render::cycles_svm::translator_internal {
+namespace psycles::render::shaders::translator_internal {
 
 inline constexpr std::size_t default_auto_direct_jit_max_shaders = 80u;
 inline constexpr std::size_t default_auto_direct_jit_max_weight = 9000u;
@@ -36,7 +36,7 @@ is_svm_input_stack_offset(std::uint32_t bits) noexcept {
 
 template<typename T>
 [[nodiscard]] inline std::optional<T> decode_op_payload(
-    const compiler::cycles_svm::SvmInstructionIr &inst,
+    const compiler::svm::SvmInstructionIr &inst,
     std::span<const std::uint32_t> words,
     std::size_t extra_word_offset = 0u) noexcept {
   static_assert(sizeof(T) % sizeof(std::uint32_t) == 0u);
@@ -65,7 +65,7 @@ enum class WordMergeKind : std::uint8_t {
 struct CondStackOffsetMask {
   std::array<bool, 256u> used{};
 
-  void collect(const compiler::cycles_svm::SvmBlockIr &block) noexcept {
+  void collect(const compiler::svm::SvmBlockIr &block) noexcept {
     for (const auto &op : block) {
       if (op.is_conditional) {
         used[op.cond_stack_offset] = true;
@@ -101,11 +101,11 @@ struct GroupParameterPlan {
 
 struct StructuralShaderGroup {
   luisa::vector<std::uint32_t> shader_ids;
-  luisa::vector<const compiler::cycles_svm::SvmBlockIr *> routines;
+  luisa::vector<const compiler::svm::SvmBlockIr *> routines;
   CondStackOffsetMask cond_offsets;
   luisa::vector<std::uint64_t> varying_keys;
 
-  [[nodiscard]] const compiler::cycles_svm::SvmBlockIr *
+  [[nodiscard]] const compiler::svm::SvmBlockIr *
   representative() const noexcept {
     return routines.front();
   }
@@ -113,20 +113,20 @@ struct StructuralShaderGroup {
 
 class InstructionScopedKernelGlobals final
     : public detail::DelegatingKernelGlobals {
-  const compiler::cycles_svm::SvmInstructionSpecialization &_spec;
-  std::span<const compiler::cycles_svm::OslScriptBinding> _table_osl_scripts;
+  const compiler::svm::SvmInstructionSpecialization &_spec;
+  std::span<const compiler::svm::OslScriptBinding> _table_osl_scripts;
 
 public:
   InstructionScopedKernelGlobals(
       const KernelGlobals &inner,
-      const compiler::cycles_svm::SvmInstructionSpecialization &spec,
-      std::span<const compiler::cycles_svm::OslScriptBinding>
+      const compiler::svm::SvmInstructionSpecialization &spec,
+      std::span<const compiler::svm::OslScriptBinding>
           table_osl_scripts) noexcept
       : DelegatingKernelGlobals{inner},
         _spec{spec},
         _table_osl_scripts{table_osl_scripts} {}
 
-  [[nodiscard]] std::span<const compiler::cycles_svm::OslScriptBinding>
+  [[nodiscard]] std::span<const compiler::svm::OslScriptBinding>
   osl_scripts() const noexcept override {
     if (!_table_osl_scripts.empty()) {
       return _table_osl_scripts;
@@ -138,7 +138,7 @@ public:
     return _inner.may_have_thin_film() && _spec.may_have_thin_film;
   }
 
-  [[nodiscard]] compiler::cycles_svm::ClosureUsage closure_usage() const noexcept override {
+  [[nodiscard]] compiler::svm::ClosureUsage closure_usage() const noexcept override {
     const auto base = _inner.closure_usage();
     return {
         .svm_bsdf_node_mask =
@@ -235,29 +235,29 @@ public:
 
 
 [[nodiscard]] bool is_op_enabled_for_mask(
-    const compiler::cycles_svm::SvmOpIr &op,
-    compiler::cycles_svm::ShaderType shader_type,
+    const compiler::svm::SvmOpIr &op,
+    compiler::svm::ShaderType shader_type,
     std::uint32_t node_feature_mask,
     bool shadow_eval_only) noexcept;
 
-[[nodiscard]] compiler::cycles_svm::SvmBlockIr prune_svm_block_for_eval(
-    const compiler::cycles_svm::SvmBlockIr &block,
+[[nodiscard]] compiler::svm::SvmBlockIr prune_svm_block_for_eval(
+    const compiler::svm::SvmBlockIr &block,
     std::span<const std::uint32_t> words,
-    compiler::cycles_svm::ShaderType shader_type,
+    compiler::svm::ShaderType shader_type,
     std::uint32_t node_feature_mask,
     bool shadow_eval_only) noexcept;
 
 [[nodiscard]] std::size_t count_leaf_ops(
-    const compiler::cycles_svm::SvmBlockIr &block) noexcept;
+    const compiler::svm::SvmBlockIr &block) noexcept;
 
 void flatten_leaf_instructions(
-    const compiler::cycles_svm::SvmBlockIr &block,
-    luisa::vector<const compiler::cycles_svm::SvmInstructionIr *> &out) noexcept;
+    const compiler::svm::SvmBlockIr &block,
+    luisa::vector<const compiler::svm::SvmInstructionIr *> &out) noexcept;
 
 [[nodiscard]] bool try_merge_into_group(
     StructuralShaderGroup &group,
     std::uint32_t sid,
-    const compiler::cycles_svm::SvmBlockIr &routine,
+    const compiler::svm::SvmBlockIr &routine,
     std::span<const std::uint32_t> host_words,
     bool shadow_eval_only,
     const DirectImageSlotQueryFn &slot_query,
@@ -265,14 +265,14 @@ void flatten_leaf_instructions(
 
 [[nodiscard]] StructuralShaderGroup make_shader_group(
     std::uint32_t sid,
-    const compiler::cycles_svm::SvmBlockIr &routine) noexcept;
+    const compiler::svm::SvmBlockIr &routine) noexcept;
 
 [[nodiscard]] GroupParameterPlan build_group_parameter_plan(
     const SvmTranslationRequest &req,
     const StructuralShaderGroup &group) noexcept;
 
 [[nodiscard]] std::uint64_t dynamic_param_word_mask(
-    const compiler::cycles_svm::SvmInstructionIr &inst,
+    const compiler::svm::SvmInstructionIr &inst,
     std::span<const std::uint32_t> host_words,
     bool shadow_eval_only) noexcept;
 
@@ -280,7 +280,7 @@ void flatten_leaf_instructions(
     const SvmTranslationRequest &request) noexcept;
 
 [[nodiscard]] std::size_t svm_block_jit_weight_impl(
-    const compiler::cycles_svm::SvmBlockIr &block,
+    const compiler::svm::SvmBlockIr &block,
     std::uint32_t node_feature_mask,
     bool shadow_eval_only,
     std::span<const std::uint32_t> words = {}) noexcept;
@@ -288,4 +288,4 @@ void flatten_leaf_instructions(
 [[nodiscard]] std::size_t count_active_nonempty_shaders(
     const SvmTranslationRequest &request) noexcept;
 
-} // namespace psycles::render::cycles_svm::translator_internal
+} // namespace psycles::render::shaders::translator_internal

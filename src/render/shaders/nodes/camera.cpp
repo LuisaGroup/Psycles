@@ -9,10 +9,10 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 void node_camera(Cursor &cursor, Stack &stack,
                  const TransformState &transform_state,
@@ -34,4 +34,4 @@ void node_camera(Cursor &cursor, Stack &stack,
   stack_store_float_if_valid(stack, distance_offset, distance);
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

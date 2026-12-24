@@ -7,7 +7,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail::principled_hair_math {
+namespace psycles::render::shaders::detail::principled_hair_math {
 
 using namespace luisa::compute;
 
@@ -70,4 +70,4 @@ Float longitudinal_scattering(Expr<float> sine_incoming,
   return result;
 }
 
-} // namespace psycles::render::cycles_svm::detail::principled_hair_math
+} // namespace psycles::render::shaders::detail::principled_hair_math

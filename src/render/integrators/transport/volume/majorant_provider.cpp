@@ -26,7 +26,7 @@ public:
             entry, leaf, object_density, shade_offset, world_ray_origin, world_ray_direction);
         const auto flags = _shader.shader_flags(entry);
         $if(!_shader.camera_ray() &
-            ((flags & static_cast<unsigned>(compiler::cycles_svm::SD_HAS_LIGHT_PATH_NODE)) != 0u)) {
+            ((flags & static_cast<unsigned>(compiler::svm::SD_HAS_LIGHT_PATH_NODE)) != 0u)) {
             const auto heterogeneous = !_shader.homogeneous(entry);
             const auto samples = select(1u, 4u, heterogeneous);
             const auto offset = select(0.5f, shade_offset, heterogeneous);

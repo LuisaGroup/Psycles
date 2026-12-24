@@ -14,7 +14,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
 namespace closure_type = ::psycles::render::shaders::closure;
@@ -394,4 +394,4 @@ Float3 bsdf_hair_chiang_albedo(const ChiangHairClosure &closure,
   return result;
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

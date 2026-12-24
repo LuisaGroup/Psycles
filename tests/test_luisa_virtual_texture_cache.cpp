@@ -234,7 +234,7 @@ void test_auxiliary_demand_overflow(Device &device, Stream &stream) {
       VtProbedSceneImage{.id = ImageId{1u}, .name = "pages.png",
                          .encoded_data = data, .alpha_type = ImageAlphaType::straight,
                          .color_space = ImageColorSpace::data, .probed = *info}};
-  using namespace compiler::cycles_svm;
+  using namespace compiler::svm;
   const std::vector<ImageBinding> handles{
       {.resource_id = 1u, .interpolation = ImageInterpolation::closest, .extension = ImageExtension::repeat}};
   std::vector<CyclesSvmImageBindingGpu> gpu_bindings{
@@ -274,7 +274,7 @@ void test_auxiliary_demand_overflow(Device &device, Stream &stream) {
 // around interpolation boundaries using two distinct images with the same
 // texels in the sampled footprint.
 void test_transfer_views(Device &device, Stream &stream) {
-  using namespace compiler::cycles_svm;
+  using namespace compiler::svm;
   constexpr unsigned side = 128u;
   std::vector<std::uint8_t> pixels(side * side * 4u, 255u);
   for (unsigned i = 0; i < side * side; ++i) {
@@ -334,7 +334,7 @@ void test_transfer_views(Device &device, Stream &stream) {
 }
 
 void test_linear_slot_invariance(Device &device, Stream &stream) {
-  using namespace compiler::cycles_svm;
+  using namespace compiler::svm;
   constexpr std::uint32_t size = 128u;
   std::vector<float> pixels(size * size * 4u);
   for (std::uint32_t y = 0; y < size; ++y) {
@@ -517,9 +517,9 @@ void test_byte4_and_float4_roundtrip(Device &device, Stream &stream) {
          << tex_f4.copy_from(decoded_f4->float_pixels.data())
          << direct_heap.update() << synchronize();
 
-  using compiler::cycles_svm::ImageBinding;
-  using compiler::cycles_svm::ImageExtension;
-  using compiler::cycles_svm::ImageInterpolation;
+  using compiler::svm::ImageBinding;
+  using compiler::svm::ImageExtension;
+  using compiler::svm::ImageInterpolation;
   const std::vector<ImageBinding> handles{
       {.resource_id = 1u, .interpolation = ImageInterpolation::closest, .extension = ImageExtension::repeat},
       {.resource_id = 1u, .interpolation = ImageInterpolation::linear, .extension = ImageExtension::repeat},
@@ -661,9 +661,9 @@ void test_npot_wrap_filter_matrix(Device &device, Stream &stream) {
   auto direct_tex = device.create_image<float>(PixelStorage::BYTE4, w, h);
   BindlessArray direct_heap = device.create_bindless_array(16u);
 
-  using compiler::cycles_svm::ImageBinding;
-  using compiler::cycles_svm::ImageExtension;
-  using compiler::cycles_svm::ImageInterpolation;
+  using compiler::svm::ImageBinding;
+  using compiler::svm::ImageExtension;
+  using compiler::svm::ImageInterpolation;
   constexpr std::array exts{ImageExtension::repeat, ImageExtension::clip,
                             ImageExtension::extend, ImageExtension::mirror};
   constexpr std::array interps{ImageInterpolation::closest,
@@ -1412,7 +1412,7 @@ void test_multistage_parity(Device &device) {
 }
 
 void test_tiered_host_cache(Device &device, Stream &stream) {
-  using namespace compiler::cycles_svm;
+  using namespace compiler::svm;
   constexpr unsigned side = 256u;
   std::vector<std::uint8_t> pixels(side * side * 4u);
   for (unsigned i = 0; i < side * side; ++i) {

@@ -10,7 +10,7 @@
 
 #include <array>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 namespace {
 
 struct LightFalloffOutput {
@@ -63,4 +63,4 @@ make_light_falloff_graph_node(std::string_view type) {
   return nullptr;
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

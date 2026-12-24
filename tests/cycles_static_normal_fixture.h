@@ -3,8 +3,8 @@
 #include <array>
 
 namespace psycles::test_support {
-using compiler::cycles_svm::packed_float3;
-using compiler::cycles_svm::PackedTransform;
+using compiler::svm::packed_float3;
+using compiler::svm::PackedTransform;
 inline constexpr std::array static_normal_inputs{
     packed_float3{0.6f, 0.8f, 0.0f}, packed_float3{0.0f, 0.0f, 1.0f},
     packed_float3{0.0f, 0.0f, -1.0f}, packed_float3{1.0f, 0.0f, 0.0f},

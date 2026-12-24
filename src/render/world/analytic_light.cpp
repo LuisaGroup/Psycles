@@ -136,7 +136,7 @@ namespace {
       .surface_tag = binding.surface_tag,
       .parameter_block = binding.parameter_block,
       .cycles_object_index =
-          scene.cycles_svm->object_identities.light_indices.at(light_id),
+          scene.shader_runtime->object_identities.light_indices.at(light_id),
       .cycles_light_group = scene::cycles_light_group_of(light),
       .cycles_shader_id = cycles_shader_id,
       .cycles_shader_flags = cycles_shader_flags,

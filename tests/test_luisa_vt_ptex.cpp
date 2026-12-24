@@ -7,7 +7,7 @@ namespace vt_cache_test {
 // Ptex page preparation must overlap geometry builds even when the device
 // atlas is deferred. Test the allocation boundary, not a wall-time threshold.
 void test_deferred_ptex_hints(Device &device, const std::filesystem::path &path) {
-  using namespace compiler::cycles_svm;
+  using namespace compiler::svm;
   auto stream = device.create_stream();
   const std::vector<VtProbedSceneImage> images{
       {.id = ImageId{1u}, .name = "multi.ptx", .source_path = path.string(), .is_ptex = true}};

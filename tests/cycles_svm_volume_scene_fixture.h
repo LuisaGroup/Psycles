@@ -5,7 +5,7 @@
 #include <stdexcept>
 
 namespace psycles::test_support {
-namespace volume_abi = compiler::cycles_svm;
+namespace volume_abi = compiler::svm;
 
 template<typename T> auto upload_volume_fixture(
     luisa::compute::Device &device, luisa::compute::Stream &stream, const T &values) {
@@ -21,8 +21,8 @@ inline void initialize_volume_fixture(
     const std::vector<unsigned> &flags) {
     if (!table.table.valid) { throw std::runtime_error{table.table.diagnostic}; }
     auto &device = scene->device;
-    scene->cycles_svm = std::make_unique<render::detail::CyclesSvmRuntime>();
-    auto &r = *scene->cycles_svm;
+    scene->shader_runtime = std::make_unique<render::detail::ShaderRuntime>();
+    auto &r = *scene->shader_runtime;
     r.geometry = std::make_unique<render::detail::CyclesSvmGeometryRuntime>();
     r.objects = std::make_unique<render::detail::CyclesSvmObjectRuntime>();
     const auto dummy_buf = [&]<typename T>(luisa::compute::Buffer<T> &buffer) {
@@ -55,9 +55,9 @@ inline void volume_generated_fixture(
         volume_abi::AttributeMap{volume_abi::ATTR_STD_GENERATED_TRANSFORM, 0,
             volume_abi::ATTR_ELEMENT_MESH, volume_abi::NODE_ATTR_MATRIX, 0},
         volume_abi::AttributeMap{}};
-    scene->cycles_svm->geometry->attribute_map_buffer =
+    scene->shader_runtime->geometry->attribute_map_buffer =
         upload_volume_fixture(scene->device, stream, maps);
-    scene->cycles_svm->geometry->attribute_float4_buffer =
+    scene->shader_runtime->geometry->attribute_float4_buffer =
         upload_volume_fixture(scene->device, stream, rows);
 }
 } // namespace psycles::test_support

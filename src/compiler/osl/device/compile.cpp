@@ -26,11 +26,11 @@
 #include <luisa/osl/type.h>
 #include <luisa/xir/translators/xir2ast.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 namespace {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 namespace osl = luisa::compute::osl;
 namespace xir = luisa::compute::xir;
 
@@ -1849,4 +1849,4 @@ compile_osl_callable(const OslScriptBinding &script) {
   return iter->second;
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

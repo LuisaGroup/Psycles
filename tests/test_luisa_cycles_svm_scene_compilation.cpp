@@ -18,7 +18,7 @@ using namespace luisa::compute;
 using namespace psycles::scene;
 using namespace psycles::compiler;
 using namespace psycles::render::detail;
-namespace abi = psycles::compiler::cycles_svm;
+namespace abi = psycles::compiler::svm;
 
 void require(bool condition, std::string_view message) {
   if (!condition) {
@@ -92,7 +92,7 @@ std::vector<unsigned> oracle_words() {
   return words;
 }
 
-void verify_camera_image(const CyclesSvmRuntime &runtime,
+void verify_camera_image(const ShaderRuntime &runtime,
                          const SceneSnapshot &snapshot) {
   const auto &table = runtime.compilation.table;
   const auto expected = oracle_words();
@@ -128,7 +128,7 @@ void verify_camera_image(const CyclesSvmRuntime &runtime,
           "native shader omitted NODE_CAMERA");
 }
 
-void verify_device_upload(Device &device, CyclesSvmRuntime &runtime) {
+void verify_device_upload(Device &device, ShaderRuntime &runtime) {
   auto stream = device.create_stream();
   upload_cycles_svm_runtime(stream, runtime);
   // Use actual shader reads as well as host-image checks: this covers the

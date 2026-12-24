@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 bool operator==(const SvmOpIr &lhs, const SvmOpIr &rhs) noexcept {
   return lhs.is_conditional == rhs.is_conditional &&
@@ -82,4 +82,4 @@ bool same_linked_svm_block(std::span<const std::uint32_t> words,
   return true;
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

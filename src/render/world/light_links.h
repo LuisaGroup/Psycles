@@ -23,7 +23,7 @@ struct LightLinkUpload {
 
     [[nodiscard]] static bool needs_contributions(
         const scene::SceneSnapshot &scene,
-        const compiler::cycles_svm::ObjectIdentityPlan &ids) {
+        const compiler::svm::ObjectIdentityPlan &ids) {
         return (ids.background_index &&
                 (scene.world_diffuse != 1.f || scene.world_specular != 1.f)) ||
                std::any_of(scene.lights.begin(), scene.lights.end(), [](const auto &entry) {
@@ -33,7 +33,7 @@ struct LightLinkUpload {
 
     [[nodiscard]] bool build(
         const scene::SceneSnapshot &scene,
-        const compiler::cycles_svm::ObjectIdentityPlan &ids) {
+        const compiler::svm::ObjectIdentityPlan &ids) {
         using U = std::uint32_t;
         constexpr U limit = std::numeric_limits<U>::max();
         const auto n = static_cast<std::size_t>(ids.object_count) + 1u;

@@ -3,7 +3,7 @@
 
 #include <psycles/compiler/graph/core_nodes.h>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 bool set_blender_value_origin(GraphNode &node, scene::BlenderNodeCompatMeta::Origin origin) noexcept {
   using Origin = scene::BlenderNodeCompatMeta::Origin;
@@ -56,4 +56,4 @@ void finish_blender_socket_values(CyclesGraph &graph) noexcept {
   }
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

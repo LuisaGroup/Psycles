@@ -14,7 +14,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::render::detail;
 using namespace psycles::test_support;
-namespace abi = psycles::compiler::cycles_svm;
+namespace abi = psycles::compiler::svm;
 constexpr unsigned count = curve_setup_inputs.size();
 
 template <typename T> auto upload(Device &device, Stream &stream, const std::vector<T> &data) {
@@ -36,9 +36,9 @@ bool run(const char *program, const char *backend) {
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
   auto scene = std::make_shared<LuisaSceneData>();
-  scene->cycles_svm = std::make_unique<CyclesSvmRuntime>();
+  scene->shader_runtime = std::make_unique<ShaderRuntime>();
   scene->curve_geometries.emplace_back();
-  auto &runtime = *scene->cycles_svm;
+  auto &runtime = *scene->shader_runtime;
   runtime.objects = std::make_unique<CyclesSvmObjectRuntime>();
   runtime.geometry = std::make_unique<CyclesSvmGeometryRuntime>();
   std::vector<abi::KernelObject> objects(count);
@@ -124,7 +124,7 @@ bool run(const char *program, const char *backend) {
         const auto flag = select(0u, unsigned(abi::SD_BACKFACING), p.back_facing) |
                           select(0u, unsigned(abi::SD_USE_BUMP_MAP_CORRECTION), p.use_bump_map_correction);
         meta.write(i * 2u, make_uint4(surface.cycles_surface_shader, flag,
-            scene->cycles_svm->objects->object_flag_buffer->read(surface.cycles_object_index), surface.cycles_primitive_type));
+            scene->shader_runtime->objects->object_flag_buffer->read(surface.cycles_object_index), surface.cycles_primitive_type));
         meta.write(i * 2u + 1u, make_uint4(surface.cycles_object_index, surface.cycles_primitive_index, p.is_curve.cast<unsigned>(), 0u));
       } else {
         const PathCyclesSvmKernelGlobals kg{scene, params, scene->camera.projection, true, true};

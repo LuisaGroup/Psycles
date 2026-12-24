@@ -172,8 +172,8 @@ struct CausticsSpectralContext {
   std::optional<SampledWavelengths> swl;
   luisa::compute::UInt *vt_miss_page{nullptr};
   PathCyclesSvmKernelGlobals kg_caster;
-  cycles_svm::detail::ClosureTypeMask caster_closure_types{};
-  cycles_svm::ClosurePool::Options caster_pool_opts{};
+  shaders::detail::ClosureTypeMask caster_closure_types{};
+  shaders::ClosurePool::Options caster_pool_opts{};
   std::size_t closure_cap{2u};
 };
 
@@ -279,23 +279,23 @@ void solve_block_tridiagonal(
     luisa::compute::Bool &ok,
     std::array<luisa::compute::Float4, kMaxChainLen> &sol_cols) noexcept;
 
-[[nodiscard]] cycles_svm::ClosurePool::Options closure_pool_options_for_kg(
+[[nodiscard]] shaders::ClosurePool::Options closure_pool_options_for_kg(
     const PathCyclesSvmKernelGlobals &kg, std::uint32_t spectral_dim) noexcept;
 
 void evaluate_masked_svm(
     const std::shared_ptr<LuisaSceneData> &scene,
     const PathCyclesSvmKernelGlobals &kg,
-    const cycles_svm::TransformState &transforms,
-    cycles_svm::ShaderData &sd,
-    const cycles_svm::PathState &path_state,
+    const shaders::TransformState &transforms,
+    shaders::ShaderData &sd,
+    const shaders::PathState &path_state,
     std::span<const std::uint8_t> shader_mask) noexcept;
 
 using CasterSvmCallback = std::function<void(
-    cycles_svm::ShaderData &,
-    const cycles_svm::ClosurePool &,
-    const cycles_svm::TransformState &,
-    const cycles_svm::TriangleVertices &,
-    const cycles_svm::TriangleNormals &)>;
+    shaders::ShaderData &,
+    const shaders::ClosurePool &,
+    const shaders::TransformState &,
+    const shaders::TriangleVertices &,
+    const shaders::TriangleNormals &)>;
 
 void evaluate_caster_surface_svm(
     const CausticsTaskEvaluator &eval,
@@ -307,10 +307,10 @@ void evaluate_caster_surface_svm(
     const CasterSvmCallback &on_evaluated, bool light_path = false) noexcept;
 
 void build_caster_geometry_frame(
-    const cycles_svm::ShaderData &sd,
-    const cycles_svm::TransformState &transforms,
-    const cycles_svm::TriangleVertices &vertices,
-    const cycles_svm::TriangleNormals &normals,
+    const shaders::ShaderData &sd,
+    const shaders::TransformState &transforms,
+    const shaders::TriangleVertices &vertices,
+    const shaders::TriangleNormals &normals,
     luisa::compute::Bool backfacing,
     CasterVertexVar &v) noexcept;
 
@@ -327,7 +327,7 @@ void build_caster_geometry_frame(
 
 [[nodiscard]] SampledSpectrum eval_caster_transmission(
     const PathCyclesSvmKernelGlobals &kg,
-    const cycles_svm::ClosurePool &closures,
+    const shaders::ClosurePool &closures,
     luisa::compute::Expr<std::uint32_t> closure_idx,
     luisa::compute::Expr<std::uint32_t> shader_id,
     luisa::compute::Expr<float> cos_i,
@@ -343,7 +343,7 @@ struct SelectedRefractiveClosure {
 };
 
 [[nodiscard]] SelectedRefractiveClosure
-select_refractive_closure(const cycles_svm::ClosurePool &closures) noexcept;
+select_refractive_closure(const shaders::ClosurePool &closures) noexcept;
 
 [[nodiscard]] SmsTangentFrame smooth_sms_tangent_frame(
     luisa::compute::Float3 n,
@@ -353,7 +353,7 @@ select_refractive_closure(const cycles_svm::ClosurePool &closures) noexcept;
 
 [[nodiscard]] SmsClosureSelection select_sms_closures(
     const PathCyclesSvmKernelGlobals &kg,
-    const cycles_svm::ClosurePool &closures,
+    const shaders::ClosurePool &closures,
     luisa::compute::Expr<float> cos_wi_macro) noexcept;
 
 [[nodiscard]] luisa::compute::Float2 sample_sms_h_offset(
@@ -363,7 +363,7 @@ select_refractive_closure(const cycles_svm::ClosurePool &closures) noexcept;
 
 [[nodiscard]] SampledSpectrum eval_sms_caster_weight(
     const PathCyclesSvmKernelGlobals &kg,
-    const cycles_svm::ClosurePool &closures,
+    const shaders::ClosurePool &closures,
     luisa::compute::Expr<std::uint32_t> closure_idx,
     luisa::compute::Expr<std::uint32_t> shader_id,
     luisa::compute::Expr<bool> is_reflection,

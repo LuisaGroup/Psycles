@@ -10,7 +10,7 @@
 #include <array>
 #include <utility>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 [[nodiscard]] std::string_view
 projected_node_type(std::string_view type) noexcept {
@@ -215,4 +215,4 @@ projected_binary_math_operation(std::string_view type) noexcept {
   return output;
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

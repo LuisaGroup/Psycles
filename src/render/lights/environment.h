@@ -23,7 +23,7 @@ struct BackgroundSamplingDistribution {
     const std::shared_ptr<LuisaSceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
-    const cycles_svm::PathState &state, UInt lcg_state,
+    const shaders::PathState &state, UInt lcg_state,
     CyclesSvmBackgroundEvaluation evaluation,
     UInt *vt_miss_page = nullptr,
     bool force_direct_textures = false) noexcept;
@@ -31,7 +31,7 @@ struct BackgroundSamplingDistribution {
     const std::shared_ptr<LuisaSceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
-    const cycles_svm::PathState &state, UInt lcg_state,
+    const shaders::PathState &state, UInt lcg_state,
     CyclesSvmBackgroundEvaluation evaluation,
     const SpectrumInstance &spectrum,
     const SampledWavelengths &swl,

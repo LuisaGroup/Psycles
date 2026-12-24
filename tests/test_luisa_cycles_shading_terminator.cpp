@@ -14,7 +14,7 @@
 namespace {
 using namespace luisa::compute;
 namespace f = psycles::test_support::shading_terminator;
-namespace svm = psycles::render::cycles_svm;
+namespace svm = psycles::render::shaders;
 namespace closure = psycles::render::shaders::closure;
 constexpr unsigned count = unsigned(f::inputs.size()), input_rows = 6u;
 constexpr unsigned observed_rows = f::bump_terms;

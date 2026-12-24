@@ -20,7 +20,7 @@ namespace {
 
 using psycles::adapter::blender::load_blender_scene_bundle;
 using namespace psycles::compiler;
-using namespace psycles::compiler::cycles_svm;
+using namespace psycles::compiler::svm;
 using namespace psycles::scene;
 
 void require(bool condition, const char *message) {

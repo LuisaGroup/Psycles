@@ -11,9 +11,9 @@
 #include <luisa/core/logging.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
-using psycles::compiler::cycles_svm::SVMStackOffset;
+using psycles::compiler::svm::SVMStackOffset;
 
 luisa::compute::Expr<std::uint32_t>
 stack_offset_add(luisa::compute::Expr<std::uint32_t> base,
@@ -472,14 +472,14 @@ luisa::compute::Float stack_load_float_default(
   using namespace luisa::compute;
   if (const auto c = platform::try_const_uint(offset)) {
     if (*c == static_cast<std::uint32_t>(
-                  compiler::cycles_svm::SVM_STACK_INVALID)) {
+                  compiler::svm::SVM_STACK_INVALID)) {
       return value;
     }
     return stack.load_const(*c);
   }
   Float result = value;
   $if (offset != static_cast<std::uint32_t>(
-                     compiler::cycles_svm::SVM_STACK_INVALID)) {
+                     compiler::svm::SVM_STACK_INVALID)) {
     result = stack_load_float(stack, offset);
   };
   return result;
@@ -505,7 +505,7 @@ luisa::compute::Float3 stack_load_float3_default(
   using namespace luisa::compute;
   if (const auto c = platform::try_const_uint(offset)) {
     if (*c == static_cast<std::uint32_t>(
-                  compiler::cycles_svm::SVM_STACK_INVALID)) {
+                  compiler::svm::SVM_STACK_INVALID)) {
       return value;
     }
     return make_float3(stack.load_const_expr(*c),
@@ -514,7 +514,7 @@ luisa::compute::Float3 stack_load_float3_default(
   }
   Float3 result = value;
   $if (offset != static_cast<std::uint32_t>(
-                     compiler::cycles_svm::SVM_STACK_INVALID)) {
+                     compiler::svm::SVM_STACK_INVALID)) {
     result = stack_load_float3(stack, offset);
   };
   return result;
@@ -682,13 +682,13 @@ void stack_store_float_if_valid(
   using namespace luisa::compute;
   if (const auto c = platform::try_const_uint(offset)) {
     if (*c != static_cast<std::uint32_t>(
-                  compiler::cycles_svm::SVM_STACK_INVALID)) {
+                  compiler::svm::SVM_STACK_INVALID)) {
       stack.store_const(*c, value);
     }
     return;
   }
   $if (offset != static_cast<std::uint32_t>(
-                     compiler::cycles_svm::SVM_STACK_INVALID)) {
+                     compiler::svm::SVM_STACK_INVALID)) {
     stack_store_float(stack, offset, value);
   };
 }
@@ -732,13 +732,13 @@ void stack_store_float3_if_valid(
   using namespace luisa::compute;
   if (const auto c = platform::try_const_uint(offset)) {
     if (*c != static_cast<std::uint32_t>(
-                  compiler::cycles_svm::SVM_STACK_INVALID)) {
+                  compiler::svm::SVM_STACK_INVALID)) {
       stack_store_float3(stack, *c, value);
     }
     return;
   }
   $if (offset != static_cast<std::uint32_t>(
-                     compiler::cycles_svm::SVM_STACK_INVALID)) {
+                     compiler::svm::SVM_STACK_INVALID)) {
     stack_store_float3(stack, offset, value);
   };
 }
@@ -763,13 +763,13 @@ void stack_store_dual1_if_valid(Stack &stack,
   using namespace luisa::compute;
   if (const auto c = platform::try_const_uint(offset)) {
     if (*c != static_cast<std::uint32_t>(
-                  compiler::cycles_svm::SVM_STACK_INVALID)) {
+                  compiler::svm::SVM_STACK_INVALID)) {
       stack_store_dual1(stack, *c, value);
     }
     return;
   }
   $if (offset != static_cast<std::uint32_t>(
-                     compiler::cycles_svm::SVM_STACK_INVALID)) {
+                     compiler::svm::SVM_STACK_INVALID)) {
     stack_store_dual1(stack, offset, value);
   };
 }
@@ -794,13 +794,13 @@ void stack_store_dual3_if_valid(Stack &stack,
   using namespace luisa::compute;
   if (const auto c = platform::try_const_uint(offset)) {
     if (*c != static_cast<std::uint32_t>(
-                  compiler::cycles_svm::SVM_STACK_INVALID)) {
+                  compiler::svm::SVM_STACK_INVALID)) {
       stack_store_dual3(stack, *c, value);
     }
     return;
   }
   $if (offset != static_cast<std::uint32_t>(
-                     compiler::cycles_svm::SVM_STACK_INVALID)) {
+                     compiler::svm::SVM_STACK_INVALID)) {
     stack_store_dual3(stack, offset, value);
   };
 }
@@ -815,4 +815,4 @@ void stack_store_int(Stack &stack,
   stack.store_dynamic(offset, value.bitcast<float>());
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

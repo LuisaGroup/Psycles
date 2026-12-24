@@ -79,7 +79,7 @@ inline scene::ShaderGraph make_graph(unsigned index) {
   return graph;
 }
 
-inline compiler::cycles_svm::ShaderImage compile(unsigned index) {
+inline compiler::svm::ShaderImage compile(unsigned index) {
   using namespace compiler;
   const auto shader =
       ShaderCompiler{make_core_node_registry()}.compile(make_graph(index));
@@ -87,9 +87,9 @@ inline compiler::cycles_svm::ShaderImage compile(unsigned index) {
     require(shader.ok(), diagnostic.message);
   }
   require(shader.ok(), "shared-closure graph did not normalize");
-  cycles_svm::AttributeIDMap attributes;
-  cycles_svm::ImageIDMap images;
-  auto result = cycles_svm::compile_shader(*shader.program, attributes, images,
+  psycles::compiler::svm::AttributeIDMap attributes;
+  psycles::compiler::svm::ImageIDMap images;
+  auto result = psycles::compiler::svm::compile_shader(*shader.program, attributes, images,
                                            {.background = false});
   require(result.valid, result.diagnostic);
   return result;

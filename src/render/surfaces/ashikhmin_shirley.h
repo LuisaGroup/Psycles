@@ -6,7 +6,7 @@
 
 #include "bsdf.h"
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 [[nodiscard]] BsdfEvaluation bsdf_ashikhmin_shirley_eval(
     const MicrofacetClosure &closure,
@@ -19,4 +19,4 @@ namespace psycles::render::cycles_svm::detail {
     luisa::compute::Expr<luisa::float3> wi,
     luisa::compute::Expr<luisa::float2> random) noexcept;
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

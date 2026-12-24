@@ -20,7 +20,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::render::detail;
 using namespace psycles::test_support;
-namespace abi = psycles::compiler::cycles_svm;
+namespace abi = psycles::compiler::svm;
 constexpr unsigned count = native_shadow_inputs.size();
 constexpr unsigned batch_count = native_shadow_batches.size();
 
@@ -50,8 +50,8 @@ bool run(const char *program, const char *backend, bool no_cache) {
   options.enable_cache = !no_cache;
   auto scene = std::make_shared<LuisaSceneData>();
   scene->device = Device{device.impl_shared()};
-  scene->cycles_svm = std::make_unique<CyclesSvmRuntime>();
-  auto &runtime = *scene->cycles_svm;
+  scene->shader_runtime = std::make_unique<ShaderRuntime>();
+  auto &runtime = *scene->shader_runtime;
   runtime.geometry = std::make_unique<CyclesSvmGeometryRuntime>();
   runtime.objects = std::make_unique<CyclesSvmObjectRuntime>();
   std::array<abi::KernelObject, count> objects{};

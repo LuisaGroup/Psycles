@@ -11,8 +11,8 @@ using namespace luisa::compute;
 using namespace psycles::render;
 using namespace psycles::render::detail;
 namespace f = psycles::test_support::volume_stack_fixture;
-namespace svm = psycles::render::cycles_svm;
-namespace abi = psycles::compiler::cycles_svm;
+namespace svm = psycles::render::shaders;
+namespace abi = psycles::compiler::svm;
 constexpr unsigned float_count = 32u + 9u + 16u * 8u + 8u * 8u;
 
 bool check_volume_scratch_sizes() {
@@ -75,8 +75,8 @@ bool run(const char *program, const char *backend) {
   auto stream = device.create_stream();
   auto scene = std::make_shared<LuisaSceneData>();
   scene->device = Device{device.impl_shared()};
-  scene->cycles_svm = std::make_unique<CyclesSvmRuntime>();
-  auto &r = *scene->cycles_svm;
+  scene->shader_runtime = std::make_unique<ShaderRuntime>();
+  auto &r = *scene->shader_runtime;
   r.geometry = std::make_unique<CyclesSvmGeometryRuntime>();
   r.objects = std::make_unique<CyclesSvmObjectRuntime>();
   const auto dummy_buf = [&]<typename T>(Buffer<T> &buffer) {

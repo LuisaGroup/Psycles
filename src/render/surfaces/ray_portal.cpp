@@ -6,10 +6,10 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 BsdfEvaluation bsdf_ray_portal_eval(const RayPortalClosure &,
                                     Expr<luisa::float3>,
@@ -17,4 +17,4 @@ BsdfEvaluation bsdf_ray_portal_eval(const RayPortalClosure &,
   return {.value = make_float3(0.0f), .pdf = 0.0f};
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

@@ -6,10 +6,10 @@
 
 #include <psycles/render/shaders/nodes/gabor.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 void node_tex_gabor(Cursor &cursor, Stack &stack) noexcept {
   const auto gabor_type = cursor.word();
@@ -43,4 +43,4 @@ void node_tex_gabor(Cursor &cursor, Stack &stack) noexcept {
   stack_store_float_if_valid(stack, intensity_offset, output.z);
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

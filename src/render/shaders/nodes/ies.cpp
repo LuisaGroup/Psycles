@@ -7,10 +7,10 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 namespace {
 
@@ -181,4 +181,4 @@ void node_ies(Cursor &cursor, Stack &stack,
   stack_store_float_if_valid(stack, factor_offset, factor);
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

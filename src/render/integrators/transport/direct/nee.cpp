@@ -72,7 +72,7 @@ static void prepare_linked_direction(DirectLightingContext &lighting,
     };
   }
   if (scene.has_shadow_links && scene.environment_in_light_distribution &&
-      (scene.cycles_background_shader_flags & cycles_svm::shader_use_mis) != 0u) {
+      (scene.cycles_background_shader_flags & shaders::shader_use_mis) != 0u) {
     $if(selected.kind == static_cast<unsigned>(Emitter::environment)) {
       linked.active = uses_linked_shadows(scene, scene.cycles_background_object_index);
     };
@@ -203,14 +203,14 @@ DirectLightTransportState emit_direct_light_nee(
                                   integrators::transport::state::flag_caustic_caster_chain)) != 0u;
             const auto flags = lighting.surface.cycles_object_flags
                 ? *lighting.surface.cycles_object_flags
-                : config.scene->cycles_svm->objects->object_flag_buffer
+                : config.scene->shader_runtime->objects->object_flag_buffer
                       ->read(lighting.surface.cycles_object_index);
             const auto caster = (flags & unsigned(
-                compiler::cycles_svm::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
+                compiler::svm::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
             // Retain diffuse contributions on mixed materials.
             $if(parent & caster) {
-              direct_light.shader_flags |= cycles_svm::shader_exclude_glossy |
-                                           cycles_svm::shader_exclude_transmit;
+              direct_light.shader_flags |= shaders::shader_exclude_glossy |
+                                           shaders::shader_exclude_transmit;
               if (lighting.linked) {
                 direct_light.valid &= !lighting.linked->use_delta;
               }
@@ -232,16 +232,16 @@ DirectLightTransportState emit_direct_light_nee(
             const auto surface_object_flags =
                 lighting.surface.cycles_object_flags
                     ? *lighting.surface.cycles_object_flags
-                    : config.scene->cycles_svm->objects->object_flag_buffer
+                    : config.scene->shader_runtime->objects->object_flag_buffer
                           ->read(lighting.surface.cycles_object_index);
             const auto on_caster =
                 (surface_object_flags &
                  static_cast<std::uint32_t>(
-                     compiler::cycles_svm::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
+                     compiler::svm::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
             const auto on_receiver =
                 ((surface_object_flags &
                   static_cast<std::uint32_t>(
-                      compiler::cycles_svm::SD_OBJECT_CAUSTICS_RECEIVER)) !=
+                      compiler::svm::SD_OBJECT_CAUSTICS_RECEIVER)) !=
                  0u) &
                 !lighting.surface.is_curve;
             const auto in_caster_chain =

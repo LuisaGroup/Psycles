@@ -19,8 +19,8 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::compiler::cycles_svm;
-namespace svm = psycles::render::cycles_svm;
+using namespace psycles::compiler::svm;
+namespace svm = psycles::render::shaders;
 using psycles::test_support::light_emission_cases;
 constexpr auto case_count = static_cast<unsigned>(light_emission_cases.size());
 
@@ -137,8 +137,8 @@ bool production_lamp(Device &device, Stream &stream) {
   namespace backend = psycles::render::detail;
   auto scene = std::make_shared<backend::LuisaSceneData>();
   scene->device = Device{device.impl_shared()};
-  scene->cycles_svm = std::make_unique<backend::CyclesSvmRuntime>();
-  auto &runtime = *scene->cycles_svm;
+  scene->shader_runtime = std::make_unique<backend::ShaderRuntime>();
+  auto &runtime = *scene->shader_runtime;
   runtime.geometry = std::make_unique<backend::CyclesSvmGeometryRuntime>();
   runtime.objects = std::make_unique<backend::CyclesSvmObjectRuntime>();
   runtime.compilation.table.words =

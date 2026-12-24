@@ -12,7 +12,7 @@ namespace {
 
 using namespace psycles;
 using namespace psycles::scene;
-using namespace psycles::compiler::cycles_svm;
+using namespace psycles::compiler::svm;
 
 void require(bool condition, std::string_view message) {
   if (!condition) {

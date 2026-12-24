@@ -10,7 +10,7 @@ using namespace luisa::compute;
 using namespace psycles::render;
 using namespace psycles::render::detail;
 namespace f = psycles::test_support::volume_stack_fixture;
-namespace abi = psycles::compiler::cycles_svm;
+namespace abi = psycles::compiler::svm;
 
 bool run(const char *program, const char *backend) {
     Context context{program};
@@ -23,7 +23,7 @@ bool run(const char *program, const char *backend) {
     table.table.words = f::words();
     table.table.shader_count = f::shader_count;
     table.table.peak_stack_usage = 4u;
-    table.kernel_features = cycles_svm::kernel_feature_volume;
+    table.kernel_features = shaders::kernel_feature_volume;
     table.kernel_shaders.resize(f::shader_count);
     for (unsigned s = 0; s < f::shader_count; ++s) { table.kernel_shaders[s].flags = f::shader_flags(s); }
     for (auto node : {abi::NODE_SHADER_JUMP, abi::NODE_END, abi::NODE_CLOSURE_SET_WEIGHT,
@@ -55,11 +55,11 @@ bool run(const char *program, const char *backend) {
     auto output = device.create_buffer<float>(f::count * stride);
     std::ifstream oracle{PSYCLES_VOLUME_STACK_ORACLE};
     for (unsigned capacity : f::capacities) {
-        scene->cycles_svm->compilation.max_closures = capacity;
+        scene->shader_runtime->compilation.max_closures = capacity;
         Kernel1D kernel = [scene, stride](BufferUInt2 entries, BufferUInt2 states, BufferFloat out) {
             const auto i = dispatch_x(), mode = i % f::state_count, row = i / f::state_count;
             const auto s = states.read(mode);
-            const cycles_svm::PathState state{s.x, s.y, 3u};
+            const shaders::PathState state{s.x, s.y, 3u};
             VolumeStack stack{4u};
             for (unsigned e = 0; e < 3u; ++e) {
                 const auto pair = entries.read(row * 3u + e);

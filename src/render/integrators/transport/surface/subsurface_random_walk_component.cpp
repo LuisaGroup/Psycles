@@ -432,12 +432,12 @@ template<typename ScenePtr, typename AccelT>
     const auto &subsurface_accel = *scene->subsurface_accel;
 
     const bool may_have_legacy_or_skin =
-        !scene->cycles_svm ||
-        (scene->cycles_svm->compilation.surface_closure_usage
+        !scene->shader_runtime ||
+        (scene->shader_runtime->compilation.surface_closure_usage
              .surface_closure_mask &
-         (compiler::cycles_svm::ClosureUsage::bit(
+         (compiler::svm::ClosureUsage::bit(
               shaders::closure::type_bssrdf_random_walk_legacy) |
-          compiler::cycles_svm::ClosureUsage::bit(
+          compiler::svm::ClosureUsage::bit(
               shaders::closure::type_bssrdf_random_walk_skin))) != 0ull;
     Float anisotropy = state.encoded_anisotropy;
     UInt method = static_cast<std::uint32_t>(SurfaceBssrdfMethod::random_walk);
@@ -917,12 +917,12 @@ Bool SubsurfaceRandomWalkComponent::transport(
     const auto &subsurface_accel = *scene->subsurface_accel;
 
     const bool may_have_legacy_or_skin =
-        !scene->cycles_svm ||
-        (scene->cycles_svm->compilation.surface_closure_usage
+        !scene->shader_runtime ||
+        (scene->shader_runtime->compilation.surface_closure_usage
              .surface_closure_mask &
-         (compiler::cycles_svm::ClosureUsage::bit(
+         (compiler::svm::ClosureUsage::bit(
               shaders::closure::type_bssrdf_random_walk_legacy) |
-          compiler::cycles_svm::ClosureUsage::bit(
+          compiler::svm::ClosureUsage::bit(
               shaders::closure::type_bssrdf_random_walk_skin))) != 0ull;
     Float anisotropy = state.encoded_anisotropy;
     UInt method = static_cast<std::uint32_t>(SurfaceBssrdfMethod::random_walk);

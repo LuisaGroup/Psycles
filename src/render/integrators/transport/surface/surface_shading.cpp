@@ -223,20 +223,20 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
             }
         }
         {
-            namespace abi = compiler::cycles_svm;
+            namespace abi = compiler::svm;
             bool scene_may_have_holdout = true;
-            if (scene->cycles_svm != nullptr &&
-                scene->cycles_svm->objects != nullptr &&
-                scene->cycles_svm->objects->image.valid) {
+            if (scene->shader_runtime != nullptr &&
+                scene->shader_runtime->objects != nullptr &&
+                scene->shader_runtime->objects->image.valid) {
                 const bool any_shader_holdout =
                     _options.may_have_holdout &&
-                    (!scene->cycles_svm->compilation.table.valid ||
-                     scene->cycles_svm->compilation.table
+                    (!scene->shader_runtime->compilation.table.valid ||
+                     scene->shader_runtime->compilation.table
                          .usage_for(abi::SHADER_TYPE_SURFACE)
                          .node_types_used[abi::NODE_CLOSURE_HOLDOUT]);
                 const bool any_object_holdout = std::any_of(
-                    scene->cycles_svm->objects->image.object_flags.begin(),
-                    scene->cycles_svm->objects->image.object_flags.end(),
+                    scene->shader_runtime->objects->image.object_flags.begin(),
+                    scene->shader_runtime->objects->image.object_flags.end(),
                     [](std::uint32_t f) noexcept {
                         return (f & unsigned(abi::SD_OBJECT_HOLDOUT_MASK)) != 0u;
                     });
@@ -252,7 +252,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                     (((sd.flag & unsigned(abi::SD_HOLDOUT)) != 0u) |
                      ((sd.object_flag & unsigned(abi::SD_OBJECT_HOLDOUT_MASK)) != 0u)) &
                     ((path_flags & integrators::transport::state::flag_transparent_background) != 0u)) {
-                    const auto weight = cycles_svm::detail::surface_shader_apply_holdout(sd);
+                    const auto weight = shaders::detail::surface_shader_apply_holdout(sd);
                     if (sample.is_spectral()) {
                         const auto weight_spec =
                             sample.spectrum().decode_reflectance(

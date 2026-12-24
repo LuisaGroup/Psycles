@@ -759,9 +759,9 @@ int main(int argc, char **argv) {
     }
     const auto native_shader = heterogeneous_scene->data()->material_bindings
         .at(MaterialId{1u}).cycles_shader_index;
-    const auto &kernel_shaders = heterogeneous_scene->data()->cycles_svm->compilation.kernel_shaders;
+    const auto &kernel_shaders = heterogeneous_scene->data()->shader_runtime->compilation.kernel_shaders;
     if (native_shader >= kernel_shaders.size() ||
-        (kernel_shaders[native_shader].flags & psycles::compiler::cycles_svm::SD_HETEROGENEOUS_VOLUME) == 0) {
+        (kernel_shaders[native_shader].flags & psycles::compiler::svm::SD_HETEROGENEOUS_VOLUME) == 0) {
         std::cerr << "spatial Volume graph lost its native heterogeneous shader flag\n";
         return EXIT_FAILURE;
     }

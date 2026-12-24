@@ -3,9 +3,9 @@
 
 #include "../closures/volume.h"
 
-namespace psycles::render::cycles_svm {
+namespace psycles::render::shaders {
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 Float3 ClosurePool::volume_phase_parameters(Expr<unsigned> index) const noexcept {
   const auto type = volume_common(index).type;
@@ -79,4 +79,4 @@ void ClosurePool::merge_volume_closures() noexcept {
     i += 1u;
   };
 }
-} // namespace psycles::render::cycles_svm
+} // namespace psycles::render::shaders

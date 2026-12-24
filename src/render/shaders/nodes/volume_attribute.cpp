@@ -9,11 +9,11 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm {
+namespace psycles::render::shaders {
 namespace {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 /* Luisa DSL realization of kernel/geom/volume.h. The only host/JIT service
  * boundary below is kernel_image_interp_3d, matching Cycles' device image
@@ -156,4 +156,4 @@ Float4 primitive_volume_attribute_float4(
       kernel_globals, shader_data, descriptor, stochastic);
 }
 
-} // namespace psycles::render::cycles_svm
+} // namespace psycles::render::shaders

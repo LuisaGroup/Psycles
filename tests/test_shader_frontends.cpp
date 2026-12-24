@@ -29,7 +29,7 @@ void compile_to_svm(const psycles::scene::MaterialDesc &mat) {
     expect(compiled.ok(),
            "ShaderCompiler failed for material '" + mat.name + "'");
     const std::array units{
-        psycles::compiler::cycles_svm::ShaderTableCompileUnit{
+        psycles::compiler::svm::ShaderTableCompileUnit{
             .shader_index = 0u,
             .shader = compiled.program.get(),
             .context =
@@ -37,7 +37,7 @@ void compile_to_svm(const psycles::scene::MaterialDesc &mat) {
                  .displacement_method = mat.displacement_method,
                  .enable_texture_derivatives = false},
             .kernel = {.name = mat.name}}};
-    const auto table = psycles::compiler::cycles_svm::compile_shader_table(units);
+    const auto table = psycles::compiler::svm::compile_shader_table(units);
     expect(table.table.valid,
            "SVM compilation failed for '" + mat.name + "': " +
                table.table.diagnostic);
@@ -107,12 +107,12 @@ int main() {
         const auto compiled = compiler.compile(vol.shader);
         expect(compiled.ok(), "volume ShaderCompiler failed");
         const std::array units{
-            cycles_svm::ShaderTableCompileUnit{
+            psycles::compiler::svm::ShaderTableCompileUnit{
                 .shader_index = 0u,
                 .shader = compiled.program.get(),
                 .context = {.background = false},
                 .kernel = {.name = vol.name}}};
-        expect(cycles_svm::compile_shader_table(units).table.valid,
+        expect(psycles::compiler::svm::compile_shader_table(units).table.valid,
                "volume SVM compile failed");
     }
     {
@@ -120,12 +120,12 @@ int main() {
         const auto compiled = compiler.compile(bg.shader);
         expect(compiled.ok(), "bg ShaderCompiler failed");
         const std::array units{
-            cycles_svm::ShaderTableCompileUnit{
+            psycles::compiler::svm::ShaderTableCompileUnit{
                 .shader_index = 0u,
                 .shader = compiled.program.get(),
                 .context = {.background = true},
                 .kernel = {.name = bg.name}}};
-        expect(cycles_svm::compile_shader_table(units).table.valid,
+        expect(psycles::compiler::svm::compile_shader_table(units).table.valid,
                "bg SVM compile failed");
     }
 

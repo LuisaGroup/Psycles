@@ -10,7 +10,7 @@
 
 #include <cstdint>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 /* Direct Luisa projections of the output arguments of Cycles 5.2.1
  * bsdf_eval() and bsdf_sample(). Values remain unweighted here: the surface
@@ -157,4 +157,4 @@ void bsdf_blur(ClosurePool &pool,
     ClosureTypeMask closure_types = all_closure_types,
     BsdfTransport transport = cycles_radiance) noexcept;
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

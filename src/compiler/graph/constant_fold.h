@@ -6,7 +6,7 @@
 
 #include "graph.h"
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 class ConstantFolder {
 public:
@@ -46,4 +46,4 @@ public:
 [[nodiscard]] float svm_math(NodeMathType type, float a, float b,
                              float c) noexcept;
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

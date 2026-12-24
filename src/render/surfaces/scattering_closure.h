@@ -3,7 +3,7 @@
 
 #include "bsdf.h"
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 // Directional Cycles Multi-GGX tables evaluated after wavelength lookup.
 // No optional model may consume these unless directly requested by the material.
@@ -38,4 +38,4 @@ void scattering_eval_spectral(BsdfSpectralEvaluation &result,const KernelGlobals
     luisa::compute::Expr<luisa::float3> next,const SpectrumInstance &spectrum,
     const SampledWavelengths &swl,ClosureTypeMask types,BsdfTransport transport) noexcept;
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

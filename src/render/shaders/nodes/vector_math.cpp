@@ -11,11 +11,11 @@
 #define PSYCLES_VECTOR_MATH_CASE(node) \
   $case(static_cast<std::uint32_t>(node))
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 namespace {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 struct VectorMathResult {
   Float value;
@@ -707,6 +707,6 @@ void node_vector_math(Cursor &cursor, Stack &stack, bool use_derivatives,
   }
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail
 
 #undef PSYCLES_VECTOR_MATH_CASE

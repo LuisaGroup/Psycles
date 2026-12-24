@@ -9,7 +9,7 @@
 #include <memory>
 #include <string_view>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 enum class TextureMappingAxis : std::uint8_t {
   none,
@@ -70,4 +70,4 @@ make_mapping_graph_node(std::string_view type);
     TextureMapping &mapping, const GraphNode &legacy_mapping,
     std::string &diagnostic);
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

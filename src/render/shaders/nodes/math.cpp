@@ -9,11 +9,11 @@
 #define PSYCLES_SVM_CASE(node) \
   $case(static_cast<std::uint32_t>(node))
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 namespace {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 [[nodiscard]] Float safe_divide(Float a, Float b) noexcept {
   Float result = 0.0f;
@@ -265,6 +265,6 @@ void node_math(Cursor &cursor, Stack &stack,
                     svm_math_masked(math_type, a, b, c, type_mask));
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail
 
 #undef PSYCLES_SVM_CASE

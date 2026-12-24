@@ -17,10 +17,10 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 namespace table_detail = ::psycles::render::detail;
 namespace closure_type = ::psycles::render::shaders::closure;
 
@@ -508,7 +508,7 @@ Float3 bsdf_microfacet_estimate_albedo(
     const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
     Expr<luisa::float3> wi, Expr<bool> reflection,
     Expr<bool> transmission) noexcept {
-    using Usage = compiler::cycles_svm::ClosureUsage;
+    using Usage = compiler::svm::ClosureUsage;
     const auto usage = kernel_globals.closure_usage();
     const auto reflection_weight = select(0.0f, 1.0f, reflection);
     const auto transmission_weight = select(0.0f, 1.0f, transmission);
@@ -736,7 +736,7 @@ Float3 principled_specular_setup(
     if (shader_data.closure == nullptr) {
         return make_float3(0.0f);
     }
-    using Usage = compiler::cycles_svm::ClosureUsage;
+    using Usage = compiler::svm::ClosureUsage;
     const auto usage = kernel_globals.closure_usage();
     const bool may_multi_ggx =
         usage.has_principled(Usage::principled_multi_ggx);
@@ -1002,7 +1002,7 @@ void principled_metallic_setup(
     if (shader_data.closure == nullptr) {
         return;
     }
-    using Usage = compiler::cycles_svm::ClosureUsage;
+    using Usage = compiler::svm::ClosureUsage;
     const auto usage = kernel_globals.closure_usage();
     const bool may_multi_ggx =
         usage.has_principled(Usage::principled_multi_ggx);
@@ -1332,4 +1332,4 @@ maybe_ensure_valid_specular_reflection(const ShaderData &shader_data,
     return result;
 }
 
-}  // namespace psycles::render::cycles_svm::detail
+}  // namespace psycles::render::shaders::detail

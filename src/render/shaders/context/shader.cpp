@@ -6,10 +6,10 @@
 
 #include <utility>
 
-namespace psycles::render::cycles_svm {
+namespace psycles::render::shaders {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 TransformState::TransformState(
     Expr<luisa::float4x4> camera_to_world_transform,
@@ -80,4 +80,4 @@ EvaluationResult::EvaluationResult() noexcept
       status{static_cast<std::uint32_t>(EvaluationStatus::running)},
       closure_weight{make_float3(0.0f)} {}
 
-} // namespace psycles::render::cycles_svm
+} // namespace psycles::render::shaders

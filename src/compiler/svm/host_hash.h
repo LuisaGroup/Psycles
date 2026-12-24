@@ -10,7 +10,7 @@
 #include <bit>
 #include <cstdint>
 
-namespace psycles::compiler::cycles_svm::host_hash {
+namespace psycles::compiler::svm::host_hash {
 
 [[nodiscard]] inline float uint_to_float_inclusive(
     std::uint32_t value) noexcept {
@@ -93,4 +93,4 @@ namespace psycles::compiler::cycles_svm::host_hash {
   }
 }
 
-} // namespace psycles::compiler::cycles_svm::host_hash
+} // namespace psycles::compiler::svm::host_hash

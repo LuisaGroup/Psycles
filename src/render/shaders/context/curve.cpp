@@ -10,8 +10,8 @@
 #include <psycles/platform/transform.h>
 
 namespace psycles::render::detail {
-namespace svm = cycles_svm;
-namespace abi = compiler::cycles_svm;
+namespace svm = shaders;
+namespace abi = compiler::svm;
 
 void cycles_svm_curve_shader_setup(
     const std::shared_ptr<LuisaSceneData> &scene,

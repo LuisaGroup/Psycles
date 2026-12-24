@@ -6,11 +6,11 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 namespace {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 struct VertexColorNode {
   Expr<std::uint32_t> layer_id;
@@ -134,4 +134,4 @@ void node_vertex_color_derivative(Cursor &cursor, Stack &stack,
   node_vertex_color_impl<true>(cursor, stack, kernel_globals, shader_data);
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

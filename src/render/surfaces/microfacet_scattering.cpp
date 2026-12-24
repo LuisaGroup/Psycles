@@ -17,7 +17,7 @@
 
 #include <limits>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
 namespace closure_type = ::psycles::render::shaders::closure;
@@ -95,7 +95,7 @@ template<MicrofacetDistribution Distribution, typename Closure>
   const auto cosine_half_squared = min(square(cosine_half), 1.0f);
   Float sine_half_squared = 1.0f - cosine_half_squared;
   if constexpr (Distribution == MicrofacetDistribution::ggx) {
-    using Usage = compiler::cycles_svm::ClosureUsage;
+    using Usage = compiler::svm::ClosureUsage;
     if (kernel_globals.closure_usage().has_fresnel(Usage::fresnel_turquin_schlick)) {
       // At the minimum Preview Surface alpha, a one-ulp error in N.H
       // is significant relative to alpha squared. Retain the transverse
@@ -148,7 +148,7 @@ template<MicrofacetDistribution Distribution, typename Closure>
     const KernelGlobals &kernel_globals, const Closure &closure,
     Expr<luisa::float3> wi, Expr<luisa::float3> wo,
     bool allow_transmission = true) noexcept {
-  using Usage = compiler::cycles_svm::ClosureUsage;
+  using Usage = compiler::svm::ClosureUsage;
   const auto usage = kernel_globals.closure_usage();
   constexpr auto trans_mask =
       Distribution == MicrofacetDistribution::ggx
@@ -333,7 +333,7 @@ template<MicrofacetDistribution Distribution, typename Closure>
     Expr<luisa::float3> geometric_normal, Expr<luisa::float3> wi,
     Expr<luisa::float3> random,
     bool allow_transmission = true) noexcept {
-  using Usage = compiler::cycles_svm::ClosureUsage;
+  using Usage = compiler::svm::ClosureUsage;
   const auto usage = kernel_globals.closure_usage();
   constexpr auto trans_mask =
       Distribution == MicrofacetDistribution::ggx
@@ -615,7 +615,7 @@ template<MicrofacetDistribution Distribution>
     Expr<float> base_lambda_outgoing) noexcept {
   const auto &microfacet = closure.param;
   const Float alpha_squared = microfacet.alpha_x * microfacet.alpha_y;
-  using Usage = compiler::cycles_svm::ClosureUsage;
+  using Usage = compiler::svm::ClosureUsage;
   const bool anisotropy = kernel_globals.closure_usage().has_fresnel(Usage::fresnel_anisotropic);
   Float lambda_incoming = base_lambda_incoming;
   Float lambda_outgoing = base_lambda_outgoing;
@@ -726,7 +726,7 @@ template<MicrofacetDistribution Distribution>
     Expr<luisa::float3> wi, Expr<luisa::float3> wo,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<float> dispersion_abbe, bool allow_transmission = true) noexcept {
-  using Usage = compiler::cycles_svm::ClosureUsage;
+  using Usage = compiler::svm::ClosureUsage;
   const auto usage = kernel_globals.closure_usage();
   constexpr auto trans_mask =
       Distribution == MicrofacetDistribution::ggx
@@ -1069,7 +1069,7 @@ template<MicrofacetDistribution Distribution>
     Expr<luisa::float3> random,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<float> dispersion_abbe, bool allow_transmission = true) noexcept {
-  using Usage = compiler::cycles_svm::ClosureUsage;
+  using Usage = compiler::svm::ClosureUsage;
   const auto usage = kernel_globals.closure_usage();
   constexpr auto trans_mask =
       Distribution == MicrofacetDistribution::ggx
@@ -1566,7 +1566,7 @@ namespace {
 // RGB branch weights (including absorption) live on the closure itself.
 [[nodiscard]] bool has_sheet_scatter(const KernelGlobals &kg,
                                      const MicrofacetClosure &closure) noexcept {
-  using Usage = compiler::cycles_svm::ClosureUsage;
+  using Usage = compiler::svm::ClosureUsage;
   return closure.storage != nullptr &&
          kg.closure_usage().has_principled(Usage::principled_sheet_multi);
 }
@@ -1778,4 +1778,4 @@ BsdfSpectralSample bsdf_thin_glass_transmission_sample_spectral(
   return result;
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

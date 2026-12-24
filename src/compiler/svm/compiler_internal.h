@@ -14,7 +14,7 @@
 #include <string>
 #include <string_view>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 // Host graph compiler corresponding to Cycles 5.2.1 scene/SVMCompiler. Node
 // emission stays on GraphNode::compile(SVMCompiler &), so virtual dispatch is
@@ -39,7 +39,7 @@ public:
   [[nodiscard]] virtual SVMInputFloat3 input_float3(std::string_view name) = 0;
   [[nodiscard]] SVMInputFloat3
   input_float3_from_offset(SVMStackOffset offset) const noexcept {
-    return cycles_svm::input_float3(offset);
+    return svm::input_float3(offset);
   }
   // Cycles SVMCompiler::stack_assign(ShaderInput *): unlike input_link(),
   // this materializes an unlinked socket default in the SVM stack. Texture
@@ -103,4 +103,4 @@ public:
   [[nodiscard]] virtual bool background() const noexcept = 0;
 };
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

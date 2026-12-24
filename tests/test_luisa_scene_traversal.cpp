@@ -209,7 +209,7 @@ inline constexpr std::size_t record_count = 23u;
 // Compare the two BLAS bounds with the same production shadow traversal and
 // SVM key storage. The two instances differ only in bounds and visibility bit.
 [[nodiscard]] bool check_bspline_shadows(Device &device, Stream &stream, const char *bounds_mode) {
-  namespace abi = psycles::compiler::cycles_svm;
+  namespace abi = psycles::compiler::svm;
   constexpr float r = 0x1p-18f;
   const psycles::scene::CurveGeometryDesc geometry{
       .basis = psycles::scene::CurveBasis::bspline,
@@ -269,8 +269,8 @@ inline constexpr std::size_t record_count = 23u;
   }
   auto scene = std::make_shared<LuisaSceneData>();
   scene->curve_geometries.resize(1u);
-  scene->cycles_svm = std::make_unique<CyclesSvmRuntime>();
-  auto &svm = *scene->cycles_svm;
+  scene->shader_runtime = std::make_unique<ShaderRuntime>();
+  auto &svm = *scene->shader_runtime;
   svm.objects = std::make_unique<CyclesSvmObjectRuntime>();
   svm.geometry = std::make_unique<CyclesSvmGeometryRuntime>();
   const auto upload = [&]<typename T>(const T &values) {

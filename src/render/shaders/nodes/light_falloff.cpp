@@ -8,10 +8,10 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 void node_light_falloff(Cursor &cursor, Stack &stack,
                         const ShaderData &shader_data) noexcept {
@@ -45,4 +45,4 @@ void node_light_falloff(Cursor &cursor, Stack &stack,
   stack_store_float(stack, output_offset, strength);
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

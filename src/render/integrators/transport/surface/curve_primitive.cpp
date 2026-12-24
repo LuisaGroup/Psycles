@@ -132,15 +132,15 @@ CurveControlPoints load_curve_control_points(
   const auto key_before = curve_segment_key_before(segment);
   const auto key_end = curve_segment_key_end(segment);
   const auto key_after = curve_segment_key_after(segment);
-  if (scene != nullptr && scene->cycles_svm != nullptr &&
-      scene->cycles_svm->geometry != nullptr &&
-      scene->cycles_svm->objects != nullptr) {
+  if (scene != nullptr && scene->shader_runtime != nullptr &&
+      scene->shader_runtime->geometry != nullptr &&
+      scene->shader_runtime->objects != nullptr) {
     const auto pos_offset =
-        scene->cycles_svm->objects->read_object(cycles_object_index)
+        scene->shader_runtime->objects->read_object(cycles_object_index)
             .position_offset.cast<luisa::uint>();
     const auto load_key = [&](Expr<luisa::uint> k) noexcept -> Float4 {
       const auto p =
-          scene->cycles_svm->geometry->curve_key_buffer.read(pos_offset + k);
+          scene->shader_runtime->geometry->curve_key_buffer.read(pos_offset + k);
       return make_float4(p.x, p.y, p.z, p.w);
     };
     return {.before = load_key(key_before),

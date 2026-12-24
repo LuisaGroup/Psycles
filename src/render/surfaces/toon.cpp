@@ -11,10 +11,10 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 namespace {
 
@@ -150,4 +150,4 @@ BsdfSample bsdf_glossy_toon_sample(const ToonClosure &closure,
           .label = label};
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

@@ -15,7 +15,7 @@
 namespace {
 using namespace luisa::compute;
 namespace backend=psycles::render;
-namespace svm=backend::cycles_svm;
+namespace svm=backend::shaders;
 namespace shader=svm::detail;
 namespace tag=backend::shaders::closure;
 using Ops=pbrt_oracle::ScalarOps;

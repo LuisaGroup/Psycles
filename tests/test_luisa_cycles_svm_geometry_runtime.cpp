@@ -24,7 +24,7 @@ namespace {
 
 using namespace psycles;
 using namespace psycles::compiler;
-using namespace psycles::compiler::cycles_svm;
+using namespace psycles::compiler::svm;
 using namespace psycles::scene;
 using namespace psycles::render::detail;
 using namespace luisa::compute;
@@ -697,25 +697,25 @@ void test_runtime(Device &device) {
   const auto snapshot = make_scene();
 
   std::string diagnostic;
-  scene->cycles_svm = build_cycles_svm_runtime(scene, snapshot, diagnostic);
-  require(scene->cycles_svm != nullptr, diagnostic);
-  const auto shader_features = scene->cycles_svm->compilation.kernel_features |
+  scene->shader_runtime = build_cycles_svm_runtime(scene, snapshot, diagnostic);
+  require(scene->shader_runtime != nullptr, diagnostic);
+  const auto shader_features = scene->shader_runtime->compilation.kernel_features |
                                kernel_feature_path_tracing;
-  require(scene->cycles_svm->kernel_features == shader_features,
+  require(scene->shader_runtime->kernel_features == shader_features,
           "runtime dropped shader-owned Cycles kernel features");
   const auto &named_attributes =
-      scene->cycles_svm->compilation.named_attributes;
+      scene->shader_runtime->compilation.named_attributes;
   require(named_attributes.size() == 2u &&
               named_attributes[0u].first == "earlier-by-shader-index" &&
               named_attributes[0u].second == ATTR_STD_NUM &&
               named_attributes[1u].first == "later-by-shader-index" &&
               named_attributes[1u].second == ATTR_STD_NUM + 1u,
           "Cycles shader-table resource identity ignored source shader order");
-  require(scene->cycles_svm->kernel_shader_buffer.has_value() &&
-              scene->cycles_svm->compilation.kernel_shaders.size() == 8u,
+  require(scene->shader_runtime->kernel_shader_buffer.has_value() &&
+              scene->shader_runtime->compilation.kernel_shaders.size() == 8u,
           "runtime did not allocate the dense typed KernelShader image");
   const auto &kernel_shader =
-      scene->cycles_svm->compilation.kernel_shaders[7u];
+      scene->shader_runtime->compilation.kernel_shaders[7u];
   require(kernel_shader.constant_emission.x == 1.0f &&
               kernel_shader.constant_emission.y == 1.0f &&
               kernel_shader.constant_emission.z == 1.0f &&
@@ -739,42 +739,42 @@ void test_runtime(Device &device) {
   require(!finalize_cycles_svm_scene_runtime(
               scene, snapshot, intersection_plans, uploads, resources,
               missing_offsets, no_curve_offsets, diagnostic) &&
-              scene->cycles_svm->geometry == nullptr &&
-              scene->cycles_svm->objects == nullptr &&
-              scene->cycles_svm->kernel_features == shader_features,
+              scene->shader_runtime->geometry == nullptr &&
+              scene->shader_runtime->objects == nullptr &&
+              scene->shader_runtime->kernel_features == shader_features,
           "rejected scene transaction installed a partial runtime");
   require(finalize_cycles_svm_scene_runtime(
               scene, snapshot, intersection_plans, uploads, resources,
               primitive_offsets, no_curve_offsets, diagnostic),
           diagnostic);
-  auto *const installed_geometry = scene->cycles_svm->geometry.get();
-  auto *const installed_objects = scene->cycles_svm->objects.get();
+  auto *const installed_geometry = scene->shader_runtime->geometry.get();
+  auto *const installed_objects = scene->shader_runtime->objects.get();
   require(installed_geometry != nullptr && installed_geometry->image.valid &&
               installed_objects != nullptr && installed_objects->image.valid &&
-              scene->cycles_svm->kernel_features == shader_features,
+              scene->shader_runtime->kernel_features == shader_features,
           "valid geometry/object transaction was not installed");
   require(!finalize_cycles_svm_scene_runtime(
               scene, snapshot, intersection_plans, uploads, resources,
               primitive_offsets, no_curve_offsets, diagnostic) &&
-              scene->cycles_svm->geometry.get() == installed_geometry &&
-              scene->cycles_svm->objects.get() == installed_objects,
+              scene->shader_runtime->geometry.get() == installed_geometry &&
+              scene->shader_runtime->objects.get() == installed_objects,
           "duplicate finalization replaced the installed transaction");
 
   auto stream = device.create_stream();
-  upload_cycles_svm_runtime(stream, *scene->cycles_svm);
-  upload_cycles_svm_scene_runtime(stream, *scene->cycles_svm);
-  auto &kernel_shader_buffer = *scene->cycles_svm->kernel_shader_buffer;
+  upload_cycles_svm_runtime(stream, *scene->shader_runtime);
+  upload_cycles_svm_scene_runtime(stream, *scene->shader_runtime);
+  auto &kernel_shader_buffer = *scene->shader_runtime->kernel_shader_buffer;
   const auto kernel_shader_records = download(stream, kernel_shader_buffer);
   require(kernel_shader_records.size() ==
-                  scene->cycles_svm->compilation.kernel_shaders.size() &&
+                  scene->shader_runtime->compilation.kernel_shaders.size() &&
               std::memcmp(
                   kernel_shader_records.data(),
-                  scene->cycles_svm->compilation.kernel_shaders.data(),
+                  scene->shader_runtime->compilation.kernel_shaders.data(),
                   kernel_shader_records.size() * sizeof(KernelShader)) == 0,
           "typed KernelShader upload changed the host image");
   verify_kernel_shader_device_view(device, stream, kernel_shader_buffer,
                                    kernel_shader, 7u);
-  auto &geometry = *scene->cycles_svm->geometry;
+  auto &geometry = *scene->shader_runtime->geometry;
   const auto attribute_map = download(stream, geometry.attribute_map_buffer);
   const auto attribute_float =
       download(stream, geometry.attribute_float_buffer);
@@ -797,7 +797,7 @@ void test_runtime(Device &device) {
   const auto triangle_shaders =
       download(stream, geometry.triangle_shader_buffer);
   const auto curves = download(stream, geometry.curve_buffer);
-  auto &objects = *scene->cycles_svm->objects;
+  auto &objects = *scene->shader_runtime->objects;
   const auto object_records = download(stream, objects.object_buffer);
   const auto object_flags = download(stream, objects.object_flag_buffer);
 
@@ -861,7 +861,7 @@ void test_runtime(Device &device) {
   const std::vector<packed_uint3> empty(4u);
   stream << g.triangle_shader_buffer.primary.copy_from(sentinel.data())
          << g.triangle_index_buffer.primary.copy_from(empty.data()) << synchronize();
-  upload_cycles_svm_scene_runtime(stream, *scene->cycles_svm);
+  upload_cycles_svm_scene_runtime(stream, *scene->shader_runtime);
   const auto restored = download(stream, g.triangle_index_buffer);
   require(download(stream, g.triangle_shader_buffer) == sentinel &&
               restored[3u].y == 2u && restored[3u].z == 1u,
@@ -895,11 +895,11 @@ void test_geometry_feature_projection(Device &device) {
       auto scene = std::make_shared<LuisaSceneData>();
       scene->device = Device{device.impl_shared()};
       std::string diagnostic;
-      scene->cycles_svm = build_cycles_svm_runtime(scene, snapshot, diagnostic);
-      require(scene->cycles_svm != nullptr, diagnostic);
-      const auto before = scene->cycles_svm->compilation.kernel_features |
+      scene->shader_runtime = build_cycles_svm_runtime(scene, snapshot, diagnostic);
+      require(scene->shader_runtime != nullptr, diagnostic);
+      const auto before = scene->shader_runtime->compilation.kernel_features |
                            kernel_feature_path_tracing;
-      require(scene->cycles_svm->kernel_features == before,
+      require(scene->shader_runtime->kernel_features == before,
               "geometry feature published before scene finalization");
       const std::array uploads{make_finalized_upload()};
       const std::map<GeometryId, std::uint32_t> resources{{GeometryId{2u}, 0u}};
@@ -915,7 +915,7 @@ void test_geometry_feature_projection(Device &device) {
           !instanced ? 0u
           : shape == CurveShape::ribbon ? kernel_feature_hair_ribbon
                                        : kernel_feature_hair_thick;
-      require(scene->cycles_svm->kernel_features == (before | geometry_feature),
+      require(scene->shader_runtime->kernel_features == (before | geometry_feature),
               "runtime JIT mask differs from Cycles instanced hair features");
     }
   }

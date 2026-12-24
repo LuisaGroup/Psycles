@@ -14,7 +14,7 @@
 
 namespace {
 using namespace luisa::compute;
-namespace svm = psycles::render::cycles_svm;
+namespace svm = psycles::render::shaders;
 namespace bsdf = svm::detail;
 namespace closure = psycles::render::shaders::closure;
 using Mask = bsdf::ClosureTypeMask;

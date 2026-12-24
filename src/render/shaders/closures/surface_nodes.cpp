@@ -16,10 +16,10 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 using platform::vector_math::average;
 using platform::vector_math::is_zero;
 namespace tag = shaders::closure;
@@ -321,4 +321,4 @@ void node_toon(const KernelGlobals &kernel_globals, Cursor &cursor,
   };
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

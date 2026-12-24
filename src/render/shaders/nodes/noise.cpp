@@ -14,11 +14,11 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 namespace {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 static_assert(static_cast<std::uint32_t>(NODE_NOISE_MULTIFRACTAL) ==
               static_cast<std::uint32_t>(shaders::noise::Type::multifractal));
@@ -475,4 +475,4 @@ void node_tex_gradient(Cursor &cursor, Stack &stack) noexcept {
   stack_store_float3_if_valid(stack, color_offset, make_float3(factor));
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

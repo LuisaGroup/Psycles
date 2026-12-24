@@ -56,11 +56,11 @@ namespace {
 }
 
 void collect_block_image_ids(
-    const compiler::cycles_svm::SvmBlockIr &block,
+    const compiler::svm::SvmBlockIr &block,
     std::span<const std::uint32_t> words,
-    std::span<const compiler::cycles_svm::ImageBinding> images,
+    std::span<const compiler::svm::ImageBinding> images,
     std::set<scene::ImageId> &out_ids) {
-  namespace abi = compiler::cycles_svm;
+  namespace abi = compiler::svm;
   for (const auto &op : block) {
     if (op.is_conditional) {
       collect_block_image_ids(op.children, words, images, out_ids);
@@ -182,9 +182,9 @@ void vt_init_pool_geometry(
 }
 
 std::set<scene::ImageId> collect_shader_routine_image_ids(
-    const compiler::cycles_svm::CompiledShaderTable &compilation,
+    const compiler::svm::CompiledShaderTable &compilation,
     std::span<const std::uint32_t> shader_indices,
-    compiler::cycles_svm::ShaderType routine_type) {
+    compiler::svm::ShaderType routine_type) {
   std::set<scene::ImageId> result;
   if (compilation.images.empty()) {
     return result;
@@ -215,13 +215,13 @@ std::set<scene::ImageId> collect_shader_routine_image_ids(
 }
 
 std::set<scene::ImageId> world_surface_image_ids(const LuisaSceneData &scene) {
-  if (!scene.world_surface || !scene.cycles_svm ||
+  if (!scene.world_surface || !scene.shader_runtime ||
       scene.world_surface->cycles_shader_index == shaders::identity::invalid_index) {
     return {};
   }
   const std::array<std::uint32_t, 1u> shaders{scene.world_surface->cycles_shader_index};
-  return collect_shader_routine_image_ids(scene.cycles_svm->compilation, shaders,
-                                          compiler::cycles_svm::SHADER_TYPE_SURFACE);
+  return collect_shader_routine_image_ids(scene.shader_runtime->compilation, shaders,
+                                          compiler::svm::SHADER_TYPE_SURFACE);
 }
 
 TemporaryDirectTextureScope::TemporaryDirectTextureScope(
@@ -309,9 +309,9 @@ std::shared_ptr<VirtualTextureCache> VirtualTextureCache::create(
     Stream &stream,
     const LuisaVirtualTextureCacheOptions &options,
     std::span<const VtProbedSceneImage> probed_images,
-    std::span<const compiler::cycles_svm::ImageBinding> svm_image_handles,
+    std::span<const compiler::svm::ImageBinding> svm_image_handles,
     std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
-    const compiler::cycles_svm::CompiledShaderTable *compilation,
+    const compiler::svm::CompiledShaderTable *compilation,
     const RenderTuningConfig &tuning,
     std::vector<std::string> *diagnostics, bool defer_automatic_storage) {
   return std::make_shared<VirtualTextureCache>(
@@ -324,9 +324,9 @@ VirtualTextureCache::Impl::Impl(
     Stream &stream,
     const LuisaVirtualTextureCacheOptions &options,
     std::span<const VtProbedSceneImage> probed_images,
-    std::span<const compiler::cycles_svm::ImageBinding> svm_image_handles,
+    std::span<const compiler::svm::ImageBinding> svm_image_handles,
     std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
-    const compiler::cycles_svm::CompiledShaderTable *compilation,
+    const compiler::svm::CompiledShaderTable *compilation,
     const RenderTuningConfig &tuning,
     std::vector<std::string> *diagnostics, bool defer_automatic_storage)
     : _device{std::move(device)},
@@ -487,7 +487,7 @@ VirtualTextureCache::Impl::Impl(
     const std::span<const std::uint32_t> words{compilation->table.words};
     for (const auto &shader : compilation->table.ir.shaders) {
       const auto &block =
-          shader.routine_for(compiler::cycles_svm::SHADER_TYPE_SURFACE);
+          shader.routine_for(compiler::svm::SHADER_TYPE_SURFACE);
       if (block.empty()) {
         continue;
       }

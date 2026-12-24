@@ -9,11 +9,11 @@
 
 #include <luisa/core/logging.h>
 
-namespace psycles::render::cycles_svm {
+namespace psycles::render::shaders {
 namespace translator_internal {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 namespace {
 
@@ -796,4 +796,4 @@ bool can_merge_svm_blocks_structurally(
 }
 
 
-} // namespace psycles::render::cycles_svm
+} // namespace psycles::render::shaders

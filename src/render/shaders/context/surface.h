@@ -14,7 +14,7 @@ namespace psycles::render::detail {
 
 struct CyclesSvmSurfaceBucketSpecialization {
   std::vector<std::uint8_t> active_shader_mask;
-  std::optional<compiler::cycles_svm::ShaderEntryUsage> entry_usage;
+  std::optional<compiler::svm::ShaderEntryUsage> entry_usage;
   std::size_t max_surface_closures{0u};
 };
 

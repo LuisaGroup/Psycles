@@ -7,10 +7,10 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 namespace {
 
@@ -20,7 +20,7 @@ is_attribute_found(const AttributeDescriptor &descriptor) noexcept {
 }
 
 [[nodiscard]] Float3 packed_float3_value(
-    Var<compiler::cycles_svm::packed_float3> value) noexcept {
+    Var<compiler::svm::packed_float3> value) noexcept {
   return make_float3(value.x, value.y, value.z);
 }
 
@@ -332,4 +332,4 @@ void node_vector_displacement(Cursor &cursor, Stack &stack,
   }
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

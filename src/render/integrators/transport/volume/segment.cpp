@@ -28,8 +28,8 @@ namespace {
 // closure. Reject other emitters (notably two-phase Mie), unknown opcodes
 // and control flow, including any in currently unused volume routines.
 [[nodiscard]] bool single_phase_per_entry(
-    const compiler::cycles_svm::ShaderTableImage &table) noexcept {
-    using namespace compiler::cycles_svm;
+    const compiler::svm::ShaderTableImage &table) noexcept {
+    using namespace compiler::svm;
     constexpr auto jump_words = 1u + sizeof(SVMNodeShaderJump) / sizeof(std::uint32_t);
     if (!table.valid || !table.ir.valid || table.ir.shaders.size() != table.shader_count ||
         table.shader_count > table.words.size() / jump_words) {
@@ -73,7 +73,7 @@ namespace {
 } // namespace
 
 std::optional<VolumeScratchSizes> narrow_volume_scratch_sizes(
-    const compiler::cycles_svm::ShaderTableImage &table,
+    const compiler::svm::ShaderTableImage &table,
     std::uint32_t max_closures, std::uint32_t stack_size,
     const char *mode) noexcept {
     if ((mode && std::string_view{mode} != "1") || max_closures == 0u ||
@@ -90,8 +90,8 @@ std::optional<VolumeScratchSizes> narrow_volume_scratch_sizes(
 namespace {
 
 [[nodiscard]] VolumeScratchSizes volume_scratch_sizes(const PathKernelConfig &config) noexcept {
-    if (!config.scene || !config.scene->cycles_svm) { return {}; }
-    const auto &compiled = config.scene->cycles_svm->compilation;
+    if (!config.scene || !config.scene->shader_runtime) { return {}; }
+    const auto &compiled = config.scene->shader_runtime->compilation;
     const auto sizes = narrow_volume_scratch_sizes(
         compiled.table, compiled.max_closures, config.volume_stack_size,
         std::getenv("PSYCLES_VOLUME_NARROW"));
@@ -314,7 +314,7 @@ class PathVolumeSegmentStageImpl final
                         direct_light);
         }
 
-        const cycles_svm::PathState volume_state{
+        const shaders::PathState volume_state{
             cycles_path_visibility, path_flags, path_depth, transparent_depth,
             diffuse_depth, glossy_depth, transmission_depth, sample.portal_depth};
         const PathCyclesSvmVolumeShader volume_shader{

@@ -17,7 +17,7 @@
 #include <variant>
 #include <vector>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 namespace {
 
 [[nodiscard]] bool osl_bytecode_uses_derivatives(
@@ -358,4 +358,4 @@ void CyclesGraph::propagate_derivatives(bool enable_texture_derivatives) {
   }
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

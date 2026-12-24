@@ -26,7 +26,7 @@ using namespace psycles::compiler;
 using namespace psycles::scene;
 using namespace psycles::render;
 using namespace psycles::render::detail;
-namespace abi = psycles::compiler::cycles_svm;
+namespace abi = psycles::compiler::svm;
 
 void expect(
     bool condition,

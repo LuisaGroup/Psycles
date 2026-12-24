@@ -175,7 +175,7 @@ template<typename Table>
         const auto group = local >> Layout::frame_group_bits;
         const auto last = (group + 1u) << Layout::frame_group_bits;
         const auto index = group + select(local, last, owner_only);
-        const auto v = scene.heap->buffer<compiler::cycles_svm::packed_uint3>(slot).read(index);
+        const auto v = scene.heap->buffer<compiler::svm::packed_uint3>(slot).read(index);
         return make_uint4(v.x, v.y, v.z, v.x);
     };
     if (!layout.split_frames) { return xyz_record(); }
@@ -234,7 +234,7 @@ template<typename Table>
 }
 
 [[nodiscard]] inline UInt shader(const LuisaSceneData &scene, Expr<luisa::uint> prim) noexcept {
-    const auto &geometry = *scene.cycles_svm->geometry;
+    const auto &geometry = *scene.shader_runtime->geometry;
     const auto &buffer = geometry.triangle_shader_buffer;
     UInt index = prim;
     if (scene.indexed_quads) {
@@ -248,7 +248,7 @@ template<typename Table>
 
 [[nodiscard]] inline UInt3 triangle(const LuisaSceneData &scene, Expr<luisa::uint> prim) noexcept {
     const auto dense = [&]() -> UInt3 {
-        const auto &geometry = *scene.cycles_svm->geometry;
+        const auto &geometry = *scene.shader_runtime->geometry;
         const auto &buffer = geometry.triangle_index_buffer;
         if (!geometry.image.triangle_pairs) {
             const auto v = buffer.read(prim);
@@ -269,7 +269,7 @@ template<typename Table>
 
 [[nodiscard]] inline Float3 position(const LuisaSceneData &scene, Expr<luisa::uint> offset) noexcept {
     const auto dense = [&] {
-        const auto v = scene.cycles_svm->geometry->triangle_vertex_buffer.read(offset);
+        const auto v = scene.shader_runtime->geometry->triangle_vertex_buffer.read(offset);
         return make_float3(v.x, v.y, v.z);
     };
     if (!scene.indexed_quads) { return dense(); }
@@ -281,11 +281,11 @@ template<typename Table>
     return result;
 }
 
-[[nodiscard]] inline Var<compiler::cycles_svm::packed_normal> normal(
+[[nodiscard]] inline Var<compiler::svm::packed_normal> normal(
     const LuisaSceneData &scene, Expr<luisa::uint> offset) noexcept {
-    const auto &buffer = scene.cycles_svm->geometry->attribute_normal_buffer;
+    const auto &buffer = scene.shader_runtime->geometry->attribute_normal_buffer;
     if (!scene.indexed_quads) { return buffer.read(offset); }
-    Var<compiler::cycles_svm::packed_normal> result;
+    Var<compiler::svm::packed_normal> result;
     $if((offset & Layout::tag) != 0u) {
         result.value = vertex_normal(scene, offset ^ Layout::tag);
     }

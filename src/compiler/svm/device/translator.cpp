@@ -8,9 +8,9 @@
 
 #include <span>
 
-namespace psycles::render::cycles_svm {
+namespace psycles::render::shaders {
 
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 void BytecodeVmTranslator::translate(
     const SvmTranslationRequest &request) const noexcept {
@@ -42,4 +42,4 @@ void BytecodeVmTranslator::translate(
                           request.noise_usage);
 }
 
-} // namespace psycles::render::cycles_svm
+} // namespace psycles::render::shaders

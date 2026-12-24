@@ -20,7 +20,7 @@ namespace psycles::render::detail {
     const Var<RenderKernelParameters> &parameters,
     UInt shader, UInt object, UInt primitive,
     Float3 position, Float3 normal, Float3 incoming, Float2 uv,
-    Float distance, Float time, const cycles_svm::PathState &state,
+    Float distance, Float time, const shaders::PathState &state,
     UInt *vt_miss_page = nullptr) noexcept;
 
 [[nodiscard]] SampledSpectrum evaluate_cycles_svm_lamp_emission_spectral(
@@ -28,7 +28,7 @@ namespace psycles::render::detail {
     const Var<RenderKernelParameters> &parameters,
     UInt shader, UInt object, UInt primitive,
     Float3 position, Float3 normal, Float3 incoming, Float2 uv,
-    Float distance, Float time, const cycles_svm::PathState &state,
+    Float distance, Float time, const shaders::PathState &state,
     const SpectrumInstance &spectrum,
     const SampledWavelengths &swl,
     UInt *vt_miss_page = nullptr) noexcept;

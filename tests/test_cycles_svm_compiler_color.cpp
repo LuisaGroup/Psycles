@@ -20,7 +20,7 @@ namespace {
 
 using namespace psycles;
 using namespace psycles::compiler;
-using namespace psycles::compiler::cycles_svm;
+using namespace psycles::compiler::svm;
 using namespace psycles::scene;
 
 void require(bool condition, const char *message) {

@@ -656,9 +656,9 @@ VirtualTextureCache::VirtualTextureCache(
     Stream &stream,
     const LuisaVirtualTextureCacheOptions &options,
     std::span<const VtProbedSceneImage> probed_images,
-    std::span<const compiler::cycles_svm::ImageBinding> svm_image_handles,
+    std::span<const compiler::svm::ImageBinding> svm_image_handles,
     std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
-    const compiler::cycles_svm::CompiledShaderTable *compilation,
+    const compiler::svm::CompiledShaderTable *compilation,
     const RenderTuningConfig &tuning,
     std::vector<std::string> *diagnostics, bool defer_automatic_storage)
     : _impl{std::make_unique<Impl>(

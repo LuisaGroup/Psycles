@@ -26,8 +26,8 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::compiler::cycles_svm;
-namespace svm_detail = psycles::render::cycles_svm::detail;
+using namespace psycles::compiler::svm;
+namespace svm_detail = psycles::render::shaders::detail;
 
 [[nodiscard]] constexpr std::uint32_t float_bits(float value) noexcept {
   return std::bit_cast<std::uint32_t>(value);
@@ -187,7 +187,7 @@ bool run_static_offset_nodes_test(Device &device, Stream &stream) {
 }
 
 namespace closure = psycles::render::shaders::closure;
-namespace device_svm = psycles::render::cycles_svm;
+namespace device_svm = psycles::render::shaders;
 namespace compiler = psycles::compiler;
 namespace scene = psycles::scene;
 

@@ -13,8 +13,8 @@
 #include <psycles/compiler/lowering/translator.h>
 
 namespace psycles::render::detail {
-namespace svm = cycles_svm;
-namespace abi = compiler::cycles_svm;
+namespace svm = shaders;
+namespace abi = compiler::svm;
 
 std::uint32_t cycles_svm_background_feature_mask(
     CyclesSvmBackgroundEvaluation evaluation) noexcept {
@@ -52,7 +52,7 @@ svm::ShaderData setup_cycles_svm_background_shader_data(
   const auto shader = scene.cycles_background_shader_id;
   svm::ShaderData sd{
       direction, normal, normal, normal, 0u, shader,
-      (*scene.cycles_svm->kernel_shader_buffer)
+      (*scene.shader_runtime->kernel_shader_buffer)
           ->read(shader & svm::shader_mask).flags.cast<unsigned>(),
       0u, svm::primitive_none, 0.0f, 0.0f, svm::object_none, time,
       ray_maximum, differential, differential,
@@ -90,7 +90,7 @@ Float3 evaluate_cycles_svm_background_emission(
   if (evaluation != CyclesSvmBackgroundEvaluation::importance_bake) {
     if (has_domain_meta && scene->cycles_background_shader_id != ~0u) {
       const auto bg_idx = scene->cycles_background_shader_id & svm::shader_mask;
-      const auto &compilation = scene->cycles_svm->compilation;
+      const auto &compilation = scene->shader_runtime->compilation;
       if (bg_idx < compilation.kernel_shaders.size()) {
         const auto &bg_shader = compilation.kernel_shaders[bg_idx];
         if ((bg_shader.flags &
@@ -129,10 +129,10 @@ Float3 evaluate_cycles_svm_background_emission(
             *scene,
             svm::SvmTranslationRequest{
                 .kernel_globals = kg,
-                .table = scene->cycles_svm->compilation.table,
-                .words = *scene->cycles_svm->word_buffer,
+                .table = scene->shader_runtime->compilation.table,
+                .words = *scene->shader_runtime->word_buffer,
                 .shader_type = abi::SHADER_TYPE_SURFACE,
-                .kernel_features = scene->cycles_svm->kernel_features,
+                .kernel_features = scene->shader_runtime->kernel_features,
                 .node_feature_mask = cycles_svm_background_feature_mask(evaluation),
                 .node_types_used = usage.node_types_used,
                 .transform_state = transforms,
@@ -166,7 +166,7 @@ SampledSpectrum evaluate_cycles_svm_background_emission_spectral(
   if (evaluation != CyclesSvmBackgroundEvaluation::importance_bake) {
     if (has_domain_meta && scene->cycles_background_shader_id != ~0u) {
       const auto bg_idx = scene->cycles_background_shader_id & svm::shader_mask;
-      const auto &compilation = scene->cycles_svm->compilation;
+      const auto &compilation = scene->shader_runtime->compilation;
       if (bg_idx < compilation.kernel_shaders.size()) {
         const auto &bg_shader = compilation.kernel_shaders[bg_idx];
         if ((bg_shader.flags &
@@ -217,10 +217,10 @@ SampledSpectrum evaluate_cycles_svm_background_emission_spectral(
             *scene,
             svm::SvmTranslationRequest{
                 .kernel_globals = kg,
-                .table = scene->cycles_svm->compilation.table,
-                .words = *scene->cycles_svm->word_buffer,
+                .table = scene->shader_runtime->compilation.table,
+                .words = *scene->shader_runtime->word_buffer,
                 .shader_type = abi::SHADER_TYPE_SURFACE,
-                .kernel_features = scene->cycles_svm->kernel_features,
+                .kernel_features = scene->shader_runtime->kernel_features,
                 .node_feature_mask = cycles_svm_background_feature_mask(evaluation),
                 .node_types_used = usage.node_types_used,
                 .transform_state = transforms,

@@ -8,7 +8,7 @@
 
 #include <psycles/compiler/graph/core_nodes.h>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 namespace {
 
 class FresnelNode final : public GraphNode {
@@ -72,4 +72,4 @@ std::unique_ptr<GraphNode> make_fresnel_graph_node(std::string_view type) {
   return nullptr;
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

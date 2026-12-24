@@ -39,12 +39,12 @@ using namespace luisa::compute;
 namespace b = psycles::render;
 namespace c = psycles::scene;
 namespace closure = psycles::render::shaders::closure;
-namespace detail = psycles::render::cycles_svm::detail;
+namespace detail = psycles::render::shaders::detail;
 namespace mapping = psycles::platform::sampling;
-namespace device_svm = psycles::render::cycles_svm;
+namespace device_svm = psycles::render::shaders;
 namespace tables = psycles::render::surfaces::bsdf_lut;
 namespace table_detail = psycles::render::detail;
-using Usage = psycles::compiler::cycles_svm::ClosureUsage;
+using Usage = psycles::compiler::svm::ClosureUsage;
 
 inline constexpr float half_pi = 1.57079632679489661923f;
 inline constexpr float two_pi = 6.28318530717958647692f;

@@ -19,7 +19,7 @@
 
 #include <psycles/compiler/svm/types.h>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 /* NODE_SHADER_JUMP */
 struct SVMNodeShaderJump {
@@ -1402,4 +1402,4 @@ struct SVMNodeOslScript {
 static_assert(alignof(SVMNodeOslScript) <= alignof(uint));
 static_assert(sizeof(SVMNodeOslScript) % sizeof(uint) == 0);
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

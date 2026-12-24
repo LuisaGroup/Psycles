@@ -286,9 +286,9 @@ struct VirtualTextureCacheStats {
 };
 
 [[nodiscard]] std::set<scene::ImageId> collect_shader_routine_image_ids(
-    const compiler::cycles_svm::CompiledShaderTable &compilation,
+    const compiler::svm::CompiledShaderTable &compilation,
     std::span<const std::uint32_t> shader_indices,
-    compiler::cycles_svm::ShaderType routine_type);
+    compiler::svm::ShaderType routine_type);
 
 [[nodiscard]] std::set<scene::ImageId> world_surface_image_ids(const LuisaSceneData &scene);
 
@@ -438,9 +438,9 @@ public:
       luisa::compute::Stream &stream,
       const LuisaVirtualTextureCacheOptions &options,
       std::span<const VtProbedSceneImage> probed_images,
-      std::span<const compiler::cycles_svm::ImageBinding> svm_image_handles,
+      std::span<const compiler::svm::ImageBinding> svm_image_handles,
       std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
-      const compiler::cycles_svm::CompiledShaderTable *compilation = nullptr,
+      const compiler::svm::CompiledShaderTable *compilation = nullptr,
       const RenderTuningConfig &tuning = {},
       std::vector<std::string> *diagnostics = nullptr,
       bool defer_automatic_storage = false);
@@ -451,9 +451,9 @@ public:
       luisa::compute::Stream &stream,
       const LuisaVirtualTextureCacheOptions &options,
       std::span<const VtProbedSceneImage> probed_images,
-      std::span<const compiler::cycles_svm::ImageBinding> svm_image_handles,
+      std::span<const compiler::svm::ImageBinding> svm_image_handles,
       std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
-      const compiler::cycles_svm::CompiledShaderTable *compilation = nullptr,
+      const compiler::svm::CompiledShaderTable *compilation = nullptr,
       const RenderTuningConfig &tuning = {},
       std::vector<std::string> *diagnostics = nullptr,
       bool defer_automatic_storage = false);
@@ -649,7 +649,7 @@ public:
       luisa::compute::Device device,
       luisa::compute::Stream &stream,
       std::span<const VtProbedSceneImage> probed_images,
-      std::span<const compiler::cycles_svm::ImageBinding> svm_image_handles,
+      std::span<const compiler::svm::ImageBinding> svm_image_handles,
       std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
       LuisaTextureMipMode mip_mode,
       std::uint32_t physical_tile_size,
@@ -661,7 +661,7 @@ public:
       luisa::compute::Device &device,
       luisa::compute::Stream &stream,
       std::span<const VtProbedSceneImage> probed_images,
-      std::span<const compiler::cycles_svm::ImageBinding> svm_image_handles,
+      std::span<const compiler::svm::ImageBinding> svm_image_handles,
       std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
       LuisaTextureMipMode mip_mode,
       std::uint32_t physical_tile_size,

@@ -135,7 +135,7 @@ void test_current_and_original_frames_are_distinct() {
 void test_uv_only_named_tangent_upload() {
     using namespace psycles::scene;
     using namespace psycles::render::detail;
-    namespace abi = psycles::compiler::cycles_svm;
+    namespace abi = psycles::compiler::svm;
 
     constexpr GeometryId geometry_id{4u};
     constexpr MaterialId material_id{5u};

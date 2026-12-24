@@ -630,17 +630,17 @@ void VirtualTextureCache::Impl::trim_host_decoded_cache(
 
 void VirtualTextureCache::Impl::ensure_eager_direct_textures_uploaded(
     LuisaSceneData &scene) {
-  if (_eager_fallback_uploaded || _sources.empty() || !scene.cycles_svm) {
+  if (_eager_fallback_uploaded || _sources.empty() || !scene.shader_runtime) {
     _eager_fallback_uploaded = true;
     return;
   }
   auto stream = scene.device.create_stream();
   bool uploaded_any = false;
   std::uint32_t last_decoded_src = 0u;
-  const auto &handles = scene.cycles_svm->compilation.images;
-  const auto &bindings = scene.cycles_svm->image_bindings;
+  const auto &handles = scene.shader_runtime->compilation.images;
+  const auto &bindings = scene.shader_runtime->image_bindings;
 
-  if (_has_ptex_images && !scene.direct_ptex_store && scene.cycles_svm) {
+  if (_has_ptex_images && !scene.direct_ptex_store && scene.shader_runtime) {
     std::vector<VtProbedSceneImage> ptex_probed;
     ptex_probed.reserve(_sources.size());
     for (const auto &s : _sources) {
@@ -662,8 +662,8 @@ void VirtualTextureCache::Impl::ensure_eager_direct_textures_uploaded(
     std::vector<std::string> ptex_diags;
     scene.direct_ptex_store = DirectPtexStore::create(
         scene.device, stream, ptex_probed,
-        scene.cycles_svm->compilation.images,
-        scene.cycles_svm->image_bindings,
+        scene.shader_runtime->compilation.images,
+        scene.shader_runtime->image_bindings,
         _options.mip_mode, _physical_tile_size, ptex_diags,
         _options.ptex_max_anisotropy);
     for (const auto &msg : ptex_diags) {
@@ -745,11 +745,11 @@ void VirtualTextureCache::Impl::populate_temporary_direct_textures(
     const std::set<scene::ImageId> &image_ids,
     std::vector<Image<float>> &temp_images,
     std::vector<std::uint32_t> &rebound_slots) {
-  if (image_ids.empty() || !scene.cycles_svm) {
+  if (image_ids.empty() || !scene.shader_runtime) {
     return;
   }
-  const auto &handles = scene.cycles_svm->compilation.images;
-  const auto &bindings = scene.cycles_svm->image_bindings;
+  const auto &handles = scene.shader_runtime->compilation.images;
+  const auto &bindings = scene.shader_runtime->image_bindings;
   bool updated = false;
   std::uint32_t last_src = 0u;
 

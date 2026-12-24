@@ -11,7 +11,7 @@
 #include <string_view>
 #include <variant>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 template<typename T>
 [[nodiscard]] std::optional<T> literal(const GraphInput *input,
@@ -64,4 +64,4 @@ hair_component(const GraphNode *node) noexcept;
 subsurface_method(const GraphNode *node,
                   std::string_view property_name) noexcept;
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

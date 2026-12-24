@@ -8,10 +8,10 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 Differential3 differential_from_compact(Expr<luisa::float3> direction,
                                         Expr<float> differential) noexcept {
@@ -132,4 +132,4 @@ void node_wireframe(Cursor &cursor, Stack &stack,
   stack_store_float_if_valid(stack, output_offset, factor);
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

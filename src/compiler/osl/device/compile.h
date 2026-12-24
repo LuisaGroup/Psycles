@@ -3,7 +3,7 @@
 #include "abi.h"
 #include <luisa/ast/function_builder.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 static_assert(static_cast<std::uint32_t>(OslClosureTag::generalized_schlick_bsdf) < 64u);
 
@@ -21,6 +21,6 @@ struct CompiledOslScript {
 };
 
 [[nodiscard]] CompiledOslScript
-compile_osl_callable(const compiler::cycles_svm::OslScriptBinding &script);
+compile_osl_callable(const compiler::svm::OslScriptBinding &script);
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

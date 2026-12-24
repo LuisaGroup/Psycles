@@ -1016,8 +1016,8 @@ PathSampleContext::analytic_light_shader(Var<LightGpu> light,
                                          Float light_distance) const noexcept {
     Float3 result = make_float3(1.0f);
     $if(light.surface_tag != ~std::uint32_t{0u}) {
-        const cycles_svm::PathState state{
-            0u, cycles_svm::path_ray_emission, path_depth, transparent_depth,
+        const shaders::PathState state{
+            0u, shaders::path_ray_emission, path_depth, transparent_depth,
             diffuse_depth, glossy_depth, transmission_depth, portal_depth};
         result = evaluate_cycles_svm_lamp_emission(
             invocation.config.scene, invocation.parameters,
@@ -1061,8 +1061,8 @@ PathSampleContext::analytic_light_shader_spectrum(
     const auto swl = effective_wavelengths();
     auto result = spec.decode_illuminant_eval(make_float3(1.0f), swl);
     $if(light.surface_tag != ~std::uint32_t{0u}) {
-        const cycles_svm::PathState state{
-            0u, cycles_svm::path_ray_emission, path_depth, transparent_depth,
+        const shaders::PathState state{
+            0u, shaders::path_ray_emission, path_depth, transparent_depth,
             diffuse_depth, glossy_depth, transmission_depth, portal_depth};
         result = evaluate_cycles_svm_lamp_emission_spectral(
             invocation.config.scene, invocation.parameters,

@@ -527,16 +527,16 @@ private:
             BidirSurfaceContext surf_ctx{scene, params, proj};
             bidir_with_ray_hit_svm(
                 scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit.t,
-                [&](cycles_svm::ShaderData &sd,
-                    const cycles_svm::ClosurePool &pool,
-                    const cycles_svm::TransformState &transforms,
-                    const cycles_svm::TriangleVertices &verts,
-                    const cycles_svm::TriangleNormals &norms,
+                [&](shaders::ShaderData &sd,
+                    const shaders::ClosurePool &pool,
+                    const shaders::TransformState &transforms,
+                    const shaders::TriangleVertices &verts,
+                    const shaders::TriangleNormals &norms,
                     Bool backfacing) noexcept {
                   const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
                   hit_p = dg.p;
                   const Bool is_curve =
-                      (sd.type & static_cast<unsigned>(compiler::cycles_svm::PRIMITIVE_CURVE)) != 0u;
+                      (sd.type & static_cast<unsigned>(compiler::svm::PRIMITIVE_CURVE)) != 0u;
                   const Float3 em = bidir_shader_emission_radiance(sd);
                   $if(!is_black(em)) {
                     const Float cos_l = max(abs(dot(dg.ng, wi)), 1.0e-6f);
@@ -1034,16 +1034,16 @@ private:
             BidirSurfaceContext surf_ctx{scene, params, proj};
             bidir_with_ray_hit_svm(
                 scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit.t,
-                [&](cycles_svm::ShaderData &sd,
-                    const cycles_svm::ClosurePool &pool,
-                    const cycles_svm::TransformState &transforms,
-                    const cycles_svm::TriangleVertices &verts,
-                    const cycles_svm::TriangleNormals &norms,
+                [&](shaders::ShaderData &sd,
+                    const shaders::ClosurePool &pool,
+                    const shaders::TransformState &transforms,
+                    const shaders::TriangleVertices &verts,
+                    const shaders::TriangleNormals &norms,
                     Bool backfacing) noexcept {
                   const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
                   y_p = dg.p;
                   const Bool y_is_curve =
-                      (sd.type & static_cast<unsigned>(compiler::cycles_svm::PRIMITIVE_CURVE)) != 0u;
+                      (sd.type & static_cast<unsigned>(compiler::svm::PRIMITIVE_CURVE)) != 0u;
                   const Float3 em = bidir_shader_emission_radiance(sd);
                   const Bool has_em = !is_black(em);
                   const Float cos_em = max(abs(dot(dg.ng, wi)), 1.0e-6f);
@@ -1425,11 +1425,11 @@ private:
           BidirSurfaceContext surf_ctx{scene, params, proj};
           bidir_with_surface_svm(
               scene, surf_ctx, params, rc.x_k_inst, rc.x_k_prim, rc.x_k_bary, wi_world,
-              [&](cycles_svm::ShaderData &sd,
-                  const cycles_svm::ClosurePool &pool,
-                  const cycles_svm::TransformState &,
-                  const cycles_svm::TriangleVertices &,
-                  const cycles_svm::TriangleNormals &,
+              [&](shaders::ShaderData &sd,
+                  const shaders::ClosurePool &pool,
+                  const shaders::TransformState &,
+                  const shaders::TriangleVertices &,
+                  const shaders::TriangleNormals &,
                   Bool) noexcept {
                 // 1. rc_nee at x_k
                 $if(base_rc_nee_vis.read(b) != 0u) {

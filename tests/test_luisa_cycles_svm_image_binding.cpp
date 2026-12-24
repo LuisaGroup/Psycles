@@ -23,8 +23,8 @@ using namespace psycles::compiler;
 using namespace psycles::render;
 using namespace psycles::render::detail;
 using namespace luisa::compute;
-namespace abi = psycles::compiler::cycles_svm;
-namespace svm = psycles::render::cycles_svm;
+namespace abi = psycles::compiler::svm;
+namespace svm = psycles::render::shaders;
 constexpr ImageId source_image{37u};
 constexpr std::array interpolations{"Closest", "Linear", "Cubic", "Smart"};
 constexpr std::array extensions{"REPEAT", "EXTEND", "CLIP", "MIRROR"};
@@ -94,7 +94,7 @@ int main(int argc, char **argv) {
     const auto *native = dynamic_cast<const LuisaCompiledScene *>(compiled.scene.get());
     require(native != nullptr, "missing native scene");
     const auto &scene = *native->data();
-    const auto &runtime = *scene.cycles_svm;
+    const auto &runtime = *scene.shader_runtime;
     const auto &handles = runtime.compilation.images;
     require(handles.size() == 16u && runtime.image_bindings.size() == 16u,
             "distinct ImageManager samplers did not retain their handles");
@@ -224,9 +224,9 @@ int main(int argc, char **argv) {
       require(empty_compiled.ok(), "unassigned image resource 0 was rejected");
       const auto *empty_native =
           dynamic_cast<const LuisaCompiledScene *>(empty_compiled.scene.get());
-      require(empty_native != nullptr && empty_native->data()->cycles_svm != nullptr &&
-                  empty_native->data()->cycles_svm->image_bindings.size() == 1u &&
-                  (empty_native->data()->cycles_svm->image_bindings[0u].sampler &
+      require(empty_native != nullptr && empty_native->data()->shader_runtime != nullptr &&
+                  empty_native->data()->shader_runtime->image_bindings.size() == 1u &&
+                  (empty_native->data()->shader_runtime->image_bindings[0u].sampler &
                    cycles_svm_image_load_failed_flag) != 0u,
               "unassigned image resource 0 did not produce load_failed binding");
     }

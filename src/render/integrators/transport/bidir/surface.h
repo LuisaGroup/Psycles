@@ -49,11 +49,11 @@ namespace psycles::render::detail::bidir {
 
 struct BidirSurfaceContext {
   PathCyclesSvmKernelGlobals kg;
-  cycles_svm::detail::ClosureTypeMask closure_types{};
-  cycles_svm::ClosurePool::Options pool_opts{};
+  shaders::detail::ClosureTypeMask closure_types{};
+  shaders::ClosurePool::Options pool_opts{};
   std::size_t closure_cap{2u};
   std::vector<std::uint8_t> shader_mask;
-  compiler::cycles_svm::ShaderEntryUsage entry_usage{};
+  compiler::svm::ShaderEntryUsage entry_usage{};
 
   BidirSurfaceContext(const std::shared_ptr<LuisaSceneData> &scene,
                       const Var<RenderKernelParameters> &parameters,
@@ -77,11 +77,11 @@ void bidir_with_surface_svm_at(
     UInt prim_id,
     Float2 bary,
     Float3 wi_world,
-    const std::function<void(cycles_svm::ShaderData &,
-                             const cycles_svm::ClosurePool &,
-                             const cycles_svm::TransformState &,
-                             const cycles_svm::TriangleVertices &,
-                             const cycles_svm::TriangleNormals &,
+    const std::function<void(shaders::ShaderData &,
+                             const shaders::ClosurePool &,
+                             const shaders::TransformState &,
+                             const shaders::TriangleVertices &,
+                             const shaders::TriangleNormals &,
                              Bool backfacing)> &callback) noexcept;
 
 // Evaluate Cycles SVM shader at a surface hit and pass populated ShaderData & ClosurePool to callback.
@@ -93,11 +93,11 @@ void bidir_with_surface_svm(
     UInt prim_id,
     Float2 bary,
     Float3 wi_world,
-    const std::function<void(cycles_svm::ShaderData &,
-                             const cycles_svm::ClosurePool &,
-                             const cycles_svm::TransformState &,
-                             const cycles_svm::TriangleVertices &,
-                             const cycles_svm::TriangleNormals &,
+    const std::function<void(shaders::ShaderData &,
+                             const shaders::ClosurePool &,
+                             const shaders::TransformState &,
+                             const shaders::TriangleVertices &,
+                             const shaders::TriangleNormals &,
                              Bool backfacing)> &callback) noexcept;
 
 // Same, taking a concrete ray + hit distance (used when tracing primary/bounce rays).
@@ -110,64 +110,64 @@ void bidir_with_ray_hit_svm(
     UInt prim_id,
     Float2 bary,
     Float hit_t,
-    const std::function<void(cycles_svm::ShaderData &,
-                             const cycles_svm::ClosurePool &,
-                             const cycles_svm::TransformState &,
-                             const cycles_svm::TriangleVertices &,
-                             const cycles_svm::TriangleNormals &,
+    const std::function<void(shaders::ShaderData &,
+                             const shaders::ClosurePool &,
+                             const shaders::TransformState &,
+                             const shaders::TriangleVertices &,
+                             const shaders::TriangleNormals &,
                              Bool backfacing)> &callback) noexcept;
 
 [[nodiscard]] Var<BidirBsdfSample> bidir_bsdf_sample(
     const BidirSurfaceContext &ctx,
-    cycles_svm::ShaderData &sd,
-    const cycles_svm::ClosurePool &pool,
+    shaders::ShaderData &sd,
+    const shaders::ClosurePool &pool,
     Float3 u3,
     BsdfTransport transport) noexcept;
 
 [[nodiscard]] Var<BidirBsdfEval> bidir_bsdf_eval(
     const BidirSurfaceContext &ctx,
-    cycles_svm::ShaderData &sd,
-    const cycles_svm::ClosurePool &pool,
+    shaders::ShaderData &sd,
+    const shaders::ClosurePool &pool,
     Float3 wo,
     BsdfTransport transport) noexcept;
 
 // Evaluate pure specular/delta lobe weight & discrete branch probability for an existing pair (wi, wo).
 [[nodiscard]] Var<BidirBsdfSample> bidir_bsdf_eval_specular_existing(
     const BidirSurfaceContext &ctx,
-    cycles_svm::ShaderData &sd,
-    const cycles_svm::ClosurePool &pool,
+    shaders::ShaderData &sd,
+    const shaders::ClosurePool &pool,
     Float3 wo,
     BsdfTransport transport) noexcept;
 
 // Sample a deterministic specular/delta branch (reflection or transmission) across all closures.
 [[nodiscard]] Var<BidirBsdfSample> bidir_bsdf_sample_specular_branch(
     const BidirSurfaceContext &ctx,
-    cycles_svm::ShaderData &sd,
-    const cycles_svm::ClosurePool &pool,
+    shaders::ShaderData &sd,
+    const shaders::ClosurePool &pool,
     Bool want_transmit,
     BsdfTransport transport) noexcept;
 
 // Check if the ClosurePool contains any non-delta connectable BSDF closure.
 [[nodiscard]] Bool bidir_pool_has_connectable_bsdf(
-    const cycles_svm::ClosurePool &pool) noexcept;
+    const shaders::ClosurePool &pool) noexcept;
 
 // Extract emission radiance from evaluated ShaderData.
 [[nodiscard]] Float3 bidir_shader_emission_radiance(
-    const cycles_svm::ShaderData &sd) noexcept;
+    const shaders::ShaderData &sd) noexcept;
 
 // Check if the ClosurePool is a pure specular dielectric interface (glass/refraction/mirror) and return eta.
 void bidir_pool_primary_specular_info(
-    const cycles_svm::ClosurePool &pool,
+    const shaders::ClosurePool &pool,
     Bool &is_pure_delta,
     Float &eta,
     Bool &is_glass_or_refr) noexcept;
 
 // Build smooth differential geometry frame (p, ng, ns, T1, T2, dn_dx, dn_dy) for manifold exploration.
 [[nodiscard]] Var<BidirDiffGeom> bidir_build_diff_geom(
-    const cycles_svm::ShaderData &sd,
-    const cycles_svm::TransformState &transforms,
-    const cycles_svm::TriangleVertices &vertices,
-    const cycles_svm::TriangleNormals &normals,
+    const shaders::ShaderData &sd,
+    const shaders::TransformState &transforms,
+    const shaders::TriangleVertices &vertices,
+    const shaders::TriangleNormals &normals,
     Bool backfacing) noexcept;
 
 } // namespace psycles::render::detail::bidir

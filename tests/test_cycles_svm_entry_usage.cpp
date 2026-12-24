@@ -7,7 +7,7 @@
 
 namespace {
 using namespace psycles::test_support::shared_closure;
-namespace abi = psycles::compiler::cycles_svm;
+namespace abi = psycles::compiler::svm;
 
 abi::ShaderEntryUsage empty_entry() {
   abi::ShaderEntryUsage result;

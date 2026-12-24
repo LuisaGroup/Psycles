@@ -9,7 +9,7 @@
 #include <variant>
 #include <vector>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 // Exact source payload categories accepted by Cycles' AttributeTableBuilder.
 // The payload remains typed until it reaches the matching DeviceScene array;
@@ -106,4 +106,4 @@ struct GeometryAttributeTableImage {
 [[nodiscard]] GeometryAttributeTableImage build_geometry_attribute_table(
     std::vector<GeometryAttributeInput> &&geometries);
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

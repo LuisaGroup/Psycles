@@ -2,7 +2,7 @@
 
 #include <psycles/render/shaders/context/shader.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 /* Exact Cycles 5.2.1 Bssrdf allocation and setup transition. Input radius is
  * already scaled and clamped by the SVM node handler. */
@@ -25,4 +25,4 @@ void thin_subsurface_setup(ShaderData &shader_data,
                            luisa::compute::Expr<float> roughness,
                            luisa::compute::Expr<luisa::float3> color) noexcept;
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

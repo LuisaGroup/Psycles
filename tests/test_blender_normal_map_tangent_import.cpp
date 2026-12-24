@@ -16,7 +16,7 @@
 namespace {
 
 using namespace psycles::compiler;
-using namespace psycles::compiler::cycles_svm;
+using namespace psycles::compiler::svm;
 
 void require(bool condition, std::string_view message) {
   if (!condition) { throw std::runtime_error{std::string{message}}; }

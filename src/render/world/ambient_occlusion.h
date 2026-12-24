@@ -23,7 +23,7 @@ private:
 
 public:
     explicit AmbientOcclusionSceneComponent(
-        const compiler::cycles_svm::CompiledShaderTable &compilation,
+        const compiler::svm::CompiledShaderTable &compilation,
         std::uint32_t triangle_instance_count) noexcept;
 
     [[nodiscard]] bool local_enabled() const noexcept {
@@ -32,7 +32,7 @@ public:
 
     [[nodiscard]] std::set<scene::MaterialId>
     collect_local_raytrace_materials(
-        const CyclesSvmRuntime &svm,
+        const ShaderRuntime &svm,
         const std::set<scene::MaterialId> &surface_materials) const;
 
     void initialize(

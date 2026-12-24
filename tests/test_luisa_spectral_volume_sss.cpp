@@ -31,10 +31,10 @@
 namespace {
 
 using namespace luisa::compute;
-namespace abi = psycles::compiler::cycles_svm;
+namespace abi = psycles::compiler::svm;
 namespace c = psycles::scene;
 namespace b = psycles::render;
-namespace svm = psycles::render::cycles_svm;
+namespace svm = psycles::render::shaders;
 namespace spec = psycles::render::spectra;
 
 class SpectralVolumeTestKernelGlobals final

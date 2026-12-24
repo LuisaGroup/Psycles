@@ -248,10 +248,10 @@ class PathEnvironmentLightComponent final
         Float3 origin, Float3 direction, Float differential,
         CyclesSvmBackgroundEvaluation evaluation) const noexcept override {
         const auto forward = evaluation == CyclesSvmBackgroundEvaluation::forward;
-        const cycles_svm::PathState state{
+        const shaders::PathState state{
             forward ? sample.cycles_path_visibility : UInt{0u},
-            forward ? sample.path_flags | cycles_svm::path_ray_emission
-                    : UInt{cycles_svm::path_ray_emission},
+            forward ? sample.path_flags | shaders::path_ray_emission
+                    : UInt{shaders::path_ray_emission},
             sample.path_depth, sample.transparent_depth, sample.diffuse_depth,
             sample.glossy_depth, sample.transmission_depth, sample.portal_depth};
         const auto lcg_state = platform::lookup3::hash(
@@ -269,10 +269,10 @@ class PathEnvironmentLightComponent final
         Float3 origin, Float3 direction, Float differential,
         CyclesSvmBackgroundEvaluation evaluation) const noexcept override {
         const auto forward = evaluation == CyclesSvmBackgroundEvaluation::forward;
-        const cycles_svm::PathState state{
+        const shaders::PathState state{
             forward ? sample.cycles_path_visibility : UInt{0u},
-            forward ? sample.path_flags | cycles_svm::path_ray_emission
-                    : UInt{cycles_svm::path_ray_emission},
+            forward ? sample.path_flags | shaders::path_ray_emission
+                    : UInt{shaders::path_ray_emission},
             sample.path_depth, sample.transparent_depth, sample.diffuse_depth,
             sample.glossy_depth, sample.transmission_depth, sample.portal_depth};
         const auto lcg_state = platform::lookup3::hash(

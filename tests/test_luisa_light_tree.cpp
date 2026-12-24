@@ -78,12 +78,12 @@ constexpr std::uint32_t sample_count = 8192u;
     auto owner = std::make_shared<LuisaSceneData>();
     owner->device = Device{device.impl_shared()};
     std::string diagnostic;
-    scene.cycles_svm = build_cycles_svm_runtime(owner, snapshot, diagnostic);
-    if (!scene.cycles_svm) {
+    scene.shader_runtime = build_cycles_svm_runtime(owner, snapshot, diagnostic);
+    if (!scene.shader_runtime) {
         std::cerr << diagnostic << '\n';
         return false;
     }
-    for (const auto &[material, shader] : scene.cycles_svm->material_shader_indices) {
+    for (const auto &[material, shader] : scene.shader_runtime->material_shader_indices) {
         scene.material_bindings.emplace(
             material, make_cycles_svm_material_binding(scene, material, shader, 0u, shader));
     }

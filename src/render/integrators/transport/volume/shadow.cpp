@@ -57,11 +57,11 @@ class VolumeShadowComponentImpl final
             majorants->world_range >= majorants->range_count) {
             return false;
         }
-        if (scene && scene->cycles_svm) {
+        if (scene && scene->shader_runtime) {
             constexpr auto het_mask = static_cast<unsigned>(
-                compiler::cycles_svm::SD_HETEROGENEOUS_VOLUME |
-                compiler::cycles_svm::SD_NEED_VOLUME_ATTRIBUTES);
-            for (const auto &ks : scene->cycles_svm->compilation.kernel_shaders) {
+                compiler::svm::SD_HETEROGENEOUS_VOLUME |
+                compiler::svm::SD_NEED_VOLUME_ATTRIBUTES);
+            for (const auto &ks : scene->shader_runtime->compilation.kernel_shaders) {
                 if ((static_cast<unsigned>(ks.flags) & het_mask) != 0u) {
                     return true;
                 }
@@ -186,8 +186,8 @@ class VolumeShadowComponentImpl final
             const auto segment_length =
                 max(segment_end - interval.minimum(), 0.0f);
             $if((!shadow_stack.empty()) & (segment_length > 0.0f)) {
-                const cycles_svm::PathState shader_state{
-                    cycles_svm::path_ray_visibility_shadow, 0u,
+                const shaders::PathState shader_state{
+                    shaders::path_ray_visibility_shadow, 0u,
                     sample.path_depth, sample.transparent_depth, sample.diffuse_depth,
                     sample.glossy_depth, sample.transmission_depth, sample.portal_depth};
                 const PathCyclesSvmVolumeShader volume_shader{

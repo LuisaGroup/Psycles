@@ -44,12 +44,12 @@ namespace {
 
 [[nodiscard]] std::uint32_t material_shader_index(
     const LuisaSceneData &scene, scene::MaterialId material) {
-  if (!scene.cycles_svm || !scene.cycles_svm->compilation.table.valid) {
+  if (!scene.shader_runtime || !scene.shader_runtime->compilation.table.valid) {
     throw std::invalid_argument{"native material metadata has no compiled "
                                 "Cycles shader table"};
   }
-  const auto index = scene.cycles_svm->material_shader_indices.find(material);
-  if (index == scene.cycles_svm->material_shader_indices.end()) {
+  const auto index = scene.shader_runtime->material_shader_indices.find(material);
+  if (index == scene.shader_runtime->material_shader_indices.end()) {
     throw std::invalid_argument{
         "native material metadata references unavailable material " +
         std::to_string(material.value)};
@@ -114,7 +114,7 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
 }
 
 [[nodiscard]] bool material_uses_particle(
-    const CyclesSvmRuntime &runtime,
+    const ShaderRuntime &runtime,
     scene::MaterialId material,
     bool &uses_particle,
     std::string &diagnostic) {
@@ -129,12 +129,12 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
       runtime.compilation.shader_attribute_ids_used[shader->second];
   uses_particle = std::ranges::binary_search(
       attributes,
-      static_cast<std::uint64_t>(compiler::cycles_svm::ATTR_STD_PARTICLE));
+      static_cast<std::uint64_t>(compiler::svm::ATTR_STD_PARTICLE));
   return true;
 }
 
 [[nodiscard]] bool geometry_uses_particle(
-    const CyclesSvmRuntime &runtime,
+    const ShaderRuntime &runtime,
     const scene::SceneSnapshot &snapshot,
     const scene::InstanceDesc &instance,
     bool &uses_particle,
@@ -177,10 +177,10 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
 }
 
 [[nodiscard]] bool build_particle_table(
-    CyclesSvmRuntime &runtime,
+    ShaderRuntime &runtime,
     const scene::SceneSnapshot &snapshot,
     std::string &diagnostic) {
-  std::vector<compiler::cycles_svm::ParticleTableObject> objects;
+  std::vector<compiler::svm::ParticleTableObject> objects;
   objects.reserve(snapshot.instances.size() + snapshot.lights.size() + 1u);
   for (const auto &[instance_id, instance] : snapshot.instances) {
     bool needs_particle = false;
@@ -188,7 +188,7 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
                                 diagnostic)) {
       return false;
     }
-    objects.emplace_back(compiler::cycles_svm::ParticleTableObject{
+    objects.emplace_back(compiler::svm::ParticleTableObject{
         .object_index = runtime.object_identities.instance_indices.at(
             instance_id),
         .needs_particle = needs_particle,
@@ -201,19 +201,19 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
                                 diagnostic)) {
       return false;
     }
-    objects.emplace_back(compiler::cycles_svm::ParticleTableObject{
+    objects.emplace_back(compiler::svm::ParticleTableObject{
         .object_index =
             runtime.object_identities.light_indices.at(light_id),
         .needs_particle = needs_particle,
         .source = scene::cycles_particle_source_of(light)});
   }
   if (runtime.object_identities.background_index) {
-    objects.emplace_back(compiler::cycles_svm::ParticleTableObject{
+    objects.emplace_back(compiler::svm::ParticleTableObject{
         .object_index = *runtime.object_identities.background_index,
         .needs_particle = false,
         .source = std::nullopt});
   }
-  runtime.particles = compiler::cycles_svm::pack_particle_table(objects);
+  runtime.particles = compiler::svm::pack_particle_table(objects);
   if (!runtime.particles.valid) {
     diagnostic = runtime.particles.diagnostic;
     return false;
@@ -310,20 +310,20 @@ void CyclesSvmObjectRuntime::update_objects(Stream &stream) noexcept {
   upload_device_scene_array(stream, object_flag_buffer, image.object_flags, queued);
 }
 
-const compiler::cycles_svm::ShaderCompileMetadata &
+const compiler::svm::ShaderCompileMetadata &
 cycles_svm_material_metadata(const LuisaSceneData &scene,
                              scene::MaterialId material) {
   const auto index = material_shader_index(scene, material);
-  return scene.cycles_svm->compilation.shader_metadata.at(index);
+  return scene.shader_runtime->compilation.shader_metadata.at(index);
 }
 
 MaterialBinding make_cycles_svm_material_binding(
     const LuisaSceneData &scene, scene::MaterialId material,
     std::uint32_t surface_tag, std::uint32_t parameter_block,
     std::uint32_t material_identity) {
-  namespace svm = compiler::cycles_svm;
+  namespace svm = compiler::svm;
   const auto index = material_shader_index(scene, material);
-  const auto &shader = scene.cycles_svm->compilation.kernel_shaders.at(index);
+  const auto &shader = scene.shader_runtime->compilation.kernel_shaders.at(index);
   const auto flags = static_cast<std::uint32_t>(shader.flags);
   const auto front = (flags & svm::SD_MIS_FRONT) != 0u;
   const auto back = (flags & svm::SD_MIS_BACK) != 0u;
@@ -354,15 +354,15 @@ MaterialBinding make_cycles_svm_material_binding(
                              : scene::VolumeSampling::distance};
 }
 
-std::unique_ptr<CyclesSvmRuntime>
+std::unique_ptr<ShaderRuntime>
 build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
                          const scene::SceneSnapshot &snapshot,
                          std::string &diagnostic,
                          bool enable_texture_derivatives) {
   diagnostic.clear();
-  auto runtime = std::make_unique<CyclesSvmRuntime>();
+  auto runtime = std::make_unique<ShaderRuntime>();
   runtime->object_identities =
-      compiler::cycles_svm::plan_object_identities(snapshot);
+      compiler::svm::plan_object_identities(snapshot);
   if (!runtime->object_identities.valid) {
     diagnostic = runtime->object_identities.diagnostic;
     return nullptr;
@@ -441,11 +441,11 @@ build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
   }
   std::ranges::sort(shader_compile_order);
 
-  std::vector<compiler::cycles_svm::ShaderTableCompileUnit> units;
+  std::vector<compiler::svm::ShaderTableCompileUnit> units;
   units.reserve(shader_compile_order.size());
   for (const auto [shader_index, material_id] : shader_compile_order) {
     const auto &source = snapshot.materials.at(material_id);
-    units.emplace_back(compiler::cycles_svm::ShaderTableCompileUnit{
+    units.emplace_back(compiler::svm::ShaderTableCompileUnit{
         .shader_index = shader_index,
         .shader = shader_programs.at(material_id).get(),
         .context = {.background = snapshot.world_shader == material_id,
@@ -463,19 +463,19 @@ build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
                    .pass_id = scene::cycles_pass_id_of(source)}});
   }
 
-  runtime->compilation = compiler::cycles_svm::compile_shader_table(units);
+  runtime->compilation = compiler::svm::compile_shader_table(units);
   if (!runtime->compilation.table.valid) {
     diagnostic = runtime->compilation.table.diagnostic;
     return nullptr;
   }
-  if (const auto error = cycles_svm::device_shader_error(runtime->compilation.table);
+  if (const auto error = shaders::device_shader_error(runtime->compilation.table);
       !error.empty()) {
     diagnostic = error;
     return nullptr;
   }
   runtime->kernel_features =
       runtime->compilation.kernel_features |
-      compiler::cycles_svm::kernel_feature_path_tracing;
+      compiler::svm::kernel_feature_path_tracing;
   if (!build_particle_table(*runtime, snapshot, diagnostic)) {
     return nullptr;
   }
@@ -485,7 +485,7 @@ build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
   }
   if (!runtime->compilation.kernel_shaders.empty()) {
     runtime->kernel_shader_buffer.emplace(
-        scene->device.create_buffer<compiler::cycles_svm::KernelShader>(
+        scene->device.create_buffer<compiler::svm::KernelShader>(
             runtime->compilation.kernel_shaders.size()));
   }
   if (!runtime->compilation.ies.empty()) {
@@ -600,7 +600,7 @@ build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
 }
 
 void upload_cycles_svm_runtime(Stream &stream,
-                               CyclesSvmRuntime &runtime) noexcept {
+                               ShaderRuntime &runtime) noexcept {
   if (runtime.word_buffer) {
     stream << runtime.word_buffer->copy_from(
         luisa::span{runtime.compilation.table.words});
@@ -646,11 +646,11 @@ bool finalize_cycles_svm_scene_runtime(
         &curve_primitive_offsets,
     std::string &diagnostic) {
   diagnostic.clear();
-  if (!scene || !scene->cycles_svm) {
+  if (!scene || !scene->shader_runtime) {
     diagnostic = "Cycles geometry finalization requires an SVM runtime";
     return false;
   }
-  auto &runtime = *scene->cycles_svm;
+  auto &runtime = *scene->shader_runtime;
   if (runtime.geometry || runtime.objects) {
     diagnostic = "Cycles geometry/object runtime was finalized more than once";
     return false;
@@ -1029,47 +1029,47 @@ bool finalize_cycles_svm_scene_runtime(
     };
     const double attr_map_mib = buf_mib(
         attributes.attribute_map.size(),
-        sizeof(compiler::cycles_svm::AttributeMap));
+        sizeof(compiler::svm::AttributeMap));
     const double attr_f1_mib = buf_mib(attributes.attributes_float.size(), sizeof(float));
     const double attr_f2_mib = buf_mib(
         attributes.attributes_float2.size(),
-        sizeof(compiler::cycles_svm::packed_float2));
+        sizeof(compiler::svm::packed_float2));
     const double attr_f3_mib = buf_mib(
         attributes.attributes_float3.size(),
-        sizeof(compiler::cycles_svm::packed_float3));
+        sizeof(compiler::svm::packed_float3));
     const double attr_f4_mib = buf_mib(
         attributes.attributes_float4.size(),
-        sizeof(compiler::cycles_svm::packed_float4));
+        sizeof(compiler::svm::packed_float4));
     const double attr_u4_mib = buf_mib(
         attributes.attributes_uchar4.size(),
-        sizeof(compiler::cycles_svm::uchar4));
+        sizeof(compiler::svm::uchar4));
     const double attr_norm_mib = buf_mib(
         attributes.attributes_normal.size(),
-        sizeof(compiler::cycles_svm::packed_normal));
+        sizeof(compiler::svm::packed_normal));
     const double tri_verts_mib = buf_mib(
         attributes.tri_verts.size(),
-        sizeof(compiler::cycles_svm::packed_float3));
+        sizeof(compiler::svm::packed_float3));
     const double curve_keys_mib = buf_mib(
         attributes.curve_keys.size(),
-        sizeof(compiler::cycles_svm::packed_float4));
+        sizeof(compiler::svm::packed_float4));
     const double points_mib = buf_mib(
         attributes.points.size(),
-        sizeof(compiler::cycles_svm::packed_float4));
+        sizeof(compiler::svm::packed_float4));
     const double tri_idx_mib = buf_mib(
         geometry_image.triangle_vertex_indices.size(),
-        sizeof(compiler::cycles_svm::packed_uint3));
+        sizeof(compiler::svm::packed_uint3));
     const double tri_shader_mib = buf_mib(
         geometry_image.triangle_shaders.size(), sizeof(luisa::uint));
     const double curves_mib = buf_mib(
         geometry_image.curves.size(),
-        sizeof(compiler::cycles_svm::KernelCurve));
+        sizeof(compiler::svm::KernelCurve));
     const double vol_grid_mib = buf_mib(
         geometry_image.volume_grids.size(), sizeof(CyclesSvmVolumeGridGpu));
     const double vol_vox_mib = buf_mib(
         geometry_image.volume_voxel_data.size(), sizeof(float));
     const double objects_mib = buf_mib(
         object_image.objects.size(),
-        sizeof(compiler::cycles_svm::KernelObject));
+        sizeof(compiler::svm::KernelObject));
     const double obj_flags_mib = buf_mib(
         object_image.object_flags.size(), sizeof(luisa::uint));
     const double total_mib =
@@ -1127,8 +1127,8 @@ bool finalize_cycles_svm_scene_runtime(
     }
     kernel_features |=
         curve->second.shape == scene::CurveShape::ribbon
-            ? compiler::cycles_svm::kernel_feature_hair_ribbon
-            : compiler::cycles_svm::kernel_feature_hair_thick;
+            ? compiler::svm::kernel_feature_hair_ribbon
+            : compiler::svm::kernel_feature_hair_thick;
   }
   runtime.kernel_features = kernel_features;
   runtime.geometry = std::move(geometry_runtime);
@@ -1137,7 +1137,7 @@ bool finalize_cycles_svm_scene_runtime(
 }
 
 void upload_cycles_svm_scene_runtime(Stream &stream,
-                                     CyclesSvmRuntime &runtime) noexcept {
+                                     ShaderRuntime &runtime) noexcept {
   if (!runtime.geometry || !runtime.objects) {
     return;
   }
@@ -1204,7 +1204,7 @@ void upload_cycles_svm_scene_runtime(Stream &stream,
   }
 }
 
-void reset_cycles_svm_scene_runtime(CyclesSvmRuntime &runtime) noexcept {
+void reset_cycles_svm_scene_runtime(ShaderRuntime &runtime) noexcept {
   runtime.geometry.reset();
   runtime.objects.reset();
 }

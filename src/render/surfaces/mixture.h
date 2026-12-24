@@ -10,7 +10,7 @@
 
 #include <optional>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 /* Direct Luisa projection of Cycles 5.2.1 film/light_passes.h::BsdfEval.
  * Reflection, transmission and volume are mutually exclusive at one bounce,
@@ -125,4 +125,4 @@ struct BsdfPdfPair {
     ClosureTypeMask types = all_closure_types,
     ClosureDomain domain = ClosureDomain::All) noexcept;
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

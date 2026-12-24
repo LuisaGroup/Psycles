@@ -41,8 +41,8 @@
 
 namespace psycles::render::detail {
 
-namespace abi = ::psycles::compiler::cycles_svm;
-namespace svm = ::psycles::render::cycles_svm;
+namespace abi = ::psycles::compiler::svm;
+namespace svm = ::psycles::render::shaders;
 
 namespace {
 
@@ -241,14 +241,14 @@ struct PreflightSvmBytecode {
 [[nodiscard]] PreflightSvmBytecode build_preflight_svm_bytecode(
     const LuisaSceneData &scene) {
   PreflightSvmBytecode result;
-  if (!scene.cycles_svm) {
+  if (!scene.shader_runtime) {
     result.table.words = {static_cast<std::uint32_t>(abi::NODE_END)};
     result.shader_bounce_modes = {preflight_bounce_diffuse};
     return result;
   }
-  const auto &comp = scene.cycles_svm->compilation;
+  const auto &comp = scene.shader_runtime->compilation;
   const auto &src_table = comp.table;
-  const std::uint32_t kernel_features = scene.cycles_svm->kernel_features;
+  const std::uint32_t kernel_features = scene.shader_runtime->kernel_features;
   if (!src_table.valid || !src_table.ir.valid) {
     result.table.words = {static_cast<std::uint32_t>(abi::NODE_END)};
     result.shader_bounce_modes = {preflight_bounce_diffuse};
@@ -559,7 +559,7 @@ struct VtPreflightCacheEntry {
                   .table = preflight_svm.table,
                   .words = preflight_words,
                   .shader_type = abi::SHADER_TYPE_SURFACE,
-                  .kernel_features = scene->cycles_svm->kernel_features,
+                  .kernel_features = scene->shader_runtime->kernel_features,
                   .node_feature_mask = bg_node_feature_mask,
                   .node_types_used = preflight_svm.bg_nodes_used,
                   .transform_state = transforms,
@@ -608,7 +608,7 @@ struct VtPreflightCacheEntry {
                       .table = preflight_svm.table,
                       .words = preflight_words,
                       .shader_type = abi::SHADER_TYPE_SURFACE,
-                      .kernel_features = scene->cycles_svm->kernel_features,
+                      .kernel_features = scene->shader_runtime->kernel_features,
                       .node_feature_mask = node_feature_mask,
                       .node_types_used = preflight_svm.surface_nodes_used,
                       .transform_state = setup.transforms,
@@ -761,7 +761,7 @@ PreflightOverlapHandle start_vt_preflight(
   if (!scene || !scene->virtual_texture_cache ||
       !scene->virtual_texture_cache->has_virtual_images() ||
       scene->virtual_texture_cache->eager_fallback_active() ||
-      !scene->cycles_svm || !scene->cycles_svm->word_buffer) {
+      !scene->shader_runtime || !scene->shader_runtime->word_buffer) {
     return handle;
   }
 

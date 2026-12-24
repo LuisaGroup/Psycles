@@ -4,7 +4,7 @@
 
 #include "../context/evaluation.h"
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 // Device-side sizeof/offsetof emitted by cycles_svm_volume_oracle.hip.
 // Slots still have ShaderData::closure[]'s 80-byte stride; only the active
@@ -35,4 +35,4 @@ void node_principled_volume(const KernelGlobals &kg, Cursor &cursor,
                             ShaderData &sd, const PathState &path,
                             const EvaluationTransition &transition,
                             const SpectralClosureWeight *spectral_weight = nullptr) noexcept;
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

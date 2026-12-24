@@ -10,7 +10,7 @@
 
 namespace psycles::render::detail::restir_pt {
 
-namespace svm = cycles_svm;
+namespace svm = shaders;
 namespace cc = shaders::closure;
 
 inline void restir_detect_pure_lambert(

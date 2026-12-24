@@ -33,8 +33,8 @@ UInt shadow_skip_mask(const std::shared_ptr<const LuisaSceneData> &photons,
   if (!photons) { return skipped; }
   UInt mask = skipped;
   $if(skipped != 0u) {
-    const auto flags = photons->cycles_svm->objects->object_flag_buffer->read(object);
-    Bool claimed = (flags & unsigned(compiler::cycles_svm::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
+    const auto flags = photons->shader_runtime->objects->object_flag_buffer->read(object);
+    Bool claimed = (flags & unsigned(compiler::svm::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
     if (photons->has_receiver_links) {
       claimed &= !excludes_light_path(*photons, light_object, object, false);
     }

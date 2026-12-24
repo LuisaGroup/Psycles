@@ -162,9 +162,9 @@ const GeometryAttributeResidency &SceneAttributeResidencyPlan::geometry(
 namespace {
 
 [[nodiscard]] bool shader_may_read_generated(
-    const compiler::cycles_svm::CompiledShaderTable &compilation,
+    const compiler::svm::CompiledShaderTable &compilation,
     std::uint32_t shader_idx) noexcept {
-    namespace abi = compiler::cycles_svm;
+    namespace abi = compiler::svm;
     if (shader_idx >= compilation.shader_node_types_used.size()) {
         return true;
     }
@@ -184,9 +184,9 @@ namespace {
 
 SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
     const scene::SceneSnapshot &snapshot,
-    const compiler::cycles_svm::CompiledShaderTable &compilation,
+    const compiler::svm::CompiledShaderTable &compilation,
     const std::map<scene::MaterialId, std::uint32_t> &material_shader_indices) {
-    namespace abi = compiler::cycles_svm;
+    namespace abi = compiler::svm;
     std::unordered_map<std::uint64_t, std::vector<scene::MaterialId>>
         override_materials_by_geometry;
     for (const auto &[instance_id, instance] : snapshot.instances) {

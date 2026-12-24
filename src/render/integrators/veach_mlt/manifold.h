@@ -65,11 +65,11 @@ inline void mf_eval_system(
       $if((unpack_type(zj.packed_type_flags) == kVertSurface) & (zj.inst_id != kInvalidId)) {
         bidir_with_surface_svm_at(
             scene, surf_ctx, params, zj.p, zj.inst_id, zj.prim_id, zj.bary, zj.ns,
-            [&](cycles_svm::ShaderData &sd,
-                const cycles_svm::ClosurePool &pool,
-                const cycles_svm::TransformState &transforms,
-                const cycles_svm::TriangleVertices &verts,
-                const cycles_svm::TriangleNormals &norms,
+            [&](shaders::ShaderData &sd,
+                const shaders::ClosurePool &pool,
+                const shaders::TransformState &transforms,
+                const shaders::TriangleVertices &verts,
+                const shaders::TriangleNormals &norms,
                 Bool backfacing) noexcept {
               const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
               dg_T1[j] = dg.T1;
@@ -516,11 +516,11 @@ inline void mf_walk(
         const Float3 w_out = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i - 1)));
         bidir_with_surface_svm_at(
             scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_in,
-            [&](cycles_svm::ShaderData &sd,
-                const cycles_svm::ClosurePool &pool,
-                const cycles_svm::TransformState &,
-                const cycles_svm::TriangleVertices &,
-                const cycles_svm::TriangleNormals &,
+            [&](shaders::ShaderData &sd,
+                const shaders::ClosurePool &pool,
+                const shaders::TransformState &,
+                const shaders::TriangleVertices &,
+                const shaders::TriangleNormals &,
                 Bool) noexcept {
               const auto sp = bidir_bsdf_eval_specular_existing(
                   surf_ctx, sd, pool, w_out, physical_radiance);
@@ -537,11 +537,11 @@ inline void mf_walk(
         const Float3 w_b_spec = veach_dir_between(vb, verts.read(base + b - 1u));
         bidir_with_surface_svm_at(
             scene, surf_ctx, params, vb.p, vb.inst_id, vb.prim_id, vb.bary, w_b_cam,
-            [&](cycles_svm::ShaderData &sd,
-                const cycles_svm::ClosurePool &pool,
-                const cycles_svm::TransformState &,
-                const cycles_svm::TriangleVertices &,
-                const cycles_svm::TriangleNormals &,
+            [&](shaders::ShaderData &sd,
+                const shaders::ClosurePool &pool,
+                const shaders::TransformState &,
+                const shaders::TriangleVertices &,
+                const shaders::TriangleNormals &,
                 Bool) noexcept {
               const auto ev = bidir_bsdf_eval(
                   surf_ctx, sd, pool, w_b_spec, physical_radiance);
@@ -558,11 +558,11 @@ inline void mf_walk(
         const Float3 w_out = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i - 1)));
         bidir_with_surface_svm_at(
             scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_in,
-            [&](cycles_svm::ShaderData &sd,
-                const cycles_svm::ClosurePool &pool,
-                const cycles_svm::TransformState &,
-                const cycles_svm::TriangleVertices &,
-                const cycles_svm::TriangleNormals &,
+            [&](shaders::ShaderData &sd,
+                const shaders::ClosurePool &pool,
+                const shaders::TransformState &,
+                const shaders::TriangleVertices &,
+                const shaders::TriangleNormals &,
                 Bool) noexcept {
               const auto sp = bidir_bsdf_eval_specular_existing(
                   surf_ctx, sd, pool, w_out, physical_radiance);
@@ -615,11 +615,11 @@ inline void mf_walk(
           const Float cos_c_prev = max(abs(dot(w_c_prev, vc.ng)), 1.0e-8f);
           bidir_with_surface_svm_at(
               scene, surf_ctx, params, vc.p, vc.inst_id, vc.prim_id, vc.bary, w_c_prev,
-              [&](cycles_svm::ShaderData &sd,
-                  const cycles_svm::ClosurePool &pool,
-                  const cycles_svm::TransformState &,
-                  const cycles_svm::TriangleVertices &,
-                  const cycles_svm::TriangleNormals &,
+              [&](shaders::ShaderData &sd,
+                  const shaders::ClosurePool &pool,
+                  const shaders::TransformState &,
+                  const shaders::TriangleVertices &,
+                  const shaders::TriangleNormals &,
                   Bool) noexcept {
                 // adjoint_importance includes |cos(w_c_out, ng_c)|; divide both cos_c_out & cos_c_prev.
                 const auto ev = bidir_bsdf_eval(

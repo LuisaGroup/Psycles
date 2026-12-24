@@ -11,8 +11,8 @@ namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
-namespace svm = cycles_svm;
-namespace abi = compiler::cycles_svm;
+namespace svm = shaders;
+namespace abi = compiler::svm;
 
 class SmsCausticsSolver final : public CausticsSolver {
 public:
@@ -261,11 +261,11 @@ public:
             const auto cprim = inst.cycles_primitive_offset + rec.primitive_id;
             const auto indices = ctx.kg_caster.triangle_vertex_indices(cprim);
             const auto obj =
-                scene->cycles_svm->objects->read_object(out_cobj);
+                scene->shader_runtime->objects->read_object(out_cobj);
             const auto obj_flag =
-                scene->cycles_svm->objects->object_flag_buffer->read(out_cobj);
+                scene->shader_runtime->objects->object_flag_buffer->read(out_cobj);
             const auto pos_offset = obj.position_offset.cast<unsigned>();
-            const auto &vbuf = scene->cycles_svm->geometry->triangle_vertex_buffer;
+            const auto &vbuf = scene->shader_runtime->geometry->triangle_vertex_buffer;
             const auto unpack_v = [](Var<abi::packed_float3> pv) noexcept {
               return make_float3(pv.x, pv.y, pv.z);
             };

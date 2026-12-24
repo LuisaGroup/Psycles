@@ -26,14 +26,14 @@
 #include <luisa/dsl/local.h>
 #include <luisa/luisa-compute.h>
 
-LUISA_STRUCT(psycles::compiler::cycles_svm::packed_float3, x, y, z){};
-LUISA_STRUCT(psycles::compiler::cycles_svm::packed_float2, x, y){};
-LUISA_STRUCT(psycles::compiler::cycles_svm::packed_float4, x, y, z, w){};
-LUISA_STRUCT(psycles::compiler::cycles_svm::packed_uint3, x, y, z){};
-LUISA_STRUCT(psycles::compiler::cycles_svm::packed_normal, value){};
-LUISA_STRUCT(psycles::compiler::cycles_svm::uchar4, x, y, z, w){};
-LUISA_STRUCT(psycles::compiler::cycles_svm::PackedTransform, x, y, z){};
-LUISA_STRUCT(psycles::compiler::cycles_svm::KernelObject, tfm, itfm,
+LUISA_STRUCT(psycles::compiler::svm::packed_float3, x, y, z){};
+LUISA_STRUCT(psycles::compiler::svm::packed_float2, x, y){};
+LUISA_STRUCT(psycles::compiler::svm::packed_float4, x, y, z, w){};
+LUISA_STRUCT(psycles::compiler::svm::packed_uint3, x, y, z){};
+LUISA_STRUCT(psycles::compiler::svm::packed_normal, value){};
+LUISA_STRUCT(psycles::compiler::svm::uchar4, x, y, z, w){};
+LUISA_STRUCT(psycles::compiler::svm::PackedTransform, x, y, z){};
+LUISA_STRUCT(psycles::compiler::svm::KernelObject, tfm, itfm,
              volume_density, pass_id, random_number, color, alpha,
              particle_index, dupli_generated, dupli_uv, num_geom_steps,
              num_tfm_steps, numverts, numprims, attribute_map_offset,
@@ -44,14 +44,14 @@ LUISA_STRUCT(psycles::compiler::cycles_svm::KernelObject, tfm, itfm,
              _pad_light_set_alignment, light_set_membership,
              receiver_light_set, _pad_shadow_set_alignment,
              shadow_set_membership, blocker_shadow_set, _pad_tail){};
-LUISA_STRUCT(psycles::compiler::cycles_svm::KernelShader, constant_emission,
+LUISA_STRUCT(psycles::compiler::svm::KernelShader, constant_emission,
              cryptomatte_id, flags, pass_id, pad2, pad3){};
-LUISA_STRUCT(psycles::compiler::cycles_svm::AttributeMap, id, offset, element,
+LUISA_STRUCT(psycles::compiler::svm::AttributeMap, id, offset, element,
              type, pad){};
-LUISA_STRUCT(psycles::compiler::cycles_svm::KernelCurve, shader_id, first_key,
+LUISA_STRUCT(psycles::compiler::svm::KernelCurve, shader_id, first_key,
              num_keys, type){};
 
-namespace psycles::render::cycles_svm {
+namespace psycles::render::shaders {
 
 /* Kernel feature flags copied from Cycles 5.2.1 kernel/features.h. They are
  * host/JIT specialization inputs, exactly like svm_eval_nodes'
@@ -139,7 +139,7 @@ inline constexpr std::uint32_t shader_data_transparent = 1u << 9u;
 inline constexpr std::uint32_t shader_data_bsdf_has_transmission = 1u << 10u;
 inline constexpr std::uint32_t shader_data_ray_portal = 1u << 11u;
 inline constexpr std::uint32_t shader_data_volume_cubic =
-    static_cast<std::uint32_t>(compiler::cycles_svm::SD_VOLUME_CUBIC);
+    static_cast<std::uint32_t>(compiler::svm::SD_VOLUME_CUBIC);
 inline constexpr std::uint32_t shader_data_use_bump_map_correction = 1u << 15u;
 
 /* Object sentinel and object flag copied from Cycles 5.2.1 kernel/types.h. */
@@ -152,7 +152,7 @@ inline constexpr std::uint32_t primitive_curve =
     primitive_curve_thick | primitive_curve_ribbon;
 inline constexpr std::uint32_t primitive_point = 1u << 3u;
 inline constexpr std::uint32_t primitive_num_bits =
-    static_cast<std::uint32_t>(compiler::cycles_svm::PRIMITIVE_NUM_BITS);
+    static_cast<std::uint32_t>(compiler::svm::PRIMITIVE_NUM_BITS);
 inline constexpr std::uint32_t primitive_volume = 1u << 4u;
 inline constexpr std::uint32_t primitive_lamp = 1u << 5u;
 inline constexpr std::uint32_t primitive_motion = 1u << 6u;
@@ -203,7 +203,7 @@ struct TransformState {
   luisa::compute::Float4x4 world_to_object;
   std::function<luisa::compute::Float4x4()> lazy_object_to_world;
   std::function<luisa::compute::Float4x4()> lazy_world_to_object;
-  const luisa::compute::Buffer<compiler::cycles_svm::KernelObject>
+  const luisa::compute::Buffer<compiler::svm::KernelObject>
       *lazy_object_buffer{nullptr};
 
   TransformState(
@@ -384,16 +384,16 @@ struct SurfaceAttributeSummary {
 // repeated attribute lookup/interpolation nodes can share typed Luisa
 // Callables instead of cloning hundreds of inline copies per shader bucket.
 struct SurfaceAttributeBuffers {
-  const luisa::compute::Buffer<compiler::cycles_svm::KernelObject> *object_buffer{};
-  const luisa::compute::Buffer<compiler::cycles_svm::AttributeMap> *attribute_map_buffer{};
-  const luisa::compute::Buffer<compiler::cycles_svm::packed_uint3> *triangle_index_buffer{};
-  const luisa::compute::Buffer<compiler::cycles_svm::KernelCurve> *curve_buffer{};
+  const luisa::compute::Buffer<compiler::svm::KernelObject> *object_buffer{};
+  const luisa::compute::Buffer<compiler::svm::AttributeMap> *attribute_map_buffer{};
+  const luisa::compute::Buffer<compiler::svm::packed_uint3> *triangle_index_buffer{};
+  const luisa::compute::Buffer<compiler::svm::KernelCurve> *curve_buffer{};
   const luisa::compute::Buffer<float> *attribute_float_buffer{};
-  const luisa::compute::Buffer<compiler::cycles_svm::packed_float2> *attribute_float2_buffer{};
-  const luisa::compute::Buffer<compiler::cycles_svm::packed_float3> *attribute_float3_buffer{};
-  const luisa::compute::Buffer<compiler::cycles_svm::packed_float4> *attribute_float4_buffer{};
-  const luisa::compute::Buffer<compiler::cycles_svm::uchar4> *attribute_uchar4_buffer{};
-  const luisa::compute::Buffer<compiler::cycles_svm::packed_normal> *attribute_normal_buffer{};
+  const luisa::compute::Buffer<compiler::svm::packed_float2> *attribute_float2_buffer{};
+  const luisa::compute::Buffer<compiler::svm::packed_float3> *attribute_float3_buffer{};
+  const luisa::compute::Buffer<compiler::svm::packed_float4> *attribute_float4_buffer{};
+  const luisa::compute::Buffer<compiler::svm::uchar4> *attribute_uchar4_buffer{};
+  const luisa::compute::Buffer<compiler::svm::packed_normal> *attribute_normal_buffer{};
   bool is_rec709{true};
   luisa::float3 rec709_to_r{1.0f, 0.0f, 0.0f};
   luisa::float3 rec709_to_g{0.0f, 1.0f, 0.0f};
@@ -537,7 +537,7 @@ public:
 
   // Recording-time specialization mask over finalized SHADER_TYPE_SURFACE
   // closures. Defaults to all bits set for standalone tests/fixtures.
-  [[nodiscard]] virtual compiler::cycles_svm::ClosureUsage
+  [[nodiscard]] virtual compiler::svm::ClosureUsage
   closure_usage() const noexcept {
     return {};
   }
@@ -659,7 +659,7 @@ public:
       const ShaderData &shader_data) const noexcept = 0;
   [[nodiscard]] virtual luisa::compute::UInt object_attribute_map_offset(
       luisa::compute::Expr<std::uint32_t> object) const noexcept = 0;
-  [[nodiscard]] virtual luisa::compute::Var<compiler::cycles_svm::AttributeMap>
+  [[nodiscard]] virtual luisa::compute::Var<compiler::svm::AttributeMap>
   attribute_map(luisa::compute::Expr<std::uint32_t> offset) const noexcept = 0;
   [[nodiscard]] virtual std::optional<luisa::compute::UInt2>
   find_attribute_map_offset(luisa::compute::Expr<std::uint32_t>,
@@ -677,15 +677,15 @@ public:
   attribute_float(luisa::compute::Expr<std::int32_t> offset) const noexcept = 0;
   [[nodiscard]] virtual luisa::compute::Float2 attribute_float2(
       luisa::compute::Expr<std::int32_t> offset) const noexcept = 0;
-  [[nodiscard]] virtual luisa::compute::Var<compiler::cycles_svm::packed_float3>
+  [[nodiscard]] virtual luisa::compute::Var<compiler::svm::packed_float3>
   attribute_float3(
       luisa::compute::Expr<std::int32_t> offset) const noexcept = 0;
   [[nodiscard]] virtual luisa::compute::Float4 attribute_float4(
       luisa::compute::Expr<std::int32_t> offset) const noexcept = 0;
-  [[nodiscard]] virtual luisa::compute::Var<compiler::cycles_svm::uchar4>
+  [[nodiscard]] virtual luisa::compute::Var<compiler::svm::uchar4>
   attribute_uchar4(
       luisa::compute::Expr<std::int32_t> offset) const noexcept = 0;
-  [[nodiscard]] virtual luisa::compute::Var<compiler::cycles_svm::packed_normal>
+  [[nodiscard]] virtual luisa::compute::Var<compiler::svm::packed_normal>
   attribute_normal(
       luisa::compute::Expr<std::int32_t> offset) const noexcept = 0;
   [[nodiscard]] virtual luisa::compute::UInt3 triangle_vertex_indices(
@@ -718,7 +718,7 @@ public:
   [[nodiscard]] virtual luisa::compute::Float3 camera_world_to_ndc(
       const ShaderData &shader_data,
       luisa::compute::Expr<luisa::float3> position) const noexcept = 0;
-  [[nodiscard]] virtual luisa::compute::Var<compiler::cycles_svm::KernelCurve>
+  [[nodiscard]] virtual luisa::compute::Var<compiler::svm::KernelCurve>
   curve(luisa::compute::Expr<std::uint32_t> prim) const noexcept = 0;
   [[nodiscard]] virtual luisa::compute::Int object_position_offset(
       luisa::compute::Expr<std::uint32_t> object) const noexcept = 0;
@@ -777,7 +777,7 @@ public:
       luisa::compute::Expr<std::int32_t> interpolation,
       luisa::compute::Expr<bool> stochastic) const noexcept = 0;
 
-  [[nodiscard]] virtual std::span<const compiler::cycles_svm::OslScriptBinding>
+  [[nodiscard]] virtual std::span<const compiler::svm::OslScriptBinding>
   osl_scripts() const noexcept {
     return {};
   }
@@ -1393,7 +1393,7 @@ struct ShaderData {
 };
 
 [[nodiscard]] luisa::compute::Float3 decode_packed_normal(
-    luisa::compute::Var<compiler::cycles_svm::packed_normal> packed) noexcept;
+    luisa::compute::Var<compiler::svm::packed_normal> packed) noexcept;
 
 [[nodiscard]] AttributeDescriptor
 find_attribute(const KernelGlobals &kernel_globals,
@@ -1492,13 +1492,13 @@ struct EvaluationResult {
 void eval_nodes(
     const KernelGlobals &kernel_globals,
     luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>> words,
-    compiler::cycles_svm::ShaderType shader_type, std::uint32_t kernel_features,
+    compiler::svm::ShaderType shader_type, std::uint32_t kernel_features,
     std::uint32_t node_feature_mask,
-    const std::array<bool, compiler::cycles_svm::NODE_NUM> &node_types_used,
+    const std::array<bool, compiler::svm::NODE_NUM> &node_types_used,
     const TransformState &transform_state, ShaderData &shader_data,
     const PathState &path_state, EvaluationResult &result,
     std::size_t stack_size = SVM_STACK_SIZE,
-    compiler::cycles_svm::NoiseUsage noise_usage = {}) noexcept;
+    compiler::svm::NoiseUsage noise_usage = {}) noexcept;
 
 /* Cycles' production SVM loop has no status machine: a compiler-generated
  * stream reaches NODE_END, while invalid opcodes are kernel assertions (and
@@ -1507,12 +1507,12 @@ void eval_nodes(
 void eval_nodes_assume_valid(
     const KernelGlobals &kernel_globals,
     luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>> words,
-    compiler::cycles_svm::ShaderType shader_type, std::uint32_t kernel_features,
+    compiler::svm::ShaderType shader_type, std::uint32_t kernel_features,
     std::uint32_t node_feature_mask,
-    const std::array<bool, compiler::cycles_svm::NODE_NUM> &node_types_used,
+    const std::array<bool, compiler::svm::NODE_NUM> &node_types_used,
     const TransformState &transform_state, ShaderData &shader_data,
     const PathState &path_state,
     std::size_t stack_size = SVM_STACK_SIZE,
-    compiler::cycles_svm::NoiseUsage noise_usage = {}) noexcept;
+    compiler::svm::NoiseUsage noise_usage = {}) noexcept;
 
-} // namespace psycles::render::cycles_svm
+} // namespace psycles::render::shaders

@@ -51,7 +51,7 @@ struct SceneAttributeResidencyPlan {
 [[nodiscard]] SceneAttributeResidencyPlan
 build_scene_attribute_residency_plan(
     const scene::SceneSnapshot &snapshot,
-    const compiler::cycles_svm::CompiledShaderTable &compilation,
+    const compiler::svm::CompiledShaderTable &compilation,
     const std::map<scene::MaterialId, std::uint32_t> &material_shader_indices);
 
 }// namespace psycles::render::detail

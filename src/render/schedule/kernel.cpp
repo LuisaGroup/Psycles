@@ -867,10 +867,10 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
         (!_spectrum->has_wavelength_state() || !_spectrum->supports_dispersion())) {
         throw std::invalid_argument("A dispersive lens requires a wavelength-sampling spectrum.");
     }
-    if (_spectrum->is_spectral() && _scene->cycles_svm &&
-        !_scene->cycles_svm->compilation.illuminants.empty()) {
+    if (_spectrum->is_spectral() && _scene->shader_runtime &&
+        !_scene->shader_runtime->compilation.illuminants.empty()) {
         _scene->spectrum_cache->ensure_illuminants(
-            _scene->cycles_svm->compilation.illuminants, _stream);
+            _scene->shader_runtime->compilation.illuminants, _stream);
     }
     // Inspect the resolved plugin after cache selection, independently of
     // which frontend (if any) supplied a spectrum option.

@@ -12,7 +12,7 @@
 #include <string>
 #include <variant>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 namespace {
 template <typename T>
 [[nodiscard]] std::optional<T> literal(const GraphInput *input,
@@ -334,4 +334,4 @@ std::unique_ptr<GraphNode> make_volume_graph_node(std::string_view type) {
   return nullptr;
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

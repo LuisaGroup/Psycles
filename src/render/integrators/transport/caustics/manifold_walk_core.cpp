@@ -22,9 +22,9 @@
 namespace psycles::render::detail {
 
 using namespace luisa::compute;
-namespace svm = cycles_svm;
+namespace svm = shaders;
 namespace svm_detail = svm::detail;
-namespace abi = compiler::cycles_svm;
+namespace abi = compiler::svm;
 
 namespace {
 
@@ -104,12 +104,12 @@ CausticsSpectralContext::CausticsSpectralContext(
                 nullptr,
                 spectral ? eval.spectrum.get() : nullptr},
       caster_closure_types{svm_detail::closure_types_for_kernel_features(
-          eval.scene->cycles_svm->kernel_features)},
+          eval.scene->shader_runtime->kernel_features)},
       caster_pool_opts{
           closure_pool_options_for_kg(kg_caster, spectral ? spec_dim : 0u)},
       closure_cap{std::clamp<std::size_t>(
           std::max<std::size_t>(
-              eval.scene->cycles_svm->compilation.max_surface_closures, 2u),
+              eval.scene->shader_runtime->compilation.max_surface_closures, 2u),
           2u, svm::maximum_closure_capacity)} {}
 
 const Callable<MnInv2x2(luisa::float4)> &invert_2x2_callable() noexcept {
@@ -459,10 +459,10 @@ void evaluate_masked_svm(
           *scene,
           svm::SvmTranslationRequest{
               .kernel_globals = kg,
-              .table = scene->cycles_svm->compilation.table,
-              .words = *scene->cycles_svm->word_buffer,
+              .table = scene->shader_runtime->compilation.table,
+              .words = *scene->shader_runtime->word_buffer,
               .shader_type = abi::SHADER_TYPE_SURFACE,
-              .kernel_features = scene->cycles_svm->kernel_features,
+              .kernel_features = scene->shader_runtime->kernel_features,
               .node_feature_mask = svm::kernel_feature_node_mask_surface_shadow,
               .node_types_used = usage.node_types_used,
               .transform_state = transforms,
@@ -611,19 +611,19 @@ MnTraceHit trace_mnee_surface(
     Bool accept = true;
     $if(target_cycles_object == kTargetAnyCausticsCaster) {
       const auto obj_flags =
-          scene->cycles_svm->objects->object_flag_buffer->read(cobj);
+          scene->shader_runtime->objects->object_flag_buffer->read(cobj);
       accept &= (obj_flags &
                  static_cast<unsigned>(abi::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
     }
         $elif(target_cycles_object == kTargetCausticsVertex) {
             const auto flags =
-                scene->cycles_svm->objects->object_flag_buffer->read(cobj);
+                scene->shader_runtime->objects->object_flag_buffer->read(cobj);
             accept &= (flags & (unsigned(abi::SD_OBJECT_CAUSTICS_CASTER) |
                                 unsigned(abi::SD_OBJECT_CAUSTICS_RECEIVER))) != 0u;
         }
     $elif(target_cycles_object == kTargetAnyCausticsReceiver) {
       const auto obj_flags =
-          scene->cycles_svm->objects->object_flag_buffer->read(cobj);
+          scene->shader_runtime->objects->object_flag_buffer->read(cobj);
       accept &= (obj_flags &
                  static_cast<unsigned>(abi::SD_OBJECT_CAUSTICS_RECEIVER)) != 0u;
     }
@@ -729,7 +729,7 @@ MnTraceHit trace_mnee_surface(
     const auto instance = scene->instance_buffer->read(result.inst);
     result.cycles_object = instance.cycles_object_index;
     result.object_flags =
-        scene->cycles_svm->objects->object_flag_buffer->read(result.cycles_object);
+        scene->shader_runtime->objects->object_flag_buffer->read(result.cycles_object);
   };
   return result;
 }

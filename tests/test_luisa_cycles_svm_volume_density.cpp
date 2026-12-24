@@ -9,7 +9,7 @@ using namespace luisa::compute;
 using namespace psycles::render;
 using namespace psycles::render::detail;
 namespace f = psycles::test_support::volume_density_fixture;
-namespace abi = psycles::compiler::cycles_svm;
+namespace abi = psycles::compiler::svm;
 
 bool run(const char *program, const char *backend) {
     Context context{program};
@@ -20,7 +20,7 @@ bool run(const char *program, const char *backend) {
     abi::CompiledShaderTable table;
     table.table.valid = true; table.table.words = f::words();
     table.table.shader_count = f::shader_count; table.table.peak_stack_usage = 4u;
-    table.kernel_features = cycles_svm::kernel_feature_volume;
+    table.kernel_features = shaders::kernel_feature_volume;
     table.kernel_shaders.resize(f::shader_count);
     for (unsigned s = 0; s < f::shader_count; ++s) { table.kernel_shaders[s].flags = f::shader_flags(s); }
     for (auto node : {abi::NODE_SHADER_JUMP, abi::NODE_END, abi::NODE_TEX_COORD,

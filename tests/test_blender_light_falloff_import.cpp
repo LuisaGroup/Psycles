@@ -235,11 +235,11 @@ void test_light_falloff_import() {
   const auto shader = compiler.compile(material.shader);
   require(shader.ok(), "Light Falloff graph did not validate");
 
-  psycles::compiler::cycles_svm::AttributeIDMap attributes;
-  psycles::compiler::cycles_svm::ImageIDMap images;
-  const auto svm = psycles::compiler::cycles_svm::compile_shader(
+  psycles::compiler::svm::AttributeIDMap attributes;
+  psycles::compiler::svm::ImageIDMap images;
+  const auto svm = psycles::compiler::svm::compile_shader(
       *shader.program, attributes, images,
-      psycles::compiler::cycles_svm::ShaderCompileContext{
+      psycles::compiler::svm::ShaderCompileContext{
           .background = false});
   require(svm.valid, "Light Falloff graph did not compile to Cycles SVM");
   using Record = std::array<std::uint32_t, 5u>;
@@ -254,7 +254,7 @@ void test_light_falloff_import() {
   auto record_count = std::size_t{};
   for (auto index = std::size_t{}; index + 4u < svm.words.size(); ++index) {
     if (svm.words[index] != static_cast<std::uint32_t>(
-                                psycles::compiler::cycles_svm::
+                                psycles::compiler::svm::
                                     NODE_LIGHT_FALLOFF)) {
       continue;
     }

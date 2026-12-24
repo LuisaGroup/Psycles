@@ -328,7 +328,7 @@ inline void init_nrc_weights_host(std::vector<float> &hash_w,
 // Extract diffuse/specular reflectance and effective roughness from a Cycles SVM ClosurePool.
 template<bool NeedRoughness = true>
 [[nodiscard]] inline Var<NrcSurfaceFeatures> nrc_extract_surface_features(
-    const cycles_svm::ClosurePool &pool) noexcept {
+    const shaders::ClosurePool &pool) noexcept {
   namespace cc = shaders::closure;
   Var<NrcSurfaceFeatures> out{};
   out.diffuse_albedo = make_float3(0.0f);

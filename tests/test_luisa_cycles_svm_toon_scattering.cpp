@@ -16,10 +16,10 @@
 namespace {
 
 using namespace luisa::compute;
-namespace compiler_svm = psycles::compiler::cycles_svm;
-namespace detail = psycles::render::cycles_svm::detail;
+namespace compiler_svm = psycles::compiler::svm;
+namespace detail = psycles::render::shaders::detail;
 namespace closure = psycles::render::shaders::closure;
-namespace device_svm = psycles::render::cycles_svm;
+namespace device_svm = psycles::render::shaders;
 
 inline constexpr std::uint32_t output_count = 16u;
 inline constexpr std::uint32_t label_count = 5u;

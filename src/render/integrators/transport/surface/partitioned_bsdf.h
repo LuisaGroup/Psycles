@@ -44,7 +44,7 @@ LUISA_STRUCT(psycles::render::detail::partitioned_bsdf::Evaluation,
 namespace psycles::render::detail::partitioned_bsdf {
 
 using namespace luisa::compute;
-namespace svm = cycles_svm;
+namespace svm = shaders;
 
 // Rough and smooth partitions share the original mixture PDF. Used by
 // gradient-domain shifts and reservoir replay without either path layout.

@@ -2,7 +2,7 @@
 #pragma once
 #include <cstdint>
 
-namespace psycles::compiler::cycles_svm::scattering_options {
+namespace psycles::compiler::svm::scattering_options {
 
 // The sample-count word in the scattering SVM node and its auxiliary
 // closure slot is limited to INT32_MAX. Its high bit is a model option,
@@ -10,4 +10,4 @@ namespace psycles::compiler::cycles_svm::scattering_options {
 inline constexpr std::uint32_t multi_ggx = 0x80000000u;
 inline constexpr std::uint32_t sample_count = 0x7fffffffu;
 
-} // namespace psycles::compiler::cycles_svm::scattering_options
+} // namespace psycles::compiler::svm::scattering_options

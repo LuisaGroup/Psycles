@@ -80,8 +80,8 @@ std::shared_ptr<LuisaSceneData> make_scene(Device &device,
   auto scene = std::make_shared<LuisaSceneData>();
   scene->device = Device{device.impl_shared()};
   std::string diagnostic;
-  scene->cycles_svm = build_cycles_svm_runtime(scene, snapshot, diagnostic);
-  require(scene->cycles_svm != nullptr, diagnostic);
+  scene->shader_runtime = build_cycles_svm_runtime(scene, snapshot, diagnostic);
+  require(scene->shader_runtime != nullptr, diagnostic);
   scene->material_bindings.emplace(
       emitter, make_cycles_svm_material_binding(*scene, emitter, 0u, 13u, 2u));
   scene->material_bindings.emplace(
@@ -132,7 +132,7 @@ void verify_mesh(const SceneSnapshot &snapshot, const LuisaSceneData &scene) {
 void verify_metadata(Device &device) {
   auto snapshot = make_snapshot();
   auto scene = make_scene(device, snapshot);
-  const auto &table = scene->cycles_svm->compilation;
+  const auto &table = scene->shader_runtime->compilation;
   require(table.shader_metadata.size() == table.table.shader_count &&
               table.shader_metadata.size() == 8u,
           "host shader metadata lost the dense Cycles index domain");
@@ -274,11 +274,11 @@ int main(int argc, char **argv) {
               "authored light did not compile");
       const auto &light = lights.device_lights.front();
       require(light.cycles_object_index ==
-                  scene->cycles_svm->object_identities.light_indices.at(LightId{5u}),
+                  scene->shader_runtime->object_identities.light_indices.at(LightId{5u}),
               "light resource did not use its assigned native object identity");
       require((light.cycles_shader_id &
-               psycles::render::cycles_svm::shader_mask) ==
-                  scene->cycles_svm->material_shader_indices.at(emitter),
+               psycles::render::shaders::shader_mask) ==
+                  scene->shader_runtime->material_shader_indices.at(emitter),
               "light resource did not use its assigned native shader identity");
     });
     check("mesh light metadata without legacy lowering",
@@ -287,14 +287,14 @@ int main(int argc, char **argv) {
           [&] { verify_metadata(device); });
     check("missing native state is diagnosed without cache fallback", [&] {
       auto scene = make_scene(device, snapshot);
-      scene->cycles_svm.reset();
+      scene->shader_runtime.reset();
       const auto lights = AnalyticLightSceneComponent{}.build(snapshot, *scene);
       require(!lights.ok() && !lights.diagnostic.empty(),
               "missing native shader table silently succeeded without metadata");
     });
     check("missing native material is diagnosed without cache fallback", [&] {
       auto scene = make_scene(device, snapshot);
-      scene->cycles_svm->material_shader_indices.erase(emitter);
+      scene->shader_runtime->material_shader_indices.erase(emitter);
       const auto lights = AnalyticLightSceneComponent{}.build(snapshot, *scene);
       require(!lights.ok() && !lights.diagnostic.empty(),
               "missing native material silently succeeded without metadata");

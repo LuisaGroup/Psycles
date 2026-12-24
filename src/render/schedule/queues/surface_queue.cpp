@@ -1283,9 +1283,9 @@ public:
     // interpreter's identity is the shader-table index, not the deduped
     // graph topology. Material overrides are already resolved in this
     // geometry image.
-    LUISA_ASSERT(scene->cycles_svm && scene->cycles_svm->geometry,
+    LUISA_ASSERT(scene->shader_runtime && scene->shader_runtime->geometry,
                  "Native surface sorting requires finalized Cycles geometry.");
-    const auto &native = *scene->cycles_svm->geometry;
+    const auto &native = *scene->shader_runtime->geometry;
     UInt shader = 0u;
     const auto triangle_shader = [&] noexcept {
       shader = indexed::shader(*scene,
@@ -1378,9 +1378,9 @@ make_surface_queue_key_stage(ScenePrimitiveStagePlan plan) {
 }
 
 std::uint32_t surface_queue_key_range(const LuisaSceneData &scene) noexcept {
-  LUISA_ASSERT(scene.cycles_svm,
+  LUISA_ASSERT(scene.shader_runtime,
                "Native surface sorting requires a Cycles shader table.");
-  const auto count = scene.cycles_svm->compilation.kernel_shaders.size();
+  const auto count = scene.shader_runtime->compilation.kernel_shaders.size();
   LUISA_ASSERT(count <= std::numeric_limits<std::uint32_t>::max(),
                "Surface queue key range {} exceeds the uint32 scheduler ABI.", count);
   return static_cast<std::uint32_t>(count);

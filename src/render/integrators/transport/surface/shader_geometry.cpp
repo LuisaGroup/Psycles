@@ -9,8 +9,8 @@
 
 namespace psycles::render::detail {
 namespace {
-namespace svm = cycles_svm;
-namespace abi = compiler::cycles_svm;
+namespace svm = shaders;
+namespace abi = compiler::svm;
 
 class CyclesSvmSurfaceGeometry final : public SurfacePrimitiveGeometryComponent {
   std::shared_ptr<const PrimitiveMaterialComponent> _material{
@@ -25,7 +25,7 @@ public:
       const Var<RenderKernelParameters> &parameters,
       const SafeNormalizeCallable &,
       const PartitionHitPayload *partition_hit) const noexcept override {
-    LUISA_ASSERT(scene->cycles_svm,
+    LUISA_ASSERT(scene->shader_runtime,
                  "Surface geometry requires the native Cycles image.");
     const PathCyclesSvmKernelGlobals kg{
         scene,

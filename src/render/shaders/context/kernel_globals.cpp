@@ -39,9 +39,9 @@ namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
-namespace svm = ::psycles::render::cycles_svm;
-namespace svm_detail = ::psycles::render::cycles_svm::detail;
-namespace abi = ::psycles::compiler::cycles_svm;
+namespace svm = ::psycles::render::shaders;
+namespace svm_detail = ::psycles::render::shaders::detail;
+namespace abi = ::psycles::compiler::svm;
 
 [[nodiscard]] Float3 unpack(Var<abi::packed_float3> value) noexcept {
   return make_float3(value.x, value.y, value.z);
@@ -67,13 +67,13 @@ namespace abi = ::psycles::compiler::cycles_svm;
     const LuisaSceneData &scene, Expr<std::uint32_t> object) noexcept {
   const UInt index = select(0u, object,
                             object != svm::object_none);
-  return scene.cycles_svm->objects->read_object(index);
+  return scene.shader_runtime->objects->read_object(index);
 }
 
 [[nodiscard]] Var<CyclesSvmParticleGpu> particle_record(
     const LuisaSceneData &scene, Expr<std::int32_t> particle) noexcept {
   const Expr<Buffer<CyclesSvmParticleGpu>> records{
-      *scene.cycles_svm->particle_buffer};
+      *scene.shader_runtime->particle_buffer};
   return records->read(
       max(particle, 0).cast<std::uint32_t>());
 }
@@ -139,7 +139,7 @@ namespace abi = ::psycles::compiler::cycles_svm;
 [[nodiscard]] bool shader_in_domain(
     const LuisaSceneData &scene, std::uint32_t shader_index,
     PathCyclesSvmShaderDomain domain) noexcept {
-  const auto &compilation = scene.cycles_svm->compilation;
+  const auto &compilation = scene.shader_runtime->compilation;
   const auto bg_idx =
       scene.cycles_background_shader_id != ~0u
           ? (scene.cycles_background_shader_id & svm::shader_mask)
@@ -180,10 +180,10 @@ namespace abi = ::psycles::compiler::cycles_svm;
 }
 
 bool cycles_svm_has_domain_metadata(const LuisaSceneData &scene) noexcept {
-  if (!scene.cycles_svm) {
+  if (!scene.shader_runtime) {
     return false;
   }
-  const auto &compilation = scene.cycles_svm->compilation;
+  const auto &compilation = scene.shader_runtime->compilation;
   const auto count = static_cast<std::size_t>(compilation.table.shader_count);
   return compilation.table.valid &&
          compilation.shader_metadata.size() == count &&
@@ -194,7 +194,7 @@ bool cycles_svm_has_domain_metadata(const LuisaSceneData &scene) noexcept {
 abi::ShaderEntryUsage cycles_svm_domain_entry_usage(
     const LuisaSceneData &scene,
     PathCyclesSvmShaderDomain domain) noexcept {
-  const auto &compilation = scene.cycles_svm->compilation;
+  const auto &compilation = scene.shader_runtime->compilation;
   const auto table_usage =
       compilation.table.usage_for(abi::SHADER_TYPE_SURFACE);
   if (!cycles_svm_has_domain_metadata(scene) ||
@@ -231,7 +231,7 @@ abi::ShaderEntryUsage cycles_svm_domain_entry_usage(
 abi::ShaderEntryUsage cycles_svm_masked_entry_usage(
     const LuisaSceneData &scene,
     std::span<const std::uint8_t> active_shader_mask) noexcept {
-  const auto &compilation = scene.cycles_svm->compilation;
+  const auto &compilation = scene.shader_runtime->compilation;
   const auto table_usage =
       compilation.table.usage_for(abi::SHADER_TYPE_SURFACE);
   const auto count = static_cast<std::size_t>(compilation.table.shader_count);
@@ -266,7 +266,7 @@ std::vector<std::uint8_t> cycles_svm_domain_shader_mask(
       domain == PathCyclesSvmShaderDomain::all_shaders) {
     return {};
   }
-  const auto count = scene.cycles_svm->compilation.table.shader_count;
+  const auto count = scene.shader_runtime->compilation.table.shader_count;
   std::vector<std::uint8_t> mask(count, 0u);
   for (std::uint32_t i = 0u; i < count; ++i) {
     mask[i] = shader_in_domain(scene, i, domain) ? 1u : 0u;
@@ -328,14 +328,14 @@ PathCyclesSvmKernelGlobals::PathCyclesSvmKernelGlobals(
       _vt_miss_page{vt_miss_page},
       _vt_preflight_weight{vt_preflight_weight},
       _partition_hit{partition_hit} {
-  LUISA_ASSERT(_scene && _scene->cycles_svm &&
-                   _scene->cycles_svm->geometry &&
-                   _scene->cycles_svm->objects,
+  LUISA_ASSERT(_scene && _scene->shader_runtime &&
+                   _scene->shader_runtime->geometry &&
+                   _scene->shader_runtime->objects,
                "Native Cycles SVM surface requires a finalized scene image.");
   _has_shadow_terminator_shading_offset =
-      _scene->cycles_svm->objects->image.has_shadow_terminator_shading_offset();
+      _scene->shader_runtime->objects->image.has_shadow_terminator_shading_offset();
   _has_curves = !_scene->curve_geometries.empty();
-  const auto &compilation = _scene->cycles_svm->compilation;
+  const auto &compilation = _scene->shader_runtime->compilation;
   if (compilation.table.valid &&
       compilation.shader_metadata.size() == compilation.table.shader_count) {
     const bool has_explicit_mask =
@@ -441,7 +441,7 @@ PathCyclesSvmKernelGlobals::PathCyclesSvmKernelGlobals(
         .profile_mask = wave_prof_mask,
         .may_have_distortion = wave_dist};
   }
-  const auto &geom_img = _scene->cycles_svm->geometry->image;
+  const auto &geom_img = _scene->shader_runtime->geometry->image;
   const bool has_curves = !geom_img.curves.empty();
   const bool has_points = !geom_img.attributes.points.empty();
   std::uint32_t elem_mask = 0u;
@@ -506,7 +506,7 @@ PathCyclesSvmKernelGlobals::PathCyclesSvmKernelGlobals(
       .has_undisplaced_position = has_undisp_pos,
       .has_float4 = has_float4};
 
-  const auto &bindings = _scene->cycles_svm->image_bindings;
+  const auto &bindings = _scene->shader_runtime->image_bindings;
   _has_bicubic_images = false;
   _has_failed_images = false;
   _has_compact_channel_images = false;
@@ -571,16 +571,16 @@ bool PathCyclesSvmKernelGlobals::has_dispersive_materials() const noexcept {
 
 Float PathCyclesSvmKernelGlobals::shader_dispersion_abbe(
     Expr<std::uint32_t> shader_id) const noexcept {
-  if (!has_dispersive_materials() || !_scene->cycles_svm ||
-      !_scene->cycles_svm->dispersion_abbe_buffer) {
+  if (!has_dispersive_materials() || !_scene->shader_runtime ||
+      !_scene->shader_runtime->dispersion_abbe_buffer) {
     return 0.0f;
   }
   const auto count =
-      static_cast<std::uint32_t>(_scene->cycles_svm->dispersion_abbe_values.size());
+      static_cast<std::uint32_t>(_scene->shader_runtime->dispersion_abbe_values.size());
   if (count == 0u) {
     return 0.0f;
   }
-  const Expr<Buffer<float>> abbes{*_scene->cycles_svm->dispersion_abbe_buffer};
+  const Expr<Buffer<float>> abbes{*_scene->shader_runtime->dispersion_abbe_buffer};
   const auto index = shader_id & svm::shader_mask;
   return select(0.0f, abbes->read(min(index, count - 1u)), index < count);
 }
@@ -681,8 +681,8 @@ std::optional<Float> PathCyclesSvmKernelGlobals::object_volume_density(
 
 Float PathCyclesSvmKernelGlobals::ies(
     Expr<std::uint32_t> offset) const noexcept {
-  if (_scene->cycles_svm->ies_buffer) {
-    const Expr<Buffer<float>> values{*_scene->cycles_svm->ies_buffer};
+  if (_scene->shader_runtime->ies_buffer) {
+    const Expr<Buffer<float>> values{*_scene->shader_runtime->ies_buffer};
     return values->read(offset);
   }
   dsl::unreachable("NODE_IES reached without a Cycles IES table");
@@ -704,8 +704,8 @@ PathCyclesSvmKernelGlobals::ambient_occlusion_services() const noexcept {
 
 std::span<const abi::OslScriptBinding>
 PathCyclesSvmKernelGlobals::osl_scripts() const noexcept {
-  if (_scene->cycles_svm) {
-    return _scene->cycles_svm->compilation.table.osl_scripts;
+  if (_scene->shader_runtime) {
+    return _scene->shader_runtime->compilation.table.osl_scripts;
   }
   return {};
 }
@@ -721,10 +721,10 @@ PathCyclesSvmKernelGlobals::color_nodes_table() const noexcept {
                                           : nullptr;
 }
 
-std::optional<cycles_svm::JitLutAllocation>
+std::optional<shaders::JitLutAllocation>
 PathCyclesSvmKernelGlobals::allocate_jit_lut(
     std::span<const luisa::uint> data) const noexcept {
-  if (!_scene || !_scene->device || !_scene->cycles_svm || data.empty()) {
+  if (!_scene || !_scene->device || !_scene->shader_runtime || data.empty()) {
     return std::nullopt;
   }
   try {
@@ -733,10 +733,10 @@ PathCyclesSvmKernelGlobals::allocate_jit_lut(
     stream << buffer.copy_from(luisa::span<const luisa::uint>{data.data(),
                                                                data.size()})
            << synchronize();
-    _scene->cycles_svm->jit_lut_buffers.emplace_back(buffer);
-    return cycles_svm::JitLutAllocation{
+    _scene->shader_runtime->jit_lut_buffers.emplace_back(buffer);
+    return shaders::JitLutAllocation{
         .buffer = Expr<Buffer<luisa::uint>>{
-            _scene->cycles_svm->jit_lut_buffers.back()},
+            _scene->shader_runtime->jit_lut_buffers.back()},
         .offset = 0u};
   } catch (...) {
     return std::nullopt;
@@ -830,7 +830,7 @@ UInt PathCyclesSvmKernelGlobals::object_attribute_map_offset(
 
 Var<abi::AttributeMap> PathCyclesSvmKernelGlobals::attribute_map(
     Expr<std::uint32_t> offset) const noexcept {
-  return _scene->cycles_svm->geometry->attribute_map_buffer.read(offset);
+  return _scene->shader_runtime->geometry->attribute_map_buffer.read(offset);
 }
 
 std::optional<luisa::compute::UInt2>
@@ -858,7 +858,7 @@ PathCyclesSvmKernelGlobals::find_attribute_map_offset(
         };
         return make_uint2(found, attr_offset);
       };
-  if (const auto *buf = _scene->cycles_svm->geometry->attribute_map_buffer.contiguous()) {
+  if (const auto *buf = _scene->shader_runtime->geometry->attribute_map_buffer.contiguous()) {
     return find_attr_callable(*buf, start_offset, id);
   }
   return std::nullopt;
@@ -868,14 +868,14 @@ std::optional<svm::SurfaceAttributeBuffers>
 PathCyclesSvmKernelGlobals::surface_attribute_buffers() const noexcept {
   // Deferred indexed quads also need the paged address space.
   if (_scene && _scene->indexed_quads) { return std::nullopt; }
-  if (!_scene || !_scene->cycles_svm || !_scene->cycles_svm->geometry ||
-      !_scene->cycles_svm->objects) {
+  if (!_scene || !_scene->shader_runtime || !_scene->shader_runtime->geometry ||
+      !_scene->shader_runtime->objects) {
     return std::nullopt;
   }
-  const auto &geom = *_scene->cycles_svm->geometry;
+  const auto &geom = *_scene->shader_runtime->geometry;
   const auto &cs = _scene->shader_color_space;
   return svm::SurfaceAttributeBuffers{
-      .object_buffer = _scene->cycles_svm->objects->contiguous_objects(),
+      .object_buffer = _scene->shader_runtime->objects->contiguous_objects(),
       .attribute_map_buffer = geom.attribute_map_buffer.contiguous(),
       .triangle_index_buffer = geom.triangle_index_buffer.contiguous(),
       .curve_buffer = geom.curve_buffer.contiguous(),
@@ -903,7 +903,7 @@ bool PathCyclesSvmKernelGlobals::prefers_outlined_loops() const noexcept {
 Float PathCyclesSvmKernelGlobals::attribute_float(
     Expr<std::int32_t> offset) const noexcept {
   const auto i = offset.cast<std::uint32_t>();
-  const auto &geom = *_scene->cycles_svm->geometry;
+  const auto &geom = *_scene->shader_runtime->geometry;
   const auto &buffer = geom.attribute_float_buffer;
   const auto dense = [&]() -> Float {
     if (geom.image.packed_float) { return packed_geometry::scalar(buffer, i); }
@@ -919,7 +919,7 @@ Float PathCyclesSvmKernelGlobals::attribute_float(
 Float2 PathCyclesSvmKernelGlobals::attribute_float2(
     Expr<std::int32_t> offset) const noexcept {
   const auto i = offset.cast<std::uint32_t>();
-  const auto &geom = *_scene->cycles_svm->geometry;
+  const auto &geom = *_scene->shader_runtime->geometry;
   const auto &buffer = geom.attribute_float2_buffer;
   const auto dense = [&]() -> Float2 {
     if (geom.image.packed_float2) { return packed_geometry::vector2(buffer, i); }
@@ -938,7 +938,7 @@ Float2 PathCyclesSvmKernelGlobals::attribute_float2(
 Var<abi::packed_float3> PathCyclesSvmKernelGlobals::attribute_float3(
     Expr<std::int32_t> offset) const noexcept {
   const auto i = offset.cast<std::uint32_t>();
-  const auto &geom = *_scene->cycles_svm->geometry;
+  const auto &geom = *_scene->shader_runtime->geometry;
   const auto &buffer = geom.attribute_float3_buffer;
   const auto dense = [&]() -> Var<abi::packed_float3> {
     if (geom.image.packed_float3) { return packed_geometry::vector3(buffer, i); }
@@ -974,13 +974,13 @@ Var<abi::packed_float3> PathCyclesSvmKernelGlobals::attribute_float3(
 
 Float4 PathCyclesSvmKernelGlobals::attribute_float4(
     Expr<std::int32_t> offset) const noexcept {
-  return unpack(_scene->cycles_svm->geometry->attribute_float4_buffer.read(
+  return unpack(_scene->shader_runtime->geometry->attribute_float4_buffer.read(
       offset.cast<std::uint32_t>()));
 }
 
 Var<abi::uchar4> PathCyclesSvmKernelGlobals::attribute_uchar4(
     Expr<std::int32_t> offset) const noexcept {
-  return _scene->cycles_svm->geometry->attribute_uchar4_buffer.read(
+  return _scene->shader_runtime->geometry->attribute_uchar4_buffer.read(
       offset.cast<std::uint32_t>());
 }
 
@@ -1001,7 +1001,7 @@ Int PathCyclesSvmKernelGlobals::object_normal_offset(
 
 std::optional<UInt> PathCyclesSvmKernelGlobals::normal_vector_code(
     Expr<std::uint32_t> object) const noexcept {
-  const auto &geometry = _scene->cycles_svm->geometry;
+  const auto &geometry = _scene->shader_runtime->geometry;
   if (!geometry || geometry->image.normal_vector_codes.empty()) {
     return std::nullopt;
   }
@@ -1083,7 +1083,7 @@ Float3 PathCyclesSvmKernelGlobals::camera_world_to_ndc(
 
 Var<abi::KernelCurve> PathCyclesSvmKernelGlobals::curve(
     Expr<std::uint32_t> prim) const noexcept {
-  return _scene->cycles_svm->geometry->curve_buffer.read(prim);
+  return _scene->shader_runtime->geometry->curve_buffer.read(prim);
 }
 
 Int PathCyclesSvmKernelGlobals::object_position_offset(
@@ -1093,7 +1093,7 @@ Int PathCyclesSvmKernelGlobals::object_position_offset(
 
 Float4 PathCyclesSvmKernelGlobals::curve_key(
     Expr<std::int32_t> key) const noexcept {
-  return unpack(_scene->cycles_svm->geometry->curve_key_buffer.read(
+  return unpack(_scene->shader_runtime->geometry->curve_key_buffer.read(
       key.cast<std::uint32_t>()));
 }
 
@@ -1145,7 +1145,7 @@ PathCyclesSvmKernelGlobals::object_inverse_position_transform_if_object(
     result.set_name("cycles_obj_inv_pos_if_obj");
     return result;
   }();
-  const auto buf_p = _scene->cycles_svm->objects->with_object(
+  const auto buf_p = _scene->shader_runtime->objects->with_object(
       shader_data.object, [&](const auto &buffer, Expr<luisa::uint> local) {
         return callable(buffer, local, value);
       });
@@ -1188,7 +1188,7 @@ svm::Dual3 PathCyclesSvmKernelGlobals::
     result.set_name("cycles_obj_inv_pos_deriv_if_obj");
     return result;
   }();
-  const auto res = _scene->cycles_svm->objects->with_object(
+  const auto res = _scene->shader_runtime->objects->with_object(
       shader_data.object, [&](const auto &buffer, Expr<luisa::uint> local) {
         return callable(buffer, local, value.val, value.dx, value.dy);
       });
@@ -1225,7 +1225,7 @@ Float3 PathCyclesSvmKernelGlobals::object_inverse_position_transform(
     result.set_name("cycles_obj_inv_pos");
     return result;
   }();
-  const auto buf_p = _scene->cycles_svm->objects->with_object(
+  const auto buf_p = _scene->shader_runtime->objects->with_object(
       shader_data.object, [&](const auto &buffer, Expr<luisa::uint> local) {
         return callable(buffer, local, value);
       });
@@ -1282,7 +1282,7 @@ Float PathCyclesSvmKernelGlobals::object_pass_id(
 Float PathCyclesSvmKernelGlobals::shader_pass_id(
     const svm::ShaderData &shader_data) const noexcept {
   const Expr<Buffer<abi::KernelShader>> shaders{
-      *_scene->cycles_svm->kernel_shader_buffer};
+      *_scene->shader_runtime->kernel_shader_buffer};
   return shaders->read(shader_data.shader & svm::shader_mask)
       .pass_id.cast<float>();
 }
@@ -1370,7 +1370,7 @@ Float3 PathCyclesSvmKernelGlobals::point_position(
   Float3 result = make_float3(0.0f);
   $if((shader_data.type & svm::primitive_point) != 0u) {
     const auto object = object_record(*_scene, shader_data.object);
-    const auto point = _scene->cycles_svm->geometry->point_buffer.read(
+    const auto point = _scene->shader_runtime->geometry->point_buffer.read(
         (object.position_offset + shader_data.prim.cast<std::int32_t>())
             .cast<std::uint32_t>());
     result = make_float3(point.x, point.y, point.z);
@@ -1387,7 +1387,7 @@ Float PathCyclesSvmKernelGlobals::point_radius(
   Float result = 0.0f;
   $if((shader_data.type & svm::primitive_point) != 0u) {
     const auto object = object_record(*_scene, shader_data.object);
-    const auto point = _scene->cycles_svm->geometry->point_buffer.read(
+    const auto point = _scene->shader_runtime->geometry->point_buffer.read(
         (object.position_offset + shader_data.prim.cast<std::int32_t>())
             .cast<std::uint32_t>());
     result = point.w;

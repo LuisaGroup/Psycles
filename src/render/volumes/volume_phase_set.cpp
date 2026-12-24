@@ -93,8 +93,8 @@ void VolumePhaseSet::add(
     };
 }
 
-void VolumePhaseSet::copy_from(const cycles_svm::ClosurePool &closures) noexcept {
-    namespace abi = compiler::cycles_svm;
+void VolumePhaseSet::copy_from(const shaders::ClosurePool &closures) noexcept {
+    namespace abi = compiler::svm;
     _count = 0u;
     const auto maximum = static_cast<unsigned>(
         std::min(_capacity, std::size_t{maximum_volume_phase_closures}));

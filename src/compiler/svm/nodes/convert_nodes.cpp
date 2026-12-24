@@ -12,7 +12,7 @@
 #include <type_traits>
 #include <variant>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 namespace {
 
 template<typename T>
@@ -252,4 +252,4 @@ std::unique_ptr<GraphNode> make_convert_graph_node(std::string_view type) {
   return nullptr;
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

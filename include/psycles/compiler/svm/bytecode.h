@@ -13,7 +13,7 @@
 #include <type_traits>
 #include <vector>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 template<typename T>
 concept SvmPayload = std::is_class_v<T> &&
@@ -75,4 +75,4 @@ public:
 [[nodiscard]] SVMInputInt input_int(int value) noexcept;
 [[nodiscard]] SVMInputInt input_int(SVMStackOffset offset, int fallback) noexcept;
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

@@ -114,13 +114,13 @@ BidirLightMeta build_bidir_light_meta(
   meta.triangle_area_pdf = scene.triangle_area_pdf;
   meta.light_selection_pdf = scene.light_selection_pdf;
   meta.background = scene.background;
-  if (scene.cycles_background_shader_id != ~0u && scene.cycles_svm) {
-    const auto bg_idx = scene.cycles_background_shader_id & cycles_svm::shader_mask;
-    const auto &kernel_shaders = scene.cycles_svm->compilation.kernel_shaders;
+  if (scene.cycles_background_shader_id != ~0u && scene.shader_runtime) {
+    const auto bg_idx = scene.cycles_background_shader_id & shaders::shader_mask;
+    const auto &kernel_shaders = scene.shader_runtime->compilation.kernel_shaders;
     if (bg_idx < kernel_shaders.size()) {
       const auto &bg_shader = kernel_shaders[bg_idx];
       if ((bg_shader.flags &
-           static_cast<int>(compiler::cycles_svm::SD_HAS_CONSTANT_EMISSION)) != 0) {
+           static_cast<int>(compiler::svm::SD_HAS_CONSTANT_EMISSION)) != 0) {
         const auto ce = bg_shader.constant_emission;
         meta.background = luisa::make_float3(ce.x, ce.y, ce.z);
       }

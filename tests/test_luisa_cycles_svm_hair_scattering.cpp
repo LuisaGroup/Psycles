@@ -17,8 +17,8 @@
 namespace {
 
 using namespace luisa::compute;
-namespace device_svm = psycles::render::cycles_svm;
-namespace hair = psycles::render::cycles_svm::detail;
+namespace device_svm = psycles::render::shaders;
+namespace hair = psycles::render::shaders::detail;
 namespace closure = psycles::render::shaders::closure;
 namespace fast_math = psycles::platform::fast_math;
 

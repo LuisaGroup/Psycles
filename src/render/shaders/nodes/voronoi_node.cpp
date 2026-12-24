@@ -6,10 +6,10 @@
 
 #include <psycles/render/shaders/nodes/voronoi.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 void node_tex_voronoi(Cursor &cursor, Stack &stack,
                       bool voronoi_extra_enabled,
@@ -85,4 +85,4 @@ void node_tex_voronoi(Cursor &cursor, Stack &stack,
   }
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

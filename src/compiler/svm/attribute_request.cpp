@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <ranges>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 std::string_view attribute_standard_name(AttributeStandard standard) noexcept {
   switch (standard) {
@@ -125,4 +125,4 @@ void AttributeRequestSet::add_standard(std::string_view name) {
   }
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

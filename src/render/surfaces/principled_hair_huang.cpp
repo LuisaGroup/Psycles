@@ -16,7 +16,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
 namespace closure_type = ::psycles::render::shaders::closure;
@@ -849,4 +849,4 @@ Float3 bsdf_hair_huang_albedo(const HuangHairClosure &closure) noexcept {
                      make_float3(1.0f) - fresnel.reflectance * attenuation);
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

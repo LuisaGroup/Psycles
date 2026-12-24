@@ -6,7 +6,7 @@
 
 #include <string_view>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 [[nodiscard]] std::string_view
 projected_node_type(std::string_view type) noexcept;
@@ -20,4 +20,4 @@ projected_binary_math_operation(std::string_view type) noexcept;
 [[nodiscard]] std::string_view projected_output_name(
     std::string_view node, std::string_view output) noexcept;
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

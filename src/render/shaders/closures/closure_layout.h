@@ -103,9 +103,9 @@
   X(FresnelF82Tint_f0, "FresnelF82Tint.f0", 8u)                                \
   X(FresnelF82Tint_b, "FresnelF82Tint.b", 20u)
 
-namespace psycles::render::cycles_svm::detail::closure_layout {
+namespace psycles::render::shaders::detail::closure_layout {
 #define PSYCLES_CLOSURE_LAYOUT_CONSTANT(symbol, source, value)                 \
   inline constexpr std::uint32_t symbol = value;
 PSYCLES_CYCLES_CLOSURE_LAYOUT_FIELDS(PSYCLES_CLOSURE_LAYOUT_CONSTANT)
 #undef PSYCLES_CLOSURE_LAYOUT_CONSTANT
-} // namespace psycles::render::cycles_svm::detail::closure_layout
+} // namespace psycles::render::shaders::detail::closure_layout

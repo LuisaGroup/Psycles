@@ -17,8 +17,8 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::compiler::cycles_svm;
-namespace device_svm = psycles::render::cycles_svm;
+using namespace psycles::compiler::svm;
+namespace device_svm = psycles::render::shaders;
 
 /* These tails are copied word-for-word from the final global SVM buffers of
  * unmodified Cycles 5.2.1 probe scenes. Only the four-word shader jump is

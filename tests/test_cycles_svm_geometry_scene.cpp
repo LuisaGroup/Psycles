@@ -11,7 +11,7 @@
 
 namespace {
 
-using namespace psycles::compiler::cycles_svm;
+using namespace psycles::compiler::svm;
 
 constexpr auto first_named_id = static_cast<std::uint64_t>(ATTR_STD_NUM);
 constexpr auto uv_name_id = first_named_id;

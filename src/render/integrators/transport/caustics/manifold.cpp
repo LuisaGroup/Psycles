@@ -28,8 +28,8 @@ Float3 CausticsTaskEvaluator::evaluate(
   if (out_glossy_weight != nullptr) {
     *out_glossy_weight = make_float3(0.0f);
   }
-  if (!solver || !scene || !scene->cycles_svm || !scene->cycles_svm->geometry ||
-      !scene->cycles_svm->objects) {
+  if (!solver || !scene || !scene->shader_runtime || !scene->shader_runtime->geometry ||
+      !scene->shader_runtime->objects) {
     return make_float3(0.0f);
   }
   return solver->evaluate(*this, task, parameters, valid, out_diffuse_weight,

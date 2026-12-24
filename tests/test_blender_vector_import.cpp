@@ -200,7 +200,7 @@ void test_blender_separate_combine_xyz_import() {
   const auto shader = frontend.compile(material->shader);
   expect(shader.ok(), "imported Separate/Combine XYZ graph did not validate");
   const auto image =
-      psycles::compiler::cycles_svm::compile_shader(*shader.program);
+      psycles::compiler::svm::compile_shader(*shader.program);
   expect(image.valid,
          "imported Separate/Combine XYZ graph did not compile to SVM");
   static constexpr std::array cycles_5_2_1_oracle{
@@ -351,7 +351,7 @@ void test_blender_vector_rotate_import() {
   const auto shader = frontend.compile(material->shader);
   expect(shader.ok(), "imported Vector Rotate graph did not validate");
   const auto image =
-      psycles::compiler::cycles_svm::compile_shader(*shader.program);
+      psycles::compiler::svm::compile_shader(*shader.program);
   expect(image.valid, "imported Vector Rotate graph did not compile to SVM");
   static constexpr std::array cycles_5_2_1_oracle{
       0x00000001u, 0x00000004u, 0x0000001fu, 0x00000020u,
@@ -478,7 +478,7 @@ void test_blender_vector_transform_import() {
   const auto shader = frontend.compile(material->shader);
   expect(shader.ok(), "imported Vector Transform graph did not validate");
   const auto image =
-      psycles::compiler::cycles_svm::compile_shader(*shader.program);
+      psycles::compiler::svm::compile_shader(*shader.program);
   expect(image.valid, "imported Vector Transform graph did not compile to SVM");
   static constexpr std::array cycles_5_2_1_oracle{
       0x00000001u, 0x00000004u, 0x00000014u, 0x00000015u, 0x00000059u,
@@ -693,11 +693,11 @@ void test_blender_geometry_tangent_parametric_import() {
   const auto shader = frontend.compile(material->shader);
   expect(shader.ok(), "imported Geometry Tangent/Parametric graph is invalid");
   const auto image =
-      psycles::compiler::cycles_svm::compile_shader(*shader.program);
+      psycles::compiler::svm::compile_shader(*shader.program);
   expect(image.valid && image.node_types_used[
-                            psycles::compiler::cycles_svm::NODE_GEOMETRY] &&
+                            psycles::compiler::svm::NODE_GEOMETRY] &&
              !image.node_types_used[
-                 psycles::compiler::cycles_svm::NODE_GEOMETRY_DERIVATIVE],
+                 psycles::compiler::svm::NODE_GEOMETRY_DERIVATIVE],
          "plain Geometry Tangent/Parametric did not select Cycles' opcode");
 }
 
@@ -847,7 +847,7 @@ void test_blender_vector_rotate_linked_point_inputs_import() {
   expect(shader.ok(),
          "imported Vector Rotate linked point inputs graph did not validate");
   const auto image =
-      psycles::compiler::cycles_svm::compile_shader(*shader.program);
+      psycles::compiler::svm::compile_shader(*shader.program);
   expect(image.valid,
          "imported Vector Rotate linked point inputs did not compile to SVM");
 }
@@ -949,7 +949,7 @@ void test_blender_vect_transform_rna_type_import() {
   const auto shader = frontend.compile(material->shader);
   expect(shader.ok(), "imported VECT_TRANSFORM graph did not validate");
   const auto image =
-      psycles::compiler::cycles_svm::compile_shader(*shader.program);
+      psycles::compiler::svm::compile_shader(*shader.program);
   expect(image.valid, "imported VECT_TRANSFORM graph did not compile to SVM");
   static constexpr std::array cycles_5_2_1_oracle{
       0x00000001u, 0x00000004u, 0x00000014u, 0x00000015u, 0x00000059u,

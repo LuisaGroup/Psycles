@@ -7,9 +7,9 @@
 #include <optional>
 #include <span>
 
-namespace psycles::render::cycles_svm::translator_internal {
+namespace psycles::render::shaders::translator_internal {
 
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 [[nodiscard]] bool is_op_enabled_for_mask(
     const SvmOpIr &op, ShaderType shader_type, std::uint32_t node_feature_mask,
@@ -1565,4 +1565,4 @@ void run_shadow_dce_block(const SvmBlockIr &in_block,
 }
 
 
-} // namespace psycles::render::cycles_svm::translator_internal
+} // namespace psycles::render::shaders::translator_internal

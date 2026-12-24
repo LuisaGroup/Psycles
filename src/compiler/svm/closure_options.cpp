@@ -4,7 +4,7 @@
 
 #include "closure_options.h"
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 [[nodiscard]] std::optional<std::string_view> string_property(
     const GraphNode *node, std::string_view name) noexcept {
@@ -176,4 +176,4 @@ subsurface_method(const GraphNode *node,
   return std::nullopt;
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

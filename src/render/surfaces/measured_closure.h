@@ -2,7 +2,7 @@
 
 #include "bsdf.h"
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 struct MeasuredSpectralOutput {
     SampledSpectrum &value;
@@ -23,4 +23,4 @@ bsdf_measured_sample(const KernelGlobals &globals, const MeasuredClosure &closur
                      luisa::compute::Expr<luisa::float2> random,luisa::compute::Expr<bool> back,
                      const MeasuredSpectralOutput *output=nullptr) noexcept;
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

@@ -5,10 +5,10 @@
 
 #include <luisa/core/logging.h>
 
-namespace psycles::render::cycles_svm {
+namespace psycles::render::shaders {
 namespace translator_internal {
 
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 [[nodiscard]] bool can_direct_jit(const SvmTranslationRequest &request) noexcept {
   return request.table.valid && request.table.ir.valid &&
@@ -146,7 +146,7 @@ using namespace compiler::cycles_svm;
 } // namespace translator_internal
 
 using namespace translator_internal;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 std::size_t svm_block_jit_weight(
     const SvmBlockIr &block, std::uint32_t node_feature_mask) noexcept {
@@ -274,4 +274,4 @@ SvmBackendStrategy resolve_svm_backend_strategy(
 }
 
 
-} // namespace psycles::render::cycles_svm
+} // namespace psycles::render::shaders

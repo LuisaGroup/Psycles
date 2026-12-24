@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 // Static shape facts for emitted NODE_TEX_NOISE payloads. The five Cycles
 // noise types and four valid coordinate dimensions occupy one bit each.
@@ -38,4 +38,4 @@ struct NoiseUsage {
       default;
 };
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

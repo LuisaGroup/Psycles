@@ -15,12 +15,12 @@
 #include <type_traits>
 
 namespace psycles::render::detail {
-namespace svm = cycles_svm;
-namespace abi = compiler::cycles_svm;
+namespace svm = shaders;
+namespace abi = compiler::svm;
 
 Bool cycles_svm_constant_emission(const LuisaSceneData &scene, UInt shader,
                                   Float3 &emission) noexcept {
-  const auto record = (*scene.cycles_svm->kernel_shader_buffer)->read(
+  const auto record = (*scene.shader_runtime->kernel_shader_buffer)->read(
       shader & svm::shader_mask);
   const auto constant =
       (record.flags & static_cast<int>(abi::SD_HAS_CONSTANT_EMISSION)) != 0;
@@ -75,7 +75,7 @@ void evaluate_lamp_graph(
     svm::ShaderData sd{
         position, normal, normal, incoming,
         static_cast<unsigned>(abi::PRIMITIVE_LAMP), shader,
-        (*scene->cycles_svm->kernel_shader_buffer)
+        (*scene->shader_runtime->kernel_shader_buffer)
             ->read(shader & svm::shader_mask).flags.cast<unsigned>(),
         0u, primitive, uv.x, uv.y, object, time, distance,
         0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
@@ -88,14 +88,14 @@ void evaluate_lamp_graph(
       }
     }
     $if(object != svm::object_none) {
-      const auto record = scene->cycles_svm->objects->read_object(object);
+      const auto record = scene->shader_runtime->objects->read_object(object);
       const auto unpack = [](Var<abi::PackedTransform> value) noexcept {
         return svm::detail::transform_from_rows(
             make_float4(value.x.x, value.x.y, value.x.z, value.x.w),
             make_float4(value.y.x, value.y.y, value.y.z, value.y.w),
             make_float4(value.z.x, value.z.y, value.z.z, value.z.w));
       };
-      sd.object_flag = scene->cycles_svm->objects->object_flag_buffer->read(object);
+      sd.object_flag = scene->shader_runtime->objects->object_flag_buffer->read(object);
       transforms.object_to_world = unpack(record.tfm);
       transforms.world_to_object = unpack(record.itfm);
     };
@@ -111,10 +111,10 @@ void evaluate_lamp_graph(
             *scene,
             svm::SvmTranslationRequest{
                 .kernel_globals = kg,
-                .table = scene->cycles_svm->compilation.table,
-                .words = *scene->cycles_svm->word_buffer,
+                .table = scene->shader_runtime->compilation.table,
+                .words = *scene->shader_runtime->word_buffer,
                 .shader_type = abi::SHADER_TYPE_SURFACE,
-                .kernel_features = scene->cycles_svm->kernel_features,
+                .kernel_features = scene->shader_runtime->kernel_features,
                 .node_feature_mask = svm::kernel_feature_node_mask_surface_light,
                 .node_types_used = usage.node_types_used,
                 .transform_state = transforms,

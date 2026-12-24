@@ -11,7 +11,7 @@
 #include <psycles/render/surfaces/fiber.h>
 #include <vector>
 
-namespace psycles::render::cycles_svm {
+namespace psycles::render::shaders {
 using namespace luisa::compute;
 namespace tag=shaders::closure;
 
@@ -49,7 +49,7 @@ ScatteringParam ClosurePool::scattering(Expr<unsigned> i) const noexcept {
 }
 
 namespace detail {
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 static_assert(tag::type_scattering_dielectric==CLOSURE_BSDF_SCATTERING_DIELECTRIC_ID);
 static_assert(tag::type_scattering_subsurface==CLOSURE_BSDF_SCATTERING_SUBSURFACE_ID);
 static_assert(tag::type_scattering_fresnel_exit==CLOSURE_BSDF_SCATTERING_FRESNEL_EXIT_ID);
@@ -565,4 +565,4 @@ void scattering_eval_spectral(BsdfSpectralEvaluation &result,const KernelGlobals
     });
 }
 } // namespace detail
-} // namespace psycles::render::cycles_svm
+} // namespace psycles::render::shaders

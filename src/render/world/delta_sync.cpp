@@ -26,7 +26,7 @@
 namespace psycles::render::detail {
 namespace {
 
-[[nodiscard]] compiler::cycles_svm::PackedTransform
+[[nodiscard]] compiler::svm::PackedTransform
 pack_kernel_transform(const Mat4f &matrix) noexcept {
     const auto &e = matrix.elements;
     return {
@@ -54,8 +54,8 @@ pack_kernel_transform(const Mat4f &matrix) noexcept {
 }
 
 [[nodiscard]] bool shader_metadata_structurally_equivalent(
-    const compiler::cycles_svm::ShaderCompileMetadata &lhs,
-    const compiler::cycles_svm::ShaderCompileMetadata &rhs,
+    const compiler::svm::ShaderCompileMetadata &lhs,
+    const compiler::svm::ShaderCompileMetadata &rhs,
     bool check_emission_estimate) noexcept {
     const bool caps_match =
         lhs.kernel_features == rhs.kernel_features &&
@@ -118,8 +118,8 @@ pack_kernel_transform(const Mat4f &matrix) noexcept {
 }
 
 [[nodiscard]] bool svm_runtime_structurally_equivalent(
-    const CyclesSvmRuntime &old_svm,
-    const CyclesSvmRuntime &new_svm,
+    const ShaderRuntime &old_svm,
+    const ShaderRuntime &new_svm,
     bool has_scene_emitters) noexcept {
     if (!old_svm.compilation.table.valid || !new_svm.compilation.table.valid) {
         return false;
@@ -193,9 +193,9 @@ void update_kernel_object_transform(
         core::inverse_affine_transform(transform));
     auto &flags = objects.image.object_flags[cycles_object_index];
     if (transform_has_negative_scale(transform)) {
-        flags |= compiler::cycles_svm::SD_OBJECT_NEGATIVE_SCALE;
+        flags |= compiler::svm::SD_OBJECT_NEGATIVE_SCALE;
     } else {
-        flags &= ~compiler::cycles_svm::SD_OBJECT_NEGATIVE_SCALE;
+        flags &= ~compiler::svm::SD_OBJECT_NEGATIVE_SCALE;
     }
 }
 
@@ -394,9 +394,9 @@ scene::SceneUpdateResult LuisaCompiledScene::apply_delta(
                 const auto &tfm = upd.desc->transform;
                 _data->accel.set_transform_on_update(
                     rec.accel_index, to_luisa(tfm));
-                if (_data->cycles_svm && _data->cycles_svm->objects) {
+                if (_data->shader_runtime && _data->shader_runtime->objects) {
                     update_kernel_object_transform(
-                        *_data->cycles_svm->objects,
+                        *_data->shader_runtime->objects,
                         rec.cycles_object_index,
                         tfm);
                     updated_objects = true;
@@ -409,9 +409,9 @@ scene::SceneUpdateResult LuisaCompiledScene::apply_delta(
                 }
                 rec.transform = tfm;
             }
-            if (updated_objects && _data->cycles_svm &&
-                _data->cycles_svm->objects) {
-                _data->cycles_svm->objects->update_objects(stream);
+            if (updated_objects && _data->shader_runtime &&
+                _data->shader_runtime->objects) {
+                _data->shader_runtime->objects->update_objects(stream);
             }
             if (updated_instances &&
                 _data->instance_buffer.size() ==
@@ -437,25 +437,25 @@ scene::SceneUpdateResult LuisaCompiledScene::apply_delta(
     if (change_mask == light_bit) {
         // Receiver and blocker links need a separate index rebuild. A stable
         // diffuse/specular table is indexed by the existing object identities.
-        if (!_data->cycles_svm || _data->light_link_table ||
+        if (!_data->shader_runtime || _data->light_link_table ||
             std::any_of(snapshot.lights.begin(), snapshot.lights.end(),
                         [](const auto &it) { return !it.second.cast_shadow; })) {
             return structural_fallback();
         }
-        const auto &ids = _data->cycles_svm->object_identities;
+        const auto &ids = _data->shader_runtime->object_identities;
         if (LightLinkUpload::needs_contributions(snapshot, ids) !=
             _data->light_contributions.has_value()) {
             return structural_fallback();
         }
         for (const auto &[light_id, light] : snapshot.lights) {
             static_cast<void>(light);
-            if (!_data->cycles_svm->object_identities.light_indices.contains(
+            if (!_data->shader_runtime->object_identities.light_indices.contains(
                     light_id)) {
                 return structural_fallback();
             }
         }
         if (snapshot.lights.size() !=
-            _data->cycles_svm->object_identities.light_indices.size()) {
+            _data->shader_runtime->object_identities.light_indices.size()) {
             return structural_fallback();
         }
 
@@ -520,10 +520,10 @@ scene::SceneUpdateResult LuisaCompiledScene::apply_delta(
             _data->intersectable_light_bvh_max_depth;
 
         _data->background = to_luisa(analytic_lights.background);
-        if (_data->cycles_background_shader_id != ~0u && _data->cycles_svm) {
+        if (_data->cycles_background_shader_id != ~0u && _data->shader_runtime) {
             if (_data->environment_emission_is_constant) {
-                const auto &shader = _data->cycles_svm->compilation.kernel_shaders.at(
-                    _data->cycles_background_shader_id & cycles_svm::shader_mask);
+                const auto &shader = _data->shader_runtime->compilation.kernel_shaders.at(
+                    _data->cycles_background_shader_id & shaders::shader_mask);
                 const float total_x =
                     _data->background.x + shader.constant_emission.x;
                 const float total_y =
@@ -575,20 +575,20 @@ scene::SceneUpdateResult LuisaCompiledScene::apply_delta(
                     &contributions.back());
             }
         }
-        if (_data->cycles_svm->objects) {
+        if (_data->shader_runtime->objects) {
             for (const auto &[light_id, light] : snapshot.lights) {
                 const auto obj_it =
-                    _data->cycles_svm->object_identities.light_indices.find(
+                    _data->shader_runtime->object_identities.light_indices.find(
                         light_id);
                 if (obj_it !=
-                    _data->cycles_svm->object_identities.light_indices.end()) {
+                    _data->shader_runtime->object_identities.light_indices.end()) {
                     update_kernel_object_transform(
-                        *_data->cycles_svm->objects,
+                        *_data->shader_runtime->objects,
                         obj_it->second,
                         light.transform);
                 }
             }
-            _data->cycles_svm->objects->update_objects(stream);
+            _data->shader_runtime->objects->update_objects(stream);
         }
         auto emissive_triangles_upload = _delta_state->emissive_triangles;
         auto emissive_triangle_geometries_upload =
@@ -656,8 +656,8 @@ scene::SceneUpdateResult LuisaCompiledScene::apply_delta(
     if (change_mask == mat_bit) {
         if ((_data->has_cycles_compat &&
              !_data->tuning.dynamic_material_parameters) ||
-            !_data->cycles_svm ||
-            !_data->cycles_svm->word_buffer) {
+            !_data->shader_runtime ||
+            !_data->shader_runtime->word_buffer) {
             return structural_fallback();
         }
         std::string svm_diagnostic;
@@ -675,44 +675,44 @@ scene::SceneUpdateResult LuisaCompiledScene::apply_delta(
         const bool has_emitters = !_delta_state->emissive_triangles.empty() ||
                                   !snapshot.lights.empty();
         if (!svm_runtime_structurally_equivalent(
-                *_data->cycles_svm, *new_svm, has_emitters)) {
+                *_data->shader_runtime, *new_svm, has_emitters)) {
             return structural_fallback();
         }
 
-        _data->cycles_svm->compilation.table.words =
+        _data->shader_runtime->compilation.table.words =
             std::move(new_svm->compilation.table.words);
-        _data->cycles_svm->compilation.kernel_shaders =
+        _data->shader_runtime->compilation.kernel_shaders =
             std::move(new_svm->compilation.kernel_shaders);
-        _data->cycles_svm->compilation.shader_metadata =
+        _data->shader_runtime->compilation.shader_metadata =
             std::move(new_svm->compilation.shader_metadata);
 
         Stream stream = _data->device.create_stream();
         auto *dstorage = _data->dstorage_runtime.get();
         const auto ds_mode = _data->tuning.scene_upload_dstorage;
         const auto ds_min = _data->tuning.scene_upload_dstorage_min_bytes;
-        if (_data->cycles_svm->word_buffer &&
-            !_data->cycles_svm->compilation.table.words.empty()) {
+        if (_data->shader_runtime->word_buffer &&
+            !_data->shader_runtime->compilation.table.words.empty()) {
             platform::upload_buffer_span_maybe_dstorage(
-                dstorage, stream, *_data->cycles_svm->word_buffer,
-                luisa::span{_data->cycles_svm->compilation.table.words},
+                dstorage, stream, *_data->shader_runtime->word_buffer,
+                luisa::span{_data->shader_runtime->compilation.table.words},
                 ds_mode, ds_min);
         }
-        if (_data->cycles_svm->kernel_shader_buffer &&
-            !_data->cycles_svm->compilation.kernel_shaders.empty()) {
+        if (_data->shader_runtime->kernel_shader_buffer &&
+            !_data->shader_runtime->compilation.kernel_shaders.empty()) {
             platform::upload_buffer_span_maybe_dstorage(
-                dstorage, stream, *_data->cycles_svm->kernel_shader_buffer,
-                luisa::span{_data->cycles_svm->compilation.kernel_shaders},
+                dstorage, stream, *_data->shader_runtime->kernel_shader_buffer,
+                luisa::span{_data->shader_runtime->compilation.kernel_shaders},
                 ds_mode, ds_min);
         }
-        if (_data->cycles_svm->ies_buffer &&
+        if (_data->shader_runtime->ies_buffer &&
             !new_svm->compilation.ies.empty() &&
             new_svm->compilation.ies.size() ==
-                _data->cycles_svm->compilation.ies.size()) {
-            _data->cycles_svm->compilation.ies =
+                _data->shader_runtime->compilation.ies.size()) {
+            _data->shader_runtime->compilation.ies =
                 std::move(new_svm->compilation.ies);
             platform::upload_buffer_span_maybe_dstorage(
-                dstorage, stream, *_data->cycles_svm->ies_buffer,
-                luisa::span{_data->cycles_svm->compilation.ies},
+                dstorage, stream, *_data->shader_runtime->ies_buffer,
+                luisa::span{_data->shader_runtime->compilation.ies},
                 ds_mode, ds_min);
         }
         stream << luisa::compute::synchronize();

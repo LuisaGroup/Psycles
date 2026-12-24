@@ -15,10 +15,10 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm {
+namespace psycles::render::shaders {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 namespace layout = detail::closure_layout;
 
 // Slot 0 cannot be an extra because the owning closure is allocated first.
@@ -1198,4 +1198,4 @@ ClosurePool::microfacet_param(Expr<std::uint32_t> index) const noexcept {
           .T = tangent};
 }
 
-} // namespace psycles::render::cycles_svm
+} // namespace psycles::render::shaders

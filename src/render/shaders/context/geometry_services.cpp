@@ -36,7 +36,7 @@
 namespace psycles::render::detail {
 namespace {
 
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 enum class OrderedGeometryKind : std::uint8_t {
   mesh,

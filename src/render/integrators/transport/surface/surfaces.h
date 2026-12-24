@@ -56,9 +56,9 @@ struct SurfacePopulationContext {
 // path hit. Every method consumes retained native closures without replaying
 // the material graph.
 struct CyclesSvmSurfaceState {
-    const cycles_svm::KernelGlobals &kernel_globals;
-    cycles_svm::ShaderData &shader_data;
-    cycles_svm::detail::ClosureTypeMask closure_types;
+    const shaders::KernelGlobals &kernel_globals;
+    shaders::ShaderData &shader_data;
+    shaders::detail::ClosureTypeMask closure_types;
 };
 
 struct UpperHemisphereGuard {

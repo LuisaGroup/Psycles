@@ -12,7 +12,7 @@
 #include <string>
 #include <utility>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 namespace {
 
 constexpr auto jump_node_word_count =
@@ -506,4 +506,4 @@ compile_shader_table(std::span<const ShaderTableCompileUnit> shaders) {
   return result;
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

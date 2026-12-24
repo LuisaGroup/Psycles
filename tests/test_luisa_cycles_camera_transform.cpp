@@ -17,7 +17,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::render::detail;
 using psycles::test_support::camera_transform_cases;
-namespace abi = psycles::compiler::cycles_svm;
+namespace abi = psycles::compiler::svm;
 
 bool run(const char *program, const char *backend) {
   Context context{program};
@@ -25,24 +25,24 @@ bool run(const char *program, const char *backend) {
   auto stream = device.create_stream();
   auto scene = std::make_shared<LuisaSceneData>();
   scene->device = Device{device.impl_shared()};
-  scene->cycles_svm = std::make_unique<CyclesSvmRuntime>();
-  scene->cycles_svm->geometry = std::make_unique<CyclesSvmGeometryRuntime>();
-  scene->cycles_svm->objects = std::make_unique<CyclesSvmObjectRuntime>();
+  scene->shader_runtime = std::make_unique<ShaderRuntime>();
+  scene->shader_runtime->geometry = std::make_unique<CyclesSvmGeometryRuntime>();
+  scene->shader_runtime->objects = std::make_unique<CyclesSvmObjectRuntime>();
   scene->cycles_background_shader_id = 0u;
   scene->cycles_background_object_index = 0u;
-  scene->cycles_svm->kernel_shader_buffer =
+  scene->shader_runtime->kernel_shader_buffer =
       device.create_buffer<abi::KernelShader>(1u);
   // The production setup records both sides of its runtime background branch.
   // Even its inactive object-resource arguments must have valid bindings.
-  scene->cycles_svm->objects->object_buffer =
+  scene->shader_runtime->objects->object_buffer =
       device.create_buffer<abi::KernelObject>(1u);
-  scene->cycles_svm->objects->object_flag_buffer = device.create_buffer<unsigned>(1u);
+  scene->shader_runtime->objects->object_flag_buffer = device.create_buffer<unsigned>(1u);
   const abi::KernelShader shader_record{};
   const abi::KernelObject object_record{};
   const unsigned object_flags{};
-  stream << scene->cycles_svm->kernel_shader_buffer->copy_from(&shader_record)
-         << scene->cycles_svm->objects->object_buffer.copy_from(&object_record)
-         << scene->cycles_svm->objects->object_flag_buffer.copy_from(&object_flags)
+  stream << scene->shader_runtime->kernel_shader_buffer->copy_from(&shader_record)
+         << scene->shader_runtime->objects->object_buffer.copy_from(&object_record)
+         << scene->shader_runtime->objects->object_flag_buffer.copy_from(&object_flags)
          << synchronize();
 
   Kernel1D<RenderKernelParameters, luisa::float3, Buffer<luisa::float4>>

@@ -13,7 +13,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 namespace {
 
 [[nodiscard]] GeometryAttributeTableImage reject(std::string diagnostic) {
@@ -665,4 +665,4 @@ GeometryAttributeTableImage build_geometry_attribute_table(
   return build_attribute_table(geometries);
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

@@ -169,16 +169,16 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
   }
   const auto &subsurface_accel = *scene->subsurface_accel;
   const bool may_have_skin =
-      !scene->cycles_svm ||
-      (scene->cycles_svm->compilation.surface_closure_usage.surface_closure_mask &
-       compiler::cycles_svm::ClosureUsage::bit(
+      !scene->shader_runtime ||
+      (scene->shader_runtime->compilation.surface_closure_usage.surface_closure_mask &
+       compiler::svm::ClosureUsage::bit(
            shaders::closure::type_bssrdf_random_walk_skin)) != 0ull;
   const bool may_have_legacy_or_skin =
-      !scene->cycles_svm ||
-      (scene->cycles_svm->compilation.surface_closure_usage.surface_closure_mask &
-       (compiler::cycles_svm::ClosureUsage::bit(
+      !scene->shader_runtime ||
+      (scene->shader_runtime->compilation.surface_closure_usage.surface_closure_mask &
+       (compiler::svm::ClosureUsage::bit(
             shaders::closure::type_bssrdf_random_walk_legacy) |
-        compiler::cycles_svm::ClosureUsage::bit(
+        compiler::svm::ClosureUsage::bit(
             shaders::closure::type_bssrdf_random_walk_skin))) != 0ull;
 
   const Float2 entry_u = gdpt_rand_sss_entry(sss_seed);

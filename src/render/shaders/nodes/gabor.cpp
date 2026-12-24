@@ -12,7 +12,7 @@ namespace psycles::render::shaders::gabor {
 namespace {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 constexpr auto impulses_count = 8u;
 constexpr auto pi = 3.14159265358979323846f;

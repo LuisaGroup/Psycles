@@ -24,7 +24,7 @@
 namespace {
 using namespace luisa::compute;
 using namespace psycles::render::detail;
-namespace abi = psycles::compiler::cycles_svm;
+namespace abi = psycles::compiler::svm;
 
 struct Oracle {
   unsigned shaders{};
@@ -239,8 +239,8 @@ bool check_multi_bucket_surface_routing(Device &device, Stream &stream) {
   constexpr unsigned shader_count = 78u;
   auto scene = std::make_shared<LuisaSceneData>();
   scene->device = device;
-  scene->cycles_svm = std::make_unique<CyclesSvmRuntime>();
-  auto &comp = scene->cycles_svm->compilation;
+  scene->shader_runtime = std::make_unique<ShaderRuntime>();
+  auto &comp = scene->shader_runtime->compilation;
   comp.table.valid = true;
   comp.table.shader_count = shader_count;
   comp.table.words.resize(shader_count * 4u, 0u);
@@ -265,8 +265,8 @@ bool check_multi_bucket_surface_routing(Device &device, Stream &stream) {
           .node_types_used[abi::NODE_CLOSURE_EMISSION] = true;
     }
   }
-  scene->cycles_svm->kernel_features =
-      psycles::render::cycles_svm::kernel_feature_subsurface;
+  scene->shader_runtime->kernel_features =
+      psycles::render::shaders::kernel_feature_subsurface;
 
   if (std::getenv("PSYCLES_SURFACE_BUCKET_MODE") == nullptr) {
     const auto backend = std::string_view{device.backend_name()};
@@ -475,8 +475,8 @@ bool check_single_block_small_batch_sort(Device &device, Stream &stream) {
 bool check_heavy_tail_barbershop_bucketing(Device &device) {
   auto scene = std::make_shared<LuisaSceneData>();
   scene->device = device;
-  scene->cycles_svm = std::make_unique<CyclesSvmRuntime>();
-  auto &comp = scene->cycles_svm->compilation;
+  scene->shader_runtime = std::make_unique<ShaderRuntime>();
+  auto &comp = scene->shader_runtime->compilation;
   constexpr unsigned shader_count = 278u;
   comp.table.valid = true;
   comp.table.shader_count = shader_count;
@@ -522,8 +522,8 @@ bool check_heavy_tail_barbershop_bucketing(Device &device) {
 
   const auto plan =
       make_path_surface_bucket_plan(*scene, true, true, false, false, true);
-  const auto max_shaders = psycles::render::cycles_svm::direct_jit_max_shaders();
-  const auto max_weight = psycles::render::cycles_svm::direct_jit_max_weight();
+  const auto max_shaders = psycles::render::shaders::direct_jit_max_shaders();
+  const auto max_weight = psycles::render::shaders::direct_jit_max_weight();
   if (plan.buckets.size() < 2u ||
       plan.buckets.size() > path_transition::max_surface_buckets) {
     std::cerr << "Unexpected bucket count for heavy-tail 278-shader scene: "
@@ -561,7 +561,7 @@ bool check_heavy_tail_barbershop_bucketing(Device &device) {
         if (!merged) {
           unique_routines.push_back(&routine);
           bucket_weight +=
-              psycles::render::cycles_svm::svm_block_jit_weight(routine);
+              psycles::render::shaders::svm_block_jit_weight(routine);
         }
       }
     }
@@ -996,10 +996,10 @@ int main(int argc, char **argv) {
   scene->heap.emplace_on_update(4u, slot_buffer);
   scene->heap.emplace_on_update(geometry_bindless_stride + 4u, slot_buffer);
   scene->heap.emplace_on_update(geometry_bindless_stride, segment_buffer);
-  scene->cycles_svm = std::make_unique<CyclesSvmRuntime>();
-  scene->cycles_svm->compilation.kernel_shaders.resize(oracle.shaders);
-  scene->cycles_svm->geometry = std::make_unique<CyclesSvmGeometryRuntime>();
-  auto &geometry = *scene->cycles_svm->geometry;
+  scene->shader_runtime = std::make_unique<ShaderRuntime>();
+  scene->shader_runtime->compilation.kernel_shaders.resize(oracle.shaders);
+  scene->shader_runtime->geometry = std::make_unique<CyclesSvmGeometryRuntime>();
+  auto &geometry = *scene->shader_runtime->geometry;
   geometry.triangle_shader_buffer = device.create_buffer<unsigned>(triangles.size());
   geometry.curve_buffer = device.create_buffer<abi::KernelCurve>(curves.size());
   stream << scene->geometry_buffer.copy_from(geometries.data())

@@ -6,7 +6,7 @@
 
 #include <psycles/platform/transform.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
 
@@ -48,4 +48,4 @@ Dual3 transform_point(Expr<luisa::float4x4> transform,
           .dy = platform::transform::direction(transform, value.dy)};
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

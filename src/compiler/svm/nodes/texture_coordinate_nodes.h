@@ -9,9 +9,9 @@
 #include <memory>
 #include <string_view>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 [[nodiscard]] std::unique_ptr<GraphNode>
 make_texture_coordinate_graph_node(std::string_view type);
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

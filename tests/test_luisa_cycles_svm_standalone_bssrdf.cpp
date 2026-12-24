@@ -16,8 +16,8 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::compiler::cycles_svm;
-namespace device_svm = psycles::render::cycles_svm;
+using namespace psycles::compiler::svm;
+namespace device_svm = psycles::render::shaders;
 
 /* Compact tails copied word-for-word from the final global SVM buffers of the
  * unmodified Cycles 5.2.1 standalone BSSRDF probes. Only the four-word shader

@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 // Static closure and layer reachability facts for one ShaderJump entry.
 // Unknown/imported word images retain all bits set so standalone device tests
@@ -105,4 +105,4 @@ struct ClosureUsage {
                                    const ClosureUsage &) = default;
 };
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

@@ -14,7 +14,7 @@ enum class CyclesSvmBackgroundEvaluation { forward, light, importance_bake };
 
 // shader_setup_from_background, plus the entry-specific compact differential
 // clamp. No SurfacePoint, material replay or object attribute preparation.
-[[nodiscard]] cycles_svm::ShaderData setup_cycles_svm_background_shader_data(
+[[nodiscard]] shaders::ShaderData setup_cycles_svm_background_shader_data(
     const LuisaSceneData &scene, Float3 origin, Float3 direction,
     Float differential, Float time, UInt visibility,
     CyclesSvmBackgroundEvaluation evaluation) noexcept;
@@ -30,7 +30,7 @@ struct CyclesSvmBackgroundBakeRay {
     const std::shared_ptr<LuisaSceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
-    const cycles_svm::PathState &state, UInt lcg_state,
+    const shaders::PathState &state, UInt lcg_state,
     CyclesSvmBackgroundEvaluation evaluation,
     UInt *vt_miss_page = nullptr,
     bool force_direct_textures = false) noexcept;
@@ -39,7 +39,7 @@ struct CyclesSvmBackgroundBakeRay {
     const std::shared_ptr<LuisaSceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
-    const cycles_svm::PathState &state, UInt lcg_state,
+    const shaders::PathState &state, UInt lcg_state,
     CyclesSvmBackgroundEvaluation evaluation,
     const SpectrumInstance &spectrum,
     const SampledWavelengths &swl,

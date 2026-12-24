@@ -26,19 +26,19 @@ namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
-namespace svm = ::psycles::render::cycles_svm;
-namespace svm_detail = ::psycles::render::cycles_svm::detail;
-namespace abi = ::psycles::compiler::cycles_svm;
+namespace svm = ::psycles::render::shaders;
+namespace svm_detail = ::psycles::render::shaders::detail;
+namespace abi = ::psycles::compiler::svm;
 
 } // namespace
 
 std::optional<svm::DirectImageSlotInfo>
 PathCyclesSvmKernelGlobals::direct_image_slot_info(
     std::int32_t image_texture_id) const noexcept {
-  if (_vt_preflight_weight != nullptr || !_scene || !_scene->cycles_svm ||
-      image_texture_id < 0 || _scene->cycles_svm->udim.needs_lookup(image_texture_id) ||
+  if (_vt_preflight_weight != nullptr || !_scene || !_scene->shader_runtime ||
+      image_texture_id < 0 || _scene->shader_runtime->udim.needs_lookup(image_texture_id) ||
       static_cast<std::size_t>(image_texture_id) >=
-          _scene->cycles_svm->image_bindings.size()) {
+          _scene->shader_runtime->image_bindings.size()) {
     return std::nullopt;
   }
   const auto &vt = _scene->virtual_texture_cache;
@@ -56,7 +56,7 @@ PathCyclesSvmKernelGlobals::direct_image_slot_info(
   if (direct_isotropic && _scene->direct_image_mip_descs) {
     return std::nullopt;
   }
-  const auto &b = _scene->cycles_svm->image_bindings[static_cast<std::size_t>(
+  const auto &b = _scene->shader_runtime->image_bindings[static_cast<std::size_t>(
       image_texture_id)];
   if ((b.sampler & (cycles_svm_image_load_failed_flag |
                     cycles_svm_image_ptex_flag)) != 0u ||
@@ -88,7 +88,7 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_direct_slot(
 Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
     svm::ShaderData &sd, Expr<std::int32_t> image_texture_id,
     const svm::Dual2 &uv) const noexcept {
-  const auto &runtime = *_scene->cycles_svm;
+  const auto &runtime = *_scene->shader_runtime;
   const auto cid = platform::try_const_int(image_texture_id);
   if (!runtime.udim_lookup || (cid && !runtime.udim.needs_lookup(*cid))) {
     return kernel_image_interp_resolved(sd, image_texture_id, uv);
@@ -323,11 +323,11 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
     constexpr auto magenta = luisa::make_float4(1.0f, 0.0f, 1.0f, 1.0f);
     if (*cid < 0 ||
         static_cast<std::size_t>(*cid) >=
-            _scene->cycles_svm->image_bindings.size()) {
+            _scene->shader_runtime->image_bindings.size()) {
       return make_float4(magenta);
     }
     const auto &b =
-        _scene->cycles_svm->image_bindings[static_cast<std::size_t>(*cid)];
+        _scene->shader_runtime->image_bindings[static_cast<std::size_t>(*cid)];
     if ((b.sampler & cycles_svm_image_load_failed_flag) != 0u) {
       return make_float4(magenta);
     }
@@ -381,14 +381,14 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
   if (_vt_preflight_weight != nullptr) {
     if (vt && !_force_direct_textures && !vt->eager_fallback_active()) {
       const bool has_dyn_ptex =
-          vt->has_ptex_images() && _scene->cycles_svm->image_binding_buffer.has_value();
+          vt->has_ptex_images() && _scene->shader_runtime->image_binding_buffer.has_value();
       if (has_dyn_ptex) {
         const auto count_u =
-            static_cast<luisa::uint>(_scene->cycles_svm->image_bindings.size());
+            static_cast<luisa::uint>(_scene->shader_runtime->image_bindings.size());
         const auto valid_id =
             (image_texture_id >= 0) & (cast<luisa::uint>(image_texture_id) < count_u);
         $if(valid_id) {
-          const auto b = (*_scene->cycles_svm->image_binding_buffer)->read(
+          const auto b = (*_scene->shader_runtime->image_binding_buffer)->read(
               cast<luisa::uint>(image_texture_id));
           $if((b.sampler & cycles_svm_image_ptex_flag) != 0u) {
             const auto [valid_ptex, face_id, ptex_uv] = read_ptex_coords();
@@ -431,11 +431,11 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
     constexpr auto magenta = luisa::make_float4(1.0f, 0.0f, 1.0f, 1.0f);
     if (*cid < 0 ||
         static_cast<std::size_t>(*cid) >=
-            _scene->cycles_svm->image_bindings.size()) {
+            _scene->shader_runtime->image_bindings.size()) {
       return make_float4(magenta);
     }
     const auto &b =
-        _scene->cycles_svm->image_bindings[static_cast<std::size_t>(*cid)];
+        _scene->shader_runtime->image_bindings[static_cast<std::size_t>(*cid)];
     if ((b.sampler & cycles_svm_image_load_failed_flag) != 0u) {
       return make_float4(magenta);
     }
@@ -482,20 +482,20 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
     return expand_channels(texture.sample(sample_uv));
   }
   if (vt && ((vt->has_ptex_images() &&
-              _scene->cycles_svm->image_binding_buffer.has_value()) ||
+              _scene->shader_runtime->image_binding_buffer.has_value()) ||
              vt->has_virtual_images())) {
     warn_null_vt_miss_page("dynamic ptex/2d");
   }
   const bool has_any_ptex =
       ((use_vt && vt->has_ptex_images()) ||
        (direct_ptex && direct_ptex->has_ptex_images())) &&
-      _scene->cycles_svm->image_binding_buffer.has_value();
+      _scene->shader_runtime->image_binding_buffer.has_value();
   if (has_any_ptex) {
     Float4 out_col = make_float4(1.0f, 0.0f, 1.0f, 1.0f);
     const auto count_u =
-        static_cast<luisa::uint>(_scene->cycles_svm->image_bindings.size());
+        static_cast<luisa::uint>(_scene->shader_runtime->image_bindings.size());
     $if((image_texture_id >= 0) & (cast<luisa::uint>(image_texture_id) < count_u)) {
-      const auto b = (*_scene->cycles_svm->image_binding_buffer)->read(
+      const auto b = (*_scene->shader_runtime->image_binding_buffer)->read(
           cast<luisa::uint>(image_texture_id));
       $if((b.sampler & cycles_svm_image_ptex_flag) != 0u) {
         const auto [valid_ptex, face_id, ptex_uv] = read_ptex_coords();
@@ -529,14 +529,14 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
         } else if (direct_isotropic && _scene->direct_image_mip_descs) {
           out_col = svm_detail::sample_scene_image_2d_isotropic(
               _scene->texture_heap,
-              *_scene->cycles_svm->image_binding_buffer,
+              *_scene->shader_runtime->image_binding_buffer,
               _scene->direct_image_mip_descs,
               image_texture_id, uv,
               _has_failed_images, _has_compact_channel_images);
         } else {
           out_col = svm_detail::sample_scene_image_2d(
               _scene->texture_heap,
-              *_scene->cycles_svm->image_binding_buffer,
+              *_scene->shader_runtime->image_binding_buffer,
               image_texture_id, uv,
               _has_bicubic_images, _has_failed_images,
               _contiguous_texture_slots, _base_texture_slot,
@@ -559,7 +559,7 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
     record_lod(lod_info);
     return out;
   }
-  if (!_scene->cycles_svm->image_binding_buffer) {
+  if (!_scene->shader_runtime->image_binding_buffer) {
     dsl::unreachable(
         "image SVM node reached without a Cycles image binding table");
     return make_float4(0.0f);
@@ -567,14 +567,14 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
   if (direct_isotropic && _scene->direct_image_mip_descs) {
     return svm_detail::sample_scene_image_2d_isotropic(
         _scene->texture_heap,
-        *_scene->cycles_svm->image_binding_buffer,
+        *_scene->shader_runtime->image_binding_buffer,
         _scene->direct_image_mip_descs,
         image_texture_id, uv,
         _has_failed_images, _has_compact_channel_images);
   }
   return svm_detail::sample_scene_image_2d(
       _scene->texture_heap,
-      *_scene->cycles_svm->image_binding_buffer,
+      *_scene->shader_runtime->image_binding_buffer,
       image_texture_id, uv,
       _has_bicubic_images, _has_failed_images,
       _contiguous_texture_slots, _base_texture_slot,
@@ -584,14 +584,14 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
 Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_3d(
     svm::ShaderData &, Expr<std::int32_t> id, Expr<luisa::float3> P,
     Expr<std::int32_t>, Expr<bool>) const noexcept {
-  if (!_scene || !_scene->cycles_svm || !_scene->cycles_svm->geometry ||
-      _scene->cycles_svm->geometry->image.volume_grids.empty()) {
+  if (!_scene || !_scene->shader_runtime || !_scene->shader_runtime->geometry ||
+      _scene->shader_runtime->geometry->image.volume_grids.empty()) {
     return make_float4(0.0f);
   }
-  const auto &grid_buf = _scene->cycles_svm->geometry->volume_grid_buffer;
-  const auto &voxel_buf = _scene->cycles_svm->geometry->volume_voxel_buffer;
+  const auto &grid_buf = _scene->shader_runtime->geometry->volume_grid_buffer;
+  const auto &voxel_buf = _scene->shader_runtime->geometry->volume_voxel_buffer;
   const UInt grid_count = static_cast<std::uint32_t>(
-      _scene->cycles_svm->geometry->image.volume_grids.size());
+      _scene->shader_runtime->geometry->image.volume_grids.size());
 
   Float out_val = 0.0f;
   $if((id >= 0) & (id.cast<std::uint32_t>() < grid_count)) {
@@ -600,7 +600,7 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_3d(
         (P - g.bounds_min_pad.xyz()) * g.bounds_inv_extent_pad.xyz();
     const Bool inside = all(uvw >= 0.0f) & all(uvw <= 1.0f);
     Bool dense = inside;
-    const auto &fields = _scene->cycles_svm->geometry->image.volume_grids;
+    const auto &fields = _scene->shader_runtime->geometry->image.volume_grids;
     if (std::any_of(fields.begin(), fields.end(), [](const auto &v) { return v.dim_x == 0u; })) {
       $if(g.dim_x == 0u) {
         dense = false;

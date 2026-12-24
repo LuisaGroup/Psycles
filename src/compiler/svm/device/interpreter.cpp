@@ -18,10 +18,10 @@
     __VA_ARGS__;                                                                 \
   } while (false)
 
-namespace psycles::render::cycles_svm {
+namespace psycles::render::shaders {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 template<bool diagnose_failures>
 void eval_nodes_impl(
@@ -346,7 +346,7 @@ void eval_nodes_assume_valid(
   };
 }
 
-} // namespace psycles::render::cycles_svm
+} // namespace psycles::render::shaders
 
 #undef PSYCLES_SVM_CASE
 #undef PSYCLES_SVM_OUTLINE_NODE

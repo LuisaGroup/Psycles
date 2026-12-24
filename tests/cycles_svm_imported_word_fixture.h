@@ -18,7 +18,7 @@
 
 namespace psycles::test_support {
 using namespace psycles::compiler;
-using namespace psycles::compiler::cycles_svm;
+using namespace psycles::compiler::svm;
 
 void require(bool value, std::string_view message) {
   if (!value) {

@@ -25,7 +25,7 @@
 #include "measured_closure.h"
 #include "scattering_closure.h"
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
 namespace closure_type = ::psycles::render::shaders::closure;
@@ -1031,7 +1031,7 @@ Float3 bsdf_albedo(const KernelGlobals &kernel_globals,
   const auto common = pool.common(closure_index);
   Float3 result = common.weight;
   if ((closure_types & microfacet_type_mask) != 0u) {
-    using Usage = compiler::cycles_svm::ClosureUsage;
+    using Usage = compiler::svm::ClosureUsage;
     const auto usage = kernel_globals.closure_usage();
     const bool has_conductor = usage.has_fresnel(Usage::fresnel_conductor);
     const bool has_f82 = usage.has_fresnel(Usage::fresnel_f82_tint);
@@ -1346,4 +1346,4 @@ BsdfSpectralEvaluation bsdf_eval_spectral(
   return result;
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

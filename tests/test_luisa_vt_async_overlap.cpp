@@ -790,9 +790,9 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
                          .color_space = ImageColorSpace::data,
                          .probed = *f4_probe}};
 
-  using compiler::cycles_svm::ImageBinding;
-  using compiler::cycles_svm::ImageExtension;
-  using compiler::cycles_svm::ImageInterpolation;
+  using compiler::svm::ImageBinding;
+  using compiler::svm::ImageExtension;
+  using compiler::svm::ImageInterpolation;
   constexpr std::array exts{ImageExtension::repeat, ImageExtension::clip,
                             ImageExtension::extend, ImageExtension::mirror};
   constexpr std::array interps{ImageInterpolation::closest,
@@ -1223,9 +1223,9 @@ void test_vt_cache_async_multichunk_aux_interleave_parity(Device &device,
                          .color_space = ImageColorSpace::data,
                          .probed = *probe_b}};
 
-  using compiler::cycles_svm::ImageBinding;
-  using compiler::cycles_svm::ImageExtension;
-  using compiler::cycles_svm::ImageInterpolation;
+  using compiler::svm::ImageBinding;
+  using compiler::svm::ImageExtension;
+  using compiler::svm::ImageInterpolation;
   // 0: img A closest, 1: img A linear, 2: img B closest, 3: img B linear
   const std::vector<ImageBinding> handles{
       {.resource_id = 1u, .interpolation = ImageInterpolation::closest, .extension = ImageExtension::repeat},

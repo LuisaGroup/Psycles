@@ -89,7 +89,7 @@ class BackgroundEventStageImpl final
                     (!mis_competition_skipped);
                 Bool linked_delta = false;
                 if (config.next_event_estimation && scene->has_shadow_links &&
-                    (scene->cycles_background_shader_flags & cycles_svm::shader_use_mis) != 0u) {
+                    (scene->cycles_background_shader_flags & shaders::shader_use_mis) != 0u) {
                     linked_delta = (path_depth > 0u) &
                         ((path_flags & integrators::transport::state::flag_singular) != 0u) &
                         uses_linked_shadows(*scene, scene->cycles_background_object_index);

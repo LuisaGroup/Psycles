@@ -8,7 +8,7 @@
 
 namespace psycles::test_support {
 
-namespace nee_abi = compiler::cycles_svm;
+namespace nee_abi = compiler::svm;
 inline constexpr std::uint32_t nee_shader_smooth_normal = 1u << 31u;
 enum class NeeSetupKind : std::uint32_t {
   triangle,

@@ -11,7 +11,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
 namespace closure_type = ::psycles::render::shaders::closure;
@@ -211,4 +211,4 @@ BsdfSample bsdf_ashikhmin_shirley_sample(
   return result;
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

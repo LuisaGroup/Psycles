@@ -266,11 +266,11 @@ inline void restir_compile_reuse_kernels(
           bidir::BidirSurfaceContext surf_ctx{scene, params, proj};
           bidir::bidir_with_surface_svm_at(
               scene, surf_ctx, params, y_p, ip_bv.x, ip_bv.y, bary, wi_bu.xyz(),
-              [&](cycles_svm::ShaderData &sd,
-                  const cycles_svm::ClosurePool &pool,
-                  const cycles_svm::TransformState &,
-                  const cycles_svm::TriangleVertices &,
-                  const cycles_svm::TriangleNormals &,
+              [&](shaders::ShaderData &sd,
+                  const shaders::ClosurePool &pool,
+                  const shaders::TransformState &,
+                  const shaders::TriangleVertices &,
+                  const shaders::TriangleNormals &,
                   Bool) noexcept {
                 UInt k2 = 0u;
                 $while(k2 < off.k_count) {
@@ -583,11 +583,11 @@ inline void restir_compile_reuse_kernels(
             bidir::BidirSurfaceContext surf_ctx{scene, params, proj};
             bidir::bidir_with_surface_svm_at(
                 scene, surf_ctx, params, y_p, ip_bv.x, ip_bv.y, bary, wi_bu.xyz(),
-                [&](cycles_svm::ShaderData &sd,
-                    const cycles_svm::ClosurePool &pool,
-                    const cycles_svm::TransformState &,
-                    const cycles_svm::TriangleVertices &,
-                    const cycles_svm::TriangleNormals &,
+                [&](shaders::ShaderData &sd,
+                    const shaders::ClosurePool &pool,
+                    const shaders::TransformState &,
+                    const shaders::TriangleVertices &,
+                    const shaders::TriangleNormals &,
                     Bool) noexcept {
                   emit_nonlamb_pair(
                       y_p, ng_d_dst.xyz(), y_beta, ip_bv.x, ip_bv.y,

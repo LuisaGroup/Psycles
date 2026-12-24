@@ -62,7 +62,7 @@ inline constexpr auto light_emission_cases = [] {
 }();
 
 inline auto make_light_emission_image() {
-  namespace abi = compiler::cycles_svm;
+  namespace abi = compiler::svm;
   std::vector<std::uint32_t> words(4u * light_emission_cases.size());
   const auto append = [&words](const auto &payload) {
     static_assert(sizeof(payload) % sizeof(std::uint32_t) == 0u);

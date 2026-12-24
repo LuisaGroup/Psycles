@@ -768,7 +768,7 @@ void run_scene_build(
     scene->device =
         Device{device.impl_shared()};
 
-    namespace abi = psycles::compiler::cycles_svm;
+    namespace abi = psycles::compiler::svm;
     constexpr unsigned spatial_surface_tag = 0u, homogeneous_surface_tag = 1u;
     constexpr unsigned spatial_light_path_surface_tag = 2u;
     constexpr unsigned homogeneous_parameter_block = 0u, spatial_light_path_parameter_block = 0u;
@@ -934,10 +934,10 @@ void run_scene_build(
                     1.0f, 0.0f, 0.0f);
             Var<RenderKernelParameters> parameters;
             parameters.camera_transform = parameters.camera_inverse_transform = make_float4x4(1.0f);
-            const psycles::render::cycles_svm::PathState camera_state{
-                psycles::render::cycles_svm::path_ray_visibility_camera, 0u};
-            const psycles::render::cycles_svm::PathState indirect_state{
-                psycles::render::cycles_svm::path_ray_visibility_diffuse, 0u, 1u, 0u, 1u};
+            const psycles::render::shaders::PathState camera_state{
+                psycles::render::shaders::path_ray_visibility_camera, 0u};
+            const psycles::render::shaders::PathState indirect_state{
+                psycles::render::shaders::path_ray_visibility_diffuse, 0u, 1u, 0u, 1u};
             const PathCyclesSvmVolumeShader camera_shader{
                 scene, parameters, world_origin, world_direction, 0.0f, 0.5f,
                 91u, camera_state, 0u, false};
@@ -1184,8 +1184,8 @@ void run_scene_build(
                     1.0f, 0.0f, 0.0f);
             Var<RenderKernelParameters> parameters;
             parameters.camera_transform = parameters.camera_inverse_transform = make_float4x4(1.0f);
-            const psycles::render::cycles_svm::PathState state{
-                psycles::render::cycles_svm::path_ray_visibility_camera, 0u};
+            const psycles::render::shaders::PathState state{
+                psycles::render::shaders::path_ray_visibility_camera, 0u};
             const PathCyclesSvmVolumeShader shader{
                 scene, parameters, ray_origin, ray_direction, 0.0f, 0.5f,
                 91u, state, 0u, false};
@@ -1491,7 +1491,7 @@ void run_scene_build(
     std::string_view backend,
     std::string_view device_name,
     const psycles_bench::BenchOptions &bench_opt) {
-    namespace abi = psycles::compiler::cycles_svm;
+    namespace abi = psycles::compiler::svm;
     constexpr MaterialId spatial_material{61u};
     constexpr GeometryId geometry_id{71u};
     constexpr unsigned spatial_surface_tag = 0u;

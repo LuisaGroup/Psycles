@@ -2,11 +2,11 @@
 
 #include "../graph/graph.h"
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 [[nodiscard]] bool set_blender_value_origin(
     GraphNode &node, scene::BlenderNodeCompatMeta::Origin origin) noexcept;
 void inline_blender_socket_value(const ConstantFolder &folder);
 void finish_blender_socket_values(CyclesGraph &graph) noexcept;
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

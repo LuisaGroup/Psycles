@@ -39,7 +39,7 @@ struct UdimImageLayout {
 
     [[nodiscard]] bool expand(
         const std::map<scene::ImageId, scene::ImageDesc> &images,
-        std::vector<compiler::cycles_svm::ImageBinding> &bindings,
+        std::vector<compiler::svm::ImageBinding> &bindings,
         std::uint64_t &next_id, std::string &diagnostic) {
         if (std::none_of(images.begin(), images.end(),
                          [](const auto &p) {
@@ -128,7 +128,7 @@ struct UdimImageLayout {
                                               static_cast<std::uint32_t>(ids.size()) | flags);
                 // An integer seam belongs to the next tile. Within a tile the
                 // filter footprint must not wrap around to its opposite edge.
-                bindings[i].extension = compiler::cycles_svm::ImageExtension::extend;
+                bindings[i].extension = compiler::svm::ImageExtension::extend;
                 for (const auto &[number, physical_id] : ids) {
                     auto index = i;
                     if (physical_id != id) {

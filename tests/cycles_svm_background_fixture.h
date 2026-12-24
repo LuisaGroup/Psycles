@@ -32,13 +32,13 @@ inline constexpr unsigned background_width = 32u;
 inline constexpr unsigned background_height = 16u;
 inline constexpr unsigned background_shader = 1u << 30u;
 inline constexpr unsigned background_shader_flags =
-    compiler::cycles_svm::SD_HAS_EMISSION | compiler::cycles_svm::SD_USE_BUMP_MAP_CORRECTION;
+    compiler::svm::SD_HAS_EMISSION | compiler::svm::SD_USE_BUMP_MAP_CORRECTION;
 
 // A shared typed input stream, not expected output or a reference evaluator.
 // Geometry Position drives color; Light Path Ray Depth drives strength.
 // Both implementations execute exactly these bytes in their own PC loop.
 inline std::vector<unsigned> background_words(bool window = false) {
-  namespace abi = compiler::cycles_svm;
+  namespace abi = compiler::svm;
   std::vector<unsigned> words{abi::NODE_SHADER_JUMP, 4u, 0u, 0u};
   const auto append = [&](const auto &payload) {
     const auto offset = words.size();

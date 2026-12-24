@@ -45,10 +45,10 @@ namespace {
 
 } // namespace
 
-namespace svm = cycles_svm;
-namespace native = cycles_svm::detail;
+namespace svm = shaders;
+namespace native = shaders::detail;
 namespace closure = shaders::closure;
-namespace abi = compiler::cycles_svm;
+namespace abi = compiler::svm;
 namespace path = integrators::transport::state;
 
 namespace {
@@ -128,7 +128,7 @@ void update_caustic_path_flags(PathSampleContext &sample,
     const auto obj_flags =
         surface.cycles_object_flags
             ? *surface.cycles_object_flags
-            : config.scene->cycles_svm->objects->object_flag_buffer->read(
+            : config.scene->shader_runtime->objects->object_flag_buffer->read(
                   surface.cycles_object_index);
     const auto on_receiver =
         (obj_flags &
@@ -252,7 +252,7 @@ PreparedCyclesSvmSurfaceScatter sample_cycles_svm_surface_continuation(
   auto &sd = population.shader_data;
   const auto &kg = population.kernel_globals;
   const auto &pool = *sd.closure;
-  const auto features = config.scene->cycles_svm->kernel_features;
+  const auto features = config.scene->shader_runtime->kernel_features;
   const bool bssrdf_enabled =
       may_have_bssrdf && ((features & svm::kernel_feature_subsurface) != 0u);
   const bool spectral = sample.is_spectral();
@@ -406,7 +406,7 @@ SurfaceScatterStage::Result commit_cycles_svm_surface_continuation(
   auto &sample = context.bounce.sample;
   const auto &config = sample.invocation.config;
   const auto &parameters = sample.invocation.parameters;
-  const auto features = config.scene->cycles_svm->kernel_features;
+  const auto features = config.scene->shader_runtime->kernel_features;
   const bool bssrdf_enabled =
       may_have_bssrdf && ((features & svm::kernel_feature_subsurface) != 0u);
   const path::Limits limits{
@@ -545,7 +545,7 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
   auto &sd = population.shader_data;
   const auto &kg = population.kernel_globals;
   const auto &pool = *sd.closure;
-  const auto features = config.scene->cycles_svm->kernel_features;
+  const auto features = config.scene->shader_runtime->kernel_features;
   const auto has_portal = (features & svm::kernel_feature_node_portal) != 0u;
   auto bssrdf_sample = SurfaceSample::zero(
       config.spectrum.get(),

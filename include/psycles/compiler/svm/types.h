@@ -10,7 +10,7 @@
 // Only the platform utility spellings below are projected into ordinary C++
 // standard-layout types; all SVM enum values and encodings remain unchanged.
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 using uint = std::uint32_t;
 using uint8_t = std::uint8_t;
@@ -981,4 +981,4 @@ static_assert(NBUILTIN_CLOSURES < 256, "Too many Closure types (need to change S
 #define CLOSURE_WEIGHT_CUTOFF 1e-5f
 #define THINFILM_THICKNESS_CUTOFF 0.1f
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

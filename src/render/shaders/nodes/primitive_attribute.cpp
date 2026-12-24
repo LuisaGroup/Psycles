@@ -19,7 +19,7 @@
 #include <luisa/dsl/struct.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 struct SurfaceAttrDual1 {
   float val;
@@ -45,21 +45,21 @@ struct SurfaceAttrDual4 {
   luisa::float4 dy;
 };
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail
 
-LUISA_STRUCT(psycles::render::cycles_svm::detail::SurfaceAttrDual1,
+LUISA_STRUCT(psycles::render::shaders::detail::SurfaceAttrDual1,
              val, dx, dy){};
-LUISA_STRUCT(psycles::render::cycles_svm::detail::SurfaceAttrDual2,
+LUISA_STRUCT(psycles::render::shaders::detail::SurfaceAttrDual2,
              val, dx, dy){};
-LUISA_STRUCT(psycles::render::cycles_svm::detail::SurfaceAttrDual3,
+LUISA_STRUCT(psycles::render::shaders::detail::SurfaceAttrDual3,
              val, dx, dy){};
-LUISA_STRUCT(psycles::render::cycles_svm::detail::SurfaceAttrDual4,
+LUISA_STRUCT(psycles::render::shaders::detail::SurfaceAttrDual4,
              val, dx, dy){};
 
-namespace psycles::render::cycles_svm {
+namespace psycles::render::shaders {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 Float3 decode_packed_normal(Var<packed_normal> packed) noexcept {
   static auto callable = []() noexcept {
@@ -181,7 +181,7 @@ template <typename T> [[nodiscard]] Var<T> zero_value() noexcept {
 }
 
 [[nodiscard]] Float3
-packed_float3_value(Var<compiler::cycles_svm::packed_float3> value) noexcept {
+packed_float3_value(Var<compiler::svm::packed_float3> value) noexcept {
   return make_float3(value.x, value.y, value.z);
 }
 
@@ -203,9 +203,9 @@ packed_float3_value(Var<compiler::cycles_svm::packed_float3> value) noexcept {
 }
 
 [[nodiscard]] Float4 decode_byte_rgba_linear_rec709(
-    Var<compiler::cycles_svm::uchar4> packed) noexcept {
+    Var<compiler::svm::uchar4> packed) noexcept {
   static auto callable = []() noexcept {
-    Callable result{[](Var<compiler::cycles_svm::uchar4> p) noexcept {
+    Callable result{[](Var<compiler::svm::uchar4> p) noexcept {
       const Float4 encoded =
           make_float4(p.x.cast<float>(), p.y.cast<float>(),
                       p.z.cast<float>(), p.w.cast<float>()) *
@@ -556,7 +556,7 @@ template <typename T> struct KernelGlobalsFetchers {
         const Float4 linear_rec709 =
             decode_byte_rgba_linear_rec709(kernel_globals.attribute_uchar4(offset));
         return make_float4(
-            ::psycles::render::cycles_svm::detail::rec709_to_rgb(
+            ::psycles::render::shaders::detail::rec709_to_rgb(
                 kernel_globals, linear_rec709.xyz()),
             linear_rec709.w);
       };
@@ -606,21 +606,21 @@ template <> struct DataBufTuple<luisa::float4, 0> {
   static constexpr bool needs_rec709 = false;
 };
 template <> struct DataBufTuple<luisa::float4, 1> {
-  using type = std::tuple<Buffer<compiler::cycles_svm::uchar4>>;
+  using type = std::tuple<Buffer<compiler::svm::uchar4>>;
   static constexpr bool needs_rec709 = false;
 };
 template <> struct DataBufTuple<luisa::float4, 2> {
-  using type = std::tuple<Buffer<compiler::cycles_svm::uchar4>>;
+  using type = std::tuple<Buffer<compiler::svm::uchar4>>;
   static constexpr bool needs_rec709 = true;
 };
 template <> struct DataBufTuple<luisa::float4, 3> {
   using type =
-      std::tuple<Buffer<packed_float4>, Buffer<compiler::cycles_svm::uchar4>>;
+      std::tuple<Buffer<packed_float4>, Buffer<compiler::svm::uchar4>>;
   static constexpr bool needs_rec709 = false;
 };
 template <> struct DataBufTuple<luisa::float4, 4> {
   using type =
-      std::tuple<Buffer<packed_float4>, Buffer<compiler::cycles_svm::uchar4>>;
+      std::tuple<Buffer<packed_float4>, Buffer<compiler::svm::uchar4>>;
   static constexpr bool needs_rec709 = true;
 };
 
@@ -851,12 +851,12 @@ struct TypedSurfaceAttrCallable final
               Expr<Buffer<packed_float4>>{*bufs.attribute_float4_buffer});
         } else if constexpr (DataMode == 1 || DataMode == 2) {
           return std::make_tuple(
-              Expr<Buffer<compiler::cycles_svm::uchar4>>{
+              Expr<Buffer<compiler::svm::uchar4>>{
                   *bufs.attribute_uchar4_buffer});
         } else {
           return std::make_tuple(
               Expr<Buffer<packed_float4>>{*bufs.attribute_float4_buffer},
-              Expr<Buffer<compiler::cycles_svm::uchar4>>{
+              Expr<Buffer<compiler::svm::uchar4>>{
                   *bufs.attribute_uchar4_buffer});
         }
       }
@@ -1441,4 +1441,4 @@ Dual4 primitive_surface_attribute_float4_derivative(
   return {.val = value.val, .dx = value.dx, .dy = value.dy};
 }
 
-} // namespace psycles::render::cycles_svm
+} // namespace psycles::render::shaders

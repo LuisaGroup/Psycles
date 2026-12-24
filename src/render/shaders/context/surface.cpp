@@ -26,10 +26,10 @@ namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
-namespace svm = ::psycles::render::cycles_svm;
-namespace svm_detail = ::psycles::render::cycles_svm::detail;
+namespace svm = ::psycles::render::shaders;
+namespace svm_detail = ::psycles::render::shaders::detail;
 namespace closure = ::psycles::render::shaders::closure;
-namespace abi = ::psycles::compiler::cycles_svm;
+namespace abi = ::psycles::compiler::svm;
 
 [[nodiscard]] UInt runtime_flags(Expr<std::uint32_t> flags) noexcept {
   UInt result = 0u;
@@ -315,7 +315,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
           (svm_detail::ClosureTypeMask{1u} <<
            closure::type_bssrdf_random_walk_skin);
       const auto has_subsurface =
-          ((_scene->cycles_svm->kernel_features &
+          ((_scene->shader_runtime->kernel_features &
             svm::kernel_feature_subsurface) != 0u) &&
           ((_closure_types & bssrdf_mask) != 0ull);
       const auto selected =
@@ -483,8 +483,8 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
                 std::clamp<std::size_t>(
                     bucket.max_surface_closures != 0u
                         ? bucket.max_surface_closures
-                        : (_scene->cycles_svm
-                               ? _scene->cycles_svm->compilation
+                        : (_scene->shader_runtime
+                               ? _scene->shader_runtime->compilation
                                      .max_surface_closures
                                : _scene->volume_metadata
                                      .closure_allocation_budget),
@@ -511,9 +511,9 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
           }()},
           _closure_types{
               svm_detail::closure_types_for_kernel_features(
-                  _scene->cycles_svm->kernel_features) &
+                  _scene->shader_runtime->kernel_features) &
               (_kernel_globals.closure_usage().surface_closure_mask |
-               (((_scene->cycles_svm->kernel_features &
+               (((_scene->shader_runtime->kernel_features &
                   svm::kernel_feature_subsurface) != 0u)
                     ? abi::ClosureUsage::bit(closure::type_diffuse)
                     : 0ull))},
@@ -528,7 +528,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
         flags = *context.cycles_shader_flags;
       } else {
         const Expr<Buffer<abi::KernelShader>> shaders{
-            *_scene->cycles_svm->kernel_shader_buffer};
+            *_scene->shader_runtime->kernel_shader_buffer};
         const auto shader = shaders->read(
             context.cycles_surface_shader & svm::shader_mask);
         flags = shader.flags.cast<std::uint32_t>() |
@@ -538,7 +538,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
       const UInt object_flags =
           context.cycles_object_flags
               ? UInt{*context.cycles_object_flags}
-              : _scene->cycles_svm->objects->object_flag_buffer->read(
+              : _scene->shader_runtime->objects->object_flag_buffer->read(
                     context.cycles_object_index);
       const auto lcg_state = platform::lookup3::hash(
           context.rng_hash ^ 0xb4bc3953u,
@@ -601,12 +601,12 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
           context.parameters.camera_inverse_transform,
           [scene_ref, obj_idx, unpack_tfm]() noexcept {
             return unpack_tfm(
-                scene_ref->cycles_svm->objects->read_object(obj_idx)
+                scene_ref->shader_runtime->objects->read_object(obj_idx)
                     .tfm);
           },
           [scene_ref, obj_idx, unpack_tfm]() noexcept {
             return unpack_tfm(
-                scene_ref->cycles_svm->objects->read_object(obj_idx)
+                scene_ref->shader_runtime->objects->read_object(obj_idx)
                     .itfm);
           }};
       if (part_hit != nullptr) {
@@ -621,7 +621,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
             [scene_ref, obj_idx, unpack_tfm, is_part, part_o2w]() noexcept {
               return partition_select_float4x4(
                   unpack_tfm(
-                      scene_ref->cycles_svm->objects->read_object(obj_idx)
+                      scene_ref->shader_runtime->objects->read_object(obj_idx)
                           .tfm),
                   part_o2w, is_part);
             },
@@ -629,15 +629,15 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
              part_w2o = part_inv.w2o]() noexcept {
               return partition_select_float4x4(
                   unpack_tfm(
-                      scene_ref->cycles_svm->objects->read_object(obj_idx)
+                      scene_ref->shader_runtime->objects->read_object(obj_idx)
                           .itfm),
                   part_w2o, is_part);
             }};
       }
       if (part_hit == nullptr &&
-          scene_ref && scene_ref->cycles_svm && scene_ref->cycles_svm->objects) {
+          scene_ref && scene_ref->shader_runtime && scene_ref->shader_runtime->objects) {
         transform_state.lazy_object_buffer =
-            scene_ref->cycles_svm->objects->contiguous_objects();
+            scene_ref->shader_runtime->objects->contiguous_objects();
       }
       const svm::PathState path_state{
           integrators::transport::state::from_contract_shader_visibility(
@@ -648,10 +648,10 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
           context.point.diffuse_depth,
           context.point.glossy_depth,
           context.point.transmission_depth,
-          (_scene->cycles_svm->kernel_features & svm::kernel_feature_node_portal)
+          (_scene->shader_runtime->kernel_features & svm::kernel_feature_node_portal)
               ? UInt{context.portal_depth} : UInt{0u}};
       const Expr<Buffer<luisa::uint>> words{
-          *_scene->cycles_svm->word_buffer};
+          *_scene->shader_runtime->word_buffer};
       const auto evaluate_material = [&] {
         const auto usage =
             bucket.entry_usage.has_value()
@@ -677,10 +677,10 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
                 *_scene,
                 svm::SvmTranslationRequest{
                     .kernel_globals = _kernel_globals,
-                    .table = _scene->cycles_svm->compilation.table,
+                    .table = _scene->shader_runtime->compilation.table,
                     .words = words,
                     .shader_type = abi::SHADER_TYPE_SURFACE,
-                    .kernel_features = _scene->cycles_svm->kernel_features,
+                    .kernel_features = _scene->shader_runtime->kernel_features,
                     .node_feature_mask = svm::kernel_feature_node_mask_surface,
                     .node_types_used = usage.node_types_used,
                     .transform_state = transform_state,
@@ -727,7 +727,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
       // Cycles integrate_surface: SSS exits without bump never evaluate the
       // material. Bumped exits evaluate it once for the BSSRDF normal, then
       // replace the retained closures before any ordinary BSDF consumer.
-      if ((_scene->cycles_svm->kernel_features &
+      if ((_scene->shader_runtime->kernel_features &
            svm::kernel_feature_subsurface) != 0u) {
         const auto subsurface_exit =
             (path_state.flag & integrators::transport::state::flag_subsurface) != 0u;

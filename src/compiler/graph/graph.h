@@ -19,7 +19,7 @@
 #include <string_view>
 #include <vector>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 class SVMCompiler;
 class ConstantFolder;
@@ -298,4 +298,4 @@ private:
 [[nodiscard]] std::optional<GraphSocketType>
 graph_socket_type(scene::SocketType type) noexcept;
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

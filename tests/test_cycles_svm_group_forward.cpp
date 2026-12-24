@@ -3,7 +3,7 @@
 #include <psycles/compiler/svm/node_types.h>
 
 namespace {
-using namespace psycles::compiler::cycles_svm;
+using namespace psycles::compiler::svm;
 using psycles::test_support::require;
 
 // Only the two explicit RGB float payloads in a constant diffuse image admit

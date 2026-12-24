@@ -93,11 +93,11 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
 
   bidir_with_ray_hit_svm(
       scene, surf_ctx, params, ray, inst_id, prim_id, bary, hit_t,
-      [&](cycles_svm::ShaderData &sd,
-          const cycles_svm::ClosurePool &pool,
-          const cycles_svm::TransformState &transforms,
-          const cycles_svm::TriangleVertices &verts,
-          const cycles_svm::TriangleNormals &norms,
+      [&](shaders::ShaderData &sd,
+          const shaders::ClosurePool &pool,
+          const shaders::TransformState &transforms,
+          const shaders::TriangleVertices &verts,
+          const shaders::TriangleNormals &norms,
           Bool backfacing) noexcept {
         const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
         v.ng = dg.ng;
@@ -347,11 +347,11 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
 
       bidir_with_surface_svm_at(
           scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_next,
-          [&](cycles_svm::ShaderData &sd,
-              const cycles_svm::ClosurePool &pool,
-              const cycles_svm::TransformState &,
-              const cycles_svm::TriangleVertices &,
-              const cycles_svm::TriangleNormals &,
+          [&](shaders::ShaderData &sd,
+              const shaders::ClosurePool &pool,
+              const shaders::TransformState &,
+              const shaders::TriangleVertices &,
+              const shaders::TriangleNormals &,
               Bool) noexcept {
             $if(veach_is_delta(vi)) {
               const auto sp = bidir_bsdf_eval_specular_existing(
@@ -403,11 +403,11 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
 
       bidir_with_surface_svm_at(
           scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_next,
-          [&](cycles_svm::ShaderData &sd,
-              const cycles_svm::ClosurePool &pool,
-              const cycles_svm::TransformState &,
-              const cycles_svm::TriangleVertices &,
-              const cycles_svm::TriangleNormals &,
+          [&](shaders::ShaderData &sd,
+              const shaders::ClosurePool &pool,
+              const shaders::TransformState &,
+              const shaders::TriangleVertices &,
+              const shaders::TriangleNormals &,
               Bool) noexcept {
             $if(veach_is_delta(vi)) {
               const auto sp = bidir_bsdf_eval_specular_existing(

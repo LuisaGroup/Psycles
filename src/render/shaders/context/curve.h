@@ -11,10 +11,10 @@ namespace psycles::render::detail {
 // the former eager SurfacePoint attribute projection.
 void cycles_svm_curve_shader_setup(
     const std::shared_ptr<LuisaSceneData> &scene,
-    const cycles_svm::KernelGlobals &kernel_globals,
-    const cycles_svm::TransformState &transforms,
+    const shaders::KernelGlobals &kernel_globals,
+    const shaders::TransformState &transforms,
     const Var<InstanceGpu> &instance, Expr<unsigned> segment_id,
     const Var<luisa::compute::Ray> &ray,
-    cycles_svm::ShaderData &shader_data) noexcept;
+    shaders::ShaderData &shader_data) noexcept;
 
 } // namespace psycles::render::detail

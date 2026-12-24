@@ -16,7 +16,7 @@ using namespace psycles::scene;
 using namespace psycles::compiler;
 using namespace psycles::render;
 using namespace psycles::render::detail;
-namespace abi = psycles::compiler::cycles_svm;
+namespace abi = psycles::compiler::svm;
 
 void require(bool condition, std::string_view message) {
   if (!condition) { throw std::runtime_error{std::string{message}}; }
@@ -99,9 +99,9 @@ int main(int argc, char **argv) {
     const auto *compiled = dynamic_cast<const LuisaCompiledScene *>(result.scene.get());
     require(compiled != nullptr, "missing native compiled scene");
     const auto &scene = *compiled->data();
-    require(scene.cycles_svm && scene.cycles_svm->geometry && scene.cycles_svm->objects,
+    require(scene.shader_runtime && scene.shader_runtime->geometry && scene.shader_runtime->objects,
             "native scene image was not finalized");
-    require(scene.cycles_svm->compilation.table.node_types_used[abi::NODE_INFO_OB_INDEX],
+    require(scene.shader_runtime->compilation.table.node_types_used[abi::NODE_INFO_OB_INDEX],
             "native Object Index opcode was omitted");
     const auto consumers = make_surface_callables(compiled->data());
     require(consumers.population != nullptr,

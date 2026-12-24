@@ -71,11 +71,11 @@ inline Float3 veach_perturb_direction(
         const Float3 w_out = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i - 1)));
         bidir_with_surface_svm_at(
             scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_in,
-            [&](cycles_svm::ShaderData &sd,
-                const cycles_svm::ClosurePool &pool,
-                const cycles_svm::TransformState &,
-                const cycles_svm::TriangleVertices &,
-                const cycles_svm::TriangleNormals &,
+            [&](shaders::ShaderData &sd,
+                const shaders::ClosurePool &pool,
+                const shaders::TransformState &,
+                const shaders::TriangleVertices &,
+                const shaders::TriangleNormals &,
                 Bool) noexcept {
               const auto sp = bidir_bsdf_eval_specular_existing(
                   surf_ctx, sd, pool, w_out, physical_radiance);
@@ -108,11 +108,11 @@ inline Float3 veach_perturb_direction(
             Float3 f_a_cos = make_float3(0.0f);
             bidir_with_surface_svm_at(
                 scene, surf_ctx, params, va.p, va.inst_id, va.prim_id, va.bary, w_to_cam,
-                [&](cycles_svm::ShaderData &sd,
-                    const cycles_svm::ClosurePool &pool,
-                    const cycles_svm::TransformState &,
-                    const cycles_svm::TriangleVertices &,
-                    const cycles_svm::TriangleNormals &,
+                [&](shaders::ShaderData &sd,
+                    const shaders::ClosurePool &pool,
+                    const shaders::TransformState &,
+                    const shaders::TriangleVertices &,
+                    const shaders::TriangleNormals &,
                     Bool) noexcept {
                   // physical_radiance already includes |dot(w_to_prev, ns_a)|!
                   f_a_cos = bidir_bsdf_eval(
@@ -151,11 +151,11 @@ inline Float3 veach_perturb_direction(
                 const Float wo_ng = max(abs(dot(w_pp, vp.ng)), 1.0e-8f);
                 bidir_with_surface_svm_at(
                     scene, surf_ctx, params, vp.p, vp.inst_id, vp.prim_id, vp.bary, w_pp,
-                    [&](cycles_svm::ShaderData &sd,
-                        const cycles_svm::ClosurePool &pool,
-                        const cycles_svm::TransformState &,
-                        const cycles_svm::TriangleVertices &,
-                        const cycles_svm::TriangleNormals &,
+                    [&](shaders::ShaderData &sd,
+                        const shaders::ClosurePool &pool,
+                        const shaders::TransformState &,
+                        const shaders::TriangleVertices &,
+                        const shaders::TriangleNormals &,
                         Bool) noexcept {
                       // adjoint_importance already includes |dot(-w_to_prev, ng_p)|!
                       const auto ev = bidir_bsdf_eval(
@@ -219,11 +219,11 @@ inline Float3 veach_perturb_direction(
       const Float wo_ng = max(abs(dot(w_prev, va.ng)), 1.0e-8f);
       bidir_with_surface_svm_at(
           scene, surf_ctx, params, va.p, va.inst_id, va.prim_id, va.bary, w_prev,
-          [&](cycles_svm::ShaderData &sd,
-              const cycles_svm::ClosurePool &pool,
-              const cycles_svm::TransformState &,
-              const cycles_svm::TriangleVertices &,
-              const cycles_svm::TriangleNormals &,
+          [&](shaders::ShaderData &sd,
+              const shaders::ClosurePool &pool,
+              const shaders::TransformState &,
+              const shaders::TriangleVertices &,
+              const shaders::TriangleNormals &,
               Bool) noexcept {
             // adjoint_importance already includes |dot(w_a, ng_a)|!
             const auto ev = bidir_bsdf_eval(
@@ -240,11 +240,11 @@ inline Float3 veach_perturb_direction(
         const Float3 w_out = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i + 1)));
         bidir_with_surface_svm_at(
             scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_in,
-            [&](cycles_svm::ShaderData &sd,
-                const cycles_svm::ClosurePool &pool,
-                const cycles_svm::TransformState &,
-                const cycles_svm::TriangleVertices &,
-                const cycles_svm::TriangleNormals &,
+            [&](shaders::ShaderData &sd,
+                const shaders::ClosurePool &pool,
+                const shaders::TransformState &,
+                const shaders::TriangleVertices &,
+                const shaders::TriangleNormals &,
                 Bool) noexcept {
               const auto sp = bidir_bsdf_eval_specular_existing(
                   surf_ctx, sd, pool, w_out, adjoint_importance);
@@ -269,11 +269,11 @@ inline Float3 veach_perturb_direction(
         Float3 fr_cos = make_float3(0.0f);
         bidir_with_surface_svm_at(
             scene, surf_ctx, params, vr.p, vr.inst_id, vr.prim_id, vr.bary, w_in_r,
-            [&](cycles_svm::ShaderData &sd,
-                const cycles_svm::ClosurePool &pool,
-                const cycles_svm::TransformState &,
-                const cycles_svm::TriangleVertices &,
-                const cycles_svm::TriangleNormals &,
+            [&](shaders::ShaderData &sd,
+                const shaders::ClosurePool &pool,
+                const shaders::TransformState &,
+                const shaders::TriangleVertices &,
+                const shaders::TriangleNormals &,
                 Bool) noexcept {
               fr_cos = bidir_bsdf_eval(
                   surf_ctx, sd, pool, w_to_cam, adjoint_importance).f_cos;
@@ -387,11 +387,11 @@ inline void veach_retrace_camera_chain(
           Float3 next_d = make_float3(0.0f);
           bidir_with_surface_svm_at(
               scene, surf_ctx, params, vh.p, vh.inst_id, vh.prim_id, vh.bary, -ray_d,
-              [&](cycles_svm::ShaderData &sd,
-                  const cycles_svm::ClosurePool &pool,
-                  const cycles_svm::TransformState &,
-                  const cycles_svm::TriangleVertices &,
-                  const cycles_svm::TriangleNormals &,
+              [&](shaders::ShaderData &sd,
+                  const shaders::ClosurePool &pool,
+                  const shaders::TransformState &,
+                  const shaders::TriangleVertices &,
+                  const shaders::TriangleNormals &,
                   Bool) noexcept {
                 const auto bs = bidir_bsdf_sample_specular_branch(
                     surf_ctx, sd, pool, want_tr, physical_radiance);
@@ -562,11 +562,11 @@ inline Float veach_mutate_caustic(
       Float3 next_d = make_float3(0.0f);
       bidir_with_surface_svm_at(
           scene, surf_ctx, params, vh.p, vh.inst_id, vh.prim_id, vh.bary, -ray_d,
-          [&](cycles_svm::ShaderData &sd,
-              const cycles_svm::ClosurePool &pool,
-              const cycles_svm::TransformState &,
-              const cycles_svm::TriangleVertices &,
-              const cycles_svm::TriangleNormals &,
+          [&](shaders::ShaderData &sd,
+              const shaders::ClosurePool &pool,
+              const shaders::TransformState &,
+              const shaders::TriangleVertices &,
+              const shaders::TriangleNormals &,
               Bool) noexcept {
                 const auto bs = bidir_bsdf_sample_specular_branch(
                     surf_ctx, sd, pool, want_tr, adjoint_importance);
@@ -669,11 +669,11 @@ inline Float veach_mutate_caustic(
         const Float3 w_out = veach_dir_between(vi, verts.read(base + cast<luisa::uint>(i - 1)));
         bidir_with_surface_svm_at(
             scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_in,
-            [&](cycles_svm::ShaderData &sd,
-                const cycles_svm::ClosurePool &pool,
-                const cycles_svm::TransformState &,
-                const cycles_svm::TriangleVertices &,
-                const cycles_svm::TriangleNormals &,
+            [&](shaders::ShaderData &sd,
+                const shaders::ClosurePool &pool,
+                const shaders::TransformState &,
+                const shaders::TriangleVertices &,
+                const shaders::TriangleNormals &,
                 Bool) noexcept {
               $if(veach_is_delta(vi)) {
                 const auto sp = bidir_bsdf_eval_specular_existing(
@@ -721,11 +721,11 @@ inline Float veach_mutate_caustic(
             Float3 f_b_cos = make_float3(0.0f);
             bidir_with_surface_svm_at(
                 scene, surf_ctx, params, vb.p, vb.inst_id, vb.prim_id, vb.bary, w_to_cam,
-                [&](cycles_svm::ShaderData &sd,
-                    const cycles_svm::ClosurePool &pool,
-                    const cycles_svm::TransformState &,
-                    const cycles_svm::TriangleVertices &,
-                    const cycles_svm::TriangleNormals &,
+                [&](shaders::ShaderData &sd,
+                    const shaders::ClosurePool &pool,
+                    const shaders::TransformState &,
+                    const shaders::TriangleVertices &,
+                    const shaders::TriangleNormals &,
                     Bool) noexcept {
                   f_b_cos = bidir_bsdf_eval(
                       surf_ctx, sd, pool, w_to_prev, physical_radiance).f_cos;
@@ -761,11 +761,11 @@ inline Float veach_mutate_caustic(
                 const Float wo_ng = max(abs(dot(w_pp, vp.ng)), 1.0e-8f);
                 bidir_with_surface_svm_at(
                     scene, surf_ctx, params, vp.p, vp.inst_id, vp.prim_id, vp.bary, w_pp,
-                    [&](cycles_svm::ShaderData &sd,
-                        const cycles_svm::ClosurePool &pool,
-                        const cycles_svm::TransformState &,
-                        const cycles_svm::TriangleVertices &,
-                        const cycles_svm::TriangleNormals &,
+                    [&](shaders::ShaderData &sd,
+                        const shaders::ClosurePool &pool,
+                        const shaders::TransformState &,
+                        const shaders::TriangleVertices &,
+                        const shaders::TriangleNormals &,
                         Bool) noexcept {
                       const auto ev = bidir_bsdf_eval(
                           surf_ctx, sd, pool, -w_to_prev, adjoint_importance);
@@ -891,11 +891,11 @@ inline Float veach_mutate_multichain(
               Float3 next_d = make_float3(0.0f);
               bidir_with_surface_svm_at(
                   scene, surf_ctx, params, vh.p, vh.inst_id, vh.prim_id, vh.bary, -ray_d,
-                  [&](cycles_svm::ShaderData &sd,
-                      const cycles_svm::ClosurePool &pool,
-                      const cycles_svm::TransformState &,
-                      const cycles_svm::TriangleVertices &,
-                      const cycles_svm::TriangleNormals &,
+                  [&](shaders::ShaderData &sd,
+                      const shaders::ClosurePool &pool,
+                      const shaders::TransformState &,
+                      const shaders::TriangleVertices &,
+                      const shaders::TriangleNormals &,
                       Bool) noexcept {
                     const auto bs = bidir_bsdf_sample_specular_branch(
                         surf_ctx, sd, pool, want_tr, physical_radiance);
@@ -1424,11 +1424,11 @@ struct VeachFullSplitCache {
         const Float3 wi_to_cam = -cw.wi_from_cam;
         bidir_with_surface_svm_at(
             scene, surf_ctx, params, qs.p, qs.inst_id, qs.prim_id, qs.bary, w_light_q,
-            [&](cycles_svm::ShaderData &sd,
-                const cycles_svm::ClosurePool &pool,
-                const cycles_svm::TransformState &,
-                const cycles_svm::TriangleVertices &,
-                const cycles_svm::TriangleNormals &,
+            [&](shaders::ShaderData &sd,
+                const shaders::ClosurePool &pool,
+                const shaders::TransformState &,
+                const shaders::TriangleVertices &,
+                const shaders::TriangleNormals &,
                 Bool) noexcept {
               cache.f_y_cos_t1 = bidir_bsdf_eval(surf_ctx, sd, pool, wi_to_cam, adjoint_importance).f_cos;
             });
@@ -1453,11 +1453,11 @@ struct VeachFullSplitCache {
       cache.f_cam_cos[u] = make_float3(0.0f);
       bidir_with_surface_svm_at(
           scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_cam,
-          [&](cycles_svm::ShaderData &sd,
-              const cycles_svm::ClosurePool &pool,
-              const cycles_svm::TransformState &,
-              const cycles_svm::TriangleVertices &,
-              const cycles_svm::TriangleNormals &,
+          [&](shaders::ShaderData &sd,
+              const shaders::ClosurePool &pool,
+              const shaders::TransformState &,
+              const shaders::TriangleVertices &,
+              const shaders::TriangleNormals &,
               Bool) noexcept {
             $if(veach_is_delta(vi)) {
               const auto sp = bidir_bsdf_eval_specular_existing(
@@ -1478,11 +1478,11 @@ struct VeachFullSplitCache {
       cache.f_light_cos[u] = make_float3(0.0f);
       bidir_with_surface_svm_at(
           scene, surf_ctx, params, vi.p, vi.inst_id, vi.prim_id, vi.bary, w_light,
-          [&](cycles_svm::ShaderData &sd,
-              const cycles_svm::ClosurePool &pool,
-              const cycles_svm::TransformState &,
-              const cycles_svm::TriangleVertices &,
-              const cycles_svm::TriangleNormals &,
+          [&](shaders::ShaderData &sd,
+              const shaders::ClosurePool &pool,
+              const shaders::TransformState &,
+              const shaders::TriangleVertices &,
+              const shaders::TriangleNormals &,
               Bool) noexcept {
             $if(veach_is_delta(vi)) {
               const auto sp = bidir_bsdf_eval_specular_existing(

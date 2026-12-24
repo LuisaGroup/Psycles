@@ -24,7 +24,7 @@
 #include <variant>
 #include <vector>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 namespace {
 
 constexpr auto kernel_feature_node_mask_surface =
@@ -522,7 +522,7 @@ private:
       return {};
     }
     if (input->link != nullptr) {
-      return cycles_svm::input_float(stack_assign(input));
+      return svm::input_float(stack_assign(input));
     }
     const auto value = literal<float>(input, scene::SocketType::floating);
     if (!value) {
@@ -530,7 +530,7 @@ private:
                                std::string{name}));
       return {};
     }
-    return cycles_svm::input_float(*value);
+    return svm::input_float(*value);
   }
 
   [[nodiscard]] SVMInputInt input_int(std::string_view name) override {
@@ -557,8 +557,8 @@ private:
       return {};
     }
     return input->link != nullptr
-               ? cycles_svm::input_int(stack_assign(input), *value)
-               : cycles_svm::input_int(*value);
+               ? svm::input_int(stack_assign(input), *value)
+               : svm::input_int(*value);
   }
 
   [[nodiscard]] SVMInputFloat3 input_float3(std::string_view name) override {
@@ -569,7 +569,7 @@ private:
       return {};
     }
     if (input->link != nullptr) {
-      return cycles_svm::input_float3(stack_assign(input));
+      return svm::input_float3(stack_assign(input));
     }
     std::optional<Vec3f> value;
     if (input->value) {
@@ -588,7 +588,7 @@ private:
                                std::string{name}));
       return {};
     }
-    return cycles_svm::input_float3(value->x, value->y, value->z);
+    return svm::input_float3(value->x, value->y, value->z);
   }
 
   [[nodiscard]] SVMStackOffset input_link(std::string_view name) override {
@@ -1812,4 +1812,4 @@ ShaderImage compile_shader(const ShaderProgram &shader,
   return compile_shader(shader, attribute_ids, image_ids, ies_ids, context);
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

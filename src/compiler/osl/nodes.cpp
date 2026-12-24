@@ -15,7 +15,7 @@
 #include <variant>
 #include <vector>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 namespace {
 
 [[nodiscard]] std::optional<std::string_view>
@@ -617,4 +617,4 @@ std::unique_ptr<GraphNode> make_osl_graph_node(std::string_view type) {
   return nullptr;
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

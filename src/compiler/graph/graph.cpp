@@ -20,7 +20,7 @@
 #include <unordered_map>
 #include <utility>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 namespace {
 
 [[nodiscard]] bool check_node_inputs_has_links(
@@ -1864,4 +1864,4 @@ void CyclesGraph::transform_multi_closure(GraphNode *node,
   }
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

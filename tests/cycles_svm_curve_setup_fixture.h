@@ -5,7 +5,7 @@
 #include <array>
 
 namespace psycles::test_support {
-namespace curve_setup_abi = compiler::cycles_svm;
+namespace curve_setup_abi = compiler::svm;
 
 // Inputs only. Expected intersection coordinates and all ShaderData fields
 // come from the original Cycles HIP ribbon_intersect/shader_setup_from_ray.

@@ -13,7 +13,7 @@
 #include <string_view>
 #include <utility>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 namespace {
 
 [[nodiscard]] ObjectIdentityPlan reject(std::string diagnostic) {
@@ -430,4 +430,4 @@ FinalizedKernelObject finalize_kernel_object(
   return result;
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

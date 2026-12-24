@@ -9,10 +9,10 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 [[nodiscard]] Bool object_has_motion(const ShaderData &shader_data) noexcept {
   return (shader_data.object_flag & shader_data_object_motion) != 0u;
@@ -347,4 +347,4 @@ void node_vector_transform(Cursor &cursor, Stack &stack,
   stack_store_float3_if_valid(stack, vector_out_offset, value);
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

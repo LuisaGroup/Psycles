@@ -14,7 +14,7 @@ namespace psycles::render::detail {
 struct PathSurfaceBucketSpec {
   const char *continuation_name{nullptr};
   std::vector<std::uint8_t> active_shader_mask;
-  compiler::cycles_svm::ShaderEntryUsage entry_usage{};
+  compiler::svm::ShaderEntryUsage entry_usage{};
   std::vector<std::uint32_t> membership_words;
   std::vector<std::uint32_t> prefix_popcounts;
   std::vector<std::uint32_t> sort_key_words;

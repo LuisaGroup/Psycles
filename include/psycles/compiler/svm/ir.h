@@ -9,7 +9,7 @@
 #include <span>
 #include <vector>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 // Per-instruction static specialization facts captured directly by the unified
 // Cycles SVM frontend. Backend translators (e.g. DirectJitTranslator) consume
@@ -106,4 +106,4 @@ void relocate_svm_shader_ir(SvmShaderIr &ir, std::uint32_t add_offset,
     std::span<const std::uint32_t> words, const SvmBlockIr &lhs,
     const SvmBlockIr &rhs) noexcept;
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

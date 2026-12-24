@@ -2,7 +2,7 @@
 
 #include <cstdlib>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 std::size_t BytecodeBuilder::size() const noexcept { return _words.size(); }
 
@@ -98,4 +98,4 @@ SVMInputInt input_int(SVMStackOffset offset, int fallback) noexcept {
   return SVMInputInt{fallback, offset, {0u, 0u, 0u}};
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

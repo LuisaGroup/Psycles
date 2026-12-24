@@ -538,15 +538,15 @@ class ClosestEventStageImpl final
         const bool use_native_shader_table =
             !_primitive_plan.empty() &&
             scene != nullptr &&
-            scene->cycles_svm != nullptr &&
-            scene->cycles_svm->geometry != nullptr &&
-            scene->cycles_svm->kernel_shader_buffer.has_value();
+            scene->shader_runtime != nullptr &&
+            scene->shader_runtime->geometry != nullptr &&
+            scene->shader_runtime->kernel_shader_buffer.has_value();
         Bool surface_flags_loaded = false;
         const auto ensure_surface_flags = [&]() noexcept {
             $if(!surface_flags_loaded) {
-                namespace abi = compiler::cycles_svm;
+                namespace abi = compiler::svm;
                 const auto sflags =
-                    (*scene->cycles_svm->kernel_shader_buffer)
+                    (*scene->shader_runtime->kernel_shader_buffer)
                         ->read(surface_shader_id)
                         .flags.cast<std::uint32_t>();
                 surface_may_emit =
@@ -558,7 +558,7 @@ class ClosestEventStageImpl final
             };
         };
         if (use_native_shader_table) {
-            const auto &native = *scene->cycles_svm->geometry;
+            const auto &native = *scene->shader_runtime->geometry;
             $if(surface) {
                 Var<InstanceGpu> instance =
                     scene->instance_buffer->read(bounce.hit->inst);

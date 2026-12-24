@@ -6,7 +6,7 @@
 #include <cmath>
 #include <cstddef>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 NishitaSunData precompute_nishita_sun(const NishitaImageBinding &image,
                                       float angular_diameter) {
@@ -83,4 +83,4 @@ precompute_nishita_texture(const NishitaImageBinding &image) {
   return pixels;
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

@@ -11,7 +11,7 @@
 
 namespace psycles::render::detail::triangle_packing {
 
-using Triple = compiler::cycles_svm::packed_uint3;
+using Triple = compiler::svm::packed_uint3;
 using U = std::uint32_t;
 inline constexpr U block_bits = 6u;
 inline constexpr U block_size = 1u << block_bits;

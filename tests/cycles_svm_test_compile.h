@@ -5,7 +5,7 @@
 // Convenience overload restricted to isolated one-material tests. Production
 // compilation must retain one AttributeIDMap for the whole scene, matching
 // Cycles ShaderManager::unique_attribute_id.
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 [[nodiscard]] inline ShaderImage
 compile_shader(const ShaderProgram &shader) {
@@ -15,4 +15,4 @@ compile_shader(const ShaderProgram &shader) {
                         ShaderCompileContext{.background = false});
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

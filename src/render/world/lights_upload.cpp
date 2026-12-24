@@ -45,10 +45,10 @@ bool upload_scene_lights(SceneUploadBuildState &state,
     data->emissive_triangle_count =
         static_cast<std::uint32_t>(state.emissive_triangles.size());
     if (data->cycles_background_shader_id != ~0u) {
-        const auto &shader = data->cycles_svm->compilation.kernel_shaders.at(
-            data->cycles_background_shader_id & cycles_svm::shader_mask);
+        const auto &shader = data->shader_runtime->compilation.kernel_shaders.at(
+            data->cycles_background_shader_id & shaders::shader_mask);
         data->environment_emission_is_constant =
-            (shader.flags & compiler::cycles_svm::SD_HAS_CONSTANT_EMISSION) != 0;
+            (shader.flags & compiler::svm::SD_HAS_CONSTANT_EMISSION) != 0;
         if (data->environment_emission_is_constant) {
             const float total_x = data->background.x + shader.constant_emission.x;
             const float total_y = data->background.y + shader.constant_emission.y;
@@ -198,8 +198,8 @@ bool upload_scene_lights(SceneUploadBuildState &state,
         data->any_intersectable_light_camera_visible;
     delta.any_intersectable_light_indirect_mis =
         data->any_intersectable_light_indirect_mis;
-    if (data->cycles_svm) {
-        delta.material_shader_indices = data->cycles_svm->material_shader_indices;
+    if (data->shader_runtime) {
+        delta.material_shader_indices = data->shader_runtime->material_shader_indices;
     }
     if (!delta.emissive_triangles.empty()) {
         std::set<std::uint32_t> emissive_geometries;

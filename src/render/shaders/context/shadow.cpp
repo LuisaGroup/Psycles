@@ -16,8 +16,8 @@
 
 namespace psycles::render::detail {
 using namespace luisa::compute;
-namespace svm = cycles_svm;
-namespace abi = compiler::cycles_svm;
+namespace svm = shaders;
+namespace abi = compiler::svm;
 
 CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
     const std::shared_ptr<LuisaSceneData> &scene, const svm::KernelGlobals &kg,
@@ -39,7 +39,7 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
   const auto primitive_index =
       instance.cycles_primitive_offset + primitive_id;
   const auto object =
-      scene->cycles_svm->objects->read_object(object_index);
+      scene->shader_runtime->objects->read_object(object_index);
   const auto unpack = [](Var<abi::PackedTransform> t) noexcept {
     return svm::detail::transform_from_rows(
         make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
@@ -51,11 +51,11 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
       parameters.camera_inverse_transform,
       [scene, object_index, unpack]() noexcept {
         return unpack(
-            scene->cycles_svm->objects->read_object(object_index).tfm);
+            scene->shader_runtime->objects->read_object(object_index).tfm);
       },
       [scene, object_index, unpack]() noexcept {
         return unpack(
-            scene->cycles_svm->objects->read_object(object_index).itfm);
+            scene->shader_runtime->objects->read_object(object_index).itfm);
       }};
   if (partition_hit != nullptr) {
     const Bool is_part = partition_hit->is_partitioned();
@@ -69,7 +69,7 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
         [scene, object_index, unpack, is_part, part_o2w]() noexcept {
           return partition_select_float4x4(
               unpack(
-                  scene->cycles_svm->objects->read_object(object_index)
+                  scene->shader_runtime->objects->read_object(object_index)
                       .tfm),
               part_o2w, is_part);
         },
@@ -77,7 +77,7 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
          part_w2o = part_inv.w2o]() noexcept {
           return partition_select_float4x4(
               unpack(
-                  scene->cycles_svm->objects->read_object(object_index)
+                  scene->shader_runtime->objects->read_object(object_index)
                       .itfm),
               part_w2o, is_part);
         }};
@@ -111,7 +111,7 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
                      nullptr};
   sd.ray_P = ray->origin();
   sd.object_flag =
-      scene->cycles_svm->objects->object_flag_buffer->read(object_index);
+      scene->shader_runtime->objects->object_flag_buffer->read(object_index);
   if (partition_hit != nullptr) {
     const Bool is_part = partition_hit->is_partitioned();
     const auto part_inv = partition_w2o_and_neg_scale(
@@ -150,7 +150,7 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
     $if((sd.type & unsigned(abi::PRIMITIVE_CURVE)) != 0u) { curve_setup(); }
     $else { triangle_setup(); };
   }
-  sd.flag = (*scene->cycles_svm->kernel_shader_buffer)
+  sd.flag = (*scene->shader_runtime->kernel_shader_buffer)
                 ->read(sd.shader & svm::shader_mask)
                 .flags.cast<unsigned>();
   cycles_svm_shader_setup_backfacing(sd);
@@ -179,8 +179,8 @@ EvaluateShadowSurfaceCallable make_cycles_svm_shadow_surface_callable(
     const std::shared_ptr<LuisaSceneData> &scene,
     bool enable_vt) noexcept {
   LUISA_ASSERT(
-      scene->cycles_svm && scene->cycles_svm->geometry &&
-          scene->cycles_svm->objects,
+      scene->shader_runtime && scene->shader_runtime->geometry &&
+          scene->shader_runtime->objects,
       "Native Cycles shadow setup requires the native geometry image.");
   return [scene, enable_vt](Var<luisa::compute::Ray> ray,
                             Var<ShadowIntersectionCall> intersection,
@@ -210,7 +210,7 @@ EvaluateShadowSurfaceCallable make_cycles_svm_shadow_surface_callable(
       surface.volume_boundary = volume_only.cast<unsigned>();
       surface.shadow_only_skip = 0u;
       if (scene->needs_shadow_mis()) {
-        surface.shadow_only_skip = (*scene->cycles_svm->shadow_only_skip_buffer)
+        surface.shadow_only_skip = (*scene->shader_runtime->shadow_only_skip_buffer)
                                        ->read(sd.shader & svm::shader_mask);
       }
       const Bool eval_shadow_svm =
@@ -226,7 +226,7 @@ EvaluateShadowSurfaceCallable make_cycles_svm_shadow_surface_callable(
             context.path.ray_depth,          context.path.transparent_depth,
             context.path.diffuse_depth,      context.path.glossy_depth,
             context.path.transmission_depth,
-            (scene->cycles_svm->kernel_features & svm::kernel_feature_node_portal)
+            (scene->shader_runtime->kernel_features & svm::kernel_feature_node_portal)
                 ? UInt{context.path.portal_depth} : UInt{0u}};
         const auto usage = cycles_svm_domain_entry_usage(
             *scene, PathCyclesSvmShaderDomain::shadow_surface);
@@ -237,10 +237,10 @@ EvaluateShadowSurfaceCallable make_cycles_svm_shadow_surface_callable(
                 *scene,
                 svm::SvmTranslationRequest{
                     .kernel_globals = kg,
-                    .table = scene->cycles_svm->compilation.table,
-                    .words = *scene->cycles_svm->word_buffer,
+                    .table = scene->shader_runtime->compilation.table,
+                    .words = *scene->shader_runtime->word_buffer,
                     .shader_type = abi::SHADER_TYPE_SURFACE,
-                    .kernel_features = scene->cycles_svm->kernel_features,
+                    .kernel_features = scene->shader_runtime->kernel_features,
                     .node_feature_mask = svm::kernel_feature_node_mask_surface_shadow,
                     .node_types_used = usage.node_types_used,
                     .transform_state = setup.transforms,

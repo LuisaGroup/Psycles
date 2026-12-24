@@ -284,9 +284,9 @@ void PathKernelPipeline::emit(
         (_impl->volume_segment == nullptr) && !sample.vt_wait_resident &&
         !sample.ooc_wait_resident && !sample.part_wait_resident &&
         (pipeline_config.scene != nullptr) &&
-        (pipeline_config.scene->cycles_svm != nullptr) &&
-        (pipeline_config.scene->cycles_svm->geometry != nullptr) &&
-        pipeline_config.scene->cycles_svm->kernel_shader_buffer.has_value();
+        (pipeline_config.scene->shader_runtime != nullptr) &&
+        (pipeline_config.scene->shader_runtime->geometry != nullptr) &&
+        pipeline_config.scene->shader_runtime->kernel_shader_buffer.has_value();
     UInt cached_surface_shader_id = 0u;
     std::function<luisa::compute::CoroSuspendExtensionPtr()> main_ray_annotation;
     if (pipeline_config.staged_main_ray_order) {
@@ -464,9 +464,9 @@ void PathKernelPipeline::emit(
       const auto &scene = config.scene;
       const auto &bucket_plan = _impl->surface_buckets;
       const bool has_portal =
-          scene->cycles_svm != nullptr &&
-          (scene->cycles_svm->kernel_features &
-           cycles_svm::kernel_feature_node_portal) != 0u;
+          scene->shader_runtime != nullptr &&
+          (scene->shader_runtime->kernel_features &
+           shaders::kernel_feature_node_portal) != 0u;
       const bool fast_post_closure =
           config.tuning.post_closure_order.value_or(true) &&
           !config.path_trace_enabled && !has_portal &&
@@ -485,13 +485,13 @@ void PathKernelPipeline::emit(
         if (!config.volume_state) {
           return;
         }
-        namespace abi = compiler::cycles_svm;
+        namespace abi = compiler::svm;
         const UInt shader_flags =
             surface.cycles_shader_flags
                 ? *surface.cycles_shader_flags
-                : (*scene->cycles_svm->kernel_shader_buffer)
+                : (*scene->shader_runtime->kernel_shader_buffer)
                       ->read(surface.cycles_surface_shader &
-                             cycles_svm::shader_mask)
+                             shaders::shader_mask)
                       .flags.cast<unsigned>();
         $if((shader_flags &
              static_cast<unsigned>(abi::SD_HAS_ONLY_VOLUME)) != 0u) {

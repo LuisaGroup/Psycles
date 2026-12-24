@@ -470,7 +470,7 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
 
     static_cast<void>(attribute_residency);
     static_cast<void>(next_attribute_slot);
-    const bool share_cycles_svm_curve_keys = (data->cycles_svm != nullptr);
+    const bool share_cycles_svm_curve_keys = (data->shader_runtime != nullptr);
     const auto resource_index =
         static_cast<std::uint32_t>(data->curve_geometries.size());
     auto &resource = data->curve_geometries.emplace_back();

@@ -21,10 +21,10 @@ namespace {
 
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
-namespace detail = psycles::render::cycles_svm::detail;
-namespace device_svm = psycles::render::cycles_svm;
+namespace detail = psycles::render::shaders::detail;
+namespace device_svm = psycles::render::shaders;
 namespace lb = psycles::render;
-using Usage = psycles::compiler::cycles_svm::ClosureUsage;
+using Usage = psycles::compiler::svm::ClosureUsage;
 constexpr auto mask = Usage::bit(closure::type_microfacet_ggx_glass);
 struct Globals final : psycles::test_support::DefaultCyclesSvmKernelGlobals {
   [[nodiscard]] Usage closure_usage() const noexcept override {

@@ -5,7 +5,7 @@
 
 int main() {
   using namespace psycles::test_support;
-  using namespace psycles::compiler::cycles_svm;
+  using namespace psycles::compiler::svm;
   std::ifstream oracle{PSYCLES_STATIC_NORMAL_ORACLE};
   auto index = 0u, witnesses = 0u;
   bool passed = true;

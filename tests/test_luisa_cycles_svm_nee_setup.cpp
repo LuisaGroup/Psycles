@@ -18,7 +18,7 @@ using namespace luisa::compute;
 using namespace psycles::render::detail;
 using psycles::test_support::nee_setup_cases;
 using psycles::test_support::NeeSetupKind;
-namespace abi = psycles::compiler::cycles_svm;
+namespace abi = psycles::compiler::svm;
 constexpr auto case_count = static_cast<unsigned>(nee_setup_cases.size());
 
 template <typename T, std::size_t Extent>
@@ -34,9 +34,9 @@ bool run(const char *program, const char *backend) {
   auto stream = device.create_stream();
   auto scene = std::make_shared<LuisaSceneData>();
   scene->device = Device{device.impl_shared()};
-  scene->cycles_svm = std::make_unique<CyclesSvmRuntime>();
-  scene->cycles_svm->geometry = std::make_unique<CyclesSvmGeometryRuntime>();
-  scene->cycles_svm->objects = std::make_unique<CyclesSvmObjectRuntime>();
+  scene->shader_runtime = std::make_unique<ShaderRuntime>();
+  scene->shader_runtime->geometry = std::make_unique<CyclesSvmGeometryRuntime>();
+  scene->shader_runtime->objects = std::make_unique<CyclesSvmObjectRuntime>();
   scene->light_count = case_count;
   scene->emissive_triangle_count = case_count;
   scene->cycles_background_shader_id = 0u;
@@ -104,7 +104,7 @@ bool run(const char *program, const char *backend) {
         input.sample, input.rng_hash, input.rng_offset,
         input.kind == NeeSetupKind::background ? case_count : i);
   }
-  auto &runtime = *scene->cycles_svm;
+  auto &runtime = *scene->shader_runtime;
   runtime.objects->object_buffer = upload(device, stream, std::span{objects});
   runtime.objects->object_flag_buffer =
       upload(device, stream, std::span{flags});

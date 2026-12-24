@@ -7,7 +7,7 @@
 
 #include <luisa/dsl/syntax.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 inline constexpr std::uint32_t max_osl_closures = 8u;
 
@@ -116,9 +116,9 @@ struct OslClosureList {
   std::array<OslClosureEntry, max_osl_closures> entries{};
 };
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail
 
-LUISA_STRUCT(psycles::render::cycles_svm::detail::OslEvalGlobals, P, dPdx,
+LUISA_STRUCT(psycles::render::shaders::detail::OslEvalGlobals, P, dPdx,
              dPdy, I, dIdx, dIdy, N, Ng, dPdu, dPdv, u, dudx, dudy, v, dvdx,
              dvdy, time, dtime, ray_length, ray_visibility, shader_raw, sd_flag,
              prim_type, bounce, diffuse_bounce, glossy_bounce,
@@ -126,18 +126,18 @@ LUISA_STRUCT(psycles::render::cycles_svm::detail::OslEvalGlobals, P, dPdx,
              object_random, object_alpha, material_index, object_location,
              object_color){};
 
-LUISA_STRUCT(psycles::render::cycles_svm::detail::OslTransformGlobals,
+LUISA_STRUCT(psycles::render::shaders::detail::OslTransformGlobals,
              object_to_world, world_to_object, camera_to_world,
              world_to_camera){};
 
-LUISA_STRUCT(psycles::render::cycles_svm::detail::OslAttrInput, val, dx,
+LUISA_STRUCT(psycles::render::shaders::detail::OslAttrInput, val, dx,
              dy, found){};
 
-LUISA_STRUCT(psycles::render::cycles_svm::detail::OslMutableState, N,
+LUISA_STRUCT(psycles::render::shaders::detail::OslMutableState, N,
              wrote_N){};
 
-LUISA_STRUCT(psycles::render::cycles_svm::detail::OslClosureEntry, tag,
+LUISA_STRUCT(psycles::render::shaders::detail::OslClosureEntry, tag,
              weight, N, T, color_arg, color_arg2, p0, p1, p2, p3, p4){};
 
-LUISA_STRUCT(psycles::render::cycles_svm::detail::OslClosureList, count,
+LUISA_STRUCT(psycles::render::shaders::detail::OslClosureList, count,
              entries){};

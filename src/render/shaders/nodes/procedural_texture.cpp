@@ -10,11 +10,11 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 namespace {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 inline constexpr auto pi_over_two = 1.57079632679489661923f;
 inline constexpr auto two_pi = 6.28318530717958647692f;
@@ -327,4 +327,4 @@ void node_tex_brick(Cursor &cursor, Stack &stack) noexcept {
   stack_store_float_if_valid(stack, factor_offset, evaluated.mortar);
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace psycles::test_support::volume_stack_fixture {
-namespace abi = compiler::cycles_svm;
+namespace abi = compiler::svm;
 inline constexpr unsigned shader_count = 9u, state_count = 5u;
 inline constexpr std::array capacities{0u, 1u, 3u, 12u, 64u};
 inline constexpr std::array<std::array<int, 3>, 12> stacks{{

@@ -176,18 +176,18 @@ find_node(const psycles::scene::MaterialDesc &material,
   throw std::runtime_error{"imported node is absent: " + label};
 }
 
-[[nodiscard]] psycles::compiler::cycles_svm::ShaderImage
+[[nodiscard]] psycles::compiler::svm::ShaderImage
 compile_material(
     const psycles::scene::MaterialDesc &material,
-    psycles::compiler::cycles_svm::AttributeIDMap &attribute_ids) {
+    psycles::compiler::svm::AttributeIDMap &attribute_ids) {
   const psycles::compiler::ShaderCompiler frontend{
       psycles::compiler::make_core_node_registry()};
   const auto shader = frontend.compile(material.shader);
   expect(shader.ok(), "imported attribute graph did not validate");
   const auto image =
-      psycles::compiler::cycles_svm::compile_shader(*shader.program,
+      psycles::compiler::svm::compile_shader(*shader.program,
           attribute_ids,
-          psycles::compiler::cycles_svm::ShaderCompileContext{
+          psycles::compiler::svm::ShaderCompileContext{
               .background = false});
   expect(image.valid, image.diagnostic.c_str());
   return image;
@@ -230,7 +230,7 @@ void test_attribute_import() {
       0x00000023u, 0x00000000u, 0x00000000u, 0x00000007u, 0x7fc00000u,
       0x00000000u, 0x00000000u, 0x3f800000u, 0x00000003u, 0x000000ffu,
       0x00000000u, 0x00000000u, 0x00000000u};
-  psycles::compiler::cycles_svm::AttributeIDMap attribute_ids;
+  psycles::compiler::svm::AttributeIDMap attribute_ids;
   const auto vertex_image = compile_material(vertex_material, attribute_ids);
   const auto attribute_image =
       compile_material(attribute_material, attribute_ids);

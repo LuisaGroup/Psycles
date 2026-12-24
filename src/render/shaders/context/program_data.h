@@ -73,19 +73,19 @@ struct BankedSvmBuffer {
 // as in Cycles DeviceScene.
 struct CyclesSvmGeometryRuntime {
     CyclesSvmGeometrySceneImage image;
-    BankedSvmBuffer<compiler::cycles_svm::AttributeMap> attribute_map_buffer;
+    BankedSvmBuffer<compiler::svm::AttributeMap> attribute_map_buffer;
     BankedSvmBuffer<float> attribute_float_buffer;
-    BankedSvmBuffer<compiler::cycles_svm::packed_float2> attribute_float2_buffer;
-    BankedSvmBuffer<compiler::cycles_svm::packed_float3> attribute_float3_buffer;
-    BankedSvmBuffer<compiler::cycles_svm::packed_float4> attribute_float4_buffer;
-    BankedSvmBuffer<compiler::cycles_svm::uchar4> attribute_uchar4_buffer;
-    BankedSvmBuffer<compiler::cycles_svm::packed_normal> attribute_normal_buffer;
-    BankedSvmBuffer<compiler::cycles_svm::packed_float3> triangle_vertex_buffer;
-    BankedSvmBuffer<compiler::cycles_svm::packed_float4> curve_key_buffer;
-    BankedSvmBuffer<compiler::cycles_svm::packed_float4> point_buffer;
-    BankedSvmBuffer<compiler::cycles_svm::packed_uint3> triangle_index_buffer;
+    BankedSvmBuffer<compiler::svm::packed_float2> attribute_float2_buffer;
+    BankedSvmBuffer<compiler::svm::packed_float3> attribute_float3_buffer;
+    BankedSvmBuffer<compiler::svm::packed_float4> attribute_float4_buffer;
+    BankedSvmBuffer<compiler::svm::uchar4> attribute_uchar4_buffer;
+    BankedSvmBuffer<compiler::svm::packed_normal> attribute_normal_buffer;
+    BankedSvmBuffer<compiler::svm::packed_float3> triangle_vertex_buffer;
+    BankedSvmBuffer<compiler::svm::packed_float4> curve_key_buffer;
+    BankedSvmBuffer<compiler::svm::packed_float4> point_buffer;
+    BankedSvmBuffer<compiler::svm::packed_uint3> triangle_index_buffer;
     BankedSvmBuffer<luisa::uint> triangle_shader_buffer;
-    BankedSvmBuffer<compiler::cycles_svm::KernelCurve> curve_buffer;
+    BankedSvmBuffer<compiler::svm::KernelCurve> curve_buffer;
     BankedSvmBuffer<CyclesSvmVolumeGridGpu> volume_grid_buffer;
     BankedSvmBuffer<float> volume_voxel_buffer;
     // Immutable geometry initialized directly in mapped host memory.
@@ -95,7 +95,7 @@ struct CyclesSvmGeometryRuntime {
 };
 
 struct CyclesSvmObjectRuntime {
-    using Record = compiler::cycles_svm::KernelObject;
+    using Record = compiler::svm::KernelObject;
     CyclesSvmObjectSceneImage image;
     Buffer<Record> object_buffer;
     std::vector<Buffer<Record>> additional_object_buffers;
@@ -131,18 +131,18 @@ struct CyclesSvmObjectRuntime {
 };
 
 struct CyclesSvmNishitaImageRuntime {
-    compiler::cycles_svm::NishitaImageBinding parameters;
+    compiler::svm::NishitaImageBinding parameters;
     std::uint32_t texture_slot{};
 };
 
-struct CyclesSvmRuntime {
-    compiler::cycles_svm::CompiledShaderTable compilation;
+struct ShaderRuntime {
+    compiler::svm::CompiledShaderTable compilation;
     // Exact Cycles Scene::dscene.data.kernel_features projection consumed as
     // a host/JIT specialization constant. Shader features are known at
     // compilation; geometry features are added transactionally at finalization.
     std::uint32_t kernel_features{};
-    compiler::cycles_svm::ObjectIdentityPlan object_identities;
-    compiler::cycles_svm::ParticleTableImage particles;
+    compiler::svm::ObjectIdentityPlan object_identities;
+    compiler::svm::ParticleTableImage particles;
     std::map<scene::MaterialId, std::uint32_t>
         material_shader_indices;
     luisa::vector<CyclesSvmImageBindingGpu> image_bindings;
@@ -156,7 +156,7 @@ struct CyclesSvmRuntime {
     luisa::vector<CyclesSvmParticleGpu> particle_records;
     std::optional<Buffer<luisa::uint>> word_buffer;
     std::deque<Buffer<luisa::uint>> jit_lut_buffers;
-    std::optional<Buffer<compiler::cycles_svm::KernelShader>>
+    std::optional<Buffer<compiler::svm::KernelShader>>
         kernel_shader_buffer;
     std::vector<luisa::uint> shadow_only_skip;
     std::optional<Buffer<luisa::uint>> shadow_only_skip_buffer;

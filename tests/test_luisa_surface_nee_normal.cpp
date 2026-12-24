@@ -282,8 +282,8 @@ int main(int argc, char **argv) {
                                     : CompiledSubsurfaceCapability{};
         const auto compiled_material_domain_is_exact =
             capability.ok() &&
-            compiled_scene_data(capability).cycles_svm &&
-            compiled_scene_data(capability).cycles_svm->material_shader_indices
+            compiled_scene_data(capability).shader_runtime &&
+            compiled_scene_data(capability).shader_runtime->material_shader_indices
                 .contains(MaterialId{99u});
         if (!capability.ok() || subsurface.enabled ||
             subsurface.local_instance_count != 0u ||

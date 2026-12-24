@@ -28,8 +28,8 @@ namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
-namespace svm = cycles_svm;
-namespace abi = compiler::cycles_svm;
+namespace svm = shaders;
+namespace abi = compiler::svm;
 
 // Integer sampling with rejection keeps triangles beyond 2^24 reachable.
 // The dimension is independent of traversal order and VT replay counts.
@@ -62,7 +62,7 @@ struct PhotonSampler {
     const auto instance = scene.instance_buffer->read(hit.inst);
     const auto indices = kg.triangle_vertex_indices(
         instance.cycles_primitive_offset + hit.prim);
-    const auto obj = scene.cycles_svm->objects->read_object(hit.cycles_object);
+    const auto obj = scene.shader_runtime->objects->read_object(hit.cycles_object);
     const auto base = obj.position_offset.cast<unsigned>();
     svm::TriangleVertices v{
         indexed::position(scene, base + indices.x),
@@ -89,7 +89,7 @@ struct PhotonSampler {
     const auto instance = scene.instance_buffer->read(hit.inst);
     const auto indices = kg.triangle_vertex_indices(
         instance.cycles_primitive_offset + hit.prim);
-    const auto obj = scene.cycles_svm->objects->read_object(hit.cycles_object);
+    const auto obj = scene.shader_runtime->objects->read_object(hit.cycles_object);
     const auto base = obj.position_offset.cast<unsigned>();
     svm::TriangleVertices v{
         indexed::position(scene, base + indices.x),
@@ -114,8 +114,8 @@ struct PhotonSampler {
     const auto instance = scene.instance_buffer->read(tri.instance_id);
     const auto indices = indexed::triangle(
         scene, instance.cycles_primitive_offset + tri.primitive_id);
-    const auto obj = scene.cycles_svm->objects->read_object(tri.cycles_object_index);
-    object_flags = scene.cycles_svm->objects->object_flag_buffer->read(tri.cycles_object_index);
+    const auto obj = scene.shader_runtime->objects->read_object(tri.cycles_object_index);
+    object_flags = scene.shader_runtime->objects->object_flag_buffer->read(tri.cycles_object_index);
     const auto base = obj.position_offset.cast<unsigned>();
     svm::TriangleVertices v{
         indexed::position(scene, base + indices.x),
@@ -416,9 +416,9 @@ struct CasterChoice {
         [&](svm::ShaderData &sd, const svm::ClosurePool &pool,
             const svm::TransformState &, const svm::TriangleVertices &,
             const svm::TriangleNormals &) noexcept {
-            namespace bsdf = cycles_svm::detail;
+            namespace bsdf = shaders::detail;
             namespace cc = shaders::closure;
-            using Usage = compiler::cycles_svm::ClosureUsage;
+            using Usage = compiler::svm::ClosureUsage;
             constexpr auto types =
                 Usage::bit(cc::type_microfacet_ggx) |
                 Usage::bit(cc::type_microfacet_ggx_refraction) |
@@ -1133,7 +1133,7 @@ void CausticPhotonMap::compile_emitter(
             caster.cycles_object = t.cycles_object_index;
             caster.inst = t.instance_id;
             caster.prim = t.primitive_id;
-            caster.object_flags = _scene->cycles_svm->objects->object_flag_buffer->read(t.cycles_object_index);
+            caster.object_flags = _scene->shader_runtime->objects->object_flag_buffer->read(t.cycles_object_index);
             v = world_triangle(*_scene, ctx.kg_caster, caster);
             const auto a = v.v1 - v.v0;
             const auto b = v.v2 - v.v0;
@@ -1559,7 +1559,7 @@ void CausticPhotonMap::compile_emitter(
                                 const auto pinst = _scene->instance_buffer->read(part_tpl_inst);
                                 vertex.cycles_object = pinst.cycles_object_index;
                                 vertex.object_flags =
-                                    _scene->cycles_svm->objects->object_flag_buffer->read(
+                                    _scene->shader_runtime->objects->object_flag_buffer->read(
                                         vertex.cycles_object);
                             };
                         };

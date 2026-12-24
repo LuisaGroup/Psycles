@@ -6,7 +6,7 @@
 #include <cstddef>
 #include <vector>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 inline constexpr std::size_t nishita_texture_width = 512u;
 inline constexpr std::size_t nishita_texture_height = 256u;
@@ -31,4 +31,4 @@ struct NishitaSunData {
 [[nodiscard]] std::vector<float>
 precompute_nishita_texture(const NishitaImageBinding &image);
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

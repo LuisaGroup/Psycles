@@ -52,7 +52,7 @@ struct LuisaSceneData {
     std::uint64_t tlas_build_count{0u};
     std::uint64_t structural_generation{1u};
     bool has_cycles_compat{false};
-    std::unique_ptr<CyclesSvmRuntime> cycles_svm;
+    std::unique_ptr<ShaderRuntime> shader_runtime;
     bool has_subsurface{};
     std::uint32_t subsurface_instance_count{};
     bool has_ambient_occlusion{};
@@ -75,7 +75,7 @@ struct LuisaSceneData {
     std::shared_ptr<SpectrumTableCache> spectrum_cache;
     bool has_dispersive_materials{false};
     [[nodiscard]] bool needs_shadow_mis() const noexcept {
-        return cycles_svm && cycles_svm->shadow_only_skip_buffer.has_value();
+        return shader_runtime && shader_runtime->shadow_only_skip_buffer.has_value();
     }
     bool has_caustics_casters{false};
     bool has_caustics_receivers{false};

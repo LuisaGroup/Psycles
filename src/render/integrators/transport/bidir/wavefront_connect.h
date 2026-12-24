@@ -87,11 +87,11 @@ inline void bidir_connect_wf_enqueue(
 
           bidir_with_surface_svm(
               scene, surf_ctx, params, qs.inst_id, qs.prim_id, qs.bary, qs.wo,
-              [&](cycles_svm::ShaderData &sd,
-                  const cycles_svm::ClosurePool &pool,
-                  const cycles_svm::TransformState &,
-                  const cycles_svm::TriangleVertices &,
-                  const cycles_svm::TriangleNormals &,
+              [&](shaders::ShaderData &sd,
+                  const shaders::ClosurePool &pool,
+                  const shaders::TransformState &,
+                  const shaders::TriangleVertices &,
+                  const shaders::TriangleNormals &,
                   Bool) noexcept {
                 const auto ev = bidir_bsdf_eval(
                     surf_ctx, sd, pool, wi_to_cam, adjoint_importance);
@@ -178,11 +178,11 @@ inline void bidir_connect_wf_enqueue(
           Float pt_minus_rev = 0.0f;
           bidir_with_surface_svm(
               scene, surf_ctx, params, pt.inst_id, pt.prim_id, pt.bary, pt.wo,
-              [&](cycles_svm::ShaderData &sd,
-                  const cycles_svm::ClosurePool &pool,
-                  const cycles_svm::TransformState &,
-                  const cycles_svm::TriangleVertices &,
-                  const cycles_svm::TriangleNormals &,
+              [&](shaders::ShaderData &sd,
+                  const shaders::ClosurePool &pool,
+                  const shaders::TransformState &,
+                  const shaders::TriangleVertices &,
+                  const shaders::TriangleNormals &,
                   Bool) noexcept {
                 const auto ev = bidir_bsdf_eval(
                     surf_ctx, sd, pool, li.wi, physical_radiance);
@@ -247,11 +247,11 @@ inline void bidir_connect_wf_enqueue(
           Float pt_minus_rev = 0.0f;
           bidir_with_surface_svm(
               scene, surf_ctx, params, pt.inst_id, pt.prim_id, pt.bary, pt.wo,
-              [&](cycles_svm::ShaderData &sd,
-                  const cycles_svm::ClosurePool &pool,
-                  const cycles_svm::TransformState &,
-                  const cycles_svm::TriangleVertices &,
-                  const cycles_svm::TriangleNormals &,
+              [&](shaders::ShaderData &sd,
+                  const shaders::ClosurePool &pool,
+                  const shaders::TransformState &,
+                  const shaders::TriangleVertices &,
+                  const shaders::TriangleNormals &,
                   Bool) noexcept {
                 const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, w_zy, physical_radiance);
                 f_pt_cos = ev.f_cos;
@@ -271,11 +271,11 @@ inline void bidir_connect_wf_enqueue(
             Float qs_minus_rev = 0.0f;
             bidir_with_surface_svm(
                 scene, surf_ctx, params, qs.inst_id, qs.prim_id, qs.bary, qs.wo,
-                [&](cycles_svm::ShaderData &sd,
-                    const cycles_svm::ClosurePool &pool,
-                    const cycles_svm::TransformState &,
-                    const cycles_svm::TriangleVertices &,
-                    const cycles_svm::TriangleNormals &,
+                [&](shaders::ShaderData &sd,
+                    const shaders::ClosurePool &pool,
+                    const shaders::TransformState &,
+                    const shaders::TriangleVertices &,
+                    const shaders::TriangleNormals &,
                     Bool) noexcept {
                   const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, w_yz, adjoint_importance);
                   f_qs_cos = ev.f_cos;

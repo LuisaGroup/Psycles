@@ -7,8 +7,8 @@
 
 namespace psycles::render::detail {
 using namespace luisa::compute;
-namespace svm = cycles_svm;
-namespace abi = compiler::cycles_svm;
+namespace svm = shaders;
+namespace abi = compiler::svm;
 namespace sd_detail = svm::detail;
 
 void cycles_svm_shader_setup_backfacing(svm::ShaderData &sd) noexcept {

@@ -6,7 +6,7 @@
 #include <vector>
 
 namespace psycles::test_support::volume_density_fixture {
-namespace abi = compiler::cycles_svm;
+namespace abi = compiler::svm;
 inline constexpr unsigned shader_count = 5u;
 struct Input { unsigned shader, cell, flags; };
 // Shader 1 deliberately supplies the homogeneous flag with a spatial input:

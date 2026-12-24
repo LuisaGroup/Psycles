@@ -35,8 +35,8 @@ namespace {
 // occupancy for the density bake (swept against 64 and 256).
 inline constexpr std::uint32_t kVolumeMajorantEvalBlockSize = 128u;
 
-namespace abi = compiler::cycles_svm;
-namespace svm = cycles_svm;
+namespace abi = compiler::svm;
+namespace svm = shaders;
 
 // Bit-exact equivalent of
 // samplers::sobol_burley_sample_3d(index, 0u, 0u, 0xffffffffu).
@@ -389,18 +389,18 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
     const auto sample_size = cell_size + 2.0f * padding;
 
     const Bool has_object = entry.object != svm::object_none;
-    const auto obj = scene->cycles_svm->objects->object_buffer->read(
+    const auto obj = scene->shader_runtime->objects->object_buffer->read(
         select(0u, entry.object, has_object));
     UInt shader_flags = def(0u);
     $if(entry.shader != ~0u) {
-        shader_flags = (*scene->cycles_svm->kernel_shader_buffer)
+        shader_flags = (*scene->shader_runtime->kernel_shader_buffer)
                            ->read(entry.shader & svm::shader_mask)
                            .flags.cast<unsigned>();
     };
     UInt object_flags = def(0u);
     $if(has_object) {
         object_flags =
-            scene->cycles_svm->objects->object_flag_buffer->read(entry.object);
+            scene->shader_runtime->objects->object_flag_buffer->read(entry.object);
     };
 
     Bool homogeneous =
@@ -451,7 +451,7 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
     // The analytic field is clamped to [0,1]. Evaluate both endpoints
     // through its linear coefficient graph instead of estimating a bound
     // from finitely many samples of procedural noise.
-    const auto &geometry = scene->cycles_svm->geometry;
+    const auto &geometry = scene->shader_runtime->geometry;
     const bool has_cloud = geometry && std::any_of(
         geometry->image.volume_grids.begin(), geometry->image.volume_grids.end(),
         [](const auto &v) { return v.dim_x == 0u; });
@@ -480,7 +480,7 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
         parameters.camera_transform, parameters.camera_inverse_transform,
         object_to_world, world_to_object};
     const auto usage =
-        scene->cycles_svm->compilation.table.usage_for(abi::SHADER_TYPE_VOLUME);
+        scene->shader_runtime->compilation.table.usage_for(abi::SHADER_TYPE_VOLUME);
     const auto strategy = svm_compilation_policy(scene->device).strategy;
 
     svm::ClosurePool closures{0u};
@@ -517,10 +517,10 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
                     *scene,
                     svm::SvmTranslationRequest{
                         .kernel_globals = cached_kg,
-                        .table = scene->cycles_svm->compilation.table,
-                        .words = *scene->cycles_svm->word_buffer,
+                        .table = scene->shader_runtime->compilation.table,
+                        .words = *scene->shader_runtime->word_buffer,
                         .shader_type = abi::SHADER_TYPE_VOLUME,
-                        .kernel_features = scene->cycles_svm->kernel_features,
+                        .kernel_features = scene->shader_runtime->kernel_features,
                         .node_feature_mask =
                             svm::kernel_feature_node_mask_volume &
                             ~svm::kernel_feature_node_light_path,
@@ -1226,12 +1226,12 @@ VolumeMajorantSceneComponent::build(
 VolumeMajorantScenePlan VolumeMajorantSceneComponent::plan(
     const std::shared_ptr<LuisaSceneData> &scene, const SceneSnapshot &snapshot) const {
     VolumeMajorantScenePlan result;
-    if (!scene || !scene->cycles_svm) {
+    if (!scene || !scene->shader_runtime) {
         result.diagnostic = "volume majorants require a native Cycles shader image";
         return result;
     }
     std::map<scene::MaterialId, VolumeMajorantSceneMaterial> materials;
-    const auto &shaders = scene->cycles_svm->compilation.kernel_shaders;
+    const auto &shaders = scene->shader_runtime->compilation.kernel_shaders;
     for (const auto &[id, binding] : scene->material_bindings) {
         const auto index = binding.cycles_shader_index;
         if (index >= shaders.size()) {
@@ -1243,8 +1243,8 @@ VolumeMajorantScenePlan VolumeMajorantSceneComponent::plan(
             .surface_tag = binding.surface_tag,
             .parameter_block = binding.parameter_block,
             .shader = index,
-            .has_volume = (flags & compiler::cycles_svm::SD_HAS_VOLUME) != 0,
-            .heterogeneous = (flags & compiler::cycles_svm::SD_HETEROGENEOUS_VOLUME) != 0});
+            .has_volume = (flags & compiler::svm::SD_HAS_VOLUME) != 0,
+            .heterogeneous = (flags & compiler::svm::SD_HETEROGENEOUS_VOLUME) != 0});
     }
     return plan(snapshot, materials);
 }

@@ -16,10 +16,10 @@
 #include <cstddef>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 using platform::vector_math::average;
 using platform::vector_math::square;
 using namespace microfacet_energy;
@@ -83,7 +83,7 @@ void node_glass_bsdf(const KernelGlobals& kernel_globals, Cursor& cursor,
         // split. A dark reflection cannot make the other lobe brighter.
         const auto tinted = [&]<std::size_t index>() -> Expr<luisa::float3> {
           if (!kernel_globals.closure_usage().has_fresnel(
-                  compiler::cycles_svm::ClosureUsage::fresnel_split_glass_tint)) {
+                  compiler::svm::ClosureUsage::fresnel_split_glass_tint)) {
             return color;
           }
           const auto encoded = data.stack_offset<offsetof(Data, _pad) + index>();
@@ -190,7 +190,7 @@ void node_glossy_bsdf(const KernelGlobals& kernel_globals, Cursor& cursor,
           .fresnel_type = static_cast<std::uint32_t>(MicrofacetFresnel::none),
           .T = make_float3(0.0f)};
       if (kernel_globals.closure_usage().has_fresnel(
-              compiler::cycles_svm::ClosureUsage::fresnel_anisotropic)) {
+              compiler::svm::ClosureUsage::fresnel_anisotropic)) {
         const auto clamped_anisotropy = clamp(
             data.load_float<offsetof(Data, anisotropy)>(stack), -0.99f, 0.99f);
         const auto tangent_offset =
@@ -475,4 +475,4 @@ void node_metallic_bsdf(const KernelGlobals& kernel_globals, Cursor& cursor,
   };
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

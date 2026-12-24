@@ -21,7 +21,7 @@ namespace scene = psycles::scene;
 auto prepare_scene(const std::vector<f::Record> &records) {
   scene::SceneSnapshot snapshot;
   LuisaSceneData scene;
-  scene.cycles_svm = std::make_unique<CyclesSvmRuntime>();
+  scene.shader_runtime = std::make_unique<ShaderRuntime>();
   for (unsigned i = 0; i < records.size(); ++i) {
     const auto &r = records[i]; const auto &v = r.v;
     scene::LightDesc light;
@@ -38,7 +38,7 @@ auto prepare_scene(const std::vector<f::Record> &records) {
     light.normalize = r.normalize; light.ellipse = r.ellipse; light.is_sphere = r.sphere;
     const scene::LightId id{i+1u};
     snapshot.lights.emplace(id, std::move(light));
-    scene.cycles_svm->object_identities.light_indices.emplace(id, i);
+    scene.shader_runtime->object_identities.light_indices.emplace(id, i);
   }
   auto upload = AnalyticLightSceneComponent{}.build(snapshot, scene);
   if (!upload.ok() || upload.regular_count != records.size() || upload.portal_count != 0) {

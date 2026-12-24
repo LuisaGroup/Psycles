@@ -149,7 +149,7 @@ void test_wireframe_import(bool use_pixel_size) {
   const auto shader = frontend.compile(material->shader);
   expect(shader.ok(), "imported Wireframe graph did not validate");
   const auto image =
-      psycles::compiler::cycles_svm::compile_shader(*shader.program);
+      psycles::compiler::svm::compile_shader(*shader.program);
   expect(image.valid, "imported Wireframe graph did not compile to SVM");
 
   static constexpr std::array world{

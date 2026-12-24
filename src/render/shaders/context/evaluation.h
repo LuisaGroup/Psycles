@@ -17,7 +17,7 @@
 #include <luisa/dsl/constant.h>
 #include <luisa/dsl/local.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 struct SpectralClosureWeight {
   SampledSpectrum spd;
@@ -435,7 +435,7 @@ void node_vector_math(Cursor &cursor, Stack &stack, bool use_derivatives,
     luisa::compute::Expr<luisa::ulong> id) noexcept;
 
 void node_tex_noise(Cursor &cursor, Stack &stack,
-                    compiler::cycles_svm::NoiseUsage usage = {},
+                    compiler::svm::NoiseUsage usage = {},
                     NoiseStaticOptions options = {}) noexcept;
 void node_tex_white_noise(Cursor &cursor, Stack &stack) noexcept;
 void node_tex_gradient(Cursor &cursor, Stack &stack) noexcept;
@@ -579,14 +579,14 @@ void node_closure_background(
 void node_closure_bsdf(
     const KernelGlobals &kernel_globals, Cursor &cursor, Stack &stack,
     luisa::compute::Expr<luisa::float3> closure_weight,
-    compiler::cycles_svm::ShaderType shader_type, std::uint32_t kernel_features,
+    compiler::svm::ShaderType shader_type, std::uint32_t kernel_features,
     std::uint32_t node_feature_mask, ShaderData &shader_data,
     const PathState &path_state, const EvaluationTransition &transition,
     const SpectralClosureWeight *spectral_weight = nullptr) noexcept;
 void node_closure_bsdf_shadow_only(
     const KernelGlobals &kernel_globals, Cursor &cursor, Stack &stack,
     luisa::compute::Expr<luisa::float3> closure_weight,
-    compiler::cycles_svm::ShaderType shader_type, std::uint32_t kernel_features,
+    compiler::svm::ShaderType shader_type, std::uint32_t kernel_features,
     std::uint32_t node_feature_mask, ShaderData &shader_data,
     const PathState &path_state,
     const EvaluationTransition &transition) noexcept;
@@ -660,7 +660,7 @@ public:
       luisa::compute::Expr<std::uint32_t> shader_id) const noexcept override {
     return _inner.shader_dispersion_abbe(shader_id);
   }
-  [[nodiscard]] compiler::cycles_svm::ClosureUsage
+  [[nodiscard]] compiler::svm::ClosureUsage
   closure_usage() const noexcept override {
     return _inner.closure_usage();
   }
@@ -760,7 +760,7 @@ public:
       luisa::compute::Expr<std::uint32_t> object) const noexcept override {
     return _inner.object_attribute_map_offset(object);
   }
-  [[nodiscard]] luisa::compute::Var<compiler::cycles_svm::AttributeMap>
+  [[nodiscard]] luisa::compute::Var<compiler::svm::AttributeMap>
   attribute_map(
       luisa::compute::Expr<std::uint32_t> offset) const noexcept override {
     return _inner.attribute_map(offset);
@@ -786,7 +786,7 @@ public:
       luisa::compute::Expr<std::int32_t> offset) const noexcept override {
     return _inner.attribute_float2(offset);
   }
-  [[nodiscard]] luisa::compute::Var<compiler::cycles_svm::packed_float3>
+  [[nodiscard]] luisa::compute::Var<compiler::svm::packed_float3>
   attribute_float3(
       luisa::compute::Expr<std::int32_t> offset) const noexcept override {
     return _inner.attribute_float3(offset);
@@ -795,12 +795,12 @@ public:
       luisa::compute::Expr<std::int32_t> offset) const noexcept override {
     return _inner.attribute_float4(offset);
   }
-  [[nodiscard]] luisa::compute::Var<compiler::cycles_svm::uchar4>
+  [[nodiscard]] luisa::compute::Var<compiler::svm::uchar4>
   attribute_uchar4(
       luisa::compute::Expr<std::int32_t> offset) const noexcept override {
     return _inner.attribute_uchar4(offset);
   }
-  [[nodiscard]] luisa::compute::Var<compiler::cycles_svm::packed_normal>
+  [[nodiscard]] luisa::compute::Var<compiler::svm::packed_normal>
   attribute_normal(
       luisa::compute::Expr<std::int32_t> offset) const noexcept override {
     return _inner.attribute_normal(offset);
@@ -851,7 +851,7 @@ public:
       luisa::compute::Expr<luisa::float3> position) const noexcept override {
     return _inner.camera_world_to_ndc(shader_data, position);
   }
-  [[nodiscard]] luisa::compute::Var<compiler::cycles_svm::KernelCurve>
+  [[nodiscard]] luisa::compute::Var<compiler::svm::KernelCurve>
   curve(luisa::compute::Expr<std::uint32_t> prim) const noexcept override {
     return _inner.curve(prim);
   }
@@ -932,7 +932,7 @@ public:
     return _inner.kernel_image_interp_3d(shader_data, image_texture_id,
                                          position, interpolation, stochastic);
   }
-    [[nodiscard]] std::span<const compiler::cycles_svm::OslScriptBinding>
+    [[nodiscard]] std::span<const compiler::svm::OslScriptBinding>
     osl_scripts() const noexcept override {
       return _inner.osl_scripts();
     }
@@ -958,4 +958,4 @@ public:
     return shaders::color::wavelength_xyz(wavelength);
   }
 
-  } // namespace psycles::render::cycles_svm::detail
+  } // namespace psycles::render::shaders::detail

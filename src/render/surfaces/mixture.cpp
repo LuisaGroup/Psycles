@@ -8,7 +8,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
 namespace closure = ::psycles::render::shaders::closure;
@@ -31,7 +31,7 @@ namespace closure = ::psycles::render::shaders::closure;
 }
 
 Float3 surface_shader_apply_holdout(ShaderData &sd) noexcept {
-  namespace abi = compiler::cycles_svm;
+  namespace abi = compiler::svm;
   Float3 weight = make_float3(0.0f);
   $if((sd.object_flag & unsigned(abi::SD_OBJECT_HOLDOUT_MASK)) != 0u) {
     $if(((sd.flag & unsigned(abi::SD_TRANSPARENT)) != 0u) &
@@ -611,4 +611,4 @@ BsdfPdfPair surface_shader_bsdf_atom_pair(
           .reverse = mass(reverse, reverse_index, forward.wi, adjoint_importance)};
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

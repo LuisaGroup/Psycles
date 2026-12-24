@@ -24,8 +24,8 @@ namespace {
 
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
-namespace detail = psycles::render::cycles_svm::detail;
-namespace device_svm = psycles::render::cycles_svm;
+namespace detail = psycles::render::shaders::detail;
+namespace device_svm = psycles::render::shaders;
 
 inline constexpr std::uint32_t scenario_count = 6u;
 inline constexpr std::uint32_t values_per_scenario = 10u;
@@ -103,11 +103,11 @@ static_assert(
 
 static_assert(
     device_svm::kernel_feature_node_principled_hair ==
-    psycles::compiler::cycles_svm::kernel_feature_node_principled_hair);
+    psycles::compiler::svm::kernel_feature_node_principled_hair);
 static_assert(device_svm::kernel_feature_hair ==
-              psycles::compiler::cycles_svm::kernel_feature_hair);
+              psycles::compiler::svm::kernel_feature_hair);
 static_assert(device_svm::kernel_feature_subsurface ==
-              psycles::compiler::cycles_svm::kernel_feature_subsurface);
+              psycles::compiler::svm::kernel_feature_subsurface);
 
 class TableSentinelKernelGlobals final
     : public psycles::test_support::DefaultCyclesSvmKernelGlobals {

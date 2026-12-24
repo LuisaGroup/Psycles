@@ -14,10 +14,10 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 namespace sample_mapping =
     ::psycles::platform::sampling;
 
@@ -401,4 +401,4 @@ void node_principled_hair(const KernelGlobals &kernel_globals, Cursor &cursor,
   };
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

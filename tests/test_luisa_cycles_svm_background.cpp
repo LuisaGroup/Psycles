@@ -24,8 +24,8 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::render::detail;
 using namespace psycles::test_support;
-namespace svm = psycles::render::cycles_svm;
-namespace abi = psycles::compiler::cycles_svm;
+namespace svm = psycles::render::shaders;
+namespace abi = psycles::compiler::svm;
 constexpr unsigned count = background_inputs.size();
 
 template <typename T> auto upload(Device &device, Stream &stream, const T &values) {
@@ -40,8 +40,8 @@ bool run(const char *program, const char *backend) {
   auto stream = device.create_stream();
   auto scene = std::make_shared<LuisaSceneData>();
   scene->device = Device{device.impl_shared()};
-  scene->cycles_svm = std::make_unique<CyclesSvmRuntime>();
-  auto &r = *scene->cycles_svm;
+  scene->shader_runtime = std::make_unique<ShaderRuntime>();
+  auto &r = *scene->shader_runtime;
   r.geometry = std::make_unique<CyclesSvmGeometryRuntime>();
   r.objects = std::make_unique<CyclesSvmObjectRuntime>();
   const auto dummy_raw = [&]<typename T>(Buffer<T> &buffer) {
@@ -147,9 +147,9 @@ bool run(const char *program, const char *backend) {
       const auto identity = make_float4x4(1.0f);
       const svm::TransformState transforms{identity, identity, identity, identity};
       svm::EvaluationResult result;
-      svm::eval_nodes(kg, *scene->cycles_svm->word_buffer, abi::SHADER_TYPE_SURFACE,
+      svm::eval_nodes(kg, *scene->shader_runtime->word_buffer, abi::SHADER_TYPE_SURFACE,
           0u, cycles_svm_background_feature_mask(evaluation),
-          scene->cycles_svm->compilation.table.node_types_used,
+          scene->shader_runtime->compilation.table.node_types_used,
           transforms, sd, state, result, 4u);
       out.write(i * 11u + 8u, make_float4(sd.closure_emission_background, sd.flag.cast<float>()));
       out.write(i * 11u + 9u, make_float4(evaluate_environment_emission(
@@ -394,8 +394,8 @@ bool run(const char *program, const char *backend) {
 
   auto scene = std::make_shared<LuisaSceneData>();
   scene->device = Device{device.impl_shared()};
-  scene->cycles_svm = std::make_unique<CyclesSvmRuntime>();
-  auto &r = *scene->cycles_svm;
+  scene->shader_runtime = std::make_unique<ShaderRuntime>();
+  auto &r = *scene->shader_runtime;
   r.geometry = std::make_unique<CyclesSvmGeometryRuntime>();
   r.objects = std::make_unique<CyclesSvmObjectRuntime>();
   const auto dummy_raw = [&]<typename T>(Buffer<T> &buffer) {

@@ -660,7 +660,7 @@ void upload_indexed_quads(SceneUploadBuildState &state, const scene::SceneSnapsh
         const auto append_vertex = [&](std::uint32_t i) {
             const auto &p = refined.positions[i], &normal = refined.normals[i], &t = refined.tangents[i];
             auto pos = bits(p.x, p.y, p.z);
-            pos.w = compiler::cycles_svm::pack_geometry_normal({normal.x, normal.y, normal.z}).value;
+            pos.w = compiler::svm::pack_geometry_normal({normal.x, normal.y, normal.z}).value;
             const auto second = positions.size & 1u;
             positions.append(pos);
             append_frame(bits(t.x, t.y, t.z));

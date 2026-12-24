@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <span>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 // Cycles 5.2.1 scene/shader_nodes.cpp NODE_DEFINE order, using the contract's
 // spelling of socket names. This is not Blender UI order: generate_closure_node
@@ -92,4 +92,4 @@ inline bool project_closure_input_order(std::string_view type, std::vector<Graph
   return true;
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

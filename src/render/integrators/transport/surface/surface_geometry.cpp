@@ -56,8 +56,8 @@ public:
   // Projected filtering and optional BSDF regularization both need the
   // persistent "any non-specular bounce" history. Track it independently of
   // the selected footprint, including a preceding volume scatter.
-  const bool has_scattering = scene->cycles_svm &&
-      (scene->cycles_svm->compilation.surface_closure_usage.surface_closure_mask &
+  const bool has_scattering = scene->shader_runtime &&
+      (scene->shader_runtime->compilation.surface_closure_usage.surface_closure_mask &
        shaders::closure::scattering_mask) != 0ull;
   if (config.project_secondary_footprint || has_scattering) {
     const Bool scattered = (path_depth > 0u) & ((sample.path_flags & path::flag_singular) == 0u);
@@ -165,11 +165,11 @@ public:
   }
 };
 
-namespace svm_abi = compiler::cycles_svm;
+namespace svm_abi = compiler::svm;
 
 [[nodiscard]] luisa::compute::Float4x4 unpack_packed_transform(
     Var<svm_abi::PackedTransform> t) noexcept {
-  return cycles_svm::detail::transform_from_rows(
+  return shaders::detail::transform_from_rows(
       make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
       make_float4(t.y.x, t.y.y, t.y.z, t.y.w),
       make_float4(t.z.x, t.z.y, t.z.z, t.z.w));
@@ -179,7 +179,7 @@ namespace svm_abi = compiler::cycles_svm;
     const LuisaSceneData &scene, Expr<std::uint32_t> object_index,
     Expr<std::uint32_t> prim_index) noexcept {
   const auto object =
-      scene.cycles_svm->objects->read_object(object_index);
+      scene.shader_runtime->objects->read_object(object_index);
   const auto base = object.position_offset.cast<std::uint32_t>();
   const auto tri = indexed::triangle(scene, prim_index);
   return {indexed::position(scene, base + tri.x), indexed::position(scene, base + tri.y),
@@ -188,11 +188,11 @@ namespace svm_abi = compiler::cycles_svm;
 
 [[nodiscard]] bool scene_has_shadow_terminator_geometry_offset(
     const LuisaSceneData &scene) noexcept {
-  if (!scene.cycles_svm || !scene.cycles_svm->objects ||
-      !scene.cycles_svm->objects->image.valid) {
+  if (!scene.shader_runtime || !scene.shader_runtime->objects ||
+      !scene.shader_runtime->objects->image.valid) {
     return true;
   }
-  const auto &objects = scene.cycles_svm->objects->image.objects;
+  const auto &objects = scene.shader_runtime->objects->image.objects;
   for (std::size_t i = 0u; i < objects.size(); ++i) {
     if (i == static_cast<std::size_t>(scene.cycles_background_object_index)) {
       continue;
@@ -210,8 +210,8 @@ namespace svm_abi = compiler::cycles_svm;
 std::tuple<Float3, Float3, Float3>
 SurfaceGeometryContext::resolve_world_triangle_vertices() noexcept {
   const auto &scene = *bounce.sample.invocation.config.scene;
-  if (!scene.cycles_svm || !scene.cycles_svm->objects ||
-      !scene.cycles_svm->geometry) {
+  if (!scene.shader_runtime || !scene.shader_runtime->objects ||
+      !scene.shader_runtime->geometry) {
     return {wp0, wp1, wp2};
   }
   auto [v0, v1, v2] = fetch_cycles_triangle_vertices(
@@ -229,7 +229,7 @@ luisa::compute::Float4x4
 SurfaceGeometryContext::fetch_object_to_world() const noexcept {
   const auto &scene = *bounce.sample.invocation.config.scene;
   const auto buf_o2w = unpack_packed_transform(
-      scene.cycles_svm->objects->read_object(cycles_object_index).tfm);
+      scene.shader_runtime->objects->read_object(cycles_object_index).tfm);
   if (bounce.partition_hit.has_value()) {
     return partition_select_float4x4(
         buf_o2w,
@@ -245,7 +245,7 @@ luisa::compute::Float4x4
 SurfaceGeometryContext::fetch_world_to_object() const noexcept {
   const auto &scene = *bounce.sample.invocation.config.scene;
   const auto buf_w2o = unpack_packed_transform(
-      scene.cycles_svm->objects->read_object(cycles_object_index).itfm);
+      scene.shader_runtime->objects->read_object(cycles_object_index).itfm);
   if (bounce.partition_hit.has_value()) {
     const auto part_inv = partition_w2o_and_neg_scale(
         bounce.partition_hit->o2w_r0, bounce.partition_hit->o2w_r1,
@@ -346,7 +346,7 @@ SurfaceGeometryContext::make_shadow_terminator_origin(
       $if(amount > 0.0f) {
         const auto &scene = *bounce.sample.invocation.config.scene;
         const auto object =
-            scene.cycles_svm->objects->read_object(
+            scene.shader_runtime->objects->read_object(
                 cycles_object_index);
         const auto tri = indexed::triangle(scene, cycles_primitive_index);
         const auto base = object.position_offset.cast<std::uint32_t>();
@@ -356,11 +356,11 @@ SurfaceGeometryContext::make_shadow_terminator_origin(
         const UInt obj_flags =
             cycles_object_flags
                 ? UInt{*cycles_object_flags}
-                : scene.cycles_svm->objects->object_flag_buffer->read(
+                : scene.shader_runtime->objects->object_flag_buffer->read(
                       cycles_object_index);
         const Bool corner_normals =
             (obj_flags &
-             cycles_svm::shader_data_object_has_corner_normals) != 0u;
+             shaders::shader_data_object_has_corner_normals) != 0u;
         const UInt ni0 =
             select(tri.x, cycles_primitive_index * 3u, corner_normals);
         const UInt ni1 =
@@ -368,13 +368,13 @@ SurfaceGeometryContext::make_shadow_terminator_origin(
         const UInt ni2 =
             select(tri.z, cycles_primitive_index * 3u + 2u, corner_normals);
         const auto norm_base = object.normal_offset;
-        const auto vn0 = cycles_svm::decode_packed_normal(
+        const auto vn0 = shaders::decode_packed_normal(
             indexed::normal(scene,
                 (norm_base + ni0.cast<std::int32_t>()).cast<std::uint32_t>()));
-        const auto vn1 = cycles_svm::decode_packed_normal(
+        const auto vn1 = shaders::decode_packed_normal(
             indexed::normal(scene,
                 (norm_base + ni1.cast<std::int32_t>()).cast<std::uint32_t>()));
-        const auto vn2 = cycles_svm::decode_packed_normal(
+        const auto vn2 = shaders::decode_packed_normal(
             indexed::normal(scene,
                 (norm_base + ni2.cast<std::int32_t>()).cast<std::uint32_t>()));
         luisa::compute::Float4x4 o2w = make_float4x4(1.0f);

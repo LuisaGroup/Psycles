@@ -490,11 +490,11 @@ struct Result {
     }
     if (require_deferred) {
         namespace detail = psycles::render::detail;
-        namespace svm = psycles::compiler::cycles_svm;
+        namespace svm = psycles::compiler::svm;
         const auto *compiled = dynamic_cast<const detail::LuisaCompiledScene *>(
             compilation.scene.get());
-        if (compiled == nullptr || !compiled->data()->cycles_svm) { return false; }
-        const auto &native = *compiled->data()->cycles_svm;
+        if (compiled == nullptr || !compiled->data()->shader_runtime) { return false; }
+        const auto &native = *compiled->data()->shader_runtime;
         const auto shader = native.material_shader_indices.at(MaterialId{3u});
         if (!native.compilation.table.node_types_used[svm::NODE_INFO_OB_INDEX] ||
             (native.compilation.kernel_shaders.at(shader).flags &

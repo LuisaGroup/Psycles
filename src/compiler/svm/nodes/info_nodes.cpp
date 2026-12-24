@@ -11,7 +11,7 @@
 #include <algorithm>
 #include <array>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 namespace {
 
 template<typename InfoType>
@@ -368,4 +368,4 @@ std::unique_ptr<GraphNode> make_info_graph_node(std::string_view type) {
   return nullptr;
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

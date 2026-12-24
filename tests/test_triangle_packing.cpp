@@ -99,8 +99,8 @@ void test_vertices() {
 }
 
 void test_attributes() {
-    using psycles::compiler::cycles_svm::packed_float2;
-    using psycles::compiler::cycles_svm::packed_float3;
+    using psycles::compiler::svm::packed_float2;
+    using psycles::compiler::svm::packed_float3;
     // Exercise all byte indices, the 256-value boundary, partial groups,
     // mixed scalar escapes, two distinct NaN payloads, and both zero signs.
     std::vector<float> signs;

@@ -212,9 +212,9 @@ CompiledSceneDataResult compile_scene_data(
             (options.virtual_texture_cache.enabled &&
              luisa_texture_mip_mode_uses_mipmaps(
                  options.virtual_texture_cache.mip_mode));
-        data->cycles_svm = build_cycles_svm_runtime(
+        data->shader_runtime = build_cycles_svm_runtime(
             data, snapshot, diagnostic, enable_texture_derivatives);
-        if (!data->cycles_svm) {
+        if (!data->shader_runtime) {
             diagnose(
                 state.diagnostics,
                 "Cycles 5.2 SVM scene compilation: " + diagnostic + ".");
@@ -223,7 +223,7 @@ CompiledSceneDataResult compile_scene_data(
         }
     }
     data->cycles_background_object_index =
-        data->cycles_svm->object_identities.background_index.value_or(
+        data->shader_runtime->object_identities.background_index.value_or(
             shaders::identity::invalid_index);
     for (const auto material_id : material_reachability.surface_materials) {
         const auto &metadata = cycles_svm_material_metadata(*data, material_id);
@@ -243,14 +243,14 @@ CompiledSceneDataResult compile_scene_data(
         }
     }
     state.ambient_occlusion_scene.emplace(
-        data->cycles_svm->compilation, ao_triangle_instance_count);
+        data->shader_runtime->compilation, ao_triangle_instance_count);
     state.ambient_occlusion_scene->initialize(
         data, options.ooc_accel_cache.enabled);
     if (options.ooc_accel_cache.enabled &&
         state.ambient_occlusion_scene->local_enabled()) {
         const auto local_raytrace_materials =
             state.ambient_occlusion_scene->collect_local_raytrace_materials(
-                *data->cycles_svm, material_reachability.surface_materials);
+                *data->shader_runtime, material_reachability.surface_materials);
         if (!local_raytrace_materials.empty()) {
             state.ao_local_pin_instance_mask.assign(
                 snapshot.instances.size(), 0u);
@@ -293,10 +293,10 @@ CompiledSceneDataResult compile_scene_data(
     {
         std::set<scene::MaterialId> volume_materials;
         for (const auto &[material_id, shader_index] :
-             data->cycles_svm->material_shader_indices) {
+             data->shader_runtime->material_shader_indices) {
             if (shader_index <
-                    data->cycles_svm->compilation.shader_metadata.size() &&
-                data->cycles_svm->compilation.shader_metadata[shader_index]
+                    data->shader_runtime->compilation.shader_metadata.size() &&
+                data->shader_runtime->compilation.shader_metadata[shader_index]
                     .has_volume) {
                 volume_materials.emplace(material_id);
             }
@@ -316,15 +316,15 @@ CompiledSceneDataResult compile_scene_data(
     std::uint64_t caustics_caster_obj_count = 0ull;
     std::uint64_t estimated_emissive_tris = 0ull;
     const auto is_emissive_material = [&](scene::MaterialId mat_id) noexcept {
-        const auto it = data->cycles_svm->material_shader_indices.find(mat_id);
-        if (it == data->cycles_svm->material_shader_indices.end() ||
-            it->second >= data->cycles_svm->compilation.kernel_shaders.size()) {
+        const auto it = data->shader_runtime->material_shader_indices.find(mat_id);
+        if (it == data->shader_runtime->material_shader_indices.end() ||
+            it->second >= data->shader_runtime->compilation.kernel_shaders.size()) {
             return false;
         }
         const auto flags = static_cast<std::uint32_t>(
-            data->cycles_svm->compilation.kernel_shaders[it->second].flags);
-        return (flags & (compiler::cycles_svm::SD_MIS_FRONT |
-                         compiler::cycles_svm::SD_MIS_BACK)) != 0u;
+            data->shader_runtime->compilation.kernel_shaders[it->second].flags);
+        return (flags & (compiler::svm::SD_MIS_FRONT |
+                         compiler::svm::SD_MIS_BACK)) != 0u;
     };
     for (const auto &[instance_id, inst] : snapshot.instances) {
         (void)instance_id;
@@ -542,10 +542,10 @@ CompiledSceneDataResult compile_scene_data(
             data->device.create_buffer<luisa::uint>(audit ? 18u : 1u));
     }
     data->volume_metadata.closure_allocation_budget =
-        data->cycles_svm->compilation.max_closures;
+        data->shader_runtime->compilation.max_closures;
 
     for (const auto &[id, shader_index] :
-         data->cycles_svm->material_shader_indices) {
+         data->shader_runtime->material_shader_indices) {
         static_cast<void>(shader_index);
         const auto identity =
             static_cast<std::uint32_t>(data->material_bindings.size());
@@ -568,7 +568,7 @@ CompiledSceneDataResult compile_scene_data(
     }
 
       if (std::getenv("PSYCLES_SVM_BINDING_AUDIT")) {
-          const auto &runtime = *data->cycles_svm;
+          const auto &runtime = *data->shader_runtime;
           for (const auto &[id, shader_index] : runtime.material_shader_indices) {
               const auto &meta = runtime.compilation.shader_metadata.at(shader_index);
               LUISA_INFO("PSYCLES_SVM_MATERIAL id={} shader={} surface={} volume={} "
@@ -599,8 +599,8 @@ CompiledSceneDataResult compile_scene_data(
 
     state.attribute_residency = build_scene_attribute_residency_plan(
         snapshot,
-        data->cycles_svm->compilation,
-        data->cycles_svm->material_shader_indices);
+        data->shader_runtime->compilation,
+        data->shader_runtime->material_shader_indices);
     for (const auto &[id, geometry] : snapshot.geometries) {
         const auto requires_pointiness =
             state.attribute_residency.geometry(id).contains(
@@ -650,7 +650,7 @@ CompiledSceneDataResult compile_scene_data(
     state.next_attribute_slot = static_cast<std::uint32_t>(fixed_geometry_slots);
 
     LightLinkUpload links;
-    const auto &identities = data->cycles_svm->object_identities;
+    const auto &identities = data->shader_runtime->object_identities;
     if (!links.build(snapshot, identities)) {
         diagnose(result.diagnostics, "Light linking table exceeds addressable GPU memory.");
         return result;
@@ -677,7 +677,7 @@ CompiledSceneDataResult compile_scene_data(
                            luisa::span{cycles_color_values});
     state.ambient_occlusion_scene->upload_distance(
         *state.stream, data, snapshot.ambient_occlusion_distance);
-    upload_cycles_svm_runtime(*state.stream, *data->cycles_svm);
+    upload_cycles_svm_runtime(*state.stream, *data->shader_runtime);
 
     auto reset_compile_stream = [&]() {
         if (state.stream) {

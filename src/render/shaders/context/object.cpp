@@ -24,7 +24,7 @@
 namespace psycles::render::detail {
 namespace {
 
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 struct ObjectBounds {
   bool valid{};

@@ -1113,9 +1113,9 @@ void test_vt_cache_multislot_parity_and_stress(Device &device, Stream &stream) {
                          .color_space = ImageColorSpace::data,
                          .probed = *f4_probe}};
 
-  using compiler::cycles_svm::ImageBinding;
-  using compiler::cycles_svm::ImageExtension;
-  using compiler::cycles_svm::ImageInterpolation;
+  using compiler::svm::ImageBinding;
+  using compiler::svm::ImageExtension;
+  using compiler::svm::ImageInterpolation;
   constexpr std::array exts{ImageExtension::repeat, ImageExtension::clip,
                             ImageExtension::extend, ImageExtension::mirror};
   constexpr std::array interps{ImageInterpolation::closest,

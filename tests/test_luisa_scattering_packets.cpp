@@ -32,7 +32,7 @@
 namespace {
 using namespace luisa::compute;
 namespace backend=psycles::render;
-namespace svm=backend::cycles_svm;
+namespace svm=backend::shaders;
 namespace shader=svm::detail;
 namespace tag=backend::shaders::closure;
 namespace optical=psycles::scene::optical_table;
@@ -559,7 +559,7 @@ bool regularized_packet(Device &device) {
 // unmodified PDF and the directional value correction independently on CPU.
 namespace energy_check {
 namespace tables=backend::surfaces::bsdf_lut;
-namespace opt=psycles::compiler::cycles_svm::scattering_options;
+namespace opt=psycles::compiler::svm::scattering_options;
 
 struct Case {
     const char *name;

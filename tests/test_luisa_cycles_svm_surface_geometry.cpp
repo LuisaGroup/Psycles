@@ -14,7 +14,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::render::detail;
 using psycles::test_support::native_shadow_inputs;
-namespace abi = psycles::compiler::cycles_svm;
+namespace abi = psycles::compiler::svm;
 constexpr auto count = unsigned(native_shadow_inputs.size());
 
 template <typename T, std::size_t N>
@@ -29,8 +29,8 @@ bool run(const char *program, const char *backend) {
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
   auto scene = std::make_shared<LuisaSceneData>();
-  scene->cycles_svm = std::make_unique<CyclesSvmRuntime>();
-  auto &runtime = *scene->cycles_svm;
+  scene->shader_runtime = std::make_unique<ShaderRuntime>();
+  auto &runtime = *scene->shader_runtime;
   runtime.geometry = std::make_unique<CyclesSvmGeometryRuntime>();
   runtime.objects = std::make_unique<CyclesSvmObjectRuntime>();
   std::array<abi::KernelObject, count> objects{};

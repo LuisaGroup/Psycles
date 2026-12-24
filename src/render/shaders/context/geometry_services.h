@@ -20,10 +20,10 @@ struct CyclesInstanceIntersectionPlan;
 // only if every interval and source relation is valid.
 [[nodiscard]] CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
     const scene::SceneSnapshot &snapshot,
-    const compiler::cycles_svm::CompiledShaderTable &compilation,
+    const compiler::svm::CompiledShaderTable &compilation,
     const std::map<scene::MaterialId, std::uint32_t>
         &material_shader_indices,
-    const compiler::cycles_svm::ObjectIdentityPlan &object_identities,
+    const compiler::svm::ObjectIdentityPlan &object_identities,
     std::span<const CyclesInstanceIntersectionPlan> intersection_plans,
     std::span<const GeometryUpload> mesh_uploads,
     const std::map<scene::GeometryId, std::uint32_t>

@@ -5,7 +5,7 @@
 #include <array>
 
 namespace psycles::test_support {
-namespace sss_exit_abi = compiler::cycles_svm;
+namespace sss_exit_abi = compiler::svm;
 
 // Inputs only. All expected state and BSDF results come from the original
 // Cycles subsurface_shader_data_setup / surface_shader functions on HIP.

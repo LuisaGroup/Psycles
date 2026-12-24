@@ -6,11 +6,11 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 namespace {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 inline constexpr float radial_pi = 3.14159265358979323846f;
 inline constexpr float radial_tau = 6.28318530717958647692f;
@@ -673,4 +673,4 @@ void node_radial_tiling(Cursor &cursor, Stack &stack) noexcept {
   };
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

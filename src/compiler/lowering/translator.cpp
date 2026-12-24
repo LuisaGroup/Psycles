@@ -5,7 +5,7 @@
 #include <psycles/compiler/lowering/translator.h>
 #include <luisa/core/logging.h>
 
-namespace psycles::render::cycles_svm {
+namespace psycles::render::shaders {
 
 const SvmTranslator &svm_translator_for(SvmBackendStrategy strategy) noexcept {
   static const BytecodeVmTranslator vm_translator{};
@@ -30,4 +30,4 @@ void translate_svm_nodes_assume_valid(const SvmTranslationRequest &request,
   svm_translator_for(resolved).translate(request);
 }
 
-} // namespace psycles::render::cycles_svm
+} // namespace psycles::render::shaders

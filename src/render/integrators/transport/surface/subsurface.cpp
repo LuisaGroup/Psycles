@@ -210,8 +210,8 @@ struct BeamReader {
 };
 
 [[nodiscard]] bool beam_enabled(const LuisaSceneData &scene) {
-    return scene.cycles_svm && (scene.cycles_svm->compilation.surface_closure_usage.surface_closure_mask &
-        compiler::cycles_svm::ClosureUsage::bit(shaders::closure::type_scattering_subsurface))!=0ull;
+    return scene.shader_runtime && (scene.shader_runtime->compilation.surface_closure_usage.surface_closure_mask &
+        compiler::svm::ClosureUsage::bit(shaders::closure::type_scattering_subsurface))!=0ull;
 }
 
 struct BeamIntersection {
@@ -421,24 +421,24 @@ public:
         const auto &parameters = invocation.parameters;
         auto &surface = context.surface;
         const bool may_have_burley =
-            !scene->cycles_svm ||
-            (scene->cycles_svm->compilation.surface_closure_usage
+            !scene->shader_runtime ||
+            (scene->shader_runtime->compilation.surface_closure_usage
                  .surface_closure_mask &
-             compiler::cycles_svm::ClosureUsage::bit(
+             compiler::svm::ClosureUsage::bit(
                  shaders::closure::type_bssrdf_burley)) != 0ull;
         const bool may_have_skin =
-            !scene->cycles_svm ||
-            (scene->cycles_svm->compilation.surface_closure_usage
+            !scene->shader_runtime ||
+            (scene->shader_runtime->compilation.surface_closure_usage
                  .surface_closure_mask &
-             compiler::cycles_svm::ClosureUsage::bit(
+             compiler::svm::ClosureUsage::bit(
                  shaders::closure::type_bssrdf_random_walk_skin)) != 0ull;
         const bool may_have_legacy_or_skin =
-            !scene->cycles_svm ||
-            (scene->cycles_svm->compilation.surface_closure_usage
+            !scene->shader_runtime ||
+            (scene->shader_runtime->compilation.surface_closure_usage
                  .surface_closure_mask &
-             (compiler::cycles_svm::ClosureUsage::bit(
+             (compiler::svm::ClosureUsage::bit(
                   shaders::closure::type_bssrdf_random_walk_legacy) |
-              compiler::cycles_svm::ClosureUsage::bit(
+              compiler::svm::ClosureUsage::bit(
                   shaders::closure::type_bssrdf_random_walk_skin))) != 0ull;
         const bool may_have_beam=beam_enabled(*scene);
         const bool may_have_disk=may_have_burley || may_have_beam;
@@ -534,11 +534,11 @@ public:
         const auto &scene=path.invocation.config.scene;
         if (!scene->subsurface_accel) { return false; }
         if (!beam_enabled(*scene)) { return emit_cycles(path,state); }
-        const auto mask=scene->cycles_svm->compilation.surface_closure_usage.surface_closure_mask;
-        constexpr auto methods=compiler::cycles_svm::ClosureUsage::bit(shaders::closure::type_bssrdf_burley) |
-            compiler::cycles_svm::ClosureUsage::bit(shaders::closure::type_bssrdf_random_walk) |
-            compiler::cycles_svm::ClosureUsage::bit(shaders::closure::type_bssrdf_random_walk_legacy) |
-            compiler::cycles_svm::ClosureUsage::bit(shaders::closure::type_bssrdf_random_walk_skin);
+        const auto mask=scene->shader_runtime->compilation.surface_closure_usage.surface_closure_mask;
+        constexpr auto methods=compiler::svm::ClosureUsage::bit(shaders::closure::type_bssrdf_burley) |
+            compiler::svm::ClosureUsage::bit(shaders::closure::type_bssrdf_random_walk) |
+            compiler::svm::ClosureUsage::bit(shaders::closure::type_bssrdf_random_walk_legacy) |
+            compiler::svm::ClosureUsage::bit(shaders::closure::type_bssrdf_random_walk_skin);
         Bool success=false;
         $if(path.pending_subsurface_hit.diffusion_table!=0u) {
             success=transport_beam(path,state,*_triangle_geometry);
@@ -568,10 +568,10 @@ private:
         const auto &subsurface_accel = *scene->subsurface_accel;
 
         const bool may_have_burley =
-            !scene->cycles_svm ||
-            (scene->cycles_svm->compilation.surface_closure_usage
+            !scene->shader_runtime ||
+            (scene->shader_runtime->compilation.surface_closure_usage
                  .surface_closure_mask &
-             compiler::cycles_svm::ClosureUsage::bit(
+             compiler::svm::ClosureUsage::bit(
                  shaders::closure::type_bssrdf_burley)) != 0ull;
         if (!may_have_burley) {
             return _random_walk.transport(path, state);

@@ -17,7 +17,7 @@ using namespace psycles::scene;
 using namespace psycles::compiler;
 using namespace psycles::render;
 using namespace psycles::render::detail;
-namespace abi = psycles::compiler::cycles_svm;
+namespace abi = psycles::compiler::svm;
 
 void require(bool condition, std::string_view message) {
   if (!condition) { throw std::runtime_error{std::string{message}}; }
@@ -85,15 +85,15 @@ std::size_t verify(LuisaPathTracerBackend &renderer, bool second_shader) {
   require(compilation.ok(), "static stack scene failed to compile");
   const auto *compiled =
       dynamic_cast<const LuisaCompiledScene *>(compilation.scene.get());
-  require(compiled != nullptr && compiled->data()->cycles_svm != nullptr,
+  require(compiled != nullptr && compiled->data()->shader_runtime != nullptr,
           "scene compilation did not produce a native SVM image");
   const auto &scene = compiled->data();
-  const auto &table = scene->cycles_svm->compilation.table;
+  const auto &table = scene->shader_runtime->compilation.table;
   const auto extent = std::max<std::size_t>(
       1u, table.usage_for(abi::SHADER_TYPE_SURFACE).peak_stack_usage);
   require(extent < SVM_STACK_SIZE, "fixture should not require the full stack");
   if (second_shader) {
-    require(scene->cycles_svm->material_shader_indices.contains(MaterialId{2u}) &&
+    require(scene->shader_runtime->material_shader_indices.contains(MaterialId{2u}) &&
                 table.node_types_used[abi::NODE_VECTOR_MATH],
             "off-camera material was excluded from static analysis");
   }

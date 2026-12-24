@@ -413,11 +413,11 @@ inline void restir_compile_shift_kernels(
             scene, surf_ctx, params,
             src.rc_p_pdf.xyz(), as<luisa::uint>(src.rc_ng_inst.w),
             as<luisa::uint>(src.rc_wo_prim.w), src.bary_flags_seed.xy(), wi_new,
-            [&](cycles_svm::ShaderData &sd,
-                const cycles_svm::ClosurePool &pool,
-                const cycles_svm::TransformState &,
-                const cycles_svm::TriangleVertices &,
-                const cycles_svm::TriangleNormals &,
+            [&](shaders::ShaderData &sd,
+                const shaders::ClosurePool &pool,
+                const shaders::TransformState &,
+                const shaders::TriangleVertices &,
+                const shaders::TriangleNormals &,
                 Bool) noexcept {
               Float3 sum_x2 = make_float3(0.0f);
               $if(!bidir::is_black(src.L_tail_meta.xyz())) {

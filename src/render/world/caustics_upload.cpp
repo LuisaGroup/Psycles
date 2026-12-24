@@ -11,22 +11,22 @@
 namespace psycles::render::detail {
 
 void initialize_caustics_shader_masks(LuisaSceneData &data) {
-    if (data.cycles_svm && data.cycles_svm->objects) {
+    if (data.shader_runtime && data.shader_runtime->objects) {
         for (const auto flags :
-             data.cycles_svm->objects->image.object_flags) {
-            if ((flags & compiler::cycles_svm::SD_OBJECT_CAUSTICS_CASTER) !=
+             data.shader_runtime->objects->image.object_flags) {
+            if ((flags & compiler::svm::SD_OBJECT_CAUSTICS_CASTER) !=
                 0u) {
                 data.has_caustics_casters = true;
             }
-            if ((flags & compiler::cycles_svm::SD_OBJECT_CAUSTICS_RECEIVER) !=
+            if ((flags & compiler::svm::SD_OBJECT_CAUSTICS_RECEIVER) !=
                 0u) {
                 data.has_caustics_receivers = true;
             }
         }
     }
-    if (data.cycles_svm && data.cycles_svm->compilation.table.valid) {
+    if (data.shader_runtime && data.shader_runtime->compilation.table.valid) {
         const auto shader_count =
-            data.cycles_svm->compilation.table.shader_count;
+            data.shader_runtime->compilation.table.shader_count;
         data.caustics_caster_shader_mask.assign(shader_count, 0u);
         data.caustics_receiver_shader_mask.assign(shader_count, 0u);
     }

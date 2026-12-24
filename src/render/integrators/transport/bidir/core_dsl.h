@@ -84,11 +84,11 @@ namespace psycles::render::detail::bidir {
         Float pdf_w = 0.0f;
         bidir_with_surface_svm(
             scene, surf_ctx, params, v.inst_id, v.prim_id, v.bary, wi_dir,
-            [&](cycles_svm::ShaderData &sd,
-                const cycles_svm::ClosurePool &pool,
-                const cycles_svm::TransformState &,
-                const cycles_svm::TriangleVertices &,
-                const cycles_svm::TriangleNormals &,
+            [&](shaders::ShaderData &sd,
+                const shaders::ClosurePool &pool,
+                const shaders::TransformState &,
+                const shaders::TriangleVertices &,
+                const shaders::TriangleNormals &,
                 Bool) noexcept {
               const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, wo_target, transport);
               pdf_w = ev.pdf_w;
@@ -267,11 +267,11 @@ template <typename SamplerT>
 
         bidir_with_ray_hit_svm(
             scene, surf_ctx, params, ray, hit_inst, hit_prim, hit_bary, hit_t,
-            [&](cycles_svm::ShaderData &sd,
-                const cycles_svm::ClosurePool &pool,
-                const cycles_svm::TransformState &transforms,
-                const cycles_svm::TriangleVertices &verts,
-                const cycles_svm::TriangleNormals &norms,
+            [&](shaders::ShaderData &sd,
+                const shaders::ClosurePool &pool,
+                const shaders::TransformState &transforms,
+                const shaders::TriangleVertices &verts,
+                const shaders::TriangleNormals &norms,
                 Bool backfacing) noexcept {
               const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
               v.ng = dg.ng;
@@ -462,11 +462,11 @@ template <typename SamplerT>
 
           bidir_with_ray_hit_svm(
               scene, surf_ctx, params, ray, hit_inst, hit_prim, hit_bary, hit_t,
-              [&](cycles_svm::ShaderData &sd,
-                  const cycles_svm::ClosurePool &pool,
-                  const cycles_svm::TransformState &transforms,
-                  const cycles_svm::TriangleVertices &verts,
-                  const cycles_svm::TriangleNormals &norms,
+              [&](shaders::ShaderData &sd,
+                  const shaders::ClosurePool &pool,
+                  const shaders::TransformState &transforms,
+                  const shaders::TriangleVertices &verts,
+                  const shaders::TriangleNormals &norms,
                   Bool backfacing) noexcept {
                 const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
                 v.ng = dg.ng;
@@ -698,11 +698,11 @@ template <typename SamplerT>
           Float3 f_cos = make_float3(0.0f);
           bidir_with_surface_svm(
               scene, surf_ctx, params, qs.inst_id, qs.prim_id, qs.bary, qs.wo,
-              [&](cycles_svm::ShaderData &sd,
-                  const cycles_svm::ClosurePool &pool,
-                  const cycles_svm::TransformState &,
-                  const cycles_svm::TriangleVertices &,
-                  const cycles_svm::TriangleNormals &,
+              [&](shaders::ShaderData &sd,
+                  const shaders::ClosurePool &pool,
+                  const shaders::TransformState &,
+                  const shaders::TriangleVertices &,
+                  const shaders::TriangleNormals &,
                   Bool) noexcept {
                 // adjoint_importance already includes Veach's normal correction AND |dot(wo, Ng)|!
                 const auto ev = bidir_bsdf_eval(
@@ -751,11 +751,11 @@ template <typename SamplerT>
           Float3 f_cos = make_float3(0.0f);
           bidir_with_surface_svm(
               scene, surf_ctx, params, pt.inst_id, pt.prim_id, pt.bary, pt.wo,
-              [&](cycles_svm::ShaderData &sd,
-                  const cycles_svm::ClosurePool &pool,
-                  const cycles_svm::TransformState &,
-                  const cycles_svm::TriangleVertices &,
-                  const cycles_svm::TriangleNormals &,
+              [&](shaders::ShaderData &sd,
+                  const shaders::ClosurePool &pool,
+                  const shaders::TransformState &,
+                  const shaders::TriangleVertices &,
+                  const shaders::TriangleNormals &,
                   Bool) noexcept {
                 // physical_radiance already includes |dot(wo, Ns)|!
                 const auto ev = bidir_bsdf_eval(
@@ -811,22 +811,22 @@ template <typename SamplerT>
           Float3 f_y_cos = make_float3(0.0f);
           bidir_with_surface_svm(
               scene, surf_ctx, params, pt.inst_id, pt.prim_id, pt.bary, pt.wo,
-              [&](cycles_svm::ShaderData &sd,
-                  const cycles_svm::ClosurePool &pool,
-                  const cycles_svm::TransformState &,
-                  const cycles_svm::TriangleVertices &,
-                  const cycles_svm::TriangleNormals &,
+              [&](shaders::ShaderData &sd,
+                  const shaders::ClosurePool &pool,
+                  const shaders::TransformState &,
+                  const shaders::TriangleVertices &,
+                  const shaders::TriangleNormals &,
                   Bool) noexcept {
                 f_z_cos = bidir_bsdf_eval(surf_ctx, sd, pool, w_zy, physical_radiance).f_cos;
               });
           $if(!is_black(f_z_cos)) {
             bidir_with_surface_svm(
                 scene, surf_ctx, params, qs.inst_id, qs.prim_id, qs.bary, qs.wo,
-                [&](cycles_svm::ShaderData &sd,
-                    const cycles_svm::ClosurePool &pool,
-                    const cycles_svm::TransformState &,
-                    const cycles_svm::TriangleVertices &,
-                    const cycles_svm::TriangleNormals &,
+                [&](shaders::ShaderData &sd,
+                    const shaders::ClosurePool &pool,
+                    const shaders::TransformState &,
+                    const shaders::TriangleVertices &,
+                    const shaders::TriangleNormals &,
                     Bool) noexcept {
                   f_y_cos = bidir_bsdf_eval(surf_ctx, sd, pool, w_yz, adjoint_importance).f_cos;
                 });
@@ -927,11 +927,11 @@ template <typename SamplerT>
 
       bidir_with_ray_hit_svm(
           scene, surf_ctx, params, ray, hit_inst, hit_prim, hit_bary, hit_t,
-          [&](cycles_svm::ShaderData &sd,
-              const cycles_svm::ClosurePool &pool,
-              const cycles_svm::TransformState &transforms,
-              const cycles_svm::TriangleVertices &verts,
-              const cycles_svm::TriangleNormals &norms,
+          [&](shaders::ShaderData &sd,
+              const shaders::ClosurePool &pool,
+              const shaders::TransformState &transforms,
+              const shaders::TriangleVertices &verts,
+              const shaders::TriangleNormals &norms,
               Bool backfacing) noexcept {
             const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
 

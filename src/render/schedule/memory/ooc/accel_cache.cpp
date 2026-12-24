@@ -295,8 +295,8 @@ std::string OocAccelCacheStats::stats_json() const {
     LuisaSceneData &target_scene) const noexcept {
   // Both automatic and explicitly requested placement use the same
   // allocations. Disabled or unsupported placement contributes no bytes.
-  const auto *geometry = target_scene.cycles_svm
-                             ? target_scene.cycles_svm->geometry.get()
+  const auto *geometry = target_scene.shader_runtime
+                             ? target_scene.shader_runtime->geometry.get()
                              : nullptr;
   const auto mapped = geometry ? geometry->host_backed_bytes : 0ull;
   const auto credit = geometry ? geometry->host_backing_credit : 0ull;
@@ -508,9 +508,9 @@ void OocAccelCache::Impl::prepare_initial_residency(LuisaSceneData &target_scene
   // All primary and auxiliary TLAS placements are made after this point.
   if (!stats.full_residency) { build_paging_proxies(stream); }
   stats.host_geometry_full_residency =
-      stats.full_residency && target_scene.cycles_svm &&
-      target_scene.cycles_svm->geometry &&
-      target_scene.cycles_svm->geometry->host_backed_bytes != 0u;
+      stats.full_residency && target_scene.shader_runtime &&
+      target_scene.shader_runtime->geometry &&
+      target_scene.shader_runtime->geometry->host_backed_bytes != 0u;
 }
 
 [[nodiscard]] std::uint64_t OocAccelCache::Impl::trim_to_target_bytes(

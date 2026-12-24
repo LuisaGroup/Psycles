@@ -13,7 +13,7 @@
 #include <string_view>
 #include <variant>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 namespace {
 
 [[nodiscard]] std::optional<Vec3f>
@@ -279,4 +279,4 @@ std::unique_ptr<GraphNode> make_normal_graph_node(std::string_view type) {
   return nullptr;
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

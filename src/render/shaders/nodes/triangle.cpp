@@ -7,7 +7,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
 
@@ -93,4 +93,4 @@ Float3 triangle_smooth_normal_unnormalized_object_space(
   return select(interpolated, shader_data.Ng, is_zero(interpolated));
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

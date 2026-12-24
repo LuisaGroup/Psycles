@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 // Exact host image produced by Cycles 5.2.1
 // SVMShaderManager::device_update_specific: one dense ShaderJump table
@@ -116,4 +116,4 @@ link_shader_table(std::span<const ShaderImage> shaders);
 [[nodiscard]] CompiledShaderTable
 compile_shader_table(std::span<const ShaderTableCompileUnit> shaders);
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

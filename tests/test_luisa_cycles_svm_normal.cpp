@@ -21,9 +21,9 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::compiler::cycles_svm;
-namespace device_svm = psycles::render::cycles_svm;
-namespace svm_detail = psycles::render::cycles_svm::detail;
+using namespace psycles::compiler::svm;
+namespace device_svm = psycles::render::shaders;
+namespace svm_detail = psycles::render::shaders::detail;
 
 constexpr auto normal_case_count = std::uint32_t{10u};
 constexpr auto payload_word_count = std::uint32_t{7u};

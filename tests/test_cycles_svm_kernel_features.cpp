@@ -11,7 +11,7 @@ namespace {
 
 using namespace psycles::compiler;
 using namespace psycles::scene;
-namespace svm = psycles::compiler::cycles_svm;
+namespace svm = psycles::compiler::svm;
 
 void require(bool condition, std::string_view message) {
   if (!condition) {

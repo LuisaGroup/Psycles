@@ -140,11 +140,11 @@ void test_blender_light_path_portal_depth_import() {
   expect(portal_count == 1u && transmission_count == 0u,
          "Blender Portal Depth was aliased to Transmission Depth");
 
-  psycles::compiler::cycles_svm::AttributeIDMap attributes;
-  psycles::compiler::cycles_svm::ImageIDMap images;
-  const auto svm = psycles::compiler::cycles_svm::compile_shader(
+  psycles::compiler::svm::AttributeIDMap attributes;
+  psycles::compiler::svm::ImageIDMap images;
+  const auto svm = psycles::compiler::svm::compile_shader(
       *shader.program, attributes, images,
-      psycles::compiler::cycles_svm::ShaderCompileContext{.background = false});
+      psycles::compiler::svm::ShaderCompileContext{.background = false});
   expect(svm.valid,
          "Light Path Portal Depth graph did not compile to Cycles SVM");
   auto svm_portal_count = 0u;
@@ -152,17 +152,17 @@ void test_blender_light_path_portal_depth_import() {
   for (auto index = std::size_t{}; index + 1u < svm.words.size(); ++index) {
     if (svm.words[index] !=
         static_cast<std::uint32_t>(
-            psycles::compiler::cycles_svm::NODE_LIGHT_PATH)) {
+            psycles::compiler::svm::NODE_LIGHT_PATH)) {
       continue;
     }
     const auto path_type = svm.words[index + 1u];
     svm_portal_count +=
         path_type == static_cast<std::uint32_t>(
-                         psycles::compiler::cycles_svm::NODE_LP_ray_portal);
+                         psycles::compiler::svm::NODE_LP_ray_portal);
     svm_transmission_count +=
         path_type ==
         static_cast<std::uint32_t>(
-            psycles::compiler::cycles_svm::NODE_LP_ray_transmission);
+            psycles::compiler::svm::NODE_LP_ray_transmission);
   }
   expect(svm_portal_count == 1u && svm_transmission_count == 0u,
          "Cycles SVM Portal Depth lowered to Transmission Depth");

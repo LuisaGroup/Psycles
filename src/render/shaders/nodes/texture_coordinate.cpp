@@ -15,10 +15,10 @@
 #define PSYCLES_SVM_CASE(node) \
   $case(static_cast<std::uint32_t>(node))
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 namespace {
 
@@ -577,6 +577,6 @@ void node_tex_coord(Cursor &cursor, Stack &stack,
   }
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail
 
 #undef PSYCLES_SVM_CASE

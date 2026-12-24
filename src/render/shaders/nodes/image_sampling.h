@@ -9,27 +9,27 @@
 #include <cstdint>
 #include <limits>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 // Cycles SVM stores util/types_image.h values in ImageManager handles, while
 // the established Psycles native sampler helper accepts the surface-program
 // canonical order (closest, linear, cubic) and (repeat, clip, extend, mirror).
 // This is the single boundary permutation between those two contracts.
 [[nodiscard]] constexpr std::uint32_t image_sampling_family(
-    compiler::cycles_svm::ImageInterpolation interpolation) noexcept {
+    compiler::svm::ImageInterpolation interpolation) noexcept {
   return ::psycles::render::detail::
       cycles_svm_image_sampling_family(interpolation);
 }
 
 [[nodiscard]] constexpr std::uint32_t image_sampling_extension(
-    compiler::cycles_svm::ImageExtension extension) noexcept {
+    compiler::svm::ImageExtension extension) noexcept {
   return ::psycles::render::detail::
       cycles_svm_image_sampling_extension(extension);
 }
 
 [[nodiscard]] constexpr bool image_sampling_adapter_contract_holds() noexcept {
-  using compiler::cycles_svm::ImageExtension;
-  using compiler::cycles_svm::ImageInterpolation;
+  using compiler::svm::ImageExtension;
+  using compiler::svm::ImageInterpolation;
   return image_sampling_family(ImageInterpolation::linear) == 1u &&
          image_sampling_family(ImageInterpolation::closest) == 0u &&
          image_sampling_family(ImageInterpolation::cubic) == 2u &&
@@ -47,8 +47,8 @@ template<typename TextureHeap>
     const TextureHeap &textures,
     luisa::compute::Expr<std::uint32_t> resource_handle,
     const Dual2 &uv,
-    compiler::cycles_svm::ImageInterpolation interpolation,
-    compiler::cycles_svm::ImageExtension extension) noexcept {
+    compiler::svm::ImageInterpolation interpolation,
+    compiler::svm::ImageExtension extension) noexcept {
   auto sample_uv = uv.val;
   // Blender UVs are bottom-up; Psycles uploads decoded rows top-down. Cycles'
   // own device image layer performs the equivalent storage-orientation
@@ -190,4 +190,4 @@ template<typename TextureHeap, typename ImageBindingBuffer, typename MipDescBuff
   return result;
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

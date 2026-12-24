@@ -144,11 +144,11 @@ inline void veach_sample_bdpt_path(
 
       bidir_with_ray_hit_svm(
           scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit_t,
-          [&](cycles_svm::ShaderData &sd,
-              const cycles_svm::ClosurePool &pool,
-              const cycles_svm::TransformState &transforms,
-              const cycles_svm::TriangleVertices &verts,
-              const cycles_svm::TriangleNormals &norms,
+          [&](shaders::ShaderData &sd,
+              const shaders::ClosurePool &pool,
+              const shaders::TransformState &transforms,
+              const shaders::TriangleVertices &verts,
+              const shaders::TriangleNormals &norms,
               Bool backfacing) noexcept {
             const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
             v.ng = dg.ng;
@@ -299,11 +299,11 @@ inline void veach_sample_bdpt_path(
 
           bidir_with_ray_hit_svm(
               scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit_t,
-              [&](cycles_svm::ShaderData &sd,
-                  const cycles_svm::ClosurePool &pool,
-                  const cycles_svm::TransformState &transforms,
-                  const cycles_svm::TriangleVertices &verts,
-                  const cycles_svm::TriangleNormals &norms,
+              [&](shaders::ShaderData &sd,
+                  const shaders::ClosurePool &pool,
+                  const shaders::TransformState &transforms,
+                  const shaders::TriangleVertices &verts,
+                  const shaders::TriangleNormals &norms,
                   Bool backfacing) noexcept {
                 const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
                 v.ng = dg.ng;
@@ -467,11 +467,11 @@ inline void veach_sample_bdpt_path(
             Float qs_minus_rev = 0.0f;
             bidir_with_surface_svm_at(
                 scene, surf_ctx, params, qs.p, qs.inst_id, qs.prim_id, qs.bary, qs.wo,
-                [&](cycles_svm::ShaderData &sd,
-                    const cycles_svm::ClosurePool &pool,
-                    const cycles_svm::TransformState &,
-                    const cycles_svm::TriangleVertices &,
-                    const cycles_svm::TriangleNormals &,
+                [&](shaders::ShaderData &sd,
+                    const shaders::ClosurePool &pool,
+                    const shaders::TransformState &,
+                    const shaders::TriangleVertices &,
+                    const shaders::TriangleNormals &,
                     Bool) noexcept {
                   const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, wi_to_cam, adjoint_importance);
                   f_cos = ev.f_cos;
@@ -542,11 +542,11 @@ inline void veach_sample_bdpt_path(
           Float pt_minus_rev = 0.0f;
           bidir_with_surface_svm_at(
               scene, surf_ctx, params, pt.p, pt.inst_id, pt.prim_id, pt.bary, pt.wo,
-              [&](cycles_svm::ShaderData &sd,
-                  const cycles_svm::ClosurePool &pool,
-                  const cycles_svm::TransformState &,
-                  const cycles_svm::TriangleVertices &,
-                  const cycles_svm::TriangleNormals &,
+              [&](shaders::ShaderData &sd,
+                  const shaders::ClosurePool &pool,
+                  const shaders::TransformState &,
+                  const shaders::TriangleVertices &,
+                  const shaders::TriangleNormals &,
                   Bool) noexcept {
                 const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, li.wi, physical_radiance);
                 f_cos = ev.f_cos;
@@ -596,11 +596,11 @@ inline void veach_sample_bdpt_path(
             Float pt_minus_rev = 0.0f;
             bidir_with_surface_svm_at(
                 scene, surf_ctx, params, pt.p, pt.inst_id, pt.prim_id, pt.bary, pt.wo,
-                [&](cycles_svm::ShaderData &sd,
-                    const cycles_svm::ClosurePool &pool,
-                    const cycles_svm::TransformState &,
-                    const cycles_svm::TriangleVertices &,
-                    const cycles_svm::TriangleNormals &,
+                [&](shaders::ShaderData &sd,
+                    const shaders::ClosurePool &pool,
+                    const shaders::TransformState &,
+                    const shaders::TriangleVertices &,
+                    const shaders::TriangleNormals &,
                     Bool) noexcept {
                   const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, w_zy, physical_radiance);
                   f_pt_cos = ev.f_cos;
@@ -620,11 +620,11 @@ inline void veach_sample_bdpt_path(
               Float qs_minus_rev = 0.0f;
               bidir_with_surface_svm_at(
                   scene, surf_ctx, params, qs.p, qs.inst_id, qs.prim_id, qs.bary, qs.wo,
-                  [&](cycles_svm::ShaderData &sd,
-                      const cycles_svm::ClosurePool &pool,
-                      const cycles_svm::TransformState &,
-                      const cycles_svm::TriangleVertices &,
-                      const cycles_svm::TriangleNormals &,
+                  [&](shaders::ShaderData &sd,
+                      const shaders::ClosurePool &pool,
+                      const shaders::TransformState &,
+                      const shaders::TriangleVertices &,
+                      const shaders::TriangleNormals &,
                       Bool) noexcept {
                     const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, w_yz, adjoint_importance);
                     f_qs_cos = ev.f_cos;

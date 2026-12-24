@@ -150,11 +150,11 @@ struct Walk {
       BidirSurfaceContext surf_ctx{scene, params, proj};
       bidir_with_ray_hit_svm(
           scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit.t,
-          [&](cycles_svm::ShaderData &sd,
-              const cycles_svm::ClosurePool &pool,
-              const cycles_svm::TransformState &transforms,
-              const cycles_svm::TriangleVertices &verts,
-              const cycles_svm::TriangleNormals &norms,
+          [&](shaders::ShaderData &sd,
+              const shaders::ClosurePool &pool,
+              const shaders::TransformState &transforms,
+              const shaders::TriangleVertices &verts,
+              const shaders::TriangleNormals &norms,
               Bool backfacing) noexcept {
             const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
             v.ng = dg.ng;
@@ -339,11 +339,11 @@ struct Walk {
       BidirSurfaceContext surf_ctx{scene, params, proj};
       bidir_with_ray_hit_svm(
           scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit.t,
-          [&](cycles_svm::ShaderData &sd,
-              const cycles_svm::ClosurePool &pool,
-              const cycles_svm::TransformState &transforms,
-              const cycles_svm::TriangleVertices &verts,
-              const cycles_svm::TriangleNormals &norms,
+          [&](shaders::ShaderData &sd,
+              const shaders::ClosurePool &pool,
+              const shaders::TransformState &transforms,
+              const shaders::TriangleVertices &verts,
+              const shaders::TriangleNormals &norms,
               Bool backfacing) noexcept {
             const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
             v.ng = dg.ng;

@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace psycles::compiler::cycles_svm::volume_emission {
+namespace psycles::compiler::svm::volume_emission {
 
 // The retained Cycles volume payload has three reserved bytes after the
 // mix socket. A zero tag keeps its exact original interpretation. Thermal
@@ -21,4 +21,4 @@ inline constexpr auto scale = offsetof(Payload, emission_coeffs) +
                               offsetof(SVMInputFloat3, y);
 static_assert(sizeof(Payload) == 40u && tag_offset == 37u);
 static_assert(temperature == 16u && scale == 20u);
-} // namespace psycles::compiler::cycles_svm::volume_emission
+} // namespace psycles::compiler::svm::volume_emission

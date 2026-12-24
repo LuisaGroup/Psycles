@@ -22,9 +22,9 @@ namespace psycles::render::detail {
 namespace {
 
 using namespace luisa::compute;
-namespace svm = ::psycles::render::cycles_svm;
-namespace sd_detail = ::psycles::render::cycles_svm::detail;
-namespace abi = ::psycles::compiler::cycles_svm;
+namespace svm = ::psycles::render::shaders;
+namespace sd_detail = ::psycles::render::shaders::detail;
+namespace abi = ::psycles::compiler::svm;
 
 [[nodiscard]] Float4x4 unpack_transform(Var<abi::PackedTransform> t) noexcept {
   return sd_detail::transform_from_rows(
@@ -194,9 +194,9 @@ CyclesSvmLightShaderData setup_cycles_svm_light_shader_data(
   Bool background = false;
   const auto setup_nonbackground = [&] {
     const auto object =
-        scene->cycles_svm->objects->read_object(task.light_object);
+        scene->shader_runtime->objects->read_object(task.light_object);
     sd.object_flag =
-        scene->cycles_svm->objects->object_flag_buffer->read(task.light_object);
+        scene->shader_runtime->objects->object_flag_buffer->read(task.light_object);
     sd.type = object.primitive_type.cast<unsigned>();
     transforms.object_to_world = unpack_transform(object.tfm);
     transforms.world_to_object = unpack_transform(object.itfm);
@@ -226,7 +226,7 @@ CyclesSvmLightShaderData setup_cycles_svm_light_shader_data(
   } else {
     setup_nonbackground();
   }
-  sd.flag |= (*scene->cycles_svm->kernel_shader_buffer)
+  sd.flag |= (*scene->shader_runtime->kernel_shader_buffer)
                  ->read(sd.shader & svm::shader_mask)
                  .flags.cast<unsigned>();
   return {.shader_data = std::move(sd),
@@ -287,7 +287,7 @@ public:
                                  task.diffuse_depth.cast<unsigned>(),
                                  task.glossy_depth.cast<unsigned>(),
                                  task.transmission_depth,
-                                 (_scene->cycles_svm->kernel_features & svm::kernel_feature_node_portal)
+                                 (_scene->shader_runtime->kernel_features & svm::kernel_feature_node_portal)
                                      ? task.portal_depth.cast<unsigned>() : UInt{0u}};
       const auto usage = cycles_svm_domain_entry_usage(
           *_scene, PathCyclesSvmShaderDomain::light_emission);
@@ -298,10 +298,10 @@ public:
               *_scene,
               svm::SvmTranslationRequest{
                   .kernel_globals = kg,
-                  .table = _scene->cycles_svm->compilation.table,
-                  .words = *_scene->cycles_svm->word_buffer,
+                  .table = _scene->shader_runtime->compilation.table,
+                  .words = *_scene->shader_runtime->word_buffer,
                   .shader_type = abi::SHADER_TYPE_SURFACE,
-                  .kernel_features = _scene->cycles_svm->kernel_features,
+                  .kernel_features = _scene->shader_runtime->kernel_features,
                   .node_feature_mask = svm::kernel_feature_node_mask_surface_light,
                   .node_types_used = usage.node_types_used,
                   .transform_state = transforms,

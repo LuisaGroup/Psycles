@@ -14,7 +14,7 @@ using luisa::compute::Float;
 using luisa::compute::Float2;
 using luisa::compute::UInt3;
 using luisa::compute::Var;
-namespace abi = compiler::cycles_svm;
+namespace abi = compiler::svm;
 
 template <typename Table>
 [[nodiscard]] inline auto read_table(const Table &table, Expr<luisa::uint> index) noexcept {

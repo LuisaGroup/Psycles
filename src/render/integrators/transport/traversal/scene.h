@@ -65,7 +65,7 @@ public:
   // Cycles' NODE_BEVEL samples up to LOCAL_MAX_HITS = 4 intersections on the
   // current object (including the originating triangle, ray.self = NONE) using
   // reservoir sampling over ambient_occlusion_local_accel.
-  [[nodiscard]] virtual cycles_svm::BevelLocalHitReservoir
+  [[nodiscard]] virtual shaders::BevelLocalHitReservoir
   trace_bevel_local(const std::shared_ptr<LuisaSceneData> &scene,
                     const Var<luisa::compute::Ray> &ray,
                     Expr<std::uint32_t> source_object,

@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 enum class OslParamKind : std::uint8_t {
   floating = 0u,
@@ -54,4 +54,4 @@ struct OslScriptBinding {
   bool operator==(const OslScriptBinding &) const noexcept = default;
 };
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

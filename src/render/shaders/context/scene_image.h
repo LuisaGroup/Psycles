@@ -36,7 +36,7 @@ struct alignas(16) CyclesSvmVolumeGridGpu {
 struct CyclesSvmGeometrySceneImage {
   bool valid{};
   std::string diagnostic;
-  compiler::cycles_svm::GeometryAttributeTableImage attributes;
+  compiler::svm::GeometryAttributeTableImage attributes;
   std::map<scene::GeometryId, std::uint32_t> attribute_geometry_indices;
   // Zero (absent) keeps the Cycles convention. Code 1 means authoritative
   // unit normals, code 2 + i adds per-vertex lengths at normal-buffer word i.
@@ -54,9 +54,9 @@ struct CyclesSvmGeometrySceneImage {
     bool packed_float{};
     bool packed_float2{};
     bool packed_float3{};
-  std::vector<compiler::cycles_svm::packed_uint3> triangle_vertex_indices;
+  std::vector<compiler::svm::packed_uint3> triangle_vertex_indices;
   std::vector<std::uint32_t> triangle_shaders;
-  std::vector<compiler::cycles_svm::KernelCurve> curves;
+  std::vector<compiler::svm::KernelCurve> curves;
   std::vector<CyclesSvmVolumeGridGpu> volume_grids;
   std::vector<float> volume_voxel_data;
   std::unordered_set<std::uint64_t> volume_attribute_geometries;
@@ -69,7 +69,7 @@ struct CyclesSvmGeometrySceneImage {
 struct CyclesSvmObjectSceneImage {
   bool valid{};
   std::string diagnostic;
-  std::vector<compiler::cycles_svm::KernelObject> objects;
+  std::vector<compiler::svm::KernelObject> objects;
   std::vector<std::uint32_t> object_flags;
 
   // Host/JIT query over the finalized native table. False proves that the
@@ -81,7 +81,7 @@ struct CyclesSvmObjectSceneImage {
 [[nodiscard]] constexpr std::int32_t cycles_svm_curve_primitive_type(
     scene::CurveShape shape) noexcept {
   using enum scene::CurveShape;
-  using namespace compiler::cycles_svm;
+  using namespace compiler::svm;
   switch (shape) {
   case ribbon:
     return PRIMITIVE_CURVE_RIBBON;
@@ -152,8 +152,8 @@ inline constexpr std::uint32_t cycles_svm_image_channel_mode_gray_alpha = 2u;
 inline constexpr std::uint32_t cycles_svm_image_ptex_flag = 1u << 7u;
 
 [[nodiscard]] constexpr std::uint32_t cycles_svm_image_sampling_family(
-    compiler::cycles_svm::ImageInterpolation interpolation) noexcept {
-  using enum compiler::cycles_svm::ImageInterpolation;
+    compiler::svm::ImageInterpolation interpolation) noexcept {
+  using enum compiler::svm::ImageInterpolation;
   switch (interpolation) {
   case closest:
     return 0u;
@@ -167,8 +167,8 @@ inline constexpr std::uint32_t cycles_svm_image_ptex_flag = 1u << 7u;
 }
 
 [[nodiscard]] constexpr std::uint32_t cycles_svm_image_sampling_extension(
-    compiler::cycles_svm::ImageExtension extension) noexcept {
-  using enum compiler::cycles_svm::ImageExtension;
+    compiler::svm::ImageExtension extension) noexcept {
+  using enum compiler::svm::ImageExtension;
   switch (extension) {
   case repeat:
     return 0u;
@@ -183,8 +183,8 @@ inline constexpr std::uint32_t cycles_svm_image_ptex_flag = 1u << 7u;
 }
 
 [[nodiscard]] constexpr std::uint32_t cycles_svm_image_sampler(
-    compiler::cycles_svm::ImageInterpolation interpolation,
-    compiler::cycles_svm::ImageExtension extension) noexcept {
+    compiler::svm::ImageInterpolation interpolation,
+    compiler::svm::ImageExtension extension) noexcept {
   return cycles_svm_image_sampling_family(interpolation) |
          (cycles_svm_image_sampling_extension(extension)
           << cycles_svm_image_extension_shift);
@@ -194,11 +194,11 @@ inline constexpr std::uint32_t cycles_svm_image_ptex_flag = 1u << 7u;
 // and bilinear filtering for LINEAR/CUBIC/SMART. The latter two reconstruct
 // a cubic B-spline from four ordinary bilinear texture-object samples.
 [[nodiscard]] constexpr luisa::compute::Sampler cycles_svm_texture_sampler(
-    compiler::cycles_svm::ImageInterpolation interpolation,
-    compiler::cycles_svm::ImageExtension extension) noexcept {
+    compiler::svm::ImageInterpolation interpolation,
+    compiler::svm::ImageExtension extension) noexcept {
   using luisa::compute::Sampler;
-  using compiler::cycles_svm::ImageExtension;
-  const auto filter = interpolation == compiler::cycles_svm::ImageInterpolation::closest
+  using compiler::svm::ImageExtension;
+  const auto filter = interpolation == compiler::svm::ImageInterpolation::closest
                           ? Sampler::Filter::POINT
                           : Sampler::Filter::LINEAR_POINT;
   switch (extension) {
@@ -212,8 +212,8 @@ inline constexpr std::uint32_t cycles_svm_image_ptex_flag = 1u << 7u;
 
 [[nodiscard]] constexpr CyclesSvmImageBindingGpu make_cycles_svm_image_binding(
     std::uint32_t texture_slot,
-    compiler::cycles_svm::ImageInterpolation interpolation,
-    compiler::cycles_svm::ImageExtension extension,
+    compiler::svm::ImageInterpolation interpolation,
+    compiler::svm::ImageExtension extension,
     bool load_failed = false) noexcept {
   return {.texture_slot = texture_slot,
           .sampler = cycles_svm_image_sampler(interpolation, extension) |
@@ -222,8 +222,8 @@ inline constexpr std::uint32_t cycles_svm_image_ptex_flag = 1u << 7u;
 
 [[nodiscard]] constexpr bool
 cycles_svm_image_binding_contract_holds() noexcept {
-  using compiler::cycles_svm::ImageExtension;
-  using compiler::cycles_svm::ImageInterpolation;
+  using compiler::svm::ImageExtension;
+  using compiler::svm::ImageInterpolation;
   return sizeof(CyclesSvmImageBindingGpu) == 2u * sizeof(std::uint32_t) &&
          cycles_svm_image_sampling_family(ImageInterpolation::linear) == 1u &&
          cycles_svm_image_sampling_family(ImageInterpolation::closest) == 0u &&

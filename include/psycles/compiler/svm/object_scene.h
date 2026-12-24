@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 // A Cycles Scene::objects identity is a coordinate in one scene-global dense
 // domain. It is not a Psycles instance/light array offset: unsupported source
@@ -142,4 +142,4 @@ prepare_kernel_object(KernelObjectSource source);
     const PendingKernelObject &pending,
     const FinalizedKernelObjectGeometry &geometry);
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

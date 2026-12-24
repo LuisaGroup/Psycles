@@ -11,7 +11,7 @@
 namespace {
 using namespace psycles;
 using namespace psycles::scene;
-using namespace psycles::compiler::cycles_svm;
+using namespace psycles::compiler::svm;
 using namespace psycles::render::detail;
 
 void require(bool condition, std::string_view message) {
@@ -21,10 +21,10 @@ void require(bool condition, std::string_view message) {
 void check_production_kernel_globals(const CyclesSvmObjectSceneImage &image,
                                      bool expected) {
   auto scene = std::make_shared<LuisaSceneData>();
-  scene->cycles_svm = std::make_unique<CyclesSvmRuntime>();
-  scene->cycles_svm->geometry = std::make_unique<CyclesSvmGeometryRuntime>();
-  scene->cycles_svm->objects = std::make_unique<CyclesSvmObjectRuntime>();
-  scene->cycles_svm->objects->image = image;
+  scene->shader_runtime = std::make_unique<ShaderRuntime>();
+  scene->shader_runtime->geometry = std::make_unique<CyclesSvmGeometryRuntime>();
+  scene->shader_runtime->objects = std::make_unique<CyclesSvmObjectRuntime>();
+  scene->shader_runtime->objects->image = image;
   // Deliberately no device or uploaded buffers. This exercises the actual
   // production constructor/cache wiring, not another fake KernelGlobals.
   // Its uniform host query must not record any object-buffer service access.

@@ -149,18 +149,18 @@ public:
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(*config.scene)} {
-    if (_scene->cycles_svm) {
+    if (_scene->shader_runtime) {
       _shader_count = static_cast<std::uint32_t>(
-          std::max<std::size_t>(1u, _scene->cycles_svm->compilation.kernel_shaders.size()));
-      for (const auto &ks : _scene->cycles_svm->compilation.kernel_shaders) {
-        if ((ks.flags & static_cast<int>(compiler::cycles_svm::SD_HAS_EMISSION)) != 0 &&
-            (ks.flags & static_cast<int>(compiler::cycles_svm::SD_HAS_CONSTANT_EMISSION)) == 0) {
+          std::max<std::size_t>(1u, _scene->shader_runtime->compilation.kernel_shaders.size()));
+      for (const auto &ks : _scene->shader_runtime->compilation.kernel_shaders) {
+        if ((ks.flags & static_cast<int>(compiler::svm::SD_HAS_EMISSION)) != 0 &&
+            (ks.flags & static_cast<int>(compiler::svm::SD_HAS_CONSTANT_EMISSION)) == 0) {
           _has_nonconst_emission = true;
           break;
         }
       }
-      const auto smask = _scene->cycles_svm->compilation.surface_closure_usage.surface_closure_mask;
-      const auto diff_bit = compiler::cycles_svm::ClosureUsage::bit(shaders::closure::type_diffuse);
+      const auto smask = _scene->shader_runtime->compilation.surface_closure_usage.surface_closure_mask;
+      const auto diff_bit = compiler::svm::ClosureUsage::bit(shaders::closure::type_diffuse);
       const bool pure_diff_only =
           (smask != 0ull) && ((smask & ~diff_bit) == 0ull) && _scene->curve_geometries.empty();
       _has_non_lambertian = !pure_diff_only;
@@ -754,7 +754,7 @@ private:
                              Var<BidirLightLiSample> &li) noexcept {
       if (has_nonconst_em) {
         $if(li.valid & !li.is_infinite & (li.shader_id != kInvalidId)) {
-          const UInt sidx = li.shader_id & cycles_svm::shader_mask;
+          const UInt sidx = li.shader_id & shaders::shader_mask;
           const Float4 baked = shader_const_em.read(sidx);
           $if(baked.w > 0.5f) {
             li.Le = baked.xyz();
@@ -766,8 +766,8 @@ private:
     // Helper: emit DI NEE (Light-Tree / Fast-Proxy RIS + 1 exact BSDF eval) at first rough vertex
     auto emit_di_nee_at_primary = [scene, light_meta, m_di_cands, use_lt, lt_callables, resolve_li_em](
                                       const BidirSurfaceContext &surf_ctx,
-                                      cycles_svm::ShaderData &sd,
-                                      const cycles_svm::ClosurePool &pool,
+                                      shaders::ShaderData &sd,
+                                      const shaders::ClosurePool &pool,
                                       Float3 sp, Float3 ng, Float3 ns,
                                       UInt hit_inst, UInt hit_prim,
                                       Float3 prim_beta,
@@ -1002,16 +1002,16 @@ private:
             BidirSurfaceContext surf_ctx{scene, params, proj};
             bidir_with_surface_svm_at(
                 scene, surf_ctx, params, hit_p_est, hit.inst, hit.prim, hit.bary, wi,
-                [&](cycles_svm::ShaderData &sd,
-                    const cycles_svm::ClosurePool &pool,
-                    const cycles_svm::TransformState &transforms,
-                    const cycles_svm::TriangleVertices &verts,
-                    const cycles_svm::TriangleNormals &norms,
+                [&](shaders::ShaderData &sd,
+                    const shaders::ClosurePool &pool,
+                    const shaders::TransformState &transforms,
+                    const shaders::TriangleVertices &verts,
+                    const shaders::TriangleNormals &norms,
                     Bool backfacing) noexcept {
                   const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
                   const Float3 sp = dg.p;
                   const Bool is_curve =
-                      (sd.type & static_cast<unsigned>(compiler::cycles_svm::PRIMITIVE_CURVE)) != 0u;
+                      (sd.type & static_cast<unsigned>(compiler::svm::PRIMITIVE_CURVE)) != 0u;
 
                   const Float3 em = sanitize_radiance(bidir_shader_emission_radiance(sd));
                   $if(!is_black(em)) {
@@ -1306,16 +1306,16 @@ private:
             BidirSurfaceContext surf_ctx{scene, params, proj};
             bidir_with_surface_svm_at(
                 scene, surf_ctx, params, hit_p_est, hit.inst, hit.prim, hit.bary, wi,
-                [&](cycles_svm::ShaderData &sd,
-                    const cycles_svm::ClosurePool &pool,
-                    const cycles_svm::TransformState &transforms,
-                    const cycles_svm::TriangleVertices &verts,
-                    const cycles_svm::TriangleNormals &norms,
+                [&](shaders::ShaderData &sd,
+                    const shaders::ClosurePool &pool,
+                    const shaders::TransformState &transforms,
+                    const shaders::TriangleVertices &verts,
+                    const shaders::TriangleNormals &norms,
                     Bool backfacing) noexcept {
                   const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
                   const Float3 sp = dg.p;
                   const Bool is_curve =
-                      (sd.type & static_cast<unsigned>(compiler::cycles_svm::PRIMITIVE_CURVE)) != 0u;
+                      (sd.type & static_cast<unsigned>(compiler::svm::PRIMITIVE_CURVE)) != 0u;
 
                   const Float3 em = bidir_shader_emission_radiance(sd);
                   $if(!is_black(em)) {

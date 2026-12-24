@@ -14,8 +14,8 @@
 namespace {
 using namespace luisa::compute;
 using namespace psycles::test_support::shared_closure;
-namespace abi = psycles::compiler::cycles_svm;
-namespace svm = psycles::render::cycles_svm;
+namespace abi = psycles::compiler::svm;
+namespace svm = psycles::render::shaders;
 
 struct Oracle {
   std::array<unsigned, 4u> meta;

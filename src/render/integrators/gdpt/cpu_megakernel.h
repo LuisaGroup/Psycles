@@ -213,17 +213,17 @@ using GdptCpuMegaShader = Shader1D<
 
             bidir::bidir_with_ray_hit_svm(
                 scene, surf_ctx, params, ray, hit_inst, hit_prim, hit_bary, hit_t,
-                [&](cycles_svm::ShaderData &sd,
-                    const cycles_svm::ClosurePool &pool,
-                    const cycles_svm::TransformState &transforms,
-                    const cycles_svm::TriangleVertices &verts,
-                    const cycles_svm::TriangleNormals &norms,
+                [&](shaders::ShaderData &sd,
+                    const shaders::ClosurePool &pool,
+                    const shaders::TransformState &transforms,
+                    const shaders::TriangleVertices &verts,
+                    const shaders::TriangleNormals &norms,
                     Bool backfacing) noexcept {
                   const auto dg = bidir::bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
                   hit_p = dg.p;
                   next_prev_p = hit_p;
                   const Bool is_curve =
-                      (sd.type & static_cast<unsigned>(compiler::cycles_svm::PRIMITIVE_CURVE)) != 0u;
+                      (sd.type & static_cast<unsigned>(compiler::svm::PRIMITIVE_CURVE)) != 0u;
                   const Float3 em = bidir::bidir_shader_emission_radiance(sd);
                   $if(!bidir::is_black(em)) {
                     const Float cos_l = max(abs(dot(dg.ng, wi)), 1.0e-6f);
@@ -662,17 +662,17 @@ using GdptCpuMegaShader = Shader1D<
 
                   bidir::bidir_with_ray_hit_svm(
                       scene, surf_ctx, params, ray, hit_inst, hit_prim, hit_bary, hit_t,
-                      [&](cycles_svm::ShaderData &sd,
-                          const cycles_svm::ClosurePool &pool,
-                          const cycles_svm::TransformState &transforms,
-                          const cycles_svm::TriangleVertices &verts,
-                          const cycles_svm::TriangleNormals &norms,
+                      [&](shaders::ShaderData &sd,
+                          const shaders::ClosurePool &pool,
+                          const shaders::TransformState &transforms,
+                          const shaders::TriangleVertices &verts,
+                          const shaders::TriangleNormals &norms,
                           Bool backfacing) noexcept {
                         const auto dg = bidir::bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
                         y_p = dg.p;
                         next_prev_p = y_p;
                         const Bool y_is_curve =
-                            (sd.type & static_cast<unsigned>(compiler::cycles_svm::PRIMITIVE_CURVE)) != 0u;
+                            (sd.type & static_cast<unsigned>(compiler::svm::PRIMITIVE_CURVE)) != 0u;
                         const Float3 em = bidir::bidir_shader_emission_radiance(sd);
                         const Bool has_em = !bidir::is_black(em);
                         const Float cos_em = max(abs(dot(dg.ng, wi)), 1.0e-6f);
@@ -890,11 +890,11 @@ using GdptCpuMegaShader = Shader1D<
                     const Float3 wi_world = bidir::safe_normalize(rc_y_prev_p - rc.x_k_p);
                     bidir::bidir_with_surface_svm(
                         scene, surf_ctx, params, rc.x_k_inst, rc.x_k_prim, rc.x_k_bary, wi_world,
-                        [&](cycles_svm::ShaderData &sd,
-                            const cycles_svm::ClosurePool &pool,
-                            const cycles_svm::TransformState &,
-                            const cycles_svm::TriangleVertices &,
-                            const cycles_svm::TriangleNormals &,
+                        [&](shaders::ShaderData &sd,
+                            const shaders::ClosurePool &pool,
+                            const shaders::TransformState &,
+                            const shaders::TriangleVertices &,
+                            const shaders::TriangleNormals &,
                             Bool) noexcept {
                           // 1. rc_nee at x_k
                           $if(base_rc_nee_vis) {

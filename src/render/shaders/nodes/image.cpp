@@ -11,10 +11,10 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 namespace {
 
@@ -818,4 +818,4 @@ void node_tex_environment(Cursor &cursor, Stack &stack,
       sample_image(kernel_globals, shader_data, image_id, uv, flags));
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

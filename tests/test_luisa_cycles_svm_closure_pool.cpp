@@ -13,8 +13,8 @@
 
 namespace {
 using namespace luisa::compute;
-namespace svm = psycles::render::cycles_svm;
-namespace abi = psycles::compiler::cycles_svm;
+namespace svm = psycles::render::shaders;
+namespace abi = psycles::compiler::svm;
 constexpr auto capacity = 8u;
 constexpr auto steps = 7u;
 constexpr auto cases = capacity + 1u;

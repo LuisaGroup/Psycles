@@ -8,7 +8,7 @@
 #include <string_view>
 #include <vector>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 // Symbolic counterpart of Cycles 5.2.1 AttributeRequest. Keeping requests
 // symbolic is required: an out-of-band geometry dependency must not consume a
@@ -43,4 +43,4 @@ attribute_standard_name(AttributeStandard standard) noexcept;
 [[nodiscard]] AttributeStandard
 attribute_standard_from_name(std::string_view name) noexcept;
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

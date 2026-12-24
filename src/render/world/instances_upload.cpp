@@ -157,7 +157,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
         const auto instance_index =
             static_cast<std::uint32_t>(state.instances.size());
         const auto cycles_object_index =
-            data->cycles_svm->object_identities.instance_indices.at(instance_id);
+            data->shader_runtime->object_identities.instance_indices.at(instance_id);
         if (state.ambient_occlusion_object_distances.size() <=
             cycles_object_index) {
             state.ambient_occlusion_object_distances.resize(

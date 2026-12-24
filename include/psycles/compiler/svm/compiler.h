@@ -23,7 +23,7 @@
 #include <utility>
 #include <vector>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 
 // Exact numeric ABI of Cycles 5.2.1 kernel/features.h. These are host/JIT
 // specialization facts collected from the same finalized shader graph which
@@ -314,4 +314,4 @@ public:
                                          AttributeIDMap &attribute_ids,
                                          ShaderCompileContext context);
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

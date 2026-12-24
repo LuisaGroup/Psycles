@@ -2,7 +2,7 @@
 
 #include <psycles/render/shaders/context/shader.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 [[nodiscard]] ClosurePool::Allocation
 bsdf_allocate(ShaderData &shader_data,
@@ -151,4 +151,4 @@ void principled_thin_wall_setup(
     luisa::compute::Expr<float> thin_film_thickness,
     luisa::compute::Expr<float> thin_film_ior) noexcept;
 
-}  // namespace psycles::render::cycles_svm::detail
+}  // namespace psycles::render::shaders::detail

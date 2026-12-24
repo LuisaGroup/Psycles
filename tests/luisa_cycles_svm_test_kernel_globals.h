@@ -8,7 +8,7 @@
 
 namespace psycles::test_support {
 
-namespace device_svm = render::cycles_svm;
+namespace device_svm = render::shaders;
 using namespace luisa::compute;
 
 // Neutral host/JIT service projection for focused SVM node tests. Individual
@@ -57,9 +57,9 @@ public:
     return 0u;
   }
 
-  [[nodiscard]] Var<compiler::cycles_svm::AttributeMap> attribute_map(
+  [[nodiscard]] Var<compiler::svm::AttributeMap> attribute_map(
       Expr<std::uint32_t>) const noexcept override {
-    using namespace compiler::cycles_svm;
+    using namespace compiler::svm;
     Var<AttributeMap> entry;
     entry.id = static_cast<luisa::ulong>(ATTR_STD_NONE);
     entry.offset = 0;
@@ -79,9 +79,9 @@ public:
     return make_float2(0.0f);
   }
 
-  [[nodiscard]] Var<compiler::cycles_svm::packed_float3> attribute_float3(
+  [[nodiscard]] Var<compiler::svm::packed_float3> attribute_float3(
       Expr<std::int32_t>) const noexcept override {
-    Var<compiler::cycles_svm::packed_float3> value;
+    Var<compiler::svm::packed_float3> value;
     value.x = 0.0f;
     value.y = 0.0f;
     value.z = 0.0f;
@@ -93,9 +93,9 @@ public:
     return make_float4(0.0f);
   }
 
-  [[nodiscard]] Var<compiler::cycles_svm::uchar4> attribute_uchar4(
+  [[nodiscard]] Var<compiler::svm::uchar4> attribute_uchar4(
       Expr<std::int32_t>) const noexcept override {
-    Var<compiler::cycles_svm::uchar4> value;
+    Var<compiler::svm::uchar4> value;
     value.x = static_cast<std::uint8_t>(0u);
     value.y = static_cast<std::uint8_t>(0u);
     value.z = static_cast<std::uint8_t>(0u);
@@ -103,9 +103,9 @@ public:
     return value;
   }
 
-  [[nodiscard]] Var<compiler::cycles_svm::packed_normal> attribute_normal(
+  [[nodiscard]] Var<compiler::svm::packed_normal> attribute_normal(
       Expr<std::int32_t>) const noexcept override {
-    Var<compiler::cycles_svm::packed_normal> value;
+    Var<compiler::svm::packed_normal> value;
     value.value = 0u;
     return value;
   }
@@ -163,9 +163,9 @@ public:
     return position;
   }
 
-  [[nodiscard]] Var<compiler::cycles_svm::KernelCurve> curve(
+  [[nodiscard]] Var<compiler::svm::KernelCurve> curve(
       Expr<std::uint32_t>) const noexcept override {
-    Var<compiler::cycles_svm::KernelCurve> value;
+    Var<compiler::svm::KernelCurve> value;
     value.shader_id = 0;
     value.first_key = 0;
     value.num_keys = 0;

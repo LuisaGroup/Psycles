@@ -11,8 +11,8 @@
 #include <algorithm>
 
 namespace psycles::render::detail {
-namespace svm = cycles_svm;
-namespace abi = compiler::cycles_svm;
+namespace svm = shaders;
+namespace abi = compiler::svm;
 
 svm::ShaderData setup_cycles_svm_volume_shader_data(
     Float3 origin, Float3 direction, Float minimum, Float time, UInt object,
@@ -38,14 +38,14 @@ Bool evaluate_cycles_svm_volume_entry(
     sd.object = entry.object;
     sd.shader = entry.shader;
     sd.flag &= ~static_cast<unsigned>(abi::SD_SHADER_FLAGS);
-    sd.flag |= (*scene->cycles_svm->kernel_shader_buffer)
+    sd.flag |= (*scene->shader_runtime->kernel_shader_buffer)
                    ->read(sd.shader & svm::shader_mask).flags.cast<unsigned>();
     sd.object_flag &= ~static_cast<unsigned>(abi::SD_OBJECT_FLAGS);
     Bool visible = true;
     $if(sd.object != svm::object_none) {
-      sd.object_flag |= scene->cycles_svm->objects->object_flag_buffer->read(sd.object);
+      sd.object_flag |= scene->shader_runtime->objects->object_flag_buffer->read(sd.object);
       if (shadow) {
-        const auto object = scene->cycles_svm->objects->read_object(sd.object);
+        const auto object = scene->shader_runtime->objects->read_object(sd.object);
         visible = (object.visibility & state.visibility) != 0u;
       }
     };
@@ -53,7 +53,7 @@ Bool evaluate_cycles_svm_volume_entry(
       const auto identity = make_float4x4(1.0f);
       luisa::compute::Float4x4 object_to_world = identity, world_to_object = identity;
       $if(sd.object != svm::object_none) {
-        const auto object = scene->cycles_svm->objects->read_object(sd.object);
+        const auto object = scene->shader_runtime->objects->read_object(sd.object);
         const auto unpack = [](Var<abi::PackedTransform> t) {
           return svm::detail::transform_from_rows(
               make_float4(t.x.x, t.x.y, t.x.z, t.x.w),
@@ -80,7 +80,7 @@ Bool evaluate_cycles_svm_volume_entry(
       const svm::TransformState transforms{
           parameters.camera_transform, parameters.camera_inverse_transform,
           object_to_world, world_to_object};
-      const auto usage = scene->cycles_svm->compilation.table.usage_for(
+      const auto usage = scene->shader_runtime->compilation.table.usage_for(
           abi::SHADER_TYPE_VOLUME);
       const auto strategy = svm_compilation_policy(scene->device).strategy;
       svm::translate_svm_nodes_assume_valid(
@@ -88,10 +88,10 @@ Bool evaluate_cycles_svm_volume_entry(
               *scene,
               svm::SvmTranslationRequest{
                   .kernel_globals = kg,
-                  .table = scene->cycles_svm->compilation.table,
-                  .words = *scene->cycles_svm->word_buffer,
+                  .table = scene->shader_runtime->compilation.table,
+                  .words = *scene->shader_runtime->word_buffer,
                   .shader_type = abi::SHADER_TYPE_VOLUME,
-                  .kernel_features = scene->cycles_svm->kernel_features,
+                  .kernel_features = scene->shader_runtime->kernel_features,
                   .node_feature_mask = node_feature_mask,
                   .node_types_used = usage.node_types_used,
                   .transform_state = transforms,
@@ -193,12 +193,12 @@ VolumeCoefficients cycles_svm_volume_coefficients(const svm::ShaderData &sd) noe
 }
 Bool cycles_svm_volume_is_homogeneous(
     const std::shared_ptr<LuisaSceneData> &scene, const VolumeStackEntry &entry) noexcept {
-  const auto flags = (*scene->cycles_svm->kernel_shader_buffer)
+  const auto flags = (*scene->shader_runtime->kernel_shader_buffer)
       ->read(entry.shader & svm::shader_mask).flags.cast<unsigned>();
   Bool homogeneous = (flags & static_cast<unsigned>(abi::SD_HETEROGENEOUS_VOLUME)) == 0u;
   $if(homogeneous & ((flags & static_cast<unsigned>(abi::SD_NEED_VOLUME_ATTRIBUTES)) != 0u) &
       (entry.object != svm::object_none)) {
-    homogeneous = (scene->cycles_svm->objects->object_flag_buffer->read(entry.object) &
+    homogeneous = (scene->shader_runtime->objects->object_flag_buffer->read(entry.object) &
                    static_cast<unsigned>(abi::SD_OBJECT_HAS_VOLUME_ATTRIBUTES)) == 0u;
   };
   return homogeneous;
@@ -215,7 +215,7 @@ PathCyclesSvmVolumeShader::PathCyclesSvmVolumeShader(
     std::uint32_t closure_capacity) noexcept
     : _scene{std::move(scene)}, _parameters{parameters},
       _closures{shadow || coefficients_only ? 0u :
-                    std::min(closure_capacity, _scene->cycles_svm->compilation.max_closures)},
+                    std::min(closure_capacity, _scene->shader_runtime->compilation.max_closures)},
       _sd{setup_cycles_svm_volume_shader_data(
           origin, direction, minimum, time, object, &_closures)},
       _state{state}, _shadow{shadow} {
@@ -269,14 +269,14 @@ VolumeCoefficients PathCyclesSvmVolumeShader::evaluate_entry(
 }
 
 UInt PathCyclesSvmVolumeShader::shader_flags(const VolumeStackEntry &entry) const noexcept {
-  return (*_scene->cycles_svm->kernel_shader_buffer)->read(entry.shader & svm::shader_mask)
+  return (*_scene->shader_runtime->kernel_shader_buffer)->read(entry.shader & svm::shader_mask)
       .flags.cast<unsigned>();
 }
 
 Float PathCyclesSvmVolumeShader::object_density(const VolumeStackEntry &entry) const noexcept {
   Float density = 1.0f;
   $if(entry.object != svm::object_none) {
-    density = _scene->cycles_svm->objects->read_object(entry.object).volume_density;
+    density = _scene->shader_runtime->objects->read_object(entry.object).volume_density;
   };
   return density;
 }
@@ -285,7 +285,7 @@ luisa::compute::Float4x4 PathCyclesSvmVolumeShader::object_transform(
     const VolumeStackEntry &entry, bool inverse) const noexcept {
   luisa::compute::Float4x4 result = make_float4x4(1.0f);
   $if(entry.object != svm::object_none) {
-    const auto object = _scene->cycles_svm->objects->read_object(entry.object);
+    const auto object = _scene->shader_runtime->objects->read_object(entry.object);
     const auto t = inverse ? object.itfm : object.tfm;
     result = svm::detail::transform_from_rows(
         make_float4(t.x.x, t.x.y, t.x.z, t.x.w),

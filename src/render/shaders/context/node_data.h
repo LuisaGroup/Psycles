@@ -10,7 +10,7 @@
 
 #include "evaluation.h"
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 // Projection of Cycles svm_node_get<T>: capture the typed payload address
 // and advance the PC once, without loading any fields. Accessors record
@@ -118,4 +118,4 @@ class NodeDataView final {
     return result;
   }
 };
-}  // namespace psycles::render::cycles_svm::detail
+}  // namespace psycles::render::shaders::detail

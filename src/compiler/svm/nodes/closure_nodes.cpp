@@ -18,7 +18,7 @@
 #include <string>
 #include <variant>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 namespace {
 
 void disconnect_input(GraphInput *input) noexcept {
@@ -1923,4 +1923,4 @@ std::uint32_t CyclesGraph::get_num_surface_closures() const noexcept {
   return count;
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

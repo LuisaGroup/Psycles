@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <type_traits>
 
-using namespace psycles::compiler::cycles_svm;
+using namespace psycles::compiler::svm;
 
 static_assert(sizeof(packed_float3) == 12u);
 static_assert(alignof(packed_float3) == 4u);

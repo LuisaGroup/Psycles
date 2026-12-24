@@ -16,8 +16,8 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::compiler::cycles_svm;
-namespace device_svm = psycles::render::cycles_svm;
+using namespace psycles::compiler::svm;
+namespace device_svm = psycles::render::shaders;
 
 /* Compact surface image from the unmodified Cycles 5.2.1
  * `principled_sheen_svm_oracle`. Only its global shader jump is relocated;

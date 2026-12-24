@@ -6,7 +6,7 @@
 
 #include <psycles/render/shaders/context/shader.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 struct DielectricFresnel {
   luisa::compute::Float reflectance;
@@ -73,4 +73,4 @@ microfacet_fresnel_spectral(
     luisa::compute::Expr<bool> is_dispersive,
     bool may_transmit = true) noexcept;
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

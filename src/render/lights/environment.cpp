@@ -183,7 +183,7 @@ Float3 evaluate_environment_emission(
     const std::shared_ptr<LuisaSceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
-    const cycles_svm::PathState &state, UInt lcg_state,
+    const shaders::PathState &state, UInt lcg_state,
     CyclesSvmBackgroundEvaluation evaluation,
     UInt *vt_miss_page,
     bool force_direct_textures) noexcept {
@@ -248,7 +248,7 @@ SampledSpectrum evaluate_environment_emission_spectral(
     const std::shared_ptr<LuisaSceneData> &scene,
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
-    const cycles_svm::PathState &state, UInt lcg_state,
+    const shaders::PathState &state, UInt lcg_state,
     CyclesSvmBackgroundEvaluation evaluation,
     const SpectrumInstance &spectrum,
     const SampledWavelengths &swl,
@@ -278,8 +278,8 @@ Float3 evaluate_background_importance(
                                           make_float2(u, v)), 0.0f}
         : cycles_svm_background_bake_ray(
               u, v, scene->background_map_width, scene->background_map_height);
-    const cycles_svm::PathState state{
-        0u, cycles_svm::path_ray_emission | cycles_svm::path_ray_importance_bake};
+    const shaders::PathState state{
+        0u, shaders::path_ray_emission | shaders::path_ray_importance_bake};
     const auto value = evaluate_environment_emission(
         scene, parameters, make_float3(0.0f), ray.direction, ray.differential,
         0.5f, state, 0u, CyclesSvmBackgroundEvaluation::importance_bake,

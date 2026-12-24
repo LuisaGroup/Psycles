@@ -19,13 +19,13 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::compiler::cycles_svm;
-namespace svm = psycles::render::cycles_svm;
+using namespace psycles::compiler::svm;
+namespace svm = psycles::render::shaders;
 constexpr auto case_count =
     static_cast<unsigned>(psycles::test_support::shadow_surface_case_count);
 constexpr auto features =
     svm::kernel_feature_hair | svm::kernel_feature_node_principled_hair |
-    psycles::compiler::cycles_svm::kernel_feature_subsurface;
+    psycles::compiler::svm::kernel_feature_subsurface;
 
 class TableKernelGlobals final
     : public psycles::test_support::DefaultCyclesSvmKernelGlobals {

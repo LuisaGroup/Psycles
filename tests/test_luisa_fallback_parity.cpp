@@ -848,7 +848,7 @@ struct DistributionReadback {
     const auto incoming = -direction;
     const auto gabor = psycles::render::shaders::gabor::evaluate(
         luisa::compute::UInt{static_cast<std::uint32_t>(
-            psycles::compiler::cycles_svm::NODE_GABOR_TYPE_2D)},
+            psycles::compiler::svm::NODE_GABOR_TYPE_2D)},
         incoming,
         luisa::compute::make_float3(
             1.4142135623730951f, 1.4142135623730951f, 0.0f),

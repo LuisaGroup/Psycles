@@ -18,7 +18,7 @@
 #include <utility>
 #include <vector>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 namespace {
 
 constexpr auto pi = 3.14159265358979323846f;
@@ -450,4 +450,4 @@ std::size_t IESIDMap::slot_count() const {
   return _packed_profiles.size();
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

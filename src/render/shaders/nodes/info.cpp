@@ -14,10 +14,10 @@
 #define PSYCLES_SVM_CASE(node) \
   $case(static_cast<std::uint32_t>(node))
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 void node_object_info(Cursor &cursor, Stack &stack,
                       const InfoServices &services,
@@ -396,7 +396,7 @@ void node_bevel(Cursor &cursor, Stack &stack,
         transform_applied &
         ((object_flag &
           static_cast<std::uint32_t>(
-              compiler::cycles_svm::SD_OBJECT_NEGATIVE_SCALE)) != 0u);
+              compiler::svm::SD_OBJECT_NEGATIVE_SCALE)) != 0u);
     constexpr float two_pi = 2.0f * core::pi;
 
     UInt sample = 0u;
@@ -543,6 +543,6 @@ void node_bevel(Cursor &cursor, Stack &stack,
   stack_store_float3_if_valid(stack, out_offset, bevel_N);
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail
 
 #undef PSYCLES_SVM_CASE

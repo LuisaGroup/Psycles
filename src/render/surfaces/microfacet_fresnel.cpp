@@ -14,7 +14,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
 namespace closure_type = ::psycles::render::shaders::closure;
@@ -67,7 +67,7 @@ void apply_lobe_mask(Expr<std::uint32_t> type,
       }
     };
     if (!usage.has_fresnel(
-            compiler::cycles_svm::ClosureUsage::fresnel_positive_exponent)) {
+            compiler::svm::ClosureUsage::fresnel_positive_exponent)) {
       negative_exponent_path();
     } else {
       $if(fresnel.exponent < 0.0f) { negative_exponent_path(); }
@@ -353,7 +353,7 @@ generalized_schlick_fresnel_spectral(
       }
     };
     if (!usage.has_fresnel(
-            compiler::cycles_svm::ClosureUsage::fresnel_positive_exponent)) {
+            compiler::svm::ClosureUsage::fresnel_positive_exponent)) {
       negative_exponent_path();
     } else {
       $if(fresnel.exponent < 0.0f) { negative_exponent_path(); }
@@ -573,7 +573,7 @@ Float3 fresnel_f82(Expr<float> cosine_incoming,
 MicrofacetFresnelEvaluation microfacet_fresnel(
     const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
     Expr<float> cosine_incoming, bool may_transmit) noexcept {
-  using Usage = compiler::cycles_svm::ClosureUsage;
+  using Usage = compiler::svm::ClosureUsage;
   const auto usage = kernel_globals.closure_usage();
   MicrofacetFresnelEvaluation result{
       .reflectance = make_float3(0.0f),
@@ -721,7 +721,7 @@ MicrofacetFresnelSpectralEvaluation microfacet_fresnel_spectral(
     Expr<float> cosine_incoming, const SampledSpectrum &eta_lambda,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<bool> is_dispersive, bool may_transmit) noexcept {
-  using Usage = compiler::cycles_svm::ClosureUsage;
+  using Usage = compiler::svm::ClosureUsage;
   const auto usage = kernel_globals.closure_usage();
   MicrofacetFresnelSpectralEvaluation result{
       .reflectance = spectrum.zero(),
@@ -845,4 +845,4 @@ MicrofacetFresnelSpectralEvaluation microfacet_fresnel_spectral(
   return result;
 }
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

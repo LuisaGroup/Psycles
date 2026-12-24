@@ -23,8 +23,8 @@
 namespace psycles::render::detail {
 namespace {
 
-namespace abi = compiler::cycles_svm;
-namespace svm = cycles_svm;
+namespace abi = compiler::svm;
+namespace svm = shaders;
 
 enum class SurfaceBucketMode : std::uint8_t {
   auto_select = 0u,
@@ -60,10 +60,10 @@ configured_bucket_max_shaders(const LuisaSceneData &scene) noexcept {
     const LuisaSceneData &scene, bool staged_surface_sort_annotation,
     bool path_trace_enabled) noexcept {
   if (!staged_surface_sort_annotation ||
-      path_trace_enabled || scene.cycles_svm == nullptr) {
+      path_trace_enabled || scene.shader_runtime == nullptr) {
     return false;
   }
-  const auto features = scene.cycles_svm->kernel_features;
+  const auto features = scene.shader_runtime->kernel_features;
   if ((features & svm::kernel_feature_node_portal) != 0u) {
     return false;
   }
@@ -96,7 +96,7 @@ struct RoutineGroup {
 
 void populate_bucket_bitmasks(PathSurfaceBucketSpec &spec,
                               std::uint32_t shader_count,
-                              const compiler::cycles_svm::ShaderTableImage *table = nullptr) noexcept {
+                              const compiler::svm::ShaderTableImage *table = nullptr) noexcept {
   const std::size_t word_count =
       (static_cast<std::size_t>(shader_count) + 31u) / 32u;
   const bool has_ir =
@@ -132,7 +132,7 @@ void populate_bucket_bitmasks(PathSurfaceBucketSpec &spec,
 
 void finalize_bucket_metadata(const LuisaSceneData &scene,
                               PathSurfaceBucketSpec &spec) noexcept {
-  const auto &compilation = scene.cycles_svm->compilation;
+  const auto &compilation = scene.shader_runtime->compilation;
   const auto count = compilation.table.shader_count;
   spec.entry_usage =
       cycles_svm_masked_entry_usage(scene, spec.active_shader_mask);
@@ -142,7 +142,7 @@ void finalize_bucket_metadata(const LuisaSceneData &scene,
   bool may_bssrdf = false;
   bool may_transparent = false;
   bool may_portal =
-      (scene.cycles_svm->kernel_features & svm::kernel_feature_node_portal) != 0u;
+      (scene.shader_runtime->kernel_features & svm::kernel_feature_node_portal) != 0u;
   std::uint32_t active_nonempty = 0u;
 
   const bool has_ir =
@@ -185,7 +185,7 @@ void finalize_bucket_metadata(const LuisaSceneData &scene,
   spec.may_have_holdout = may_holdout;
   spec.may_have_bssrdf =
       may_bssrdf &&
-      ((scene.cycles_svm->kernel_features & svm::kernel_feature_subsurface) != 0u);
+      ((scene.shader_runtime->kernel_features & svm::kernel_feature_subsurface) != 0u);
   spec.may_have_transparent = may_transparent;
   spec.may_have_ray_portal = may_portal;
   spec.active_nonempty_shaders = active_nonempty;
@@ -290,20 +290,20 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
   const bool can_specialize_native =
       !path_trace_enabled &&
       cycles_svm_has_domain_metadata(scene) &&
-      scene.cycles_svm->compilation.table.ir.valid &&
-      scene.cycles_svm->compilation.table.ir.shaders.size() ==
+      scene.shader_runtime->compilation.table.ir.valid &&
+      scene.shader_runtime->compilation.table.ir.shaders.size() ==
           static_cast<std::size_t>(
-              scene.cycles_svm->compilation.table.shader_count);
+              scene.shader_runtime->compilation.table.shader_count);
 
   if (!can_specialize_native) {
     PathSurfaceBucketSpec single{};
     single.continuation_name = path_transition::shade_surface;
     single.key_count = std::max(surface_queue_key_range(scene), 1u);
     single.max_surface_closures =
-        scene.cycles_svm
+        scene.shader_runtime
             ? std::clamp<std::uint32_t>(
                   static_cast<std::uint32_t>(
-                      scene.cycles_svm->compilation.max_surface_closures),
+                      scene.shader_runtime->compilation.max_surface_closures),
                   1u, static_cast<std::uint32_t>(svm::maximum_closure_capacity))
             : static_cast<std::uint32_t>(svm::maximum_closure_capacity);
     single.may_have_bssrdf = has_subsurface;
@@ -311,7 +311,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
     return plan;
   }
 
-  const auto &compilation = scene.cycles_svm->compilation;
+  const auto &compilation = scene.shader_runtime->compilation;
   const auto count = compilation.table.shader_count;
   plan.shader_count = count;
   plan.native_specialized = true;
@@ -324,7 +324,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
   std::size_t domain_active_nonempty = 0u;
   std::size_t domain_unique_jit_weight = 0u;
   const auto host_words = std::span<const std::uint32_t>{compilation.table.words};
-  const auto &img_bindings = scene.cycles_svm->image_bindings;
+  const auto &img_bindings = scene.shader_runtime->image_bindings;
   const auto &vt = scene.virtual_texture_cache;
   const bool direct_isotropic =
       luisa_texture_mip_mode_uses_mipmaps(scene.direct_texture_mip_mode) ||
@@ -333,7 +333,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
   const auto direct_slot_query =
       [&](std::int32_t image_id) noexcept
       -> std::optional<svm::DirectImageSlotInfo> {
-    if (scene.cycles_svm->udim.needs_lookup(image_id) || image_id < 0 ||
+    if (scene.shader_runtime->udim.needs_lookup(image_id) || image_id < 0 ||
         static_cast<std::size_t>(image_id) >= img_bindings.size()) {
       return std::nullopt;
     }

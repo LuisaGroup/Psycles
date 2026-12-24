@@ -1357,12 +1357,12 @@ private:
     return occluded;
   }
 
-  [[nodiscard]] cycles_svm::BevelLocalHitReservoir trace_bevel_local_impl(
+  [[nodiscard]] shaders::BevelLocalHitReservoir trace_bevel_local_impl(
       const std::shared_ptr<LuisaSceneData> &scene,
       const Var<luisa::compute::Ray> &ray,
       Expr<std::uint32_t> source_object,
       UInt &lcg_state) const noexcept {
-    cycles_svm::BevelLocalHitReservoir out{};
+    shaders::BevelLocalHitReservoir out{};
     if (!scene->ambient_occlusion_local_accel) {
       return out;
     }
@@ -1520,7 +1520,7 @@ public:
                                    ooc_miss_geometry);
   }
 
-  cycles_svm::BevelLocalHitReservoir trace_bevel_local(
+  shaders::BevelLocalHitReservoir trace_bevel_local(
       const std::shared_ptr<LuisaSceneData> &scene,
       const Var<luisa::compute::Ray> &ray,
       Expr<std::uint32_t> source_object,

@@ -11,14 +11,14 @@ namespace psycles::render::detail {
 // lets the Cycles oracle regression inspect the complete setup, independently
 // of which fields a particular material happens to read.
 struct CyclesSvmLightShaderData {
-  cycles_svm::ShaderData shader_data;
-  cycles_svm::TransformState transforms;
+  shaders::ShaderData shader_data;
+  shaders::TransformState transforms;
   Bool background;
 };
 
 [[nodiscard]] CyclesSvmLightShaderData setup_cycles_svm_light_shader_data(
     const std::shared_ptr<LuisaSceneData> &scene,
-    const cycles_svm::KernelGlobals &kernel_globals,
+    const shaders::KernelGlobals &kernel_globals,
     const Var<DirectLightTaskCall> &task,
     const Var<RenderKernelParameters> &parameters) noexcept;
 

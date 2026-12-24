@@ -479,8 +479,8 @@ void CausticPhotonMap::gather(DirectLightingContext &lighting) const noexcept {
     const auto &params = sample.invocation.parameters;
     const auto flags = s.cycles_object_flags
                            ? *s.cycles_object_flags
-                           : _scene->cycles_svm->objects->object_flag_buffer->read(s.cycles_object_index);
-    const auto receiver = (flags & unsigned(compiler::cycles_svm::SD_OBJECT_CAUSTICS_RECEIVER)) != 0u;
+                           : _scene->shader_runtime->objects->object_flag_buffer->read(s.cycles_object_index);
+    const auto receiver = (flags & unsigned(compiler::svm::SD_OBJECT_CAUSTICS_RECEIVER)) != 0u;
     const auto continuous = (lighting.shading.cycles_surface_runtime_flags &
                              shaders::closure::runtime_bsdf_has_eval) != 0u;
     const auto pixel = sample.invocation.pixel;

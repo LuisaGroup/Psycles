@@ -265,9 +265,9 @@ public:
     luisa::float4x4 camera_transform,
     luisa::float4x4 camera_inverse_transform,
     luisa::float4x4 camera_world_to_ndc,
-    psycles::render::cycles_svm::SvmBackendStrategy strategy) {
-  namespace svm = psycles::render::cycles_svm;
-  namespace abi = psycles::compiler::cycles_svm;
+    psycles::render::shaders::SvmBackendStrategy strategy) {
+  namespace svm = psycles::render::shaders;
+  namespace abi = psycles::compiler::svm;
   using namespace psycles::render::detail;
   return luisa::compute::Kernel1D{
       [scene, active_shader_mask, camera_transform, camera_inverse_transform,
@@ -300,10 +300,10 @@ public:
 
         const UInt cycles_prim = primitive_offset + primitive;
         const UInt object_flags =
-            scene->cycles_svm->objects->object_flag_buffer->read(
+            scene->shader_runtime->objects->object_flag_buffer->read(
                 cycles_object_index);
         const Expr<Buffer<abi::KernelShader>> shaders{
-            *scene->cycles_svm->kernel_shader_buffer};
+            *scene->shader_runtime->kernel_shader_buffer};
         const UInt shader_flags =
             shaders->read(shader_index).flags.cast<std::uint32_t>();
 
@@ -330,16 +330,16 @@ public:
 
         const Float3 initial_P = sd.P;
         const auto usage =
-            scene->cycles_svm->compilation.table.usage_for(
+            scene->shader_runtime->compilation.table.usage_for(
                 abi::SHADER_TYPE_DISPLACEMENT);
         const svm::PathState path_state{0u, 0u};
         svm::translate_svm_nodes_assume_valid(
             svm::SvmTranslationRequest{
                 .kernel_globals = kg,
-                .table = scene->cycles_svm->compilation.table,
-                .words = *scene->cycles_svm->word_buffer,
+                .table = scene->shader_runtime->compilation.table,
+                .words = *scene->shader_runtime->word_buffer,
                 .shader_type = abi::SHADER_TYPE_DISPLACEMENT,
-                .kernel_features = scene->cycles_svm->kernel_features |
+                .kernel_features = scene->shader_runtime->kernel_features |
                                    svm::kernel_feature_node_bump,
                 .node_feature_mask = svm::kernel_feature_node_mask_displacement,
                 .node_types_used = usage.node_types_used,
@@ -391,13 +391,13 @@ public:
   scene->texture_heap = device.create_bindless_array(1u);
 
   std::string diagnostic;
-  scene->cycles_svm = build_cycles_svm_runtime(scene, snapshot, diagnostic);
-  if (!scene->cycles_svm) {
+  scene->shader_runtime = build_cycles_svm_runtime(scene, snapshot, diagnostic);
+  if (!scene->shader_runtime) {
     std::cerr << "Displacement benchmark SVM build failed on " << backend
               << ": " << diagnostic << '\n';
     return false;
   }
-  upload_cycles_svm_runtime(stream, *scene->cycles_svm);
+  upload_cycles_svm_runtime(stream, *scene->shader_runtime);
 
   std::vector<GeometryUpload> uploads(1u);
   const auto &mesh = snapshot.geometries.at(geometry_id);
@@ -479,16 +479,16 @@ public:
               << ": " << diagnostic << '\n';
     return false;
   }
-  upload_cycles_svm_scene_runtime(stream, *scene->cycles_svm);
+  upload_cycles_svm_scene_runtime(stream, *scene->shader_runtime);
   stream << synchronize();
 
   const auto plan = make_cycles_mesh_displacement_plan(mesh, snapshot.materials);
   luisa::vector<luisa::uint4> evaluations;
   evaluations.reserve(plan.evaluations.size());
   std::vector<std::uint8_t> active_shader_mask(
-      scene->cycles_svm->compilation.table.shader_count, 0u);
+      scene->shader_runtime->compilation.table.shader_count, 0u);
   for (const auto &e : plan.evaluations) {
-    const auto shader_index = scene->cycles_svm->material_shader_indices.at(e.material);
+    const auto shader_index = scene->shader_runtime->material_shader_indices.at(e.material);
     active_shader_mask[shader_index] = 1u;
     evaluations.emplace_back(
         make_uint4(e.vertex_index, e.primitive_index, e.corner_index, shader_index));
@@ -515,7 +515,7 @@ public:
   auto shader = psycles_bench::compile_bench_kernel(
       device, "displacement_eval", std::move(bench_kernel));
   const auto cycles_object_index =
-      scene->cycles_svm->object_identities.instance_indices.find(instance_id)->second;
+      scene->shader_runtime->object_identities.instance_indices.find(instance_id)->second;
   auto dispatch_once = [&]() noexcept {
     stream << shader(evaluation_buffer, output_buffer, cycles_object_index, 0u,
                      make_float4x4(1.0f))

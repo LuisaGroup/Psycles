@@ -56,11 +56,11 @@ inline Float3 veach_trace_direct_sample(
 
       bidir_with_ray_hit_svm(
           scene, surf_ctx, params, ray0, inst0, prim0, bary0, hit_t0,
-          [&](cycles_svm::ShaderData &sd,
-              const cycles_svm::ClosurePool &pool,
-              const cycles_svm::TransformState &transforms,
-              const cycles_svm::TriangleVertices &verts,
-              const cycles_svm::TriangleNormals &norms,
+          [&](shaders::ShaderData &sd,
+              const shaders::ClosurePool &pool,
+              const shaders::TransformState &transforms,
+              const shaders::TriangleVertices &verts,
+              const shaders::TriangleNormals &norms,
               Bool backfacing) noexcept {
             const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
             // len == 2: directly visible emissive surface
@@ -140,11 +140,11 @@ inline Float3 veach_trace_direct_sample(
             const Float hit_t1 = hit1->committed_ray_t;
             bidir_with_ray_hit_svm(
                 scene, surf_ctx, params, ray1, hit1.inst, hit1.prim, hit1.bary, hit_t1,
-                [&](cycles_svm::ShaderData &sd,
-                    const cycles_svm::ClosurePool &,
-                    const cycles_svm::TransformState &transforms,
-                    const cycles_svm::TriangleVertices &verts,
-                    const cycles_svm::TriangleNormals &norms,
+                [&](shaders::ShaderData &sd,
+                    const shaders::ClosurePool &,
+                    const shaders::TransformState &transforms,
+                    const shaders::TriangleVertices &verts,
+                    const shaders::TriangleNormals &norms,
                     Bool backfacing) noexcept {
                   const Float3 em1 = bidir_shader_emission_radiance(sd);
                   $if(!is_black(em1)) {

@@ -23,8 +23,8 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::compiler::cycles_svm;
-namespace device_svm = psycles::render::cycles_svm;
+using namespace psycles::compiler::svm;
+namespace device_svm = psycles::render::shaders;
 
 /* Complete compact surface image from the unmodified Cycles 5.2.1
  * `principled_svm_oracle` default material. Only the global shader jump was
@@ -255,9 +255,9 @@ namespace closure_type = psycles::render::shaders::closure;
 // are reachable. Specializing these masks mirrors production DirectJit
 // compilation (Cycles' node_feature_mask) and eliminates statically unlinked
 // thin-film/anisotropic/hair/toon bodies from the shader.
-[[nodiscard]] constexpr psycles::compiler::cycles_svm::ClosureUsage
+[[nodiscard]] constexpr psycles::compiler::svm::ClosureUsage
 principled_bench_closure_usage() noexcept {
-  using Usage = psycles::compiler::cycles_svm::ClosureUsage;
+  using Usage = psycles::compiler::svm::ClosureUsage;
   Usage usage = Usage::none();
   usage.principled_mask =
       Usage::principled_sheen | Usage::principled_coat |
@@ -295,7 +295,7 @@ public:
     return _table->read(index);
   }
 
-  [[nodiscard]] psycles::compiler::cycles_svm::ClosureUsage
+  [[nodiscard]] psycles::compiler::svm::ClosureUsage
   closure_usage() const noexcept override {
     return principled_bench_closure_usage();
   }

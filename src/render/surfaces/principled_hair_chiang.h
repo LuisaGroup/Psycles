@@ -6,7 +6,7 @@
 
 #include "bsdf.h"
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 /* Isomorphic Luisa DSL projections of Cycles 5.2.1
  * kernel/closure/bsdf_principled_hair_chiang.h. */
@@ -29,4 +29,4 @@ void bsdf_hair_chiang_blur(ChiangHairClosure &closure,
 bsdf_hair_chiang_albedo(const ChiangHairClosure &closure,
                         const ShaderData &shader_data) noexcept;
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

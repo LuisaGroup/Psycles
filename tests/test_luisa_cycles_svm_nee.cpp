@@ -20,8 +20,8 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::render::detail;
-namespace abi = psycles::compiler::cycles_svm;
-namespace svm = psycles::render::cycles_svm;
+namespace abi = psycles::compiler::svm;
+namespace svm = psycles::render::shaders;
 using psycles::test_support::light_emission_cases;
 constexpr auto case_count = static_cast<unsigned>(light_emission_cases.size());
 
@@ -46,8 +46,8 @@ bool run(const char *program, const char *backend) {
   auto scene = std::make_shared<LuisaSceneData>();
   scene->device = Device{device.impl_shared()};
   scene->emissive_triangle_count = case_count;
-  scene->cycles_svm = std::make_unique<CyclesSvmRuntime>();
-  auto &runtime = *scene->cycles_svm;
+  scene->shader_runtime = std::make_unique<ShaderRuntime>();
+  auto &runtime = *scene->shader_runtime;
   runtime.geometry = std::make_unique<CyclesSvmGeometryRuntime>();
   runtime.objects = std::make_unique<CyclesSvmObjectRuntime>();
   auto &used = runtime.compilation.table.node_types_used;

@@ -9,7 +9,7 @@
 #include <vector>
 
 namespace psycles::test_support {
-namespace shadow_abi = compiler::cycles_svm;
+namespace shadow_abi = compiler::svm;
 
 // Inputs only: exact typed node words, geometry and integrator state. Expected
 // values are produced by the external Cycles HIP setup/interpreter/integrator.

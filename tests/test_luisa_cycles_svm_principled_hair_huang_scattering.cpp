@@ -21,8 +21,8 @@ namespace {
 
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
-namespace detail = psycles::render::cycles_svm::detail;
-namespace device_svm = psycles::render::cycles_svm;
+namespace detail = psycles::render::shaders::detail;
+namespace device_svm = psycles::render::shaders;
 namespace tables = psycles::render::surfaces::bsdf_lut;
 
 inline constexpr std::uint32_t scenario_count = 8u;

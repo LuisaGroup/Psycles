@@ -35,8 +35,8 @@ namespace {
 using namespace luisa::compute;
 namespace c = psycles::scene;
 namespace b = psycles::render;
-namespace svm = psycles::render::cycles_svm;
-namespace svm_detail = psycles::render::cycles_svm::detail;
+namespace svm = psycles::render::shaders;
+namespace svm_detail = psycles::render::shaders::detail;
 namespace spec = psycles::render::spectra;
 namespace closure = psycles::render::shaders::closure;
 

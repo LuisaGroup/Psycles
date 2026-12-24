@@ -16,9 +16,9 @@
 
 namespace psycles::render::detail::bidir {
 
-namespace svm = cycles_svm;
+namespace svm = shaders;
 namespace svm_detail = svm::detail;
-namespace abi = compiler::cycles_svm;
+namespace abi = compiler::svm;
 namespace cc = shaders::closure;
 
 BidirSurfaceContext::BidirSurfaceContext(
@@ -32,11 +32,11 @@ BidirSurfaceContext::BidirSurfaceContext(
          true,
          PathCyclesSvmShaderDomain::surface_only},
       closure_types{svm_detail::closure_types_for_kernel_features(
-          scene->cycles_svm->kernel_features)},
+          scene->shader_runtime->kernel_features)},
       pool_opts{closure_pool_options_for_kg(kg, 0u)},
       closure_cap{std::clamp<std::size_t>(
           std::max<std::size_t>(
-              scene->cycles_svm->compilation.max_surface_closures, 2u),
+              scene->shader_runtime->compilation.max_surface_closures, 2u),
           2u, svm::maximum_closure_capacity)},
       shader_mask{cycles_svm_domain_shader_mask(
           *scene, PathCyclesSvmShaderDomain::surface_only)},
@@ -102,10 +102,10 @@ void eval_surface_svm_nodes(
           *scene,
           svm::SvmTranslationRequest{
               .kernel_globals = ctx.kg,
-              .table = scene->cycles_svm->compilation.table,
-              .words = *scene->cycles_svm->word_buffer,
+              .table = scene->shader_runtime->compilation.table,
+              .words = *scene->shader_runtime->word_buffer,
               .shader_type = abi::SHADER_TYPE_SURFACE,
-              .kernel_features = scene->cycles_svm->kernel_features,
+              .kernel_features = scene->shader_runtime->kernel_features,
               .node_feature_mask = svm::kernel_feature_node_mask_surface_shadow,
               .node_types_used = ctx.entry_usage.node_types_used,
               .transform_state = transforms,

@@ -343,7 +343,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
                         break;
                     }
                     const auto pn =
-                        compiler::cycles_svm::pack_geometry_normal(
+                        compiler::svm::pack_geometry_normal(
                             {cn[c].x, cn[c].y, cn[c].z})
                             .value;
                     if (seen_vert[vi[c]] == 0u) {
@@ -426,7 +426,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
 
     const bool can_release_redundant_mesh_buffers =
         ooc_cache && !ooc_cache->stats().backend_requires_geometry_rebind &&
-        data->cycles_svm &&
+        data->shader_runtime &&
         (data->volume_metadata.stack_size == 0u ||
          data->volume_boundary_accel.has_value());
     std::unordered_set<std::uint64_t> keep_bindless_geom_ids;
@@ -905,11 +905,11 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
     if (data->triangle_self_map) {
         *state.stream << data->triangle_self_map->deltas.copy_from(alias_words.data());
     }
-    upload_cycles_svm_scene_runtime(*state.stream, *data->cycles_svm);
+    upload_cycles_svm_scene_runtime(*state.stream, *data->shader_runtime);
     reset_upload_stream();
     trace_vram(data->device, "svm_scene_uploaded", nullptr);
     data->has_dispersive_materials =
-        data->cycles_svm && data->cycles_svm->has_dispersive_materials;
+        data->shader_runtime && data->shader_runtime->has_dispersive_materials;
     initialize_caustics_shader_masks(*data);
     for (auto &upload : state.uploads) {
         auto release = [](auto &vec) {

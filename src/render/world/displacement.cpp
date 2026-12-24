@@ -32,8 +32,8 @@
 namespace psycles::render::detail {
 namespace {
 
-namespace svm = cycles_svm;
-namespace abi = compiler::cycles_svm;
+namespace svm = shaders;
+namespace abi = compiler::svm;
 
 struct DisplacementObjectContext {
     scene::InstanceId instance_id{};
@@ -244,7 +244,7 @@ MeshDisplacementSceneComponent::build(
     const std::map<scene::GeometryId, std::uint32_t> &curve_primitive_offsets,
     std::vector<GeometryUpload> &uploads) const {
     MeshDisplacementSceneBuildResult result;
-    if (!scene || !scene->cycles_svm) {
+    if (!scene || !scene->shader_runtime) {
         result.diagnostic =
             "mesh displacement requires an active Cycles SVM scene runtime";
         return result;
@@ -288,10 +288,10 @@ MeshDisplacementSceneComponent::build(
             return result;
         }
         const auto cycles_obj_iter =
-            scene->cycles_svm->object_identities.instance_indices.find(
+            scene->shader_runtime->object_identities.instance_indices.find(
                 object_iter->second.instance_id);
         if (cycles_obj_iter ==
-            scene->cycles_svm->object_identities.instance_indices.end()) {
+            scene->shader_runtime->object_identities.instance_indices.end()) {
             result.diagnostic =
                 "geometry '" + geometry.name +
                 "' has displacement without a native Cycles object index";
@@ -346,11 +346,11 @@ MeshDisplacementSceneComponent::build(
                 result.diagnostic)) {
             return result;
         }
-        upload_cycles_svm_scene_runtime(stream, *scene->cycles_svm);
+        upload_cycles_svm_scene_runtime(stream, *scene->shader_runtime);
         stream << synchronize();
 
         const auto shader_count = static_cast<std::size_t>(
-            scene->cycles_svm->compilation.table.shader_count);
+            scene->shader_runtime->compilation.table.shader_count);
         const auto camera_transform = to_luisa(scene->camera.transform);
         const auto camera_inverse_transform = to_luisa(
             core::inverse_affine_transform(scene->camera.transform));
@@ -364,10 +364,10 @@ MeshDisplacementSceneComponent::build(
             for (const auto &work : work_items) {
                 for (const auto &evaluation : work.plan.evaluations) {
                     if (const auto shader_iter =
-                            scene->cycles_svm->material_shader_indices.find(
+                            scene->shader_runtime->material_shader_indices.find(
                                 evaluation.material);
                         shader_iter !=
-                            scene->cycles_svm->material_shader_indices.end() &&
+                            scene->shader_runtime->material_shader_indices.end() &&
                         shader_iter->second < shader_count) {
                         displacement_shader_indices.push_back(shader_iter->second);
                     }
@@ -379,9 +379,9 @@ MeshDisplacementSceneComponent::build(
             stream,
             scene->virtual_texture_cache && !displacement_shader_indices.empty()
                 ? collect_shader_routine_image_ids(
-                      scene->cycles_svm->compilation,
+                      scene->shader_runtime->compilation,
                       displacement_shader_indices,
-                      compiler::cycles_svm::SHADER_TYPE_DISPLACEMENT)
+                      compiler::svm::SHADER_TYPE_DISPLACEMENT)
                 : std::set<scene::ImageId>{}};
 
         // Cache compiled displacement shaders by their complete pass-time
@@ -468,16 +468,16 @@ MeshDisplacementSceneComponent::build(
             std::vector<std::uint8_t> active_shader_mask(shader_count, 0u);
             for (const auto &evaluation : work.plan.evaluations) {
                 const auto shader_iter =
-                    scene->cycles_svm->material_shader_indices.find(
+                    scene->shader_runtime->material_shader_indices.find(
                         evaluation.material);
                 if (shader_iter ==
-                        scene->cycles_svm->material_shader_indices.end() ||
+                        scene->shader_runtime->material_shader_indices.end() ||
                     shader_iter->second >= shader_count) {
                     result.diagnostic =
                         "geometry '" + work.geometry->name +
                         "' displacement references an unavailable material";
                     flush_batch();
-                    reset_cycles_svm_scene_runtime(*scene->cycles_svm);
+                    reset_cycles_svm_scene_runtime(*scene->shader_runtime);
                     return result;
                 }
                 const auto shader_index = shader_iter->second;
@@ -543,10 +543,10 @@ MeshDisplacementSceneComponent::build(
 
                         const UInt cycles_prim = primitive_offset + primitive;
                         const UInt object_flags =
-                            scene->cycles_svm->objects->object_flag_buffer->read(
+                            scene->shader_runtime->objects->object_flag_buffer->read(
                                 cycles_object_index);
                         const Expr<Buffer<abi::KernelShader>> shaders{
-                            *scene->cycles_svm->kernel_shader_buffer};
+                            *scene->shader_runtime->kernel_shader_buffer};
                         const UInt shader_flags =
                             shaders->read(shader_index).flags.cast<std::uint32_t>();
 
@@ -600,17 +600,17 @@ MeshDisplacementSceneComponent::build(
 
                         const Float3 initial_P = sd.P;
                         const auto usage =
-                            scene->cycles_svm->compilation.table.usage_for(
+                            scene->shader_runtime->compilation.table.usage_for(
                                 abi::SHADER_TYPE_DISPLACEMENT);
                         const svm::PathState path_state{0u, 0u};
                         svm::translate_svm_nodes_assume_valid(
                             svm::SvmTranslationRequest{
                                 .kernel_globals = kg,
-                                .table = scene->cycles_svm->compilation.table,
-                                .words = *scene->cycles_svm->word_buffer,
+                                .table = scene->shader_runtime->compilation.table,
+                                .words = *scene->shader_runtime->word_buffer,
                                 .shader_type = abi::SHADER_TYPE_DISPLACEMENT,
                                 .kernel_features =
-                                    scene->cycles_svm->kernel_features |
+                                    scene->shader_runtime->kernel_features |
                                     svm::kernel_feature_node_bump,
                                 .node_feature_mask =
                                     svm::kernel_feature_node_mask_displacement,
@@ -699,7 +699,7 @@ MeshDisplacementSceneComponent::build(
         // Clear the pre-displacement DeviceScene geometry/object upload so
         // the main finalize_cycles_svm_scene_runtime call packs the displaced
         // positions, recomputed normals/tangents, and undisplaced snapshots.
-        reset_cycles_svm_scene_runtime(*scene->cycles_svm);
+        reset_cycles_svm_scene_runtime(*scene->shader_runtime);
     }
 
     const std::set<std::uint32_t> displaced{

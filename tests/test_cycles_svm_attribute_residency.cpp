@@ -7,7 +7,7 @@
 namespace {
 using namespace psycles::scene;
 using namespace psycles::render::detail;
-namespace abi = psycles::compiler::cycles_svm;
+namespace abi = psycles::compiler::svm;
 
 void require(bool condition, const char *message) {
   if (!condition) { throw std::runtime_error{message}; }

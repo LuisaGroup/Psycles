@@ -187,7 +187,7 @@ void test_ambient_occlusion_import() {
            feature_bit(ShaderFeature::ambient_occlusion)) != 0u,
           "Ambient Occlusion graph lost its traversal capability");
 
-  namespace abi = psycles::compiler::cycles_svm;
+  namespace abi = psycles::compiler::svm;
   const std::array units{
       abi::ShaderTableCompileUnit{.shader_index = 0u,
                                   .shader = shader.program.get()}};
@@ -377,7 +377,7 @@ void test_closure_zone_import() {
   const auto shader = compiler.compile(material->shader);
   require(shader.ok(), "Closure Zone graph did not validate");
 
-  namespace abi = psycles::compiler::cycles_svm;
+  namespace abi = psycles::compiler::svm;
   const std::array units{
       abi::ShaderTableCompileUnit{.shader_index = 0u,
                                   .shader = shader.program.get()}};
@@ -510,7 +510,7 @@ void test_bevel_import() {
   require(shader_unlinked.ok() && shader_linked.ok(),
           "Bevel shader graphs did not validate");
 
-  namespace abi = psycles::compiler::cycles_svm;
+  namespace abi = psycles::compiler::svm;
   const std::array units{
       abi::ShaderTableCompileUnit{.shader_index = 0u,
                                   .shader = shader_unlinked.program.get()},

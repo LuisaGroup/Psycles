@@ -12,8 +12,8 @@
 namespace {
 using namespace luisa::compute;
 using namespace psycles::test_support;
-namespace abi = psycles::compiler::cycles_svm;
-namespace svm = psycles::render::cycles_svm;
+namespace abi = psycles::compiler::svm;
+namespace svm = psycles::render::shaders;
 namespace detail = psycles::render::detail;
 
 struct Expected { luisa::float3 emission; unsigned flag; };
@@ -47,10 +47,10 @@ void run(Device &device, bool have_object_table) {
   auto metadata = device.create_buffer<luisa::uint4>(volume_emission_case_count);
   auto scene = std::make_shared<detail::LuisaSceneData>();
   scene->device = Device{device.impl_shared()};
-  scene->cycles_svm = std::make_unique<detail::CyclesSvmRuntime>();
-  scene->cycles_svm->geometry = std::make_unique<detail::CyclesSvmGeometryRuntime>();
-  scene->cycles_svm->objects = std::make_unique<detail::CyclesSvmObjectRuntime>();
-  auto &objects = scene->cycles_svm->objects->object_buffer;
+  scene->shader_runtime = std::make_unique<detail::ShaderRuntime>();
+  scene->shader_runtime->geometry = std::make_unique<detail::CyclesSvmGeometryRuntime>();
+  scene->shader_runtime->objects = std::make_unique<detail::CyclesSvmObjectRuntime>();
+  auto &objects = scene->shader_runtime->objects->object_buffer;
   objects = device.create_buffer<abi::KernelObject>(volume_emission_densities.size());
   std::array<abi::KernelObject, volume_emission_densities.size()> records{};
   for (auto i = 0u; i < records.size(); ++i) {

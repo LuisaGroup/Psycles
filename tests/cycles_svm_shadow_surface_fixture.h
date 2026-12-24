@@ -7,7 +7,7 @@ namespace psycles::test_support {
 // Serialized inputs shared with the external Cycles HIP interpreter. No
 // expected shading values or alternate evaluator are defined here.
 struct ShadowClosureCase {
-  compiler::cycles_svm::ClosureType type;
+  compiler::svm::ClosureType type;
   std::array<float, 3u> weight{0.2f, 0.5f, 0.8f};
   float mix_weight{1.0f};
   unsigned repetitions{1u};
@@ -17,7 +17,7 @@ struct ShadowClosureCase {
 };
 
 inline constexpr auto shadow_closure_cases = [] {
-  using namespace compiler::cycles_svm;
+  using namespace compiler::svm;
   return std::to_array<ShadowClosureCase>({
       {CLOSURE_BSDF_DIFFUSE_ID},
       {CLOSURE_BSDF_TRANSLUCENT_ID},
@@ -84,7 +84,7 @@ inline float shadow_surface_cosine(unsigned i) {
 }
 
 inline auto make_shadow_surface_image() {
-  namespace abi = compiler::cycles_svm;
+  namespace abi = compiler::svm;
   const auto source = make_light_emission_image();
   constexpr auto source_header_words = 4u * light_emission_cases.size();
   constexpr auto header_words = 4u * shadow_surface_case_count;

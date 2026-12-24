@@ -79,10 +79,10 @@ int main(int argc, char **argv) {
       }
       require(result.ok(), "native closure-budget scene did not compile");
       const auto *scene = dynamic_cast<const LuisaCompiledScene *>(result.scene.get());
-      require(scene != nullptr && scene->data()->cycles_svm != nullptr,
+      require(scene != nullptr && scene->data()->shader_runtime != nullptr,
               "scene compilation did not activate native Cycles SVM");
       const auto &data = *scene->data();
-      require(data.cycles_svm->compilation.shader_metadata[5u].num_closures == 1u,
+      require(data.shader_runtime->compilation.shader_metadata[5u].num_closures == 1u,
               "finalized Diffuse plus Emission graph must allocate one closure");
       // Original Cycles HIP observer: the graph contributes one, but the
       // always-referenced default Principled graph sets the scene budget to 12.
@@ -91,7 +91,7 @@ int main(int argc, char **argv) {
               "native renderer retained the legacy closure allocation budget: " +
                   std::to_string(data.volume_metadata.closure_allocation_budget));
       require(data.volume_metadata.closure_allocation_budget ==
-                  data.cycles_svm->compilation.max_closures,
+                  data.shader_runtime->compilation.max_closures,
               "native closure allocation is not owned by the Cycles graph image");
     }
     std::cout << "Native Cycles SVM scene closure budget tests passed\n";

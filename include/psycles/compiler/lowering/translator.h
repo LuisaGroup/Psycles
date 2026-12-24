@@ -19,14 +19,14 @@
 #include <span>
 #include <string_view>
 
-namespace psycles::render::cycles_svm {
+namespace psycles::render::shaders {
 
 // Host-only capability check before recording either lowering strategy.
 [[nodiscard]] inline std::string_view device_shader_error(
-    const compiler::cycles_svm::ShaderTableImage &table) noexcept {
+    const compiler::svm::ShaderTableImage &table) noexcept {
 #if !defined(PSYCLES_WITH_LUISA_OSL)
   if (!table.osl_scripts.empty() ||
-      table.node_types_used[compiler::cycles_svm::NODE_OSL_SCRIPT]) {
+      table.node_types_used[compiler::svm::NODE_OSL_SCRIPT]) {
     return "Shader requires OSL. Build Psycles with PSYCLES_ENABLE_OSL=ON.";
   }
 #else
@@ -45,17 +45,17 @@ enum class SvmBackendStrategy : std::uint8_t {
 
 struct SvmTranslationRequest {
   const KernelGlobals &kernel_globals;
-  const compiler::cycles_svm::ShaderTableImage &table;
+  const compiler::svm::ShaderTableImage &table;
   luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>> words;
-  compiler::cycles_svm::ShaderType shader_type;
+  compiler::svm::ShaderType shader_type;
   std::uint32_t kernel_features{};
   std::uint32_t node_feature_mask{};
-  const std::array<bool, compiler::cycles_svm::NODE_NUM> &node_types_used;
+  const std::array<bool, compiler::svm::NODE_NUM> &node_types_used;
   const TransformState &transform_state;
   ShaderData &shader_data;
   const PathState &path_state;
   std::size_t stack_size{SVM_STACK_SIZE};
-  compiler::cycles_svm::NoiseUsage noise_usage{};
+  compiler::svm::NoiseUsage noise_usage{};
   // Optional per-shader reachability filter in [0, table.shader_count). Empty
   // means all shaders in the table may reach this call site.
   std::span<const std::uint8_t> active_shader_mask{};
@@ -120,21 +120,21 @@ public:
 
 [[nodiscard]] bool can_merge_svm_blocks_structurally(
     std::span<const std::uint32_t> words,
-    const compiler::cycles_svm::SvmBlockIr &lhs,
-    const compiler::cycles_svm::SvmBlockIr &rhs,
+    const compiler::svm::SvmBlockIr &lhs,
+    const compiler::svm::SvmBlockIr &rhs,
     bool shadow_eval_only,
     const std::function<
         std::optional<DirectImageSlotInfo>(std::int32_t)> &slot_query = {},
     bool allow_structural = true) noexcept;
 
 [[nodiscard]] std::size_t svm_block_jit_weight(
-    const compiler::cycles_svm::SvmBlockIr &block,
+    const compiler::svm::SvmBlockIr &block,
     std::uint32_t node_feature_mask = ~0u) noexcept;
 
 [[nodiscard]] std::size_t svm_block_jit_weight(
-    const compiler::cycles_svm::SvmBlockIr &block,
+    const compiler::svm::SvmBlockIr &block,
     std::span<const std::uint32_t> words,
-    compiler::cycles_svm::ShaderType shader_type,
+    compiler::svm::ShaderType shader_type,
     std::uint32_t node_feature_mask = ~0u,
     bool shadow_eval_only = false) noexcept;
 
@@ -153,4 +153,4 @@ void translate_svm_nodes_assume_valid(
     const SvmTranslationRequest &request,
     SvmBackendStrategy preferred = SvmBackendStrategy::auto_select) noexcept;
 
-} // namespace psycles::render::cycles_svm
+} // namespace psycles::render::shaders

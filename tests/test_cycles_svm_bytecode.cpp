@@ -9,7 +9,7 @@
 
 namespace {
 
-using namespace psycles::compiler::cycles_svm;
+using namespace psycles::compiler::svm;
 
 void require(bool condition, const char *message) {
   if (!condition) {

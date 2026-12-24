@@ -16,10 +16,10 @@
 #include <luisa/dsl/sugar.h>
 #include <luisa/dsl/syntax.h>
 
-namespace psycles::render::cycles_svm {
+namespace psycles::render::shaders {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 using namespace translator_internal;
 
 namespace {
@@ -487,4 +487,4 @@ void DirectJitTranslator::translate(
   };
 }
 
-} // namespace psycles::render::cycles_svm
+} // namespace psycles::render::shaders

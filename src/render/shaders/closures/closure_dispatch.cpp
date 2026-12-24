@@ -20,10 +20,10 @@
 
 #define PSYCLES_SVM_CASE(node) $case(static_cast<std::uint32_t>(node))
 
-namespace psycles::render::cycles_svm {
+namespace psycles::render::shaders {
 
 using namespace luisa::compute;
-using namespace compiler::cycles_svm;
+using namespace compiler::svm;
 
 namespace detail {
 
@@ -997,6 +997,6 @@ void node_closure_bsdf_shadow_only(const KernelGlobals &kernel_globals,
 
 } // namespace detail
 
-} // namespace psycles::render::cycles_svm
+} // namespace psycles::render::shaders
 
 #undef PSYCLES_SVM_CASE

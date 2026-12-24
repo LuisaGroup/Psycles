@@ -20,7 +20,7 @@
 #include <string>
 #include <variant>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 namespace {
 
 using Transform = PackedTransform;
@@ -574,4 +574,4 @@ bool configure_texture_mapping_from_legacy_node(
   return true;
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

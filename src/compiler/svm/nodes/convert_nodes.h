@@ -4,8 +4,8 @@
 #include <memory>
 #include <string_view>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 struct GraphNode;
 [[nodiscard]] std::unique_ptr<GraphNode>
 make_convert_graph_node(std::string_view type);
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

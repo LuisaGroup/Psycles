@@ -12,7 +12,7 @@ namespace {
 
 [[nodiscard]] bool block_has_local_raytrace(
     std::span<const std::uint32_t> words,
-    const compiler::cycles_svm::SvmBlockIr &block,
+    const compiler::svm::SvmBlockIr &block,
     bool include_bevel) noexcept {
   for (const auto &op : block) {
     if (op.is_conditional) {
@@ -22,17 +22,17 @@ namespace {
       continue;
     }
     if (include_bevel &&
-        op.instruction.opcode == compiler::cycles_svm::NODE_BEVEL) {
+        op.instruction.opcode == compiler::svm::NODE_BEVEL) {
       return true;
     }
-    if (op.instruction.opcode == compiler::cycles_svm::NODE_AMBIENT_OCCLUSION) {
+    if (op.instruction.opcode == compiler::svm::NODE_AMBIENT_OCCLUSION) {
       const auto flags_word_index =
           static_cast<std::size_t>(op.instruction.payload_offset) + 4u;
       if (flags_word_index >= words.size()) {
         return true;
       }
       const auto flags = words[flags_word_index] & 0xffu;
-      if ((flags & compiler::cycles_svm::NODE_AO_ONLY_LOCAL) != 0u) {
+      if ((flags & compiler::svm::NODE_AO_ONLY_LOCAL) != 0u) {
         return true;
       }
     }
@@ -43,15 +43,15 @@ namespace {
 } // namespace
 
 AmbientOcclusionSceneComponent::AmbientOcclusionSceneComponent(
-    const compiler::cycles_svm::CompiledShaderTable &compilation,
+    const compiler::svm::CompiledShaderTable &compilation,
     std::uint32_t triangle_instance_count) noexcept {
     const auto &table = compilation.table;
     const bool uses_bevel =
         table.valid &&
-        table.node_types_used[compiler::cycles_svm::NODE_BEVEL];
+        table.node_types_used[compiler::svm::NODE_BEVEL];
     _plan.enabled =
         table.valid &&
-        (table.node_types_used[compiler::cycles_svm::NODE_AMBIENT_OCCLUSION] ||
+        (table.node_types_used[compiler::svm::NODE_AMBIENT_OCCLUSION] ||
          uses_bevel);
     _plan.triangle_instance_count = triangle_instance_count;
     if (_plan.enabled) {
@@ -63,7 +63,7 @@ AmbientOcclusionSceneComponent::AmbientOcclusionSceneComponent(
                 if (block_has_local_raytrace(
                         words,
                         shader.routine_for(
-                            compiler::cycles_svm::SHADER_TYPE_SURFACE),
+                            compiler::svm::SHADER_TYPE_SURFACE),
                         false)) {
                     _plan.local_requested = true;
                     break;
@@ -75,7 +75,7 @@ AmbientOcclusionSceneComponent::AmbientOcclusionSceneComponent(
 
 std::set<scene::MaterialId>
 AmbientOcclusionSceneComponent::collect_local_raytrace_materials(
-    const CyclesSvmRuntime &svm,
+    const ShaderRuntime &svm,
     const std::set<scene::MaterialId> &surface_materials) const {
     std::set<scene::MaterialId> result;
     if (!_plan.local_enabled()) {
@@ -97,7 +97,7 @@ AmbientOcclusionSceneComponent::collect_local_raytrace_materials(
         if (table.ir.valid && shader_index < table.ir.shaders.size()) {
             const auto &routine =
                 table.ir.shaders[shader_index].routine_for(
-                    compiler::cycles_svm::SHADER_TYPE_SURFACE);
+                    compiler::svm::SHADER_TYPE_SURFACE);
             if (block_has_local_raytrace(words, routine, true)) {
                 result.emplace(material_id);
             }

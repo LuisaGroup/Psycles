@@ -10,7 +10,7 @@
 
 namespace {
 using namespace luisa::compute;
-namespace svm = psycles::render::cycles_svm;
+namespace svm = psycles::render::shaders;
 namespace closure = psycles::render::shaders::closure;
 constexpr auto diffuse_mask = svm::detail::ClosureTypeMask{1u} << closure::type_diffuse;
 

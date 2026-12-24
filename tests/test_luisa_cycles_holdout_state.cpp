@@ -14,9 +14,9 @@
 namespace {
 using namespace luisa::compute;
 namespace f = psycles::test_support::holdout_state;
-namespace svm = psycles::render::cycles_svm;
+namespace svm = psycles::render::shaders;
 namespace native = svm::detail;
-namespace abi = psycles::compiler::cycles_svm;
+namespace abi = psycles::compiler::svm;
 constexpr auto count = unsigned(f::inputs.size());
 constexpr unsigned input_float_rows = 7, input_integer_rows = 3;
 static_assert(abi::SD_BACKFACING == 1 && abi::SD_TRANSPARENT == (1u << 9));

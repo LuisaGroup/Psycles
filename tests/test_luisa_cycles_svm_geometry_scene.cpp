@@ -21,7 +21,7 @@ namespace {
 
 using namespace psycles;
 using namespace psycles::scene;
-using namespace psycles::compiler::cycles_svm;
+using namespace psycles::compiler::svm;
 using namespace psycles::render::detail;
 
 constexpr auto first_named_id = static_cast<std::uint64_t>(ATTR_STD_NUM);

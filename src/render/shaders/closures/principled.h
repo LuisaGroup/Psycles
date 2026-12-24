@@ -2,7 +2,7 @@
 
 #include "../context/evaluation.h"
 
-namespace psycles::render::cycles_svm::detail {
+namespace psycles::render::shaders::detail {
 
 /* Cycles 5.2.1 svm_node_closure_bsdf's Principled transition. The host bool is
  * the same JIT specialization boundary as Cycles' node_feature_mask template:
@@ -15,4 +15,4 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
                           const PathState &path_state,
                           const EvaluationTransition &transition) noexcept;
 
-} // namespace psycles::render::cycles_svm::detail
+} // namespace psycles::render::shaders::detail

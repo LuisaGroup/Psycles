@@ -332,17 +332,17 @@ void OocInstancePartitionCache::begin_aux_intersections(luisa::compute::CommandL
 bool OocInstancePartitionCache::has_caustics_receiver_templates(
     const LuisaSceneData &scene) const noexcept {
   if (!scene.has_caustics_receivers || !_impl->partition_set ||
-      !scene.cycles_svm || !scene.cycles_svm->objects) {
+      !scene.shader_runtime || !scene.shader_runtime->objects) {
     return false;
   }
-  const auto &id_map = scene.cycles_svm->object_identities.instance_indices;
-  const auto &flags = scene.cycles_svm->objects->image.object_flags;
+  const auto &id_map = scene.shader_runtime->object_identities.instance_indices;
+  const auto &flags = scene.shader_runtime->objects->image.object_flags;
   for (const auto &ptpl : _impl->partition_set->templates) {
     const auto it = id_map.find(ptpl.template_instance_id);
     if (it != id_map.end() && it->second < flags.size() &&
         (flags[it->second] &
          static_cast<std::uint32_t>(
-             compiler::cycles_svm::SD_OBJECT_CAUSTICS_RECEIVER)) != 0u) {
+             compiler::svm::SD_OBJECT_CAUSTICS_RECEIVER)) != 0u) {
       return true;
     }
   }

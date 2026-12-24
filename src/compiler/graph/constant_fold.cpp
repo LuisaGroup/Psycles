@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 namespace {
 
 [[nodiscard]] scene::SocketType
@@ -698,4 +698,4 @@ float svm_math(NodeMathType type, float a, float b, float c) noexcept {
   return 0.0f;
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

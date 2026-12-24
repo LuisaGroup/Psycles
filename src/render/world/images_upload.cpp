@@ -43,7 +43,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
     auto &stream = *state.stream;
     const auto &options = state.options;
 
-    const auto &udim_tiles = data->cycles_svm->udim.physical;
+    const auto &udim_tiles = data->shader_runtime->udim.physical;
     std::size_t texture_slot_count = 1u;
     for (const auto &[id, tile] : udim_tiles) {
         texture_slot_count = std::max(texture_slot_count,
@@ -55,7 +55,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
             texture_slot_count,
             static_cast<std::size_t>(image_id.value) + 1u);
     }
-    for (const auto &image : data->cycles_svm->image_bindings) {
+    for (const auto &image : data->shader_runtime->image_bindings) {
         texture_slot_count = std::max(
             texture_slot_count,
             static_cast<std::size_t>(image.texture_slot) + 1u);
@@ -107,7 +107,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
         data->device.create_bindless_array(texture_slot_count);
     data->images.reserve(
         snapshot.images.size() +
-        data->cycles_svm->nishita_images.size() +
+        data->shader_runtime->nishita_images.size() +
         (snapshot.environment ? 2u : 1u));
 
     auto &compact_byte_uploads = state.image_scratch.compact_byte_uploads;
@@ -118,7 +118,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
     compact_byte_uploads.reserve(snapshot.images.size() + 1u);
     compact_float_uploads.reserve(snapshot.images.size());
     float_texture_uploads.reserve(
-        data->cycles_svm->nishita_images.size() +
+        data->shader_runtime->nishita_images.size() +
         (snapshot.environment ? 1u : 0u));
 
     auto &dummy_pixels = compact_byte_uploads.emplace_back(4u);
@@ -142,12 +142,12 @@ bool upload_scene_images(SceneUploadBuildState &state,
         data->texture_heap.emplace_on_update(
             static_cast<std::uint32_t>(image_id.value), resource,
             luisa::compute::Sampler::linear_point_repeat());
-        const auto &handles = data->cycles_svm->compilation.images;
+        const auto &handles = data->shader_runtime->compilation.images;
         for (auto i = std::size_t{}; i < handles.size(); ++i) {
             const auto &handle = handles[i];
             if (!handle.nishita && handle.resource_id == image_id.value) {
                 data->texture_heap.emplace_on_update(
-                    data->cycles_svm->image_bindings[i].texture_slot, resource,
+                    data->shader_runtime->image_bindings[i].texture_slot, resource,
                     cycles_svm_texture_sampler(handle.interpolation,
                                                handle.extension));
             }
@@ -163,17 +163,17 @@ bool upload_scene_images(SceneUploadBuildState &state,
          luisa_texture_mip_mode_uses_mipmaps(
              options.virtual_texture_cache.mip_mode));
     std::set<scene::ImageId> vt_force_direct_ids;
-    if (use_vt && data->cycles_svm) {
+    if (use_vt && data->shader_runtime) {
         const auto shader_count = static_cast<std::uint32_t>(
-            data->cycles_svm->compilation.table.ir.shaders.size());
+            data->shader_runtime->compilation.table.ir.shaders.size());
         std::vector<std::uint32_t> all_shaders(shader_count);
         for (std::uint32_t s = 0u; s < shader_count; ++s) {
             all_shaders[s] = s;
         }
         vt_force_direct_ids = collect_shader_routine_image_ids(
-            data->cycles_svm->compilation,
+            data->shader_runtime->compilation,
             all_shaders,
-            compiler::cycles_svm::SHADER_TYPE_VOLUME);
+            compiler::svm::SHADER_TYPE_VOLUME);
         // Volume evaluation cannot yield for VT misses. Apply this constraint
         // to every physical tile of a referenced logical image.
         for (const auto &[id, tile] : udim_tiles) {
@@ -206,11 +206,11 @@ bool upload_scene_images(SceneUploadBuildState &state,
         VtProbedSceneImage vt_probed{};
     };
     std::set<scene::ImageId> clip_extension_image_ids;
-    if (data->cycles_svm) {
-        for (const auto &handle : data->cycles_svm->compilation.images) {
+    if (data->shader_runtime) {
+        for (const auto &handle : data->shader_runtime->compilation.images) {
             if (!handle.nishita &&
                 handle.extension ==
-                    compiler::cycles_svm::ImageExtension::clip) {
+                    compiler::svm::ImageExtension::clip) {
                 clip_extension_image_ids.emplace(
                     scene::ImageId{handle.resource_id});
             }
@@ -701,9 +701,9 @@ bool upload_scene_images(SceneUploadBuildState &state,
             byte1_count, byte2_count, float1_count, float2_count,
             dedup_count, static_cast<double>(saved_base_bytes) / 1.0e6);
     }
-    if (data->cycles_svm) {
-        const auto &handles = data->cycles_svm->compilation.images;
-        auto &bindings = data->cycles_svm->image_bindings;
+    if (data->shader_runtime) {
+        const auto &handles = data->shader_runtime->compilation.images;
+        auto &bindings = data->shader_runtime->image_bindings;
         const std::size_t mip_desc_count =
             std::max<std::size_t>(handles.size(), 1u);
         direct_mip_desc_upload.assign(
@@ -724,8 +724,8 @@ bool upload_scene_images(SceneUploadBuildState &state,
                 const std::uint32_t sampler_bits =
                     i < bindings.size() ? bindings[i].sampler : 0u;
                 direct_mip_desc_upload[i] = luisa::make_uint4(
-                    compiler::cycles_svm::nishita_texture_width,
-                    compiler::cycles_svm::nishita_texture_height,
+                    compiler::svm::nishita_texture_width,
+                    compiler::svm::nishita_texture_height,
                     1u,
                     sampler_bits);
             } else {
@@ -763,8 +763,8 @@ bool upload_scene_images(SceneUploadBuildState &state,
                 }
             }
         }
-        if (updated_bindings && data->cycles_svm->image_binding_buffer) {
-            stream << data->cycles_svm->image_binding_buffer->copy_from(
+        if (updated_bindings && data->shader_runtime->image_binding_buffer) {
+            stream << data->shader_runtime->image_binding_buffer->copy_from(
                 luisa::span{bindings});
         }
         data->direct_image_mip_descs =
@@ -775,7 +775,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
     if (use_vt && state.diagnostics.empty()) {
         // In the absence of reliable IR, the temporary importance-map bake
         // may bind all images. Do not infer a hot set from that fallback.
-        if (data->world_surface && data->cycles_svm && data->cycles_svm->compilation.table.ir.valid) {
+        if (data->world_surface && data->shader_runtime && data->shader_runtime->compilation.table.ir.valid) {
             const auto ids = world_surface_image_ids(*data);
             for (auto &entry : vt_entries) {
                 entry.used_by_world = !entry.is_ptex && ids.contains(entry.id);
@@ -787,9 +787,9 @@ bool upload_scene_images(SceneUploadBuildState &state,
             stream,
             options.virtual_texture_cache,
             vt_entries,
-            data->cycles_svm->compilation.images,
-            data->cycles_svm->image_bindings,
-            &data->cycles_svm->compilation,
+            data->shader_runtime->compilation.images,
+            data->shader_runtime->image_bindings,
+            &data->shader_runtime->compilation,
             data->tuning,
             &vt_diagnostics, true);
         for (auto &msg : vt_diagnostics) {
@@ -801,8 +801,8 @@ bool upload_scene_images(SceneUploadBuildState &state,
             data->device,
             stream,
             ptex_direct_entries,
-            data->cycles_svm->compilation.images,
-            data->cycles_svm->image_bindings,
+            data->shader_runtime->compilation.images,
+            data->shader_runtime->image_bindings,
             options.direct_texture_mip_mode,
             options.virtual_texture_cache.physical_tile_size,
             ptex_diagnostics,
@@ -814,21 +814,21 @@ bool upload_scene_images(SceneUploadBuildState &state,
     trace_vram(data->device, data->virtual_texture_cache && data->virtual_texture_cache->storage_pending()
                                  ? "vt_layout_prepared" : "vt_or_direct_ptex_initialized", &stream);
 
-    const auto &nishita_bindings = data->cycles_svm->nishita_images;
+    const auto &nishita_bindings = data->shader_runtime->nishita_images;
     std::vector<luisa::vector<luisa::float4>> nishita_uploads(
         nishita_bindings.size());
     psycles::parallel_for(nishita_bindings.size(), [&](std::size_t i) {
         const auto &binding = nishita_bindings[i];
-        const auto source = compiler::cycles_svm::precompute_nishita_texture(
+        const auto source = compiler::svm::precompute_nishita_texture(
             binding.parameters);
         const auto pixel_count =
-            compiler::cycles_svm::nishita_texture_width *
-            compiler::cycles_svm::nishita_texture_height;
+            compiler::svm::nishita_texture_width *
+            compiler::svm::nishita_texture_height;
         auto &pixels = nishita_uploads[i];
         pixels.reserve(pixel_count);
         for (std::size_t pixel = 0u; pixel < pixel_count; ++pixel) {
             const auto offset =
-                pixel * compiler::cycles_svm::nishita_texture_channels;
+                pixel * compiler::svm::nishita_texture_channels;
             pixels.emplace_back(luisa::make_float4(
                 source[offset],
                 source[offset + 1u],
@@ -843,8 +843,8 @@ bool upload_scene_images(SceneUploadBuildState &state,
         auto &resource = data->images.emplace_back(
             data->device.create_image<float>(
                 luisa::compute::PixelStorage::FLOAT4,
-                compiler::cycles_svm::nishita_texture_width,
-                compiler::cycles_svm::nishita_texture_height));
+                compiler::svm::nishita_texture_width,
+                compiler::svm::nishita_texture_height));
         data->texture_heap.emplace_on_update(
             binding.texture_slot,
             resource,

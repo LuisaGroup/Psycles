@@ -8,8 +8,8 @@
 namespace {
 using namespace luisa::compute;
 using namespace psycles::test_support;
-namespace abi = psycles::compiler::cycles_svm;
-namespace svm = psycles::render::cycles_svm;
+namespace abi = psycles::compiler::svm;
+namespace svm = psycles::render::shaders;
 
 void require(bool condition, const char *message) {
   if (!condition) {

@@ -109,17 +109,17 @@ void OocInstancePartitionCache::Impl::emit_trace_closest_step_impl(
             const auto test_source = [&] {
               Bool visible = true;
               if (caustics_receiver_scene != nullptr &&
-                  caustics_receiver_scene->cycles_svm &&
-                  caustics_receiver_scene->cycles_svm->objects) {
+                  caustics_receiver_scene->shader_runtime &&
+                  caustics_receiver_scene->shader_runtime->objects) {
                 const auto tpl = _impl->mapped_banks
                     ? _impl->slots[k].host_hits->read(ch->inst * 4u).z
                     : _impl->slots[k].accel->instance_user_id(ch->inst);
                 const auto cobj =
                     caustics_receiver_scene->instance_buffer->read(tpl).cycles_object_index;
                 const auto flags =
-                    caustics_receiver_scene->cycles_svm->objects->object_flag_buffer->read(cobj);
+                    caustics_receiver_scene->shader_runtime->objects->object_flag_buffer->read(cobj);
                 visible &= (flags & static_cast<unsigned>(
-                    compiler::cycles_svm::SD_OBJECT_CAUSTICS_RECEIVER)) != 0u;
+                    compiler::svm::SD_OBJECT_CAUSTICS_RECEIVER)) != 0u;
               }
               $if(visible & is_part_src) {
                 const auto meta = _impl->identity(k, ch->inst);

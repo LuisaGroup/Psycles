@@ -12,7 +12,7 @@
 #include <optional>
 #include <variant>
 
-namespace psycles::compiler::cycles_svm {
+namespace psycles::compiler::svm {
 namespace {
 
 [[nodiscard]] std::optional<bool>
@@ -378,4 +378,4 @@ make_texture_coordinate_graph_node(std::string_view type) {
   return nullptr;
 }
 
-} // namespace psycles::compiler::cycles_svm
+} // namespace psycles::compiler::svm

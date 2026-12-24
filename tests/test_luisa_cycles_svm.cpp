@@ -25,8 +25,8 @@ using namespace luisa::compute;
 using namespace psycles;
 using namespace psycles::scene;
 using namespace psycles::compiler;
-using namespace psycles::compiler::cycles_svm;
-namespace device_svm = psycles::render::cycles_svm;
+using namespace psycles::compiler::svm;
+namespace device_svm = psycles::render::shaders;
 
 class TestKernelGlobals final : public device_svm::KernelGlobals {
 public:

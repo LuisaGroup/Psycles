@@ -133,7 +133,7 @@ int main(int argc, char **argv) {
     require(compiled.ok(), "external zero-BSDF fixture did not compile");
     const auto &native = dynamic_cast<const backend::detail::LuisaCompiledScene &>(
         *compiled.scene).data();
-    require(native->cycles_svm != nullptr,
+    require(native->shader_runtime != nullptr,
             "Cycles SVM must be active without an environment opt-in");
     // A stale shell setting must not resurrect any legacy surface route.
 #if defined(_WIN32)
@@ -144,7 +144,7 @@ int main(int argc, char **argv) {
     const auto disabled = compiler.compile_scene(*imported.scene);
     require(disabled.ok(), "retired opt-out broke scene compilation");
     require(dynamic_cast<const backend::detail::LuisaCompiledScene &>(
-                *disabled.scene).data()->cycles_svm != nullptr,
+                *disabled.scene).data()->shader_runtime != nullptr,
             "retired opt-out disabled native Cycles SVM");
     // Renderer-authored scenes have no Blender indices. Reserve a sparse
     // explicit index as well: container order is not the native object ID.
@@ -172,7 +172,7 @@ int main(int argc, char **argv) {
     for (const auto &[id, instance] : authored.instances) {
       static_cast<void>(instance);
       require(instances[resource++].cycles_object_index ==
-                  assigned_data->cycles_svm->object_identities.instance_indices.at(id),
+                  assigned_data->shader_runtime->object_identities.instance_indices.at(id),
               "instance resource diverged from native KernelObject identity");
     }
     bool passed = true;
