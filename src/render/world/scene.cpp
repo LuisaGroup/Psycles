@@ -17,6 +17,7 @@
 #include "../film/light_pass.h"
 #include "../film/layout.h"
 #include "../schedule/memory/render_memory.h"
+#include <psycles/render/integrators/integrator.h>
 #include "../transport/integrator_limits.h"
 #include "../schedule/memory/vt/cache.h"
 #include "../schedule/memory/ooc/accel_cache.h"
@@ -412,7 +413,8 @@ CompiledSceneDataResult compile_scene_data(
         film_w = window.width;
         film_h = window.height;
         const auto &batch = options.batch_film;
-        const auto &it = initial_render.integrator;
+        const auto plugin = IntegratorRegistry::instance().find(
+            initial_render.integrator.integrator_config);
         const auto cap = batch.tile_limit;
         const bool forced = cap.width || cap.height;
         const bool eligible = batch.samples && window.width && window.height &&
@@ -421,7 +423,7 @@ CompiledSceneDataResult compile_scene_data(
             window.x <= initial_render.full_extent.width - window.width &&
             window.y <= initial_render.full_extent.height - window.height &&
             std::uint64_t{window.width} * window.height <= UINT32_MAX &&
-            it.integrator_config.kind == contract::IntegratorKind::cycles_path &&
+            plugin && plugin->support().tiled_film &&
             !sppm_enabled &&
             !options.path_trace && !options.texture_lod_telemetry &&
             !options.surface_closure_count_histogram;

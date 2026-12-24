@@ -15,23 +15,27 @@
 
 #include <algorithm>
 #include <memory>
+#include <type_traits>
 #include <utility>
 
 namespace psycles::luisa_backend::detail {
 namespace {
 
+struct Albedo { static constexpr std::string_view name{"debug_albedo"}; };
+struct Normal { static constexpr std::string_view name{"debug_normal"}; };
+struct Occlusion { static constexpr std::string_view name{"debug_ao"}; };
+
+template<typename Preview>
 class DebugPreviewIntegratorInstance final : public IntegratorInstance {
 private:
   contract::IntegratorConfig _config;
-  std::string_view _name;
 
 public:
-  DebugPreviewIntegratorInstance(contract::IntegratorConfig config,
-                                 std::string_view name) noexcept
-      : _config{std::move(config)}, _name{name} {}
+  explicit DebugPreviewIntegratorInstance(contract::IntegratorConfig config) noexcept
+      : _config{std::move(config)} {}
 
   [[nodiscard]] std::string_view name() const noexcept override {
-    return _name;
+    return Preview::name;
   }
 
   [[nodiscard]] const contract::IntegratorConfig &
@@ -53,6 +57,7 @@ public:
       PathCoroutineCutPolicy cut_policy,
       const SampleCompleteHandler &on_sample_complete) const noexcept override {
     using namespace luisa::compute;
+    constexpr bool is_ao = std::is_same_v<Preview, Occlusion>;
     const bool is_coro = cut_policy == PathCoroutineCutPolicy::cycles_wavefront;
     const auto &scene = config.scene;
     const auto stage_plan = make_path_kernel_scene_stage_plan(
@@ -74,11 +79,9 @@ public:
     std::shared_ptr<const SceneTraversalComponent> ao_traversal;
     std::unique_ptr<Callable<bool(luisa::compute::Ray, luisa::uint, luisa::uint)>>
         ao_query_callable;
-    if (!primitive_plan.empty() &&
-        (_config.kind == contract::IntegratorKind::debug_ao ||
-         scene->has_ambient_occlusion)) {
+    if (!primitive_plan.empty() && (is_ao || scene->has_ambient_occlusion)) {
       ao_traversal = make_scene_traversal_component(traversal_plan);
-      if (_config.kind == contract::IntegratorKind::debug_ao) {
+      if constexpr (is_ao) {
         ao_query_callable = std::make_unique<
             Callable<bool(luisa::compute::Ray, luisa::uint, luisa::uint)>>(
             [scene, ao_traversal](Var<luisa::compute::Ray> ao_ray,
@@ -123,13 +126,10 @@ public:
           Bool surface_terminated = false;
           auto shading = surface_shading->emit(surface, &surface_terminated);
           $if(!surface_terminated) {
-            switch (_config.kind) {
-            case contract::IntegratorKind::debug_albedo: {
+            if constexpr (std::is_same_v<Preview, Albedo>) {
               const auto prep = shading.populated_surface->preparation();
               sample.accumulate_radiance(prep.aov.albedo);
-              break;
-            }
-            case contract::IntegratorKind::debug_normal: {
+            } else if constexpr (std::is_same_v<Preview, Normal>) {
               const auto len2 =
                   dot(shading.shading_normal, shading.shading_normal);
               const auto safe_n =
@@ -137,9 +137,7 @@ public:
                          shading.shading_normal / sqrt(max(len2, 1.0e-16f)),
                          len2 > 1.0e-16f);
               sample.accumulate_radiance(safe_n * 0.5f + 0.5f);
-              break;
-            }
-            case contract::IntegratorKind::debug_ao: {
+            } else if constexpr (is_ao) {
               LUISA_ASSERT(config.sampler != nullptr,
                            "debug_ao requires a SamplerInstance.");
               const auto len2 =
@@ -170,21 +168,17 @@ public:
               };
               sample.accumulate_radiance(make_float3(
                   visible_sum / static_cast<float>(ao_samples)));
-              break;
-            }
-            default:
-              break;
             }
           };
         }
         $else {
-          if (_config.kind == contract::IntegratorKind::debug_ao) {
+          if constexpr (is_ao) {
             $if(event.background) {
               sample.accumulate_radiance(make_float3(1.0f));
             };
           }
         };
-      } else if (_config.kind == contract::IntegratorKind::debug_ao) {
+      } else if constexpr (is_ao) {
         $if(event.background) {
           sample.accumulate_radiance(make_float3(1.0f));
         };
@@ -203,44 +197,31 @@ public:
   }
 };
 
+template<typename Preview>
 class DebugPreviewIntegratorPlugin final : public IntegratorPlugin {
-private:
-  contract::IntegratorKind _kind;
-  std::string_view _name;
-
 public:
-  DebugPreviewIntegratorPlugin(contract::IntegratorKind kind,
-                               std::string_view name) noexcept
-      : _kind{kind}, _name{name} {}
-
   [[nodiscard]] std::string_view name() const noexcept override {
-    return _name;
+    return Preview::name;
   }
 
   [[nodiscard]] std::shared_ptr<IntegratorInstance>
   create(const contract::IntegratorConfig &config) const override {
-    auto resolved = config;
-    resolved.kind = _kind;
-    return std::make_shared<DebugPreviewIntegratorInstance>(
-        std::move(resolved), _name);
+    return std::make_shared<DebugPreviewIntegratorInstance<Preview>>(config);
   }
 };
 
 } // namespace
 
-std::shared_ptr<const IntegratorPlugin>
-make_debug_preview_integrator_plugin(contract::IntegratorKind kind) noexcept {
-  switch (kind) {
-  case contract::IntegratorKind::debug_albedo:
-    return std::make_shared<DebugPreviewIntegratorPlugin>(kind, "debug_albedo");
-  case contract::IntegratorKind::debug_normal:
-    return std::make_shared<DebugPreviewIntegratorPlugin>(kind, "debug_normal");
-  case contract::IntegratorKind::debug_ao:
-    return std::make_shared<DebugPreviewIntegratorPlugin>(kind, "debug_ao");
-  default:
-    return std::make_shared<DebugPreviewIntegratorPlugin>(
-        contract::IntegratorKind::debug_albedo, "debug_albedo");
-  }
+std::shared_ptr<const IntegratorPlugin> make_debug_albedo_integrator_plugin() noexcept {
+  return std::make_shared<DebugPreviewIntegratorPlugin<Albedo>>();
+}
+
+std::shared_ptr<const IntegratorPlugin> make_debug_normal_integrator_plugin() noexcept {
+  return std::make_shared<DebugPreviewIntegratorPlugin<Normal>>();
+}
+
+std::shared_ptr<const IntegratorPlugin> make_debug_ao_integrator_plugin() noexcept {
+  return std::make_shared<DebugPreviewIntegratorPlugin<Occlusion>>();
 }
 
 } // namespace psycles::luisa_backend::detail

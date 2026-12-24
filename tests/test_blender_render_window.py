@@ -48,7 +48,7 @@ def main() -> None:
             str(args.exe.resolve()), str(scene), str(dst), args.backend,
             str(WIDTH), str(HEIGHT), str(SPP), "0", "-", "0", "0", "0",
             "0", str(SPP), "-", "1", "0", args.scheduler,
-            "--device-index", args.device, "--integrator=cycles_path", *opts,
+            "--device-index", args.device, "--integrator=path", *opts,
         ]
         env = dict(os.environ, PSYCLES_SAMPLE_AUDIT="1", PSYCLES_OPTIONAL_LIGHT_PASSES="1")
         result = subprocess.run(cmd, env=env, cwd=out, capture_output=True)

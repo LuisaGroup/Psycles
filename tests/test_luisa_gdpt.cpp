@@ -575,14 +575,14 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  // Test 1: Registry & default plugin name
+  // Test 1: Registry and named config lookup
   const auto names = b::IntegratorRegistry::instance().registered_names();
   if (std::find(names.begin(), names.end(), "gdpt") == names.end()) {
     std::cerr << "Missing registered integrator: gdpt\n";
     return 2;
   }
-  if (b::default_integrator_plugin_name(c::IntegratorKind::gdpt) != "gdpt") {
-    std::cerr << "default_integrator_plugin_name(gdpt) mismatch\n";
+  if (!b::IntegratorRegistry::instance().find(c::IntegratorConfig{.plugin_name = "gdpt"})) {
+    std::cerr << "named GDPT lookup failed\n";
     return 2;
   }
   std::cout << "[PASS] Test 1: GDPT registered in IntegratorRegistry\n";
@@ -612,13 +612,13 @@ int main(int argc, char **argv) {
     }
 
     std::vector<float> ref_px, primal_px, l2_px, l1_px;
-    if (!render_with(device, *compiled.scene, {.kind = c::IntegratorKind::cycles_path}, W, H, ref_spp, 5u, ref_px)) {
-      std::cerr << "cycles_path failed\n";
+    if (!render_with(device, *compiled.scene, {.plugin_name = "path"}, W, H, ref_spp, 5u, ref_px)) {
+      std::cerr << "path failed\n";
       return 4;
     }
-    c::IntegratorConfig primal_cfg{.kind = c::IntegratorKind::gdpt, .gdpt_reconstruct_mode = 2u};
-    c::IntegratorConfig l2_cfg{.kind = c::IntegratorKind::gdpt, .gdpt_reconstruct_mode = 0u, .gdpt_reconstruct_iters = 120u};
-    c::IntegratorConfig l1_cfg{.kind = c::IntegratorKind::gdpt, .gdpt_reconstruct_mode = 1u, .gdpt_reconstruct_iters = 100u};
+    c::IntegratorConfig primal_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 2u};
+    c::IntegratorConfig l2_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 0u, .gdpt_reconstruct_iters = 120u};
+    c::IntegratorConfig l1_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 1u, .gdpt_reconstruct_iters = 100u};
     if (!render_with(device, *compiled.scene, primal_cfg, W, H, test_spp, 5u, primal_px)) return 5;
     if (!render_with(device, *compiled.scene, l2_cfg, W, H, test_spp, 5u, l2_px)) return 6;
     if (!render_with(device, *compiled.scene, l1_cfg, W, H, test_spp, 5u, l1_px)) return 7;
@@ -644,7 +644,7 @@ int main(int argc, char **argv) {
     const double rmse_l2_low = compute_rmse_region(l2_px, ref_px, W, H, H / 3u, H, 0u, W);
     const double rmse_l1_low = compute_rmse_region(l1_px, ref_px, W, H, H / 3u, H, 0u, W);
 
-    std::cout << "  cycles_path ref lum = " << ref_l << " (lower = " << ref_low << ")\n";
+    std::cout << "  path ref lum = " << ref_l << " (lower = " << ref_low << ")\n";
     std::cout << "  gdpt primal     lum = " << primal_l << " (rel err = " << rel_err(primal_l, ref_l) * 100.0
               << "%), RMSE = " << rmse_primal << " (lower = " << rmse_primal_low << ")\n";
     std::cout << "  gdpt L2         lum = " << l2_l << " (rel err = " << rel_err(l2_l, ref_l) * 100.0
@@ -680,8 +680,8 @@ int main(int argc, char **argv) {
 
     // Test 5: Direct Gradient (Gx, Gy) accuracy & variance reduction
     std::vector<float> gdpt_gx_px, gdpt_gy_px;
-    c::IntegratorConfig gx_cfg{.kind = c::IntegratorKind::gdpt, .gdpt_reconstruct_mode = 3u};
-    c::IntegratorConfig gy_cfg{.kind = c::IntegratorKind::gdpt, .gdpt_reconstruct_mode = 4u};
+    c::IntegratorConfig gx_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 3u};
+    c::IntegratorConfig gy_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 4u};
     if (!render_with(device, *compiled.scene, gx_cfg, W, H, test_spp, 5u, gdpt_gx_px)) return 21;
     if (!render_with(device, *compiled.scene, gy_cfg, W, H, test_spp, 5u, gdpt_gy_px)) return 22;
 
@@ -772,9 +772,9 @@ int main(int argc, char **argv) {
     }
 
     std::vector<float> ref_px, primal_px, l2_px;
-    if (!render_with(device, *compiled.scene, {.kind = c::IntegratorKind::cycles_path}, W, H, ref_spp, 6u, ref_px)) return 13;
-    c::IntegratorConfig primal_cfg{.kind = c::IntegratorKind::gdpt, .gdpt_reconstruct_mode = 2u};
-    c::IntegratorConfig l2_cfg{.kind = c::IntegratorKind::gdpt, .gdpt_reconstruct_mode = 0u, .gdpt_reconstruct_iters = 120u};
+    if (!render_with(device, *compiled.scene, {.plugin_name = "path"}, W, H, ref_spp, 6u, ref_px)) return 13;
+    c::IntegratorConfig primal_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 2u};
+    c::IntegratorConfig l2_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 0u, .gdpt_reconstruct_iters = 120u};
     if (!render_with(device, *compiled.scene, primal_cfg, W, H, test_spp, 6u, primal_px)) return 14;
     if (!render_with(device, *compiled.scene, l2_cfg, W, H, test_spp, 6u, l2_px)) return 15;
 
@@ -785,7 +785,7 @@ int main(int argc, char **argv) {
     const double rmse_primal = compute_rmse(primal_px, ref_px);
     const double rmse_l2 = compute_rmse(l2_px, ref_px);
 
-    std::cout << "  hybrid cycles_path lum = " << ref_l << " (lower = " << ref_low << ")\n";
+    std::cout << "  hybrid path lum = " << ref_l << " (lower = " << ref_low << ")\n";
     std::cout << "  hybrid gdpt L2     lum = " << l2_l << " (rel err = " << rel_err(l2_l, ref_l) * 100.0
               << "%), lower = " << l2_low << " (rel err = " << rel_err(l2_low, ref_low) * 100.0
               << "%), RMSE L2=" << rmse_l2 << " vs primal=" << rmse_primal << "\n";
@@ -805,7 +805,7 @@ int main(int argc, char **argv) {
     if (!compiled.ok()) {
       return 17;
     }
-    c::IntegratorConfig l2_cfg{.kind = c::IntegratorKind::gdpt, .gdpt_reconstruct_mode = 0u, .gdpt_reconstruct_iters = 80u};
+    c::IntegratorConfig l2_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 0u, .gdpt_reconstruct_iters = 80u};
     std::vector<float> single_px, multi_px;
     if (!render_with(device, *compiled.scene, l2_cfg, 16u, 16u, 16u, 4u, single_px, 0u)) return 18;
     if (!render_with(device, *compiled.scene, l2_cfg, 16u, 16u, 16u, 4u, multi_px, 4u)) return 19;
@@ -849,9 +849,9 @@ int main(int argc, char **argv) {
     }
 
     std::vector<float> ref_px, primal_px, l2_px;
-    if (!render_with(device, *compiled.scene, {.kind = c::IntegratorKind::cycles_path}, W, H, ref_spp, 7u, ref_px)) return 27;
-    c::IntegratorConfig primal_cfg{.kind = c::IntegratorKind::gdpt, .gdpt_reconstruct_mode = 2u};
-    c::IntegratorConfig l2_cfg{.kind = c::IntegratorKind::gdpt, .gdpt_reconstruct_mode = 0u, .gdpt_reconstruct_iters = 120u};
+    if (!render_with(device, *compiled.scene, {.plugin_name = "path"}, W, H, ref_spp, 7u, ref_px)) return 27;
+    c::IntegratorConfig primal_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 2u};
+    c::IntegratorConfig l2_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 0u, .gdpt_reconstruct_iters = 120u};
     if (!render_with(device, *compiled.scene, primal_cfg, W, H, test_spp, 7u, primal_px)) return 28;
     if (!render_with(device, *compiled.scene, l2_cfg, W, H, test_spp, 7u, l2_px)) return 29;
 
@@ -860,7 +860,7 @@ int main(int argc, char **argv) {
     const double rmse_primal_low = compute_rmse_region(primal_px, ref_px, W, H, H / 3u, H, 0u, W);
     const double rmse_l2_low = compute_rmse_region(l2_px, ref_px, W, H, H / 3u, H, 0u, W);
 
-    std::cout << "  mist-sheet cycles_path lum = " << ref_l
+    std::cout << "  mist-sheet path lum = " << ref_l
               << " | gdpt L2 lum = " << l2_l << " (rel err = " << rel_err(l2_l, ref_l) * 100.0
               << "%), lower RMSE L2=" << rmse_l2_low << " vs primal=" << rmse_primal_low
               << " (" << (rmse_l2_low / std::max(rmse_primal_low, 1.0e-12)) << "x)\n";
@@ -906,9 +906,9 @@ int main(int argc, char **argv) {
     }
 
     std::vector<float> ref_px, primal_px, l2_px;
-    if (!render_with(device, *compiled.scene, {.kind = c::IntegratorKind::cycles_path}, W, H, ref_spp, 6u, ref_px)) return 33;
-    c::IntegratorConfig primal_cfg{.kind = c::IntegratorKind::gdpt, .gdpt_reconstruct_mode = 2u};
-    c::IntegratorConfig l2_cfg{.kind = c::IntegratorKind::gdpt, .gdpt_reconstruct_mode = 0u, .gdpt_reconstruct_iters = 120u};
+    if (!render_with(device, *compiled.scene, {.plugin_name = "path"}, W, H, ref_spp, 6u, ref_px)) return 33;
+    c::IntegratorConfig primal_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 2u};
+    c::IntegratorConfig l2_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 0u, .gdpt_reconstruct_iters = 120u};
     if (!render_with(device, *compiled.scene, primal_cfg, W, H, test_spp, 6u, primal_px)) return 34;
     if (!render_with(device, *compiled.scene, l2_cfg, W, H, test_spp, 6u, l2_px)) return 35;
 
@@ -919,7 +919,7 @@ int main(int argc, char **argv) {
     const double rmse_primal_low = compute_rmse_region(primal_px, ref_px, W, H, H / 3u, H, 0u, W);
     const double rmse_l2_low = compute_rmse_region(l2_px, ref_px, W, H, H / 3u, H, 0u, W);
 
-    std::cout << "  bssrdf cycles_path lum=" << ref_l << " (sphere=" << ref_sph << ")"
+    std::cout << "  bssrdf path lum=" << ref_l << " (sphere=" << ref_sph << ")"
               << " | gdpt L2 lum=" << l2_l << " (sphere=" << l2_sph
               << ", full err=" << rel_err(l2_l, ref_l) * 100.0
               << "%, sphere err=" << rel_err(l2_sph, ref_sph) * 100.0
@@ -985,9 +985,9 @@ int main(int argc, char **argv) {
     }
 
     std::vector<float> ref_px, primal_px, l2_px;
-    if (!render_with(device, *compiled.scene, {.kind = c::IntegratorKind::cycles_path}, W, H, ref_spp, 5u, ref_px)) return 40;
-    c::IntegratorConfig primal_cfg{.kind = c::IntegratorKind::gdpt, .gdpt_reconstruct_mode = 2u};
-    c::IntegratorConfig l2_cfg{.kind = c::IntegratorKind::gdpt, .gdpt_reconstruct_mode = 0u, .gdpt_reconstruct_iters = 120u};
+    if (!render_with(device, *compiled.scene, {.plugin_name = "path"}, W, H, ref_spp, 5u, ref_px)) return 40;
+    c::IntegratorConfig primal_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 2u};
+    c::IntegratorConfig l2_cfg{.plugin_name = "gdpt", .gdpt_reconstruct_mode = 0u, .gdpt_reconstruct_iters = 120u};
     if (!render_with(device, *compiled.scene, primal_cfg, W, H, test_spp, 5u, primal_px)) return 41;
     if (!render_with(device, *compiled.scene, l2_cfg, W, H, test_spp, 5u, l2_px)) return 42;
 
@@ -996,7 +996,7 @@ int main(int argc, char **argv) {
     const double rmse_primal_low = compute_rmse_region(primal_px, ref_px, W, H, H / 3u, H, 0u, W);
     const double rmse_l2_low = compute_rmse_region(l2_px, ref_px, W, H, H / 3u, H, 0u, W);
 
-    std::cout << "  curves cycles_path lum=" << ref_l
+    std::cout << "  curves path lum=" << ref_l
               << " | gdpt L2 lum=" << l2_l << " (rel err=" << rel_err(l2_l, ref_l) * 100.0
               << "%), lower RMSE L2=" << rmse_l2_low << " vs primal=" << rmse_primal_low << "\n";
 

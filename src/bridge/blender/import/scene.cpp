@@ -1,6 +1,7 @@
 #include "scene_geometry.h"
 #include "scene_internal.h"
 
+#include <psycles/bridge/plugin_names.h>
 #include <psycles/core/parallel.h>
 
 #include <algorithm>
@@ -892,48 +893,10 @@ void read_placement_chunks(
             if (integrator_val != nullptr && !yyjson_is_null(integrator_val)) {
                 const auto raw_int = text(integrator_val);
                 const auto model = lower_ascii(raw_int);
-                auto cfg = result.integrator.integrator_config;
-                if (model == "cycles_path" || model == "path") {
-                    cfg.kind = contract::IntegratorKind::cycles_path;
-                    cfg.plugin_name.clear();
-                } else if (model == "direct_lighting" || model == "direct") {
-                    cfg.kind = contract::IntegratorKind::direct_lighting;
-                    cfg.plugin_name.clear();
-                } else if (model == "debug_albedo" || model == "albedo") {
-                    cfg.kind = contract::IntegratorKind::debug_albedo;
-                    cfg.plugin_name.clear();
-                } else if (model == "debug_normal" || model == "normal") {
-                    cfg.kind = contract::IntegratorKind::debug_normal;
-                    cfg.plugin_name.clear();
-                } else if (model == "debug_ao" || model == "ao") {
-                    cfg.kind = contract::IntegratorKind::debug_ao;
-                    cfg.plugin_name.clear();
-                } else if (model == "bdpt") {
-                    cfg.kind = contract::IntegratorKind::bdpt;
-                    cfg.plugin_name.clear();
-                } else if (model == "pssmlt") {
-                    cfg.kind = contract::IntegratorKind::pssmlt;
-                    cfg.plugin_name.clear();
-                } else if (model == "mmlt") {
-                    cfg.kind = contract::IntegratorKind::mmlt;
-                    cfg.plugin_name.clear();
-                } else if (model == "veach_mlt" || model == "veach") {
-                    cfg.kind = contract::IntegratorKind::veach_mlt;
-                    cfg.plugin_name.clear();
-                } else if (model == "gdpt" || model == "gradient_domain") {
-                    cfg.kind = contract::IntegratorKind::gdpt;
-                    cfg.plugin_name.clear();
-                } else if (model == "restir_pt" || model == "restir") {
-                    cfg.kind = contract::IntegratorKind::restir_pt;
-                    cfg.plugin_name.clear();
-                } else if (model == "nrc" || model == "neural_radiance_cache") {
-                    cfg.kind = contract::IntegratorKind::nrc;
-                    cfg.plugin_name.clear();
-                } else if (!raw_int.empty()) {
-                    cfg.kind = contract::IntegratorKind::custom;
-                    cfg.plugin_name = raw_int;
+                if (!raw_int.empty()) {
+                    result.integrator.integrator_config.plugin_name =
+                        psycles::bridge::integrator_id(raw_int, model);
                 }
-                result.integrator.integrator_config = std::move(cfg);
             }
             if (auto *ao_s = member(psycles_cfg, "ao_samples");
                 ao_s != nullptr && !yyjson_is_null(ao_s)) {

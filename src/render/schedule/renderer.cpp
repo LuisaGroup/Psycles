@@ -49,7 +49,17 @@ namespace {
 
 bool detail::valid_transport_settings(
     const LuisaSceneData &scene, const RenderSettings &settings) noexcept {
-    if (!settings.integrator.integrator_config.use_nrc) { return true; }
+    const auto &config = settings.integrator.integrator_config;
+    const auto plugin = IntegratorRegistry::instance().find(config);
+    if (!plugin) {
+        LUISA_WARNING("Unknown integrator plugin '{}'.", config.plugin_name);
+        return false;
+    }
+    if (!config.use_nrc) { return true; }
+    if (!plugin->support().surface_cache) {
+        LUISA_WARNING("Integrator '{}' has no surface cache hook.", plugin->name());
+        return false;
+    }
     const auto reason = nrc::attachment_error(
         settings, scene.volume_metadata.has_volumes() || scene.volume_metadata.stack_size != 0u,
         scene.scene_has_mnee_caustics());

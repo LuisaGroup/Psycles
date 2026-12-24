@@ -1,5 +1,7 @@
 #include "render_usd_cli.h"
 
+#include <psycles/bridge/plugin_names.h>
+
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -86,7 +88,8 @@ void print_usage(const char *argv0) {
         << "  --photon-only-lights <csv>   Exact analytic light names or USD paths, excluded from ordinary lighting\n"
         << "  --dump-material <substr> --save-light-aovs\n"
         << "  --out-exr <path> --out-png <path> --out-aces-png <path> --out-ppm <path>\n"
-        << "  --nrc-cache               Attach an online RGB radiance cache to cycles_path\n"
+        << "  --integrator <name>       Select the integrator (default path)\n"
+        << "  --nrc-cache               Attach an online RGB radiance cache to the path tracer\n"
         << "  --depth-pass                   Include camera Z in the linear EXR\n"
         << "  --save-aovs-dir <dir>\n";
 }
@@ -682,36 +685,7 @@ void print_usage(const char *argv0) {
         } else if (a == "--integrator") {
             const auto v = next_val(a);
             if (!v || v->empty()) return false;
-            auto &cfg = args.integrator_config;
-            cfg.plugin_name.clear();
-            if (*v == "cycles_path" || *v == "path") {
-                cfg.kind = IntegratorKind::cycles_path;
-            } else if (*v == "direct_lighting" || *v == "direct") {
-                cfg.kind = IntegratorKind::direct_lighting;
-            } else if (*v == "debug_albedo" || *v == "albedo") {
-                cfg.kind = IntegratorKind::debug_albedo;
-            } else if (*v == "debug_normal" || *v == "normal") {
-                cfg.kind = IntegratorKind::debug_normal;
-            } else if (*v == "debug_ao" || *v == "ao") {
-                cfg.kind = IntegratorKind::debug_ao;
-            } else if (*v == "bdpt") {
-                cfg.kind = IntegratorKind::bdpt;
-            } else if (*v == "pssmlt") {
-                cfg.kind = IntegratorKind::pssmlt;
-            } else if (*v == "mmlt") {
-                cfg.kind = IntegratorKind::mmlt;
-            } else if (*v == "veach_mlt" || *v == "veach") {
-                cfg.kind = IntegratorKind::veach_mlt;
-            } else if (*v == "gdpt" || *v == "gradient_domain") {
-                cfg.kind = IntegratorKind::gdpt;
-            } else if (*v == "restir_pt" || *v == "restir") {
-                cfg.kind = IntegratorKind::restir_pt;
-            } else if (*v == "nrc" || *v == "neural_radiance_cache") {
-                cfg.kind = IntegratorKind::nrc;
-            } else {
-                cfg.kind = IntegratorKind::custom;
-                cfg.plugin_name = std::string{*v};
-            }
+            args.integrator_config.plugin_name = psycles::bridge::integrator_id(*v);
         } else if (a == "--nrc-cache") {
             args.integrator_config.use_nrc = true;
         } else if (a == "--nrc-lr") {

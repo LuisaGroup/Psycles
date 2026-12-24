@@ -8,6 +8,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/bridge/cycles/shader_frontend.h
     include/psycles/bridge/cycles/shader_graph.h
     include/psycles/bridge/pbrt/scene_loader.h
+    include/psycles/bridge/plugin_names.h
     include/psycles/bridge/sms/scene_loader.h
     include/psycles/bridge/usd/hydra/render_delegate.h
     include/psycles/bridge/usd/import/scene_loader.h
@@ -76,6 +77,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/scene/abi.h
     include/psycles/scene/beam_diffusion.h
     include/psycles/scene/compound_lens.h
+    include/psycles/scene/integrator.h
     include/psycles/scene/measured_brdf.h
     include/psycles/scene/optical_table.h
     include/psycles/scene/pointiness.h

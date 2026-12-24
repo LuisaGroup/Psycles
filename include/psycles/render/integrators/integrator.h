@@ -99,9 +99,18 @@ public:
   }
 };
 
+// Available during scene and memory planning, before any device program
+// or per-session integrator instance is built. Plugins must opt in.
+struct IntegratorSupport {
+  bool tiled_film{false};
+  bool surface_cache{false};
+};
+
 class IntegratorPlugin {
 public:
   virtual ~IntegratorPlugin() noexcept = default;
+
+  [[nodiscard]] virtual IntegratorSupport support() const noexcept { return {}; }
 
   [[nodiscard]] virtual std::string_view name() const noexcept = 0;
   [[nodiscard]] virtual std::shared_ptr<IntegratorInstance>
@@ -131,8 +140,5 @@ public:
   [[nodiscard]] std::shared_ptr<IntegratorInstance>
   create(const contract::IntegratorConfig &config) const;
 };
-
-[[nodiscard]] std::string_view default_integrator_plugin_name(
-    contract::IntegratorKind kind) noexcept;
 
 } // namespace psycles::luisa_backend

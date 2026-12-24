@@ -92,7 +92,7 @@ public:
                   contract::effective_spectrum_config(i) == contract::effective_spectrum_config(initial) &&
                   i.nee_ris_adaptive == initial.nee_ris_adaptive &&
                   i.nee_ris_candidates == initial.nee_ris_candidates &&
-                  i.integrator_config.kind == contract::IntegratorKind::cycles_path &&
+                  i.integrator_config == initial.integrator_config &&
                   i.caustics_method == initial.caustics_method;
     if (_compatible) {
       _settings = settings;
@@ -112,7 +112,6 @@ public:
     if (!_compatible || _submitted || _cancelled.load() || samples.first || samples.offset ||
         samples.count != _spp || samples.total != _spp ||
         window.x != w.x || window.y != w.y || window.width != w.width || window.height != w.height ||
-        _settings.integrator.integrator_config.kind != contract::IntegratorKind::cycles_path ||
         _settings.integrator.caustics_method == contract::CausticsMethod::sppm) return false;
     _submitted = true;
     using Clock = std::chrono::steady_clock;

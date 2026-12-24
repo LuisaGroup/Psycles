@@ -1,5 +1,7 @@
 #include "render_blender_cli.h"
 
+#include <psycles/bridge/plugin_names.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -657,7 +659,7 @@ int Command::parse(int argc, char **argv) {
             if (arg == "--integrator") {
                 if (i + 1 >= argc) {
                     std::cerr << "error: --integrator requires a value "
-                                 "(cycles_path|direct_lighting|debug_albedo|debug_normal|debug_ao|bdpt|pssmlt|mmlt|veach_mlt|gdpt|<custom>)\n";
+                                 "(path|direct_lighting|debug_albedo|debug_normal|debug_ao|bdpt|pssmlt|mmlt|veach_mlt|gdpt|restir_pt|nrc|<custom>)\n";
                     return EXIT_FAILURE;
                 }
                 model = argv[++i];
@@ -668,37 +670,11 @@ int Command::parse(int argc, char **argv) {
                 return EXIT_FAILURE;
             }
             psycles::contract::IntegratorConfig cfg{};
-            if (model == "cycles_path" || model == "path") {
-                cfg.kind = psycles::contract::IntegratorKind::cycles_path;
-            } else if (model == "direct_lighting" || model == "direct") {
-                cfg.kind = psycles::contract::IntegratorKind::direct_lighting;
-            } else if (model == "debug_albedo" || model == "albedo") {
-                cfg.kind = psycles::contract::IntegratorKind::debug_albedo;
-            } else if (model == "debug_normal" || model == "normal") {
-                cfg.kind = psycles::contract::IntegratorKind::debug_normal;
-            } else if (model == "debug_ao" || model == "ao") {
-                cfg.kind = psycles::contract::IntegratorKind::debug_ao;
-            } else if (model == "bdpt") {
-                cfg.kind = psycles::contract::IntegratorKind::bdpt;
-            } else if (model == "pssmlt") {
-                cfg.kind = psycles::contract::IntegratorKind::pssmlt;
-            } else if (model == "mmlt") {
-                cfg.kind = psycles::contract::IntegratorKind::mmlt;
-            } else if (model == "veach_mlt" || model == "veach") {
-                cfg.kind = psycles::contract::IntegratorKind::veach_mlt;
-            } else if (model == "gdpt" || model == "gradient_domain") {
-                cfg.kind = psycles::contract::IntegratorKind::gdpt;
-            } else if (model == "restir_pt" || model == "restir") {
-                cfg.kind = psycles::contract::IntegratorKind::restir_pt;
-            } else if (model == "nrc" || model == "neural_radiance_cache") {
-                cfg.kind = psycles::contract::IntegratorKind::nrc;
-            } else if (!model.empty()) {
-                cfg.kind = psycles::contract::IntegratorKind::custom;
-                cfg.plugin_name = std::string{model};
-            } else {
+            if (model.empty()) {
                 std::cerr << "error: --integrator requires a non-empty value\n";
                 return EXIT_FAILURE;
             }
+            cfg.plugin_name = psycles::bridge::integrator_id(model);
             cfg.use_nrc = integrator_override && integrator_override->use_nrc;
             integrator_override = std::move(cfg);
             continue;

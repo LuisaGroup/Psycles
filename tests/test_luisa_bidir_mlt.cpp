@@ -337,7 +337,7 @@ bool check_veach_storage(Device &device) {
   namespace impl = b::detail;
   namespace veach = impl::veach_mlt;
   using Scheduler = b::LuisaPathScheduler;
-  c::IntegratorConfig cfg{.kind = c::IntegratorKind::veach_mlt};
+  c::IntegratorConfig cfg{.plugin_name = "veach_mlt"};
   const b::RenderMemoryRequest defaults{device, cfg, 5000u, Scheduler::wavefront_staged};
   const auto max_batch = veach::Shape::for_render(defaults);
   if (max_batch.batch.bootstrap != 131072u ||
@@ -371,10 +371,10 @@ bool check_veach_storage(Device &device) {
 }
 
 template<typename Storage>
-bool check_mlt_storage(Device &device, c::IntegratorKind kind) {
+bool check_mlt_storage(Device &device, std::string_view plugin) {
   namespace impl = b::detail;
   using Scheduler = b::LuisaPathScheduler;
-  const c::IntegratorConfig cfg{.kind = kind, .mlt_bootstrap_samples = 19u, .mlt_num_chains = 37u};
+  const c::IntegratorConfig cfg{.plugin_name = std::string{plugin}, .mlt_bootstrap_samples = 19u, .mlt_num_chains = 37u};
   const auto make_batch = [&](unsigned samples, unsigned bounces = 4u) {
     return impl::mlt::Batch::for_render(cfg, impl::execution_policy(device).is_scalar_cpu(),
                                         13u, samples, bounces);
@@ -422,7 +422,7 @@ bool check_bdpt_storage(Device &device) {
   namespace impl = b::detail;
   using namespace impl::bdpt;
   using Scheduler = b::LuisaPathScheduler;
-  const c::IntegratorConfig cfg{.kind = c::IntegratorKind::bdpt};
+  const c::IntegratorConfig cfg{.plugin_name = "bdpt"};
   const bool scalar = impl::execution_policy(device).is_scalar_cpu();
   constexpr auto lane_bytes = 2u * sizeof(luisa::uint) +
       sizeof(impl::bidir::WfTraceRayGpu) + sizeof(impl::bidir::WfTraceHitGpu);
@@ -470,12 +470,12 @@ bool check_bdpt_storage(Device &device) {
 }
 
 bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed,
-                    c::PixelWindow window, c::IntegratorKind kind, std::string_view label, unsigned bounces = 4u) {
+                    c::PixelWindow window, std::string_view plugin, std::string_view label, unsigned bounces = 4u) {
   using Scheduler = b::LuisaPathScheduler;
   constexpr unsigned width = 27u, height = 21u, spp = 3u;
   c::RenderSettings settings{.full_extent = {width, height}, .window = window, .seed = seed};
   auto &cfg = settings.integrator.integrator_config;
-  cfg.kind = kind;
+  cfg.plugin_name = plugin;
   // Deliberately use different bootstrap, chain and frame counts. Every
   // chain must replay the chosen primary samples at its own logical ID.
   cfg.mlt_bootstrap_samples = 521u;
@@ -487,7 +487,7 @@ bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed
                      {.kind = c::PassKind::sample_count, .channels = 1u}};
   std::vector<float> reference;
   std::vector<Scheduler> modes{Scheduler::wavefront, Scheduler::wavefront_staged};
-  if ((kind == c::IntegratorKind::mmlt || kind == c::IntegratorKind::pssmlt) &&
+  if ((plugin == "mmlt" || plugin == "pssmlt") &&
       !b::detail::execution_policy(device).is_scalar_cpu()) {
     modes.push_back(Scheduler::megakernel);
   }
@@ -569,7 +569,7 @@ int main(int argc, char **argv) {
   // Test 1: Registry contains all 9 integrators
   const auto names = b::IntegratorRegistry::instance().registered_names();
   for (const std::string_view expected :
-       {"cycles_path", "direct_lighting", "debug_albedo", "debug_normal", "debug_ao",
+       {"path", "direct_lighting", "debug_albedo", "debug_normal", "debug_ao",
         "bdpt", "pssmlt", "mmlt", "veach_mlt"}) {
     if (std::find(names.begin(), names.end(), expected) == names.end()) {
       std::cerr << "Missing registered integrator: " << expected << "\n";
@@ -592,15 +592,15 @@ int main(int argc, char **argv) {
   const std::string_view test = argc > 2 ? argv[2] : "";
   if (test == "subpaths" || test == "pssmlt_subpaths" ||
       test == "mmlt_subpaths" || test == "veach_mlt_subpaths") {
-    const auto kind = test == "subpaths" ? c::IntegratorKind::bdpt :
-                      test == "pssmlt_subpaths" ? c::IntegratorKind::pssmlt :
-                      test == "mmlt_subpaths" ? c::IntegratorKind::mmlt : c::IntegratorKind::veach_mlt;
+    const std::string_view plugin = test == "subpaths" ? "bdpt" :
+                      test == "pssmlt_subpaths" ? "pssmlt" :
+                      test == "mmlt_subpaths" ? "mmlt" : "veach_mlt";
     const auto label = test == "subpaths" ? "BDPT" :
                        test == "pssmlt_subpaths" ? "PSSMLT" :
                        test == "mmlt_subpaths" ? "MMLT" : "Veach MLT";
     if (!check_veach_storage(device) ||
-        !check_mlt_storage<b::detail::pssmlt::Storage>(device, c::IntegratorKind::pssmlt) ||
-        !check_mlt_storage<b::detail::mmlt::Storage>(device, c::IntegratorKind::mmlt)) {
+        !check_mlt_storage<b::detail::pssmlt::Storage>(device, "pssmlt") ||
+        !check_mlt_storage<b::detail::mmlt::Storage>(device, "mmlt")) {
       std::cerr << "MLT storage plan differs from actual allocations\n";
       return 33;
     }
@@ -613,11 +613,11 @@ int main(int argc, char **argv) {
       const auto compiled = compiler_backend.compile_scene(make_cornell_box(glass));
       if (!compiled.ok() || !check_subpaths(
               device, *compiled.scene, glass ? 113u : 42u,
-              glass ? c::PixelWindow{4u, 3u, 19u, 13u} : c::PixelWindow{0u, 0u, 27u, 21u}, kind, label)) {
+              glass ? c::PixelWindow{4u, 3u, 19u, 13u} : c::PixelWindow{0u, 0u, 27u, 21u}, plugin, label)) {
         return 32;
       }
-      if (!glass && kind == c::IntegratorKind::veach_mlt &&
-          !check_subpaths(device, *compiled.scene, 93u, {1u, 2u, 23u, 15u}, kind,
+      if (!glass && plugin == "veach_mlt" &&
+          !check_subpaths(device, *compiled.scene, 93u, {1u, 2u, 23u, 15u}, plugin,
                           "Veach direct only", 0u)) {
         return 34;
       }
@@ -638,13 +638,13 @@ int main(int argc, char **argv) {
     }
 
     std::vector<float> ref_px, bdpt_px, pss_px, mmlt_px, veach_px;
-    if (!render_with(device, *compiled.scene, {.kind = c::IntegratorKind::cycles_path}, W, H, ref_spp, 5u, ref_px)) {
-      std::cerr << "cycles_path failed\n";
+    if (!render_with(device, *compiled.scene, {.plugin_name = "path"}, W, H, ref_spp, 5u, ref_px)) {
+      std::cerr << "path failed\n";
       return 4;
     }
     const double ref_l = lum(mean_rgb(ref_px));
     const double ref_low = lum(mean_rgb_region(ref_px, W, H, H / 3u, H, 0u, W));
-    std::cout << "  cycles_path mean lum = " << ref_l << " (lower = " << ref_low << ")\n";
+    std::cout << "  path mean lum = " << ref_l << " (lower = " << ref_low << ")\n";
 
     auto check = [&](const char *label, const c::IntegratorConfig &cfg, std::vector<float> &out, double tol) -> bool {
       if (!render_with(device, *compiled.scene, cfg, W, H, test_spp, 5u, out)) {
@@ -667,10 +667,10 @@ int main(int argc, char **argv) {
 
     const double tol = is_cpu ? 0.20 : 0.12;
     bool all_ok = true;
-    all_ok &= check("bdpt", {.kind = c::IntegratorKind::bdpt}, bdpt_px, tol);
-    all_ok &= check("pssmlt", {.kind = c::IntegratorKind::pssmlt, .mlt_bootstrap_samples = boot_n}, pss_px, tol);
-    all_ok &= check("mmlt", {.kind = c::IntegratorKind::mmlt, .mlt_bootstrap_samples = boot_n}, mmlt_px, tol);
-    all_ok &= check("veach_mlt", {.kind = c::IntegratorKind::veach_mlt, .mlt_bootstrap_samples = boot_n}, veach_px, tol);
+    all_ok &= check("bdpt", {.plugin_name = "bdpt"}, bdpt_px, tol);
+    all_ok &= check("pssmlt", {.plugin_name = "pssmlt", .mlt_bootstrap_samples = boot_n}, pss_px, tol);
+    all_ok &= check("mmlt", {.plugin_name = "mmlt", .mlt_bootstrap_samples = boot_n}, mmlt_px, tol);
+    all_ok &= check("veach_mlt", {.plugin_name = "veach_mlt", .mlt_bootstrap_samples = boot_n}, veach_px, tol);
     if (!all_ok) return 5;
     std::cout << "[PASS] Test 2: Cornell box unbiasedness\n";
   }
@@ -695,20 +695,20 @@ int main(int argc, char **argv) {
     }
 
     std::vector<float> ref_px, bdpt_px, pss_px, mmlt_px, veach_px;
-    if (!render_with(device, *compiled.scene, {.kind = c::IntegratorKind::cycles_path}, cW, cH, c_ref_spp, 6u, ref_px)) return 10;
-    if (!render_with(device, *compiled.scene, {.kind = c::IntegratorKind::bdpt}, cW, cH, c_test_spp, 6u, bdpt_px)) return 11;
-    if (!render_with(device, *compiled.scene, {.kind = c::IntegratorKind::pssmlt, .mlt_bootstrap_samples = c_boot}, cW, cH, c_test_spp, 6u, pss_px)) return 12;
-    if (!render_with(device, *compiled.scene, {.kind = c::IntegratorKind::mmlt, .mlt_bootstrap_samples = c_boot}, cW, cH, c_test_spp, 6u, mmlt_px)) return 13;
-    if (!render_with(device, *compiled.scene, {.kind = c::IntegratorKind::veach_mlt, .mlt_bootstrap_samples = c_boot, .veach_manifold_prob = 0.25f}, cW, cH, c_test_spp, 6u, veach_px)) return 14;
+    if (!render_with(device, *compiled.scene, {.plugin_name = "path"}, cW, cH, c_ref_spp, 6u, ref_px)) return 10;
+    if (!render_with(device, *compiled.scene, {.plugin_name = "bdpt"}, cW, cH, c_test_spp, 6u, bdpt_px)) return 11;
+    if (!render_with(device, *compiled.scene, {.plugin_name = "pssmlt", .mlt_bootstrap_samples = c_boot}, cW, cH, c_test_spp, 6u, pss_px)) return 12;
+    if (!render_with(device, *compiled.scene, {.plugin_name = "mmlt", .mlt_bootstrap_samples = c_boot}, cW, cH, c_test_spp, 6u, mmlt_px)) return 13;
+    if (!render_with(device, *compiled.scene, {.plugin_name = "veach_mlt", .mlt_bootstrap_samples = c_boot, .veach_manifold_prob = 0.25f}, cW, cH, c_test_spp, 6u, veach_px)) return 14;
 
     const double ref_l = lum(mean_rgb(ref_px));
     const double ref_low = lum(mean_rgb_region(ref_px, cW, cH, cH / 3u, cH, 0u, cW));
-    std::cout << "  caustic cycles_path = " << ref_l
+    std::cout << "  caustic path = " << ref_l
               << " bdpt = " << lum(mean_rgb(bdpt_px))
               << " pssmlt = " << lum(mean_rgb(pss_px))
               << " mmlt = " << lum(mean_rgb(mmlt_px))
               << " veach_mlt = " << lum(mean_rgb(veach_px)) << "\n";
-    std::cout << "  caustic lower cycles_path = " << ref_low
+    std::cout << "  caustic lower path = " << ref_low
               << " bdpt = " << lum(mean_rgb_region(bdpt_px, cW, cH, cH / 3u, cH, 0u, cW))
               << " pssmlt = " << lum(mean_rgb_region(pss_px, cW, cH, cH / 3u, cH, 0u, cW))
               << " mmlt = " << lum(mean_rgb_region(mmlt_px, cW, cH, cH / 3u, cH, 0u, cW))
@@ -716,7 +716,7 @@ int main(int argc, char **argv) {
 
     if (do_dump) {
       const std::string dir{dump_dir};
-      write_ppm(dir + "/cmp_cycles_path.ppm", ref_px, cW, cH);
+      write_ppm(dir + "/cmp_path.ppm", ref_px, cW, cH);
       write_ppm(dir + "/cmp_bdpt.ppm", bdpt_px, cW, cH);
       write_ppm(dir + "/cmp_pssmlt.ppm", pss_px, cW, cH);
       write_ppm(dir + "/cmp_mmlt.ppm", mmlt_px, cW, cH);

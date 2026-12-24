@@ -14,10 +14,6 @@ namespace psycles::luisa_backend::detail::nrc {
   const auto &path = settings.integrator;
   const auto &config = path.integrator_config;
   if (!config.use_nrc) { return {}; }
-  if (config.plugin_name.empty() ? config.kind != contract::IntegratorKind::cycles_path
-                                 : config.plugin_name != "cycles_path") {
-    return "NRC attachment requires the cycles_path integrator.";
-  }
   if ((config.nrc_mode & 0xffu) > 2u) { return "Unknown NRC surface cache mode."; }
   if (!config.caches_path()) { return {}; }
   const auto spectrum = contract::effective_spectrum_config(path);

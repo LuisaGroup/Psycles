@@ -324,18 +324,25 @@ public:
                                                    std::string_view backend) {
   auto &reg = b::IntegratorRegistry::instance();
   for (const std::string_view expected :
-       {"cycles_path", "direct_lighting", "debug_albedo", "debug_normal",
+       {"path", "direct_lighting", "debug_albedo", "debug_normal",
         "debug_ao"}) {
     if (!reg.find(expected)) {
       std::cerr << "Missing built-in IntegratorPlugin '" << expected << "'\n";
       return false;
     }
   }
+  const auto standard = reg.find(c::IntegratorConfig{});
+  if (!standard || standard->name() != "path" || !standard->support().tiled_film ||
+      !standard->support().surface_cache || reg.find("cycles_path")) {
+    std::cerr << "Default path plugin identity or capabilities are ambiguous\n";
+    return false;
+  }
   reg.register_plugin(std::make_shared<CustomConstantIntegratorPlugin>());
   const c::IntegratorConfig custom_cfg{
-      .kind = c::IntegratorKind::custom,
       .plugin_name = "test_custom_constant"};
-  if (!reg.find("test_custom_constant") || !reg.find(custom_cfg)) {
+  const auto custom = reg.find(custom_cfg);
+  if (!custom || custom != reg.find("test_custom_constant") ||
+      custom->support().tiled_film || custom->support().surface_cache) {
     std::cerr << "Custom IntegratorPlugin lookup failed\n";
     return false;
   }
@@ -371,12 +378,12 @@ public:
     c::IntegratorConfig cfg;
   };
   const std::vector<Case> cases{
-      {"cycles_path", {.kind = c::IntegratorKind::cycles_path}},
-      {"direct_lighting", {.kind = c::IntegratorKind::direct_lighting}},
-      {"debug_albedo", {.kind = c::IntegratorKind::debug_albedo}},
-      {"debug_normal", {.kind = c::IntegratorKind::debug_normal}},
+      {"path", {.plugin_name = "path"}},
+      {"direct_lighting", {.plugin_name = "direct_lighting"}},
+      {"debug_albedo", {.plugin_name = "debug_albedo"}},
+      {"debug_normal", {.plugin_name = "debug_normal"}},
       {"debug_ao",
-       {.kind = c::IntegratorKind::debug_ao,
+       {.plugin_name = "debug_ao",
         .ao_samples = 8u,
         .ao_distance = 1.0f}},
   };
@@ -469,8 +476,8 @@ public:
     }
   }
 
-  // 4) direct_lighting vs cycles_path: lit floor is positive in both; shadowed left floor
-  //    gets near-zero direct light and strictly more indirect light in cycles_path.
+  // 4) direct_lighting vs path: lit floor is positive in both; shadowed left floor
+  //    gets near-zero direct light and strictly more indirect light in path.
   {
     const auto &path_img = mk_images[0];
     const auto &direct_img = mk_images[1];
@@ -484,7 +491,7 @@ public:
     const float sh_path_sum = sh_path[0] + sh_path[1] + sh_path[2];
     if (lit_direct_sum <= 0.05f || lit_path_sum < lit_direct_sum ||
         sh_direct_sum > 1.0e-4f || sh_path_sum <= 0.01f) {
-      std::cerr << "direct_lighting vs cycles_path energy check failed on "
+      std::cerr << "direct_lighting vs path energy check failed on "
                 << backend << ": lit_direct=" << lit_direct_sum
                 << " lit_path=" << lit_path_sum
                 << " sh_direct=" << sh_direct_sum

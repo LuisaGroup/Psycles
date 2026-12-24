@@ -312,7 +312,8 @@ int blender_render::Command::run() {
                    "[surface-closure-count-histogram.json|-]\n"
                    "  --backend <name>          Alternative to the positional backend.\n"
                 << "  --combined-only           Omit default auxiliary passes\n"
-              << "  --nrc-cache               Attach an online RGB radiance cache to cycles_path\n"
+              << "  --integrator <name>       Select the integrator (default path)\n"
+              << "  --nrc-cache               Attach an online RGB radiance cache to the path tracer\n"
               << "  --depth-pass              Include camera Z in the linear EXR\n"
                 << "  --crop x,y,w,h            Render a window of the full frame (top left origin)\n"
                 << "  --vram-trace              Record device memory beside the output (.vram.csv)\n"
@@ -1109,41 +1110,7 @@ int blender_render::Command::run() {
             return "none";
         }
     }();
-    const auto integrator_name = [&]() -> std::string {
-        switch (imported.integrator.integrator_config.kind) {
-        case psycles::contract::IntegratorKind::direct_lighting:
-            return "direct_lighting";
-        case psycles::contract::IntegratorKind::debug_albedo:
-            return "debug_albedo";
-        case psycles::contract::IntegratorKind::debug_normal:
-            return "debug_normal";
-        case psycles::contract::IntegratorKind::debug_ao:
-            return "debug_ao";
-        case psycles::contract::IntegratorKind::bdpt:
-            return "bdpt";
-        case psycles::contract::IntegratorKind::pssmlt:
-            return "pssmlt";
-        case psycles::contract::IntegratorKind::mmlt:
-            return "mmlt";
-        case psycles::contract::IntegratorKind::veach_mlt:
-            return "veach_mlt";
-        case psycles::contract::IntegratorKind::gdpt:
-            return "gdpt";
-        case psycles::contract::IntegratorKind::restir_pt:
-            return "restir_pt";
-        case psycles::contract::IntegratorKind::nrc:
-            return "nrc";
-        case psycles::contract::IntegratorKind::custom:
-            return imported.integrator.integrator_config.plugin_name.empty()
-                       ? "custom"
-                       : imported.integrator.integrator_config.plugin_name;
-        case psycles::contract::IntegratorKind::cycles_path:
-        default:
-            return imported.integrator.integrator_config.plugin_name.empty()
-                       ? "cycles_path"
-                       : imported.integrator.integrator_config.plugin_name;
-        }
-    }();
+    const auto &integrator_name = imported.integrator.integrator_config.plugin_name;
     emit_phase("render_begin",
                "width=" + std::to_string(width) +
                    " height=" + std::to_string(height) +

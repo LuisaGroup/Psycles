@@ -313,12 +313,12 @@ int main(int argc, char **argv) {
     if (!compiled.ok()) return 3;
 
     std::vector<float> ref_px, sp_px, st_px;
-    if (!render_with(device, *compiled.scene, {.kind = c::IntegratorKind::cycles_path}, W, H, ref_spp, 6u, ref_px)) return 4;
+    if (!render_with(device, *compiled.scene, {.plugin_name = "path"}, W, H, ref_spp, 6u, ref_px)) return 4;
     if (!render_with(device, *compiled.scene,
-                     {.kind = c::IntegratorKind::restir_pt, .restir_spatial_rounds = 2u, .restir_temporal_reuse = false},
+                     {.plugin_name = "restir_pt", .restir_spatial_rounds = 2u, .restir_temporal_reuse = false},
                      W, H, test_spp, 6u, sp_px)) return 5;
     if (!render_with(device, *compiled.scene,
-                     {.kind = c::IntegratorKind::restir_pt, .restir_spatial_rounds = 2u, .restir_temporal_reuse = true},
+                     {.plugin_name = "restir_pt", .restir_spatial_rounds = 2u, .restir_temporal_reuse = true},
                      W, H, test_spp, 6u, st_px)) return 6;
 
     const double ref_l = mean_lum(ref_px);
@@ -346,9 +346,9 @@ int main(int argc, char **argv) {
     if (!compiled.ok()) return 9;
 
     std::vector<float> ref_px, restir_px;
-    if (!render_with(device, *compiled.scene, {.kind = c::IntegratorKind::cycles_path}, W, H, ref_spp, 6u, ref_px)) return 10;
+    if (!render_with(device, *compiled.scene, {.plugin_name = "path"}, W, H, ref_spp, 6u, ref_px)) return 10;
     if (!render_with(device, *compiled.scene,
-                     {.kind = c::IntegratorKind::restir_pt, .restir_spatial_rounds = 2u, .restir_temporal_reuse = true},
+                     {.plugin_name = "restir_pt", .restir_spatial_rounds = 2u, .restir_temporal_reuse = true},
                      W, H, test_spp, 6u, restir_px)) return 11;
 
     const double ref_l = mean_lum(ref_px);

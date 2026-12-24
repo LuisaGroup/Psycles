@@ -70,7 +70,7 @@ Psycles timings below were freshly measured on commit `2efc6c84` (Windows 11, AM
 | --- | --- |
 | Host CPU / GPU | AMD Ryzen 9 9950X3D (16C/32T) / AMD Radeon RX 9070 XT (`gfx1201`, `HIP_VISIBLE_DEVICES=1`) |
 | Toolchains | ROCm 10.1.0 / HIP + HIPRT 3.0, Vulkan 1.4 (`vk-xir`), D3D12 SM 6.6+ (`dx`), LLVM 24 + Embree 4.4.1 + oneTBB 2023.1.0 |
-| Schedulers & Profile | GPU: `wavefront-staged`; CPU: `megakernel`; `srgb` + `tabulated_sobol` + `cycles_path` + `enable_fast_math=true` |
+| Schedulers & Profile | GPU: `wavefront-staged`; CPU: `megakernel`; `srgb` + `tabulated_sobol` + `path` + `enable_fast_math=true` |
 
 ### GPU Results — 256 spp (`wavefront-staged`, Warm `r1` `integration_s`) vs Cycles 5.3.0 HIPRT
 
@@ -104,7 +104,7 @@ On `bmw27` with 64-spp progressive chunking (`4×64 spp`, verifying fix `c6fb758
 | `bmw27` (960×540) | `--spectrum=hero_8` | 1.277 s | 0.160 s | `[3, 55, 220]` |
 | `bmw27` (960×540) | `--spectrum=one` | 1.049 s | 0.140 s | `[3, 48, 192]` |
 | `bmw27` (960×540) | `--sampler=tabulated_sobol` / `sobol_burley` / `pmj02bn` / `independent` | 1.058 s / 1.074 s / 1.046 s / 1.059 s | 0.092–0.102 s | `[3, 49, 196]` |
-| `bmw27` (960×540) | `--integrator=cycles_path` / `direct_lighting` | 1.044 s / 0.336 s | 0.106 s / 0.077 s | `[3, 49, 196]` / `[4, 29, 116]` |
+| `bmw27` (960×540) | `--integrator=path` / `direct_lighting` | 1.044 s / 0.336 s | 0.106 s / 0.077 s | `[3, 49, 196]` / `[4, 29, 116]` |
 | `bmw27` (960×540) | `--integrator=debug_ao` / `debug_albedo` / `debug_normal` | 0.184 s / 0.178 s / 0.184 s | 0.050–0.054 s | `[3, 26, 104]` |
 | `bundle_v4_noclamp` (320×180) | `--caustics=mnee` (`srgb` / `xyz3` / `hero_4`) | 0.309 s / 0.330 s / 0.327 s | 0.125–0.182 s | `[4, 54, 216]` / `[4, 58, 232]` / `[4, 56, 224]` |
 | `bundle_v4_noclamp` (320×180) | `--caustics=sms --sms-unbiased` (`srgb` / `xyz3` / `hero_4`) | 6.955 s / 7.359 s / 7.141 s | 0.121–0.184 s | `[4, 54, 216]` / `[4, 58, 232]` / `[4, 56, 224]` |

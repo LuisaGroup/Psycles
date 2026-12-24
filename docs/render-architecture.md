@@ -125,7 +125,9 @@ also checks private headers, public ownership and application include paths.
    Built-in factories live in `registry.cpp` under `render/integrators`,
    `render/samplers` and `render/spectra`. External host code calls the corresponding
    registry’s `register_plugin` before creating a session. For an integrator,
-   set `IntegratorKind::custom` and `plugin_name` to its unique factory name.
+   set `IntegratorConfig::plugin_name` to its unique factory name. The default
+   is `path`. Return tile and cache support from the plugin before planning.
+   The host resolves names once for recording. Device code has no name switch.
    See `tests/test_luisa_integrator_plugins.cpp` for both execution modes.
 3. Add an isolated backend fixture with `psycles_add_luisa_backend_test`.
    Include a scalar reference and a staged case where supported. Run
@@ -269,7 +271,7 @@ A delta hit continues. Local film indices and full-raster RNG keys are distinct.
 ### Attaching NRC to the ordinary path
 
 Set `IntegratorConfig::use_nrc` or pass `--nrc-cache` to the Blender scene or
-USD CLI with `cycles_path`. Keep `--integrator nrc` as the standalone comparison.
+USD CLI with `path`. Keep `--integrator nrc` as the standalone comparison.
 The attachment is off by default. In `path_only` mode the normal executor
 runs without a cache. With training enabled, `path_cache.cpp` binds an
 optional `SurfaceCache` to the standard scalar or staged path recorder and

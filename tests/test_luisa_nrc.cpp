@@ -296,7 +296,7 @@ using Output = psycles::io::MemoryOutputSink;
 using Scheduler = b::LuisaPathScheduler;
 enum class TestMode {
   path_only, delayed, online, visualization,
-  cycles, attached_delayed, attached_online,
+  path, attached_delayed, attached_online,
 };
 
 constexpr c::PixelWindow full{0u, 0u, 31u, 23u};
@@ -336,13 +336,13 @@ bool draw(Device &device, const c::CompiledScene &scene, Scheduler scheduler,
                              .pixel_filter = c::PixelFilter::box,
                              .filter_width = 1.0f};
   auto &integrator = settings.integrator;
-  integrator.integrator_config.kind = c::IntegratorKind::nrc;
+  integrator.integrator_config.plugin_name = "nrc";
   auto &config = integrator.integrator_config;
   config.nrc_mode = 0x102u; // Profile uncached transport without training.
-  if (mode == TestMode::cycles || mode == TestMode::attached_delayed ||
+  if (mode == TestMode::path || mode == TestMode::attached_delayed ||
       mode == TestMode::attached_online) {
-    config.kind = c::IntegratorKind::cycles_path;
-    config.use_nrc = mode != TestMode::cycles;
+    config.plugin_name = "path";
+    config.use_nrc = mode != TestMode::path;
     config.nrc_mode = 0x201u; // Force portable inference on the first non-delta surface.
     config.nrc_hash_table_log2 = 10u;
     config.nrc_train_batch_size = 128u;
@@ -473,6 +473,12 @@ int check_attachment(Device &device) {
   if (!compiled.ok()) { return 1; }
   c::RenderSettings invalid{.full_extent = {full.width, full.height}};
   invalid.integrator.integrator_config.use_nrc = true;
+  invalid.integrator.integrator_config.plugin_name = "direct_lighting";
+  if (compiler.create_session(*compiled.scene, invalid)) {
+    std::cerr << "An integrator without cache hooks accepted a surface cache\n";
+    return 2;
+  }
+  invalid.integrator.integrator_config.plugin_name = "path";
   invalid.integrator.spectrum.kind = c::SpectrumKind::hero_4;
   if (compiler.create_session(*compiled.scene, invalid)) {
     std::cerr << "An RGB cache was accepted for a spectral transport request\n";
@@ -482,13 +488,13 @@ int check_attachment(Device &device) {
     const auto seed = scheduler == Scheduler::megakernel ? 42u : 113u;
     for (const auto window : {full, crops[0]}) {
       Output reference, delayed, trained;
-      if (!draw(device, *compiled.scene, scheduler, seed, window, reference, TestMode::cycles) ||
+      if (!draw(device, *compiled.scene, scheduler, seed, window, reference, TestMode::path) ||
           !draw(device, *compiled.scene, scheduler, seed, window, delayed, TestMode::attached_delayed) ||
-          !compare(reference, delayed, window, "normal vs delayed Cycles transport")) {
+          !compare(reference, delayed, window, "normal vs delayed path transport")) {
         return 3;
       }
       if (!draw(device, *compiled.scene, scheduler, seed, window, trained, TestMode::attached_online) ||
-          !compare(reference, trained, window, "online Cycles auxiliary passes", true)) {
+          !compare(reference, trained, window, "online path auxiliary passes", true)) {
         return 4;
       }
       const auto &a = reference.find(c::PassKind::combined)->pixels;
@@ -604,7 +610,7 @@ int benchmark(Device &device, unsigned slots, bool path_only) {
                                    .filter_width = 1.0f};
         auto &integrator = settings.integrator;
         integrator.integrator_config = {
-            .kind = c::IntegratorKind::nrc,
+            .plugin_name = "nrc",
             .nrc_train_batch_size = 2048u,
             .nrc_train_steps_per_pass = 2u,
             .nrc_warmup_steps = 12u,
@@ -696,7 +702,7 @@ int main(int argc, char **argv) {
   // Test 1: Registry includes nrc
   const auto names = b::IntegratorRegistry::instance().registered_names();
   if (std::find(names.begin(), names.end(), "nrc") == names.end() ||
-      b::default_integrator_plugin_name(c::IntegratorKind::nrc) != "nrc") {
+      !b::IntegratorRegistry::instance().find(c::IntegratorConfig{.plugin_name = "nrc"})) {
     std::cerr << "Missing registered integrator: nrc\n";
     return 2;
   }
@@ -719,10 +725,10 @@ int main(int argc, char **argv) {
     if (!compiled.ok()) return 3;
 
     std::vector<float> ref_px, nrc_px, cache_vis_px, pt_low_px;
-    if (!render_with(device, *compiled.scene, {.kind = c::IntegratorKind::cycles_path}, W, H, ref_spp, 6u, ref_px)) return 4;
+    if (!render_with(device, *compiled.scene, {.plugin_name = "path"}, W, H, ref_spp, 6u, ref_px)) return 4;
 
     c::IntegratorConfig nrc_cfg{
-        .kind = c::IntegratorKind::nrc,
+        .plugin_name = "nrc",
         .nrc_train_batch_size = is_cpu ? 512u : 2048u,
         .nrc_train_steps_per_pass = is_cpu ? 2u : 4u,
         .nrc_warmup_steps = is_cpu ? 6u : 20u,
@@ -733,7 +739,7 @@ int main(int argc, char **argv) {
     vis_cfg.nrc_mode = 1u; // Direct primary-hit cache visualization
     if (!render_with(device, *compiled.scene, vis_cfg, W, H, nrc_spp, 6u, cache_vis_px)) return 6;
 
-    if (!render_with(device, *compiled.scene, {.kind = c::IntegratorKind::cycles_path}, W, H, nrc_spp, 6u, pt_low_px)) return 7;
+    if (!render_with(device, *compiled.scene, {.plugin_name = "path"}, W, H, nrc_spp, 6u, pt_low_px)) return 7;
 
     const double ref_l = mean_lum(ref_px);
     const double nrc_l = mean_lum(nrc_px);
@@ -767,10 +773,10 @@ int main(int argc, char **argv) {
     if (!compiled.ok()) return 10;
 
     std::vector<float> ref_px, nrc_px;
-    if (!render_with(device, *compiled.scene, {.kind = c::IntegratorKind::cycles_path}, W, H, ref_spp, 6u, ref_px)) return 11;
+    if (!render_with(device, *compiled.scene, {.plugin_name = "path"}, W, H, ref_spp, 6u, ref_px)) return 11;
 
     c::IntegratorConfig nrc_cfg{
-        .kind = c::IntegratorKind::nrc,
+        .plugin_name = "nrc",
         .nrc_train_batch_size = is_cpu ? 512u : 2048u,
         .nrc_train_steps_per_pass = is_cpu ? 2u : 4u,
         .nrc_warmup_steps = is_cpu ? 6u : 20u,
@@ -800,7 +806,7 @@ int main(int argc, char **argv) {
                                .pixel_filter = c::PixelFilter::box,
                                .filter_width = 1.0f};
     settings.integrator.integrator_config = c::IntegratorConfig{
-        .kind = c::IntegratorKind::nrc,
+        .plugin_name = "nrc",
         .nrc_train_batch_size = is_cpu ? 512u : 2048u,
         .nrc_train_steps_per_pass = 2u,
         .nrc_warmup_steps = is_cpu ? 4u : 12u,
@@ -857,7 +863,7 @@ int main(int argc, char **argv) {
                                .pixel_filter = c::PixelFilter::box,
                                .filter_width = 1.0f};
     settings.integrator.integrator_config = {
-        .kind = c::IntegratorKind::nrc,
+        .plugin_name = "nrc",
         .nrc_train_batch_size = 128u,
         .nrc_train_steps_per_pass = 2u,
         .nrc_warmup_steps = 4u,

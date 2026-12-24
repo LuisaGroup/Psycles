@@ -203,7 +203,7 @@ std::vector<Observation> check_window(Device &device, Stream &stream, Producer &
 void check_storage(Device &device) {
   namespace c = psycles::contract;
   c::IntegratorConfig cfg{};
-  cfg.kind = c::IntegratorKind::nrc;
+  cfg.plugin_name = "nrc";
   cfg.nrc_hash_table_log2 = 10u;
   cfg.nrc_train_batch_size = 127u;
   cfg.nrc_mode = 0x200u; // Portable layout regardless of native support.
@@ -224,11 +224,10 @@ void check_storage(Device &device) {
   require(cold.current == 0u && cold.retained > 0u && cold.peak() == cold.retained,
           "cold pass plan", 0u);
   require(estimate(0u).peak() == 0u, "empty request", 0u);
-  cfg.plugin_name = "cycles_path";
+  cfg.plugin_name = "path";
   require(estimate(100u).peak() == 0u, "explicit plugin override", 0u);
   require(transport::uses_wavefront_frames({device, cfg, 0u, Scheduler::wavefront_staged}),
           "default staged frames lost", 0u);
-  cfg.kind = c::IntegratorKind::custom;
   cfg.plugin_name = "nrc";
   require(estimate(100u).peak() == cold.peak(), "named plugin planning", 0u);
   cfg.nrc_mode = 0x302u;
