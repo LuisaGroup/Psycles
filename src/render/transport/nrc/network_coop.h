@@ -1,6 +1,6 @@
 #pragma once
 
-#include "nrc_network.h"
+#include "network.h"
 
 #include <luisa/backends/ext/vk_extension_ext.h>
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "nrc_buffers.h"
+#include "buffers.h"
 
 namespace psycles::luisa_backend::detail::nrc {
 

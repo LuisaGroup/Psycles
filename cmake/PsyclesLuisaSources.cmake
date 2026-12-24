@@ -203,7 +203,7 @@ set(PSYCLES_ENGINE_TRANSPORT_SOURCES
     src/render/transport/bidir_wavefront.cpp)
 
 set(PSYCLES_ENGINE_PASS_SOURCES
-    src/luisa/passes/nrc/nrc_budget.cpp)
+    src/render/transport/nrc/budget.cpp)
 
 set(PSYCLES_ENGINE_EXECUTION_SOURCES
     src/luisa/execution/path_program.cpp

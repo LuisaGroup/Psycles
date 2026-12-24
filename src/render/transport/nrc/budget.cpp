@@ -1,5 +1,5 @@
-#include "nrc_budget.h"
-#include "nrc_buffers.h"
+#include "budget.h"
+#include "buffers.h"
 
 #include <psycles/contract/render.h>
 #include <psycles/luisa/device_execution.h>

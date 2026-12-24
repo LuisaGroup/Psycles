@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Record a synthetic transport prefix, then run the production inference and
 // film kernels against immutable parameters. No scene or optimizer is involved.
-#include "../src/luisa/passes/nrc/nrc_pass.h"
+#include "../src/render/transport/nrc/pass.h"
 #include "../src/luisa/execution/render_memory.h"
 #include <psycles/luisa/device_execution.h>
-#include "../src/luisa/passes/nrc/nrc_prefix.h"
+#include "../src/render/transport/nrc/prefix.h"
 #include "../src/luisa/path_kernel_coro_transitions.h"
 
 #include "../src/luisa/scheduler/subpath_program.h"

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "nrc_network_coop.h"
+#include "network_coop.h"
 #include <psycles/core/render_memory.h>
 
 namespace psycles::luisa_backend::detail::nrc {

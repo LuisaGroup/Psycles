@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "../src/luisa/passes/nrc/nrc_transport.h"
+#include "../src/render/transport/nrc/transport.h"
 #include "../include/psycles/core/render_memory.h"
 
 #include <array>

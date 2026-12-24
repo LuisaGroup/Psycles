@@ -1,6 +1,6 @@
-#include "../passes/nrc/nrc_pass.h"
-#include "../passes/nrc/nrc_budget.h"
-#include "../passes/nrc/nrc_prefix.h"
+#include "../../render/transport/nrc/pass.h"
+#include "../../render/transport/nrc/budget.h"
+#include "../../render/transport/nrc/prefix.h"
 #include "../scheduler/subpath_program.h"
 #include "../path_kernel_coro_transitions.h"
 

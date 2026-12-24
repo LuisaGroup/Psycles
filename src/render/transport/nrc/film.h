@@ -1,7 +1,7 @@
 #pragma once
 
-#include "nrc_types.h"
-#include "nrc_transport.h"
+#include "types.h"
+#include "transport.h"
 
 namespace psycles::luisa_backend::detail::nrc {
 
