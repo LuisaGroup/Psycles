@@ -766,6 +766,10 @@ CompiledSceneDataResult compile_scene_data(
     }
     if (state.stream) {
         *state.stream << synchronize();
+        // The last geometry consumers (including the light tables) are done.
+        // Incremental light updates own their emissive meshes. Drop the remaining
+        // position and index copies before allocating the texture atlas.
+        state.uploads.clear();
         if (vt && vt->storage_pending()) {
             auto &plan = data->vram_plan;
             frame.adaptive_frames = data->ooc_wavefront_capacity;
