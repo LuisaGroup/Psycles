@@ -17,7 +17,7 @@
 #include "../render/schedule/memory/ooc/accel_cache.h"
 #include "../render/schedule/memory/geometry_replay.h"
 #include "../render/schedule/memory/ooc/instance_partition_cache.h"
-#include "virtual_texture_cache.h"
+#include "../render/schedule/memory/vt/cache.h"
 #include "../render/schedule/memory/vt/cache_profile.h"
 #include "../render/schedule/memory/vt/cache_profile.h"
 

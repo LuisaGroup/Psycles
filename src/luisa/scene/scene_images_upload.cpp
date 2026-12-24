@@ -2,8 +2,8 @@
 
 #include "../path_tracer_image_decode.h"
 #include "../../render/schedule/memory/ooc/accel_cache.h"
-#include "../virtual_texture_cache.h"
-#include "../virtual_texture_cache_mipmap.h"
+#include "../../render/schedule/memory/vt/cache.h"
+#include "../../render/schedule/memory/vt/cache_mipmap.h"
 
 #include <psycles/compiler/cycles_nishita.h>
 #include <psycles/core/parallel.h>

@@ -1,4 +1,4 @@
-#include "virtual_texture_cache_gpu_bc.h"
+#include "cache_gpu_bc.h"
 
 #include <psycles/luisa/cost_model.h>
 

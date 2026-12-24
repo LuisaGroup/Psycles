@@ -1,7 +1,7 @@
 #include "path_kernel_builder.h"
 #include "../render/lights/light_links.h"
 #include "path_kernel_environment_light.h"
-#include "virtual_texture_cache.h"
+#include "../render/schedule/memory/vt/cache.h"
 
 #include <utility>
 

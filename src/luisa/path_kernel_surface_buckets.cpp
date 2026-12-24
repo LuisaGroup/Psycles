@@ -4,7 +4,7 @@
 #include "path_kernel_surface_queue.h"
 #include "path_kernel_transitions.h"
 #include "path_tracer_cycles_svm_kernel_globals.h"
-#include "virtual_texture_cache.h"
+#include "../render/schedule/memory/vt/cache.h"
 
 #include <psycles/compiler/cycles_svm_ir.h>
 #include <psycles/luisa/cycles_closure.h>

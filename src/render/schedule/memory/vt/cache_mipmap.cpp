@@ -1,7 +1,7 @@
-#include "virtual_texture_cache_mipmap.h"
+#include "cache_mipmap.h"
 
-#include "virtual_texture_cache.h"
-#include "../render/schedule/memory/vt/cache_detail.h"
+#include "cache.h"
+#include "cache_detail.h"
 
 #include <psycles/core/parallel.h>
 

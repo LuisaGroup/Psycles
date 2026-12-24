@@ -1,6 +1,6 @@
 #include "path_tracer_internal.h"
 #include "psycles_kernel_bench_support.h"
-#include "virtual_texture_cache.h"
+#include "../src/render/schedule/memory/vt/cache.h"
 #include "../src/render/schedule/memory/vt/preflight.h"
 
 #include <psycles/compiler/core_nodes.h>

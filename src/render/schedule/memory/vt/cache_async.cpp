@@ -1,7 +1,7 @@
-#include "virtual_texture_cache.h"
-#include "../render/schedule/memory/vt/cache_detail.h"
+#include "cache.h"
+#include "cache_detail.h"
 
-#include "virtual_texture_cache_bc.h"
+#include "cache_bc.h"
 
 #include <psycles/core/parallel.h>
 

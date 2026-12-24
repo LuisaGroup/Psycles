@@ -324,22 +324,22 @@ set(PSYCLES_ENGINE_SOURCES
     src/render/schedule/memory/vt/ptex_layout.cpp
     src/render/schedule/memory/vt/prepare.cpp
     src/render/schedule/memory/vt/commit.cpp
-    src/luisa/virtual_texture_cache.cpp
-    src/luisa/virtual_texture_cache_async.cpp
+    src/render/schedule/memory/vt/cache.cpp
+    src/render/schedule/memory/vt/cache_async.cpp
     src/render/schedule/memory/ooc/accel_archive.cpp
     src/render/schedule/memory/ooc/accel_cache.cpp
     src/render/schedule/memory/ooc/instance_trace.cpp
     src/render/schedule/memory/ooc/instance_partition_cache.cpp
-    src/luisa/virtual_texture_cache_staging.cpp
-    src/luisa/virtual_texture_cache_bc.cpp
-    src/luisa/virtual_texture_cache_gpu_bc.cpp
-    src/luisa/virtual_texture_cache_gpu_bc6h.cpp
-    src/luisa/virtual_texture_cache_gpu_bc7.cpp
-    src/luisa/virtual_texture_cache_formats.cpp
-    src/luisa/virtual_texture_cache_decode.cpp
-    src/luisa/virtual_texture_cache_device.cpp
-    src/luisa/virtual_texture_cache_mipmap.cpp
-    src/luisa/virtual_texture_cache_prepack.cpp
-    src/luisa/virtual_texture_cache_service.cpp
+    src/render/schedule/memory/vt/cache_staging.cpp
+    src/render/schedule/memory/vt/cache_bc.cpp
+    src/render/schedule/memory/vt/cache_gpu_bc.cpp
+    src/render/schedule/memory/vt/cache_gpu_bc6h.cpp
+    src/render/schedule/memory/vt/cache_gpu_bc7.cpp
+    src/render/schedule/memory/vt/cache_formats.cpp
+    src/render/schedule/memory/vt/cache_decode.cpp
+    src/render/schedule/memory/vt/cache_device.cpp
+    src/render/schedule/memory/vt/cache_mipmap.cpp
+    src/render/schedule/memory/vt/cache_prepack.cpp
+    src/render/schedule/memory/vt/cache_service.cpp
     src/render/schedule/memory/vt/preflight.cpp
     src/render/volumes/volume_guiding_filter.cpp)

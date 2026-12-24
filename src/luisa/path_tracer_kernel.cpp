@@ -16,7 +16,7 @@
 #include "path_tracer_volume_majorant_scene.h"
 #include "../render/schedule/memory/ooc/accel_cache.h"
 #include "../render/schedule/memory/geometry_replay.h"
-#include "virtual_texture_cache.h"
+#include "../render/schedule/memory/vt/cache.h"
 #include "../render/schedule/memory/vt/preflight.h"
 #include <luisa/runtime/rhi/device_memory_info.h>
 

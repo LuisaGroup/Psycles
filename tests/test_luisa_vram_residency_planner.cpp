@@ -12,7 +12,7 @@
 #include "../src/render/schedule/memory/geometry_residency_plan.h"
 #include "../src/render/film/optional_light_passes.h"
 #include "../src/render/film/film_sampling.h"
-#include "virtual_texture_cache_mipmap.h"
+#include "../src/render/schedule/memory/vt/cache_mipmap.h"
 #include "detail/tiled_frame_session.h"
 #include "../src/render/schedule/memory/vram_residency_planner.h"
 #include "../src/render/schedule/memory/vt/residency.h"

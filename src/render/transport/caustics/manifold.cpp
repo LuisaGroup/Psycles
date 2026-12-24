@@ -5,7 +5,7 @@
 #include "../../../luisa/path_kernel_builder.h"
 #include "../../film/film_accumulator.h"
 #include "../../../luisa/path_tracer_cycles_svm_light.h"
-#include "../../../luisa/virtual_texture_cache.h"
+#include "../../schedule/memory/vt/cache.h"
 
 namespace psycles::luisa_backend::detail {
 

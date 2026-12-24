@@ -1,6 +1,6 @@
-#include "virtual_texture_cache_bc.h"
-#include "virtual_texture_cache_formats.h"
-#include "virtual_texture_cache_gpu_bc.h"
+#include "../src/render/schedule/memory/vt/cache_bc.h"
+#include "../src/render/schedule/memory/vt/cache_formats.h"
+#include "../src/render/schedule/memory/vt/cache_gpu_bc.h"
 #include "psycles_kernel_bench_support.h"
 
 #include <psycles/core/parallel.h>

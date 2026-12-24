@@ -1,6 +1,6 @@
 #include <psycles/luisa/cost_model.h>
 #include <psycles/luisa/device_execution.h>
-#include "../../../../luisa/virtual_texture_cache.h"
+#include "cache.h"
 #include "../cache_queue_trace.h"
 #include "cache_detail.h"
 #include "residency.h"
@@ -11,7 +11,7 @@
 #include "../../../../luisa/path_tracer_image_decode.h"
 #include "../../../shaders/context/shader_identity.h"
 #include "../../../../luisa/path_tracer_internal.h"
-#include "../../../../luisa/virtual_texture_cache_bc.h"
+#include "cache_bc.h"
 
 #include <psycles/core/parallel.h>
 #include <luisa/runtime/rhi/device_memory_info.h>

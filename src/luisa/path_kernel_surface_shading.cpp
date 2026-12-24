@@ -3,7 +3,7 @@
 #include "path_kernel_surface_emission.h"
 #include "../render/shaders/closures/surface_shader.h"
 #include "../render/schedule/memory/ooc/accel_cache.h"
-#include "virtual_texture_cache.h"
+#include "../render/schedule/memory/vt/cache.h"
 
 #include <psycles/luisa/cycles_sampler.h>
 #include <psycles/luisa/cycles_transform.h>

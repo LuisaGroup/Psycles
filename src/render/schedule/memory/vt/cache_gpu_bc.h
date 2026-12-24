@@ -1,6 +1,6 @@
 #pragma once
 
-#include "virtual_texture_cache_formats.h"
+#include "cache_formats.h"
 
 #include <cstdint>
 #include <mutex>

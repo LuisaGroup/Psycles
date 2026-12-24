@@ -14,7 +14,7 @@
 #include "path_kernel_transitions.h"
 #include "../render/schedule/memory/ooc/accel_cache.h"
 #include "../render/schedule/memory/ooc/instance_partition_cache.h"
-#include "virtual_texture_cache.h"
+#include "../render/schedule/memory/vt/cache.h"
 #include "warp_append_task_queue.h"
 
 #include <psycles/core/parallel.h>

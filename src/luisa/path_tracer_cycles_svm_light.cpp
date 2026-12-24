@@ -3,7 +3,7 @@
 #include "detail/svm_compilation_policy.h"
 #include "path_tracer_cycles_svm_background.h"
 #include "path_tracer_cycles_svm_shader_data.h"
-#include "virtual_texture_cache.h"
+#include "../render/schedule/memory/vt/cache.h"
 
 #include "../render/shaders/context/evaluation.h"
 #include "path_tracer_cycles_svm_kernel_globals.h"

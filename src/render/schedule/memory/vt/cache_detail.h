@@ -1,13 +1,13 @@
 #pragma once
 
-#include "../../../../luisa/virtual_texture_cache.h"
+#include "cache.h"
 #include "clear_dispatch.h"
 
-#include "../../../../luisa/virtual_texture_cache_bc.h"
-#include "../../../../luisa/virtual_texture_cache_formats.h"
-#include "../../../../luisa/virtual_texture_cache_gpu_bc.h"
-#include "../../../../luisa/virtual_texture_cache_mipmap.h"
-#include "../../../../luisa/virtual_texture_cache_prepack.h"
+#include "cache_bc.h"
+#include "cache_formats.h"
+#include "cache_gpu_bc.h"
+#include "cache_mipmap.h"
+#include "cache_prepack.h"
 #include "source_blocks.h"
 #include "native_pages.h"
 #include "demand.h"

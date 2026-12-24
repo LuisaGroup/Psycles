@@ -4,7 +4,7 @@
 #include "path_kernel_direct_light_task.h"
 #include "path_kernel_direct_light_trace.h"
 #include "../render/film/film_accumulator.h"
-#include "virtual_texture_cache.h"
+#include "../render/schedule/memory/vt/cache.h"
 #include "path_kernel_transitions.h"
 #include "path_kernel_volume_shadow.h"
 

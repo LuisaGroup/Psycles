@@ -10,7 +10,7 @@
 
 #include "psycles_kernel_bench_support.h"
 #include "../src/render/schedule/memory/vt/clear_dispatch.h"
-#include "virtual_texture_cache.h"
+#include "../src/render/schedule/memory/vt/cache.h"
 
 #include <luisa/coro/coro_frame_storage.h>
 #include <luisa/dsl/sugar.h>
@@ -75,7 +75,7 @@ void finish_case(BenchCaseResult &r, const BenchOptions &opt, bool &all_ok,
 }
 
 // Exact production vt_upload_byte4 / vt_upload_float4 kernel body
-// (src/luisa/virtual_texture_cache.cpp) over 256x256 tiles in one slab.
+// (src/render/schedule/memory/vt/cache.cpp) over 256x256 tiles in one slab.
 BenchCaseResult bench_upload(Device &device, Stream &stream,
                              const BenchOptions &opt, bool is_float4,
                              bool &all_ok) noexcept {

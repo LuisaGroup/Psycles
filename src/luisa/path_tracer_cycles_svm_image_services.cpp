@@ -7,7 +7,7 @@
 #include "../render/shaders/nodes/image_sampling.h"
 #include "../render/schedule/memory/vt/udim_lookup.h"
 #include "../render/shaders/context/evaluation.h"
-#include "virtual_texture_cache.h"
+#include "../render/schedule/memory/vt/cache.h"
 
 #include <psycles/luisa/cycles_noise.h>
 #include <psycles/luisa/cycles_ray_differential.h>

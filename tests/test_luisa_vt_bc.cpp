@@ -1,11 +1,11 @@
 #include "../src/render/shaders/context/scene_image.h"
 #include "cycles_texture_sampling.h"
 #include "path_tracer_image_decode.h"
-#include "virtual_texture_cache.h"
-#include "virtual_texture_cache_bc.h"
-#include "virtual_texture_cache_formats.h"
-#include "virtual_texture_cache_gpu_bc.h"
-#include "virtual_texture_cache_prepack.h"
+#include "../src/render/schedule/memory/vt/cache.h"
+#include "../src/render/schedule/memory/vt/cache_bc.h"
+#include "../src/render/schedule/memory/vt/cache_formats.h"
+#include "../src/render/schedule/memory/vt/cache_gpu_bc.h"
+#include "../src/render/schedule/memory/vt/cache_prepack.h"
 
 namespace psycles::vt_bc_test {
 void test_tex_compress_ext_direct(

@@ -1,7 +1,7 @@
-#include "virtual_texture_cache_prepack.h"
+#include "cache_prepack.h"
 
-#include "virtual_texture_cache_formats.h"
-#include "virtual_texture_cache_gpu_bc.h"
+#include "cache_formats.h"
+#include "cache_gpu_bc.h"
 
 #include <psycles/core/parallel.h>
 #include <psycles/io/image_path.h>

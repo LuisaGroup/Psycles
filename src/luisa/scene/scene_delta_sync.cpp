@@ -9,7 +9,7 @@
 #include "../path_tracer_light_sampling_scene.h"
 #include "path_tracer_scene_upload.h"
 #include "../path_tracer_volume_majorant_scene.h"
-#include "../virtual_texture_cache.h"
+#include "../../render/schedule/memory/vt/cache.h"
 
 #include <psycles/compiler/cycles_transform.h>
 

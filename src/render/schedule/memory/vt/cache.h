@@ -6,7 +6,7 @@
 #include <psycles/io/image.h>
 #include <psycles/luisa/path_tracer.h>
 
-#include "../render/shaders/context/scene_image.h"
+#include "../../../shaders/context/scene_image.h"
 
 #include <array>
 #include <cstddef>

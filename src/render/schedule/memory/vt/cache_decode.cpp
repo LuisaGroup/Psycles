@@ -1,10 +1,10 @@
-#include "virtual_texture_cache.h"
-#include "../render/schedule/memory/vt/cache_detail.h"
+#include "cache.h"
+#include "cache_detail.h"
 
-#include "cycles_texture_sampling.h"
-#include "path_tracer_image_decode.h"
-#include "path_tracer_internal.h"
-#include "virtual_texture_cache_mipmap.h"
+#include "../../../../luisa/cycles_texture_sampling.h"
+#include "../../../../luisa/path_tracer_image_decode.h"
+#include "../../../../luisa/path_tracer_internal.h"
+#include "cache_mipmap.h"
 #include <luisa/core/logging.h>
 
 #include <psycles/core/parallel.h>

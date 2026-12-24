@@ -5,7 +5,7 @@
 #include "path_kernel_scene_traversal.h"
 #include "path_kernel_shadow_storage.h"
 #include "path_tracer_cycles_svm_shadow.h"
-#include "virtual_texture_cache.h"
+#include "../render/schedule/memory/vt/cache.h"
 
 #include <psycles/luisa/surface_ray.h>
 

@@ -4,7 +4,7 @@
 #include "../../schedule/memory/ooc/accel_cache.h"
 #include "../../schedule/memory/ooc/instance_partition_cache.h"
 #include "../../film/film_accumulator.h"
-#include "../../../luisa/virtual_texture_cache.h"
+#include "../../schedule/memory/vt/cache.h"
 
 #include <psycles/luisa/cycles_noise.h>
 #include <psycles/luisa/cycles_path_state.h>

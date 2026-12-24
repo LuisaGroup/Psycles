@@ -3,7 +3,7 @@
 #include "../src/render/schedule/memory/ooc/accel_cache.h"
 #include "../src/luisa/path_tracer_internal.h"
 #include "../src/luisa/path_tracer_volume_majorant_scene.h"
-#include "../src/luisa/virtual_texture_cache.h"
+#include "../src/render/schedule/memory/vt/cache.h"
 
 #include <algorithm>
 #include <array>

@@ -2,7 +2,7 @@
 #include "cycles_texture_sampling.h"
 #include "path_tracer_image_decode.h"
 #include "path_tracer_internal.h"
-#include "virtual_texture_cache.h"
+#include "../src/render/schedule/memory/vt/cache.h"
 
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/contract/scene.h>

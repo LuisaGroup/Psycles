@@ -1,17 +1,17 @@
 #include <psycles/luisa/cost_model.h>
 #include <psycles/luisa/device_execution.h>
-#include "virtual_texture_cache.h"
-#include "../render/schedule/memory/cache_queue_trace.h"
-#include "../render/schedule/memory/vt/cache_detail.h"
-#include "../render/schedule/memory/vt/residency.h"
-#include "../render/schedule/memory/ooc/accel_cache.h"
-#include "../render/schedule/memory/vt/preparation.h"
+#include "cache.h"
+#include "../cache_queue_trace.h"
+#include "cache_detail.h"
+#include "residency.h"
+#include "../ooc/accel_cache.h"
+#include "preparation.h"
 
-#include "cycles_texture_sampling.h"
-#include "path_tracer_image_decode.h"
-#include "../render/shaders/context/shader_identity.h"
-#include "path_tracer_internal.h"
-#include "virtual_texture_cache_bc.h"
+#include "../../../../luisa/cycles_texture_sampling.h"
+#include "../../../../luisa/path_tracer_image_decode.h"
+#include "../../../shaders/context/shader_identity.h"
+#include "../../../../luisa/path_tracer_internal.h"
+#include "cache_bc.h"
 
 #include <psycles/core/parallel.h>
 #include <luisa/runtime/rhi/device_memory_info.h>

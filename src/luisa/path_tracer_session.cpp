@@ -7,7 +7,7 @@
 #include "detail/curve_ribbon_audit.h"
 #include "scheduler/scheduler_tiling.h"
 #include "../render/lights/nee_ris_tile_table.h"
-#include "virtual_texture_cache.h"
+#include "../render/schedule/memory/vt/cache.h"
 #include "../render/schedule/memory/ooc/accel_cache.h"
 #include "../render/schedule/memory/geometry_replay.h"
 #include "../render/schedule/memory/ooc/instance_partition_cache.h"

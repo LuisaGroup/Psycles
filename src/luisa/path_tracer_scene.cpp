@@ -15,7 +15,7 @@
 #include "path_tracer_cycles_svm_scene.h"
 #include "path_tracer_internal.h"
 #include "../render/schedule/memory/render_memory.h"
-#include "virtual_texture_cache.h"
+#include "../render/schedule/memory/vt/cache.h"
 #include "../render/schedule/memory/ooc/accel_cache.h"
 #include <psycles/luisa/cycles_color_nodes.h>
 

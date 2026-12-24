@@ -7,7 +7,7 @@
 #include "../render/schedule/memory/ooc/instance_partition_cache.h"
 #include "path_kernel_builder.h"
 #include "path_kernel_surface_buckets.h"
-#include "virtual_texture_cache.h"
+#include "../render/schedule/memory/vt/cache.h"
 #include "warp_append_task_queue.h"
 
 #include <luisa/core/logging.h>

@@ -7,7 +7,7 @@
 #include "path_tracer_cycles_svm_shader_data.h"
 #include "path_tracer_tangent_space.h"
 #include "../render/schedule/memory/ooc/accel_cache.h"
-#include "virtual_texture_cache.h"
+#include "../render/schedule/memory/vt/cache.h"
 
 #include <psycles/compiler/cycles_camera.h>
 #include <psycles/compiler/cycles_transform.h>

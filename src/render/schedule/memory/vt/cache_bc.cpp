@@ -1,6 +1,6 @@
-#include "virtual_texture_cache_bc.h"
+#include "cache_bc.h"
 
-#include "virtual_texture_cache_prepack.h"
+#include "cache_prepack.h"
 
 #include <algorithm>
 #include <array>
