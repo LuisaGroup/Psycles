@@ -2,7 +2,7 @@
 
 #include "../schedule/session_internal.h"
 
-#include <psycles/luisa/area_light_sampling.h>
+#include <psycles/render/lights/area_light_sampling.h>
 
 namespace psycles::luisa_backend::detail {
 

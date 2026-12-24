@@ -1,6 +1,6 @@
-#include <psycles/luisa/volume_light_interval.h>
+#include <psycles/render/volumes/volume_light_interval.h>
 
-#include <psycles/luisa/analytic_light_sampling.h>
+#include <psycles/render/lights/analytic_light_sampling.h>
 
 #include <limits>
 

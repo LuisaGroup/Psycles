@@ -1,4 +1,4 @@
-#include <psycles/luisa/homogeneous_volume_segment.h>
+#include <psycles/render/volumes/homogeneous_volume_segment.h>
 
 #include <algorithm>
 #include <utility>

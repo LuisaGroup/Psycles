@@ -1,4 +1,4 @@
-#include <psycles/luisa/spectrum.h>
+#include <psycles/render/spectra/spectrum.h>
 
 #include <algorithm>
 #include <utility>

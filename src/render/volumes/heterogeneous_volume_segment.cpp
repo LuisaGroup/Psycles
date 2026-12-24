@@ -1,6 +1,6 @@
-#include <psycles/luisa/cycles_spectrum.h>
-#include <psycles/luisa/heterogeneous_volume_segment.h>
-#include <psycles/luisa/heterogeneous_volume_transmittance.h>
+#include <psycles/render/spectra/spectral_tables.h>
+#include <psycles/render/volumes/heterogeneous_volume_segment.h>
+#include <psycles/render/volumes/heterogeneous_volume_transmittance.h>
 
 #include <algorithm>
 #include <limits>

@@ -1,5 +1,5 @@
 #include "light_tree_importance.h"
-#include <psycles/luisa/analytic_light_sampling.h>
+#include <psycles/render/lights/analytic_light_sampling.h>
 
 #include <cmath>
 #include <cstdint>

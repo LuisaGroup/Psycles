@@ -11,11 +11,11 @@
 #include <set>
 #include <string_view>
 
-#include <psycles/luisa/background_sampling.h>
-#include <psycles/luisa/cost_model.h>
-#include <psycles/luisa/cycles_fast_math.h>
-#include <psycles/luisa/cycles_nishita.h>
-#include <psycles/luisa/device_features.h>
+#include <psycles/render/lights/background_sampling.h>
+#include <psycles/platform/cost_model.h>
+#include <psycles/render/math/fast_math.h>
+#include <psycles/render/shaders/nodes/nishita.h>
+#include <psycles/platform/device_features.h>
 #include <psycles/sampling/background_distribution.h>
 
 namespace psycles::luisa_backend::detail {

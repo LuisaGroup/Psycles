@@ -1,8 +1,8 @@
 #include "camera.h"
-#include <psycles/luisa/cycles_sampler.h>
+#include <psycles/render/samplers/sample_dimensions.h>
 
-#include <psycles/luisa/camera_sampling.h>
-#include <psycles/luisa/pixel_filter.h>
+#include <psycles/render/sensors/camera_sampling.h>
+#include <psycles/render/film/pixel_filter.h>
 
 namespace psycles::luisa_backend::detail {
 

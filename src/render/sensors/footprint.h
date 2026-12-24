@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "../world/types.h"
-#include <psycles/contract/scene.h>
+#include <psycles/scene/scene.h>
 #include "../math/math_constants.h"
 
 namespace psycles::luisa_backend::detail {

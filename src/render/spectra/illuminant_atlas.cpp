@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include <psycles/luisa/illuminant_atlas.h>
+#include <psycles/render/spectra/illuminant_atlas.h>
 #include <algorithm>
 #include <stdexcept>
 

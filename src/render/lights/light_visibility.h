@@ -2,7 +2,7 @@
 
 #include "../shaders/context/shader_identity.h"
 
-#include <psycles/luisa/cycles_path_state.h>
+#include <psycles/render/transport/path_state.h>
 
 namespace psycles::luisa_backend::detail {
 

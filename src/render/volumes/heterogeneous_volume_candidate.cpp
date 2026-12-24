@@ -1,4 +1,4 @@
-#include <psycles/luisa/heterogeneous_volume_candidate.h>
+#include <psycles/render/volumes/heterogeneous_volume_candidate.h>
 
 #include <luisa/dsl/sugar.h>
 

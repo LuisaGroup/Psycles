@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/contract/scene.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/scene/scene.h>
 
 #include <algorithm>
 #include <array>

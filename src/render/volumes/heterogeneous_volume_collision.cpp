@@ -1,4 +1,4 @@
-#include <psycles/luisa/heterogeneous_volume_collision.h>
+#include <psycles/render/volumes/heterogeneous_volume_collision.h>
 
 namespace psycles::luisa_backend {
 namespace {

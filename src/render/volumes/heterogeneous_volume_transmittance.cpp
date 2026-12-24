@@ -1,5 +1,5 @@
-#include <psycles/luisa/cycles_noise.h>
-#include <psycles/luisa/heterogeneous_volume_transmittance.h>
+#include <psycles/render/shaders/nodes/noise.h>
+#include <psycles/render/volumes/heterogeneous_volume_transmittance.h>
 
 #include <type_traits>
 

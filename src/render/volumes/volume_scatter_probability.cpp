@@ -1,4 +1,4 @@
-#include <psycles/luisa/volume_scatter_probability.h>
+#include <psycles/render/volumes/volume_scatter_probability.h>
 
 #include <luisa/dsl/sugar.h>
 

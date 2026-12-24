@@ -1,4 +1,4 @@
-#include <psycles/luisa/spectrum.h>
+#include <psycles/render/spectra/spectrum.h>
 
 #include "../surfaces/thin_film_fresnel.h"
 

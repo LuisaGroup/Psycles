@@ -6,7 +6,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-#include <psycles/luisa/native_vector_math.h>
+#include <psycles/render/math/native_vector_math.h>
 
 namespace psycles::luisa_backend::detail {
 

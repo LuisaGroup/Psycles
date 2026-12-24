@@ -1,8 +1,8 @@
 #pragma once
 
 #include <luisa/dsl/sugar.h>
-#include <psycles/contract/render.h>
-#include <psycles/luisa/volume_guiding.h>
+#include <psycles/scene/render.h>
+#include <psycles/render/volumes/volume_guiding.h>
 
 #include <algorithm>
 #include <cstddef>

@@ -1,6 +1,6 @@
-#include <psycles/luisa/triangle_light_sampling.h>
+#include <psycles/render/lights/triangle_light_sampling.h>
 
-#include <psycles/luisa/spherical_geometry.h>
+#include <psycles/render/math/spherical_geometry.h>
 
 namespace psycles::luisa_backend {
 

@@ -3,7 +3,7 @@
 #include "../world/types.h"
 #include "../math/normalize.h"
 
-#include <psycles/contract/scene.h>
+#include <psycles/scene/scene.h>
 #include <luisa/dsl/rtx/ray.h>
 #include <luisa/dsl/syntax.h>
 

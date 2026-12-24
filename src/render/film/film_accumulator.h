@@ -6,8 +6,8 @@
 #include "../transport/direct/task.h"
 #include "film.h"
 
-#include <psycles/luisa/cycles_path_state.h>
-#include <psycles/luisa/volume_guiding.h>
+#include <psycles/render/transport/path_state.h>
+#include <psycles/render/volumes/volume_guiding.h>
 
 #include <luisa/dsl/coro_func.h>
 #include <luisa/dsl/sugar.h>

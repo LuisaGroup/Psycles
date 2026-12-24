@@ -1,9 +1,9 @@
-#include <psycles/luisa/volume_phase_set.h>
+#include <psycles/render/volumes/volume_phase_set.h>
 
 #include <algorithm>
 
-#include <psycles/luisa/cycles_volume_phase.h>
-#include <psycles/luisa/cycles_svm.h>
+#include <psycles/render/volumes/volume_phase.h>
+#include <psycles/render/shaders/context/shader.h>
 
 #include "../shaders/context/evaluation.h"
 

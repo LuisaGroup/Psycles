@@ -1,4 +1,4 @@
-#include <psycles/luisa/sampler.h>
+#include <psycles/render/samplers/sampler.h>
 
 #include <utility>
 

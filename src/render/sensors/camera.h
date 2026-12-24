@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../lenses/projection.h"
-#include <psycles/luisa/sampler.h>
+#include <psycles/render/samplers/sampler.h>
 
 #include <optional>
 

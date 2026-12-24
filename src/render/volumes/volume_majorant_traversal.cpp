@@ -1,4 +1,4 @@
-#include <psycles/luisa/volume_majorant_traversal.h>
+#include <psycles/render/volumes/volume_majorant_traversal.h>
 
 #include <limits>
 #include <utility>

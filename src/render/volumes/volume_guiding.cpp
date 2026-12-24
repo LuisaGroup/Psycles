@@ -1,4 +1,4 @@
-#include <psycles/luisa/volume_guiding.h>
+#include <psycles/render/volumes/volume_guiding.h>
 
 #include <luisa/dsl/builtin.h>
 

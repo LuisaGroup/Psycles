@@ -1,6 +1,6 @@
-#include <psycles/luisa/volume_shadow_interval.h>
+#include <psycles/render/volumes/volume_shadow_interval.h>
 
-#include <psycles/luisa/surface_ray.h>
+#include <psycles/render/surfaces/surface_ray.h>
 
 #include <utility>
 

@@ -1,7 +1,7 @@
 #pragma once
 
-#include <psycles/contract/render.h>
-#include <psycles/contract/scene.h>
+#include <psycles/scene/render.h>
+#include <psycles/scene/scene.h>
 #include <luisa/dsl/struct.h>
 #include <luisa/dsl/sugar.h>
 

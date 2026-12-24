@@ -1,8 +1,8 @@
 #pragma once
 
 #include "../world/types.h"
-#include <psycles/contract/scene.h>
-#include <psycles/luisa/analytic_light_sampling.h>
+#include <psycles/scene/scene.h>
+#include <psycles/render/lights/analytic_light_sampling.h>
 
 namespace psycles::luisa_backend::detail::cylinder_light {
 using namespace luisa::compute;

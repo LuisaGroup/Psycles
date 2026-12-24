@@ -1,4 +1,4 @@
-#include <psycles/luisa/volume_direct_sampling.h>
+#include <psycles/render/volumes/volume_direct_sampling.h>
 
 namespace psycles::luisa_backend {
 

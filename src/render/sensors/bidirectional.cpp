@@ -3,7 +3,7 @@
 #include "../math/bidir_normalize.h"
 #include "../world/types.h"
 
-#include <psycles/luisa/cycles_transform.h>
+#include <psycles/render/math/transform.h>
 #include <luisa/core/mathematics.h>
 #include <algorithm>
 #include <cmath>

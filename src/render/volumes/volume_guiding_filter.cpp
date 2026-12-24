@@ -1,7 +1,7 @@
 #include "volume_guiding_filter.h"
 
-#include <psycles/luisa/cost_model.h>
-#include <psycles/luisa/volume_guiding.h>
+#include <psycles/platform/cost_model.h>
+#include <psycles/render/volumes/volume_guiding.h>
 
 #include <array>
 #include <cstdlib>

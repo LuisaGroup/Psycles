@@ -1,4 +1,4 @@
-#include <psycles/luisa/area_light_sampling.h>
+#include <psycles/render/lights/area_light_sampling.h>
 
 #include <limits>
 

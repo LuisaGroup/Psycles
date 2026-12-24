@@ -1,4 +1,4 @@
-#include <psycles/luisa/volume_majorant_overlap.h>
+#include <psycles/render/volumes/volume_majorant_overlap.h>
 
 #include <limits>
 #include <utility>

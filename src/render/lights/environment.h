@@ -2,7 +2,7 @@
 
 #include "../shaders/context/background.h"
 
-#include <psycles/luisa/spectrum.h>
+#include <psycles/render/spectra/spectrum.h>
 
 namespace psycles::luisa_backend::detail {
 

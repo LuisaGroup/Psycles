@@ -1,4 +1,4 @@
-#include <psycles/luisa/volume_majorant_hierarchy.h>
+#include <psycles/render/volumes/volume_majorant_hierarchy.h>
 
 #include <algorithm>
 #include <array>

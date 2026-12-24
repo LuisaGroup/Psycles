@@ -1,5 +1,5 @@
-#include <psycles/luisa/spectrum.h>
-#include <psycles/luisa/illuminant_atlas.h>
+#include <psycles/render/spectra/spectrum.h>
+#include <psycles/render/spectra/illuminant_atlas.h>
 #include <algorithm>
 #include <cstdlib>
 #include <cstdio>

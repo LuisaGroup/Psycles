@@ -5,7 +5,7 @@
 #include <luisa/dsl/rtx/ray.h>
 #include <luisa/dsl/syntax.h>
 #include <optional>
-#include <psycles/luisa/cycles_transform.h>
+#include <psycles/render/math/transform.h>
 #include <psycles/sampling/compound_lens.h>
 #include <psycles/sampling/compound_lens_table.h>
 
