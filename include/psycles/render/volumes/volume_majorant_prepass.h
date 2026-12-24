@@ -16,15 +16,15 @@ inline constexpr float
     volume_majorant_voxel_padding = 0.2f;
 
 struct VolumeMajorantGrid {
-    Float3 minimum;
-    Float3 maximum;
+    luisa::compute::Float3 minimum;
+    luisa::compute::Float3 maximum;
     luisa::compute::Float4x4 object_to_world;
-    UInt resolution;
+    luisa::compute::UInt resolution;
 };
 
 struct VolumeMajorantCellExtrema {
-    Float minimum;
-    Float maximum;
+    luisa::compute::Float minimum;
+    luisa::compute::Float maximum;
 };
 
 }// namespace psycles::luisa_backend
