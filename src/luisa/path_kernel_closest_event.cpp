@@ -5,7 +5,7 @@
 #include "../render/shaders/context/shader_identity.h"
 #include "path_kernel_curve_primitive.h"
 #include "path_kernel_triangle_primitive.h"
-#include "scene/path_tracer_scene_upload.h"
+#include "../render/world/upload.h"
 
 #include <psycles/luisa/analytic_light_intersection.h>
 #include <psycles/luisa/surface_ray.h>

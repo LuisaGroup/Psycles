@@ -229,7 +229,7 @@ make_payload(const NishitaImageBinding &binding) {
 }
 
 // Matches the production LUT precompute kernel in
-// src/luisa/scene/scene_images_upload.cpp. Each 8x8 thread evaluates one
+// src/render/world/images_upload.cpp. Each 8x8 thread evaluates one
 // unique Nishita sky texel and writes both mirrored halves of the 512x128 LUT.
 [[nodiscard]] auto make_bench_nishita_precompute() {
   namespace nishita = psycles::luisa_backend::cycles_nishita;
@@ -314,7 +314,7 @@ template <typename Texture>
       .background_strength = 1.0f};
 
   // Compile the exact production sky_lut_texel + sun_pixels DSL lowering
-  // (src/luisa/scene/scene_images_upload.cpp) via the header-only nishita
+  // (src/render/world/images_upload.cpp) via the header-only nishita
   // callables so this Psycles::luisa-only test needs no engine linkage.
   auto bench_image = device.create_image<float>(
       PixelStorage::FLOAT4, nishita::lut_width, nishita::lut_height);

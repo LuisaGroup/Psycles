@@ -1,15 +1,15 @@
-#include "scene_upload_internal.h"
-#include "scene_light_links.h"
+#include "upload_internal.h"
+#include "light_links.h"
 
-#include "../../render/shaders/context/shader_identity.h"
-#include "../../render/schedule/memory/ooc/instance_partition_cache.h"
-#include "../path_tracer_analytic_light_scene.h"
-#include "../path_tracer_cycles_svm_scene.h"
-#include "../../render/lights/environment.h"
-#include "../path_tracer_light_sampling_scene.h"
-#include "path_tracer_scene_upload.h"
-#include "../path_tracer_volume_majorant_scene.h"
-#include "../../render/schedule/memory/vt/cache.h"
+#include "../shaders/context/shader_identity.h"
+#include "../schedule/memory/ooc/instance_partition_cache.h"
+#include "../../luisa/path_tracer_analytic_light_scene.h"
+#include "../../luisa/path_tracer_cycles_svm_scene.h"
+#include "../lights/environment.h"
+#include "../../luisa/path_tracer_light_sampling_scene.h"
+#include "upload.h"
+#include "../../luisa/path_tracer_volume_majorant_scene.h"
+#include "../schedule/memory/vt/cache.h"
 
 #include <psycles/compiler/cycles_transform.h>
 

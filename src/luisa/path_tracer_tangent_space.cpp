@@ -2,7 +2,7 @@
 
 #include "../render/schedule/memory/attribute_residency.h"
 #include "path_tracer_internal.h"
-#include "scene/path_tracer_scene_upload.h"
+#include "../render/world/upload.h"
 
 #include <algorithm>
 #include <cmath>

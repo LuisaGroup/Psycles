@@ -1,15 +1,15 @@
-#include "scene_upload_internal.h"
-#include "../path_tracer_generated_coordinates.h"
+#include "upload_internal.h"
+#include "../../luisa/path_tracer_generated_coordinates.h"
 #include <psycles/luisa/device_execution.h>
-#include "../../render/schedule/memory/geometry_residency_plan.h"
-#include "../detail/indexed_quads.h"
-#include "../detail/indexed_quad_batch.h"
-#include "../../render/schedule/memory/vram_residency_planner.h"
-#include "../../render/schedule/memory/ooc/accel_cache.h"
+#include "../schedule/memory/geometry_residency_plan.h"
+#include "../../luisa/detail/indexed_quads.h"
+#include "../../luisa/detail/indexed_quad_batch.h"
+#include "../schedule/memory/vram_residency_planner.h"
+#include "../schedule/memory/ooc/accel_cache.h"
 #include <psycles/core/parallel.h>
-#include "../detail/indexed_quad_packing.h"
-#include "../detail/indexed_vertex_packing.h"
-#include "path_tracer_scene_upload.h"
+#include "../../luisa/detail/indexed_quad_packing.h"
+#include "../../luisa/detail/indexed_vertex_packing.h"
+#include "upload.h"
 
 #include <luisa/backends/ext/pinned_memory_ext.hpp>
 #include <luisa/core/logging.h>

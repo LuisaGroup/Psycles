@@ -1,12 +1,12 @@
 #pragma once
 
-#include "../path_tracer_ambient_occlusion_scene.h"
-#include "../../render/schedule/memory/attribute_residency.h"
-#include "../path_tracer_curve_scene.h"
-#include "../path_tracer_cycles_svm_scene.h"
-#include "../path_tracer_internal.h"
-#include "../path_tracer_scene_geometry.h"
-#include "../path_tracer_subsurface_scene.h"
+#include "../../luisa/path_tracer_ambient_occlusion_scene.h"
+#include "../schedule/memory/attribute_residency.h"
+#include "../../luisa/path_tracer_curve_scene.h"
+#include "../../luisa/path_tracer_cycles_svm_scene.h"
+#include "../../luisa/path_tracer_internal.h"
+#include "../../luisa/path_tracer_scene_geometry.h"
+#include "../../luisa/path_tracer_subsurface_scene.h"
 
 #include <map>
 #include <memory>

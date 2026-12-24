@@ -305,15 +305,15 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/path_tracer_cycles_svm_object.cpp
     src/luisa/path_tracer_cycles_svm_surface.cpp
     src/luisa/path_tracer_scene.cpp
-    src/luisa/scene/scene_images_upload.cpp
-    src/luisa/scene/scene_geometry_upload.cpp
-    src/luisa/scene/scene_indexed_quads.cpp
-    src/luisa/scene/scene_caustics_upload.cpp
-    src/luisa/scene/scene_accel.cpp
-    src/luisa/scene/scene_instances_upload.cpp
-    src/luisa/scene/scene_lights_upload.cpp
-    src/luisa/scene/scene_delta_sync.cpp
-    src/luisa/scene/path_tracer_scene_upload.cpp
+    src/render/world/images_upload.cpp
+    src/render/world/geometry_upload.cpp
+    src/render/world/indexed_quads.cpp
+    src/render/world/caustics_upload.cpp
+    src/render/world/accel.cpp
+    src/render/world/instances_upload.cpp
+    src/render/world/lights_upload.cpp
+    src/render/world/delta_sync.cpp
+    src/render/world/upload.cpp
     src/luisa/path_tracer_displacement_plan.cpp
     src/luisa/path_tracer_displacement_scene.cpp
     src/luisa/path_tracer_scene_geometry.cpp

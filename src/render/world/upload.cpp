@@ -1,11 +1,11 @@
-#include "path_tracer_scene_upload.h"
+#include "upload.h"
 
-#include "../../render/lights/cylinder_light_geometry.h"
-#include "../../render/shaders/context/shader_identity.h"
-#include "../../render/schedule/memory/geometry_residency_plan.h"
-#include "../../render/schedule/memory/vram_residency_planner.h"
-#include "../../render/schedule/memory/ooc/accel_cache.h"
-#include "../../render/schedule/memory/ooc/instance_partition_cache.h"
+#include "../lights/cylinder_light_geometry.h"
+#include "../shaders/context/shader_identity.h"
+#include "../schedule/memory/geometry_residency_plan.h"
+#include "../schedule/memory/vram_residency_planner.h"
+#include "../schedule/memory/ooc/accel_cache.h"
+#include "../schedule/memory/ooc/instance_partition_cache.h"
 #include <psycles/luisa/device_execution.h>
 #include <luisa/backends/ext/pinned_memory_ext.hpp>
 #include <luisa/runtime/rhi/device_memory_info.h>

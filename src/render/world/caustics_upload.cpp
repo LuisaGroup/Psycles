@@ -1,7 +1,7 @@
-#include "scene_caustics_upload.h"
+#include "caustics_upload.h"
 
-#include "../../render/shaders/context/shader_identity.h"
-#include "path_tracer_scene_upload.h"
+#include "../shaders/context/shader_identity.h"
+#include "upload.h"
 
 #include <algorithm>
 #include <cmath>

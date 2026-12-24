@@ -1,6 +1,6 @@
 #pragma once
 
-#include "scene_upload_internal.h"
+#include "upload_internal.h"
 
 namespace psycles::luisa_backend::detail {
 

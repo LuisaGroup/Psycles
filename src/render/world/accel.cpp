@@ -1,4 +1,4 @@
-#include "scene_accel.h"
+#include "accel.h"
 
 #include <algorithm>
 #include <charconv>

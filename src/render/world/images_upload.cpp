@@ -1,9 +1,9 @@
-#include "scene_images_upload.h"
+#include "images_upload.h"
 
-#include "../path_tracer_image_decode.h"
-#include "../../render/schedule/memory/ooc/accel_cache.h"
-#include "../../render/schedule/memory/vt/cache.h"
-#include "../../render/schedule/memory/vt/cache_mipmap.h"
+#include "../../luisa/path_tracer_image_decode.h"
+#include "../schedule/memory/ooc/accel_cache.h"
+#include "../schedule/memory/vt/cache.h"
+#include "../schedule/memory/vt/cache_mipmap.h"
 
 #include <psycles/compiler/cycles_nishita.h>
 #include <psycles/core/parallel.h>

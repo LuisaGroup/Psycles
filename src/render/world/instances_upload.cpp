@@ -1,12 +1,12 @@
-#include "scene_instances_upload.h"
-#include "../detail/indexed_quads.h"
+#include "instances_upload.h"
+#include "../../luisa/detail/indexed_quads.h"
 
-#include "scene_caustics_upload.h"
-#include "../../render/shaders/context/shader_identity.h"
-#include "../../render/schedule/memory/ooc/accel_cache.h"
-#include "../../render/schedule/memory/ooc/instance_partition_cache.h"
-#include "../path_tracer_light_sampling_scene.h"
-#include "path_tracer_scene_upload.h"
+#include "caustics_upload.h"
+#include "../shaders/context/shader_identity.h"
+#include "../schedule/memory/ooc/accel_cache.h"
+#include "../schedule/memory/ooc/instance_partition_cache.h"
+#include "../../luisa/path_tracer_light_sampling_scene.h"
+#include "upload.h"
 
 #include <luisa/core/logging.h>
 

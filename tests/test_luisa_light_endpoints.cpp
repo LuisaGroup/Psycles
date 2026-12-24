@@ -1,7 +1,7 @@
 #include "cycles_light_endpoint_fixture.h"
 #include "../src/render/lights/light_visibility.h"
 #include "path_kernel_builder.h"
-#include "scene/path_tracer_scene_upload.h"
+#include "../src/render/world/upload.h"
 
 #include <psycles/luisa/sampler.h>
 
