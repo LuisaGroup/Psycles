@@ -69,7 +69,7 @@ def _main() -> None:
         uv.data[index].uv = value
     edit_uv = mesh.uv_layers.new(name="Editing UV")
     for index, value in enumerate(
-        ((8.0, 3.0), (9.0, 3.0), (9.0, 4.0), (8.0, 4.0))
+        ((9.0, 3.0), (8.0, 3.0), (8.0, 4.0), (9.0, 4.0))
     ):
         edit_uv.data[index].uv = value
     # Cycles' default Texture Coordinate UV follows the render/default map,
@@ -242,7 +242,6 @@ def _main() -> None:
             "positions": 4 * 3 * 4,
             "normals": 4 * 3 * 4,
             "uv": 6 * 2 * 4,
-            "uv_tangents": 6 * 4 * 4,
             "generated": 4 * 3 * 4,
             "indices": 6 * 4,
         }
@@ -341,19 +340,12 @@ def _main() -> None:
                 "default Texture Coordinate UV incorrectly followed the "
                 "UI/editing-active UV map"
             )
-        primary_tangents = _read_section(
-            geometry_path,
-            geometry["uv_tangents"],
-        )
-        render_tangents = _read_section(
-            geometry_path,
-            uv_layers["Domain UV"]["tangents"],
-        )
-        if primary_tangents != render_tangents:
-            raise AssertionError(
-                "default tangent frame did not follow the render/default "
-                "UV map"
-            )
+        # The current exporter transmits the actual UVs and the renderer
+        # generates only requested frames. No zero-filled tangent streams.
+        if geometry.get("uv_tangents") is not None or any(
+            layer.get("tangents") is not None for layer in uv_layers.values()
+        ):
+            raise AssertionError("unexpected tangents in a UV-only bundle")
         colors = {
             attribute["name"]: attribute
             for attribute in geometry["color_attributes"]
@@ -436,6 +428,7 @@ def _main() -> None:
                     "Domain Material",
                     "--require-generated-transform",
                     "--require-default-cycles-byte-color",
+                    "--require-deferred-tangents",
                 ],
                 check=False,
                 text=True,
@@ -451,6 +444,33 @@ def _main() -> None:
                     "Cycles Attribute outputs fell back during typed lowering:\n"
                     f"{inspected.stderr}"
                 )
+
+        # Older v2 bundles can carry the Blender frames. Exercise both the
+        # primary stream and named layers with opposite handedness.
+        with geometry_path.open("ab") as stream:
+            for name, layer in uv_layers.items():
+                mesh.calc_tangents(uvmap=name)
+                frame = b"".join(
+                    struct.pack("<4f", *mesh.loops[i].tangent, mesh.loops[i].bitangent_sign)
+                    for i in emitted_corner_indices
+                )
+                mesh.free_tangents()
+                if len(frame) != 6 * 4 * 4:
+                    raise AssertionError("invalid corner frame size")
+                layer["tangents"] = {"offset": stream.tell(), "bytes": len(frame)}
+                stream.write(frame)
+        geometry["uv_tangents"] = uv_layers[mesh.uv_layers.active_render.name]["tangents"]
+        primary_tangents = _read_section(geometry_path, geometry["uv_tangents"])
+        if primary_tangents != _read_section(geometry_path, uv_layers["Domain UV"]["tangents"]):
+            raise AssertionError("primary tangent did not follow the render UV")
+        if primary_tangents == _read_section(geometry_path, uv_layers["Editing UV"]["tangents"]):
+            raise AssertionError("editing and render tangent frames must differ")
+        (output / "scene.json").write_text(json.dumps(scene), encoding="utf-8")
+        if inspector is not None:
+            subprocess.run(
+                [str(inspector), str(output), "Domain Material", "--require-serialized-tangents"],
+                check=True,
+            )
 
     while mesh.uv_layers:
         mesh.uv_layers.remove(mesh.uv_layers[0])

@@ -284,6 +284,30 @@ void check_export(int argc, char **argv) {
     const std::string_view option{argv[i]};
     if (option == "--require-generated-transform") {
       for (const auto &[id, mesh] : geometry) { check_generated(mesh); }
+    } else if (option == "--require-deferred-tangents" ||
+               option == "--require-serialized-tangents") {
+      expect(geometry.size() == 1u, "expected the multi-UV quad");
+      const auto &mesh = geometry.begin()->second;
+      const auto &uv = mesh.uv_layers.at("Domain UV");
+      expect(mesh.default_uv_available.value_or(false) &&
+                 uv.domain == scene::MeshAttributeDomain::corner &&
+                 uv.values.size() == 6u && uv.values == mesh.uv.values &&
+                 uv.values != mesh.uv_layers.at("Editing UV").values,
+             "default UV does not follow the render layer");
+      if (option == "--require-deferred-tangents") {
+        expect(mesh.uv_tangents.values.empty() && mesh.uv_tangent_layers.empty(),
+               "missing tangent frames must not allocate placeholders");
+      } else {
+        const auto &frame = mesh.uv_tangent_layers.at("Domain UV");
+        expect(mesh.uv_tangents.domain == uv.domain && frame.domain == uv.domain &&
+                   frame.values.size() == 6u && frame.values == mesh.uv_tangents.values &&
+                   frame.values != mesh.uv_tangent_layers.at("Editing UV").values,
+               "serialized tangent frame did not follow the render layer");
+        for (const auto &v : frame.values) {
+          expect(v.x == 1.f && v.y == 0.f && v.z == 0.f && v.w == 1.f,
+                 "import changed the planar render frame");
+        }
+      }
     } else if (option == "--require-pointiness-source") {
       bool found = false;
       for (const auto &[id, mesh] : geometry) {

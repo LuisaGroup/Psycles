@@ -199,6 +199,8 @@ scene::TriangleMeshDesc parse_blender_triangle_mesh(
     mesh.uv.values = read_packed_values<Vec2f>(
         geometry_bin, section_offset(geometry, "uv"), uv_count);
 
+    // UV-only bundles derive MikkTSpace frames on demand at upload.
+    // Empty inputs must stay distinguishable from authored corner data.
     mesh.uv_tangents.domain = uv_tangent_domain;
     if (auto *uv_tangents_val = member(geometry, "uv_tangents");
         uv_tangents_val != nullptr && !yyjson_is_null(uv_tangents_val)) {
@@ -206,8 +208,6 @@ scene::TriangleMeshDesc parse_blender_triangle_mesh(
             geometry_bin,
             section_offset(geometry, "uv_tangents"),
             uv_tangent_count);
-    } else {
-        mesh.uv_tangents.values.resize(uv_tangent_count);
     }
 
     mesh.generated.domain = generated_domain;
@@ -246,19 +246,17 @@ scene::TriangleMeshDesc parse_blender_triangle_mesh(
                     : MeshAttributeDomain::point;
             const auto value_count = domain_count(domain);
             auto &uv_destination = mesh.uv_layers[name];
-            auto &tangent_destination = mesh.uv_tangent_layers[name];
             uv_destination.domain = domain;
-            tangent_destination.domain = domain;
             uv_destination.values = read_packed_values<Vec2f>(
                 geometry_bin, section_offset(uv_layer, "values"), value_count);
             if (auto *tangents_val = member(uv_layer, "tangents");
                 tangents_val != nullptr && !yyjson_is_null(tangents_val)) {
+                auto &tangent_destination = mesh.uv_tangent_layers[name];
+                tangent_destination.domain = domain;
                 tangent_destination.values = read_packed_values<Vec4f>(
                     geometry_bin,
                     section_offset(uv_layer, "tangents"),
                     value_count);
-            } else {
-                tangent_destination.values.resize(value_count);
             }
         }
     }
