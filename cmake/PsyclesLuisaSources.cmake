@@ -73,8 +73,8 @@ set(PSYCLES_DEVICE_SVM_SOURCES
     src/luisa/cycles_svm_measured.cpp
     src/luisa/cycles_svm_scattering.cpp
     src/luisa/cycles_svm_toon.cpp
-    src/luisa/cycles_svm_osl_compile.cpp
-    src/luisa/cycles_svm_osl.cpp
+    src/compiler/osl/device/compile.cpp
+    src/render/shaders/osl/script.cpp
     src/luisa/cycles_svm_simple_closure.cpp
     src/luisa/cycles_svm_color.cpp
     src/luisa/cycles_svm_convert.cpp

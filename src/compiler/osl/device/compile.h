@@ -1,6 +1,6 @@
 #pragma once
 
-#include "cycles_svm_osl.h"
+#include "../../../render/shaders/osl/script.h"
 #include <luisa/ast/function_builder.h>
 
 namespace psycles::luisa_backend::cycles_svm::detail {
