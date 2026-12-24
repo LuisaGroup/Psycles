@@ -1,0 +1,70 @@
+"""Verify generated CMake dependency closures and concrete link commands."""
+
+import argparse
+import json
+from pathlib import Path
+import re
+
+
+def check(build, config, engine, headless):
+    reply = build / ".cmake/api/v1/reply"
+    index = max(reply.glob("index-*.json"), key=lambda p: p.stat().st_mtime_ns)
+    models = [o for o in json.loads(index.read_text())["objects"]
+              if o["kind"] == "codemodel" and o["version"]["major"] == 2]
+    model = json.loads((reply / models[-1]["jsonFile"]).read_text())
+    configurations = {c["name"]: c for c in model["configurations"]}
+    targets = configurations[config]["targets"]
+    by_id = {t["id"]: t for t in targets}
+    by_name = {t["name"]: t for t in targets}
+
+    def verify(name, required, allowed, device=False):
+        work = [by_name[name]]
+        seen = set()
+        links = set()
+        while work:
+            ref = work.pop()
+            if ref["id"] in seen:
+                continue
+            seen.add(ref["id"])
+            t = json.loads((reply / ref["jsonFile"]).read_text())
+            for edge in t.get("dependencies", []):
+                work.append(by_id[edge["id"]])
+            for item in t.get("link", {}).get("commandFragments", []):
+                if item["role"] == "libraries":
+                    links.update(re.findall(r"(?:^|[/\\\s])(?:lib)?(psycles_\w+|luisa[-\w]+)\.",
+                                            item["fragment"].strip('"')))
+        closure = {by_id[i]["name"] for i in seen} | links
+        local = {n for n in closure if n.startswith("psycles_")}
+        extra = local - allowed - {name}
+        if not device:
+            extra |= {n for n in closure if n.lower().startswith("luisa")}
+        if extra or required - closure:
+            raise ValueError(f"{name} unexpected {sorted(extra)}, missing {sorted(required - closure)}")
+        print(name, "->", ", ".join(sorted(local - {name})))
+
+    scene = {"psycles_scene", "psycles_contract_objects"}
+    compiler = scene | {"psycles_compiler", "psycles_compiler_objects", "psycles_io_objects"}
+    verify("psycles_scene_link_tests", scene, scene)
+    verify("psycles_cycles_svm_compiler_color_tests", compiler, compiler)
+    if engine:
+        runtime = (compiler - {"psycles_compiler", "psycles_scene"}) | {
+            "psycles_sampling_objects", "psycles_contract", "psycles_luisa"}
+        verify("psycles_engine", {"psycles_contract", "psycles_luisa"}, runtime, True)
+        verify("psycles_capi", {"psycles_engine"}, runtime | {"psycles_engine"}, True)
+    elif {"psycles_luisa", "psycles_engine", "psycles_capi"} & by_name.keys():
+        raise ValueError("Device targets in a host-only configuration")
+    if headless:
+        unexpected = {"psycles_frontend_blender", "psycles_frontend_usd", "psycles_blender",
+                      "psycles_render_blender_scene", "psycles_render_usd_scene"} & by_name.keys()
+        if unexpected:
+            raise ValueError(f"Unexpected headless targets {sorted(unexpected)}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("build", type=Path)
+    parser.add_argument("--config", default="Release")
+    parser.add_argument("--engine", action="store_true")
+    parser.add_argument("--headless", action="store_true")
+    args = parser.parse_args()
+    check(args.build, args.config, args.engine, args.headless)

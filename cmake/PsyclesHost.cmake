@@ -67,7 +67,10 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/direct_material_builder.cpp
     src/compiler/shader_frontend.cpp
     src/compiler/shader_program.cpp
-    src/compiler/usd_material_frontend.cpp)
+    src/compiler/usd_material_frontend.cpp
+    third_party/sky_hosek/sky_hosek.cpp
+    third_party/sky_nishita/sky_single_scattering.cpp
+    third_party/sky_nishita/sky_multiple_scattering.cpp)
 target_link_libraries(psycles_compiler_objects PRIVATE psycles_host_headers)
 
 add_library(psycles_io_objects OBJECT
@@ -78,14 +81,21 @@ add_library(psycles_io_objects OBJECT
     src/io/illuminant_lut.cpp)
 target_link_libraries(psycles_io_objects PRIVATE psycles_host_headers)
 
+# Real leaf archives allow linking without the frontend aggregate. The legacy
+# contract library keeps all objects (including the compiler) for ABI users.
+add_library(psycles_scene STATIC $<TARGET_OBJECTS:psycles_contract_objects>)
+add_library(Psycles::scene ALIAS psycles_scene)
+target_link_libraries(psycles_scene PUBLIC psycles_host_headers)
+
+add_library(psycles_compiler STATIC $<TARGET_OBJECTS:psycles_compiler_objects>)
+add_library(Psycles::compiler ALIAS psycles_compiler)
+target_link_libraries(psycles_compiler PUBLIC Psycles::scene PRIVATE psycles_io_objects)
+
 add_library(psycles_contract
     $<TARGET_OBJECTS:psycles_contract_objects>
     $<TARGET_OBJECTS:psycles_sampling_objects>
     $<TARGET_OBJECTS:psycles_compiler_objects>
-    $<TARGET_OBJECTS:psycles_io_objects>
-    third_party/sky_hosek/sky_hosek.cpp
-    third_party/sky_nishita/sky_single_scattering.cpp
-    third_party/sky_nishita/sky_multiple_scattering.cpp)
+    $<TARGET_OBJECTS:psycles_io_objects>)
 target_link_libraries(psycles_contract PUBLIC psycles_host_headers)
 target_include_directories(psycles_compiler_objects PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sky_hosek
@@ -110,6 +120,10 @@ if(PSYCLES_BUILD_TESTS)
         add_test(NAME psycles_host_layers
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_host_layers.py")
     endif()
+
+    add_executable(psycles_scene_link_tests tests/test_scene_link.cpp)
+    target_link_libraries(psycles_scene_link_tests PRIVATE Psycles::scene)
+    add_test(NAME psycles.scene_link COMMAND psycles_scene_link_tests)
 
     add_executable(psycles_wavefront_step_tests tests/test_wavefront_step.cpp)
     target_compile_features(psycles_wavefront_step_tests PRIVATE cxx_std_20)

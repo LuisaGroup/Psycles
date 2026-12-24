@@ -96,6 +96,7 @@ if(PSYCLES_ENABLE_OCIO)
     if(TARGET OpenColorIO::OpenColorIO AND OpenColorIO_VERSION VERSION_GREATER_EQUAL 2.2)
         target_link_libraries(psycles_io_objects PRIVATE OpenColorIO::OpenColorIO)
         target_link_libraries(psycles_contract PRIVATE OpenColorIO::OpenColorIO)
+        target_link_libraries(psycles_compiler PRIVATE OpenColorIO::OpenColorIO)
         set_property(SOURCE src/io/linear_light.cpp APPEND PROPERTY
                      COMPILE_DEFINITIONS PSYCLES_WITH_OCIO=1)
     endif()
@@ -107,6 +108,7 @@ if(PSYCLES_ENABLE_OPENIMAGEIO)
     target_sources(psycles_io_objects PRIVATE src/io/openexr.cpp)
     target_compile_definitions(psycles_io_objects PRIVATE PSYCLES_WITH_OPENIMAGEIO=1)
     target_link_libraries(psycles_io_objects PRIVATE OpenImageIO::OpenImageIO)
+    target_link_libraries(psycles_compiler PRIVATE OpenImageIO::OpenImageIO)
     target_compile_definitions(
         psycles_contract PUBLIC PSYCLES_WITH_OPENIMAGEIO=1)
     target_link_libraries(
@@ -642,6 +644,11 @@ if(PSYCLES_ENABLE_LUISA)
                 $<INSTALL_INTERFACE:include>)
         target_link_libraries(psycles_capi
             PRIVATE Psycles::engine)
+        if(PSYCLES_BUILD_TESTS AND Python3_Interpreter_FOUND)
+            add_test(NAME psycles.capi_exports
+                COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_capi_exports.py"
+                        "$<TARGET_FILE:psycles_capi>")
+        endif()
         target_compile_features(psycles_capi
             PUBLIC cxx_std_20)
         set_target_properties(
@@ -1762,3 +1769,19 @@ if(PSYCLES_ENABLE_LUISA)
 endif()
 
 include(cmake/PsyclesCoreTests.cmake)
+
+# Use the generated graph, including transitive and private link dependencies.
+# CMake 3.26 supports an external file API query. In 3.27+ request it here.
+if(PSYCLES_BUILD_TESTS AND Python3_Interpreter_FOUND AND COMMAND cmake_file_api)
+    cmake_file_api(QUERY API_VERSION 1 CODEMODEL 2)
+    set(_graph_options)
+    if(TARGET psycles_engine)
+        list(APPEND _graph_options --engine)
+    endif()
+    if(NOT PSYCLES_ENABLE_BLENDER_IMPORT AND NOT PSYCLES_ENABLE_USD)
+        list(APPEND _graph_options --headless)
+    endif()
+    add_test(NAME psycles.link_graph
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_link_graph.py"
+            "${CMAKE_BINARY_DIR}" "--config=$<CONFIG>" ${_graph_options})
+endif()
