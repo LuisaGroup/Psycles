@@ -15,7 +15,8 @@ psycles_engine_component(direct_lighting
     direct/transport.cpp)
 
 psycles_engine_component(nrc
-    nrc/budget.cpp)
+    nrc/budget.cpp
+    nrc/training.cpp)
 
 psycles_engine_component(surface_transport
     surface/curve_geometry.cpp
