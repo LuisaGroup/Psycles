@@ -1,5 +1,7 @@
 #include "op_dispatch.h"
+#if defined(PSYCLES_WITH_LUISA_OSL)
 #include "../../render/shaders/osl/script.h"
+#endif
 
 #include "../../render/shaders/closures/volume.h"
 
@@ -520,11 +522,13 @@ void dispatch_svm_node_op(const SvmNodeDispatchContext &ctx) noexcept {
     case NODE_MIX_VECTOR_NON_UNIFORM:
       node_mix_vector_non_uniform(cursor, stack);
       return;
+#if defined(PSYCLES_WITH_LUISA_OSL)
     case NODE_OSL_SCRIPT:
       node_osl_script(cursor, stack, kernel_globals, transform_state,
                       shader_data, path_state, shader_type, kernel_features,
                       node_feature_mask, transition);
       return;
+#endif
     default:
       luisa::compute::dsl::unreachable(
           "invalid node in Cycles SVM op dispatcher");

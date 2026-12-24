@@ -17,8 +17,23 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <string_view>
 
 namespace psycles::luisa_backend::cycles_svm {
+
+// Host-only capability check before recording either lowering strategy.
+[[nodiscard]] inline std::string_view device_shader_error(
+    const compiler::cycles_svm::ShaderTableImage &table) noexcept {
+#if !defined(PSYCLES_WITH_LUISA_OSL)
+  if (!table.osl_scripts.empty() ||
+      table.node_types_used[compiler::cycles_svm::NODE_OSL_SCRIPT]) {
+    return "Shader requires OSL. Build Psycles with PSYCLES_ENABLE_OSL=ON.";
+  }
+#else
+  (void)table;
+#endif
+  return {};
+}
 
 // Pluggable backend lowering strategy for the unified Cycles SVM frontend
 // representation (ShaderTableImage = SvmTableIr + linked word payload image).

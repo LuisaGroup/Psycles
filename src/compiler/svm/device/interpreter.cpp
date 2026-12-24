@@ -242,7 +242,9 @@ void eval_nodes_impl(
           VmDispatchEntry{NODE_MIX_FLOAT, 0u},
           VmDispatchEntry{NODE_MIX_VECTOR, 0u},
           VmDispatchEntry{NODE_MIX_VECTOR_NON_UNIFORM, 0u},
+#if defined(PSYCLES_WITH_LUISA_OSL)
           VmDispatchEntry{NODE_OSL_SCRIPT, 0u},
+#endif
       };
       for (const auto &entry : kVmDispatchTable) {
         if (!node_types_used[entry.op]) {

@@ -1,0 +1,23 @@
+psycles_device_component(surfaces
+    ashikhmin_shirley.cpp
+    bsdf.cpp
+    bsdf_tables.cpp
+    bssrdf.cpp
+    hair.cpp
+    measured.cpp
+    microfacet.cpp
+    microfacet_albedo.cpp
+    microfacet_fresnel.cpp
+    microfacet_scattering.cpp
+    principled_hair_chiang.cpp
+    principled_hair_huang.cpp
+    principled_hair_math.cpp
+    ray_portal.cpp
+    scattering.cpp
+    sheen.cpp
+    simple_closure.cpp
+    subsurface.cpp
+    surface_fresnel.cpp
+    thin_film_fresnel.cpp
+    thin_film_table_5_2_1.cpp
+    toon.cpp)

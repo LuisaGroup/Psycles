@@ -1,0 +1,13 @@
+psycles_engine_component(integrator
+    bdpt.cpp
+    debug_preview.cpp
+    direct_lighting.cpp
+    gdpt.cpp
+    gdpt_poisson.cpp
+    mmlt.cpp
+    nrc.cpp
+    path.cpp
+    pssmlt.cpp
+    registry.cpp
+    restir_pt.cpp
+    veach_mlt.cpp)

@@ -1,0 +1,74 @@
+psycles_device_component(closures
+    closures/closure.cpp
+    closures/closure_dispatch.cpp
+    closures/principled.cpp
+    closures/principled_hair.cpp
+    closures/surface_integrator.cpp
+    closures/surface_shader.cpp
+    closures/volume.cpp)
+
+psycles_device_component(nodes
+    nodes/attribute.cpp
+    nodes/bump.cpp
+    nodes/camera.cpp
+    nodes/color.cpp
+    nodes/convert.cpp
+    nodes/fresnel.cpp
+    nodes/gabor.cpp
+    nodes/gabor_node.cpp
+    nodes/ies.cpp
+    nodes/image.cpp
+    nodes/info.cpp
+    nodes/light_falloff.cpp
+    nodes/magic.cpp
+    nodes/map_range.cpp
+    nodes/mapping.cpp
+    nodes/math.cpp
+    nodes/noise.cpp
+    nodes/normal.cpp
+    nodes/primitive_attribute.cpp
+    nodes/procedural_texture.cpp
+    nodes/radial_tiling.cpp
+    nodes/ramp.cpp
+    nodes/sky.cpp
+    nodes/spectral.cpp
+    nodes/surface_image_sampling.cpp
+    nodes/texture_coordinate.cpp
+    nodes/transform.cpp
+    nodes/triangle.cpp
+    nodes/value.cpp
+    nodes/vector.cpp
+    nodes/vector_math.cpp
+    nodes/vector_rotate.cpp
+    nodes/vector_transform.cpp
+    nodes/vertex_color.cpp
+    nodes/volume_attribute.cpp
+    nodes/voronoi.cpp
+    nodes/voronoi_node.cpp
+    nodes/wave.cpp
+    nodes/wireframe.cpp)
+
+if(PSYCLES_ENABLE_OSL)
+    psycles_device_component(osl_shaders
+        osl/script.cpp)
+endif()
+
+psycles_device_component(shader_context
+    context/dual_math.cpp
+    context/shader.cpp
+    context/stack.cpp
+    context/volume_state.cpp)
+
+psycles_engine_component(shader_services
+    context/background.cpp
+    context/curve.cpp
+    context/emission.cpp
+    context/geometry_services.cpp
+    context/image_services.cpp
+    context/kernel_globals.cpp
+    context/light.cpp
+    context/object.cpp
+    context/shader_data.cpp
+    context/shadow.cpp
+    context/surface.cpp
+    context/volume.cpp)

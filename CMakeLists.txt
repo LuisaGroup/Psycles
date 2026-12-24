@@ -334,7 +334,6 @@ if(PSYCLES_ENABLE_LUISA)
         # Both importers use the JSON reader exported by the Luisa core.
         target_link_libraries(psycles_frontend_sms PRIVATE luisa-compute-core)
         target_compile_definitions(psycles_frontend_sms PRIVATE PSYCLES_SMS_HAS_YYJSON=1)
-        include(cmake/PsyclesLuisaSources.cmake)
         include(cmake/PsyclesRenderTargets.cmake)
 
         add_library(psycles_luisa_runtime INTERFACE)
@@ -887,6 +886,9 @@ if(PSYCLES_BUILD_TESTS AND Python3_Interpreter_FOUND AND
     set(_graph_options)
     if(PSYCLES_ENABLE_LUISA AND TARGET luisa::compute)
         list(APPEND _graph_options --engine)
+        if(NOT PSYCLES_ENABLE_OSL)
+            list(APPEND _graph_options --no-osl)
+        endif()
     endif()
     if(NOT PSYCLES_ENABLE_BLENDER_IMPORT AND NOT PSYCLES_ENABLE_USD)
         list(APPEND _graph_options --headless)

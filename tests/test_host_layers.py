@@ -1,5 +1,6 @@
 """Check public/private ownership and every first-party production include edge."""
 
+from collections import Counter
 from graphlib import TopologicalSorter
 from pathlib import Path
 import re
@@ -69,6 +70,29 @@ class ModuleBoundaries(unittest.TestCase):
             self.assertNotRegex(path.read_text(encoding="utf-8"),
                                 r"(?i)\b(?:file\s*\(\s*glob(?:_recurse)?\b|aux_source_directory\s*\()",
                                 str(path))
+
+    def test_source_membership(self):
+        listed = Counter()
+        for cmake in SOURCE.rglob("CMakeLists.txt"):
+            source = cmake.read_text(encoding="utf-8")
+            for group in re.findall(r"psycles_(?:device|engine)_component\(([^)]+)\)", source):
+                _, *members = group.split()
+                self.assertTrue(members, cmake)
+                for filename in members:
+                    path = (cmake.parent / filename).resolve()
+                    self.assertTrue(path.is_relative_to(cmake.parent), path)
+                    self.assertTrue(path.is_file(), path)
+                    listed[path] += 1
+        for p in (ROOT / "CMakeLists.txt", *(ROOT / "cmake").rglob("*.cmake")):
+            text = p.read_text(encoding="utf-8")
+            # Production source lists may also be variables shared by archives.
+            for group in re.finditer(r"(?:add_library|target_sources|set)\(([^)]+)\)", text):
+                for name in re.findall(r"\bsrc/[a-zA-Z0-9_./-]+\.(?:cpp|cc|mm|c)\b", group[1]):
+                    listed[ROOT / name] += 1
+        expected = {p: 1 for p in self.files if p.is_relative_to(SOURCE)
+                    and p.suffix in {".cpp", ".c", ".mm", ".cc"}}
+        self.assertEqual({relative(p): (expected.get(p), listed[p])
+                          for p in expected.keys() | listed.keys() if expected.get(p) != listed[p]}, {})
 
     def test_public_layout(self):
         for path, data in self.files.items():

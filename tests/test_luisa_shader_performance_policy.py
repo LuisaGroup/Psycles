@@ -132,14 +132,11 @@ def main() -> int:
             f"observed={strict_counts}, expected={ALLOWED_STRICT_FAST_MATH}"
         )
 
-    cmake_sources = (root / "cmake" / "PsyclesLuisaSources.cmake").read_text(
-        encoding="utf-8"
-    )
-    if "cycles_triangle_intersection_component" in cmake_sources:
-        violations.append(
-            "cmake/PsyclesLuisaSources.cmake: dead software re-intersection "
-            "component is still linked"
-        )
+    for path in (root / "src").rglob("CMakeLists.txt"):
+        if "triangle_intersection_component" in path.read_text(encoding="utf-8"):
+            violations.append(
+                f"{path}: dead software re-intersection component is still linked"
+            )
 
     if violations:
         for violation in violations:

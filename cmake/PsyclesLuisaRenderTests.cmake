@@ -49,21 +49,27 @@ psycles_add_luisa_backend_test(
         luisa_curve_path
     LIBRARIES Psycles::luisa_runtime)
 
-psycles_add_luisa_backend_test(
-    TARGET
-        psycles_luisa_cycles_svm_osl_tests
-    SOURCE
-        tests/test_luisa_cycles_svm_osl.cpp
-    TEST_STEM
-        luisa_cycles_svm_osl
-    LIBRARIES Psycles::luisa_runtime)
-foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-    if(TEST psycles.luisa_cycles_svm_osl_${_backend})
-        set_tests_properties(
-            psycles.luisa_cycles_svm_osl_${_backend}
-            PROPERTIES TIMEOUT 180)
-    endif()
-endforeach()
+add_executable(psycles_shader_capabilities_tests tests/test_shader_capabilities.cpp)
+target_link_libraries(psycles_shader_capabilities_tests PRIVATE Psycles::luisa)
+add_test(NAME psycles.shader_capabilities COMMAND psycles_shader_capabilities_tests)
+
+if(PSYCLES_ENABLE_OSL)
+    psycles_add_luisa_backend_test(
+        TARGET
+            psycles_luisa_cycles_svm_osl_tests
+        SOURCE
+            tests/test_luisa_cycles_svm_osl.cpp
+        TEST_STEM
+            luisa_cycles_svm_osl
+        LIBRARIES Psycles::luisa_runtime)
+    foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
+        if(TEST psycles.luisa_cycles_svm_osl_${_backend})
+            set_tests_properties(
+                psycles.luisa_cycles_svm_osl_${_backend}
+                PROPERTIES TIMEOUT 180)
+        endif()
+    endforeach()
+endif()
 
 # Keep paired scheduler/energy assertions in one process.
 # Independent scene families get their own cold JIT time budget.

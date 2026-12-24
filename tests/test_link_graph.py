@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 
-def check(build, config, engine, headless):
+def check(build, config, engine, headless, osl=True):
     reply = build / ".cmake/api/v1/reply"
     index = max(reply.glob("index-*.json"), key=lambda p: p.stat().st_mtime_ns)
     models = [o for o in json.loads(index.read_text())["objects"]
@@ -38,6 +38,8 @@ def check(build, config, engine, headless):
         extra = local - allowed - {name}
         if not device:
             extra |= {n for n in closure if n.lower().startswith("luisa")}
+        if not osl and "luisa-compute-osl" in closure:
+            extra.add("luisa-compute-osl")
         if extra or required - closure:
             raise ValueError(f"{name} unexpected {sorted(extra)}, missing {sorted(required - closure)}")
         print(name, "->", ", ".join(sorted(local - {name})))
@@ -62,13 +64,54 @@ def check(build, config, engine, headless):
             verify("psycles_frontend_usd", {"psycles_bridge_hydra", "psycles_usd_import_objects"},
                    usd | {"psycles_bridge_hydra"})
     if engine:
-        device = {"psycles_device_svm_objects", "psycles_volume_objects", "psycles_light_objects"}
+        device = {f"psycles_{category}_objects" for category in (
+            "closures",
+            "device_svm",
+            "direct",
+            "geometry",
+            "light",
+            "lowering",
+            "math",
+            "nodes",
+            "platform",
+            "shader_context",
+            "spectral_math",
+            "surfaces",
+            "volume",
+        )}
+        optional = {"psycles_osl_compiler_objects", "psycles_osl_shaders_objects"}
+        if osl:
+            device |= optional
+        elif optional & by_name.keys():
+            raise ValueError("OSL component built when disabled")
         for name in sorted(device):
             verify(name, {"psycles_contract"}, shared, True)
         dsl = shared | device | {"psycles_luisa"}
         verify("psycles_luisa", device, dsl, True)
-        categories = {f"psycles_{kind}_objects"
-                      for kind in ("spectrum", "sampler", "lens", "sensor", "integrator", "transport", "execution", "pass")}
+        categories = {f"psycles_{category}_objects" for category in (
+            "caustics",
+            "direct_lighting",
+            "film",
+            "integrator",
+            "lens",
+            "light_services",
+            "memory",
+            "nrc",
+            "ooc",
+            "queues",
+            "sampler",
+            "schedule",
+            "sensor",
+            "shader_services",
+            "spectrum",
+            "sppm",
+            "surface_transport",
+            "transport",
+            "volume_filter",
+            "volume_transport",
+            "vt",
+            "world",
+        )}
         for name in sorted(categories):
             verify(name, {"psycles_luisa"}, dsl, True)
         runtime = dsl | categories
@@ -92,5 +135,6 @@ if __name__ == "__main__":
     parser.add_argument("--config", default="Release")
     parser.add_argument("--engine", action="store_true")
     parser.add_argument("--headless", action="store_true")
+    parser.add_argument("--no-osl", action="store_true")
     args = parser.parse_args()
-    check(args.build, args.config, args.engine, args.headless)
+    check(args.build, args.config, args.engine, args.headless, not args.no_osl)

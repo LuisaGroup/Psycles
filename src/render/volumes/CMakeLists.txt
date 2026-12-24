@@ -1,0 +1,25 @@
+psycles_device_component(volume
+    heterogeneous_volume_candidate.cpp
+    heterogeneous_volume_collision.cpp
+    heterogeneous_volume_guiding.cpp
+    heterogeneous_volume_reservoir.cpp
+    heterogeneous_volume_segment.cpp
+    heterogeneous_volume_shadow.cpp
+    heterogeneous_volume_tracking.cpp
+    heterogeneous_volume_transmittance.cpp
+    homogeneous_volume_segment.cpp
+    homogeneous_volume_transport.cpp
+    volume_analytic_light_sampling.cpp
+    volume_direct_sampling.cpp
+    volume_guiding.cpp
+    volume_light_interval.cpp
+    volume_majorant_hierarchy.cpp
+    volume_majorant_overlap.cpp
+    volume_majorant_traversal.cpp
+    volume_phase_set.cpp
+    volume_scatter_probability.cpp
+    volume_shadow_interval.cpp
+    volume_stack.cpp)
+
+psycles_engine_component(volume_filter
+    volume_guiding_filter.cpp)
