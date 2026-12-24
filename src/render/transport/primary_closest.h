@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../path_kernel_coro_transitions.h"
+#include "../../luisa/path_kernel_coro_transitions.h"
 
 #include <psycles/luisa/surface_ray.h>
 

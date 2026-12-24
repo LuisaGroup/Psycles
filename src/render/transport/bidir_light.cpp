@@ -1,9 +1,9 @@
 #include "bidir_light.h"
 
-#include "../../render/shaders/context/evaluation.h"
-#include "../../render/lights/area_light.h"
-#include "../path_tracer_cycles_svm_emission.h"
-#include "../../render/lights/light_distribution.h"
+#include "../shaders/context/evaluation.h"
+#include "../lights/area_light.h"
+#include "../../luisa/path_tracer_cycles_svm_emission.h"
+#include "../lights/light_distribution.h"
 
 #include <psycles/compiler/cycles_svm_types.h>
 #include <psycles/luisa/analytic_light_sampling.h>

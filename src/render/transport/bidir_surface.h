@@ -1,9 +1,9 @@
 #pragma once
 
 #include "bidir_common.h"
-#include "../../render/shaders/closures/surface_shader.h"
-#include "../path_tracer_cycles_svm_kernel_globals.h"
-#include "../path_tracer_cycles_svm_shadow.h"
+#include "../shaders/closures/surface_shader.h"
+#include "../../luisa/path_tracer_cycles_svm_kernel_globals.h"
+#include "../../luisa/path_tracer_cycles_svm_shadow.h"
 
 namespace psycles::luisa_backend::detail::bidir {
 

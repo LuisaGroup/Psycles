@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../transport/bidir_core_dsl.h"
+#include "../../render/transport/bidir_core_dsl.h"
 
 namespace psycles::luisa_backend::detail::bidir {
 

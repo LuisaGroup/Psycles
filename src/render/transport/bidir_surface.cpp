@@ -1,11 +1,11 @@
 #include "bidir_surface.h"
 
-#include "../caustics/manifold_walk_core.h"
-#include "../../render/world/geometry/curve_intersection.h"
-#include "../../render/world/geometry/curve_ribbon_component.h"
-#include "../detail/indexed_quad_access.h"
-#include "../detail/svm_compilation_policy.h"
-#include "../path_kernel_curve_primitive.h"
+#include "../../luisa/caustics/manifold_walk_core.h"
+#include "../world/geometry/curve_intersection.h"
+#include "../world/geometry/curve_ribbon_component.h"
+#include "../../luisa/detail/indexed_quad_access.h"
+#include "../../luisa/detail/svm_compilation_policy.h"
+#include "../../luisa/path_kernel_curve_primitive.h"
 
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_noise.h>

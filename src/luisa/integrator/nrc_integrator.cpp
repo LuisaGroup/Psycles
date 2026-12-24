@@ -4,8 +4,8 @@
 #include "../scheduler/subpath_program.h"
 #include "../path_kernel_coro_transitions.h"
 
-#include "../transport/bidir_light.h"
-#include "../transport/bidir_surface.h"
+#include "../../render/transport/bidir_light.h"
+#include "../../render/transport/bidir_surface.h"
 #include "../path_kernel_builder.h"
 #include "../path_kernel_executor.h"
 #include "../../render/lights/light_tree.h"

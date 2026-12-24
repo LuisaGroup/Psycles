@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../transport/bidir_wavefront.h"
+#include "../../render/transport/bidir_wavefront.h"
 #include "restir_pt_shift.h"
 
 namespace psycles::luisa_backend::detail::restir_pt {

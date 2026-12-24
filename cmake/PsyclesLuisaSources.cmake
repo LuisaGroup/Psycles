@@ -197,10 +197,10 @@ set(PSYCLES_ENGINE_INTEGRATOR_SOURCES
     src/luisa/integrator/nrc_integrator.cpp)
 
 set(PSYCLES_ENGINE_TRANSPORT_SOURCES
-    src/luisa/transport/bidir_common.cpp
-    src/luisa/transport/bidir_light.cpp
-    src/luisa/transport/bidir_surface.cpp
-    src/luisa/transport/bidir_wavefront.cpp)
+    src/render/transport/bidir_common.cpp
+    src/render/transport/bidir_light.cpp
+    src/render/transport/bidir_surface.cpp
+    src/render/transport/bidir_wavefront.cpp)
 
 set(PSYCLES_ENGINE_PASS_SOURCES
     src/luisa/passes/nrc/nrc_budget.cpp)

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../transport/bidir_wavefront.h"
+#include "../../render/transport/bidir_wavefront.h"
 #include "restir_pt_shift.h"
 
 #include "../path_tracer_cycles_svm_emission.h"

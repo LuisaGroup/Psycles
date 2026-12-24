@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../path_tracer_internal.h"
-#include "../../render/math/bidir_normalize.h"
-#include "../../render/sensors/bidirectional.h"
+#include "../../luisa/path_tracer_internal.h"
+#include "../math/bidir_normalize.h"
+#include "../sensors/bidirectional.h"
 
 #include <psycles/luisa/cycles_transform.h>
 

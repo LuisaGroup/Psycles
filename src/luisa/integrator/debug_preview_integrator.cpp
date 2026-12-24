@@ -5,7 +5,7 @@
 #include "../path_kernel_scene_traversal.h"
 #include "../path_kernel_transitions.h"
 #include "../path_tracer_cycles_svm_surface.h"
-#include "../transport/primary_closest.h"
+#include "../../render/transport/primary_closest.h"
 
 #include <psycles/luisa/cycles_sample_mapping.h>
 #include <psycles/luisa/cycles_sampler.h>
