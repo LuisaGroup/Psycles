@@ -79,21 +79,21 @@ set(PSYCLES_DEVICE_SVM_SOURCES
     src/luisa/cycles_svm_color.cpp
     src/luisa/cycles_svm_convert.cpp
     src/luisa/cycles_svm_fresnel.cpp
-    src/luisa/cycles_svm_image.cpp
-    src/luisa/cycles_svm_sky.cpp
+    src/render/shaders/nodes/image.cpp
+    src/render/shaders/nodes/sky.cpp
     src/luisa/cycles_svm_info.cpp
-    src/luisa/cycles_svm_ies.cpp
+    src/render/shaders/nodes/ies.cpp
     src/luisa/cycles_svm_light_falloff.cpp
     src/luisa/cycles_svm_mapping.cpp
     src/luisa/cycles_svm_map_range.cpp
     src/luisa/cycles_svm_math.cpp
-    src/luisa/cycles_svm_noise.cpp
-    src/luisa/cycles_svm_gabor.cpp
-    src/luisa/cycles_svm_radial_tiling.cpp
-    src/luisa/cycles_svm_voronoi.cpp
+    src/render/shaders/nodes/noise.cpp
+    src/render/shaders/nodes/gabor_node.cpp
+    src/render/shaders/nodes/radial_tiling.cpp
+    src/render/shaders/nodes/voronoi_node.cpp
     src/luisa/cycles_svm_normal.cpp
     src/luisa/cycles_svm_primitive_attribute.cpp
-    src/luisa/cycles_svm_procedural_texture.cpp
+    src/render/shaders/nodes/procedural_texture.cpp
     src/luisa/cycles_svm_ramp.cpp
     src/luisa/cycles_svm_spectral.cpp
     src/luisa/cycles_svm_volume_attribute.cpp
@@ -148,16 +148,16 @@ set(PSYCLES_LUISA_SOURCES
     src/render/surfaces/thin_film_fresnel.cpp
     src/render/surfaces/microfacet_albedo.cpp
     src/render/surfaces/surface_fresnel.cpp
-    src/luisa/surface_image_sampling.cpp
+    src/render/shaders/nodes/surface_image_sampling.cpp
     src/render/math/math.cpp
     src/render/math/vector_math.cpp
     src/render/math/vector_mapping.cpp
     src/render/math/transform.cpp
-    src/luisa/cycles_magic.cpp
+    src/render/shaders/nodes/magic.cpp
     src/render/world/geometry/triangle_surface_component.cpp
-    src/luisa/cycles_wave.cpp
-    src/luisa/cycles_voronoi.cpp
-    src/luisa/cycles_gabor.cpp
+    src/render/shaders/nodes/wave.cpp
+    src/render/shaders/nodes/voronoi.cpp
+    src/render/shaders/nodes/gabor.cpp
     src/render/world/geometry/curve_ribbon_component.cpp
     src/render/world/geometry/curve_intersection.cpp
     src/render/lights/area_light.cpp)

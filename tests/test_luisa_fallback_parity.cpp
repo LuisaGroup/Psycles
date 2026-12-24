@@ -679,7 +679,7 @@ constexpr std::uint32_t kBackgroundImportanceMapHeight = 2u;
 //
 // The 2D Gabor kernel evaluates
 // `cycles_fast_math::sine_cosine_cycles(dot(position, frequency_vector))`
-// (src/luisa/cycles_gabor.cpp) with turn counts up to ~1000 when
+// (src/render/shaders/nodes/gabor.cpp) with turn counts up to ~1000 when
 // Frequency = 1000. The portable fallback records `sin(turns * float(2*pi))`
 // through the native SFU fast-math path (`FMUL 2*pi`, `FMUL.RZ 1/(2*pi)`,
 // `MUFU.SIN/COS`), whose FP32 `2*pi` multiplication and round-toward-zero

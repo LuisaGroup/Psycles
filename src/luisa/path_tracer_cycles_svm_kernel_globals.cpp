@@ -4,7 +4,7 @@
 #include "path_tracer_cycles_svm_kernel_globals.h"
 #include <psycles/luisa/device_execution.h>
 
-#include "cycles_svm_image_sampling.h"
+#include "../render/shaders/nodes/image_sampling.h"
 #include "detail/udim_lookup.h"
 #include "../render/shaders/context/evaluation.h"
 #include "virtual_texture_cache.h"

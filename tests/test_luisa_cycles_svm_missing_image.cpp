@@ -1,7 +1,7 @@
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/compiler/cycles_svm_scene.h>
 
-#include "cycles_svm_image_sampling.h"
+#include "../src/render/shaders/nodes/image_sampling.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <array>

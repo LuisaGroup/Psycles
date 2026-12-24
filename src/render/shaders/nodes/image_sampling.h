@@ -1,7 +1,7 @@
 #pragma once
 
-#include "cycles_texture_sampling.h"
-#include "../render/shaders/context/scene_image.h"
+#include "../../../luisa/cycles_texture_sampling.h"
+#include "../context/scene_image.h"
 
 #include <psycles/compiler/cycles_svm_compiler.h>
 #include <psycles/luisa/cycles_svm.h>

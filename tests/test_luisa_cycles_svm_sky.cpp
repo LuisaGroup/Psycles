@@ -2,7 +2,7 @@
 #include <psycles/compiler/cycles_svm_compiler.h>
 #include <psycles/luisa/cycles_svm.h>
 
-#include "cycles_svm_image_sampling.h"
+#include "../src/render/shaders/nodes/image_sampling.h"
 #include "../src/render/shaders/context/evaluation.h"
 #include "../src/render/shaders/context/scene_image.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"

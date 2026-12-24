@@ -1,4 +1,4 @@
-#include "cycles_svm_image_sampling.h"
+#include "../src/render/shaders/nodes/image_sampling.h"
 #include "path_tracer_cycles_svm_scene.h"
 
 #include <psycles/compiler/core_nodes.h>
