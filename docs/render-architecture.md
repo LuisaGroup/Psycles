@@ -343,7 +343,7 @@ A delta hit continues. Local film indices and full-raster RNG keys are distinct.
 Set `IntegratorConfig::use_nrc` or pass `--nrc-cache` to the Blender scene or
 USD CLI with `path`. Keep `--integrator nrc` as the standalone comparison.
 The attachment is off by default. In `path_only` mode the normal executor
-runs without a cache. With training enabled, `path_cache.cpp` binds an
+runs without a cache. With training enabled, [`path/cache.cpp`](../src/render/integrators/path/cache.cpp) binds an
 optional `SurfaceCache` to the standard scalar or staged path recorder and
 submits one sample per launch. It does not record a second camera tracer.
 After emission, roulette and successful replay, a valid hit terminates the

@@ -21,7 +21,7 @@ For post-merge benchmark verification across `hip`, `dx`, `vk-xir`, `fallback`, 
 
 ### Geometry & Textures
 
-- Static triangle meshes with corner/point/face attributes, explicit tangent/normal spaces, and displaced mesh generation (`path_tracer_displacement_scene.cpp`).
+- Static triangle meshes with corner/point/face attributes, explicit tangent/normal spaces, and displaced mesh generation ([`displacement.cpp`](../src/render/world/displacement.cpp)).
 - Static ribbon, round cubic and round linear curves with per-strand attributes.
 - The USD frontend supports linear, cubic Bezier, B-spline and Catmull-Rom BasisCurves with open and periodic topology. Bezier segments retain the authored handles in the scene and use equivalent cardinal controls at upload. Vertex attributes follow the basis. Varying widths, UVs and normals interpolate between segment boundaries and reuse the first sample at a periodic seam. Widths are diameters, including zero tips. A valid authored orientation selects the ribbon path. Pinned wrap and general rational NURBS remain unsupported.
   The USD frontend can also supply orientation normals for ribbons.

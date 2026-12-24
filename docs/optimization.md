@@ -1,6 +1,6 @@
 # Optimization Architecture & Benchmark Reference
 
-This document details Psycles' native Cycles SVM specialization, pluggable zero-overhead render core (M1–M4), M3M runtime/scene optimizations, GPU wavefront scheduling, backend code generation, and freshly measured post-merge (`2efc6c84` on `LuisaCompute next@d260a3eaa`) performance across GPU (`dx`, `vk-xir`, `hip`) and CPU (`fallback`, `simd`).
+This guide describes shader specialization, wavefront scheduling and backend tuning. Performance figures and hardware configurations refer to the historical benchmark at [Psycles 2efc6c84](https://github.com/LuisaGroup/Psycles/commit/2efc6c840e0806d9cf2d4e3b51c6d79f2d61f100) with [LuisaCompute d260a3eaa](https://github.com/LuisaGroup/LuisaCompute/commit/d260a3eaacca325fa89ccf357bc28405ebee46a1). Source links follow the current [module layout](module-layout.md).
 
 ---
 
@@ -24,14 +24,14 @@ Psycles lowers every Cycles shader domain — **surface, background, light emiss
    - DirectJit replaces `Local<float>` arrays with per-case virtual SSA scalar slots and lazy mutable variables (`src/render/shaders/context/stack.cpp`) only inside conditional scopes, eliminating function-wide stack `alloca`s and cross-shader PHI merges.
 3. **Host-Side Plugin Polymorphism (Zero Device Virtual Dispatch):**
    - `SpectrumPlugin`, `SamplerPlugin`, `IntegratorPlugin`, and `Caustics` dispatch strictly on the host during Luisa DSL AST recording.
-   - `SampledSpectrum` (`include/psycles/render/spectra/spectrum.h`) uses chunked vector registers (`Float` for `one`, `Float3` for `srgb`/`xyz3`, `Float4` for `hero_4`, `std::array<Float4, 2>` for `hero_8`) rather than GPU `Local<float>`.
+   - `SampledSpectrum` (`include/psycles/render/spectra/value.h`) uses chunked vector registers (`Float` for `one`, `Float3` for `srgb`/`xyz3`, `Float4` for `hero_4`, `std::array<Float4, 2>` for `hero_8`) rather than GPU `Local<float>`.
    - Default `srgb` uploads **0** spectral LUTs and keeps the `224 B` `DirectLightTaskCall` ABI and `bmw27` coroutine footprint (`frame_fields=49, frame_bytes=196`) at **0 extra overhead**.
 4. **Compile-Time Domain, Feature & Hemispherical Pruning:**
-   - Single-pass structural routine grouping in `path_kernel_surface_buckets.cpp` (with `cached_surface_buckets` reuse across coroutine/executor builds) partitions heavy multi-material scenes cleanly and specializes closures/attributes (`ClosureUsage`, `KernelShader`, lazy `TransformState`).
+   - Single-pass structural routine grouping in [`surface_buckets.cpp`](../src/render/schedule/queues/surface_buckets.cpp) (with `cached_surface_buckets` reuse across coroutine/executor builds) partitions heavy multi-material scenes cleanly and specializes closures/attributes (`ClosureUsage`, `KernelShader`, lazy `TransformState`).
    - `DirectLightingContext` records an `opaque_upper_hemisphere` normal guard from populated opaque BSDFs, skipping lower-hemisphere emissive-triangle proposals (`from_position`) and BSDF `evaluate_light` calls when guaranteed opaque.
-   - `closest_event` caches `surface_shader_id` across the traversal-to-surface boundary for non-volume/non-VT kernels so `emit_surface_shader_id()` avoids redundant hit shader lookups (`path_kernel_closest_event.cpp`, `path_kernel_pipeline.cpp`).
+   - `closest_event` caches `surface_shader_id` across the traversal-to-surface boundary for non-volume/non-VT kernels so `emit_surface_shader_id()` avoids redundant hit shader lookups ([`closest_event.cpp`](../src/render/integrators/transport/events/closest_event.cpp), [`pipeline.cpp`](../src/render/schedule/pipeline.cpp)).
 5. **Pre-Packed Light Tables & Constant Background Inlining (M3M):**
-   - `scene_instances_upload.cpp` packs 64 B `EmissiveTriangleGeometryGpu` records (world-space vertices, area, geometric normal, packed shader/emission metadata); `path_tracer_scene_upload.cpp` emits compact `LightDistributionPayloadGpu` records and adaptive CDF guide bins (`8192` / `32768` / `65536`).
+   - [`instances_upload.cpp`](../src/render/world/instances_upload.cpp) packs 64 B `EmissiveTriangleGeometryGpu` records (world-space vertices, area, geometric normal, packed shader/emission metadata). [`upload.cpp`](../src/render/world/upload.cpp) emits compact `LightDistributionPayloadGpu` records and adaptive CDF guide bins (`8192` / `32768` / `65536`).
    - `PathKernelConfig::inline_constant_background()` inlines constant-emission backgrounds directly inside closest-hit resolution (eliminating the `shade_background` subroutine on constant-sky scenes such as `bmw27`: `4 -> 3` subroutines), configurable via `RenderTuningConfig::inline_constant_background` (`PSYCLES_INLINE_CONSTANT_BACKGROUND` in `src/render/schedule/env_config.cpp`).
 6. **Safe Native Fast Math:**
    - Production kernels compile with `enable_fast_math = true` (using `rsqrt` normalizations enforced by `tests/test_luisa_shader_performance_policy.py`), while CPU LLVM backends omit `nnan`/`ninf` poison flags to keep Cycles IEEE edge predicates exact.
@@ -45,7 +45,7 @@ When running with `wavefront-staged` on GPU (`src/render/schedule/executor.cpp`,
 
 - **Unified `is_coro` Staged Path Coroutine:** Persistent per-path state lives in pool-managed coroutine frames (`AtomicBufferFilmAccumulator`), while `megakernel` records the same pipeline without `$suspend` cuts (`LocalRegisterFilmAccumulator`).
 - **Session-Cached Surface Sorting:** `make_surface_sort_handler_factory()` shares a `SurfaceSortShaderCache` across compatible bucket boundaries, avoiding duplicate radix-sort kernel compilation.
-- **Fused Staged Direct-Light Shadow Queue (`path_kernel_direct_light_queue.cpp`):**
+- **Fused staged direct-light shadow queue** ([`direct_light_queue.cpp`](../src/render/schedule/queues/direct_light_queue.cpp))
   - Decouples `shade_light_nee` -> `intersect_shadow` -> `shade_shadow` with compact SoA buffers (`DirectLightTaskCall` 224 B base payload; `light_emission` component omitted when handled upstream).
   - Uses `warp_active_count_bits` + leader atomics for 32-lane token counters and adaptive multi-round chaining (`chain_rounds`).
 

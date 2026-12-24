@@ -104,17 +104,23 @@ class ModuleBoundaries(unittest.TestCase):
 
     def test_developer_documentation(self):
         """The module map and contributor guides must follow renamed source files."""
-        guides = ("AGENTS.md", "DEVELOP.md", "BUILD.md", "docs/module-layout.md",
-                  "docs/architecture.md", "docs/render-architecture.md")
+        guides = {"AGENTS.md", "DEVELOP.md", "BUILD.md", "README.md",
+                  "docs/module-layout.md", "docs/architecture.md", "docs/render-architecture.md"}
+        guides.update(p.relative_to(ROOT).as_posix() for p in (ROOT / "docs").rglob("*.md"))
+        cpp_names = {p.name for p in self.files if p.suffix == ".cpp"}
+        for category in ("apps", "tools", "tests"):
+            cpp_names.update(p.name for p in (ROOT / category).rglob("*.cpp"))
         source_path = re.compile(
             r"(?<![\w./-])((?:src|include/psycles|cmake|tools|tests|apps)/"
             r"[\w./-]+\.(?:h|hpp|cpp|inl|cmake|py|patch|json|txt))\b")
-        for name in guides:
+        for name in sorted(guides):
             path = ROOT / name
             data = path.read_text(encoding="utf-8")
             for ref in source_path.findall(data):
                 self.assertTrue((ROOT / ref).is_file(), f"{name} references {ref}")
             prose = re.sub(r"(?ms)^~~~.*?^~~~|^```.*?^```", "", data)
+            for unit in re.findall(r"`([\w-]+\.cpp)`", prose):
+                self.assertIn(unit, cpp_names, f"{name} references {unit}")
             for link in re.findall(r"\[[^\]\n]+\]\(([^)\n]+)\)", prose):
                 if link.startswith(("https://", "http://", "mailto:")):
                     continue
