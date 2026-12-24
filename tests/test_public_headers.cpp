@@ -1,14 +1,20 @@
-// Deliberately mix old and canonical paths to verify forwarding and guards.
-#include <psycles/contract/scene.h>
 #include <psycles/scene/scene.h>
-#include <psycles/compiler/cycles_svm_compiler.h>
 #include <psycles/compiler/svm/compiler.h>
-#include <psycles/adapter/cycles_shader_graph.h>
 #include <psycles/bridge/cycles/shader_graph.h>
-#include <psycles/frontend_usd/hd_psycles_render_delegate.h>
 #include <psycles/bridge/usd/hydra/render_delegate.h>
-#include <psycles/capi/psycles_capi.h>
 #include <psycles/bridge/capi/api.h>
+
+// The template supplies multiple lists from the same public opcode order.
+// Both inclusion sites must expand even when the compiler header used it.
+constexpr int opcode_count = 0
+#define SHADER_NODE_TYPE(name) + 1
+#include <psycles/compiler/svm/node_types_template.h>
+;
+constexpr int second_opcode_count = 0
+#define SHADER_NODE_TYPE(name) + 1
+#include <psycles/compiler/svm/node_types_template.h>
+;
+static_assert(opcode_count > 0 && second_opcode_count == opcode_count);
 
 static_assert(PSYCLES_CORE_CAPI_VERSION == 1u);
 static_assert(psycles::frontend_usd::openusd_hydra_enabled() == bool(EXPECT_HYDRA));

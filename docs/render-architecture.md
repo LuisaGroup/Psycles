@@ -4,8 +4,7 @@ The initial inventory at Psycles 2f79b1bc, LuisaCompute ece16c7f, found
 380 files directly under `src/luisa`. The branch also contains the upstream
 source splits and Coro fixes at Psycles 8dc86939, LuisaCompute 7b55122b.
 [Module map](module-layout.md) lists the current public and private paths.
-Old include names forward to the new headers. Rebuild C++ consumers after
-changing a configuration struct. The exported C entry points are unchanged.
+Update old include paths to the module names and rebuild C++ consumers. The exported C entry points are unchanged.
 
 ## Dependency direction
 
@@ -112,7 +111,7 @@ Paths starting with `render/` are relative to `src/`. Each category declares
 its source files explicitly. See `cmake/PsyclesRenderTargets.cmake` for the
 assembly of DSL and engine objects. The File API test checks actual target
 dependencies, source membership and generated link lines. The include test
-also checks private headers and forwarding paths.
+also checks private headers, public ownership and application include paths.
 
 ## Adding and testing a component
 

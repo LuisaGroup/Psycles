@@ -57,10 +57,10 @@ directory shared by both trees unless the public column says otherwise.
   `render/surfaces/microfacet.cpp`, `render/sensors/camera.cpp` and
   `render/transport/nrc/network.h`. Retain algorithm and format names where
   they distinguish two implementations. Preserve third-party attribution.
-* New in-tree includes use the canonical public path. Old public paths forward
-  once to the new header. Macro templates must remain repeatable. Preserve
-  existing C and C++ names, plugin keys, CMake aliases, CLI switches, Python
-  bindings, serialized enums and scene inputs.
+* Public includes start with `psycles/` and follow the module map. Old
+  forwarding headers were removed. Update downstream C++ includes and
+  rebuild consumers. Preserve C and C++ symbols, plugin keys, CMake aliases,
+  CLI switches, Python bindings, serialized enums and scene inputs.
 * Keep CLI applications in `examples/`, platform integrations in `bridge/`,
   and external dependency configuration in `cmake/`. List source files
   explicitly in their owning targets. Register a new category in its build
@@ -96,7 +96,7 @@ directory shared by both trees unless the public column says otherwise.
 ## Order and evidence
 
 * Establish an accepted, pinned reference. Separate host archives and bridges,
-  split lens and sensor code and preserve external include paths.
+  split lens and sensor code and migrate includes to their owning modules.
 * Move and shorten files by owner with individual reviewable commits. Refresh
   generators and private includes in the same change. Check file sizes,
   generated headers, broken includes and direction of dependencies.

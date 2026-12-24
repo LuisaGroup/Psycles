@@ -10,7 +10,6 @@ ROOT = Path(__file__).resolve().parents[1]
 PUBLIC = ROOT / "include/psycles"
 SOURCE = ROOT / "src"
 INCLUDE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]', re.M)
-FORWARD = "// Compatibility forwarding header. Use the module path below in new code."
 HOST = {
     "core": set(),
     "scene": {"core"},
@@ -42,7 +41,6 @@ class ModuleBoundaries(unittest.TestCase):
     def setUpClass(cls):
         cls.files = {p: p.read_text(encoding="utf-8") for directory in (PUBLIC, SOURCE)
                      for p in sources(directory)}
-        cls.old = {p for p, text in cls.files.items() if text.startswith(FORWARD)}
         cls.graph = {}
         cls.invalid = []
         for path, data in cls.files.items():
@@ -58,7 +56,7 @@ class ModuleBoundaries(unittest.TestCase):
                         continue
                 else:
                     continue
-                if dep not in cls.files or dep in cls.old:
+                if dep not in cls.files:
                     cls.invalid.append(f"{relative(path)} -> {name}")
                 else:
                     deps.add(dep)
@@ -96,29 +94,30 @@ class ModuleBoundaries(unittest.TestCase):
 
     def test_public_layout(self):
         for path, data in self.files.items():
-            if path in self.old:
-                deps = self.graph[path]
-                self.assertEqual(len(deps), 1, path)
-                dest = next(iter(deps))
-                self.assertTrue(dest.is_relative_to(PUBLIC), path)
-                self.assertEqual(data.splitlines(),
-                                 [FORWARD, f"#include <psycles/{relative(dest)}>"], path)
-            elif path.is_relative_to(PUBLIC):
+            if path.is_relative_to(PUBLIC):
+                # Public headers own declarations or definitions, not aliases.
+                body = re.sub(r"/\*.*?\*/|//[^\n]*", "", data, flags=re.S)
+                self.assertTrue(re.sub(r"(?m)^\s*#\s*(?:include|pragma)\b.*$", "", body).strip(), path)
                 folder = path.parent.relative_to(PUBLIC)
                 if folder != Path("core"):
                     self.assertTrue(any(sources(SOURCE / folder)), folder)
                 for dep in self.graph[path]:
                     self.assertTrue(dep.is_relative_to(PUBLIC), f"{path} -> {dep}")
-            if path not in self.old:
-                self.assertFalse(path.name.startswith(("luisa_", "cycles_")), path)
+            self.assertFalse(path.name.startswith(("luisa_", "cycles_")), path)
         for name in RENDER_OWNERS:
             self.assertTrue(any(sources(SOURCE / "render" / name)), name)
         self.assertEqual({relative(p).split("/")[1] for p in self.files if
                           p.is_relative_to(SOURCE / "render")}, RENDER_OWNERS)
 
+    def test_application_includes(self):
+        for directory in (ROOT / "examples", ROOT / "tests"):
+            for path in sources(directory):
+                for _, name in INCLUDE.findall(path.read_text(encoding="utf-8")):
+                    if name.startswith("psycles/"):
+                        self.assertIn(PUBLIC.parent / name, self.files, f"{path} -> {name}")
+
     def test_includes(self):
         self.assertFalse(self.invalid, "\n".join(self.invalid))
-        # A forwarder must terminate directly, including X-macro headers.
         # A #pragma once guard does not make a source dependency cycle OK.
         tuple(TopologicalSorter(self.graph).static_order())
 
@@ -128,7 +127,7 @@ class ModuleBoundaries(unittest.TestCase):
         for path, deps in self.graph.items():
             rel = relative(path)
             module = rel.split("/")[0]
-            if module not in HOST or path in self.old or rel.startswith(DEVICE_COMPILER):
+            if module not in HOST or rel.startswith(DEVICE_COMPILER):
                 continue
             for _, inc in INCLUDE.findall(self.files[path]):
                 if inc.startswith(("luisa/", "pxr/", "bpy/")):
@@ -176,8 +175,6 @@ class ModuleBoundaries(unittest.TestCase):
     def test_no_reverse_dependencies(self):
         errors = []
         for path, deps in self.graph.items():
-            if path in self.old:
-                continue
             rel = relative(path)
             reader = rel.startswith(("bridge/pbrt/", "bridge/sms/", "bridge/cycles/",
                                      "bridge/blender/import/", "bridge/usd/import/"))
