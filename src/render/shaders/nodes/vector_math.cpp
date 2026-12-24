@@ -2,10 +2,10 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "../render/shaders/context/evaluation.h"
+#include "../context/evaluation.h"
 
-#include "../render/math/math.h"
-#include "../render/math/vector_math.h"
+#include "../../math/math.h"
+#include "../../math/vector_math.h"
 
 #include <luisa/dsl/sugar.h>
 

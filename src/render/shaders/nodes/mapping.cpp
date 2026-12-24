@@ -2,10 +2,10 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "../render/shaders/context/evaluation.h"
+#include "../context/evaluation.h"
 #include <psycles/luisa/illuminant_atlas.h>
 
-#include "../render/math/vector_mapping.h"
+#include "../../math/vector_mapping.h"
 
 #include <psycles/luisa/cycles_transform.h>
 

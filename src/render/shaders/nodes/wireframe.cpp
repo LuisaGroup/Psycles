@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause */
 
-#include "../render/shaders/context/evaluation.h"
+#include "../context/evaluation.h"
 
 #include <luisa/dsl/sugar.h>
 

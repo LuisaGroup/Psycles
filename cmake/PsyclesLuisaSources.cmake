@@ -52,10 +52,10 @@ set(PSYCLES_DEVICE_SVM_SOURCES
     src/luisa/cycles_svm_surface_integrator.cpp
     src/luisa/cycles_svm_subsurface.cpp
     src/render/shaders/context/dual_math.cpp
-    src/luisa/cycles_svm_bump.cpp
+    src/render/shaders/nodes/bump.cpp
     src/luisa/cycles_svm_bssrdf.cpp
     src/luisa/cycles_svm_hair.cpp
-    src/luisa/cycles_svm_camera.cpp
+    src/render/shaders/nodes/camera.cpp
     src/luisa/cycles_svm_closure_dispatch.cpp
     src/luisa/cycles_svm_closure.cpp
     src/luisa/cycles_svm_volume.cpp
@@ -76,39 +76,39 @@ set(PSYCLES_DEVICE_SVM_SOURCES
     src/compiler/osl/device/compile.cpp
     src/render/shaders/osl/script.cpp
     src/luisa/cycles_svm_simple_closure.cpp
-    src/luisa/cycles_svm_color.cpp
-    src/luisa/cycles_svm_convert.cpp
-    src/luisa/cycles_svm_fresnel.cpp
+    src/render/shaders/nodes/color.cpp
+    src/render/shaders/nodes/convert.cpp
+    src/render/shaders/nodes/fresnel.cpp
     src/render/shaders/nodes/image.cpp
     src/render/shaders/nodes/sky.cpp
-    src/luisa/cycles_svm_info.cpp
+    src/render/shaders/nodes/info.cpp
     src/render/shaders/nodes/ies.cpp
-    src/luisa/cycles_svm_light_falloff.cpp
-    src/luisa/cycles_svm_mapping.cpp
-    src/luisa/cycles_svm_map_range.cpp
-    src/luisa/cycles_svm_math.cpp
+    src/render/shaders/nodes/light_falloff.cpp
+    src/render/shaders/nodes/mapping.cpp
+    src/render/shaders/nodes/map_range.cpp
+    src/render/shaders/nodes/math.cpp
     src/render/shaders/nodes/noise.cpp
     src/render/shaders/nodes/gabor_node.cpp
     src/render/shaders/nodes/radial_tiling.cpp
     src/render/shaders/nodes/voronoi_node.cpp
-    src/luisa/cycles_svm_normal.cpp
-    src/luisa/cycles_svm_primitive_attribute.cpp
+    src/render/shaders/nodes/normal.cpp
+    src/render/shaders/nodes/primitive_attribute.cpp
     src/render/shaders/nodes/procedural_texture.cpp
-    src/luisa/cycles_svm_ramp.cpp
-    src/luisa/cycles_svm_spectral.cpp
-    src/luisa/cycles_svm_volume_attribute.cpp
+    src/render/shaders/nodes/ramp.cpp
+    src/render/shaders/nodes/spectral.cpp
+    src/render/shaders/nodes/volume_attribute.cpp
     src/render/shaders/context/stack.cpp
-    src/luisa/cycles_svm_transform.cpp
-    src/luisa/cycles_svm_texture_coordinate.cpp
-    src/luisa/cycles_svm_triangle.cpp
-    src/luisa/cycles_svm_attribute.cpp
-    src/luisa/cycles_svm_value.cpp
-    src/luisa/cycles_svm_vector.cpp
-    src/luisa/cycles_svm_vector_math.cpp
-    src/luisa/cycles_svm_vector_rotate.cpp
-    src/luisa/cycles_svm_vector_transform.cpp
-    src/luisa/cycles_svm_vertex_color.cpp
-    src/luisa/cycles_svm_wireframe.cpp)
+    src/render/shaders/nodes/transform.cpp
+    src/render/shaders/nodes/texture_coordinate.cpp
+    src/render/shaders/nodes/triangle.cpp
+    src/render/shaders/nodes/attribute.cpp
+    src/render/shaders/nodes/value.cpp
+    src/render/shaders/nodes/vector.cpp
+    src/render/shaders/nodes/vector_math.cpp
+    src/render/shaders/nodes/vector_rotate.cpp
+    src/render/shaders/nodes/vector_transform.cpp
+    src/render/shaders/nodes/vertex_color.cpp
+    src/render/shaders/nodes/wireframe.cpp)
 
 set(PSYCLES_VOLUME_SOURCES
     src/render/volumes/heterogeneous_volume_candidate.cpp

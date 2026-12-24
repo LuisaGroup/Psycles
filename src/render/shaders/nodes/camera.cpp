@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "../render/shaders/context/evaluation.h"
+#include "../context/evaluation.h"
 
 #include <psycles/luisa/cycles_transform.h>
 

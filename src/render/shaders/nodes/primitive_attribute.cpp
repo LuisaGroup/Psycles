@@ -2,9 +2,9 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "../render/shaders/context/evaluation.h"
-#include "../render/world/geometry/curve_ribbon_component.h"
-#include "detail/packed_geometry_access.h"
+#include "../context/evaluation.h"
+#include "../../world/geometry/curve_ribbon_component.h"
+#include "../../../luisa/detail/packed_geometry_access.h"
 
 #include <cstdio>
 #include <memory>

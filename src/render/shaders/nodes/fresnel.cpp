@@ -2,8 +2,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "../render/shaders/context/evaluation.h"
-#include "../render/surfaces/surface_fresnel.h"
+#include "../context/evaluation.h"
+#include "../../surfaces/surface_fresnel.h"
 
 #include <luisa/dsl/sugar.h>
 
