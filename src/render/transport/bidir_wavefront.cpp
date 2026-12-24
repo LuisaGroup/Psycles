@@ -1,16 +1,76 @@
 #include "bidir_wavefront.h"
 #include "bidir_surface.h"
 
+#include <psycles/platform/device_execution.h>
+
 #include "../world/geometry/curve_ribbon_component.h"
 
 namespace psycles::luisa_backend::detail::bidir {
+
+Var<WfTraceHitGpu> intersect_closest_task(
+    const std::shared_ptr<LuisaSceneData> &sc,
+    const Var<WfTraceRayGpu> &r) noexcept {
+  const auto ray = make_ray(r.origin, r.dir, 0.0f, r.t_max);
+  const auto q = bidir_trace_closest(sc, ray, r.skip_inst, r.skip_prim);
+  Var<WfTraceHitGpu> out{};
+  $if(q->miss()) {
+    out.hit = 0u;
+    out.t = kInfDist;
+    out.inst = kInvalidId;
+    out.prim = kInvalidId;
+  }
+  $else {
+    out.hit = 1u;
+    out.t = q->committed_ray_t;
+    out.bary = q.bary;
+    out.inst = q.inst;
+    out.prim = q.prim;
+  };
+  return out;
+}
+
+Bool shadow_task_visible(const std::shared_ptr<LuisaSceneData> &sc,
+                         const Var<WfShadowItemGpu> &it) noexcept {
+  Bool vis = true;
+  $if(it.t_max > 0.0f) {
+    const auto ray = make_ray(it.origin, it.dir, 0.0f, it.t_max);
+    const auto on_surface = [&](auto &candidate) noexcept {
+      const auto ch = candidate.hit();
+      const Bool s0 = (ch->inst == it.skip_inst0) & (ch->prim == it.skip_prim0);
+      const Bool s1 = (it.skip_prim1 != kInvalidId) & (ch->prim == it.skip_prim1) &
+                      ((it.skip_inst1 == kInvalidId) | (ch->inst == it.skip_inst1));
+      $if(!s0 & !s1) {
+        candidate.commit();
+      };
+    };
+    if (!sc->curve_geometries.empty()) {
+      const auto ribbon = make_curve_ribbon_component();
+      const auto h = sc->accel->traverse_any(ray, {.visibility_mask = 0xffu})
+                         .on_surface_candidate(on_surface)
+                         .on_procedural_candidate([&](auto &candidate) noexcept {
+                           bidir_handle_curve_procedural_candidate(
+                               sc, *ribbon, candidate,
+                               it.skip_inst0, it.skip_prim0,
+                               it.skip_inst1, it.skip_prim1);
+                         })
+                         .trace();
+      vis = h->miss();
+    } else {
+      const auto h = sc->accel->traverse_any(ray, {.visibility_mask = 0xffu})
+                         .on_surface_candidate(on_surface)
+                         .trace();
+      vis = h->miss();
+    }
+  };
+  return vis;
+}
 
 void BidirWavefrontTracer::initialize(std::shared_ptr<LuisaSceneData> scene, bool enable_cache) {
   if (_initialized) {
     return;
   }
   _scene = std::move(scene);
-  const bool is_cpu = _scene->device.backend_name() == "fallback";
+  const bool is_cpu = execution_policy(_scene->device).is_scalar_cpu();
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
   const ShaderOption opt{.enable_cache = enable_cache};
 
@@ -26,24 +86,7 @@ void BidirWavefrontTracer::initialize(std::shared_ptr<LuisaSceneData> scene, boo
       const UInt tid = dispatch_x();
       const UInt n = min(count_buf.read(count_offset), max_dispatch);
       $if(tid < n) {
-        const auto r = rays.read(tid);
-        const auto ray = make_ray(r.origin, r.dir, 0.0f, r.t_max);
-        const auto q = bidir_trace_closest(sc, ray, r.skip_inst, r.skip_prim);
-        Var<WfTraceHitGpu> out{};
-        $if(q->miss()) {
-          out.hit = 0u;
-          out.t = kInfDist;
-          out.inst = kInvalidId;
-          out.prim = kInvalidId;
-        }
-        $else {
-          out.hit = 1u;
-          out.t = q->committed_ray_t;
-          out.bary = q.bary;
-          out.inst = q.inst;
-          out.prim = q.prim;
-        };
-        hits.write(tid, out);
+        hits.write(tid, intersect_closest_task(sc, rays.read(tid)));
       };
     };
     k.function()->set_name("bidir_wf_trace_closest");
@@ -64,38 +107,7 @@ void BidirWavefrontTracer::initialize(std::shared_ptr<LuisaSceneData> scene, boo
       const UInt n = min(count_buf.read(count_offset), max_dispatch);
       $if(tid < n) {
         const auto it = items.read(tid);
-        Bool vis = true;
-        $if(it.t_max > 0.0f) {
-          const auto ray = make_ray(it.origin, it.dir, 0.0f, it.t_max);
-          const auto on_surface = [&](auto &candidate) noexcept {
-            const auto ch = candidate.hit();
-            const Bool s0 = (ch->inst == it.skip_inst0) & (ch->prim == it.skip_prim0);
-            const Bool s1 = (it.skip_prim1 != kInvalidId) & (ch->prim == it.skip_prim1) &
-                            ((it.skip_inst1 == kInvalidId) | (ch->inst == it.skip_inst1));
-            $if(!s0 & !s1) {
-              candidate.commit();
-            };
-          };
-          if (!sc->curve_geometries.empty()) {
-            const auto ribbon = make_curve_ribbon_component();
-            const auto h = sc->accel->traverse_any(ray, {.visibility_mask = 0xffu})
-                               .on_surface_candidate(on_surface)
-                               .on_procedural_candidate([&](auto &candidate) noexcept {
-                                 bidir_handle_curve_procedural_candidate(
-                                     sc, *ribbon, candidate,
-                                     it.skip_inst0, it.skip_prim0,
-                                     it.skip_inst1, it.skip_prim1);
-                               })
-                               .trace();
-            vis = h->miss();
-          } else {
-            const auto h = sc->accel->traverse_any(ray, {.visibility_mask = 0xffu})
-                               .on_surface_candidate(on_surface)
-                               .trace();
-            vis = h->miss();
-          }
-        };
-        $if(vis) {
+        $if(shadow_task_visible(sc, it)) {
           const UInt target = it.target_and_flag & kWfTargetMask;
           const Bool is_splat = (it.target_and_flag & kWfSplatFlag) != 0u;
           $if(is_splat) {

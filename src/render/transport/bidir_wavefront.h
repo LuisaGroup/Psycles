@@ -53,6 +53,15 @@ LUISA_STRUCT(psycles::luisa_backend::detail::bidir::WfShadowItemGpu,
 
 namespace psycles::luisa_backend::detail::bidir {
 
+// Shared device recorders. Ray ownership (a frame or an explicit queue)
+// does not affect skip IDs, curve traversal or the miss representation.
+[[nodiscard]] Var<WfTraceHitGpu> intersect_closest_task(
+    const std::shared_ptr<LuisaSceneData> &scene,
+    const Var<WfTraceRayGpu> &ray) noexcept;
+[[nodiscard]] Bool shadow_task_visible(
+    const std::shared_ptr<LuisaSceneData> &scene,
+    const Var<WfShadowItemGpu> &item) noexcept;
+
 // Atomically accumulate RGB into a flat float buffer of stride 3.
 inline void wf_atomic_add_rgb3(const BufferVar<float> &buf,
                                UInt idx,
