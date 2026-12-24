@@ -1,6 +1,7 @@
 #include "../src/render/integrators/gdpt/buffers.h"
 #include "../src/render/integrators/restir_pt/buffers.h"
 #include "../src/render/integrators/transport/sppm/buffers.h"
+#include "../src/render/schedule/executor.h"
 #include "../src/render/schedule/memory/render_memory.h"
 
 #include <luisa/runtime/context.h>
@@ -19,6 +20,33 @@ using render::RenderMemoryRequest;
 
 void require(bool ok, const char *what) {
   if (!ok) { throw std::runtime_error{what}; }
+}
+
+void check_dispatch_bindings(Device &device) {
+  // A single-slot binding means "omitted" only for a larger film. A lens can
+  // append calibration after the filter without disabling reconstruction.
+  constexpr auto size = render::sensors::pixel_filter_table_size;
+  auto table = device.create_buffer<float>(size + 8u);
+  auto normal = device.create_buffer<luisa::float4>(2u);
+  auto albedo = device.create_buffer<luisa::float4>(2u);
+  impl::PathKernelDispatch dispatch{};
+  dispatch.normal = normal.view(0u, 1u);
+  dispatch.albedo = albedo.view(0u, 1u);
+  dispatch.filter_table = table.view(0u, size - 1u);
+  dispatch.pixel_count = 2u;
+  require(!dispatch.has_normal_albedo() && !dispatch.has_pixel_filter(),
+          "Dispatch enabled missing pass storage or a truncated filter");
+  dispatch.pixel_count = 1u;
+  dispatch.filter_table = table.view(0u, size);
+  require(dispatch.has_normal_albedo() && dispatch.has_pixel_filter(),
+          "Dispatch disabled a one-pixel window or a complete filter");
+  dispatch.pixel_count = 2u;
+  dispatch.normal = normal.view();
+  dispatch.filter_table = table.view();
+  require(!dispatch.has_normal_albedo() && dispatch.has_pixel_filter(),
+          "Dispatch accepted only one attribute or rejected lens data");
+  dispatch.albedo = albedo.view();
+  require(dispatch.has_normal_albedo(), "Dispatch disabled full attribute buffers");
 }
 
 void check_gdpt(Device &device) {
@@ -239,6 +267,7 @@ void check_sppm(Device &device) {
 int main(int argc, char **argv) try {
   luisa::compute::Context context{argv[0]};
   auto device = context.create_device(argc > 1 ? argv[1] : "fallback");
+  check_dispatch_bindings(device);
   check_gdpt(device);
   check_restir(device);
   check_sppm(device);

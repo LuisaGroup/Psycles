@@ -7,7 +7,6 @@
 #include "../transport/nrc/online.h"
 #include "../transport/nrc/surface.h"
 
-#include <psycles/render/sensors/pixel_filter.h>
 #include <luisa/core/logging.h>
 
 namespace psycles::render::detail {
@@ -70,10 +69,10 @@ public:
     const auto camera = bidir::build_bidir_camera_params(
         dispatch.parameters, _projection, {dispatch.width, dispatch.height});
     const nrc::TrainingInputs training{
-        dispatch.filter_table, dispatch.filter_table.size() >= sensors::pixel_filter_table_size,
+        dispatch.filter_table, dispatch.has_pixel_filter(),
         dispatch.parameters, camera, std::clamp(dispatch.parameters.max_bounces, 1u, 32u),
         _scene->triangle_area_pdf, _scene->light_selection_pdf};
-    const bool aux = dispatch.normal.size() >= pixels && dispatch.albedo.size() >= pixels;
+    const bool aux = dispatch.has_normal_albedo();
     for (std::uint32_t s = 0u; s < dispatch.samples; ++s) {
       auto launch = dispatch;
       launch.samples = 1u;

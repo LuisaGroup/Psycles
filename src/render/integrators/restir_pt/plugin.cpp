@@ -17,7 +17,6 @@
 #include <psycles/compiler/svm/types.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include "../registry/runner.h"
-#include <psycles/render/sensors/pixel_filter.h>
 
 #include <algorithm>
 #include <chrono>
@@ -210,10 +209,6 @@ public:
 
     const auto cam_params = build_bidir_camera_params(
         dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
-    const bool has_filter =
-        dispatch.filter_table.size() >= sensors::pixel_filter_table_size;
-    auto filter_view = has_filter ? dispatch.filter_table : b.dummy_filter.view();
-
     const auto vis_cap = static_cast<std::uint32_t>(shape.visibility());
     const std::uint32_t init_gs = is_cpu ? pixel_count : std::min(pixel_count, 65536u);
     const std::uint32_t deep_disp = is_cpu ? deep_cap : std::min(deep_cap, 131072u);
@@ -258,7 +253,7 @@ public:
                                            b.current.di_fw, b.di_em_fw, b.current.gi_fw, b.current.m_pair, b.primary.fb,
                                            b.gi_init_wsum, b.gi_init_rng, b.rc_meta_valid, b.rc_sum_F, b.rc_sum_Ltail,
                                            b.current.x2_nee, b.direct_emit, b.counters,
-                                           filter_view, has_filter ? 1u : 0u,
+                                           dispatch.filter_table, dispatch.has_pixel_filter() ? 1u : 0u,
                                            dispatch.parameters, cam_params, pixel_count, pass_id,
                                            cam_wdiv.mul, cam_wdiv.shift)
                     .dispatch(pixel_count));

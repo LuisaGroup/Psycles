@@ -64,7 +64,6 @@ struct Reservoirs {
 
 struct Buffers {
   Buffer<luisa::uint> counters;
-  Buffer<float> dummy_filter;
   Buffer<luisa::float4> shader_const_em;
   Buffer<float> accum_rgb, direct_emit;
   Primary primary, previous;
@@ -143,7 +142,6 @@ private:
     };
     // Two active queues, direct or smooth visibility, deep visibility, delayed direct.
     request(s.counters, 5u);
-    request(s.dummy_filter, 4u);
     request(s.shader_const_em, shape.shaders);
     request(s.accum_rgb, n * 3u);
     request(s.direct_emit, n * 3u);

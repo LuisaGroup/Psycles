@@ -1,6 +1,7 @@
 #pragma once
 
 #include <psycles/render/schedule/engine_config.h>
+#include <psycles/render/sensors/pixel_filter.h>
 
 #include "../world/types.h"
 
@@ -67,6 +68,16 @@ struct PathKernelDispatch {
     std::uint32_t width{};
     std::uint32_t height{};
     std::uint32_t pixel_count{};
+
+    // The session supplies valid bindings even when an optional pass only
+    // has a single slot. Tiling slices full-size views and keeps that slot.
+    [[nodiscard]] bool has_normal_albedo() const noexcept {
+        return pixel_count && normal.size() >= pixel_count && albedo.size() >= pixel_count;
+    }
+
+    [[nodiscard]] bool has_pixel_filter() const noexcept {
+        return filter_table.size() >= sensors::pixel_filter_table_size;
+    }
 };
 
 class PathKernelExecutor final {

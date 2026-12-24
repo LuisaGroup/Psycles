@@ -12,7 +12,6 @@
 #include "../../schedule/executor.h"
 
 #include "../registry/runner.h"
-#include <psycles/render/sensors/pixel_filter.h>
 
 #include <algorithm>
 #include <chrono>
@@ -64,8 +63,6 @@ public:
     const bool enable_profile = (_int_cfg.nrc_mode & 0x100u) != 0u;
     const std::uint32_t nrc_mode = _int_cfg.nrc_mode & 0xffu;
 
-    ensure_dummy_buffers(stream);
-
     const auto storage = enable_profile
                              ? plan_render_memory({_scene->device, _int_cfg, pixel_count})
                              : core::RenderMemoryPlan{};
@@ -79,15 +76,8 @@ public:
 
     const auto cam_params = build_bidir_camera_params(
         dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
-    const bool has_filter =
-        dispatch.filter_table.size() >= sensors::pixel_filter_table_size;
-    auto filter_view = has_filter ? dispatch.filter_table : _dummy_filter.view();
-    const std::uint32_t write_aux =
-        (dispatch.normal.size() >= pixel_count && dispatch.albedo.size() >= pixel_count)
-            ? 1u
-            : 0u;
-    auto normal_view = (write_aux != 0u) ? dispatch.normal : _dummy_aux.view();
-    auto albedo_view = (write_aux != 0u) ? dispatch.albedo : _dummy_aux.view();
+    const bool has_filter = dispatch.has_pixel_filter();
+    const std::uint32_t write_aux = dispatch.has_normal_albedo() ? 1u : 0u;
 
     const float tri_area_pdf = _scene->triangle_area_pdf;
     const float light_sel_pdf = _scene->light_selection_pdf;
@@ -111,7 +101,7 @@ public:
                           (pass_id * 0x85ebca6bu));
 
       if (_pass) {
-        _pass->train(stream, {filter_view, has_filter, dispatch.parameters, cam_params,
+        _pass->train(stream, {dispatch.filter_table, has_filter, dispatch.parameters, cam_params,
                               max_bounces, tri_area_pdf, light_sel_pdf},
                      pass_seed, enable_profile ? &training : nullptr);
       }
@@ -122,19 +112,19 @@ public:
         _cached.dispatch(stream, pixel_count,
                          records.queries, records.radiance,
                          records.normal, records.albedo,
-                         filter_view, has_filter ? 1u : 0u,
+                         dispatch.filter_table, has_filter ? 1u : 0u,
                          dispatch.parameters, cam_params,
                          pixel_count, max_bounces, pass_seed, pass_id,
                          area_spread_c, nrc_mode, records.version ? 1u : 0u, write_aux,
                          tri_area_pdf, light_sel_pdf);
         const double tr1 = enable_profile ? stamp() : 0.0;
         if (enable_profile) prof_trace_render_ms += tr1 - tr0;
-        _pass->resolve(stream, records, dispatch.combined, normal_view, albedo_view,
+        _pass->resolve(stream, records, dispatch.combined, dispatch.normal, dispatch.albedo,
                        dispatch.sample_count, write_aux != 0u);
         if (enable_profile) prof_eval_queries_ms += stamp() - tr1;
       } else {
         _direct.dispatch(stream, pixel_count, dispatch.sample_count, dispatch.combined,
-                         normal_view, albedo_view, filter_view, has_filter ? 1u : 0u,
+                         dispatch.normal, dispatch.albedo, dispatch.filter_table, has_filter ? 1u : 0u,
                          dispatch.parameters, cam_params,
                          pixel_count, max_bounces, pass_seed, pass_id,
                          area_spread_c, nrc_mode, 0u, write_aux,
@@ -173,21 +163,6 @@ public:
   }
 
 private:
-  void ensure_dummy_buffers(Stream &stream) {
-    auto &dev = _scene->device;
-
-    if (!_dummy_filter) {
-      _dummy_filter = dev.create_buffer<float>(sensors::pixel_filter_table_size);
-      static constexpr sensors::PixelFilterTable zeros{};
-      stream << _dummy_filter.copy_from(zeros.data());
-    }
-    if (!_dummy_aux) {
-      _dummy_aux = dev.create_buffer<luisa::float4>(1u);
-      static const auto z = luisa::make_float4(0.0f);
-      stream << _dummy_aux.copy_from(&z);
-    }
-  }
-
   template<typename Destination>
   auto record_prefix(PathCoroutineCutPolicy cuts) const {
     return [scene = _scene, light_meta = _light_meta, proj = _camera_projection, cuts](
@@ -442,8 +417,6 @@ private:
 
   std::unique_ptr<OnlineCache> _pass;
   std::uint32_t _frame_counter{0u};
-  Buffer<float> _dummy_filter;
-  Buffer<luisa::float4> _dummy_aux;
 
   RenderProgram<NrcQueryRecordGpu> _cached;
   RenderProgram<luisa::uint> _direct;
