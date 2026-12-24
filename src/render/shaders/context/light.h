@@ -10,13 +10,13 @@ namespace psycles::render::detail {
 // ShaderData lives only inside SHADE_LIGHT_NEE. Exposing this host/JIT result
 // lets the Cycles oracle regression inspect the complete setup, independently
 // of which fields a particular material happens to read.
-struct CyclesSvmLightShaderData {
+struct LightShaderData {
   shaders::ShaderData shader_data;
   shaders::TransformState transforms;
   Bool background;
 };
 
-[[nodiscard]] CyclesSvmLightShaderData setup_cycles_svm_light_shader_data(
+[[nodiscard]] LightShaderData setup_cycles_svm_light_shader_data(
     const std::shared_ptr<SceneData> &scene,
     const shaders::KernelGlobals &kernel_globals,
     const Var<DirectLightTaskCall> &task,

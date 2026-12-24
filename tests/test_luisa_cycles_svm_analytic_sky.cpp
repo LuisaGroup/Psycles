@@ -19,7 +19,7 @@ void require(bool condition, const char *message) {
   }
 }
 
-class SkyGlobals final : public DefaultCyclesSvmKernelGlobals {
+class SkyGlobals final : public DefaultKernelGlobals {
   [[nodiscard]] Float3 row(unsigned i) const noexcept {
     const auto v = analytic_sky_xyz_to_rgb[i];
     return make_float3(v.x, v.y, v.z);

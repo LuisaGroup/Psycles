@@ -5,9 +5,9 @@
 namespace psycles::render::detail {
 namespace {
 class SceneVolumeMajorantEntryProvider final : public VolumeMajorantEntryProvider {
-    const PathCyclesSvmVolumeShader &_shader;
+    const PathVolumeShader &_shader;
 public:
-    explicit SceneVolumeMajorantEntryProvider(const PathCyclesSvmVolumeShader &shader) noexcept
+    explicit SceneVolumeMajorantEntryProvider(const PathVolumeShader &shader) noexcept
         : _shader{shader} {}
 
     VolumeMajorantEntrySpace entry_space(
@@ -56,7 +56,7 @@ public:
 } // namespace
 
 std::unique_ptr<VolumeMajorantEntryProvider>
-make_scene_volume_majorant_entry_provider(const PathCyclesSvmVolumeShader &shader) {
+make_scene_volume_majorant_entry_provider(const PathVolumeShader &shader) {
     return std::make_unique<SceneVolumeMajorantEntryProvider>(shader);
 }
 } // namespace psycles::render::detail

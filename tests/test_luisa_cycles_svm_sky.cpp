@@ -33,7 +33,7 @@ using namespace psycles::compiler::svm;
 namespace shaders = psycles::render::shaders;
 namespace shader_detail = psycles::render::shaders::detail;
 namespace scene_detail = psycles::render::detail;
-using SceneImageBinding = scene_detail::CyclesSvmImageBindingGpu;
+using SceneImageBinding = scene_detail::ImageBindingGpu;
 
 constexpr auto direction_offset = std::uint32_t{0u};
 constexpr auto color_offset = std::uint32_t{3u};
@@ -70,7 +70,7 @@ constexpr std::array probes{
 };
 
 class SkyKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 private:
   Expr<BindlessArray> _textures;
   Expr<Buffer<SceneImageBinding>> _bindings;

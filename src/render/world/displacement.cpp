@@ -238,7 +238,7 @@ MeshDisplacementSceneComponent::build(
     const std::shared_ptr<SceneData> &scene,
     Stream &stream,
     const scene::SceneSnapshot &snapshot,
-    std::span<const CyclesInstanceIntersectionPlan> intersection_plans,
+    std::span<const InstanceIntersectionPlan> intersection_plans,
     const std::map<scene::GeometryId, std::uint32_t> &geometry_indices,
     const std::map<scene::GeometryId, std::uint32_t> &triangle_primitive_offsets,
     const std::map<scene::GeometryId, std::uint32_t> &curve_primitive_offsets,
@@ -525,13 +525,13 @@ MeshDisplacementSceneComponent::build(
                         params.camera_inverse_transform = camera_inverse_transform;
                         params.camera_world_to_ndc = camera_world_to_ndc;
 
-                        const PathCyclesSvmKernelGlobals kg{
+                        const SceneKernelGlobals kg{
                             scene,
                             params,
                             scene->camera.projection,
                             Bool{true},
                             Bool{true},
-                            PathCyclesSvmShaderDomain::all_shaders,
+                            PathShaderDomain::all_shaders,
                             active_shader_mask,
                             true};
                         const shaders::TransformState transforms{

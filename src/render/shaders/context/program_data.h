@@ -71,8 +71,8 @@ struct BankedSvmBuffer {
 // lack Blender's source index; Blender bundles preserve their exact
 // Scene::shaders identity. Resources remain typed and separately indexed just
 // as in Cycles DeviceScene.
-struct CyclesSvmGeometryRuntime {
-    CyclesSvmGeometrySceneImage image;
+struct GeometryRuntime {
+    GeometrySceneImage image;
     BankedSvmBuffer<compiler::svm::AttributeMap> attribute_map_buffer;
     BankedSvmBuffer<float> attribute_float_buffer;
     BankedSvmBuffer<compiler::svm::packed_float2> attribute_float2_buffer;
@@ -86,7 +86,7 @@ struct CyclesSvmGeometryRuntime {
     BankedSvmBuffer<compiler::svm::packed_uint3> triangle_index_buffer;
     BankedSvmBuffer<luisa::uint> triangle_shader_buffer;
     BankedSvmBuffer<compiler::svm::KernelCurve> curve_buffer;
-    BankedSvmBuffer<CyclesSvmVolumeGridGpu> volume_grid_buffer;
+    BankedSvmBuffer<VolumeGridGpu> volume_grid_buffer;
     BankedSvmBuffer<float> volume_voxel_buffer;
     // Immutable geometry initialized directly in mapped host memory.
     std::uint64_t host_backed_bytes{};
@@ -94,9 +94,9 @@ struct CyclesSvmGeometryRuntime {
     std::uint64_t host_mapped_tables{};
 };
 
-struct CyclesSvmObjectRuntime {
+struct ObjectRuntime {
     using Record = compiler::svm::KernelObject;
-    CyclesSvmObjectSceneImage image;
+    ObjectSceneImage image;
     Buffer<Record> object_buffer;
     std::vector<Buffer<Record>> additional_object_buffers;
     Buffer<luisa::uint> object_flag_buffer;
@@ -130,7 +130,7 @@ struct CyclesSvmObjectRuntime {
     void update_objects(Stream &stream) noexcept;
 };
 
-struct CyclesSvmNishitaImageRuntime {
+struct NishitaImageRuntime {
     compiler::svm::NishitaImageBinding parameters;
     std::uint32_t texture_slot{};
 };
@@ -145,15 +145,15 @@ struct ShaderRuntime {
     compiler::svm::ParticleTableImage particles;
     std::map<scene::MaterialId, std::uint32_t>
         material_shader_indices;
-    luisa::vector<CyclesSvmImageBindingGpu> image_bindings;
+    luisa::vector<ImageBindingGpu> image_bindings;
     UdimImageLayout udim;
     std::optional<Buffer<luisa::uint2>> udim_lookup;
     // Cycles SkyLoader resources occupy the same logical image-handle table
     // as exported images, but are generated from immutable node parameters.
     // Their bindless slots are assigned once during scene construction and
     // never alias a scene ImageId.
-    std::vector<CyclesSvmNishitaImageRuntime> nishita_images;
-    luisa::vector<CyclesSvmParticleGpu> particle_records;
+    std::vector<NishitaImageRuntime> nishita_images;
+    luisa::vector<ParticleGpu> particle_records;
     std::optional<Buffer<luisa::uint>> word_buffer;
     std::deque<Buffer<luisa::uint>> jit_lut_buffers;
     std::optional<Buffer<compiler::svm::KernelShader>>
@@ -161,16 +161,16 @@ struct ShaderRuntime {
     std::vector<luisa::uint> shadow_only_skip;
     std::optional<Buffer<luisa::uint>> shadow_only_skip_buffer;
     std::optional<Buffer<float>> ies_buffer;
-    std::optional<Buffer<CyclesSvmImageBindingGpu>>
+    std::optional<Buffer<ImageBindingGpu>>
         image_binding_buffer;
-    std::optional<Buffer<CyclesSvmParticleGpu>> particle_buffer;
+    std::optional<Buffer<ParticleGpu>> particle_buffer;
     bool has_dispersive_materials{false};
     std::vector<float> dispersion_abbe_values;
     std::optional<Buffer<float>> dispersion_abbe_buffer;
     // Null is the only pre-finalization state. The complete typed image is
     // installed atomically after displacement has fixed the final geometry.
-    std::unique_ptr<CyclesSvmGeometryRuntime> geometry;
-    std::unique_ptr<CyclesSvmObjectRuntime> objects;
+    std::unique_ptr<GeometryRuntime> geometry;
+    std::unique_ptr<ObjectRuntime> objects;
 };
 
 }// namespace psycles::render::detail

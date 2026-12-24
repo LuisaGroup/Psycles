@@ -442,7 +442,7 @@ struct WaveStaticOptions {
 /* Host/JIT projection of the exact KernelGlobals services consumed by the
  * copied SVM handlers. Virtual dispatch happens while Luisa records the AST;
  * generated device code contains only the resulting buffer operations. */
-class KernelGlobals : public CyclesBsdfTableReader {
+class KernelGlobals : public BsdfTableReader {
 public:
   virtual ~KernelGlobals() noexcept = default;
 

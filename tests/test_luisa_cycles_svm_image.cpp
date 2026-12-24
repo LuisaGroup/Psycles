@@ -29,8 +29,8 @@ using namespace psycles::compiler::svm;
 namespace shaders = psycles::render::shaders;
 namespace shader_detail = psycles::render::shaders::detail;
 namespace surface_detail = psycles::render::detail;
-using SceneImageBinding = surface_detail::CyclesSvmImageBindingGpu;
-using SceneParticle = surface_detail::CyclesSvmParticleGpu;
+using SceneImageBinding = surface_detail::ImageBindingGpu;
+using SceneParticle = surface_detail::ParticleGpu;
 
 constexpr auto coordinate_offset = std::uint32_t{0u};
 constexpr auto color_offset = std::uint32_t{16u};
@@ -166,7 +166,7 @@ constexpr auto projection_scene_binding =
 }
 
 class ImageKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 private:
   Expr<BindlessArray> _textures;
   Expr<Buffer<SceneImageBinding>> _bindings;
@@ -185,7 +185,7 @@ public:
 };
 
 class DerivativeProbeKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 public:
   [[nodiscard]] Float4 kernel_image_interp_with_udim(
       shaders::ShaderData &, Expr<std::int32_t>,
@@ -812,7 +812,7 @@ make_dual_pole_kernel() {
 }
 
 class PtexCoordinateProbe final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 public:
   [[nodiscard]] Float4 kernel_image_interp_with_udim(
       shaders::ShaderData &sd, Expr<std::int32_t>,
@@ -822,7 +822,7 @@ public:
 };
 
 class HeightRampProbe final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 public:
   [[nodiscard]] Float4 kernel_image_interp_with_udim(
       shaders::ShaderData &, Expr<std::int32_t> id,

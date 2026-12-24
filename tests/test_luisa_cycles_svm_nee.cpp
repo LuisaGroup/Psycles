@@ -48,8 +48,8 @@ bool run(const char *program, const char *backend) {
   scene->emissive_triangle_count = case_count;
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
   auto &runtime = *scene->shader_runtime;
-  runtime.geometry = std::make_unique<CyclesSvmGeometryRuntime>();
-  runtime.objects = std::make_unique<CyclesSvmObjectRuntime>();
+  runtime.geometry = std::make_unique<GeometryRuntime>();
+  runtime.objects = std::make_unique<ObjectRuntime>();
   auto &used = runtime.compilation.table.node_types_used;
   for (const auto node :
        {abi::NODE_SHADER_JUMP, abi::NODE_VALUE_F, abi::NODE_CLOSURE_BSDF,

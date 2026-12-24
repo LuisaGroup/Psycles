@@ -48,7 +48,7 @@ LUISA_STRUCT(psycles::render::detail::bidir::BidirDiffGeom,
 namespace psycles::render::detail::bidir {
 
 struct BidirSurfaceContext {
-  PathCyclesSvmKernelGlobals kg;
+  SceneKernelGlobals kg;
   shaders::detail::ClosureTypeMask closure_types{};
   shaders::ClosurePool::Options pool_opts{};
   std::size_t closure_cap{2u};

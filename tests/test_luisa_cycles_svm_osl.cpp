@@ -138,7 +138,7 @@ scene::NodeId add_osl_node(scene::ShaderGraph &graph,
 }
 
 class BsdfTableKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 private:
   Expr<Buffer<float>> _table;
 
@@ -153,7 +153,7 @@ public:
 };
 
 class AttrKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 private:
   Expr<Buffer<compiler_svm::AttributeMap>> _maps;
   Expr<Buffer<luisa::float2>> _float2s;
@@ -289,7 +289,7 @@ end
 
   const auto kernel = device.compile<1u>(
       [&](BufferUInt words, BufferFloat4 out) noexcept {
-        const psycles::test_support::DefaultCyclesSvmKernelGlobals kg;
+        const psycles::test_support::DefaultKernelGlobals kg;
         const auto id = make_float4x4(1.0f);
         const shaders::TransformState transforms{id, id, id, id};
         shaders::ClosurePool pool{4u};
@@ -545,7 +545,7 @@ end
   const auto kernel = device.compile<1u>(
       [&](BufferUInt words, BufferFloat4 out) noexcept {
         const UInt lane = dispatch_x();
-        const psycles::test_support::DefaultCyclesSvmKernelGlobals kg;
+        const psycles::test_support::DefaultKernelGlobals kg;
         const auto o2w = make_float4x4(2.0f, 0.0f, 0.0f, 0.0f,
                                        0.0f, 1.0f, 0.0f, 0.0f,
                                        0.0f, 0.0f, 1.0f, 0.0f,
@@ -813,7 +813,7 @@ end
 
   const auto kernel = device.compile<1u>(
       [&](BufferUInt words, BufferFloat4 out) noexcept {
-        const psycles::test_support::DefaultCyclesSvmKernelGlobals kg;
+        const psycles::test_support::DefaultKernelGlobals kg;
         const auto id = make_float4x4(1.0f);
         const shaders::TransformState transforms{id, id, id, id};
         shaders::ClosurePool pool{4u};
@@ -922,7 +922,7 @@ end
 
   const auto kernel = device.compile<1u>(
       [&](BufferUInt words, BufferFloat4 out) noexcept {
-        const psycles::test_support::DefaultCyclesSvmKernelGlobals kg;
+        const psycles::test_support::DefaultKernelGlobals kg;
         const auto id = make_float4x4(1.0f);
         const shaders::TransformState transforms{id, id, id, id};
         shaders::ClosurePool pool{4u};

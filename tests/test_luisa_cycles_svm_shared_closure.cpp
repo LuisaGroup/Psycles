@@ -88,7 +88,7 @@ void test_auto_direct_jit_weight_fallback() {
       const shaders::PathState path{shaders::path_ray_visibility_camera, 0u};
       const shaders::TransformState transforms{identity, identity, identity,
                                            identity};
-      const psycles::test_support::DefaultCyclesSvmKernelGlobals globals;
+      const psycles::test_support::DefaultKernelGlobals globals;
       visit(psycles::compiler::lowering::SvmTranslationRequest{
               .kernel_globals = globals,
               .table = table,
@@ -263,7 +263,7 @@ int main(int argc, char **argv) {
             const shaders::PathState path{visibility, 0u};
             const shaders::TransformState transforms{identity, identity, identity,
                                                  identity};
-            const psycles::test_support::DefaultCyclesSvmKernelGlobals globals;
+            const psycles::test_support::DefaultKernelGlobals globals;
             shaders::EvaluationResult result;
             $if(i < 8u) {
               shaders::eval_nodes(globals, words, abi::SHADER_TYPE_SURFACE,
@@ -391,7 +391,7 @@ int main(int argc, char **argv) {
               const shaders::PathState path{visibility, 0u};
               const shaders::TransformState transforms{identity, identity, identity,
                                                    identity};
-              const psycles::test_support::DefaultCyclesSvmKernelGlobals
+              const psycles::test_support::DefaultKernelGlobals
                   globals;
               $if(i < 8u) {
                 psycles::compiler::lowering::svm_translator_for(strategy).translate(

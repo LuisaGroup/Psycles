@@ -46,7 +46,7 @@ namespace closure = psycles::render::shaders::closure;
 inline constexpr float kPi = 3.14159265358979323846f;
 
 class Xyz3MicrofacetKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
   const b::SpectrumInstance *_spectrum;
   float _abbe;
 

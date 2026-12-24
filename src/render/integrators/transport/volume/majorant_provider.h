@@ -13,6 +13,6 @@ namespace psycles::render::detail {
 // records the enclosing kernel AST; device execution remains fully fused.
 [[nodiscard]] std::unique_ptr<VolumeMajorantEntryProvider>
 make_scene_volume_majorant_entry_provider(
-    const PathCyclesSvmVolumeShader &shader);
+    const PathVolumeShader &shader);
 
 }// namespace psycles::render::detail

@@ -105,13 +105,13 @@ collect_triangle_instances_with_surface_materials(
 // positional plan was not permuted. This contains only the representation
 // chosen for the actual accelerator; it does not manufacture traversal
 // candidates outside the backend BVH result.
-struct CyclesInstanceIntersectionPlan {
+struct InstanceIntersectionPlan {
     scene::InstanceId instance;
     bool transform_applied{};
     Mat4f world_to_object;
 };
 
-[[nodiscard]] std::vector<CyclesInstanceIntersectionPlan>
+[[nodiscard]] std::vector<InstanceIntersectionPlan>
 build_cycles_instance_intersection_plan(
     const scene::SceneSnapshot &scene,
     const std::set<scene::MaterialId> &surface_bssrdf_materials);

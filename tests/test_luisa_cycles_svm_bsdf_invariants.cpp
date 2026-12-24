@@ -60,7 +60,7 @@ constexpr Usage make_usage(detail::ClosureTypeMask mask,
 }
 
 class TableKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 private:
   const BufferFloat *_table;
   Usage _usage;

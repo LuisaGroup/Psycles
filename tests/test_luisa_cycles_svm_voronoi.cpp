@@ -412,7 +412,7 @@ template<typename... Args>
         const auto identity = make_float4x4(1.0f);
         const shaders::TransformState transforms{
             identity, identity, identity, identity};
-        const psycles::test_support::DefaultCyclesSvmKernelGlobals
+        const psycles::test_support::DefaultKernelGlobals
             kernel_globals;
         shaders::ShaderData shader_data{
             make_float3(0.0f),

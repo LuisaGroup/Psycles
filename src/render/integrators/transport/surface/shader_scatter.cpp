@@ -174,10 +174,10 @@ void update_caustic_path_flags(PathSampleContext &sample,
   };
 }
 
-PreparedCyclesSvmSurfaceScatter
-PreparedCyclesSvmSurfaceScatter::empty(const PathKernelConfig &config) noexcept {
+PreparedSurfaceScatter
+PreparedSurfaceScatter::empty(const PathKernelConfig &config) noexcept {
   const bool spectral = config.is_spectral();
-  PreparedCyclesSvmSurfaceScatter out{
+  PreparedSurfaceScatter out{
       .wo = make_float3(0.0f, 0.0f, 1.0f),
       .throughput_weight = SampledSpectrum::zero(config.spectral_dimension()),
       .diffuse_ratio = make_float3(0.0f),
@@ -206,14 +206,14 @@ PreparedCyclesSvmSurfaceScatter::empty(const PathKernelConfig &config) noexcept 
   return out;
 }
 
-Bool PreparedCyclesSvmSurfaceScatter::needs_triangle_ray_origin()
+Bool PreparedSurfaceScatter::needs_triangle_ray_origin()
     const noexcept {
   return valid & (!subsurface) &
          ((label & closure::label_transparent) == 0u);
 }
 
-void PreparedCyclesSvmSurfaceScatter::accept(
-    const PreparedCyclesSvmSurfaceScatter &other,
+void PreparedSurfaceScatter::accept(
+    const PreparedSurfaceScatter &other,
     bool include_bssrdf) noexcept {
   wo = other.wo;
   throughput_weight = other.throughput_weight;
@@ -245,8 +245,8 @@ void PreparedCyclesSvmSurfaceScatter::accept(
   }
 }
 
-PreparedCyclesSvmSurfaceScatter sample_cycles_svm_surface_continuation(
-    DirectLightingContext &context, const CyclesSvmSurfaceState &population,
+PreparedSurfaceScatter sample_cycles_svm_surface_continuation(
+    DirectLightingContext &context, const SurfaceState &population,
     bool may_have_bssrdf) noexcept {
   auto &sample = context.bounce.sample;
   const auto &config = sample.invocation.config;
@@ -259,7 +259,7 @@ PreparedCyclesSvmSurfaceScatter sample_cycles_svm_surface_continuation(
   const bool spectral = sample.is_spectral();
   const bool xyz3 = sample.is_xyz3();
 
-  auto out = PreparedCyclesSvmSurfaceScatter::empty(config);
+  auto out = PreparedSurfaceScatter::empty(config);
   if (config.tracks_caustic_receivers()) {
     *out.sms_caster_eligible =
         context.shading.populated_surface
@@ -402,7 +402,7 @@ PreparedCyclesSvmSurfaceScatter sample_cycles_svm_surface_continuation(
 
 SurfaceScatterStage::Result commit_cycles_svm_surface_continuation(
     DirectLightingContext &context,
-    const PreparedCyclesSvmSurfaceScatter &prepared,
+    const PreparedSurfaceScatter &prepared,
     bool may_have_bssrdf) noexcept {
   auto &sample = context.bounce.sample;
   const auto &config = sample.invocation.config;
@@ -539,7 +539,7 @@ SurfaceScatterStage::Result commit_cycles_svm_surface_continuation(
 }
 
 SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
-    DirectLightingContext &context, const CyclesSvmSurfaceState &population) noexcept {
+    DirectLightingContext &context, const SurfaceState &population) noexcept {
   auto &sample = context.bounce.sample;
   const auto &config = sample.invocation.config;
   const auto &parameters = sample.invocation.parameters;

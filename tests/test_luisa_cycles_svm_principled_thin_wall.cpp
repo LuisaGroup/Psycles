@@ -41,7 +41,7 @@ constexpr std::array<std::uint32_t, 57u> principled_thin_wall_words{
 inline constexpr std::uint32_t roughness_word = 12u;
 
 class ThinWallKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 private:
   const BufferFloat *_table;
   Bool _reflective_caustics;

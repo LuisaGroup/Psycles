@@ -310,7 +310,7 @@ std::shared_ptr<VirtualTextureCache> VirtualTextureCache::create(
     const VirtualTextureCacheOptions &options,
     std::span<const VtProbedSceneImage> probed_images,
     std::span<const compiler::svm::ImageBinding> svm_image_handles,
-    std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
+    std::span<const ImageBindingGpu> svm_image_bindings,
     const compiler::svm::CompiledShaderTable *compilation,
     const RenderTuningConfig &tuning,
     std::vector<std::string> *diagnostics, bool defer_automatic_storage) {
@@ -325,7 +325,7 @@ VirtualTextureCache::Impl::Impl(
     const VirtualTextureCacheOptions &options,
     std::span<const VtProbedSceneImage> probed_images,
     std::span<const compiler::svm::ImageBinding> svm_image_handles,
-    std::span<const CyclesSvmImageBindingGpu> svm_image_bindings,
+    std::span<const ImageBindingGpu> svm_image_bindings,
     const compiler::svm::CompiledShaderTable *compilation,
     const RenderTuningConfig &tuning,
     std::vector<std::string> *diagnostics, bool defer_automatic_storage)

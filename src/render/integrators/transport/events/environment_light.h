@@ -49,14 +49,14 @@ class EnvironmentLightComponent {
     evaluate_emission(
         PathSampleContext &sample,
         Float3 origin, Float3 direction, Float differential,
-        CyclesSvmBackgroundEvaluation evaluation)
+        BackgroundEvaluation evaluation)
         const noexcept = 0;
 
     [[nodiscard]] virtual SampledSpectrum
     evaluate_emission_spectral(
         PathSampleContext &sample,
         Float3 origin, Float3 direction, Float differential,
-        CyclesSvmBackgroundEvaluation evaluation)
+        BackgroundEvaluation evaluation)
         const noexcept = 0;
 
     [[nodiscard]] virtual Float

@@ -318,7 +318,7 @@ interpreter_kernel(std::array<bool, NODE_NUM> node_types_used) {
                                                 identity};
     const shaders::PathState path_state{
         shaders::path_ray_visibility_camera, 0u, 3u};
-    const psycles::test_support::DefaultCyclesSvmKernelGlobals kernel_globals;
+    const psycles::test_support::DefaultKernelGlobals kernel_globals;
     shaders::EvaluationResult result;
     shaders::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
                            shaders::kernel_feature_node_emission |

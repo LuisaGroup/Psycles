@@ -27,7 +27,7 @@ public:
         const std::shared_ptr<SceneData> &scene,
         Stream &stream,
         const scene::SceneSnapshot &snapshot,
-        std::span<const CyclesInstanceIntersectionPlan> intersection_plans,
+        std::span<const InstanceIntersectionPlan> intersection_plans,
         const std::map<scene::GeometryId, std::uint32_t> &geometry_indices,
         const std::map<scene::GeometryId, std::uint32_t> &triangle_primitive_offsets,
         const std::map<scene::GeometryId, std::uint32_t> &curve_primitive_offsets,

@@ -293,7 +293,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
   plan.native_specialized = true;
 
   const auto domain_mask = cycles_svm_domain_shader_mask(
-      scene, PathCyclesSvmShaderDomain::surface_only);
+      scene, PathShaderDomain::surface_only);
 
   const auto mode = scene.tuning.surface_bucket_mode;
   const auto execution = platform::execution_policy(scene.device);

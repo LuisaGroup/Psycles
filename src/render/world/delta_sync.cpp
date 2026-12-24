@@ -180,7 +180,7 @@ pack_kernel_transform(const Mat4f &matrix) noexcept {
 }
 
 void update_kernel_object_transform(
-    CyclesSvmObjectRuntime &objects,
+    ObjectRuntime &objects,
     std::uint32_t cycles_object_index,
     const Mat4f &transform) noexcept {
     if (cycles_object_index >= objects.image.objects.size() ||

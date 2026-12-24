@@ -271,8 +271,8 @@ inline constexpr std::size_t record_count = 23u;
   scene->curve_geometries.resize(1u);
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
   auto &svm = *scene->shader_runtime;
-  svm.objects = std::make_unique<CyclesSvmObjectRuntime>();
-  svm.geometry = std::make_unique<CyclesSvmGeometryRuntime>();
+  svm.objects = std::make_unique<ObjectRuntime>();
+  svm.geometry = std::make_unique<GeometryRuntime>();
   const auto upload = [&]<typename T>(const T &values) {
     auto buffer = device.create_buffer<typename T::value_type>(values.size());
     stream << buffer.copy_from(values.data());

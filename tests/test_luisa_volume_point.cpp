@@ -69,7 +69,7 @@ bool run(const char *program, const char *backend) {
             Var<RenderKernelParameters> parameters;
             parameters.camera_transform = parameters.camera_inverse_transform = make_float4x4(1.0f);
             const auto evaluate = [&](bool shadow) {
-                const PathCyclesSvmVolumeShader shader{
+                const PathVolumeShader shader{
                     scene, parameters, make_float3(1.0f, -2.0f, 3.0f),
                     make_float3(0.0f, 0.0f, 1.0f), 0.25f, 0.375f, ~0u, state, 0u, shadow};
                 // A coefficient-only extrema query must not consume the next

@@ -77,8 +77,8 @@ bool run(const char *program, const char *backend) {
   scene->device = Device{device.impl_shared()};
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
   auto &r = *scene->shader_runtime;
-  r.geometry = std::make_unique<CyclesSvmGeometryRuntime>();
-  r.objects = std::make_unique<CyclesSvmObjectRuntime>();
+  r.geometry = std::make_unique<GeometryRuntime>();
+  r.objects = std::make_unique<ObjectRuntime>();
   const auto dummy_buf = [&]<typename T>(Buffer<T> &buffer) {
     buffer = upload(device, stream, std::array<T, 1u>{});
   };

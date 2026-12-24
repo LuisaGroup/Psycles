@@ -55,7 +55,7 @@ struct PhotonSampler {
 };
 
 [[nodiscard]] shaders::TriangleVertices partitioned_world_triangle(
-    const SceneData &scene, const PathCyclesSvmKernelGlobals &kg,
+    const SceneData &scene, const SceneKernelGlobals &kg,
     const MnTraceHit &hit, const Bool &is_part,
     const Float4 &r0, const Float4 &r1, const Float4 &r2) noexcept {
     const auto instance = scene.instance_buffer->read(hit.inst);
@@ -83,7 +83,7 @@ struct PhotonSampler {
 }
 
 [[nodiscard]] shaders::TriangleVertices world_triangle(
-    const SceneData &scene, const PathCyclesSvmKernelGlobals &kg,
+    const SceneData &scene, const SceneKernelGlobals &kg,
     const MnTraceHit &hit) noexcept {
     const auto instance = scene.instance_buffer->read(hit.inst);
     const auto indices = kg.triangle_vertex_indices(
@@ -375,11 +375,11 @@ struct CasterChoice {
     if (ctx.swl) {
         return evaluate_environment_emission_spectral(
             path.scene, parameters, p, wi, 0.f, 0.5f, state, key,
-            CyclesSvmBackgroundEvaluation::light, *path.spectrum, *ctx.swl, miss);
+            BackgroundEvaluation::light, *path.spectrum, *ctx.swl, miss);
     }
     return SampledSpectrum::from_vec3(evaluate_environment_emission(
         path.scene, parameters, p, wi, 0.f, 0.5f, state, key,
-        CyclesSvmBackgroundEvaluation::light, miss));
+        BackgroundEvaluation::light, miss));
 }
 
 // Keep light factors and the photon record in wavelength evaluation order.

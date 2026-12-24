@@ -44,7 +44,7 @@ inline constexpr float two_pi = 6.28318530717958647692f;
 inline constexpr std::uint32_t sample_count = 65536u;
 
 class TableKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 private:
   const BufferFloat *_table;
   Usage _usage;

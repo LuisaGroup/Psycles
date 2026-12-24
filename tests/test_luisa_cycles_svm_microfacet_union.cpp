@@ -84,7 +84,7 @@ constexpr std::array expected{
                .ior = make_float3(0.3f, 0.8f, 1.2f),
                .extinction = make_float3(3.0f, 2.0f, 1.5f)});
         };
-        const psycles::test_support::DefaultCyclesSvmKernelGlobals globals;
+        const psycles::test_support::DefaultKernelGlobals globals;
         // One storage-backed view, independent of the runtime Fresnel tag.
         // The tag must be dispatched inside Fresnel, not around the entire
         // geometry/sampling algorithm. Unused payload rows stay uninitialized.

@@ -62,7 +62,7 @@ Oracle read_oracle(const char *path) {
   return oracle;
 }
 
-class ObjectGlobals final : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+class ObjectGlobals final : public psycles::test_support::DefaultKernelGlobals {
   const BufferFloat4 &_inputs;
   bool _enabled;
 public:

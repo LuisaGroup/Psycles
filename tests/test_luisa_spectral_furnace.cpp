@@ -42,7 +42,7 @@ static_assert(sizeof(b::detail::DirectLightTaskCall) == 224u,
               "DirectLightTaskCall must remain exactly 224 bytes.");
 
 class SpectralTestKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
   const b::SpectrumInstance *_spectrum;
 
 public:

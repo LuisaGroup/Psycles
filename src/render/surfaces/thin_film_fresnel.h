@@ -20,7 +20,7 @@ struct ThinFilmDielectricFresnel {
 // dielectric Fresnel. `f0` is the authored per-channel endpoint; the Airy
 // result is rescaled with the same real-F0 interpolation used by Cycles.
 [[nodiscard]] ThinFilmDielectricFresnel
-thin_film_dielectric_fresnel(const CyclesBsdfTableReader &services,
+thin_film_dielectric_fresnel(const BsdfTableReader &services,
                              luisa::compute::Float thickness,
                              luisa::compute::Float film_ior,
                              luisa::compute::Float substrate_ior,
@@ -30,7 +30,7 @@ thin_film_dielectric_fresnel(const CyclesBsdfTableReader &services,
 // Exact Cycles 5.2 thin-film specialization of the Principled F82-tint
 // metallic model. `b` is the precomputed F82 correction term.
 [[nodiscard]] luisa::compute::Float3 thin_film_f82_fresnel(
-    const CyclesBsdfTableReader &services,
+    const BsdfTableReader &services,
     luisa::compute::Float thickness,
     luisa::compute::Float film_ior,
     luisa::compute::Float3 f0,
@@ -41,7 +41,7 @@ thin_film_dielectric_fresnel(const CyclesBsdfTableReader &services,
 // `substrate_ior` and `substrate_extinction` are the authored non-negative
 // complex-IOR components; no F82 fit participates in this path.
 [[nodiscard]] luisa::compute::Float3 thin_film_conductor_fresnel(
-    const CyclesBsdfTableReader &services,
+    const BsdfTableReader &services,
     luisa::compute::Float thickness,
     luisa::compute::Float film_ior,
     luisa::compute::Float3 substrate_ior,

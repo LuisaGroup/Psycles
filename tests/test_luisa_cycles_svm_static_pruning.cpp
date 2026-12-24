@@ -99,7 +99,7 @@ Dispatch record(Usage used, ShaderType domain, std::uint32_t node_features,
       kernel = [=](BufferUInt words, BufferFloat4 values, BufferUInt4 status) {
         const auto identity = make_float4x4(1.0f);
         const shaders::TransformState transforms{identity, identity, identity, identity};
-        const psycles::test_support::DefaultCyclesSvmKernelGlobals kg;
+        const psycles::test_support::DefaultKernelGlobals kg;
         shaders::ClosurePool pool{4u};
         shaders::ShaderData sd{
             make_float3(0.0f), make_float3(0.0f, 0.0f, 1.0f),

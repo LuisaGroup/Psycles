@@ -21,7 +21,7 @@ struct Oracle {
 };
 
 class Globals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
   Expr<Buffer<float>> _table;
   unsigned _flags;
 

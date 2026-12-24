@@ -61,7 +61,7 @@ bool check(unsigned mode, Mask mask) {
                        identity,
                        0u,
                        &pool};
-    psycles::test_support::DefaultCyclesSvmKernelGlobals kg;
+    psycles::test_support::DefaultKernelGlobals kg;
     switch (mode) {
       case 0:
         output.write(0u, bsdf::bsdf_sample(kg, sd, index, wo, mask).pdf);

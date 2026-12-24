@@ -4,7 +4,7 @@
 
 namespace psycles::render::detail {
 
-struct PreparedCyclesSvmSurfaceScatter {
+struct PreparedSurfaceScatter {
   Float3 wo;
   SampledSpectrum throughput_weight;
   Float3 diffuse_ratio;
@@ -23,32 +23,32 @@ struct PreparedCyclesSvmSurfaceScatter {
   std::optional<Bool> sms_caster_eligible{};
   std::optional<Float3> xyz3_next_pdf_ratio{};
 
-  [[nodiscard]] static PreparedCyclesSvmSurfaceScatter
+  [[nodiscard]] static PreparedSurfaceScatter
   empty(const PathKernelConfig &config) noexcept;
   [[nodiscard]] Bool needs_triangle_ray_origin() const noexcept;
-  void accept(const PreparedCyclesSvmSurfaceScatter &other,
+  void accept(const PreparedSurfaceScatter &other,
               bool include_bssrdf) noexcept;
 };
 
 // Samples the continuation closure from ShaderData/ClosurePool without mutating
 // PathSampleContext so ClosurePool can die before NEE ray-offset / queue stores
 // and continuation ray-offset geometry loads.
-[[nodiscard]] PreparedCyclesSvmSurfaceScatter
+[[nodiscard]] PreparedSurfaceScatter
 sample_cycles_svm_surface_continuation(
     DirectLightingContext &context,
-    const CyclesSvmSurfaceState &native,
+    const SurfaceState &native,
     bool may_have_bssrdf) noexcept;
 
 [[nodiscard]] SurfaceScatterStage::Result
 commit_cycles_svm_surface_continuation(
     DirectLightingContext &context,
-    const PreparedCyclesSvmSurfaceScatter &prepared,
+    const PreparedSurfaceScatter &prepared,
     bool may_have_bssrdf) noexcept;
 
 // Direct consumer of the one retained native ShaderData/closure population.
 // Native labels stay native through continuation; SurfaceSample is populated
 // only for the existing BSSRDF entry-parameter handoff.
 [[nodiscard]] SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
-    DirectLightingContext &context, const CyclesSvmSurfaceState &native) noexcept;
+    DirectLightingContext &context, const SurfaceState &native) noexcept;
 
 } // namespace psycles::render::detail

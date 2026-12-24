@@ -64,13 +64,13 @@ Bool evaluate_cycles_svm_volume_entry(
         object_to_world = unpack(object.tfm);
         world_to_object = unpack(object.itfm);
       };
-      const PathCyclesSvmKernelGlobals kg{
+      const SceneKernelGlobals kg{
           scene,
           parameters,
           scene->camera.projection,
           true,
           true,
-          PathCyclesSvmShaderDomain::all_shaders,
+          PathShaderDomain::all_shaders,
           {},
           false,
           nullptr,
@@ -203,7 +203,7 @@ Bool cycles_svm_volume_is_homogeneous(
   return homogeneous;
 }
 
-PathCyclesSvmVolumeShader::PathCyclesSvmVolumeShader(
+PathVolumeShader::PathVolumeShader(
     std::shared_ptr<SceneData> scene,
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float minimum, Float time, UInt object,
@@ -230,7 +230,7 @@ PathCyclesSvmVolumeShader::PathCyclesSvmVolumeShader(
   }
 }
 
-VolumeCoefficients PathCyclesSvmVolumeShader::evaluate(
+VolumeCoefficients PathVolumeShader::evaluate(
     const VolumeStack &stack, Float3 position, VolumePhaseSet *phases) const noexcept {
   _sd.P = position;
   evaluate_cycles_svm_volume_stack(_scene, _parameters, stack, _sd, _state, _shadow);
@@ -238,7 +238,7 @@ VolumeCoefficients PathCyclesSvmVolumeShader::evaluate(
   return cycles_svm_volume_coefficients(_sd);
 }
 
-VolumeCoefficients PathCyclesSvmVolumeShader::evaluate_entry(
+VolumeCoefficients PathVolumeShader::evaluate_entry(
     const VolumeStackEntry &entry, Float3 position, std::uint32_t mask) const noexcept {
   _sd.P = position;
   _sd.closure->set_left(0u);
@@ -267,12 +267,12 @@ VolumeCoefficients PathCyclesSvmVolumeShader::evaluate_entry(
   return result;
 }
 
-UInt PathCyclesSvmVolumeShader::shader_flags(const VolumeStackEntry &entry) const noexcept {
+UInt PathVolumeShader::shader_flags(const VolumeStackEntry &entry) const noexcept {
   return (*_scene->shader_runtime->kernel_shader_buffer)->read(entry.shader & shaders::shader_mask)
       .flags.cast<unsigned>();
 }
 
-Float PathCyclesSvmVolumeShader::object_density(const VolumeStackEntry &entry) const noexcept {
+Float PathVolumeShader::object_density(const VolumeStackEntry &entry) const noexcept {
   Float density = 1.0f;
   $if(entry.object != shaders::object_none) {
     density = _scene->shader_runtime->objects->read_object(entry.object).volume_density;
@@ -280,7 +280,7 @@ Float PathCyclesSvmVolumeShader::object_density(const VolumeStackEntry &entry) c
   return density;
 }
 
-luisa::compute::Float4x4 PathCyclesSvmVolumeShader::object_transform(
+luisa::compute::Float4x4 PathVolumeShader::object_transform(
     const VolumeStackEntry &entry, bool inverse) const noexcept {
   luisa::compute::Float4x4 result = make_float4x4(1.0f);
   $if(entry.object != shaders::object_none) {
@@ -294,11 +294,11 @@ luisa::compute::Float4x4 PathCyclesSvmVolumeShader::object_transform(
   return result;
 }
 
-Bool PathCyclesSvmVolumeShader::camera_ray() const noexcept {
+Bool PathVolumeShader::camera_ray() const noexcept {
   return (_state.visibility & static_cast<unsigned>(abi::PATH_RAY_VISIBILITY_CAMERA)) != 0u;
 }
 
-Bool PathCyclesSvmVolumeShader::homogeneous(const VolumeStackEntry &entry) const noexcept {
+Bool PathVolumeShader::homogeneous(const VolumeStackEntry &entry) const noexcept {
   return cycles_svm_volume_is_homogeneous(_scene, entry);
 }
 } // namespace psycles::render::detail

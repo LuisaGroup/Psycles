@@ -14,7 +14,7 @@ void test_deferred_ptex_hints(Device &device, const std::filesystem::path &path)
   const std::vector<ImageBinding> handles{
       {.resource_id = 1u, .interpolation = ImageInterpolation::closest,
        .extension = ImageExtension::repeat}};
-  std::vector<CyclesSvmImageBindingGpu> bindings{
+  std::vector<ImageBindingGpu> bindings{
       make_cycles_svm_image_binding(0u, handles[0].interpolation, handles[0].extension)};
   bindings.front().sampler |= cycles_svm_image_ptex_flag;
   const VirtualTextureCacheOptions opts{

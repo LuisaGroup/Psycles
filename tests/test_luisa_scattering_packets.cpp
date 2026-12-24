@@ -52,7 +52,7 @@ constexpr auto mask=(1ull<<glass)|(1ull<<metal)|(1ull<<hair)|(1ull<<diffuse)|
                     (1ull<<painted)|(1ull<<plated);
 constexpr unsigned n=512,count=std::size(types)*n,stride=8;
 
-class Globals final : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+class Globals final : public psycles::test_support::DefaultKernelGlobals {
     const BufferFloat &tables;
     const render::SpectrumInstance &spec;
 public:
@@ -571,7 +571,7 @@ struct Case {
 constexpr unsigned thin=tag::type_scattering_thin_dielectric;
 constexpr auto bare=(1ull<<glass)|(1ull<<metal)|(1ull<<thin);
 
-class Lookup final: public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+class Lookup final: public psycles::test_support::DefaultKernelGlobals {
     const BufferFloat &t;
     const render::SpectrumInstance &s;
 public:

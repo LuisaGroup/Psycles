@@ -82,7 +82,7 @@ inline constexpr std::uint32_t values_per_scenario = 5u;
           $default { random = make_float3(0.37f, 0.92f, 0.9999f); };
         };
 
-        psycles::test_support::DefaultCyclesSvmKernelGlobals kernel_globals;
+        psycles::test_support::DefaultKernelGlobals kernel_globals;
         const auto shader_data = make_shader_data();
         auto closure_value = make_closure();
         const auto sample = detail::bsdf_hair_chiang_sample(

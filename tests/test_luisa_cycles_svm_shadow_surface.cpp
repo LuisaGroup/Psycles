@@ -28,7 +28,7 @@ constexpr auto features =
     psycles::compiler::svm::kernel_feature_subsurface;
 
 class TableKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
   const BufferFloat &_table;
 
 public:

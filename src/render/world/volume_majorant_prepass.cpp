@@ -24,7 +24,7 @@ VolumeMajorantCellExtrema evaluate_cycles_svm_volume_density_cell(
     const auto sample_minimum = cell_minimum - padding;
     const auto sample_size = cell_size + 2.0f * padding;
     const shaders::PathState state{shaders::path_ray_visibility_camera, 0u};
-    const PathCyclesSvmVolumeShader shader{
+    const PathVolumeShader shader{
         scene, parameters, sample_minimum, make_float3(0.0f), 0.0f, 0.5f,
         entry.object, state,
         platform::lookup3::hash(cell_index ^ 0x15b4f88du, 0u, 0u), false, true};

@@ -112,7 +112,7 @@ void run(Device &device) {
           const shaders::TransformState transforms{identity, identity, identity,
                                                identity};
           const shaders::PathState path{shaders::path_ray_visibility_camera, 0u};
-          const DefaultCyclesSvmKernelGlobals kg;
+          const DefaultKernelGlobals kg;
           shaders::EvaluationResult status;
           shaders::eval_nodes(kg, source, domains[domain], 0u, masks[domain], used,
                           transforms, sd, path, status);

@@ -12,7 +12,7 @@
 
 namespace psycles::render::detail {
 
-struct CyclesSvmSurfaceBucketSpecialization {
+struct SurfaceBucketSpecialization {
   std::vector<std::uint8_t> active_shader_mask;
   std::optional<compiler::svm::ShaderEntryUsage> entry_usage;
   std::size_t max_surface_closures{0u};
@@ -24,6 +24,6 @@ struct CyclesSvmSurfaceBucketSpecialization {
 [[nodiscard]] std::shared_ptr<const SurfacePopulationComponent>
 make_cycles_svm_surface_population_component(
     const std::shared_ptr<SceneData> &scene,
-    CyclesSvmSurfaceBucketSpecialization bucket = {}) noexcept;
+    SurfaceBucketSpecialization bucket = {}) noexcept;
 
 } // namespace psycles::render::detail

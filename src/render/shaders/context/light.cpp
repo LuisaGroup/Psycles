@@ -152,7 +152,7 @@ void setup_lamp(const SceneData &scene,
 
 } // namespace
 
-CyclesSvmLightShaderData setup_cycles_svm_light_shader_data(
+LightShaderData setup_cycles_svm_light_shader_data(
     const std::shared_ptr<SceneData> &scene, const shaders::KernelGlobals &kg,
     const Var<DirectLightTaskCall> &task,
     const Var<RenderKernelParameters> &parameters) noexcept {
@@ -217,7 +217,7 @@ CyclesSvmLightShaderData setup_cycles_svm_light_shader_data(
       const auto lcg_state = sd.lcg_state;
       sd = setup_cycles_svm_background_shader_data(
           *scene, task.ray_origin, task.ray_direction, task.ray_dD,
-          task.ray_time, 0u, CyclesSvmBackgroundEvaluation::light);
+          task.ray_time, 0u, BackgroundEvaluation::light);
       sd.lcg_state = lcg_state;
     }
     $else { setup_nonbackground(); };
@@ -234,14 +234,14 @@ CyclesSvmLightShaderData setup_cycles_svm_light_shader_data(
 
 namespace {
 
-class CyclesSvmLightEmission final : public DirectLightEmissionComponent {
+class LightEmission final : public DirectLightEmissionComponent {
   std::shared_ptr<SceneData> _scene;
   CameraProjection _camera_projection;
   bool _reflective_caustics;
   bool _refractive_caustics;
 
 public:
-  CyclesSvmLightEmission(std::shared_ptr<SceneData> scene,
+  LightEmission(std::shared_ptr<SceneData> scene,
                          CameraProjection camera_projection,
                          bool reflective_caustics, bool refractive_caustics)
       : _scene{std::move(scene)}, _camera_projection{camera_projection},
@@ -262,9 +262,9 @@ public:
     $outline_when_with_name(
         svm_policy.outline_evaluation,
         use_spectral ? "simd_eval_light_nee_spectral" : "simd_eval_light_nee") {
-      const PathCyclesSvmKernelGlobals kg{
+      const SceneKernelGlobals kg{
           _scene, parameters, _camera_projection, Bool{_reflective_caustics},
-          Bool{_refractive_caustics}, PathCyclesSvmShaderDomain::light_emission,
+          Bool{_refractive_caustics}, PathShaderDomain::light_emission,
           {}, false, local_vt_ptr, nullptr, use_spectral ? spectrum : nullptr};
       auto setup =
           setup_cycles_svm_light_shader_data(_scene, kg, task, parameters);
@@ -288,9 +288,9 @@ public:
                                  (_scene->shader_runtime->kernel_features & shaders::kernel_feature_node_portal)
                                      ? task.portal_depth.cast<unsigned>() : UInt{0u}};
       const auto usage = cycles_svm_domain_entry_usage(
-          *_scene, PathCyclesSvmShaderDomain::light_emission);
+          *_scene, PathShaderDomain::light_emission);
       const auto active_mask = cycles_svm_domain_shader_mask(
-          *_scene, PathCyclesSvmShaderDomain::light_emission);
+          *_scene, PathShaderDomain::light_emission);
       compiler::lowering::translate_svm_nodes_assume_valid(
           with_cycles_svm_tuning(
               *_scene,
@@ -365,7 +365,7 @@ make_cycles_svm_light_emission_component(
     const std::shared_ptr<SceneData> &scene,
     CameraProjection camera_projection, bool reflective_caustics,
     bool refractive_caustics) noexcept {
-  return std::make_shared<CyclesSvmLightEmission>(
+  return std::make_shared<LightEmission>(
       scene, camera_projection, reflective_caustics, refractive_caustics);
 }
 

@@ -1123,7 +1123,7 @@ void test_vt_cache_multislot_parity_and_stress(Device &device, Stream &stream) {
                                ImageInterpolation::cubic};
 
   std::vector<ImageBinding> handles;
-  std::vector<CyclesSvmImageBindingGpu> gpu_bindings;
+  std::vector<ImageBindingGpu> gpu_bindings;
   for (const std::uint32_t res_id : {1u, 2u}) {
     for (const auto ext : exts) {
       for (const auto interp : interps) {

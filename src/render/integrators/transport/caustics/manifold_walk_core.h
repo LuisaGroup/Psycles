@@ -171,7 +171,7 @@ struct CausticsSpectralContext {
   luisa::compute::Float hero_cf{1.0f};
   std::optional<SampledWavelengths> swl;
   luisa::compute::UInt *vt_miss_page{nullptr};
-  PathCyclesSvmKernelGlobals kg_caster;
+  SceneKernelGlobals kg_caster;
   shaders::detail::ClosureTypeMask caster_closure_types{};
   shaders::ClosurePool::Options caster_pool_opts{};
   std::size_t closure_cap{2u};
@@ -280,11 +280,11 @@ void solve_block_tridiagonal(
     std::array<luisa::compute::Float4, kMaxChainLen> &sol_cols) noexcept;
 
 [[nodiscard]] shaders::ClosurePool::Options closure_pool_options_for_kg(
-    const PathCyclesSvmKernelGlobals &kg, std::uint32_t spectral_dim) noexcept;
+    const SceneKernelGlobals &kg, std::uint32_t spectral_dim) noexcept;
 
 void evaluate_masked_svm(
     const std::shared_ptr<SceneData> &scene,
-    const PathCyclesSvmKernelGlobals &kg,
+    const SceneKernelGlobals &kg,
     const shaders::TransformState &transforms,
     shaders::ShaderData &sd,
     const shaders::PathState &path_state,
@@ -326,7 +326,7 @@ void build_caster_geometry_frame(
     luisa::compute::UInt *ooc_miss_geom = nullptr) noexcept;
 
 [[nodiscard]] SampledSpectrum eval_caster_transmission(
-    const PathCyclesSvmKernelGlobals &kg,
+    const SceneKernelGlobals &kg,
     const shaders::ClosurePool &closures,
     luisa::compute::Expr<std::uint32_t> closure_idx,
     luisa::compute::Expr<std::uint32_t> shader_id,
@@ -352,7 +352,7 @@ select_refractive_closure(const shaders::ClosurePool &closures) noexcept;
     luisa::compute::Float3 T2) noexcept;
 
 [[nodiscard]] SmsClosureSelection select_sms_closures(
-    const PathCyclesSvmKernelGlobals &kg,
+    const SceneKernelGlobals &kg,
     const shaders::ClosurePool &closures,
     luisa::compute::Expr<float> cos_wi_macro) noexcept;
 
@@ -362,7 +362,7 @@ select_refractive_closure(const shaders::ClosurePool &closures) noexcept;
     luisa::compute::Expr<luisa::float2> u_rand) noexcept;
 
 [[nodiscard]] SampledSpectrum eval_sms_caster_weight(
-    const PathCyclesSvmKernelGlobals &kg,
+    const SceneKernelGlobals &kg,
     const shaders::ClosurePool &closures,
     luisa::compute::Expr<std::uint32_t> closure_idx,
     luisa::compute::Expr<std::uint32_t> shader_id,

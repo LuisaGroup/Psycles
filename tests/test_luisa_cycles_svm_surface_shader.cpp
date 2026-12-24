@@ -96,7 +96,7 @@ void write_pick(BufferUInt &meta, std::uint32_t base,
                                              .alpha = 1.0f});
 
         auto shader_data = make_shader_data(&pool);
-        psycles::test_support::DefaultCyclesSvmKernelGlobals kernel_globals;
+        psycles::test_support::DefaultKernelGlobals kernel_globals;
         const auto wo = normalize(make_float3(0.3f, -0.2f, 1.0f));
         const auto evaluation = detail::surface_shader_bsdf_eval(
             kernel_globals, shader_data, wo, shaders::shader_use_mis,

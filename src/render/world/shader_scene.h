@@ -7,7 +7,7 @@
 
 namespace psycles::render::detail {
 
-struct CyclesInstanceIntersectionPlan;
+struct InstanceIntersectionPlan;
 
 // Checked lookup in the compiled Cycles used-shader domain. Missing native
 // state is an invalid scene, never permission to consult the legacy cache.
@@ -41,7 +41,7 @@ void upload_cycles_svm_runtime(Stream &stream,
 [[nodiscard]] bool finalize_cycles_svm_scene_runtime(
     const std::shared_ptr<SceneData> &scene,
     const scene::SceneSnapshot &snapshot,
-    std::span<const CyclesInstanceIntersectionPlan> intersection_plans,
+    std::span<const InstanceIntersectionPlan> intersection_plans,
     std::span<const GeometryUpload> mesh_uploads,
     const std::map<scene::GeometryId, std::uint32_t>
         &resource_geometry_indices,

@@ -96,7 +96,7 @@ CausticsSpectralContext::CausticsSpectralContext(
                 eval.camera_projection,
                 true,
                 true,
-                PathCyclesSvmShaderDomain::surface_only,
+                PathShaderDomain::surface_only,
                 eval.scene->caustics_caster_shader_mask,
                 false,
                 vt_miss_page_in,
@@ -419,7 +419,7 @@ void solve_block_tridiagonal(
 }
 
 shaders::ClosurePool::Options closure_pool_options_for_kg(
-    const PathCyclesSvmKernelGlobals &kg, std::uint32_t spectral_dim) noexcept {
+    const SceneKernelGlobals &kg, std::uint32_t spectral_dim) noexcept {
   const auto usage = kg.closure_usage();
   return {.may_have_thin_film = kg.may_have_thin_film(),
           .may_have_anisotropic_microfacet =
@@ -435,14 +435,14 @@ shaders::ClosurePool::Options closure_pool_options_for_kg(
 
 void evaluate_masked_svm(
     const std::shared_ptr<SceneData> &scene,
-    const PathCyclesSvmKernelGlobals &kg,
+    const SceneKernelGlobals &kg,
     const shaders::TransformState &transforms,
     shaders::ShaderData &sd,
     const shaders::PathState &path_state,
     std::span<const std::uint8_t> shader_mask) noexcept {
   const auto usage = shader_mask.empty()
                          ? cycles_svm_domain_entry_usage(
-                               *scene, PathCyclesSvmShaderDomain::surface_only)
+                               *scene, PathShaderDomain::surface_only)
                          : cycles_svm_masked_entry_usage(*scene, shader_mask);
   const auto svm_policy = svm_compilation_policy(scene->device);
   if (sd.closure != nullptr) {
@@ -730,7 +730,7 @@ MnTraceHit trace_mnee_surface(
 }
 
 SampledSpectrum eval_caster_transmission(
-    const PathCyclesSvmKernelGlobals &kg,
+    const SceneKernelGlobals &kg,
     const shaders::ClosurePool &closures,
     Expr<std::uint32_t> closure_idx,
     Expr<std::uint32_t> shader_id,
@@ -821,7 +821,7 @@ SmsTangentFrame smooth_sms_tangent_frame(
 }
 
 SmsClosureSelection select_sms_closures(
-    const PathCyclesSvmKernelGlobals &kg,
+    const SceneKernelGlobals &kg,
     const shaders::ClosurePool &closures,
     Expr<float> cos_wi_macro) noexcept {
   SmsClosureSelection out{};
@@ -901,7 +901,7 @@ Float2 sample_sms_h_offset(Expr<float> alpha2,
 }
 
 SampledSpectrum eval_sms_caster_weight(
-    const PathCyclesSvmKernelGlobals &kg,
+    const SceneKernelGlobals &kg,
     const shaders::ClosurePool &closures,
     Expr<std::uint32_t> closure_idx,
     Expr<std::uint32_t> shader_id,
@@ -1450,13 +1450,13 @@ Bool evaluate_receiver_radiance(
   const auto G_term = (cos_v0 / dist0_sq) * det_Y0 * eta_sq_factor;
 
   $if(manifold_jacobian_within_bounds(cos_v0, det_Y0, G_term)) {
-    const PathCyclesSvmKernelGlobals kg_recv{
+    const SceneKernelGlobals kg_recv{
         eval.scene,
         parameters,
         eval.camera_projection,
         true,
         true,
-        PathCyclesSvmShaderDomain::surface_only,
+        PathShaderDomain::surface_only,
         eval.scene->caustics_receiver_shader_mask,
         false,
         ctx.vt_miss_page,

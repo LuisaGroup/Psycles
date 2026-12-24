@@ -42,7 +42,7 @@ namespace spectra {
 struct DeviceLut;
 }
 
-class CyclesBsdfTableReader;
+class BsdfTableReader;
 class SpectrumCache;
 
 // Host-polymorphic spectral transport contract recorded during DSL AST build.
@@ -229,7 +229,7 @@ public:
 
   [[nodiscard]] virtual ThinFilmDielectricSpectrumFresnel
   thin_film_dielectric_fresnel(
-      const CyclesBsdfTableReader &services,
+      const BsdfTableReader &services,
       luisa::compute::Expr<float> thickness,
       luisa::compute::Expr<float> film_ior,
       const SampledSpectrum &substrate_ior,
@@ -238,7 +238,7 @@ public:
       const SampledSpectrum &lambdas) const noexcept = 0;
 
   [[nodiscard]] virtual SampledSpectrum thin_film_f82_fresnel(
-      const CyclesBsdfTableReader &services,
+      const BsdfTableReader &services,
       luisa::compute::Expr<float> thickness,
       luisa::compute::Expr<float> film_ior,
       const SampledSpectrum &f0,
@@ -247,7 +247,7 @@ public:
       const SampledSpectrum &lambdas) const noexcept = 0;
 
   [[nodiscard]] virtual SampledSpectrum thin_film_conductor_fresnel(
-      const CyclesBsdfTableReader &services,
+      const BsdfTableReader &services,
       luisa::compute::Expr<float> thickness,
       luisa::compute::Expr<float> film_ior,
       const SampledSpectrum &substrate_ior,

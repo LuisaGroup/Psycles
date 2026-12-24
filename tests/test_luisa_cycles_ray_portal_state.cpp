@@ -23,7 +23,7 @@ namespace abi = psycles::compiler::svm;
 constexpr auto count = unsigned(f::inputs.size());
 constexpr unsigned input_float_rows = 6, input_integer_rows = 3;
 
-class Globals final : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+class Globals final : public psycles::test_support::DefaultKernelGlobals {
   Bool _transform_applied;
   UInt _triangle;
 public:

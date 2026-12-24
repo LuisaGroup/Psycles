@@ -41,7 +41,7 @@ inline constexpr std::uint32_t label_count = 15u;
 }
 
 class ScatteringKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 private:
   bool _may_have_thin_film;
   std::size_t &_table_reads;

@@ -998,7 +998,7 @@ int main(int argc, char **argv) {
   scene->heap.emplace_on_update(geometry_bindless_stride, segment_buffer);
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
   scene->shader_runtime->compilation.kernel_shaders.resize(oracle.shaders);
-  scene->shader_runtime->geometry = std::make_unique<CyclesSvmGeometryRuntime>();
+  scene->shader_runtime->geometry = std::make_unique<GeometryRuntime>();
   auto &geometry = *scene->shader_runtime->geometry;
   geometry.triangle_shader_buffer = device.create_buffer<unsigned>(triangles.size());
   geometry.curve_buffer = device.create_buffer<abi::KernelCurve>(curves.size());

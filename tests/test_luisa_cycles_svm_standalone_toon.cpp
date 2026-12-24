@@ -82,7 +82,7 @@ inline constexpr std::uint32_t scenario_count = 10u;
 inline constexpr float half_pi = 1.57079632679489661923f;
 
 class ToonKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 private:
   Bool _reflective_caustics;
 

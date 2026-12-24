@@ -53,7 +53,7 @@ void evaluate_cycles_svm_volume_stack(
 
 // One ShaderData lifetime for a complete volume ray/interval. In particular,
 // stochastic texture LCG state survives successive entries and candidates.
-class PathCyclesSvmVolumeShader final : public VolumeShaderEvaluator {
+class PathVolumeShader final : public VolumeShaderEvaluator {
   std::shared_ptr<SceneData> _scene;
   const Var<RenderKernelParameters> &_parameters;
   shaders::ClosurePool _closures;
@@ -61,7 +61,7 @@ class PathCyclesSvmVolumeShader final : public VolumeShaderEvaluator {
   shaders::PathState _state;
   bool _shadow;
 public:
-  PathCyclesSvmVolumeShader(
+  PathVolumeShader(
       std::shared_ptr<SceneData> scene,
       const Var<RenderKernelParameters> &parameters,
       Float3 origin, Float3 direction, Float minimum, Float time, UInt object,

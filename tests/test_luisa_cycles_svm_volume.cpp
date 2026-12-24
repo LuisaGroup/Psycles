@@ -93,7 +93,7 @@ auto read_fixtures() {
 // These are the oracle's input tables, not a second implementation of its
 // result. All attribute lookup and conversion still execute in native SVM.
 class Globals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
   Expr<Buffer<abi::KernelObject>> _objects;
   Expr<Buffer<abi::AttributeMap>> _attributes;
   Expr<Buffer<float>> _floats;

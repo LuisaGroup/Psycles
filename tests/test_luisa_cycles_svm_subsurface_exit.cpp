@@ -80,7 +80,7 @@ bool run(const char *program, const char *backend) {
     detail::subsurface_shader_data_setup(sd);
     const auto pick = detail::surface_shader_bsdf_bssrdf_pick(
         sd, randoms.read(i).xyz());
-    psycles::test_support::DefaultCyclesSvmKernelGlobals kg;
+    psycles::test_support::DefaultKernelGlobals kg;
     constexpr auto mask = detail::ClosureTypeMask{1u} << closure::type_diffuse;
     const auto sampled = detail::surface_shader_bsdf_sample_closure(
         kg, sd, pick, mask);

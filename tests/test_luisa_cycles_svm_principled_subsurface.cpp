@@ -54,7 +54,7 @@ inline constexpr std::uint32_t subsurface_radius_y_word = 45u;
 inline constexpr std::uint32_t thin_wall_word = 52u;
 
 class SubsurfaceKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 private:
   const BufferFloat *_table;
 

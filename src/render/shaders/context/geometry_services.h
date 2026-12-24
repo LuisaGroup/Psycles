@@ -12,19 +12,19 @@
 namespace psycles::render::detail {
 
 struct GeometryUpload;
-struct CyclesInstanceIntersectionPlan;
+struct InstanceIntersectionPlan;
 
 // Build after displacement has finalized `mesh_uploads`. The source object
 // domain determines geometry order, shader request vectors are merged with
 // Cycles' first-insertion-wins set algebra, and all typed arrays are committed
 // only if every interval and source relation is valid.
-[[nodiscard]] CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
+[[nodiscard]] GeometrySceneImage build_cycles_svm_geometry_scene_image(
     const scene::SceneSnapshot &snapshot,
     const compiler::svm::CompiledShaderTable &compilation,
     const std::map<scene::MaterialId, std::uint32_t>
         &material_shader_indices,
     const compiler::svm::ObjectIdentityPlan &object_identities,
-    std::span<const CyclesInstanceIntersectionPlan> intersection_plans,
+    std::span<const InstanceIntersectionPlan> intersection_plans,
     std::span<const GeometryUpload> mesh_uploads,
     const std::map<scene::GeometryId, std::uint32_t>
         &resource_geometry_indices,

@@ -134,8 +134,8 @@ bool run(const char *program, const char *backend_name) {
   auto output = device.create_buffer<luisa::float4>(5u);
   auto scene = std::make_shared<SceneData>();
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
-  scene->shader_runtime->geometry = std::make_unique<CyclesSvmGeometryRuntime>();
-  scene->shader_runtime->objects = std::make_unique<CyclesSvmObjectRuntime>();
+  scene->shader_runtime->geometry = std::make_unique<GeometryRuntime>();
+  scene->shader_runtime->objects = std::make_unique<ObjectRuntime>();
   // Deliberately simple input lookup table. The expected rays are sampled by
   // original Cycles at the resulting raster positions, not a CPU evaluator.
   psycles::render::sensors::PixelFilterTable filter{};
@@ -183,7 +183,7 @@ bool run(const char *program, const char *backend_name) {
       out.write(0u, make_float4(ray.ray->origin(), ray.differential_position));
       out.write(1u, make_float4(ray.ray->direction(), ray.differential_direction));
       out.write(2u, make_float4(ray.ray->t_min(), ray.ray->t_max(), 0.5f, 0.0f));
-      const PathCyclesSvmKernelGlobals kg{scene, parameters,
+      const SceneKernelGlobals kg{scene, parameters,
           c.orthographic ? CameraProjection::orthographic : CameraProjection::perspective,
           true, true};
       const auto normal = make_float3(0.0f, 0.0f, 1.0f);

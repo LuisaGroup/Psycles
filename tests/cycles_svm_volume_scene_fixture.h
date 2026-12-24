@@ -23,8 +23,8 @@ inline void initialize_volume_fixture(
     auto &device = scene->device;
     scene->shader_runtime = std::make_unique<render::detail::ShaderRuntime>();
     auto &r = *scene->shader_runtime;
-    r.geometry = std::make_unique<render::detail::CyclesSvmGeometryRuntime>();
-    r.objects = std::make_unique<render::detail::CyclesSvmObjectRuntime>();
+    r.geometry = std::make_unique<render::detail::GeometryRuntime>();
+    r.objects = std::make_unique<render::detail::ObjectRuntime>();
     const auto dummy_buf = [&]<typename T>(luisa::compute::Buffer<T> &buffer) {
         buffer = upload_volume_fixture(device, stream, std::array<T, 1u>{});
     };

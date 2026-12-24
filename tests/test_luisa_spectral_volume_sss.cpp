@@ -41,7 +41,7 @@ namespace shaders = psycles::render::shaders;
 namespace spec = psycles::render::spectra;
 
 class SpectralVolumeTestKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
   const b::SpectrumInstance *_spectrum;
 
 public:

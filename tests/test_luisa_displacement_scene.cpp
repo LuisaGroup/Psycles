@@ -290,9 +290,9 @@ public:
         params.camera_inverse_transform = camera_inverse_transform;
         params.camera_world_to_ndc = camera_world_to_ndc;
 
-        const PathCyclesSvmKernelGlobals kg{
+        const SceneKernelGlobals kg{
             scene, params, scene->camera.projection, Bool{true}, Bool{true},
-            PathCyclesSvmShaderDomain::all_shaders, active_shader_mask, true};
+            PathShaderDomain::all_shaders, active_shader_mask, true};
         const auto world_to_object = inverse(object_to_world);
         const shaders::TransformState transforms{
             camera_transform, camera_inverse_transform, object_to_world,

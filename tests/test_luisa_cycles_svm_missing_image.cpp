@@ -20,7 +20,7 @@ using namespace psycles::compiler;
 namespace abi = psycles::compiler::svm;
 namespace shaders = psycles::render::shaders;
 namespace scene_detail = psycles::render::detail;
-using Binding = scene_detail::CyclesSvmImageBindingGpu;
+using Binding = scene_detail::ImageBindingGpu;
 constexpr unsigned shader_count = 48u;
 constexpr unsigned oracle_count = 60u;
 
@@ -74,7 +74,7 @@ ShaderGraph make_graph(unsigned index) {
 }
 
 class ImageGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
   Expr<BindlessArray> _textures;
   Expr<Buffer<Binding>> _bindings;
 

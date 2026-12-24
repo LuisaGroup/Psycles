@@ -42,8 +42,8 @@ bool run(const char *program, const char *backend) {
   scene->device = Device{device.impl_shared()};
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
   auto &r = *scene->shader_runtime;
-  r.geometry = std::make_unique<CyclesSvmGeometryRuntime>();
-  r.objects = std::make_unique<CyclesSvmObjectRuntime>();
+  r.geometry = std::make_unique<GeometryRuntime>();
+  r.objects = std::make_unique<ObjectRuntime>();
   const auto dummy_raw = [&]<typename T>(Buffer<T> &buffer) {
     buffer = upload(device, stream, std::array<T, 1u>{});
   };
@@ -104,7 +104,7 @@ bool run(const char *program, const char *backend) {
   };
   std::array<luisa::float4, count> baked{};
   for (auto mode = 0u; mode < 3u; ++mode) {
-    const auto evaluation = static_cast<CyclesSvmBackgroundEvaluation>(mode);
+    const auto evaluation = static_cast<BackgroundEvaluation>(mode);
     Kernel1D kernel = [scene, mode, evaluation](BufferFloat4 rays, BufferUInt2 states,
                                                 BufferFloat4 out, BufferUInt4 meta) {
       const auto i = dispatch_x();
@@ -119,7 +119,7 @@ bool run(const char *program, const char *backend) {
           3u, 5u, 2u, 1u, 4u, 0u};
       Var<RenderKernelParameters> params;
       params.camera_transform = params.camera_inverse_transform = make_float4x4(1.0f);
-      const PathCyclesSvmKernelGlobals kg{scene, params, scene->camera.projection, true, true};
+      const SceneKernelGlobals kg{scene, params, scene->camera.projection, true, true};
       if (mode == 2u) {
         const auto ray = cycles_svm_background_bake_ray(uv.x, uv.y, background_width, background_height);
         origin = make_float3(0.0f); direction = ray.direction;
@@ -259,10 +259,10 @@ bool run(const char *program, const char *backend) {
       Var<RenderKernelParameters> params;
       params.camera_transform = params.camera_inverse_transform = make_float4x4(1.0f);
       const shaders::PathState state{1u, shaders::path_ray_emission};
-      const PathCyclesSvmKernelGlobals kg{scene, params, scene->camera.projection, true, true};
+      const SceneKernelGlobals kg{scene, params, scene->camera.projection, true, true};
       out.write(0u, make_float4(evaluate_environment_emission(scene, params,
           make_float3(1.0f), make_float3(0.0f, 0.0f, 1.0f), 0.5f, 0.5f,
-          state, 0u, CyclesSvmBackgroundEvaluation::forward), kg.background_use_sun_guiding().cast<float>()));
+          state, 0u, BackgroundEvaluation::forward), kg.background_use_sun_guiding().cast<float>()));
     };
     auto shader = device.compile(kernel);
     luisa::float4 actual{};
@@ -396,8 +396,8 @@ bool run(const char *program, const char *backend) {
   scene->device = Device{device.impl_shared()};
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
   auto &r = *scene->shader_runtime;
-  r.geometry = std::make_unique<CyclesSvmGeometryRuntime>();
-  r.objects = std::make_unique<CyclesSvmObjectRuntime>();
+  r.geometry = std::make_unique<GeometryRuntime>();
+  r.objects = std::make_unique<ObjectRuntime>();
   const auto dummy_raw = [&]<typename T>(Buffer<T> &buffer) {
     buffer = upload(device, stream, std::array<T, 16u>{});
   };

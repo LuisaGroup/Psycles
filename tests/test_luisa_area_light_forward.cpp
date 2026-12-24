@@ -64,7 +64,7 @@ using EnvironmentEvaluationFunction =
     Float3 (EnvironmentLightComponent::*)(
         PathSampleContext &,
         Float3, Float3, Float,
-        CyclesSvmBackgroundEvaluation)
+        BackgroundEvaluation)
         const noexcept;
 using EnvironmentConstantEvaluationFunction =
     Float3 (EnvironmentLightComponent::*)(

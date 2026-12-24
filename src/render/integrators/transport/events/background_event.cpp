@@ -144,7 +144,7 @@ class BackgroundEventStageImpl final
                         : _environment_light->evaluate_emission_spectral(
                               sample, ray->origin(), ray->direction(),
                               sample.ray_dD,
-                              CyclesSvmBackgroundEvaluation::forward));
+                              BackgroundEvaluation::forward));
             } else {
                 if (scene->environment_emission_is_constant) {
                     environment_radiance =
@@ -152,7 +152,7 @@ class BackgroundEventStageImpl final
                 } else {
                     environment_radiance = _environment_light->evaluate_emission(
                         sample, ray->origin(), ray->direction(), sample.ray_dD,
-                        CyclesSvmBackgroundEvaluation::forward);
+                        BackgroundEvaluation::forward);
                 }
             }
         };

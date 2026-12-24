@@ -98,7 +98,7 @@ constexpr auto tangent_record_words = tangent_payload_words + 1u;
 }
 
 class NormalMapTangentKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 public:
   [[nodiscard]] UInt object_attribute_map_offset(
       Expr<std::uint32_t> object) const noexcept override {

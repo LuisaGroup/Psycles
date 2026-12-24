@@ -28,7 +28,7 @@ BidirSurfaceContext::BidirSurfaceContext(
          projection,
          true,
          true,
-         PathCyclesSvmShaderDomain::surface_only},
+         PathShaderDomain::surface_only},
       closure_types{shaders::detail::closure_types_for_kernel_features(
           scene->shader_runtime->kernel_features)},
       pool_opts{closure_pool_options_for_kg(kg, 0u)},
@@ -37,9 +37,9 @@ BidirSurfaceContext::BidirSurfaceContext(
               scene->shader_runtime->compilation.max_surface_closures, 2u),
           2u, shaders::maximum_closure_capacity)},
       shader_mask{cycles_svm_domain_shader_mask(
-          *scene, PathCyclesSvmShaderDomain::surface_only)},
+          *scene, PathShaderDomain::surface_only)},
       entry_usage{cycles_svm_domain_entry_usage(
-          *scene, PathCyclesSvmShaderDomain::surface_only)} {}
+          *scene, PathShaderDomain::surface_only)} {}
 
 Float3 bidir_triangle_world_pos(
     const std::shared_ptr<SceneData> &scene,

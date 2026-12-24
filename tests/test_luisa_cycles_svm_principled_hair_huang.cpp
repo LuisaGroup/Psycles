@@ -114,7 +114,7 @@ huang_payload(const HuangInput &input) noexcept {
 }
 
 class HuangKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 private:
   UInt _scenario;
 

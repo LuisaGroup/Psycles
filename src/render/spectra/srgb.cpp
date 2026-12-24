@@ -217,7 +217,7 @@ public:
   }
 
   [[nodiscard]] ThinFilmDielectricSpectrumFresnel thin_film_dielectric_fresnel(
-      const CyclesBsdfTableReader &services, Expr<float> thickness,
+      const BsdfTableReader &services, Expr<float> thickness,
       Expr<float> film_ior, const SampledSpectrum &substrate_ior,
       const SampledSpectrum &f0, Expr<float> cosine_incoming,
       const SampledSpectrum &) const noexcept override {
@@ -230,7 +230,7 @@ public:
   }
 
   [[nodiscard]] SampledSpectrum thin_film_f82_fresnel(
-      const CyclesBsdfTableReader &services, Expr<float> thickness,
+      const BsdfTableReader &services, Expr<float> thickness,
       Expr<float> film_ior, const SampledSpectrum &f0, const SampledSpectrum &b,
       Expr<float> cosine_incoming,
       const SampledSpectrum &) const noexcept override {
@@ -239,7 +239,7 @@ public:
   }
 
   [[nodiscard]] SampledSpectrum thin_film_conductor_fresnel(
-      const CyclesBsdfTableReader &services, Expr<float> thickness,
+      const BsdfTableReader &services, Expr<float> thickness,
       Expr<float> film_ior, const SampledSpectrum &substrate_ior,
       const SampledSpectrum &substrate_extinction, Expr<float> cosine_incoming,
       const SampledSpectrum &) const noexcept override {

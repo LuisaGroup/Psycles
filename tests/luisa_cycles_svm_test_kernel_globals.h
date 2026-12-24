@@ -14,7 +14,7 @@ using namespace luisa::compute;
 // Neutral host/JIT service projection for focused SVM node tests. Individual
 // fixtures override only the Cycles KernelGlobals services whose observable
 // state belongs to the node family under test.
-class DefaultCyclesSvmKernelGlobals : public shaders::KernelGlobals {
+class DefaultKernelGlobals : public shaders::KernelGlobals {
 public:
   [[nodiscard]] Float cycles_bsdf_data(
       Expr<std::uint32_t>) const noexcept override {

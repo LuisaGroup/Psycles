@@ -31,7 +31,7 @@ namespace abi = ::psycles::compiler::svm;
 } // namespace
 
 std::optional<shaders::DirectImageSlotInfo>
-PathCyclesSvmKernelGlobals::direct_image_slot_info(
+SceneKernelGlobals::direct_image_slot_info(
     std::int32_t image_texture_id) const noexcept {
   if (_vt_preflight_weight != nullptr || !_scene || !_scene->shader_runtime ||
       image_texture_id < 0 || _scene->shader_runtime->udim.needs_lookup(image_texture_id) ||
@@ -69,7 +69,7 @@ PathCyclesSvmKernelGlobals::direct_image_slot_info(
       .channel_mode = ch_mode};
 }
 
-Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_direct_slot(
+Float4 SceneKernelGlobals::kernel_image_interp_direct_slot(
     shaders::ShaderData &, Expr<std::uint32_t> texture_slot,
     std::uint32_t channel_mode, const shaders::Dual2 &uv) const noexcept {
   const auto sample_uv = make_float2(uv.val.x, 1.0f - uv.val.y);
@@ -83,7 +83,7 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_direct_slot(
   return s;
 }
 
-Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
+Float4 SceneKernelGlobals::kernel_image_interp_with_udim(
     shaders::ShaderData &sd, Expr<std::int32_t> image_texture_id,
     const shaders::Dual2 &uv) const noexcept {
   const auto &runtime = *_scene->shader_runtime;
@@ -117,7 +117,7 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
   return result;
 }
 
-void PathCyclesSvmKernelGlobals::project_surface_footprint(
+void SceneKernelGlobals::project_surface_footprint(
     shaders::ShaderData &sd) const noexcept {
   // Surface-projected ray differentials onto the hit tangent plane
   // (preserving primary perspective/orthographic pixel footprints and
@@ -205,7 +205,7 @@ void PathCyclesSvmKernelGlobals::project_surface_footprint(
   };
 }
 
-Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
+Float4 SceneKernelGlobals::kernel_image_interp_resolved(
     shaders::ShaderData &sd, Expr<std::int32_t> image_texture_id,
     const shaders::Dual2 &uv) const noexcept {
   const auto &vt = _scene->virtual_texture_cache;
@@ -579,7 +579,7 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
       _image_binding_count, _has_compact_channel_images);
 }
 
-Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_3d(
+Float4 SceneKernelGlobals::kernel_image_interp_3d(
     shaders::ShaderData &, Expr<std::int32_t> id, Expr<luisa::float3> P,
     Expr<std::int32_t>, Expr<bool>) const noexcept {
   if (!_scene || !_scene->shader_runtime || !_scene->shader_runtime->geometry ||

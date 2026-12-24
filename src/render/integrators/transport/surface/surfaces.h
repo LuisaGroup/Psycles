@@ -55,7 +55,7 @@ struct SurfacePopulationContext {
 // Host/JIT object whose device-local storage is populated exactly once for a
 // path hit. Every method consumes retained native closures without replaying
 // the material graph.
-struct CyclesSvmSurfaceState {
+struct SurfaceState {
     const shaders::KernelGlobals &kernel_globals;
     shaders::ShaderData &shader_data;
     shaders::detail::ClosureTypeMask closure_types;
@@ -71,7 +71,7 @@ class PopulatedSurfaceShader {
   public:
     virtual ~PopulatedSurfaceShader() noexcept = default;
 
-    [[nodiscard]] virtual std::optional<CyclesSvmSurfaceState>
+    [[nodiscard]] virtual std::optional<SurfaceState>
     native_surface_state() const noexcept { return std::nullopt; }
 
     [[nodiscard]] virtual Expr<std::uint32_t>

@@ -110,7 +110,7 @@ static_assert(shaders::kernel_feature_subsurface ==
               psycles::compiler::svm::kernel_feature_subsurface);
 
 class TableSentinelKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 public:
   [[nodiscard]] Float
   cycles_bsdf_data(Expr<std::uint32_t> index) const noexcept override {
@@ -126,7 +126,7 @@ public:
 };
 
 class ModifierKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 public:
   [[nodiscard]] Float
   transparent_roughness_squared_threshold() const noexcept override {
@@ -266,7 +266,7 @@ void assign(detail::BsdfSample &destination,
                                  .T = make_float3(0.0f)});
     };
 
-    psycles::test_support::DefaultCyclesSvmKernelGlobals kernel_globals;
+    psycles::test_support::DefaultKernelGlobals kernel_globals;
     auto generic_shader_data = make_shader_data(&pool);
     auto direct_shader_data = make_shader_data(&pool);
     const auto common = pool.common(allocated.index);
@@ -522,7 +522,7 @@ void assign(detail::BsdfSample &destination,
         const auto normal = normalize(make_float3(0.2f, -0.3f, 1.0f));
         pool.set_normal(allocated.index, normal);
 
-        psycles::test_support::DefaultCyclesSvmKernelGlobals kernel_globals;
+        psycles::test_support::DefaultKernelGlobals kernel_globals;
         auto shader_data = make_shader_data(&pool);
         shader_data.N = normal;
         shader_data.Ng = normal;

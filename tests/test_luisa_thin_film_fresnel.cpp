@@ -48,7 +48,7 @@ template <typename Device, typename Kernel>
   return shader;
 }
 
-class TableShaderServices final : public CyclesBsdfTableReader {
+class TableShaderServices final : public BsdfTableReader {
 
 private:
   const BufferFloat &_table;

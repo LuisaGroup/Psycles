@@ -35,8 +35,8 @@ bool run(const char *program, const char *backend) {
   auto scene = std::make_shared<SceneData>();
   scene->device = Device{device.impl_shared()};
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
-  scene->shader_runtime->geometry = std::make_unique<CyclesSvmGeometryRuntime>();
-  scene->shader_runtime->objects = std::make_unique<CyclesSvmObjectRuntime>();
+  scene->shader_runtime->geometry = std::make_unique<GeometryRuntime>();
+  scene->shader_runtime->objects = std::make_unique<ObjectRuntime>();
   scene->light_count = case_count;
   scene->emissive_triangle_count = case_count;
   scene->cycles_background_shader_id = 0u;
@@ -147,7 +147,7 @@ bool run(const char *program, const char *backend) {
         Var<RenderKernelParameters> parameters;
         parameters.camera_transform = make_float4x4(1.0f);
         parameters.camera_inverse_transform = make_float4x4(1.0f);
-        const PathCyclesSvmKernelGlobals kg{
+        const SceneKernelGlobals kg{
             scene, parameters, psycles::scene::CameraProjection{}, true,
             true};
         const auto light =

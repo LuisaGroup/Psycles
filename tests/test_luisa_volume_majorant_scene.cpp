@@ -938,10 +938,10 @@ void run_scene_build(
                 psycles::render::shaders::path_ray_visibility_camera, 0u};
             const psycles::render::shaders::PathState indirect_state{
                 psycles::render::shaders::path_ray_visibility_diffuse, 0u, 1u, 0u, 1u};
-            const PathCyclesSvmVolumeShader camera_shader{
+            const PathVolumeShader camera_shader{
                 scene, parameters, world_origin, world_direction, 0.0f, 0.5f,
                 91u, camera_state, 0u, false};
-            const PathCyclesSvmVolumeShader indirect_shader{
+            const PathVolumeShader indirect_shader{
                 scene, parameters, world_origin, world_direction, 0.0f, 0.5f,
                 91u, indirect_state, 0u, false};
             auto camera_provider = make_scene_volume_majorant_entry_provider(camera_shader);
@@ -1186,7 +1186,7 @@ void run_scene_build(
             parameters.camera_transform = parameters.camera_inverse_transform = make_float4x4(1.0f);
             const psycles::render::shaders::PathState state{
                 psycles::render::shaders::path_ray_visibility_camera, 0u};
-            const PathCyclesSvmVolumeShader shader{
+            const PathVolumeShader shader{
                 scene, parameters, ray_origin, ray_direction, 0.0f, 0.5f,
                 91u, state, 0u, false};
             const VolumeStackEntry entry{

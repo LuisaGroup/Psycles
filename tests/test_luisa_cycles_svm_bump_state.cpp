@@ -19,7 +19,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
 namespace shaders = psycles::render::shaders;
-using psycles::test_support::DefaultCyclesSvmKernelGlobals;
+using psycles::test_support::DefaultKernelGlobals;
 
 constexpr auto scenario_count = 8u;
 constexpr auto scenario_output_count = 9u;
@@ -47,7 +47,7 @@ constexpr auto displacement_scenario_count = 4u;
   return false;
 }
 
-class BumpStateKernelGlobals final : public DefaultCyclesSvmKernelGlobals {
+class BumpStateKernelGlobals final : public DefaultKernelGlobals {
 public:
   [[nodiscard]] Var<AttributeMap>
   attribute_map(Expr<std::uint32_t> offset) const noexcept override {

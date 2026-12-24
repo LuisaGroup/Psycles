@@ -116,7 +116,7 @@ bool run(Device &device,bool radiance) {
             pool.set_scattering(a.index,{tangent,select(.12f,0.f,smooth),select(.28f,0.f,smooth),
                 1.5f,2.f,make_float3(.55f,.32f,.19f),make_float3(.36f,.4f,.16f),
                 make_float3(.15f),.25f,.2f,.26f,.31f,8u,2u,0u,convert});
-            psycles::test_support::DefaultCyclesSvmKernelGlobals kg;
+            psycles::test_support::DefaultKernelGlobals kg;
             const auto sample=shader::bsdf_sample(kg,sd,a.index,random.read(i).xyz(),
                                                    tag::scattering_mask,transport);
             const auto eval=shader::bsdf_eval(kg,sd,a.index,make_float3(-.8f,0.f,.6f),

@@ -39,8 +39,8 @@ bool run(const char *program, const char *backend) {
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
   scene->curve_geometries.emplace_back();
   auto &runtime = *scene->shader_runtime;
-  runtime.objects = std::make_unique<CyclesSvmObjectRuntime>();
-  runtime.geometry = std::make_unique<CyclesSvmGeometryRuntime>();
+  runtime.objects = std::make_unique<ObjectRuntime>();
+  runtime.geometry = std::make_unique<GeometryRuntime>();
   std::vector<abi::KernelObject> objects(count);
   std::vector<unsigned> flags(count);
   std::vector<abi::KernelCurve> curves(curve_setup_primitive_base + count);
@@ -126,7 +126,7 @@ bool run(const char *program, const char *backend) {
             scene->shader_runtime->objects->object_flag_buffer->read(surface.cycles_object_index), surface.cycles_primitive_type));
         meta.write(i * 2u + 1u, make_uint4(surface.cycles_object_index, surface.cycles_primitive_index, p.is_curve.cast<unsigned>(), 0u));
       } else {
-        const PathCyclesSvmKernelGlobals kg{scene, params, scene->camera.projection, true, true};
+        const SceneKernelGlobals kg{scene, params, scene->camera.projection, true, true};
         const auto setup = setup_cycles_svm_ray_shader_data(scene, kg, ray, i, 0u, make_float2(0.0f), D.w, diff.x, diff.y, P.w, 0u, params);
         const auto &sd = setup.shader_data;
         output.write(i * 7u, make_float4(sd.P, sd.time));

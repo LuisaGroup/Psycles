@@ -4,7 +4,7 @@ namespace psycles::render::detail {
 
 using namespace luisa::compute;
 
-Float cycles_table_1d(const CyclesBsdfTableReader &reader, Float x,
+Float cycles_table_1d(const BsdfTableReader &reader, Float x,
                       Expr<std::uint32_t> offset, std::uint32_t size) noexcept {
     const auto coordinate = clamp(x, 0.0f, 1.0f) * static_cast<float>(size - 1u);
     const auto index = min(cast<luisa::uint>(coordinate), size - 1u);
@@ -15,7 +15,7 @@ Float cycles_table_1d(const CyclesBsdfTableReader &reader, Float x,
     return lerp(data0, data1, t);
 }
 
-Float cycles_table_2d(const CyclesBsdfTableReader &reader, Float x, Float y,
+Float cycles_table_2d(const BsdfTableReader &reader, Float x, Float y,
                       Expr<std::uint32_t> offset, std::uint32_t x_size,
                       std::uint32_t y_size) noexcept {
     const auto coordinate =
@@ -29,7 +29,7 @@ Float cycles_table_2d(const CyclesBsdfTableReader &reader, Float x, Float y,
     return lerp(data0, data1, t);
 }
 
-Float cycles_table_3d(const CyclesBsdfTableReader &reader, Float x, Float y,
+Float cycles_table_3d(const BsdfTableReader &reader, Float x, Float y,
                       Float z, Expr<std::uint32_t> offset, std::uint32_t x_size,
                       std::uint32_t y_size, std::uint32_t z_size) noexcept {
     const auto coordinate =

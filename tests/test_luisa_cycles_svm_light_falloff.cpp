@@ -296,7 +296,7 @@ template <typename... Args>
                                                     identity};
         const shaders::PathState path_state{
             shaders::path_ray_visibility_camera, 0u};
-        const psycles::test_support::DefaultCyclesSvmKernelGlobals
+        const psycles::test_support::DefaultKernelGlobals
             kernel_globals;
         shaders::EvaluationResult result;
         shaders::eval_nodes(

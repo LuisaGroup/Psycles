@@ -25,7 +25,7 @@ using psycles::test_support::light_emission_cases;
 constexpr auto case_count = static_cast<unsigned>(light_emission_cases.size());
 
 class TableKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
   const BufferFloat &_table;
 
 public:
@@ -139,8 +139,8 @@ bool production_lamp(Device &device, Stream &stream) {
   scene->device = Device{device.impl_shared()};
   scene->shader_runtime = std::make_unique<backend::ShaderRuntime>();
   auto &runtime = *scene->shader_runtime;
-  runtime.geometry = std::make_unique<backend::CyclesSvmGeometryRuntime>();
-  runtime.objects = std::make_unique<backend::CyclesSvmObjectRuntime>();
+  runtime.geometry = std::make_unique<backend::GeometryRuntime>();
+  runtime.objects = std::make_unique<backend::ObjectRuntime>();
   runtime.compilation.table.words =
       psycles::test_support::make_light_emission_image();
   auto &used = runtime.compilation.table.node_types_used;

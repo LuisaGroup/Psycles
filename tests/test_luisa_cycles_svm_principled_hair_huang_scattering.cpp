@@ -30,7 +30,7 @@ inline constexpr std::uint32_t values_per_scenario = 5u;
 inline constexpr std::uint32_t meta_per_scenario = 3u;
 
 class TableKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 private:
   const BufferFloat &_table;
 

@@ -113,7 +113,7 @@ template <std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
                   Buffer<std::uint32_t>, std::uint32_t>{
       [used](BufferUInt words, BufferFloat4 output, BufferUInt meta,
              UInt scenario) noexcept {
-        psycles::test_support::DefaultCyclesSvmKernelGlobals kernel_globals;
+        psycles::test_support::DefaultKernelGlobals kernel_globals;
         shaders::ClosurePool closures{Capacity};
         auto shader_data = make_shader_data(&closures);
         const shaders::PathState path_state{

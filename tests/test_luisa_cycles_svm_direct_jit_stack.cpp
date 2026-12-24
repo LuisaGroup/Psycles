@@ -112,7 +112,7 @@ bool run_nested_stack_test(Device &device, Stream &stream) {
 bool run_static_offset_nodes_test(Device &device, Stream &stream) {
   auto dummy_words = device.create_buffer<std::uint32_t>(4u);
   auto out_buf = device.create_buffer<luisa::float4>(2u);
-  psycles::test_support::DefaultCyclesSvmKernelGlobals kg{};
+  psycles::test_support::DefaultKernelGlobals kg{};
 
   auto kernel = device.compile<1u>(
       [&](BufferUInt words, BufferFloat4 out) noexcept {
@@ -192,7 +192,7 @@ namespace compiler = psycles::compiler;
 namespace scene = psycles::scene;
 
 class StructuralDedupKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 private:
   [[nodiscard]] static Float4 deterministic_sample(
       Expr<std::uint32_t> id, std::uint32_t channel_mode,
@@ -836,7 +836,7 @@ bool run_microfacet_node_data_view_dedup_test(Device &device, Stream &stream) {
 }
 
 class ScopedUsageKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 private:
   ClosureUsage _usage;
   bool _may_thin_film;

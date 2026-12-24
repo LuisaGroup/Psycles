@@ -281,14 +281,14 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
 
 } // namespace
 
-Var<CyclesSvmObjectRuntime::Record>
-CyclesSvmObjectRuntime::read_object(Expr<luisa::uint> index) const noexcept {
+Var<ObjectRuntime::Record>
+ObjectRuntime::read_object(Expr<luisa::uint> index) const noexcept {
   return with_object(index, [](const Buffer<Record> &buffer, Expr<luisa::uint> local) {
     return buffer->read(local);
   });
 }
 
-void CyclesSvmObjectRuntime::upload_objects(
+void ObjectRuntime::upload_objects(
     Stream &stream, std::uint64_t &queued_bytes) noexcept {
   if (additional_object_buffers.empty()) {
     upload_device_scene_array(stream, object_buffer, image.objects, queued_bytes);
@@ -304,7 +304,7 @@ void CyclesSvmObjectRuntime::upload_objects(
   LUISA_ASSERT(records.empty(), "Incomplete Cycles object upload.");
 }
 
-void CyclesSvmObjectRuntime::update_objects(Stream &stream) noexcept {
+void ObjectRuntime::update_objects(Stream &stream) noexcept {
   std::uint64_t queued = 0u;
   upload_objects(stream, queued);
   upload_device_scene_array(stream, object_flag_buffer, image.object_flags, queued);
@@ -523,7 +523,7 @@ build_cycles_svm_runtime(const std::shared_ptr<SceneData> &scene,
         static_cast<std::uint32_t>(next_native_texture_slot++);
     if (binding.nishita) {
       runtime->nishita_images.emplace_back(
-          CyclesSvmNishitaImageRuntime{.parameters = *binding.nishita,
+          NishitaImageRuntime{.parameters = *binding.nishita,
                                       .texture_slot = texture_slot});
       runtime->image_bindings.emplace_back(make_cycles_svm_image_binding(
           texture_slot, binding.interpolation, binding.extension));
@@ -554,13 +554,13 @@ build_cycles_svm_runtime(const std::shared_ptr<SceneData> &scene,
   }
   if (!runtime->image_bindings.empty()) {
     runtime->image_binding_buffer.emplace(
-        scene->device.create_buffer<CyclesSvmImageBindingGpu>(
+        scene->device.create_buffer<ImageBindingGpu>(
             runtime->image_bindings.size()));
   }
   // Cycles always materializes dummy particle entry zero, even when no object
   // has particle data. The formal host packer therefore makes this non-empty.
   runtime->particle_buffer.emplace(
-      scene->device.create_buffer<CyclesSvmParticleGpu>(
+      scene->device.create_buffer<ParticleGpu>(
           runtime->particle_records.size()));
   for (const auto &unit : units) {
     if (unit.kernel.use_transparent_shadow && unit.shader &&
@@ -636,7 +636,7 @@ void upload_cycles_svm_runtime(Stream &stream,
 bool finalize_cycles_svm_scene_runtime(
     const std::shared_ptr<SceneData> &scene,
     const scene::SceneSnapshot &snapshot,
-    std::span<const CyclesInstanceIntersectionPlan> intersection_plans,
+    std::span<const InstanceIntersectionPlan> intersection_plans,
     std::span<const GeometryUpload> mesh_uploads,
     const std::map<scene::GeometryId, std::uint32_t>
         &resource_geometry_indices,
@@ -1003,7 +1003,7 @@ bool finalize_cycles_svm_scene_runtime(
       allocate_geometry(geometry_image.volume_voxel_data);
   LUISA_ASSERT(host_backed_bytes == placement.mapped_bytes,
                "Inconsistent immutable geometry placement");
-  using Object = CyclesSvmObjectRuntime::Record;
+  using Object = ObjectRuntime::Record;
   const auto object_count = device_scene_extent(object_image.objects.size());
   const auto capacity = std::max<std::size_t>(1u, instance_buffer_limit() / sizeof(Object));
   const auto banks = 1u + (object_count - 1u) / capacity;
@@ -1064,7 +1064,7 @@ bool finalize_cycles_svm_scene_runtime(
         geometry_image.curves.size(),
         sizeof(compiler::svm::KernelCurve));
     const double vol_grid_mib = buf_mib(
-        geometry_image.volume_grids.size(), sizeof(CyclesSvmVolumeGridGpu));
+        geometry_image.volume_grids.size(), sizeof(VolumeGridGpu));
     const double vol_vox_mib = buf_mib(
         geometry_image.volume_voxel_data.size(), sizeof(float));
     const double objects_mib = buf_mib(
@@ -1089,8 +1089,8 @@ bool finalize_cycles_svm_scene_runtime(
         vol_vox_mib, objects_mib, obj_flags_mib);
   }
 
-  auto geometry_runtime = std::make_unique<CyclesSvmGeometryRuntime>(
-      CyclesSvmGeometryRuntime{
+  auto geometry_runtime = std::make_unique<GeometryRuntime>(
+      GeometryRuntime{
           .image = std::move(geometry_image),
           .attribute_map_buffer = std::move(attribute_map_buffer),
           .attribute_float_buffer = std::move(attribute_float_buffer),
@@ -1110,8 +1110,8 @@ bool finalize_cycles_svm_scene_runtime(
           .host_backed_bytes = host_backed_bytes,
           .host_backing_credit = host_backing_credit,
           .host_mapped_tables = mapped_tables});
-  auto object_runtime = std::make_unique<CyclesSvmObjectRuntime>(
-      CyclesSvmObjectRuntime{.image = std::move(object_image),
+  auto object_runtime = std::make_unique<ObjectRuntime>(
+      ObjectRuntime{.image = std::move(object_image),
                              .object_buffer = std::move(object_buffer),
                              .additional_object_buffers = std::move(additional_object_buffers),
                              .object_flag_buffer =

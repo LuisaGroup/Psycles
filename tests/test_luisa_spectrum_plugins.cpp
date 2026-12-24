@@ -238,7 +238,7 @@ public:
     return _inner->lane_iors(ior_d, abbe_v, lambdas);
   }
   [[nodiscard]] b::ThinFilmDielectricSpectrumFresnel thin_film_dielectric_fresnel(
-      const b::CyclesBsdfTableReader &services, Expr<float> thickness,
+      const b::BsdfTableReader &services, Expr<float> thickness,
       Expr<float> film_ior, const b::SampledSpectrum &substrate_ior,
       const b::SampledSpectrum &f0, Expr<float> cosine_incoming,
       const b::SampledSpectrum &lambdas) const noexcept override {
@@ -247,7 +247,7 @@ public:
         lambdas);
   }
   [[nodiscard]] b::SampledSpectrum thin_film_f82_fresnel(
-      const b::CyclesBsdfTableReader &services, Expr<float> thickness,
+      const b::BsdfTableReader &services, Expr<float> thickness,
       Expr<float> film_ior, const b::SampledSpectrum &f0,
       const b::SampledSpectrum &b, Expr<float> cosine_incoming,
       const b::SampledSpectrum &lambdas) const noexcept override {
@@ -255,7 +255,7 @@ public:
                                          cosine_incoming, lambdas);
   }
   [[nodiscard]] b::SampledSpectrum thin_film_conductor_fresnel(
-      const b::CyclesBsdfTableReader &services, Expr<float> thickness,
+      const b::BsdfTableReader &services, Expr<float> thickness,
       Expr<float> film_ior, const b::SampledSpectrum &substrate_ior,
       const b::SampledSpectrum &substrate_extinction,
       Expr<float> cosine_incoming,

@@ -63,9 +63,9 @@ void evaluate_lamp_graph(
     if constexpr (spectral_output) {
       if (output.spectrum.is_spectral()) { spectral_context = &output.spectrum; }
     }
-    const PathCyclesSvmKernelGlobals kg{
+    const SceneKernelGlobals kg{
         scene, parameters, scene->camera.projection, true, true,
-        PathCyclesSvmShaderDomain::light_emission, {}, false, local_vt_ptr,
+        PathShaderDomain::light_emission, {}, false, local_vt_ptr,
         nullptr, spectral_context};
     const auto identity = make_float4x4(1.0f);
     shaders::TransformState transforms{parameters.camera_transform,
@@ -102,9 +102,9 @@ void evaluate_lamp_graph(
       cycles_svm_shader_setup_backfacing(sd);
     };
     const auto usage = cycles_svm_domain_entry_usage(
-        *scene, PathCyclesSvmShaderDomain::light_emission);
+        *scene, PathShaderDomain::light_emission);
     const auto active_mask = cycles_svm_domain_shader_mask(
-        *scene, PathCyclesSvmShaderDomain::light_emission);
+        *scene, PathShaderDomain::light_emission);
     compiler::lowering::translate_svm_nodes_assume_valid(
         with_cycles_svm_tuning(
             *scene,

@@ -655,7 +655,7 @@ void test_vt_cache_bc_end_to_end(Device &device, Stream &stream) {
                                ImageInterpolation::linear,
                                ImageInterpolation::cubic};
   std::vector<ImageBinding> handles;
-  std::vector<CyclesSvmImageBindingGpu> gpu_bindings;
+  std::vector<ImageBindingGpu> gpu_bindings;
   for (const auto ext : exts) {
     for (const auto interp : interps) {
       const auto idx = static_cast<std::uint32_t>(handles.size());
@@ -820,7 +820,7 @@ void test_vt_cache_bc_end_to_end(Device &device, Stream &stream) {
   {
     std::vector<VtProbedSceneImage> big_probed;
     std::vector<ImageBinding> big_handles;
-    std::vector<CyclesSvmImageBindingGpu> big_bindings;
+    std::vector<ImageBindingGpu> big_bindings;
     constexpr std::uint32_t bw = 256u;
     constexpr std::uint32_t bh = 256u;
     for (std::uint32_t img = 0u; img < 8u; ++img) {
@@ -1359,7 +1359,7 @@ void test_vt_cache_auto_multi_pool(Device &device, Stream &stream) {
       {.resource_id = 5u, .interpolation = ImageInterpolation::linear, .extension = ImageExtension::repeat},
       {.resource_id = 6u, .interpolation = ImageInterpolation::linear, .extension = ImageExtension::repeat},
       {.resource_id = 7u, .interpolation = ImageInterpolation::linear, .extension = ImageExtension::repeat}};
-  std::vector<CyclesSvmImageBindingGpu> bindings;
+  std::vector<ImageBindingGpu> bindings;
   for (std::uint32_t i = 0u; i < handles.size(); ++i) {
     bindings.push_back(make_cycles_svm_image_binding(
         i, handles[i].interpolation, handles[i].extension));

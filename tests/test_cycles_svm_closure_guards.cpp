@@ -18,7 +18,7 @@ using namespace psycles::compiler::svm;
 namespace shaders = psycles::render::shaders;
 
 class Globals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
   bool _reflective;
   bool _refractive;
 

@@ -268,7 +268,7 @@ struct PreflightSvmBytecode {
   result.table.entry_usage = src_table.entry_usage;
 
   const auto domain_surface_mask = cycles_svm_domain_shader_mask(
-      scene, PathCyclesSvmShaderDomain::surface_only);
+      scene, PathShaderDomain::surface_only);
   const auto bg_shader = scene.cycles_background_shader_id;
   const std::uint32_t bg_idx =
       (bg_shader != ~0u) ? (bg_shader & shaders::shader_mask) : ~0u;
@@ -533,14 +533,14 @@ struct VtPreflightCacheEntry {
         if (!preflight_svm.has_bg_vt || bg_shader_idx >= shader_count_u32) {
           return;
         }
-        const PathCyclesSvmKernelGlobals bg_kg{
+        const SceneKernelGlobals bg_kg{
             scene, parameters, key.camera.projection, true, true,
-            PathCyclesSvmShaderDomain::background,
+            PathShaderDomain::background,
             std::span<const std::uint8_t>{preflight_svm.bg_active_mask},
             false, nullptr, &bg_demand_weight};
         auto bg_sd = setup_cycles_svm_background_shader_data(
             *scene, ray->origin(), ray->direction(), ray_dD, 0.0f,
-            svm_vis, CyclesSvmBackgroundEvaluation::forward);
+            svm_vis, BackgroundEvaluation::forward);
         bg_sd.lcg_state = step_lcg;
         const auto bg_sid = bg_sd.shader & shaders::shader_mask;
         $if(bg_sid == bg_shader_idx) {
@@ -581,9 +581,9 @@ struct VtPreflightCacheEntry {
           eval_background();
           active = false;
         } $else {
-          const PathCyclesSvmKernelGlobals surf_kg{
+          const SceneKernelGlobals surf_kg{
               scene, parameters, key.camera.projection, true, true,
-              PathCyclesSvmShaderDomain::surface_only,
+              PathShaderDomain::surface_only,
               std::span<const std::uint8_t>{preflight_svm.surface_active_mask},
               false, nullptr, &demand_weight, nullptr, is_camera_step};
           auto setup = setup_cycles_svm_ray_shader_data(

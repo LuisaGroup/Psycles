@@ -185,7 +185,7 @@ Float3 evaluate_environment_emission(
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
     const shaders::PathState &state, UInt lcg_state,
-    CyclesSvmBackgroundEvaluation evaluation,
+    BackgroundEvaluation evaluation,
     UInt *vt_miss_page,
     bool force_direct_textures) noexcept {
     if (scene->cycles_background_shader_id != ~0u) {
@@ -221,7 +221,7 @@ Float3 evaluate_environment_emission(
                            .sample(make_float2(u, v)).xyz();
         }
     }
-    const auto include_suns = evaluation != CyclesSvmBackgroundEvaluation::importance_bake ||
+    const auto include_suns = evaluation != BackgroundEvaluation::importance_bake ||
                               scene->background_guided_sun_weight <= 0.0f;
     if (include_suns) {
         for (const auto &sun : scene->environment_suns) {
@@ -250,7 +250,7 @@ SampledSpectrum evaluate_environment_emission_spectral(
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
     const shaders::PathState &state, UInt lcg_state,
-    CyclesSvmBackgroundEvaluation evaluation,
+    BackgroundEvaluation evaluation,
     const SpectrumInstance &spectrum,
     const SampledWavelengths &swl,
     UInt *vt_miss_page,
@@ -274,7 +274,7 @@ Float3 evaluate_background_importance(
     // One bake ray per original point-sampled texel. In particular, a
     // sub-degree solar disc must not disappear between lat-long samples.
     const auto ray = scene->background_equal_area_frame
-        ? CyclesSvmBackgroundBakeRay{
+        ? BackgroundBakeRay{
               lights::equal_area::world_direction(*scene->background_equal_area_frame,
                                           make_float2(u, v)), 0.0f}
         : cycles_svm_background_bake_ray(
@@ -283,7 +283,7 @@ Float3 evaluate_background_importance(
         0u, shaders::path_ray_emission | shaders::path_ray_importance_bake};
     const auto value = evaluate_environment_emission(
         scene, parameters, make_float3(0.0f), ray.direction, ray.differential,
-        0.5f, state, 0u, CyclesSvmBackgroundEvaluation::importance_bake,
+        0.5f, state, 0u, BackgroundEvaluation::importance_bake,
         nullptr, true);
     const auto not_nan = select(value, make_float3(0.0f), luisa::compute::dsl::isnan(value));
     return select(not_nan, make_float3(0.0f), luisa::compute::dsl::isinf(value));

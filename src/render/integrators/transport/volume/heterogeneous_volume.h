@@ -15,7 +15,7 @@ namespace psycles::render::detail {
 // depending on the enclosing path-kernel context type.
 struct PathHeterogeneousVolumeInput {
     const VolumeStack &stack;
-    const PathCyclesSvmVolumeShader &shader;
+    const PathVolumeShader &shader;
     const SamplerInstance *sampler{nullptr};
     UInt sample_index;
     UInt rng_hash;
@@ -37,7 +37,7 @@ struct PathHeterogeneousVolumeInput {
 
 struct PathHeterogeneousVolumeInputSpectral {
     const VolumeStack &stack;
-    const PathCyclesSvmVolumeShader &shader;
+    const PathVolumeShader &shader;
     const SamplerInstance *sampler{nullptr};
     UInt sample_index;
     UInt rng_hash;

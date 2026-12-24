@@ -61,7 +61,7 @@ inline constexpr std::uint32_t meta_stride = 6u;
 inline constexpr std::uint32_t scenario_count = 7u;
 
 class TableKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 private:
   const BufferFloat *_table;
   Bool _valid;

@@ -18,7 +18,7 @@ namespace psycles::render::detail {
 using namespace luisa::compute;
 namespace abi = compiler::svm;
 
-CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
+ShadowShaderData setup_cycles_svm_ray_shader_data(
     const std::shared_ptr<SceneData> &scene, const shaders::KernelGlobals &kg,
     const Var<luisa::compute::Ray> &ray,
     Expr<unsigned> instance_id, Expr<unsigned> primitive_id,
@@ -159,7 +159,7 @@ CyclesSvmShadowShaderData setup_cycles_svm_ray_shader_data(
   return {std::move(sd), std::move(transforms)};
 }
 
-CyclesSvmShadowShaderData setup_cycles_svm_shadow_shader_data(
+ShadowShaderData setup_cycles_svm_shadow_shader_data(
     const std::shared_ptr<SceneData> &scene, const shaders::KernelGlobals &kg,
     const Var<luisa::compute::Ray> &ray,
     const Var<ShadowIntersectionCall> &intersection, Expr<float> ray_dP,
@@ -193,9 +193,9 @@ EvaluateShadowSurfaceCallable make_cycles_svm_shadow_surface_callable(
       // Caustic suppression is conditioned on diffuse visibility in Cycles.
       // SURFACE_SHADOW has no diffuse visibility bit, so both configurations
       // have the same effective behavior here.
-      const PathCyclesSvmKernelGlobals kg{
+      const SceneKernelGlobals kg{
           scene, parameters, scene->camera.projection, true, true,
-          PathCyclesSvmShaderDomain::shadow_surface, {}, false,
+          PathShaderDomain::shadow_surface, {}, false,
           enable_vt ? &surface.vt_miss_page : nullptr};
       auto setup = setup_cycles_svm_shadow_shader_data(
           scene, kg, ray, intersection, ray_dP, ray_dD, context, parameters);
@@ -228,9 +228,9 @@ EvaluateShadowSurfaceCallable make_cycles_svm_shadow_surface_callable(
             (scene->shader_runtime->kernel_features & shaders::kernel_feature_node_portal)
                 ? UInt{context.path.portal_depth} : UInt{0u}};
         const auto usage = cycles_svm_domain_entry_usage(
-            *scene, PathCyclesSvmShaderDomain::shadow_surface);
+            *scene, PathShaderDomain::shadow_surface);
         const auto active_mask = cycles_svm_domain_shader_mask(
-            *scene, PathCyclesSvmShaderDomain::shadow_surface);
+            *scene, PathShaderDomain::shadow_surface);
         compiler::lowering::translate_svm_nodes_assume_valid(
             with_cycles_svm_tuning(
                 *scene,

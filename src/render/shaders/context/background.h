@@ -7,23 +7,23 @@
 
 namespace psycles::render::detail {
 
-enum class CyclesSvmBackgroundEvaluation { forward, light, importance_bake };
+enum class BackgroundEvaluation { forward, light, importance_bake };
 
 [[nodiscard]] std::uint32_t cycles_svm_background_feature_mask(
-    CyclesSvmBackgroundEvaluation evaluation) noexcept;
+    BackgroundEvaluation evaluation) noexcept;
 
 // shader_setup_from_background, plus the entry-specific compact differential
 // clamp. No SurfacePoint, material replay or object attribute preparation.
 [[nodiscard]] shaders::ShaderData setup_cycles_svm_background_shader_data(
     const SceneData &scene, Float3 origin, Float3 direction,
     Float differential, Float time, UInt visibility,
-    CyclesSvmBackgroundEvaluation evaluation) noexcept;
+    BackgroundEvaluation evaluation) noexcept;
 
-struct CyclesSvmBackgroundBakeRay {
+struct BackgroundBakeRay {
   Float3 direction;
   Float differential;
 };
-[[nodiscard]] CyclesSvmBackgroundBakeRay cycles_svm_background_bake_ray(
+[[nodiscard]] BackgroundBakeRay cycles_svm_background_bake_ray(
     Float u, Float v, std::uint32_t width, std::uint32_t height) noexcept;
 
 [[nodiscard]] Float3 evaluate_cycles_svm_background_emission(
@@ -31,7 +31,7 @@ struct CyclesSvmBackgroundBakeRay {
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
     const shaders::PathState &state, UInt lcg_state,
-    CyclesSvmBackgroundEvaluation evaluation,
+    BackgroundEvaluation evaluation,
     UInt *vt_miss_page = nullptr,
     bool force_direct_textures = false) noexcept;
 
@@ -40,7 +40,7 @@ struct CyclesSvmBackgroundBakeRay {
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
     const shaders::PathState &state, UInt lcg_state,
-    CyclesSvmBackgroundEvaluation evaluation,
+    BackgroundEvaluation evaluation,
     const SpectrumInstance &spectrum,
     const SampledWavelengths &swl,
     UInt *vt_miss_page = nullptr,

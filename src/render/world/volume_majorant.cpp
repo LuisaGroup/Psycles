@@ -436,13 +436,13 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
         world_to_object = unpack(obj.itfm);
     };
 
-    PathCyclesSvmKernelGlobals kg{
+    SceneKernelGlobals kg{
         scene,
         parameters,
         scene->camera.projection,
         true,
         true,
-        PathCyclesSvmShaderDomain::all_shaders,
+        PathShaderDomain::all_shaders,
         {},
         false,
         nullptr,

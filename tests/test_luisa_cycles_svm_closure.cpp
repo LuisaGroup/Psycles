@@ -752,7 +752,7 @@ constexpr ExpectedClosure glass_extra_rollback_expected{
     .left = 1u};
 
 class TableKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 private:
   const BufferFloat *_table;
 

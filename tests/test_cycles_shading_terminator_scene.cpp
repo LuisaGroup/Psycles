@@ -18,12 +18,12 @@ void require(bool condition, std::string_view message) {
   if (!condition) { throw std::runtime_error{std::string{message}}; }
 }
 
-void check_production_kernel_globals(const CyclesSvmObjectSceneImage &image,
+void check_production_kernel_globals(const ObjectSceneImage &image,
                                      bool expected) {
   auto scene = std::make_shared<SceneData>();
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
-  scene->shader_runtime->geometry = std::make_unique<CyclesSvmGeometryRuntime>();
-  scene->shader_runtime->objects = std::make_unique<CyclesSvmObjectRuntime>();
+  scene->shader_runtime->geometry = std::make_unique<GeometryRuntime>();
+  scene->shader_runtime->objects = std::make_unique<ObjectRuntime>();
   scene->shader_runtime->objects->image = image;
   // Deliberately no device or uploaded buffers. This exercises the actual
   // production constructor/cache wiring, not another fake KernelGlobals.
@@ -31,7 +31,7 @@ void check_production_kernel_globals(const CyclesSvmObjectSceneImage &image,
   bool recorded = false, actual = !expected;
   const luisa::compute::Kernel1D kernel = [&] {
     luisa::compute::Var<RenderKernelParameters> parameters;
-    const PathCyclesSvmKernelGlobals kg{
+    const SceneKernelGlobals kg{
         scene, parameters, CameraProjection::perspective, true, true};
     actual = kg.has_shadow_terminator_shading_offset();
     recorded = true;
@@ -46,7 +46,7 @@ void check_production_kernel_globals(const CyclesSvmObjectSceneImage &image,
 // Exercise the real geometry/object transaction from authored contract data.
 // Analytic lights need no mesh upload or device; they use the same finalized
 // KernelObject field as geometry and deliberately participate in the proof.
-CyclesSvmObjectSceneImage finalize(float first_offset, float second_offset,
+ObjectSceneImage finalize(float first_offset, float second_offset,
                                   bool reject_geometry = false) {
   SceneSnapshot snapshot;
   ::psycles::scene::ensure_cycles_compat(snapshot).object_count = 5u;
@@ -107,7 +107,7 @@ void check_transaction_regeneration() {
 }
 
 void check_unknown_and_noop_domains() {
-  CyclesSvmObjectSceneImage unknown;
+  ObjectSceneImage unknown;
   require(unknown.has_shadow_terminator_shading_offset(), "unknown image was pruned");
   check_production_kernel_globals(unknown, true);
   auto image = finalize(0.0f, 0.0f);
@@ -123,7 +123,7 @@ void check_unknown_and_noop_domains() {
   }
   image.object_flags.pop_back();
   require(image.has_shadow_terminator_shading_offset(), "incomplete image was pruned");
-  CyclesSvmObjectSceneImage empty;
+  ObjectSceneImage empty;
   empty.valid = true;
   require(!empty.has_shadow_terminator_shading_offset(), "finalized empty table needs no object work");
 }

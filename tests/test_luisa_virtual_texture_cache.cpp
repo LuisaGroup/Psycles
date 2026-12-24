@@ -237,7 +237,7 @@ void test_auxiliary_demand_overflow(Device &device, Stream &stream) {
   using namespace compiler::svm;
   const std::vector<ImageBinding> handles{
       {.resource_id = 1u, .interpolation = ImageInterpolation::closest, .extension = ImageExtension::repeat}};
-  std::vector<CyclesSvmImageBindingGpu> gpu_bindings{
+  std::vector<ImageBindingGpu> gpu_bindings{
       make_cycles_svm_image_binding(0u, handles[0].interpolation, handles[0].extension)};
   const VirtualTextureCacheOptions options{
       .enabled = true, .gpu_cache_budget_bytes = 8ull << 20u, .physical_tile_size = 64u};
@@ -297,7 +297,7 @@ void test_transfer_views(Device &device, Stream &stream) {
       {.resource_id = 2u, .interpolation = ImageInterpolation::linear,
        .extension = ImageExtension::repeat}};
   for (bool compressed : {false, true}) {
-    std::vector<CyclesSvmImageBindingGpu> bindings;
+    std::vector<ImageBindingGpu> bindings;
     for (unsigned i = 0; i != 2u; ++i) {
       bindings.push_back(make_cycles_svm_image_binding(
           i, handles[i].interpolation, handles[i].extension));
@@ -360,7 +360,7 @@ void test_linear_slot_invariance(Device &device, Stream &stream) {
   const std::vector<ImageBinding> handles{
       {.resource_id = 1u, .interpolation = ImageInterpolation::linear, .extension = ImageExtension::repeat},
       {.resource_id = 2u, .interpolation = ImageInterpolation::linear, .extension = ImageExtension::repeat}};
-  std::vector<CyclesSvmImageBindingGpu> bindings;
+  std::vector<ImageBindingGpu> bindings;
   for (std::uint32_t i = 0; i < 2u; ++i) {
     bindings.push_back(make_cycles_svm_image_binding(i, handles[i].interpolation, handles[i].extension));
   }
@@ -527,7 +527,7 @@ void test_byte4_and_float4_roundtrip(Device &device, Stream &stream) {
       {.resource_id = 2u, .interpolation = ImageInterpolation::closest, .extension = ImageExtension::repeat},
       {.resource_id = 2u, .interpolation = ImageInterpolation::linear, .extension = ImageExtension::repeat},
       {.resource_id = 2u, .interpolation = ImageInterpolation::cubic, .extension = ImageExtension::repeat}};
-  std::vector<CyclesSvmImageBindingGpu> gpu_bindings;
+  std::vector<ImageBindingGpu> gpu_bindings;
   for (std::uint32_t i = 0u; i < handles.size(); ++i) {
     gpu_bindings.push_back(make_cycles_svm_image_binding(
         i, handles[i].interpolation, handles[i].extension));
@@ -671,7 +671,7 @@ void test_npot_wrap_filter_matrix(Device &device, Stream &stream) {
                                ImageInterpolation::cubic};
 
   std::vector<ImageBinding> handles;
-  std::vector<CyclesSvmImageBindingGpu> gpu_bindings;
+  std::vector<ImageBindingGpu> gpu_bindings;
   for (std::uint32_t ei = 0u; ei < exts.size(); ++ei) {
     for (std::uint32_t ii = 0u; ii < interps.size(); ++ii) {
       const auto b_idx = static_cast<std::uint32_t>(handles.size());
@@ -1437,7 +1437,7 @@ void test_tiered_host_cache(Device &device, Stream &stream) {
         .physical_tile_size = 64u, .mip_mode = TextureMipMode::isotropic};
     opts.host_decoded_cache_budget_bytes = budget;
     opts.host_prepacked_cache_budget_bytes = 0u;
-    std::vector<CyclesSvmImageBindingGpu> bindings{
+    std::vector<ImageBindingGpu> bindings{
         make_cycles_svm_image_binding(0u, handles[0].interpolation, handles[0].extension)};
     auto vt = VirtualTextureCache::create(device, stream, opts, images, handles, bindings);
     auto result = device.create_buffer<luisa::float4>(1u);

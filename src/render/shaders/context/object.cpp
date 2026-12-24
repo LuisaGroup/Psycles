@@ -39,8 +39,8 @@ struct PendingSceneObject {
   std::uint32_t normal_vector_code{};
 };
 
-[[nodiscard]] CyclesSvmObjectSceneImage reject(std::string diagnostic) {
-  CyclesSvmObjectSceneImage result;
+[[nodiscard]] ObjectSceneImage reject(std::string diagnostic) {
+  ObjectSceneImage result;
   result.diagnostic = std::move(diagnostic);
   return result;
 }
@@ -199,7 +199,7 @@ source_asset_name(const scene::SceneSnapshot &snapshot,
 }
 
 [[nodiscard]] std::optional<FinalizedGeometryAttribute>
-finalized_attributes(const CyclesSvmGeometrySceneImage &image,
+finalized_attributes(const GeometrySceneImage &image,
                      std::uint32_t index) noexcept {
   if (index >= image.attributes.geometries.size()) {
     return std::nullopt;
@@ -317,7 +317,7 @@ background_source(const scene::SceneSnapshot &snapshot) {
 
 } // namespace
 
-bool CyclesSvmObjectSceneImage::has_shadow_terminator_shading_offset() const noexcept {
+bool ObjectSceneImage::has_shadow_terminator_shading_offset() const noexcept {
   if (!valid || objects.size() != object_flags.size()) {
     return true;
   }
@@ -330,12 +330,12 @@ bool CyclesSvmObjectSceneImage::has_shadow_terminator_shading_offset() const noe
   return false;
 }
 
-CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
+ObjectSceneImage build_cycles_svm_object_scene_image(
     const scene::SceneSnapshot &snapshot,
     const ObjectIdentityPlan &object_identities,
     const ParticleTableImage &particles,
-    const CyclesSvmGeometrySceneImage &geometry_image,
-    std::span<const CyclesInstanceIntersectionPlan> intersection_plans,
+    const GeometrySceneImage &geometry_image,
+    std::span<const InstanceIntersectionPlan> intersection_plans,
     std::span<const GeometryUpload> mesh_uploads,
     const std::map<scene::GeometryId, std::uint32_t>
         &resource_geometry_indices) {
@@ -681,7 +681,7 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
     }
   }
 
-  CyclesSvmObjectSceneImage result;
+  ObjectSceneImage result;
   result.objects.resize(object_identities.object_count);
   result.object_flags.resize(object_identities.object_count);
   for (auto index = std::size_t{}; index < pending.size(); ++index) {

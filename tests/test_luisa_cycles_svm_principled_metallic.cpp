@@ -38,7 +38,7 @@ constexpr std::array<std::uint32_t, 60u> principled_metallic_words{
     0x00000000u, 0x000000ffu, 0x00000000u, 0x00000000u, 0x00000000u};
 
 class MetallicKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 private:
   const BufferFloat *_table;
   Bool _reflective_caustics;

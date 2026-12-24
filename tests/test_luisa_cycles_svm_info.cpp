@@ -80,7 +80,7 @@ constexpr auto point_types = std::array{
 };
 
 class ProbeKernelGlobals
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals,
+    : public psycles::test_support::DefaultKernelGlobals,
       public shaders::InfoServices,
       public shaders::AmbientOcclusionServices {
 public:
@@ -534,7 +534,7 @@ struct InterpreterProgram {
               shaders::kernel_feature_node_emission, node_types,
               transforms, shader_data, path_state, result);
         } else {
-          const psycles::test_support::DefaultCyclesSvmKernelGlobals
+          const psycles::test_support::DefaultKernelGlobals
               kernel_globals;
           shaders::eval_nodes(
               kernel_globals, words, SHADER_TYPE_SURFACE, 0u,
@@ -667,7 +667,7 @@ struct GatedProgram {
                                  kernel_features, 0u, node_types, transforms,
                                  shader_data, path_state, result);
         } else {
-          const psycles::test_support::DefaultCyclesSvmKernelGlobals
+          const psycles::test_support::DefaultKernelGlobals
               kernel_globals;
           shaders::eval_nodes(kernel_globals, words, SHADER_TYPE_SURFACE,
                                  kernel_features, 0u, node_types, transforms,
@@ -1145,7 +1145,7 @@ int main(int argc, char **argv) {
                                     id, id, id, id};
                                 const shaders::PathState ps{0u, 0u, 0u};
                                 const psycles::test_support::
-                                    DefaultCyclesSvmKernelGlobals kg;
+                                    DefaultKernelGlobals kg;
                                 shaders::EvaluationResult res;
                                 shaders::eval_nodes(
                                     kg, w, SHADER_TYPE_SURFACE,

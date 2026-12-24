@@ -416,7 +416,7 @@ Mat4f cycles_inverse_transform(
     return result;
 }
 
-std::vector<CyclesInstanceIntersectionPlan>
+std::vector<InstanceIntersectionPlan>
 build_cycles_instance_intersection_plan(
     const scene::SceneSnapshot &scene,
     const std::set<scene::MaterialId> &surface_bssrdf_materials) {
@@ -428,7 +428,7 @@ build_cycles_instance_intersection_plan(
         }
     }
 
-    std::vector<CyclesInstanceIntersectionPlan> result;
+    std::vector<InstanceIntersectionPlan> result;
     result.reserve(scene.instances.size());
     for (const auto &[id, instance] : scene.instances) {
         auto transform_applied = false;
@@ -449,7 +449,7 @@ build_cycles_instance_intersection_plan(
             transform_applied = geometry_users[instance.geometry] == 1u &&
                                 !blocked;
         }
-        result.emplace_back(CyclesInstanceIntersectionPlan{
+        result.emplace_back(InstanceIntersectionPlan{
             .instance = id,
             .transform_applied = transform_applied,
             .world_to_object = cycles_inverse_transform(instance.transform)});

@@ -118,7 +118,7 @@ template<std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
                   std::uint32_t>{
       [used](BufferUInt words, BufferFloat4 output, BufferUInt meta,
              UInt scenario, UInt path_flag, UInt tilted_normal) noexcept {
-        const psycles::test_support::DefaultCyclesSvmKernelGlobals
+        const psycles::test_support::DefaultKernelGlobals
             kernel_globals;
         shaders::ClosurePool closures{Capacity};
         auto shader_data = make_shader_data(&closures, tilted_normal);

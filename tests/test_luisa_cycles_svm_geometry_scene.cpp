@@ -50,7 +50,7 @@ void require(bool condition, std::string_view message) {
 }
 
 [[nodiscard]] const AttributeMap &
-entry(const CyclesSvmGeometrySceneImage &image, std::uint32_t geometry_index,
+entry(const GeometrySceneImage &image, std::uint32_t geometry_index,
       std::uint64_t id) {
   auto offset = static_cast<std::size_t>(
       image.attributes.geometries.at(geometry_index).attribute_map_offset);
@@ -76,13 +76,13 @@ struct Fixture {
   std::map<GeometryId, std::uint32_t> triangle_primitive_offsets;
   std::map<GeometryId, std::uint32_t> curve_primitive_offsets;
 
-  [[nodiscard]] std::vector<CyclesInstanceIntersectionPlan>
+  [[nodiscard]] std::vector<InstanceIntersectionPlan>
   intersection_plans() const {
     return build_cycles_instance_intersection_plan(snapshot, {});
   }
 
-  [[nodiscard]] CyclesSvmGeometrySceneImage build(
-      std::span<const CyclesInstanceIntersectionPlan> plans) const {
+  [[nodiscard]] GeometrySceneImage build(
+      std::span<const InstanceIntersectionPlan> plans) const {
     const auto identities = plan_object_identities(snapshot);
     require(identities.valid, identities.diagnostic);
     return build_cycles_svm_geometry_scene_image(
@@ -91,7 +91,7 @@ struct Fixture {
         triangle_primitive_offsets, curve_primitive_offsets);
   }
 
-  [[nodiscard]] CyclesSvmGeometrySceneImage build() const {
+  [[nodiscard]] GeometrySceneImage build() const {
     const auto plans = intersection_plans();
     return build(plans);
   }
@@ -600,7 +600,7 @@ void test_invalid_relations_reject_the_whole_transaction() {
                                       .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 3u}});
     auto plans = fixture.intersection_plans();
     const auto first_mesh = std::ranges::find_if(
-        plans, [](const CyclesInstanceIntersectionPlan &plan) {
+        plans, [](const InstanceIntersectionPlan &plan) {
           return plan.instance == mesh_instance_id;
         });
     require(first_mesh != plans.end(), "mesh intersection plan is absent");

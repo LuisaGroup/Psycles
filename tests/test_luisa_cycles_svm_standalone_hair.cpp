@@ -115,7 +115,7 @@ template <std::size_t Capacity,
                   Buffer<std::uint32_t>, std::uint32_t>{
       [used](BufferUInt words, BufferFloat4 output, BufferUInt meta,
              UInt scenario) noexcept {
-        psycles::test_support::DefaultCyclesSvmKernelGlobals kernel_globals;
+        psycles::test_support::DefaultKernelGlobals kernel_globals;
         shaders::ClosurePool closures{Capacity};
         const UInt primitive_type =
             select(shaders::primitive_triangle,

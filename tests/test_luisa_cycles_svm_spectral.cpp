@@ -95,7 +95,7 @@ void append_payload(std::vector<std::uint32_t> &words, const T &payload) {
 }
 
 class NonDefaultColorKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 public:
   [[nodiscard]] Bool film_is_rec709() const noexcept override {
     return false;
@@ -222,7 +222,7 @@ template<bool blackbody, std::size_t N>
   auto cursor_buffer = device.create_buffer<std::uint32_t>(cases.size());
   auto shader = device.compile(
       direct_kernel<blackbody,
-                    psycles::test_support::DefaultCyclesSvmKernelGlobals>(),
+                    psycles::test_support::DefaultKernelGlobals>(),
       ShaderOption{.enable_cache = false, .enable_fast_math = false});
   std::vector<luisa::float4> actual(cases.size());
   std::vector<std::uint32_t> cursors(cases.size());
@@ -331,7 +331,7 @@ template<bool blackbody, std::size_t N>
             identity, identity, identity, identity};
         const shaders::PathState path_state{
             shaders::path_ray_visibility_camera, 0u};
-        const psycles::test_support::DefaultCyclesSvmKernelGlobals
+        const psycles::test_support::DefaultKernelGlobals
             kernel_globals;
         shaders::EvaluationResult result;
         shaders::eval_nodes(
@@ -413,10 +413,10 @@ int main(int argc, char **argv) {
   const auto backend = std::string_view{argc > 1 ? argv[1] : "hip"};
   const auto blackbody_shape = module_shape(
       direct_kernel<true,
-                    psycles::test_support::DefaultCyclesSvmKernelGlobals>());
+                    psycles::test_support::DefaultKernelGlobals>());
   const auto wavelength_shape = module_shape(
       direct_kernel<false,
-                    psycles::test_support::DefaultCyclesSvmKernelGlobals>());
+                    psycles::test_support::DefaultKernelGlobals>());
   if (std::getenv("PSYCLES_REPORT_SHADER_SHAPES") != nullptr) {
     std::cout << "Cycles SVM Blackbody XIR: instructions="
               << blackbody_shape.instructions

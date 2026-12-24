@@ -48,8 +48,8 @@ void run(Device &device, bool have_object_table) {
   auto scene = std::make_shared<detail::SceneData>();
   scene->device = Device{device.impl_shared()};
   scene->shader_runtime = std::make_unique<detail::ShaderRuntime>();
-  scene->shader_runtime->geometry = std::make_unique<detail::CyclesSvmGeometryRuntime>();
-  scene->shader_runtime->objects = std::make_unique<detail::CyclesSvmObjectRuntime>();
+  scene->shader_runtime->geometry = std::make_unique<detail::GeometryRuntime>();
+  scene->shader_runtime->objects = std::make_unique<detail::ObjectRuntime>();
   auto &objects = scene->shader_runtime->objects->object_buffer;
   objects = device.create_buffer<abi::KernelObject>(volume_emission_densities.size());
   std::array<abi::KernelObject, volume_emission_densities.size()> records{};
@@ -84,10 +84,10 @@ void run(Device &device, bool have_object_table) {
           Var<detail::RenderKernelParameters> parameters;
           parameters.camera_transform = identity;
           parameters.camera_inverse_transform = identity;
-          const detail::PathCyclesSvmKernelGlobals scene_kg{
+          const detail::SceneKernelGlobals scene_kg{
               scene, parameters, psycles::scene::CameraProjection::perspective,
               true, true};
-          const DefaultCyclesSvmKernelGlobals empty_kg;
+          const DefaultKernelGlobals empty_kg;
           const shaders::KernelGlobals &kg = have_object_table
               ? static_cast<const shaders::KernelGlobals &>(scene_kg)
               : static_cast<const shaders::KernelGlobals &>(empty_kg);

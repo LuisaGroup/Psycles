@@ -115,7 +115,7 @@ constexpr auto expected = std::array<float, case_count>{
 constexpr auto payloads = make_payloads();
 
 class IESKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 private:
   Expr<Buffer<float>> _ies;
 

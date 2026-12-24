@@ -122,9 +122,9 @@ int main(int argc, char **argv) {
     const auto count = static_cast<std::uint32_t>(handles.size() * coordinates.size());
     auto coordinate_buffer = device.create_buffer<luisa::float2>(coordinates.size());
     auto output_buffer = device.create_buffer<luisa::float4>(count * 2u);
-    const Kernel1D<BindlessArray, Buffer<CyclesSvmImageBindingGpu>,
+    const Kernel1D<BindlessArray, Buffer<ImageBindingGpu>,
                    Buffer<luisa::float2>, Buffer<luisa::float4>> kernel =
-        [&](BindlessVar textures, BufferVar<CyclesSvmImageBindingGpu> bindings,
+        [&](BindlessVar textures, BufferVar<ImageBindingGpu> bindings,
             BufferFloat2 probes, BufferFloat4 output) noexcept {
       const UInt index = dispatch_id().x;
       const auto handle = index / static_cast<std::uint32_t>(coordinates.size());

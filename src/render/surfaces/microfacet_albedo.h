@@ -13,7 +13,7 @@ namespace psycles::render::detail {
 // post-population data-pass traversal cannot drift from closure setup.
 [[nodiscard]] luisa::compute::Float3
 microfacet_generalized_schlick_reflectance(
-    const CyclesBsdfTableReader &tables,
+    const BsdfTableReader &tables,
     luisa::compute::Float3 incoming,
     luisa::compute::Float3 normal,
     luisa::compute::Float alpha_x,
@@ -28,7 +28,7 @@ microfacet_generalized_schlick_reflectance(
 
 [[nodiscard]] luisa::compute::Float3
 microfacet_generalized_schlick_albedo(
-    const CyclesBsdfTableReader &tables,
+    const BsdfTableReader &tables,
     luisa::compute::Float3 incoming,
     luisa::compute::Float3 normal,
     luisa::compute::Float alpha_x,
@@ -47,7 +47,7 @@ microfacet_generalized_schlick_albedo(
 
 [[nodiscard]] luisa::compute::Float
 microfacet_dielectric_reflection_albedo(
-    const CyclesBsdfTableReader &tables,
+    const BsdfTableReader &tables,
     luisa::compute::Float3 incoming,
     luisa::compute::Float3 normal,
     luisa::compute::Float alpha_x,
@@ -55,7 +55,7 @@ microfacet_dielectric_reflection_albedo(
     luisa::compute::Float ior) noexcept;
 
 [[nodiscard]] luisa::compute::Float3 microfacet_f82_tint_albedo(
-    const CyclesBsdfTableReader &tables,
+    const BsdfTableReader &tables,
     luisa::compute::Float3 incoming,
     luisa::compute::Float3 normal,
     luisa::compute::Float alpha_x,
@@ -67,7 +67,7 @@ microfacet_dielectric_reflection_albedo(
     bool may_have_thin_film = true) noexcept;
 
 [[nodiscard]] luisa::compute::Float3 microfacet_conductor_albedo(
-    const CyclesBsdfTableReader &tables,
+    const BsdfTableReader &tables,
     luisa::compute::Float3 incoming,
     luisa::compute::Float3 normal,
     luisa::compute::Float thin_film_thickness,

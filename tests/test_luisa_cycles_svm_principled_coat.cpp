@@ -38,7 +38,7 @@ constexpr std::array<std::uint32_t, 53u> principled_coat_words{
     0x00000000u, 0x00000000u, 0x00000000u};
 
 class CoatKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 private:
   const BufferFloat *_table;
   Bool _reflective_caustics;

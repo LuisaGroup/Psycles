@@ -26,7 +26,7 @@ namespace shaders = psycles::render::shaders;
 namespace render = psycles::render;
 using Usage = psycles::compiler::svm::ClosureUsage;
 constexpr auto mask = Usage::bit(closure::type_microfacet_ggx_glass);
-struct Globals final : psycles::test_support::DefaultCyclesSvmKernelGlobals {
+struct Globals final : psycles::test_support::DefaultKernelGlobals {
   [[nodiscard]] Usage closure_usage() const noexcept override {
     auto u = Usage{};
     u.surface_closure_mask = mask;

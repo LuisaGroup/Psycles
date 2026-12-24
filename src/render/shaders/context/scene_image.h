@@ -19,7 +19,7 @@
 
 namespace psycles::render::detail {
 
-struct alignas(16) CyclesSvmVolumeGridGpu {
+struct alignas(16) VolumeGridGpu {
   luisa::float4 bounds_min_pad{};
   luisa::float4 bounds_inv_extent_pad{};
   luisa::uint data_offset{};
@@ -33,7 +33,7 @@ struct alignas(16) CyclesSvmVolumeGridGpu {
 // between scene identities and GeometryAttributeTableImage::geometries;
 // object finalization must use this map rather than assume Psycles resource
 // order is Cycles geometry order.
-struct CyclesSvmGeometrySceneImage {
+struct GeometrySceneImage {
   bool valid{};
   std::string diagnostic;
   compiler::svm::GeometryAttributeTableImage attributes;
@@ -57,7 +57,7 @@ struct CyclesSvmGeometrySceneImage {
   std::vector<compiler::svm::packed_uint3> triangle_vertex_indices;
   std::vector<std::uint32_t> triangle_shaders;
   std::vector<compiler::svm::KernelCurve> curves;
-  std::vector<CyclesSvmVolumeGridGpu> volume_grids;
+  std::vector<VolumeGridGpu> volume_grids;
   std::vector<float> volume_voxel_data;
   std::unordered_set<std::uint64_t> volume_attribute_geometries;
 };
@@ -66,7 +66,7 @@ struct CyclesSvmGeometrySceneImage {
 // DeviceScene::object_flag arrays. Unsupported source objects remain zero
 // records at their exact source indices; represented objects are finalized
 // only against the post-displacement geometry image above.
-struct CyclesSvmObjectSceneImage {
+struct ObjectSceneImage {
   bool valid{};
   std::string diagnostic;
   std::vector<compiler::svm::KernelObject> objects;
@@ -99,7 +99,7 @@ struct CyclesSvmObjectSceneImage {
 // Each handle addresses its own texture/sampler descriptor while source image
 // storage can be shared. The packed metadata retains bicubic and load-failure
 // selection; the filter and extension live in the backend descriptor.
-struct CyclesSvmImageBindingGpu {
+struct ImageBindingGpu {
   luisa::uint texture_slot{};
   luisa::uint sampler{};
 };
@@ -107,7 +107,7 @@ struct CyclesSvmImageBindingGpu {
 // Isomorphic projection of Cycles 5.2.1 KernelParticle. The raw exporter
 // system ID is intentionally absent: it has completed its sole job once the
 // host prefix algebra resolves object particle indices.
-struct alignas(16) CyclesSvmParticleGpu {
+struct alignas(16) ParticleGpu {
   luisa::uint index{};
   float age{};
   float lifetime{};
@@ -118,7 +118,7 @@ struct alignas(16) CyclesSvmParticleGpu {
   luisa::float4 angular_velocity{};
 };
 
-[[nodiscard]] constexpr CyclesSvmParticleGpu make_cycles_svm_particle(
+[[nodiscard]] constexpr ParticleGpu make_cycles_svm_particle(
     const scene::CyclesParticleSource &source) noexcept {
   return {
       .index = source.source_index,
@@ -210,7 +210,7 @@ inline constexpr std::uint32_t cycles_svm_image_ptex_flag = 1u << 7u;
   return {filter, Sampler::Address::REPEAT};
 }
 
-[[nodiscard]] constexpr CyclesSvmImageBindingGpu make_cycles_svm_image_binding(
+[[nodiscard]] constexpr ImageBindingGpu make_cycles_svm_image_binding(
     std::uint32_t texture_slot,
     compiler::svm::ImageInterpolation interpolation,
     compiler::svm::ImageExtension extension,
@@ -224,7 +224,7 @@ inline constexpr std::uint32_t cycles_svm_image_ptex_flag = 1u << 7u;
 cycles_svm_image_binding_contract_holds() noexcept {
   using compiler::svm::ImageExtension;
   using compiler::svm::ImageInterpolation;
-  return sizeof(CyclesSvmImageBindingGpu) == 2u * sizeof(std::uint32_t) &&
+  return sizeof(ImageBindingGpu) == 2u * sizeof(std::uint32_t) &&
          cycles_svm_image_sampling_family(ImageInterpolation::linear) == 1u &&
          cycles_svm_image_sampling_family(ImageInterpolation::closest) == 0u &&
          cycles_svm_image_sampling_family(ImageInterpolation::cubic) == 2u &&
@@ -236,26 +236,26 @@ cycles_svm_image_binding_contract_holds() noexcept {
 }
 
 static_assert(cycles_svm_image_binding_contract_holds());
-static_assert(alignof(CyclesSvmParticleGpu) == 16u);
-static_assert(sizeof(CyclesSvmParticleGpu) == 80u);
-static_assert(offsetof(CyclesSvmParticleGpu, index) == 0u);
-static_assert(offsetof(CyclesSvmParticleGpu, age) == 4u);
-static_assert(offsetof(CyclesSvmParticleGpu, lifetime) == 8u);
-static_assert(offsetof(CyclesSvmParticleGpu, size) == 12u);
-static_assert(offsetof(CyclesSvmParticleGpu, rotation) == 16u);
-static_assert(offsetof(CyclesSvmParticleGpu, location) == 32u);
-static_assert(offsetof(CyclesSvmParticleGpu, velocity) == 48u);
-static_assert(offsetof(CyclesSvmParticleGpu, angular_velocity) == 64u);
-static_assert(alignof(CyclesSvmVolumeGridGpu) == 16u);
-static_assert(sizeof(CyclesSvmVolumeGridGpu) == 48u);
+static_assert(alignof(ParticleGpu) == 16u);
+static_assert(sizeof(ParticleGpu) == 80u);
+static_assert(offsetof(ParticleGpu, index) == 0u);
+static_assert(offsetof(ParticleGpu, age) == 4u);
+static_assert(offsetof(ParticleGpu, lifetime) == 8u);
+static_assert(offsetof(ParticleGpu, size) == 12u);
+static_assert(offsetof(ParticleGpu, rotation) == 16u);
+static_assert(offsetof(ParticleGpu, location) == 32u);
+static_assert(offsetof(ParticleGpu, velocity) == 48u);
+static_assert(offsetof(ParticleGpu, angular_velocity) == 64u);
+static_assert(alignof(VolumeGridGpu) == 16u);
+static_assert(sizeof(VolumeGridGpu) == 48u);
 
 } // namespace psycles::render::detail
 
-LUISA_STRUCT(psycles::render::detail::CyclesSvmImageBindingGpu,
+LUISA_STRUCT(psycles::render::detail::ImageBindingGpu,
              texture_slot, sampler){};
-LUISA_STRUCT(psycles::render::detail::CyclesSvmParticleGpu,
+LUISA_STRUCT(psycles::render::detail::ParticleGpu,
              index, age, lifetime, size, rotation, location, velocity,
              angular_velocity){};
-LUISA_STRUCT(psycles::render::detail::CyclesSvmVolumeGridGpu,
+LUISA_STRUCT(psycles::render::detail::VolumeGridGpu,
              bounds_min_pad, bounds_inv_extent_pad, data_offset,
              dim_x, dim_y, dim_z){};

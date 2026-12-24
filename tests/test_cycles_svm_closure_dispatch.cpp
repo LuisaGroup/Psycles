@@ -133,7 +133,7 @@ bool check(ShaderType domain, std::uint32_t features, std::uint32_t node_mask) {
                        identity,
                        0u,
                        &pool};
-    const psycles::test_support::DefaultCyclesSvmKernelGlobals kg;
+    const psycles::test_support::DefaultKernelGlobals kg;
     shaders::detail::Stack stack;
     UInt offset = 0u;
     Bool supported = true;

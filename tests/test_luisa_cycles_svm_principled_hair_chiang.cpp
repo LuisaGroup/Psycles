@@ -159,7 +159,7 @@ struct Program {
 }
 
 class HairKernelGlobals final
-    : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+    : public psycles::test_support::DefaultKernelGlobals {
 private:
   Bool _attribute_found;
 

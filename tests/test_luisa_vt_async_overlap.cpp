@@ -800,7 +800,7 @@ void test_vt_cache_async_worker_parity_and_aux_drain(Device &device,
                                ImageInterpolation::cubic};
 
   std::vector<ImageBinding> handles;
-  std::vector<CyclesSvmImageBindingGpu> gpu_bindings;
+  std::vector<ImageBindingGpu> gpu_bindings;
   for (const std::uint32_t res_id : {1u, 2u}) {
     for (const auto ext : exts) {
       for (const auto interp : interps) {
@@ -1232,7 +1232,7 @@ void test_vt_cache_async_multichunk_aux_interleave_parity(Device &device,
       {.resource_id = 1u, .interpolation = ImageInterpolation::linear, .extension = ImageExtension::repeat},
       {.resource_id = 2u, .interpolation = ImageInterpolation::closest, .extension = ImageExtension::repeat},
       {.resource_id = 2u, .interpolation = ImageInterpolation::linear, .extension = ImageExtension::repeat}};
-  std::vector<CyclesSvmImageBindingGpu> gpu_bindings;
+  std::vector<ImageBindingGpu> gpu_bindings;
   for (std::uint32_t i = 0u; i < 4u; ++i) {
     gpu_bindings.push_back(make_cycles_svm_image_binding(
         i, handles[i].interpolation, handles[i].extension));

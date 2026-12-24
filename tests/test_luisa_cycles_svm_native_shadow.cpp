@@ -52,8 +52,8 @@ bool run(const char *program, const char *backend, bool no_cache) {
   scene->device = Device{device.impl_shared()};
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
   auto &runtime = *scene->shader_runtime;
-  runtime.geometry = std::make_unique<CyclesSvmGeometryRuntime>();
-  runtime.objects = std::make_unique<CyclesSvmObjectRuntime>();
+  runtime.geometry = std::make_unique<GeometryRuntime>();
+  runtime.objects = std::make_unique<ObjectRuntime>();
   std::array<abi::KernelObject, count> objects{};
   std::array<unsigned, count> flags{}, shaders{};
   std::array<abi::KernelShader, count> shader_records{};
@@ -151,7 +151,7 @@ bool run(const char *program, const char *backend, bool no_cache) {
         Var<RenderKernelParameters> params;
         params.camera_transform = params.camera_inverse_transform =
             make_float4x4(1.0f);
-        const PathCyclesSvmKernelGlobals kg{
+        const SceneKernelGlobals kg{
             scene, params, scene->camera.projection, true, true};
         const auto setup = setup_cycles_svm_shadow_shader_data(
             scene, kg, ray, hit, uv.x, uv.y, state, params);

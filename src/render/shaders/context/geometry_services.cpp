@@ -53,7 +53,7 @@ struct OrderedGeometry {
 
 struct StaticMeshTransform {
   const scene::InstanceDesc *instance{};
-  const CyclesInstanceIntersectionPlan *plan{};
+  const InstanceIntersectionPlan *plan{};
 };
 
 struct GeometryInstanceUser {
@@ -83,8 +83,8 @@ struct GeometryPackingStats {
   }
 };
 
-[[nodiscard]] CyclesSvmGeometrySceneImage reject(std::string diagnostic) {
-  CyclesSvmGeometrySceneImage result;
+[[nodiscard]] GeometrySceneImage reject(std::string diagnostic) {
+  GeometrySceneImage result;
   result.diagnostic = std::move(diagnostic);
   return result;
 }
@@ -1002,7 +1002,7 @@ template <typename Geometry>
     GeometryAttributeInput &input,
     const scene::TriangleMeshDesc &geometry,
     const std::map<std::string, std::uint64_t, std::less<>> &named_ids,
-    CyclesSvmGeometrySceneImage &result,
+    GeometrySceneImage &result,
     scene::GeometryId geometry_id,
     std::string &diagnostic) {
   if (geometry.volume_grids.empty()) {
@@ -1070,7 +1070,7 @@ template <typename Geometry>
     const float ext_x = grid.bounds_max.x - grid.bounds_min.x;
     const float ext_y = grid.bounds_max.y - grid.bounds_min.y;
     const float ext_z = grid.bounds_max.z - grid.bounds_min.z;
-    result.volume_grids.push_back(CyclesSvmVolumeGridGpu{
+    result.volume_grids.push_back(VolumeGridGpu{
         .bounds_min_pad = {grid.bounds_min.x, grid.bounds_min.y,
                            grid.bounds_min.z, 0.0f},
         .bounds_inv_extent_pad = {
@@ -1249,13 +1249,13 @@ template <typename Geometry>
 
 } // namespace
 
-CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
+GeometrySceneImage build_cycles_svm_geometry_scene_image(
     const scene::SceneSnapshot &snapshot,
     const CompiledShaderTable &compilation,
     const std::map<scene::MaterialId, std::uint32_t>
         &material_shader_indices,
     const ObjectIdentityPlan &object_identities,
-    std::span<const CyclesInstanceIntersectionPlan> intersection_plans,
+    std::span<const InstanceIntersectionPlan> intersection_plans,
     std::span<const GeometryUpload> mesh_uploads,
     const std::map<scene::GeometryId, std::uint32_t>
         &resource_geometry_indices,
@@ -1446,7 +1446,7 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
     return reject("Cycles geometry image exceeds the uint32 geometry domain");
   }
   std::vector<GeometryAttributeInput> inputs(order.size());
-  CyclesSvmGeometrySceneImage result;
+  GeometrySceneImage result;
   GeometryPackingStats packing_stats{};
   // Each worker owns one input. Keep the error order, volume grid indices
   // and geometry indices deterministic by registering them on the caller.

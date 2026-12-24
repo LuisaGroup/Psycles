@@ -246,7 +246,7 @@ interpreter_kernel(std::array<bool, NODE_NUM> node_types_used) {
     const auto identity = make_float4x4(1.0f);
     const shaders::TransformState transforms{identity, identity, identity,
                                                 identity};
-    const psycles::test_support::DefaultCyclesSvmKernelGlobals kernel_globals;
+    const psycles::test_support::DefaultKernelGlobals kernel_globals;
     shaders::ShaderData shader_data{make_float3(0.0f),
                                        make_float3(0.0f, 0.0f, 1.0f),
                                        make_float3(0.0f, 0.0f, 1.0f),

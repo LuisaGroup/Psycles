@@ -149,7 +149,7 @@ public:
       for (const auto &spec : surface_buckets.buckets) {
         if (surface_buckets.native_specialized && config.surfaces.population) {
           auto pop = make_cycles_svm_surface_population_component(
-              config.scene, CyclesSvmSurfaceBucketSpecialization{
+              config.scene, SurfaceBucketSpecialization{
                                 .active_shader_mask = spec.active_shader_mask,
                                 .entry_usage = spec.entry_usage,
                                 .max_surface_closures =
@@ -622,7 +622,7 @@ void PathKernelPipeline::emit(
       const auto emit_post_closure_tail =
           [&](DirectLightingContext &lighting,
               const DirectLightTransportState &transport,
-              const PreparedCyclesSvmSurfaceScatter &prepared_scatter,
+              const PreparedSurfaceScatter &prepared_scatter,
               bool may_have_bssrdf, const LoopControl &ctrl) noexcept {
         std::optional<DirectLightTransportPreparation> direct_light_preparation;
         bool defer_direct_light = false;
@@ -806,7 +806,7 @@ void PathKernelPipeline::emit(
         Bool merged_surface_has_volume = false;
         auto merged_transport =
             DirectLightTransportState::empty(config.spectrum.get());
-        auto merged_scatter = PreparedCyclesSvmSurfaceScatter::empty(config);
+        auto merged_scatter = PreparedSurfaceScatter::empty(config);
         Bool vt_outer_break = false;
         Bool vt_outer_continue = false;
         LoopControl vt_ctrl{.outer_break = &vt_outer_break,

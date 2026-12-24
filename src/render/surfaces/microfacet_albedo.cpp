@@ -12,7 +12,7 @@ namespace psycles::render::detail {
 using namespace luisa::compute;
 
 Float3 microfacet_generalized_schlick_albedo(
-    const CyclesBsdfTableReader &tables,
+    const BsdfTableReader &tables,
     Float3 incoming,
     Float3 normal,
     Float alpha_x,
@@ -49,7 +49,7 @@ Float3 microfacet_generalized_schlick_albedo(
 }
 
 Float3 microfacet_generalized_schlick_reflectance(
-    const CyclesBsdfTableReader &tables,
+    const BsdfTableReader &tables,
     Float3 incoming,
     Float3 normal,
     Float alpha_x,
@@ -109,7 +109,7 @@ Float3 microfacet_generalized_schlick_reflectance(
 }
 
 Float microfacet_dielectric_reflection_albedo(
-    const CyclesBsdfTableReader &tables,
+    const BsdfTableReader &tables,
     Float3 incoming,
     Float3 normal,
     Float alpha_x,
@@ -139,7 +139,7 @@ Float microfacet_dielectric_reflection_albedo(
 }
 
 Float3 microfacet_f82_tint_albedo(
-    const CyclesBsdfTableReader &tables,
+    const BsdfTableReader &tables,
     Float3 incoming,
     Float3 normal,
     Float alpha_x,
@@ -185,7 +185,7 @@ Float3 microfacet_f82_tint_albedo(
 }
 
 Float3 microfacet_conductor_albedo(
-    const CyclesBsdfTableReader &tables,
+    const BsdfTableReader &tables,
     Float3 incoming,
     Float3 normal,
     Float thin_film_thickness,

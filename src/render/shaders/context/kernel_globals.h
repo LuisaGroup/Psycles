@@ -15,7 +15,7 @@
 
 namespace psycles::render::detail {
 
-enum class PathCyclesSvmShaderDomain : std::uint8_t {
+enum class PathShaderDomain : std::uint8_t {
   all_shaders = 0u,
   surface_only = 1u,
   shadow_surface = 2u,
@@ -28,7 +28,7 @@ enum class PathCyclesSvmShaderDomain : std::uint8_t {
 
 [[nodiscard]] compiler::svm::ShaderEntryUsage
 cycles_svm_domain_entry_usage(const SceneData &scene,
-                              PathCyclesSvmShaderDomain domain) noexcept;
+                              PathShaderDomain domain) noexcept;
 
 [[nodiscard]] compiler::svm::ShaderEntryUsage
 cycles_svm_masked_entry_usage(const SceneData &scene,
@@ -36,13 +36,13 @@ cycles_svm_masked_entry_usage(const SceneData &scene,
 
 [[nodiscard]] std::vector<std::uint8_t>
 cycles_svm_domain_shader_mask(const SceneData &scene,
-                              PathCyclesSvmShaderDomain domain) noexcept;
+                              PathShaderDomain domain) noexcept;
 
 // Host/JIT adapter from Psycles' uploaded scene resources to the exact
 // KernelGlobals services observed by the copied Cycles SVM handlers. Virtual
 // calls execute only while recording the shader AST; no vtable or provider
 // object enters device memory.
-class PathCyclesSvmKernelGlobals final
+class SceneKernelGlobals final
     : public shaders::KernelGlobals,
       public shaders::InfoServices,
       public shaders::AmbientOcclusionServices {
@@ -103,14 +103,14 @@ class PathCyclesSvmKernelGlobals final
         _volume_range_endpoint = &value;
     }
 
-    PathCyclesSvmKernelGlobals(
+    SceneKernelGlobals(
         std::shared_ptr<SceneData> scene,
         const Var<RenderKernelParameters> &parameters,
         CameraProjection camera_projection,
         Expr<bool> reflective_caustics,
         Expr<bool> refractive_caustics,
-        PathCyclesSvmShaderDomain domain =
-            PathCyclesSvmShaderDomain::all_shaders,
+        PathShaderDomain domain =
+            PathShaderDomain::all_shaders,
         std::span<const std::uint8_t> explicit_shader_mask = {},
         bool force_direct_textures = false,
         UInt *vt_miss_page = nullptr,
@@ -118,7 +118,7 @@ class PathCyclesSvmKernelGlobals final
         const SpectrumInstance *spectrum = nullptr,
         std::optional<Expr<bool>> is_primary_camera_ray = std::nullopt,
         const PartitionHitPayload *partition_hit = nullptr) noexcept;
-    PathCyclesSvmKernelGlobals(
+    SceneKernelGlobals(
         std::shared_ptr<SceneData> scene,
         const SurfacePopulationContext &context,
         std::span<const std::uint8_t> explicit_shader_mask = {},

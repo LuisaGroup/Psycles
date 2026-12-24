@@ -246,8 +246,8 @@ class PathEnvironmentLightComponent final
     Float3 evaluate_emission(
         PathSampleContext &sample,
         Float3 origin, Float3 direction, Float differential,
-        CyclesSvmBackgroundEvaluation evaluation) const noexcept override {
-        const auto forward = evaluation == CyclesSvmBackgroundEvaluation::forward;
+        BackgroundEvaluation evaluation) const noexcept override {
+        const auto forward = evaluation == BackgroundEvaluation::forward;
         const shaders::PathState state{
             forward ? sample.cycles_path_visibility : UInt{0u},
             forward ? sample.path_flags | shaders::path_ray_emission
@@ -267,8 +267,8 @@ class PathEnvironmentLightComponent final
     SampledSpectrum evaluate_emission_spectral(
         PathSampleContext &sample,
         Float3 origin, Float3 direction, Float differential,
-        CyclesSvmBackgroundEvaluation evaluation) const noexcept override {
-        const auto forward = evaluation == CyclesSvmBackgroundEvaluation::forward;
+        BackgroundEvaluation evaluation) const noexcept override {
+        const auto forward = evaluation == BackgroundEvaluation::forward;
         const shaders::PathState state{
             forward ? sample.cycles_path_visibility : UInt{0u},
             forward ? sample.path_flags | shaders::path_ray_emission

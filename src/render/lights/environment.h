@@ -24,7 +24,7 @@ struct BackgroundSamplingDistribution {
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
     const shaders::PathState &state, UInt lcg_state,
-    CyclesSvmBackgroundEvaluation evaluation,
+    BackgroundEvaluation evaluation,
     UInt *vt_miss_page = nullptr,
     bool force_direct_textures = false) noexcept;
 [[nodiscard]] SampledSpectrum evaluate_environment_emission_spectral(
@@ -32,7 +32,7 @@ struct BackgroundSamplingDistribution {
     const Var<RenderKernelParameters> &parameters,
     Float3 origin, Float3 direction, Float differential, Float time,
     const shaders::PathState &state, UInt lcg_state,
-    CyclesSvmBackgroundEvaluation evaluation,
+    BackgroundEvaluation evaluation,
     const SpectrumInstance &spectrum,
     const SampledWavelengths &swl,
     UInt *vt_miss_page = nullptr,

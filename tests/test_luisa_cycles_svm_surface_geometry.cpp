@@ -31,8 +31,8 @@ bool run(const char *program, const char *backend) {
   auto scene = std::make_shared<SceneData>();
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
   auto &runtime = *scene->shader_runtime;
-  runtime.geometry = std::make_unique<CyclesSvmGeometryRuntime>();
-  runtime.objects = std::make_unique<CyclesSvmObjectRuntime>();
+  runtime.geometry = std::make_unique<GeometryRuntime>();
+  runtime.objects = std::make_unique<ObjectRuntime>();
   std::array<abi::KernelObject, count> objects{};
   std::array<unsigned, count> flags{}, shaders{};
   std::array<abi::KernelShader, count> shader_records{};

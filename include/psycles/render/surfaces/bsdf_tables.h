@@ -8,9 +8,9 @@ namespace psycles::render {
 
 /* Minimal device-side projection of Cycles' contiguous BSDF lookup-table
  * buffer implemented by the native SVM KernelGlobals. */
-class CyclesBsdfTableReader {
+class BsdfTableReader {
 public:
-    virtual ~CyclesBsdfTableReader() noexcept = default;
+    virtual ~BsdfTableReader() noexcept = default;
 
     [[nodiscard]] virtual luisa::compute::Float cycles_bsdf_data(
         luisa::compute::Expr<std::uint32_t> index) const noexcept = 0;
@@ -19,13 +19,13 @@ public:
 namespace detail {
 
 [[nodiscard]] luisa::compute::Float cycles_table_1d(
-    const CyclesBsdfTableReader &reader,
+    const BsdfTableReader &reader,
     luisa::compute::Float x,
     luisa::compute::Expr<std::uint32_t> offset,
     std::uint32_t size) noexcept;
 
 [[nodiscard]] luisa::compute::Float cycles_table_2d(
-    const CyclesBsdfTableReader &reader,
+    const BsdfTableReader &reader,
     luisa::compute::Float x,
     luisa::compute::Float y,
     luisa::compute::Expr<std::uint32_t> offset,
@@ -33,7 +33,7 @@ namespace detail {
     std::uint32_t y_size) noexcept;
 
 [[nodiscard]] luisa::compute::Float cycles_table_3d(
-    const CyclesBsdfTableReader &reader,
+    const BsdfTableReader &reader,
     luisa::compute::Float x,
     luisa::compute::Float y,
     luisa::compute::Float z,

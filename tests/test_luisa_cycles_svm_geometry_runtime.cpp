@@ -393,7 +393,7 @@ void test_indexed_leaf_mask(Device &device, bool packed) {
 }
 
 void test_mapped_table_identity() {
-  CyclesSvmGeometrySceneImage image;
+  GeometrySceneImage image;
   auto &a = image.attributes;
   a.attributes_float4.resize(2u);
   a.points.resize(2u);
@@ -425,7 +425,7 @@ void test_mapped_table_identity() {
 
 void test_segmented_object_storage(Device &device) {
   auto stream = device.create_stream();
-  CyclesSvmObjectRuntime objects;
+  ObjectRuntime objects;
   objects.object_buffer = device.create_buffer<KernelObject>(3u);
   objects.additional_object_buffers.emplace_back(device.create_buffer<KernelObject>(3u));
   objects.additional_object_buffers.emplace_back(device.create_buffer<KernelObject>(1u));

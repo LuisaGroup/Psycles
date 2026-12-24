@@ -18,7 +18,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
 namespace shaders = psycles::render::shaders;
-using psycles::test_support::DefaultCyclesSvmKernelGlobals;
+using psycles::test_support::DefaultKernelGlobals;
 
 constexpr auto scenario_count = 8u;
 constexpr auto shader_count = 5u;
@@ -46,7 +46,7 @@ constexpr auto output_offset = 20u;
 }
 
 class VectorDisplacementKernelGlobals final
-    : public DefaultCyclesSvmKernelGlobals {
+    : public DefaultKernelGlobals {
 public:
   [[nodiscard]] Var<AttributeMap>
   attribute_map(Expr<std::uint32_t> offset) const noexcept override {

@@ -17,7 +17,7 @@ constexpr auto diffuse_mask = shaders::detail::ClosureTypeMask{1u} << closure::t
 // This is a recording-time counter, not device instrumentation. The returned
 // frequency remains a dynamic object-buffer read, so constant folding cannot
 // substitute for the required ordinary C++ guard.
-class DynamicGlobals : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
+class DynamicGlobals : public psycles::test_support::DefaultKernelGlobals {
   const BufferFloat &_frequencies;
   unsigned &_calls;
 public:
