@@ -3,7 +3,9 @@
 The initial inventory at Psycles 2f79b1bc, LuisaCompute ece16c7f, found
 380 files directly under `src/luisa`. The branch also contains the upstream
 source splits and Coro fixes at Psycles 8dc86939, LuisaCompute 7b55122b.
-The public include layout and existing plugin vtables are preserved.
+[Module map](module-layout.md) lists the current public and private paths.
+Old include names forward to the new headers. Rebuild C++ consumers after
+changing a configuration struct. The exported C entry points are unchanged.
 
 ## Dependency direction
 
@@ -17,10 +19,10 @@ The public include layout and existing plugin vtables are preserved.
 * PBRT, SMS, USD and Blender adapters produce inputs. Scene preparation owns
   derived geometry, upload and invalidation. Residency owns page lifetime,
   VT/OOC requests and replay eligibility. Neither chooses an estimator.
-* Render owns sensors, spectra, samplers, film, materials, lights, volumes,
+* Render owns sensors, spectra, samplers, film, surfaces, lights, volumes,
   transport, scheduling, passes and integrators. Keep the existing engine link
   boundary during moves. Blender bridge, Hydra, C API and CLI are outer clients.
-  Split Hydra from USD ingestion before making the latter a leaf.
+  USD import and the Hydra delegate have separate targets.
 
 [LuisaRender base](https://github.com/LuisaGroup/LuisaRender/blob/next/src/base/CMakeLists.txt)
 groups the pipeline and component interfaces. Its
@@ -34,12 +36,12 @@ contains only selected operations and has no plugin loader or vtable.
 
 ## Actual execution paths
 
-Cycles path uses path_kernel_pipeline and its cut policy. Direct lighting and
+Cycles path uses `render/schedule/pipeline.cpp` and its cut policy. Direct lighting and
 debug preview share the primary closest-hit recorder and its cut policy.
 All seven custom runners below use explicit dispatch on the public base.
 The last column identifies work that still needs a phase boundary.
 
-| Runner | Local traversal at 2f79b1bc | Algorithm-owned work |
+| Runner | Local traversal before migration | Algorithm-owned work |
 |---|---|---|
 | BDPT | BidirWavefrontTracer closest and shadow, CPU mega | camera/light vertices, connections, MIS and splats |
 | PSSMLT | closest and single-output shadow | bootstrap, primary sample replay, mutations and acceptance |
@@ -95,33 +97,34 @@ through the scene or compiler targets. The two configurations in
 | Owner | Implementation and build boundary |
 |---|---|
 | Host contracts, sampling, IO, compiler | `cmake/PsyclesHost.cmake` owns objects and compatibility archive |
-| Device SVM | `psycles_device_svm_objects` owns the Cycles op implementations and JIT translator |
-| Volume and light sampling | `psycles_volume_objects` and `psycles_light_objects` feed the DSL archive |
-| Sensor | `psycles_sensor_objects` owns the bidirectional projective camera and reverse PDF |
-| Spectrum, sampler, integrator | Separate object targets supply factories in the engine |
-| Execution | `psycles_execution_objects` builds serial and coroutine entry points, sample ordering and scheduler construction |
-| Shared traversal | `psycles_transport_objects` owns bidirectional transport. The scheduler owns host recording and bounded batches |
-| Scene and residency | `scene/` owns upload, instances, acceleration and delta application. `residency/` owns attribute budgets. Other VT and OOC implementations remain at backend root |
-| Film and passes | `film/` owns pass routing. `psycles_pass_objects` builds the budget provider. `passes/nrc/` owns the model, training records, inference and delayed resolve |
+| Compiler | `src/compiler/CMakeLists.txt` declares VM, direct, OSL and lowering targets |
+| Shader implementations | `render/shaders` owns contexts, nodes, closure construction and OSL services |
+| Scene preparation | `render/world` owns bindings, geometry, acceleration, compiled data and deltas |
+| Resources and dispatch | `render/schedule` owns kernels, sessions, queues, Coro and memory including OOC and VT |
+| Film | `render/film` owns layout, sample counts, accumulation, readback and pass access |
+| Camera | `render/sensors` handles raster and reverse PDF, `render/lenses` maps pupil and projection |
+| Estimators | `render/integrators` selects plugins and estimator phases |
+| Transport | `render/transport` owns bidirectional tasks, surface, volume, direct and caustic transport |
+| Neural cache | `render/transport/nrc` owns model, training, inference and delayed resolve |
+| SPPM | `render/passes/sppm` owns the photon map and passes |
 
-All backend directories in this table are under `src/luisa`. See
-`cmake/PsyclesRenderTargets.cmake` for the target graph. Category objects
-enter the same final libraries as before. The File API test checks transitive
-target dependencies and the generated library arguments. The include test
-also guards private cross-category includes. These checks cover extracted
-layers. Existing private root headers remain a source of coupling.
+Paths starting with `render/` are relative to `src/`. Each category declares
+its source files explicitly. See `cmake/PsyclesRenderTargets.cmake` for the
+assembly of DSL and engine objects. The File API test checks actual target
+dependencies, source membership and generated link lines. The include test
+also checks private headers and forwarding paths.
 
 ## Adding and testing a component
 
 1. Put host sources in the matching object target, and render sources in the
-   matching list in `cmake/PsyclesLuisaSources.cmake`. The DSL archive owns
+   matching category `CMakeLists.txt` under `src/`. The DSL archive owns
    device op implementations. The engine consumes it and records the renderer.
 2. For integrator, sampler and spectrum plugins, implement the host instance,
    add its factory in the corresponding registry and keep existing names and
    defaults. Resolve capabilities before recording. Exercise the registration
    through a scene or CLI. Ensure the disabled path records no extra operations.
-   Built-in factories live in `integrator_registry.cpp`, `sampler_registry.cpp`
-   and `spectrum_registry.cpp`. External host code calls the corresponding
+   Built-in factories live in `registry.cpp` under `render/integrators`,
+   `render/samplers` and `render/spectra`. External host code calls the corresponding
    registry’s `register_plugin` before creating a session. For an integrator,
    set `IntegratorKind::custom` and `plugin_name` to its unique factory name.
    See `tests/test_luisa_integrator_plugins.cpp` for both execution modes.
@@ -147,12 +150,12 @@ two splat targets. ReSTIR keeps fused tracing. These are host dispatch loops.
 The reusable primary closest-hit recorder emits a real Coro cut for direct
 lighting and debug preview when staged recording is selected.
 
-`execution/path_program.cpp` selects serial, per-sample and Coro entry
+`schedule/path_program.cpp` selects serial, per-sample and Coro entry
 points and binds film accumulation. The updated Luisa pin handles merge
 phis in the Coro compiler. No artificial cut is inserted for a constant
 integrator. The full plugin test exercises this case alongside built-ins.
 
-`scheduler::SubpathProgram` is defined in `scheduler/subpath_program.h`.
+`scheduler::SubpathProgram` is defined in `schedule/coro/subpath_program.h`.
 Supply typed buffer and uniform arguments plus a recorder parameterized by
 `PathCoroutineCutPolicy`. The program records one scalar shader by default.
 An explicit `wavefront_staged` request records a Luisa coroutine and verifies
@@ -160,20 +163,27 @@ that `intersect_closest` names a non-entry continuation. Frame capacity is a
 limit on concurrent paths. Dispatch the entire logical batch, retain the
 program and payloads through completion and index RNG by full raster address.
 The main executor and the subpath share launch, frame compaction and refill
-settings in `scheduler/wavefront_config.h`.
+settings in `schedule/wavefront_config.h`.
 
 This version handles resident inputs. Call `prepare_resident_subpath` before
 recording a raw traversal. It waits for VT preflight, prepares eager direct
 textures and geometry, and requires all partition cells to fit. It provides
 no page-fault retry or partition streaming.
 
-The next bidirectional migration must carry camera or light origin and direction,
-logical sample and dimension, medium, wavelengths, path throughput, directional
-PDFs, vertex destination and pending shadow destination through a continuation.
-Trace, shade and shadow completion are scheduler boundaries. Keep MLT selection,
-reconstruction, spatial reuse and optimization outside individual ray programs.
-A queue drain must precede phase changes. Until replay support exists, do not
-evict pages on behalf of a custom runner based only on estimated free memory.
+`schedule/coro/subpath_walk.h` accepts start, intersection and shade recorders.
+A step emits at most one successor. The caller supplies the depth interval.
+The scheduler preserves the logical lane through refill and compaction.
+For BDPT, `integrators/bdpt/walk.h` supplies the same vertex and RNG code for
+explicit ping-pong and Coro. The staged camera and light launches share one
+frame arena. The connection phase runs only after both walks, then drains
+two shadow destinations. Scalar CPU keeps its megakernel. The explicit
+wavefront path remains available for differential tests. Run
+`psycles.bdpt_subpaths_vk` for staged versus explicit on Vulkan.
+
+Keep MLT selection, reconstruction, spatial reuse and optimization outside
+individual ray programs. Drain queues before phase changes. Do not evict
+pages for custom runners without retry support. Sharing a traversal primitive
+does not add spectral, optical or medium support to an estimator.
 
 ## Planning memory across components
 
@@ -203,8 +213,13 @@ pass bytes. Override `uses_wavefront_frames` on a factory that specializes
 a requested wavefront schedule to a serial kernel. The planning decision
 must match the selected recorder. Test explicit names and kind defaults.
 An extent change re-enters the live audit even with a reusable kernel.
+The request carries the selected schedule, pixel and sample counts, and
+bounce limit. A progressive request with no finite sample count must cover
+the capped batch. Use `MeasureBuffers` and `ReserveBuffers` from
+`schedule/memory/buffer_plan.h` on one list. BDPT and NRC show how to avoid
+charging for both a retired explicit queue and its Coro replacement.
 
-`execution/render_memory.cpp` performs host queries. Scene admission reserves
+`schedule/memory/render_memory.cpp` performs host queries. Scene admission reserves
 the retained pass payload in the Stage D ledger. During the live OOC budget
 audit, pass growth is combined with upcoming SPPM and wavefront allocations.
 The scheduler owns its frame and queue estimate separately. A traversal
@@ -221,14 +236,18 @@ bytes and peak replacement storage. The cold query uses empty handles
 without compiling the networks. The optimizer updates MLP and hash
 EMA on one stream before publishing a step. `NrcInference` binds the same
 query and film layout for portable FP32 and native cooperative-vector FP16.
-The standalone runner is the current production caller.
+`OnlineCache` owns warmup, suffix generation, target construction, optimizer
+steps and publication. A prefix binding records the published version and
+a monotonic sequence. Consume it once before preparing, training or resizing.
+The standalone NRC integrator and the optional Cycles attachment share this
+code.
 
 In `path_only` mode the runner omits the pass, network shaders, optimizer,
 query buffers, training and inference. The same prefix recorder targets
 `DirectFilm` and can suspend before each closest intersection. Its serial
 and staged variants share the film guard used by delayed inference.
-Cache-enabled modes use `CachedPrefix` and retain serial training and
-render kernels with the original phase order. Profile fields
+The standalone cache-enabled modes use `CachedPrefix` with serial training
+and a separately selectable prefix traversal. Profile fields
 `frame_bytes` and `frame_capacity` report the logical frame and concurrent
 slots. They exclude scheduler scratch, queues and allocator overhead.
 `pass_peak_bytes` covers the neural pass only.
@@ -247,6 +266,25 @@ At an eligible non-delta hit, first record analytic emission. A cache query
 replaces local NEE and scattering. Resolve the prefix plus the predicted
 suffix weighted by throughput and reflectance and commit the sample once.
 A delta hit continues. Local film indices and full-raster RNG keys are distinct.
-These tests cover the standalone estimator and fixed-network responses.
-Binding a pass to other estimators still requires a compatible
-pre-NEE hook, delayed completion and replay-safe training and film writes.
+
+### Attaching NRC to the ordinary path
+
+Set `IntegratorConfig::use_nrc` or pass `--nrc-cache` to the Blender scene or
+USD CLI with `cycles_path`. Keep `--integrator nrc` as the standalone comparison.
+The attachment is off by default. In `path_only` mode the normal executor
+runs without a cache. With training enabled, `path_cache.cpp` binds an
+optional `SurfaceCache` to the standard scalar or staged path recorder and
+submits one sample per launch. It does not record a second camera tracer.
+After emission, roulette and successful replay, a valid hit terminates the
+walk before direct lighting and scattering. A miss writes an invalid query.
+Prefix radiance and counts are private. The resolve alone commits the sample
+to the destination film. A captured query view must be rebound when its
+extent changes.
+
+The current model predicts one RGB suffix. `transport/nrc/support.h` rejects
+unsupported spectra, participating media, active manifold or photon
+caustics, per-event light clamps and light decomposition. Training still
+requires fully resident inputs. This is an approximate estimator. Treat
+online image comparisons separately from the zero-step parity check.
+Run `psycles.nrc_attachment_fallback` and `psycles.nrc_attachment_vk` to
+exercise public sessions, untrained parity and a trained primary-hit response.

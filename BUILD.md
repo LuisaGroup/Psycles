@@ -24,10 +24,15 @@ python -m pip install -r requirements-validation.txt
   - Validated with ROCm 10.1.0 (`clang-cl` / LLVM 24 + HIPRT 3.0), Windows 11 D3D12 SDK (`dxil.dll` / `dxcompiler.dll`), Vulkan API 1.4, Embree 4.4.1, and oneTBB 2023.1.0.
   - On native top-level builds, Psycles stages the DLLs imported by OpenImageIO and OpenColorIO from their configured package directories into the runtime output directory. This covers codec dependencies even when the packages were found through `CMAKE_PREFIX_PATH`. If vcpkg already deploys DLLs, it retains that responsibility.
   - Use `-DPSYCLES_STAGE_IMAGE_DLLS=OFF` for an externally managed runtime. CTest then prepends the selected DLL directories to the test process search path, except when launching Blender. Direct launches need those directories on the process PATH. Switching SDKs or deployment modes is best done in a fresh build directory to avoid stale DLLs.
-- **Linux (Arch / Ubuntu 24.04+):**
+- **Linux (Fedora / Arch / Ubuntu 24.04+):**
   - CPU backends (`fallback`, `simd`) require LLVM development headers, Embree 4.x, oneTBB, plus `libx11-dev` and `uuid-dev`:
 
     ```bash
+    # Fedora host build, packaging and Python EXR tests
+    sudo dnf install gcc-c++ cmake ninja-build yyjson-devel OpenImageIO-devel \
+        OpenColorIO-devel zlib-ng-compat-devel patchelf python3-openimageio \
+        python3-pillow python3-numpy
+
     # Arch Linux
     sudo pacman -S --needed blender python-cattrs python-numpy python-pillow openimageio openexr
 
@@ -129,9 +134,9 @@ The full host test suite exercises SMS scene import and needs a yyjson CMake pac
 - `Psycles::contract` preserves the combined archive for existing clients, including sampling and IO. `Psycles::core` adds normalized Cycles graph adaptation through `Psycles::cycles_graph`.
 - With Blender import enabled, `Psycles::frontend_blender` contains both graph adaptation and Blender JSON import. The compatibility aliases `Psycles::core` and `Psycles::luisa_runtime` retain graph adaptation when import is off.
 - `psycles_frontend_usd` (`Psycles::frontend_usd`): Blender-free `.usda` loader/delta session (`UsdSceneSession`, `UsdStageSpace`) and optional OpenUSD/Hydra delegate (`src/bridge/usd/hydra/render_delegate.cpp` when `pxr` is available).
-- `psycles_engine` / `psycles_luisa` / `psycles_luisa_runtime`: native Cycles SVM device handlers (`src/luisa/cycles_svm*.cpp`, including `NODE_OSL_SCRIPT` when `PSYCLES_WITH_LUISA_OSL=1`), `DirectJitTranslator` (`src/compiler/direct/translator.cpp`), host-polymorphic `Spectrum` / `Sampler` / `Integrator` / `Caustics` plugins, path-kernel stages (`src/luisa/path_kernel_*.cpp`), and backend session/scene runtime (`src/luisa/path_tracer_*.cpp`).
+- `psycles_luisa` groups device translators (`src/compiler/`), shader nodes and surface, light and volume functions. `psycles_engine` assembles the recorded path, estimator plugins, scheduler and world. `Psycles::luisa_runtime` remains the application link target. See the [module map](docs/module-layout.md) and [extension guide](docs/render-architecture.md#adding-and-testing-a-component).
 - `psycles_capi` (`Psycles::capi`) & `python/psycles_core.py`: Blender-free C API shared library (`include/psycles/bridge/capi/api.h`, `PSYCLES_CORE_CAPI_VERSION == 1`) with synchronous/asynchronous viewport sessions (`PsyclesCoreEngine`, `PsyclesCoreSceneBuilder`, `PsyclesCoreSession`, `PsyclesCoreViewportTask`) and Python `ctypes` bindings (`DirectMaterialBuilder`).
-- `psycles_blender` (`src/blender_bridge/`) & `blender_addon/psycles/`: in-process C ABI v2 bridge (`PsyclesRenderParams`, `psycles_session_update_camera`) and official Blender 4.2+ / 5.x Render Engine extension (`SceneSync`, Spectrum/Sampler/Caustics UI, Cycles panel reuse, F12/border/multi-pass output, interactive 3D viewport rendering).
+- `psycles_blender` (`src/bridge/blender/plugin/`) & `blender_addon/psycles/`: in-process C ABI v2 bridge (`PsyclesRenderParams`, `psycles_session_update_camera`) and official Blender 4.2+ / 5.x Render Engine extension (`SceneSync`, Spectrum/Sampler/Caustics UI, Cycles panel reuse, F12/border/multi-pass output, interactive 3D viewport rendering).
 - Examples (`examples/`):
   - `psycles_render_core_minimal`: minimal Blender-free standalone core + `DirectMaterialBuilder` renderer
   - `psycles_luisa_render_demo`: self-contained demo scene renderer
@@ -140,12 +145,41 @@ The full host test suite exercises SMS scene import and needs a yyjson CMake pac
 
 ---
 
+## Relocatable runtime packages
+
+Use an empty output prefix for each configuration. The bundle target builds
+the selected executables, C API and runtime backends. The install component
+then resolves their actual imports, including codec dependencies such as zlib.
+
+```bash
+cmake --build build --config Release --target psycles_runtime_bundle
+cmake --install build --config Release --component PsyclesRuntime --prefix dist/cli
+ctest --test-dir build -C Release -R '^psycles\.runtime_package$' --output-on-failure
+```
+
+Use `psycles_blender_bundle` and `PsyclesBlenderRuntime` for the in-process
+Blender bridge. The ZIP tool below invokes this install step in isolation.
+On Unix the runtime components require explicit selection. Windows includes
+the CLI component in a normal install. Dependencies are resolved separately
+for each package. Missing imports or conflicting providers fail the install.
+
+* Windows uses `dumpbin` and configured SDK directories. Use
+  `PSYCLES_RUNTIME_DIRS` for additional redistributable directories.
+  `PSYCLES_STAGE_IMAGE_DLLS` controls build-tree convenience copies only.
+* Linux uses CMake [runtime dependency inspection](https://cmake.org/cmake/help/latest/command/file.html#handling-runtime-binaries)
+  and [patchelf](https://github.com/NixOS/patchelf) on staged files. It keeps
+  SONAMEs case-sensitive and resolves private libraries relative to `$ORIGIN`.
+  The target machine supplies its system C runtime, display and GPU drivers.
+* The macOS packaging path uses `otool`, `install_name_tool` and `codesign`
+  to relocate staged Mach-O files. Verify the result with the native package
+  tests before distribution. The build tree and SDK files stay untouched.
+
 ## Building & Packaging the Blender Extension
 
 1. Build `psycles_blender` and the runtime backends:
 
    ```bash
-   cmake --build build --target psycles_blender --parallel 32
+   cmake --build build --config Release --target psycles_blender_bundle
    ```
 
 2. Validate and package `blender_addon/psycles/` + native runtime libraries into a `.zip` archive (pass `--install` to install into Blender's `user_default` extension repository and enable it automatically):
