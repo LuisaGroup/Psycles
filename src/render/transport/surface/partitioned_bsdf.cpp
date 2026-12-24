@@ -1,53 +1,11 @@
-#pragma once
+#include "partitioned_bsdf.h"
 
-#include "../transport/bidir_surface.h"
-#include "gdpt_types.h"
+#include <psycles/render/surfaces/surface.h>
 
-#include <psycles/render/shaders/closures/closure.h>
-
-namespace psycles::luisa_backend::detail::gdpt {
+namespace psycles::luisa_backend::detail::partitioned_bsdf {
 
 using luisa::compute::isinf;
 using luisa::compute::isnan;
-
-struct GdptBsdfSample {
-  luisa::float3 wo{};
-  luisa::float3 weight{};
-  luisa::float3 f_cos{};
-  float pdf_w{};
-  bool is_delta{};
-  bool is_rough{};
-  bool is_bssrdf{};
-  bool valid{};
-  luisa::float3 bssrdf_albedo{};
-  luisa::float3 bssrdf_radius{};
-  luisa::float3 bssrdf_normal{};
-  float bssrdf_ior{1.4f};
-  float bssrdf_roughness{0.0f};
-  float bssrdf_anisotropy{0.0f};
-  luisa::uint bssrdf_method{0u};
-};
-
-struct GdptBsdfEvalBoth {
-  luisa::float3 f_rough{};
-  float pdf_rough{};
-  luisa::float3 f_smooth{};
-  float pdf_smooth{};
-};
-
-} // namespace psycles::luisa_backend::detail::gdpt
-
-LUISA_STRUCT(psycles::luisa_backend::detail::gdpt::GdptBsdfSample,
-             wo, weight, f_cos, pdf_w, is_delta, is_rough, is_bssrdf, valid,
-             bssrdf_albedo, bssrdf_radius, bssrdf_normal, bssrdf_ior,
-             bssrdf_roughness, bssrdf_anisotropy, bssrdf_method){};
-
-LUISA_STRUCT(psycles::luisa_backend::detail::gdpt::GdptBsdfEvalBoth,
-             f_rough, pdf_rough, f_smooth, pdf_smooth){};
-
-namespace psycles::luisa_backend::detail::gdpt {
-
-namespace svm = cycles_svm;
 namespace svm_detail = svm::detail;
 namespace cc = cycles_closure;
 
@@ -55,7 +13,7 @@ namespace cc = cycles_closure;
 // Non-delta diffuse/sheen/velvet/toon are rough; microfacet closures are rough
 // when min(alpha_x, alpha_y) >= threshold^2 (and above singular alpha cutoff).
 // Transparent, thin glass, ray portal, and hair stay conservatively smooth (replay).
-[[nodiscard]] inline Bool gdpt_closure_is_rough(
+[[nodiscard]] Bool closure_is_rough(
     const svm::ClosurePool &pool,
     UInt idx,
     Float roughness_threshold) noexcept {
@@ -92,7 +50,7 @@ namespace cc = cycles_closure;
 }
 
 // Classify a surface closure pool into (has_any_bsdf, has_any_bssrdf, is_pure_rough_surface).
-inline void gdpt_pool_classify_surface(
+void classify(
     const svm::ClosurePool &pool,
     Float roughness_threshold,
     Bool &has_any_bsdf,
@@ -107,7 +65,7 @@ inline void gdpt_pool_classify_surface(
     const auto c = pool.common(i);
     $if(cc::is_bsdf(c.type) & (c.sample_weight > 0.0f)) {
       has_any_bsdf = true;
-      $if(gdpt_closure_is_rough(pool, i, roughness_threshold)) {
+      $if(closure_is_rough(pool, i, roughness_threshold)) {
         has_rough = true;
       }
       $else {
@@ -127,13 +85,13 @@ inline void gdpt_pool_classify_surface(
 // Picks a closure using Cycles' exact pick distribution, then folds one-sample MIS
 // ONLY over closures in the same partition (rough vs non-delta smooth), dividing
 // by total selection weight across all eligible closures (BSDF + BSSRDF).
-[[nodiscard]] inline Var<GdptBsdfSample> gdpt_bsdf_sample(
+[[nodiscard]] Var<Sample> sample(
     const bidir::BidirSurfaceContext &ctx,
     svm::ShaderData &sd,
     const svm::ClosurePool &pool,
     Float3 u3,
     Float roughness_threshold) noexcept {
-  Var<GdptBsdfSample> out{};
+  Var<Sample> out{};
   out.valid = false;
   out.is_delta = false;
   out.is_rough = false;
@@ -158,7 +116,7 @@ inline void gdpt_pool_classify_surface(
         const Bool is_delta =
             (s.label & (cc::label_singular | cc::label_transparent)) != 0u;
         const Bool is_rough =
-            !is_delta & gdpt_closure_is_rough(pool, pick.index, roughness_threshold);
+            !is_delta & closure_is_rough(pool, pick.index, roughness_threshold);
         const Float3 wo_n = bidir::safe_normalize(s.wo);
 
         Float3 f_cos = s.value * c_pick.weight;
@@ -174,7 +132,7 @@ inline void gdpt_pool_classify_surface(
                 $if(cc::is_bsdf_or_bssrdf(cj.type)) {
                   sum_sw += cj.sample_weight;
                   $if(!is_delta & cc::is_bsdf(cj.type) & (cj.sample_weight > 0.0f) &
-                      (gdpt_closure_is_rough(pool, j, roughness_threshold) == is_rough)) {
+                      (closure_is_rough(pool, j, roughness_threshold) == is_rough)) {
                     const auto ev = svm_detail::bsdf_eval(
                         ctx.kg, sd, j, wo_n, mask, physical_radiance);
                     $if(ev.pdf != 0.0f) {
@@ -237,7 +195,7 @@ inline void gdpt_pool_classify_surface(
 
 // Evaluate BSDF value and PDF restricted to a single partition (rough or non-delta smooth),
 // dividing PDF by total eligible selection weight across all closures.
-[[nodiscard]] inline Var<bidir::BidirBsdfEval> gdpt_bsdf_eval_partition(
+[[nodiscard]] Var<bidir::BidirBsdfEval> evaluate_partition(
     const bidir::BidirSurfaceContext &ctx,
     svm::ShaderData &sd,
     const svm::ClosurePool &pool,
@@ -260,7 +218,7 @@ inline void gdpt_pool_classify_surface(
       $if(cc::is_bsdf_or_bssrdf(cj.type)) {
         sum_sw += cj.sample_weight;
         $if(cc::is_bsdf(cj.type) & (cj.sample_weight > 0.0f) &
-            (gdpt_closure_is_rough(pool, j, roughness_threshold) == want_rough)) {
+            (closure_is_rough(pool, j, roughness_threshold) == want_rough)) {
           const auto ev = svm_detail::bsdf_eval(
               ctx.kg, sd, j, wo_n, mask, physical_radiance);
           $if(ev.pdf != 0.0f) {
@@ -283,13 +241,13 @@ inline void gdpt_pool_classify_surface(
 }
 
 // Single-pass evaluation of both rough and non-delta smooth partitions for NEE MIS.
-[[nodiscard]] inline Var<GdptBsdfEvalBoth> gdpt_bsdf_eval_both(
+[[nodiscard]] Var<Evaluation> evaluate_both(
     const bidir::BidirSurfaceContext &ctx,
     svm::ShaderData &sd,
     const svm::ClosurePool &pool,
     Float3 wo,
     Float roughness_threshold) noexcept {
-  Var<GdptBsdfEvalBoth> out{};
+  Var<Evaluation> out{};
   out.f_rough = make_float3(0.0f);
   out.pdf_rough = 0.0f;
   out.f_smooth = make_float3(0.0f);
@@ -309,7 +267,7 @@ inline void gdpt_pool_classify_surface(
       $if(cc::is_bsdf_or_bssrdf(cj.type)) {
         sum_sw += cj.sample_weight;
         $if(cc::is_bsdf(cj.type) & (cj.sample_weight > 0.0f)) {
-          const Bool is_r = gdpt_closure_is_rough(pool, j, roughness_threshold);
+          const Bool is_r = closure_is_rough(pool, j, roughness_threshold);
           const auto ev = svm_detail::bsdf_eval(
               ctx.kg, sd, j, wo_n, mask, physical_radiance);
           $if(ev.pdf != 0.0f) {
@@ -345,4 +303,4 @@ inline void gdpt_pool_classify_surface(
   return out;
 }
 
-} // namespace psycles::luisa_backend::detail::gdpt
+} // namespace psycles::luisa_backend::detail::partitioned_bsdf

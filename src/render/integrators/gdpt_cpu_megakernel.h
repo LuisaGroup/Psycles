@@ -2,13 +2,16 @@
 
 #include "../transport/bidir_light.h"
 #include "../transport/bidir_surface.h"
-#include "gdpt_bsdf.h"
+#include "../transport/surface/partitioned_bsdf.h"
 #include "gdpt_subsurface.h"
 #include "gdpt_types.h"
 
 #include "../world/geometry/curve_ribbon_component.h"
 
 namespace psycles::luisa_backend::detail::gdpt {
+
+using luisa::compute::isinf;
+using luisa::compute::isnan;
 
 using GdptCpuMegaShader = Shader1D<
     Buffer<float>, Buffer<float>, Buffer<float>,
@@ -66,7 +69,7 @@ namespace detail_cpu {
 
 [[nodiscard]] inline Var<GdptSssWalkItemGpu> make_sss_item_local(
     Float3 entry_p, UInt entry_inst, Float3 entry_ng, UInt entry_prim, Float3 wi,
-    const Var<GdptBsdfSample> &bs,
+    const Var<partitioned_bsdf::Sample> &bs,
     Float3 beta, Float3 beta_sub,
     UInt depth, UInt path_seed, UInt rc_state) noexcept {
   Var<GdptSssWalkItemGpu> swi{};
@@ -311,7 +314,7 @@ namespace detail_cpu {
                   Bool has_bsdf = false;
                   Bool has_bssrdf = false;
                   Bool is_pure_rough = false;
-                  gdpt_pool_classify_surface(pool, tau_r, has_bsdf, has_bssrdf, is_pure_rough);
+                  partitioned_bsdf::classify(pool, tau_r, has_bsdf, has_bssrdf, is_pure_rough);
 
                   const Bool do_rc = (rc_state == 0u) & (depth >= 1u) & prev_is_rough &
                                      is_pure_rough & !is_curve & (hit_t >= d_min) &
@@ -334,7 +337,7 @@ namespace detail_cpu {
                         const Float2 u_2d = gdpt_rand_nee_2d(path_seed, depth);
                         const auto li = bidir::bidir_light_sample_li(scene, light_meta, hit_p, u_l, u_2d);
                         $if(li.valid & (li.pdf_solid > 0.0f)) {
-                          const auto ev_r = gdpt_bsdf_eval_partition(
+                          const auto ev_r = partitioned_bsdf::evaluate_partition(
                               surf_ctx, sd, pool, li.wi, Bool{true}, tau_r);
                           $if(!bidir::is_black(ev_r.f_cos)) {
                             const Float mis_w = select(
@@ -367,7 +370,7 @@ namespace detail_cpu {
 
                     $if(depth < max_d) {
                       const Float3 u3 = gdpt_rand_bsdf(path_seed, depth);
-                      const auto bs = gdpt_bsdf_sample(surf_ctx, sd, pool, u3, tau_r);
+                      const auto bs = partitioned_bsdf::sample(surf_ctx, sd, pool, u3, tau_r);
                       $if(bs.valid & (bs.pdf_w > 0.0f)) {
                         const Float3 cb = beta * bs.weight;
                         $if(bidir::is_finite3(cb) & !bidir::is_black(cb)) {
@@ -394,7 +397,7 @@ namespace detail_cpu {
                         const Float2 u_2d = gdpt_rand_nee_2d(path_seed, depth);
                         const auto li = bidir::bidir_light_sample_li(scene, light_meta, hit_p, u_l, u_2d);
                         $if(li.valid & (li.pdf_solid > 0.0f)) {
-                          const auto ev = gdpt_bsdf_eval_both(surf_ctx, sd, pool, li.wi, tau_r);
+                          const auto ev = partitioned_bsdf::evaluate_both(surf_ctx, sd, pool, li.wi, tau_r);
                           const Float mis_r = select(
                               li.pdf_solid / max(li.pdf_solid + ev.pdf_rough, 1.0e-12f),
                               1.0f, li.is_delta);
@@ -427,7 +430,7 @@ namespace detail_cpu {
                     }
 
                     const Float3 u3 = gdpt_rand_bsdf(path_seed, depth);
-                    const auto bs = gdpt_bsdf_sample(surf_ctx, sd, pool, u3, tau_r);
+                    const auto bs = partitioned_bsdf::sample(surf_ctx, sd, pool, u3, tau_r);
                     $if(bs.valid) {
                       if (has_sss) {
                         $if(bs.is_bssrdf) {
@@ -757,7 +760,7 @@ namespace detail_cpu {
                         Bool y_has_bsdf = false;
                         Bool y_has_bssrdf = false;
                         Bool y_is_pure_rough = false;
-                        gdpt_pool_classify_surface(pool, tau_r, y_has_bsdf, y_has_bssrdf, y_is_pure_rough);
+                        partitioned_bsdf::classify(pool, tau_r, y_has_bsdf, y_has_bssrdf, y_is_pure_rough);
 
                         const Bool prefix_triggered_rc =
                             (depth >= 1u) & prev_is_rough_y & y_is_pure_rough & !y_is_curve &
@@ -777,7 +780,7 @@ namespace detail_cpu {
                                 const Float2 u_2d = gdpt_rand_nee_2d(path_seed, depth);
                                 const auto li = bidir::bidir_light_sample_li(scene, light_meta, y_p, u_l, u_2d);
                                 $if(li.valid & (li.pdf_solid > 0.0f)) {
-                                  const auto ev = gdpt_bsdf_eval_both(surf_ctx, sd, pool, li.wi, tau_r);
+                                  const auto ev = partitioned_bsdf::evaluate_both(surf_ctx, sd, pool, li.wi, tau_r);
                                   const Float mis_r = select(
                                       li.pdf_solid / max(li.pdf_solid + ev.pdf_rough, 1.0e-12f),
                                       1.0f, li.is_delta);
@@ -820,7 +823,7 @@ namespace detail_cpu {
                               const Float cos_ly = abs(raw_cos);
                               Bool handled = false;
                               $if((dist_y >= d_min) & side_ok & (cos_ly > kGdptCosMin) & (rec_p1.em_rc_prev_pdf > 0.0f)) {
-                                const auto ev_r = gdpt_bsdf_eval_partition(
+                                const auto ev_r = partitioned_bsdf::evaluate_partition(
                                     surf_ctx, sd, pool, dir_y, Bool{true}, tau_r);
                                 $if((ev_r.pdf_w > 0.0f) & !bidir::is_black(ev_r.f_cos)) {
                                   const Float J = detail_cpu::rc_geom_jacobian(
@@ -865,7 +868,7 @@ namespace detail_cpu {
                             const Float cos_ky = abs(dot(rc.x_k_ng, -dir_y));
                             Bool rc_ok = false;
                             $if((dist_y >= d_min) & (cos_ky > kGdptCosMin) & (rc.prev_bsdf_pdf > 0.0f)) {
-                              const auto ev_r = gdpt_bsdf_eval_partition(
+                              const auto ev_r = partitioned_bsdf::evaluate_partition(
                                   surf_ctx, sd, pool, dir_y, Bool{true}, tau_r);
                               $if((ev_r.pdf_w > 0.0f) & !bidir::is_black(ev_r.f_cos)) {
                                 const Float J = detail_cpu::rc_geom_jacobian(
@@ -900,7 +903,7 @@ namespace detail_cpu {
                             Bool replayed = false;
                             $if((depth < max_d) & (y_has_bsdf | y_has_bssrdf)) {
                               const Float3 u3 = gdpt_rand_bsdf(path_seed, depth);
-                              const auto bs = gdpt_bsdf_sample(surf_ctx, sd, pool, u3, tau_r);
+                              const auto bs = partitioned_bsdf::sample(surf_ctx, sd, pool, u3, tau_r);
                               $if(bs.valid) {
                                 if (has_sss) {
                                   $if(base_was_bssrdf) {
@@ -970,7 +973,7 @@ namespace detail_cpu {
                             Bool) noexcept {
                           // 1. rc_nee at x_k
                           $if(base_rc_nee_vis) {
-                            const auto ev_nee = gdpt_bsdf_eval_partition(
+                            const auto ev_nee = partitioned_bsdf::evaluate_partition(
                                 surf_ctx, sd, pool, rc.rc_nee_wi, Bool{true}, tau_r);
                             const Bool is_delta_l = (rc.flags & kGdptRcNeeIsDelta) != 0u;
                             const Float mis_nee_y = select(
@@ -995,7 +998,7 @@ namespace detail_cpu {
                                 select(make_float3(0.0f), rc.rc_next_em_base_C, next_em_valid) +
                                 rc_base_C_deeper;
                             $if(!bidir::is_black(C_base_suf)) {
-                              const auto ev_k = gdpt_bsdf_eval_partition(
+                              const auto ev_k = partitioned_bsdf::evaluate_partition(
                                   surf_ctx, sd, pool, rc.x_k_wo, Bool{true}, tau_r);
                               $if((ev_k.pdf_w > 0.0f) & (rc.x_k_bsdf_pdf > 0.0f) & !bidir::is_black(ev_k.f_cos)) {
                                 const Float mis_next_y = select(

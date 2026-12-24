@@ -847,7 +847,7 @@ private:
           pdf_r = diff_pdf_scale * (kInvPi * cos_o);
         }
         $else {
-          const auto ev_b = gdpt::gdpt_bsdf_eval_both(surf_ctx, sd, pool, best_li.wi, tau_r);
+          const auto ev_b = partitioned_bsdf::evaluate_both(surf_ctx, sd, pool, best_li.wi, tau_r);
           f_r = ev_b.f_rough;
           pdf_r = ev_b.pdf_rough;
           f_s = ev_b.f_smooth;
@@ -1020,7 +1020,7 @@ private:
                   Bool has_bsdf = false;
                   Bool has_bssrdf = false;
                   Bool is_pure_rough = false;
-                  gdpt::gdpt_pool_classify_surface(pool, tau_r, has_bsdf, has_bssrdf, is_pure_rough);
+                  partitioned_bsdf::classify(pool, tau_r, has_bsdf, has_bssrdf, is_pure_rough);
 
                   Bool is_rough_diff = false;
                   Float3 diff_albedo = make_float3(0.0f);
@@ -1032,7 +1032,7 @@ private:
                   $if(!has_rough & has_bsdf) {
                     UInt ci = 0u;
                     $while(ci < pool.count()) {
-                      $if(gdpt::gdpt_closure_is_rough(pool, ci, tau_r)) {
+                      $if(partitioned_bsdf::closure_is_rough(pool, ci, tau_r)) {
                         has_rough = true;
                       };
                       ci += 1u;
@@ -1067,7 +1067,7 @@ private:
                         pix, path_seed, pass_id, params, tau_r, shader_const_em,
                         di_rays, di_fw_pl, di_geom_pl, counters, 2u, pixel_count * 2u);
 
-                    const auto bs = gdpt::gdpt_bsdf_sample(
+                    const auto bs = partitioned_bsdf::sample(
                         surf_ctx, sd, pool, restir_rand_bsdf(path_seed, 1u), tau_r);
                     $if(bs.valid & !bs.is_bssrdf & (bs.pdf_w > 0.0f)) {
                       const Float3 nb = sanitize_radiance(bs.weight);
@@ -1330,13 +1330,13 @@ private:
                     Bool has_bsdf = false;
                     Bool has_bssrdf = false;
                     Bool is_pure_rough = false;
-                    gdpt::gdpt_pool_classify_surface(pool, tau_r, has_bsdf, has_bssrdf, is_pure_rough);
+                    partitioned_bsdf::classify(pool, tau_r, has_bsdf, has_bssrdf, is_pure_rough);
 
                     Bool has_rough = is_pure_rough;
                     $if(!has_rough & has_bsdf) {
                       UInt ci = 0u;
                       $while(ci < pool.count()) {
-                        $if(gdpt::gdpt_closure_is_rough(pool, ci, tau_r)) {
+                        $if(partitioned_bsdf::closure_is_rough(pool, ci, tau_r)) {
                           has_rough = true;
                         };
                         ci += 1u;
@@ -1473,7 +1473,7 @@ private:
                             pdf_r = cos_o * kInvPi;
                           }
                           $else {
-                            const auto ev_b = gdpt::gdpt_bsdf_eval_both(
+                            const auto ev_b = partitioned_bsdf::evaluate_both(
                                 surf_ctx, sd, pool, best_li.wi, tau_r);
                             f_r = ev_b.f_rough;
                             pdf_r = ev_b.pdf_rough;
@@ -1620,7 +1620,7 @@ private:
                       };
 
                       // ---- BSDF continuation (shared by Case A and Case B!) ----
-                      const auto bs = gdpt::gdpt_bsdf_sample(
+                      const auto bs = partitioned_bsdf::sample(
                           surf_ctx, sd, pool, restir_rand_bsdf(path_seed, depth), tau_r);
                       $if(bs.valid & !bs.is_bssrdf & (bs.pdf_w > 0.0f)) {
                         // Use live bounce_flags_pad values: landing_primary may update prim_bounce above.

@@ -420,7 +420,7 @@ inline void restir_compile_shift_kernels(
                 Bool) noexcept {
               Float3 sum_x2 = make_float3(0.0f);
               $if(!bidir::is_black(src.L_tail_meta.xyz())) {
-                const auto ev = gdpt::gdpt_bsdf_eval_partition(
+                const auto ev = partitioned_bsdf::evaluate_partition(
                     surf_ctx, sd, pool, src.rc_wo_prim.xyz(), Bool{true}, tau_r);
                 $if(!bidir::is_black(ev.f_cos) & (ev.pdf_w > 0.0f)) {
                   Float mis_w = 1.0f;
@@ -437,7 +437,7 @@ inline void restir_compile_shift_kernels(
                 };
               };
               $if((xn_flags & 1u) != 0u) {
-                const auto ev_n = gdpt::gdpt_bsdf_eval_partition(
+                const auto ev_n = partitioned_bsdf::evaluate_partition(
                     surf_ctx, sd, pool, xn.wo_flags.xyz(), Bool{true}, tau_r);
                 $if(!bidir::is_black(ev_n.f_cos) & (ev_n.pdf_w > 0.0f)) {
                   const Bool is_delta = (xn_flags & 2u) != 0u;

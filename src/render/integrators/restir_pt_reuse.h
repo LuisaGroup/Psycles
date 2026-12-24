@@ -283,7 +283,7 @@ inline void restir_compile_reuse_kernels(
                         nbr, slot_base + k2,
                         di_fw.read(nbr), di_geom, gi_fw.read(nbr), gi_geom,
                         [&](Float3 dir_y, Float3 &f_r, Float &pdf_r) noexcept {
-                          const auto ev = gdpt::gdpt_bsdf_eval_partition(
+                          const auto ev = partitioned_bsdf::evaluate_partition(
                               surf_ctx, sd, pool, dir_y, Bool{true}, tau_r);
                           f_r = ev.f_cos;
                           pdf_r = ev.pdf_w;
@@ -593,7 +593,7 @@ inline void restir_compile_reuse_kernels(
                       y_p, ng_d_dst.xyz(), y_beta, ip_bv.x, ip_bv.y,
                       pix, slot, di_fw_src.read(pix), di_geom_src, gi_fw_src.read(pix), gi_geom_src,
                       [&](Float3 dir_y, Float3 &f_r, Float &pdf_r) noexcept {
-                        const auto ev = gdpt::gdpt_bsdf_eval_partition(
+                        const auto ev = partitioned_bsdf::evaluate_partition(
                             surf_ctx, sd, pool, dir_y, Bool{true}, tau_r);
                         f_r = ev.f_cos;
                         pdf_r = ev.pdf_w;

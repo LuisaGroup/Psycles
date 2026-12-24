@@ -2,7 +2,7 @@
 
 #include "../transport/bidir_light.h"
 #include "../transport/bidir_surface.h"
-#include "gdpt_bsdf.h"
+#include "../transport/surface/partitioned_bsdf.h"
 #include "restir_pt_types.h"
 
 #include "../world/geometry/curve_ribbon_component.h"
@@ -53,7 +53,7 @@ inline void restir_detect_rough_diffuse(
       $if(cc::is_bsdf_or_bssrdf(c.type)) {
         sum_all_sw += c.sample_weight;
         $if(cc::is_bsdf(c.type) & (c.sample_weight > 0.0f) &
-            gdpt::gdpt_closure_is_rough(pool, i, tau_r)) {
+            partitioned_bsdf::closure_is_rough(pool, i, tau_r)) {
           $if((c.type == cc::type_diffuse) & (dot(c.N, ns) > 0.9995f)) {
             has_diff = true;
             sum_w += max(c.weight, make_float3(0.0f));
