@@ -80,106 +80,28 @@ struct SubpathRecorder {
         };
 
         const Float hit_t = hit->committed_ray_t;
-        const Float3 hit_p = ray_o + ray_d * hit_t;
-        const Float3 wi_to_prev = -ray_d;
-        Var<BidirVertexGpu> v{};
-        v.p = hit_p;
-        v.wo = wi_to_prev;
-        v.beta = beta;
-        v.pdf_rev = 0.0f;
-        v.inst_id = hit.inst;
-        v.prim_id = hit.prim;
-        v.bary = hit.bary;
-        v.light_dist_idx = kInvalidId;
-        v.spec_eta = 1.0f;
-
-        Float3 next_o = make_float3(0.0f);
-        Float3 next_d = make_float3(0.0f);
-        Float3 next_beta = make_float3(0.0f);
-        Float next_pdf = 0.0f;
-        Bool keep_going = false;
-
-        bidir_with_ray_hit_svm(
-            scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit_t,
-            [&](shaders::ShaderData &sd,
-                const shaders::ClosurePool &pool,
-                const shaders::TransformState &transforms,
-                const shaders::TriangleVertices &verts,
-                const shaders::TriangleNormals &norms,
-                Bool backfacing) noexcept {
-              const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
-              v.ng = dg.ng;
-              v.ns = dg.ns;
-              UInt flags = 0u;
-              $if(backfacing) { flags |= kFlagBackfacing; };
-              $if(dg.smooth) { flags |= kFlagSmooth; };
-              const Float3 em = bidir_shader_emission_radiance(sd);
-              $if(!is_black(em)) {
-                flags |= kFlagEmissive | kFlagTwoSidedLight;
-                v.light_dist_idx = sd.shader;
-              };
-              const Bool connectable = bidir_pool_has_connectable_bsdf(pool);
-              $if(!connectable & is_black(em)) { flags |= kFlagDelta; };
-              v.packed_type_flags = pack_type_flags(kVertSurface, flags);
-
-              const Float3 d_prev = v.p - prev.p;
-              const Float d2 = max(dot(d_prev, d_prev), 1.0e-12f);
-              const Float cos_here = abs(dot(v.ng, wi_to_prev));
-              v.pdf_fwd = select(
-                  select(0.0f, pdf_fwd * cos_here / d2, !has_flag(prev, kFlagDelta)),
-                  select(pdf_fwd * cos_here / d2, pdf_fwd, cam.is_ortho != 0u),
-                  cur_idx == 1u);
-
-              $if(cur_idx + 1u < max_verts) {
-                const auto bs = bidir_bsdf_sample(
-                    surf_ctx, sd, pool, rng.next_float3(), physical_radiance);
-                $if(bs.valid & (bs.pdf_w > 0.0f)) {
-                  const Float3 cb = beta * bs.weight;
-                  $if(is_finite3(cb) & !is_black(cb)) {
-                    next_d = bs.wo;
-                    next_o = offset_ray_origin_dir(v.p, v.ng, next_d);
-                    next_beta = cb;
-                    next_pdf = bs.pdf_w;
-                    v.spec_eta = bs.eta;
-                    $if(bs.is_delta) {
-                      const UInt df = select(kFlagDelta, kFlagDelta | kFlagSpecTransmit, bs.is_transmit);
-                      v.packed_type_flags = pack_type_flags(kVertSurface, flags | df);
-                      next_pdf = 0.0f;
-                    }
-                    $else {
-                      $if(cur_idx >= 2u) {
-                        const auto saved_wi = sd.wi;
-                        sd.wi = next_d;
-                        const auto rev_ev = bidir_bsdf_eval(
-                            surf_ctx, sd, pool, wi_to_prev, physical_radiance);
-                        sd.wi = saved_wi;
-                        prev.pdf_rev = bidir_convert_pdf(rev_ev.pdf_w, v, prev);
-                      };
-                    };
-                    keep_going = true;
-                  };
-                };
-              };
-            });
+        SurfaceStep step;
+        step.record(edge, scene, surf_ctx, params, ray, hit, hit_t, max_verts,
+                    [&] { return rng.next_float3(); });
 
         $if(cur_idx >= 2u) {
           cam_verts.write(cur_idx - 1u, prev);
         };
-        cam_verts.write(cur_idx, v);
+        cam_verts.write(cur_idx, step.vertex);
         cam_cnt = cur_idx + 1u;
 
-        $if(!keep_going) { $break; };
+        $if(!step.valid) { $break; };
         if (roulette) {
           $if(cur_idx >= 3u) {
-            const Float q = min(0.95f, max(0.05f, max_component(next_beta) / max(max_component(beta), 1.0e-6f)));
+            const Float q = min(0.95f, max(0.05f, max_component(step.beta) / max(max_component(beta), 1.0e-6f)));
             $if(rng.next_float() > q) { $break; };
-            next_beta /= q;
+            step.beta /= q;
           };
         }
-        ray_o = next_o;
-        ray_d = next_d;
-        beta = next_beta;
-        pdf_fwd = next_pdf;
+        ray_o = step.origin;
+        ray_d = step.direction;
+        beta = step.beta;
+        pdf_fwd = step.pdf;
         skip_inst = hit.inst;
         skip_prim = hit.prim;
         cur_idx += 1u;
@@ -241,98 +163,29 @@ struct SubpathRecorder {
             $if(!!hit->miss()) { $break; };
 
             const Float hit_t = hit->committed_ray_t;
-            const Float3 hit_p = ray_o + ray_d * hit_t;
-            const Float3 wi_to_prev = -ray_d;
             Var<BidirVertexGpu> prev = light_verts[cur_idx - 1u];
-            Var<BidirVertexGpu> v{};
-            v.p = hit_p;
-            v.wo = wi_to_prev;
-            v.beta = beta;
-            v.pdf_rev = 0.0f;
-            v.inst_id = hit.inst;
-            v.prim_id = hit.prim;
-            v.bary = hit.bary;
-            v.light_dist_idx = kInvalidId;
-            v.spec_eta = 1.0f;
-
-            Float3 next_o = make_float3(0.0f);
-            Float3 next_d = make_float3(0.0f);
-            Float3 next_beta = make_float3(0.0f);
-            Float next_pdf = 0.0f;
-            Bool keep_going = false;
-
-            bidir_with_ray_hit_svm(
-                scene, surf_ctx, params, ray, hit.inst, hit.prim, hit.bary, hit_t,
-                [&](shaders::ShaderData &sd,
-                    const shaders::ClosurePool &pool,
-                    const shaders::TransformState &transforms,
-                    const shaders::TriangleVertices &verts,
-                    const shaders::TriangleNormals &norms,
-                    Bool backfacing) noexcept {
-                  const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
-                  v.ng = dg.ng;
-                  v.ns = dg.ns;
-                  UInt flags = 0u;
-                  $if(backfacing) { flags |= kFlagBackfacing; };
-                  $if(dg.smooth) { flags |= kFlagSmooth; };
-                  const Bool connectable = bidir_pool_has_connectable_bsdf(pool);
-                  $if(!connectable) { flags |= kFlagDelta; };
-                  v.packed_type_flags = pack_type_flags(kVertSurface, flags);
-
-                  const Float3 d_prev = v.p - prev.p;
-                  const Float d2 = max(dot(d_prev, d_prev), 1.0e-12f);
-                  const Float cos_here = abs(dot(v.ng, wi_to_prev));
-                  v.pdf_fwd = select(
-                      select(0.0f, pdf_fwd * cos_here / d2, !has_flag(prev, kFlagDelta)),
-                      select(pdf_fwd * cos_here / d2, pdf_fwd * cos_here, prev_is_inf),
-                      cur_idx == 1u);
-
-                  $if(cur_idx + 1u < max_verts) {
-                    const auto bs = bidir_bsdf_sample(
-                        surf_ctx, sd, pool, rng.next_float3(), adjoint_importance);
-                    $if(bs.valid & (bs.pdf_w > 0.0f)) {
-                      const Float3 cb = beta * bs.weight;
-                      $if(is_finite3(cb) & !is_black(cb)) {
-                        next_d = bs.wo;
-                        next_o = offset_ray_origin_dir(v.p, v.ng, next_d);
-                        next_beta = cb;
-                        next_pdf = bs.pdf_w;
-                        v.spec_eta = bs.eta;
-                        $if(bs.is_delta) {
-                          const UInt df = select(kFlagDelta, kFlagDelta | kFlagSpecTransmit, bs.is_transmit);
-                          v.packed_type_flags = pack_type_flags(kVertSurface, flags | df);
-                          next_pdf = 0.0f;
-                        }
-                        $else {
-                          const auto saved_wi = sd.wi;
-                          sd.wi = next_d;
-                          const auto rev_ev = bidir_bsdf_eval(
-                              surf_ctx, sd, pool, wi_to_prev, adjoint_importance);
-                          sd.wi = saved_wi;
-                          prev.pdf_rev = bidir_convert_pdf(rev_ev.pdf_w, v, prev);
-                        };
-                        keep_going = true;
-                      };
-                    };
-                  };
-                });
+            const SubpathEdge edge{adjoint_importance, prev_is_inf,
+                cur_idx, prev, ray_o, ray_d, beta, pdf_fwd};
+            SurfaceStep step;
+            step.record(edge, scene, surf_ctx, params, ray, hit, hit_t, max_verts,
+                        [&] { return rng.next_float3(); });
 
             light_verts.write(cur_idx - 1u, prev);
-            light_verts.write(cur_idx, v);
+            light_verts.write(cur_idx, step.vertex);
             light_cnt = cur_idx + 1u;
 
-            $if(!keep_going) { $break; };
+            $if(!step.valid) { $break; };
             if (roulette) {
               $if(cur_idx >= 3u) {
-                const Float q = min(0.95f, max(0.05f, max_component(next_beta) / max(max_component(beta), 1.0e-6f)));
+                const Float q = min(0.95f, max(0.05f, max_component(step.beta) / max(max_component(beta), 1.0e-6f)));
                 $if(rng.next_float() > q) { $break; };
-                next_beta /= q;
+                step.beta /= q;
               };
             }
-            ray_o = next_o;
-            ray_d = next_d;
-            beta = next_beta;
-            pdf_fwd = next_pdf;
+            ray_o = step.origin;
+            ray_d = step.direction;
+            beta = step.beta;
+            pdf_fwd = step.pdf;
             skip_inst = hit.inst;
             skip_prim = hit.prim;
             prev_is_inf = false;

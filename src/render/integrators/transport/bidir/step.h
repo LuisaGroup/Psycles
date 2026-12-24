@@ -68,4 +68,98 @@ struct SubpathEdge {
   }
 };
 
+// All entries are local DSL values. The caller chooses whether the next ray
+// is traced inline, placed in a queue or resumed from a coroutine frame.
+struct SurfaceStep {
+  Var<BidirVertexGpu> vertex{};
+  Float3 origin = make_float3(0.0f);
+  Float3 direction = make_float3(0.0f);
+  Float3 beta = make_float3(0.0f);
+  Float pdf = 0.0f;
+  Bool valid = false;
+
+  template<typename Hit, typename Sample>
+  void record(const SubpathEdge &edge,
+              const std::shared_ptr<SceneData> &scene,
+              const BidirSurfaceContext &surface,
+              const Var<RenderKernelParameters> &params,
+              const Var<luisa::compute::Ray> &ray, const Hit &hit,
+              const Float &distance, const UInt &max_vertices,
+              Sample &&sample) noexcept {
+    const Float3 incoming = -edge.direction;
+    vertex.p = edge.origin + edge.direction * distance;
+    vertex.wo = incoming;
+    vertex.beta = edge.beta;
+    vertex.pdf_rev = 0.0f;
+    vertex.inst_id = hit.inst;
+    vertex.prim_id = hit.prim;
+    vertex.bary = hit.bary;
+    vertex.light_dist_idx = kInvalidId;
+    vertex.spec_eta = 1.0f;
+
+    bidir_with_ray_hit_svm(
+        scene, surface, params, ray, hit.inst, hit.prim, hit.bary, distance,
+        [&](shaders::ShaderData &sd, const shaders::ClosurePool &pool,
+            const shaders::TransformState &transforms,
+            const shaders::TriangleVertices &verts,
+            const shaders::TriangleNormals &norms, Bool backfacing) noexcept {
+          const auto dg = bidir_build_diff_geom(sd, transforms, verts, norms, backfacing);
+          vertex.ng = dg.ng;
+          vertex.ns = dg.ns;
+          UInt flags = 0u;
+          $if(backfacing) { flags |= kFlagBackfacing; };
+          $if(dg.smooth) { flags |= kFlagSmooth; };
+          const Bool connectable = bidir_pool_has_connectable_bsdf(pool);
+          if (edge.from_camera()) {
+            const Float3 emission = bidir_shader_emission_radiance(sd);
+            $if(!is_black(emission)) {
+              flags |= kFlagEmissive | kFlagTwoSidedLight;
+              vertex.light_dist_idx = sd.shader;
+            };
+            $if(!connectable & is_black(emission)) { flags |= kFlagDelta; };
+          } else {
+            $if(!connectable) { flags |= kFlagDelta; };
+          }
+          vertex.packed_type_flags = pack_type_flags(kVertSurface, flags);
+          vertex.pdf_fwd = edge.forward_density(vertex);
+
+          // Sample only if another vertex fits. A rejected endpoint must
+          // not consume a primary-sample dimension in the MLT streams.
+          $if(edge.index + 1u < max_vertices) {
+            const auto bs = bidir_bsdf_sample(surface, sd, pool, sample(), edge.transport);
+            $if(bs.valid & (bs.pdf_w > 0.0f)) {
+              const Float3 weight = edge.beta * bs.weight;
+              $if(is_finite3(weight) & !is_black(weight)) {
+                direction = bs.wo;
+                origin = offset_ray_origin_dir(vertex.p, vertex.ng, direction);
+                beta = weight;
+                pdf = bs.pdf_w;
+                vertex.spec_eta = bs.eta;
+                $if(bs.is_delta) {
+                  const UInt delta = select(kFlagDelta, kFlagDelta | kFlagSpecTransmit, bs.is_transmit);
+                  vertex.packed_type_flags = pack_type_flags(kVertSurface, flags | delta);
+                  pdf = 0.0f;
+                }
+                $else {
+                  const auto reverse = [&] {
+                    const auto saved_wi = sd.wi;
+                    sd.wi = direction;
+                    const auto ev = bidir_bsdf_eval(surface, sd, pool, incoming, edge.transport);
+                    sd.wi = saved_wi;
+                    edge.previous.pdf_rev = bidir_convert_pdf(ev.pdf_w, vertex, edge.previous);
+                  };
+                  if (edge.from_camera()) {
+                    $if(edge.index >= 2u) { reverse(); };
+                  } else {
+                    reverse();
+                  }
+                };
+                valid = true;
+              };
+            };
+          };
+        });
+  }
+};
+
 } // namespace psycles::render::detail::bidir
