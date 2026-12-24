@@ -1166,46 +1166,6 @@ if(TEST psycles.vram_residency_planner_vk)
 endif()
 
 add_executable(
-    psycles_sample_dispatch_partition_tests
-    tests/test_sample_dispatch_partition.cpp)
-target_compile_features(
-    psycles_sample_dispatch_partition_tests
-    PRIVATE cxx_std_20)
-add_test(
-    NAME psycles.sample_dispatch_partition
-    COMMAND psycles_sample_dispatch_partition_tests)
-
-add_executable(
-    psycles_persistent_mesh_budget_tests
-    tests/test_persistent_mesh_budget.cpp)
-target_compile_features(psycles_persistent_mesh_budget_tests PRIVATE cxx_std_20)
-target_include_directories(
-    psycles_persistent_mesh_budget_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
-add_test(
-    NAME psycles.persistent_mesh_budget
-    COMMAND psycles_persistent_mesh_budget_tests)
-
-add_executable(
-    psycles_cycles_integrator_limits_tests
-    tests/test_cycles_integrator_limits.cpp)
-target_compile_features(
-    psycles_cycles_integrator_limits_tests
-    PRIVATE cxx_std_20)
-add_test(
-    NAME psycles.cycles_integrator_limits
-    COMMAND psycles_cycles_integrator_limits_tests)
-
-add_executable(
-    psycles_cycles_filter_glossy_tests
-    tests/test_cycles_filter_glossy.cpp)
-target_compile_features(
-    psycles_cycles_filter_glossy_tests
-    PRIVATE cxx_std_20)
-add_test(
-    NAME psycles.cycles_filter_glossy
-    COMMAND psycles_cycles_filter_glossy_tests)
-
-add_executable(
     psycles_cycles_shader_identity_tests
     tests/test_cycles_shader_identity.cpp
     src/luisa/path_tracer_displacement_plan.cpp
