@@ -35,8 +35,9 @@ public:
     _grid_params = make_grid_params(light_meta, _hash_log2);
     // Use hardware FP16 Tensor Core MLP via VK_NV_cooperative_vector when supported
     // (bit 0x200u in nrc_mode explicitly forces portable FP32 fallback for A/B profiling).
-    _use_coop_vec = ((mode & 0x200u) == 0u) &&
-                    nrc_device_supports_coop_vec_f16(dev);
+    _use_coop_vec = nrc_use_cooperative(mode, [&] {
+      return nrc_device_supports_coop_vec_f16(dev);
+    });
     if (_use_coop_vec) {
       compile_nrc_hash_adam_kernel(dev, enable_cache, _net_kernels.train_hash_adam_k);
       compile_nrc_coop_network_kernels(dev, enable_cache, _coop_kernels);
@@ -81,9 +82,9 @@ public:
                   float lr, float ema_decay, bool enable_profile, Stamp &stamp,
                   double &prof_train_fwdbwd_ms, double &prof_train_mlp_adam_ms,
                   double &prof_train_hash_adam_ms) {
-    ++_train_step;
+    const auto next_step = _train_step + 1u;
     const std::uint32_t batch_seed =
-        host_pcg_hash32(round_seed ^ static_cast<std::uint32_t>(_train_step * 0x27d4eb2du));
+        host_pcg_hash32(round_seed ^ static_cast<std::uint32_t>(next_step * 0x27d4eb2du));
 
     const double ts0 = enable_profile ? stamp() : 0.0;
     if (_use_coop_vec) {
@@ -106,7 +107,7 @@ public:
     if (enable_profile) prof_train_fwdbwd_ms += ts1 - ts0;
 
     const auto mlp_adam =
-        make_adam_params(_train_step, lr, ema_decay, 1.0e-8f, 1.0e-6f);
+        make_adam_params(next_step, lr, ema_decay, 1.0e-8f, 1.0e-6f);
     if (_use_coop_vec) {
       stream << (*_coop_kernels.train_mlp_adam_k)(
                     _mlp_weights, _mlp_weights_ema, _mlp_m, _mlp_v,
@@ -129,11 +130,14 @@ public:
     if (enable_profile) prof_train_mlp_adam_ms += ts2 - ts1;
 
     const auto hash_adam =
-        make_adam_params(_train_step, lr, ema_decay, 1.0e-10f, 0.0f);
+        make_adam_params(next_step, lr, ema_decay, 1.0e-10f, 0.0f);
     stream << (*_net_kernels.train_hash_adam_k)(
                   _hash_weights, _hash_weights_ema, _hash_m, _hash_v, _hash_grad,
                   records.sample_counter, hash_adam, _hash_entry_count, batch_size)
                   .dispatch(round_block(_hash_entry_count));
+    // Publish this version only after both MLP and hash EMA updates have
+    // been enqueued. Readers run on the same ordered stream.
+    _train_step = next_step;
     const double ts3 = enable_profile ? stamp() : 0.0;
     if (enable_profile) prof_train_hash_adam_ms += ts3 - ts2;
   }

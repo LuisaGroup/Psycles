@@ -195,14 +195,8 @@ public:
         // On cold start, split warmup across fresh training
         // ray traces so the network never overfits to a single noisy MC batch
         // and self-training bootstraps multi-bounce GI before pass 0 renders.
-        const std::uint32_t total_steps =
-            !_pass.ready() ? std::max(warmup_steps, steps_per_pass) : steps_per_pass;
-        const std::uint32_t trace_rounds =
-            (!_pass.ready() && total_steps >= 4u)
-                ? std::min<std::uint32_t>(4u, total_steps / 2u)
-                : 1u;
-
-        for (std::uint32_t round_i = 0u; round_i < trace_rounds; ++round_i) {
+        const auto schedule = nrc_training_schedule(_pass.ready(), warmup_steps, steps_per_pass);
+        const auto prepare_round = [&](std::uint32_t round_i) {
           const std::uint32_t round_seed =
               host_pcg_hash32(pass_seed ^ (round_i * 0x517cc1b7u));
 
@@ -221,19 +215,14 @@ public:
           _pass.finalize_targets(stream, num_train_rays, self_training);
           const double t2 = enable_profile ? stamp() : 0.0;
           if (enable_profile) prof_finalize_ms += t2 - t1;
-
-          const std::uint32_t steps_this_round =
-              (round_i + 1u == trace_rounds)
-                  ? (total_steps - round_i * (total_steps / trace_rounds))
-                  : (total_steps / trace_rounds);
-
-          for (std::uint32_t step_i = 0u; step_i < steps_this_round; ++step_i) {
-            ++prof_train_steps_total;
-            _pass.train_step(stream, round_seed, batch_size, lr, ema_decay,
-                             enable_profile, stamp, prof_train_fwdbwd_ms,
-                             prof_train_mlp_adam_ms, prof_train_hash_adam_ms);
-          }
-        }
+          return round_seed;
+        };
+        schedule.record(prepare_round, [&](std::uint32_t round_seed) {
+          ++prof_train_steps_total;
+          _pass.train_step(stream, round_seed, batch_size, lr, ema_decay,
+                           enable_profile, stamp, prof_train_fwdbwd_ms,
+                           prof_train_mlp_adam_ms, prof_train_hash_adam_ms);
+        });
       }
 
       // -------------------------------------------------------------------
@@ -752,28 +741,23 @@ private:
                   // Check whether to terminate this path into the Neural Radiance Cache.
                   const Bool spread_triggered =
                       seen_rough & ((spread_lin * spread_lin) > (area_spread_c * primary_area));
-                  const Bool want_query =
-                      (cache_ready != 0u) & !feat.is_delta_only &
-                      select(
-                          select(Bool{false}, Bool{true}, nrc_mode == 1u),
-                          spread_triggered,
-                          nrc_mode == 0u);
-
-                  $if(want_query) {
+                  const auto branch = [](Bool condition, auto yes, auto no) noexcept {
+                    $if(condition) { yes(); }
+                    $else { no(); };
+                  };
+                  const auto cache = [&] {
                     query = nrc_pack_query(dg.p, wi, dg.ns, feat.roughness,
                                            feat.diffuse_albedo, feat.specular_albedo,
                                            sanitize_radiance(beta));
-                  }
-                  $else {
-                    // Not terminating yet: evaluate NEE (on non-delta surfaces) and scatter.
-                    $if(!feat.is_delta_only) {
-                      const Float3 L_nee = nrc_eval_nee(
-                          scene, light_meta, surf_ctx, sd, pool,
-                          dg.p, dg.ng, hit.inst, hit.prim, next_f(), next_f2());
-                      L += sanitize_radiance(beta * L_nee);
-                      seen_rough = true;
-                    };
-
+                  };
+                  const auto nee = [&] {
+                    const Float3 L_nee = nrc_eval_nee(
+                        scene, light_meta, surf_ctx, sd, pool,
+                        dg.p, dg.ng, hit.inst, hit.prim, next_f(), next_f2());
+                    L += sanitize_radiance(beta * L_nee);
+                    seen_rough = true;
+                  };
+                  const auto scatter = [&] {
                     const auto bs = bidir_bsdf_sample(surf_ctx, sd, pool, next_f3(), cycles_radiance);
                     $if(bs.valid & !is_black(bs.weight)) {
                       beta = sanitize_radiance(beta * bs.weight);
@@ -791,6 +775,8 @@ private:
                       };
                     };
                   };
+                  visit_nrc_surface(nrc_mode, cache_ready != 0u, feat.is_delta_only,
+                                    spread_triggered, branch, cache, nee, scatter);
                 };
               });
 

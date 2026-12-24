@@ -115,6 +115,10 @@ if(PSYCLES_BUILD_TESTS)
     target_compile_features(psycles_wavefront_step_tests PRIVATE cxx_std_20)
     add_test(NAME psycles_wavefront_step COMMAND psycles_wavefront_step_tests)
 
+    add_executable(psycles_nrc_transport_tests tests/test_nrc_transport.cpp)
+    target_compile_features(psycles_nrc_transport_tests PRIVATE cxx_std_20)
+    add_test(NAME psycles.nrc_transport COMMAND psycles_nrc_transport_tests)
+
     # These policy tests have no runtime or backend dependencies.
     foreach(_policy IN ITEMS sample_dispatch_partition persistent_mesh_budget
             cycles_integrator_limits cycles_filter_glossy)

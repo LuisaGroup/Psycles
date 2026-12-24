@@ -670,22 +670,17 @@ inline void compile_nrc_coop_network_kernels(
         Float3 pos, wo, norm, diff_a, spec_a, thp;
         Float rough = 1.0f;
         nrc_unpack_query(q, pos, wo, norm, rough, diff_a, spec_a, thp);
-        const Float3 thp_fac = thp * max(diff_a + spec_a, make_float3(0.0f));
+        const Float3 thp_fac = nrc_suffix_weight(thp, max(diff_a + spec_a, make_float3(0.0f)));
         CoopVector<luisa::half> x{kInputDim};
         nrc_encode_features_coop(hash_ema, grid, pos, wo, norm,
                                  rough, diff_a, spec_a, level_res, x);
         const Float3 y_out = nrc_mlp_forward_coop(mlp_ema_f16, x);
-        const Float3 raw_pred = max(y_out, make_float3(0.0f));
-        const Float3 cached = thp_fac * raw_pred;
-        const Float3 safe_cached = select(make_float3(0.0f), cached, is_finite3(cached));
-        rad = make_float4(rad.xyz() + safe_cached, rad.w);
+        rad = nrc_add_prediction(rad, thp_fac, y_out);
       };
 
       const Float3 safe_rgb =
           select(make_float3(0.0f), max(rad.xyz(), make_float3(0.0f)), is_finite3(rad.xyz()));
-      const Float4 prev_c = film_combined.read(pid);
-      film_combined.write(pid, prev_c + make_float4(safe_rgb, rad.w));
-      film_sample_count.write(pid, film_sample_count.read(pid) + 1u);
+      nrc_commit_sample(film_combined, film_sample_count, pid, make_float4(safe_rgb, rad.w));
 
       $if(write_aux != 0u) {
         film_normal.write(pid, film_normal.read(pid) + pass_normal.read(pid));

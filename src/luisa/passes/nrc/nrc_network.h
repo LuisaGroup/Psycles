@@ -1,12 +1,23 @@
 #pragma once
 
 #include "nrc_types.h"
+#include "nrc_transport.h"
 
 #include <array>
 #include <cmath>
 #include <memory>
 
 namespace psycles::luisa_backend::detail::nrc {
+
+// Apply only the cached suffix. Analytic emission, miss and NEE contributions
+// belong to the prefix, and alpha is independent of the cache.
+[[nodiscard]] inline Float4 nrc_add_prediction(Float4 rad, Float3 weight, Float3 output) noexcept {
+  const Float3 raw_pred = max(output, make_float3(0.0f));
+  const Float3 rgb = nrc_add_suffix(rad.xyz(), weight, raw_pred, [](Float3 cached) noexcept {
+    return select(make_float3(0.0f), cached, is_finite3(cached));
+  });
+  return make_float4(rgb, rad.w);
+}
 
 // Padded per-slice stride (multiple of 128) for warp-aligned Split-K MLP gradient reduction.
 inline constexpr std::uint32_t kMlpParamStride =
@@ -1015,7 +1026,7 @@ inline void compile_nrc_network_kernels(
           Float3 pos, wo, norm, diff_a, spec_a, thp;
           Float rough = 1.0f;
           nrc_unpack_query(q, pos, wo, norm, rough, diff_a, spec_a, thp);
-          thp_fac = thp * max(diff_a + spec_a, make_float3(0.0f));
+          thp_fac = nrc_suffix_weight(thp, max(diff_a + spec_a, make_float3(0.0f)));
           nrc_encode_features_reg4(hash_ema, grid, pos, wo, norm,
                                    rough, diff_a, spec_a, level_res, h_b);
         };
@@ -1040,16 +1051,11 @@ inline void compile_nrc_network_kernels(
       $if(in_bounds) {
         Float4 rad = pass_rad.read(pid);
         $if(need_eval) {
-          const Float3 raw_pred = max(y_out, make_float3(0.0f));
-          const Float3 cached = thp_fac * raw_pred;
-          const Float3 safe_cached = select(make_float3(0.0f), cached, is_finite3(cached));
-          rad = make_float4(rad.xyz() + safe_cached, rad.w);
+          rad = nrc_add_prediction(rad, thp_fac, y_out);
         };
         const Float3 safe_rgb =
             select(make_float3(0.0f), max(rad.xyz(), make_float3(0.0f)), is_finite3(rad.xyz()));
-        const Float4 prev_c = film_combined.read(pid);
-        film_combined.write(pid, prev_c + make_float4(safe_rgb, rad.w));
-        film_sample_count.write(pid, film_sample_count.read(pid) + 1u);
+        nrc_commit_sample(film_combined, film_sample_count, pid, make_float4(safe_rgb, rad.w));
 
         $if(write_aux != 0u) {
           film_normal.write(pid, film_normal.read(pid) + pass_normal.read(pid));
