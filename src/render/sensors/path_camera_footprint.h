@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "detail/path_kernel_stage_plan.h"
-#include "surface_math_constants.h"
+#include "../../luisa/detail/path_kernel_stage_plan.h"
+#include "../../luisa/surface_math_constants.h"
 
 namespace psycles::luisa_backend::detail {
 

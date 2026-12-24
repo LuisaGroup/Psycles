@@ -1,6 +1,6 @@
 #include "detail/indexed_quad_access.h"
 #include "path_kernel_builder.h"
-#include "path_camera_footprint.h"
+#include "../render/sensors/path_camera_footprint.h"
 #include "path_kernel_surface_primitive.h"
 #include "cycles_svm_internal.h"
 

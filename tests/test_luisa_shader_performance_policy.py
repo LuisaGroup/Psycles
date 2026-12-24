@@ -67,6 +67,7 @@ def main() -> int:
     root = parse_args().root.resolve()
     source_roots = (
         root / "src" / "luisa",
+        root / "src" / "render",
         root / "include" / "psycles" / "luisa",
     )
     for source_root in source_roots:

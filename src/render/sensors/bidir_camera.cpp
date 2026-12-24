@@ -1,7 +1,7 @@
 #include "bidir_camera.h"
 
-#include "../detail/bidir_normalize.h"
-#include "../path_tracer_types.h"
+#include "../../luisa/detail/bidir_normalize.h"
+#include "../../luisa/path_tracer_types.h"
 
 #include <psycles/luisa/cycles_transform.h>
 #include <luisa/core/mathematics.h>

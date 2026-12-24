@@ -49,7 +49,7 @@ LOCAL_INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.M)
 
 class RenderLayers(unittest.TestCase):
     def test_private_dependencies(self):
-        root = ROOT / "src/luisa"
+        root = ROOT / "src"
         # Unmigrated common headers still live at root. Only constrain the
         # categories whose ownership has already been separated.
         allowed = {
@@ -57,16 +57,25 @@ class RenderLayers(unittest.TestCase):
             "execution": {"scheduler", "film"},
             "volume": set(),
             "light": set(),
-            "sensor": set(),
-            "transport": {"scheduler", "sensor"},
+            "sensors": {"lenses"},
+            "lenses": set(),
+            "transport": {"scheduler", "sensors"},
             "passes": {"scheduler", "transport"},
             "film": {"scheduler"},
             "residency": set(),
             "scene": {"residency"},
             "integrator": {"scheduler", "transport", "passes", "film"},
         }
+        def owner(target):
+            parts = target.relative_to(root).parts
+            return parts[1] if parts[0] in {"luisa", "render"} else parts[0]
+
         for layer, deps in allowed.items():
-            for path in (root / layer).rglob("*"):
+            group = root / "render" / layer
+            if not group.is_dir():
+                group = root / "luisa" / layer
+            self.assertTrue(group.is_dir(), f"Missing render category {layer}")
+            for path in group.rglob("*"):
                 if path.suffix not in {".h", ".cpp"}:
                     continue
                 source = path.read_text(encoding="utf-8")
@@ -83,7 +92,7 @@ class RenderLayers(unittest.TestCase):
                     if not target.is_relative_to(root):
                         self.fail(f"{path} -> {name} escapes backend")
                     self.assertTrue(target.is_file(), f"{path} -> {name}")
-                    dep = target.relative_to(root).parts[0]
+                    dep = owner(target)
                     if dep in allowed and dep != layer:
                         self.assertIn(dep, deps, f"{path} -> {name}")
 

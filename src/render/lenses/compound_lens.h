@@ -1,11 +1,16 @@
 #pragma once
 
-#include "path_tracer_camera.h"
+#include "../../luisa/path_tracer_types.h"
+
+#include <luisa/dsl/rtx/ray.h>
+#include <luisa/dsl/syntax.h>
+#include <optional>
 #include <psycles/luisa/cycles_transform.h>
 #include <psycles/sampling/compound_lens.h>
 #include <psycles/sampling/compound_lens_table.h>
 
 namespace psycles::luisa_backend::detail::optics {
+using namespace luisa::compute;
 namespace lens=sampling::lens;
 
 struct Dsl {

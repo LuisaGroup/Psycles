@@ -1,5 +1,5 @@
 #include "path_tracer_camera.h"
-#include "compound_lens.h"
+#include "../lenses/compound_lens.h"
 
 #include <psycles/luisa/camera_sampling.h>
 #include <psycles/luisa/pixel_filter.h>

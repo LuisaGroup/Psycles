@@ -169,7 +169,8 @@ set(PSYCLES_ENGINE_SPECTRUM_SOURCES
     src/luisa/spectrum/hero_spectrum.cpp)
 
 set(PSYCLES_ENGINE_SENSOR_SOURCES
-    src/luisa/sensor/bidir_camera.cpp)
+    src/render/sensors/path_tracer_camera.cpp
+    src/render/sensors/bidir_camera.cpp)
 
 set(PSYCLES_ENGINE_SAMPLER_SOURCES
     src/luisa/sampler/sampler_registry.cpp
@@ -211,7 +212,6 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/path_tracer.cpp
     src/luisa/path_tracer_env_config.cpp
     src/luisa/path_tracer_analytic_light_scene.cpp
-    src/luisa/path_tracer_camera.cpp
     src/luisa/path_tracer_subsurface_scene.cpp
     src/luisa/path_tracer_ambient_occlusion_scene.cpp
     src/luisa/path_tracer_common.cpp
