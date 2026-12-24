@@ -2,12 +2,12 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "cycles_svm_principled.h"
+#include "principled.h"
 
-#include "../render/surfaces/bssrdf.h"
-#include "../render/surfaces/microfacet.h"
-#include "../render/surfaces/sheen.h"
-#include "../render/surfaces/simple_closure.h"
+#include "../../surfaces/bssrdf.h"
+#include "../../surfaces/microfacet.h"
+#include "../../surfaces/sheen.h"
+#include "../../surfaces/simple_closure.h"
 
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_fast_math.h>

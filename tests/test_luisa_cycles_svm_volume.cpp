@@ -1,4 +1,4 @@
-#include "cycles_svm_volume.h"
+#include "../src/render/shaders/closures/volume.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <luisa/coro/schedulers/wavefront.h>

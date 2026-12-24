@@ -1,7 +1,7 @@
 #include "path_kernel_builder.h"
 #include "path_kernel_emissive_triangle.h"
 #include "path_kernel_surface_emission.h"
-#include "cycles_svm_surface_shader.h"
+#include "../render/shaders/closures/surface_shader.h"
 #include "ooc_accel_cache.h"
 #include "virtual_texture_cache.h"
 

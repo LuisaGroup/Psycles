@@ -5,8 +5,8 @@
 #include <psycles/luisa/device_execution.h>
 #include "path_kernel_caustics_manifold.h"
 #include "path_kernel_volume_boundary.h"
-#include "cycles_svm_surface_integrator.h"
-#include "cycles_svm_surface_shader.h"
+#include "../render/shaders/closures/surface_integrator.h"
+#include "../render/shaders/closures/surface_shader.h"
 #include "../render/surfaces/scattering.h"
 
 #include <cstdlib>

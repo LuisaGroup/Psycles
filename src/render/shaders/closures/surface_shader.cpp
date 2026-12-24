@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "cycles_svm_surface_shader.h"
+#include "surface_shader.h"
 
 #include <psycles/luisa/cycles_closure.h>
 

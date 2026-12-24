@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2011-2024 Blender Foundation
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "../../../luisa/cycles_svm_volume.h"
+#include "../closures/volume.h"
 
 namespace psycles::luisa_backend::cycles_svm {
 using namespace luisa::compute;

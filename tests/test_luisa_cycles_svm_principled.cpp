@@ -2,7 +2,7 @@
 
 #include "../src/render/shaders/context/evaluation.h"
 #include "../src/render/surfaces/microfacet_scattering.h"
-#include "cycles_svm_principled.h"
+#include "../src/render/shaders/closures/principled.h"
 #include "../src/render/surfaces/simple_closure.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "path_tracer_bsdf_tables.h"

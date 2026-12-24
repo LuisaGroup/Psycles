@@ -1,5 +1,5 @@
 #include <psycles/luisa/cycles_svm.h>
-#include "cycles_svm_closure_layout.h"
+#include "../src/render/shaders/closures/closure_layout.h"
 
 #include <luisa/dsl/sugar.h>
 

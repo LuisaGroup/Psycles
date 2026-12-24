@@ -48,23 +48,23 @@ set(PSYCLES_DEVICE_SVM_SOURCES
     src/compiler/direct/jit_analysis.cpp
     src/render/surfaces/ashikhmin_shirley.cpp
     src/render/surfaces/bsdf.cpp
-    src/luisa/cycles_svm_surface_shader.cpp
-    src/luisa/cycles_svm_surface_integrator.cpp
+    src/render/shaders/closures/surface_shader.cpp
+    src/render/shaders/closures/surface_integrator.cpp
     src/render/surfaces/subsurface.cpp
     src/render/shaders/context/dual_math.cpp
     src/render/shaders/nodes/bump.cpp
     src/render/surfaces/bssrdf.cpp
     src/render/surfaces/hair.cpp
     src/render/shaders/nodes/camera.cpp
-    src/luisa/cycles_svm_closure_dispatch.cpp
-    src/luisa/cycles_svm_closure.cpp
-    src/luisa/cycles_svm_volume.cpp
+    src/render/shaders/closures/closure_dispatch.cpp
+    src/render/shaders/closures/closure.cpp
+    src/render/shaders/closures/volume.cpp
     src/render/shaders/context/volume_state.cpp
     src/render/surfaces/microfacet.cpp
     src/render/surfaces/microfacet_fresnel.cpp
     src/render/surfaces/microfacet_scattering.cpp
-    src/luisa/cycles_svm_principled.cpp
-    src/luisa/cycles_svm_principled_hair.cpp
+    src/render/shaders/closures/principled.cpp
+    src/render/shaders/closures/principled_hair.cpp
     src/render/surfaces/principled_hair_chiang.cpp
     src/render/surfaces/principled_hair_huang.cpp
     src/render/surfaces/principled_hair_math.cpp

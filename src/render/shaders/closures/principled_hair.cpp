@@ -2,10 +2,10 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "cycles_svm_principled_hair.h"
+#include "principled_hair.h"
 
-#include "../render/surfaces/microfacet.h"
-#include "../render/surfaces/simple_closure.h"
+#include "../../surfaces/microfacet.h"
+#include "../../surfaces/simple_closure.h"
 
 #include <psycles/compiler/cycles_svm_hair.h>
 #include <psycles/luisa/cycles_closure.h>

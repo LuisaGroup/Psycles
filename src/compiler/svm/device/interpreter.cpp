@@ -5,7 +5,7 @@
 #include <psycles/luisa/cycles_svm.h>
 
 #include "../../../render/shaders/context/evaluation.h"
-#include "../../../luisa/cycles_svm_volume.h"
+#include "../../../render/shaders/closures/volume.h"
 #include "../../lowering/op_dispatch.h"
 
 #include <optional>

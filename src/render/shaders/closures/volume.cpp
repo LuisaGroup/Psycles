@@ -1,10 +1,10 @@
 /* SPDX-FileCopyrightText: 2011-2024 Blender Foundation
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "cycles_svm_volume.h"
-#include "cycles_svm_closure_layout.h"
-#include "../render/surfaces/microfacet.h"
-#include "../render/surfaces/scattering_ops.h"
+#include "volume.h"
+#include "closure_layout.h"
+#include "../../surfaces/microfacet.h"
+#include "../../surfaces/scattering_ops.h"
 
 #include <psycles/compiler/cycles_svm_volume_emission.h>
 #include <psycles/sampling/thermal_spectrum.h>

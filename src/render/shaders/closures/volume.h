@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 #pragma once
 
-#include "../render/shaders/context/evaluation.h"
+#include "../context/evaluation.h"
 
 namespace psycles::luisa_backend::cycles_svm::detail {
 

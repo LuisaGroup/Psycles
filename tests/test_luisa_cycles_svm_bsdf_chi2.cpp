@@ -12,7 +12,7 @@
 
 #include "../src/render/surfaces/bsdf.h"
 #include "../src/render/surfaces/simple_closure.h"
-#include "cycles_svm_surface_shader.h"
+#include "../src/render/shaders/closures/surface_shader.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "path_tracer_bsdf_tables.h"
 

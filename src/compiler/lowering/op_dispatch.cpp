@@ -1,6 +1,6 @@
 #include "op_dispatch.h"
 
-#include "../../luisa/cycles_svm_volume.h"
+#include "../../render/shaders/closures/volume.h"
 
 #include <luisa/dsl/syntax.h>
 

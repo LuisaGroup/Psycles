@@ -5,7 +5,7 @@
 #include "path_kernel_caustics_manifold.h"
 #include "../render/surfaces/bsdf.h"
 #include "../render/shaders/context/evaluation.h"
-#include "cycles_svm_surface_shader.h"
+#include "../render/shaders/closures/surface_shader.h"
 #include "../render/surfaces/subsurface.h"
 
 #include <psycles/luisa/cycles_closure.h>

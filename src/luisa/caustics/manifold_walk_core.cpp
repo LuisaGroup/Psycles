@@ -2,7 +2,7 @@
 #include "../detail/svm_compilation_policy.h"
 
 #include "../../render/surfaces/microfacet_fresnel.h"
-#include "../cycles_svm_surface_shader.h"
+#include "../../render/shaders/closures/surface_shader.h"
 #include "../ooc_accel_cache.h"
 #include "../../render/lights/area_light.h"
 #include "../path_kernel_builder.h"

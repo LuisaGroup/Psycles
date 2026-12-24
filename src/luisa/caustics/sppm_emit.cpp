@@ -1,7 +1,7 @@
 #include "sppm_internal.h"
 #include "../warp_append_task_queue.h"
 #include "manifold_walk_core.h"
-#include "../cycles_svm_surface_shader.h"
+#include "../../render/shaders/closures/surface_shader.h"
 
 #include "../detail/indexed_quad_access.h"
 #include "../ooc_accel_cache.h"
