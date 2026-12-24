@@ -6,9 +6,9 @@
 
 namespace {
 struct Counts {
-  unsigned slots[4];
+  unsigned slots[5];
   unsigned *view(unsigned offset, unsigned size) {
-    return size == 1 ? &slots[offset] : nullptr;
+    return offset < 5 && size <= 5 - offset ? &slots[offset] : nullptr;
   }
 };
 
@@ -31,7 +31,10 @@ struct Recorder {
   }
 };
 
-enum class Op { closest, clear, bounce, camera, light, connect, shadow };
+enum class Op {
+  closest, clear, bounce, camera, light, connect, shadow,
+  base, shift, subsurface, visibility, reconnect
+};
 
 struct Command {
   Op op;
@@ -49,8 +52,14 @@ struct TraceRecorder {
     log.push_back({Op::closest, slot, lanes});
   }
   void clear_u32(Commands &log, unsigned *dst, unsigned size) {
+    if (!dst) {
+      log.push_back({Op::clear, ~0u, size});
+      return;
+    }
     log.push_back({Op::clear, static_cast<unsigned>(dst - counts.slots), size});
-    *dst = 0;
+    for (unsigned i = 0; i < size; ++i) {
+      dst[i] = 0;
+    }
   }
   void trace_shadow_single(Commands &log, int &, Counts &active, unsigned slot,
                            unsigned lanes, unsigned &target) {
@@ -112,6 +121,62 @@ bool check_walks(unsigned depth, unsigned lanes) {
   return actual == expected && proposal == depth + 1 && bootstrap == 102 &&
          counts.slots[3] == 17;
 }
+
+// GDPT consumes the entire base walk before launching four shifted paths
+// per lane. A partial tile still dispatches auxiliary work at allocated size.
+bool check_gradient_walks(unsigned depth, unsigned lanes, bool has_sss) {
+  using namespace psycles::luisa_backend::detail::scheduler;
+  constexpr unsigned base_capacity = 32768;
+  constexpr unsigned shift_capacity = 4 * base_capacity;
+  const unsigned base_shadows = base_capacity * (has_sss ? 2 : 1);
+  const unsigned shift_shadows = shift_capacity * (has_sss ? 3 : 2);
+  Counts counts{};
+  TraceRecorder tracer{counts};
+  Commands actual, expected;
+  int a{}, b{}, rays{}, hits{};
+  const ImmediateWavefront traversal{actual, tracer, a, b, rays, hits, counts};
+  traversal.walk(0u, depth + 1u, lanes, [&](unsigned d, auto step) {
+    tracer.clear_u32(actual, counts.view(2, 2), 2);
+    actual.push_back({Op::base, step.input_count, step.output_count, d});
+    if (has_sss) {
+      actual.push_back({Op::subsurface, 3, base_capacity, step.output_count});
+    }
+    actual.push_back({Op::shadow, 2, base_shadows});
+  });
+  traversal.walk(0u, depth + 1u, 4 * lanes, [&](unsigned d, auto step) {
+    tracer.clear_u32(actual, counts.view(2, 3), 3);
+    actual.push_back({Op::shift, step.input_count, step.output_count, d});
+    if (has_sss) {
+      actual.push_back({Op::subsurface, 4, shift_capacity, step.output_count});
+    }
+    actual.push_back({Op::shadow, 2, shift_shadows});
+    tracer.clear_u32(actual, counts.view(2, 1), 1);
+    actual.push_back({Op::visibility, 3, shift_capacity});
+    actual.push_back({Op::reconnect, 2, shift_capacity});
+  });
+
+  for (bool shifted : {false, true}) {
+    for (unsigned d = 0; d <= depth; ++d) {
+      const unsigned src = d % 2;
+      const unsigned dst = 1 - src;
+      expected.push_back({Op::closest, src, shifted ? 4 * lanes : lanes});
+      expected.push_back({Op::clear, dst, 1});
+      expected.push_back({Op::clear, 2, shifted ? 3u : 2u});
+      expected.push_back({shifted ? Op::shift : Op::base, src, dst, d});
+      if (has_sss) {
+        expected.push_back({Op::subsurface, shifted ? 4u : 3u,
+                            shifted ? shift_capacity : base_capacity, dst});
+      }
+      expected.push_back({Op::shadow, 2, shifted ? shift_shadows : base_shadows});
+      if (shifted) {
+        expected.push_back({Op::clear, 2, 1});
+        expected.push_back({Op::visibility, 3, shift_capacity});
+        expected.push_back({Op::reconnect, 2, shift_capacity});
+      }
+    }
+  }
+  return actual == expected;
+}
 } // namespace
 
 int main() {
@@ -137,6 +202,17 @@ int main() {
         std::cerr << "Wavefront schedule differs at depth " << depth
                   << " with " << lanes << " lanes\n";
         return 2;
+      }
+    }
+  }
+  for (unsigned depth = 1; depth <= 12; ++depth) {
+    for (unsigned lanes : {1u, 13u, 32768u}) {
+      for (bool has_sss : {false, true}) {
+        if (!check_gradient_walks(depth, lanes, has_sss)) {
+          std::cerr << "GDPT schedule differs at depth " << depth
+                    << " with " << lanes << " lanes and SSS=" << has_sss << '\n';
+          return 3;
+        }
       }
     }
   }

@@ -166,6 +166,8 @@ public:
     ensure_buffers(pixel_count, alloc_base, alloc_shift, stride_d,
                    base_shadow_cap, grad_shadow_cap, rc_vis_cap, has_sss);
     ensure_kernels(max_depth, stride_d, false, has_sss);
+    const scheduler::ImmediateWavefront traversal{
+        stream, _tracer, _active_a, _active_b, _trace_rays, _trace_hits, _counters};
 
     if (is_first_batch || _accum_samples == 0u) {
       _tracer.clear_f32(stream, _accum_primal, pixel_count * 3u);
@@ -205,10 +207,8 @@ public:
                                   num_base, stride_d)
                       .dispatch(num_base);
 
-        for (std::uint32_t d = 0u; d <= max_depth; ++d) {
-          auto [in_idx, out_idx, in_cnt_off, out_cnt_off] =
-              scheduler::begin_wavefront_step(_active_a, _active_b, d, _tracer, stream,
-                                              _trace_rays, _trace_hits, _counters, num_base);
+        traversal.walk(0u, stride_d, num_base, [&](std::uint32_t d, auto step) {
+          auto [in_idx, out_idx, in_cnt_off, out_cnt_off] = step;
           _tracer.clear_u32(stream, _counters.view(2u, 2u), 2u);
           stream << (*_base_bounce_k)(_base_walks, _base_recs, _rc_recs,
                                       _rc_L_deeper, _rc_base_C_deeper, _accum_primal,
@@ -231,7 +231,7 @@ public:
                                       _base_rc_nee_vis, _rc_L_deeper, _rc_base_C_deeper,
                                       stride_d)
                         .dispatch(base_shadow_cap);
-        }
+        });
 
         // Phase 2: 4-neighbor hybrid shift wavefront
         _tracer.clear_u32(stream, _counters, 5u);
@@ -241,10 +241,8 @@ public:
                                    num_base, num_shift)
                       .dispatch(num_shift);
 
-        for (std::uint32_t d = 0u; d <= max_depth; ++d) {
-          auto [in_idx, out_idx, in_cnt_off, out_cnt_off] =
-              scheduler::begin_wavefront_step(_active_a, _active_b, d, _tracer, stream,
-                                              _trace_rays, _trace_hits, _counters, num_shift);
+        traversal.walk(0u, stride_d, num_shift, [&](std::uint32_t d, auto step) {
+          auto [in_idx, out_idx, in_cnt_off, out_cnt_off] = step;
           _tracer.clear_u32(stream, _counters.view(2u, 3u), 3u);
           stream << (*_shift_bounce_k)(_shift_walks, _base_recs, _base_nee_replay_rgb,
                                        _base_sss_nee_rgb,
@@ -279,7 +277,7 @@ public:
                                      _accum_gx, _accum_gy,
                                      dispatch.parameters, tau_r)
                         .dispatch(rc_vis_cap);
-        }
+        });
       }
       s_off += s_batch;
     }
