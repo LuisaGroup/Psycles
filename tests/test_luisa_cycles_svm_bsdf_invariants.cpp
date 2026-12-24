@@ -840,11 +840,9 @@ inline constexpr std::array<const char *, 6u> kSpecNames{{
   bool ok = true;
   std::cout << "Part B: Spectral BSDF sample/eval consistency on " << backend
             << '\n';
-  for (const auto kind : {c::SpectrumKind::hero_4, c::SpectrumKind::xyz3}) {
+  for (const auto kind_name : {"hero_4", "xyz3"}) {
     const auto spec_inst =
-        b::SpectrumRegistry::instance().create(spec_cache, {.kind = kind});
-    const char *kind_name =
-        kind == c::SpectrumKind::hero_4 ? "hero_4" : "xyz3";
+        b::SpectrumRegistry::instance().create(spec_cache, {.plugin_name = kind_name});
     const std::uint32_t dim = spec_inst->dimension();
 
     for (const bool dispersive : {false, true}) {

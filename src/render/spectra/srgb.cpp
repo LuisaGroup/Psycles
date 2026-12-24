@@ -302,8 +302,8 @@ public:
   [[nodiscard]] std::string_view name() const noexcept override {
     return "srgb";
   }
-  [[nodiscard]] contract::SpectrumKind kind() const noexcept override {
-    return contract::SpectrumKind::srgb;
+  [[nodiscard]] SpectrumSupport support() const noexcept override {
+    return {.spectral = false, .volume_history = true, .rgb_cache = true};
   }
   [[nodiscard]] std::shared_ptr<SpectrumInstance> create(
       SpectrumTableCache &,

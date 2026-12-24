@@ -14,6 +14,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <luisa/runtime/context.h>
@@ -141,7 +142,7 @@ struct ImageStats {
 
 [[nodiscard]] ImageStats render_and_stats(LuisaPathTracerBackend &renderer,
                                           const SceneSnapshot &snapshot,
-                                          SpectrumKind spectrum_kind,
+                                          std::string_view spectrum_name,
                                           std::uint32_t samples = 8u) {
     auto compiled = renderer.compile_scene(snapshot);
     expect(compiled.ok() && compiled.scene != nullptr, "compile_scene failed");
@@ -155,7 +156,7 @@ struct ImageStats {
             .kind = PassKind::combined,
             .name = "Combined",
             .channels = 4u}}};
-    settings.integrator.spectrum.kind = spectrum_kind;
+    settings.integrator.spectrum.plugin_name = spectrum_name;
 
     auto session = renderer.create_session(*compiled.scene, settings);
     expect(session != nullptr, "create_session failed");
@@ -194,7 +195,7 @@ struct ImageStats {
     bool closed_box,
     Vec3f world_color,
     bool with_key_light,
-    SpectrumKind spectrum_kind,
+    std::string_view spectrum_name,
     const std::optional<ImageDesc> &opt_image = std::nullopt,
     ImageId opt_image_id = ImageId{1u},
     float key_y = -2.4f) {
@@ -240,7 +241,7 @@ struct ImageStats {
     d.emplace<UpsertCamera>(cam_id, make_camera(0.0f, -3.0f, 0.0f));
     d.emplace<SetActiveCamera>(cam_id);
     expect(db.apply(d).committed, "SceneDatabase commit failed");
-    return render_and_stats(renderer, db.snapshot(), spectrum_kind, 8u);
+    return render_and_stats(renderer, db.snapshot(), spectrum_name, 8u);
 }
 
 // A color and a scalar deliberately share the same output through an
@@ -412,7 +413,7 @@ int main(int argc, char **argv) {
             }
             expect(normals == 1 && transforms == have_detail, "MDL normal graph mismatch");
             return render_single_object_scene(renderer, *res.material, false, {}, true,
-                                              SpectrumKind::srgb, img, id).mean_lum();
+                                              "srgb", img, id).mean_lum();
         };
         constexpr float q = (65.f * 65.f + 127.f * 127.f) / (209.f * 209.f);
         const double layered = probe(.2f, true);
@@ -458,7 +459,7 @@ int main(int argc, char **argv) {
         const auto checker_img = make_ppm_checker_image("usd_checker.ppm", 16u, 16u);
         const auto st = render_single_object_scene(
             renderer, *lowered.material, false, {0.02f, 0.02f, 0.02f}, true,
-            SpectrumKind::srgb, checker_img, tex_id);
+            "srgb", checker_img, tex_id);
         expect(st.mean_r > 0.08 && st.mean_g > 0.08 && st.mean_b < st.mean_g * 0.5,
                "textured UsdPreviewSurface checkerboard did not tint R/G cleanly");
         std::cout << "[PASS] UsdPreviewSurface textured (" << backend
@@ -478,7 +479,7 @@ int main(int argc, char **argv) {
         expect(m_res.ok(), "UsdPreviewSurface metallic lowering failed");
         const auto st_metal = render_single_object_scene(
             renderer, *m_res.material, false, {0.12f, 0.12f, 0.12f}, true,
-            SpectrumKind::srgb);
+            "srgb");
         expect(st_metal.mean_r > 0.04 && st_metal.mean_r > st_metal.mean_b * 1.4,
                "metallic UsdPreviewSurface did not produce warm reflection");
 
@@ -492,7 +493,7 @@ int main(int argc, char **argv) {
         expect(e_res.ok(), "UsdPreviewSurface emissive lowering failed");
         const auto st_emit = render_single_object_scene(
             renderer, *e_res.material, false, {0.0f, 0.0f, 0.0f}, false,
-            SpectrumKind::srgb);
+            "srgb");
         expect(st_emit.mean_b > 0.1 && st_emit.mean_b > st_emit.mean_r * 2.0,
                "emissive UsdPreviewSurface did not emit blue radiance");
         std::cout << "[PASS] UsdPreviewSurface metallic & emissive (" << backend << ")\n";
@@ -519,7 +520,7 @@ int main(int argc, char **argv) {
             const auto lowered = usd_fe.lower(net);
             expect(lowered.ok(), "OpenPBR luminance did not lower");
             return render_single_object_scene(renderer, *lowered.material, false,
-                                              {0.f, 0.f, 0.f}, false, SpectrumKind::srgb).mean_lum();
+                                              {0.f, 0.f, 0.f}, false, "srgb").mean_lum();
         };
         const double reference = panel(1.f, false);
         expect(reference > 0.1, "emitter panel was not visible");
@@ -550,7 +551,7 @@ int main(int argc, char **argv) {
             const auto lowered = usd_fe.lower(net);
             expect(lowered.ok(), "independent OpenPBR transmission did not lower");
             return render_single_object_scene(renderer, *lowered.material, true,
-                                               {1.0f, 1.0f, 1.0f}, false, SpectrumKind::srgb);
+                                               {1.0f, 1.0f, 1.0f}, false, "srgb");
         };
         const auto dark = glass({0.0f, 0.0f, 0.0f}, std::nullopt);
         const auto light = glass({1.0f, 1.0f, 1.0f}, Vec3f{1.0f, 1.0f, 1.0f});
@@ -582,7 +583,7 @@ int main(int argc, char **argv) {
             const auto lowered = usd_fe.lower(net, {});
             expect(lowered.ok(), "OmniSurface sheet did not lower");
             return render_single_object_scene(renderer, *lowered.material, false, {}, true,
-                                               SpectrumKind::srgb, std::nullopt, ImageId{1u}, key_y);
+                                               "srgb", std::nullopt, ImageId{1u}, key_y);
         };
         const auto opaque = panel(0.f, -2.4f);
         const auto front = panel(.36f, -2.4f);
@@ -622,7 +623,7 @@ int main(int argc, char **argv) {
                        std::abs(scale - .01f) < 1e-6f,
                    "incorrect OpenPBR default mean free path");
             return render_single_object_scene(renderer, *lowered.material, false,
-                                               {1.f, 1.f, 1.f}, false, SpectrumKind::srgb);
+                                               {1.f, 1.f, 1.f}, false, "srgb");
         };
         const auto a = sheet({.1f, .1f, .1f}, std::nullopt);
         const auto b = sheet({1.f, .5f, .1f}, std::nullopt);
@@ -867,7 +868,7 @@ int main(int argc, char **argv) {
         d.emplace<UpsertCamera>(CameraId{1u}, cam);
         d.emplace<SetActiveCamera>(CameraId{1u});
         expect(db.apply(d).committed, "weighted dielectric panel setup failed");
-        const auto stats = render_and_stats(renderer, db.snapshot(), SpectrumKind::srgb);
+        const auto stats = render_and_stats(renderer, db.snapshot(), "srgb");
         constexpr double weighted_fresnel = .5 * .089186712802;
         expect(std::abs(stats.mean_r - weighted_fresnel) < 1.e-4 &&
                    std::abs(stats.mean_g - .5 * weighted_fresnel) < 1.e-4 &&
@@ -1026,7 +1027,7 @@ int main(int argc, char **argv) {
                        std::get<std::string>(properties.at("LayerModel").value) == "OPENPBR",
                    "missing OpenPBR sheet and fuzz semantics");
             return render_single_object_scene(renderer, *result.material, false,
-                                              {1.f, 1.f, 1.f}, false, SpectrumKind::srgb);
+                                              {1.f, 1.f, 1.f}, false, "srgb");
         };
         const auto neutral_sheet = [](const ImageStats &image, double y) {
             return std::abs(image.mean_r - y) < .002 && std::abs(image.mean_g - y) < .002 &&
@@ -1134,7 +1135,7 @@ int main(int argc, char **argv) {
                    ss.x == 2.f && ss.y == 1.f, "negative absorption must shift by neutral gray");
         const auto render = [&](const MaterialDesc &mat) {
             return render_single_object_scene(renderer, mat, true,
-                                               {1.f, 1.f, 1.f}, false, SpectrumKind::srgb);
+                                               {1.f, 1.f, 1.f}, false, "srgb");
         };
         const auto dark = render(thick);
         const auto light = render(thin);
@@ -1145,7 +1146,7 @@ int main(int argc, char **argv) {
                   << ") 50cm R=" << dark.mean_r << " 200cm R=" << light.mean_r << "\n";
     }
 
-    // 2. MaterialX / OpenPBR dispersive glass under SpectrumKind::xyz3
+    // 2. MaterialX / OpenPBR dispersive glass under "xyz3"
     {
         UsdShaderNetwork net;
         net.material_name = "OpenPbrDispersiveGlass";
@@ -1200,7 +1201,7 @@ int main(int argc, char **argv) {
         d.emplace<SetActiveCamera>(cam_id);
         expect(db.apply(d).committed, "OpenPBR scene commit failed");
 
-        const auto st = render_and_stats(renderer, db.snapshot(), SpectrumKind::xyz3, 8u);
+        const auto st = render_and_stats(renderer, db.snapshot(), "xyz3", 8u);
         expect(st.mean_lum() > 0.05,
                "OpenPBR dispersive glass xyz3 render too dark");
         std::cout << "[PASS] MaterialX OpenPBR dispersive glass xyz3 (" << backend
@@ -1214,7 +1215,7 @@ int main(int argc, char **argv) {
             .use_physical_nk = true,
             .roughness = 0.14f});
         const auto st_cond = render_single_object_scene(
-            renderer, cond, false, {0.15f, 0.15f, 0.15f}, true, SpectrumKind::srgb);
+            renderer, cond, false, {0.15f, 0.15f, 0.15f}, true, "srgb");
         expect(st_cond.mean_r > 0.04 && st_cond.mean_r > st_cond.mean_b * 1.2,
                "DirectMaterialBuilder conductor failed warm metal check");
 
@@ -1228,7 +1229,7 @@ int main(int argc, char **argv) {
             .film_ior = 1.38f,
             .dispersion_abbe = 30.0f});
         const auto st_film = render_single_object_scene(
-            renderer, film, true, {0.4f, 0.45f, 0.5f}, true, SpectrumKind::xyz3);
+            renderer, film, true, {0.4f, 0.45f, 0.5f}, true, "xyz3");
         expect(st_film.mean_lum() > 0.04,
                "DirectMaterialBuilder thin-film render failed");
 
@@ -1237,7 +1238,7 @@ int main(int argc, char **argv) {
             .color = {0.92f, 0.45f, 0.3f},
             .scale = 0.06f});
         const auto st_sss = render_single_object_scene(
-            renderer, sss, true, {0.03f, 0.03f, 0.03f}, true, SpectrumKind::srgb);
+            renderer, sss, true, {0.03f, 0.03f, 0.03f}, true, "srgb");
         expect(st_sss.mean_r > 0.04 && st_sss.mean_r > st_sss.mean_b * 1.2,
                "DirectMaterialBuilder random-walk SSS failed");
 
@@ -1248,7 +1249,7 @@ int main(int argc, char **argv) {
             .emission_strength = 1.5f,
             .emission_color = {0.95f, 0.5f, 0.2f}});
         const auto st_vol = render_single_object_scene(
-            renderer, vol, true, {0.01f, 0.01f, 0.01f}, false, SpectrumKind::srgb);
+            renderer, vol, true, {0.01f, 0.01f, 0.01f}, false, "srgb");
         expect(st_vol.mean_r > 0.03 && st_vol.mean_r > st_vol.mean_b * 1.2,
                "DirectMaterialBuilder principled volume on closed cube failed");
 
@@ -1300,7 +1301,7 @@ int main(int argc, char **argv) {
         const auto lowered = usd_fe.lower(net);
         expect(lowered.ok(), "Moana PxrDisneyBsdf + PxrColorCorrect + PxrBlend + PxrBump lowering failed");
         const auto st_moana = render_single_object_scene(
-            renderer, *lowered.material, false, {0.1f, 0.1f, 0.1f}, true, SpectrumKind::srgb);
+            renderer, *lowered.material, false, {0.1f, 0.1f, 0.1f}, true, "srgb");
         expect(st_moana.mean_g > st_moana.mean_b * 1.2 && st_moana.mean_g > 0.02,
                "Moana frond PxrDisneyBsdf render should remain greenish and sunlit");
         // Verify PxrDisneyBsdf sheen=1.0 on dark basalt uses subtle Burley scale without heavy washout.
@@ -1320,9 +1321,9 @@ int main(int argc, char **argv) {
             const auto r1 = usd_fe.lower(rock_sheen);
             expect(r1.ok(), "LavaRockSheen1 lowering failed");
             const auto st0 = render_single_object_scene(
-                renderer, *r0.material, false, {0.35f, 0.35f, 0.35f}, false, SpectrumKind::srgb);
+                renderer, *r0.material, false, {0.35f, 0.35f, 0.35f}, false, "srgb");
             const auto st1 = render_single_object_scene(
-                renderer, *r1.material, false, {0.35f, 0.35f, 0.35f}, false, SpectrumKind::srgb);
+                renderer, *r1.material, false, {0.35f, 0.35f, 0.35f}, false, "srgb");
             expect(st0.mean_lum() > 0.005 && st1.mean_lum() < st0.mean_lum() * 1.35,
                    "PxrDisneyBsdf sheen=1.0 on dark basalt washed out excessively");
         }
@@ -1395,7 +1396,7 @@ int main(int argc, char **argv) {
                    "Single-sided diffuse must ignore transmit gain");
         }
         const auto st_water = render_single_object_scene(
-            renderer, *w_res.material, true, {0.35f, 0.35f, 0.35f}, true, SpectrumKind::srgb);
+            renderer, *w_res.material, true, {0.35f, 0.35f, 0.35f}, true, "srgb");
         expect(st_water.mean_lum() > 0.02 && st_water.mean_g > st_water.mean_r * 1.08,
                "PxrSurface ocean water must tint emerald under neutral light");
 
@@ -1408,7 +1409,7 @@ int main(int argc, char **argv) {
                    "Zero diffuseTransmitGain water must omit translucent_bsdf");
         }
         const auto st_water_pure = render_single_object_scene(
-            renderer, *w_pure_res.material, true, {0.35f, 0.35f, 0.35f}, true, SpectrumKind::srgb);
+            renderer, *w_pure_res.material, true, {0.35f, 0.35f, 0.35f}, true, "srgb");
         expect(std::abs(st_water_pure.mean_g - st_water_pure.mean_r) < 0.02 * std::max(st_water_pure.mean_g, 1e-4),
                "PxrSurface pure refractive water under neutral sky must not tint green");
 

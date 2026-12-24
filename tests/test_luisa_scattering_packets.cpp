@@ -122,10 +122,9 @@ std::vector<float> measured_record() {
 }
 
 bool measured(Device &device,bool xyz) {
-    using Kind=psycles::contract::SpectrumKind;
     auto stream=device.create_stream();
     backend::SpectrumTableCache cache(device,stream);
-    const auto spec=cache.get_or_create({.kind=xyz ? Kind::xyz3:Kind::hero_4},&stream);
+    const auto spec=cache.get_or_create({.plugin_name=xyz ? "xyz3":"hero_4"},&stream);
     const auto table_data=measured_record();
     constexpr auto measured_mask=1ull<<tag::type_measured;
     Kernel1D kernel=[&](BufferFloat data,BufferFloat4 out) {
@@ -197,8 +196,7 @@ bool measured(Device &device,bool xyz) {
 bool run(Device &device,bool radiance,bool xyz) {
     auto stream=device.create_stream();
     backend::SpectrumTableCache cache(device,stream);
-    using Kind=psycles::contract::SpectrumKind;
-    const auto spec=cache.get_or_create({.kind=xyz ? Kind::xyz3:Kind::hero_4},&stream);
+    const auto spec=cache.get_or_create({.plugin_name=xyz ? "xyz3":"hero_4"},&stream);
     const unsigned lanes=spec->dimension();
     const auto glass_table=table(),metal_table=conductor();
     auto tables=glass_table;
@@ -361,7 +359,7 @@ bool frame_diffuse_check(Device &device) {
     constexpr auto cmask=(1ull<<model)|(1ull<<tag::type_diffuse);
     auto stream=device.create_stream();
     backend::SpectrumTableCache cache(device,stream);
-    const auto spec=cache.get_or_create({.kind=psycles::contract::SpectrumKind::xyz3},&stream);
+    const auto spec=cache.get_or_create({.plugin_name = "xyz3"},&stream);
     Kernel1D kernel=[&](BufferFloat lut,BufferFloat4 variates,BufferFloat4 out) {
         const auto i=dispatch_x();
         Globals kg(lut,*spec);
@@ -504,7 +502,7 @@ bool regularized_packet(Device &device) {
     }
     auto stream=device.create_stream();
     backend::SpectrumTableCache cache(device,stream);
-    const auto spec=cache.get_or_create({.kind=psycles::contract::SpectrumKind::xyz3},&stream);
+    const auto spec=cache.get_or_create({.plugin_name = "xyz3"},&stream);
     Kernel1D kernel=[&](BufferUInt source,BufferFloat lut,BufferFloat4 out) {
         const UInt i=dispatch_x();
         UInt offset=i*words+2u;
@@ -621,7 +619,7 @@ double gain(const std::vector<float> &data,const Case &c,double mu,double eta,do
 bool check(Device &device,bool radiance,unsigned trials) {
     auto stream=device.create_stream();
     backend::SpectrumTableCache cache(device,stream);
-    const auto spec=cache.get_or_create({.kind=psycles::contract::SpectrumKind::xyz3},&stream);
+    const auto spec=cache.get_or_create({.plugin_name = "xyz3"},&stream);
     const auto stock=backend::detail::make_cycles_bsdf_table_values(psycles::contract::ShaderColorSpace{});
     std::vector<float> data(stock.begin(),stock.end());
     if (data.size()!=tables::total_size || spec->dimension()!=3u) { return false; }
@@ -825,7 +823,7 @@ bool run(Device &device,const char *path,float endpoint,bool angular=false,bool 
     }
     auto stream=device.create_stream();
     backend::SpectrumTableCache cache(device,stream);
-    const auto spec=cache.get_or_create({.kind=psycles::contract::SpectrumKind::xyz3},&stream);
+    const auto spec=cache.get_or_create({.plugin_name = "xyz3"},&stream);
     std::vector<luisa::float4> in(total*(angular?3u:2u)),values(total*fields);
     if (angular) {
         for (unsigned k=0;k<sets.size();++k) {

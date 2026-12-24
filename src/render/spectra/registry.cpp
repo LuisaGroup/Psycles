@@ -197,12 +197,7 @@ bool SpectrumTableCache::has_xyz3_gpu_tables() const noexcept {
 std::shared_ptr<const SpectrumInstance> SpectrumTableCache::get_or_create(
     const contract::SpectrumConfig &config,
     luisa::compute::Stream *upload_stream) {
-  const ConfigKey key{
-      .kind = config.kind,
-      .plugin_name = config.plugin_name,
-      .lambda_min_nm = config.lambda_min_nm,
-      .lambda_max_nm = config.lambda_max_nm,
-      .detector = config.detector};
+  const ConfigKey &key = config;
   {
     std::lock_guard lock{_mutex};
     for (const auto &[k, inst] : _instances) {
@@ -273,10 +268,7 @@ std::shared_ptr<const SpectrumPlugin> SpectrumRegistry::find(
 
 std::shared_ptr<const SpectrumPlugin> SpectrumRegistry::find(
     const contract::SpectrumConfig &config) const noexcept {
-  if (!config.plugin_name.empty()) {
-    return find(config.plugin_name);
-  }
-  return find(default_spectrum_plugin_name(config.kind));
+  return find(config.plugin_name);
 }
 
 std::shared_ptr<SpectrumInstance> SpectrumRegistry::create(
@@ -285,29 +277,15 @@ std::shared_ptr<SpectrumInstance> SpectrumRegistry::create(
   const auto plugin = find(config);
   if (!plugin) {
     LUISA_ERROR_WITH_LOCATION(
-        "Unknown SpectrumPlugin requested: kind={} plugin_name='{}'.",
-        static_cast<unsigned>(config.kind), config.plugin_name);
+        "Unknown SpectrumPlugin requested: '{}'.", config.plugin_name);
   }
   return plugin->create(table_cache, config);
 }
 
-std::string_view default_spectrum_plugin_name(
-    contract::SpectrumKind kind) noexcept {
-  switch (kind) {
-    case contract::SpectrumKind::srgb:
-      return "srgb";
-    case contract::SpectrumKind::xyz3:
-      return "xyz3";
-    case contract::SpectrumKind::hero_4:
-      return "hero_4";
-    case contract::SpectrumKind::hero_8:
-      return "hero_8";
-    case contract::SpectrumKind::one_wavelength:
-      return "one";
-    case contract::SpectrumKind::custom:
-      return "";
-  }
-  return "srgb";
+SpectrumSupport SpectrumRegistry::support(
+    const contract::SpectrumConfig &config) const noexcept {
+  const auto plugin = find(config);
+  return plugin ? plugin->support() : SpectrumSupport{};
 }
 
 } // namespace psycles::luisa_backend

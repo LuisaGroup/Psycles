@@ -89,7 +89,7 @@ public:
     const auto &initial = _settings.integrator;
     _compatible = settings.full_extent.width == _settings.full_extent.width &&
                   settings.full_extent.height == _settings.full_extent.height &&
-                  contract::effective_spectrum_config(i) == contract::effective_spectrum_config(initial) &&
+                  i.spectrum == initial.spectrum &&
                   i.nee_ris_adaptive == initial.nee_ris_adaptive &&
                   i.nee_ris_candidates == initial.nee_ris_candidates &&
                   i.integrator_config == initial.integrator_config &&

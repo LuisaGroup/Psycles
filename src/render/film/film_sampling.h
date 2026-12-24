@@ -6,6 +6,7 @@
 
 #include "../lights/nee_ris_tile_table.h"
 #include <psycles/scene/render.h>
+#include <psycles/render/spectra/spectrum.h>
 #include <psycles/render/volumes/volume_guiding.h>
 #include <bit>
 #include <cstdint>
@@ -17,21 +18,17 @@ struct FilmSamplingSupport {
   std::uint32_t halo{};
 };
 
-// Use the same effective configuration as the kernel signature. The legacy
-// spectral_mode field alone misses frontends that supply SpectrumConfig.
+// Query the selected plugin before allocating the film or its halo.
 [[nodiscard]] inline FilmSamplingSupport film_sampling_support(
     const contract::PathIntegratorSettings &it, std::uint32_t samples,
     bool has_volumes, bool next_event_estimation) {
-  const auto spectrum = contract::effective_spectrum_config(it);
-  const bool custom = !spectrum.plugin_name.empty() ||
-                      spectrum.kind == contract::SpectrumKind::custom;
-  const bool spectral = spectrum.kind != contract::SpectrumKind::srgb || custom;
-  FilmSamplingSupport result{spectral};
+  const auto support = SpectrumRegistry::instance().support(it.spectrum);
+  FilmSamplingSupport result{support.spectral};
   if (!samples) return result;
   // Only the RGB volume segment reads the filtered history. The built-in
   // spectral segments use independent proposals. Keep the conservative
   // radius for plugins whose actual fixed-channel behavior is not known.
-  if (has_volumes && (!spectral || custom)) {
+  if (has_volumes && support.volume_history) {
     result.halo = volume_guiding::filter_radius * std::bit_width(samples - 1u);
   }
   // Probe statistics cover one absolute screen cell. A probe can itself

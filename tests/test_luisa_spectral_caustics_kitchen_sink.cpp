@@ -1,4 +1,5 @@
 #include "psycles_kernel_bench_support.h"
+#include <psycles/bridge/plugin_names.h>
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/scene/render.h>
@@ -385,9 +386,7 @@ struct ImageMetrics {
                              .seed = 4242u,
                              .pixel_filter = c::PixelFilter::box,
                              .filter_width = 1.0f};
-  settings.integrator.spectral_rendering =
-      (spectral_mode != c::SpectralMode::none);
-  settings.integrator.spectral_mode = spectral_mode;
+  settings.integrator.spectrum = psycles::bridge::spectrum_config(spectral_mode);
   settings.integrator.caustics_method = caustics_method;
   settings.integrator.sms_unbiased = true;
   settings.integrator.sms_max_trials = 8u;
@@ -741,9 +740,7 @@ constexpr std::uint32_t kDefaultSpp = 16u;
                              .seed = 4242u,
                              .pixel_filter = c::PixelFilter::box,
                              .filter_width = 1.0f};
-  settings.integrator.spectral_rendering =
-      (spectral_mode != c::SpectralMode::none);
-  settings.integrator.spectral_mode = spectral_mode;
+  settings.integrator.spectrum = psycles::bridge::spectrum_config(spectral_mode);
   settings.integrator.caustics_method = caustics_method;
   settings.integrator.sms_unbiased = true;
   settings.integrator.sms_max_trials = 8u;

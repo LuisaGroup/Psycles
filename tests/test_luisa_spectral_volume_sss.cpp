@@ -155,7 +155,7 @@ public:
                              .seed = 4242u,
                              .pixel_filter = c::PixelFilter::box,
                              .filter_width = 1.0f};
-  settings.integrator.spectral_rendering = spectral;
+  settings.integrator.spectrum.plugin_name = spectral ? "hero_4" : "srgb";
   settings.integrator.caustics_method = c::CausticsMethod::none;
   settings.integrator.max_bounces = max_bounces;
   settings.integrator.diffuse_bounces = max_bounces;
@@ -251,7 +251,7 @@ struct ImageStats {
   const c::ShaderColorSpace cs{};
   b::SpectrumTableCache spec_cache{device, stream, cs};
   const auto spec_inst = b::SpectrumRegistry::instance().create(
-      spec_cache, {.kind = c::SpectrumKind::hero_4});
+      spec_cache, {.plugin_name = "hero_4"});
   const psycles::compiler::ShaderCompiler frontend{
       psycles::compiler::make_core_node_registry()};
 

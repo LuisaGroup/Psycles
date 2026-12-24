@@ -59,13 +59,19 @@ bool detail::valid_transport_settings(
         LUISA_WARNING("Unknown sampler plugin '{}'.", settings.integrator.sampler.plugin_name);
         return false;
     }
+    const auto spectrum = SpectrumRegistry::instance().find(settings.integrator.spectrum);
+    if (!spectrum) {
+        LUISA_WARNING("Unknown spectrum plugin '{}'.", settings.integrator.spectrum.plugin_name);
+        return false;
+    }
     if (!config.use_nrc) { return true; }
     if (!plugin->support().surface_cache) {
         LUISA_WARNING("Integrator '{}' has no surface cache hook.", plugin->name());
         return false;
     }
     const auto reason = nrc::attachment_error(
-        settings, scene.volume_metadata.has_volumes() || scene.volume_metadata.stack_size != 0u,
+        settings, spectrum->support().rgb_cache,
+        scene.volume_metadata.has_volumes() || scene.volume_metadata.stack_size != 0u,
         scene.scene_has_mnee_caustics());
     if (!reason.empty()) {
         LUISA_WARNING("Cannot attach the neural radiance cache. {}", reason);

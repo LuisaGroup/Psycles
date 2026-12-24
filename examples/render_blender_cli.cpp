@@ -594,25 +594,12 @@ int Command::parse(int argc, char **argv) {
                 std::cerr << "error: unknown option " << arg << '\n';
                 return EXIT_FAILURE;
             }
-            psycles::contract::SpectrumConfig cfg{};
-            if (model == "srgb" || model == "none") {
-                cfg.kind = psycles::contract::SpectrumKind::srgb;
-            } else if (model == "xyz3") {
-                cfg.kind = psycles::contract::SpectrumKind::xyz3;
-            } else if (model == "hero_4" || model == "hero4") {
-                cfg.kind = psycles::contract::SpectrumKind::hero_4;
-            } else if (model == "hero_8" || model == "hero8") {
-                cfg.kind = psycles::contract::SpectrumKind::hero_8;
-            } else if (model == "one") {
-                cfg.kind = psycles::contract::SpectrumKind::one_wavelength;
-            } else if (!model.empty()) {
-                cfg.kind = psycles::contract::SpectrumKind::custom;
-                cfg.plugin_name = std::string{model};
-            } else {
+            if (model.empty()) {
                 std::cerr << "error: --spectrum requires a non-empty value\n";
                 return EXIT_FAILURE;
             }
-            spectrum_override = std::move(cfg);
+            spectrum_override = psycles::contract::SpectrumConfig{
+                .plugin_name = std::string{psycles::bridge::spectrum_id(model)}};
             continue;
         }
         if (arg.starts_with("--sampler")) {

@@ -319,15 +319,12 @@ public:
   [[nodiscard]] std::string_view name() const noexcept override {
     return "test_custom_spectrum";
   }
-  [[nodiscard]] c::SpectrumKind kind() const noexcept override {
-    return c::SpectrumKind::custom;
-  }
   [[nodiscard]] std::shared_ptr<b::SpectrumInstance> create(
       b::SpectrumTableCache &table_cache,
       const c::SpectrumConfig &config) const override {
     auto hero_plugin = b::SpectrumRegistry::instance().find("hero_4");
     auto inner = hero_plugin->create(
-        table_cache, c::SpectrumConfig{.kind = c::SpectrumKind::hero_4});
+        table_cache, c::SpectrumConfig{.plugin_name = "hero_4"});
     return std::make_shared<ForwardingCustomSpectrumInstance>(
         config, std::move(inner));
   }
@@ -399,7 +396,6 @@ public:
 
   reg.register_plugin(std::make_shared<ForwardingCustomSpectrumPlugin>());
   const c::SpectrumConfig custom_cfg{
-      .kind = c::SpectrumKind::custom,
       .plugin_name = "test_custom_spectrum"};
   if (!reg.find("test_custom_spectrum") || !reg.find(custom_cfg)) {
     std::cerr << "Custom SpectrumPlugin lookup failed\n";
@@ -410,7 +406,7 @@ public:
   {
     b::SpectrumTableCache srgb_cache{device, stream};
     const auto srgb =
-        srgb_cache.get_or_create({.kind = c::SpectrumKind::srgb}, &stream);
+        srgb_cache.get_or_create({.plugin_name = "srgb"}, &stream);
     if (srgb->dimension() != 3u || !srgb->is_fixed() || srgb->is_spectral() ||
         srgb->supports_dispersion() || srgb->has_wavelength_state() ||
         srgb->is_xyz3() || srgb->allows_negative_rgb() ||
@@ -424,7 +420,7 @@ public:
 
   b::SpectrumTableCache cache{device, stream};
   const auto xyz3 =
-      cache.get_or_create({.kind = c::SpectrumKind::xyz3}, &stream);
+      cache.get_or_create({.plugin_name = "xyz3"}, &stream);
   if (xyz3->dimension() != 3u || !xyz3->is_spectral() || !xyz3->is_xyz3() ||
       !xyz3->allows_negative_rgb() || !xyz3->supports_dispersion() ||
       !xyz3->has_wavelength_state() ||
@@ -440,11 +436,11 @@ public:
   }
 
   const auto hero4 =
-      cache.get_or_create({.kind = c::SpectrumKind::hero_4}, &stream);
+      cache.get_or_create({.plugin_name = "hero_4"}, &stream);
   const auto hero8 =
-      cache.get_or_create({.kind = c::SpectrumKind::hero_8}, &stream);
+      cache.get_or_create({.plugin_name = "hero_8"}, &stream);
   const auto one =
-      cache.get_or_create({.kind = c::SpectrumKind::one_wavelength}, &stream);
+      cache.get_or_create({.plugin_name = "one"}, &stream);
   const auto custom = cache.get_or_create(custom_cfg, &stream);
   if (hero4->dimension() != 4u ||
       hero4->extra_direct_light_queue_bytes() != 16u ||
@@ -489,17 +485,16 @@ public:
     double tolerance;
   };
   const std::vector<Case> cases{
-      {"srgb", {.kind = c::SpectrumKind::srgb}, c::SpectralMode::none, 0.05},
-      {"xyz3", {.kind = c::SpectrumKind::xyz3}, c::SpectralMode::xyz3, 0.08},
-      {"hero_4", {.kind = c::SpectrumKind::hero_4}, c::SpectralMode::hero4, 0.08},
-      {"hero_8", {.kind = c::SpectrumKind::hero_8}, c::SpectralMode::hero4, 0.08},
+      {"srgb", {.plugin_name = "srgb"}, c::SpectralMode::none, 0.05},
+      {"xyz3", {.plugin_name = "xyz3"}, c::SpectralMode::xyz3, 0.08},
+      {"hero_4", {.plugin_name = "hero_4"}, c::SpectralMode::hero4, 0.08},
+      {"hero_8", {.plugin_name = "hero_8"}, c::SpectralMode::hero4, 0.08},
       {"one",
-       {.kind = c::SpectrumKind::one_wavelength},
+       {.plugin_name = "one"},
        c::SpectralMode::hero4,
        0.12},
       {"custom",
-       {.kind = c::SpectrumKind::custom,
-        .plugin_name = "test_custom_spectrum"},
+       {.plugin_name = "test_custom_spectrum"},
        c::SpectralMode::hero4,
        0.08},
   };
@@ -512,9 +507,13 @@ public:
                                .pixel_filter = c::PixelFilter::box,
                                .filter_width = 1.0f};
     settings.integrator.spectrum = tc.config;
-    settings.integrator.spectral_rendering =
-        (tc.config.kind != c::SpectrumKind::srgb);
-    settings.integrator.spectral_mode = tc.mode;
+    const auto info = b::SpectrumRegistry::instance().support(tc.config);
+    if (info.spectral != (tc.mode != c::SpectralMode::none) ||
+        info.xyz3_collapse != (tc.mode == c::SpectralMode::xyz3) ||
+        info.rgb_cache != (tc.mode == c::SpectralMode::none)) {
+      std::cerr << "Invalid spectrum planning metadata for " << tc.label << '\n';
+      return false;
+    }
     settings.integrator.caustics_method = c::CausticsMethod::none;
     settings.integrator.max_bounces = 8u;
     settings.integrator.diffuse_bounces = 8u;

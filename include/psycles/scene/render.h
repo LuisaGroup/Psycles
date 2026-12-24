@@ -116,19 +116,12 @@ struct SppmConfig {
     [[nodiscard]] bool operator==(const SppmConfig &) const noexcept = default;
 };
 
+// Layout used by the fixed-packet transport helpers and legacy CLI options.
+// It is not stored on a render request or used for runtime plugin lookup.
 enum class SpectralMode : std::uint8_t {
     none,
     hero4,
     xyz3
-};
-
-enum class SpectrumKind : std::uint8_t {
-    srgb,
-    xyz3,           // 3-channel CIE XYZ-importance-sampled spectral transport (Float3)
-    hero_4,         // 4-wavelength Hero Wavelength Spectral Sampling (Float4)
-    hero_8,         // 8-wavelength Hero Wavelength Spectral Sampling (2x Float4)
-    one_wavelength, // 1-wavelength single-hero spectral transport (Float)
-    custom
 };
 
 // An immutable film response, independent of the wavelength sampling strategy.
@@ -141,8 +134,7 @@ struct SpectralDetector {
 };
 
 struct SpectrumConfig {
-    SpectrumKind kind{SpectrumKind::srgb};
-    std::string plugin_name;
+    std::string plugin_name{"srgb"};
     float lambda_min_nm{360.0f};
     float lambda_max_nm{830.0f};
     std::shared_ptr<const SpectralDetector> detector;
@@ -189,8 +181,6 @@ struct PathIntegratorSettings {
     bool reflective_caustics{true};
     bool refractive_caustics{true};
     bool use_light_tree{false};
-    bool spectral_rendering{false};
-    SpectralMode spectral_mode{SpectralMode::none};
     SpectrumConfig spectrum{};
     SamplerConfig sampler{};
     IntegratorConfig integrator_config{};
@@ -214,53 +204,6 @@ struct PathIntegratorSettings {
     // does not change transparency limits or the roulette threshold.
     bool maximum_bounces_include_direct{false};
 };
-
-[[nodiscard]] inline SpectrumConfig effective_spectrum_config(
-    const PathIntegratorSettings &settings) noexcept {
-    if (settings.spectrum.kind != SpectrumKind::srgb ||
-        !settings.spectrum.plugin_name.empty()) {
-        return settings.spectrum;
-    }
-    if (settings.spectral_mode == SpectralMode::xyz3) {
-        SpectrumConfig cfg{};
-        cfg.kind = SpectrumKind::xyz3;
-        return cfg;
-    }
-    if (settings.spectral_mode == SpectralMode::hero4 ||
-        settings.spectral_rendering) {
-        SpectrumConfig cfg{};
-        cfg.kind = SpectrumKind::hero_4;
-        return cfg;
-    }
-    SpectrumConfig cfg{};
-    cfg.kind = SpectrumKind::srgb;
-    return cfg;
-}
-
-[[nodiscard]] inline SpectralMode effective_spectral_mode(
-    const PathIntegratorSettings &settings) noexcept {
-    if (settings.spectrum.kind != SpectrumKind::srgb ||
-        !settings.spectrum.plugin_name.empty()) {
-        switch (settings.spectrum.kind) {
-            case SpectrumKind::srgb:
-                return settings.spectrum.plugin_name.empty()
-                           ? SpectralMode::none
-                           : SpectralMode::hero4;
-            case SpectrumKind::xyz3:
-                return SpectralMode::xyz3;
-            case SpectrumKind::hero_4:
-            case SpectrumKind::hero_8:
-            case SpectrumKind::one_wavelength:
-            case SpectrumKind::custom:
-                return SpectralMode::hero4;
-        }
-    }
-    if (settings.spectral_mode != SpectralMode::none) {
-        return settings.spectral_mode;
-    }
-    return settings.spectral_rendering ? SpectralMode::hero4
-                                       : SpectralMode::none;
-}
 
 // Filter textures after a diffuse or rough scattering event. A projected
 // footprint reconstructs a pixel at the new hit when the camera differential

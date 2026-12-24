@@ -23,6 +23,10 @@ static_assert(psycles::bridge::integrator_id("PATH", "path") == "path");
 static_assert(psycles::bridge::integrator_id("Studio.MyPT", "studio.mypt") == "Studio.MyPT");
 static_assert(psycles::bridge::sampler_id("PMJ02BN", "pmj02bn") == "pmj02bn");
 static_assert(psycles::bridge::sampler_id("Studio.RNG", "studio.rng") == "Studio.RNG");
+static_assert(psycles::bridge::spectrum_id("hero4") == "hero_4");
+static_assert(psycles::bridge::spectrum_id("hero8") == "hero_8");
+static_assert(psycles::bridge::spectrum_id("none") == "srgb");
+static_assert(psycles::bridge::spectrum_id("Studio.Spectral", "studio.spectral") == "Studio.Spectral");
 static_assert(PSYCLES_CORE_CAPI_VERSION == 1u);
 static_assert(psycles::frontend_usd::openusd_hydra_enabled() == bool(EXPECT_HYDRA));
 

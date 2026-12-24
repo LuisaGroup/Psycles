@@ -479,7 +479,7 @@ int check_attachment(Device &device) {
     return 2;
   }
   invalid.integrator.integrator_config.plugin_name = "path";
-  invalid.integrator.spectrum.kind = c::SpectrumKind::hero_4;
+  invalid.integrator.spectrum.plugin_name = "hero_4";
   if (compiler.create_session(*compiled.scene, invalid)) {
     std::cerr << "An RGB cache was accepted for a spectral transport request\n";
     return 2;

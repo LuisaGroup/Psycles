@@ -285,15 +285,7 @@ class SpectrumInstance;
 // Guarantees zero GPU buffer allocations/uploads when only `srgb` is used.
 class SpectrumTableCache final {
 private:
-  struct ConfigKey {
-    contract::SpectrumKind kind{contract::SpectrumKind::srgb};
-    std::string plugin_name;
-    float lambda_min_nm{360.0f};
-    float lambda_max_nm{830.0f};
-    std::shared_ptr<const contract::SpectralDetector> detector;
-
-    [[nodiscard]] bool operator==(const ConfigKey &) const noexcept = default;
-  };
+  using ConfigKey = contract::SpectrumConfig;
 
   luisa::compute::Device _device;
   luisa::compute::Stream *_default_stream{nullptr};
@@ -607,11 +599,20 @@ public:
       SampledSpectrum &out_light_shader) const noexcept = 0;
 };
 
+// Metadata for host planning. An unannotated spectral plugin receives
+// a conservative history radius and cannot consume an RGB-only cache.
+struct SpectrumSupport {
+  bool spectral{true};
+  bool volume_history{true};
+  bool rgb_cache{false};
+  bool xyz3_collapse{false};
+};
+
 class SpectrumPlugin {
 public:
   virtual ~SpectrumPlugin() noexcept = default;
   [[nodiscard]] virtual std::string_view name() const noexcept = 0;
-  [[nodiscard]] virtual contract::SpectrumKind kind() const noexcept = 0;
+  [[nodiscard]] virtual SpectrumSupport support() const noexcept { return {}; }
   [[nodiscard]] virtual std::shared_ptr<SpectrumInstance> create(
       SpectrumTableCache &table_cache,
       const contract::SpectrumConfig &config) const = 0;
@@ -627,6 +628,7 @@ public:
   [[nodiscard]] static SpectrumRegistry &instance() noexcept;
 
   void register_plugin(std::shared_ptr<const SpectrumPlugin> plugin);
+  [[nodiscard]] SpectrumSupport support(const contract::SpectrumConfig &config) const noexcept;
   [[nodiscard]] std::shared_ptr<const SpectrumPlugin> find(
       std::string_view name) const noexcept;
   [[nodiscard]] std::shared_ptr<const SpectrumPlugin> find(
@@ -635,8 +637,5 @@ public:
       SpectrumTableCache &table_cache,
       const contract::SpectrumConfig &config) const;
 };
-
-[[nodiscard]] std::string_view default_spectrum_plugin_name(
-    contract::SpectrumKind kind) noexcept;
 
 } // namespace psycles::luisa_backend

@@ -10,15 +10,14 @@ namespace psycles::luisa_backend::detail::nrc {
 // Never silently reinterpret a spectral value or a decomposed light pass
 // as that prediction. Uncached renders do not use these restrictions.
 [[nodiscard]] inline std::string_view attachment_error(
-    const contract::RenderSettings &settings, bool volumes, bool manifold_caustics) noexcept {
+    const contract::RenderSettings &settings, bool rgb_cache, bool volumes,
+    bool manifold_caustics) noexcept {
   const auto &path = settings.integrator;
   const auto &config = path.integrator_config;
   if (!config.use_nrc) { return {}; }
   if ((config.nrc_mode & 0xffu) > 2u) { return "Unknown NRC surface cache mode."; }
   if (!config.caches_path()) { return {}; }
-  const auto spectrum = contract::effective_spectrum_config(path);
-  if (spectrum.plugin_name.empty() ? spectrum.kind != contract::SpectrumKind::srgb
-                                   : spectrum.plugin_name != "srgb") {
+  if (!rgb_cache) {
     return "The NRC surface cache currently predicts RGB radiance only.";
   }
   if (volumes) { return "NRC training suffixes do not yet evaluate participating media."; }

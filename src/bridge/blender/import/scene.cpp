@@ -814,28 +814,10 @@ void read_placement_chunks(
                 spec_val != nullptr && !yyjson_is_null(spec_val)) {
                 const auto raw_model = text(spec_val);
                 const auto model = lower_ascii(raw_model);
-                contract::SpectrumConfig cfg{};
-                if (model == "srgb" || model == "none") {
-                    cfg.kind = contract::SpectrumKind::srgb;
-                } else if (model == "xyz3") {
-                    cfg.kind = contract::SpectrumKind::xyz3;
-                } else if (model == "hero_4" || model == "hero4") {
-                    cfg.kind = contract::SpectrumKind::hero_4;
-                } else if (model == "hero_8" || model == "hero8") {
-                    cfg.kind = contract::SpectrumKind::hero_8;
-                } else if (model == "one") {
-                    cfg.kind = contract::SpectrumKind::one_wavelength;
-                } else if (!raw_model.empty()) {
-                    cfg.kind = contract::SpectrumKind::custom;
-                    cfg.plugin_name = raw_model;
+                if (!raw_model.empty()) {
+                    result.integrator.spectrum.plugin_name =
+                        psycles::bridge::spectrum_id(raw_model, model);
                 }
-                result.integrator.spectrum = std::move(cfg);
-                result.integrator.spectral_rendering =
-                    result.integrator.spectrum.kind !=
-                        contract::SpectrumKind::srgb ||
-                    !result.integrator.spectrum.plugin_name.empty();
-                result.integrator.spectral_mode =
-                    contract::effective_spectral_mode(result.integrator);
             }
             if (auto *samp_val = member(psycles_cfg, "sampler_model");
                 samp_val != nullptr && !yyjson_is_null(samp_val)) {

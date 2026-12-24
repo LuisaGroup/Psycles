@@ -241,33 +241,23 @@ psycles::contract::RenderSettings make_render_settings(
         switch (params->spectrum_model) {
             case PSYCLES_SPECTRUM_SRGB:
                 settings.integrator.spectrum =
-                    SpectrumConfig{.kind = SpectrumKind::srgb};
-                settings.integrator.spectral_rendering = false;
-                settings.integrator.spectral_mode = SpectralMode::none;
+                    SpectrumConfig{.plugin_name = "srgb"};
                 break;
             case PSYCLES_SPECTRUM_XYZ3:
                 settings.integrator.spectrum =
-                    SpectrumConfig{.kind = SpectrumKind::xyz3};
-                settings.integrator.spectral_rendering = true;
-                settings.integrator.spectral_mode = SpectralMode::xyz3;
+                    SpectrumConfig{.plugin_name = "xyz3"};
                 break;
             case PSYCLES_SPECTRUM_HERO_4:
                 settings.integrator.spectrum =
-                    SpectrumConfig{.kind = SpectrumKind::hero_4};
-                settings.integrator.spectral_rendering = true;
-                settings.integrator.spectral_mode = SpectralMode::hero4;
+                    SpectrumConfig{.plugin_name = "hero_4"};
                 break;
             case PSYCLES_SPECTRUM_HERO_8:
                 settings.integrator.spectrum =
-                    SpectrumConfig{.kind = SpectrumKind::hero_8};
-                settings.integrator.spectral_rendering = true;
-                settings.integrator.spectral_mode = SpectralMode::hero4;
+                    SpectrumConfig{.plugin_name = "hero_8"};
                 break;
             case PSYCLES_SPECTRUM_ONE:
                 settings.integrator.spectrum =
-                    SpectrumConfig{.kind = SpectrumKind::one_wavelength};
-                settings.integrator.spectral_rendering = true;
-                settings.integrator.spectral_mode = SpectralMode::hero4;
+                    SpectrumConfig{.plugin_name = "one"};
                 break;
             default:
                 break;
@@ -319,8 +309,7 @@ psycles::contract::RenderSettings make_render_settings(
 SessionSpecializationKey session_specialization_key(
     const psycles::contract::RenderSettings &settings) {
     return {
-        .spectrum =
-            psycles::contract::effective_spectrum_config(settings.integrator),
+        .spectrum = settings.integrator.spectrum,
         .sampler = settings.integrator.sampler,
         .caustics_method = settings.integrator.caustics_method,
         .sms_unbiased = settings.integrator.sms_unbiased,

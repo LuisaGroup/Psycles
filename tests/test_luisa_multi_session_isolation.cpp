@@ -130,9 +130,7 @@ int main(int argc, char **argv) {
         .seed = 11u,
         .pixel_filter = PixelFilter::box,
         .filter_width = 1.0f,
-        .integrator = {.spectral_rendering = false,
-                       .spectral_mode = SpectralMode::none,
-                       .spectrum = {.kind = SpectrumKind::srgb}},
+        .integrator = {.spectrum = {.plugin_name = "srgb"}},
         .passes = {PassRequest{
             .kind = PassKind::combined,
             .name = "Combined",
@@ -143,9 +141,7 @@ int main(int argc, char **argv) {
         .seed = 29u,
         .pixel_filter = PixelFilter::box,
         .filter_width = 1.0f,
-        .integrator = {.spectral_rendering = true,
-                       .spectral_mode = SpectralMode::xyz3,
-                       .spectrum = {.kind = SpectrumKind::xyz3}},
+        .integrator = {.spectrum = {.plugin_name = "xyz3"}},
         .passes = {PassRequest{
             .kind = PassKind::combined,
             .name = "Combined",

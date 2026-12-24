@@ -1076,7 +1076,7 @@ void test_vt_forced_miss_parity_and_fatal_errors(Device &device, Stream &stream)
     rset.passes = {{.kind = PassKind::combined, .name = "Combined", .channels = 4u}};
 
     if (minimum_volume_fault_batches != 0u) {
-      rset.integrator.spectral_rendering = spectral_volume;
+      rset.integrator.spectrum.plugin_name = spectral_volume ? "hero_4" : "srgb";
       rset.integrator.max_bounces = 1u;
       rset.integrator.volume_bounces = 0u;
       rset.passes.push_back({.kind = PassKind::volume_direct, .name = "Volume Direct", .channels = 3u});

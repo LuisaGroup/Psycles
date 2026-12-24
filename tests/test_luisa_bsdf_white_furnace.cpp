@@ -4,6 +4,7 @@
 // angles (15 deg near-normal and 60 deg oblique).
 
 #include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/bridge/plugin_names.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
@@ -397,8 +398,7 @@ inline constexpr std::array<TileSpec, kTiles> kTileSpecs{{
       c::RenderSettings settings{.full_extent = {kWidth, kHeight},
                                  .pixel_filter = c::PixelFilter::box,
                                  .filter_width = 1.0f};
-      settings.integrator.spectral_rendering = (mode != c::SpectralMode::none);
-      settings.integrator.spectral_mode = mode;
+      settings.integrator.spectrum = psycles::bridge::spectrum_config(mode);
       settings.integrator.max_bounces = 16;
       settings.integrator.diffuse_bounces = 16;
       settings.integrator.glossy_bounces = 16;

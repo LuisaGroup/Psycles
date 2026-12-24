@@ -1,5 +1,7 @@
 #pragma once
 
+#include <psycles/scene/render.h>
+
 #include <initializer_list>
 #include <string_view>
 
@@ -37,6 +39,27 @@ namespace psycles::bridge {
         if (builtin_key == name) return name;
     }
     return value;
+}
+
+[[nodiscard]] constexpr std::string_view spectrum_id(
+    std::string_view value, std::string_view builtin_key = {}) noexcept {
+    if (builtin_key.empty()) builtin_key = value;
+    if (builtin_key == "none" || builtin_key == "srgb") return "srgb";
+    if (builtin_key == "hero4" || builtin_key == "hero_4") return "hero_4";
+    if (builtin_key == "hero8" || builtin_key == "hero_8") return "hero_8";
+    if (builtin_key == "xyz3" || builtin_key == "one") return builtin_key;
+    return value;
+}
+
+[[nodiscard]] inline contract::SpectrumConfig spectrum_config(contract::SpectralMode mode) {
+    using enum contract::SpectralMode;
+    return {.plugin_name = mode == xyz3 ? "xyz3" : mode == hero4 ? "hero_4" : "srgb"};
+}
+
+// Preserve the three historical metadata labels for CLI log consumers.
+[[nodiscard]] constexpr contract::SpectralMode spectral_mode(std::string_view name) noexcept {
+    using enum contract::SpectralMode;
+    return name == "srgb" ? none : name == "xyz3" ? xyz3 : hero4;
 }
 
 } // namespace psycles::bridge

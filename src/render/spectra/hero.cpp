@@ -959,9 +959,8 @@ public:
   [[nodiscard]] std::string_view name() const noexcept override {
     return N == 4u ? "hero_4" : "hero_8";
   }
-  [[nodiscard]] contract::SpectrumKind kind() const noexcept override {
-    return N == 4u ? contract::SpectrumKind::hero_4
-                   : contract::SpectrumKind::hero_8;
+  [[nodiscard]] SpectrumSupport support() const noexcept override {
+    return {.volume_history = false};
   }
   [[nodiscard]] std::shared_ptr<SpectrumInstance> create(
       SpectrumTableCache &table_cache,
@@ -978,8 +977,8 @@ public:
   [[nodiscard]] std::string_view name() const noexcept override {
     return "one";
   }
-  [[nodiscard]] contract::SpectrumKind kind() const noexcept override {
-    return contract::SpectrumKind::one_wavelength;
+  [[nodiscard]] SpectrumSupport support() const noexcept override {
+    return {.volume_history = false};
   }
   [[nodiscard]] std::shared_ptr<SpectrumInstance> create(
       SpectrumTableCache &table_cache,

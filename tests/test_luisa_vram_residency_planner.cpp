@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/bridge/plugin_names.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
@@ -259,17 +260,16 @@ void test_film_sampling_support() {
   require(!evaluate(1024).spectral && evaluate(1024).halo == 50u &&
           evaluate(1).halo == 0u && evaluate(2).halo == 5u && evaluate(3).halo == 10u &&
           evaluate(1024, false).halo == 0u, "RGB guiding milestones");
-  p.spectrum.kind = c::SpectrumKind::xyz3;
+  p.spectrum.plugin_name = "xyz3";
   require(evaluate(1024).spectral && evaluate(1024).halo == 0u, "XYZ3 spectrum config");
-  p.spectrum.kind = c::SpectrumKind::hero_4;
+  p.spectrum.plugin_name = "hero_4";
   require(evaluate(1024).spectral && evaluate(1024).halo == 0u, "hero spectrum config");
   p.spectrum = {};
-  p.spectral_mode = c::SpectralMode::xyz3;
+  p.spectrum = psycles::bridge::spectrum_config(c::SpectralMode::xyz3);
   require(evaluate(64).spectral && evaluate(64).halo == 0u, "legacy xyz mode");
-  p.spectral_mode = c::SpectralMode::none;
-  p.spectral_rendering = true;
+  p.spectrum = psycles::bridge::spectrum_config(c::SpectralMode::hero4);
   require(evaluate(64).spectral && evaluate(64).halo == 0u, "legacy spectral flag");
-  p.spectral_rendering = false;
+  p.spectrum = psycles::bridge::spectrum_config(c::SpectralMode::none);
   p.nee_ris_adaptive = true;
   p.nee_ris_candidates = 0u;
   require(evaluate(7, false).halo == 0u && evaluate(8, false).halo == 15u &&

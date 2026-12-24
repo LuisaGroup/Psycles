@@ -162,31 +162,21 @@ psycles::contract::RenderSettings make_render_settings(
             params->filter_width > 0.0f ? params->filter_width : 1.5f;
         switch (params->spectrum_model) {
             case PSYCLES_CORE_SPECTRUM_XYZ3:
-                settings.integrator.spectrum = {.kind = SpectrumKind::xyz3};
-                settings.integrator.spectral_rendering = true;
-                settings.integrator.spectral_mode = SpectralMode::xyz3;
+                settings.integrator.spectrum = {.plugin_name = "xyz3"};
                 break;
             case PSYCLES_CORE_SPECTRUM_HERO_4:
-                settings.integrator.spectrum = {.kind = SpectrumKind::hero_4};
-                settings.integrator.spectral_rendering = true;
-                settings.integrator.spectral_mode = SpectralMode::hero4;
+                settings.integrator.spectrum = {.plugin_name = "hero_4"};
                 break;
             case PSYCLES_CORE_SPECTRUM_HERO_8:
-                settings.integrator.spectrum = {.kind = SpectrumKind::hero_8};
-                settings.integrator.spectral_rendering = true;
-                settings.integrator.spectral_mode = SpectralMode::hero4;
+                settings.integrator.spectrum = {.plugin_name = "hero_8"};
                 break;
             case PSYCLES_CORE_SPECTRUM_ONE:
                 settings.integrator.spectrum = {
-                    .kind = SpectrumKind::one_wavelength};
-                settings.integrator.spectral_rendering = true;
-                settings.integrator.spectral_mode = SpectralMode::hero4;
+                    .plugin_name = "one"};
                 break;
             case PSYCLES_CORE_SPECTRUM_SRGB:
             default:
-                settings.integrator.spectrum = {.kind = SpectrumKind::srgb};
-                settings.integrator.spectral_rendering = false;
-                settings.integrator.spectral_mode = SpectralMode::none;
+                settings.integrator.spectrum = {.plugin_name = "srgb"};
                 break;
         }
         switch (params->sampler_model) {

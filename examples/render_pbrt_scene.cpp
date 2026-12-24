@@ -491,11 +491,11 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
     it.nee_ris_candidates=1u;
     it.use_light_tree=true;
     if (f.sampler=="independent" || f.sampler=="pmj02bn") { it.sampler.plugin_name=f.sampler; }
-    if (o.spectrum=="xyz3") { it.spectrum.kind=SpectrumKind::xyz3; }
-    else if (o.spectrum=="hero4") { it.spectrum.kind=SpectrumKind::hero_4; }
+    if (o.spectrum=="xyz3") { it.spectrum.plugin_name="xyz3"; }
+    else if (o.spectrum=="hero4") { it.spectrum.plugin_name="hero_4"; }
     else if (o.spectrum!="rgb") { throw std::runtime_error("invalid spectrum"); }
     if (f.detector) {
-        if (it.spectrum.kind!=SpectrumKind::xyz3 && it.spectrum.kind!=SpectrumKind::hero_4) {
+        if (it.spectrum.plugin_name!="xyz3" && it.spectrum.plugin_name!="hero_4") {
             throw std::runtime_error("a spectral film detector requires --spectrum xyz3 or hero4");
         }
         it.spectrum.detector=f.detector;

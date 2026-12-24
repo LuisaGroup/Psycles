@@ -1,4 +1,5 @@
 #include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/bridge/plugin_names.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
@@ -395,9 +396,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   settings.integrator.sample_clamp_indirect = 0.0f;
   settings.integrator.direct_light_sampling =
       c::DirectLightSampling::multiple_importance_sampling;
-  settings.integrator.spectral_rendering = spectral;
-  settings.integrator.spectral_mode =
-      spectral ? spectral_mode : c::SpectralMode::none;
+  settings.integrator.spectrum = psycles::bridge::spectrum_config(spectral ? spectral_mode : c::SpectralMode::none);
   settings.integrator.caustics_method = caustics_method;
   settings.integrator.sms_unbiased = sms_unbiased;
   settings.integrator.sms_max_trials = sms_max_trials;

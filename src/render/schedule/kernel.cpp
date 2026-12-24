@@ -504,9 +504,9 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
     const auto diagnostics = diagnostic_pass_storage(
         optional_light_passes() && _options.scheduler == LuisaPathScheduler::wavefront_staged,
         settings.passes);
-    const auto spectrum_cfg = contract::effective_spectrum_config(integrator);
+    const auto &spectrum_cfg = integrator.spectrum;
     const bool xyz3_force_collapse =
-        spectrum_cfg.kind == contract::SpectrumKind::xyz3 &&
+        SpectrumRegistry::instance().support(spectrum_cfg).xyz3_collapse &&
         _options.tuning.xyz3_force_collapse;
     return SessionKernelSignature{
         .camera_projection = camera_projection,

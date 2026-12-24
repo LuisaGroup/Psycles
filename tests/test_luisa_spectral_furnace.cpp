@@ -1,4 +1,5 @@
 #include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/bridge/plugin_names.h>
 #include <psycles/compiler/svm/bytecode.h>
 #include <psycles/compiler/svm/scene.h>
 #include <psycles/compiler/graph/shader_program.h>
@@ -61,7 +62,7 @@ public:
   const c::ShaderColorSpace cs{};
   b::SpectrumTableCache spec_cache{device, stream, cs};
   const auto spec_inst = b::SpectrumRegistry::instance().create(
-      spec_cache, {.kind = c::SpectrumKind::hero_4});
+      spec_cache, {.plugin_name = "hero_4"});
 
   const psycles::compiler::ShaderCompiler frontend{
       psycles::compiler::make_core_node_registry()};
@@ -378,8 +379,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
       c::RenderSettings settings{.full_extent = {kWidth, kHeight},
                                  .pixel_filter = c::PixelFilter::box,
                                  .filter_width = 1.0f};
-      settings.integrator.spectral_rendering = true;
-      settings.integrator.spectral_mode = mode;
+      settings.integrator.spectrum = psycles::bridge::spectrum_config(mode);
       settings.integrator.max_bounces = 16;
       settings.integrator.diffuse_bounces = 16;
       settings.integrator.glossy_bounces = 16;
@@ -557,7 +557,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
     c::RenderSettings settings{.full_extent = {kSize, kSize},
                                .pixel_filter = c::PixelFilter::box,
                                .filter_width = 1.0f};
-    settings.integrator.spectral_rendering = true;
+    settings.integrator.spectrum.plugin_name = "hero_4";
     settings.integrator.max_bounces = 4;
     settings.integrator.diffuse_bounces = 2;
     settings.integrator.transparent_max_bounces = 8;
@@ -736,8 +736,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
       c::RenderSettings settings{.full_extent = {kSize, kSize},
                                  .pixel_filter = c::PixelFilter::box,
                                  .filter_width = 1.0f};
-      settings.integrator.spectral_rendering = spectral;
-      settings.integrator.spectral_mode = mode;
+      settings.integrator.spectrum = psycles::bridge::spectrum_config(mode);
       settings.integrator.max_bounces = 2;
       settings.integrator.diffuse_bounces = 0; // Forces 100% NEE path
       settings.integrator.sample_clamp_direct = 0.0f;

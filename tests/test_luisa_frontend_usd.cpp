@@ -177,7 +177,7 @@ int main(int argc, char **argv) {
             .kind = PassKind::combined,
             .name = "Combined",
             .channels = 4u}}};
-    settings.integrator.spectrum.kind = SpectrumKind::xyz3;
+    settings.integrator.spectrum.plugin_name = "xyz3";
 
     auto session = renderer.create_session(*compiled.scene, settings);
     expect(session != nullptr, "create_session failed");

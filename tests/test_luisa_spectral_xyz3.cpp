@@ -1,4 +1,5 @@
 #include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/bridge/plugin_names.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
@@ -271,9 +272,7 @@ public:
                              .seed = 2026u,
                              .pixel_filter = c::PixelFilter::box,
                              .filter_width = 1.0f};
-  settings.integrator.spectral_rendering =
-      (spectral_mode != c::SpectralMode::none);
-  settings.integrator.spectral_mode = spectral_mode;
+  settings.integrator.spectrum = psycles::bridge::spectrum_config(spectral_mode);
   settings.integrator.caustics_method = caustics_method;
   settings.integrator.sms_unbiased = sms_unbiased;
   settings.integrator.sms_max_trials = 8u;
@@ -463,7 +462,7 @@ struct Stats {
   const c::ShaderColorSpace cs{};
   b::SpectrumTableCache spec_cache{device, stream, cs};
   const auto xyz3_spec = b::SpectrumRegistry::instance().create(
-      spec_cache, {.kind = c::SpectrumKind::xyz3});
+      spec_cache, {.plugin_name = "xyz3"});
 
   constexpr std::uint32_t kN = 16u;
   auto out_sample_eval = device.create_buffer<luisa::float4>(kN);
@@ -1192,11 +1191,11 @@ struct Stats {
     auto wb = std::make_shared<c::SpectralDetector>();
     wb->to_rgb = a->to_rgb;
     wb->to_rgb[0].x = 2.f;
-    const c::SpectrumConfig film{.kind = c::SpectrumKind::hero_4, .detector = ramp};
+    const c::SpectrumConfig film{.plugin_name = "hero_4", .detector = ramp};
     const auto on = hero_cache.get_or_create(film, &stream);
-    const auto off = hero_cache.get_or_create({.kind = c::SpectrumKind::hero_4}, &stream);
+    const auto off = hero_cache.get_or_create({.plugin_name = "hero_4"}, &stream);
     const auto balanced = hero_cache.get_or_create(
-        {.kind = c::SpectrumKind::hero_4, .detector = wb}, &stream);
+        {.plugin_name = "hero_4", .detector = wb}, &stream);
     if (!on || !off || !balanced || on == off || on == balanced ||
         on->tables() != off->tables() || hero_cache.has_xyz3_gpu_tables() ||
         hero_cache.get_or_create(film, &stream) != on) {
@@ -1259,8 +1258,8 @@ struct Stats {
     std::cout << "Hero detector response, PDF, source isolation and white balance passed\n";
   }
   b::SpectrumTableCache cache{device, stream};
-  const c::SpectrumConfig standard{.kind = c::SpectrumKind::xyz3};
-  const c::SpectrumConfig custom{.kind = c::SpectrumKind::xyz3, .detector = a};
+  const c::SpectrumConfig standard{.plugin_name = "xyz3"};
+  const c::SpectrumConfig custom{.plugin_name = "xyz3", .detector = a};
   const auto first = cache.get_or_create(standard, &stream);
   const auto second = cache.get_or_create(custom, &stream);
   const auto *s = first->tables();
@@ -1278,7 +1277,7 @@ struct Stats {
   auto third = std::make_shared<c::SpectralDetector>(*a);
   third->to_rgb[1].y = .5f;
   const auto after = cache.get_or_create(
-      {.kind = c::SpectrumKind::xyz3, .detector = third}, &stream);
+      {.plugin_name = "xyz3", .detector = third}, &stream);
   if (!s->illuminants || d->illuminants != s->illuminants ||
       after->tables()->illuminants != s->illuminants ||
       std::abs(after->tables()->xyz3_to_g.y - 1.f) > 1.e-6f) {

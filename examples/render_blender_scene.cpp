@@ -1,4 +1,5 @@
 #include "render_blender_cli.h"
+#include <psycles/bridge/plugin_names.h>
 #include <psycles/bridge/blender/import/scene.h>
 #include <psycles/scene/render.h>
 #include <psycles/io/image.h>
@@ -350,35 +351,13 @@ int blender_render::Command::run() {
         return EXIT_FAILURE;
     }
     if (spectral_override.has_value()) {
-        imported.integrator.spectral_rendering = *spectral_override;
-        imported.integrator.spectral_mode =
-            *spectral_override ? psycles::contract::SpectralMode::hero4
-                               : psycles::contract::SpectralMode::none;
-        imported.integrator.spectrum = {};
-        imported.integrator.spectrum.kind =
-            *spectral_override ? psycles::contract::SpectrumKind::hero_4
-                               : psycles::contract::SpectrumKind::srgb;
+        imported.integrator.spectrum = {.plugin_name = *spectral_override ? "hero_4" : "srgb"};
     }
     if (spectral_mode_override.has_value()) {
-        imported.integrator.spectral_mode = *spectral_mode_override;
-        imported.integrator.spectral_rendering =
-            *spectral_mode_override != psycles::contract::SpectralMode::none;
-        imported.integrator.spectrum = {};
-        imported.integrator.spectrum.kind =
-            *spectral_mode_override == psycles::contract::SpectralMode::xyz3
-                ? psycles::contract::SpectrumKind::xyz3
-                : (*spectral_mode_override ==
-                           psycles::contract::SpectralMode::hero4
-                       ? psycles::contract::SpectrumKind::hero_4
-                       : psycles::contract::SpectrumKind::srgb);
+        imported.integrator.spectrum = psycles::bridge::spectrum_config(*spectral_mode_override);
     }
     if (spectrum_override.has_value()) {
         imported.integrator.spectrum = *spectrum_override;
-        imported.integrator.spectral_rendering =
-            spectrum_override->kind != psycles::contract::SpectrumKind::srgb ||
-            !spectrum_override->plugin_name.empty();
-        imported.integrator.spectral_mode =
-            psycles::contract::effective_spectral_mode(imported.integrator);
     }
     if (sampler_override.has_value()) {
         imported.integrator.sampler = *sampler_override;
@@ -1055,32 +1034,10 @@ int blender_render::Command::run() {
                       &ft_user0);
     }
 #endif
-    const auto resolved_spectrum =
-        psycles::contract::effective_spectrum_config(imported.integrator);
-    const auto spectrum_name = [&]() -> std::string {
-        switch (resolved_spectrum.kind) {
-        case psycles::contract::SpectrumKind::xyz3:
-            return "xyz3";
-        case psycles::contract::SpectrumKind::hero_4:
-            return "hero_4";
-        case psycles::contract::SpectrumKind::hero_8:
-            return "hero_8";
-        case psycles::contract::SpectrumKind::one_wavelength:
-            return "one";
-        case psycles::contract::SpectrumKind::custom:
-            return resolved_spectrum.plugin_name.empty()
-                       ? "custom"
-                       : resolved_spectrum.plugin_name;
-        case psycles::contract::SpectrumKind::srgb:
-        default:
-            return resolved_spectrum.plugin_name.empty()
-                       ? "srgb"
-                       : resolved_spectrum.plugin_name;
-        }
-    }();
+    const auto &spectrum_name = imported.integrator.spectrum.plugin_name;
     const auto &sampler_name = imported.integrator.sampler.plugin_name;
     const auto resolved_spectral_mode =
-        psycles::contract::effective_spectral_mode(imported.integrator);
+        psycles::bridge::spectral_mode(spectrum_name);
     const auto spectral_mode_name = [&]() -> const char * {
         switch (resolved_spectral_mode) {
         case psycles::contract::SpectralMode::hero4:
