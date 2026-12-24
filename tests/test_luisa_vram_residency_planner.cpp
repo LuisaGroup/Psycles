@@ -15,7 +15,7 @@
 #include "virtual_texture_cache_mipmap.h"
 #include "detail/tiled_frame_session.h"
 #include "../src/render/schedule/memory/vram_residency_planner.h"
-#include "detail/virtual_texture_residency.h"
+#include "../src/render/schedule/memory/vt/residency.h"
 #include "../src/render/schedule/memory/ooc/accel_cache.h"
 #include "../src/render/schedule/memory/geometry_replay.h"
 #include "path_tracer_internal.h"

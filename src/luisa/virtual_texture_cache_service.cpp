@@ -1,5 +1,5 @@
 #include "virtual_texture_cache.h"
-#include "detail/virtual_texture_cache_detail.h"
+#include "../render/schedule/memory/vt/cache_detail.h"
 
 #include <psycles/core/parallel.h>
 

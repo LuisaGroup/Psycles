@@ -9,7 +9,7 @@
 // needs a two-line hook and does not grow its pre-existing size debt.
 
 #include "psycles_kernel_bench_support.h"
-#include "detail/vt_clear_dispatch.h"
+#include "../src/render/schedule/memory/vt/clear_dispatch.h"
 #include "virtual_texture_cache.h"
 
 #include <luisa/coro/coro_frame_storage.h>

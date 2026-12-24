@@ -2,10 +2,10 @@
 #include <psycles/luisa/device_execution.h>
 #include "virtual_texture_cache.h"
 #include "../render/schedule/memory/cache_queue_trace.h"
-#include "detail/virtual_texture_cache_detail.h"
-#include "detail/virtual_texture_residency.h"
+#include "../render/schedule/memory/vt/cache_detail.h"
+#include "../render/schedule/memory/vt/residency.h"
 #include "../render/schedule/memory/ooc/accel_cache.h"
-#include "detail/virtual_texture_preparation.h"
+#include "../render/schedule/memory/vt/preparation.h"
 
 #include "cycles_texture_sampling.h"
 #include "path_tracer_image_decode.h"

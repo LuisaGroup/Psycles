@@ -1,16 +1,16 @@
 #include <psycles/luisa/device_execution.h>
-#include "virtual_texture_preflight.h"
+#include "preflight.h"
 
-#include "path_kernel_scene_geometry_plan.h"
-#include "path_kernel_scene_traversal.h"
-#include "../render/sensors/camera.h"
-#include "path_tracer_cycles_svm_background.h"
-#include "path_tracer_cycles_svm_kernel_globals.h"
-#include "path_tracer_cycles_svm_shadow.h"
-#include "path_tracer_internal.h"
-#include "virtual_texture_cache.h"
-#include "detail/virtual_texture_cache_detail.h"
-#include "virtual_texture_cache_profile.h"
+#include "../../../../luisa/path_kernel_scene_geometry_plan.h"
+#include "../../../../luisa/path_kernel_scene_traversal.h"
+#include "../../../sensors/camera.h"
+#include "../../../../luisa/path_tracer_cycles_svm_background.h"
+#include "../../../../luisa/path_tracer_cycles_svm_kernel_globals.h"
+#include "../../../../luisa/path_tracer_cycles_svm_shadow.h"
+#include "../../../../luisa/path_tracer_internal.h"
+#include "../../../../luisa/virtual_texture_cache.h"
+#include "cache_detail.h"
+#include "cache_profile.h"
 
 #include <psycles/compiler/cycles_svm_ir.h>
 #include <psycles/luisa/camera_sampling.h>

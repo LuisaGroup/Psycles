@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../virtual_texture_cache_mipmap.h"
+#include "../../../../luisa/virtual_texture_cache_mipmap.h"
 #include <algorithm>
 #include <array>
 #include <bit>

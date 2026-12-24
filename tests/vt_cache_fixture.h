@@ -5,10 +5,10 @@
 #include "path_tracer_image_decode.h"
 #include "path_tracer_internal.h"
 #include "virtual_texture_cache.h"
-#include "detail/vt_clear_dispatch.h"
+#include "../src/render/schedule/memory/vt/clear_dispatch.h"
 #include "../src/render/schedule/memory/vram_residency_planner.h"
-#include "detail/vt_demand.h"
-#include "detail/vt_victim_selection.h"
+#include "../src/render/schedule/memory/vt/demand.h"
+#include "../src/render/schedule/memory/vt/victim_selection.h"
 #include "virtual_texture_cache_prepack.h"
 #include "bench_virtual_texture_cache_support.h"
 

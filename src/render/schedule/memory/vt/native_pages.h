@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../virtual_texture_cache_formats.h"
-#include "../virtual_texture_cache_prepack.h"
+#include "../../../../luisa/virtual_texture_cache_formats.h"
+#include "../../../../luisa/virtual_texture_cache_prepack.h"
 
 #include <luisa/core/stl/hash.h>
 #include <psycles/core/parallel.h>

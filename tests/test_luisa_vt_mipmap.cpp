@@ -11,14 +11,14 @@
 #include "native_exr_fixture.h"
 #include "path_tracer_image_decode.h"
 #include "virtual_texture_cache_prepack.h"
-#include "detail/vt_native_pages.h"
+#include "../src/render/schedule/memory/vt/native_pages.h"
 #endif
 
 #include "path_tracer_internal.h"
-#include "detail/virtual_texture_budget.h"
-#include "detail/vt_source_blocks.h"
+#include "../src/render/schedule/memory/vt/budget.h"
+#include "../src/render/schedule/memory/vt/source_blocks.h"
 #include "virtual_texture_cache.h"
-#include "virtual_texture_cache_lod.h"
+#include "../src/render/schedule/memory/vt/cache_lod.h"
 #include "virtual_texture_cache_mipmap.h"
 
 #include <luisa/dsl/syntax.h>

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "path_tracer_internal.h"
-#include "virtual_texture_cache_lod.h"
+#include "../render/schedule/memory/vt/cache_lod.h"
 
 namespace psycles::luisa_backend::detail {
 

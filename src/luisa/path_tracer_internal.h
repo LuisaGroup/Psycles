@@ -14,7 +14,7 @@
 
 #include "path_kernel_executor.h"
 #include "../render/shaders/context/scene_image.h"
-#include "detail/udim_image.h"
+#include "../render/schedule/memory/vt/udim_image.h"
 #include "../render/schedule/memory/geometry_residency_plan.h"
 #include "../render/schedule/memory/vram_residency_planner.h"
 #include "../render/film/film_grid.h"

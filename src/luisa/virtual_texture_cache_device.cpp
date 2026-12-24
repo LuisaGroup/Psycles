@@ -1,8 +1,8 @@
 #include "virtual_texture_cache.h"
-#include "detail/virtual_texture_cache_detail.h"
+#include "../render/schedule/memory/vt/cache_detail.h"
 
 #include "cycles_texture_sampling.h"
-#include "virtual_texture_cache_lod.h"
+#include "../render/schedule/memory/vt/cache_lod.h"
 
 #include <algorithm>
 #include <cstddef>

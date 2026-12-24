@@ -321,9 +321,9 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/path_tracer_session.cpp
     src/luisa/path_tracer_volume_majorant_scene.cpp
     src/luisa/path_tracer_volume_metadata.cpp
-    src/luisa/virtual_texture_ptex_layout.cpp
-    src/luisa/virtual_texture_prepare.cpp
-    src/luisa/virtual_texture_commit.cpp
+    src/render/schedule/memory/vt/ptex_layout.cpp
+    src/render/schedule/memory/vt/prepare.cpp
+    src/render/schedule/memory/vt/commit.cpp
     src/luisa/virtual_texture_cache.cpp
     src/luisa/virtual_texture_cache_async.cpp
     src/render/schedule/memory/ooc/accel_archive.cpp
@@ -341,5 +341,5 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/virtual_texture_cache_mipmap.cpp
     src/luisa/virtual_texture_cache_prepack.cpp
     src/luisa/virtual_texture_cache_service.cpp
-    src/luisa/virtual_texture_preflight.cpp
+    src/render/schedule/memory/vt/preflight.cpp
     src/render/volumes/volume_guiding_filter.cpp)

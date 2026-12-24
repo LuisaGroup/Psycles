@@ -5,7 +5,7 @@
 #include <psycles/luisa/device_execution.h>
 
 #include "../render/shaders/nodes/image_sampling.h"
-#include "detail/udim_lookup.h"
+#include "../render/schedule/memory/vt/udim_lookup.h"
 #include "../render/shaders/context/evaluation.h"
 #include "virtual_texture_cache.h"
 

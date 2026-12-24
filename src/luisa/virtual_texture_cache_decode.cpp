@@ -1,5 +1,5 @@
 #include "virtual_texture_cache.h"
-#include "detail/virtual_texture_cache_detail.h"
+#include "../render/schedule/memory/vt/cache_detail.h"
 
 #include "cycles_texture_sampling.h"
 #include "path_tracer_image_decode.h"

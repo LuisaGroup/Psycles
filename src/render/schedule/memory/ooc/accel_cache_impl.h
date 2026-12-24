@@ -8,7 +8,7 @@
 #include "../cache_queue_trace.h"
 #include "../geometry_residency_plan.h"
 #include "../vram_residency_planner.h"
-#include "../../../../luisa/detail/vt_clear_dispatch.h"
+#include "../vt/clear_dispatch.h"
 
 #include "../../../../luisa/path_tracer_internal.h"
 

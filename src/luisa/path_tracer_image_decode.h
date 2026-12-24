@@ -4,7 +4,7 @@
 #include <psycles/io/image.h>
 
 #include "virtual_texture_cache_mipmap.h"
-#include "detail/vt_source_blocks.h"
+#include "../render/schedule/memory/vt/source_blocks.h"
 
 #include <cstdint>
 #include <optional>

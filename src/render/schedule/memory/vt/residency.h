@@ -4,9 +4,9 @@
 
 #pragma once
 
-#include "../../render/film/film_grid.h"
-#include "virtual_texture_budget.h"
-#include "../../render/schedule/memory/vram_residency_planner.h"
+#include "../../../film/film_grid.h"
+#include "budget.h"
+#include "../vram_residency_planner.h"
 #include <optional>
 #include <utility>
 

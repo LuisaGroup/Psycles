@@ -1,7 +1,7 @@
 #include "path_tracer_internal.h"
 #include "psycles_kernel_bench_support.h"
 #include "virtual_texture_cache.h"
-#include "virtual_texture_preflight.h"
+#include "../src/render/schedule/memory/vt/preflight.h"
 
 #include <psycles/compiler/core_nodes.h>
 #include <psycles/compiler/cycles_camera.h>

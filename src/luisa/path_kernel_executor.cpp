@@ -18,8 +18,8 @@
 #include "../render/schedule/memory/geometry_replay.h"
 #include "../render/schedule/memory/ooc/instance_partition_cache.h"
 #include "virtual_texture_cache.h"
-#include "virtual_texture_cache_profile.h"
-#include "virtual_texture_cache_profile.h"
+#include "../render/schedule/memory/vt/cache_profile.h"
+#include "../render/schedule/memory/vt/cache_profile.h"
 
 #include <psycles/luisa/cycles_fast_math.h>
 

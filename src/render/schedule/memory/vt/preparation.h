@@ -1,7 +1,7 @@
 #pragma once
 
-#include "virtual_texture_cache_detail.h"
-#include "virtual_texture_residency.h"
+#include "cache_detail.h"
+#include "residency.h"
 
 namespace psycles::luisa_backend::detail {
 

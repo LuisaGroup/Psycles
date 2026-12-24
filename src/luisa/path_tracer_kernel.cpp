@@ -12,12 +12,12 @@
 #include "../render/math/fast_u32_div.h"
 #include "path_tracer_internal.h"
 #include "../render/film/optional_light_passes.h"
-#include "detail/vt_clear_dispatch.h"
+#include "../render/schedule/memory/vt/clear_dispatch.h"
 #include "path_tracer_volume_majorant_scene.h"
 #include "../render/schedule/memory/ooc/accel_cache.h"
 #include "../render/schedule/memory/geometry_replay.h"
 #include "virtual_texture_cache.h"
-#include "virtual_texture_preflight.h"
+#include "../render/schedule/memory/vt/preflight.h"
 #include <luisa/runtime/rhi/device_memory_info.h>
 
 #include <psycles/compiler/cycles_transform.h>

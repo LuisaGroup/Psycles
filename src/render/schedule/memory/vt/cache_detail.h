@@ -1,18 +1,18 @@
 #pragma once
 
-#include "../virtual_texture_cache.h"
-#include "vt_clear_dispatch.h"
+#include "../../../../luisa/virtual_texture_cache.h"
+#include "clear_dispatch.h"
 
-#include "../virtual_texture_cache_bc.h"
-#include "../virtual_texture_cache_formats.h"
-#include "../virtual_texture_cache_gpu_bc.h"
-#include "../virtual_texture_cache_mipmap.h"
-#include "../virtual_texture_cache_prepack.h"
-#include "vt_source_blocks.h"
-#include "vt_native_pages.h"
-#include "vt_demand.h"
-#include "vt_victim_selection.h"
-#include "../virtual_texture_cache_profile.h"
+#include "../../../../luisa/virtual_texture_cache_bc.h"
+#include "../../../../luisa/virtual_texture_cache_formats.h"
+#include "../../../../luisa/virtual_texture_cache_gpu_bc.h"
+#include "../../../../luisa/virtual_texture_cache_mipmap.h"
+#include "../../../../luisa/virtual_texture_cache_prepack.h"
+#include "source_blocks.h"
+#include "native_pages.h"
+#include "demand.h"
+#include "victim_selection.h"
+#include "cache_profile.h"
 
 #include <atomic>
 #include <condition_variable>
