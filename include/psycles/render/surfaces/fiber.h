@@ -3,10 +3,10 @@
 // (2011), Chiang et al. (2016), and mmp/pbrt-v4 b606ad99 HairBxDF,
 // Apache-2.0. The three response channels carry sample values, not Y weights.
 #pragma once
-#include <psycles/sampling/surface_scattering.h>
+#include <psycles/render/surfaces/scattering.h>
 #include <array>
 
-namespace psycles::sampling {
+namespace psycles::surfaces {
 template<class Ops>
 class FiberScattering {
     using S=SurfaceScattering<Ops>;
@@ -221,4 +221,4 @@ public:
         return eval(sample_direction(r));
     }
 };
-} // namespace psycles::sampling
+} // namespace psycles::surfaces

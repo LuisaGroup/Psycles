@@ -3,9 +3,9 @@
 // mmp/pbrt-v4 b606ad99, src/pbrt/{bxdfs.*,util/scattering.h}, Apache-2.0.
 // The device backend and CPU probes instantiate this same implementation.
 #pragma once
-#include <psycles/sampling/microfacet.h>
+#include <psycles/render/surfaces/microfacet.h>
 
-namespace psycles::sampling {
+namespace psycles::surfaces {
 
 // Both directions point away from the interaction. 'view' points to the
 // previous vertex. The returned value includes abs(next.z). A smooth
@@ -218,4 +218,4 @@ struct SurfaceScattering {
     }
 };
 
-} // namespace psycles::sampling
+} // namespace psycles::surfaces

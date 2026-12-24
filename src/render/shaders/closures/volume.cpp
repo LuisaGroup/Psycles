@@ -3,11 +3,11 @@
 
 #include "volume.h"
 #include "closure_layout.h"
-#include "../../surfaces/microfacet.h"
+#include "../../surfaces/microfacet_closure.h"
 #include "../../surfaces/scattering_ops.h"
 
 #include <psycles/compiler/svm/volume_emission.h>
-#include <psycles/sampling/thermal_spectrum.h>
+#include <psycles/render/spectra/thermal.h>
 
 #include <psycles/render/shaders/nodes/color_nodes.h>
 #include <psycles/render/spectra/spectral_tables.h>
@@ -419,7 +419,7 @@ void node_volume_coefficients(const KernelGlobals &kg, Cursor &cursor,
               const Float scale = node.scalar(volume_emission::scale);
               $if((scale > 0.f) & (temperature > 0.f) & any(absorption > make_float3(0.f))) {
                 const auto radiance = [&](Float nm) {
-                  return psycles::sampling::peak_normalized_planck<DeviceScatteringOps>(nm, temperature);
+                  return psycles::spectra::peak_normalized_planck<DeviceScatteringOps>(nm, temperature);
                 };
                 // A three-wavelength proxy is retained for the RGB field.
                 // Spectral transport consumes the separate per-lane source.

@@ -12,7 +12,7 @@
 #include <psycles/render/spectra/spectral_tables.h>
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/sampling/tabulated_sobol.h>
-#include <psycles/sampling/beam_diffusion.h>
+#include <psycles/render/surfaces/beam_diffusion.h>
 #include <psycles/render/surfaces/bsdf_tables.h>
 
 #include <array>
@@ -274,7 +274,7 @@ struct BeamIntersection {
     const auto &scene=path.invocation.config.scene;
     auto &pending=path.pending_subsurface_hit;
     const BeamReader reader{scene->cycles_bsdf_table_buffer,cycles45_tables::total_size+pending.diffusion_table-1u};
-    const sampling::BeamDiffusion<BeamReader> model{reader};
+    const surfaces::BeamDiffusion<BeamReader> model{reader};
     const Bool invert=reader.load(unsigned(beam::from_reflectance))>0.f;
     const bool spectral=path.is_spectral();
     auto a=spectral ? SampledSpectrum::zero(path.spectrum().dimension())

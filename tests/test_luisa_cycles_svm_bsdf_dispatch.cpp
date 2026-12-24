@@ -4,7 +4,7 @@
 #include <psycles/compiler/svm/compiler.h>
 
 #include "../src/render/surfaces/bsdf.h"
-#include "../src/render/surfaces/microfacet.h"
+#include "../src/render/surfaces/microfacet_closure.h"
 #include "../src/render/surfaces/microfacet_scattering.h"
 #include "../src/render/surfaces/principled_hair_chiang.h"
 #include "../src/render/surfaces/ray_portal.h"

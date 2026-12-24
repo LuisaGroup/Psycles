@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // XYZ3 and four-wavelength material transport through the production SVM dispatcher.
 #include "../src/render/surfaces/bsdf.h"
-#include "../src/render/surfaces/scattering.h"
+#include "../src/render/surfaces/scattering_closure.h"
 #include "../src/render/shaders/closures/surface_shader.h"
 #include <psycles/render/transport/path_state.h>
 #include <psycles/compiler/svm/node_types.h>
@@ -10,7 +10,7 @@
 #include <iomanip>
 #include "../src/render/world/bsdf_tables.h"
 #include <psycles/compiler/graph/scattering_options.h>
-#include <psycles/sampling/layered_surface.h>
+#include <psycles/render/surfaces/layered.h>
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "reference/pbrt_scalar_ops.h"
 #include "reference/pbrt_layer_directions.h"
@@ -18,7 +18,7 @@
 #include <psycles/scene/measured_brdf.h>
 #include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/render/spectra/spectrum.h>
-#include <psycles/sampling/fiber_scattering.h>
+#include <psycles/render/surfaces/fiber.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -35,9 +35,9 @@ namespace svm=backend::cycles_svm;
 namespace shader=svm::detail;
 namespace tag=backend::cycles_closure;
 namespace optical=psycles::contract::optical_table;
-using S=psycles::sampling::SurfaceScattering<pbrt_oracle::ScalarOps>;
-using Fiber=psycles::sampling::FiberScattering<pbrt_oracle::ScalarOps>;
-using Layer=psycles::sampling::LayeredSurface<pbrt_oracle::ScalarOps>;
+using S=psycles::surfaces::SurfaceScattering<pbrt_oracle::ScalarOps>;
+using Fiber=psycles::surfaces::FiberScattering<pbrt_oracle::ScalarOps>;
+using Layer=psycles::surfaces::LayeredSurface<pbrt_oracle::ScalarOps>;
 using V=pbrt_oracle::V;
 constexpr unsigned glass=tag::type_scattering_dielectric;
 constexpr unsigned metal=tag::type_scattering_conductor;
@@ -790,7 +790,7 @@ struct TangentAudit : pbrt_oracle::ScalarOps {
         return yes ? a:b;
     }
 };
-using Replay=psycles::sampling::LayeredSurface<TangentAudit>;
+using Replay=psycles::surfaces::LayeredSurface<TangentAudit>;
 
 bool run(Device &device,const char *path,float endpoint,bool angular=false,bool tilted=false) {
     constexpr unsigned fields=10,angles=3u;
@@ -990,7 +990,7 @@ bool run(Device &device,const char *path,float endpoint,bool angular=false,bool 
         }
         return pass;
     }
-    using Sweep=psycles::sampling::SurfaceScattering<TangentAudit>;
+    using Sweep=psycles::surfaces::SurfaceScattering<TangentAudit>;
     const Replay counterfactual({Sweep::ggx(get(9),get(10)),Sweep::ggx(get(11),get(12)),get(13),coated_metal,
         primary,secondary,{},get(14),get(15),code[17],code[18]},true);
     std::cout<<"angle,accepted,disagree,weight_rel,direction_rms,direction_outliers,pole_switch,device,host,eval,pdf,median,p90\n";

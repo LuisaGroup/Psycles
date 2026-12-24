@@ -6,7 +6,7 @@
 // arithmetic is shared by CPU numerical tests and the Luisa DSL. Ops supplies
 // typed conversions, table reads and binary searches, so there is one set of
 // interpolation, normalization and Jacobian rules.
-namespace psycles::sampling {
+namespace psycles::surfaces {
 
 namespace measured_layout = contract::measured_brdf;
 
@@ -193,4 +193,4 @@ public:
     }
 };
 
-} // namespace psycles::sampling
+} // namespace psycles::surfaces

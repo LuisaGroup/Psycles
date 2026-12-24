@@ -2,8 +2,8 @@
 #include "pbrt_beam_reference.h"
 #include "pbrt_scalar_ops.h"
 #include <psycles/scene/optical_table.h>
-#include <psycles/sampling/beam_diffusion.h>
-#include <psycles/sampling/surface_scattering.h>
+#include <psycles/render/surfaces/beam_diffusion.h>
+#include <psycles/render/surfaces/scattering.h>
 #include <array>
 #include <cmath>
 #include <iomanip>
@@ -22,8 +22,8 @@ struct Reader:psycles::contract::optical_table::HostTable {
         for (UInt i=0;active && i<count;++i) { fn(i); }
     }
 };
-using Model=psycles::sampling::BeamDiffusion<Reader>;
-using Surface=psycles::sampling::SurfaceScattering<ScalarOps>;
+using Model=psycles::surfaces::BeamDiffusion<Reader>;
+using Surface=psycles::surfaces::SurfaceScattering<ScalarOps>;
 struct Metric {
     double delta=0,reference=0,peak=0;
     int count=0;

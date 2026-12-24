@@ -7,7 +7,7 @@
 #include "../volume/boundary.h"
 #include "../../shaders/closures/surface_integrator.h"
 #include "../../shaders/closures/surface_shader.h"
-#include "../../surfaces/scattering.h"
+#include "../../surfaces/scattering_closure.h"
 
 #include <cstdlib>
 #include <string_view>

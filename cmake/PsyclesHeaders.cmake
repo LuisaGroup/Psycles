@@ -58,23 +58,23 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/render/transport/path_trace_schema.h
     include/psycles/render/transport/transport.h
     include/psycles/sampling/background_distribution.h
-    include/psycles/sampling/beam_diffusion.h
+    include/psycles/render/surfaces/beam_diffusion.h
     include/psycles/render/lenses/compound.h
     include/psycles/render/lenses/calibration.h
     include/psycles/render/lenses/table.h
     include/psycles/sampling/environment_portal.h
-    include/psycles/sampling/fiber_scattering.h
+    include/psycles/render/surfaces/fiber.h
     include/psycles/render/sensors/response.h
-    include/psycles/sampling/gradient_cloud.h
-    include/psycles/sampling/layered_surface.h
+    include/psycles/render/shaders/nodes/cloud.h
+    include/psycles/render/surfaces/layered.h
     include/psycles/sampling/light_distribution.h
     include/psycles/sampling/light_tree.h
-    include/psycles/sampling/measured_brdf.h
-    include/psycles/sampling/microfacet.h
+    include/psycles/render/surfaces/measured.h
+    include/psycles/render/surfaces/microfacet.h
     include/psycles/render/sensors/pixel_filter.h
-    include/psycles/sampling/surface_scattering.h
+    include/psycles/render/surfaces/scattering.h
     include/psycles/sampling/tabulated_sobol.h
-    include/psycles/sampling/thermal_spectrum.h
+    include/psycles/render/spectra/thermal.h
     include/psycles/scene/abi.h
     include/psycles/scene/beam_diffusion.h
     include/psycles/scene/compound_lens.h

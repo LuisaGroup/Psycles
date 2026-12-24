@@ -5,7 +5,7 @@
 #include "principled.h"
 
 #include "../../surfaces/bssrdf.h"
-#include "../../surfaces/microfacet.h"
+#include "../../surfaces/microfacet_closure.h"
 #include "../../surfaces/sheen.h"
 #include "../../surfaces/simple_closure.h"
 

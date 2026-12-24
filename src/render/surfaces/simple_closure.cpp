@@ -4,7 +4,7 @@
 
 #include "simple_closure.h"
 
-#include "microfacet.h"
+#include "microfacet_closure.h"
 
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/samplers/sample_mapping.h>

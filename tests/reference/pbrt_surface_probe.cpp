@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pbrt_surface_reference.h"
 #include "pbrt_scalar_ops.h"
-#include <psycles/sampling/surface_scattering.h>
+#include <psycles/render/surfaces/scattering.h>
 #include <array>
 #include <cmath>
 #include <complex>
@@ -13,7 +13,7 @@
 
 namespace {
 using namespace pbrt_oracle;
-using S=psycles::sampling::SurfaceScattering<ScalarOps>;
+using S=psycles::surfaces::SurfaceScattering<ScalarOps>;
 
 S::Sample run(Fixture p,V view,V d,bool radiance,bool evaluate=false) {
     const S::Random r{d.z,d.x,d.y};

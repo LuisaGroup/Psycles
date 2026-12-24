@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "scattering.h"
+#include "scattering_closure.h"
 #include "scattering_ops.h"
-#include "microfacet.h"
+#include "microfacet_closure.h"
 #include <psycles/scene/optical_table.h>
 #include <psycles/compiler/graph/scattering_options.h>
 #include <psycles/scene/beam_diffusion.h>
 #include <psycles/render/samplers/sample_mapping.h>
 #include <psycles/render/transport/path_state.h>
-#include <psycles/sampling/surface_scattering.h>
-#include <psycles/sampling/layered_surface.h>
-#include <psycles/sampling/fiber_scattering.h>
+#include <psycles/render/surfaces/scattering.h>
+#include <psycles/render/surfaces/layered.h>
+#include <psycles/render/surfaces/fiber.h>
 #include <vector>
 
 namespace psycles::luisa_backend::cycles_svm {
@@ -143,7 +143,7 @@ void setup_diffusion_exit(ShaderData &sd,const KernelGlobals &kg,Expr<unsigned> 
 }
 
 namespace {
-using S=psycles::sampling::SurfaceScattering<DeviceScatteringOps>;
+using S=psycles::surfaces::SurfaceScattering<DeviceScatteringOps>;
 struct Frame {
     Float3 t,b,n;
     Frame(Float3 normal,Float3 tangent):t(tangent),b(cross(normal,tangent)),n(normal) {}
@@ -152,7 +152,7 @@ struct Frame {
 };
 constexpr bool enabled(ClosureTypeMask mask,unsigned type) { return (mask&(ClosureTypeMask(1)<<type))!=0; }
 
-using Fiber=psycles::sampling::FiberScattering<DeviceScatteringOps>;
+using Fiber=psycles::surfaces::FiberScattering<DeviceScatteringOps>;
 Fiber make_fiber(const ShaderData &sd,Float3 view,const ScatteringParam &p) {
     // Ribbons store 2*v-1. A round primitive has no intersection
     // v, so recover the same signed offset from its radial frame.
@@ -246,7 +246,7 @@ S::Sample scatter(const ShaderData &sd,const ShaderClosureCommon &common,const S
             enabled(types,tag::type_scattering_coated_conductor)) {
             const std::uint32_t models[]{tag::type_scattering_coated_diffuse,tag::type_scattering_coated_conductor};
             luisa::compute::detail::SwitchCaseStmtBuilder{luisa::span<const std::uint32_t>{models}} % [&] {
-                using Layer=psycles::sampling::LayeredSurface<DeviceScatteringOps>;
+                using Layer=psycles::surfaces::LayeredSurface<DeviceScatteringOps>;
                 const Bool metal=common.type==tag::type_scattering_coated_conductor;
                 const Layer layer({a,S::ggx(p.base_u,p.base_v),p.ior,metal,primary,secondary,
                                    p.albedo,p.thickness,p.phase_g,p.depth,p.samples&scattering_options::sample_count},radiance);
@@ -513,7 +513,7 @@ void packet_response(Result &result,const ShaderData &sd,const ShaderClosureComm
                 }
                 n=SampledSpectrum::one(n.dim());
             };
-            using Layer=psycles::sampling::LayeredSurface<DeviceScatteringOps,LayerPacket>;
+            using Layer=psycles::surfaces::LayeredSurface<DeviceScatteringOps,LayerPacket>;
             const Layer layer({S::ggx(p.alpha_u,p.alpha_v),S::ggx(p.base_u,p.base_v),
                                inputs.ior.hero(),metal,n,k,inputs.albedo,p.thickness,p.phase_g,
                                p.depth,p.samples&scattering_options::sample_count},transport.mode==TransportMode::radiance);

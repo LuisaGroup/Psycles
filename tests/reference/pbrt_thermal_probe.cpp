@@ -2,7 +2,7 @@
 // Test-only comparison using the unmodified upstream PBRT CPU implementation.
 #include <pbrt/pbrt.h>
 #include <pbrt/util/spectrum.h>
-#include <psycles/sampling/thermal_spectrum.h>
+#include <psycles/render/spectra/thermal.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -25,7 +25,7 @@ int main() {
     for (float t : std::array<float,18>{101,150,250,500,600,750,1000,1200,1500,1800,
                                         2000,2500,3000,4500,6500,12000,20000,25000}) {
         const pbrt::BlackbodySpectrum ref(t);
-        const auto at=[&](float nm){return psycles::sampling::peak_normalized_planck<Scalar>(nm,t);};
+        const auto at=[&](float nm){return psycles::spectra::peak_normalized_planck<Scalar>(nm,t);};
         double err=0,den=0,local=0;
         const float peak=at(2.8977721e6f/t);
         if (!std::isfinite(peak) || std::abs(peak-1)>2.e-6f) return 2;

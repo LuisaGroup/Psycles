@@ -4,7 +4,7 @@
 
 #include "bssrdf.h"
 
-#include "microfacet.h"
+#include "microfacet_closure.h"
 #include "simple_closure.h"
 
 #include <psycles/render/math/native_vector_math.h>

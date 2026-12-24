@@ -3,7 +3,7 @@
 
 #include "../../surfaces/bsdf.h"
 #include "../context/evaluation.h"
-#include "../../surfaces/microfacet.h"
+#include "../../surfaces/microfacet_closure.h"
 #include "../../surfaces/microfacet_fresnel.h"
 #include "../../surfaces/sheen.h"
 #include "../../surfaces/simple_closure.h"

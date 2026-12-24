@@ -2,8 +2,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "microfacet.h"
-#include "scattering.h"
+#include "microfacet_closure.h"
+#include "scattering_closure.h"
 #include "../shaders/context/node_data.h"
 
 #include "microfacet_fresnel.h"

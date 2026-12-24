@@ -4,8 +4,8 @@
 #include "../src/render/surfaces/bsdf.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "reference/pbrt_scalar_ops.h"
-#include <psycles/sampling/fiber_scattering.h>
-#include <psycles/sampling/layered_surface.h>
+#include <psycles/render/surfaces/fiber.h>
+#include <psycles/render/surfaces/layered.h>
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -20,9 +20,9 @@ namespace shader=svm::detail;
 namespace tag=backend::cycles_closure;
 using Ops=pbrt_oracle::ScalarOps;
 using V=pbrt_oracle::V;
-using S=psycles::sampling::SurfaceScattering<Ops>;
-using Layer=psycles::sampling::LayeredSurface<Ops>;
-using Fiber=psycles::sampling::FiberScattering<Ops>;
+using S=psycles::surfaces::SurfaceScattering<Ops>;
+using Layer=psycles::surfaces::LayeredSurface<Ops>;
+using Fiber=psycles::surfaces::FiberScattering<Ops>;
 constexpr unsigned draws=1024u;
 constexpr unsigned first=tag::type_scattering_dielectric;
 constexpr unsigned last=tag::type_scattering_fresnel_exit;

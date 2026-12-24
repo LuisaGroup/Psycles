@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <psycles/render/math/native_vector_math.h>
-#include <psycles/sampling/microfacet.h>
+#include <psycles/render/surfaces/microfacet.h>
 
 namespace psycles::luisa_backend {
 
@@ -29,6 +29,6 @@ struct MicrofacetMath {
     static Float lerp(Float a,Float b,Float t) { return luisa::compute::lerp(a,b,t); }
 };
 
-using Microfacet=psycles::sampling::Microfacet<MicrofacetMath>;
+using Microfacet=psycles::surfaces::Microfacet<MicrofacetMath>;
 
 } // namespace psycles::luisa_backend

@@ -3,7 +3,7 @@
 #include "subsurface.h"
 
 #include "simple_closure.h"
-#include "scattering.h"
+#include "scattering_closure.h"
 
 #include <psycles/render/shaders/closures/closure.h>
 

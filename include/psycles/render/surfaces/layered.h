@@ -4,9 +4,9 @@
 // mmp/pbrt-v4 b606ad99. The local random stream is independent of the
 // renderer's sample dimensions and the upstream library's RNG.
 #pragma once
-#include <psycles/sampling/surface_scattering.h>
+#include <psycles/render/surfaces/scattering.h>
 
-namespace psycles::sampling {
+namespace psycles::surfaces {
 
 // Keep geometric directions three-dimensional. Color storage is selected at
 // kernel construction so a spectral packet can share one walk, one phase
@@ -297,4 +297,4 @@ public:
         return result;
     }
 };
-} // namespace psycles::sampling
+} // namespace psycles::surfaces

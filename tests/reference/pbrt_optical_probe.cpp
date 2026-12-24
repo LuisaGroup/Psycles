@@ -3,7 +3,7 @@
 #include "pbrt_surface_reference.h"
 #include "pbrt_scalar_ops.h"
 #include <psycles/scene/optical_table.h>
-#include <psycles/sampling/surface_scattering.h>
+#include <psycles/render/surfaces/scattering.h>
 #include <array>
 #include <cmath>
 #include <iomanip>
@@ -14,7 +14,7 @@
 
 namespace {
 using namespace pbrt_oracle;
-using S=psycles::sampling::SurfaceScattering<ScalarOps>;
+using S=psycles::surfaces::SurfaceScattering<ScalarOps>;
 namespace ot=psycles::contract::optical_table;
 using psycles::frontend_pbrt::detail::optics::OpticalData;
 using psycles::frontend_pbrt::detail::optics::optical_data;

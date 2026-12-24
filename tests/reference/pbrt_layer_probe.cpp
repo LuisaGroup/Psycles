@@ -3,8 +3,8 @@
 #include "pbrt_scalar_ops.h"
 #include "pbrt_fiber_precision.h"
 #include "pbrt_surface_reference.h"
-#include <psycles/sampling/layered_surface.h>
-#include <psycles/sampling/fiber_scattering.h>
+#include <psycles/render/surfaces/layered.h>
+#include <psycles/render/surfaces/fiber.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -15,9 +15,9 @@
 
 namespace {
 using namespace pbrt_oracle;
-using S=psycles::sampling::SurfaceScattering<ScalarOps>;
-using Layer=psycles::sampling::LayeredSurface<ScalarOps>;
-using Fiber=psycles::sampling::FiberScattering<ScalarOps>;
+using S=psycles::surfaces::SurfaceScattering<ScalarOps>;
+using Layer=psycles::surfaces::LayeredSurface<ScalarOps>;
+using Fiber=psycles::surfaces::FiberScattering<ScalarOps>;
 
 struct Metric {
     double data=0,ref=0,d2=0;

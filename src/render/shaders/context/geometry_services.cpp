@@ -11,7 +11,7 @@
 #include <luisa/core/logging.h>
 #include <psycles/compiler/svm/attribute_request.h>
 #include <psycles/core/parallel.h>
-#include <psycles/sampling/gradient_cloud.h>
+#include <psycles/render/shaders/nodes/cloud.h>
 
 #include <algorithm>
 #include <array>
@@ -1013,7 +1013,7 @@ template <typename Geometry>
   bool any_emitted = false;
   for (const auto &grid : geometry.volume_grids) {
     const bool cloud = grid.format == contract::VolumeGridFormat::procedural_cloud;
-    constexpr auto parameters = sampling::cloud::parameter_count;
+    constexpr auto parameters = shaders::cloud::parameter_count;
     if (cloud && grid.payload.size() != parameters * sizeof(float)) {
       diagnostic = "malformed procedural cloud parameters";
       return false;
@@ -1033,7 +1033,7 @@ template <typename Geometry>
       continue;
     }
     const std::size_t voxel_count = cloud
-        ? parameters + sampling::cloud::permutation.size()
+        ? parameters + shaders::cloud::permutation.size()
         : static_cast<std::size_t>(dim_x) * dim_y * dim_z;
     if (!cloud && grid.payload.size() != 16u + voxel_count * sizeof(float)) {
       diagnostic = "Cycles volume grid '" + grid.name +
@@ -1086,7 +1086,7 @@ template <typename Geometry>
     auto *dst = result.volume_voxel_data.data() + data_offset;
     if (cloud) {
       std::memcpy(dst, grid.payload.data(), parameters * sizeof(float));
-      std::copy(sampling::cloud::permutation.begin(), sampling::cloud::permutation.end(),
+      std::copy(shaders::cloud::permutation.begin(), shaders::cloud::permutation.end(),
                 dst + parameters);
     } else {
       std::memcpy(dst, grid.payload.data() + 16u, voxel_count * sizeof(float));

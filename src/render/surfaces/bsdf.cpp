@@ -13,7 +13,7 @@
 
 #include "ashikhmin_shirley.h"
 #include "hair.h"
-#include "microfacet.h"
+#include "microfacet_closure.h"
 #include "microfacet_scattering.h"
 #include "principled_hair_chiang.h"
 #include "principled_hair_huang.h"
@@ -21,8 +21,8 @@
 #include "sheen.h"
 #include "simple_closure.h"
 #include "toon.h"
-#include "measured.h"
-#include "scattering.h"
+#include "measured_closure.h"
+#include "scattering_closure.h"
 
 namespace psycles::luisa_backend::cycles_svm::detail {
 

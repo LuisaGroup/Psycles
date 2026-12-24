@@ -4,7 +4,7 @@
 
 #include "principled_hair.h"
 
-#include "../../surfaces/microfacet.h"
+#include "../../surfaces/microfacet_closure.h"
 #include "../../surfaces/simple_closure.h"
 
 #include <psycles/compiler/svm/hair.h>

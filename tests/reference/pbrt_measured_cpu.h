@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/sampling/measured_brdf.h>
+#include <psycles/render/surfaces/measured.h>
 
 #include <algorithm>
 #include <cmath>
@@ -36,6 +36,6 @@ struct ScalarTable {
     }
 };
 
-using ScalarMeasured=psycles::sampling::MeasuredBrdf<ScalarTable>;
+using ScalarMeasured=psycles::surfaces::MeasuredBrdf<ScalarTable>;
 
 } // namespace psycles::tests

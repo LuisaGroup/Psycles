@@ -1,10 +1,10 @@
-#include "measured.h"
-#include "microfacet.h"
+#include "measured_closure.h"
+#include "microfacet_closure.h"
 
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/samplers/sample_mapping.h>
 #include <psycles/render/math/native_vector_math.h>
-#include <psycles/sampling/measured_brdf.h>
+#include <psycles/render/surfaces/measured.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -43,7 +43,7 @@ struct DeviceTable {
         return a;
     }
 };
-using Table=psycles::sampling::MeasuredBrdf<DeviceTable>;
+using Table=psycles::surfaces::MeasuredBrdf<DeviceTable>;
 
 void store_spectral(const Table &model,const Table::Response &response,
                     const MeasuredSpectralOutput *output) {

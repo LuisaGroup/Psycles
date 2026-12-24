@@ -4,7 +4,7 @@
 
 #include "sheen.h"
 
-#include "microfacet.h"
+#include "microfacet_closure.h"
 
 #include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>

@@ -2,7 +2,7 @@
 #include <psycles/sampling/environment_portal.h>
 #include <psycles/render/sensors/pixel_filter.h>
 #include <psycles/render/sensors/response.h>
-#include <psycles/sampling/gradient_cloud.h>
+#include <psycles/render/shaders/nodes/cloud.h>
 #include <psycles/render/lenses/calibration.h>
 #include "../src/bridge/pbrt/import.h"
 #include "../src/bridge/pbrt/mesh_blocks.h"
@@ -517,7 +517,7 @@ void volume() {
 }
 
 void procedural_field() {
-    namespace cloud=psycles::sampling::cloud;
+    namespace cloud=psycles::shaders::cloud;
     Scratch tmp;
     PbrtSceneSession session;
     auto entry=tmp.write("procedural.pbrt",R"(WorldBegin
