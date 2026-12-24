@@ -46,7 +46,7 @@ if(PSYCLES_BUILD_TESTS)
     target_link_libraries(psycles_shader_frontends_tests
         PRIVATE
             Psycles::contract
-            Psycles::frontend_blender)
+            Psycles::cycles_graph)
     target_compile_features(psycles_shader_frontends_tests PRIVATE cxx_std_20)
     set_target_properties(
         psycles_shader_frontends_tests
@@ -126,18 +126,20 @@ if(PSYCLES_BUILD_TESTS)
         target_compile_features(psycles_cycles_shading_terminator_scene_tests PRIVATE cxx_std_20)
         add_test(NAME psycles.cycles_shading_terminator_scene
             COMMAND psycles_cycles_shading_terminator_scene_tests)
-        add_executable(psycles_cycles_svm_holdout_tests tests/test_cycles_svm_holdout.cpp)
-        target_link_libraries(psycles_cycles_svm_holdout_tests PRIVATE Psycles::luisa_runtime)
-        target_compile_features(psycles_cycles_svm_holdout_tests PRIVATE cxx_std_20)
-        target_compile_definitions(psycles_cycles_svm_holdout_tests PRIVATE
-            PSYCLES_HOLDOUT_FIXTURES="${PROJECT_SOURCE_DIR}/tests/data/cycles_holdout")
-        add_test(NAME psycles.cycles_svm_holdout COMMAND psycles_cycles_svm_holdout_tests)
-        add_executable(psycles_cycles_svm_holdout_volume_tests tests/test_cycles_svm_holdout_volume.cpp)
-        target_link_libraries(psycles_cycles_svm_holdout_volume_tests PRIVATE Psycles::luisa_runtime)
-        target_compile_features(psycles_cycles_svm_holdout_volume_tests PRIVATE cxx_std_20)
-        target_compile_definitions(psycles_cycles_svm_holdout_volume_tests PRIVATE
-            PSYCLES_HOLDOUT_VOLUME_FIXTURES="${PROJECT_SOURCE_DIR}/tests/data/cycles_holdout_volume")
-        add_test(NAME psycles.cycles_svm_holdout_volume COMMAND psycles_cycles_svm_holdout_volume_tests)
+        if(TARGET psycles_frontend_blender)
+            add_executable(psycles_cycles_svm_holdout_tests tests/test_cycles_svm_holdout.cpp)
+            target_link_libraries(psycles_cycles_svm_holdout_tests PRIVATE Psycles::luisa_runtime)
+            target_compile_features(psycles_cycles_svm_holdout_tests PRIVATE cxx_std_20)
+            target_compile_definitions(psycles_cycles_svm_holdout_tests PRIVATE
+                PSYCLES_HOLDOUT_FIXTURES="${PROJECT_SOURCE_DIR}/tests/data/cycles_holdout")
+            add_test(NAME psycles.cycles_svm_holdout COMMAND psycles_cycles_svm_holdout_tests)
+            add_executable(psycles_cycles_svm_holdout_volume_tests tests/test_cycles_svm_holdout_volume.cpp)
+            target_link_libraries(psycles_cycles_svm_holdout_volume_tests PRIVATE Psycles::luisa_runtime)
+            target_compile_features(psycles_cycles_svm_holdout_volume_tests PRIVATE cxx_std_20)
+            target_compile_definitions(psycles_cycles_svm_holdout_volume_tests PRIVATE
+                PSYCLES_HOLDOUT_VOLUME_FIXTURES="${PROJECT_SOURCE_DIR}/tests/data/cycles_holdout_volume")
+            add_test(NAME psycles.cycles_svm_holdout_volume COMMAND psycles_cycles_svm_holdout_volume_tests)
+        endif()
     endif()
 
     add_executable(
@@ -314,118 +316,120 @@ if(PSYCLES_BUILD_TESTS)
         COMMAND psycles_cycles_svm_wireframe_tests)
 
     if(TARGET psycles_luisa_runtime)
-        add_executable(psycles_cycles_svm_group_liveness_tests tests/test_cycles_svm_group_liveness.cpp)
-        target_link_libraries(psycles_cycles_svm_group_liveness_tests PRIVATE Psycles::luisa_runtime)
-        target_compile_features(psycles_cycles_svm_group_liveness_tests PRIVATE cxx_std_20)
-        target_compile_definitions(psycles_cycles_svm_group_liveness_tests PRIVATE
-            PSYCLES_SVM_IMPORT_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
-        add_test(NAME psycles.cycles_svm_group_liveness COMMAND psycles_cycles_svm_group_liveness_tests)
-        add_executable(psycles_cycles_svm_mapping_declarations_tests tests/test_cycles_svm_mapping_declarations.cpp)
-        target_link_libraries(psycles_cycles_svm_mapping_declarations_tests PRIVATE Psycles::luisa_runtime)
-        target_compile_features(psycles_cycles_svm_mapping_declarations_tests PRIVATE cxx_std_20)
-        target_compile_definitions(psycles_cycles_svm_mapping_declarations_tests PRIVATE
-            PSYCLES_SVM_IMPORT_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
-        add_test(NAME psycles.cycles_svm_mapping_declarations COMMAND psycles_cycles_svm_mapping_declarations_tests)
-        add_executable(psycles_cycles_svm_math_expand_tests tests/test_cycles_svm_math_expand.cpp)
-        target_link_libraries(psycles_cycles_svm_math_expand_tests PRIVATE Psycles::luisa_runtime)
-        target_compile_features(psycles_cycles_svm_math_expand_tests PRIVATE cxx_std_20)
-        target_compile_definitions(psycles_cycles_svm_math_expand_tests PRIVATE
-            PSYCLES_SVM_IMPORT_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
-        add_test(NAME psycles.cycles_svm_math_expand COMMAND psycles_cycles_svm_math_expand_tests)
-        add_executable(psycles_cycles_svm_group_forward_tests tests/test_cycles_svm_group_forward.cpp)
-        target_link_libraries(psycles_cycles_svm_group_forward_tests PRIVATE Psycles::luisa_runtime)
-        target_compile_features(psycles_cycles_svm_group_forward_tests PRIVATE cxx_std_20)
-        target_compile_definitions(psycles_cycles_svm_group_forward_tests PRIVATE
-            PSYCLES_SVM_IMPORT_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
-        add_test(NAME psycles.cycles_svm_group_forward COMMAND psycles_cycles_svm_group_forward_tests)
-        add_executable(psycles_cycles_svm_closure_inputs_tests tests/test_cycles_svm_closure_inputs.cpp)
-        target_link_libraries(psycles_cycles_svm_closure_inputs_tests PRIVATE Psycles::luisa_runtime)
-        target_compile_features(psycles_cycles_svm_closure_inputs_tests PRIVATE cxx_std_20)
-        target_compile_definitions(psycles_cycles_svm_closure_inputs_tests PRIVATE
-            PSYCLES_SVM_IMPORT_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
-        add_test(NAME psycles.cycles_svm_closure_inputs COMMAND psycles_cycles_svm_closure_inputs_tests)
-        add_executable(psycles_cycles_svm_socket_types_tests tests/test_cycles_svm_socket_types.cpp)
-        target_link_libraries(psycles_cycles_svm_socket_types_tests PRIVATE Psycles::luisa_runtime)
-        target_include_directories(psycles_cycles_svm_socket_types_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/compiler)
-        target_compile_features(psycles_cycles_svm_socket_types_tests PRIVATE cxx_std_20)
-        target_compile_definitions(psycles_cycles_svm_socket_types_tests PRIVATE
-            PSYCLES_SVM_IMPORT_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
-        add_test(NAME psycles.cycles_svm_socket_types COMMAND psycles_cycles_svm_socket_types_tests)
-        add_executable(psycles_cycles_svm_texture_outputs_tests tests/test_cycles_svm_texture_outputs.cpp)
-        target_link_libraries(psycles_cycles_svm_texture_outputs_tests PRIVATE Psycles::luisa_runtime)
-        target_compile_features(psycles_cycles_svm_texture_outputs_tests PRIVATE cxx_std_20)
-        target_compile_definitions(psycles_cycles_svm_texture_outputs_tests PRIVATE
-            PSYCLES_SVM_IMPORT_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
-        add_test(NAME psycles.cycles_svm_texture_outputs COMMAND psycles_cycles_svm_texture_outputs_tests)
-        add_executable(psycles_cycles_svm_bump_alias_tests tests/test_cycles_svm_bump_alias.cpp)
-        target_link_libraries(psycles_cycles_svm_bump_alias_tests PRIVATE Psycles::luisa_runtime)
-        target_compile_features(psycles_cycles_svm_bump_alias_tests PRIVATE cxx_std_20)
-        target_compile_definitions(psycles_cycles_svm_bump_alias_tests PRIVATE
-            PSYCLES_SVM_IMPORT_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
-        add_test(NAME psycles.cycles_svm_bump_alias COMMAND psycles_cycles_svm_bump_alias_tests)
-        add_executable(psycles_cycles_svm_hidden_socket_tests
-            tests/test_cycles_svm_hidden_socket.cpp)
-        target_link_libraries(psycles_cycles_svm_hidden_socket_tests PRIVATE Psycles::luisa_runtime)
-        target_compile_features(psycles_cycles_svm_hidden_socket_tests PRIVATE cxx_std_20)
-        target_compile_definitions(psycles_cycles_svm_hidden_socket_tests PRIVATE
-            PSYCLES_SVM_IMPORT_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
-        add_test(NAME psycles.cycles_svm_hidden_socket
-            COMMAND psycles_cycles_svm_hidden_socket_tests)
-        add_executable(psycles_cycles_svm_vector_fold_tests tests/test_cycles_svm_vector_fold.cpp)
-        target_link_libraries(psycles_cycles_svm_vector_fold_tests PRIVATE Psycles::luisa_runtime)
-        target_compile_features(psycles_cycles_svm_vector_fold_tests PRIVATE cxx_std_20)
-        target_compile_definitions(psycles_cycles_svm_vector_fold_tests PRIVATE
-            PSYCLES_SVM_IMPORT_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
-        add_test(NAME psycles.cycles_svm_vector_fold COMMAND psycles_cycles_svm_vector_fold_tests)
-        add_executable(psycles_cycles_svm_map_range_tests tests/test_cycles_svm_map_range.cpp)
-        target_link_libraries(psycles_cycles_svm_map_range_tests PRIVATE Psycles::luisa_runtime)
-        target_compile_definitions(psycles_cycles_svm_map_range_tests PRIVATE
-            PSYCLES_MAP_RANGE_SCENE="${CMAKE_CURRENT_LIST_DIR}/../tests/data/cycles_map_range_scene.json"
-            PSYCLES_MAP_RANGE_WORDS="${CMAKE_CURRENT_LIST_DIR}/../tests/data/cycles_map_range_words.txt"
-            PSYCLES_MONSTER_MAP_RANGE_SCENE="${CMAKE_CURRENT_LIST_DIR}/../tests/data/cycles_monster_map_range_scene.json"
-            PSYCLES_MONSTER_MAP_RANGE_WORDS="${CMAKE_CURRENT_LIST_DIR}/../tests/data/cycles_monster_map_range_words.txt")
-        add_test(NAME psycles.cycles_svm_map_range COMMAND psycles_cycles_svm_map_range_tests)
-        add_executable(psycles_cycles_svm_analytic_sky_tests
-            tests/test_cycles_svm_analytic_sky.cpp)
-        target_link_libraries(psycles_cycles_svm_analytic_sky_tests PRIVATE Psycles::luisa_runtime)
-        target_compile_features(psycles_cycles_svm_analytic_sky_tests PRIVATE cxx_std_20)
-        target_compile_definitions(psycles_cycles_svm_analytic_sky_tests PRIVATE
-            PSYCLES_HOSEK_SCENE="${CMAKE_CURRENT_LIST_DIR}/../tests/data/cycles_hosek_sky_scene.json"
-            PSYCLES_HOSEK_WORDS="${CMAKE_CURRENT_LIST_DIR}/../tests/data/cycles_hosek_sky_words.txt"
-            PSYCLES_PREETHAM_SCENE="${CMAKE_CURRENT_LIST_DIR}/../tests/data/cycles_preetham_sky_scene.json"
-            PSYCLES_PREETHAM_WORDS="${CMAKE_CURRENT_LIST_DIR}/../tests/data/cycles_preetham_sky_words.txt")
-        add_test(NAME psycles.cycles_svm_analytic_sky
-            COMMAND psycles_cycles_svm_analytic_sky_tests)
-        add_executable(psycles_cycles_svm_volume_emission_tests
-            tests/test_cycles_svm_volume_emission.cpp)
-        target_link_libraries(psycles_cycles_svm_volume_emission_tests PRIVATE Psycles::luisa_runtime)
-        target_compile_features(psycles_cycles_svm_volume_emission_tests PRIVATE cxx_std_20)
-        target_compile_definitions(psycles_cycles_svm_volume_emission_tests PRIVATE
-            PSYCLES_VOLUME_EMISSION_SCENE="${CMAKE_CURRENT_LIST_DIR}/../tests/data/cycles_volume_emission_scene.json"
-            PSYCLES_VOLUME_EMISSION_WORDS="${CMAKE_CURRENT_LIST_DIR}/../tests/data/cycles_volume_emission_words.txt")
-        add_test(NAME psycles.cycles_svm_volume_emission
-            COMMAND psycles_cycles_svm_volume_emission_tests)
+        if(TARGET psycles_frontend_blender)
+            add_executable(psycles_cycles_svm_group_liveness_tests tests/test_cycles_svm_group_liveness.cpp)
+            target_link_libraries(psycles_cycles_svm_group_liveness_tests PRIVATE Psycles::luisa_runtime)
+            target_compile_features(psycles_cycles_svm_group_liveness_tests PRIVATE cxx_std_20)
+            target_compile_definitions(psycles_cycles_svm_group_liveness_tests PRIVATE
+                PSYCLES_SVM_IMPORT_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
+            add_test(NAME psycles.cycles_svm_group_liveness COMMAND psycles_cycles_svm_group_liveness_tests)
+            add_executable(psycles_cycles_svm_mapping_declarations_tests tests/test_cycles_svm_mapping_declarations.cpp)
+            target_link_libraries(psycles_cycles_svm_mapping_declarations_tests PRIVATE Psycles::luisa_runtime)
+            target_compile_features(psycles_cycles_svm_mapping_declarations_tests PRIVATE cxx_std_20)
+            target_compile_definitions(psycles_cycles_svm_mapping_declarations_tests PRIVATE
+                PSYCLES_SVM_IMPORT_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
+            add_test(NAME psycles.cycles_svm_mapping_declarations COMMAND psycles_cycles_svm_mapping_declarations_tests)
+            add_executable(psycles_cycles_svm_math_expand_tests tests/test_cycles_svm_math_expand.cpp)
+            target_link_libraries(psycles_cycles_svm_math_expand_tests PRIVATE Psycles::luisa_runtime)
+            target_compile_features(psycles_cycles_svm_math_expand_tests PRIVATE cxx_std_20)
+            target_compile_definitions(psycles_cycles_svm_math_expand_tests PRIVATE
+                PSYCLES_SVM_IMPORT_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
+            add_test(NAME psycles.cycles_svm_math_expand COMMAND psycles_cycles_svm_math_expand_tests)
+            add_executable(psycles_cycles_svm_group_forward_tests tests/test_cycles_svm_group_forward.cpp)
+            target_link_libraries(psycles_cycles_svm_group_forward_tests PRIVATE Psycles::luisa_runtime)
+            target_compile_features(psycles_cycles_svm_group_forward_tests PRIVATE cxx_std_20)
+            target_compile_definitions(psycles_cycles_svm_group_forward_tests PRIVATE
+                PSYCLES_SVM_IMPORT_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
+            add_test(NAME psycles.cycles_svm_group_forward COMMAND psycles_cycles_svm_group_forward_tests)
+            add_executable(psycles_cycles_svm_closure_inputs_tests tests/test_cycles_svm_closure_inputs.cpp)
+            target_link_libraries(psycles_cycles_svm_closure_inputs_tests PRIVATE Psycles::luisa_runtime)
+            target_compile_features(psycles_cycles_svm_closure_inputs_tests PRIVATE cxx_std_20)
+            target_compile_definitions(psycles_cycles_svm_closure_inputs_tests PRIVATE
+                PSYCLES_SVM_IMPORT_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
+            add_test(NAME psycles.cycles_svm_closure_inputs COMMAND psycles_cycles_svm_closure_inputs_tests)
+            add_executable(psycles_cycles_svm_socket_types_tests tests/test_cycles_svm_socket_types.cpp)
+            target_link_libraries(psycles_cycles_svm_socket_types_tests PRIVATE Psycles::luisa_runtime)
+            target_include_directories(psycles_cycles_svm_socket_types_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/compiler)
+            target_compile_features(psycles_cycles_svm_socket_types_tests PRIVATE cxx_std_20)
+            target_compile_definitions(psycles_cycles_svm_socket_types_tests PRIVATE
+                PSYCLES_SVM_IMPORT_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
+            add_test(NAME psycles.cycles_svm_socket_types COMMAND psycles_cycles_svm_socket_types_tests)
+            add_executable(psycles_cycles_svm_texture_outputs_tests tests/test_cycles_svm_texture_outputs.cpp)
+            target_link_libraries(psycles_cycles_svm_texture_outputs_tests PRIVATE Psycles::luisa_runtime)
+            target_compile_features(psycles_cycles_svm_texture_outputs_tests PRIVATE cxx_std_20)
+            target_compile_definitions(psycles_cycles_svm_texture_outputs_tests PRIVATE
+                PSYCLES_SVM_IMPORT_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
+            add_test(NAME psycles.cycles_svm_texture_outputs COMMAND psycles_cycles_svm_texture_outputs_tests)
+            add_executable(psycles_cycles_svm_bump_alias_tests tests/test_cycles_svm_bump_alias.cpp)
+            target_link_libraries(psycles_cycles_svm_bump_alias_tests PRIVATE Psycles::luisa_runtime)
+            target_compile_features(psycles_cycles_svm_bump_alias_tests PRIVATE cxx_std_20)
+            target_compile_definitions(psycles_cycles_svm_bump_alias_tests PRIVATE
+                PSYCLES_SVM_IMPORT_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
+            add_test(NAME psycles.cycles_svm_bump_alias COMMAND psycles_cycles_svm_bump_alias_tests)
+            add_executable(psycles_cycles_svm_hidden_socket_tests
+                tests/test_cycles_svm_hidden_socket.cpp)
+            target_link_libraries(psycles_cycles_svm_hidden_socket_tests PRIVATE Psycles::luisa_runtime)
+            target_compile_features(psycles_cycles_svm_hidden_socket_tests PRIVATE cxx_std_20)
+            target_compile_definitions(psycles_cycles_svm_hidden_socket_tests PRIVATE
+                PSYCLES_SVM_IMPORT_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
+            add_test(NAME psycles.cycles_svm_hidden_socket
+                COMMAND psycles_cycles_svm_hidden_socket_tests)
+            add_executable(psycles_cycles_svm_vector_fold_tests tests/test_cycles_svm_vector_fold.cpp)
+            target_link_libraries(psycles_cycles_svm_vector_fold_tests PRIVATE Psycles::luisa_runtime)
+            target_compile_features(psycles_cycles_svm_vector_fold_tests PRIVATE cxx_std_20)
+            target_compile_definitions(psycles_cycles_svm_vector_fold_tests PRIVATE
+                PSYCLES_SVM_IMPORT_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
+            add_test(NAME psycles.cycles_svm_vector_fold COMMAND psycles_cycles_svm_vector_fold_tests)
+            add_executable(psycles_cycles_svm_map_range_tests tests/test_cycles_svm_map_range.cpp)
+            target_link_libraries(psycles_cycles_svm_map_range_tests PRIVATE Psycles::luisa_runtime)
+            target_compile_definitions(psycles_cycles_svm_map_range_tests PRIVATE
+                PSYCLES_MAP_RANGE_SCENE="${CMAKE_CURRENT_LIST_DIR}/../tests/data/cycles_map_range_scene.json"
+                PSYCLES_MAP_RANGE_WORDS="${CMAKE_CURRENT_LIST_DIR}/../tests/data/cycles_map_range_words.txt"
+                PSYCLES_MONSTER_MAP_RANGE_SCENE="${CMAKE_CURRENT_LIST_DIR}/../tests/data/cycles_monster_map_range_scene.json"
+                PSYCLES_MONSTER_MAP_RANGE_WORDS="${CMAKE_CURRENT_LIST_DIR}/../tests/data/cycles_monster_map_range_words.txt")
+            add_test(NAME psycles.cycles_svm_map_range COMMAND psycles_cycles_svm_map_range_tests)
+            add_executable(psycles_cycles_svm_analytic_sky_tests
+                tests/test_cycles_svm_analytic_sky.cpp)
+            target_link_libraries(psycles_cycles_svm_analytic_sky_tests PRIVATE Psycles::luisa_runtime)
+            target_compile_features(psycles_cycles_svm_analytic_sky_tests PRIVATE cxx_std_20)
+            target_compile_definitions(psycles_cycles_svm_analytic_sky_tests PRIVATE
+                PSYCLES_HOSEK_SCENE="${CMAKE_CURRENT_LIST_DIR}/../tests/data/cycles_hosek_sky_scene.json"
+                PSYCLES_HOSEK_WORDS="${CMAKE_CURRENT_LIST_DIR}/../tests/data/cycles_hosek_sky_words.txt"
+                PSYCLES_PREETHAM_SCENE="${CMAKE_CURRENT_LIST_DIR}/../tests/data/cycles_preetham_sky_scene.json"
+                PSYCLES_PREETHAM_WORDS="${CMAKE_CURRENT_LIST_DIR}/../tests/data/cycles_preetham_sky_words.txt")
+            add_test(NAME psycles.cycles_svm_analytic_sky
+                COMMAND psycles_cycles_svm_analytic_sky_tests)
+            add_executable(psycles_cycles_svm_volume_emission_tests
+                tests/test_cycles_svm_volume_emission.cpp)
+            target_link_libraries(psycles_cycles_svm_volume_emission_tests PRIVATE Psycles::luisa_runtime)
+            target_compile_features(psycles_cycles_svm_volume_emission_tests PRIVATE cxx_std_20)
+            target_compile_definitions(psycles_cycles_svm_volume_emission_tests PRIVATE
+                PSYCLES_VOLUME_EMISSION_SCENE="${CMAKE_CURRENT_LIST_DIR}/../tests/data/cycles_volume_emission_scene.json"
+                PSYCLES_VOLUME_EMISSION_WORDS="${CMAKE_CURRENT_LIST_DIR}/../tests/data/cycles_volume_emission_words.txt")
+            add_test(NAME psycles.cycles_svm_volume_emission
+                COMMAND psycles_cycles_svm_volume_emission_tests)
 
-        add_executable(psycles_cycles_svm_volume_tests tests/test_cycles_svm_volume.cpp)
-        target_link_libraries(psycles_cycles_svm_volume_tests PRIVATE Psycles::luisa_runtime)
-        target_compile_features(psycles_cycles_svm_volume_tests PRIVATE cxx_std_20)
-        target_compile_definitions(psycles_cycles_svm_volume_tests PRIVATE
-            PSYCLES_VOLUME_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
-        add_test(NAME psycles.cycles_svm_volume COMMAND psycles_cycles_svm_volume_tests)
+            add_executable(psycles_cycles_svm_volume_tests tests/test_cycles_svm_volume.cpp)
+            target_link_libraries(psycles_cycles_svm_volume_tests PRIVATE Psycles::luisa_runtime)
+            target_compile_features(psycles_cycles_svm_volume_tests PRIVATE cxx_std_20)
+            target_compile_definitions(psycles_cycles_svm_volume_tests PRIVATE
+                PSYCLES_VOLUME_FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/../tests/data")
+            add_test(NAME psycles.cycles_svm_volume COMMAND psycles_cycles_svm_volume_tests)
 
-        add_executable(
-            psycles_cycles_svm_bump_state_tests
-            tests/test_cycles_svm_bump_state.cpp)
-        target_link_libraries(
-            psycles_cycles_svm_bump_state_tests
-            PRIVATE Psycles::luisa_runtime)
-        target_compile_features(
-            psycles_cycles_svm_bump_state_tests
-            PRIVATE cxx_std_20)
-        add_test(
-            NAME psycles.cycles_svm_bump_state
-            COMMAND psycles_cycles_svm_bump_state_tests)
+            add_executable(
+                psycles_cycles_svm_bump_state_tests
+                tests/test_cycles_svm_bump_state.cpp)
+            target_link_libraries(
+                psycles_cycles_svm_bump_state_tests
+                PRIVATE Psycles::luisa_runtime)
+            target_compile_features(
+                psycles_cycles_svm_bump_state_tests
+                PRIVATE cxx_std_20)
+            add_test(
+                NAME psycles.cycles_svm_bump_state
+                COMMAND psycles_cycles_svm_bump_state_tests)
 
+        endif()
         add_executable(psycles_cycles_svm_bsdf_case_groups_tests
             tests/test_cycles_svm_bsdf_case_groups.cpp)
         target_link_libraries(psycles_cycles_svm_bsdf_case_groups_tests
@@ -493,18 +497,20 @@ if(PSYCLES_BUILD_TESTS)
         add_test(NAME psycles.cycles_film_routing_structure
             COMMAND psycles_cycles_film_routing_structure_tests)
 
-        add_executable(
-            psycles_cycles_svm_vector_displacement_tests
-            tests/test_cycles_svm_vector_displacement.cpp)
-        target_link_libraries(
-            psycles_cycles_svm_vector_displacement_tests
-            PRIVATE Psycles::luisa_runtime)
-        target_compile_features(
-            psycles_cycles_svm_vector_displacement_tests
-            PRIVATE cxx_std_20)
-        add_test(
-            NAME psycles.cycles_svm_vector_displacement
-            COMMAND psycles_cycles_svm_vector_displacement_tests)
+        if(TARGET psycles_frontend_blender)
+            add_executable(
+                psycles_cycles_svm_vector_displacement_tests
+                tests/test_cycles_svm_vector_displacement.cpp)
+            target_link_libraries(
+                psycles_cycles_svm_vector_displacement_tests
+                PRIVATE Psycles::luisa_runtime)
+            target_compile_features(
+                psycles_cycles_svm_vector_displacement_tests
+                PRIVATE cxx_std_20)
+            add_test(
+                NAME psycles.cycles_svm_vector_displacement
+                COMMAND psycles_cycles_svm_vector_displacement_tests)
+        endif()
     endif()
 
     add_executable(
@@ -1040,7 +1046,7 @@ if(PSYCLES_BUILD_TESTS)
     endif()
 
     find_program(PSYCLES_BLENDER_EXECUTABLE NAMES blender)
-    if(PSYCLES_BLENDER_EXECUTABLE)
+    if(PSYCLES_BLENDER_EXECUTABLE AND TARGET psycles_frontend_blender)
         psycles_add_blender_test(
             NAME psycles.blender_cycles_sampler
             SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_blender_cycles_sampler.py")

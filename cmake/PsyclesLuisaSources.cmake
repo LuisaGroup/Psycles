@@ -1,6 +1,9 @@
-set(PSYCLES_FRONTEND_BLENDER_SOURCES
+set(PSYCLES_CYCLES_GRAPH_SOURCES
     src/adapter/cycles_shader_frontend.cpp
-    src/adapter/cycles_shader_graph.cpp
+    src/adapter/cycles_shader_graph.cpp)
+
+set(PSYCLES_FRONTEND_BLENDER_SOURCES
+    ${PSYCLES_CYCLES_GRAPH_SOURCES}
     src/adapter/blender_graph_lower_closures.cpp
     src/adapter/blender_graph_lower_inputs.cpp
     src/adapter/blender_graph_lower_osl.cpp

@@ -187,20 +187,22 @@ add_test(NAME psycles.luisa_cycles_svm_static_pruning
 
 include("${CMAKE_CURRENT_LIST_DIR}/PsyclesShadingTerminatorTests.cmake")
 
-psycles_add_luisa_backend_test(
-    TARGET psycles_luisa_cycles_zero_bsdf_tests
-    SOURCE tests/test_luisa_cycles_zero_bsdf.cpp
-    TEST_STEM luisa_cycles_zero_bsdf
-    LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_zero_bsdf_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
-target_compile_definitions(psycles_luisa_cycles_zero_bsdf_tests PRIVATE
-    PSYCLES_ZERO_BSDF_SCENE="${PROJECT_SOURCE_DIR}/tests/data/cycles_zero_bsdf_scene.json"
-    PSYCLES_ZERO_BSDF_GEOMETRY="${PROJECT_SOURCE_DIR}/tests/data/cycles_zero_bsdf_geometry.txt"
-    PSYCLES_ZERO_BSDF_TRACE="${PROJECT_SOURCE_DIR}/tests/data/cycles_zero_bsdf_trace.txt")
-if(TEST psycles.luisa_cycles_zero_bsdf_vk)
-    set_tests_properties(psycles.luisa_cycles_zero_bsdf_vk PROPERTIES ENVIRONMENT
-        "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+if(TARGET psycles_frontend_blender)
+    psycles_add_luisa_backend_test(
+        TARGET psycles_luisa_cycles_zero_bsdf_tests
+        SOURCE tests/test_luisa_cycles_zero_bsdf.cpp
+        TEST_STEM luisa_cycles_zero_bsdf
+        LIBRARIES Psycles::luisa_runtime)
+    target_include_directories(psycles_luisa_cycles_zero_bsdf_tests
+        PRIVATE ${PROJECT_SOURCE_DIR}/src/luisa)
+    target_compile_definitions(psycles_luisa_cycles_zero_bsdf_tests PRIVATE
+        PSYCLES_ZERO_BSDF_SCENE="${PROJECT_SOURCE_DIR}/tests/data/cycles_zero_bsdf_scene.json"
+        PSYCLES_ZERO_BSDF_GEOMETRY="${PROJECT_SOURCE_DIR}/tests/data/cycles_zero_bsdf_geometry.txt"
+        PSYCLES_ZERO_BSDF_TRACE="${PROJECT_SOURCE_DIR}/tests/data/cycles_zero_bsdf_trace.txt")
+    if(TEST psycles.luisa_cycles_zero_bsdf_vk)
+        set_tests_properties(psycles.luisa_cycles_zero_bsdf_vk PROPERTIES ENVIRONMENT
+            "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+    endif()
 endif()
 
 if(PSYCLES_ENABLE_OPENIMAGEIO)
@@ -303,16 +305,18 @@ psycles_add_luisa_backend_test(
     LIBRARIES Psycles::luisa_runtime)
 target_compile_definitions(psycles_luisa_cycles_volume_boundary_tests PRIVATE
     PSYCLES_VOLUME_BOUNDARY_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_volume_boundary.txt")
-psycles_add_luisa_backend_test(
-    TARGET psycles_luisa_cycles_path_lifetime_tests
-    SOURCE tests/test_luisa_cycles_path_lifetime.cpp
-    TEST_STEM luisa_cycles_path_lifetime
-    LIBRARIES Psycles::luisa_runtime)
-target_compile_definitions(psycles_luisa_cycles_path_lifetime_tests PRIVATE
-    PSYCLES_PATH_LIFETIME_FIXTURES="${PROJECT_SOURCE_DIR}/tests/data/cycles_path_lifetime")
-if(TEST psycles.luisa_cycles_path_lifetime_vk)
-    set_tests_properties(psycles.luisa_cycles_path_lifetime_vk PROPERTIES ENVIRONMENT
-        "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+if(TARGET psycles_frontend_blender)
+    psycles_add_luisa_backend_test(
+        TARGET psycles_luisa_cycles_path_lifetime_tests
+        SOURCE tests/test_luisa_cycles_path_lifetime.cpp
+        TEST_STEM luisa_cycles_path_lifetime
+        LIBRARIES Psycles::luisa_runtime)
+    target_compile_definitions(psycles_luisa_cycles_path_lifetime_tests PRIVATE
+        PSYCLES_PATH_LIFETIME_FIXTURES="${PROJECT_SOURCE_DIR}/tests/data/cycles_path_lifetime")
+    if(TEST psycles.luisa_cycles_path_lifetime_vk)
+        set_tests_properties(psycles.luisa_cycles_path_lifetime_vk PROPERTIES ENVIRONMENT
+            "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+    endif()
 endif()
 psycles_add_luisa_backend_test(
     TARGET psycles_luisa_cycles_holdout_state_tests
@@ -327,16 +331,18 @@ if(TEST psycles.luisa_cycles_holdout_state_vk)
     set_tests_properties(psycles.luisa_cycles_holdout_state_vk PROPERTIES ENVIRONMENT
         "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
 endif()
-psycles_add_luisa_backend_test(
-    TARGET psycles_luisa_cycles_holdout_render_tests
-    SOURCE tests/test_luisa_cycles_holdout_render.cpp
-    TEST_STEM luisa_cycles_holdout_render
-    LIBRARIES Psycles::luisa_runtime)
-target_compile_definitions(psycles_luisa_cycles_holdout_render_tests PRIVATE
-    PSYCLES_HOLDOUT_FIXTURES="${PROJECT_SOURCE_DIR}/tests/data/cycles_holdout")
-if(TEST psycles.luisa_cycles_holdout_render_vk)
-    set_tests_properties(psycles.luisa_cycles_holdout_render_vk PROPERTIES ENVIRONMENT
-        "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+if(TARGET psycles_frontend_blender)
+    psycles_add_luisa_backend_test(
+        TARGET psycles_luisa_cycles_holdout_render_tests
+        SOURCE tests/test_luisa_cycles_holdout_render.cpp
+        TEST_STEM luisa_cycles_holdout_render
+        LIBRARIES Psycles::luisa_runtime)
+    target_compile_definitions(psycles_luisa_cycles_holdout_render_tests PRIVATE
+        PSYCLES_HOLDOUT_FIXTURES="${PROJECT_SOURCE_DIR}/tests/data/cycles_holdout")
+    if(TEST psycles.luisa_cycles_holdout_render_vk)
+        set_tests_properties(psycles.luisa_cycles_holdout_render_vk PROPERTIES ENVIRONMENT
+            "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+    endif()
 endif()
 psycles_add_luisa_backend_test(
     TARGET psycles_luisa_cycles_ray_portal_state_tests
@@ -351,26 +357,28 @@ if(TEST psycles.luisa_cycles_ray_portal_state_vk)
     set_tests_properties(psycles.luisa_cycles_ray_portal_state_vk PROPERTIES ENVIRONMENT
         "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
 endif()
-psycles_add_luisa_backend_test(
-    TARGET psycles_luisa_cycles_ray_portal_render_tests
-    SOURCE tests/test_luisa_cycles_ray_portal_render.cpp
-    TEST_STEM luisa_cycles_ray_portal_render
-    LIBRARIES Psycles::luisa_runtime)
-target_compile_definitions(psycles_luisa_cycles_ray_portal_render_tests PRIVATE
-    PSYCLES_RAY_PORTAL_RENDER_FIXTURES="${PROJECT_SOURCE_DIR}/tests/data/cycles_ray_portal_render")
-if(TEST psycles.luisa_cycles_ray_portal_render_vk)
-    set_tests_properties(psycles.luisa_cycles_ray_portal_render_vk PROPERTIES ENVIRONMENT
-        "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+if(TARGET psycles_frontend_blender)
+    psycles_add_luisa_backend_test(
+        TARGET psycles_luisa_cycles_ray_portal_render_tests
+        SOURCE tests/test_luisa_cycles_ray_portal_render.cpp
+        TEST_STEM luisa_cycles_ray_portal_render
+        LIBRARIES Psycles::luisa_runtime)
+    target_compile_definitions(psycles_luisa_cycles_ray_portal_render_tests PRIVATE
+        PSYCLES_RAY_PORTAL_RENDER_FIXTURES="${PROJECT_SOURCE_DIR}/tests/data/cycles_ray_portal_render")
+    if(TEST psycles.luisa_cycles_ray_portal_render_vk)
+        set_tests_properties(psycles.luisa_cycles_ray_portal_render_vk PROPERTIES ENVIRONMENT
+            "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+    endif()
+    psycles_add_luisa_backend_test(
+        TARGET psycles_luisa_cycles_volume_emission_film_tests
+        SOURCE tests/test_luisa_cycles_volume_emission_film.cpp
+        TEST_STEM luisa_cycles_volume_emission_film
+        LIBRARIES Psycles::luisa_runtime)
+    target_compile_definitions(psycles_luisa_cycles_volume_emission_film_tests PRIVATE
+        PSYCLES_VOLUME_FILM_SCENE="${PROJECT_SOURCE_DIR}/tests/data/cycles_volume_emission_transport_scene.json"
+        PSYCLES_VOLUME_FILM_GEOMETRY="${PROJECT_SOURCE_DIR}/tests/data/cycles_volume_emission_geometry.txt"
+        PSYCLES_VOLUME_FILM_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_volume_emission_film.txt")
 endif()
-psycles_add_luisa_backend_test(
-    TARGET psycles_luisa_cycles_volume_emission_film_tests
-    SOURCE tests/test_luisa_cycles_volume_emission_film.cpp
-    TEST_STEM luisa_cycles_volume_emission_film
-    LIBRARIES Psycles::luisa_runtime)
-target_compile_definitions(psycles_luisa_cycles_volume_emission_film_tests PRIVATE
-    PSYCLES_VOLUME_FILM_SCENE="${PROJECT_SOURCE_DIR}/tests/data/cycles_volume_emission_transport_scene.json"
-    PSYCLES_VOLUME_FILM_GEOMETRY="${PROJECT_SOURCE_DIR}/tests/data/cycles_volume_emission_geometry.txt"
-    PSYCLES_VOLUME_FILM_ORACLE="${PROJECT_SOURCE_DIR}/tests/data/cycles_volume_emission_film.txt")
 foreach(_volume_test IN ITEMS boundary emission_film)
     if(TEST psycles.luisa_cycles_volume_${_volume_test}_vk)
         set_tests_properties(psycles.luisa_cycles_volume_${_volume_test}_vk PROPERTIES ENVIRONMENT
@@ -511,19 +519,21 @@ if(TEST psycles.luisa_cycles_svm_scene_admission_vk)
         "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
 endif()
 
-psycles_add_luisa_backend_test(
-    TARGET psycles_luisa_cycles_svm_scene_compilation_tests
-    SOURCE tests/test_luisa_cycles_svm_scene_compilation.cpp
-    TEST_STEM luisa_cycles_svm_scene_compilation
-    LIBRARIES Psycles::luisa_runtime)
-target_include_directories(psycles_luisa_cycles_svm_scene_compilation_tests
-    PRIVATE "${PROJECT_SOURCE_DIR}/src/luisa")
-target_compile_definitions(psycles_luisa_cycles_svm_scene_compilation_tests PRIVATE
-    PSYCLES_CAMERA_SCENE="${PROJECT_SOURCE_DIR}/tests/data/cycles_camera_data_scene.json"
-    PSYCLES_CAMERA_WORDS="${PROJECT_SOURCE_DIR}/tests/data/cycles_camera_data_words.txt")
-if(TEST psycles.luisa_cycles_svm_scene_compilation_vk)
-    set_tests_properties(psycles.luisa_cycles_svm_scene_compilation_vk PROPERTIES ENVIRONMENT
-        "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+if(TARGET psycles_frontend_blender)
+    psycles_add_luisa_backend_test(
+        TARGET psycles_luisa_cycles_svm_scene_compilation_tests
+        SOURCE tests/test_luisa_cycles_svm_scene_compilation.cpp
+        TEST_STEM luisa_cycles_svm_scene_compilation
+        LIBRARIES Psycles::luisa_runtime)
+    target_include_directories(psycles_luisa_cycles_svm_scene_compilation_tests
+        PRIVATE "${PROJECT_SOURCE_DIR}/src/luisa")
+    target_compile_definitions(psycles_luisa_cycles_svm_scene_compilation_tests PRIVATE
+        PSYCLES_CAMERA_SCENE="${PROJECT_SOURCE_DIR}/tests/data/cycles_camera_data_scene.json"
+        PSYCLES_CAMERA_WORDS="${PROJECT_SOURCE_DIR}/tests/data/cycles_camera_data_words.txt")
+    if(TEST psycles.luisa_cycles_svm_scene_compilation_vk)
+        set_tests_properties(psycles.luisa_cycles_svm_scene_compilation_vk PROPERTIES ENVIRONMENT
+            "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+    endif()
 endif()
 
 psycles_add_luisa_backend_test(

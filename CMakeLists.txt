@@ -121,28 +121,7 @@ elseif(TARGET Ptex::Ptex_static)
     set(_psycles_ptex_target Ptex::Ptex_static)
 endif()
 
-add_library(psycles_frontend_blender
-    ${PSYCLES_FRONTEND_BLENDER_SOURCES})
-add_library(Psycles::frontend_blender ALIAS psycles_frontend_blender)
-if(WIN32)
-    set_target_properties(
-        psycles_frontend_blender
-        PROPERTIES
-            WINDOWS_EXPORT_ALL_SYMBOLS ON
-            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-endif()
-target_include_directories(psycles_frontend_blender
-    PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-        $<INSTALL_INTERFACE:include>)
-target_compile_features(psycles_frontend_blender PUBLIC cxx_std_20)
-target_link_libraries(psycles_frontend_blender PUBLIC Psycles::contract)
-if(MSVC)
-    target_compile_options(psycles_frontend_blender PRIVATE /W4 /permissive-)
-else()
-    target_compile_options(psycles_frontend_blender PRIVATE
-        -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
-endif()
+include(cmake/PsyclesBlenderFrontend.cmake)
 
 add_library(psycles_frontend_pbrt
     src/frontend_pbrt/pbrt_scene_loader.cpp
@@ -223,7 +202,6 @@ add_library(Psycles::frontend_sms ALIAS psycles_frontend_sms)
 target_compile_features(psycles_frontend_sms PUBLIC cxx_std_20)
 target_link_libraries(psycles_frontend_sms PUBLIC Psycles::contract)
 if(NOT PSYCLES_ENABLE_LUISA)
-    find_package(yyjson CONFIG QUIET)
     if(TARGET yyjson::yyjson)
         target_link_libraries(psycles_frontend_sms PRIVATE yyjson::yyjson)
         target_compile_definitions(psycles_frontend_sms PRIVATE PSYCLES_SMS_HAS_YYJSON=1)
@@ -267,7 +245,7 @@ add_library(Psycles::core ALIAS psycles_core)
 target_link_libraries(psycles_core
     INTERFACE
         Psycles::contract
-        Psycles::frontend_blender)
+        Psycles::cycles_graph)
 
 if(PSYCLES_ENABLE_USD)
     find_package(pxr QUIET)
@@ -548,9 +526,10 @@ if(PSYCLES_ENABLE_LUISA)
     endif()
 
     if(TARGET luisa::compute)
-        target_link_libraries(psycles_frontend_blender
-            PRIVATE luisa::compute)
-        # Reuse the JSON reader already provided to the Blender frontend.
+        if(TARGET psycles_frontend_blender)
+            target_link_libraries(psycles_frontend_blender PRIVATE luisa-compute-core)
+        endif()
+        # Both importers use the JSON reader exported by the Luisa core.
         target_link_libraries(psycles_frontend_sms PRIVATE luisa-compute-core)
         target_compile_definitions(psycles_frontend_sms PRIVATE PSYCLES_SMS_HAS_YYJSON=1)
         add_library(
@@ -646,8 +625,10 @@ if(PSYCLES_ENABLE_LUISA)
         add_library(Psycles::luisa_runtime ALIAS psycles_luisa_runtime)
         target_link_libraries(psycles_luisa_runtime
             INTERFACE
-                Psycles::engine
-                Psycles::frontend_blender)
+                Psycles::engine)
+        if(TARGET psycles_frontend_blender)
+            target_link_libraries(psycles_luisa_runtime INTERFACE Psycles::frontend_blender)
+        endif()
 
         add_library(psycles_capi SHARED
             src/capi/psycles_capi.cpp
@@ -1550,42 +1531,46 @@ if(PSYCLES_ENABLE_LUISA)
                     RUNTIME_OUTPUT_DIRECTORY
                         "${CMAKE_BINARY_DIR}/bin")
 
-            add_executable(
-                psycles_render_blender_scene
-                examples/render_blender_scene.cpp)
-            target_link_libraries(
-                psycles_render_blender_scene
-                PRIVATE
-                    Psycles::luisa_runtime)
-            target_compile_features(
-                psycles_render_blender_scene
-                PRIVATE cxx_std_20)
-            set_target_properties(
-                psycles_render_blender_scene
-                PROPERTIES
-                    RUNTIME_OUTPUT_DIRECTORY
-                        "${CMAKE_BINARY_DIR}/bin")
-            if(MSVC)
-                target_link_options(
+            if(TARGET psycles_frontend_blender)
+                add_executable(
+                    psycles_render_blender_scene
+                    examples/render_blender_scene.cpp)
+                target_link_libraries(
                     psycles_render_blender_scene
                     PRIVATE
-                        /STACK:8388608)
+                        Psycles::luisa_runtime)
+                target_compile_features(
+                    psycles_render_blender_scene
+                    PRIVATE cxx_std_20)
+                set_target_properties(
+                    psycles_render_blender_scene
+                    PROPERTIES
+                        RUNTIME_OUTPUT_DIRECTORY
+                            "${CMAKE_BINARY_DIR}/bin")
+                if(MSVC)
+                    target_link_options(
+                        psycles_render_blender_scene
+                        PRIVATE
+                            /STACK:8388608)
+                endif()
             endif()
             foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
                 if(TARGET luisa-compute-backend-${_backend})
                     add_dependencies(
                         psycles_luisa_render_demo
                         luisa-compute-backend-${_backend})
-                    add_dependencies(
-                        psycles_render_blender_scene
-                        luisa-compute-backend-${_backend})
+                    if(TARGET psycles_render_blender_scene)
+                        add_dependencies(
+                            psycles_render_blender_scene
+                            luisa-compute-backend-${_backend})
+                    endif()
                 endif()
             endforeach()
 
             add_executable(psycles_render_pbrt_scene examples/render_pbrt_scene.cpp)
             target_compile_definitions(psycles_render_pbrt_scene PRIVATE PSYCLES_PBRT_RENDER=1)
             target_link_libraries(psycles_render_pbrt_scene PRIVATE
-                Psycles::luisa_runtime Psycles::frontend_pbrt)
+                Psycles::engine Psycles::frontend_pbrt)
             set_target_properties(psycles_render_pbrt_scene PROPERTIES
                 RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
             if(TARGET OpenImageIO::OpenImageIO)
@@ -1610,7 +1595,7 @@ if(PSYCLES_ENABLE_LUISA)
 
             add_executable(psycles_render_sms_scene examples/render_sms_scene.cpp)
             target_link_libraries(psycles_render_sms_scene PRIVATE
-                Psycles::luisa_runtime Psycles::frontend_sms)
+                Psycles::engine Psycles::frontend_sms)
             set_target_properties(psycles_render_sms_scene PROPERTIES
                 RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
             if(TARGET OpenImageIO::OpenImageIO)
