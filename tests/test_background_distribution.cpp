@@ -27,7 +27,7 @@ void require_near(float actual,
 
 int main() {
     using psycles::Vec3f;
-    using psycles::lights::build_background_distribution;
+    using psycles::render::lights::build_background_distribution;
 
     // Two equal-latitude rows make the sin(theta) factor identical. The
     // values are chosen so every conditional and marginal term has a simple

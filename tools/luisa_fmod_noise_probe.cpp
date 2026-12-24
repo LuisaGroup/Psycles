@@ -14,7 +14,7 @@
 int main(int argc, char **argv) {
   using namespace luisa;
   using namespace luisa::compute;
-  namespace noise = psycles::render::cycles_noise;
+  namespace noise = psycles::render::shaders::noise;
   if (argc != 3 && argc != 4) { return 2; }
   const bool fast = std::string_view{argv[2]} == "fast";
   const bool early_ocml = argc == 4 && std::string_view{argv[3]} == "ocml";

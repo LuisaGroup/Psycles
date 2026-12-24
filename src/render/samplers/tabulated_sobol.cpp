@@ -83,14 +83,14 @@ public:
 
   [[nodiscard]] UInt pixel_hash(Expr<std::uint32_t> x, Expr<std::uint32_t> y,
                                 Expr<std::uint32_t> seed) const noexcept override {
-    return cycles_sampler::pixel_hash(x, y, seed);
+    return samplers::pixel_hash(x, y, seed);
   }
 
   [[nodiscard]] Float sample_1d(Expr<std::uint32_t> sample,
                                 Expr<std::uint32_t> rng_hash,
                                 Expr<std::uint32_t> dimension)
       const noexcept override {
-    return cycles_sampler::sample_1d(Expr<Buffer<luisa::float4>>{_table},
+    return samplers::sample_1d(Expr<Buffer<luisa::float4>>{_table},
                                      active_sequence_size(), sample, rng_hash,
                                      dimension);
   }
@@ -99,7 +99,7 @@ public:
                                  Expr<std::uint32_t> rng_hash,
                                  Expr<std::uint32_t> dimension)
       const noexcept override {
-    return cycles_sampler::sample_2d(Expr<Buffer<luisa::float4>>{_table},
+    return samplers::sample_2d(Expr<Buffer<luisa::float4>>{_table},
                                      active_sequence_size(), sample, rng_hash,
                                      dimension);
   }
@@ -108,7 +108,7 @@ public:
                                  Expr<std::uint32_t> rng_hash,
                                  Expr<std::uint32_t> dimension)
       const noexcept override {
-    return cycles_sampler::sample_3d(Expr<Buffer<luisa::float4>>{_table},
+    return samplers::sample_3d(Expr<Buffer<luisa::float4>>{_table},
                                      active_sequence_size(), sample, rng_hash,
                                      dimension);
   }
@@ -117,7 +117,7 @@ public:
                                  Expr<std::uint32_t> rng_hash,
                                  Expr<std::uint32_t> dimension)
       const noexcept override {
-    return cycles_sampler::sample_4d(Expr<Buffer<luisa::float4>>{_table},
+    return samplers::sample_4d(Expr<Buffer<luisa::float4>>{_table},
                                      active_sequence_size(), sample, rng_hash,
                                      dimension);
   }
@@ -127,7 +127,7 @@ public:
       Expr<std::uint32_t> rng_offset, Expr<std::uint32_t> branch,
       Expr<std::uint32_t> branch_count,
       std::uint32_t dimension) const noexcept override {
-    return cycles_sampler::sample_branched_2d(
+    return samplers::sample_branched_2d(
         Expr<Buffer<luisa::float4>>{_table}, active_sequence_size(), sample,
         rng_hash, rng_offset, branch, branch_count, dimension);
   }

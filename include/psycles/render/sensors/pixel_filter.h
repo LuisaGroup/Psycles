@@ -5,7 +5,7 @@
 
 #include <psycles/scene/render.h>
 
-namespace psycles::sensors {
+namespace psycles::render::sensors {
 
 // Cycles stores reconstruction-filter inverse CDFs in an interpolated lookup
 // table. The even size and symmetric construction have observable endpoint
@@ -31,4 +31,4 @@ make_pixel_filter_table(scene::PixelFilter filter, float width);
 make_pixel_filter_table(scene::PixelFilter filter, float width,
                         float sigma);
 
-} // namespace psycles::sensors
+} // namespace psycles::render::sensors

@@ -59,7 +59,7 @@ void node_tex_voronoi(Cursor &cursor, Stack &stack,
           : def(0.0f);
   const auto randomness = stack_load_input_float(stack, randomness_bits);
 
-  const cycles_voronoi::RuntimeFilterOptions filter{
+  const shaders::voronoi::RuntimeFilterOptions filter{
       .dimension_mask = options.dimension_mask,
       .feature_mask = options.feature_mask,
       .metric_mask = options.metric_mask,
@@ -68,7 +68,7 @@ void node_tex_voronoi(Cursor &cursor, Stack &stack,
       .may_need_color = options.may_need_color,
       .may_need_position = options.may_need_position,
       .may_need_radius = options.may_need_radius};
-  const auto output = cycles_voronoi::evaluate_runtime_filtered(
+  const auto output = shaders::voronoi::evaluate_runtime_filtered(
       voronoi_extra_enabled, filter, dimensions, feature, metric, normalize,
       vector, w, scale, detail, roughness, lacunarity, smoothness, exponent,
       randomness);

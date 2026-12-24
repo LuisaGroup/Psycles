@@ -216,7 +216,7 @@ std::set<scene::ImageId> collect_shader_routine_image_ids(
 
 std::set<scene::ImageId> world_surface_image_ids(const LuisaSceneData &scene) {
   if (!scene.world_surface || !scene.cycles_svm ||
-      scene.world_surface->cycles_shader_index == cycles_shader_identity::invalid_index) {
+      scene.world_surface->cycles_shader_index == shaders::identity::invalid_index) {
     return {};
   }
   const std::array<std::uint32_t, 1u> shaders{scene.world_surface->cycles_shader_index};

@@ -16,10 +16,10 @@
 namespace {
 
 using namespace luisa::compute;
-namespace cycles_sampler =
-    psycles::render::cycles_sampler;
+namespace sampler_math =
+    psycles::render::samplers;
 namespace tabulated_sobol =
-    psycles::samplers::sobol;
+    psycles::render::samplers::sobol;
 
 constexpr auto probe_count = std::size_t{7u};
 constexpr auto metadata_count = std::size_t{11u};
@@ -71,35 +71,35 @@ int main(int argc, char **argv) {
                               UInt first_path_step,
                               UInt next_path_step) noexcept {
             const auto rng_hash =
-                cycles_sampler::pixel_hash(pixel_x, pixel_y, seed);
+                sampler_math::pixel_hash(pixel_x, pixel_y, seed);
             const auto camera_dimension =
-                UInt{psycles::sensors::filter_dimension};
+                UInt{psycles::render::sensors::filter_dimension};
             const auto path_dimension = [](UInt step, std::uint32_t dimension) {
-                return cycles_sampler::path_state_dimension(
-                    psycles::transport::first_bounce_offset +
-                        step * psycles::transport::bounce_dimension_count,
+                return sampler_math::path_state_dimension(
+                    psycles::render::integrators::transport::first_bounce_offset +
+                        step * psycles::render::integrators::transport::bounce_dimension_count,
                     dimension);
             };
             const auto first_terminate_dimension =
                 path_dimension(
                     first_path_step,
-                    psycles::transport::terminate_dimension);
+                    psycles::render::integrators::transport::terminate_dimension);
             const auto first_light_dimension =
                 path_dimension(
                     first_path_step,
-                    psycles::transport::light_dimension);
+                    psycles::render::integrators::transport::light_dimension);
             const auto first_bsdf_dimension =
                 path_dimension(
                     first_path_step,
-                    psycles::transport::surface_bsdf_dimension);
+                    psycles::render::integrators::transport::surface_bsdf_dimension);
             const auto next_light_dimension =
                 path_dimension(
                     next_path_step,
-                    psycles::transport::light_dimension);
+                    psycles::render::integrators::transport::light_dimension);
 
             output_bits.write(
                 0u,
-                as<luisa::uint4>(cycles_sampler::sample_4d(
+                as<luisa::uint4>(sampler_math::sample_4d(
                     samples,
                     sequence_size,
                     camera_sample,
@@ -107,7 +107,7 @@ int main(int argc, char **argv) {
                     camera_dimension)));
             output_bits.write(
                 1u,
-                as<luisa::uint4>(cycles_sampler::sample_4d(
+                as<luisa::uint4>(sampler_math::sample_4d(
                     samples,
                     sequence_size,
                     path_sample,
@@ -115,7 +115,7 @@ int main(int argc, char **argv) {
                     first_light_dimension)));
             output_bits.write(
                 2u,
-                as<luisa::uint4>(cycles_sampler::sample_4d(
+                as<luisa::uint4>(sampler_math::sample_4d(
                     samples,
                     sequence_size,
                     path_sample,
@@ -123,32 +123,32 @@ int main(int argc, char **argv) {
                     first_bsdf_dimension)));
             output_bits.write(
                 3u,
-                as<luisa::uint4>(cycles_sampler::sample_4d(
+                as<luisa::uint4>(sampler_math::sample_4d(
                     samples,
                     sequence_size,
                     path_sample,
                     rng_hash,
                     next_light_dimension)));
             const auto expansion_dimension =
-                cycles_sampler::path_state_dimension(
+                sampler_math::path_state_dimension(
                     16u,
-                    psycles::transport::volume_expansion_order_dimension);
-            const auto expansion = psycles::transport::volume_expansion_order(
+                    psycles::render::integrators::transport::volume_expansion_order_dimension);
+            const auto expansion = psycles::render::integrators::transport::volume_expansion_order(
                 path_sample, UInt{16u},
                 [&](const auto &sample, auto hash, const auto &offset, auto dimension) {
-                    return cycles_sampler::sample_1d(
+                    return sampler_math::sample_1d(
                         samples, sequence_size, sample, hash,
-                        cycles_sampler::path_state_dimension(offset, dimension));
+                        sampler_math::path_state_dimension(offset, dimension));
                 });
             const auto zero_hash_expansion =
-                cycles_sampler::sample_1d(
+                sampler_math::sample_1d(
                     samples,
                     sequence_size,
                     path_sample,
                     0u,
                     expansion_dimension);
             const auto pixel_hash_expansion =
-                cycles_sampler::sample_1d(
+                sampler_math::sample_1d(
                     samples,
                     sequence_size,
                     path_sample,
@@ -165,7 +165,7 @@ int main(int argc, char **argv) {
             output_bits.write(
                 5u,
                 as<luisa::uint4>(make_float4(
-                    cycles_sampler::sample_branched_2d(
+                    sampler_math::sample_branched_2d(
                         samples,
                         sequence_size,
                         path_sample,
@@ -173,13 +173,13 @@ int main(int argc, char **argv) {
                         16u,
                         0u,
                         4u,
-                        psycles::transport::surface_ao_dimension),
+                        psycles::render::integrators::transport::surface_ao_dimension),
                     0.0f,
                     0.0f)));
             output_bits.write(
                 6u,
                 as<luisa::uint4>(make_float4(
-                    cycles_sampler::sample_branched_2d(
+                    sampler_math::sample_branched_2d(
                         samples,
                         sequence_size,
                         path_sample,
@@ -187,7 +187,7 @@ int main(int argc, char **argv) {
                         16u,
                         3u,
                         4u,
-                        psycles::transport::surface_ao_dimension),
+                        psycles::render::integrators::transport::surface_ao_dimension),
                     0.0f,
                     0.0f)));
 
@@ -203,28 +203,28 @@ int main(int argc, char **argv) {
                 next_light_dimension - first_light_dimension);
             output_metadata.write(
                 7u,
-                cycles_sampler::shuffled_sample_index(
+                sampler_math::shuffled_sample_index(
                     camera_sample,
                     camera_dimension,
                     rng_hash,
                     sequence_size));
             output_metadata.write(
                 8u,
-                cycles_sampler::shuffled_sample_index(
+                sampler_math::shuffled_sample_index(
                     path_sample,
                     first_light_dimension,
                     rng_hash,
                     sequence_size));
             output_metadata.write(
                 9u,
-                cycles_sampler::shuffled_sample_index(
+                sampler_math::shuffled_sample_index(
                     path_sample,
                     first_bsdf_dimension,
                     rng_hash,
                     sequence_size));
             output_metadata.write(
                 10u,
-                cycles_sampler::shuffled_sample_index(
+                sampler_math::shuffled_sample_index(
                     path_sample,
                     next_light_dimension,
                     rng_hash,

@@ -92,7 +92,7 @@ class PathBounceSetupStageImpl final
         if (_ambient_occlusion_bounce_approximation) {
             const auto &parameters = invocation.parameters;
             const auto ambient_occlusion_bounce =
-                cycles_path_state::ambient_occlusion_bounce(
+                integrators::transport::state::ambient_occlusion_bounce(
                     sample.path_depth,
                     sample.transmission_depth,
                     sample.glossy_depth,

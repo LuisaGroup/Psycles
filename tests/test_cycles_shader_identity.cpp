@@ -15,7 +15,7 @@
 namespace {
 
 namespace identity =
-    psycles::render::detail::cycles_shader_identity;
+    psycles::render::shaders::identity;
 using psycles::scene::RayVisibility;
 using psycles::scene::all_ray_visibility;
 using psycles::scene::visibility_bit;

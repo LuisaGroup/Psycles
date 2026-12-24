@@ -169,7 +169,7 @@ void finalize_bucket_metadata(const LuisaSceneData &scene,
     may_transparent =
         may_transparent ||
         (meta.surface_closure_usage.surface_closure_mask &
-         abi::ClosureUsage::bit(cycles_closure::type_transparent)) != 0ull ||
+         abi::ClosureUsage::bit(shaders::closure::type_transparent)) != 0ull ||
         (flags & static_cast<std::uint32_t>(abi::SD_HAS_TRANSPARENT_SHADOW)) !=
             0u;
     if (has_ir &&
@@ -378,20 +378,20 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
         entry.node_types_used[abi::NODE_CLOSURE_EMISSION];
     const bool has_hold = entry.node_types_used[abi::NODE_CLOSURE_HOLDOUT];
     constexpr std::uint64_t heavy_closure_mask =
-        abi::ClosureUsage::bit(cycles_closure::type_microfacet_ggx_glass) |
-        abi::ClosureUsage::bit(cycles_closure::type_microfacet_beckmann_glass) |
+        abi::ClosureUsage::bit(shaders::closure::type_microfacet_ggx_glass) |
+        abi::ClosureUsage::bit(shaders::closure::type_microfacet_beckmann_glass) |
         abi::ClosureUsage::bit(
-            cycles_closure::type_microfacet_multi_ggx_glass) |
+            shaders::closure::type_microfacet_multi_ggx_glass) |
         abi::ClosureUsage::bit(
-            cycles_closure::type_microfacet_ggx_refraction) |
+            shaders::closure::type_microfacet_ggx_refraction) |
         abi::ClosureUsage::bit(
-            cycles_closure::type_microfacet_beckmann_refraction) |
-        abi::ClosureUsage::bit(cycles_closure::type_thin_glass_transmission) |
-        abi::ClosureUsage::bit(cycles_closure::type_hair_reflection) |
-        abi::ClosureUsage::bit(cycles_closure::type_hair_transmission) |
-        abi::ClosureUsage::bit(cycles_closure::type_hair_chiang) |
-        abi::ClosureUsage::bit(cycles_closure::type_hair_huang) |
-        abi::ClosureUsage::bit(cycles_closure::type_sheen);
+            shaders::closure::type_microfacet_beckmann_refraction) |
+        abi::ClosureUsage::bit(shaders::closure::type_thin_glass_transmission) |
+        abi::ClosureUsage::bit(shaders::closure::type_hair_reflection) |
+        abi::ClosureUsage::bit(shaders::closure::type_hair_transmission) |
+        abi::ClosureUsage::bit(shaders::closure::type_hair_chiang) |
+        abi::ClosureUsage::bit(shaders::closure::type_hair_huang) |
+        abi::ClosureUsage::bit(shaders::closure::type_sheen);
     const bool has_concrete_closure_mask =
         meta.surface_closure_usage.surface_closure_mask != ~0ull;
     const bool heavy_model =

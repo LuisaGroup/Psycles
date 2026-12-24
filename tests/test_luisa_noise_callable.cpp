@@ -98,8 +98,8 @@ make_repeated_3d_kernel(bool shared) {
             output.write(
                 index,
                 shared
-                    ? cycles_noise::signed_noise(p)
-                    : cycles_noise::signed_noise_inline(p));
+                    ? psycles::render::shaders::noise::signed_noise(p)
+                    : psycles::render::shaders::noise::signed_noise_inline(p));
         }
     };
 }
@@ -108,10 +108,10 @@ make_repeated_3d_kernel(bool shared) {
 make_lone_monk_noise_family_kernel() {
     return [](BufferFloat4 output) noexcept {
         const auto vector = make_float3(0.37f, -1.25f, 2.5f);
-        constexpr auto type = cycles_noise::Type::fbm;
+        constexpr auto type = psycles::render::shaders::noise::Type::fbm;
         output.write(
             0u,
-            cycles_noise::evaluate_texture_shared(
+            psycles::render::shaders::noise::evaluate_texture_shared(
                 3u,
                 type,
                 true,
@@ -126,7 +126,7 @@ make_lone_monk_noise_family_kernel() {
                 0.3f));
         output.write(
             1u,
-            cycles_noise::evaluate_texture_shared(
+            psycles::render::shaders::noise::evaluate_texture_shared(
                 3u,
                 type,
                 true,
@@ -141,7 +141,7 @@ make_lone_monk_noise_family_kernel() {
                 0.3f));
         output.write(
             2u,
-            cycles_noise::evaluate_texture_shared(
+            psycles::render::shaders::noise::evaluate_texture_shared(
                 2u,
                 type,
                 false,
@@ -162,10 +162,10 @@ make_runtime_normalize_shape_kernel() {
     return [](BufferFloat4 output) noexcept {
         const Bool normalize = dispatch_x() != 0u;
         const auto vector = make_float3(0.37f, -1.25f, 2.5f);
-        constexpr auto type = cycles_noise::Type::fbm;
+        constexpr auto type = psycles::render::shaders::noise::Type::fbm;
         output.write(
             0u,
-            cycles_noise::evaluate_texture_shared(
+            psycles::render::shaders::noise::evaluate_texture_shared(
                 3u,
                 type,
                 normalize,
@@ -180,7 +180,7 @@ make_runtime_normalize_shape_kernel() {
                 0.3f));
         output.write(
             1u,
-            cycles_noise::evaluate_texture_shared(
+            psycles::render::shaders::noise::evaluate_texture_shared(
                 3u,
                 type,
                 normalize,
@@ -228,7 +228,7 @@ int main(int argc, char **argv) {
         const auto value = cast<float>(dispatch_x());
         output.write(
             0u,
-            cycles_noise::signed_noise(
+            psycles::render::shaders::noise::signed_noise(
                 make_float3(value, value + 1.0f, value - 2.0f)));
     };
     const auto used_only_shape = module_shape(used_only);
@@ -245,12 +245,12 @@ int main(int argc, char **argv) {
         output.write(
             0u,
             make_float4(
-                cycles_noise::signed_noise(value),
-                cycles_noise::signed_noise(
+                psycles::render::shaders::noise::signed_noise(value),
+                psycles::render::shaders::noise::signed_noise(
                     make_float2(value, value + 1.0f)),
-                cycles_noise::signed_noise(
+                psycles::render::shaders::noise::signed_noise(
                     make_float3(value, value + 1.0f, value - 2.0f)),
-                cycles_noise::signed_noise(
+                psycles::render::shaders::noise::signed_noise(
                     make_float4(
                         value,
                         value + 1.0f,
@@ -325,17 +325,17 @@ int main(int argc, char **argv) {
         output.write(
             base,
             make_float4(
-                cycles_noise::signed_noise_inline(p1),
-                cycles_noise::signed_noise_inline(p2),
-                cycles_noise::signed_noise_inline(p3),
-                cycles_noise::signed_noise_inline(p4)));
+                psycles::render::shaders::noise::signed_noise_inline(p1),
+                psycles::render::shaders::noise::signed_noise_inline(p2),
+                psycles::render::shaders::noise::signed_noise_inline(p3),
+                psycles::render::shaders::noise::signed_noise_inline(p4)));
         output.write(
             base + 1u,
             make_float4(
-                cycles_noise::signed_noise(p1),
-                cycles_noise::signed_noise(p2),
-                cycles_noise::signed_noise(p3),
-                cycles_noise::signed_noise(p4)));
+                psycles::render::shaders::noise::signed_noise(p1),
+                psycles::render::shaders::noise::signed_noise(p2),
+                psycles::render::shaders::noise::signed_noise(p3),
+                psycles::render::shaders::noise::signed_noise(p4)));
     };
 
     Context context{argv[0]};
@@ -370,10 +370,10 @@ int main(int argc, char **argv) {
         const auto index = dispatch_x();
         const Bool normalize = index != 0u;
         const auto vector = make_float3(0.37f, -1.25f, 2.5f);
-        constexpr auto type = cycles_noise::Type::fbm;
+        constexpr auto type = psycles::render::shaders::noise::Type::fbm;
         const auto arguments = [&](auto &&selected_normalize,
                                    bool color_needed) noexcept {
-            return cycles_noise::evaluate_texture_shared(
+            return psycles::render::shaders::noise::evaluate_texture_shared(
                 3u,
                 type,
                 std::forward<decltype(selected_normalize)>(

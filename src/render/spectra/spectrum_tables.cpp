@@ -20,7 +20,7 @@
 #include <unistd.h>
 #endif
 
-namespace psycles::render::cycles_spectrum {
+namespace psycles::render::spectra {
 namespace {
 
 struct Rgb {
@@ -31,14 +31,14 @@ struct Rgb {
 
 // Standard CIE 1931 2-deg color matching functions at 5 nm spacing from
 // 360 nm to 830 nm (95 entries: 360..375 nm tail, 380..780 nm matching
-// cycles_color_nodes::cie_color_match, and 785..830 nm NIR tail).
+// shaders::color::cie_color_match, and 785..830 nm NIR tail).
 constexpr std::array<Rgb, 95u> cie_1931_5nm{{
     // 360, 365, 370, 375 nm
     {0.0001299, 0.000003917, 0.0006061},
     {0.0002321, 0.000006965, 0.001086},
     {0.0004149, 0.00001239, 0.001946},
     {0.0007416, 0.00002202, 0.003486},
-    // 380..780 nm (81 entries matching cycles_color_nodes::cie_color_match)
+    // 380..780 nm (81 entries matching shaders::color::cie_color_match)
     {0.0014, 0.0000, 0.0065},
     {0.0022, 0.0001, 0.0105},
     {0.0042, 0.0001, 0.0201},
@@ -1104,4 +1104,4 @@ luisa::float3 xyz3_to_rgb_host(
                             d(tables.xyz3_to_b, raw));
 }
 
-} // namespace psycles::render::cycles_spectrum
+} // namespace psycles::render::spectra

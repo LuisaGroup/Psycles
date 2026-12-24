@@ -172,7 +172,7 @@ BsdfSample bsdf_hair_reflection_sample(const HairClosure &closure,
           .sampled_roughness = make_float2(roughness1, roughness2),
           .eta = 1.0f,
           .label =
-              cycles_closure::label_reflect | cycles_closure::label_glossy};
+              shaders::closure::label_reflect | shaders::closure::label_glossy};
 }
 
 BsdfSample bsdf_hair_transmission_sample(const HairClosure &closure,
@@ -222,7 +222,7 @@ BsdfSample bsdf_hair_transmission_sample(const HairClosure &closure,
           .sampled_roughness = make_float2(roughness1, roughness2),
           .eta = 1.0f,
           .label =
-              cycles_closure::label_transmit | cycles_closure::label_glossy};
+              shaders::closure::label_transmit | shaders::closure::label_glossy};
 }
 
 } // namespace psycles::render::cycles_svm::detail

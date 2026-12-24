@@ -313,30 +313,30 @@ SampledSpectrum PathKernelInvocation::constant_environment_spectral(
 }
 
 UInt PathSampleContext::traversal_ray_visibility() const noexcept {
-    return cycles_path_state::to_contract_traversal_visibility(
+    return integrators::transport::state::to_contract_traversal_visibility(
         cycles_path_visibility);
 }
 
 UInt PathSampleContext::shader_ray_visibility() const noexcept {
-    return cycles_path_state::to_contract_shader_visibility(
+    return integrators::transport::state::to_contract_shader_visibility(
         cycles_path_visibility);
 }
 
 Bool PathSampleContext::single_pass_recorded() const noexcept {
-    return (path_flags & cycles_path_state::flag_single_pass_done) != 0u;
+    return (path_flags & integrators::transport::state::flag_single_pass_done) != 0u;
 }
 
 Bool PathSampleContext::mis_competition_skipped() const noexcept {
-    return (path_flags & cycles_path_state::flag_mis_skip) != 0u;
+    return (path_flags & integrators::transport::state::flag_mis_skip) != 0u;
 }
 
 Bool PathSampleContext::terminate_after_transparent_requested() const noexcept {
     return (path_flags &
-            cycles_path_state::flag_terminate_after_transparent) != 0u;
+            integrators::transport::state::flag_terminate_after_transparent) != 0u;
 }
 
 Bool PathSampleContext::terminate_on_next_surface_requested() const noexcept {
-    return (path_flags & cycles_path_state::flag_terminate_on_next_surface) !=
+    return (path_flags & integrators::transport::state::flag_terminate_on_next_surface) !=
            0u;
 }
 
@@ -347,9 +347,9 @@ Float PathSampleContext::continuation_terminate_sample() const noexcept {
     const auto value = sampler->sample_1d(
         sample_index,
         rng_hash,
-        cycles_sampler::path_state_dimension(
+        samplers::path_state_dimension(
             cycles_rng_offset,
-            psycles::transport::terminate_dimension));
+            psycles::render::integrators::transport::terminate_dimension));
     value.set_name("path_continuation_terminate_sample");
     return value;
 }
@@ -360,8 +360,8 @@ Float3 PathSampleContext::surface_bsdf_sample() const noexcept {
                  "PathSampleContext requires a SamplerInstance.");
     return sampler->sample_3d(
         sample_index, rng_hash,
-        cycles_sampler::path_state_dimension(
-            cycles_rng_offset, psycles::transport::surface_bsdf_dimension));
+        samplers::path_state_dimension(
+            cycles_rng_offset, psycles::render::integrators::transport::surface_bsdf_dimension));
 }
 
 Float3 PathSampleContext::trace_uint32(UInt value) const noexcept {
@@ -470,10 +470,10 @@ void PathSampleContext::record_surface_closure_count(
 // radiance and traversal across null interfaces. Use the same terminal
 // state as a ray that consumed its last non-transparent bounce. Initial
 // dispatch and paths recycled inside a wave must start identically.
-[[nodiscard]] static cycles_path_state::State initial_camera_path_state(
+[[nodiscard]] static integrators::transport::state::State initial_camera_path_state(
     UInt maximum) noexcept {
-    auto state = cycles_path_state::initial_state();
-    state.flag |= select(0u, cycles_path_state::flag_terminate_after_transparent,
+    auto state = integrators::transport::state::initial_state();
+    state.flag |= select(0u, integrators::transport::state::flag_terminate_after_transparent,
                          maximum == 0u);
     return state;
 }
@@ -867,7 +867,7 @@ Bool PathSampleContext::spectral_secondary_terminated() const noexcept {
         return false;
     }
     return (path_flags &
-            cycles_path_state::flag_spectral_secondary_terminated) != 0u;
+            integrators::transport::state::flag_spectral_secondary_terminated) != 0u;
 }
 
 SampledWavelengths PathSampleContext::effective_wavelengths() const noexcept {

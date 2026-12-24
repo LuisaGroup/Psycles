@@ -177,7 +177,7 @@ void run_fixture(
                 static_cast<std::uint32_t>(
                     sample_indices.size())) {
                 const auto random =
-                    cycles_sampler::
+                    psycles::render::samplers::
                         sobol_burley_sample_3d(
                             sample_index_table.read(
                                 index),

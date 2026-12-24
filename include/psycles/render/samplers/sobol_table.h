@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace psycles::samplers::sobol {
+namespace psycles::render::samplers::sobol {
 
 // Cycles sampling constants, verified through Blender main@4fe17ef6.
 // Keeping these values in one host/device contract prevents control-flow
@@ -34,4 +34,4 @@ static_assert(sizeof(Sample4) == sizeof(float) * component_count);
 [[nodiscard]] std::vector<Sample4> generate_table(
     std::uint32_t sequence_size);
 
-}// namespace psycles::samplers::sobol
+}// namespace psycles::render::samplers::sobol

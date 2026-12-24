@@ -6,7 +6,7 @@
 #pragma once
 #include <psycles/render/surfaces/scattering.h>
 
-namespace psycles::surfaces {
+namespace psycles::render::surfaces {
 
 // Keep geometric directions three-dimensional. Color storage is selected at
 // kernel construction so a spectral packet can share one walk, one phase
@@ -297,4 +297,4 @@ public:
         return result;
     }
 };
-} // namespace psycles::surfaces
+} // namespace psycles::render::surfaces

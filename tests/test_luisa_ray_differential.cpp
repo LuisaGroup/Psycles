@@ -24,9 +24,9 @@ namespace {
 
 int main(int argc, char **argv) {
     using namespace luisa::compute;
-    using psycles::render::cycles_ray_differential::
+    using psycles::render::integrators::transport::differentials::
         after_surface_bounce;
-    using psycles::render::cycles_ray_differential::
+    using psycles::render::integrators::transport::differentials::
         for_surface_shadow;
 
     const auto backend =
@@ -44,7 +44,7 @@ int main(int argc, char **argv) {
             0.125f, 0.25f, 0.5f, 0.36f, false);
         const auto transparent = after_surface_bounce(
             0.125f, 0.25f, 0.5f, 1.0f, true);
-        using psycles::render::cycles_ray_differential::
+        using psycles::render::integrators::transport::differentials::
             perspective_footprint_scale;
         const auto pixel = [](Float plane) {
             return .025f * plane * perspective_footprint_scale(plane, 3.f);

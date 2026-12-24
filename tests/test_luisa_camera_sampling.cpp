@@ -54,11 +54,11 @@ constexpr std::array filter_samples{0.0f, 0.125f, 0.5f, 0.75f, 0.999f, 1.0f};
 int main(int argc, char **argv) {
     const auto backend = std::string_view{argc > 1 ? argv[1] : "fallback"};
     constexpr auto landscape_horizontal_fit =
-        psycles::sensors::orthographic_viewplane_span(2.2f, 2.0f, true);
+        psycles::render::sensors::orthographic_viewplane_span(2.2f, 2.0f, true);
     constexpr auto landscape_vertical_fit =
-        psycles::sensors::orthographic_viewplane_span(2.2f, 2.0f, false);
+        psycles::render::sensors::orthographic_viewplane_span(2.2f, 2.0f, false);
     constexpr auto portrait_horizontal_fit =
-        psycles::sensors::orthographic_viewplane_span(2.2f, 0.5f, true);
+        psycles::render::sensors::orthographic_viewplane_span(2.2f, 0.5f, true);
     if (!approximately_equal(landscape_horizontal_fit.horizontal, 2.2f) ||
         !approximately_equal(landscape_horizontal_fit.vertical, 1.1f) ||
         !approximately_equal(landscape_vertical_fit.horizontal, 4.4f) ||
@@ -81,7 +81,7 @@ int main(int argc, char **argv) {
         device.create_buffer<luisa::float2>(raster_samples.size());
     auto raster_result_buffer =
         device.create_buffer<luisa::float4>(raster_samples.size());
-    const auto filter_table = psycles::sensors::make_pixel_filter_table(
+    const auto filter_table = psycles::render::sensors::make_pixel_filter_table(
         psycles::scene::PixelFilter::blackman_harris, 1.5f);
     auto filter_table_buffer = device.create_buffer<float>(filter_table.size());
     auto filter_sample_buffer =
@@ -276,7 +276,7 @@ int main(int argc, char **argv) {
     }
 
     constexpr auto last_filter_index =
-        psycles::sensors::pixel_filter_table_size - 1u;
+        psycles::render::sensors::pixel_filter_table_size - 1u;
     for (std::size_t i = 0u; i < filter_samples.size(); ++i) {
         const auto coordinate = std::clamp(filter_samples[i], 0.0f, 1.0f) *
                                 static_cast<float>(last_filter_index);
@@ -295,9 +295,9 @@ int main(int argc, char **argv) {
     }
     // A separate specialization leaves the Cycles inverse-table sampler
     // untouched. Sweep each midpoint and CDF knot, including the tails.
-    const auto cdf = psycles::sensors::make_pixel_filter_table(
+    const auto cdf = psycles::render::sensors::make_pixel_filter_table(
         psycles::scene::PixelFilter::edge_subtracted_gaussian, 1.5f, .5f);
-    constexpr auto cdf_base = psycles::sensors::filter_cdf_begin;
+    constexpr auto cdf_base = psycles::render::sensors::filter_cdf_begin;
     std::array<float, 3u * 48u + 1u> knots{};
     for (unsigned i=0u; i<48u; ++i) {
         knots[3*i] = cdf[cdf_base + i];
@@ -320,7 +320,7 @@ int main(int argc, char **argv) {
            << positions.copy_to(luisa::span{actual})
            << synchronize();
     for (std::size_t i=0; i<knots.size(); ++i) {
-        const auto expected = psycles::sensors::sample_piecewise_filter(cdf, knots[i]);
+        const auto expected = psycles::render::sensors::sample_piecewise_filter(cdf, knots[i]);
         if (!(std::abs(actual[i]-expected) < 2.e-6f)) {
             std::cerr << "piecewise CDF mismatch on " << backend << " at " << i
                       << ": " << actual[i] << " vs " << expected << '\n';

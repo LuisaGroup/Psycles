@@ -48,7 +48,7 @@ void accumulate_caustics_caster_instance(
             }
             const auto shader_idx =
                 it->second.cycles_shader_index !=
-                        cycles_shader_identity::invalid_index
+                        shaders::identity::invalid_index
                     ? it->second.cycles_shader_index
                     : it->second.material_identity;
             if (instance.is_caustics_caster &&

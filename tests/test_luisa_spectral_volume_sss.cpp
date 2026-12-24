@@ -35,7 +35,7 @@ namespace abi = psycles::compiler::cycles_svm;
 namespace c = psycles::scene;
 namespace b = psycles::render;
 namespace svm = psycles::render::cycles_svm;
-namespace spec = psycles::render::cycles_spectrum;
+namespace spec = psycles::render::spectra;
 
 class SpectralVolumeTestKernelGlobals final
     : public psycles::test_support::DefaultCyclesSvmKernelGlobals {

@@ -172,14 +172,14 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
       !scene->cycles_svm ||
       (scene->cycles_svm->compilation.surface_closure_usage.surface_closure_mask &
        compiler::cycles_svm::ClosureUsage::bit(
-           cycles_closure::type_bssrdf_random_walk_skin)) != 0ull;
+           shaders::closure::type_bssrdf_random_walk_skin)) != 0ull;
   const bool may_have_legacy_or_skin =
       !scene->cycles_svm ||
       (scene->cycles_svm->compilation.surface_closure_usage.surface_closure_mask &
        (compiler::cycles_svm::ClosureUsage::bit(
-            cycles_closure::type_bssrdf_random_walk_legacy) |
+            shaders::closure::type_bssrdf_random_walk_legacy) |
         compiler::cycles_svm::ClosureUsage::bit(
-            cycles_closure::type_bssrdf_random_walk_skin))) != 0ull;
+            shaders::closure::type_bssrdf_random_walk_skin))) != 0ull;
 
   const Float2 entry_u = gdpt_rand_sss_entry(sss_seed);
   Float3 walk_dir = make_float3(0.0f, 0.0f, 1.0f);
@@ -275,17 +275,17 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
         const Float2 sc_u = make_float2(
             bidir::dsl_hash_float(step_seed, 4u),
             bidir::dsl_hash_float(step_seed, 5u));
-        const Float hg_cos = cycles_volume_phase::sample_henyey_greenstein_cosine(
+        const Float hg_cos = volumes::phase::sample_henyey_greenstein_cosine(
             anisotropy, sc_u.x);
-        const Float3 hg_dir = cycles_volume_phase::sample_direction(
+        const Float3 hg_dir = volumes::phase::sample_direction(
             walk_dir, hg_cos, sc_u.y);
         Float g_cos = detail_sss::sample_dwivedi(guide_len, phase_log, sc_u.x);
         g_cos = select(g_cos, -g_cos, guide_bwd);
-        const Float3 g_dir = cycles_volume_phase::sample_direction(
+        const Float3 g_dir = volumes::phase::sample_direction(
             guide_normal, g_cos, sc_u.y);
         const Float3 next_dir = select(hg_dir, g_dir, guided);
         const Float cos_gn = select(dot(next_dir, guide_normal), g_cos, guided);
-        const Float hg_pdf = max(cycles_volume_phase::henyey_greenstein_pdf(
+        const Float hg_pdf = max(volumes::phase::henyey_greenstein_pdf(
                                      dot(walk_dir, next_dir), anisotropy),
                                  1.0e-12f);
         walk_dir = next_dir;

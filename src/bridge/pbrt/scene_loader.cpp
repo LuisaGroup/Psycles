@@ -100,7 +100,7 @@ void load_settings(Import &job) {
     if (s.filter == "gaussian") { s.filter_sigma = filter.number("sigma",.5f); }
     if (!std::isfinite(s.filter_radius) || s.filter_radius <= 0.f ||
         (s.filter == "gaussian" && (s.filter_radius < 1.f/32.f ||
-         s.filter_radius * 32.f >= sensors::filter_max_segments + 1u || !std::isfinite(s.filter_sigma) || s.filter_sigma <= 0.f))) {
+         s.filter_radius * 32.f >= psycles::render::sensors::filter_max_segments + 1u || !std::isfinite(s.filter_sigma) || s.filter_sigma <= 0.f))) {
         job.fail("invalid or unsupported PBRT pixel filter radius or sigma");
     }
 }

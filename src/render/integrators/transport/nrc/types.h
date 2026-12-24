@@ -329,7 +329,7 @@ inline void init_nrc_weights_host(std::vector<float> &hash_w,
 template<bool NeedRoughness = true>
 [[nodiscard]] inline Var<NrcSurfaceFeatures> nrc_extract_surface_features(
     const cycles_svm::ClosurePool &pool) noexcept {
-  namespace cc = cycles_closure;
+  namespace cc = shaders::closure;
   Var<NrcSurfaceFeatures> out{};
   out.diffuse_albedo = make_float3(0.0f);
   out.specular_albedo = make_float3(0.0f);

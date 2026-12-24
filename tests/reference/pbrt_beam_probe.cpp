@@ -22,8 +22,8 @@ struct Reader:psycles::scene::optical_table::HostTable {
         for (UInt i=0;active && i<count;++i) { fn(i); }
     }
 };
-using Model=psycles::surfaces::BeamDiffusion<Reader>;
-using Surface=psycles::surfaces::SurfaceScattering<ScalarOps>;
+using Model=psycles::render::surfaces::BeamDiffusion<Reader>;
+using Surface=psycles::render::surfaces::SurfaceScattering<ScalarOps>;
 struct Metric {
     double delta=0,reference=0,peak=0;
     int count=0;

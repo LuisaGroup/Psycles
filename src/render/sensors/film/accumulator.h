@@ -150,10 +150,10 @@ inline void accumulate_caustic_to_film(
   film.accumulate_radiance(task.pixel, contribution, task.path_flags,
                            task.path_visibility, task.path_depth);
   const auto no_pass =
-      (task.path_flags & cycles_path_state::flag_any_pass) == 0u;
+      (task.path_flags & integrators::transport::state::flag_any_pass) == 0u;
   const auto pass_flags = luisa::compute::select(
       task.path_flags,
-      task.path_flags | cycles_path_state::flag_surface_pass,
+      task.path_flags | integrators::transport::state::flag_surface_pass,
       no_pass);
   const auto pass_diff = luisa::compute::select(
       task.path_diffuse_weight, receiver_diff_w, no_pass);

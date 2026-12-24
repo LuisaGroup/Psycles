@@ -817,7 +817,7 @@ void test_runtime(Device &device) {
           "global typed triangle-index upload changed");
   require(triangle_shaders.size() == 4u &&
               triangle_shaders[3u] ==
-                  cycles_shader_identity::surface(7u, false),
+                  psycles::render::shaders::identity::surface(7u, false),
           "global typed tri_shader upload changed");
 
   require(

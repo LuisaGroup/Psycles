@@ -44,7 +44,7 @@ namespace psycles::render::detail {
 [[nodiscard]] inline Float forward_light_contribution(
     const LuisaSceneData &scene, Expr<luisa::uint> emitter,
     Expr<luisa::uint> visibility, Expr<luisa::uint> flags) noexcept {
-    namespace path = cycles_path_state;
+    namespace path = integrators::transport::state;
     const auto w = light_contribution_weights(scene, emitter);
     Float factor = 1.f;
     $if((visibility & path::visibility_diffuse) != 0u) { factor = w.x; }

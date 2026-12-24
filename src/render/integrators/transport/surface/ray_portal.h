@@ -17,7 +17,7 @@ struct RayPortalState {
   luisa::compute::Float dP;
   luisa::compute::Float3 throughput;
   luisa::compute::UInt isect_object;
-  cycles_path_state::State path;
+  integrators::transport::state::State path;
 };
 
 // object_inverse_transform is the effective object_get_inverse_transform:
@@ -34,6 +34,6 @@ struct RayPortalState {
     const KernelGlobals &kg, const ShaderData &sd,
     luisa::compute::Expr<std::uint32_t> closure_index,
     luisa::compute::Expr<luisa::float4x4> object_inverse_transform,
-    RayPortalState &state, const cycles_path_state::Limits &limits) noexcept;
+    RayPortalState &state, const integrators::transport::state::Limits &limits) noexcept;
 
 } // namespace psycles::render::cycles_svm::detail

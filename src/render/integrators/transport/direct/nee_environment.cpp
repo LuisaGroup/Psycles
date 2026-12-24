@@ -66,7 +66,7 @@ class EnvironmentDirectLightProvider final : public DirectLightProvider {
                 };
             }
             const auto reached_max_bounces =
-                cycles_light::select_reached_max_bounces(
+                lights::select_reached_max_bounces(
                     sample.path_depth,
                     config.scene->world_max_bounces);
             $if(!reached_max_bounces & light.valid) {

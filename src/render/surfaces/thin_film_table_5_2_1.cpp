@@ -7,7 +7,7 @@
 
 #include "thin_film_table_5_2_1.h"
 
-namespace psycles::render::cycles52_thin_film_tables {
+namespace psycles::render::surfaces::thin_film_lut {
 
 
 /* Precomputed color matching functions for the Thin Film Fresnel logic.
@@ -528,4 +528,4 @@ const float table_thin_film_cmf[thin_film_cmf_row_count]
   {-3.7990349e-03f, -3.0190934e-03f, -4.6650592e-03f,  0.0000000e+00f,  0.0000000e+00f,  0.0000000e+00f },
 };
 
-} // namespace psycles::render::cycles52_thin_film_tables
+} // namespace psycles::render::surfaces::thin_film_lut

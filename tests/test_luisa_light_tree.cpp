@@ -28,7 +28,7 @@ using namespace psycles;
 using namespace psycles::compiler;
 using namespace psycles::scene;
 using namespace psycles::render::detail;
-using namespace psycles::lights;
+using namespace psycles::render::lights;
 using namespace luisa;
 using namespace luisa::compute;
 
@@ -933,7 +933,7 @@ int main(int argc, char **argv) {
                 origin + traveled,
                 traveled,
                 segment_length,
-                psycles::render::cycles_path_state::
+                psycles::render::integrators::transport::state::
                     visibility_volume_scatter,
                 0u);
             output.write(index, actual);

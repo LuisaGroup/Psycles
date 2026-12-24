@@ -737,7 +737,7 @@ void ClosurePool::set_velvet_param(Expr<std::uint32_t> index,
 // The common header occupies the first two uint4 words. The relative
 // measured-table offset fits in both full and compact closure slots.
 static constexpr auto measured_table_word = 32u;
-static_assert(cycles_closure::type_measured == CLOSURE_BSDF_MEASURED_ID);
+static_assert(shaders::closure::type_measured == CLOSURE_BSDF_MEASURED_ID);
 
 void ClosurePool::set_measured(Expr<std::uint32_t> index, Expr<std::uint32_t> offset,
                                Expr<luisa::float3> tangent) noexcept {

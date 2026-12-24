@@ -23,8 +23,8 @@ public:
 
         const auto light_sample = config.sampler->sample_3d(
             sample_index, rng_hash,
-            cycles_sampler::path_state_dimension(rng_offset,
-                                                 psycles::transport::light_dimension));
+            samplers::path_state_dimension(rng_offset,
+                                                 psycles::render::integrators::transport::light_dimension));
         light_sample.set_name("path_bounce_light_sample");
         Var<LightDistributionGpu> selected_light;
         if (config.use_light_tree) {
@@ -40,8 +40,8 @@ public:
         selected_light.set_name("path_bounce_selected_light");
         const auto light_terminate_sample = config.sampler->sample_1d(
             sample_index, rng_hash,
-            cycles_sampler::path_state_dimension(
-                rng_offset, psycles::transport::light_terminate_dimension));
+            samplers::path_state_dimension(
+                rng_offset, psycles::render::integrators::transport::light_terminate_dimension));
         light_terminate_sample.set_name("path_bounce_light_terminate_sample");
 
         return {.light_sample = std::move(light_sample),

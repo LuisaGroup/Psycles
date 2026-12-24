@@ -13,8 +13,8 @@ namespace psycles::render::detail {
 cycles_light_shader_visible(luisa::compute::UInt shader,
                             luisa::compute::UInt visibility,
                             luisa::compute::UInt flag) noexcept {
-  namespace s = cycles_shader_identity;
-  namespace p = cycles_path_state;
+  namespace s = shaders::identity;
+  namespace p = integrators::transport::state;
   return !((((shader & s::exclude_diffuse) != 0u) &
             ((visibility & p::visibility_diffuse) != 0u)) |
            (((shader & s::exclude_glossy) != 0u) &

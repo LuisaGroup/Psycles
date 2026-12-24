@@ -48,7 +48,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
             UInt light_index = selected_light.index;
             Var<LightGpu> light = scene->light_buffer->read(light_index);
             const auto reached_max_bounces =
-                cycles_light::select_reached_max_bounces(
+                lights::select_reached_max_bounces(
                     path_depth, light.max_bounces);
             Float3 wi = make_float3(0.0f);
             Float3 light_radiance = make_float3(0.0f);
@@ -107,7 +107,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                         (light_gpu_power(light) * distant_sample.evaluation_factor);
                     light_position = -wi;
                     light_normal = -wi;
-                    light_distance = cycles_light::distant_ray_length;
+                    light_distance = lights::distant_ray_length;
                     light_valid = true;
                 }
                 $else {
@@ -121,7 +121,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                     // a shading point inside spherical emitter geometry.
                     const auto has_transmission =
                         (cycles_surface_runtime_flags &
-                         cycles_closure::runtime_bsdf_has_transmission) != 0u;
+                         shaders::closure::runtime_bsdf_has_transmission) != 0u;
                     const auto normalize_power =
                         (light.flags & light_flag_normalize) != 0u;
                     analytic_light_sampling::FiniteLightSample finite_sample{
@@ -249,7 +249,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                     if (has(LightType::point) || has(LightType::spot)) {
                         const auto sphere = (light.flags & light_flag_sphere) != 0u;
                         const auto transmission = (cycles_surface_runtime_flags &
-                            cycles_closure::runtime_bsdf_has_transmission) != 0u;
+                            shaders::closure::runtime_bsdf_has_transmission) != 0u;
                         if (has(LightType::point)) {
                             $if(light.type == static_cast<unsigned>(LightType::point)) {
                                 accept_hit(intersect::intersect_point(

@@ -1021,13 +1021,13 @@ class HeterogeneousVolumeSegmentComponentImpl final
 
             $if(candidate.candidate) {
                 $if(!indirect_selected & input.terminate & any(beta_u != 0.0f)) {
-                    const auto denom_u = cycles_spectrum::avg_active(
+                    const auto denom_u = spectra::avg_active(
                         r_u, input.secondary_terminated, input.lane_count);
                     const auto eff_beta = select(
                         make_float4(0.0f),
                         beta_u / select(1.0f, denom_u, denom_u > 0.0f),
                         denom_u > 0.0f);
-                    const auto threshold_u = cycles_spectrum::max_abs_active(
+                    const auto threshold_u = spectra::max_abs_active(
                         eff_beta, input.secondary_terminated);
                     $if(threshold_u <= 0.05f) {
                         $if(reservoir_random > threshold_u) {
@@ -1051,7 +1051,7 @@ class HeterogeneousVolumeSegmentComponentImpl final
                 };
 
                 $if(direct.coupled_pending() & any(beta_eq != 0.0f)) {
-                    const auto threshold_eq = cycles_spectrum::max_abs_active(
+                    const auto threshold_eq = spectra::max_abs_active(
                         beta_eq * direct.direct_rr_scale(),
                         input.secondary_terminated);
                     $if(threshold_eq <= 0.05f) {
@@ -1123,7 +1123,7 @@ class HeterogeneousVolumeSegmentComponentImpl final
                                     dist_direct_distance = candidate.distance;
                                     dist_direct_throughput = collision.scatter_throughput;
                                     dist_direct_distance_pdf =
-                                        cycles_spectrum::avg_active(
+                                        spectra::avg_active(
                                             p_null_prod * candidate.sampled_majorant *
                                                 collision.p_s,
                                             input.secondary_terminated, input.lane_count);
@@ -1170,7 +1170,7 @@ class HeterogeneousVolumeSegmentComponentImpl final
 
         $if(!indirect_selected) {
             const auto denom_u =
-                cycles_spectrum::avg_active(
+                spectra::avg_active(
                     r_u, input.secondary_terminated, input.lane_count);
             final_indirect_throughput = select(
                 make_float4(0.0f),
@@ -1270,7 +1270,7 @@ class HeterogeneousVolumeSegmentComponentImpl final
                 $if(has_scatter) {
                     $if(sampling.use_mis) {
                         const auto eq_majorant = max(
-                            cycles_spectrum::max_active(
+                            spectra::max_active(
                                 direct_sigma_t, input.secondary_terminated),
                             direct.sampled_majorant());
                         const auto eq_beta_corr = select(
@@ -1285,7 +1285,7 @@ class HeterogeneousVolumeSegmentComponentImpl final
                             make_float4(0.0f));
                         const auto sigma_c_eq = direct_sigma_s + sigma_n_eq;
                         const auto p_s_eq = safe_divide4(direct_sigma_s, sigma_c_eq);
-                        direct_distance_pdf = cycles_spectrum::avg_active(
+                        direct_distance_pdf = spectra::avg_active(
                             direct.eq_p_null_prod() * direct.sampled_majorant() * p_s_eq,
                             input.secondary_terminated, input.lane_count);
                         direct_throughput = safe_divide4(

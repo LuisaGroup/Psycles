@@ -8,7 +8,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_light {
+namespace psycles::render::lights {
 
 // Cycles uses FLT_MAX as ShaderData::ray_length for distant lamps. This is a
 // shading sentinel, not a traversal endpoint: shadow rays continue to use the
@@ -27,4 +27,4 @@ inline constexpr auto distant_ray_length =
     return bounce > max_bounces;
 }
 
-}// namespace psycles::render::cycles_light
+}// namespace psycles::render::lights

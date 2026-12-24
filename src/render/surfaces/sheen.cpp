@@ -42,13 +42,13 @@ sheen_setup_result(const KernelGlobals &kernel_globals,
   const auto cosine = dot(normal, shader_data.wi);
   const auto transform_a = table_detail::cycles_table_2d(
       kernel_globals, cosine, canonical_roughness,
-      UInt{cycles45_tables::sheen_ltc_offset}, 32u, 32u);
+      UInt{surfaces::bsdf_lut::sheen_ltc_offset}, 32u, 32u);
   const auto transform_b = table_detail::cycles_table_2d(
       kernel_globals, cosine, canonical_roughness,
-      UInt{cycles45_tables::sheen_ltc_offset + 32u * 32u}, 32u, 32u);
+      UInt{surfaces::bsdf_lut::sheen_ltc_offset + 32u * 32u}, 32u, 32u);
   const auto albedo = table_detail::cycles_table_2d(
       kernel_globals, cosine, canonical_roughness,
-      UInt{cycles45_tables::sheen_ltc_offset + 2u * 32u * 32u}, 32u, 32u);
+      UInt{surfaces::bsdf_lut::sheen_ltc_offset + 2u * 32u * 32u}, 32u, 32u);
   return {
       .param = {.roughness = canonical_roughness,
                 .transform_a = transform_a,
@@ -226,8 +226,8 @@ BsdfSample bsdf_sheen_sample(const SheenClosure &closure,
           .sampled_roughness = make_float2(1.0f),
           .eta = 1.0f,
           /* Cycles returns REFLECT|DIFFUSE even when Ng rejects the sample. */
-          .label = cycles_closure::label_reflect |
-                   cycles_closure::label_diffuse};
+          .label = shaders::closure::label_reflect |
+                   shaders::closure::label_diffuse};
 }
 
 BsdfEvaluation bsdf_ashikhmin_velvet_eval(const VelvetClosure &closure,
@@ -273,7 +273,7 @@ BsdfSample bsdf_ashikhmin_velvet_sample(
                     .pdf = 0.0f,
                     .sampled_roughness = make_float2(1.0f),
                     .eta = 1.0f,
-                    .label = cycles_closure::label_none};
+                    .label = shaders::closure::label_none};
   $if(dot(Ng, result.wo) > 0.0f) {
     const auto half_vector =
         platform::vector_math::normalize_unchecked(wi + result.wo);
@@ -299,8 +299,8 @@ BsdfSample bsdf_ashikhmin_velvet_sample(
       const auto response = 0.25f * (distribution * masking) / cos_ni;
       result.value = make_float3(response);
       result.pdf = hemisphere.pdf;
-      result.label = cycles_closure::label_reflect |
-                     cycles_closure::label_diffuse;
+      result.label = shaders::closure::label_reflect |
+                     shaders::closure::label_diffuse;
     };
   };
   return result;

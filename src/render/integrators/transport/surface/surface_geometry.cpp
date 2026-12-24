@@ -51,14 +51,14 @@ public:
     const auto reflective_caustics = config.reflective_caustics;
     const auto refractive_caustics = config.refractive_caustics;
 
-  namespace path = cycles_path_state;
+  namespace path = integrators::transport::state;
   // A chain of delta interactions still transports the camera footprint.
   // Projected filtering and optional BSDF regularization both need the
   // persistent "any non-specular bounce" history. Track it independently of
   // the selected footprint, including a preceding volume scatter.
   const bool has_scattering = scene->cycles_svm &&
       (scene->cycles_svm->compilation.surface_closure_usage.surface_closure_mask &
-       cycles_closure::scattering_mask) != 0ull;
+       shaders::closure::scattering_mask) != 0ull;
   if (config.project_secondary_footprint || has_scattering) {
     const Bool scattered = (path_depth > 0u) & ((sample.path_flags & path::flag_singular) == 0u);
     sample.path_flags |= select(0u, path::flag_uncorrelated_footprint, scattered);
@@ -95,7 +95,7 @@ public:
 
     UInt path_lobe_mask = surface_query.lobe_mask;
     const Bool previous_ray_was_diffuse =
-        (sample.cycles_path_visibility & cycles_path_state::visibility_diffuse) != 0u;
+        (sample.cycles_path_visibility & integrators::transport::state::visibility_diffuse) != 0u;
     const auto path_reflective_caustics =
         Bool{reflective_caustics} | !previous_ray_was_diffuse;
     const auto path_refractive_caustics =

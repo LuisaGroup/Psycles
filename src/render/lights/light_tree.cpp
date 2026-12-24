@@ -647,7 +647,7 @@ make_triangle_emitter_callable(
                    UInt path_flags) noexcept {
             const auto has_transmission =
                 (path_flags &
-                 cycles_path_state::flag_mis_had_transmission) != 0u;
+                 integrators::transport::state::flag_mis_had_transmission) != 0u;
             return surface_pdf(
                 emitter_id,
                 point,
@@ -665,10 +665,10 @@ make_triangle_emitter_callable(
                UInt path_flags) noexcept {
         const auto has_transmission =
             (path_flags &
-             cycles_path_state::flag_mis_had_transmission) != 0u;
+             integrators::transport::state::flag_mis_had_transmission) != 0u;
         const auto from_volume =
             (path_visibility &
-             cycles_path_state::visibility_volume_scatter) != 0u;
+             integrators::transport::state::visibility_volume_scatter) != 0u;
         const auto volume_direction = safe_normalize(
             mis_origin_normal,
             make_float3(0.0f, 0.0f, 1.0f));

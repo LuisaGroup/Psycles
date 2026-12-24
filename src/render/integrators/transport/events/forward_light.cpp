@@ -43,7 +43,7 @@ public:
     }
     if (config.caustics_active() || config.photon_map) {
       const auto suppressed_caustic =
-          ((path_flags & cycles_path_state::flag_caustic_caster_chain) != 0u) &
+          ((path_flags & integrators::transport::state::flag_caustic_caster_chain) != 0u) &
           ((light.flags & (light_flag_caustics | light_flag_caustics_shadow)) != 0u);
       evaluate_emission &= !suppressed_caustic;
     }
@@ -97,7 +97,7 @@ public:
         Bool linked_delta = false;
     if (config.next_event_estimation && scene->has_shadow_links) {
       linked_delta = (path_depth > 0u) &
-                     ((path_flags & cycles_path_state::flag_singular) != 0u) &
+                     ((path_flags & integrators::transport::state::flag_singular) != 0u) &
                      ((light.flags & light_flag_use_mis) != 0u) &
                      uses_linked_shadows(*scene, light.cycles_object_index);
       if (config.caustics_active()) {

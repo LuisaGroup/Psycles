@@ -2,7 +2,7 @@
 
 #include <psycles/scene/camera.h>
 
-namespace psycles::sensors {
+namespace psycles::render::sensors {
 
 struct RasterProjection {
   Mat4f raster_to_camera;
@@ -20,4 +20,4 @@ struct RasterProjection {
 [[nodiscard]] RasterProjection make_projection(
     const scene::CameraDesc &camera, unsigned width, unsigned height);
 
-} // namespace psycles::sensors
+} // namespace psycles::render::sensors

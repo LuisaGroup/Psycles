@@ -11,7 +11,7 @@
 namespace psycles::render::detail::restir_pt {
 
 namespace svm = cycles_svm;
-namespace cc = cycles_closure;
+namespace cc = shaders::closure;
 
 inline void restir_detect_pure_lambert(
     const svm::ClosurePool &pool,

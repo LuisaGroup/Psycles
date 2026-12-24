@@ -4,7 +4,7 @@
 
 // Relative to the start of a lens calibration block. The caller owns
 // the buffer layout, including any preceding sensor data.
-namespace psycles::lenses {
+namespace psycles::render::lenses {
 inline constexpr unsigned lens_header=0u;
 inline constexpr unsigned pupil_base=lens_header+4u;
 inline constexpr unsigned surface_base=pupil_base+4u*scene::CompoundLens::ring_count;
@@ -30,4 +30,4 @@ void append_calibration(const scene::CompoundLens &lens,Container &table) {
         table.emplace_back(pair[1]);
     }
 }
-} // namespace psycles::lenses
+} // namespace psycles::render::lenses

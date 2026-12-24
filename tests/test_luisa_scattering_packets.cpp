@@ -34,11 +34,11 @@ using namespace luisa::compute;
 namespace backend=psycles::render;
 namespace svm=backend::cycles_svm;
 namespace shader=svm::detail;
-namespace tag=backend::cycles_closure;
+namespace tag=backend::shaders::closure;
 namespace optical=psycles::scene::optical_table;
-using S=psycles::surfaces::SurfaceScattering<pbrt_oracle::ScalarOps>;
-using Fiber=psycles::surfaces::FiberScattering<pbrt_oracle::ScalarOps>;
-using Layer=psycles::surfaces::LayeredSurface<pbrt_oracle::ScalarOps>;
+using S=psycles::render::surfaces::SurfaceScattering<pbrt_oracle::ScalarOps>;
+using Fiber=psycles::render::surfaces::FiberScattering<pbrt_oracle::ScalarOps>;
+using Layer=psycles::render::surfaces::LayeredSurface<pbrt_oracle::ScalarOps>;
 using V=pbrt_oracle::V;
 constexpr unsigned glass=tag::type_scattering_dielectric;
 constexpr unsigned metal=tag::type_scattering_conductor;
@@ -57,7 +57,7 @@ class Globals final : public psycles::test_support::DefaultCyclesSvmKernelGlobal
 public:
     Globals(const BufferFloat &t,const backend::SpectrumInstance &s):tables(t),spec(s) {}
     Float cycles_bsdf_data(Expr<unsigned> i) const noexcept override {
-        return tables.read(i-backend::cycles45_tables::total_size);
+        return tables.read(i-backend::surfaces::bsdf_lut::total_size);
     }
     const backend::SpectrumInstance *spectrum() const noexcept override { return &spec; }
     bool has_dispersive_materials() const noexcept override { return true; }
@@ -469,7 +469,7 @@ bool frame_diffuse_check(Device &device) {
 // Exercise the actual SVM scattering packet with literal GGX axes. The
 // instruction receives the persistent path bit after a non-delta bounce.
 bool regularized_packet(Device &device) {
-    namespace path=backend::cycles_path_state;
+    namespace path=backend::integrators::transport::state;
     constexpr auto history=path::flag_uncorrelated_footprint;
     struct Check {
         unsigned type,flags,enable;
@@ -558,7 +558,7 @@ bool regularized_packet(Device &device) {
 // A real XYZ3 kernel uses one proposal per paired single/multi draw. Check its
 // unmodified PDF and the directional value correction independently on CPU.
 namespace energy_check {
-namespace tables=backend::cycles45_tables;
+namespace tables=backend::surfaces::bsdf_lut;
 namespace opt=psycles::compiler::cycles_svm::scattering_options;
 
 struct Case {
@@ -791,7 +791,7 @@ struct TangentAudit : pbrt_oracle::ScalarOps {
         return yes ? a:b;
     }
 };
-using Replay=psycles::surfaces::LayeredSurface<TangentAudit>;
+using Replay=psycles::render::surfaces::LayeredSurface<TangentAudit>;
 
 bool run(Device &device,const char *path,float endpoint,bool angular=false,bool tilted=false) {
     constexpr unsigned fields=10,angles=3u;
@@ -991,7 +991,7 @@ bool run(Device &device,const char *path,float endpoint,bool angular=false,bool 
         }
         return pass;
     }
-    using Sweep=psycles::surfaces::SurfaceScattering<TangentAudit>;
+    using Sweep=psycles::render::surfaces::SurfaceScattering<TangentAudit>;
     const Replay counterfactual({Sweep::ggx(get(9),get(10)),Sweep::ggx(get(11),get(12)),get(13),coated_metal,
         primary,secondary,{},get(14),get(15),code[17],code[18]},true);
     std::cout<<"angle,accepted,disagree,weight_rel,direction_rms,direction_outliers,pole_switch,device,host,eval,pdf,median,p90\n";

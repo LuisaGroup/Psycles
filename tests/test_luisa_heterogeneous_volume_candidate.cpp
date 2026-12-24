@@ -275,7 +275,7 @@ void run_backend(
            BufferFloat4 float_records,
            BufferUInt4 uint_records) noexcept {
             const auto initial_offset =
-                cycles_sampler::
+                psycles::render::samplers::
                     scramble_path_offset(
                         path_rng_offset,
                         tracking_seed);

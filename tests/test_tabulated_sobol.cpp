@@ -12,7 +12,7 @@
 
 namespace {
 
-using namespace psycles::samplers::sobol;
+using namespace psycles::render::samplers::sobol;
 
 void expect(bool condition, const std::string &message) {
     if (!condition) {
@@ -52,9 +52,9 @@ void expect_bits(
 }
 
 void test_sequence_sizing_and_dimensions() {
-    using namespace psycles::transport;
-    static_assert(psycles::sensors::filter_dimension == 0u);
-    static_assert(psycles::sensors::lens_time_dimension == 1u);
+    using namespace psycles::render::integrators::transport;
+    static_assert(psycles::render::sensors::filter_dimension == 0u);
+    static_assert(psycles::render::sensors::lens_time_dimension == 1u);
     expect(volume_expansion_order(17u, 32u, [](auto sample, auto hash, auto offset, auto dimension) {
                return sample == 17u && hash == 0u && offset == 32u &&
                       dimension == 6u && offset + dimension == 38u;

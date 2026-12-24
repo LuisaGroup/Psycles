@@ -290,7 +290,7 @@ HeterogeneousVolumeTracking::evaluate_collision_spectral(
             : make_float4(coefficients.emission, 0.0f);
 
     const auto actual_maximum =
-        cycles_spectrum::max_active(sigma_t, secondary_terminated);
+        spectra::max_active(sigma_t, secondary_terminated);
     const auto majorant = max(actual_maximum, sampled_majorant);
     const auto exceeded = actual_maximum > sampled_majorant;
     const auto active = sampled_majorant > 0.0f;
@@ -320,7 +320,7 @@ HeterogeneousVolumeTracking::evaluate_collision_spectral(
     // The unused fourth lane of a three-wavelength packet has sigma_s = 0
     // and p_n = 1. Including it in these means biases the scatter weights.
     const auto denom_u =
-        cycles_spectrum::avg_active(r_u, secondary_terminated, lane_count);
+        spectra::avg_active(r_u, secondary_terminated, lane_count);
     const auto emission = select(
         make_float4(0.0f),
         (normalized_beta * emission_coeff) / select(1.0f, denom_u, denom_u > 0.0f),
@@ -333,7 +333,7 @@ HeterogeneousVolumeTracking::evaluate_collision_spectral(
 
     const auto r_u_scatter = r_u * p_s;
     const auto denom_scatter =
-        cycles_spectrum::avg_active(r_u_scatter, secondary_terminated, lane_count);
+        spectra::avg_active(r_u_scatter, secondary_terminated, lane_count);
     const auto scatter_throughput = select(
         make_float4(0.0f),
         (normalized_beta * sigma_s) / select(1.0f, denom_scatter, denom_scatter > 0.0f),
@@ -342,7 +342,7 @@ HeterogeneousVolumeTracking::evaluate_collision_spectral(
     const auto raw_null_beta = normalized_beta * sigma_n;
     const auto raw_null_r = r_u * p_n;
     const auto norm_null =
-        cycles_spectrum::avg_active(raw_null_r, secondary_terminated, lane_count);
+        spectra::avg_active(raw_null_r, secondary_terminated, lane_count);
     const auto stochastic_null_valid = active & (norm_null > 0.0f);
     const auto safe_norm_null = select(1.0f, norm_null, stochastic_null_valid);
     const auto stochastic_null_beta = select(

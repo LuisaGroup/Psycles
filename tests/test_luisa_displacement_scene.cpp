@@ -498,7 +498,7 @@ public:
   const auto camera_inverse_transform = to_luisa(
       psycles::core::inverse_affine_transform(scene->camera.transform));
   const auto camera_world_to_ndc = to_luisa(
-      psycles::sensors::make_projection(scene->camera, 1u, 1u)
+      psycles::render::sensors::make_projection(scene->camera, 1u, 1u)
           .world_to_ndc);
   const auto strategy = svm_compilation_policy(scene->device).strategy;
 

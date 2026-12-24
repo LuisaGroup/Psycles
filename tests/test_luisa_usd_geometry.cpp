@@ -89,7 +89,7 @@ def Mesh "Card" {
     expect(optics.valid() && optics.dispersion.size() == 3u && optics.pupil == lens->pupil &&
                optics.effective_focal_length == lens->effective_focal_length,
            "chromatic offsets must not refocus the lens or move the physical pupil");
-    namespace optical = psycles::lenses;
+    namespace optical = psycles::render::lenses;
     const auto eta = [&](size_t i, float wavelength_nm) {
         const auto &c = optics.dispersion.at(i);
         return optical::relative_ior(optics.surfaces.at(i).incident_over_exit,

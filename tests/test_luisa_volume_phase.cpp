@@ -13,7 +13,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace phase =
-    psycles::render::cycles_volume_phase;
+    psycles::render::volumes::phase;
 
 constexpr std::array cosines{
     -0.8f,

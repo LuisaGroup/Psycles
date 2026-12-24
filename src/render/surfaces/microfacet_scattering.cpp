@@ -20,7 +20,7 @@
 namespace psycles::render::cycles_svm::detail {
 
 using namespace luisa::compute;
-namespace closure_type = ::psycles::render::cycles_closure;
+namespace closure_type = ::psycles::render::shaders::closure;
 namespace sample_mapping =
     ::psycles::platform::sampling;
 

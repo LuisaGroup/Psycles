@@ -19,7 +19,7 @@
 namespace psycles::render::cycles_svm::detail {
 
 using namespace luisa::compute;
-namespace closure_type = ::psycles::render::cycles_closure;
+namespace closure_type = ::psycles::render::shaders::closure;
 namespace fast_math = ::psycles::platform::fast_math;
 namespace hair_math = principled_hair_math;
 namespace sample_mapping = ::psycles::platform::sampling;
@@ -260,8 +260,8 @@ microfacet_visible(Expr<luisa::float3> wi, Expr<luisa::float3> wo,
                                             Expr<float> square_root_roughness,
                                             Expr<float> eta) noexcept {
   const auto z = sqrt(abs((eta - 1.0f) / (eta + 1.0f)));
-  UInt offset = cycles45_tables::ggx_glass_e_offset;
-  $if(eta < 1.0f) { offset = cycles45_tables::ggx_glass_inv_e_offset; };
+  UInt offset = surfaces::bsdf_lut::ggx_glass_e_offset;
+  $if(eta < 1.0f) { offset = surfaces::bsdf_lut::ggx_glass_inv_e_offset; };
   return 1.0f / table_detail::cycles_table_3d(kernel_globals,
                                               square_root_roughness, cosine, z,
                                               offset, 16u, 16u, 16u);

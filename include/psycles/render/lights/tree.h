@@ -6,7 +6,7 @@
 #include <span>
 #include <vector>
 
-namespace psycles::lights {
+namespace psycles::render::lights {
 
 inline constexpr std::uint32_t invalid_light_tree_index = ~std::uint32_t{0u};
 
@@ -92,4 +92,4 @@ build_light_tree(std::span<const LightTreeEmitter> emitters,
 build_light_subtree(std::span<const LightTreeEmitter> emitters,
                            std::uint32_t max_emitters_per_leaf = 8u);
 
-} // namespace psycles::lights
+} // namespace psycles::render::lights

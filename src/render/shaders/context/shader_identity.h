@@ -5,7 +5,7 @@
 #include <psycles/scene/abi.h>
 #include <psycles/scene/scene.h>
 
-namespace psycles::render::detail::cycles_shader_identity {
+namespace psycles::render::shaders::identity {
 
 // Stable Cycles ShaderFlag ABI. The low bits identify Scene::shaders; the
 // high bits are composed at the same semantic boundary as
@@ -172,4 +172,4 @@ inline constexpr std::uint32_t invalid_index = ~std::uint32_t{0u};
            background_light_flags(casts_shadow, visibility);
 }
 
-}// namespace psycles::render::detail::cycles_shader_identity
+}// namespace psycles::render::shaders::identity

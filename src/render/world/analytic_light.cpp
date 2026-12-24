@@ -51,7 +51,7 @@ namespace {
   MaterialBinding binding{.surface_tag = ~std::uint32_t{0u},
                           .parameter_block = 0u,
                           .cycles_shader_index =
-                              cycles_shader_identity::invalid_index};
+                              shaders::identity::invalid_index};
   if (light.shader) {
     if (const auto iter = scene.material_bindings.find(*light.shader);
         iter != scene.material_bindings.end()) {
@@ -78,14 +78,14 @@ namespace {
   const auto shader_index = light.shader
       ? binding.cycles_shader_index
       : scene::cycles_shader_index_of(light).value_or(
-            cycles_shader_identity::invalid_index);
+            shaders::identity::invalid_index);
   const auto cycles_shader_id =
-      shader_index != cycles_shader_identity::invalid_index
-          ? cycles_shader_identity::analytic_light(
+      shader_index != shaders::identity::invalid_index
+          ? shaders::identity::analytic_light(
                 shader_index, light.cast_shadow,
                 light.visibility_mask, light.is_shadow_catcher, effective_mis)
-          : cycles_shader_identity::invalid_index;
-  const auto cycles_shader_flags = cycles_shader_identity::analytic_light_flags(
+          : shaders::identity::invalid_index;
+  const auto cycles_shader_flags = shaders::identity::analytic_light_flags(
       light.cast_shadow, light.visibility_mask, light.is_shadow_catcher,
       effective_mis);
   flags |= effective_mis ? light_flag_use_mis : 0u;
@@ -140,7 +140,7 @@ namespace {
       .cycles_light_group = scene::cycles_light_group_of(light),
       .cycles_shader_id = cycles_shader_id,
       .cycles_shader_flags = cycles_shader_flags,
-      .cycles_type = cycles_shader_identity::light_type(light.type),
+      .cycles_type = shaders::identity::light_type(light.type),
       .visibility_mask = light.visibility_mask,
       .max_bounces = light.max_bounces};
   if (light.type == scene::LightType::cylinder) {

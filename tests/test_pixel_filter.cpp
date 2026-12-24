@@ -9,9 +9,9 @@
 namespace {
 
 using psycles::scene::PixelFilter;
-using psycles::sensors::make_pixel_filter_table;
-using psycles::sensors::pixel_filter_table_size;
-using psycles::sensors::PixelFilterTable;
+using psycles::render::sensors::make_pixel_filter_table;
+using psycles::render::sensors::pixel_filter_table_size;
+using psycles::render::sensors::PixelFilterTable;
 
 [[nodiscard]] bool approximately_equal(float actual,
                                        float expected,

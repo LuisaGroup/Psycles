@@ -22,7 +22,7 @@ using namespace luisa::compute;
 using namespace compiler::cycles_svm;
 using platform::vector_math::average;
 using platform::vector_math::is_zero;
-namespace tag = cycles_closure;
+namespace tag = shaders::closure;
 
 void node_bssrdf(Cursor &cursor, Stack &stack, Expr<std::uint32_t> type,
                  Expr<luisa::float3> closure_weight, Expr<float> mix_weight,
@@ -123,7 +123,7 @@ void node_measured(const KernelGlobals &globals, Cursor &cursor, Stack &stack,
             }();
             sd.closure->set_measured(allocated.index,offset,
                 stack_load_float3_default(stack,tangent,make_float3(0.f)));
-            sd.closure->set_type(allocated.index,cycles_closure::type_measured);
+            sd.closure->set_type(allocated.index,shaders::closure::type_measured);
             sd.flag|=shader_data_bsdf | shader_data_bsdf_has_eval;
         };
     };
@@ -201,7 +201,7 @@ void node_scattering(Cursor &cursor,Stack &stack,Expr<unsigned> type,
         // GGX axes before deciding whether this closure is delta. Evaluation,
         // sampling and PDFs all consume the same, once-adjusted values.
         const Bool regularize=(cursor.byte(packed,3u)!=0u) &
-            ((path_flags & cycles_path_state::flag_uncorrelated_footprint)!=0u);
+            ((path_flags & integrators::transport::state::flag_uncorrelated_footprint)!=0u);
         const auto adjusted=[](Float a) {
             return select(a,clamp(2.f*a,.1f,.3f),a<.3f);
         };

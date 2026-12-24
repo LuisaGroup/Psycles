@@ -6,7 +6,7 @@
 #include <span>
 #include <vector>
 
-namespace psycles::render::cycles_spectrum {
+namespace psycles::render::spectra {
 
 // No bindless allocation on the exact path. The optional volume atlas is
 // used with explicit LOD 0; adjacent faces and colour spaces are disjoint.
@@ -29,4 +29,4 @@ struct IlluminantAtlas {
         luisa::compute::Expr<unsigned> offset, luisa::compute::Expr<luisa::float4> fit,
         luisa::compute::Expr<luisa::float4> lambda_nm) const noexcept;
 };
-} // namespace psycles::render::cycles_spectrum
+} // namespace psycles::render::spectra

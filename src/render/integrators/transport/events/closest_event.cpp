@@ -102,7 +102,7 @@ class ClosestEventStageImpl final
                 (ray_visibility & camera_visibility) != 0u;
             const Bool had_transmission =
                 (path_flags &
-                 cycles_path_state::flag_mis_had_transmission) != 0u;
+                 integrators::transport::state::flag_mis_had_transmission) != 0u;
             const UInt excluded_light = excluded_analytic_light;
             const std::uint32_t type_mask =
                 scene->intersectable_light_type_mask;
@@ -591,7 +591,7 @@ class ClosestEventStageImpl final
                     raw_shader = resolve_triangle_shader();
                 }
                 surface_shader_id =
-                    raw_shader & cycles_shader_identity::shader_mask;
+                    raw_shader & shaders::identity::shader_mask;
                 has_surface_shader_id = true;
             };
         } else if (!_primitive_plan.empty()) {
@@ -639,7 +639,7 @@ class ClosestEventStageImpl final
         Bool terminated = false;
         if (_ambient_occlusion_bounce_approximation) {
             const auto ambient_occlusion_bounce =
-                cycles_path_state::ambient_occlusion_bounce(
+                integrators::transport::state::ambient_occlusion_bounce(
                     path_depth,
                     sample.transmission_depth,
                     sample.glossy_depth,
@@ -650,7 +650,7 @@ class ClosestEventStageImpl final
                 };
             }
             const auto ambient_occlusion_decision =
-                cycles_path_state::decide_ambient_occlusion_continuation(
+                integrators::transport::state::decide_ambient_occlusion_continuation(
                     ambient_occlusion_bounce,
                     surface,
                     surface_may_emit | surface_has_transparent_shadow,
@@ -664,7 +664,7 @@ class ClosestEventStageImpl final
         // needs it only while an active volume segment still contributes.
         $if((surface | inside_volume) & !terminated) {
             continuation_probability =
-                cycles_path_state::continuation_probability(
+                integrators::transport::state::continuation_probability(
                     path_flags,
                     path_depth,
                     transparent_depth,
@@ -688,7 +688,7 @@ class ClosestEventStageImpl final
                 };
             }
             const auto decision =
-                cycles_path_state::decide_closest_continuation(
+                integrators::transport::state::decide_closest_continuation(
                     continuation_probability,
                     terminate_sample,
                     surface_may_emit,

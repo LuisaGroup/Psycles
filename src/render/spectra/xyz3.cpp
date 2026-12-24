@@ -34,11 +34,11 @@ namespace {
 class Xyz3SpectrumInstance final : public SpectrumInstance {
 private:
   scene::SpectrumConfig _config;
-  const cycles_spectrum::SpectralTablesGpu *_tables;
+  const spectra::SpectralTablesGpu *_tables;
 
 public:
   Xyz3SpectrumInstance(scene::SpectrumConfig config,
-                       const cycles_spectrum::SpectralTablesGpu *tables) noexcept
+                       const spectra::SpectralTablesGpu *tables) noexcept
       : _config{std::move(config)}, _tables{tables} {}
 
   [[nodiscard]] std::string_view name() const noexcept override {
@@ -69,7 +69,7 @@ public:
     return scene_has_dispersive;
   }
 
-  [[nodiscard]] const cycles_spectrum::SpectralTablesGpu *
+  [[nodiscard]] const spectra::SpectralTablesGpu *
   tables() const noexcept override {
     return _tables;
   }
@@ -115,12 +115,12 @@ public:
   [[nodiscard]] SampledWavelengths reconstruct_wavelengths_from_u(
       Expr<float> u_lambda, Expr<std::uint32_t> path_flags) const noexcept override {
     const Bool collapsed =
-        (path_flags & cycles_path_state::flag_spectral_collapsed) != 0u;
-    const auto decoded = cycles_spectrum::xyz3_decode_u(u_lambda);
+        (path_flags & integrators::transport::state::flag_spectral_collapsed) != 0u;
+    const auto decoded = spectra::xyz3_decode_u(u_lambda);
     const Float3 base_lambdas =
-        cycles_spectrum::sample_xyz3_lambdas(*_tables, decoded.u);
+        spectra::sample_xyz3_lambdas(*_tables, decoded.u);
     const Float h_lambda =
-        cycles_spectrum::xyz3_hero(base_lambdas, decoded.hero_index);
+        spectra::xyz3_hero(base_lambdas, decoded.hero_index);
     const Float3 eff_xyz =
         select(base_lambdas, make_float3(h_lambda), collapsed);
     const Float3 eval_l =
@@ -158,21 +158,21 @@ public:
     $if(swl.secondary_terminated) { throughput *= hero_bsdf_weight; }
     $else {
       const auto h = *swl.hero_index;
-      const auto h_lambda = cycles_spectrum::xyz3_hero(*swl.raw_lambdas_xyz, h);
+      const auto h_lambda = spectra::xyz3_hero(*swl.raw_lambdas_xyz, h);
       const auto w_raw =
-          cycles_spectrum::xyz3_collapse_weight(*_tables, h_lambda);
-      const Float t_h = cycles_spectrum::xyz3_hero(throughput.vec3(), h);
+          spectra::xyz3_collapse_weight(*_tables, h_lambda);
+      const Float t_h = spectra::xyz3_hero(throughput.vec3(), h);
       Float cf = 1.0f;
       if (state.pdf_ratio.has_value()) {
         const Float3 &r = *state.pdf_ratio;
-        const Float r_h = cycles_spectrum::xyz3_hero(r, h);
+        const Float r_h = spectra::xyz3_hero(r, h);
         const Float r_mean = (r.x + r.y + r.z) * (1.0f / 3.0f);
         cf = select(0.0f, r_mean / max(r_h, 1.0e-30f), r_h > 0.0f);
       }
       throughput =
           SampledSpectrum::from_vec3((t_h * cf * hero_bsdf_weight) * w_raw);
     };
-    path_flags |= cycles_path_state::flag_spectral_collapsed;
+    path_flags |= integrators::transport::state::flag_spectral_collapsed;
     if (state.pdf_ratio.has_value()) {
       *state.pdf_ratio = make_float3(1.0f);
     }
@@ -230,7 +230,7 @@ public:
       return 1.0f;
     }
     const Float3 &r = *state.pdf_ratio;
-    const Float r_h = cycles_spectrum::xyz3_hero(r, *swl.hero_index);
+    const Float r_h = spectra::xyz3_hero(r, *swl.hero_index);
     const Float r_mean = (r.x + r.y + r.z) * (1.0f / 3.0f);
     return select(1.0f, select(0.0f, r_mean / max(r_h, 1.0e-30f), r_h > 0.0f),
                   !swl.secondary_terminated);
@@ -242,7 +242,7 @@ public:
                  "xyz3 decode_reflectance requires raw_lambdas_xyz.");
     const auto &l3 = *swl.raw_lambdas_xyz;
     return SampledSpectrum::from_vec3(
-        cycles_spectrum::rgb_to_spectrum_reflectance(*_tables, rgb,
+        spectra::rgb_to_spectrum_reflectance(*_tables, rgb,
                                                      make_float4(l3, l3.x))
             .xyz());
   }
@@ -253,7 +253,7 @@ public:
                  "xyz3 decode_illuminant requires raw_lambdas_xyz.");
     const auto &l3 = *swl.raw_lambdas_xyz;
     return SampledSpectrum::from_vec3(
-        cycles_spectrum::rgb_to_spectrum_illuminant(*_tables, rgb,
+        spectra::rgb_to_spectrum_illuminant(*_tables, rgb,
                                                     make_float4(l3, l3.x))
             .xyz());
   }
@@ -264,7 +264,7 @@ public:
                  "xyz3 decode_scale_invariant requires raw_lambdas_xyz.");
     const auto &l3 = *swl.raw_lambdas_xyz;
     return SampledSpectrum::from_vec3(
-        cycles_spectrum::scale_invariant_rgb_to_spectrum(*_tables, rgb,
+        spectra::scale_invariant_rgb_to_spectrum(*_tables, rgb,
                                                          make_float4(l3, l3.x))
             .xyz());
   }
@@ -273,7 +273,7 @@ public:
       Expr<luisa::float3> rgb, const SampledWavelengths &swl) const noexcept override {
     const auto &l3 = swl.lambdas.vec3();
     return SampledSpectrum::from_vec3(
-        cycles_spectrum::rgb_to_spectrum_reflectance(*_tables, rgb,
+        spectra::rgb_to_spectrum_reflectance(*_tables, rgb,
                                                      make_float4(l3, l3.x))
             .xyz());
   }
@@ -282,7 +282,7 @@ public:
       Expr<luisa::float3> rgb, const SampledWavelengths &swl) const noexcept override {
     const auto &l3 = swl.lambdas.vec3();
     return SampledSpectrum::from_vec3(
-        cycles_spectrum::rgb_to_spectrum_illuminant(*_tables, rgb,
+        spectra::rgb_to_spectrum_illuminant(*_tables, rgb,
                                                     make_float4(l3, l3.x))
             .xyz());
   }
@@ -291,7 +291,7 @@ public:
       Expr<luisa::float3> rgb, const SampledWavelengths &swl) const noexcept override {
     const auto &l3 = swl.lambdas.vec3();
     return SampledSpectrum::from_vec3(
-        cycles_spectrum::scale_invariant_rgb_to_spectrum(*_tables, rgb,
+        spectra::scale_invariant_rgb_to_spectrum(*_tables, rgb,
                                                          make_float4(l3, l3.x))
             .xyz());
   }
@@ -300,7 +300,7 @@ public:
       const SampledWavelengths &swl) const noexcept override {
     const auto &l3 = swl.lambdas.vec3();
     return SampledSpectrum::from_vec3(
-        cycles_spectrum::sample_illuminant_4(*_tables, make_float4(l3, l3.x))
+        spectra::sample_illuminant_4(*_tables, make_float4(l3, l3.x))
             .xyz());
   }
 
@@ -309,7 +309,7 @@ public:
       const SampledWavelengths &swl) const noexcept override {
     const auto &l3 = swl.lambdas.vec3();
     return SampledSpectrum::from_vec3(
-        cycles_spectrum::blackbody_spd(*_tables, temperature_kelvin,
+        spectra::blackbody_spd(*_tables, temperature_kelvin,
                                        make_float4(l3, l3.x))
             .xyz());
   }
@@ -319,7 +319,7 @@ public:
       const SampledWavelengths &swl) const noexcept override {
     const auto &l3 = swl.lambdas.vec3();
     return SampledSpectrum::from_vec3(
-        cycles_spectrum::wavelength_spd(center_nm, make_float4(l3, l3.x))
+        spectra::wavelength_spd(center_nm, make_float4(l3, l3.x))
             .xyz());
   }
 
@@ -330,20 +330,20 @@ public:
     LUISA_ASSERT(swl.hero_index.has_value() && swl.raw_lambdas_xyz.has_value(),
                  "xyz3 evaluate_caustic_rgb requires hero_index and raw_lambdas_xyz.");
     const auto h = *swl.hero_index;
-    const auto h_lambda = cycles_spectrum::xyz3_hero(*swl.raw_lambdas_xyz, h);
+    const auto h_lambda = spectra::xyz3_hero(*swl.raw_lambdas_xyz, h);
     const auto prod_xyz3 = from_eval_order(chain_product_eval, swl).vec3();
     const auto hero_prod = chain_product_eval.hero();
     const auto collapsed_prev_xyz3 = path_throughput.vec3() * hero_prod;
-    const auto t_h = cycles_spectrum::xyz3_hero(path_throughput.vec3(), h);
+    const auto t_h = spectra::xyz3_hero(path_throughput.vec3(), h);
     const auto w_raw =
-        cycles_spectrum::xyz3_collapse_weight(*_tables, h_lambda);
+        spectra::xyz3_collapse_weight(*_tables, h_lambda);
     const auto collapsed_local_xyz3 = (t_h * hero_cf * hero_prod) * w_raw;
     const auto base_xyz3 =
         select(path_throughput.vec3() * prod_xyz3, collapsed_local_xyz3,
                chain_dispersive);
     const auto raw_xyz3 =
         select(base_xyz3, collapsed_prev_xyz3, swl.secondary_terminated);
-    return cycles_spectrum::xyz3_to_rgb(*_tables, raw_xyz3);
+    return spectra::xyz3_to_rgb(*_tables, raw_xyz3);
   }
 
   [[nodiscard]] Float3 caustic_bsdf_to_rgb(
@@ -355,7 +355,7 @@ public:
   [[nodiscard]] Float3 to_rgb(
       const SampledSpectrum &radiance,
       const SampledWavelengths &) const noexcept override {
-    return cycles_spectrum::xyz3_to_rgb(*_tables, radiance.vec3());
+    return spectra::xyz3_to_rgb(*_tables, radiance.vec3());
   }
 
   [[nodiscard]] Float3 reflectance_to_rgb(
@@ -363,7 +363,7 @@ public:
       const SampledWavelengths &swl) const noexcept override {
     LUISA_ASSERT(swl.raw_lambdas_xyz.has_value(),
                  "xyz3 reflectance_to_rgb requires raw_lambdas_xyz.");
-    return cycles_spectrum::xyz3_reflectance_to_rgb(
+    return spectra::xyz3_reflectance_to_rgb(
         *_tables, reflectance.vec3(), *swl.raw_lambdas_xyz);
   }
 
@@ -377,7 +377,7 @@ public:
       // three-channel value for any sensor luminance request.
       return dot(reflectance_to_rgb(reflectance, swl), make_float3(_tables->rgb_to_y));
     }
-    return cycles_spectrum::xyz3_luminance(
+    return spectra::xyz3_luminance(
         *_tables, reflectance.vec3(), *swl.raw_lambdas_xyz);
   }
 
@@ -402,7 +402,7 @@ public:
                  "xyz3 blackbody requires raw_lambdas_xyz.");
     const auto &l3 = *swl.raw_lambdas_xyz;
     return SampledSpectrum::from_vec3(
-        cycles_spectrum::blackbody_spd(*_tables, temperature_kelvin,
+        spectra::blackbody_spd(*_tables, temperature_kelvin,
                                        make_float4(l3, l3.x))
             .xyz());
   }
@@ -414,7 +414,7 @@ public:
                  "xyz3 wavelength_spd requires raw_lambdas_xyz.");
     const auto &l3 = *swl.raw_lambdas_xyz;
     return SampledSpectrum::from_vec3(
-        cycles_spectrum::wavelength_spd(center_nm, make_float4(l3, l3.x))
+        spectra::wavelength_spd(center_nm, make_float4(l3, l3.x))
             .xyz());
   }
 
@@ -422,7 +422,7 @@ public:
       Expr<float> ior_d, Expr<float> abbe_v,
       const SampledWavelengths &swl) const noexcept override {
     const Float h_lambda = swl.lambdas.hero();
-    return cycles_spectrum::cauchy_ior(ior_d, abbe_v, make_float4(h_lambda)).x;
+    return spectra::cauchy_ior(ior_d, abbe_v, make_float4(h_lambda)).x;
   }
 
   [[nodiscard]] SampledSpectrum lane_iors(
@@ -430,7 +430,7 @@ public:
       const SampledSpectrum &lambdas) const noexcept override {
     const auto &l3 = lambdas.vec3();
     return SampledSpectrum::from_vec3(
-        cycles_spectrum::cauchy_ior(ior_d, abbe_v, make_float4(l3, l3.x))
+        spectra::cauchy_ior(ior_d, abbe_v, make_float4(l3, l3.x))
             .xyz());
   }
 

@@ -44,7 +44,7 @@ namespace detail {
 
 }// namespace detail
 
-namespace cycles45_tables {
+namespace surfaces::bsdf_lut {
 
 // Offsets into the contiguous Blender 4.5.10 Cycles BSDF lookup-table
 // buffer. The table payload is copied verbatim from
@@ -99,6 +99,6 @@ inline constexpr std::uint32_t thin_film_size =
 inline constexpr std::uint32_t total_size =
     thin_film_offset + thin_film_size;
 
-}// namespace cycles45_tables
+}// namespace surfaces::bsdf_lut
 
 }// namespace psycles::render

@@ -21,7 +21,7 @@ struct DeviceTable {
     UInt base;
 
     [[nodiscard]] Float load(UInt index) const noexcept {
-        return globals.cycles_bsdf_data(cycles45_tables::total_size+base+index);
+        return globals.cycles_bsdf_data(surfaces::bsdf_lut::total_size+base+index);
     }
     [[nodiscard]] UInt index(Float v) const noexcept { return cast<std::uint32_t>(v); }
     [[nodiscard]] Float scalar(UInt v) const noexcept { return cast<float>(v); }
@@ -42,7 +42,7 @@ struct DeviceTable {
         return a;
     }
 };
-using Table=psycles::surfaces::MeasuredBrdf<DeviceTable>;
+using Table=psycles::render::surfaces::MeasuredBrdf<DeviceTable>;
 
 void store_spectral(const Table &model,const Table::Response &response,
                     const MeasuredSpectralOutput *output) {
@@ -119,7 +119,7 @@ BsdfSample bsdf_measured_sample(const KernelGlobals &globals,const MeasuredClosu
                                 const MeasuredSpectralOutput *output) noexcept {
     Float3 value=make_float3(0.f),wo=make_float3(0.f);
     Float pdf=0.f;
-    UInt label=cycles_closure::label_none;
+    UInt label=shaders::closure::label_none;
     const auto n=closure.common.N;
     const Float cos_view=dot(n,wi);
     $if(cos_view>0.f) {
@@ -137,7 +137,7 @@ BsdfSample bsdf_measured_sample(const KernelGlobals &globals,const MeasuredClosu
             value=make_float3(result.r,result.g,result.b);
             pdf=result.pdf;
             store_spectral(model,result,output);
-            label=cycles_closure::label_reflect | cycles_closure::label_glossy;
+            label=shaders::closure::label_reflect | shaders::closure::label_glossy;
         };
     };
     // This model has no scalar GGX alpha. As for other tabulated glossy

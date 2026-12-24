@@ -247,7 +247,7 @@ make_shader_data(device_svm::ClosurePool *closure) noexcept {
 }
 
 namespace svm_detail = device_svm::detail;
-namespace closure_type = psycles::render::cycles_closure;
+namespace closure_type = psycles::render::shaders::closure;
 
 // Host/JIT reachability facts for the benchmark Principled image: only the
 // dynamically linked layers (sheen, coat, metallic, transmission, subsurface)

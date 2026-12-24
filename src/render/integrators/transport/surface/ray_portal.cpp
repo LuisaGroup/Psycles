@@ -41,15 +41,15 @@ UInt integrate_surface_ray_portal(const KernelGlobals &kg, const ShaderData &sd,
                                  Expr<std::uint32_t> closure_index,
                                  Expr<luisa::float4x4> object_inverse_transform,
                                  RayPortalState &state,
-                                 const cycles_path_state::Limits &limits) noexcept {
-  UInt label = cycles_closure::label_none;
+                                 const integrators::transport::state::Limits &limits) noexcept {
+  UInt label = shaders::closure::label_none;
   const auto &pool = *sd.closure;
   const auto pc = pool.ray_portal(closure_index);
   Float sum_sample_weight = 0.0f;
   UInt i = 0u;
   $while(i < pool.count()) {
     const auto sc = pool.common(i);
-    $if(cycles_closure::is_bsdf_or_bssrdf(sc.type)) {
+    $if(shaders::closure::is_bsdf_or_bssrdf(sc.type)) {
       sum_sample_weight += sc.sample_weight;
     };
     i += 1u;
@@ -71,8 +71,8 @@ UInt integrate_surface_ray_portal(const KernelGlobals &kg, const ShaderData &sd,
     state.dP = sd.dP;
     const auto pick_pdf = pc.common.sample_weight / sum_sample_weight;
     state.throughput *= pc.common.weight / pick_pdf;
-    label = cycles_closure::label_transmit | cycles_closure::label_ray_portal;
-    state.path = cycles_path_state::next_surface(
+    label = shaders::closure::label_transmit | shaders::closure::label_ray_portal;
+    state.path = integrators::transport::state::next_surface(
         state.path, label,
         (sd.flag & unsigned(abi::SD_BSDF_HAS_TRANSMISSION)) != 0u,
         (sd.flag & unsigned(abi::SD_RAY_PORTAL)) != 0u, limits);

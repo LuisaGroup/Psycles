@@ -8,7 +8,7 @@
 #include <span>
 #include <vector>
 
-namespace psycles::lenses {
+namespace psycles::render::lenses {
 
 // Lens design in object-to-sensor order. Spacing is the distance from the
 // surface vertex to the next vertex toward the sensor. All lengths in metres.
@@ -40,4 +40,4 @@ template<class Ops>
     const std::vector<Prescription> &elements,float diagonal,float focus,float stop_diameter,
     std::span<const float> abbe_numbers={});
 
-} // namespace psycles::lenses
+} // namespace psycles::render::lenses

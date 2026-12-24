@@ -3,7 +3,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace psycles::lenses {
+namespace psycles::render::lenses {
 namespace detail {
 [[nodiscard]] inline float focus_offset(const scene::CompoundLens &lens,float distance,float &focal_length) {
     using Ops=ScalarOps<double>;
@@ -120,4 +120,4 @@ scene::CompoundLens calibrate(
     detail::propose_pupil(lens);
     return lens;
 }
-} // namespace psycles::lenses
+} // namespace psycles::render::lenses

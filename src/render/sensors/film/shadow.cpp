@@ -11,12 +11,12 @@ void prepare_surface_shadow_pass(Var<DirectLightTaskCall> &task,
   task.path_flags = sample.path_flags;
   // Native integrate_surface_direct_light classifies the first scattering
   // event by ANY_PASS, independently of the later direct/indirect depth test.
-  $if((task.path_flags & cycles_path_state::flag_any_pass) != 0u) {
+  $if((task.path_flags & integrators::transport::state::flag_any_pass) != 0u) {
     task.diffuse_weight = sample.path_diffuse_weight;
     task.glossy_weight = sample.path_glossy_weight;
   }
   $else {
-    task.path_flags |= cycles_path_state::flag_surface_pass;
+    task.path_flags |= integrators::transport::state::flag_surface_pass;
     if (sample.is_spectral() && transport.spectral_bsdf.has_value()) {
       const auto diff_rgb = sample.reflectance_to_rgb(
           transport.spectral_diffuse_bsdf.value_or(
@@ -56,8 +56,8 @@ void accumulate_volume_light_film(PathSampleContext &sample,
   UInt shadow_flag = sample.path_flags;
   Float3 diffuse = sample.path_diffuse_weight;
   Float3 glossy = sample.path_glossy_weight;
-  $if((shadow_flag & cycles_path_state::flag_any_pass) == 0u) {
-    shadow_flag |= cycles_path_state::flag_volume_pass;
+  $if((shadow_flag & integrators::transport::state::flag_any_pass) == 0u) {
+    shadow_flag |= integrators::transport::state::flag_volume_pass;
     diffuse = make_float3(1.0f);
     glossy = make_float3(0.0f);
   };

@@ -31,7 +31,7 @@ int main() {
     using psycles::Vec3f;
     using psycles::compiler::resolve_cycles_emission_sampling;
     using psycles::scene::EmissionSampling;
-    using namespace psycles::lights;
+    using namespace psycles::render::lights;
 
     require(
         resolve_cycles_emission_sampling(

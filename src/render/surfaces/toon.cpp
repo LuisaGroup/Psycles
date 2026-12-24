@@ -80,12 +80,12 @@ BsdfSample bsdf_diffuse_toon_sample(const ToonClosure &closure,
       platform::sampling::one_minus_cosine_from_angle(sample_angle), random);
   Float3 value = make_float3(0.0f);
   Float pdf = cone.pdf;
-  UInt label = cycles_closure::label_none;
+  UInt label = shaders::closure::label_none;
   $if(dot(Ng, cone.direction) > 0.0f) {
     const auto angle = acos(cone.cosine);
     value = make_float3(
         pdf * toon_intensity(closure.param.size, closure.param.smooth, angle));
-    label = cycles_closure::label_reflect | cycles_closure::label_diffuse;
+    label = shaders::closure::label_reflect | shaders::closure::label_diffuse;
   }
   $else { pdf = 0.0f; };
   return {.value = value,
@@ -124,7 +124,7 @@ BsdfSample bsdf_glossy_toon_sample(const ToonClosure &closure,
   Float3 value = make_float3(0.0f);
   Float3 wo = make_float3(0.0f);
   Float pdf = 0.0f;
-  UInt label = cycles_closure::label_none;
+  UInt label = shaders::closure::label_none;
   const auto incoming_cosine = dot(closure.common.N, wi);
   $if(incoming_cosine > 0.0f) {
     const auto reflection = (2.0f * incoming_cosine) * closure.common.N - wi;
@@ -139,7 +139,7 @@ BsdfSample bsdf_glossy_toon_sample(const ToonClosure &closure,
       value = make_float3(pdf * toon_intensity(closure.param.size,
                                                closure.param.smooth,
                                                acos(cone.cosine)));
-      label = cycles_closure::label_glossy | cycles_closure::label_reflect;
+      label = shaders::closure::label_glossy | shaders::closure::label_reflect;
     };
   };
   return {.value = value,

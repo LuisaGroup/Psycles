@@ -305,7 +305,7 @@ using platform::vector_math::is_zero;
   const auto origin = platform::transform::point(matrix, sd.ray_P);
   const auto direction = platform::transform::direction(matrix, sd.P);
   return make_float3(select(0.0f, 1.0f,
-      psycles::lights::environment_portal_visible(origin, direction)));
+      psycles::render::lights::environment_portal_visible(origin, direction)));
 }
 
 [[nodiscard]] Float3 evaluate_plain_case(

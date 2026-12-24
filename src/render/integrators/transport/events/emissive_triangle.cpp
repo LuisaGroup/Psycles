@@ -352,7 +352,7 @@ class PathEmissiveTriangleComponent final
                 emitter.cycles_object_index = geom.p2_object.w;
                 emitter.cycles_primitive_index = geom.normal_primitive.w;
                 const auto shader_flags =
-                    packed_meta & (~cycles_shader_identity::shader_mask);
+                    packed_meta & (~shaders::identity::shader_mask);
                 emitter.cycles_shader_flags = shader_flags;
                 emitter.cycles_shader_id =
                     (packed_meta & emissive_geom_shader_mask) | shader_flags;

@@ -15,9 +15,9 @@
 
 namespace {
 using namespace pbrt_oracle;
-using S=psycles::surfaces::SurfaceScattering<ScalarOps>;
-using Layer=psycles::surfaces::LayeredSurface<ScalarOps>;
-using Fiber=psycles::surfaces::FiberScattering<ScalarOps>;
+using S=psycles::render::surfaces::SurfaceScattering<ScalarOps>;
+using Layer=psycles::render::surfaces::LayeredSurface<ScalarOps>;
+using Fiber=psycles::render::surfaces::FiberScattering<ScalarOps>;
 
 struct Metric {
     double data=0,ref=0,d2=0;

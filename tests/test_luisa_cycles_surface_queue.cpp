@@ -969,13 +969,13 @@ int main(int argc, char **argv) {
       CurveSegmentGpu{.key_begin = 0u, .curve_index_and_flags = 1u},
       CurveSegmentGpu{.key_begin = 0u, .curve_index_and_flags = 0u}};
   const std::array<unsigned, 4u> triangles{
-      12u | cycles_shader_identity::smooth_normal | cycles_shader_identity::cast_shadow,
-      19u | cycles_shader_identity::cast_shadow,
-      12u | cycles_shader_identity::cast_shadow, 38u | cycles_shader_identity::use_mis};
+      12u | psycles::render::shaders::identity::smooth_normal | psycles::render::shaders::identity::cast_shadow,
+      19u | psycles::render::shaders::identity::cast_shadow,
+      12u | psycles::render::shaders::identity::cast_shadow, 38u | psycles::render::shaders::identity::use_mis};
   const std::array curves{abi::KernelCurve{.shader_id = static_cast<int>(
-                                               3u | cycles_shader_identity::cast_shadow)},
+                                               3u | psycles::render::shaders::identity::cast_shadow)},
                           abi::KernelCurve{.shader_id = static_cast<int>(
-                                               6u | cycles_shader_identity::use_mis)}};
+                                               6u | psycles::render::shaders::identity::use_mis)}};
   const std::array hits{CommittedHit{.inst = 0u, .prim = 0u, .hit_type = 1u},
                         CommittedHit{.inst = 0u, .prim = 1u, .hit_type = 1u},
                         CommittedHit{.inst = 1u, .prim = 0u, .hit_type = 1u},

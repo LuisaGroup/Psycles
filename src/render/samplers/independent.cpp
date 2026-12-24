@@ -20,9 +20,9 @@ namespace {
                            std::uint32_t component) noexcept {
   UInt v = sample * 747796405u + 2891336453u;
   v ^= rng_hash * 0x9e3779b1u;
-  v = cycles_sampler::hash_hp_seeded_uint(
+  v = samplers::hash_hp_seeded_uint(
       v, (dimension * 4u + component) ^ 0x85ebca6bu);
-  return cycles_sampler::hash_hp_uint(v ^ (v >> 13u));
+  return samplers::hash_hp_uint(v ^ (v >> 13u));
 }
 
 class IndependentSamplerInstance final : public SamplerInstance {
@@ -47,7 +47,7 @@ public:
 
   [[nodiscard]] UInt pixel_hash(Expr<std::uint32_t> x, Expr<std::uint32_t> y,
                                 Expr<std::uint32_t> seed) const noexcept override {
-    return cycles_sampler::pixel_hash(x, y, seed);
+    return samplers::pixel_hash(x, y, seed);
   }
 
   [[nodiscard]] Float sample_1d(Expr<std::uint32_t> sample,
@@ -93,7 +93,7 @@ public:
       Expr<std::uint32_t> branch_count,
       std::uint32_t dimension) const noexcept override {
     return sample_2d(sample * branch_count + branch, rng_hash,
-                     cycles_sampler::path_state_dimension(rng_offset, dimension));
+                     samplers::path_state_dimension(rng_offset, dimension));
   }
 };
 

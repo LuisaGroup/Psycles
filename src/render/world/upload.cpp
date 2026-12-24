@@ -223,7 +223,7 @@ build_scene_traversal_tables(SceneTraversalTableBuildInput input) {
 
         const auto cycles_object_index =
             instance.cycles_object_index !=
-                    cycles_shader_identity::invalid_index
+                    shaders::identity::invalid_index
                 ? instance.cycles_object_index
                 : static_cast<std::uint32_t>(instance_index);
         result.instances.emplace_back(SceneTraversalInstanceGpu{

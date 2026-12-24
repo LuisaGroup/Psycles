@@ -1080,7 +1080,7 @@ int main(int argc, char **argv) {
                             cast<float>(primitive.cycles_object_index),
                             cast<float>(primitive.cycles_primitive_index),
                             cast<float>(primitive.cycles_surface_shader &
-                                        cycles_shader_identity::shader_mask)));
+                                        psycles::render::shaders::identity::shader_mask)));
     };
     $if(test == 7u) {
       const auto geometry = curve_geometry->emit(scene, 1u, 0u, ray, 2.0f);

@@ -28,7 +28,7 @@ constexpr std::array<std::uint32_t, 96u>
 make_sobol_burley_directions_1_2_3() noexcept {
   std::array<std::uint32_t, 96u> out{};
   for (std::size_t i = 0u; i < 64u; ++i) {
-    out[i] = cycles_sampler::sobol_burley_directions_1_2[i];
+    out[i] = samplers::sobol_burley_directions_1_2[i];
   }
   std::array<std::uint32_t, 32u> msb{};
   msb[0u] = 1u << 31u;
@@ -56,7 +56,7 @@ static_assert(sobol_burley_directions_1_2_3[66u] == 0x00000005u);
     const Expr<Buffer<std::uint32_t>> &directions) noexcept {
   UInt result = 0u;
   if (dim == 0u) {
-    result = cycles_sampler::reverse_bits(reversed_index);
+    result = samplers::reverse_bits(reversed_index);
   } else {
     const auto table_offset = static_cast<std::uint32_t>((dim - 1u) * 32u);
     UInt bit = 0u;
@@ -68,8 +68,8 @@ static_assert(sobol_burley_directions_1_2_3[66u] == 0x00000005u);
       reversed_index <<= 1u;
     };
   }
-  result = cycles_sampler::reverse_bits(
-      cycles_sampler::reversed_bit_owen(result, scramble_seed));
+  result = samplers::reverse_bits(
+      samplers::reversed_bit_owen(result, scramble_seed));
   return cast<float>(result) * (1.0f / 4294967808.0f);
 }
 
@@ -85,9 +85,9 @@ private:
                                    Expr<std::uint32_t> rng_hash,
                                    Expr<std::uint32_t> dimension,
                                    UInt &seed_out) const noexcept {
-    seed_out = rng_hash ^ cycles_sampler::hash_hp_uint(dimension);
-    return cycles_sampler::reversed_bit_owen(
-        cycles_sampler::reverse_bits(sample), seed_out ^ 0xcaa726acu);
+    seed_out = rng_hash ^ samplers::hash_hp_uint(dimension);
+    return samplers::reversed_bit_owen(
+        samplers::reverse_bits(sample), seed_out ^ 0xcaa726acu);
   }
 
 public:
@@ -115,7 +115,7 @@ public:
 
   [[nodiscard]] UInt pixel_hash(Expr<std::uint32_t> x, Expr<std::uint32_t> y,
                                 Expr<std::uint32_t> seed) const noexcept override {
-    return cycles_sampler::pixel_hash(x, y, seed);
+    return samplers::pixel_hash(x, y, seed);
   }
 
   [[nodiscard]] Float sample_1d(Expr<std::uint32_t> sample,
@@ -166,7 +166,7 @@ public:
       Expr<std::uint32_t> branch_count,
       std::uint32_t dimension) const noexcept override {
     return sample_2d(sample * branch_count + branch, rng_hash,
-                     cycles_sampler::path_state_dimension(rng_offset, dimension));
+                     samplers::path_state_dimension(rng_offset, dimension));
   }
 };
 

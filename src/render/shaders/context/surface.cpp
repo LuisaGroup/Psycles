@@ -28,7 +28,7 @@ namespace {
 using namespace luisa::compute;
 namespace svm = ::psycles::render::cycles_svm;
 namespace svm_detail = ::psycles::render::cycles_svm::detail;
-namespace closure = ::psycles::render::cycles_closure;
+namespace closure = ::psycles::render::shaders::closure;
 namespace abi = ::psycles::compiler::cycles_svm;
 
 [[nodiscard]] UInt runtime_flags(Expr<std::uint32_t> flags) noexcept {
@@ -640,7 +640,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
             scene_ref->cycles_svm->objects->contiguous_objects();
       }
       const svm::PathState path_state{
-          cycles_path_state::from_contract_shader_visibility(
+          integrators::transport::state::from_contract_shader_visibility(
               context.point.ray_visibility),
           context.path_flags,
           context.point.ray_depth,
@@ -706,9 +706,9 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
           $while(ci < _closures->count()) {
             const auto common = _closures->common(ci);
             const auto is_sms_cl =
-                cycles_closure::is_glass(common.type) |
-                cycles_closure::is_reflection_microfacet(common.type) |
-                cycles_closure::is_refraction_microfacet(common.type);
+                shaders::closure::is_glass(common.type) |
+                shaders::closure::is_reflection_microfacet(common.type) |
+                shaders::closure::is_refraction_microfacet(common.type);
             $if(is_sms_cl) {
               const auto m = _closures->microfacet(ci);
               const auto alpha2 = m.param.alpha_x * m.param.alpha_y;
@@ -730,7 +730,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
       if ((_scene->cycles_svm->kernel_features &
            svm::kernel_feature_subsurface) != 0u) {
         const auto subsurface_exit =
-            (path_state.flag & cycles_path_state::flag_subsurface) != 0u;
+            (path_state.flag & integrators::transport::state::flag_subsurface) != 0u;
         const auto material_evaluated = svm_detail::surface_shader_material_eval_required(
             subsurface_exit, _shader_data->flag);
         $if(material_evaluated) { evaluate_material(); };

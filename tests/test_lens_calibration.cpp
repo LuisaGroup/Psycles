@@ -11,7 +11,7 @@ int main(int argc, char **argv) {
     const auto lens = psycles::io::load_pbrt_lens(argv[1], 35.f, 40.f, 12.f);
     if (!lens.valid() || lens.surfaces.size() != 3u ||
         std::abs(lens.surfaces.front().opening - .006f) > 1.e-7f) return 2;
-    using namespace psycles::lenses;
+    using namespace psycles::render::lenses;
     std::vector<float> block;
     append_calibration(lens, block);
     if (block.size() != surface_base + 4u * lens.surfaces.size() ||

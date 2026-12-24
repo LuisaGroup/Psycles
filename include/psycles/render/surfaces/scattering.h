@@ -5,7 +5,7 @@
 #pragma once
 #include <psycles/render/surfaces/microfacet.h>
 
-namespace psycles::surfaces {
+namespace psycles::render::surfaces {
 
 // Both directions point away from the interaction. 'view' points to the
 // previous vertex. The returned value includes abs(next.z). A smooth
@@ -218,4 +218,4 @@ struct SurfaceScattering {
     }
 };
 
-} // namespace psycles::surfaces
+} // namespace psycles::render::surfaces

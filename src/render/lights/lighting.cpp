@@ -44,7 +44,7 @@ make_light_transport_callables(scene::DirectLightSampling mode) noexcept {
     ClampLightContributionCallable clamp_light_contribution =
       [](Float3 contribution, UInt depth, Float direct_limit,
            Float indirect_limit) noexcept {
-        return cycles_film_light::clamp(contribution, depth, direct_limit,
+        return sensors::film::clamp(contribution, depth, direct_limit,
                 indirect_limit);
         };
     LightSampleRouletteCallable light_sample_roulette_weight =

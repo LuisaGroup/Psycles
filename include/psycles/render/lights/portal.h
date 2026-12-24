@@ -1,6 +1,6 @@
 #pragma once
 
-namespace psycles::lights {
+namespace psycles::render::lights {
 
 // Portal coordinates map the rectangle to [-1,1]^2 in z=0. The normal
 // points from the interior towards the environment. Multiplying by d.z
@@ -12,4 +12,4 @@ template<typename V>
     return (o.z<0.f) & (d.z>0.f) & (x>=-d.z) & (x<=d.z) & (y>=-d.z) & (y<=d.z);
 }
 
-} // namespace psycles::lights
+} // namespace psycles::render::lights

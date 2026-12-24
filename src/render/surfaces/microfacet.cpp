@@ -22,7 +22,7 @@ namespace psycles::render::cycles_svm::detail {
 using namespace luisa::compute;
 using namespace compiler::cycles_svm;
 namespace table_detail = ::psycles::render::detail;
-namespace closure_type = ::psycles::render::cycles_closure;
+namespace closure_type = ::psycles::render::shaders::closure;
 
 namespace microfacet_energy {
 
@@ -292,10 +292,10 @@ struct MultiGgxEnergyAdjustment {
     Expr<luisa::float3> average_fresnel) noexcept {
     const auto energy = table_detail::cycles_table_2d(
         kernel_globals, table_roughness, mu,
-        UInt{cycles45_tables::ggx_e_offset}, 32u, 32u);
+        UInt{surfaces::bsdf_lut::ggx_e_offset}, 32u, 32u);
     const auto average_energy = table_detail::cycles_table_1d(
         kernel_globals, table_roughness,
-        UInt{cycles45_tables::ggx_eavg_offset}, 32u);
+        UInt{surfaces::bsdf_lut::ggx_eavg_offset}, 32u);
     return multi_ggx_energy_adjustment(energy, average_energy,
                                       average_fresnel);
 }
@@ -319,12 +319,12 @@ struct GlassDirectionalEnergy {
     const KernelGlobals &kernel_globals, Expr<float> mu, Expr<float> table_roughness,
     Expr<float> ior) noexcept {
     Float lookup_ior = ior;
-    UInt energy_offset = cycles45_tables::ggx_glass_e_offset;
-    UInt average_offset = cycles45_tables::ggx_glass_eavg_offset;
+    UInt energy_offset = surfaces::bsdf_lut::ggx_glass_e_offset;
+    UInt average_offset = surfaces::bsdf_lut::ggx_glass_eavg_offset;
     $if (lookup_ior < 1.0f) {
         lookup_ior = 1.0f / lookup_ior;
-        energy_offset = cycles45_tables::ggx_glass_inv_e_offset;
-        average_offset = cycles45_tables::ggx_glass_inv_eavg_offset;
+        energy_offset = surfaces::bsdf_lut::ggx_glass_inv_e_offset;
+        average_offset = surfaces::bsdf_lut::ggx_glass_inv_eavg_offset;
     };
     const auto z = sqrt(abs((lookup_ior - 1.0f) / (lookup_ior + 1.0f)));
     const auto energy = table_detail::cycles_table_3d(
@@ -698,7 +698,7 @@ void preview_specular_setup(
                 const auto mu = clamp(dot(shader_data.wi, normal), 0.0f, 1.0f);
                 const auto energy = table_detail::cycles_table_2d(
                     kernel_globals, sqrt(alpha), mu,
-                    UInt{cycles45_tables::ggx_e_offset}, 32u, 32u);
+                    UInt{surfaces::bsdf_lut::ggx_e_offset}, 32u, 32u);
                 const MicrofacetParam param{
                     .alpha_x = alpha, .alpha_y = alpha, .ior = 1.0f,
                     .energy_scale = select(1.0f, 1.0f / clamp(energy, 0.01f, 1.0f),
@@ -1161,12 +1161,12 @@ struct WindowEnergy {
     Expr<float> alpha_x, Expr<float> alpha_y) noexcept {
     const auto roughness = sqrt(sqrt(0.5f * (square(alpha_x) + square(alpha_y))));
     const auto z = sqrt(abs((ior - 1.0f) / (ior + 1.0f)));
-    const auto offset = select(UInt{cycles45_tables::ggx_glass_e_offset},
-                               UInt{cycles45_tables::ggx_glass_inv_e_offset}, ior < 1.0f);
+    const auto offset = select(UInt{surfaces::bsdf_lut::ggx_glass_e_offset},
+                               UInt{surfaces::bsdf_lut::ggx_glass_inv_e_offset}, ior < 1.0f);
     const auto dielectric = table_detail::cycles_table_3d(
         kernel_globals, roughness, mu, z, offset, 16u, 16u, 16u);
     const auto mirror = table_detail::cycles_table_2d(
-        kernel_globals, roughness, mu, UInt{cycles45_tables::ggx_e_offset}, 32u, 32u);
+        kernel_globals, roughness, mu, UInt{surfaces::bsdf_lut::ggx_e_offset}, 32u, 32u);
     const auto loss = max(0.0f, min(1.0f - mirror, 1.0f - dielectric));
     return {1.0f + loss / max(mirror, 1.0e-6f), loss};
 }

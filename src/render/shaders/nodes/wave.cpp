@@ -4,7 +4,7 @@
 
 #include <luisa/dsl/func.h>
 
-namespace psycles::render::cycles_wave {
+namespace psycles::render::shaders::wave {
 namespace {
 
 using DistortionNoiseCallable =
@@ -17,7 +17,7 @@ distortion_noise_callable() noexcept {
         [](Float3 point,
            Float detail,
            Float roughness) noexcept {
-            return cycles_noise::fbm(
+            return shaders::noise::fbm(
                 point,
                 detail,
                 roughness,
@@ -43,4 +43,4 @@ Float distortion_noise(
         roughness);
 }
 
-}// namespace psycles::render::cycles_wave
+}// namespace psycles::render::shaders::wave

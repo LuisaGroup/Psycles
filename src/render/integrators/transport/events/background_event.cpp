@@ -66,7 +66,7 @@ class BackgroundEventStageImpl final
         // receiver and continuing through at least one marked interface.
         // Directly visible worlds and specular camera paths stay with PT.
         if (config.photon_map && config.sppm.environment_only) {
-            world_visible &= (path_flags & cycles_path_state::flag_caustic_caster_chain) == 0u;
+            world_visible &= (path_flags & integrators::transport::state::flag_caustic_caster_chain) == 0u;
         }
         if (scene->has_receiver_links) {
             world_visible &= !excludes_light_path(*scene, scene->cycles_background_object_index,
@@ -91,7 +91,7 @@ class BackgroundEventStageImpl final
                 if (config.next_event_estimation && scene->has_shadow_links &&
                     (scene->cycles_background_shader_flags & cycles_svm::shader_use_mis) != 0u) {
                     linked_delta = (path_depth > 0u) &
-                        ((path_flags & cycles_path_state::flag_singular) != 0u) &
+                        ((path_flags & integrators::transport::state::flag_singular) != 0u) &
                         uses_linked_shadows(*scene, scene->cycles_background_object_index);
                 }
                 $if(competing | linked_delta) {
@@ -159,7 +159,7 @@ class BackgroundEventStageImpl final
         const auto commit_background = [&]() noexcept {
             if (_ambient_occlusion_bounce_approximation) {
                 const auto ambient_occlusion_bounce =
-                    cycles_path_state::ambient_occlusion_bounce(
+                    integrators::transport::state::ambient_occlusion_bounce(
                         path_depth,
                         transmission_depth,
                         glossy_depth,
@@ -202,7 +202,7 @@ class BackgroundEventStageImpl final
                          .transparent_background !=
                      0u) &
                     ((path_flags &
-                      cycles_path_state::
+                      integrators::transport::state::
                           flag_transparent_background) !=
                      0u);
                 $if(transparent_background_ray) {

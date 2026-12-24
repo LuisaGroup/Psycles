@@ -846,7 +846,7 @@ struct DistributionReadback {
     const auto direction =
         background_sampling::equirectangular_to_direction(u, v);
     const auto incoming = -direction;
-    const auto gabor = cycles_gabor::evaluate(
+    const auto gabor = psycles::render::shaders::gabor::evaluate(
         luisa::compute::UInt{static_cast<std::uint32_t>(
             psycles::compiler::cycles_svm::NODE_GABOR_TYPE_2D)},
         incoming,
@@ -877,7 +877,7 @@ struct DistributionReadback {
     radiance.emplace_back(value.x, value.y, value.z);
   }
   const auto distribution =
-      psycles::lights::build_background_distribution(
+      psycles::render::lights::build_background_distribution(
           radiance, kBackgroundImportanceMapWidth,
           kBackgroundImportanceMapHeight);
   expect(distribution.valid(),

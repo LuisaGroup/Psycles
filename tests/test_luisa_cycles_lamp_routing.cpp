@@ -21,7 +21,7 @@ using namespace luisa::compute::coro;
 using namespace psycles::render::detail;
 namespace scene = psycles::scene;
 namespace f = psycles::test_support::lamp_routing;
-namespace path = psycles::render::cycles_path_state;
+namespace path = psycles::render::integrators::transport::state;
 
 template <typename Function> Function unbound() {
   return Function{

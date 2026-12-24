@@ -232,7 +232,7 @@ make_payload(const NishitaImageBinding &binding) {
 // src/render/world/images_upload.cpp. Each 8x8 thread evaluates one
 // unique Nishita sky texel and writes both mirrored halves of the 512x128 LUT.
 [[nodiscard]] auto make_bench_nishita_precompute() {
-  namespace nishita = psycles::render::cycles_nishita;
+  namespace nishita = psycles::render::shaders::nishita;
   return Kernel2D{
       [](ImageFloat image, BufferFloat4 sun_pixels, Float sun_elevation,
          Float angular_diameter, Float altitude, Float air_density,
@@ -263,7 +263,7 @@ template <typename Texture>
 [[nodiscard]] luisa::compute::Float3 sample_cycles_oracle_lut_xyz(
     const Texture &texture, luisa::compute::Expr<luisa::float3> direction,
     luisa::compute::Expr<float> sun_rotation) noexcept {
-  namespace nishita = psycles::render::cycles_nishita;
+  namespace nishita = psycles::render::shaders::nishita;
   using namespace luisa::compute;
   const auto theta = acos(clamp(direction.z, -1.0f, 1.0f));
   const auto phi = atan2(direction.y, direction.x);
@@ -301,7 +301,7 @@ template <typename Texture>
     Device &device, Stream &stream, std::string_view backend,
     std::string_view device_name,
     const psycles_bench::BenchOptions &bench_opt) {
-  namespace nishita = psycles::render::cycles_nishita;
+  namespace nishita = psycles::render::shaders::nishita;
   const psycles::scene::NishitaSkyDesc sky{
       .sun_elevation = 0.9250245094299316f,
       .sun_rotation = 3.6651914755450647f,

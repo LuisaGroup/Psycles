@@ -93,7 +93,7 @@ Var<ShadowTraceResultCall> DirectLightTaskEvaluator::trace(
       parameters.shadow_storage_block_size,
       task.shadow_throughput,
       make_shadow_shader_context(
-          pack_shader_evaluation_state(cycles_path_state::shadow_shader_state(
+          pack_shader_evaluation_state(integrators::transport::state::shadow_shader_state(
               task.path_depth, task.diffuse_depth.cast<unsigned>(), task.glossy_depth.cast<unsigned>(),
               task.transparent_depth.cast<unsigned>(), task.transmission_depth,
               task.portal_depth.cast<unsigned>())),
@@ -238,7 +238,7 @@ Bool DirectLightTaskEvaluator::shade_light_nee(
           spectral->unshadowed_contribution * *evaluated_spec;
       const auto secondary_terminated =
           (task.path_flags &
-           cycles_path_state::flag_spectral_secondary_terminated) != 0u;
+           integrators::transport::state::flag_spectral_secondary_terminated) != 0u;
       const auto final_spec = finalize_direct_light_sample_spectral(
           light_sample_roulette, local_unshadowed,
           spectral->nee_path_throughput, secondary_terminated,
@@ -309,7 +309,7 @@ DirectLightShadowStep DirectLightTaskEvaluator::shade_shadow(
     const auto ray = make_ray(task.ray_origin, task.ray_direction,
                               task.ray_minimum, task.ray_maximum);
     auto context = make_shadow_shader_context(
-        pack_shader_evaluation_state(cycles_path_state::shadow_shader_state(
+        pack_shader_evaluation_state(integrators::transport::state::shadow_shader_state(
             task.path_depth, task.diffuse_depth.cast<unsigned>(), task.glossy_depth.cast<unsigned>(),
             task.transparent_depth.cast<unsigned>(), task.transmission_depth,
             task.portal_depth.cast<unsigned>())),
@@ -344,7 +344,7 @@ DirectLightShadowStep DirectLightTaskEvaluator::shade_shadow(
           if (photon_scene) {
             // Retain direct light that misses a marked caster, including
             // partial coverage by the caster and ordinary alpha cutouts.
-            $if((task.path_flags & cycles_path_state::flag_photon_visible_point) != 0u) {
+            $if((task.path_flags & integrators::transport::state::flag_photon_visible_point) != 0u) {
               const auto mask = shadow_skip_mask(photon_scene, surface->shadow_only_skip,
                                                  surface->object, task.light_object);
               $if((mask & shadow_skip_caustic) != 0u) { carries_light = false; $break; };
@@ -368,7 +368,7 @@ DirectLightShadowStep DirectLightTaskEvaluator::shade_shadow(
           context.path.transparent_depth =
               (context.path.transparent_depth + 1u) & 0xffffu;
           context.rng_offset =
-              (context.rng_offset + cycles_path_state::bounce_dimension_count) &
+              (context.rng_offset + integrators::transport::state::bounce_dimension_count) &
               0xffffu;
         };
         carries_light =

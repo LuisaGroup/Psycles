@@ -18,10 +18,10 @@ void require(bool condition, std::string_view message) {
   }
 }
 
-[[nodiscard]] psycles::lights::LightTreeEmitter
+[[nodiscard]] psycles::render::lights::LightTreeEmitter
 emitter(std::uint32_t identity, psycles::Vec3f position, float energy,
         bool distant = false) {
-  using namespace psycles::lights;
+  using namespace psycles::render::lights;
   return {.measure = {.bounds = {.minimum = position,
                                  .maximum = position,
                                  .empty = distant},
@@ -36,10 +36,10 @@ emitter(std::uint32_t identity, psycles::Vec3f position, float energy,
           .distant = distant};
 }
 
-[[nodiscard]] psycles::lights::LightTreeEmitter oriented_emitter(
+[[nodiscard]] psycles::render::lights::LightTreeEmitter oriented_emitter(
     std::uint32_t identity, psycles::Vec3f position, psycles::Vec3f axis,
     float theta_o, float theta_e, float energy = 1.0f) {
-  using namespace psycles::lights;
+  using namespace psycles::render::lights;
   return {.measure = {.bounds = {.minimum = position,
                                  .maximum = position,
                                  .empty = false},
@@ -64,8 +64,8 @@ emitter(std::uint32_t identity, psycles::Vec3f position, float energy,
 }
 
 [[nodiscard]] bool close(
-    const psycles::lights::LightTreeMeasure &a,
-    const psycles::lights::LightTreeMeasure &b,
+    const psycles::render::lights::LightTreeMeasure &a,
+    const psycles::render::lights::LightTreeMeasure &b,
     float tolerance = 1.0e-6f) {
   return a.bounds.empty == b.bounds.empty &&
          (a.bounds.empty ||
@@ -82,7 +82,7 @@ emitter(std::uint32_t identity, psycles::Vec3f position, float energy,
 } // namespace
 
 int main() {
-  using namespace psycles::lights;
+  using namespace psycles::render::lights;
 
   const LightTreeBounds a{.minimum = {-1.0f, 0.0f, 2.0f},
                           .maximum = {0.0f, 1.0f, 3.0f},

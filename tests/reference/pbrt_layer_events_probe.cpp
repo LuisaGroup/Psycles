@@ -17,8 +17,8 @@
 
 namespace {
 using namespace pbrt_oracle;
-using S=psycles::surfaces::SurfaceScattering<ScalarOps>;
-using Layer=psycles::surfaces::LayeredSurface<ScalarOps>;
+using S=psycles::render::surfaces::SurfaceScattering<ScalarOps>;
+using Layer=psycles::render::surfaces::LayeredSurface<ScalarOps>;
 
 S::Alpha axes(const Fixture &p,bool base) {
     return S::ggx(S::alpha(base?p.base_x:p.x,p.remap),S::alpha(base?p.base_y:p.y,p.remap));

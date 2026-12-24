@@ -166,7 +166,7 @@ class EmissiveMeshDirectLightProvider final : public DirectLightProvider {
                          .light_primitive = emitter.cycles_primitive_index,
                          .shader_flags = emitter.cycles_shader_flags,
                          .apply_mis =
-                             (emitter.cycles_shader_flags & cycles_shader_identity::use_mis) != 0u,
+                             (emitter.cycles_shader_flags & shaders::identity::use_mis) != 0u,
                          .constant_light_shader = constant_emission,
                          .distant = false,
                          .valid = true,
@@ -189,7 +189,7 @@ class EmissiveMeshDirectLightProvider final : public DirectLightProvider {
                              emitter.cycles_object_index),
                          .visibility_flag =
                              emitter.cycles_shader_flags &
-                             cycles_shader_identity::exclude_any,
+                             shaders::identity::exclude_any,
                          .selection_pdf = selected_light.selection_pdf});
                 }
             };

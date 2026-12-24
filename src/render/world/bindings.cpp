@@ -29,7 +29,7 @@ namespace psycles::render::detail {
 
 [[nodiscard]] Var<ShaderEvaluationStateCall>
 pack_shader_evaluation_state(
-    const cycles_path_state::ShaderEvaluationState
+    const integrators::transport::state::ShaderEvaluationState
         &state) noexcept {
     Var<ShaderEvaluationStateCall> result;
     result.ray_visibility = state.ray_visibility;

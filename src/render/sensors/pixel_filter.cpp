@@ -7,7 +7,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace psycles::sensors {
+namespace psycles::render::sensors {
 namespace {
 
 using FilterFunction = float (*)(float, float);
@@ -182,4 +182,4 @@ float sample_piecewise_filter(const PixelFilterTable &table, float u) {
     return .5f + std::lerp(-table[1], table[1], t);
 }
 
-} // namespace psycles::sensors
+} // namespace psycles::render::sensors

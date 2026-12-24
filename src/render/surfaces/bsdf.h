@@ -59,7 +59,7 @@ inline constexpr ClosureTypeMask all_closure_types = ~ClosureTypeMask{0u};
 
 [[nodiscard]] constexpr ClosureTypeMask closure_types_for_kernel_features(
     std::uint32_t kernel_features) noexcept {
-  namespace closure = ::psycles::render::cycles_closure;
+  namespace closure = ::psycles::render::shaders::closure;
   auto result = all_closure_types;
   // Direct projection of Cycles features.h: __HAIR__ encloses every hair
   // consumer, __PRINCIPLED_HAIR__ further guards Chiang/Huang, and

@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace psycles::transport {
+namespace psycles::render::integrators::transport {
 
 // Per-path dimension contract shared by every sequence generator. Keep the
 // aliases between mutually exclusive volume, surface and subsurface events.
@@ -41,4 +41,4 @@ template<typename Sample, typename Offset, typename Draw>
     return draw(sample, 0u, rng_offset, volume_expansion_order_dimension);
 }
 
-} // namespace psycles::transport
+} // namespace psycles::render::integrators::transport

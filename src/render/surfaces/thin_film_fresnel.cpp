@@ -173,14 +173,14 @@ lookup_sensitivity(const CyclesBsdfTableReader &services,
                    Float optical_path_difference) noexcept {
   static_assert(Channel < 3u);
   constexpr float two_pi = 6.28318530717958647692f;
-  constexpr auto size = cycles45_tables::thin_film_table_size;
+  constexpr auto size = surfaces::bsdf_lut::thin_film_table_size;
   const auto coordinate = two_pi * optical_path_difference / 60000.0f;
   return {.real = cycles_table_1d(
               services, coordinate,
-              UInt{cycles45_tables::thin_film_offset + Channel * size}, size),
+              UInt{surfaces::bsdf_lut::thin_film_offset + Channel * size}, size),
           .imaginary = cycles_table_1d(
               services, coordinate,
-              UInt{cycles45_tables::thin_film_offset + (Channel + 3u) * size},
+              UInt{surfaces::bsdf_lut::thin_film_offset + (Channel + 3u) * size},
               size)};
 }
 

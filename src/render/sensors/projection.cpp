@@ -10,7 +10,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace psycles::sensors {
+namespace psycles::render::sensors {
 namespace {
 
 float &element(Mat4f &m, unsigned r, unsigned c) { return m.elements[c * 4u + r]; }
@@ -169,4 +169,4 @@ RasterProjection make_projection(
   return result;
 }
 
-} // namespace psycles::sensors
+} // namespace psycles::render::sensors

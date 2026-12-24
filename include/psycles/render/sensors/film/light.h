@@ -6,7 +6,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_film_light {
+namespace psycles::render::sensors::film {
 
 // Cycles' film_clamp_light first maps every non-finite contribution component
 // to zero and only then applies the direct/indirect sample limit. Keeping the
@@ -48,4 +48,4 @@ namespace psycles::render::cycles_film_light {
         should_clamp);
 }
 
-}// namespace psycles::render::cycles_film_light
+}// namespace psycles::render::sensors::film

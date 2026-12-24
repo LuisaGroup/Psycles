@@ -19,7 +19,7 @@ namespace psycles::render::detail::bidir {
 namespace svm = cycles_svm;
 namespace svm_detail = svm::detail;
 namespace abi = compiler::cycles_svm;
-namespace cc = cycles_closure;
+namespace cc = shaders::closure;
 
 BidirSurfaceContext::BidirSurfaceContext(
     const std::shared_ptr<LuisaSceneData> &scene,

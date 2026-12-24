@@ -44,7 +44,7 @@ struct AnisotropicLobeParams {
   const auto q = 1.0f - anisotropy;
   const auto sum_squares = 2.0f * alpha * alpha;
   const auto ax = sqrt(sum_squares / (1.0f + q * q));
-  constexpr auto delta = cycles_closure::microfacet_singular_alpha_product;
+  constexpr auto delta = shaders::closure::microfacet_singular_alpha_product;
   constexpr float min_axis = 1.e-6f;
   const auto lower_bound = max(min_axis, delta / max(alpha, min_axis));
   const auto ay = max(q * ax, min(alpha, lower_bound));

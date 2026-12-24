@@ -109,7 +109,7 @@ public:
     const UInt x = i & 63u;
     const UInt y = i >> 6u;
     const UInt h = pmj.pixel_hash(x, y, seed);
-    const UInt old = x | (y << 6u) | (b::cycles_sampler::pixel_hash(x, y, 0u) << 12u);
+    const UInt old = x | (y << 6u) | (b::samplers::pixel_hash(x, y, 0u) << 12u);
     const Float2 v = pmj.sample_2d(i & 255u, h, 5u);
     out.write(i, make_uint4(h, old, v.x.as<luisa::uint>(), v.y.as<luisa::uint>()));
   });

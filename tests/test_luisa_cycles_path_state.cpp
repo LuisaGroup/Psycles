@@ -16,29 +16,29 @@ using namespace luisa::compute;
 using namespace psycles::render;
 
 constexpr auto expected_diffuse_flag =
-    cycles_path_state::flag_reflect |
-    cycles_path_state::flag_diffuse_ancestor |
-    cycles_path_state::flag_terminate_after_transparent |
-    cycles_path_state::flag_surface_pass;
+    psycles::render::integrators::transport::state::flag_reflect |
+    psycles::render::integrators::transport::state::flag_diffuse_ancestor |
+    psycles::render::integrators::transport::state::flag_terminate_after_transparent |
+    psycles::render::integrators::transport::state::flag_surface_pass;
 
 constexpr auto expected_singular_flag =
-    cycles_path_state::flag_reflect |
-    cycles_path_state::flag_singular |
-    cycles_path_state::flag_mis_skip |
-    cycles_path_state::flag_terminate_after_transparent |
-    cycles_path_state::flag_surface_pass;
+    psycles::render::integrators::transport::state::flag_reflect |
+    psycles::render::integrators::transport::state::flag_singular |
+    psycles::render::integrators::transport::state::flag_mis_skip |
+    psycles::render::integrators::transport::state::flag_terminate_after_transparent |
+    psycles::render::integrators::transport::state::flag_surface_pass;
 
 // These are an ABI shared with Cycles' PathRayFlag. In particular, the
 // BSSRDF method and orientation must remain path-state bits rather than
 // widening the INTERSECT_SUBSURFACE continuation payload.
-static_assert(cycles_path_state::flag_subsurface_random_walk == (1u << 14u));
-static_assert(cycles_path_state::flag_subsurface_disk == (1u << 15u));
-static_assert(cycles_path_state::flag_subsurface_backfacing == (1u << 16u));
+static_assert(psycles::render::integrators::transport::state::flag_subsurface_random_walk == (1u << 14u));
+static_assert(psycles::render::integrators::transport::state::flag_subsurface_disk == (1u << 15u));
+static_assert(psycles::render::integrators::transport::state::flag_subsurface_backfacing == (1u << 16u));
 static_assert(
-    cycles_path_state::flag_subsurface ==
-    (cycles_path_state::flag_subsurface_random_walk |
-     cycles_path_state::flag_subsurface_disk |
-     cycles_path_state::flag_subsurface_backfacing));
+    psycles::render::integrators::transport::state::flag_subsurface ==
+    (psycles::render::integrators::transport::state::flag_subsurface_random_walk |
+     psycles::render::integrators::transport::state::flag_subsurface_disk |
+     psycles::render::integrators::transport::state::flag_subsurface_backfacing));
 
 } // namespace
 
@@ -49,14 +49,14 @@ int main(int argc, char **argv) {
     Kernel1D evaluate =
         [](BufferFloat4 output) noexcept {
             const auto initial =
-                cycles_path_state::initial_state();
+                psycles::render::integrators::transport::state::initial_state();
             const auto diffuse =
-                cycles_path_state::next_surface(
+                psycles::render::integrators::transport::state::next_surface(
                     initial,
-                    cycles_closure::label_reflect |
-                        cycles_closure::label_diffuse,
-                    cycles_closure::runtime_bsdf |
-                        cycles_closure::
+                    psycles::render::shaders::closure::label_reflect |
+                        psycles::render::shaders::closure::label_diffuse,
+                    psycles::render::shaders::closure::runtime_bsdf |
+                        psycles::render::shaders::closure::
                             runtime_bsdf_has_eval,
                     {
                         .maximum = 1u,
@@ -86,35 +86,35 @@ int main(int argc, char **argv) {
                 2u,
                 make_float4(
                     cast<float>(
-                        cycles_path_state::
+                        psycles::render::integrators::transport::state::
                             to_contract_traversal_visibility(
                                 diffuse.visibility)),
                     cast<float>(
-                        cycles_path_state::
+                        psycles::render::integrators::transport::state::
                             to_contract_traversal_visibility(
-                                cycles_path_state::
+                                psycles::render::integrators::transport::state::
                                     visibility_transmit |
-                                cycles_path_state::
+                                psycles::render::integrators::transport::state::
                                     visibility_diffuse |
-                                cycles_path_state::
+                                psycles::render::integrators::transport::state::
                                     visibility_glossy)),
                     cast<float>(
-                        cycles_path_state::
+                        psycles::render::integrators::transport::state::
                             to_contract_shader_visibility(
-                                cycles_path_state::
+                                psycles::render::integrators::transport::state::
                                     visibility_transmit |
-                                cycles_path_state::
+                                psycles::render::integrators::transport::state::
                                     visibility_diffuse |
-                                cycles_path_state::
+                                psycles::render::integrators::transport::state::
                                     visibility_glossy)),
                     0.0f));
 
             const auto transparent =
-                cycles_path_state::next_surface(
+                psycles::render::integrators::transport::state::next_surface(
                     initial,
-                    cycles_closure::label_transparent,
-                    cycles_closure::runtime_bsdf |
-                        cycles_closure::
+                    psycles::render::shaders::closure::label_transparent,
+                    psycles::render::shaders::closure::runtime_bsdf |
+                        psycles::render::shaders::closure::
                             runtime_transparent,
                     {
                         .maximum = 8u,
@@ -137,18 +137,18 @@ int main(int argc, char **argv) {
                     cast<float>(
                         transparent.rng_offset),
                     cast<float>(
-                        cycles_path_state::
+                        psycles::render::integrators::transport::state::
                             to_contract_traversal_visibility(
                                 transparent.visibility)),
                     0.0f,
                     0.0f));
 
             const auto singular =
-                cycles_path_state::next_surface(
+                psycles::render::integrators::transport::state::next_surface(
                     initial,
-                    cycles_closure::label_reflect |
-                        cycles_closure::label_singular,
-                    cycles_closure::runtime_bsdf,
+                    psycles::render::shaders::closure::label_reflect |
+                        psycles::render::shaders::closure::label_singular,
+                    psycles::render::shaders::closure::runtime_bsdf,
                     {
                         .maximum = 8u,
                         .maximum_diffuse = 8u,
@@ -165,11 +165,11 @@ int main(int argc, char **argv) {
                     cast<float>(singular.rng_offset)));
 
             const auto transparent_twice =
-                cycles_path_state::next_surface(
+                psycles::render::integrators::transport::state::next_surface(
                     transparent,
-                    cycles_closure::label_transparent,
-                    cycles_closure::runtime_bsdf |
-                        cycles_closure::
+                    psycles::render::shaders::closure::label_transparent,
+                    psycles::render::shaders::closure::runtime_bsdf |
+                        psycles::render::shaders::closure::
                             runtime_transparent,
                     {
                         .maximum = 8u,
@@ -183,11 +183,11 @@ int main(int argc, char **argv) {
                     cast<float>(
                         transparent_twice.rng_offset),
                     cast<float>(
-                        cycles_sampler::
+                        psycles::render::samplers::
                             path_state_dimension(
                                 transparent_twice
                                     .rng_offset,
-                                psycles::transport::light_dimension)),
+                                psycles::render::integrators::transport::light_dimension)),
                     cast<float>(
                         transparent_twice.bounce),
                     cast<float>(
@@ -204,7 +204,7 @@ int main(int argc, char **argv) {
                 psycles::scene::event_singular |
                 psycles::scene::event_reflection;
             const auto surface_shader_state =
-                cycles_path_state::surface_shader_state(
+                psycles::render::integrators::transport::state::surface_shader_state(
                     input_visibility,
                     input_events,
                     3u,
@@ -213,7 +213,7 @@ int main(int argc, char **argv) {
                     4u,
                     5u);
             const auto background_shader_state =
-                cycles_path_state::
+                psycles::render::integrators::transport::state::
                     background_emission_shader_state(
                         input_visibility,
                         input_events,
@@ -223,16 +223,16 @@ int main(int argc, char **argv) {
                         4u,
                         5u);
             const auto light_shader_state =
-                cycles_path_state::
+                psycles::render::integrators::transport::state::
                     light_emission_shader_state(
                         3u, 2u, 1u, 4u, 5u);
             const auto shadow_shader_state =
-                cycles_path_state::shadow_shader_state(
+                psycles::render::integrators::transport::state::shadow_shader_state(
                     3u, 2u, 1u, 4u, 5u);
 
             const auto write_shader_state =
                 [&](std::uint32_t index,
-                    const cycles_path_state::
+                    const psycles::render::integrators::transport::state::
                         ShaderEvaluationState
                             &state) noexcept {
                     output.write(
@@ -263,10 +263,10 @@ int main(int argc, char **argv) {
 
             auto primary_volume = initial;
             primary_volume.flag |=
-                cycles_path_state::
+                psycles::render::integrators::transport::state::
                     flag_volume_primary_transmit;
             const auto volume =
-                cycles_path_state::next_volume(
+                psycles::render::integrators::transport::state::next_volume(
                     primary_volume,
                     0u,
                     1u,
@@ -297,7 +297,7 @@ int main(int argc, char **argv) {
             output.write(
                 17u,
                 make_float4(
-                    cycles_path_state::
+                    psycles::render::integrators::transport::state::
                         continuation_probability(
                             initial.flag,
                             0u,
@@ -305,17 +305,17 @@ int main(int argc, char **argv) {
                             0u,
                             0u,
                             make_float3(0.0f)),
-                    cycles_path_state::
+                    psycles::render::integrators::transport::state::
                         continuation_probability(
                             initial.flag |
-                                cycles_path_state::
+                                psycles::render::integrators::transport::state::
                                     flag_transparent,
                             99u,
                             2u,
                             0u,
                             2u,
                             make_float3(0.0f)),
-                    cycles_path_state::
+                    psycles::render::integrators::transport::state::
                         continuation_probability(
                             initial.flag,
                             3u,
@@ -326,7 +326,7 @@ int main(int argc, char **argv) {
                                 0.25f,
                                 0.04f,
                                 0.01f)),
-                    cycles_path_state::
+                    psycles::render::integrators::transport::state::
                         continuation_probability(
                             initial.flag,
                             3u,
@@ -346,11 +346,11 @@ int main(int argc, char **argv) {
                     cast<float>(initial.rng_offset)));
 
             const auto diffuse_before_portal =
-                cycles_path_state::next_surface(
+                psycles::render::integrators::transport::state::next_surface(
                     initial,
-                    cycles_closure::label_reflect |
-                        cycles_closure::label_diffuse,
-                    cycles_closure::runtime_bsdf,
+                    psycles::render::shaders::closure::label_reflect |
+                        psycles::render::shaders::closure::label_diffuse,
+                    psycles::render::shaders::closure::runtime_bsdf,
                     {
                         .maximum = 8u,
                         .maximum_diffuse = 8u,
@@ -358,10 +358,10 @@ int main(int argc, char **argv) {
                         .maximum_transmission = 8u,
                         .maximum_transparent = 8u});
             const auto portal =
-                cycles_path_state::next_surface(
+                psycles::render::integrators::transport::state::next_surface(
                     diffuse_before_portal,
-                    cycles_closure::label_ray_portal,
-                    cycles_closure::runtime_ray_portal,
+                    psycles::render::shaders::closure::label_ray_portal,
+                    psycles::render::shaders::closure::runtime_ray_portal,
                     {
                         .maximum = 8u,
                         .maximum_diffuse = 8u,
@@ -374,7 +374,7 @@ int main(int argc, char **argv) {
                     cast<float>(portal.flag),
                     cast<float>(
                         (portal.flag &
-                         cycles_path_state::flag_mis_skip) != 0u),
+                         psycles::render::integrators::transport::state::flag_mis_skip) != 0u),
                     cast<float>(portal.bounce),
                     cast<float>(portal.transparent_bounce)));
 
@@ -385,7 +385,7 @@ int main(int argc, char **argv) {
                     Bool surface_may_emit,
                     Bool inside_volume) noexcept {
                     const auto decision =
-                        cycles_path_state::decide_closest_continuation(
+                        psycles::render::integrators::transport::state::decide_closest_continuation(
                             probability,
                             terminate_sample,
                             surface_may_emit,
@@ -423,24 +423,24 @@ int main(int argc, char **argv) {
             output.write(
                 28u,
                 make_float4(
-                    cast<float>(cycles_path_state::ambient_occlusion_bounce(
+                    cast<float>(psycles::render::integrators::transport::state::ambient_occlusion_bounce(
                         0u, 0u, 0u, 2u)),
-                    cast<float>(cycles_path_state::ambient_occlusion_bounce(
+                    cast<float>(psycles::render::integrators::transport::state::ambient_occlusion_bounce(
                         1u, 0u, 0u, 2u)),
-                    cast<float>(cycles_path_state::ambient_occlusion_bounce(
+                    cast<float>(psycles::render::integrators::transport::state::ambient_occlusion_bounce(
                         2u, 0u, 0u, 2u)),
-                    cast<float>(cycles_path_state::ambient_occlusion_bounce(
+                    cast<float>(psycles::render::integrators::transport::state::ambient_occlusion_bounce(
                         4u, 2u, 0u, 2u))));
             output.write(
                 29u,
                 make_float4(
-                    cast<float>(cycles_path_state::ambient_occlusion_bounce(
+                    cast<float>(psycles::render::integrators::transport::state::ambient_occlusion_bounce(
                         4u, 2u, 1u, 2u)),
-                    cast<float>(cycles_path_state::ambient_occlusion_bounce(
+                    cast<float>(psycles::render::integrators::transport::state::ambient_occlusion_bounce(
                         99u, 0u, 0u, 0u)),
-                    cast<float>(cycles_path_state::ambient_occlusion_bounce(
+                    cast<float>(psycles::render::integrators::transport::state::ambient_occlusion_bounce(
                         5u, 5u, 0u, 1u)),
-                    cast<float>(cycles_path_state::ambient_occlusion_bounce(
+                    cast<float>(psycles::render::integrators::transport::state::ambient_occlusion_bounce(
                         5u, 4u, 0u, 1u))));
             const auto write_ambient_occlusion_decision =
                 [&](std::uint32_t index,
@@ -449,7 +449,7 @@ int main(int argc, char **argv) {
                     Bool surface_may_continue,
                     Bool inside_volume) noexcept {
                     const auto decision =
-                        cycles_path_state::
+                        psycles::render::integrators::transport::state::
                             decide_ambient_occlusion_continuation(
                                 enabled,
                                 surface,
@@ -480,34 +480,34 @@ int main(int argc, char **argv) {
             output.write(
                 37u,
                 make_float4(
-                    cast<float>(cycles_path_state::volume_segment_terminates(
+                    cast<float>(psycles::render::integrators::transport::state::volume_segment_terminates(
                         0u, false)),
-                    cast<float>(cycles_path_state::volume_segment_terminates(
-                        cycles_path_state::flag_terminate_after_transparent,
+                    cast<float>(psycles::render::integrators::transport::state::volume_segment_terminates(
+                        psycles::render::integrators::transport::state::flag_terminate_after_transparent,
                         false)),
-                    cast<float>(cycles_path_state::volume_segment_terminates(
-                        cycles_path_state::flag_terminate_after_volume,
+                    cast<float>(psycles::render::integrators::transport::state::volume_segment_terminates(
+                        psycles::render::integrators::transport::state::flag_terminate_after_volume,
                         false)),
-                    cast<float>(cycles_path_state::volume_segment_terminates(
-                        cycles_path_state::flag_terminate_in_next_volume,
+                    cast<float>(psycles::render::integrators::transport::state::volume_segment_terminates(
+                        psycles::render::integrators::transport::state::flag_terminate_in_next_volume,
                         false))));
             output.write(
                 38u,
                 make_float4(
-                    cast<float>(cycles_path_state::volume_segment_terminates(
+                    cast<float>(psycles::render::integrators::transport::state::volume_segment_terminates(
                         0u, true)),
-                    cast<float>(cycles_path_state::volume_segment_terminates(
-                        cycles_path_state::flag_terminate_after_volume,
+                    cast<float>(psycles::render::integrators::transport::state::volume_segment_terminates(
+                        psycles::render::integrators::transport::state::flag_terminate_after_volume,
                         true)),
-                    cast<float>(cycles_path_state::volume_segment_terminates(
-                        cycles_path_state::flag_terminate_after_transparent,
+                    cast<float>(psycles::render::integrators::transport::state::volume_segment_terminates(
+                        psycles::render::integrators::transport::state::flag_terminate_after_transparent,
                         true)),
-                    cast<float>(cycles_path_state::volume_segment_terminates(
-                        cycles_path_state::flag_terminate_on_next_surface,
+                    cast<float>(psycles::render::integrators::transport::state::volume_segment_terminates(
+                        psycles::render::integrators::transport::state::flag_terminate_on_next_surface,
                         false))));
             const auto from_contract =
                 [](psycles::scene::RayVisibility visibility) noexcept {
-                    return cycles_path_state::
+                    return psycles::render::integrators::transport::state::
                         from_contract_shader_visibility(
                             psycles::scene::visibility_bit(visibility));
                 };
@@ -532,48 +532,48 @@ int main(int argc, char **argv) {
                         psycles::scene::RayVisibility::volume_scatter)),
                     cast<float>(from_contract(
                         psycles::scene::RayVisibility::shadow)),
-                    cast<float>(cycles_path_state::
+                    cast<float>(psycles::render::integrators::transport::state::
                         from_contract_shader_visibility(
                             all_contract_visibility)),
-                    cast<float>(cycles_path_state::
+                    cast<float>(psycles::render::integrators::transport::state::
                         to_contract_shader_visibility(
-                            cycles_path_state::visibility_shadow_opaque))));
+                            psycles::render::integrators::transport::state::visibility_shadow_opaque))));
             output.write(
                 41u,
                 make_float4(
-                    cast<float>(cycles_path_state::
+                    cast<float>(psycles::render::integrators::transport::state::
                         to_contract_shader_visibility(
-                            cycles_path_state::visibility_shadow_transparent)),
-                    cast<float>(cycles_path_state::
+                            psycles::render::integrators::transport::state::visibility_shadow_transparent)),
+                    cast<float>(psycles::render::integrators::transport::state::
                         to_contract_shader_visibility(
-                            cycles_path_state::visibility_shadow)),
-                    cast<float>(cycles_path_state::
+                            psycles::render::integrators::transport::state::visibility_shadow)),
+                    cast<float>(psycles::render::integrators::transport::state::
                         to_contract_shader_visibility(
-                            cycles_path_state::
+                            psycles::render::integrators::transport::state::
                                 from_contract_shader_visibility(
                                     all_contract_visibility))),
-                    cast<float>(cycles_path_state::
+                    cast<float>(psycles::render::integrators::transport::state::
                         from_contract_shader_visibility(0u))));
 
             // Two glass shells, a diffuse and two glossy reflections. An
             // alpha cutout advances neither independent surface counter.
-            const cycles_path_state::Limits split{
+            const psycles::render::integrators::transport::state::Limits split{
                 .maximum = 64u, .maximum_diffuse = 8u, .maximum_glossy = 8u,
                 .maximum_transmission = 5u, .maximum_transparent = 8u,
                 .surface_reflection_limit = 3u};
             const auto advance = [&](const auto &state, unsigned label) {
-                return cycles_path_state::next_surface(state, label, true, false, split);
+                return psycles::render::integrators::transport::state::next_surface(state, label, true, false, split);
             };
             const auto stopped = [](const auto &state) {
                 return cast<float>((state.flag &
-                    cycles_path_state::flag_terminate_after_transparent) != 0u);
+                    psycles::render::integrators::transport::state::flag_terminate_after_transparent) != 0u);
             };
-            const auto refract = cycles_closure::label_transmit | cycles_closure::label_glossy;
-            const auto mirror = cycles_closure::label_reflect | cycles_closure::label_glossy;
+            const auto refract = psycles::render::shaders::closure::label_transmit | psycles::render::shaders::closure::label_glossy;
+            const auto mirror = psycles::render::shaders::closure::label_reflect | psycles::render::shaders::closure::label_glossy;
             const auto glass = advance(advance(advance(advance(initial, refract), refract),
                                                refract), refract);
-            const auto matte = advance(advance(glass, cycles_closure::label_transparent),
-                cycles_closure::label_reflect | cycles_closure::label_diffuse);
+            const auto matte = advance(advance(glass, psycles::render::shaders::closure::label_transparent),
+                psycles::render::shaders::closure::label_reflect | psycles::render::shaders::closure::label_diffuse);
             const auto mixed = advance(matte, mirror);
             output.write(42u, make_float4(stopped(glass), stopped(advance(glass, refract)),
                                           stopped(mixed), stopped(advance(mixed, mirror))));
@@ -636,11 +636,11 @@ int main(int argc, char **argv) {
         // first volume pass, and reaches the synced limit.
         luisa::float4{
             static_cast<float>(
-                cycles_path_state::
+                psycles::render::integrators::transport::state::
                     flag_mis_had_transmission |
-                cycles_path_state::
+                psycles::render::integrators::transport::state::
                     flag_volume_pass |
-                cycles_path_state::
+                psycles::render::integrators::transport::state::
                     flag_terminate_after_transparent),
             16.0f,
             1.0f,
@@ -660,11 +660,11 @@ int main(int argc, char **argv) {
         // canonical predicate used by forward-emitter competition.
         luisa::float4{
             static_cast<float>(
-                cycles_path_state::flag_reflect |
-                cycles_path_state::flag_transparent |
-                cycles_path_state::flag_diffuse_ancestor |
-                cycles_path_state::flag_mis_skip |
-                cycles_path_state::flag_surface_pass),
+                psycles::render::integrators::transport::state::flag_reflect |
+                psycles::render::integrators::transport::state::flag_transparent |
+                psycles::render::integrators::transport::state::flag_diffuse_ancestor |
+                psycles::render::integrators::transport::state::flag_mis_skip |
+                psycles::render::integrators::transport::state::flag_surface_pass),
             1.0f,
             1.0f,
             1.0f},
@@ -678,26 +678,26 @@ int main(int argc, char **argv) {
             1.0f,
             0.0f,
             static_cast<float>(
-                cycles_path_state::flag_terminate_on_next_surface),
+                psycles::render::integrators::transport::state::flag_terminate_on_next_surface),
             0.0f},
         luisa::float4{
             1.0f,
             0.0f,
             static_cast<float>(
-                cycles_path_state::flag_terminate_in_next_volume),
+                psycles::render::integrators::transport::state::flag_terminate_in_next_volume),
             0.0f},
         luisa::float4{
             1.0f,
             0.0f,
             static_cast<float>(
-                cycles_path_state::flag_terminate_on_next_surface),
+                psycles::render::integrators::transport::state::flag_terminate_on_next_surface),
             0.0f},
         luisa::float4{1.0f, 1.0f, 0.0f, 0.0f},
         luisa::float4{
             1.0f,
             0.0f,
             static_cast<float>(
-                cycles_path_state::flag_terminate_in_next_volume),
+                psycles::render::integrators::transport::state::flag_terminate_in_next_volume),
             0.0f},
         // Fast GI begins strictly after the configured diffuse-like bounce.
         // Transmission and one glossy ancestor are subtracted exactly as in
@@ -712,25 +712,25 @@ int main(int argc, char **argv) {
         luisa::float4{
             0.0f,
             static_cast<float>(
-                cycles_path_state::flag_terminate_after_transparent),
+                psycles::render::integrators::transport::state::flag_terminate_after_transparent),
             0.0f,
             0.0f},
         luisa::float4{
             0.0f,
             static_cast<float>(
-                cycles_path_state::flag_terminate_after_volume),
+                psycles::render::integrators::transport::state::flag_terminate_after_volume),
             0.0f,
             0.0f},
         luisa::float4{
             0.0f,
             static_cast<float>(
-                cycles_path_state::flag_terminate_after_transparent),
+                psycles::render::integrators::transport::state::flag_terminate_after_transparent),
             0.0f,
             0.0f},
         luisa::float4{
             0.0f,
             static_cast<float>(
-                cycles_path_state::flag_terminate_after_volume),
+                psycles::render::integrators::transport::state::flag_terminate_after_volume),
             0.0f,
             0.0f},
         luisa::float4{0.0f, 0.0f, 1.0f, 1.0f},

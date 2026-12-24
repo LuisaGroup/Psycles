@@ -43,7 +43,7 @@ VolumeMajorantCellExtrema evaluate_cycles_svm_volume_density_cell(
     Float maximum = -std::numeric_limits<float>::max();
     UInt sample = 0u;
     $while(sample < samples) {
-          const auto random = cycles_sampler::sobol_burley_sample_3d_lut_free(
+          const auto random = samplers::sobol_burley_sample_3d_lut_free(
               cell_index * samples + sample);
         Float3 position = sample_minimum + random * sample_size;
         $if(transform) { position = (object_to_world * make_float4(position, 1.0f)).xyz(); };

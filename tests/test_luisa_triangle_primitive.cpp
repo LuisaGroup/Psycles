@@ -50,7 +50,7 @@ int main(int argc, char **argv) {
             // visible while being excluded from the sampled-light population.
             .visibility_mask = camera_visibility,
             .cycles_object_index =
-                cycles_shader_identity::
+                psycles::render::shaders::identity::
                     invalid_index},
         InstanceGpu{
             .geometry_index = 0u,
@@ -85,7 +85,7 @@ int main(int argc, char **argv) {
             .surface_tag = 30u,
             .parameter_block = 300u,
             .cycles_shader_index =
-                cycles_shader_identity::
+                psycles::render::shaders::identity::
                     invalid_index,
             .material_identity = 3003u,
             .flags =
@@ -164,7 +164,7 @@ int main(int argc, char **argv) {
                 [&](UInt value) noexcept {
                     return number(
                         value &
-                        cycles_shader_identity::
+                        psycles::render::shaders::identity::
                             shader_mask);
                 };
             const auto shader_flag =
@@ -201,12 +201,12 @@ int main(int argc, char **argv) {
                     shader_flag(
                         base_0
                             .cycles_surface_shader,
-                        cycles_shader_identity::
+                        psycles::render::shaders::identity::
                             cast_shadow),
                     shader_flag(
                         base_0
                             .cycles_surface_shader,
-                        cycles_shader_identity::
+                        psycles::render::shaders::identity::
                             smooth_normal),
                     number(
                         base_0
@@ -244,12 +244,12 @@ int main(int argc, char **argv) {
                     shader_flag(
                         base_1
                             .cycles_surface_shader,
-                        cycles_shader_identity::
+                        psycles::render::shaders::identity::
                             cast_shadow),
                     shader_flag(
                         base_1
                             .cycles_surface_shader,
-                        cycles_shader_identity::
+                        psycles::render::shaders::identity::
                             smooth_normal),
                     number(
                         base_1
@@ -308,12 +308,12 @@ int main(int argc, char **argv) {
                     shader_flag(
                         override_0
                             .cycles_surface_shader,
-                        cycles_shader_identity::
+                        psycles::render::shaders::identity::
                             cast_shadow),
                     shader_flag(
                         override_0
                             .cycles_surface_shader,
-                        cycles_shader_identity::
+                        psycles::render::shaders::identity::
                             smooth_normal),
                     number(
                         override_0
@@ -372,12 +372,12 @@ int main(int argc, char **argv) {
                     shader_flag(
                         override_1
                             .cycles_surface_shader,
-                        cycles_shader_identity::
+                        psycles::render::shaders::identity::
                             cast_shadow),
                     shader_flag(
                         override_1
                             .cycles_surface_shader,
-                        cycles_shader_identity::
+                        psycles::render::shaders::identity::
                             smooth_normal),
                     number(
                         override_1

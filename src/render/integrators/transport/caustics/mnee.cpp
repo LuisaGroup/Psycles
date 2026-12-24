@@ -123,7 +123,7 @@ public:
         UInt seed_i = 0u;
         $while((seed_i < kMaxChainLen) & !done_seed & chain_ok) {
           Float3 seed_dir = task.light_dir;
-          Float tmax = cycles_light::distant_ray_length;
+          Float tmax = lights::distant_ray_length;
           $if(!is_distant) {
             const auto offset = task.light_p - cur_p;
             const auto dist = length(offset);
@@ -183,7 +183,7 @@ public:
         };
         $if(chain_ok & (chain_len == kMaxChainLen)) {
           Float3 tail_dir = task.light_dir;
-          Float tmax = cycles_light::distant_ray_length;
+          Float tmax = lights::distant_ray_length;
           $if(!is_distant) {
             const auto off = task.light_p - cur_p;
             const auto d = length(off);
@@ -307,7 +307,7 @@ public:
             const auto seg_d = max(length(seg_vec), 1.0e-6f);
             const auto cam_ray = make_ray(
                 p_prev, seg_vec / seg_d, kRayEps,
-                cycles_light::distant_ray_length);
+                lights::distant_ray_length);
             MnTraceHit dummy_h{.hit = true,
                                .inst = vi.inst,
                                .prim = vi.prim,

@@ -13,7 +13,7 @@ namespace psycles::render::detail {
 
 luisa::vector<float> make_cycles_bsdf_table_values(
     const scene::ShaderColorSpace &color_space) {
-    using namespace cycles45_tables;
+    using namespace surfaces::bsdf_lut;
     static_assert(std::size(table_ggx_E) == ggx_e_size);
     static_assert(std::size(table_ggx_Eavg) == ggx_eavg_size);
     static_assert(std::size(table_ggx_glass_E) == ggx_glass_e_size);
@@ -28,7 +28,7 @@ luisa::vector<float> make_cycles_bsdf_table_values(
     static_assert(
         std::size(table_ggx_gen_schlick_s) == ggx_gen_schlick_s_size);
     static_assert(
-        std::size(cycles52_thin_film_tables::table_thin_film_cmf) ==
+        std::size(surfaces::thin_film_lut::table_thin_film_cmf) ==
         thin_film_table_size);
 
     luisa::vector<float> values;
@@ -55,7 +55,7 @@ luisa::vector<float> make_cycles_bsdf_table_values(
             dot_row(color_space.xyz_to_g),
             dot_row(color_space.xyz_to_b)};
     };
-    const auto &cmf = cycles52_thin_film_tables::table_thin_film_cmf;
+    const auto &cmf = surfaces::thin_film_lut::table_thin_film_cmf;
     const auto dc = transform(cmf[0]);
     const Vec3f normalization{
         1.0f / dc.x,

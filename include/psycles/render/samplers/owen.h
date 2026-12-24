@@ -2,7 +2,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_sampler {
+namespace psycles::render::samplers {
 
 using luisa::compute::UInt;
 
@@ -40,4 +40,4 @@ using luisa::compute::UInt;
         reversed_bit_owen(reverse_bits(value), seed));
 }
 
-} // namespace psycles::render::cycles_sampler
+} // namespace psycles::render::samplers

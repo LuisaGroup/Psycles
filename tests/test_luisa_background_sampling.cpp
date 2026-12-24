@@ -61,7 +61,7 @@ bool check_equal_area(Device &device, Stream &stream) {
     weights[n + 6u] = 16.0f;
     weights[4u * n + 3u] = 8.0f;
     weights[7u * n + 5u] = 8.0f;
-    const auto table = psycles::lights::build_background_distribution_from_importance(
+    const auto table = psycles::render::lights::build_background_distribution_from_importance(
         weights, n, n);
     std::vector<luisa::float2> conditional, marginal;
     for (const auto &e : table.conditional) { conditional.emplace_back(e.function, e.cumulative); }
@@ -140,7 +140,7 @@ int main(int argc, char **argv) {
                                   psycles::Vec3f{2.0f, 2.0f, 2.0f},
                                   psycles::Vec3f{1.0f, 1.0f, 1.0f}};
     const auto host =
-        psycles::lights::build_background_distribution(
+        psycles::render::lights::build_background_distribution(
             radiance, width, height);
     std::vector<luisa::float2> conditional;
     conditional.reserve(host.conditional.size());

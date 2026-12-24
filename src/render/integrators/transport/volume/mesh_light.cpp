@@ -138,7 +138,7 @@ class MeshVolumeLightProvider final
                         .primitive_index;
                 _result.use_mis =
                     (light.geometry.emitter.cycles_shader_flags &
-                     cycles_shader_identity::use_mis) != 0u;
+                     shaders::identity::use_mis) != 0u;
                 _result.emission_is_constant = _emission_is_constant;
                 _result.valid = true;
             };

@@ -33,7 +33,7 @@ int main(int argc, char **argv) {
     const auto backend =
         std::string_view{argc > 1 ? argv[1] : "fallback"};
 
-    cycles_magic::prepare();
+    psycles::render::shaders::magic::prepare();
     Kernel1D evaluate = [](
                             BufferFloat input,
                             BufferUInt depth,
@@ -42,7 +42,7 @@ int main(int argc, char **argv) {
             input.read(0u),
             input.read(1u),
             input.read(2u));
-        const auto color = cycles_magic::evaluate(
+        const auto color = psycles::render::shaders::magic::evaluate(
             depth.read(0u),
             vector,
             input.read(3u),

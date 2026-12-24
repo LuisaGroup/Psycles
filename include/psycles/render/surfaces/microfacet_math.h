@@ -29,6 +29,6 @@ struct MicrofacetMath {
     static Float lerp(Float a,Float b,Float t) { return luisa::compute::lerp(a,b,t); }
 };
 
-using Microfacet=psycles::surfaces::Microfacet<MicrofacetMath>;
+using Microfacet=psycles::render::surfaces::Microfacet<MicrofacetMath>;
 
 } // namespace psycles::render

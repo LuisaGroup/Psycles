@@ -61,7 +61,7 @@ Float3 ClosurePool::volume_fournier_forand_coefficients(
 
 namespace detail {
 namespace {
-namespace phase = cycles_volume_phase;
+namespace phase = volumes::phase;
 
 Bool is_attribute_found(const AttributeDescriptor &descriptor) noexcept {
   return descriptor.offset != static_cast<int>(ATTR_STD_NOT_FOUND);
@@ -419,7 +419,7 @@ void node_volume_coefficients(const KernelGlobals &kg, Cursor &cursor,
               const Float scale = node.scalar(volume_emission::scale);
               $if((scale > 0.f) & (temperature > 0.f) & any(absorption > make_float3(0.f))) {
                 const auto radiance = [&](Float nm) {
-                  return psycles::spectra::peak_normalized_planck<DeviceScatteringOps>(nm, temperature);
+                  return psycles::render::spectra::peak_normalized_planck<DeviceScatteringOps>(nm, temperature);
                 };
                 // A three-wavelength proxy is retained for the RGB field.
                 // Spectral transport consumes the separate per-lane source.

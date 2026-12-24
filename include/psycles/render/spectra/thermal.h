@@ -2,7 +2,7 @@
 #pragma once
 #include <cmath>
 
-namespace psycles::spectra {
+namespace psycles::render::spectra {
 
 // Planck radiance at a wavelength divided by radiance at the true Wien
 // peak, whether or not that peak lies inside the renderer's spectral band.
@@ -27,4 +27,4 @@ template<class Ops>
     return Ops::pick((temperature_k > 0.f) & (wavelength_nm > 0.f), shape, 0.f);
 }
 
-} // namespace psycles::spectra
+} // namespace psycles::render::spectra

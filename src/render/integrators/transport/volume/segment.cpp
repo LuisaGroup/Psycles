@@ -224,7 +224,7 @@ class PathVolumeSegmentStageImpl final
         path_flags |=
             select(
                 0u,
-                cycles_path_state::
+                integrators::transport::state::
                     flag_volume_primary_transmit,
                 inside_volume &
                     (path_depth == 0u));
@@ -241,7 +241,7 @@ class PathVolumeSegmentStageImpl final
                 segment_start;
         const auto transport_terminate =
             (path_flags &
-             cycles_path_state::
+             integrators::transport::state::
                  flag_terminate) != 0u;
         VolumeDirectLightProposal
             direct_proposal{
@@ -328,26 +328,26 @@ class PathVolumeSegmentStageImpl final
             sampler->sample_2d(
                 sample.sample_index,
                 sample.rng_hash,
-                cycles_sampler::
+                samplers::
                     path_state_dimension(
                         cycles_rng_offset,
-                        psycles::transport::volume_phase_dimension));
+                        psycles::render::integrators::transport::volume_phase_dimension));
         const auto channel_random =
             sampler->sample_1d(
                 sample.sample_index,
                 sample.rng_hash,
-                cycles_sampler::
+                samplers::
                     path_state_dimension(
                         cycles_rng_offset,
-                        psycles::transport::volume_reservoir_dimension));
+                        psycles::render::integrators::transport::volume_reservoir_dimension));
         const auto scatter_random =
             sampler->sample_1d(
                 sample.sample_index,
                 sample.rng_hash,
-                cycles_sampler::
+                samplers::
                     path_state_dimension(
                         cycles_rng_offset,
-                        psycles::transport::volume_scatter_distance_dimension));
+                        psycles::render::integrators::transport::volume_scatter_distance_dimension));
         const auto heterogeneous =
             _heterogeneous
                 ? _heterogeneous->stack_is_heterogeneous(stack)
@@ -425,7 +425,7 @@ class PathVolumeSegmentStageImpl final
                             ? result.coefficients.spectral_sigma_t->chunk_at(0u)
                             : make_float4(result.coefficients.sigma_t, 0.0f);
                     result_optical_depth =
-                        cycles_spectrum::max_active(st4, sec_term) * segment_length;
+                        spectra::max_active(st4, sec_term) * segment_length;
                     result_phase.direction = result.phase.direction;
                     result_phase.pdf = result.phase.pdf;
                     result_phase.sampled_roughness = result.phase.sampled_roughness;
@@ -752,7 +752,7 @@ class PathVolumeSegmentStageImpl final
 
         const auto terminates_in_volume =
             inside_volume &
-            cycles_path_state::volume_segment_terminates(
+            integrators::transport::state::volume_segment_terminates(
                 path_flags,
                 result_phase_failed);
         const auto scattered =
@@ -771,9 +771,9 @@ class PathVolumeSegmentStageImpl final
             };
             if (invocation.config.photon_map) {
                 // A real volume event terminates any prior surface chain.
-                path_flags &= ~(cycles_path_state::flag_caustic_receiver_parent |
-                                cycles_path_state::flag_caustic_caster_chain |
-                                cycles_path_state::flag_photon_visible_point);
+                path_flags &= ~(integrators::transport::state::flag_caustic_receiver_parent |
+                                integrators::transport::state::flag_caustic_caster_chain |
+                                integrators::transport::state::flag_photon_visible_point);
                 if (invocation.config.sppm.volume) {
                     // Use the actual sampled collision with the channel,
                     // survival and distance weights, before advancing the ray.
@@ -785,7 +785,7 @@ class PathVolumeSegmentStageImpl final
                         VolumePhaseSet phases{_scratch.phases};
                         (void)volume_shader.evaluate(stack, collision_position, &phases);
                         invocation.config.photon_map->gather_volume(sample, collision_position, phases);
-                        path_flags |= cycles_path_state::flag_caustic_receiver_parent;
+                        path_flags |= integrators::transport::state::flag_caustic_receiver_parent;
                     };
                 }
             }
@@ -833,7 +833,7 @@ class PathVolumeSegmentStageImpl final
                     path_depth == 0u);
 
             const auto next =
-                cycles_path_state::
+                integrators::transport::state::
                     next_volume(
                         {.flag =
                              path_flags,

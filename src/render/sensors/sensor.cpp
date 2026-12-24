@@ -32,7 +32,7 @@ CameraDimensionSample RasterSensor::sample(
     if (sampler == nullptr) {
         return {
             .cycles_y = cycles_y,
-            .rng_hash = cycles_sampler::pixel_hash(
+            .rng_hash = samplers::pixel_hash(
                 full_x, cycles_y, seed),
             .filter_sample = make_float2(0.5f),
             .lens_time_sample = make_float3(0.5f)};

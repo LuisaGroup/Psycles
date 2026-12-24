@@ -6,7 +6,7 @@
 #include <psycles/render/surfaces/scattering.h>
 #include <array>
 
-namespace psycles::surfaces {
+namespace psycles::render::surfaces {
 template<class Ops>
 class FiberScattering {
     using S=SurfaceScattering<Ops>;
@@ -221,4 +221,4 @@ public:
         return eval(sample_direction(r));
     }
 };
-} // namespace psycles::surfaces
+} // namespace psycles::render::surfaces

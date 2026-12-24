@@ -202,7 +202,7 @@ void node_tex_wave(Cursor &cursor, Stack &stack,
       const auto detail_roughness =
           stack_load_input_float(stack, detail_roughness_bits);
       coordinate +=
-          distortion * (cycles_wave::distortion_noise(point * detail_scale,
+          distortion * (shaders::wave::distortion_noise(point * detail_scale,
                                                       detail, detail_roughness) *
                             2.0f -
                         1.0f);
@@ -222,7 +222,7 @@ void node_tex_magic(Cursor &cursor, Stack &stack) noexcept {
   const auto color_offset = cursor.byte(packed, 2u);
   const auto factor_offset = cursor.byte(packed, 3u);
   const auto color =
-      cycles_magic::evaluate(depth, stack_load_float3(stack, coordinate_offset),
+      shaders::magic::evaluate(depth, stack_load_float3(stack, coordinate_offset),
                              stack_load_input_float(stack, scale_bits),
                              stack_load_input_float(stack, distortion_bits));
   stack_store_float_if_valid(stack, factor_offset,
@@ -245,7 +245,7 @@ void node_tex_checker(Cursor &cursor, Stack &stack) noexcept {
 
   const auto point = stack_load_float3(stack, coordinate_offset) *
                      stack_load_input_float(stack, scale_bits);
-  const auto factor = cycles_checker::evaluate(point);
+  const auto factor = shaders::checker::evaluate(point);
   const auto first = factor == 1.0f;
   const auto emit_checker_color = [&](Expr<std::uint32_t> co) noexcept {
     const auto color1 =

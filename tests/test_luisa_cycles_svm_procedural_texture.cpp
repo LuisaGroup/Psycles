@@ -173,7 +173,7 @@ brick_payload(SVMStackOffset color_out, SVMStackOffset factor_out) noexcept {
       [](BufferFloat4 input, BufferFloat output) noexcept {
         const auto sample = input.read(dispatch_x());
         output.write(dispatch_x(),
-                     psycles::render::cycles_checker::evaluate(
+                     psycles::render::shaders::checker::evaluate(
                          sample.xyz() * sample.w));
       }};
 }

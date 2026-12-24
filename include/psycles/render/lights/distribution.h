@@ -5,7 +5,7 @@
 #include <span>
 #include <vector>
 
-namespace psycles::lights {
+namespace psycles::render::lights {
 
 enum class LightDistributionEmitterKind : std::uint32_t {
     emissive_triangle,
@@ -45,4 +45,4 @@ build_light_distribution(
     std::uint32_t analytic_light_count,
     bool include_environment);
 
-}// namespace psycles::lights
+}// namespace psycles::render::lights

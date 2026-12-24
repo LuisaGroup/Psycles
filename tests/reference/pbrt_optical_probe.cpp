@@ -14,7 +14,7 @@
 
 namespace {
 using namespace pbrt_oracle;
-using S=psycles::surfaces::SurfaceScattering<ScalarOps>;
+using S=psycles::render::surfaces::SurfaceScattering<ScalarOps>;
 namespace ot=psycles::scene::optical_table;
 using psycles::adapter::pbrt::detail::optics::OpticalData;
 using psycles::adapter::pbrt::detail::optics::optical_data;

@@ -35,14 +35,14 @@ SpectrumTableCache::SpectrumTableCache(
     scene::ShaderColorSpace color_space) noexcept
     : _device{device}, _default_stream{&stream}, _color_space{color_space} {}
 
-const cycles_spectrum::SpectralTablesGpu &
+const spectra::SpectralTablesGpu &
 SpectrumTableCache::ensure_base_tables(luisa::compute::Stream *upload_stream) {
   std::lock_guard lock{_mutex};
   if (!_host_tables) {
-    _host_tables = cycles_spectrum::build_spectral_base_tables_host(_color_space);
+    _host_tables = spectra::build_spectral_base_tables_host(_color_space);
   }
   if (!_gpu_tables) {
-    _gpu_tables = std::make_shared<cycles_spectrum::SpectralTablesGpu>();
+    _gpu_tables = std::make_shared<spectra::SpectralTablesGpu>();
   }
   if (!_gpu_tables->cie_illuminant_buffer) {
     luisa::compute::Stream *target_stream =
@@ -50,26 +50,26 @@ SpectrumTableCache::ensure_base_tables(luisa::compute::Stream *upload_stream) {
             ? upload_stream
             : (_override_stream != nullptr ? _override_stream : _default_stream);
     if (target_stream != nullptr) {
-      cycles_spectrum::upload_spectral_base_tables(
+      spectra::upload_spectral_base_tables(
           _device, *target_stream, *_host_tables, *_gpu_tables);
     } else {
       auto tmp_stream = _device.create_stream();
-      cycles_spectrum::upload_spectral_base_tables(
+      spectra::upload_spectral_base_tables(
           _device, tmp_stream, *_host_tables, *_gpu_tables);
     }
   }
   return *_gpu_tables;
 }
 
-std::unique_ptr<const cycles_spectrum::SpectralTablesGpu>
+std::unique_ptr<const spectra::SpectralTablesGpu>
 SpectrumTableCache::make_hero_response(const scene::SpectralDetector &detector) {
   std::lock_guard lock{_mutex};
   if (!_host_tables) {
-    _host_tables = cycles_spectrum::build_spectral_base_tables_host(_color_space);
+    _host_tables = spectra::build_spectral_base_tables_host(_color_space);
   }
   const auto response =
-      cycles_spectrum::build_detector_response_host(*_host_tables, detector);
-  auto sensor = std::make_unique<cycles_spectrum::SpectralTablesGpu>();
+      spectra::build_detector_response_host(*_host_tables, detector);
+  auto sensor = std::make_unique<spectra::SpectralTablesGpu>();
   sensor->spec_xyz_to_r = response.spec_xyz_to_r;
   sensor->spec_xyz_to_g = response.spec_xyz_to_g;
   sensor->spec_xyz_to_b = response.spec_xyz_to_b;
@@ -87,16 +87,16 @@ SpectrumTableCache::make_hero_response(const scene::SpectralDetector &detector) 
   return sensor;
 }
 
-const cycles_spectrum::SpectralTablesGpu &
+const spectra::SpectralTablesGpu &
 SpectrumTableCache::ensure_xyz3_tables(
     luisa::compute::Stream *upload_stream,
     const std::shared_ptr<const scene::SpectralDetector> &detector) {
   std::lock_guard lock{_mutex};
   if (!_host_tables) {
-    _host_tables = cycles_spectrum::build_spectral_base_tables_host(_color_space);
+    _host_tables = spectra::build_spectral_base_tables_host(_color_space);
   }
   if (!_gpu_tables) {
-    _gpu_tables = std::make_shared<cycles_spectrum::SpectralTablesGpu>();
+    _gpu_tables = std::make_shared<spectra::SpectralTablesGpu>();
   }
   luisa::compute::Stream *target_stream =
       upload_stream != nullptr
@@ -119,20 +119,20 @@ SpectrumTableCache::ensure_xyz3_tables(
     for (const auto &[id, found] : _other_detectors) {
       if (id == detector) { return *found; }
     }
-    gpu = std::make_shared<cycles_spectrum::SpectralTablesGpu>();
+    gpu = std::make_shared<spectra::SpectralTablesGpu>();
     gpu->illuminants = _gpu_tables->illuminants;
   }
   if (!gpu->cie_illuminant_buffer) {
-    cycles_spectrum::upload_spectral_base_tables(
+    spectra::upload_spectral_base_tables(
         _device, resolve_stream(), *_host_tables, *gpu);
   }
   if (!gpu->xyz3_cdfinv_buffer) {
     if (detector) {
-      auto channels = cycles_spectrum::build_xyz3_detector_host(*_host_tables, *detector);
-      cycles_spectrum::upload_spectral_xyz3_tables(
+      auto channels = spectra::build_xyz3_detector_host(*_host_tables, *detector);
+      spectra::upload_spectral_xyz3_tables(
           _device, resolve_stream(), channels, *gpu);
     } else {
-      cycles_spectrum::upload_spectral_xyz3_tables(
+      spectra::upload_spectral_xyz3_tables(
           _device, resolve_stream(), *_host_tables, *gpu);
     }
     if (gpu != _gpu_tables) { _other_detectors.emplace_back(detector, gpu); }
@@ -154,15 +154,15 @@ void SpectrumTableCache::ensure_illuminants(
     }
     return;
   }
-  auto mode = cycles_spectrum::IlluminantFilter::exact;
+  auto mode = spectra::IlluminantFilter::exact;
   const auto *filter = std::getenv("PSYCLES_ILLUMINANT_FILTER");
   const auto name = std::string_view{filter ? filter : "exact"};
   if (name == "trilinear") {
-    mode = cycles_spectrum::IlluminantFilter::trilinear;
+    mode = spectra::IlluminantFilter::trilinear;
   } else if (name != "exact") {
     throw std::invalid_argument("PSYCLES_ILLUMINANT_FILTER expects exact or trilinear");
   }
-  auto atlas = std::make_shared<cycles_spectrum::IlluminantAtlas>();
+  auto atlas = std::make_shared<spectra::IlluminantAtlas>();
   atlas->upload(_device, stream, spaces, mode);
   if (std::getenv("PSYCLES_SPECTRUM_AUDIT")) {
     for (unsigned i = 0; i < spaces.size(); ++i) {
@@ -178,7 +178,7 @@ void SpectrumTableCache::ensure_illuminants(
   _gpu_tables->illuminants = std::move(atlas);
 }
 
-const cycles_spectrum::SpectralTablesGpu *
+const spectra::SpectralTablesGpu *
 SpectrumTableCache::try_gpu_tables() const noexcept {
   std::lock_guard lock{_mutex};
   return _gpu_tables ? _gpu_tables.get() : nullptr;

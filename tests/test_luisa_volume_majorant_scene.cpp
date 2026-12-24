@@ -141,9 +141,9 @@ void test_scene_plan() {
               .parameter_block = 201u,
               .shader =
                   17u |
-                  cycles_shader_identity::
+                  psycles::render::shaders::identity::
                       smooth_normal |
-                  cycles_shader_identity::
+                  psycles::render::shaders::identity::
                       cast_shadow,
               .has_volume = true,
               .heterogeneous = true}},
@@ -793,7 +793,7 @@ void run_scene_build(
               .parameter_block = 0u,
               .shader =
                   37u |
-                  cycles_shader_identity::
+                  psycles::render::shaders::identity::
                       cast_shadow,
               .has_volume = true,
               .heterogeneous = true}},
@@ -804,7 +804,7 @@ void run_scene_build(
                   homogeneous_parameter_block,
               .shader =
                   38u |
-                  cycles_shader_identity::
+                  psycles::render::shaders::identity::
                       smooth_normal,
               .has_volume = true,
               .heterogeneous = false}}};
@@ -1193,7 +1193,7 @@ void run_scene_build(
                 .object = 91u,
                 .shader =
                     37u |
-                    cycles_shader_identity::
+                    psycles::render::shaders::identity::
                         cast_shadow,
                 .surface_tag =
                     spatial_surface_tag,
@@ -1216,10 +1216,10 @@ void run_scene_build(
                 sampler->sample_2d(
                     sample_index,
                     rng_hash,
-                    cycles_sampler::
+                    psycles::render::samplers::
                         path_state_dimension(
                             path_rng_offset,
-                            psycles::transport::volume_phase_dimension));
+                            psycles::render::integrators::transport::volume_phase_dimension));
             const auto heterogeneous =
                 path_segment
                     ->stack_is_heterogeneous(
@@ -1548,7 +1548,7 @@ void run_scene_build(
         {spatial_material,
          {.surface_tag = spatial_surface_tag,
           .parameter_block = 0u,
-          .shader = 37u | cycles_shader_identity::cast_shadow,
+          .shader = 37u | psycles::render::shaders::identity::cast_shadow,
           .has_volume = true,
           .heterogeneous = true}}};
     const VolumeMajorantSceneComponent component;

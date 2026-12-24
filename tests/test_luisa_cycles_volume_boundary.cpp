@@ -10,8 +10,8 @@
 
 using namespace luisa::compute;
 using namespace psycles::test_support;
-namespace boundary = psycles::render::cycles_volume_boundary;
-namespace closure = psycles::render::cycles_closure;
+namespace boundary = psycles::render::volumes::boundary;
+namespace closure = psycles::render::shaders::closure;
 
 int main(int argc, char **argv) {
   try {

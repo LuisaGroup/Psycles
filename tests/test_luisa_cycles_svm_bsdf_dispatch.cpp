@@ -23,7 +23,7 @@
 namespace {
 
 using namespace luisa::compute;
-namespace closure = psycles::render::cycles_closure;
+namespace closure = psycles::render::shaders::closure;
 namespace detail = psycles::render::cycles_svm::detail;
 namespace device_svm = psycles::render::cycles_svm;
 
@@ -121,7 +121,7 @@ public:
     return select(
         0.75f, 0.25f,
         index >=
-            psycles::render::cycles45_tables::ggx_gen_schlick_s_offset);
+            psycles::render::surfaces::bsdf_lut::ggx_gen_schlick_s_offset);
   }
 };
 

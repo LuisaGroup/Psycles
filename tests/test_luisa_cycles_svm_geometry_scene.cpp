@@ -298,7 +298,7 @@ void test_exact_post_displacement_scene_image() {
           "global triangle table did not use finalized local indices");
   require(image.triangle_shaders.size() == 6u &&
               image.triangle_shaders[5u] ==
-                  cycles_shader_identity::surface(0u, false),
+                  psycles::render::shaders::identity::surface(0u, false),
           "global tri_shader image changed");
 
   require(image.attributes.curve_keys.size() == 2u &&
@@ -309,7 +309,7 @@ void test_exact_post_displacement_scene_image() {
               image.curves[9u].num_keys == 2 &&
               image.curves[9u].type == PRIMITIVE_CURVE_THICK &&
               std::bit_cast<std::uint32_t>(image.curves[9u].shader_id) ==
-                  cycles_shader_identity::surface(1u, false),
+                  psycles::render::shaders::identity::surface(1u, false),
           "global KernelCurve image changed");
   require(entry(image, curve_geometry, ATTR_STD_CURVE_INTERCEPT).offset == 0 &&
               entry(image, curve_geometry, ATTR_STD_CURVE_LENGTH).offset ==
@@ -328,7 +328,7 @@ void test_triangle_shader_image_matches_cycles_pack_shaders() {
     const auto image = fixture.build();
     require(image.valid, image.diagnostic);
     require(image.triangle_shaders[5u] ==
-                cycles_shader_identity::surface(0u, true),
+                psycles::render::shaders::identity::surface(0u, true),
             "authored smooth triangle lost SHADER_SMOOTH_NORMAL");
   }
   {
@@ -338,7 +338,7 @@ void test_triangle_shader_image_matches_cycles_pack_shaders() {
     const auto image = fixture.build();
     require(image.valid, image.diagnostic);
     require(image.triangle_shaders[5u] ==
-                cycles_shader_identity::surface(0u, true),
+                psycles::render::shaders::identity::surface(0u, true),
             "corner normals did not override authored triangle flatness");
   }
   {
@@ -349,7 +349,7 @@ void test_triangle_shader_image_matches_cycles_pack_shaders() {
     const auto image = fixture.build();
     require(image.valid, image.diagnostic);
     require(image.triangle_shaders[5u] ==
-                cycles_shader_identity::surface(2u, false),
+                psycles::render::shaders::identity::surface(2u, false),
             "Cycles last-slot material clamp changed");
   }
   {
@@ -359,7 +359,7 @@ void test_triangle_shader_image_matches_cycles_pack_shaders() {
     const auto image = fixture.build();
     require(image.valid, image.diagnostic);
     require(image.triangle_shaders[5u] ==
-                cycles_shader_identity::surface(2u, false),
+                psycles::render::shaders::identity::surface(2u, false),
             "object-resolved used-shader array was ignored");
   }
   {

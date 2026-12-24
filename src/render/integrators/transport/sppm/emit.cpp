@@ -284,7 +284,7 @@ struct PhotonAttempt {
 
 struct IncidentLight {
     Float3 wi{make_float3(0.f)};
-    Float distance{cycles_light::distant_ray_length};
+    Float distance{lights::distant_ray_length};
     Float factor{0.f};
 };
 
@@ -417,7 +417,7 @@ struct CasterChoice {
             const svm::TransformState &, const svm::TriangleVertices &,
             const svm::TriangleNormals &) noexcept {
             namespace bsdf = cycles_svm::detail;
-            namespace cc = cycles_closure;
+            namespace cc = shaders::closure;
             using Usage = compiler::cycles_svm::ClosureUsage;
             constexpr auto types =
                 Usage::bit(cc::type_microfacet_ggx) |
@@ -1081,8 +1081,8 @@ void CausticPhotonMap::compile_emitter(
             // Share one wavelength with every eye path in this iteration.
             // Camera importance/PDF compensation is deferred to the merge.
             task.path_flags |= path.spectrum->is_xyz3()
-                ? cycles_path_state::flag_spectral_collapsed
-                : cycles_path_state::flag_spectral_secondary_terminated;
+                ? integrators::transport::state::flag_spectral_collapsed
+                : integrators::transport::state::flag_spectral_secondary_terminated;
         }
         if (path.spectrum && path.spectrum->has_wavelength_state()) {
             task.u_lambda = path.sampler->sample_1d(iteration, parameters.seed ^ 0x51a7b9d3u, 0u);
@@ -1409,7 +1409,7 @@ void CausticPhotonMap::compile_emitter(
                         task.transparent_depth = track_depth.z;
                     task.path_visibility = track_depth.w;
                     task.rng_offset = (task.path_depth + task.transparent_depth) *
-                                      cycles_path_state::bounce_dimension_count;
+                                      integrators::transport::state::bounce_dimension_count;
                     };
                 }
                 $while(valid & !attempt.missed()) {
@@ -1491,7 +1491,7 @@ void CausticPhotonMap::compile_emitter(
                     power *= f;
                     // Null coverage is a discrete continuation. Keep the first
                     // true scattering event responsible for light linking.
-                    task.rng_offset += cycles_path_state::bounce_dimension_count;
+                    task.rng_offset += integrators::transport::state::bounce_dimension_count;
                     $if(straight) {
                         task.transparent_depth += 1u;
                         $if(task.transparent_depth >= parameters.transparent_max_bounces) { $break; };

@@ -21,7 +21,7 @@ void route_light_passes(Float3 contribution, UInt flags, Float3 diffuse,
     return select(light_pass_index(i), light_pass_index(d), direct);
   };
   auto scattered = [&] {
-    $if((flags & cycles_path_state::flag_surface_pass) != 0u) {
+    $if((flags & integrators::transport::state::flag_surface_pass) != 0u) {
       emit(select_pass(LightPassBuffer::glossy_direct, LightPassBuffer::glossy_indirect),
            glossy * contribution);
       const auto transmission = make_float3(1.0f) - diffuse - glossy;
@@ -30,12 +30,12 @@ void route_light_passes(Float3 contribution, UInt flags, Float3 diffuse,
       pass = select_pass(LightPassBuffer::diffuse_direct, LightPassBuffer::diffuse_indirect);
       contribution *= diffuse;
     }
-    $elif((flags & cycles_path_state::flag_volume_pass) != 0u) {
+    $elif((flags & integrators::transport::state::flag_volume_pass) != 0u) {
       pass = select_pass(LightPassBuffer::volume_direct, LightPassBuffer::volume_indirect);
     };
   };
   if (visible) {
-    $if((flags & cycles_path_state::flag_any_pass) == 0u) { pass = light_pass_index(*visible); }
+    $if((flags & integrators::transport::state::flag_any_pass) == 0u) { pass = light_pass_index(*visible); }
     $else { scattered(); };
   } else {
     scattered();

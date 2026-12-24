@@ -28,8 +28,8 @@ namespace analytic_light =
     psycles::render::analytic_light_sampling;
 namespace analytic_intersection =
     psycles::render::analytic_light_intersection;
-namespace cycles_light =
-    psycles::render::cycles_light;
+namespace light_math =
+    psycles::render::lights;
 
 struct PointCase {
     float distance_squared;
@@ -316,19 +316,19 @@ int main(int argc, char **argv) {
                     select(
                         0.0f,
                         1.0f,
-                        cycles_light::select_reached_max_bounces(0u, 0u)),
+                        light_math::select_reached_max_bounces(0u, 0u)),
                     select(
                         0.0f,
                         1.0f,
-                        cycles_light::select_reached_max_bounces(1u, 1u)),
+                        light_math::select_reached_max_bounces(1u, 1u)),
                     select(
                         0.0f,
                         1.0f,
-                        cycles_light::select_reached_max_bounces(2u, 1u)),
+                        light_math::select_reached_max_bounces(2u, 1u)),
                     select(
                         0.0f,
                         1.0f,
-                        cycles_light::select_reached_max_bounces(
+                        light_math::select_reached_max_bounces(
                             1024u, 1024u))));
             const auto rectangle =
                 analytic_light::

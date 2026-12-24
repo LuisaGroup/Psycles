@@ -2,7 +2,7 @@
 
 #include <cmath>
 
-namespace psycles::render::cycles_spectrum {
+namespace psycles::render::spectra {
 
 using namespace luisa::compute;
 
@@ -598,4 +598,4 @@ Float xyz3_luminance(const SpectralTablesGpu &tables,
       tables.cie_illuminant_buffer, reflectance, lambdas_xyz);
 }
 
-} // namespace psycles::render::cycles_spectrum
+} // namespace psycles::render::spectra

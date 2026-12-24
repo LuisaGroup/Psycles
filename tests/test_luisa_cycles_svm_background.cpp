@@ -211,7 +211,7 @@ bool run(const char *program, const char *backend) {
   r.compilation.table.node_types_used[abi::NODE_GEOMETRY] = false;
   r.compilation.table.node_types_used[abi::NODE_TEX_COORD] = true;
   std::array<std::shared_ptr<const BackgroundSamplingDistribution>, 2u> distributions;
-  std::array<psycles::lights::BackgroundDistribution, 2u> expected_distributions;
+  std::array<psycles::render::lights::BackgroundDistribution, 2u> expected_distributions;
   for (auto variant = 0u; variant < 2u; ++variant) {
     std::array<psycles::Vec3f, 8u> colors{};
     for (auto i = 0u; i < 8u; ++i) {
@@ -220,7 +220,7 @@ bool run(const char *program, const char *backend) {
           kind != 'W' || v != variant || row != i) { return false; }
     }
     expected_distributions[variant] =
-        psycles::lights::build_background_distribution(colors, 4u, 2u);
+        psycles::render::lights::build_background_distribution(colors, 4u, 2u);
     RenderKernelParameters params{};
     params.camera_transform = params.camera_inverse_transform = luisa::make_float4x4(1.0f);
     params.full_width = variant == 0u ? 1920u : 960u;

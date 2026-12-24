@@ -44,7 +44,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
     static_assert((emissive_geom_sampling_mask & emissive_geom_constant_bit) == 0u);
     static_assert(((emissive_geom_shader_mask | emissive_geom_sampling_mask |
                     emissive_geom_constant_bit) &
-                   ~cycles_shader_identity::shader_mask) == 0u);
+                   ~shaders::identity::shader_mask) == 0u);
     auto &data = state.data;
     const bool apply_static_mesh_bvh =
         state.delta_state->apply_static_mesh_bvh;
@@ -306,7 +306,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                     geometry.triangle_smooth[primitive_index] != 0u;
                 const auto base_shader_index =
                     tag_iter->second.cycles_shader_index !=
-                            cycles_shader_identity::invalid_index
+                            shaders::identity::invalid_index
                         ? tag_iter->second.cycles_shader_index
                         : tag_iter->second.material_identity;
                 const auto tri_emission_sampling =
@@ -321,14 +321,14 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                     state.cycles_primitive_offsets.at(instance.geometry) +
                     static_cast<std::uint32_t>(primitive_index);
                 const auto tri_cycles_shader_id =
-                    cycles_shader_identity::emissive_triangle(
+                    shaders::identity::emissive_triangle(
                         base_shader_index,
                         smooth,
                         light_visibility,
                         instance.is_shadow_catcher,
                         !sampled_only);
                 const auto tri_cycles_shader_flags =
-                    cycles_shader_identity::emissive_triangle_flags(
+                    shaders::identity::emissive_triangle_flags(
                         smooth,
                         light_visibility,
                         instance.is_shadow_catcher,
@@ -372,7 +372,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                     (base_shader_index <= emissive_geom_shader_mask) &&
                     (tri_emission_sampling <= 7u) &&
                     ((tri_cycles_shader_flags &
-                      cycles_shader_identity::shader_mask) == 0u) &&
+                      shaders::identity::shader_mask) == 0u) &&
                     (tri_cycles_shader_id ==
                      (base_shader_index | tri_cycles_shader_flags));
                 state.emissive_triangle_geometry_has_packed_meta =
@@ -386,7 +386,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                          ? emissive_geom_constant_bit
                          : 0u) |
                     (tri_cycles_shader_flags &
-                     ~cycles_shader_identity::shader_mask);
+                     ~shaders::identity::shader_mask);
                 state.emissive_triangle_geometries.emplace_back(
                     EmissiveTriangleGeometryGpu{
                         .p0_area = luisa::make_uint4(

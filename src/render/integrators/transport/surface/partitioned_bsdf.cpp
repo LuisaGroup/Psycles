@@ -7,7 +7,7 @@ namespace psycles::render::detail::partitioned_bsdf {
 using luisa::compute::isinf;
 using luisa::compute::isnan;
 namespace svm_detail = svm::detail;
-namespace cc = cycles_closure;
+namespace cc = shaders::closure;
 
 // Roughness classification matching ReSTIR PT hybrid shift mapping.
 // Non-delta diffuse/sheen/velvet/toon are rough; microfacet closures are rough

@@ -30,7 +30,7 @@ namespace compiler = psycles::compiler;
 namespace compiler_svm = psycles::compiler::cycles_svm;
 namespace scene = psycles::scene;
 namespace device_svm = psycles::render::cycles_svm;
-namespace closure = psycles::render::cycles_closure;
+namespace closure = psycles::render::shaders::closure;
 
 void require(bool condition, std::string_view message) {
   if (!condition) {

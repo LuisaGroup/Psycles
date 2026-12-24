@@ -515,7 +515,7 @@ public:
            s->needs_rough_dispersion_lane_pdf(has_dispersive_materials());
   }
 
-    [[nodiscard]] virtual const cycles_spectrum::SpectralTablesGpu *
+    [[nodiscard]] virtual const spectra::SpectralTablesGpu *
     spectral_tables() const noexcept {
       const auto *s = spectrum();
       return s != nullptr ? s->tables() : nullptr;

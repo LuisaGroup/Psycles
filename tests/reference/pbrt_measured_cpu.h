@@ -36,6 +36,6 @@ struct ScalarTable {
     }
 };
 
-using ScalarMeasured=psycles::surfaces::MeasuredBrdf<ScalarTable>;
+using ScalarMeasured=psycles::render::surfaces::MeasuredBrdf<ScalarTable>;
 
 } // namespace psycles::tests

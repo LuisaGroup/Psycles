@@ -13,8 +13,8 @@
 namespace {
 using namespace luisa::compute;
 using namespace psycles::render::detail;
-namespace closure = psycles::render::cycles_closure;
-namespace sobol = psycles::samplers::sobol;
+namespace closure = psycles::render::shaders::closure;
+namespace sobol = psycles::render::samplers::sobol;
 
 // Unused production stages are unbound, never replaced by a host evaluator.
 template<typename Function> Function unbound() {

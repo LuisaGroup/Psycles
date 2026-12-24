@@ -208,7 +208,7 @@ Float3 evaluate_environment_emission(
     if (scene->environment_texture_slot) {
         if (scene->nishita_environment) {
             const auto &sky = scene->nishita_environment->parameters;
-            emission = max(xyz_to_rgb(cycles_nishita::sky_radiance_xyz(
+            emission = max(xyz_to_rgb(shaders::nishita::sky_radiance_xyz(
                 scene->texture_heap->tex2d(*scene->environment_texture_slot),
                 direction, sky.sun_rotation)), make_float3(0.0f)) * sky.background_strength;
         } else {
@@ -234,7 +234,7 @@ Float3 evaluate_environment_emission(
         if (scene->nishita_environment && scene->nishita_environment->angular_radius > 0.0f) {
             const auto &sun = *scene->nishita_environment;
             const auto &sky = sun.parameters;
-            emission += max(xyz_to_rgb(cycles_nishita::sun_disc_radiance_xyz(
+            emission += max(xyz_to_rgb(shaders::nishita::sun_disc_radiance_xyz(
                 direction, make_float3(sun.sun_direction),
                 make_float3(sun.pixel_bottom_xyz), make_float3(sun.pixel_top_xyz),
                 sky.sun_elevation, sky.angular_diameter, sky.sun_intensity)),

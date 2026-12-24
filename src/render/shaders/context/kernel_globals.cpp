@@ -1470,7 +1470,7 @@ Float2 PathCyclesSvmKernelGlobals::bevel_sample_disk(
   return _ambient_occlusion->sampler->sample_branched_2d(
       _ambient_occlusion->sample_index, _ambient_occlusion->rng_hash,
       _ambient_occlusion->rng_offset, sample, num_samples,
-      psycles::transport::surface_bevel_dimension);
+      psycles::render::integrators::transport::surface_bevel_dimension);
 }
 
 svm::BevelLocalHitReservoir PathCyclesSvmKernelGlobals::trace_bevel_local(

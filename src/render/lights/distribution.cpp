@@ -3,7 +3,7 @@
 #include <cmath>
 #include <limits>
 
-namespace psycles::lights {
+namespace psycles::render::lights {
 
 namespace {
 
@@ -137,4 +137,4 @@ LightDistribution build_light_distribution(
     return result;
 }
 
-}// namespace psycles::lights
+}// namespace psycles::render::lights

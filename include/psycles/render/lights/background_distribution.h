@@ -6,7 +6,7 @@
 
 #include <psycles/core/math.h>
 
-namespace psycles::lights {
+namespace psycles::render::lights {
 
 // Cycles stores every background CDF entry as (piecewise-constant function
 // value, normalized CDF). The sentinel function value stores the unnormalized
@@ -43,4 +43,4 @@ build_background_distribution_from_importance(
     std::uint32_t width,
     std::uint32_t height);
 
-} // namespace psycles::lights
+} // namespace psycles::render::lights

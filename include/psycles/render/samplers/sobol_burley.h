@@ -6,7 +6,7 @@
 #include <array>
 #include <cstdint>
 
-namespace psycles::render::cycles_sampler {
+namespace psycles::render::samplers {
 
 using luisa::compute::Float;
 using luisa::compute::Float3;
@@ -115,4 +115,4 @@ inline constexpr std::array<std::uint32_t, 64u>
          (1.0f / 4294967808.0f);
 }
 
-} // namespace psycles::render::cycles_sampler
+} // namespace psycles::render::samplers

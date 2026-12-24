@@ -19,7 +19,7 @@ scene::CompoundLens load_pbrt_lens(const std::filesystem::path &file,float diago
     std::ifstream stream(file);
     if (!stream) { throw std::runtime_error("cannot open lens prescription: "+file.string()); }
     stream.imbue(std::locale::classic());
-    std::vector<lenses::Prescription> components;
+    std::vector<psycles::render::lenses::Prescription> components;
     constexpr float mm=.001f;
     // PBRT permits whitespace-separated numbers and hash comments anywhere,
     // including across element boundaries.
@@ -39,6 +39,6 @@ scene::CompoundLens load_pbrt_lens(const std::filesystem::path &file,float diago
         }
     }
     if (stream.bad()||column!=0) { throw std::runtime_error("incomplete lens prescription"); }
-    return lenses::calibrate(components,diagonal_mm*mm,focus_m,stop_mm*mm,abbe_numbers);
+    return psycles::render::lenses::calibrate(components,diagonal_mm*mm,focus_m,stop_mm*mm,abbe_numbers);
 }
 } // namespace psycles::io

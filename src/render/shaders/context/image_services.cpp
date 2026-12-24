@@ -148,7 +148,7 @@ void PathCyclesSvmKernelGlobals::project_surface_footprint(
   // `_world_to_camera` uses Blender -Z while `camera_raster_to_camera`
   // uses Cycles +Z (`near_clip`).
   const Float z_cycles = -P_cam.z;
-  const Float persp_ratio = cycles_ray_differential::perspective_footprint_scale(
+  const Float persp_ratio = integrators::transport::differentials::perspective_footprint_scale(
       plane_cam.z, z_cycles);
   const Bool pinhole_valid =
       (_camera_projection == CameraProjection::perspective)

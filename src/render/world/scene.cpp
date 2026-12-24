@@ -45,7 +45,7 @@ namespace {
     std::set<std::uint32_t> offsets, optics, beams;
     if (snapshot.measured_brdf_tables) {
         std::span<const float> values{*snapshot.measured_brdf_tables};
-        if (values.size() > UINT32_MAX - cycles45_tables::total_size) { return false; }
+        if (values.size() > UINT32_MAX - surfaces::bsdf_lut::total_size) { return false; }
         std::uint32_t offset = 0u;
         while (!values.empty()) {
             const auto count = values[table::length];
@@ -190,13 +190,13 @@ CompiledSceneDataResult compile_scene_data(
         data->device, data->shader_color_space);
     data->cycles_background_object_index =
         scene::cycles_background_object_index_of(snapshot).value_or(
-            cycles_shader_identity::invalid_index);
+            shaders::identity::invalid_index);
     data->cycles_background_light_group =
         scene::cycles_background_light_group_of(snapshot);
     data->world_visibility_mask = snapshot.world_visibility_mask;
     data->world_max_bounces = snapshot.world_max_bounces;
     data->cycles_background_shader_flags =
-        cycles_shader_identity::background_light_flags(
+        shaders::identity::background_light_flags(
             snapshot.world_cast_shadow, snapshot.world_visibility_mask);
 
     state.delta_state->apply_static_mesh_bvh =
@@ -224,7 +224,7 @@ CompiledSceneDataResult compile_scene_data(
     }
     data->cycles_background_object_index =
         data->cycles_svm->object_identities.background_index.value_or(
-            cycles_shader_identity::invalid_index);
+            shaders::identity::invalid_index);
     for (const auto material_id : material_reachability.surface_materials) {
         const auto &metadata = cycles_svm_material_metadata(*data, material_id);
         if (metadata.has_surface_bssrdf) {
@@ -557,9 +557,9 @@ CompiledSceneDataResult compile_scene_data(
         if (iter != data->material_bindings.end()) {
             data->world_surface = iter->second;
             if (iter->second.cycles_shader_index !=
-                cycles_shader_identity::invalid_index) {
+                shaders::identity::invalid_index) {
                 data->cycles_background_shader_id =
-                    cycles_shader_identity::background_light(
+                    shaders::identity::background_light(
                         iter->second.cycles_shader_index,
                         snapshot.world_cast_shadow,
                         snapshot.world_visibility_mask);
@@ -593,7 +593,7 @@ CompiledSceneDataResult compile_scene_data(
       data->cycles_bsdf_table_buffer =
           data->device.create_buffer<float>(cycles_bsdf_values.size());
       auto cycles_color_values =
-          cycles_color_nodes::build_color_table_host();
+          shaders::color::build_color_table_host();
       data->cycles_color_nodes_table = data->device.create_buffer<luisa::float4>(
           cycles_color_values.size());
 

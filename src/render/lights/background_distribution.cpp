@@ -4,7 +4,7 @@
 #include <limits>
 #include <stdexcept>
 
-namespace psycles::lights {
+namespace psycles::render::lights {
 namespace {
 
 [[nodiscard]] float average_absolute(Vec3f value) noexcept {
@@ -162,4 +162,4 @@ build_background_distribution_from_importance(
         });
 }
 
-} // namespace psycles::lights
+} // namespace psycles::render::lights

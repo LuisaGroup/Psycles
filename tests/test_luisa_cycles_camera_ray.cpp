@@ -138,7 +138,7 @@ bool run(const char *program, const char *backend_name) {
   scene->cycles_svm->objects = std::make_unique<CyclesSvmObjectRuntime>();
   // Deliberately simple input lookup table. The expected rays are sampled by
   // original Cycles at the resulting raster positions, not a CPU evaluator.
-  psycles::sensors::PixelFilterTable filter{};
+  psycles::render::sensors::PixelFilterTable filter{};
   for (unsigned i = 0u; i < filter.size(); ++i) {
     filter[i] = float(i) / float(filter.size() - 1u);
   }
@@ -157,7 +157,7 @@ bool run(const char *program, const char *backend_name) {
     const auto &c = camera_projection_inputs[i];
     RenderKernelParameters p{};
     p.full_width = c.width; p.full_height = c.height;
-    const auto setup = psycles::sensors::make_projection(
+    const auto setup = psycles::render::sensors::make_projection(
         camera_projection_description(c), c.width, c.height);
     p.camera_raster_to_camera = to_luisa(setup.raster_to_camera);
     p.camera_world_to_ndc = to_luisa(setup.world_to_ndc);
@@ -253,7 +253,7 @@ bool run(const char *program, const char *backend_name) {
   c.shift = {};
   c.transform = {};
   c.near_clip = 0.1f;
-  const auto setup = psycles::sensors::make_projection(
+  const auto setup = psycles::render::sensors::make_projection(
       camera_projection_description(c), c.width, c.height);
   RenderKernelParameters p{};
   p.full_width = c.width;

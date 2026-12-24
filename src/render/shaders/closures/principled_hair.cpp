@@ -190,7 +190,7 @@ void chiang_setup(ShaderData &shader_data,
   const auto h =
       select(dot(cross(shader_data.Ng, X), Z), -shader_data.v, ribbon);
 
-  pool.set_type(allocation.index, cycles_closure::type_hair_chiang);
+  pool.set_type(allocation.index, shaders::closure::type_hair_chiang);
   pool.set_normal(allocation.index, Y);
   pool.set_chiang_hair_param(allocation.index, {.sigma = sigma,
                                                 .v = v,
@@ -283,7 +283,7 @@ void huang_setup(const KernelGlobals &kernel_globals, ShaderData &shader_data,
                       pool.common(allocation.index).weight);
   }
   $else {
-    pool.set_type(allocation.index, cycles_closure::type_hair_huang);
+    pool.set_type(allocation.index, shaders::closure::type_hair_huang);
     pool.set_normal(allocation.index, N);
     pool.set_huang_hair(
         allocation.index,

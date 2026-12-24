@@ -225,7 +225,7 @@ class VolumeShadowComponentImpl final
                     const auto heterogeneous = _stack_is_heterogeneous(shadow_stack);
                     $if(heterogeneous) {
                         const auto tracking_rng_offset =
-                            cycles_sampler::scramble_path_offset(
+                            samplers::scramble_path_offset(
                                 shadow_rng_offset,
                                 heterogeneous_shadow_scramble_seed);
                         PathVolumeTrackingRandomSource random{
@@ -332,7 +332,7 @@ class VolumeShadowComponentImpl final
                 $if(advanced_t >= shadow_ray->t_max()) {
                     active = false;
                 };
-                shadow_rng_offset += cycles_path_state::bounce_dimension_count;
+                shadow_rng_offset += integrators::transport::state::bounce_dimension_count;
             };
         };
         $if(active) {
@@ -439,7 +439,7 @@ SampledSpectrum photon_volume_transmittance(
         const SpectrumInstance &spectrum() const { return *invocation.config.spectrum; }
         bool is_xyz3() const { return spectrum().is_xyz3(); }
         Bool spectral_secondary_terminated() const {
-            return (path_flags & cycles_path_state::flag_spectral_secondary_terminated) != 0u;
+            return (path_flags & integrators::transport::state::flag_spectral_secondary_terminated) != 0u;
         }
         std::optional<SampledWavelengths> sampled_wavelengths() const {
             return spectrum().reconstruct_wavelengths_from_u(u_lambda, path_flags);

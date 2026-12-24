@@ -10,7 +10,7 @@
 namespace psycles::render::cycles_svm::detail {
 using namespace luisa::compute;
 namespace abi = compiler::cycles_svm;
-namespace closure = ::psycles::render::cycles_closure;
+namespace closure = ::psycles::render::shaders::closure;
 
 Bool surface_shader_material_eval_required(Expr<bool> subsurface_exit,
                                            Expr<std::uint32_t> flags) noexcept {

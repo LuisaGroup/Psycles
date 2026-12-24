@@ -131,11 +131,11 @@ DirectLightTransportState emit_direct_light_nee(
   }
   const auto has_evaluable_bsdf =
       (lighting.shading.cycles_surface_runtime_flags &
-       cycles_closure::runtime_bsdf_has_eval) != 0u;
+       shaders::closure::runtime_bsdf_has_eval) != 0u;
   Bool sample_lighting = has_evaluable_bsdf;
   if (config.scene->has_shadow_links) {
     sample_lighting |= (lighting.shading.cycles_surface_runtime_flags &
-                        cycles_closure::runtime_bsdf) != 0u;
+                        shaders::closure::runtime_bsdf) != 0u;
   }
   const bool use_nee_ris = config.nee_ris_table.enabled() &&
                            !config.caustics_active() &&
@@ -199,8 +199,8 @@ DirectLightTransportState emit_direct_light_nee(
           // covered by the same light-side estimator as a forward escape.
           $if(cand_photon_conn) {
             const auto parent = (sample.path_flags &
-                                 (cycles_path_state::flag_caustic_receiver_parent |
-                                  cycles_path_state::flag_caustic_caster_chain)) != 0u;
+                                 (integrators::transport::state::flag_caustic_receiver_parent |
+                                  integrators::transport::state::flag_caustic_caster_chain)) != 0u;
             const auto flags = lighting.surface.cycles_object_flags
                 ? *lighting.surface.cycles_object_flags
                 : config.scene->cycles_svm->objects->object_flag_buffer
@@ -246,10 +246,10 @@ DirectLightTransportState emit_direct_light_nee(
                 !lighting.surface.is_curve;
             const auto in_caster_chain =
                 (sample.path_flags &
-                 cycles_path_state::flag_caustic_caster_chain) != 0u;
+                 integrators::transport::state::flag_caustic_caster_chain) != 0u;
             const auto from_receiver_parent =
                 (sample.path_flags &
-                 cycles_path_state::flag_caustic_receiver_parent) != 0u;
+                 integrators::transport::state::flag_caustic_receiver_parent) != 0u;
             const auto sms_eligible =
                 (config.tracks_caustic_receivers() &&
                  lighting.shading.populated_surface)
@@ -378,7 +378,7 @@ DirectLightTransportState emit_direct_light_nee(
             $if(lighting.linked->use_delta) {
               // Delta events have probability mass only in the sampled
               // direction. A directional BSDF evaluation would return zero.
-              namespace path = cycles_path_state;
+              namespace path = integrators::transport::state;
               const auto &picked = lighting.linked->scatter;
               const auto transmits =
                   (picked.events & static_cast<unsigned>(scene::event_transmission)) != 0u;
@@ -621,7 +621,7 @@ DirectLightTransportState emit_direct_light_nee(
                 random.light_sample.z, lighting.surface.hit_position,
                 lighting.shading.shading_normal, 0.0f,
                 (lighting.shading.cycles_surface_runtime_flags &
-                 cycles_closure::runtime_bsdf_has_transmission) != 0u);
+                 shaders::closure::runtime_bsdf_has_transmission) != 0u);
           }
           if (config.scene->has_shadow_links) {
             prepare_linked_direction(lighting, random, has_evaluable_bsdf);
@@ -634,7 +634,7 @@ DirectLightTransportState emit_direct_light_nee(
           const auto base_terminate = random.light_terminate_sample;
           const auto has_transmissive =
               (lighting.shading.cycles_surface_runtime_flags &
-               cycles_closure::runtime_bsdf_has_transmission) != 0u;
+               shaders::closure::runtime_bsdf_has_transmission) != 0u;
           const UInt m = luisa::compute::clamp(tile_m, 2u, 64u);
           const Float mf = m.cast<float>();
           const Float inv_m = 1.0f / mf;

@@ -5,7 +5,7 @@
 #include <cmath>
 #include <cstdint>
 
-namespace psycles::shaders::cloud {
+namespace psycles::render::shaders::cloud {
 
 // Canonical improved-Perlin permutation. The device stores a copy immediately
 // after the field's three parameters, using the existing volume data buffer.
@@ -108,4 +108,4 @@ struct Host {
     template<class Fn> static void when_positive(F v,Fn fn) noexcept {if(v>0.f){fn();}}
     template<class Fn> static void repeat(unsigned n,Fn fn) noexcept {for(unsigned i=0;i<n;++i){fn();}}
 };
-} // namespace psycles::shaders::cloud
+} // namespace psycles::render::shaders::cloud

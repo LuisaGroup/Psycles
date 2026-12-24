@@ -170,12 +170,12 @@ void atomic_accumulate_radiance(
   const auto primary_volume_direct =
       primary_volume_scatter_override & (path_depth == 0u);
   const auto primary_transmit =
-      ((path_flags & cycles_path_state::flag_volume_primary_transmit) != 0u) &
+      ((path_flags & integrators::transport::state::flag_volume_primary_transmit) != 0u) &
       !primary_volume_direct;
   const auto volume_scatter =
       !primary_transmit &
       (primary_volume_direct |
-       ((path_visibility & cycles_path_state::visibility_volume_scatter) !=
+       ((path_visibility & integrators::transport::state::visibility_volume_scatter) !=
         0u));
   $if(primary_transmit) {
     atomic_accumulate_float3(volume_guiding_raw,
@@ -267,7 +267,7 @@ void emit_path_sample_film_contributions(PathSampleContext &sample,
             volume_guiding::raw_transmit_slot,
                         make_float4(sample.volume_guiding_transmit, 0.0f));
         const auto primary_volume_transmit =
-        (sample.path_flags & cycles_path_state::flag_volume_primary_transmit) !=
+        (sample.path_flags & integrators::transport::state::flag_volume_primary_transmit) !=
         0u;
         emit_volume_guiding(
             invocation.volume_guiding_optical_depth_sum,
@@ -419,13 +419,13 @@ void PathSampleContext::accumulate_radiance_at_state(
         primary_volume_scatter_override & (event_path_depth == 0u);
     const auto primary_transmit =
         ((event_path_flags &
-          cycles_path_state::flag_volume_primary_transmit) != 0u) &
+          integrators::transport::state::flag_volume_primary_transmit) != 0u) &
         !primary_volume_direct;
     const auto volume_scatter =
         !primary_transmit &
         (primary_volume_direct |
          ((event_path_visibility &
-           cycles_path_state::visibility_volume_scatter) != 0u));
+           integrators::transport::state::visibility_volume_scatter) != 0u));
     volume_guiding_transmit +=
         select(make_float3(0.0f), contribution, primary_transmit);
     volume_guiding_scatter +=
@@ -474,7 +474,7 @@ void PathSampleContext::accumulate_transparency(Float transparency) noexcept {
         return;
     }
     const auto primary_transmit =
-      (path_flags & cycles_path_state::flag_volume_primary_transmit) != 0u;
+      (path_flags & integrators::transport::state::flag_volume_primary_transmit) != 0u;
     if (atomic_film) {
         $if(primary_transmit) {
       atomic_accumulate_float3(invocation.volume_guiding_raw,
@@ -498,7 +498,7 @@ void accumulate_path_sample(PathSampleContext &sample) noexcept {
         if (invocation.config.volume_state) {
             const auto primary_volume_transmit =
                 (sample.path_flags &
-           cycles_path_state::flag_volume_primary_transmit) != 0u;
+           integrators::transport::state::flag_volume_primary_transmit) != 0u;
             $if(primary_volume_transmit) {
         atomic_accumulate_float4(
                     invocation.volume_guiding_raw,

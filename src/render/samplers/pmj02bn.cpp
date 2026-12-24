@@ -281,7 +281,7 @@ private:
   [[nodiscard]] Float2 eval_2d(Expr<std::uint32_t> sample,
                                Expr<std::uint32_t> rng_hash,
                                Expr<std::uint32_t> dim_pair) const noexcept {
-    const UInt dim_hash = cycles_sampler::hash_hp_uint(dim_pair);
+    const UInt dim_hash = samplers::hash_hp_uint(dim_pair);
     const UInt cycle = sample >> 8u;
     const UInt in_pat = sample & (kPmjSamplesPerPattern - 1u);
     const UInt pattern =
@@ -302,7 +302,7 @@ private:
     const Float bn_x = cast<float>(bn & 0xffffu) * (1.0f / 65536.0f);
     const Float bn_y = cast<float>(bn >> 16u) * (1.0f / 65536.0f);
 
-    const UInt c_hash = cycles_sampler::hash_hp_seeded_uint(
+    const UInt c_hash = samplers::hash_hp_seeded_uint(
         cycle ^ (dim_pair * 0x85ebca6bu), pix_hi ^ 0xc2b2ae35u);
     const Float cyc_x =
         select(0.0f, cast<float>(c_hash & 0xffffu) * (1.0f / 65536.0f),
@@ -357,11 +357,11 @@ public:
     // periodic blue-noise tile by a seed-dependent translation so its
     // spatial structure and the PMJ order survive. Keep seed zero identical
     // and carry the other 20 bits into the later cycle rotations.
-    const UInt phase = cycles_sampler::hash_hp_uint(seed) ^
-                       cycles_sampler::hash_hp_uint(0u);
+    const UInt phase = samplers::hash_hp_uint(seed) ^
+                       samplers::hash_hp_uint(0u);
     const UInt px = (x + (phase & 63u)) & 63u;
     const UInt py = (y + ((phase >> 6u) & 63u)) & 63u;
-    const UInt h = cycles_sampler::pixel_hash(x, y, phase >> 12u);
+    const UInt h = samplers::pixel_hash(x, y, phase >> 12u);
     return px | (py << 6u) | ((h & 0xfffffu) << 12u);
   }
 
@@ -403,7 +403,7 @@ public:
       Expr<std::uint32_t> branch_count,
       std::uint32_t dimension) const noexcept override {
     return sample_2d(sample * branch_count + branch, rng_hash,
-                     cycles_sampler::path_state_dimension(rng_offset, dimension));
+                     samplers::path_state_dimension(rng_offset, dimension));
   }
 };
 

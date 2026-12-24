@@ -64,8 +64,8 @@ bool upload_scene_images(SceneUploadBuildState &state,
         const auto &environment = *snapshot.environment;
         if (environment.nishita) {
             const auto &sky = *environment.nishita;
-            data->environment_width = cycles_nishita::lut_width;
-            data->environment_height = cycles_nishita::lut_height;
+            data->environment_width = shaders::nishita::lut_width;
+            data->environment_height = shaders::nishita::lut_height;
             const auto cosine_elevation = std::cos(sky.sun_elevation);
             data->nishita_environment = NishitaEnvironmentRuntime{
                 .parameters = sky,
@@ -867,7 +867,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
                Float ozone_density) noexcept {
                 set_block_size(8u, 8u, 1u);
                 UInt2 coordinate = dispatch_id().xy();
-                Float3 xyz = cycles_nishita::sky_lut_texel(
+                Float3 xyz = shaders::nishita::sky_lut_texel(
                     coordinate.x,
                     coordinate.y,
                     sun_elevation,
@@ -879,13 +879,13 @@ bool upload_scene_images(SceneUploadBuildState &state,
                 image.write(coordinate, pixel);
                 image.write(
                     make_uint2(
-                        cycles_nishita::lut_width - coordinate.x - 1u,
+                        shaders::nishita::lut_width - coordinate.x - 1u,
                         coordinate.y),
                     pixel);
                 $if ((coordinate.x == 0u) & (coordinate.y == 0u)) {
                     const auto diameter =
                         max(abs(angular_diameter), 1.0e-7f);
-                    const auto values = cycles_nishita::sun_pixels(
+                    const auto values = shaders::nishita::sun_pixels(
                         sun_elevation,
                         diameter,
                         altitude,
@@ -911,8 +911,8 @@ bool upload_scene_images(SceneUploadBuildState &state,
                 auto &resource = data->images.emplace_back(
                     data->device.create_image<float>(
                         luisa::compute::PixelStorage::FLOAT4,
-                        cycles_nishita::lut_width,
-                        cycles_nishita::lut_height));
+                        shaders::nishita::lut_width,
+                        shaders::nishita::lut_height));
                 data->texture_heap.emplace_on_update(
                     texture_slot,
                     resource,
@@ -928,8 +928,8 @@ bool upload_scene_images(SceneUploadBuildState &state,
                            sky.dust_density,
                            sky.ozone_density)
                            .dispatch(
-                               cycles_nishita::half_lut_width,
-                               cycles_nishita::lut_height)
+                               shaders::nishita::half_lut_width,
+                               shaders::nishita::lut_height)
                     << sun_output.copy_to(luisa::span{sun_readback})
                     << synchronize();
                 pixel_bottom = sun_readback[0u].xyz();

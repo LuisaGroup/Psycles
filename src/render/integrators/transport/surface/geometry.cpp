@@ -81,7 +81,7 @@ Bool advance_shadow_surface_state(
     context.path.transparent_depth =
         (context.path.transparent_depth + 1u) & 0xffffu;
     context.rng_offset =
-        (context.rng_offset + cycles_path_state::bounce_dimension_count) &
+        (context.rng_offset + integrators::transport::state::bounce_dimension_count) &
         0xffffu;
   };
   return nonzero & (context.volume_bounds_bounce <= shadow_volume_bounds_max);

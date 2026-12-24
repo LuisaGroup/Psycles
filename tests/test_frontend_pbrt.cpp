@@ -33,7 +33,7 @@ void expect_success(const PbrtLoadResult &r) {
 }
 
 void compound_lens(const fs::path &path) {
-    namespace lens=psycles::lenses;
+    namespace lens=psycles::render::lenses;
     using Ops=lens::ScalarOps<float>;
     PbrtSceneSession session;
     const auto result=session.load_pbrt_file(path);
@@ -517,7 +517,7 @@ void volume() {
 }
 
 void procedural_field() {
-    namespace cloud=psycles::shaders::cloud;
+    namespace cloud=psycles::render::shaders::cloud;
     Scratch tmp;
     PbrtSceneSession session;
     auto entry=tmp.write("procedural.pbrt",R"(WorldBegin
@@ -543,7 +543,7 @@ void procedural_field() {
 }
 
 void film_chromaticity() {
-    namespace film=psycles::sensors;
+    namespace film=psycles::render::sensors;
     const film::HostSelect pick;
     FilmSampleLimit policy{.max_component=1.f};
     expect(policy.mode==FilmSampleLimit::Mode::sensor && policy.scratch_planes()==1,
@@ -588,7 +588,7 @@ void film_chromaticity() {
 }
 
 void consistent_sample_limit() {
-    namespace film=psycles::sensors;
+    namespace film=psycles::render::sensors;
     using S=film::Sensor<float>;
     const film::HostSelect pick;
     FilmSampleLimit limit{.max_component=1.f};
@@ -647,10 +647,10 @@ void consistent_sample_limit() {
 }
 
 void reconstruction() {
-    using psycles::sensors::make_pixel_filter_table;
+    using psycles::render::sensors::make_pixel_filter_table;
     const auto table=make_pixel_filter_table(PixelFilter::edge_subtracted_gaussian,1.5f,.5f);
-    using psycles::sensors::sample_piecewise_filter;
-    using psycles::sensors::filter_cdf_begin;
+    using psycles::render::sensors::sample_piecewise_filter;
+    using psycles::render::sensors::filter_cdf_begin;
     expect(table[0]==48.f && sample_piecewise_filter(table,0.f)==-1.f &&
            sample_piecewise_filter(table,1.f)==2.f,"Gaussian support or half-pixel shift");
     double second=0.;
@@ -1051,7 +1051,7 @@ void portal_photometry() {
 }
 
 void portals(const fs::path &entry) {
-    using psycles::lights::environment_portal_visible;
+    using psycles::render::lights::environment_portal_visible;
     const Vec3f o{.1f,.2f,-2.f};
     expect(environment_portal_visible(o,Vec3f{0,0,1}),"normal portal ray");
     expect(!environment_portal_visible(o,Vec3f{.5f,0,1}),"off-axis outside aperture");

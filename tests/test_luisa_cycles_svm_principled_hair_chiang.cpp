@@ -20,7 +20,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::compiler::cycles_svm;
-namespace closure = psycles::render::cycles_closure;
+namespace closure = psycles::render::shaders::closure;
 namespace device_svm = psycles::render::cycles_svm;
 
 static_assert(closure::type_hair_chiang ==

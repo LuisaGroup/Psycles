@@ -13,7 +13,7 @@
 
 namespace {
 using namespace pbrt_oracle;
-using S=psycles::surfaces::SurfaceScattering<ScalarOps>;
+using S=psycles::render::surfaces::SurfaceScattering<ScalarOps>;
 
 S::Sample run(Fixture p,V view,V d,bool radiance,bool evaluate=false) {
     const S::Random r{d.z,d.x,d.y};

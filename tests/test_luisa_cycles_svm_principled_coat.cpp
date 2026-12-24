@@ -384,7 +384,7 @@ inline constexpr std::uint32_t meta_stride = 9u;
     stream << probe.copy_from(extended.data())
            << bsdf(probe, table, output, meta).dispatch(1u)
            << output.copy_to(actual.data()) << synchronize();
-    constexpr auto delta = psycles::render::cycles_closure::microfacet_singular_alpha_product;
+    constexpr auto delta = psycles::render::shaders::closure::microfacet_singular_alpha_product;
     const auto x = actual[4u].x;
     const auto y = actual[4u].y;
     const auto alpha = roughness * roughness;

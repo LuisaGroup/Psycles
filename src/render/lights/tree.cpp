@@ -7,7 +7,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace psycles::lights {
+namespace psycles::render::lights {
 namespace {
 
 constexpr auto pi = 3.14159265358979323846f;
@@ -484,4 +484,4 @@ build_light_subtree(std::span<const LightTreeEmitter> emitters,
   return Builder{emitters, max_emitters_per_leaf}.build_subtree();
 }
 
-} // namespace psycles::lights
+} // namespace psycles::render::lights

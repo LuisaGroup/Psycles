@@ -47,9 +47,9 @@ namespace {
 
 namespace svm = cycles_svm;
 namespace native = cycles_svm::detail;
-namespace closure = cycles_closure;
+namespace closure = shaders::closure;
 namespace abi = compiler::cycles_svm;
-namespace path = cycles_path_state;
+namespace path = integrators::transport::state;
 
 namespace {
 constexpr auto classic_bssrdf_mask =
@@ -449,7 +449,7 @@ SurfaceScatterStage::Result commit_cycles_svm_surface_continuation(
       sample.ray = make_ray(context.surface.make_ray_origin(D), D, 0.0f,
                             ray_maximum);
       sample.ray_dP = prepared.dP;
-      sample.ray_dD = cycles_ray_differential::widen_direction(
+      sample.ray_dD = integrators::transport::differentials::widen_direction(
           sample.ray_dD, prepared.average_roughness_squared);
     };
     if (sample.is_xyz3()) {
@@ -497,7 +497,7 @@ SurfaceScatterStage::Result commit_cycles_svm_surface_continuation(
         prepared.spectral_terminated_secondary.has_value()) {
       $if(*prepared.spectral_terminated_secondary) {
         sample.path_flags |=
-            cycles_path_state::flag_spectral_secondary_terminated;
+            integrators::transport::state::flag_spectral_secondary_terminated;
         sample.throughput.terminate_secondary();
       };
     }
@@ -683,7 +683,7 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
           const auto D = normalize(bsdf_wo);
           sample.ray = make_ray(context.surface.make_ray_origin(D), D, 0.0f, ray_maximum);
           sample.ray_dP = sd.dP;
-          sample.ray_dD = cycles_ray_differential::widen_direction(
+          sample.ray_dD = integrators::transport::differentials::widen_direction(
               sample.ray_dD, bsdf_avg_r2);
         };
         Float committed_pdf = bsdf_pdf;
@@ -746,7 +746,7 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
         if (spectral && !xyz3) {
           $if(*bsdf_term_sec) {
             sample.path_flags |=
-                cycles_path_state::flag_spectral_secondary_terminated;
+                integrators::transport::state::flag_spectral_secondary_terminated;
             sample.throughput.terminate_secondary();
           };
         }

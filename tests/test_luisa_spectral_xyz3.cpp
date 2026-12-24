@@ -37,8 +37,8 @@ namespace c = psycles::scene;
 namespace b = psycles::render;
 namespace svm = psycles::render::cycles_svm;
 namespace svm_detail = psycles::render::cycles_svm::detail;
-namespace spec = psycles::render::cycles_spectrum;
-namespace closure = psycles::render::cycles_closure;
+namespace spec = psycles::render::spectra;
+namespace closure = psycles::render::shaders::closure;
 
 inline constexpr float kPi = 3.14159265358979323846f;
 

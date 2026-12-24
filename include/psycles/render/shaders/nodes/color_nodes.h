@@ -12,7 +12,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_color_nodes {
+namespace psycles::render::shaders::color {
 
 // Blender 5.2.1 Cycles tables from intern/cycles/kernel/tables.h. These are
 // deliberately device constants in the Luisa AST, not host-evaluated shader
@@ -297,4 +297,4 @@ build_color_table_host() noexcept {
     return select(make_float3(0.0f), xyz, valid);
 }
 
-}// namespace psycles::render::cycles_color_nodes
+}// namespace psycles::render::shaders::color

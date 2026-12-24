@@ -16,7 +16,7 @@
 #include <span>
 #include <stdexcept>
 
-namespace psycles::samplers::sobol {
+namespace psycles::render::samplers::sobol {
 namespace {
 
 using XorTable = std::array<
@@ -198,4 +198,4 @@ std::vector<Sample4> generate_table(
     return table;
 }
 
-}// namespace psycles::samplers::sobol
+}// namespace psycles::render::samplers::sobol

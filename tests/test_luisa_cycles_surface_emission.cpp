@@ -13,8 +13,8 @@ namespace {
 using namespace luisa::compute;
 namespace f = psycles::test_support::surface_emission_fixture;
 namespace d = psycles::test_support::surface_emission;
-namespace path = psycles::render::cycles_path_state;
-namespace closure = psycles::render::cycles_closure;
+namespace path = psycles::render::integrators::transport::state;
+namespace closure = psycles::render::shaders::closure;
 
 struct Oracle {
   luisa::float3 emission;

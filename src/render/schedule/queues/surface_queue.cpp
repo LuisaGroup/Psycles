@@ -1309,7 +1309,7 @@ public:
     } else {
       triangle_shader();
     }
-    return shader & cycles_shader_identity::shader_mask;
+    return shader & shaders::identity::shader_mask;
   }
 };
 

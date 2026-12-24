@@ -16,7 +16,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::scene;
-using namespace psycles::render::cycles_spectrum;
+using namespace psycles::render::spectra;
 using namespace psycles::render::detail;
 
 [[nodiscard]] bool approx(float a, float b, float tol) noexcept {

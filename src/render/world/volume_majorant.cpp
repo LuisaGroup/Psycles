@@ -39,9 +39,9 @@ namespace abi = compiler::cycles_svm;
 namespace svm = cycles_svm;
 
 // Bit-exact equivalent of
-// cycles_sampler::sobol_burley_sample_3d(index, 0u, 0u, 0xffffffffu).
+// samplers::sobol_burley_sample_3d(index, 0u, 0u, 0xffffffffu).
 [[nodiscard]] Float3 majorant_sobol_sample_3d(UInt index) noexcept {
-  return cycles_sampler::sobol_burley_sample_3d_lut_free(index);
+  return samplers::sobol_burley_sample_3d_lut_free(index);
 }
 
 [[nodiscard]] bool is_literal_u64(
@@ -607,7 +607,7 @@ VolumeMajorantSceneComponent::plan(
                     .object = object,
                     .shader =
                         material->second.shader &
-                        cycles_shader_identity::
+                        shaders::identity::
                             shader_mask,
                     .surface_tag =
                         material->second.surface_tag,

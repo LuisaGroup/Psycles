@@ -6,7 +6,7 @@
 
 #include <type_traits>
 
-namespace psycles::render::cycles_volume_boundary {
+namespace psycles::render::volumes::boundary {
 
 template<typename Value>
 struct Continuation {
@@ -32,7 +32,7 @@ template<typename Throughput>
     luisa::compute::Expr<std::uint32_t> path_flag) noexcept {
   using namespace luisa::compute;
   const Float probability = select(continuation_probability, 0.0f,
-      (path_flag & cycles_path_state::flag_terminate_on_next_surface) != 0u);
+      (path_flag & integrators::transport::state::flag_terminate_on_next_surface) != 0u);
   using Value = std::conditional_t<std::is_same_v<Throughput, SampledSpectrum>,
                                    SampledSpectrum, Float3>;
   Continuation<Value> result{
@@ -46,11 +46,11 @@ template<typename Throughput>
     result.bounds_bounce += 1u;
     result.valid = result.bounds_bounce <= 1024u; // VOLUME_BOUNDS_MAX
     $if(result.valid) {
-      result.rng_offset += cycles_path_state::bounce_dimension_count;
+      result.rng_offset += integrators::transport::state::bounce_dimension_count;
       result.ray_tmin = surface_ray::intersection_t_offset(ray_length);
     };
   };
   return result;
 }
 
-} // namespace psycles::render::cycles_volume_boundary
+} // namespace psycles::render::volumes::boundary

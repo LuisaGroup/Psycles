@@ -111,7 +111,7 @@ template <bool Spectral, typename ThroughputT>
                         random, collisions, tracking_rng_offset);
                     throughput *= estimate.transmittance;
                     closure_evaluations += estimate.evaluations;
-                    magnitude = cycles_spectrum::max_abs_active(
+                    magnitude = spectra::max_abs_active(
                         throughput, secondary_terminated);
                 } else {
                     static_cast<void>(secondary_terminated);

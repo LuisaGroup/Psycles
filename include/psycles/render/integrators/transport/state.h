@@ -15,7 +15,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_path_state {
+namespace psycles::render::integrators::transport::state {
 
 // Stable values from the Cycles PathRayFlag ABI. These flags are renderer
 // state, not object-visibility masks.
@@ -79,7 +79,7 @@ inline constexpr std::uint32_t visibility_shadow =
     visibility_shadow_opaque | visibility_shadow_transparent;
 inline constexpr std::uint32_t visibility_all = (1u << 7u) - 1u;
 
-using transport::bounce_dimension_count;
+using psycles::render::integrators::transport::bounce_dimension_count;
 
 struct State {
     luisa::compute::UInt flag;
@@ -253,8 +253,8 @@ inline void apply_shader_state(
 
     const auto transparent =
         (label &
-         (cycles_closure::label_transparent |
-          cycles_closure::label_ray_portal)) != 0u;
+         (shaders::closure::label_transparent |
+          shaders::closure::label_ray_portal)) != 0u;
 
     auto transparent_state = before;
     transparent_state.transparent_bounce += 1u;
@@ -290,14 +290,14 @@ inline void apply_shader_state(
           flag_mis_had_transmission);
 
     const auto reflection =
-        (label & cycles_closure::label_reflect) != 0u;
+        (label & shaders::closure::label_reflect) != 0u;
     const auto diffuse =
-        (label & cycles_closure::label_diffuse) != 0u;
+        (label & shaders::closure::label_diffuse) != 0u;
     const auto glossy =
-        (label & cycles_closure::label_glossy) != 0u;
+        (label & shaders::closure::label_glossy) != 0u;
     const auto transmit_transparent =
         (label &
-         cycles_closure::label_transmit_transparent) != 0u;
+         shaders::closure::label_transmit_transparent) != 0u;
 
     surface_state.flag |=
         select(0u, flag_reflect, reflection);
@@ -418,8 +418,8 @@ inline void apply_shader_state(
     const State &before, luisa::compute::UInt label,
     luisa::compute::UInt runtime_flag, const Limits &limits) noexcept {
     return next_surface(before, label,
-        (runtime_flag & cycles_closure::runtime_bsdf_has_transmission) != 0u,
-        (runtime_flag & cycles_closure::runtime_ray_portal) != 0u, limits);
+        (runtime_flag & shaders::closure::runtime_bsdf_has_transmission) != 0u,
+        (runtime_flag & shaders::closure::runtime_ray_portal) != 0u, limits);
 }
 
 // The volume arm of Cycles' path_state_next() is kept as a total transition
@@ -713,4 +713,4 @@ to_contract_traversal_visibility(
     return to_contract_shader_visibility(traversal_visibility);
 }
 
-} // namespace psycles::render::cycles_path_state
+} // namespace psycles::render::integrators::transport::state

@@ -349,7 +349,7 @@ void node_closure_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
 
       const auto weight = closure_weight * mix_weight;
       const auto lambertian = [&]() noexcept {
-        static_assert(CLOSURE_BSDF_FRAME_DIFFUSE_ID == cycles_closure::type_frame_diffuse);
+        static_assert(CLOSURE_BSDF_FRAME_DIFFUSE_ID == shaders::closure::type_frame_diffuse);
         if (!(usage.surface_closure_mask & ClosureUsage::bit(CLOSURE_BSDF_FRAME_DIFFUSE_ID))) {
           diffuse_setup(shader_data, normal, weight);
           return;

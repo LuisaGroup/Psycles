@@ -61,13 +61,13 @@ private:
   scene::ShaderColorSpace _color_space;
   mutable std::mutex _mutex;
   mutable std::mutex _create_mutex;
-  std::optional<cycles_spectrum::SpectralTablesHost> _host_tables;
-  std::shared_ptr<cycles_spectrum::SpectralTablesGpu> _gpu_tables;
+  std::optional<spectra::SpectralTablesHost> _host_tables;
+  std::shared_ptr<spectra::SpectralTablesGpu> _gpu_tables;
   // A device scene normally uses one detector. If a render session switches
   // sensor, keep the previously compiled instance and its tables immutable.
   using Detector = std::shared_ptr<const scene::SpectralDetector>;
   Detector _first_detector;
-  std::vector<std::pair<Detector, std::shared_ptr<cycles_spectrum::SpectralTablesGpu>>>
+  std::vector<std::pair<Detector, std::shared_ptr<spectra::SpectralTablesGpu>>>
       _other_detectors;
   std::vector<std::pair<ConfigKey, std::shared_ptr<const SpectrumInstance>>>
       _instances;
@@ -89,16 +89,16 @@ public:
     return _color_space;
   }
 
-  [[nodiscard]] const cycles_spectrum::SpectralTablesGpu &ensure_base_tables(
+  [[nodiscard]] const spectra::SpectralTablesGpu &ensure_base_tables(
       luisa::compute::Stream *upload_stream = nullptr);
   // The cached spectrum instance owns this film-only lookup. Do not change
   // the shared transport or source tables when switching camera response.
-  [[nodiscard]] std::unique_ptr<const cycles_spectrum::SpectralTablesGpu>
+  [[nodiscard]] std::unique_ptr<const spectra::SpectralTablesGpu>
   make_hero_response(const scene::SpectralDetector &detector);
-  [[nodiscard]] const cycles_spectrum::SpectralTablesGpu &ensure_xyz3_tables(
+  [[nodiscard]] const spectra::SpectralTablesGpu &ensure_xyz3_tables(
       luisa::compute::Stream *upload_stream = nullptr,
       const std::shared_ptr<const scene::SpectralDetector> &detector = {});
-  [[nodiscard]] const cycles_spectrum::SpectralTablesGpu *
+  [[nodiscard]] const spectra::SpectralTablesGpu *
   try_gpu_tables() const noexcept;
   [[nodiscard]] bool has_gpu_tables() const noexcept;
   [[nodiscard]] bool has_xyz3_gpu_tables() const noexcept;
@@ -131,7 +131,7 @@ public:
   [[nodiscard]] virtual bool needs_rough_dispersion_lane_pdf(
       bool scene_has_dispersive) const noexcept = 0;
 
-  [[nodiscard]] virtual const cycles_spectrum::SpectralTablesGpu *
+  [[nodiscard]] virtual const spectra::SpectralTablesGpu *
   tables() const noexcept {
     return nullptr;
   }

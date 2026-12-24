@@ -187,7 +187,7 @@ struct ChannelSample {
 
 [[nodiscard]] Float3 sample_phase_direction(
     Float3 axis, Float cosine, Float azimuth_random) noexcept {
-    return cycles_volume_phase::sample_direction(
+    return volumes::phase::sample_direction(
         axis, cosine, azimuth_random);
 }
 
@@ -436,9 +436,9 @@ template<typename ScenePtr, typename AccelT>
         (scene->cycles_svm->compilation.surface_closure_usage
              .surface_closure_mask &
          (compiler::cycles_svm::ClosureUsage::bit(
-              cycles_closure::type_bssrdf_random_walk_legacy) |
+              shaders::closure::type_bssrdf_random_walk_legacy) |
           compiler::cycles_svm::ClosureUsage::bit(
-              cycles_closure::type_bssrdf_random_walk_skin))) != 0ull;
+              shaders::closure::type_bssrdf_random_walk_skin))) != 0ull;
     Float anisotropy = state.encoded_anisotropy;
     UInt method = static_cast<std::uint32_t>(SurfaceBssrdfMethod::random_walk);
     if (may_have_legacy_or_skin) {
@@ -524,11 +524,11 @@ template<typename ScenePtr, typename AccelT>
     Float guided_fraction =
         1.0f - max(0.5f, pow(abs(step_anisotropy), 0.125f));
     const auto guide_length = diffusion_length(
-        cycles_spectrum::max_active(alpha4, sec_term));
+        spectra::max_active(alpha4, sec_term));
     const auto phase_log = log(
         (guide_length + 1.0f) / (guide_length - 1.0f));
 
-    UInt local_rng_offset = cycles_sampler::scramble_path_offset(
+    UInt local_rng_offset = samplers::scramble_path_offset(
         outer_rng_offset, random_walk_scramble);
     Bool hit = false;
     Bool have_opposite_interface = false;
@@ -566,7 +566,7 @@ template<typename ScenePtr, typename AccelT>
     const auto walk = [&](bool entering) noexcept {
         $for(index, entering ? 1u : maximum_bounces - 1u) {
             const UInt bounce = entering ? UInt{0u} : UInt{index + 1u};
-            local_rng_offset += cycles_path_state::bounce_dimension_count;
+            local_rng_offset += integrators::transport::state::bounce_dimension_count;
             // The similarity transition happens once. Carry only the current
             // coefficients across the ray query and the next bounce.
             $if(bounce == similarity_level + 1u) {
@@ -580,9 +580,9 @@ template<typename ScenePtr, typename AccelT>
             const auto channel_random = invocation.config.sampler->sample_1d(
                 path.sample_index,
                 path.rng_hash,
-                cycles_sampler::path_state_dimension(
+                samplers::path_state_dimension(
                     local_rng_offset,
-                    psycles::transport::subsurface_color_channel_dimension));
+                    psycles::render::integrators::transport::subsurface_color_channel_dimension));
             const auto selected_channel = sample_channel_4(
                 alpha4, walk_throughput, channel_random, sec_term);
             Float sample_sigma_t = component4(
@@ -590,9 +590,9 @@ template<typename ScenePtr, typename AccelT>
             const auto distance_random = invocation.config.sampler->sample_1d(
                 path.sample_index,
                 path.rng_hash,
-                cycles_sampler::path_state_dimension(
+                samplers::path_state_dimension(
                     local_rng_offset,
-                    psycles::transport::subsurface_scatter_distance_dimension));
+                    psycles::render::integrators::transport::subsurface_scatter_distance_dimension));
 
             Float backward_fraction = 0.0f;
             Float forward_pdf_factor = 0.0f;
@@ -603,9 +603,9 @@ template<typename ScenePtr, typename AccelT>
                 const auto strategy_random = invocation.config.sampler->sample_1d(
                     path.sample_index,
                     path.rng_hash,
-                    cycles_sampler::path_state_dimension(
+                    samplers::path_state_dimension(
                         local_rng_offset,
-                        psycles::transport::subsurface_guide_strategy_dimension));
+                        psycles::render::integrators::transport::subsurface_guide_strategy_dimension));
                 const auto guided = strategy_random < guided_fraction;
                 Bool guide_backward = false;
                 $if(have_opposite_interface) {
@@ -621,20 +621,20 @@ template<typename ScenePtr, typename AccelT>
                     const auto direction_random = invocation.config.sampler->sample_1d(
                         path.sample_index,
                         path.rng_hash,
-                        cycles_sampler::path_state_dimension(
+                        samplers::path_state_dimension(
                             local_rng_offset,
-                            psycles::transport::subsurface_guide_direction_dimension));
+                            psycles::render::integrators::transport::subsurface_guide_direction_dimension));
                     guide_backward = direction_random < backward_fraction;
                 };
 
                 const auto scatter_random = invocation.config.sampler->sample_2d(
                     path.sample_index,
                     path.rng_hash,
-                    cycles_sampler::path_state_dimension(
+                    samplers::path_state_dimension(
                         local_rng_offset,
-                        psycles::transport::subsurface_bsdf_dimension));
+                        psycles::render::integrators::transport::subsurface_bsdf_dimension));
                 const auto hg_cosine =
-                    cycles_volume_phase::sample_henyey_greenstein_cosine(
+                    volumes::phase::sample_henyey_greenstein_cosine(
                         step_anisotropy, scatter_random.x);
                 const auto hg_direction = sample_phase_direction(
                     walk_direction, hg_cosine, scatter_random.y);
@@ -650,7 +650,7 @@ template<typename ScenePtr, typename AccelT>
                     dot(next_direction, guide_normal),
                     guided_cosine,
                     guided);
-                const auto hg_pdf = cycles_volume_phase::henyey_greenstein_pdf(
+                const auto hg_pdf = volumes::phase::henyey_greenstein_pdf(
                     dot(walk_direction, next_direction), step_anisotropy);
                 walk_direction = next_direction;
 
@@ -675,7 +675,7 @@ template<typename ScenePtr, typename AccelT>
             const Float sampled_distance =
                 -log(1.0f - distance_random) / max(sample_sigma_t, 1.0e-30f);
             const Float minimum_sigma_t = max(
-                cycles_spectrum::min_active(sigma_t, sec_term), 1.0e-16f);
+                spectra::min_active(sigma_t, sec_term), 1.0e-16f);
             const auto step = trace_random_walk_step(
                 scene,
                 subsurface_accel,
@@ -741,7 +741,7 @@ template<typename ScenePtr, typename AccelT>
                 if (entering) { walk_active = false; }
                 $break;
             };
-            $if(cycles_spectrum::max_abs_active(walk_throughput, sec_term) <
+            $if(spectra::max_abs_active(walk_throughput, sec_term) <
                 throughput_epsilon) {
                 if (entering) { walk_active = false; }
                 $break;
@@ -761,7 +761,7 @@ template<typename ScenePtr, typename AccelT>
             0.0f,
             exit_distance);
         path.ray_dD = 0.0f;
-        outer_rng_offset += cycles_path_state::bounce_dimension_count;
+        outer_rng_offset += integrators::transport::state::bounce_dimension_count;
     };
     return hit;
 }
@@ -921,9 +921,9 @@ Bool SubsurfaceRandomWalkComponent::transport(
         (scene->cycles_svm->compilation.surface_closure_usage
              .surface_closure_mask &
          (compiler::cycles_svm::ClosureUsage::bit(
-              cycles_closure::type_bssrdf_random_walk_legacy) |
+              shaders::closure::type_bssrdf_random_walk_legacy) |
           compiler::cycles_svm::ClosureUsage::bit(
-              cycles_closure::type_bssrdf_random_walk_skin))) != 0ull;
+              shaders::closure::type_bssrdf_random_walk_skin))) != 0ull;
     Float anisotropy = state.encoded_anisotropy;
     UInt method = static_cast<std::uint32_t>(SurfaceBssrdfMethod::random_walk);
     if (may_have_legacy_or_skin) {
@@ -961,7 +961,7 @@ Bool SubsurfaceRandomWalkComponent::transport(
     const auto phase_log = log(
         (guide_length + 1.0f) / (guide_length - 1.0f));
 
-    UInt local_rng_offset = cycles_sampler::scramble_path_offset(
+    UInt local_rng_offset = samplers::scramble_path_offset(
         outer_rng_offset, random_walk_scramble);
     Bool hit = false;
     Bool have_opposite_interface = false;
@@ -999,7 +999,7 @@ Bool SubsurfaceRandomWalkComponent::transport(
     const auto walk = [&](bool entering) noexcept {
         $for(index, entering ? 1u : maximum_bounces - 1u) {
             const UInt bounce = entering ? UInt{0u} : UInt{index + 1u};
-            local_rng_offset += cycles_path_state::bounce_dimension_count;
+            local_rng_offset += integrators::transport::state::bounce_dimension_count;
             // The similarity transition happens once. Carry only the current
             // coefficients across the ray query and the next bounce.
             $if(bounce == similarity_level + 1u) {
@@ -1013,9 +1013,9 @@ Bool SubsurfaceRandomWalkComponent::transport(
             const auto channel_random = invocation.config.sampler->sample_1d(
                 path.sample_index,
                 path.rng_hash,
-                cycles_sampler::path_state_dimension(
+                samplers::path_state_dimension(
                     local_rng_offset,
-                    psycles::transport::subsurface_color_channel_dimension));
+                    psycles::render::integrators::transport::subsurface_color_channel_dimension));
             const auto selected_channel = sample_channel(
                 mapped.alpha, walk_throughput, channel_random);
             Float sample_sigma_t = component(
@@ -1023,9 +1023,9 @@ Bool SubsurfaceRandomWalkComponent::transport(
             const auto distance_random = invocation.config.sampler->sample_1d(
                 path.sample_index,
                 path.rng_hash,
-                cycles_sampler::path_state_dimension(
+                samplers::path_state_dimension(
                     local_rng_offset,
-                    psycles::transport::subsurface_scatter_distance_dimension));
+                    psycles::render::integrators::transport::subsurface_scatter_distance_dimension));
 
             Float backward_fraction = 0.0f;
             Float forward_pdf_factor = 0.0f;
@@ -1036,9 +1036,9 @@ Bool SubsurfaceRandomWalkComponent::transport(
                 const auto strategy_random = invocation.config.sampler->sample_1d(
                     path.sample_index,
                     path.rng_hash,
-                    cycles_sampler::path_state_dimension(
+                    samplers::path_state_dimension(
                         local_rng_offset,
-                        psycles::transport::subsurface_guide_strategy_dimension));
+                        psycles::render::integrators::transport::subsurface_guide_strategy_dimension));
                 const auto guided = strategy_random < guided_fraction;
                 Bool guide_backward = false;
                 $if(have_opposite_interface) {
@@ -1054,20 +1054,20 @@ Bool SubsurfaceRandomWalkComponent::transport(
                     const auto direction_random = invocation.config.sampler->sample_1d(
                         path.sample_index,
                         path.rng_hash,
-                        cycles_sampler::path_state_dimension(
+                        samplers::path_state_dimension(
                             local_rng_offset,
-                            psycles::transport::subsurface_guide_direction_dimension));
+                            psycles::render::integrators::transport::subsurface_guide_direction_dimension));
                     guide_backward = direction_random < backward_fraction;
                 };
 
                 const auto scatter_random = invocation.config.sampler->sample_2d(
                     path.sample_index,
                     path.rng_hash,
-                    cycles_sampler::path_state_dimension(
+                    samplers::path_state_dimension(
                         local_rng_offset,
-                        psycles::transport::subsurface_bsdf_dimension));
+                        psycles::render::integrators::transport::subsurface_bsdf_dimension));
                 const auto hg_cosine =
-                    cycles_volume_phase::sample_henyey_greenstein_cosine(
+                    volumes::phase::sample_henyey_greenstein_cosine(
                         anisotropy, scatter_random.x);
                 const auto hg_direction = sample_phase_direction(
                     walk_direction, hg_cosine, scatter_random.y);
@@ -1083,7 +1083,7 @@ Bool SubsurfaceRandomWalkComponent::transport(
                     dot(next_direction, guide_normal),
                     guided_cosine,
                     guided);
-                const auto hg_pdf = cycles_volume_phase::henyey_greenstein_pdf(
+                const auto hg_pdf = volumes::phase::henyey_greenstein_pdf(
                     dot(walk_direction, next_direction), anisotropy);
                 walk_direction = next_direction;
 
@@ -1201,7 +1201,7 @@ Bool SubsurfaceRandomWalkComponent::transport(
             0.0f,
             exit_distance);
         path.ray_dD = 0.0f;
-        outer_rng_offset += cycles_path_state::bounce_dimension_count;
+        outer_rng_offset += integrators::transport::state::bounce_dimension_count;
     };
     return hit;
 }

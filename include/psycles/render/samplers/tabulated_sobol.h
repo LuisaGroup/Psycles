@@ -13,7 +13,7 @@
 #include <luisa/dsl/builtin.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_sampler {
+namespace psycles::render::samplers {
 
 static_assert(
     samplers::sobol::pattern_count == 256u,
@@ -173,4 +173,4 @@ using SobolTableExpr = luisa::compute::Expr<
         .xyz();
 }
 
-}// namespace psycles::render::cycles_sampler
+}// namespace psycles::render::samplers

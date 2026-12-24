@@ -1,6 +1,6 @@
 #pragma once
 
-namespace psycles::sensors {
+namespace psycles::render::sensors {
 
 struct OrthographicViewplaneSpan {
     float horizontal{};
@@ -23,4 +23,4 @@ orthographic_viewplane_span(float scale,
                : OrthographicViewplaneSpan{scale * aspect, scale};
 }
 
-} // namespace psycles::sensors
+} // namespace psycles::render::sensors

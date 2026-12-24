@@ -2,7 +2,7 @@
 
 // Scalar optical equations shared by the CPU calibration and the Luisa DSL.
 // Rays travel in the camera's optical frame. Directions are normalized.
-namespace psycles::lenses {
+namespace psycles::render::lenses {
 
 // Two-term Cauchy interpolation, anchored at Fraunhofer d. Unit change
 // between F and C so n(F) - n(C) = (n(d)-1) / V_d. Distances here are nm.
@@ -121,4 +121,4 @@ template<class Ops>
                        accepted&(area_pdf>0.f));
 }
 
-} // namespace psycles::lenses
+} // namespace psycles::render::lenses

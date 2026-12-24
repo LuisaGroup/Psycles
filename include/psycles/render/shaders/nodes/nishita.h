@@ -14,7 +14,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_nishita {
+namespace psycles::render::shaders::nishita {
 
 // Luisa DSL lowering of Blender 4.5.10's Cycles Nishita sky
 // precomputation. Constants, quadrature, spectral accumulation, LUT layout,
@@ -514,4 +514,4 @@ template<typename Texture>
             solid_angle)};
 }
 
-}// namespace psycles::render::cycles_nishita
+}// namespace psycles::render::shaders::nishita

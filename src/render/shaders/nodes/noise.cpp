@@ -21,17 +21,17 @@ using namespace luisa::compute;
 using namespace compiler::cycles_svm;
 
 static_assert(static_cast<std::uint32_t>(NODE_NOISE_MULTIFRACTAL) ==
-              static_cast<std::uint32_t>(cycles_noise::Type::multifractal));
+              static_cast<std::uint32_t>(shaders::noise::Type::multifractal));
 static_assert(static_cast<std::uint32_t>(NODE_NOISE_FBM) ==
-              static_cast<std::uint32_t>(cycles_noise::Type::fbm));
+              static_cast<std::uint32_t>(shaders::noise::Type::fbm));
 static_assert(
     static_cast<std::uint32_t>(NODE_NOISE_HYBRID_MULTIFRACTAL) ==
-    static_cast<std::uint32_t>(cycles_noise::Type::hybrid_multifractal));
+    static_cast<std::uint32_t>(shaders::noise::Type::hybrid_multifractal));
 static_assert(
     static_cast<std::uint32_t>(NODE_NOISE_RIDGED_MULTIFRACTAL) ==
-    static_cast<std::uint32_t>(cycles_noise::Type::ridged_multifractal));
+    static_cast<std::uint32_t>(shaders::noise::Type::ridged_multifractal));
 static_assert(static_cast<std::uint32_t>(NODE_NOISE_HETERO_TERRAIN) ==
-              static_cast<std::uint32_t>(cycles_noise::Type::hetero_terrain));
+              static_cast<std::uint32_t>(shaders::noise::Type::hetero_terrain));
 
 // The only key is the immutable set of admitted noise types for this
 // coordinate dimension. Lambda type separates select and texture callables.
@@ -59,33 +59,33 @@ template<typename Coordinate>
         $switch (type) {
           if ((type_mask & (1u << NODE_NOISE_MULTIFRACTAL)) != 0u) {
             $case(static_cast<std::uint32_t>(NODE_NOISE_MULTIFRACTAL)) {
-              result = cycles_noise::multifractal(
+              result = shaders::noise::multifractal(
                   coordinate, detail, roughness, lacunarity);
             };
           }
           if ((type_mask & (1u << NODE_NOISE_FBM)) != 0u) {
             $case(static_cast<std::uint32_t>(NODE_NOISE_FBM)) {
-              result = cycles_noise::fbm(
+              result = shaders::noise::fbm(
                   coordinate, detail, roughness, lacunarity, normalize);
             };
           }
           if ((type_mask & (1u << NODE_NOISE_HYBRID_MULTIFRACTAL)) != 0u) {
             $case(static_cast<std::uint32_t>(
                 NODE_NOISE_HYBRID_MULTIFRACTAL)) {
-              result = cycles_noise::hybrid_multifractal(
+              result = shaders::noise::hybrid_multifractal(
                   coordinate, detail, roughness, lacunarity, offset, gain);
             };
           }
           if ((type_mask & (1u << NODE_NOISE_RIDGED_MULTIFRACTAL)) != 0u) {
             $case(static_cast<std::uint32_t>(
                 NODE_NOISE_RIDGED_MULTIFRACTAL)) {
-              result = cycles_noise::ridged_multifractal(
+              result = shaders::noise::ridged_multifractal(
                   coordinate, detail, roughness, lacunarity, offset, gain);
             };
           }
           if ((type_mask & (1u << NODE_NOISE_HETERO_TERRAIN)) != 0u) {
             $case(static_cast<std::uint32_t>(NODE_NOISE_HETERO_TERRAIN)) {
-              result = cycles_noise::hetero_terrain(
+              result = shaders::noise::hetero_terrain(
                   coordinate, detail, roughness, lacunarity, offset);
             };
           }
@@ -101,13 +101,13 @@ template<typename Coordinate>
 template<typename Coordinate>
 [[nodiscard]] auto random_offset(Float seed) noexcept {
   if constexpr (std::is_same_v<Coordinate, Float>) {
-    return cycles_noise::random_offset(seed);
+    return shaders::noise::random_offset(seed);
   } else if constexpr (std::is_same_v<Coordinate, Float2>) {
-    return cycles_noise::random_offset2(seed);
+    return shaders::noise::random_offset2(seed);
   } else if constexpr (std::is_same_v<Coordinate, Float3>) {
-    return cycles_noise::random_offset3(seed);
+    return shaders::noise::random_offset3(seed);
   } else {
-    return cycles_noise::random_offset4(seed);
+    return shaders::noise::random_offset4(seed);
   }
 }
 
@@ -141,37 +141,37 @@ template<typename Coordinate>
           $if (distortion != 0.0f) {
             if constexpr (std::is_same_v<Coordinate, Float>) {
               coordinate +=
-                  cycles_noise::signed_noise(
+                  shaders::noise::signed_noise(
                       coordinate + random_offset<Coordinate>(0.0f)) *
                   distortion;
             } else if constexpr (std::is_same_v<Coordinate, Float2>) {
               coordinate +=
                   make_float2(
-                      cycles_noise::signed_noise(
+                      shaders::noise::signed_noise(
                           coordinate + random_offset<Coordinate>(0.0f)),
-                      cycles_noise::signed_noise(
+                      shaders::noise::signed_noise(
                           coordinate + random_offset<Coordinate>(1.0f))) *
                   distortion;
             } else if constexpr (std::is_same_v<Coordinate, Float3>) {
               coordinate +=
                   make_float3(
-                      cycles_noise::signed_noise(
+                      shaders::noise::signed_noise(
                           coordinate + random_offset<Coordinate>(0.0f)),
-                      cycles_noise::signed_noise(
+                      shaders::noise::signed_noise(
                           coordinate + random_offset<Coordinate>(1.0f)),
-                      cycles_noise::signed_noise(
+                      shaders::noise::signed_noise(
                           coordinate + random_offset<Coordinate>(2.0f))) *
                   distortion;
             } else {
               coordinate +=
                   make_float4(
-                      cycles_noise::signed_noise(
+                      shaders::noise::signed_noise(
                           coordinate + random_offset<Coordinate>(0.0f)),
-                      cycles_noise::signed_noise(
+                      shaders::noise::signed_noise(
                           coordinate + random_offset<Coordinate>(1.0f)),
-                      cycles_noise::signed_noise(
+                      shaders::noise::signed_noise(
                           coordinate + random_offset<Coordinate>(2.0f)),
-                      cycles_noise::signed_noise(
+                      shaders::noise::signed_noise(
                           coordinate + random_offset<Coordinate>(3.0f))) *
                   distortion;
             }
@@ -319,21 +319,21 @@ void node_tex_white_noise(Cursor &cursor, Stack &stack) noexcept {
     Float3 color = make_float3(1.0f, 0.0f, 1.0f);
     if (const auto cd = platform::try_const_uint(dimensions)) {
       switch (*cd) {
-        case 1u: color = cycles_noise::hash_float_to_color(w); break;
-        case 2u: color = cycles_noise::hash_float2_to_color(vector.xy()); break;
-        case 3u: color = cycles_noise::hash_float3_to_color(vector); break;
-        case 4u: color = cycles_noise::hash_float4_to_color(make_float4(vector, w)); break;
+        case 1u: color = shaders::noise::hash_float_to_color(w); break;
+        case 2u: color = shaders::noise::hash_float2_to_color(vector.xy()); break;
+        case 3u: color = shaders::noise::hash_float3_to_color(vector); break;
+        case 4u: color = shaders::noise::hash_float4_to_color(make_float4(vector, w)); break;
         default: break;
       }
     } else {
       $switch (dimensions) {
-        $case(1u) { color = cycles_noise::hash_float_to_color(w); };
+        $case(1u) { color = shaders::noise::hash_float_to_color(w); };
         $case(2u) {
-          color = cycles_noise::hash_float2_to_color(vector.xy());
+          color = shaders::noise::hash_float2_to_color(vector.xy());
         };
-        $case(3u) { color = cycles_noise::hash_float3_to_color(vector); };
+        $case(3u) { color = shaders::noise::hash_float3_to_color(vector); };
         $case(4u) {
-          color = cycles_noise::hash_float4_to_color(make_float4(vector, w));
+          color = shaders::noise::hash_float4_to_color(make_float4(vector, w));
         };
         // Cycles keeps the magenta initializer after its debug kernel_assert.
         $default {};
@@ -355,19 +355,19 @@ void node_tex_white_noise(Cursor &cursor, Stack &stack) noexcept {
     Float value = 0.0f;
     if (const auto cd = platform::try_const_uint(dimensions)) {
       switch (*cd) {
-        case 1u: value = cycles_noise::hash_float(w); break;
-        case 2u: value = cycles_noise::hash_float2(vector.xy()); break;
-        case 3u: value = cycles_noise::hash_float3(vector); break;
-        case 4u: value = cycles_noise::hash_float4(make_float4(vector, w)); break;
+        case 1u: value = shaders::noise::hash_float(w); break;
+        case 2u: value = shaders::noise::hash_float2(vector.xy()); break;
+        case 3u: value = shaders::noise::hash_float3(vector); break;
+        case 4u: value = shaders::noise::hash_float4(make_float4(vector, w)); break;
         default: break;
       }
     } else {
       $switch (dimensions) {
-        $case(1u) { value = cycles_noise::hash_float(w); };
-        $case(2u) { value = cycles_noise::hash_float2(vector.xy()); };
-        $case(3u) { value = cycles_noise::hash_float3(vector); };
+        $case(1u) { value = shaders::noise::hash_float(w); };
+        $case(2u) { value = shaders::noise::hash_float2(vector.xy()); };
+        $case(3u) { value = shaders::noise::hash_float3(vector); };
         $case(4u) {
-          value = cycles_noise::hash_float4(make_float4(vector, w));
+          value = shaders::noise::hash_float4(make_float4(vector, w));
         };
         // Cycles keeps the zero initializer after its debug kernel_assert.
         $default {};

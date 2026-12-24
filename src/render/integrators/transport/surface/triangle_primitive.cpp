@@ -78,9 +78,9 @@ public:
 
 VolumeStackEntry TrianglePrimitiveContext::volume_stack_entry() const noexcept {
   const auto valid = has_volume & ((material_binding.cycles_shader_index !=
-                                    cycles_shader_identity::invalid_index) |
+                                    shaders::identity::invalid_index) |
                                    (material_binding.material_identity !=
-                                    cycles_shader_identity::invalid_index));
+                                    shaders::identity::invalid_index));
   return {.object = cycles_object_index,
           .shader = cycles_surface_shader,
           .surface_tag = material_binding.surface_tag,

@@ -7,7 +7,7 @@
 #include <luisa/dsl/func.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_gabor {
+namespace psycles::render::shaders::gabor {
 
 namespace {
 
@@ -31,14 +31,14 @@ constexpr auto sqrt_two = 1.41421356237309504880f;
 
 [[nodiscard]] Float2 hash_float3_to_float2(Float3 value) noexcept {
     return make_float2(
-        cycles_noise::hash_float3(value),
-        cycles_noise::hash_float3(make_float3(value.z, value.x, value.y)));
+        shaders::noise::hash_float3(value),
+        shaders::noise::hash_float3(make_float3(value.z, value.x, value.y)));
 }
 
 [[nodiscard]] Float2 hash_float4_to_float2(Float4 value) noexcept {
     return make_float2(
-        cycles_noise::hash_float4(value),
-        cycles_noise::hash_float4(
+        shaders::noise::hash_float4(value),
+        shaders::noise::hash_float4(
             make_float4(value.z, value.x, value.w, value.y)));
 }
 
@@ -73,7 +73,7 @@ constexpr auto sqrt_two = 1.41421356237309504880f;
             make_float3(cell, seed_index + 1.0f);
         const auto seed_for_weight = make_float3(cell, seed_index + 2.0f);
         const auto random_orientation =
-            (cycles_noise::hash_float3(seed_for_orientation) - 0.5f) * pi;
+            (shaders::noise::hash_float3(seed_for_orientation) - 0.5f) * pi;
         const auto orientation =
             base_orientation + random_orientation * isotropy;
         const auto kernel_center =
@@ -84,7 +84,7 @@ constexpr auto sqrt_two = 1.41421356237309504880f;
         };
         const auto weight = select(
             1.0f, -1.0f,
-            cycles_noise::hash_float3(seed_for_weight) < 0.5f);
+            shaders::noise::hash_float3(seed_for_weight) < 0.5f);
         noise += weight * compute_2d_gabor_kernel(
                               position_in_kernel_space, frequency, orientation);
     };
@@ -161,14 +161,14 @@ constexpr auto sqrt_two = 1.41421356237309504880f;
         const auto orientation = compute_3d_orientation(
             base_orientation, isotropy, seed_for_orientation);
         const auto kernel_center =
-            cycles_noise::hash_float4_to_color(seed_for_kernel_center);
+            shaders::noise::hash_float4_to_color(seed_for_kernel_center);
         const auto position_in_kernel_space = position - kernel_center;
         $if (dot(position_in_kernel_space, position_in_kernel_space) >= 1.0f) {
             $continue;
         };
         const auto weight = select(
             1.0f, -1.0f,
-            cycles_noise::hash_float4(seed_for_weight) < 0.5f);
+            shaders::noise::hash_float4(seed_for_weight) < 0.5f);
         noise += weight * compute_3d_gabor_kernel(
                               position_in_kernel_space, frequency, orientation);
     };
@@ -233,4 +233,4 @@ Float3 evaluate(luisa::compute::Expr<std::uint32_t> gabor_type_expression,
     return make_float3(value, phase, intensity);
 }
 
-} // namespace psycles::render::cycles_gabor
+} // namespace psycles::render::shaders::gabor

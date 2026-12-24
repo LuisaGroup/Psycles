@@ -5,7 +5,7 @@
 // (Matt Pharr, Wenzel Jakob and Greg Humphreys, Apache-2.0).
 #pragma once
 
-namespace psycles::surfaces {
+namespace psycles::render::surfaces {
 
 // Both directions face away from the interface. eta is transmitted IOR /
 // incident IOR. Callers choose their own delta threshold, lobe probabilities,
@@ -165,4 +165,4 @@ struct Microfacet {
     }
 };
 
-} // namespace psycles::surfaces
+} // namespace psycles::render::surfaces

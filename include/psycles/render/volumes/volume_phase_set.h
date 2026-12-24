@@ -88,7 +88,7 @@ class VolumePhaseSet final {
     VolumePhaseSet &operator=(VolumePhaseSet &&) = delete;
 
     void add(
-        const cycles_volume_phase::Closure &phase,
+        const volumes::phase::Closure &phase,
         Float3 weight) noexcept;
 
     // Cycles volume_shader_copy_phases. Copy the already allocated, merged

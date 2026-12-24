@@ -253,7 +253,7 @@ struct ParityBvhNode {
     std::mutex ptex_err_mutex;
     std::string ptex_err_msg;
 
-    const auto proj = psycles::sensors::make_projection(cam, full_w, full_h);
+    const auto proj = psycles::render::sensors::make_projection(cam, full_w, full_h);
     Mat4f c2w = cam.transform;
     for (int i = 0; i < 4; ++i) c2w.elements[8 + i] = -c2w.elements[8 + i];
 

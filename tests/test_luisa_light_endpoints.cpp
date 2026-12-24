@@ -17,7 +17,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::render::detail;
 namespace f = psycles::test_support::light_endpoint;
-namespace path = psycles::render::cycles_path_state;
+namespace path = psycles::render::integrators::transport::state;
 
 template <typename Function> Function unbound() {
   return Function{
@@ -141,7 +141,7 @@ bool run(const char *program, const char *backend) {
       kernel, ShaderOption{.enable_cache = false, .enable_fast_math = true});
   auto visibility_output = device.create_buffer<unsigned>(64u);
   Kernel1D visibility_kernel = [](BufferUInt output) {
-    namespace s = cycles_shader_identity;
+    namespace s = psycles::render::shaders::identity;
     const auto i = dispatch_x();
     const auto shader_flags = select(0u, s::exclude_diffuse, (i & 1u) != 0u) |
                               select(0u, s::exclude_glossy, (i & 2u) != 0u) |

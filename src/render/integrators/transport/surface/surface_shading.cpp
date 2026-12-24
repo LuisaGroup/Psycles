@@ -251,7 +251,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                 $if(!bounce.subsurface_exit &
                     (((sd.flag & unsigned(abi::SD_HOLDOUT)) != 0u) |
                      ((sd.object_flag & unsigned(abi::SD_OBJECT_HOLDOUT_MASK)) != 0u)) &
-                    ((path_flags & cycles_path_state::flag_transparent_background) != 0u)) {
+                    ((path_flags & integrators::transport::state::flag_transparent_background) != 0u)) {
                     const auto weight = cycles_svm::detail::surface_shader_apply_holdout(sd);
                     if (sample.is_spectral()) {
                         const auto weight_spec =
@@ -279,7 +279,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
         const auto preparation = populated_surface->preparation();
         final_shading_normal = preparation.shading_normal;
         $if(bounce.subsurface_exit) {
-          path_flags &= ~cycles_path_state::flag_subsurface;
+          path_flags &= ~integrators::transport::state::flag_subsurface;
         };
         if (config.surface_closure_count_histogram_enabled) {
             sample.record_surface_closure_count(
@@ -384,7 +384,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                                 1.0f));
                     }
                     path_flags |=
-                        cycles_path_state::flag_single_pass_done;
+                        integrators::transport::state::flag_single_pass_done;
                 };
             };
         };
@@ -402,12 +402,12 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
             // emitter-distribution lookup or a light-tree walk for tracing.
             const auto light_sample = config.sampler->sample_3d(
                 sample.sample_index, sample.rng_hash,
-                cycles_sampler::path_state_dimension(
-                    cycles_rng_offset, psycles::transport::light_dimension));
+                samplers::path_state_dimension(
+                    cycles_rng_offset, psycles::render::integrators::transport::light_dimension));
             const auto light_terminate_sample = config.sampler->sample_1d(
                 sample.sample_index, sample.rng_hash,
-                cycles_sampler::path_state_dimension(
-                    cycles_rng_offset, psycles::transport::light_terminate_dimension));
+                samplers::path_state_dimension(
+                    cycles_rng_offset, psycles::render::integrators::transport::light_terminate_dimension));
             const auto terminate_sample =
                 sample.continuation_terminate_sample();
             const auto closure_summary = populated_surface->closure_trace(

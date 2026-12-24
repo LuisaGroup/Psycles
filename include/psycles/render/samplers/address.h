@@ -4,7 +4,7 @@
 #include <luisa/dsl/builtin.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_sampler {
+namespace psycles::render::samplers {
 
 using luisa::compute::UInt;
 
@@ -56,4 +56,4 @@ using luisa::compute::UInt;
            ~0x3u;
 }
 
-} // namespace psycles::render::cycles_sampler
+} // namespace psycles::render::samplers

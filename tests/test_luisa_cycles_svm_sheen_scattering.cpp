@@ -19,7 +19,7 @@ namespace {
 using namespace luisa::compute;
 namespace compiler_svm = psycles::compiler::cycles_svm;
 namespace detail = psycles::render::cycles_svm::detail;
-namespace closure = psycles::render::cycles_closure;
+namespace closure = psycles::render::shaders::closure;
 namespace mapping = psycles::platform::sampling;
 namespace device_svm = psycles::render::cycles_svm;
 

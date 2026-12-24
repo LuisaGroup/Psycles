@@ -14,7 +14,7 @@
 #include <luisa/dsl/func.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::cycles_voronoi {
+namespace psycles::render::shaders::voronoi {
 
 using namespace luisa::compute;
 
@@ -698,7 +698,7 @@ static constexpr float kInverseMaxHash =
 [[nodiscard]] Float3 color_hash(Expr<float4> cell_position, Expr<int4> cell,
                                 std::uint32_t dimensions) noexcept {
     if (dimensions == 1u) {
-        return cycles_noise::hash_float_to_color(cell_position.x);
+        return shaders::noise::hash_float_to_color(cell_position.x);
     }
     const auto hash = dimensions == 2u ? pcg_hash(make_int4(cell.x, cell.y, 0, 0), 3u) : pcg_hash(cell, dimensions);
     return make_float3(cast<float>(hash.x), cast<float>(hash.y),
@@ -713,7 +713,7 @@ template<typename ConfigurationType>
     const Parameters<ConfigurationType> &parameters) noexcept {
     const auto dimension_count = dimensions(parameters.configuration);
     if (dimension_count == 1u) {
-        return offset_float + make_float4(cycles_noise::hash_float(
+        return offset_float + make_float4(shaders::noise::hash_float(
                                   cell_position.x + offset_float.x)) *
                                   parameters.randomness;
     }
@@ -1023,7 +1023,7 @@ voronoi_smooth_f1(const Parameters<ConfigurationType> &parameters,
             Float4 h_val = make_float4(0.0f);
             if (dimension_count == 1u) {
                 point_position = offset_float +
-                    make_float4(cycles_noise::hash_float(
+                    make_float4(shaders::noise::hash_float(
                         cell_position.x + offset_float.x)) * parameters.randomness;
             } else {
                 h_val = point_hash(neighbor_cell, dimension_count);
@@ -1189,10 +1189,10 @@ distance_to_edge(const Parameters<ConfigurationType> &parameters,
     const auto local_position = coordinate - cell_position;
     if (dimension_count == 1u) {
         const auto middle =
-            cycles_noise::hash_float(cell_position.x) * parameters.randomness;
-        const auto left = -1.0f + cycles_noise::hash_float(cell_position.x - 1.0f) *
+            shaders::noise::hash_float(cell_position.x) * parameters.randomness;
+        const auto left = -1.0f + shaders::noise::hash_float(cell_position.x - 1.0f) *
                                       parameters.randomness;
-        const auto right = 1.0f + cycles_noise::hash_float(cell_position.x + 1.0f) *
+        const auto right = 1.0f + shaders::noise::hash_float(cell_position.x + 1.0f) *
                                       parameters.randomness;
         return min(abs((middle + left) * 0.5f - local_position.x),
                    abs((middle + right) * 0.5f - local_position.x));
@@ -1981,4 +1981,4 @@ luisa::compute::Var<EvaluationCall> evaluate_runtime_filtered(
     return result;
 }
 
-}// namespace psycles::render::cycles_voronoi
+}// namespace psycles::render::shaders::voronoi

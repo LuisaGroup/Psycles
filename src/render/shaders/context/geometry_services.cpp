@@ -328,7 +328,7 @@ template <typename Geometry>
                  std::to_string(material.value);
     return false;
   }
-  if ((iter->second & ~cycles_shader_identity::shader_mask) != 0u) {
+  if ((iter->second & ~shaders::identity::shader_mask) != 0u) {
     diagnostic = "Cycles material " + std::to_string(material.value) +
                  " has a shader index that overlaps shader decoration bits";
     return false;
@@ -1646,7 +1646,7 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
   // Resolve only referenced slots, in original primitive order. The slot
   // array (including instance overrides) is constant within one geometry.
   constexpr auto unresolved = std::numeric_limits<std::uint32_t>::max();
-  static_assert(cycles_shader_identity::shader_mask != unresolved);
+  static_assert(shaders::identity::shader_mask != unresolved);
   std::vector<std::uint32_t> slot_shaders;
   std::size_t saved_lookups = 0;
   const auto shader_for = [&](const std::vector<scene::MaterialId> &slots,
@@ -1760,7 +1760,7 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
                : i < geometry.triangle_smooth.size() &&
                      geometry.triangle_smooth[i] != 0u);
       result.triangle_shaders[destination] =
-          cycles_shader_identity::surface(shader, smooth);
+          shaders::identity::surface(shader, smooth);
     }
   }
 
@@ -1823,7 +1823,7 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
       }
       result.curves[destination] = KernelCurve{
           .shader_id = std::bit_cast<std::int32_t>(
-              cycles_shader_identity::surface(shader, false)),
+              shaders::identity::surface(shader, false)),
           .first_key = static_cast<std::int32_t>(first),
           .num_keys = static_cast<std::int32_t>(end - first),
           .type =

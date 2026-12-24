@@ -8,7 +8,7 @@
 
 #include <cstdint>
 
-namespace psycles::render::cycles_checker {
+namespace psycles::render::shaders::checker {
 
 [[nodiscard]] inline luisa::compute::Float
 evaluate(luisa::compute::Float3 point) noexcept {
@@ -21,4 +21,4 @@ evaluate(luisa::compute::Float3 point) noexcept {
   return select(0.0f, 1.0f, xy_parity == (z % 2));
 }
 
-} // namespace psycles::render::cycles_checker
+} // namespace psycles::render::shaders::checker

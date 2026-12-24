@@ -30,7 +30,7 @@ namespace {
 int main(int argc, char **argv) {
     using namespace luisa::compute;
     namespace film =
-        psycles::render::cycles_film_light;
+        psycles::render::sensors::film;
 
     const auto backend =
         std::string_view{argc > 1 ? argv[1] : "fallback"};

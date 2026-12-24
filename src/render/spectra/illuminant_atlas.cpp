@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <stdexcept>
 
-namespace psycles::render::cycles_spectrum {
+namespace psycles::render::spectra {
 using namespace luisa::compute;
 namespace lut = io::illuminants;
 
@@ -94,4 +94,4 @@ Float4 IlluminantAtlas::sample(Expr<unsigned> offset,Expr<luisa::float4> fit_val
     const Float4 t=fma(fma(make_float4(c.x),wl,make_float4(c.y)),wl,make_float4(c.z));
     return (c.w*(1.f+t/sqrt(1.f+t*t)))*day;
 }
-} // namespace psycles::render::cycles_spectrum
+} // namespace psycles::render::spectra

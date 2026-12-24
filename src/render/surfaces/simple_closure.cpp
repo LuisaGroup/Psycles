@@ -198,7 +198,7 @@ BsdfSample bsdf_diffuse_sample(const ShaderClosureCommon &closure,
           .sampled_roughness = make_float2(1.0f),
           .eta = 1.0f,
           .label =
-              cycles_closure::label_reflect | cycles_closure::label_diffuse};
+              shaders::closure::label_reflect | shaders::closure::label_diffuse};
 }
 
 BsdfEvaluation bsdf_translucent_eval(const ShaderClosureCommon &closure,
@@ -223,7 +223,7 @@ BsdfSample bsdf_translucent_sample(const ShaderClosureCommon &closure,
           .sampled_roughness = make_float2(1.0f),
           .eta = 1.0f,
           .label =
-              cycles_closure::label_transmit | cycles_closure::label_diffuse};
+              shaders::closure::label_transmit | shaders::closure::label_diffuse};
 }
 
 BsdfEvaluation bsdf_oren_nayar_eval(const OrenNayarClosure &closure,
@@ -257,7 +257,7 @@ BsdfSample bsdf_oren_nayar_sample(const OrenNayarClosure &closure,
           .sampled_roughness = make_float2(1.0f),
           .eta = 1.0f,
           .label =
-              cycles_closure::label_reflect | cycles_closure::label_diffuse};
+              shaders::closure::label_reflect | shaders::closure::label_diffuse};
 }
 
 BsdfEvaluation bsdf_rough_translucent_eval(const OrenNayarClosure &closure,
@@ -272,7 +272,7 @@ BsdfSample bsdf_rough_translucent_sample(const OrenNayarClosure &closure,
                                          Expr<luisa::float2> random) noexcept {
   auto result = bsdf_oren_nayar_sample(closure, -Ng,
                                        reflect(wi, closure.common.N), random);
-  result.label = cycles_closure::label_transmit | cycles_closure::label_diffuse;
+  result.label = shaders::closure::label_transmit | shaders::closure::label_diffuse;
   return result;
 }
 
@@ -290,8 +290,8 @@ BsdfSample bsdf_transparent_sample(const ShaderClosureCommon &,
           .pdf = 1.0e6f,
           .sampled_roughness = make_float2(0.0f),
           .eta = 1.0f,
-          .label = cycles_closure::label_transmit |
-                   cycles_closure::label_transparent};
+          .label = shaders::closure::label_transmit |
+                   shaders::closure::label_transparent};
 }
 
 } // namespace psycles::render::cycles_svm::detail

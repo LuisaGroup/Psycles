@@ -391,7 +391,7 @@ void PathKernelPipeline::emit(
           using W = OffCameraPartitionWitness;
           const auto &witness = *pipeline_config.off_camera_partition_witness;
           $if(event.surface & bounce.partition_hit->is_partitioned() & (sample.path_depth > 0u) &
-              ((sample.cycles_path_visibility & cycles_path_state::visibility_camera) == 0u)) {
+              ((sample.cycles_path_visibility & integrators::transport::state::visibility_camera) == 0u)) {
             const auto p = sample.ray->origin() + sample.ray->direction() * bounce.hit->committed_ray_t;
             const auto clip = sample.invocation.parameters.camera_world_to_ndc * make_float4(p, 1.0f);
             // The final-render projection maps the frame to [0,1]^2. A one
@@ -495,7 +495,7 @@ void PathKernelPipeline::emit(
                       .flags.cast<unsigned>();
         $if((shader_flags &
              static_cast<unsigned>(abi::SD_HAS_ONLY_VOLUME)) != 0u) {
-          const auto next = cycles_volume_boundary::advance(
+          const auto next = volumes::boundary::advance(
               sample.throughput, sample.volume_bounds_bounce,
               sample.cycles_rng_offset, sample.ray->t_min(),
               max(sample.ray->t_min(), bounce.hit->committed_ray_t),
@@ -518,8 +518,8 @@ void PathKernelPipeline::emit(
               config.volume_state->cross_surface(
                   sample.volume, surface.volume_stack_entry,
                   surface.point.back_facing, surface.surface_has_volume,
-                  cycles_closure::label_transmit |
-                      cycles_closure::label_transparent);
+                  shaders::closure::label_transmit |
+                      shaders::closure::label_transparent);
             }
           };
           if (ctrl.sample_done != nullptr) {

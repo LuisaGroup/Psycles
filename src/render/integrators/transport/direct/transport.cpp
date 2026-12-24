@@ -303,7 +303,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                 const auto constant_spec = finalize_direct_light_sample_spectral(
                     config.light_transport.light_sample_roulette_weight,
                     local_unshadowed_spec, path_factor,
-                    (shadow_flags & cycles_path_state::flag_spectral_secondary_terminated) != 0u,
+                    (shadow_flags & integrators::transport::state::flag_spectral_secondary_terminated) != 0u,
                     light_terminate_sample,
                     invocation.parameters.light_inv_rr_threshold);
                 *initial_spec = spec_select(weighted_spec, constant_spec,
@@ -348,7 +348,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                     select(surface_ray::invalid_primitive,
                            surface.cycles_primitive_index, shadow.skip_self);
                 const auto shadow_differential =
-                    cycles_ray_differential::for_surface_shadow(
+                    integrators::transport::differentials::for_surface_shadow(
                         sample.ray_dD, surface.differential_radius,
                         transport.average_roughness_squared);
                 task.ray_origin = shadow.position;
@@ -400,11 +400,11 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                 prepare_surface_shadow_pass(task, sample, transport);
                 if (may_collapse) {
                     task.path_flags |= shadow_flags &
-                        cycles_path_state::flag_spectral_secondary_terminated;
+                        integrators::transport::state::flag_spectral_secondary_terminated;
                 }
                 if (_evaluator.photon_scene) {
                     $if(!transport.photon_connection) {
-                        task.path_flags &= ~cycles_path_state::flag_photon_visible_point;
+                        task.path_flags &= ~integrators::transport::state::flag_photon_visible_point;
                     };
                 }
                 task.ray_minimum = 0.0f;
@@ -642,7 +642,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                              .maximum = task.ray_maximum,
                              .cast_shadow =
                                  (task.shader_flags &
-                                  cycles_shader_identity::cast_shadow) != 0u,
+                                  shaders::identity::cast_shadow) != 0u,
                              .source_object = task.source_object,
                              .source_primitive = task.source_primitive,
                              .skip_self =

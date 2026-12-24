@@ -641,7 +641,7 @@ public:
   [[nodiscard]] bool xyz3_rough_dispersion() const noexcept override {
     return _inner.xyz3_rough_dispersion();
   }
-    [[nodiscard]] const cycles_spectrum::SpectralTablesGpu *
+    [[nodiscard]] const spectra::SpectralTablesGpu *
     spectral_tables() const noexcept override {
       return _inner.spectral_tables();
     }
@@ -941,21 +941,21 @@ public:
   [[nodiscard]] inline luisa::compute::Float3 blackbody_rec709_from_globals(
       const KernelGlobals &kg, luisa::compute::Expr<float> temperature) noexcept {
     if (const auto *table = kg.color_nodes_table()) {
-      return cycles_color_nodes::blackbody_rec709(
+      return shaders::color::blackbody_rec709(
           temperature,
           luisa::compute::Expr<luisa::compute::Buffer<luisa::float4>>{*table});
     }
-    return cycles_color_nodes::blackbody_rec709(temperature);
+    return shaders::color::blackbody_rec709(temperature);
   }
 
   [[nodiscard]] inline luisa::compute::Float3 wavelength_xyz_from_globals(
       const KernelGlobals &kg, luisa::compute::Expr<float> wavelength) noexcept {
     if (const auto *table = kg.color_nodes_table()) {
-      return cycles_color_nodes::wavelength_xyz(
+      return shaders::color::wavelength_xyz(
           wavelength,
           luisa::compute::Expr<luisa::compute::Buffer<luisa::float4>>{*table});
     }
-    return cycles_color_nodes::wavelength_xyz(wavelength);
+    return shaders::color::wavelength_xyz(wavelength);
   }
 
   } // namespace psycles::render::cycles_svm::detail

@@ -11,7 +11,7 @@
 namespace psycles::render::cycles_svm::detail {
 
 using namespace luisa::compute;
-namespace closure = ::psycles::render::cycles_closure;
+namespace closure = ::psycles::render::shaders::closure;
 
 // Use the same eligibility for the random interval and every MIS
 // denominator. A photon walk through an interface discards diffuse/bssrdf

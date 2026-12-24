@@ -93,7 +93,7 @@ class PathVolumeStateComponentImpl final
         }
         const auto transmitted =
             (cycles_label &
-             cycles_closure::label_transmit) != 0u;
+             shaders::closure::label_transmit) != 0u;
         state.stack->cross_boundary(
             entry,
             back_facing,

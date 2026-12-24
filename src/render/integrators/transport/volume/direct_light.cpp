@@ -182,7 +182,7 @@ class AnalyticVolumeLightProvider final
             -direction,
             make_float2(0.5f),
             -direction,
-            cycles_light::distant_ray_length,
+            lights::distant_ray_length,
             valid);
         _result.direction =
             select(
@@ -889,7 +889,7 @@ class PathVolumeDirectLightingComponent final
                 0u;
             const auto eligible =
                 visible_to_volume &
-                !cycles_light::select_reached_max_bounces(
+                !lights::select_reached_max_bounces(
                     event.bounce.sample.path_depth,
                     light.max_bounces) &
                 (segment_length > 0.0f);
@@ -1081,7 +1081,7 @@ class PathVolumeDirectLightingComponent final
                         invocation.parameters.shadow_storage_block_size,
                         make_float3(1.0f),
                         make_shadow_shader_context(pack_shader_evaluation_state(
-                            cycles_path_state::shadow_shader_state(
+                            integrators::transport::state::shadow_shader_state(
                                 sample.path_depth,
                                 sample.diffuse_depth,
                                 sample.glossy_depth,
@@ -1140,7 +1140,7 @@ class PathVolumeDirectLightingComponent final
                     const auto unshadowed_spec =
                         make_float4(volume.phase.value) * rad_spec *
                         (mis_weight / max(light.pdf, 1.0e-20f));
-                    const auto roulette_max = cycles_spectrum::max_abs_active(
+                    const auto roulette_max = spectra::max_abs_active(
                         unshadowed_spec, sec_term);
                     const auto roulette_weight = invocation.sample_light_roulette(
                         make_float3(roulette_max, 0.0f, 0.0f),
@@ -1186,7 +1186,7 @@ class PathVolumeDirectLightingComponent final
                 const auto unshadowed_spec =
                     make_float4(volume.phase.value) * rad_spec *
                     (mis_weight / max(light.pdf, 1.0e-20f));
-                const auto roulette_max = cycles_spectrum::max_abs_active(
+                const auto roulette_max = spectra::max_abs_active(
                     unshadowed_spec, sec_term);
                 const auto roulette_weight = invocation.sample_light_roulette(
                     make_float3(roulette_max, 0.0f, 0.0f),

@@ -242,16 +242,16 @@ int main(int argc, char **argv) {
                 hashes.write(
                     0u,
                     make_uint4(
-                        cycles_sampler::
+                        psycles::render::samplers::
                             hash_hp_uint(0u),
-                        cycles_sampler::
+                        psycles::render::samplers::
                             hash_hp_uint(
                                 0x12345678u),
-                        cycles_sampler::
+                        psycles::render::samplers::
                             hash_hp_seeded_uint(
                                 16u,
                                 0xe35fad82u),
-                        cycles_sampler::
+                        psycles::render::samplers::
                             scramble_path_offset(
                                 16u,
                                 0xe35fad82u)));

@@ -211,7 +211,7 @@ struct BeamReader {
 
 [[nodiscard]] bool beam_enabled(const LuisaSceneData &scene) {
     return scene.cycles_svm && (scene.cycles_svm->compilation.surface_closure_usage.surface_closure_mask &
-        compiler::cycles_svm::ClosureUsage::bit(cycles_closure::type_scattering_subsurface))!=0ull;
+        compiler::cycles_svm::ClosureUsage::bit(shaders::closure::type_scattering_subsurface))!=0ull;
 }
 
 struct BeamIntersection {
@@ -274,7 +274,7 @@ struct BeamIntersection {
                                   const TriangleGeometryComponent &triangles) {
     const auto &scene=path.invocation.config.scene;
     auto &pending=path.pending_subsurface_hit;
-    const BeamReader reader{scene->cycles_bsdf_table_buffer,cycles45_tables::total_size+pending.diffusion_table-1u};
+    const BeamReader reader{scene->cycles_bsdf_table_buffer,surfaces::bsdf_lut::total_size+pending.diffusion_table-1u};
     const surfaces::BeamDiffusion<BeamReader> model{reader};
     const Bool invert=reader.load(unsigned(beam::from_reflectance))>0.f;
     const bool spectral=path.is_spectral();
@@ -300,7 +300,7 @@ struct BeamIntersection {
         sigma.set_lane(i,total);
     }
     const auto u=path.invocation.config.sampler->sample_2d(path.sample_index,path.rng_hash,
-        cycles_sampler::path_state_dimension(path.cycles_rng_offset,0u));
+        samplers::path_state_dimension(path.cycles_rng_offset,0u));
     // Hero-wavelength sampling for spectral paths. In RGB mode the channel
     // is a uniform 3-way mixture and all three proposal PDFs contribute.
     Float albedo=rho.hero(),extinction=sigma.hero(),radial_quantile=u.x;
@@ -367,7 +367,7 @@ struct BeamIntersection {
                 path.pending_subsurface_exit=true;
                 path.ray=make_ray(point+2.f*normal,-normal,0.f,1.f);
                 path.ray_dD=0.f;
-                path.cycles_rng_offset+=cycles_path_state::bounce_dimension_count;
+                path.cycles_rng_offset+=integrators::transport::state::bounce_dimension_count;
                 success=true;
             };
         };
@@ -425,21 +425,21 @@ public:
             (scene->cycles_svm->compilation.surface_closure_usage
                  .surface_closure_mask &
              compiler::cycles_svm::ClosureUsage::bit(
-                 cycles_closure::type_bssrdf_burley)) != 0ull;
+                 shaders::closure::type_bssrdf_burley)) != 0ull;
         const bool may_have_skin =
             !scene->cycles_svm ||
             (scene->cycles_svm->compilation.surface_closure_usage
                  .surface_closure_mask &
              compiler::cycles_svm::ClosureUsage::bit(
-                 cycles_closure::type_bssrdf_random_walk_skin)) != 0ull;
+                 shaders::closure::type_bssrdf_random_walk_skin)) != 0ull;
         const bool may_have_legacy_or_skin =
             !scene->cycles_svm ||
             (scene->cycles_svm->compilation.surface_closure_usage
                  .surface_closure_mask &
              (compiler::cycles_svm::ClosureUsage::bit(
-                  cycles_closure::type_bssrdf_random_walk_legacy) |
+                  shaders::closure::type_bssrdf_random_walk_legacy) |
               compiler::cycles_svm::ClosureUsage::bit(
-                  cycles_closure::type_bssrdf_random_walk_skin))) != 0ull;
+                  shaders::closure::type_bssrdf_random_walk_skin))) != 0ull;
         const bool may_have_beam=beam_enabled(*scene);
         const bool may_have_disk=may_have_burley || may_have_beam;
         const Bool beam_path=may_have_beam ?
@@ -458,9 +458,9 @@ public:
             const auto entry_random = invocation.config.sampler->sample_2d(
                 path.sample_index,
                 path.rng_hash,
-                cycles_sampler::path_state_dimension(
+                samplers::path_state_dimension(
                     path.cycles_rng_offset,
-                    psycles::transport::subsurface_bsdf_dimension));
+                    psycles::render::integrators::transport::subsurface_bsdf_dimension));
             const auto entry = _random_walk.sample_entry(
                 surface.point, closure_sample, entry_random, may_have_skin);
             entry_direction = entry.direction;
@@ -471,9 +471,9 @@ public:
                 const auto entry_random = invocation.config.sampler->sample_2d(
                     path.sample_index,
                     path.rng_hash,
-                    cycles_sampler::path_state_dimension(
+                    samplers::path_state_dimension(
                         path.cycles_rng_offset,
-                        psycles::transport::subsurface_bsdf_dimension));
+                        psycles::render::integrators::transport::subsurface_bsdf_dimension));
                 const auto entry = _random_walk.sample_entry(
                     surface.point, closure_sample, entry_random, may_have_skin);
                 entry_direction = entry.direction;
@@ -497,16 +497,16 @@ public:
             path.pending_subsurface_hit.diffusion_table=select(0u,closure_sample.bssrdf_table,beam_path);
             transport_normal=select(transport_normal,closure_sample.bssrdf_normal,beam_path);
         }
-        path.path_flags &= ~cycles_path_state::flag_subsurface;
+        path.path_flags &= ~integrators::transport::state::flag_subsurface;
         path.path_flags |=
             may_have_disk
-                ? select(cycles_path_state::flag_subsurface_random_walk,
-                         cycles_path_state::flag_subsurface_disk,
+                ? select(integrators::transport::state::flag_subsurface_random_walk,
+                         integrators::transport::state::flag_subsurface_disk,
                          is_disk)
-                : UInt{cycles_path_state::flag_subsurface_random_walk};
+                : UInt{integrators::transport::state::flag_subsurface_random_walk};
         path.path_flags |= select(
             0u,
-            cycles_path_state::flag_subsurface_backfacing,
+            integrators::transport::state::flag_subsurface_backfacing,
             surface.point.back_facing);
         $if(valid & (path.path_depth == 0u)) {
             path.path_diffuse_weight = make_float3(1.0f);
@@ -535,10 +535,10 @@ public:
         if (!scene->subsurface_accel) { return false; }
         if (!beam_enabled(*scene)) { return emit_cycles(path,state); }
         const auto mask=scene->cycles_svm->compilation.surface_closure_usage.surface_closure_mask;
-        constexpr auto methods=compiler::cycles_svm::ClosureUsage::bit(cycles_closure::type_bssrdf_burley) |
-            compiler::cycles_svm::ClosureUsage::bit(cycles_closure::type_bssrdf_random_walk) |
-            compiler::cycles_svm::ClosureUsage::bit(cycles_closure::type_bssrdf_random_walk_legacy) |
-            compiler::cycles_svm::ClosureUsage::bit(cycles_closure::type_bssrdf_random_walk_skin);
+        constexpr auto methods=compiler::cycles_svm::ClosureUsage::bit(shaders::closure::type_bssrdf_burley) |
+            compiler::cycles_svm::ClosureUsage::bit(shaders::closure::type_bssrdf_random_walk) |
+            compiler::cycles_svm::ClosureUsage::bit(shaders::closure::type_bssrdf_random_walk_legacy) |
+            compiler::cycles_svm::ClosureUsage::bit(shaders::closure::type_bssrdf_random_walk_skin);
         Bool success=false;
         $if(path.pending_subsurface_hit.diffusion_table!=0u) {
             success=transport_beam(path,state,*_triangle_geometry);
@@ -572,19 +572,19 @@ private:
             (scene->cycles_svm->compilation.surface_closure_usage
                  .surface_closure_mask &
              compiler::cycles_svm::ClosureUsage::bit(
-                 cycles_closure::type_bssrdf_burley)) != 0ull;
+                 shaders::closure::type_bssrdf_burley)) != 0ull;
         if (!may_have_burley) {
             return _random_walk.transport(path, state);
         }
 
         Bool success = false;
         const auto is_burley =
-            (path.path_flags & cycles_path_state::flag_subsurface_disk) != 0u;
+            (path.path_flags & integrators::transport::state::flag_subsurface_disk) != 0u;
         $if(is_burley) {
             const auto random_disk = invocation.config.sampler->sample_2d(
                 path.sample_index,
                 path.rng_hash,
-                cycles_sampler::path_state_dimension(rng_offset, 0u));
+                samplers::path_state_dimension(rng_offset, 0u));
             auto disk_random_y = random_disk.y;
 
             const auto basis = platform::sampling::make_orthonormals(
@@ -883,7 +883,7 @@ private:
                 }();
                 const auto avg_weight = [&](const WeightT &w) noexcept -> Float {
                     if constexpr (Spectral) {
-                        return cycles_spectrum::avg_active(abs(w), sec_term, 4u);
+                        return spectra::avg_active(abs(w), sec_term, 4u);
                     } else {
                         return (abs(w.x) + abs(w.y) + abs(w.z)) / 3.0f;
                     }
@@ -904,7 +904,7 @@ private:
                         hit_normal,
                         -hit_normal,
                         (path.path_flags &
-                         cycles_path_state::flag_subsurface_backfacing) != 0u);
+                         integrators::transport::state::flag_subsurface_backfacing) != 0u);
                     hit_normals[index] = hit_normal;
 
                     const auto hit_position =
@@ -948,7 +948,7 @@ private:
                 const auto resample_random = invocation.config.sampler->sample_1d(
                     path.sample_index,
                     path.rng_hash,
-                    cycles_sampler::path_state_dimension(rng_offset, 1u));
+                    samplers::path_state_dimension(rng_offset, 1u));
                 const auto target = resample_random * weight_sum;
                 Float partial = 0.0f;
                 UInt selected_index = 0u;
@@ -1010,7 +1010,7 @@ private:
                                    0.0f,
                                    1.0f);
                     ray_dD = 0.0f;
-                    rng_offset += cycles_path_state::bounce_dimension_count;
+                    rng_offset += integrators::transport::state::bounce_dimension_count;
                 };
             };
             if (path.is_spectral()) {

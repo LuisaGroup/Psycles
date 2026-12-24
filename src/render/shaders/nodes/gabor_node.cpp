@@ -34,7 +34,7 @@ void node_tex_gabor(Cursor &cursor, Stack &stack) noexcept {
   const auto anisotropy = stack_load_input_float(stack, anisotropy_bits);
   const auto orientation_2d =
       stack_load_input_float(stack, orientation_2d_bits);
-  const auto output = cycles_gabor::evaluate(
+  const auto output = shaders::gabor::evaluate(
       gabor_type, coordinates, orientation_3d, scale, frequency, anisotropy,
       orientation_2d);
 

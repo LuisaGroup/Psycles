@@ -37,7 +37,7 @@ enum class VoronoiOutput : std::uint8_t {
 
 } // namespace psycles::compiler
 
-namespace psycles::render::cycles_voronoi {
+namespace psycles::render::shaders::voronoi {
 
 // Direct projection of Cycles' VoronoiOutput. Color and distance share one
 // vector only at this ABI boundary; the evaluator computes one semantic
@@ -48,15 +48,15 @@ struct EvaluationCall {
     float radius{};
 };
 
-}// namespace psycles::render::cycles_voronoi
+}// namespace psycles::render::shaders::voronoi
 
 LUISA_STRUCT(
-    psycles::render::cycles_voronoi::EvaluationCall,
+    psycles::render::shaders::voronoi::EvaluationCall,
     color_distance,
     position,
     radius) {};
 
-namespace psycles::render::cycles_voronoi {
+namespace psycles::render::shaders::voronoi {
 
 // Every field is a Blender node property known while Luisa traces the shader
 // AST. A prepared configuration therefore emits one specialized Callable;
@@ -132,4 +132,4 @@ struct RuntimeFilterOptions {
     luisa::compute::Float smoothness, luisa::compute::Float exponent,
     luisa::compute::Float randomness) noexcept;
 
-}// namespace psycles::render::cycles_voronoi
+}// namespace psycles::render::shaders::voronoi

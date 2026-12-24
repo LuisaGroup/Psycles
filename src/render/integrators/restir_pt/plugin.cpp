@@ -160,7 +160,7 @@ public:
         }
       }
       const auto smask = _scene->cycles_svm->compilation.surface_closure_usage.surface_closure_mask;
-      const auto diff_bit = compiler::cycles_svm::ClosureUsage::bit(cycles_closure::type_diffuse);
+      const auto diff_bit = compiler::cycles_svm::ClosureUsage::bit(shaders::closure::type_diffuse);
       const bool pure_diff_only =
           (smask != 0ull) && ((smask & ~diff_bit) == 0ull) && _scene->curve_geometries.empty();
       _has_non_lambertian = !pure_diff_only;

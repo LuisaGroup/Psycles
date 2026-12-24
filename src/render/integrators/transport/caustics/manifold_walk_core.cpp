@@ -792,8 +792,8 @@ select_refractive_closure(const svm::ClosurePool &closures) noexcept {
   $while(i < closures.count()) {
     const auto common = closures.common(i);
     const auto is_refr =
-        cycles_closure::is_glass(common.type) |
-        cycles_closure::is_refraction_microfacet(common.type);
+        shaders::closure::is_glass(common.type) |
+        shaders::closure::is_refraction_microfacet(common.type);
     $if(is_refr) {
       const auto m = closures.microfacet(i);
       const auto ok = (abs(m.param.ior - 1.0f) > 1.0e-4f) &
@@ -835,16 +835,16 @@ SmsClosureSelection select_sms_closures(
   UInt i = 0u;
   $while(i < closures.count()) {
     const auto common = closures.common(i);
-    const auto is_glass_cl = cycles_closure::is_glass(common.type);
+    const auto is_glass_cl = shaders::closure::is_glass(common.type);
     const auto is_refl_cl =
-        cycles_closure::is_reflection_microfacet(common.type) | is_glass_cl;
+        shaders::closure::is_reflection_microfacet(common.type) | is_glass_cl;
     const auto is_refr_cl =
-        cycles_closure::is_refraction_microfacet(common.type) | is_glass_cl;
+        shaders::closure::is_refraction_microfacet(common.type) | is_glass_cl;
     $if(is_refl_cl | is_refr_cl) {
       const auto m = closures.microfacet(i);
       const auto alpha2 = m.param.alpha_x * m.param.alpha_y;
       const auto rough_ok = alpha2 <= kMaxSmsAlphaSquared;
-      const auto is_beckmann = cycles_closure::is_beckmann_microfacet(common.type);
+      const auto is_beckmann = shaders::closure::is_beckmann_microfacet(common.type);
       $if(is_refl_cl & rough_ok & (common.sample_weight > best_refl_w)) {
         Float fresnel_approx = 1.0f;
         $if(is_glass_cl) {
@@ -886,7 +886,7 @@ Float2 sample_sms_h_offset(Expr<float> alpha2,
                            Expr<bool> is_beckmann,
                            Expr<luisa::float2> u_rand) noexcept {
   Float2 out = make_float2(0.0f);
-  $if(alpha2 > cycles_closure::microfacet_singular_alpha_product) {
+  $if(alpha2 > shaders::closure::microfacet_singular_alpha_product) {
     const auto u1 = clamp(u_rand.x, 1.0e-6f, 1.0f - 1.0e-6f);
     const auto u2 = clamp(u_rand.y, 1.0e-6f, 1.0f - 1.0e-6f);
     Float cos2_theta = 1.0f;
@@ -925,20 +925,20 @@ SampledSpectrum eval_sms_caster_weight(
   const auto common = microfacet.common;
   const auto sol_alpha2 = microfacet.param.alpha_x * microfacet.param.alpha_y;
   const auto sol_is_beckmann =
-      cycles_closure::is_beckmann_microfacet(common.type);
+      shaders::closure::is_beckmann_microfacet(common.type);
   const auto is_fresnel =
       microfacet.param.fresnel_type !=
       static_cast<std::uint32_t>(svm::MicrofacetFresnel::none);
 
   Float glossy_factor = 1.0f;
-  $if(sol_alpha2 > cycles_closure::microfacet_singular_alpha_product) {
+  $if(sol_alpha2 > shaders::closure::microfacet_singular_alpha_product) {
     const auto l_i = microfacet_lambda_sms(sol_alpha2, cos_in, sol_is_beckmann);
     const auto l_o = microfacet_lambda_sms(sol_alpha2, cos_on, sol_is_beckmann);
     const auto G2 = 1.0f / (1.0f + l_i + l_o);
     const auto energy_scale =
         select(microfacet.param.energy_scale, 1.0f, sol_is_beckmann);
     Float ndf_ratio = 1.0f;
-    $if((seed_alpha2 > cycles_closure::microfacet_singular_alpha_product) &
+    $if((seed_alpha2 > shaders::closure::microfacet_singular_alpha_product) &
         ((abs(sol_alpha2 - seed_alpha2) > 1.0e-6f) |
          (sol_is_beckmann != seed_is_beckmann))) {
       const auto d_sol = microfacet_ndf_sms(sol_alpha2, cos_hn, sol_is_beckmann);
@@ -1178,7 +1178,7 @@ Bool run_newton_walk(
             $else {
               const auto proj_ray = make_ray(
                   prev_p, dir_vec / dir_len, kRayEps,
-                  cycles_light::distant_ray_length);
+                  lights::distant_ray_length);
               const auto proj_target_cobj =
                   walk_config.allow_any_caster_projection
                       ? UInt{kTargetAnyCausticsCaster}
@@ -1256,7 +1256,7 @@ Bool check_chain_visibility(
   };
   $if(vis_ok) {
     Float3 to_light_dir = task.light_dir;
-    Float tmax = cycles_light::distant_ray_length;
+    Float tmax = lights::distant_ray_length;
     $if(!is_distant) {
       const auto off = task.light_p - last_v.p;
       const auto dist = length(off);
@@ -1286,7 +1286,7 @@ LightTangentBasis compute_light_tangent_basis(
     Expr<bool> is_area,
     Expr<bool> is_distant) noexcept {
   Float3 last_wo = task.light_dir;
-  Float last_dist = cycles_light::distant_ray_length;
+  Float last_dist = lights::distant_ray_length;
   $if(!is_distant) {
     const auto off = task.light_p - conv_plast;
     last_dist = max(length(off), 1.0e-6f);

@@ -79,9 +79,9 @@ public:
               Float visible_sum = 0.0f;
               $for(k, ao_samples) {
                 const auto dim =
-                    cycles_sampler::path_state_dimension(
+                    samplers::path_state_dimension(
                         sample.cycles_rng_offset,
-                        psycles::transport::surface_ao_dimension) +
+                        psycles::render::integrators::transport::surface_ao_dimension) +
                     k * 2u;
                 const auto u2 = config.sampler->sample_2d(
                     sample.sample_index, sample.rng_hash, dim);

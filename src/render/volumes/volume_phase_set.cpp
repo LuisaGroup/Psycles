@@ -55,13 +55,13 @@ VolumePhaseSet::VolumePhaseSet(std::size_t capacity) noexcept
       _count{0u},
       _allocated{0u} {
     _types.initialize(_capacity, static_cast<std::uint32_t>(
-        cycles_volume_phase::Type::henyey_greenstein));
+        volumes::phase::Type::henyey_greenstein));
     _parameters.initialize(_capacity, make_float4(0.0f));
     _weights.initialize(_capacity, make_float4(0.0f));
 }
 
 void VolumePhaseSet::add(
-    const cycles_volume_phase::Closure &phase,
+    const volumes::phase::Closure &phase,
     Float3 weight) noexcept {
     const auto allocated =
         max(weight, make_float3(0.0f));
@@ -222,7 +222,7 @@ VolumePhaseSetEvaluation VolumePhaseSet::evaluate_mixture(
         Float total_sample_weight = 0.0f;
         $if(_count > 0u) {
             const auto sample_weight = _weights.registers[0u].w;
-            const auto pdf = cycles_volume_phase::evaluate(
+            const auto pdf = volumes::phase::evaluate(
                 _types.registers[0u], _parameters.registers[0u].xyz(), cos_theta);
             weighted_pdf = pdf * sample_weight;
             total_sample_weight = sample_weight;
@@ -249,7 +249,7 @@ VolumePhaseSetEvaluation VolumePhaseSet::evaluate_mixture(
             $if(index == sampled->index) { $continue; };
         }
         const auto sample_weight = _weights.read(index).w;
-        const auto pdf = cycles_volume_phase::evaluate(
+        const auto pdf = volumes::phase::evaluate(
             _types.read(index), _parameters.read(index).xyz(), cos_theta);
         weighted_pdf += pdf * sample_weight;
         total_sample_weight += sample_weight;
@@ -304,7 +304,7 @@ VolumePhaseSetSample VolumePhaseSet::sample(
     const auto parameters =
         _parameters.read(safe_selected).xyz();
     const auto phase_sample =
-        cycles_volume_phase::sample(
+        volumes::phase::sample(
             type,
             parameters,
             axis,
@@ -327,7 +327,7 @@ VolumePhaseSetSample VolumePhaseSet::sample(
         .pdf = pdf,
         .sampled_roughness = select(
             1.0f,
-            cycles_volume_phase::sampled_roughness(
+            volumes::phase::sampled_roughness(
                 type, parameters),
             valid),
         .selection_rescaled = rescaled,

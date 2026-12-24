@@ -16,7 +16,7 @@ inline constexpr std::uint32_t
     heterogeneous_volume_maximum_steps = 1024u;
 inline constexpr std::uint32_t
     heterogeneous_volume_tracking_rng_stride =
-        psycles::transport::bounce_dimension_count;
+        psycles::render::integrators::transport::bounce_dimension_count;
 static_assert(
     heterogeneous_volume_tracking_rng_stride ==
         16u,

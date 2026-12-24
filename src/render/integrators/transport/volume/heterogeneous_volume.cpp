@@ -63,7 +63,7 @@ class PathHeterogeneousVolumeComponentImpl final
             random.scatter_distance(
                 input.path_rng_offset);
         const auto tracking_rng_offset =
-            cycles_sampler::
+            samplers::
                 scramble_path_offset(
                     input.path_rng_offset,
                     heterogeneous_tracking_scramble_seed);
@@ -154,7 +154,7 @@ class PathHeterogeneousVolumeComponentImpl final
         const auto direct_random =
             random.scatter_distance(input.path_rng_offset);
         const auto tracking_rng_offset =
-            cycles_sampler::scramble_path_offset(
+            samplers::scramble_path_offset(
                 input.path_rng_offset,
                 heterogeneous_tracking_scramble_seed);
 

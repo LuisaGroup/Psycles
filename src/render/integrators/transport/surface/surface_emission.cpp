@@ -42,7 +42,7 @@ void emit_surface_emission(
   // and without SD_EMISSION. Selecting a zero RGB would still perform MIS
   // work and atomic film writes. Flag-set zero emission remains eligible.
   $if((!bounce.subsurface_exit) &
-      ((preparation.runtime_flags & cycles_closure::runtime_emission) != 0u)) {
+      ((preparation.runtime_flags & shaders::closure::runtime_emission) != 0u)) {
     const bool spectral = sample.is_spectral();
     std::optional<SampledSpectrum> emitted_spec;
     if (spectral) {

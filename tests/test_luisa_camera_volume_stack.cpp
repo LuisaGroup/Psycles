@@ -209,10 +209,10 @@ int main(int argc, char **argv) {
     constexpr std::array inactive_override{
         MaterialBindingGpu{
             .cycles_shader_index =
-                cycles_shader_identity::
+                psycles::render::shaders::identity::
                     invalid_index,
             .material_identity =
-                cycles_shader_identity::
+                psycles::render::shaders::identity::
                     invalid_index}};
 
     scene->geometry_buffer =
@@ -346,7 +346,7 @@ int main(int argc, char **argv) {
                 [&](UInt value) noexcept {
                     return number(
                         value &
-                        cycles_shader_identity::
+                        psycles::render::shaders::identity::
                             shader_mask);
                 };
             auto volume =
@@ -534,14 +534,14 @@ int main(int argc, char **argv) {
                 crossing_entry{
                     .object = 700u,
                     .shader =
-                        cycles_shader_identity::
+                        psycles::render::shaders::identity::
                             surface(7u, false),
                     .surface_tag = 70u,
                     .parameter_block = 700u,
                     .instance_id = 7u,
                     .valid = true};
             const auto reflection_label =
-                cycles_closure::
+                psycles::render::shaders::closure::
                     label_from_events(
                         UInt{
                             psycles::scene::
@@ -567,7 +567,7 @@ int main(int argc, char **argv) {
                     number(reflection_label),
                     0.0f));
             const auto transparent_label =
-                cycles_closure::
+                psycles::render::shaders::closure::
                     label_from_events(
                         UInt{
                             psycles::scene::

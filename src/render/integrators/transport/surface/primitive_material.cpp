@@ -51,7 +51,7 @@ public:
     UInt resolved_instance_id = instance_id;
     return select(resolved_instance_id, instance.cycles_object_index,
                   instance.cycles_object_index !=
-                      cycles_shader_identity::invalid_index);
+                      shaders::identity::invalid_index);
   }
 
   PrimitiveMaterialContext emit(const std::shared_ptr<LuisaSceneData> &scene,
@@ -65,13 +65,13 @@ public:
         scene, instance, geometry, material_slot);
 
     const auto has_cycles_shader_identity =
-        binding.cycles_shader_index != cycles_shader_identity::invalid_index;
+        binding.cycles_shader_index != shaders::identity::invalid_index;
     const auto base_shader_identity =
         select(binding.material_identity, binding.cycles_shader_index,
                has_cycles_shader_identity);
     UInt cycles_surface_shader =
-        base_shader_identity | cycles_shader_identity::cast_shadow |
-        select(0u, cycles_shader_identity::smooth_normal, smooth);
+        base_shader_identity | shaders::identity::cast_shadow |
+        select(0u, shaders::identity::smooth_normal, smooth);
     UInt object_index = cycles_object_index(resolved_instance_id, instance);
     Bool has_volume = (binding.flags & material_flag_has_volume) != 0u;
     const Bool may_emit = (binding.flags & material_flag_may_emit) != 0u;

@@ -186,7 +186,7 @@ bool run_static_offset_nodes_test(Device &device, Stream &stream) {
   return true;
 }
 
-namespace closure = psycles::render::cycles_closure;
+namespace closure = psycles::render::shaders::closure;
 namespace device_svm = psycles::render::cycles_svm;
 namespace compiler = psycles::compiler;
 namespace scene = psycles::scene;

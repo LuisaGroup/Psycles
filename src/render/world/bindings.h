@@ -122,7 +122,7 @@ struct MaterialBinding {
     MaterialBinding binding) noexcept;
 [[nodiscard]] Var<ShaderEvaluationStateCall>
 pack_shader_evaluation_state(
-    const cycles_path_state::ShaderEvaluationState &state) noexcept;
+    const integrators::transport::state::ShaderEvaluationState &state) noexcept;
 [[nodiscard]] luisa::float3 to_luisa(Vec3f value) noexcept;
 [[nodiscard]] luisa::float2 to_luisa(Vec2f value) noexcept;
 [[nodiscard]] luisa::float4x4 to_luisa(Mat4f value) noexcept;

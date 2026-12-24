@@ -23,7 +23,7 @@ int main() {
     // camera semantics. Roundoff from angle reconstruction is tolerated.
     for (unsigned legacy = 0u; legacy < 2u; ++legacy) {
       if (legacy) { camera.sensor.reset(); }
-      const auto p = psycles::sensors::make_projection(camera, input.width, input.height);
+      const auto p = psycles::render::sensors::make_projection(camera, input.width, input.height);
       std::array<float, 40u> actual{};
       for (unsigned r = 0u; r < 4u; ++r) {
         for (unsigned c = 0u; c < 4u; ++c) {

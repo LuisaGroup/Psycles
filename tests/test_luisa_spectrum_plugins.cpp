@@ -71,7 +71,7 @@ public:
       bool scene_has_dispersive) const noexcept override {
     return _inner->needs_rough_dispersion_lane_pdf(scene_has_dispersive);
   }
-  [[nodiscard]] const b::cycles_spectrum::SpectralTablesGpu *
+  [[nodiscard]] const b::spectra::SpectralTablesGpu *
   tables() const noexcept override {
     return _inner->tables();
   }

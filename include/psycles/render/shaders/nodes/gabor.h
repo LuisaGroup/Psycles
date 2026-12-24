@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <psycles/render/dsl/types.h>
 
-namespace psycles::render::cycles_gabor {
+namespace psycles::render::shaders::gabor {
 
 // Direct Luisa DSL projection of Cycles 5.2.1's SVM Gabor evaluator. The
 // components are Value, Phase, and Intensity in Cycles output order.
@@ -20,4 +20,4 @@ namespace psycles::render::cycles_gabor {
     Float anisotropy,
     Float orientation_2d) noexcept;
 
-} // namespace psycles::render::cycles_gabor
+} // namespace psycles::render::shaders::gabor

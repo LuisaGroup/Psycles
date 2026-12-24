@@ -71,11 +71,11 @@ Float3 microfacet_generalized_schlick_reflectance(
         $if(exponent < 0.0f) {
             z = sqrt(abs((ior - 1.0f) / (ior + 1.0f)));
             table_offset =
-                cycles45_tables::ggx_gen_schlick_ior_s_offset;
+                surfaces::bsdf_lut::ggx_gen_schlick_ior_s_offset;
         }
         $else {
             z = 1.0f / (0.2f * exponent + 1.0f);
-            table_offset = cycles45_tables::ggx_gen_schlick_s_offset;
+            table_offset = surfaces::bsdf_lut::ggx_gen_schlick_s_offset;
         };
         const auto interpolation = cycles_table_3d(
             tables,
@@ -129,7 +129,7 @@ Float microfacet_dielectric_reflection_albedo(
             table_roughness,
             cosine_incoming,
             z,
-            UInt{cycles45_tables::ggx_gen_schlick_ior_s_offset},
+            UInt{surfaces::bsdf_lut::ggx_gen_schlick_ior_s_offset},
             16u,
             16u,
             16u);
@@ -159,7 +159,7 @@ Float3 microfacet_f82_tint_albedo(
             table_roughness,
             cosine_incoming,
             0.5f,
-            UInt{cycles45_tables::ggx_gen_schlick_s_offset},
+            UInt{surfaces::bsdf_lut::ggx_gen_schlick_s_offset},
             16u,
             16u,
             16u);

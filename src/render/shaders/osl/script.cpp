@@ -441,14 +441,14 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
                     const auto table_roughness = sqrt(sqrt(ax * ay));
                     const auto energy = table_detail::cycles_table_2d(
                         kernel_globals, table_roughness, mu,
-                        UInt{cycles45_tables::ggx_e_offset}, 32u, 32u);
+                        UInt{surfaces::bsdf_lut::ggx_e_offset}, 32u, 32u);
                     const auto missing_factor = (1.0f - energy) / energy;
                     microfacet.energy_scale = 1.0f + missing_factor;
                     const auto c = max(entry.color_arg, make_float3(0.0f));
                     $if(!all(c == make_float3(1.0f))) {
                       const auto avg_e = table_detail::cycles_table_1d(
                           kernel_globals, table_roughness,
-                          UInt{cycles45_tables::ggx_eavg_offset}, 32u);
+                          UInt{surfaces::bsdf_lut::ggx_eavg_offset}, 32u);
                       const auto ms_fres =
                           c * avg_e / (make_float3(1.0f) - c * (1.0f - avg_e));
                       const auto dark =
@@ -533,7 +533,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
               if (shader_data.closure != nullptr) {
                 auto &pool = *shader_data.closure;
                 const auto sample_w = abs(average(raw_w));
-                $if((sample_w >= cycles_closure::closure_weight_cutoff) &
+                $if((sample_w >= shaders::closure::closure_weight_cutoff) &
                     (sample_w > 0.0f) & (pool.left() >= 2u)) {
                   const auto is_beckmann =
                       entry.tag ==
@@ -608,7 +608,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
                 const Float3 t_tint =
                     max(entry.color_arg2 * raw_w, make_float3(0.0f));
                 const Float sample_w = abs(average(r_tint + t_tint));
-                $if((sample_w >= cycles_closure::closure_weight_cutoff) &
+                $if((sample_w >= shaders::closure::closure_weight_cutoff) &
                     (sample_w > 0.0f) & (pool.left() >= 2u)) {
                   const bool is_gen = false;
                   (void)is_gen;
