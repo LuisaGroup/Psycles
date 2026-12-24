@@ -1,4 +1,7 @@
-#include <psycles/render/sensors/camera_sampling.h>
+#include <psycles/render/sensors/viewplane.h>
+#include <psycles/render/film/raster.h>
+#include <psycles/render/lenses/aperture.h>
+#include <psycles/render/lenses/ray.h>
 #include <psycles/render/sensors/filter_sampling.h>
 #include <psycles/render/sensors/pixel_filter.h>
 
@@ -51,11 +54,11 @@ constexpr std::array filter_samples{0.0f, 0.125f, 0.5f, 0.75f, 0.999f, 1.0f};
 int main(int argc, char **argv) {
     const auto backend = std::string_view{argc > 1 ? argv[1] : "fallback"};
     constexpr auto landscape_horizontal_fit =
-        camera_sampling::orthographic_viewplane_span(2.2f, 2.0f, true);
+        psycles::sensors::orthographic_viewplane_span(2.2f, 2.0f, true);
     constexpr auto landscape_vertical_fit =
-        camera_sampling::orthographic_viewplane_span(2.2f, 2.0f, false);
+        psycles::sensors::orthographic_viewplane_span(2.2f, 2.0f, false);
     constexpr auto portrait_horizontal_fit =
-        camera_sampling::orthographic_viewplane_span(2.2f, 0.5f, true);
+        psycles::sensors::orthographic_viewplane_span(2.2f, 0.5f, true);
     if (!approximately_equal(landscape_horizontal_fit.horizontal, 2.2f) ||
         !approximately_equal(landscape_horizontal_fit.vertical, 1.1f) ||
         !approximately_equal(landscape_vertical_fit.horizontal, 4.4f) ||

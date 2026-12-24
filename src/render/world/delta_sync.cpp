@@ -12,7 +12,7 @@
 #include "volume_majorant.h"
 #include "../schedule/memory/vt/cache.h"
 
-#include <psycles/compiler/graph/transform.h>
+#include <psycles/scene/transform.h>
 
 #include <algorithm>
 #include <cmath>
@@ -190,7 +190,7 @@ void update_kernel_object_transform(
     auto &obj = objects.image.objects[cycles_object_index];
     obj.tfm = pack_kernel_transform(transform);
     obj.itfm = pack_kernel_transform(
-        compiler::cycles_inverse_affine_transform(transform));
+        contract::inverse_affine_transform(transform));
     auto &flags = objects.image.object_flags[cycles_object_index];
     if (transform_has_negative_scale(transform)) {
         flags |= compiler::cycles_svm::SD_OBJECT_NEGATIVE_SCALE;

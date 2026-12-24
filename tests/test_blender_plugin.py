@@ -203,7 +203,7 @@ def _gl_ortho_matrix(ortho_scale: float, aspect: float, shift_x: float, shift_y:
 
 
 def _cycles_world_to_ndc(capi_cam: Any, width: int, height: int) -> Matrix:
-    """Exact Python mirror of src/compiler/graph/camera.cpp world_to_ndc."""
+    """Exact Python mirror of src/render/sensors/projection.cpp world_to_ndc."""
     xratio = float(width) * float(capi_cam.pixel_aspect_x)
     yratio = float(height) * float(capi_cam.pixel_aspect_y)
     # extract_viewport_camera uses HORIZONTAL sensor_fit

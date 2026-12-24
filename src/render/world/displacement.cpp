@@ -9,8 +9,8 @@
 #include "../schedule/memory/ooc/accel_cache.h"
 #include "../schedule/memory/vt/cache.h"
 
-#include <psycles/compiler/graph/camera.h>
-#include <psycles/compiler/graph/transform.h>
+#include <psycles/render/sensors/projection.h>
+#include <psycles/scene/transform.h>
 #include <psycles/platform/cost_model.h>
 #include <psycles/render/math/fast_math.h>
 #include <psycles/render/shaders/context/shader.h>
@@ -353,8 +353,8 @@ MeshDisplacementSceneComponent::build(
             scene->cycles_svm->compilation.table.shader_count);
         const auto camera_transform = to_luisa(scene->camera.transform);
         const auto camera_inverse_transform = to_luisa(
-            compiler::cycles_inverse_affine_transform(scene->camera.transform));
-        const auto camera_setup = compiler::make_cycles_camera_projection(
+            contract::inverse_affine_transform(scene->camera.transform));
+        const auto camera_setup = sensors::make_projection(
             scene->camera, 1u, 1u);
         const auto camera_world_to_ndc = to_luisa(camera_setup.world_to_ndc);
         const auto strategy = svm_compilation_policy(scene->device).strategy;

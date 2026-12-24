@@ -5,8 +5,8 @@
 #include "../src/render/schedule/memory/vt/preflight.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
-#include <psycles/compiler/graph/camera.h>
-#include <psycles/compiler/graph/transform.h>
+#include <psycles/render/sensors/projection.h>
+#include <psycles/scene/transform.h>
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
 #include <psycles/render/schedule/renderer.h>
@@ -999,7 +999,7 @@ void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
   camera.transform = translated(0.0f, 0.0f, 3.0f);
   camera.orthographic_scale = 2.0f;
   const auto cam_setup =
-      compiler::make_cycles_camera_projection(camera, width, height);
+      sensors::make_projection(camera, width, height);
   const auto filter_host = sensors::make_pixel_filter_table(PixelFilter::box, 1.0f);
   auto filter_table = device.create_buffer<float>(filter_host.size());
   stream << filter_table.copy_from(luisa::span{filter_host}) << synchronize();
@@ -1030,7 +1030,7 @@ void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
       .pass_alpha_threshold = 0.5f,
       .camera_transform = to_luisa(camera.transform),
       .camera_inverse_transform =
-          to_luisa(compiler::cycles_inverse_affine_transform(camera.transform)),
+          to_luisa(contract::inverse_affine_transform(camera.transform)),
       .camera_raster_to_camera = to_luisa(cam_setup.raster_to_camera),
       .camera_world_to_ndc = to_luisa(cam_setup.world_to_ndc),
       .camera_dx = to_luisa(cam_setup.dx),

@@ -22,9 +22,8 @@
 #include "memory/vt/preflight.h"
 #include <luisa/runtime/rhi/device_memory_info.h>
 
-#include <psycles/compiler/graph/transform.h>
-#include <psycles/compiler/graph/camera.h>
-#include <psycles/render/sensors/camera_sampling.h>
+#include <psycles/scene/transform.h>
+#include <psycles/render/sensors/projection.h>
 #include <psycles/render/math/fast_math.h>
 #include <psycles/platform/device_features.h>
 #include <psycles/render/sensors/filter_sampling.h>
@@ -375,7 +374,7 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
                                   ? _camera.model.effective_kind()
                                   : contract::CameraModelKind::standard;
     const auto &calibration = _camera.model.classic_3de;
-    const auto camera_setup = compiler::make_cycles_camera_projection(
+    const auto camera_setup = sensors::make_projection(
         _camera, settings.full_extent.width, settings.full_extent.height);
     const auto camera_aspect = camera_setup.aspect;
     const auto camera_vertical_tangent = camera_setup.vertical_tangent;
@@ -480,7 +479,7 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         .background_guided_sun_axis = scene->background_guided_sun_axis,
         .camera_transform = camera_transform,
         .camera_inverse_transform = to_luisa(
-            compiler::cycles_inverse_affine_transform(_camera.transform)),
+            contract::inverse_affine_transform(_camera.transform)),
         .camera_raster_to_camera = to_luisa(camera_setup.raster_to_camera),
         .camera_world_to_ndc = to_luisa(camera_setup.world_to_ndc),
         .camera_dx = to_luisa(camera_setup.dx),

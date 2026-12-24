@@ -3,7 +3,7 @@
 #ifdef PSYCLES_HAS_PTEX
 #include <Ptexture.h>
 #include <psycles/compiler/graph/core_nodes.h>
-#include <psycles/compiler/graph/camera.h>
+#include <psycles/render/sensors/projection.h>
 
 #include <algorithm>
 #include <array>
@@ -253,7 +253,7 @@ struct ParityBvhNode {
     std::mutex ptex_err_mutex;
     std::string ptex_err_msg;
 
-    const auto proj = psycles::compiler::make_cycles_camera_projection(cam, full_w, full_h);
+    const auto proj = psycles::sensors::make_projection(cam, full_w, full_h);
     Mat4f c2w = cam.transform;
     for (int i = 0; i < 4; ++i) c2w.elements[8 + i] = -c2w.elements[8 + i];
 

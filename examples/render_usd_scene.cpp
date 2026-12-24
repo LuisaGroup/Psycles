@@ -2,7 +2,7 @@
 #include <psycles/bridge/plugin_names.h>
 
 #include <psycles/compiler/graph/core_nodes.h>
-#include <psycles/compiler/graph/camera.h>
+#include <psycles/render/sensors/projection.h>
 #include <psycles/compiler/graph/direct_material_builder.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>

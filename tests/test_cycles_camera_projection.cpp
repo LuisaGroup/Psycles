@@ -1,5 +1,5 @@
 #include "cycles_camera_projection_test_support.h"
-#include <psycles/compiler/graph/camera.h>
+#include <psycles/render/sensors/projection.h>
 
 #include <algorithm>
 #include <array>
@@ -23,7 +23,7 @@ int main() {
     // camera semantics. Roundoff from angle reconstruction is tolerated.
     for (unsigned legacy = 0u; legacy < 2u; ++legacy) {
       if (legacy) { camera.sensor.reset(); }
-      const auto p = psycles::compiler::make_cycles_camera_projection(camera, input.width, input.height);
+      const auto p = psycles::sensors::make_projection(camera, input.width, input.height);
       std::array<float, 40u> actual{};
       for (unsigned r = 0u; r < 4u; ++r) {
         for (unsigned c = 0u; c < 4u; ++c) {

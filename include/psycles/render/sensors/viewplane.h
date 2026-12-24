@@ -1,14 +1,6 @@
 #pragma once
 
-#if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/render/sensors/camera_sampling.h> through the Psycles::luisa target."
-#endif
-
-#include <psycles/render/film/raster.h>
-#include <psycles/render/lenses/aperture.h>
-#include <psycles/render/lenses/ray.h>
-
-namespace psycles::luisa_backend::camera_sampling {
+namespace psycles::sensors {
 
 struct OrthographicViewplaneSpan {
     float horizontal{};
@@ -31,4 +23,4 @@ orthographic_viewplane_span(float scale,
                : OrthographicViewplaneSpan{scale * aspect, scale};
 }
 
-} // namespace psycles::luisa_backend::camera_sampling
+} // namespace psycles::sensors

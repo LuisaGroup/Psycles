@@ -56,7 +56,9 @@ def check(build, config, engine, headless, osl=True):
         "psycles_host_lights", "psycles_host_samplers", "psycles_contract"} | utility
     lenses = {"psycles_host_lenses", "psycles_lens_io"}
     verify("psycles_lens_calibration_tests", lenses, lenses)
-    verify("psycles_pixel_filter_tests", {"psycles_host_sensors"}, {"psycles_host_sensors"})
+    sensors = scene | {"psycles_host_sensors"}
+    for test in ("psycles_pixel_filter_tests", "psycles_cycles_camera_projection_tests"):
+        verify(test, sensors, sensors)
     verify("psycles_tabulated_sobol_tests", {"psycles_host_samplers"}, {"psycles_host_samplers"})
     for test in ("psycles_light_tree_tests", "psycles_background_distribution_tests"):
         verify(test, {"psycles_host_lights"}, {"psycles_host_lights"})

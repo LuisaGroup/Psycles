@@ -1,8 +1,8 @@
-#include <psycles/compiler/graph/transform.h>
+#include <psycles/scene/transform.h>
 
 #include <limits>
 
-namespace psycles::compiler {
+namespace psycles::contract {
 namespace {
 
 [[nodiscard]] Vec3f cross(Vec3f a, Vec3f b) noexcept {
@@ -21,7 +21,7 @@ namespace {
 
 } // namespace
 
-Mat4f cycles_inverse_affine_transform(const Mat4f &transform) noexcept {
+Mat4f inverse_affine_transform(const Mat4f &transform) noexcept {
   const auto &e = transform.elements;
   auto x = Vec3f{e[0u], e[1u], e[2u]};
   auto y = Vec3f{e[4u], e[5u], e[6u]};
@@ -51,4 +51,4 @@ Mat4f cycles_inverse_affine_transform(const Mat4f &transform) noexcept {
   return result;
 }
 
-} // namespace psycles::compiler
+} // namespace psycles::contract

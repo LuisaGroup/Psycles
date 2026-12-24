@@ -15,7 +15,7 @@
 #include "cache_profile.h"
 
 #include <psycles/compiler/svm/ir.h>
-#include <psycles/render/sensors/camera_sampling.h>
+#include <psycles/render/film/raster.h>
 #include <psycles/platform/cost_model.h>
 #include <psycles/render/shaders/nodes/noise.h>
 #include <psycles/render/shaders/context/shader.h>

@@ -7,8 +7,8 @@
 #include "psycles_kernel_bench_support.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
-#include <psycles/compiler/graph/camera.h>
-#include <psycles/compiler/graph/transform.h>
+#include <psycles/render/sensors/projection.h>
+#include <psycles/scene/transform.h>
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
 #include <psycles/compiler/lowering/translator.h>
@@ -496,9 +496,9 @@ public:
 
   const auto camera_transform = to_luisa(scene->camera.transform);
   const auto camera_inverse_transform = to_luisa(
-      psycles::compiler::cycles_inverse_affine_transform(scene->camera.transform));
+      psycles::contract::inverse_affine_transform(scene->camera.transform));
   const auto camera_world_to_ndc = to_luisa(
-      psycles::compiler::make_cycles_camera_projection(scene->camera, 1u, 1u)
+      psycles::sensors::make_projection(scene->camera, 1u, 1u)
           .world_to_ndc);
   const auto strategy = svm_compilation_policy(scene->device).strategy;
 

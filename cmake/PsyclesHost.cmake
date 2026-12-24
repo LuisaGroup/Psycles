@@ -9,12 +9,15 @@ target_compile_features(psycles_host_headers INTERFACE cxx_std_20)
 add_library(psycles_contract_objects OBJECT
     src/scene/pointiness.cpp
     src/scene/scene.cpp
-    src/scene/shader_graph.cpp)
+    src/scene/shader_graph.cpp
+    src/scene/transform.cpp)
 target_link_libraries(psycles_contract_objects PRIVATE psycles_host_headers)
 
 # Portable renderer code remains usable by host importers and tools with
 # Luisa, USD, Blender and the device-side plugin factories disabled.
-add_library(psycles_host_sensors OBJECT src/render/sensors/pixel_filter.cpp)
+add_library(psycles_host_sensors OBJECT
+    src/render/sensors/pixel_filter.cpp
+    src/render/sensors/projection.cpp)
 add_library(Psycles::host_sensors ALIAS psycles_host_sensors)
 target_link_libraries(psycles_host_sensors PUBLIC psycles_host_headers)
 
@@ -79,8 +82,6 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/svm/nodes/vector_nodes.cpp
     src/compiler/svm/nodes/volume_nodes.cpp
     src/compiler/graph/nishita.cpp
-    src/compiler/graph/transform.cpp
-    src/compiler/graph/camera.cpp
     src/compiler/graph/emission_sampling.cpp
     src/compiler/graph/direct_material_builder.cpp
     src/compiler/graph/shader_frontend.cpp
@@ -109,6 +110,7 @@ target_link_libraries(psycles_io_objects PRIVATE psycles_host_headers)
 add_library(psycles_scene STATIC $<TARGET_OBJECTS:psycles_contract_objects>)
 add_library(Psycles::scene ALIAS psycles_scene)
 target_link_libraries(psycles_scene PUBLIC psycles_host_headers)
+target_link_libraries(psycles_host_sensors INTERFACE Psycles::scene)
 
 add_library(psycles_compiler STATIC $<TARGET_OBJECTS:psycles_compiler_objects>)
 add_library(Psycles::compiler ALIAS psycles_compiler)

@@ -14,7 +14,6 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/bridge/usd/import/scene_loader.h
     include/psycles/bridge/usd/import/space.h
     include/psycles/bridge/usd/import/usda_parser.h
-    include/psycles/compiler/graph/camera.h
     include/psycles/compiler/graph/core_nodes.h
     include/psycles/compiler/graph/direct_material_builder.h
     include/psycles/compiler/graph/emission_sampling.h
@@ -24,7 +23,6 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/compiler/graph/scattering_options.h
     include/psycles/compiler/graph/shader_frontend.h
     include/psycles/compiler/graph/shader_program.h
-    include/psycles/compiler/graph/transform.h
     include/psycles/compiler/graph/usd_material_frontend.h
     include/psycles/compiler/osl/binding.h
     include/psycles/compiler/svm/attribute_request.h
@@ -64,7 +62,9 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/render/schedule/memory/render_memory.h
     include/psycles/render/sensors/dimensions.h
     include/psycles/render/sensors/pixel_filter.h
+    include/psycles/render/sensors/projection.h
     include/psycles/render/sensors/response.h
+    include/psycles/render/sensors/viewplane.h
     include/psycles/render/shaders/nodes/cloud.h
     include/psycles/render/spectra/thermal.h
     include/psycles/render/surfaces/beam_diffusion.h
@@ -79,8 +79,10 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/render/transport/transport.h
     include/psycles/scene/abi.h
     include/psycles/scene/beam_diffusion.h
+    include/psycles/scene/camera.h
     include/psycles/scene/compound_lens.h
     include/psycles/scene/integrator.h
+    include/psycles/scene/lens.h
     include/psycles/scene/measured_brdf.h
     include/psycles/scene/optical_table.h
     include/psycles/scene/pointiness.h
@@ -88,7 +90,8 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/scene/render.h
     include/psycles/scene/scene.h
     include/psycles/scene/shader_graph.h
-    include/psycles/scene/surface.h)
+    include/psycles/scene/surface.h
+    include/psycles/scene/transform.h)
 set_property(TARGET psycles_host_headers PROPERTY VERIFY_INTERFACE_HEADER_SETS ON)
 
 if(TARGET psycles_dsl_config)
@@ -122,7 +125,6 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/samplers/sampler.h
         include/psycles/render/schedule/engine_config.h
         include/psycles/render/schedule/renderer.h
-        include/psycles/render/sensors/camera_sampling.h
         include/psycles/render/sensors/filter_sampling.h
         include/psycles/render/shaders/closures/closure.h
         include/psycles/render/shaders/context/shader.h

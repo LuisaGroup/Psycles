@@ -732,7 +732,7 @@ void test_analytic_ptex_lod_and_resolution_doubling(Device &device) {
     out.rgb.resize(static_cast<std::size_t>(w) * h, {0.0f, 0.0f, 0.0f});
     out.rgb_gt.resize(static_cast<std::size_t>(w) * h, {0.0f, 0.0f, 0.0f});
     out.face_id.resize(static_cast<std::size_t>(w) * h, -1);
-    const auto proj = make_cycles_camera_projection(cam, w, h);
+    const auto proj = psycles::sensors::make_projection(cam, w, h);
     auto dot3 = [](const Vec3f &a, const Vec3f &b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
     auto cross3 = [](const Vec3f &a, const Vec3f &b) -> Vec3f {
       return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};

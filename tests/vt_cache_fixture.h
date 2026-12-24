@@ -13,7 +13,7 @@
 #include "bench_virtual_texture_cache_support.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
-#include <psycles/compiler/graph/camera.h>
+#include <psycles/render/sensors/projection.h>
 #include <psycles/scene/scene.h>
 #include <psycles/core/parallel.h>
 #include <psycles/io/image.h>

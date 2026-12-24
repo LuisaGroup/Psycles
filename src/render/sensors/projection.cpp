@@ -2,13 +2,15 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 // Camera projection equations follow Blender Cycles 5.2.1.
-#include <psycles/compiler/graph/camera.h>
-#include <psycles/compiler/graph/transform.h>
+#include <psycles/render/sensors/projection.h>
+#include <psycles/scene/transform.h>
+
+#include <psycles/render/sensors/viewplane.h>
 
 #include <algorithm>
 #include <cmath>
 
-namespace psycles::compiler {
+namespace psycles::sensors {
 namespace {
 
 float &element(Mat4f &m, unsigned r, unsigned c) { return m.elements[c * 4u + r]; }
@@ -101,7 +103,7 @@ Vec3f world_direction(const Mat4f &m, Vec3f v) {
 }
 } // namespace
 
-CyclesCameraProjection make_cycles_camera_projection(
+RasterProjection make_projection(
     const contract::CameraDesc &camera, unsigned width, unsigned height) {
   width = std::max(width, 1u); height = std::max(height, 1u);
   const float xratio = float(width) * camera.pixel_aspect.x;
@@ -118,14 +120,14 @@ CyclesCameraProjection make_cycles_camera_projection(
                          camera.sensor->lens_mm / ratio)
       : 2.0f * std::atan(std::tan(0.5f * (vertical_sensor ? camera.field_of_view
                                                        : camera.horizontal_field_of_view)) / ratio);
-  CyclesCameraProjection result;
+  RasterProjection result;
   result.aspect = xratio / yratio;
   result.horizontal_tangent = std::tan(0.5f * fov) * x;
   result.vertical_tangent = std::tan(0.5f * fov) * y;
   result.shift_x = camera.lens_shift_x * ratio / x;
   result.shift_y = camera.lens_shift_y * ratio / y;
-  result.orthographic_vertical_span = horizontal
-      ? camera.orthographic_scale / result.aspect : camera.orthographic_scale;
+  result.orthographic_vertical_span = orthographic_viewplane_span(
+      camera.orthographic_scale, result.aspect, horizontal).vertical;
   if (orthographic) {
     const float factor = camera.orthographic_scale / (ratio * 2.0f);
     x *= factor; y *= factor; ratio = camera.orthographic_scale / 2.0f;
@@ -137,7 +139,7 @@ CyclesCameraProjection make_cycles_camera_projection(
   Mat4f translation;
   translation.elements[12] = -left; translation.elements[13] = -bottom;
   const auto screentondc = multiply(scale(1.0f / (right - left), 1.0f / (top - bottom), 1), translation);
-  const auto rastertoscreen = cycles_inverse_affine_transform(
+  const auto rastertoscreen = contract::inverse_affine_transform(
       multiply(scale(float(width), float(height), 1), screentondc));
   const float n = camera.near_clip, f = camera.far_clip;
   Mat4f projection;
@@ -153,7 +155,7 @@ CyclesCameraProjection make_cycles_camera_projection(
   auto camera_to_world = camera.transform;
   for (unsigned r = 0u; r < 3u; ++r) { camera_to_world.elements[8u + r] *= -1.0f; }
   result.world_to_ndc = multiply(screentondc, multiply(
-      projection, cycles_inverse_affine_transform(camera_to_world)));
+      projection, contract::inverse_affine_transform(camera_to_world)));
   const auto &m = result.raster_to_camera;
   Vec3f dx{m.elements[0], m.elements[1], m.elements[2]};
   Vec3f dy{m.elements[4], m.elements[5], m.elements[6]};
@@ -167,4 +169,4 @@ CyclesCameraProjection make_cycles_camera_projection(
   return result;
 }
 
-} // namespace psycles::compiler
+} // namespace psycles::sensors

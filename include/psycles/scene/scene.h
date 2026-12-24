@@ -10,6 +10,7 @@
 #include <variant>
 #include <vector>
 
+#include <psycles/scene/camera.h>
 #include <psycles/scene/quad_refinement.h>
 #include <psycles/scene/shader_graph.h>
 #include <psycles/core/id.h>
@@ -466,12 +467,6 @@ struct CurveGeometryDesc {
     CurveRibbonProfile ribbon_profile{CurveRibbonProfile::standard};
 };
 
-struct MotionTransformKey {
-    float time{};
-    Mat4f transform;
-};
-using MotionTransform = MotionTransformKey;
-
 // Raw source record passed to BlenderSync::sync_dupli_particle. `system`
 // preserves equality of Cycles ParticleSystemKey groups but is deliberately
 // not a device offset. The runtime filters groups by actual SVM attribute
@@ -588,94 +583,6 @@ struct InstanceDesc {
     // Optional Cycles-differential metadata omitted by USD / DCC builders.
     std::optional<CyclesInstanceCompatMeta> cycles_compat;
     std::shared_ptr<const InstanceLightLinks> light_links;
-};
-
-enum class CameraProjection : std::uint8_t {
-    perspective,
-    orthographic,
-    panorama
-};
-
-enum class CameraSensorFit : std::uint8_t {
-    horizontal,
-    vertical,
-    automatic
-};
-
-struct CameraSensor {
-    float lens_mm{};
-    float width_mm{};
-    float height_mm{};
-};
-
-// Projection defines the ideal gate. The optional camera model changes how a
-// sensor sample generates a ray, independently of aperture sampling.
-enum class CameraModelKind : std::uint8_t {
-    standard,
-    classic_3de,
-    compound_lens
-};
-
-struct Classic3DECoefficients {
-    // Focal length divided by half the original physical film diagonal.
-    // Independent of gate fit, raster size and render window.
-    float focal_over_radius{1.0f};
-    float distortion{};
-    float anamorphic_squeeze{1.0f};
-    float curvature_x{};
-    float curvature_y{};
-    float quartic{};
-
-    [[nodiscard]] constexpr bool is_identity() const noexcept {
-        return distortion == 0.0f && curvature_x == 0.0f &&
-               curvature_y == 0.0f && quartic == 0.0f;
-    }
-};
-
-struct CompoundLens;
-
-struct CameraModelDesc {
-    CameraModelKind kind{CameraModelKind::standard};
-    Classic3DECoefficients classic_3de{};
-    std::shared_ptr<const CompoundLens> compound_lens;
-
-    [[nodiscard]] constexpr CameraModelKind effective_kind() const noexcept {
-        if (kind == CameraModelKind::classic_3de && classic_3de.is_identity()) {
-            return CameraModelKind::standard;
-        }
-        return kind;
-    }
-};
-
-struct CameraDesc {
-    std::string name;
-    CameraProjection projection{CameraProjection::perspective};
-    Mat4f transform;
-    // Optional multi-key camera motion transforms (time in [0, 1] shutter interval).
-    std::vector<MotionTransformKey> motion;
-    // field_of_view is the vertical sensor angle. Blender also exposes a
-    // horizontal sensor angle; keeping both avoids baking the source
-    // render aspect ratio into the scene contract.
-    float field_of_view{0.78539816339f};
-    float horizontal_field_of_view{0.78539816339f};
-    CameraSensorFit sensor_fit{CameraSensorFit::vertical};
-    float orthographic_scale{1.0f};
-    float lens_shift_x{};
-    float lens_shift_y{};
-    float near_clip{1.0e-4f};
-    float far_clip{1.0e5f};
-    float aperture_radius{};
-    float focal_distance{};
-    std::uint32_t aperture_blades{};
-    float aperture_rotation{};
-    float aperture_ratio{1.0f};
-    // Preserve Blender's physical projection inputs. Reconstructing them
-    // from angle_x/y loses the sensor-fit operation order (AUTO always uses
-    // sensor width, including portrait renders). Old bundles keep the angle
-    // representation by leaving this absent.
-    std::optional<CameraSensor> sensor;
-    Vec2f pixel_aspect{1.0f, 1.0f};
-    CameraModelDesc model;
 };
 
 enum class LightType : std::uint8_t {

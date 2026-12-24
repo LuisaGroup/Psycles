@@ -2,9 +2,8 @@
 #include "../src/render/sensors/camera.h"
 #include "../src/render/shaders/context/kernel_globals.h"
 
-#include <psycles/compiler/graph/camera.h>
-#include <psycles/compiler/graph/transform.h>
-#include <psycles/render/sensors/camera_sampling.h>
+#include <psycles/render/sensors/projection.h>
+#include <psycles/scene/transform.h>
 #include <psycles/render/sensors/pixel_filter.h>
 #include <luisa/xir/translators/ast2xir.h>
 
@@ -49,7 +48,7 @@ bool run(const char *program, const char *backend) {
     const auto &c = camera_projection_inputs[i];
     RenderKernelParameters p{};
     p.full_width = c.width; p.full_height = c.height;
-    const auto setup = psycles::compiler::make_cycles_camera_projection(
+    const auto setup = psycles::sensors::make_projection(
         camera_projection_description(c), c.width, c.height);
     p.camera_raster_to_camera = to_luisa(setup.raster_to_camera);
     p.camera_world_to_ndc = to_luisa(setup.world_to_ndc);
@@ -60,7 +59,7 @@ bool run(const char *program, const char *backend) {
     p.camera_aperture_ratio = c.aperture_ratio;
     p.camera_transform = to_luisa(c.transform);
     p.camera_inverse_transform = to_luisa(
-        psycles::compiler::cycles_inverse_affine_transform(c.transform));
+        psycles::contract::inverse_affine_transform(c.transform));
     Kernel1D<RenderKernelParameters, luisa::float2, Buffer<float>, Buffer<luisa::float4>>
         kernel = [c, safe, scene](Var<RenderKernelParameters> parameters, Float2 raster,
                             BufferFloat filter_table, BufferFloat4 out) {
@@ -141,7 +140,7 @@ bool run(const char *program, const char *backend) {
   c.shift = {};
   c.transform = {};
   c.near_clip = 0.1f;
-  const auto setup = psycles::compiler::make_cycles_camera_projection(
+  const auto setup = psycles::sensors::make_projection(
       camera_projection_description(c), c.width, c.height);
   RenderKernelParameters p{};
   p.full_width = c.width;
