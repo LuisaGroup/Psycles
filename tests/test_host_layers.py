@@ -1,100 +1,144 @@
-"""Check host boundaries and direct dependencies of extracted render modules."""
+"""Check public/private ownership and every first-party production include edge."""
+
+from graphlib import TopologicalSorter
 from pathlib import Path
 import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-ALLOWED = {
+PUBLIC = ROOT / "include/psycles"
+SOURCE = ROOT / "src"
+INCLUDE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]', re.M)
+FORWARD = "// Compatibility forwarding header. Use the module path below in new code."
+HOST = {
     "core": set(),
-    "scene": {"core", "contract"},
-    "sampling": {"core", "contract", "scene"},
-    "io": {"core", "contract", "scene", "sampling"},
-    "compiler": {"core", "contract", "scene", "io"},
+    "scene": {"core"},
+    "sampling": {"core", "scene"},
+    "io": {"core", "scene", "sampling"},
+    "compiler": {"core", "scene", "io"},
 }
-INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)', re.M)
+DEVICE_COMPILER = ("compiler/direct/", "compiler/lowering/",
+                   "compiler/osl/device/", "compiler/svm/device/")
+RENDER_OWNERS = {
+    "film", "integrators", "lenses", "lights", "math", "passes", "samplers",
+    "schedule", "sensors", "shaders", "spectra", "surfaces", "transport",
+    "volumes", "world",
+}
 
 
-class HostLayers(unittest.TestCase):
-    def test_dependencies(self):
-        self.assertTrue((ROOT / "src/scene/scene.cpp").is_file())
-        errors = []
-        for layer, allowed in ALLOWED.items():
-            for base in (ROOT / "include/psycles", ROOT / "src"):
-                for path in (base / layer).rglob("*"):
-                    if path.suffix not in {".cpp", ".h", ".hpp", ".inl"}:
+def sources(folder):
+    for p in folder.rglob("*"):
+        if p.suffix in {".h", ".cpp", ".c", ".hpp", ".inl", ".mm", ".cc"}:
+            yield p
+
+
+def relative(path):
+    return path.relative_to(PUBLIC if path.is_relative_to(PUBLIC) else SOURCE).as_posix()
+
+
+class ModuleBoundaries(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.files = {p: p.read_text(encoding="utf-8") for directory in (PUBLIC, SOURCE)
+                     for p in sources(directory)}
+        cls.old = {p for p, text in cls.files.items() if text.startswith(FORWARD)}
+        cls.graph = {}
+        cls.invalid = []
+        for path, data in cls.files.items():
+            deps = set()
+            for bracket, name in INCLUDE.findall(data):
+                if name.startswith("psycles/"):
+                    dep = PUBLIC.parent / name
+                elif bracket == '"':
+                    dep = (path.parent / name).resolve()
+                    if dep.is_relative_to(ROOT / "third_party"):
                         continue
-                    for name in INCLUDE.findall(path.read_text(encoding="utf-8")):
-                        parts = Path(name).parts
-                        if parts[0] == "psycles":
-                            dep = parts[1]
-                        elif parts[0] in {"luisa", "pxr", "bpy"}:
-                            dep = parts[0]
-                        elif ".." in parts:
-                            target = (path.parent / name).resolve()
-                            if target.is_relative_to(ROOT / "third_party"):
-                                continue
-                            dep = next((target.relative_to(tree).parts[0]
-                                        for tree in (ROOT / "src", ROOT / "include/psycles")
-                                        if target.is_relative_to(tree)), "external")
-                        else:
-                            continue
-                        if dep != layer and dep not in allowed:
-                            errors.append(f"{path.relative_to(ROOT)} -> {name}")
+                    if name == "sky_nishita.h" and path.name == "nishita.cpp":
+                        continue
+                else:
+                    continue
+                if dep not in cls.files or dep in cls.old:
+                    cls.invalid.append(f"{relative(path)} -> {name}")
+                else:
+                    deps.add(dep)
+            cls.graph[path] = deps
+
+    def test_public_layout(self):
+        for path, data in self.files.items():
+            if path in self.old:
+                deps = self.graph[path]
+                self.assertEqual(len(deps), 1, path)
+                dest = next(iter(deps))
+                self.assertTrue(dest.is_relative_to(PUBLIC), path)
+                self.assertEqual(data.splitlines(),
+                                 [FORWARD, f"#include <psycles/{relative(dest)}>"], path)
+            elif path.is_relative_to(PUBLIC):
+                folder = path.parent.relative_to(PUBLIC)
+                if folder != Path("core"):
+                    self.assertTrue(any(sources(SOURCE / folder)), folder)
+                for dep in self.graph[path]:
+                    self.assertTrue(dep.is_relative_to(PUBLIC), f"{path} -> {dep}")
+            if path not in self.old:
+                self.assertFalse(path.name.startswith(("luisa_", "cycles_")), path)
+        for name in RENDER_OWNERS:
+            self.assertTrue(any(sources(SOURCE / "render" / name)), name)
+        self.assertEqual({relative(p).split("/")[1] for p in self.files if
+                          p.is_relative_to(SOURCE / "render")}, RENDER_OWNERS)
+
+    def test_includes(self):
+        self.assertFalse(self.invalid, "\n".join(self.invalid))
+        # A forwarder must terminate directly, including X-macro headers.
+        # A #pragma once guard does not make a source dependency cycle OK.
+        tuple(TopologicalSorter(self.graph).static_order())
+
+    def test_host_closure(self):
+        self.assertTrue((SOURCE / "scene/scene.cpp").is_file())
+        errors = []
+        for path, deps in self.graph.items():
+            rel = relative(path)
+            module = rel.split("/")[0]
+            if module not in HOST or path in self.old or rel.startswith(DEVICE_COMPILER):
+                continue
+            for _, inc in INCLUDE.findall(self.files[path]):
+                if inc.startswith(("luisa/", "pxr/", "bpy/")):
+                    errors.append(f"{rel} -> {inc}")
+            for dep in deps:
+                target = relative(dep)
+                if (target.startswith(DEVICE_COMPILER) or
+                        target.split("/")[0] not in HOST[module] | {module}):
+                    errors.append(f"{rel} -> {target}")
         self.assertFalse(errors, "\n".join(errors))
 
-
-LOCAL_INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.M)
-
-
-class RenderLayers(unittest.TestCase):
-    def test_private_dependencies(self):
-        root = ROOT / "src"
-        # Unmigrated common headers still live at root. Only constrain the
-        # categories whose ownership has already been separated.
-        allowed = {
-            "scheduler": set(),
-            "execution": {"scheduler", "film"},
-            "volume": set(),
-            "light": set(),
-            "sensors": {"lenses", "math"},
-            "lenses": {"math"},
-            "math": set(),
-            "transport": {"scheduler", "sensors"},
-            "passes": {"scheduler", "transport"},
-            "film": {"scheduler"},
-            "residency": set(),
-            "scene": {"residency"},
-            "integrator": {"scheduler", "transport", "passes", "film"},
-        }
-        def owner(target):
-            parts = target.relative_to(root).parts
-            return parts[1] if parts[0] in {"luisa", "render"} else parts[0]
-
-        for layer, deps in allowed.items():
-            group = root / "render" / layer
-            if not group.is_dir():
-                group = root / "luisa" / layer
-            self.assertTrue(group.is_dir(), f"Missing render category {layer}")
-            for path in group.rglob("*"):
-                if path.suffix not in {".h", ".cpp"}:
-                    continue
-                source = path.read_text(encoding="utf-8")
-                for name in INCLUDE.findall(source):
-                    if name.startswith("psycles/"):
-                        self.assertNotIn(Path(name).parts[1], {
-                            "bridge", "adapter", "blender_bridge", "capi", "frontend_usd",
-                            "frontend_sms", "frontend_pbrt",
-                        }, f"{path} -> {name}")
-                for name in LOCAL_INCLUDE.findall(source):
-                    if name.startswith(("psycles/", "luisa/")):
-                        continue
-                    target = (path.parent / name).resolve()
-                    if not target.is_relative_to(root):
-                        self.fail(f"{path} -> {name} escapes backend")
-                    self.assertTrue(target.is_file(), f"{path} -> {name}")
-                    dep = owner(target)
-                    if dep in allowed and dep != layer:
-                        self.assertIn(dep, deps, f"{path} -> {name}")
+    def test_no_reverse_dependencies(self):
+        errors = []
+        for path, deps in self.graph.items():
+            if path in self.old:
+                continue
+            rel = relative(path)
+            reader = rel.startswith(("bridge/pbrt/", "bridge/sms/", "bridge/cycles/",
+                                     "bridge/blender/import/", "bridge/usd/import/"))
+            if reader:
+                for _, name in INCLUDE.findall(self.files[path]):
+                    if name.startswith(("pxr/imaging/", "luisa/")):
+                        errors.append(f"{rel} -> {name}")
+            for dep in deps:
+                target = relative(dep)
+                if not rel.startswith("bridge/") and target.startswith("bridge/"):
+                    errors.append(f"{rel} -> {target}")
+                if reader and target.startswith(("render/", "platform/", *DEVICE_COMPILER)):
+                    errors.append(f"{rel} -> {target}")
+                if rel.startswith("platform/") and not target.startswith(("core/", "platform/")):
+                    errors.append(f"{rel} -> {target}")
+                if rel.startswith("render/lenses/") and target.startswith(
+                        ("render/sensors/", "render/schedule/", "render/lights/")):
+                    errors.append(f"{rel} -> {target}")
+                if not rel.startswith("render/integrators/") and dep.is_relative_to(
+                        SOURCE / "render/integrators"):
+                    errors.append(f"{rel} -> {target}")
+                if rel.startswith("render/transport/nrc/") and target.startswith(
+                        ("render/integrators/", "render/passes/", "render/schedule/queues/")):
+                    errors.append(f"{rel} -> {target}")
+        self.assertFalse(errors, "\n".join(errors))
 
 
 if __name__ == "__main__":

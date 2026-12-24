@@ -1,5 +1,5 @@
 #include "../../world/geometry/indexed_quad_access.h"
-#include "../../integrators/gradient_cloud.h"
+#include "../nodes/gradient_cloud.h"
 #include "../../world/geometry/packed_geometry_access.h"
 #include "kernel_globals.h"
 #include <psycles/platform/device_execution.h>
