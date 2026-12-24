@@ -1773,10 +1773,13 @@ include(cmake/PsyclesCoreTests.cmake)
 
 # Use the generated graph, including transitive and private link dependencies.
 # CMake 3.26 supports an external file API query. In 3.27+ request it here.
-if(PSYCLES_BUILD_TESTS AND Python3_Interpreter_FOUND AND COMMAND cmake_file_api)
-    cmake_file_api(QUERY API_VERSION 1 CODEMODEL 2)
+if(PSYCLES_BUILD_TESTS AND Python3_Interpreter_FOUND AND
+        (COMMAND cmake_file_api OR EXISTS "${CMAKE_BINARY_DIR}/.cmake/api/v1/query/codemodel-v2"))
+    if(COMMAND cmake_file_api)
+        cmake_file_api(QUERY API_VERSION 1 CODEMODEL 2)
+    endif()
     set(_graph_options)
-    if(TARGET psycles_engine)
+    if(PSYCLES_ENABLE_LUISA AND TARGET luisa::compute)
         list(APPEND _graph_options --engine)
     endif()
     if(NOT PSYCLES_ENABLE_BLENDER_IMPORT AND NOT PSYCLES_ENABLE_USD)
