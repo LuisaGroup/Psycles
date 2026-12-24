@@ -25,6 +25,43 @@ inline constexpr std::uint32_t kNeeRisDepthBands = 2u;
 inline constexpr std::uint32_t kNeeRisStatStride = 6u;
 inline constexpr float kNeeRisFixedScale = 1024.0f;
 
+struct NeeRisBandAllowance {
+    bool allow_primary{false};
+    bool allow_indirect{false};
+
+    [[nodiscard]] constexpr bool any() const noexcept {
+        return allow_primary || allow_indirect;
+    }
+};
+
+// Nonlinear sample clamping (min(X, C)) is strictly concave: lowering
+// per-sample variance via RIS increases E[min(X, C)] relative to Cycles'
+// 1-sample NEE estimator. With per-tile adaptive RIS (M in {1, max_m}),
+// clamped depth bands both diverge in mean luminance from Cycles and develop
+// 16x16 tile brightness seams where active and inactive tiles meet. Gate
+// adaptive RIS independently per depth band (direct vs indirect clamp), while
+// continuing to honor explicit uniform (non-adaptive) M > 1 requests.
+[[nodiscard]] inline constexpr NeeRisBandAllowance
+nee_ris_band_allowance(
+    std::uint32_t nee_ris_candidates,
+    bool nee_ris_adaptive,
+    float sample_clamp_direct,
+    float sample_clamp_indirect) noexcept {
+    if (nee_ris_candidates == 1u) {
+        return {};
+    }
+    if (nee_ris_candidates == 0u && !nee_ris_adaptive) {
+        return {};
+    }
+    if (nee_ris_candidates > 1u && !nee_ris_adaptive) {
+        return {.allow_primary = true, .allow_indirect = true};
+    }
+    return {
+        .allow_primary = !(sample_clamp_direct > 0.0f),
+        .allow_indirect = !(sample_clamp_indirect > 0.0f),
+    };
+}
+
 [[nodiscard]] inline constexpr std::size_t
 nee_ris_tile_count_x(std::uint32_t full_width) noexcept {
     const auto w = static_cast<std::size_t>(std::max(full_width, 1u));
@@ -206,7 +243,9 @@ struct NeeRisTileUpdateSummary {
     std::uint32_t full_height,
     std::uint32_t probe_spp,
     std::uint32_t max_m,
-    std::vector<luisa::uint> &out_tile_m) {
+    std::vector<luisa::uint> &out_tile_m,
+    bool allow_primary = true,
+    bool allow_indirect = true) {
     const auto tiles_x = static_cast<std::uint32_t>(nee_ris_tile_count_x(full_width));
     const auto tiles_y = static_cast<std::uint32_t>(nee_ris_tile_count_y(full_height));
     const std::size_t slots = static_cast<std::size_t>(tiles_x) * tiles_y * kNeeRisDepthBands;
@@ -242,6 +281,9 @@ struct NeeRisTileUpdateSummary {
             continue;
         }
         const bool is_indirect = (slot & 1u) != 0u;
+        if ((!is_indirect && !allow_primary) || (is_indirect && !allow_indirect)) {
+            continue;
+        }
         if (is_indirect) {
             ++s.evaluated_indirect;
         } else {

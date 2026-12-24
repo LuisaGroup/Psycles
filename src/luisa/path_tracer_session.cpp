@@ -1435,7 +1435,19 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
       _kernel_parameters.nee_ris_probe_active = 0u;
     } else {
       _nee_ris_probe_spp = (samples.total >= 16u) ? 4u : 2u;
-      std::vector<luisa::uint> init_m(slots, max_m);
+      const auto nee_ris_bands = nee_ris_band_allowance(
+          _settings.integrator.nee_ris_candidates,
+          _settings.integrator.nee_ris_adaptive,
+          _settings.integrator.sample_clamp_direct,
+          _settings.integrator.sample_clamp_indirect);
+      std::vector<luisa::uint> init_m(slots, 1u);
+      for (std::size_t slot = 0u; slot < slots; ++slot) {
+        const bool is_indirect = (slot & 1u) != 0u;
+        if ((!is_indirect && nee_ris_bands.allow_primary) ||
+            (is_indirect && nee_ris_bands.allow_indirect)) {
+          init_m[slot] = max_m;
+        }
+      }
       std::vector<luisa::uint> zero_stats(slots * kNeeRisStatStride, 0u);
       if (_nee_ris_tile_m.size() >= slots) {
         _stream << _nee_ris_tile_m.view(0u, slots).copy_from(init_m.data());
@@ -1748,10 +1760,16 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
                        .copy_to(stats_host.data())
                 << synchronize();
         std::vector<luisa::uint> next_tile_m;
+        const auto nee_ris_bands = nee_ris_band_allowance(
+            _settings.integrator.nee_ris_candidates,
+            _settings.integrator.nee_ris_adaptive,
+            _settings.integrator.sample_clamp_direct,
+            _settings.integrator.sample_clamp_indirect);
         const auto summary = compute_adaptive_nee_ris_tiles(
             stats_host, _settings.full_extent.width, _settings.full_extent.height,
             _nee_ris_probe_spp, _kernel_parameters.nee_ris_max_candidates,
-            next_tile_m);
+            next_tile_m, nee_ris_bands.allow_primary,
+            nee_ris_bands.allow_indirect);
         _stream << _nee_ris_tile_m.view(0u, next_tile_m.size())
                        .copy_from(next_tile_m.data())
                 << synchronize();

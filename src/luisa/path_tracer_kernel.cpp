@@ -233,14 +233,17 @@ void LuisaRenderSession::prepare_film_buffers(
         _lod_telemetry_stats = _scene->device.create_buffer<luisa::uint>(
             need_lod_telemetry ? (64u * 66u) : 1u);
     }
+    const auto nee_ris_bands = nee_ris_band_allowance(
+        settings.integrator.nee_ris_candidates,
+        settings.integrator.nee_ris_adaptive,
+        settings.integrator.sample_clamp_direct,
+        settings.integrator.sample_clamp_indirect);
     const bool need_nee_ris =
         _options.next_event_estimation &&
         settings.integrator.direct_light_sampling !=
             contract::DirectLightSampling::forward_path_tracing &&
         !_options.path_trace.has_value() &&
-        settings.integrator.nee_ris_candidates != 1u &&
-        (settings.integrator.nee_ris_candidates > 1u ||
-         settings.integrator.nee_ris_adaptive);
+        nee_ris_bands.any();
     const std::size_t target_nee_ris_slots =
         need_nee_ris
             ? nee_ris_slot_count(settings.full_extent.width, settings.full_extent.height)
@@ -350,11 +353,17 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         (integrator.caustics_method == contract::CausticsMethod::mnee ||
          integrator.caustics_method == contract::CausticsMethod::sms) &&
         scene->scene_has_mnee_caustics();
+    const auto nee_ris_bands = nee_ris_band_allowance(
+        integrator.nee_ris_candidates,
+        integrator.nee_ris_adaptive,
+        integrator.sample_clamp_direct,
+        integrator.sample_clamp_indirect);
     const bool nee_ris_enabled =
         next_event_estimation &&
         !_options.path_trace.has_value() &&
         !mnee_or_sms_active &&
         nee_ris_max_m > 1u &&
+        nee_ris_bands.any() &&
         (!integrator.nee_ris_adaptive || nee_emitter_count > 1u ||
          nee_has_textured_env);
     const auto camera_transform = to_luisa(_camera.transform);
