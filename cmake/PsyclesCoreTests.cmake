@@ -1003,6 +1003,9 @@ if(PSYCLES_BUILD_TESTS)
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cycles_binding_oracle.py")
     endif()
 
+    if(TARGET Psycles::bridge_blender_import)
+        include(cmake/PsyclesBlenderImportTests.cmake)
+    endif()
     find_program(PSYCLES_BLENDER_EXECUTABLE NAMES blender)
     if(PSYCLES_BLENDER_EXECUTABLE AND TARGET psycles_frontend_blender)
         psycles_add_blender_test(

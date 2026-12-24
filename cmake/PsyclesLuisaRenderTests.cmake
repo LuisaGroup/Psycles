@@ -2,9 +2,6 @@
 # backend. Keep them outside the fallback-only block so a native
 # Metal/HIP/Vulkan build does not silently lose surface coverage.
 include(cmake/PsyclesSurfaceBackendTests.cmake)
-if(TARGET psycles_frontend_blender)
-    include(cmake/PsyclesBlenderImportTests.cmake)
-endif()
 
 psycles_add_luisa_backend_test(
     TARGET

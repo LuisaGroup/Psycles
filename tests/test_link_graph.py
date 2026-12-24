@@ -17,7 +17,7 @@ def check(build, config, engine, headless, osl=True):
     by_id = {t["id"]: t for t in targets}
     by_name = {t["name"]: t for t in targets}
 
-    def verify(name, required, allowed, device=False):
+    def verify(name, required, allowed, device=False, json_reader=False):
         work = [by_name[name]]
         seen = set()
         links = set()
@@ -37,7 +37,13 @@ def check(build, config, engine, headless, osl=True):
         local = {n for n in closure if n.startswith("psycles_")}
         extra = local - allowed - {name}
         if not device:
-            extra |= {n for n in closure if n.lower().startswith("luisa")}
+            luisa = {n for n in closure if n.lower().startswith("luisa")}
+            if engine and json_reader:
+                # The Luisa build exports yyjson through core. A standalone
+                # build instead resolves the system yyjson target.
+                luisa -= {"luisa-compute-include", "luisa-compute-core", "luisa-core"}
+                luisa = {n for n in luisa if not n.startswith("luisa-compute-ext-")}
+            extra |= luisa
         if not osl and "luisa-compute-osl" in closure:
             extra.add("luisa-compute-osl")
         if extra or required - closure:
@@ -72,6 +78,14 @@ def check(build, config, engine, headless, osl=True):
     graph = {"psycles_cycles_graph", "psycles_cycles_graph_objects"}
     verify("psycles_shader_frontends_tests", graph, shared | graph)
     verify("psycles_tests", graph | {"psycles_contract"}, shared | graph)
+    if "psycles_frontend_blender" in by_name:
+        importer = {"psycles_frontend_blender", "psycles_cycles_graph_objects"}
+        adapters = {n for n in by_name if n.startswith("psycles_blender_")
+                    and n.endswith("_import_tests")}
+        adapters.update({"psycles_blender_import_tests", "psycles_blender_muted_node_tests",
+                         "psycles_blender_attribute_import_tests", "psycles_blender_curve_import_tests"})
+        for name in sorted(adapters):
+            verify(name, importer, shared | importer, json_reader=True)
     if "psycles_usd_import_objects" in by_name:
         usd = shared | {"psycles_usd_import_objects"}
         verify("psycles_usd_import_objects", {"psycles_contract"}, usd)
@@ -151,6 +165,9 @@ def check(build, config, engine, headless, osl=True):
                 bridge = {f"psycles_frontend_{name}"}
                 verify(f"psycles_render_{name}_scene", bridge | {"psycles_engine"},
                        app | bridge, True)
+            if "psycles_frontend_blender" in by_name:
+                verify("psycles_render_blender_scene", importer | {"psycles_engine"},
+                       app | importer, True)
             if "psycles_usd_import_objects" in by_name:
                 verify("psycles_render_usd_scene", {reader, "psycles_engine"},
                        app | usd | {reader}, True)
