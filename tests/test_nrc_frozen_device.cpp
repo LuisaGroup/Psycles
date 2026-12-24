@@ -253,7 +253,7 @@ void check_storage(Device &device) {
       require(initial.peak() == cold.peak(), "registry vs payload layout", 0u);
     }
     // Measuring the alternate layout does not execute a cooperative kernel.
-    storage.visit_storage(100u, shape.rays, shape.batch_size, NrcAllocate{device});
+    storage.visit_storage(100u, shape.rays, shape.batch_size, transport::scheduler::ReserveBuffers{device});
     const auto reuse = storage.plan(75u, shape.rays, shape.batch_size);
     require(reuse.current == initial.retained && reuse.additional == 0u &&
                 reuse.retained == initial.retained, "live storage reuse", 0u);
@@ -262,7 +262,7 @@ void check_storage(Device &device) {
     require(growth.additional == 129u * stride &&
                 growth.peak() == initial.retained + 129u * stride &&
                 growth.retained == initial.retained + 29u * stride, "replacement storage", 0u);
-    storage.visit_storage(129u, shape.rays, shape.batch_size, NrcAllocate{device});
+    storage.visit_storage(129u, shape.rays, shape.batch_size, transport::scheduler::ReserveBuffers{device});
     const auto after = storage.plan(129u, shape.rays, shape.batch_size);
     require(after.current == growth.retained && after.additional == 0u, "storage after growth", 0u);
   }

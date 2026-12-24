@@ -192,7 +192,7 @@ private:
     if (!_hash_weights || _hash_weights.size() != _hash_entry_count || !_mlp_weights) {
       _weights_initialized = false;
     }
-    visit_storage(pixel_count, num_train_rays, batch_size, NrcAllocate{_device});
+    visit_storage(pixel_count, num_train_rays, batch_size, scheduler::ReserveBuffers{_device});
   }
 
   void reset_weights(Stream &stream, std::uint32_t seed) {

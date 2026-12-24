@@ -1,7 +1,7 @@
 #pragma once
 
 #include "network_coop.h"
-#include <psycles/core/render_memory.h>
+#include "../../schedule/memory/buffer_plan.h"
 
 namespace psycles::luisa_backend::detail::nrc {
 
@@ -35,36 +35,6 @@ struct NrcRecords {
   Buffer<luisa::float4> pass_albedo;
 };
 
-struct NrcMeasure {
-  core::RenderMemoryPlan &result;
-
-  template<typename T>
-  void operator()(const Buffer<T> &buffer, std::uint32_t count) const noexcept {
-    result.request(buffer ? buffer.size_bytes() : 0u, std::uint64_t{count} * sizeof(T));
-  }
-
-  void operator()(const ByteBuffer &buffer, std::uint32_t bytes) const noexcept {
-    result.request(buffer ? buffer.size_bytes() : 0u, bytes);
-  }
-};
-
-struct NrcAllocate {
-  Device &device;
-
-  template<typename T>
-  void operator()(Buffer<T> &buffer, std::uint32_t count) const {
-    if (!buffer || buffer.size() < count) {
-      buffer = device.create_buffer<T>(count);
-    }
-  }
-
-  void operator()(ByteBuffer &buffer, std::uint32_t bytes) const {
-    if (!buffer || buffer.size_bytes() < bytes) {
-      buffer = device.create_byte_buffer(bytes);
-    }
-  }
-};
-
 // Empty buffer handles are enough to plan a cold start. The owner of a
 // live allocation uses the same typed visits to measure growth and reserve.
 class NrcBuffers {
@@ -80,7 +50,7 @@ public:
   [[nodiscard]] core::RenderMemoryPlan plan(std::uint32_t pixels, std::uint32_t rays,
                                     std::uint32_t batch) {
     core::RenderMemoryPlan result{};
-    visit_storage(pixels, rays, batch, NrcMeasure{result});
+    visit_storage(pixels, rays, batch, scheduler::MeasureBuffers{result});
     return result;
   }
 
