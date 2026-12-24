@@ -18,7 +18,7 @@ using namespace luisa::compute;
 using namespace psycles::scene;
 using namespace psycles::compiler;
 using namespace psycles::render::detail;
-namespace abi = psycles::compiler::svm;
+namespace svm_abi = psycles::compiler::svm;
 
 void require(bool condition, std::string_view message) {
   if (!condition) {
@@ -124,7 +124,7 @@ void verify_camera_image(const ShaderRuntime &runtime,
   }
   require(same_words,
           "imported Camera Data word stream differs from Cycles 5.2.1");
-  require(table.node_types_used[abi::NODE_CAMERA],
+  require(table.node_types_used[svm_abi::NODE_CAMERA],
           "native shader omitted NODE_CAMERA");
 }
 

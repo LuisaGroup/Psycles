@@ -26,7 +26,7 @@ using namespace psycles::compiler;
 using namespace psycles::scene;
 using namespace psycles::render;
 using namespace psycles::render::detail;
-namespace abi = psycles::compiler::svm;
+namespace svm_abi = psycles::compiler::svm;
 
 void expect(
     bool condition,
@@ -130,13 +130,13 @@ void run_fixture(
     auto stream = device.create_stream();
     auto scene = std::make_shared<SceneData>();
     scene->device = Device{device.impl_shared()};
-    const std::array units{abi::ShaderTableCompileUnit{.shader_index = 23u, .shader = shader.program.get()}};
-    std::vector<abi::KernelObject> objects(18u);
+    const std::array units{svm_abi::ShaderTableCompileUnit{.shader_index = 23u, .shader = shader.program.get()}};
+    std::vector<svm_abi::KernelObject> objects(18u);
     objects[17].volume_density = 2.0f;
-    objects[17].visibility = abi::PATH_RAY_VISIBILITY_ALL;
+    objects[17].visibility = svm_abi::PATH_RAY_VISIBILITY_ALL;
     objects[17].tfm = {{1, 0, 0, 2}, {0, 1, 0, -3}, {0, 0, 1, 5}};
     objects[17].itfm = {{1, 0, 0, -2}, {0, 1, 0, 3}, {0, 0, 1, -5}};
-    test_support::initialize_volume_fixture(scene, stream, abi::compile_shader_table(units),
+    test_support::initialize_volume_fixture(scene, stream, svm_abi::compile_shader_table(units),
                                             objects, std::vector<unsigned>(18u));
     test_support::volume_generated_fixture(scene, stream,
         {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}});

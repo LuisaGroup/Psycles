@@ -7,7 +7,7 @@
 namespace {
 using namespace psycles::scene;
 using namespace psycles::render::detail;
-namespace abi = psycles::compiler::svm;
+namespace svm_abi = psycles::compiler::svm;
 
 void require(bool condition, const char *message) {
   if (!condition) { throw std::runtime_error{message}; }
@@ -25,7 +25,7 @@ void check_primary_frames() {
   mesh.float3_attributes["surface_dpdu"].values.resize(3u);
   auto &instance = snapshot.instances[InstanceId{1u}];
   instance.geometry = id;
-  abi::CompiledShaderTable table;
+  svm_abi::CompiledShaderTable table;
   table.named_attributes = {{"st.tangent", 100u}, {"st0.undisplaced_tangent_sign", 101u},
                             {"surface_dpdu", 102u}};
   // Imported material IDs deliberately differ from the compiler's order.
@@ -33,7 +33,7 @@ void check_primary_frames() {
       {surface, 2u}, {tangent, 0u}, {override_mat, 1u}};
   table.shader_node_types_used.resize(3u);
   table.shader_attribute_ids_used = {
-      {abi::ATTR_STD_UV_TANGENT_SIGN}, {abi::ATTR_STD_RANDOM_PER_ISLAND}, {102u}};
+      {svm_abi::ATTR_STD_UV_TANGENT_SIGN}, {svm_abi::ATTR_STD_RANDOM_PER_ISLAND}, {102u}};
   auto evaluate = [&] {
     table.shader_attribute_ids_in_request_order = table.shader_attribute_ids_used;
     return build_scene_attribute_residency_plan(snapshot, table, shaders).geometry(id);
@@ -50,9 +50,9 @@ void check_primary_frames() {
   mesh.material_slots.resize(1u);
   instance.material_overrides.clear();
   std::swap(shaders.at(surface), shaders.at(tangent));
-  for (const auto attr : {abi::ATTR_STD_UV_TANGENT, abi::ATTR_STD_UV_TANGENT_SIGN,
-                          abi::ATTR_STD_UV_TANGENT_UNDISPLACED,
-                          abi::ATTR_STD_UV_TANGENT_SIGN_UNDISPLACED}) {
+  for (const auto attr : {svm_abi::ATTR_STD_UV_TANGENT, svm_abi::ATTR_STD_UV_TANGENT_SIGN,
+                          svm_abi::ATTR_STD_UV_TANGENT_UNDISPLACED,
+                          svm_abi::ATTR_STD_UV_TANGENT_SIGN_UNDISPLACED}) {
     table.shader_attribute_ids_used[0] = {static_cast<std::uint64_t>(attr)};
     require(evaluate().default_tangents_needed, "standard tangent request was lost");
   }
@@ -69,7 +69,7 @@ void check_primary_frames() {
   frame = evaluate();
   require(!frame.default_tangents_needed && !frame.random_per_island_needed,
           "replaced shader kept dead streams");
-  for (const auto node : {abi::NODE_OSL_SCRIPT, abi::NODE_ATTR, abi::NODE_NORMAL_MAP}) {
+  for (const auto node : {svm_abi::NODE_OSL_SCRIPT, svm_abi::NODE_ATTR, svm_abi::NODE_NORMAL_MAP}) {
     table.shader_node_types_used[0][node] = true;
     frame = evaluate();
     require(frame.default_tangents_needed && frame.random_per_island_needed,
@@ -90,13 +90,13 @@ int main() {
     // Inputs at the native compiler/geometry boundary, not an expected SVM
     // stream or a material evaluator. Native compiler request collection and
     // map packing have their separate original-Cycles oracle regressions.
-    abi::CompiledShaderTable table;
+    svm_abi::CompiledShaderTable table;
     table.named_attributes = {{"map.tangent_sign", 100u},
                               {"map.undisplaced_tangent", 101u},
                               {"paint", 102u}, {"unused", 103u},
                               {"map.tangent", 104u}, {"map", 105u}};
     table.shader_attribute_ids_used = {
-        {}, {abi::ATTR_STD_POINTINESS, 100u, 101u}, {102u}, {104u}, {105u}};
+        {}, {svm_abi::ATTR_STD_POINTINESS, 100u, 101u}, {102u}, {104u}, {105u}};
     const std::map<MaterialId, std::uint32_t> shaders{
         {MaterialId{1u}, 0u}, {MaterialId{2u}, 1u}, {MaterialId{3u}, 2u},
         {MaterialId{4u}, 3u}, {MaterialId{5u}, 4u}};

@@ -267,7 +267,7 @@ public:
     luisa::float4x4 camera_world_to_ndc,
     psycles::compiler::lowering::SvmBackendStrategy strategy) {
   namespace shaders = psycles::render::shaders;
-  namespace abi = psycles::compiler::svm;
+  namespace svm_abi = psycles::compiler::svm;
   using namespace psycles::render::detail;
   return luisa::compute::Kernel1D{
       [scene, active_shader_mask, camera_transform, camera_inverse_transform,
@@ -302,7 +302,7 @@ public:
         const UInt object_flags =
             scene->shader_runtime->objects->object_flag_buffer->read(
                 cycles_object_index);
-        const Expr<Buffer<abi::KernelShader>> kernel_shaders{
+        const Expr<Buffer<svm_abi::KernelShader>> kernel_shaders{
             *scene->shader_runtime->kernel_shader_buffer};
         const UInt shader_flags =
             kernel_shaders->read(shader_index).flags.cast<std::uint32_t>();
@@ -331,14 +331,14 @@ public:
         const Float3 initial_P = sd.P;
         const auto usage =
             scene->shader_runtime->compilation.table.usage_for(
-                abi::SHADER_TYPE_DISPLACEMENT);
+                svm_abi::SHADER_TYPE_DISPLACEMENT);
         const shaders::PathState path_state{0u, 0u};
         psycles::compiler::lowering::translate_svm_nodes_assume_valid(
             psycles::compiler::lowering::SvmTranslationRequest{
                 .kernel_globals = kg,
                 .table = scene->shader_runtime->compilation.table,
                 .words = *scene->shader_runtime->word_buffer,
-                .shader_type = abi::SHADER_TYPE_DISPLACEMENT,
+                .shader_type = svm_abi::SHADER_TYPE_DISPLACEMENT,
                 .kernel_features = scene->shader_runtime->kernel_features |
                                    shaders::kernel_feature_node_bump,
                 .node_feature_mask = shaders::kernel_feature_node_mask_displacement,

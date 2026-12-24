@@ -17,7 +17,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::scene;
 using namespace psycles::compiler;
-namespace abi = psycles::compiler::svm;
+namespace svm_abi = psycles::compiler::svm;
 namespace shaders = psycles::render::shaders;
 namespace scene_detail = psycles::render::detail;
 using Binding = scene_detail::ImageBindingGpu;
@@ -96,14 +96,14 @@ int main(int argc, char **argv) {
     auto device = context.create_device(backend);
     auto stream = device.create_stream();
     std::array<ShaderCompilation, shader_count> programs;
-    std::array<abi::ShaderTableCompileUnit, shader_count> units;
+    std::array<svm_abi::ShaderTableCompileUnit, shader_count> units;
     const ShaderCompiler compiler{make_core_node_registry()};
     for (auto i = 0u; i < shader_count; ++i) {
       programs[i] = compiler.compile(make_graph(i));
       require(programs[i].ok(), "failed-image graph did not normalize");
       units[i] = {.shader_index = i, .shader = programs[i].program.get()};
     }
-    const auto table = abi::compile_shader_table(units);
+    const auto table = svm_abi::compile_shader_table(units);
     require(table.table.valid, table.table.diagnostic);
     require(table.images.size() == 4u,
             "distinct failed image identities were collapsed");
@@ -116,7 +116,7 @@ int main(int argc, char **argv) {
           image.extension, true));
     }
     bindings.push_back(scene_detail::make_image_binding(
-        0u, abi::ImageInterpolation::linear, abi::ImageExtension::clip));
+        0u, svm_abi::ImageInterpolation::linear, svm_abi::ImageExtension::clip));
     auto textures = device.create_bindless_array(1u);
     auto image = device.create_image<float>(PixelStorage::FLOAT4, 1u, 1u);
     textures.emplace_on_update(0u, image, Sampler::linear_point_zero());
@@ -166,7 +166,7 @@ int main(int argc, char **argv) {
                                                  identity};
             const shaders::PathState state{0u, shaders::path_ray_emission};
             shaders::EvaluationResult result;
-            shaders::eval_nodes(globals, words, abi::SHADER_TYPE_SURFACE, features,
+            shaders::eval_nodes(globals, words, svm_abi::SHADER_TYPE_SURFACE, features,
                             shaders::kernel_feature_node_mask_surface_light, used,
                             transforms, sd, state, result, stack_size);
             output.write(index,
@@ -194,8 +194,8 @@ int main(int argc, char **argv) {
     // interpolation mode. Exercise all four immutable sampler choices with
     // the same original-Cycles outputs and the same compiled word image.
     for (const auto interpolation : std::array{
-             abi::ImageInterpolation::closest, abi::ImageInterpolation::linear,
-             abi::ImageInterpolation::cubic, abi::ImageInterpolation::smart}) {
+             svm_abi::ImageInterpolation::closest, svm_abi::ImageInterpolation::linear,
+             svm_abi::ImageInterpolation::cubic, svm_abi::ImageInterpolation::smart}) {
       for (auto i = 0u; i < table.images.size(); ++i) {
         bindings[i] = scene_detail::make_image_binding(
             1000u + static_cast<unsigned>(table.images[i].resource_id),

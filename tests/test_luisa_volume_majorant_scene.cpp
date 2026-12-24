@@ -768,20 +768,20 @@ void run_scene_build(
     scene->device =
         Device{device.impl_shared()};
 
-    namespace abi = psycles::compiler::svm;
+    namespace svm_abi = psycles::compiler::svm;
     constexpr unsigned spatial_surface_tag = 0u, homogeneous_surface_tag = 1u;
     constexpr unsigned spatial_light_path_surface_tag = 2u;
     constexpr unsigned homogeneous_parameter_block = 0u, spatial_light_path_parameter_block = 0u;
     const std::array units{
-        abi::ShaderTableCompileUnit{.shader_index = 37u, .shader = spatial_shader_program.program.get()},
-        abi::ShaderTableCompileUnit{.shader_index = 38u, .shader = homogeneous_shader_program.program.get()},
-        abi::ShaderTableCompileUnit{.shader_index = 39u, .shader = spatial_light_path_shader_program.program.get()}};
-    std::vector<abi::KernelObject> objects(92u);
-    objects[91].visibility = abi::PATH_RAY_VISIBILITY_ALL;
+        svm_abi::ShaderTableCompileUnit{.shader_index = 37u, .shader = spatial_shader_program.program.get()},
+        svm_abi::ShaderTableCompileUnit{.shader_index = 38u, .shader = homogeneous_shader_program.program.get()},
+        svm_abi::ShaderTableCompileUnit{.shader_index = 39u, .shader = spatial_light_path_shader_program.program.get()}};
+    std::vector<svm_abi::KernelObject> objects(92u);
+    objects[91].visibility = svm_abi::PATH_RAY_VISIBILITY_ALL;
     objects[91].volume_density = 1.0f;
     objects[91].tfm = {{0.5f, 0, 0, 2}, {0, 0.5f, 0, -3}, {0, 0, 0.5f, 5}};
     objects[91].itfm = {{2, 0, 0, -4}, {0, 2, 0, 6}, {0, 0, 2, -10}};
-    test_support::initialize_volume_fixture(scene, stream, abi::compile_shader_table(units),
+    test_support::initialize_volume_fixture(scene, stream, svm_abi::compile_shader_table(units),
                                             objects, std::vector<unsigned>(92u));
     test_support::volume_generated_fixture(scene, stream,
         {{{0.5f, 0, 0, 0.5f}, {0, 0.5f, 0, 0.5f}, {0, 0, 0.5f, 0.5f}}});
@@ -1491,7 +1491,7 @@ void run_scene_build(
     std::string_view backend,
     std::string_view device_name,
     const psycles_bench::BenchOptions &bench_opt) {
-    namespace abi = psycles::compiler::svm;
+    namespace svm_abi = psycles::compiler::svm;
     constexpr MaterialId spatial_material{61u};
     constexpr GeometryId geometry_id{71u};
     constexpr unsigned spatial_surface_tag = 0u;
@@ -1527,16 +1527,16 @@ void run_scene_build(
     auto scene = std::make_shared<SceneData>();
     scene->device = Device{device.impl_shared()};
     const std::array units{
-        abi::ShaderTableCompileUnit{
+        svm_abi::ShaderTableCompileUnit{
             .shader_index = 37u,
             .shader = spatial_program.program.get()}};
-    std::vector<abi::KernelObject> objects(92u);
-    objects[91].visibility = abi::PATH_RAY_VISIBILITY_ALL;
+    std::vector<svm_abi::KernelObject> objects(92u);
+    objects[91].visibility = svm_abi::PATH_RAY_VISIBILITY_ALL;
     objects[91].volume_density = 1.0f;
     objects[91].tfm = {{0.5f, 0, 0, 2}, {0, 0.5f, 0, -3}, {0, 0, 0.5f, 5}};
     objects[91].itfm = {{2, 0, 0, -4}, {0, 2, 0, 6}, {0, 0, 2, -10}};
     test_support::initialize_volume_fixture(
-        scene, stream, abi::compile_shader_table(units),
+        scene, stream, svm_abi::compile_shader_table(units),
         objects, std::vector<unsigned>(92u));
     test_support::volume_generated_fixture(
         scene, stream,

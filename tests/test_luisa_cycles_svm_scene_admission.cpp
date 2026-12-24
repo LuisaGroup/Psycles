@@ -16,7 +16,7 @@ using namespace psycles::scene;
 using namespace psycles::compiler;
 using namespace psycles::render;
 using namespace psycles::render::detail;
-namespace abi = psycles::compiler::svm;
+namespace svm_abi = psycles::compiler::svm;
 
 void require(bool condition, std::string_view message) {
   if (!condition) { throw std::runtime_error{std::string{message}}; }
@@ -101,7 +101,7 @@ int main(int argc, char **argv) {
     const auto &scene = *compiled->data();
     require(scene.shader_runtime && scene.shader_runtime->geometry && scene.shader_runtime->objects,
             "native scene image was not finalized");
-    require(scene.shader_runtime->compilation.table.node_types_used[abi::NODE_INFO_OB_INDEX],
+    require(scene.shader_runtime->compilation.table.node_types_used[svm_abi::NODE_INFO_OB_INDEX],
             "native Object Index opcode was omitted");
     const auto consumers = make_surface_callables(compiled->data());
     require(consumers.population != nullptr,

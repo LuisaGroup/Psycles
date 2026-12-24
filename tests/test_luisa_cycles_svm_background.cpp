@@ -25,7 +25,7 @@ using namespace luisa::compute;
 using namespace psycles::render::detail;
 using namespace psycles::test_support;
 namespace shaders = psycles::render::shaders;
-namespace abi = psycles::compiler::svm;
+namespace svm_abi = psycles::compiler::svm;
 constexpr unsigned count = background_inputs.size();
 
 template <typename T> auto upload(Device &device, Stream &stream, const T &values) {
@@ -61,14 +61,14 @@ bool run(const char *program, const char *backend) {
   dummy(g.curve_key_buffer); dummy(g.curve_buffer); dummy(g.point_buffer);
   r.compilation.table.words = background_words();
   r.compilation.table.peak_stack_usage = 4u;
-  for (auto tag : {abi::NODE_SHADER_JUMP, abi::NODE_GEOMETRY, abi::NODE_LIGHT_PATH,
-                   abi::NODE_EMISSION_WEIGHT, abi::NODE_CLOSURE_BACKGROUND, abi::NODE_END}) {
+  for (auto tag : {svm_abi::NODE_SHADER_JUMP, svm_abi::NODE_GEOMETRY, svm_abi::NODE_LIGHT_PATH,
+                   svm_abi::NODE_EMISSION_WEIGHT, svm_abi::NODE_CLOSURE_BACKGROUND, svm_abi::NODE_END}) {
     r.compilation.table.node_types_used[tag] = true;
   }
   r.word_buffer = upload(device, stream, r.compilation.table.words);
-  std::array<abi::KernelShader, 3u> records{};
+  std::array<svm_abi::KernelShader, 3u> records{};
   records[0].flags = background_shader_flags;
-  records[1].flags = records[2].flags = abi::SD_HAS_CONSTANT_EMISSION;
+  records[1].flags = records[2].flags = svm_abi::SD_HAS_CONSTANT_EMISSION;
   records[2].constant_emission = {0.25f, -0.5f, 2.0f};
   r.kernel_shader_buffer = upload(device, stream, records);
   scene->cycles_background_shader_id = background_shader;
@@ -147,7 +147,7 @@ bool run(const char *program, const char *backend) {
       const auto identity = make_float4x4(1.0f);
       const shaders::TransformState transforms{identity, identity, identity, identity};
       shaders::EvaluationResult result;
-      shaders::eval_nodes(kg, *scene->shader_runtime->word_buffer, abi::SHADER_TYPE_SURFACE,
+      shaders::eval_nodes(kg, *scene->shader_runtime->word_buffer, svm_abi::SHADER_TYPE_SURFACE,
           0u, background_feature_mask(evaluation),
           scene->shader_runtime->compilation.table.node_types_used,
           transforms, sd, state, result, 4u);
@@ -208,8 +208,8 @@ bool run(const char *program, const char *backend) {
   scene->background_map_width = 4u; scene->background_map_height = 2u;
   r.compilation.table.words = background_words(true);
   r.word_buffer = upload(device, stream, r.compilation.table.words);
-  r.compilation.table.node_types_used[abi::NODE_GEOMETRY] = false;
-  r.compilation.table.node_types_used[abi::NODE_TEX_COORD] = true;
+  r.compilation.table.node_types_used[svm_abi::NODE_GEOMETRY] = false;
+  r.compilation.table.node_types_used[svm_abi::NODE_TEX_COORD] = true;
   std::array<std::shared_ptr<const BackgroundSamplingDistribution>, 2u> distributions;
   std::array<psycles::render::lights::BackgroundDistribution, 2u> expected_distributions;
   for (auto variant = 0u; variant < 2u; ++variant) {
@@ -380,12 +380,12 @@ bool run(const char *program, const char *backend) {
     }
     return false;
   }
-  const std::array<abi::ShaderTableCompileUnit, 1u> units{
-      abi::ShaderTableCompileUnit{
+  const std::array<svm_abi::ShaderTableCompileUnit, 1u> units{
+      svm_abi::ShaderTableCompileUnit{
           .shader_index = 0u,
           .shader = program.program.get(),
           .context = {.background = true}}};
-  auto table = abi::compile_shader_table(units);
+  auto table = svm_abi::compile_shader_table(units);
   if (!table.table.valid) {
     std::cerr << "Failed to compile benchmark environment SVM table on "
               << backend << ": " << table.table.diagnostic << '\n';
@@ -421,7 +421,7 @@ bool run(const char *program, const char *backend) {
   dummy(g.curve_key_buffer);
   dummy(g.curve_buffer);
   dummy(g.point_buffer);
-  r.kernel_features = table.kernel_features | abi::kernel_feature_path_tracing;
+  r.kernel_features = table.kernel_features | svm_abi::kernel_feature_path_tracing;
   r.word_buffer = upload(device, stream, table.table.words);
   r.kernel_shader_buffer = upload(device, stream, table.kernel_shaders);
   r.compilation = std::move(table);

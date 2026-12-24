@@ -23,14 +23,14 @@ using namespace psycles::compiler;
 using namespace psycles::render;
 using namespace psycles::render::detail;
 using namespace luisa::compute;
-namespace abi = psycles::compiler::svm;
+namespace svm_abi = psycles::compiler::svm;
 namespace shaders = psycles::render::shaders;
 constexpr ImageId source_image{37u};
 constexpr std::array interpolations{"Closest", "Linear", "Cubic", "Smart"};
 constexpr std::array extensions{"REPEAT", "EXTEND", "CLIP", "MIRROR"};
 constexpr std::array oracle_interpolations{
-    abi::ImageInterpolation::closest, abi::ImageInterpolation::linear,
-    abi::ImageInterpolation::cubic, abi::ImageInterpolation::smart};
+    svm_abi::ImageInterpolation::closest, svm_abi::ImageInterpolation::linear,
+    svm_abi::ImageInterpolation::cubic, svm_abi::ImageInterpolation::smart};
 
 void require(bool condition, std::string_view message) {
   if (!condition) { throw std::runtime_error{std::string{message}}; }

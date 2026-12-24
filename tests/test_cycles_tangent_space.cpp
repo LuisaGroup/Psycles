@@ -135,7 +135,7 @@ void test_current_and_original_frames_are_distinct() {
 void test_uv_only_named_tangent_upload() {
     using namespace psycles::scene;
     using namespace psycles::render::detail;
-    namespace abi = psycles::compiler::svm;
+    namespace svm_abi = psycles::compiler::svm;
 
     constexpr GeometryId geometry_id{4u};
     constexpr MaterialId material_id{5u};
@@ -151,7 +151,7 @@ void test_uv_only_named_tangent_upload() {
     uv.domain = MeshAttributeDomain::corner;
     uv.values = {{3.f, 1.f}, {2.f, 1.f}, {3.f, 2.f}};
 
-    abi::CompiledShaderTable shaders;
+    svm_abi::CompiledShaderTable shaders;
     shaders.named_attributes = {
         {"active", 100u}, {"normalUV.undisplaced_tangent", 101u},
         {"normalUV.undisplaced_tangent_sign", 102u}, {"normalUV.tangent_sign", 103u}};
@@ -161,7 +161,7 @@ void test_uv_only_named_tangent_upload() {
             shaders.shader_attribute_ids_used = {{100u, 101u, 102u, 103u}};
         }
         shaders.shader_node_types_used.resize(1u);
-        shaders.shader_node_types_used[0u][abi::NODE_NORMAL_MAP] = true;
+        shaders.shader_node_types_used[0u][svm_abi::NODE_NORMAL_MAP] = true;
         shaders.shader_attribute_ids_in_request_order = shaders.shader_attribute_ids_used;
         const auto plan = build_scene_attribute_residency_plan(
             scene, shaders, {{material_id, 0u}});
