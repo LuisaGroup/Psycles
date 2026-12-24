@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../transport/bidir/traversal.h"
+#include "../transport/bidir/walk.h"
 #include "manifold.h"
 
 namespace psycles::render::detail::bidir {
@@ -1569,15 +1570,18 @@ inline Float veach_mutate_bidir_full(
     const UInt t_add = new_len - s_add;
     Bool ok = true;
 
-    // 1. Generate light subpath if s_add >= 2.
+    const SubpathRecorder walk{
+        scene, surf_ctx, light_meta, params, cam, PathCoroutineCutPolicy::none, false};
+    // A mutation samples the light prefix first. A failed proposal must
+    // leave the camera draws untouched.
     $if(s_add >= 2u) {
-      const UInt nl = bidir_generate_light_subpath(
-          scene, surf_ctx, light_meta, params, s_add, bidir_light, bidir_base, rng, true);
+      BufferedVertices vertices{bidir_light, bidir_base};
+      const UInt nl = walk.light(vertices, s_add, rng);
       $if(nl < s_add) { ok = false; }
       $else {
         UInt k = 0u;
         $while(k < s_add) {
-          prop_verts.write(prop_base + k, veach_from_bidir(bidir_light.read(bidir_base + k)));
+          prop_verts.write(prop_base + k, veach_from_bidir(vertices[k]));
           k += 1u;
         };
       };
@@ -1594,15 +1598,15 @@ inline Float veach_mutate_bidir_full(
           clamp(fx - cast<float>(cam_px), 0.0f, 0.99999994f),
           clamp(fy - cast<float>(cam_py), 0.0f, 0.99999994f));
       cam_pixel = make_float2(fx, fy);
-      const UInt nc = bidir_generate_camera_subpath(
-          scene, surf_ctx, light_meta, params, cam, cam_px, cam_py, sub_u,
-          t_add, bidir_cam, bidir_base, rng, true);
+      const auto ray = bidir_camera_generate_ray(cam, cam_px, cam_py, sub_u);
+      BufferedVertices vertices{bidir_cam, bidir_base};
+      const UInt nc = walk.camera(vertices, ray, t_add, rng);
       $if(nc < t_add) { ok = false; }
       $else {
         UInt k = 0u;
         $while(k < t_add) {
           prop_verts.write(prop_base + new_len - 1u - k,
-                           veach_from_bidir(bidir_cam.read(bidir_base + k)));
+                           veach_from_bidir(vertices[k]));
           k += 1u;
         };
       };

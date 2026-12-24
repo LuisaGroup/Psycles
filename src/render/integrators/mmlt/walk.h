@@ -1,7 +1,7 @@
 #pragma once
 
 #include "state.h"
-#include "../transport/bidir/core_dsl.h"
+#include "../transport/bidir/pdf.h"
 
 namespace psycles::render::detail::mmlt {
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include "core_dsl.h"
+#include "pdf.h"
 #include "vertices.h"
 #include "../../../schedule/coro/subpath_walk.h"
 
@@ -17,6 +17,9 @@ struct SubpathRecorder {
   const Var<RenderKernelParameters> &params;
   const Var<BidirCameraParams> &cam;
   PathCoroutineCutPolicy cuts;
+  // A fixed-length MLT proposal includes its length probability explicitly.
+  // Do not consume roulette draws for that proposal.
+  bool roulette{true};
 
   template<typename Vertices>
   [[nodiscard]] UInt camera(Vertices &cam_verts, const Var<BidirCameraRay> &cam_ray,
@@ -192,11 +195,13 @@ struct SubpathRecorder {
         cam_cnt = cur_idx + 1u;
 
         $if(!keep_going) { $break; };
-        $if(cur_idx >= 3u) {
-          const Float q = min(0.95f, max(0.05f, max_component(next_beta) / max(max_component(beta), 1.0e-6f)));
-          $if(rng.next_float() > q) { $break; };
-          next_beta /= q;
-        };
+        if (roulette) {
+          $if(cur_idx >= 3u) {
+            const Float q = min(0.95f, max(0.05f, max_component(next_beta) / max(max_component(beta), 1.0e-6f)));
+            $if(rng.next_float() > q) { $break; };
+            next_beta /= q;
+          };
+        }
         ray_o = next_o;
         ray_d = next_d;
         beta = next_beta;
@@ -343,11 +348,13 @@ struct SubpathRecorder {
             light_cnt = cur_idx + 1u;
 
             $if(!keep_going) { $break; };
-            $if(cur_idx >= 3u) {
-              const Float q = min(0.95f, max(0.05f, max_component(next_beta) / max(max_component(beta), 1.0e-6f)));
-              $if(rng.next_float() > q) { $break; };
-              next_beta /= q;
-            };
+            if (roulette) {
+              $if(cur_idx >= 3u) {
+                const Float q = min(0.95f, max(0.05f, max_component(next_beta) / max(max_component(beta), 1.0e-6f)));
+                $if(rng.next_float() > q) { $break; };
+                next_beta /= q;
+              };
+            }
             ray_o = next_o;
             ray_d = next_d;
             beta = next_beta;

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core_dsl.h"
+#include "pdf.h"
 #include "wavefront.h"
 
 namespace psycles::render::detail::bidir {
