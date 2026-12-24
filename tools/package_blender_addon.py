@@ -37,7 +37,7 @@ def _is_runtime_payload(path: pathlib.Path) -> bool:
     lower_name = path.name.lower()
     if path.suffix.lower() in _EXCLUDE_FILE_SUFFIXES:
         return False
-    if any(lower_name.startswith(prefix) for prefix in _BLENDER_PROVIDED_PREFIXES):
+    if sys.platform != "win32" and lower_name.startswith(_BLENDER_PROVIDED_PREFIXES):
         return False
     if sys.platform == "win32":
         return path.suffix.lower() in {".dll", ".bc", ".hipfb"}
@@ -59,8 +59,76 @@ def _copy_addon_tree(src: pathlib.Path, dst: pathlib.Path) -> None:
     shutil.copytree(src, dst, ignore=_ignore, dirs_exist_ok=True)
 
 
-def _copy_runtime_binaries(build_dir: pathlib.Path, dst_bin: pathlib.Path) -> int:
+def _stage_windows_component(
+    build_dir: pathlib.Path, dst_bin: pathlib.Path, config: str | None
+) -> bool:
+    cache = build_dir / "CMakeCache.txt"
+    if not cache.is_file():
+        return False
+    settings = {}
+    for line in cache.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith(("CMAKE_COMMAND:", "CMAKE_BUILD_TYPE:", "CMAKE_CONFIGURATION_TYPES:")):
+            name, _, value = line.partition("=")
+            settings[name.split(":")[0]] = value
+    # Single-config generators can legitimately have an empty build type.
+    if config is None:
+        config = "Release" if settings.get("CMAKE_CONFIGURATION_TYPES") else settings.get("CMAKE_BUILD_TYPE", "")
+    script = build_dir / f"PsyclesBlenderRuntime-{config}.cmake"
+    if not script.exists():
+        if (build_dir / f"PsyclesRuntime-{config}.cmake").exists():
+            raise FileNotFoundError("Blender bridge not configured. Enable PSYCLES_BUILD_BLENDER_PLUGIN.")
+        if any(p.name.startswith("PsyclesBlenderRuntime-") for p in build_dir.iterdir()):
+            raise FileNotFoundError(f"Blender runtime unavailable for configuration {config!r}")
+        return False
+    command = settings.get("CMAKE_COMMAND") or "cmake"
+    args = [command, "--install", str(build_dir), "--prefix", str(dst_bin.parent),
+            "--component", "PsyclesBlenderRuntime"]
+    if config:
+        args += ["--config", config]
+    subprocess.run(args, check=True)
+    return True
+
+
+def _check_windows_archive(archive: pathlib.Path, scratch: pathlib.Path) -> None:
+    """Load the actual zip payload without the developer SDK or a running Blender."""
+    with zipfile.ZipFile(archive) as zf:
+        for item in zf.infolist():
+            if item.filename.startswith("bin/") and not item.is_dir():
+                zf.extract(item, scratch)
+    folder = scratch / "bin"
+    if not (folder / "psycles_blender.dll").is_file():
+        raise FileNotFoundError("Packaged archive is missing bin/psycles_blender.dll")
+    env = os.environ.copy()
+    system = pathlib.Path(env["SystemRoot"])
+    env["PATH"] = os.pathsep.join([str(system / "System32"), str(system)])
+    check = """
+import ctypes
+import os
+import pathlib
+ctypes.windll.kernel32.SetErrorMode(0x8003)
+root = pathlib.Path.cwd()
+with os.add_dll_directory(str(root)):
+    plugin = ctypes.CDLL(str(root / 'psycles_blender.dll'))
+    plugin.psycles_capi_version.restype = ctypes.c_uint32
+    if not plugin.psycles_capi_version():
+        raise RuntimeError('Invalid Psycles Blender C API version')
+    for dll in sorted(root.iterdir()):
+        if dll.name.lower().startswith('luisa-backend-') and dll.suffix.lower() == '.dll':
+            ctypes.CDLL(str(dll))
+"""
+    subprocess.run([sys.executable, "-I", "-B", "-c", check], cwd=folder, env=env, check=True)
+
+
+def _copy_runtime_binaries(
+    build_dir: pathlib.Path, dst_bin: pathlib.Path, config: str | None = None
+) -> int:
     dst_bin.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32" and _stage_windows_component(build_dir, dst_bin, config):
+        if not (dst_bin / "psycles_blender.dll").is_file():
+            raise FileNotFoundError("CMake did not install psycles_blender.dll")
+        return sum(p.is_file() for p in dst_bin.iterdir())
+    # Backward-compatible staging for pre-component builds. Windows DLLs
+    # cannot be assumed to match another application's SDK version.
     search_dirs = [build_dir / "bin", build_dir]
     copied: set[str] = set()
     for directory in search_dirs:
@@ -115,6 +183,7 @@ def parse_args() -> argparse.Namespace:
         required=True,
         help="CMake build directory containing bin/psycles_blender and Luisa backends",
     )
+    parser.add_argument("--config", help="CMake configuration, e.g. Release or Debug")
     parser.add_argument(
         "--output",
         type=pathlib.Path,
@@ -153,10 +222,12 @@ def main() -> int:
     )
     output_zip.parent.mkdir(parents=True, exist_ok=True)
 
-    with tempfile.TemporaryDirectory(prefix="psycles_ext_stage_") as tmp_dir:
+    with tempfile.TemporaryDirectory(prefix="psycles_ext_stage_", dir=output_zip.parent) as tmp_dir:
+        # Keep a prior verified archive intact if staging or loading fails.
+        pending = pathlib.Path(tmp_dir) / output_zip.name
         staging = pathlib.Path(tmp_dir) / "psycles"
         _copy_addon_tree(_ADDON_SOURCE, staging)
-        binary_count = _copy_runtime_binaries(build_dir, staging / "bin")
+        binary_count = _copy_runtime_binaries(build_dir, staging / "bin", args.config)
         _inject_manifest_platform(staging / "blender_manifest.toml", args.platform)
         print(f"Staged extension at {staging} ({binary_count} runtime binaries)")
 
@@ -175,26 +246,22 @@ def main() -> int:
                     "--source-dir",
                     str(staging),
                     "--output-filepath",
-                    str(output_zip),
+                    str(pending),
                 ],
                 check=True,
             )
-            if args.install:
-                subprocess.run(
-                    [
-                        blender,
-                        "--command",
-                        "extension",
-                        "install-file",
-                        "-r",
-                        "user_default",
-                        "-e",
-                        str(output_zip),
-                    ],
-                    check=True,
-                )
         else:
-            _build_zip_fallback(staging, output_zip)
+            _build_zip_fallback(staging, pending)
+
+        if sys.platform == "win32":
+            _check_windows_archive(pending, pathlib.Path(tmp_dir) / "verify")
+        pending.replace(output_zip)
+        if args.install:
+            subprocess.run(
+                [str(args.blender.resolve()), "--command", "extension", "install-file",
+                 "-r", "user_default", "-e", str(output_zip)],
+                check=True,
+            )
 
     size_mb = output_zip.stat().st_size / (1024.0 * 1024.0)
     print(f"Built extension archive: {output_zip} ({size_mb:.2f} MiB)")

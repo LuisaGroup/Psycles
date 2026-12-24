@@ -900,3 +900,7 @@ if(WIN32 AND _psycles_image_libraries)
     include(cmake/PsyclesWindowsRuntime.cmake)
     psycles_windows_image_runtime(${_psycles_image_libraries})
 endif()
+
+if(WIN32 AND PROJECT_IS_TOP_LEVEL AND NOT CMAKE_CROSSCOMPILING)
+    include(cmake/PsyclesWindowsPackage.cmake)
+endif()
