@@ -111,6 +111,7 @@ if(TARGET psycles_dsl_config)
         include/psycles/platform/fast_div.h
         include/psycles/render/dsl/types.h
         include/psycles/platform/fast_math.h
+        include/psycles/platform/recording.h
         include/psycles/platform/frame.h
         include/psycles/platform/lookup3.h
         include/psycles/platform/native_vector_math.h

@@ -1,3 +1,4 @@
+#include <psycles/platform/recording.h>
 #include "displacement.h"
 #include "../schedule/svm_compilation_policy.h"
 
@@ -491,10 +492,7 @@ MeshDisplacementSceneComponent::build(
 
             auto shader_iter = shader_cache.find(active_shader_mask);
             if (shader_iter == shader_cache.end()) {
-                const platform::fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
-                    scene->tuning.native_sfu_fast_math};
-                const platform::ScopedDeviceFeaturesGuard device_features_guard{
-                    scene->device_features};
+                const platform::RecordingScope recording{scene->device_features, scene->tuning.native_sfu_fast_math};
                 Kernel1D evaluate =
                 [scene,
                  &active_shader_mask,

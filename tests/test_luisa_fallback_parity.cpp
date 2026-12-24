@@ -15,13 +15,14 @@
 //      device_features.shader_sin_2pi through the compiled world shader.
 //      `psycles_luisa` is a static library linked into both this executable
 //      and psycles_engine.dll, so each module has its own
-//      `g_active_device_features` TLS slot; a recording-time guard installed
+//      `current_recording` TLS slot; a recording-time guard installed
 //      here only affects locally recorded DSL. The ground-truth distribution
 //      is therefore baked by a local Kernel2D Gabor probe under explicit
 //      feature guards and compared against the production distribution.
 //
 // Run with: test_luisa_fallback_parity cuda | dx | vk
 
+#include <psycles/platform/recording.h>
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/svm/types.h>
 #include <psycles/compiler/graph/shader_program.h>
@@ -102,8 +103,7 @@ run_cyclic_trig(Device &device, Stream &stream,
                 const std::vector<float> &inputs,
                 const psycles::platform::DeviceFeatureSet &features,
                 std::string_view label) {
-  psycles::platform::fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{true};
-  psycles::platform::ScopedDeviceFeaturesGuard features_guard{features};
+  psycles::platform::RecordingScope recording{features, true};
   Kernel1D kernel = [](BufferFloat in, BufferFloat out) noexcept {
     const auto i = dispatch_x();
     const auto x = in.read(i);
@@ -127,6 +127,53 @@ run_cyclic_trig(Device &device, Stream &stream,
          << output_buffer.copy_to(luisa::span{output})
          << synchronize();
   return output;
+}
+
+void test_recording_lifetime(Device &device, Stream &stream,
+                             const psycles::platform::DeviceFeatureSet &features) {
+  using psycles::platform::RecordingScope;
+  const auto make_probe = [] {
+    return psycles::platform::record_once([] {
+      return Callable{[](Float x) noexcept {
+        const float mode = RecordingScope::native_sfu() ? 1.0f : 0.0f;
+        return make_float2(psycles::platform::fast_math::sine(x), mode);
+      }};
+    });
+  };
+  Kernel1D kernel = [&](BufferFloat out) noexcept {
+    const Float x = cast<float>(dispatch_x()) + 0.625f;
+    const RecordingScope outer{features, false};
+    const auto portable = make_probe();
+    const auto a = portable(x);
+    out.write(0u, a.x);
+    out.write(1u, a.y);
+    {
+      const RecordingScope inner{features, true};
+      const auto native = make_probe();
+      expect(native.function_builder() != portable.function_builder(),
+             "nested recording must not reuse the outer AST");
+      const auto b = native(x);
+      out.write(2u, b.x);
+      out.write(3u, b.y);
+    }
+    const auto restored = make_probe();
+    expect(portable.function_builder() == restored.function_builder(),
+           "restoring the outer recording must reuse its AST");
+    const auto c = restored(x);
+    out.write(4u, c.x);
+    out.write(5u, c.y);
+  };
+  // All lookup tables have been destroyed before compilation starts.
+  auto shader = device.compile(kernel, ShaderOption{.enable_cache = false});
+  expect(static_cast<bool>(shader), "compile after closing recording scopes");
+  std::array<float, 6u> result{};
+  auto buffer = device.create_buffer<float>(result.size());
+  stream << shader(buffer).dispatch(1u) << buffer.copy_to(result.data()) << synchronize();
+  expect(result[1] == 0.0f && result[3] == 1.0f && result[5] == 0.0f,
+         "recorded math modes must alternate portable, native, portable");
+  expect(result[0] == result[4] && std::abs(result[0] - std::sin(0.625f)) < 1.0e-6f &&
+             std::abs(result[2] - std::sin(0.625f)) < 1.0e-6f,
+         "both specializations survive release of the lookup tables");
 }
 
 void test_cyclic_trig(Device &device, Stream &stream,
@@ -444,7 +491,7 @@ void test_prefetch_l2(Device &device, Stream &stream,
   }
 
   auto run = [&](const psycles::platform::DeviceFeatureSet &features, const char *variant) {
-    psycles::platform::ScopedDeviceFeaturesGuard features_guard{features};
+    psycles::platform::RecordingScope recording{features, true};
     Kernel1D kernel = [](BufferUInt input, BufferUInt order,
                          BufferUInt output) noexcept {
       set_block_size(64u);
@@ -828,12 +875,11 @@ struct DistributionReadback {
 // Ground-truth background distribution for the Gabor importance probe,
 // recorded locally in this executable. `psycles_luisa` is a static library
 // linked into both the test binary and psycles_engine.dll, so each module owns
-// a separate `g_active_device_features` TLS slot; `ScopedDeviceFeaturesGuard`
+// a separate `current_recording` TLS slot; `RecordingScope`
 // here only affects the DSL recorded inside this function.
 [[nodiscard]] DistributionReadback run_gabor_reference_distribution(
     Device &device, Stream &stream, const psycles::platform::DeviceFeatureSet &features) {
-  psycles::platform::fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{true};
-  psycles::platform::ScopedDeviceFeaturesGuard features_guard{features};
+  psycles::platform::RecordingScope recording{features, true};
   constexpr auto pixel_count =
       static_cast<std::size_t>(kBackgroundImportanceMapWidth) *
       kBackgroundImportanceMapHeight;
@@ -1045,6 +1091,7 @@ int main(int argc, char **argv) {
     std::cout << "fallback_parity[" << backend << "] on: "
               << psycles::platform::format_device_features(on_features) << std::endl;
 
+    test_recording_lifetime(device, stream, off_features);
     test_cyclic_trig(device, stream, off_features, on_features, backend);
     test_warp_aggregation(device, stream, backend);
     test_prefetch_l2(device, stream, off_features, on_features, backend);

@@ -170,18 +170,6 @@ query_device_features(luisa::compute::Device &device,
 // is returned.
 [[nodiscard]] const DeviceFeatureSet &active_device_features() noexcept;
 
-class ScopedDeviceFeaturesGuard final {
-private:
-  const DeviceFeatureSet *_previous{nullptr};
-
-public:
-  explicit ScopedDeviceFeaturesGuard(const DeviceFeatureSet &features) noexcept;
-  ~ScopedDeviceFeaturesGuard() noexcept;
-  ScopedDeviceFeaturesGuard(const ScopedDeviceFeaturesGuard &) = delete;
-  ScopedDeviceFeaturesGuard &
-  operator=(const ScopedDeviceFeaturesGuard &) = delete;
-};
-
 // Double protection in front of Luisa's compile-time `unsupported(...)` stubs:
 // recording a CUDA-only operation while its feature flag is false fails
 // loudly instead of silently emitting a command another backend would reject.

@@ -9,11 +9,13 @@
 //     sm_80/89, sm_90, sm_107, sm_120/121 per-attribute probes, old drivers
 //     13.0 and 11.8, and extension-capability conjunctions.
 //  2. `format_device_features` and conservative `RenderTuningConfig` defaults.
-//  3. `ScopedDeviceFeaturesGuard` nested save/restore.
+//  3. `RecordingScope` nested save/restore.
 //  4. Live `query_device_features(device)` on the backend passed as argv[1].
 //
 // Run with: test_luisa_device_features cuda | dx | vk
 
+#include <psycles/platform/recording.h>
+#include <memory>
 #include <psycles/platform/device_features.h>
 #include <psycles/render/schedule/engine_config.h>
 
@@ -785,7 +787,18 @@ void test_default_tuning_overrides() {
 }
 
 void test_scoped_guard() {
+  using psycles::platform::RecordingScope;
+  using psycles::platform::record_once;
+  using psycles::platform::record_variant;
   const auto &initial = psycles::platform::active_device_features();
+  auto build = [] { return record_once([] {
+    return std::make_shared<bool>(RecordingScope::native_sfu());
+  }); };
+  auto specialized = [](int n) { return record_variant(n, [n] {
+    return std::make_shared<int>(n);
+  }); };
+  std::weak_ptr<bool> released;
+  expect(build() != build(), "unscoped calls must not retain shared recordings");
   expect(!initial.shader_sin_2pi && !initial.prefetch_l2 &&
              !initial.elect_sync && initial.compute_capability == 0u,
          "active_device_features must start conservative");
@@ -797,14 +810,20 @@ void test_scoped_guard() {
   inner.compute_capability = 100u;
   inner.prefetch_l2 = true;
   {
-    psycles::platform::ScopedDeviceFeaturesGuard outer_guard{outer};
+    psycles::platform::RecordingScope outer_guard{outer, false};
+    auto saved = build();
+    released = saved;
+    expect(!*saved && saved == build(), "one portable specialization per scope");
+    expect(specialized(3) == specialized(3) && specialized(3) != specialized(4),
+           "cache only identical host specialization keys");
     expect(&psycles::platform::active_device_features() == &outer,
            "outer guard must install the active feature set");
     expect(psycles::platform::active_device_features().shader_sin_2pi &&
                !psycles::platform::active_device_features().prefetch_l2,
            "outer guard contents");
     {
-      psycles::platform::ScopedDeviceFeaturesGuard inner_guard{inner};
+      psycles::platform::RecordingScope inner_guard{inner, true};
+      expect(*build() && build() != saved, "inner native specialization must be independent");
       expect(&psycles::platform::active_device_features() == &inner,
              "inner guard must install the nested feature set");
       expect(psycles::platform::active_device_features().compute_capability == 100u &&
@@ -812,9 +831,11 @@ void test_scoped_guard() {
                  !psycles::platform::active_device_features().shader_sin_2pi,
              "inner guard contents");
     }
+    expect(!*build() && saved == build(), "restore the outer math mode and its recordings");
     expect(&psycles::platform::active_device_features() == &outer,
            "inner guard must restore the outer feature set");
   }
+  expect(released.expired() && *build(), "scope exit must release its cache and restore defaults");
   expect(&psycles::platform::active_device_features() == &initial,
          "outer guard must restore the initial feature set");
 

@@ -1,3 +1,4 @@
+#include <psycles/platform/recording.h>
 #include "../sensors/film/light_pass.h"
 #include "executor.h"
 
@@ -867,10 +868,7 @@ PathKernelExecutor
 build_path_kernel_executor(luisa::compute::Device &device,
     const PathKernelConfig &path,
     const PathKernelExecutorConfig &config) {
-    const platform::fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
-        config.tuning.native_sfu_fast_math};
-    const platform::ScopedDeviceFeaturesGuard device_features_guard{
-        path.device_features};
+    const platform::RecordingScope recording{path.device_features, config.tuning.native_sfu_fast_math};
     const auto caps =
         path.integrator ? path.integrator->capabilities() : IntegratorCapabilities{};
     const bool vt_supported_scheduler =

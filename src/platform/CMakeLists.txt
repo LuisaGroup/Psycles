@@ -4,5 +4,5 @@ psycles_device_component(platform
     device_features.cpp
     dstorage_support.cpp
     expression.cpp
-    fast_math.cpp
+    recording.cpp
     transform.cpp)

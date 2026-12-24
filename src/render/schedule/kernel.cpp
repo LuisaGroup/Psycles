@@ -1,3 +1,4 @@
+#include <psycles/platform/recording.h>
 #include <psycles/platform/device_execution.h>
 #include "../integrators/transport/sppm/pass.h"
 #include <psycles/platform/cost_model.h>
@@ -580,12 +581,9 @@ void LuisaRenderSession::initialize_executor(
     const bool tl_active =
         _scene && _scene->device &&
         platform::execution_policy(_scene->device).properties.timeline_active;
-    const platform::fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
-        _options.tuning.native_sfu_fast_math};
     const auto session_device_features =
         _scene ? _scene->device_features : platform::DeviceFeatureSet{};
-    const platform::ScopedDeviceFeaturesGuard device_features_guard{
-        session_device_features};
+    const platform::RecordingScope recording{session_device_features, _options.tuning.native_sfu_fast_math};
     auto light_transport = make_light_transport_callables(
         signature.direct_light_sampling);
     auto light_distribution_sample_callable =

@@ -1,3 +1,4 @@
+#include <psycles/platform/recording.h>
 #include "volume_majorant.h"
 #include "../volumes/volume_density_bounds.h"
 
@@ -967,10 +968,7 @@ VolumeMajorantSceneComponent::build(
     const auto extrema_count =
         VolumeMajorantHierarchyBuilder::
             required_extrema_count();
-    const platform::fast_math::ScopedNativeSfuFastMathGuard fast_math_guard{
-        scene->tuning.native_sfu_fast_math};
-    const platform::ScopedDeviceFeaturesGuard device_features_guard{
-        scene->device_features};
+    const platform::RecordingScope recording{scene->device_features, scene->tuning.native_sfu_fast_math};
     luisa::compute::Kernel3D evaluate = [scene](
             luisa::compute::BufferVar<luisa::float2> output,
             Var<RenderKernelParameters> parameters, UInt object, UInt shader,

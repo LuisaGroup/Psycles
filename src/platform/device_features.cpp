@@ -36,13 +36,6 @@ alignment_u32(std::size_t value) noexcept {
   return static_cast<std::uint32_t>(value);
 }
 
-const DeviceFeatureSet &default_device_features() noexcept {
-  static const DeviceFeatureSet k_conservative{};
-  return k_conservative;
-}
-
-thread_local const DeviceFeatureSet *g_active_device_features = nullptr;
-
 } // namespace
 
 DeviceFeatureSet
@@ -293,22 +286,6 @@ query_device_features(luisa::compute::Device &device,
     inputs.dstorage_caps = device.query_dstorage_capabilities();
   }
   return resolve_device_features(inputs, overrides);
-}
-
-const DeviceFeatureSet &active_device_features() noexcept {
-  return g_active_device_features != nullptr
-             ? *g_active_device_features
-             : default_device_features();
-}
-
-ScopedDeviceFeaturesGuard::ScopedDeviceFeaturesGuard(
-    const DeviceFeatureSet &features) noexcept
-    : _previous{g_active_device_features} {
-  g_active_device_features = &features;
-}
-
-ScopedDeviceFeaturesGuard::~ScopedDeviceFeaturesGuard() noexcept {
-  g_active_device_features = _previous;
 }
 
 void assert_cuda_only_feature_allowed(
