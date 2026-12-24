@@ -1,5 +1,4 @@
-#include "../passes/nrc/nrc_network.h"
-#include "../passes/nrc/nrc_network_coop.h"
+#include "../passes/nrc/nrc_pass.h"
 
 #include "../transport/bidir_light.h"
 #include "../transport/bidir_surface.h"
@@ -103,15 +102,8 @@ public:
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(*config.scene)} {
-    _hash_log2 = std::clamp(_int_cfg.nrc_hash_table_log2, 10u, 18u);
-    _hash_table_size = 1u << _hash_log2;
-    _hash_entry_count = kHashLevels * _hash_table_size;
-    _hash_param_count = _hash_entry_count * kHashFeatures;
-    _grid_params = make_grid_params(_light_meta, _hash_log2);
-    // Use hardware FP16 Tensor Core MLP via VK_NV_cooperative_vector when supported
-    // (bit 0x200u in nrc_mode explicitly forces portable FP32 fallback for A/B profiling).
-    _use_coop_vec = ((_int_cfg.nrc_mode & 0x200u) == 0u) &&
-                    nrc_device_supports_coop_vec_f16(_scene->device);
+    _pass.initialize(_scene->device, _light_meta, _int_cfg.nrc_hash_table_log2,
+                     _int_cfg.nrc_mode, _enable_cache);
     compile_kernels();
   }
 
@@ -148,12 +140,10 @@ public:
     const bool self_training = _int_cfg.nrc_self_training;
     const bool persist_weights = _int_cfg.nrc_persist_weights;
 
-    ensure_buffers(stream, pixel_count, num_train_rays, batch_size);
+    ensure_dummy_buffers(stream);
 
-    // Initialize or reset network weights on cold start (or when weight persistence is disabled).
-    if (!_weights_initialized || (is_first_batch && !persist_weights)) {
-      reset_weights(stream, dispatch.parameters.seed);
-    }
+    _pass.prepare(_scene->device, stream, pixel_count, num_train_rays, batch_size,
+                  is_first_batch && !persist_weights, dispatch.parameters.seed);
 
     if (is_first_batch) {
       ++_frame_counter;
@@ -171,10 +161,6 @@ public:
             : 0u;
     auto normal_view = (write_aux != 0u) ? dispatch.normal : _dummy_aux.view();
     auto albedo_view = (write_aux != 0u) ? dispatch.albedo : _dummy_aux.view();
-
-    const auto round_block = [](std::uint32_t n) noexcept -> std::uint32_t {
-      return ((std::max(n, 1u) + kNrcBlockSize - 1u) / kNrcBlockSize) * kNrcBlockSize;
-    };
 
     const float tri_area_pdf = _scene->triangle_area_pdf;
     const float light_sel_pdf = _scene->light_selection_pdf;
@@ -206,13 +192,13 @@ public:
       // Phase 1: Trace training suffix paths & train HashGrid + MLP online
       // -------------------------------------------------------------------
       if (nrc_mode != 2u) {
-        // On cold start (_train_step == 0), split warmup across fresh training
+        // On cold start, split warmup across fresh training
         // ray traces so the network never overfits to a single noisy MC batch
         // and self-training bootstraps multi-bounce GI before pass 0 renders.
         const std::uint32_t total_steps =
-            (_train_step == 0u) ? std::max(warmup_steps, steps_per_pass) : steps_per_pass;
+            !_pass.ready() ? std::max(warmup_steps, steps_per_pass) : steps_per_pass;
         const std::uint32_t trace_rounds =
-            (_train_step == 0u && total_steps >= 4u)
+            (!_pass.ready() && total_steps >= 4u)
                 ? std::min<std::uint32_t>(4u, total_steps / 2u)
                 : 1u;
 
@@ -222,7 +208,8 @@ public:
 
           const double t0 = enable_profile ? stamp() : 0.0;
           stream << (*_trace_train_k)(
-                        _train_chains, _chain_metas, _tail_queries, _sample_counter,
+                        _pass.records.train_chains, _pass.records.chain_metas,
+                        _pass.records.tail_queries, _pass.records.sample_counter,
                         filter_view, has_filter ? 1u : 0u,
                         dispatch.parameters, cam_params,
                         num_train_rays, max_bounces, train_suffix_bounces,
@@ -231,22 +218,7 @@ public:
           const double t1 = enable_profile ? stamp() : 0.0;
           if (enable_profile) prof_trace_train_ms += t1 - t0;
 
-          const std::uint32_t enable_st = (self_training && _train_step > 0u) ? 1u : 0u;
-          if (_use_coop_vec) {
-            stream << (*_coop_kernels.finalize_train_k)(
-                          _train_chains, _chain_metas, _tail_queries,
-                          _train_samples, _sample_counter,
-                          _hash_weights_ema, _mlp_ema_f16,
-                          _grid_params, num_train_rays, kMaxTrainSamples, enable_st)
-                          .dispatch(round_block(num_train_rays));
-          } else {
-            stream << (*_net_kernels.finalize_train_k)(
-                          _train_chains, _chain_metas, _tail_queries,
-                          _train_samples, _sample_counter,
-                          _hash_weights_ema, _mlp_weights_ema,
-                          _grid_params, num_train_rays, kMaxTrainSamples, enable_st)
-                          .dispatch(round_block(num_train_rays));
-          }
+          _pass.finalize_targets(stream, num_train_rays, self_training);
           const double t2 = enable_profile ? stamp() : 0.0;
           if (enable_profile) prof_finalize_ms += t2 - t1;
 
@@ -256,62 +228,10 @@ public:
                   : (total_steps / trace_rounds);
 
           for (std::uint32_t step_i = 0u; step_i < steps_this_round; ++step_i) {
-            ++_train_step;
             ++prof_train_steps_total;
-            const std::uint32_t batch_seed =
-                host_pcg_hash32(round_seed ^ static_cast<std::uint32_t>(_train_step * 0x27d4eb2du));
-
-            const double ts0 = enable_profile ? stamp() : 0.0;
-            if (_use_coop_vec) {
-              stream << (*_coop_kernels.train_fwd_bwd_k)(
-                            _train_samples, _sample_counter,
-                            _hash_weights, _mlp_train_f16, _mlp_train_t_f16,
-                            _mlp_grad_bb, _hash_grad,
-                            _grid_params, batch_size, batch_seed)
-                            .dispatch(round_block(batch_size));
-            } else {
-              stream << (*_net_kernels.train_fwd_bwd_k)(
-                            _train_samples, _sample_counter,
-                            _hash_weights, _mlp_weights, _hash_grad,
-                            _act_x, _act_h0, _act_h1, _act_h2,
-                            _del_0, _del_1, _del_2, _del_3,
-                            _grid_params, batch_size, batch_seed)
-                            .dispatch(round_block(batch_size));
-            }
-            const double ts1 = enable_profile ? stamp() : 0.0;
-            if (enable_profile) prof_train_fwdbwd_ms += ts1 - ts0;
-
-            const auto mlp_adam =
-                make_adam_params(_train_step, lr, ema_decay, 1.0e-8f, 1.0e-6f);
-            if (_use_coop_vec) {
-              stream << (*_coop_kernels.train_mlp_adam_k)(
-                            _mlp_weights, _mlp_weights_ema, _mlp_m, _mlp_v,
-                            _mlp_grad_bb, _mlp_train_f16, _mlp_train_t_f16, _mlp_ema_f16,
-                            _sample_counter, mlp_adam, batch_size)
-                            .dispatch(round_block(kMlpParamCount));
-            } else {
-              stream << (*_net_kernels.train_mlp_grad_splitk_k)(
-                            _mlp_grad_partial,
-                            _act_x, _act_h0, _act_h1, _act_h2,
-                            _del_0, _del_1, _del_2, _del_3,
-                            _sample_counter, batch_size)
-                            .dispatch(kMlpGradSplitK * kMlpParamStride);
-              stream << (*_net_kernels.train_mlp_adam_reduce_k)(
-                            _mlp_weights, _mlp_weights_ema, _mlp_m, _mlp_v,
-                            _mlp_grad_partial, _sample_counter, mlp_adam, batch_size)
-                            .dispatch(round_block(kMlpParamCount));
-            }
-            const double ts2 = enable_profile ? stamp() : 0.0;
-            if (enable_profile) prof_train_mlp_adam_ms += ts2 - ts1;
-
-            const auto hash_adam =
-                make_adam_params(_train_step, lr, ema_decay, 1.0e-10f, 0.0f);
-            stream << (*_net_kernels.train_hash_adam_k)(
-                          _hash_weights, _hash_weights_ema, _hash_m, _hash_v, _hash_grad,
-                          _sample_counter, hash_adam, _hash_entry_count, batch_size)
-                          .dispatch(round_block(_hash_entry_count));
-            const double ts3 = enable_profile ? stamp() : 0.0;
-            if (enable_profile) prof_train_hash_adam_ms += ts3 - ts2;
+            _pass.train_step(stream, round_seed, batch_size, lr, ema_decay,
+                             enable_profile, stamp, prof_train_fwdbwd_ms,
+                             prof_train_mlp_adam_ms, prof_train_hash_adam_ms);
           }
         }
       }
@@ -320,9 +240,10 @@ public:
       // Phase 2: Trace render paths (with area-spread early termination)
       // -------------------------------------------------------------------
       const double tr0 = enable_profile ? stamp() : 0.0;
-      const std::uint32_t cache_ready = (_train_step > 0u) ? 1u : 0u;
+      const std::uint32_t cache_ready = _pass.ready() ? 1u : 0u;
       stream << (*_trace_render_k)(
-                    _render_queries, _pass_rad, _pass_normal, _pass_albedo,
+                    _pass.records.render_queries, _pass.records.pass_rad,
+                    _pass.records.pass_normal, _pass.records.pass_albedo,
                     filter_view, has_filter ? 1u : 0u,
                     dispatch.parameters, cam_params,
                     pixel_count, max_bounces, pass_seed, pass_id,
@@ -335,21 +256,8 @@ public:
       // -------------------------------------------------------------------
       // Phase 3: Evaluate EMA HashGrid + MLP cache queries & accumulate film
       // -------------------------------------------------------------------
-      if (_use_coop_vec) {
-        stream << (*_coop_kernels.eval_queries_k)(
-                      _render_queries, _pass_rad, _pass_normal, _pass_albedo,
-                      _hash_weights_ema, _mlp_ema_f16,
-                      dispatch.combined, normal_view, albedo_view, dispatch.sample_count,
-                      _grid_params, pixel_count, write_aux)
-                      .dispatch(round_block(pixel_count));
-      } else {
-        stream << (*_net_kernels.eval_queries_k)(
-                      _render_queries, _pass_rad, _pass_normal, _pass_albedo,
-                      _hash_weights_ema, _mlp_weights_ema,
-                      dispatch.combined, normal_view, albedo_view, dispatch.sample_count,
-                      _grid_params, pixel_count, write_aux)
-                      .dispatch(round_block(pixel_count));
-      }
+      _pass.evaluate(stream, dispatch.combined, normal_view, albedo_view,
+                     dispatch.sample_count, pixel_count, write_aux);
       const double tr2 = enable_profile ? stamp() : 0.0;
       if (enable_profile) prof_eval_queries_ms += tr2 - tr1;
     }
@@ -364,7 +272,7 @@ public:
           "\"trace_train_ms\":%.3f,\"finalize_train_ms\":%.3f,"
           "\"train_fwdbwd_ms\":%.3f,\"train_mlp_adam_ms\":%.3f,\"train_hash_adam_ms\":%.3f,"
           "\"trace_render_ms\":%.3f,\"eval_queries_ms\":%.3f,\"total_ms\":%.3f}\n",
-          _use_coop_vec ? "true" : "false",
+          _pass.uses_cooperative_vectors() ? "true" : "false",
           total_samples, pixel_count, num_train_rays, prof_train_steps_total, batch_size,
           prof_trace_train_ms, prof_finalize_ms, prof_train_fwdbwd_ms,
           prof_train_mlp_adam_ms, prof_train_hash_adam_ms,
@@ -374,10 +282,7 @@ public:
   }
 
 private:
-  void ensure_buffers(Stream &stream,
-                      std::uint32_t pixel_count,
-                      std::uint32_t num_train_rays,
-                      std::uint32_t batch_size) {
+  void ensure_dummy_buffers(Stream &stream) {
     auto &dev = _scene->device;
 
     if (!_dummy_filter) {
@@ -390,125 +295,10 @@ private:
       const luisa::float4 z = luisa::make_float4(0.0f);
       stream << _dummy_aux.copy_from(&z);
     }
-    if (!_sample_counter) {
-      _sample_counter = dev.create_buffer<luisa::uint>(1u);
-    }
-
-    // Network parameter buffers (allocated once per runner).
-    if (!_hash_weights || _hash_weights.size() != _hash_entry_count) {
-      _hash_weights = dev.create_buffer<luisa::float2>(_hash_entry_count);
-      _hash_weights_ema = dev.create_buffer<luisa::half2>(_hash_entry_count);
-      _hash_m = dev.create_buffer<luisa::float2>(_hash_entry_count);
-      _hash_v = dev.create_buffer<luisa::float2>(_hash_entry_count);
-      _hash_grad = dev.create_buffer<float>(_hash_param_count);
-      _weights_initialized = false;
-    }
-    if (!_mlp_weights) {
-      _mlp_weights = dev.create_buffer<float>(kMlpParamCount);
-      _mlp_weights_ema = dev.create_buffer<float>(kMlpParamCount);
-      _mlp_m = dev.create_buffer<float>(kMlpParamCount);
-      _mlp_v = dev.create_buffer<float>(kMlpParamCount);
-      if (_use_coop_vec) {
-        _mlp_train_f16 = dev.create_byte_buffer(kCoopF16TotalBytes);
-        _mlp_train_t_f16 = dev.create_byte_buffer(kCoopF16TTotalBytes);
-        _mlp_ema_f16 = dev.create_byte_buffer(kCoopF16TotalBytes);
-        _mlp_grad_bb = dev.create_byte_buffer(kCoopGradTotalBytes);
-      } else {
-        _mlp_grad_partial = dev.create_buffer<float>(kMlpGradSplitK * kMlpParamCount);
-      }
-      _weights_initialized = false;
-    }
-    if (!_train_samples) {
-      _train_samples = dev.create_buffer<NrcTrainSampleGpu>(kMaxTrainSamples);
-    }
-
-    // Per-pass render pixel buffers.
-    if (_alloc_pixels < pixel_count) {
-      _alloc_pixels = pixel_count;
-      _render_queries = dev.create_buffer<NrcQueryRecordGpu>(pixel_count);
-      _pass_rad = dev.create_buffer<luisa::float4>(pixel_count);
-      _pass_normal = dev.create_buffer<luisa::float4>(pixel_count);
-      _pass_albedo = dev.create_buffer<luisa::float4>(pixel_count);
-    }
-
-    // Per-pass training ray chain buffers.
-    if (_alloc_train_rays < num_train_rays) {
-      _alloc_train_rays = num_train_rays;
-      _train_chains = dev.create_buffer<NrcTrainVertexGpu>(num_train_rays * kMaxChainVerts);
-      _chain_metas = dev.create_buffer<NrcTrainChainMetaGpu>(num_train_rays);
-      _tail_queries = dev.create_buffer<NrcQueryRecordGpu>(num_train_rays);
-    }
-
-    // Mini-batch activation & delta scratch buffers (not needed on CoopVector path!).
-    if (!_use_coop_vec && _alloc_batch_size < batch_size) {
-      _alloc_batch_size = batch_size;
-      _act_x = dev.create_buffer<float>(batch_size * kInputDim);
-      _act_h0 = dev.create_buffer<float>(batch_size * kHiddenDim);
-      _act_h1 = dev.create_buffer<float>(batch_size * kHiddenDim);
-      _act_h2 = dev.create_buffer<float>(batch_size * kHiddenDim);
-      _del_0 = dev.create_buffer<float>(batch_size * kHiddenDim);
-      _del_1 = dev.create_buffer<float>(batch_size * kHiddenDim);
-      _del_2 = dev.create_buffer<float>(batch_size * kHiddenDim);
-      _del_3 = dev.create_buffer<float>(batch_size * kOutputDim);
-    }
-  }
-
-  void reset_weights(Stream &stream, std::uint32_t seed) {
-    std::vector<float> hash_init_f;
-    std::vector<float> mlp_init;
-    init_nrc_weights_host(hash_init_f, mlp_init, _hash_table_size, seed);
-
-    std::vector<luisa::float2> hash_init_f2(_hash_entry_count);
-    std::vector<luisa::half2> hash_init_h2(_hash_entry_count);
-    for (std::uint32_t i = 0u; i < _hash_entry_count; ++i) {
-      const float a = hash_init_f[i * 2u + 0u];
-      const float b = hash_init_f[i * 2u + 1u];
-      hash_init_f2[i] = luisa::make_float2(a, b);
-      hash_init_h2[i] = luisa::make_half2(static_cast<luisa::half>(a),
-                                          static_cast<luisa::half>(b));
-    }
-
-    std::vector<luisa::float2> hash_zeros_f2(_hash_entry_count, luisa::make_float2(0.0f));
-    std::vector<float> hash_grad_zeros(_hash_param_count, 0.0f);
-    std::vector<float> mlp_zeros(kMlpParamCount, 0.0f);
-
-    stream << _hash_weights.copy_from(hash_init_f2.data())
-           << _hash_weights_ema.copy_from(hash_init_h2.data())
-           << _hash_m.copy_from(hash_zeros_f2.data())
-           << _hash_v.copy_from(hash_zeros_f2.data())
-           << _hash_grad.copy_from(hash_grad_zeros.data())
-           << _mlp_weights.copy_from(mlp_init.data())
-           << _mlp_weights_ema.copy_from(mlp_init.data())
-           << _mlp_m.copy_from(mlp_zeros.data())
-           << _mlp_v.copy_from(mlp_zeros.data());
-
-    if (_use_coop_vec) {
-      std::vector<std::uint8_t> f16_fwd;
-      std::vector<std::uint8_t> f16_trans;
-      pack_mlp_weights_coop_host(mlp_init, f16_fwd, f16_trans);
-      std::vector<std::uint8_t> grad_zeros(kCoopGradTotalBytes, 0u);
-      stream << _mlp_train_f16.copy_from(f16_fwd.data())
-             << _mlp_ema_f16.copy_from(f16_fwd.data())
-             << _mlp_train_t_f16.copy_from(f16_trans.data())
-             << _mlp_grad_bb.copy_from(grad_zeros.data())
-             << synchronize();
-    } else {
-      stream << synchronize();
-    }
-
-    _train_step = 0u;
-    _weights_initialized = true;
   }
 
   void compile_kernels() {
     auto &dev = _scene->device;
-    if (_use_coop_vec) {
-      compile_nrc_hash_adam_kernel(dev, _enable_cache, _net_kernels.train_hash_adam_k);
-      compile_nrc_coop_network_kernels(dev, _enable_cache, _coop_kernels);
-    } else {
-      compile_nrc_network_kernels(dev, _enable_cache, _net_kernels);
-    }
-
     const auto scene = _scene;
     const auto light_meta = _light_meta;
     const auto proj = _camera_projection;
@@ -1069,67 +859,11 @@ private:
   contract::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
 
-  std::uint32_t _hash_log2{15u};
-  std::uint32_t _hash_table_size{32768u};
-  std::uint32_t _hash_entry_count{0u};
-  std::uint32_t _hash_param_count{0u};
-  NrcGridParamsGpu _grid_params{};
-
-  bool _use_coop_vec{false};
-  bool _weights_initialized{false};
-  std::uint64_t _train_step{0u};
+  NrcPass _pass;
   std::uint32_t _frame_counter{0u};
-
-  std::uint32_t _alloc_pixels{0u};
-  std::uint32_t _alloc_train_rays{0u};
-  std::uint32_t _alloc_batch_size{0u};
-
-  // Persistent neural network & optimizer buffers (preserved across animation frames).
-  Buffer<luisa::float2> _hash_weights;
-  Buffer<luisa::half2> _hash_weights_ema;
-  Buffer<luisa::float2> _hash_m;
-  Buffer<luisa::float2> _hash_v;
-  Buffer<float> _hash_grad;
-
-  Buffer<float> _mlp_weights;
-  Buffer<float> _mlp_weights_ema;
-  Buffer<float> _mlp_m;
-  Buffer<float> _mlp_v;
-  Buffer<float> _mlp_grad_partial;
-  // Hardware Tensor Core FP16/FP32 ByteBuffers (used when _use_coop_vec == true).
-  ByteBuffer _mlp_train_f16;
-  ByteBuffer _mlp_train_t_f16;
-  ByteBuffer _mlp_ema_f16;
-  ByteBuffer _mlp_grad_bb;
-
-  // Per-pass training buffers.
-  Buffer<NrcTrainVertexGpu> _train_chains;
-  Buffer<NrcTrainChainMetaGpu> _chain_metas;
-  Buffer<NrcQueryRecordGpu> _tail_queries;
-  Buffer<NrcTrainSampleGpu> _train_samples;
-  Buffer<luisa::uint> _sample_counter;
-
-  // Mini-batch activation & delta scratch buffers.
-  Buffer<float> _act_x;
-  Buffer<float> _act_h0;
-  Buffer<float> _act_h1;
-  Buffer<float> _act_h2;
-  Buffer<float> _del_0;
-  Buffer<float> _del_1;
-  Buffer<float> _del_2;
-  Buffer<float> _del_3;
-
-  // Per-pass rendering query & film scratch buffers.
-  Buffer<NrcQueryRecordGpu> _render_queries;
-  Buffer<luisa::float4> _pass_rad;
-  Buffer<luisa::float4> _pass_normal;
-  Buffer<luisa::float4> _pass_albedo;
-
   Buffer<float> _dummy_filter;
   Buffer<luisa::float4> _dummy_aux;
 
-  NrcNetworkKernels _net_kernels;
-  NrcCoopNetworkKernels _coop_kernels;
   std::unique_ptr<TraceTrainShader> _trace_train_k;
   std::unique_ptr<TraceRenderShader> _trace_render_k;
 };
