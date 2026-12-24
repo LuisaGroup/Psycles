@@ -9,7 +9,7 @@ import re
 import sys
 
 
-HEADER = Path(__file__).resolve().parents[1] / "include/psycles/capi/psycles_capi.h"
+HEADER = Path(__file__).resolve().parents[1] / "include/psycles/bridge/capi/psycles_capi.h"
 
 
 def public_api():
