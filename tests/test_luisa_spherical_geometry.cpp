@@ -12,13 +12,13 @@
 namespace {
 
 using namespace luisa::compute;
-namespace spherical_geometry = psycles::render::spherical_geometry;
+namespace spherical = psycles::render::lights::spherical;
 
 constexpr std::array radii{1.0e-7f,
                            1.0e-4f,
                            0.5f * 0.01745329238474369f,
                            0.1f,
-                           0.5f * spherical_geometry::pi};
+                           0.5f * spherical::pi};
 
 constexpr std::array triangle_random{luisa::float2{0.1f, 0.8f},
                                      luisa::float2{0.75f, 0.2f},
@@ -51,8 +51,8 @@ int main(int argc, char **argv) {
     Kernel1D evaluate = [](BufferFloat radii, BufferFloat2 results) noexcept {
         const auto radius = radii.read(dispatch_x());
         results.write(dispatch_x(),
-                      make_float2(spherical_geometry::unit_cap_height(radius),
-                                  spherical_geometry::cap_solid_angle(radius)));
+                      make_float2(spherical::unit_cap_height(radius),
+                                  spherical::cap_solid_angle(radius)));
     };
     auto shader = device.compile(evaluate);
     std::array<luisa::float2, radii.size()> results{};
@@ -66,7 +66,7 @@ int main(int argc, char **argv) {
         const auto sine_half = std::sin(0.5 * radius);
         const auto expected_height = 2.0 * sine_half * sine_half;
         const auto expected_solid_angle =
-            2.0 * static_cast<double>(spherical_geometry::pi) * expected_height;
+            2.0 * static_cast<double>(spherical::pi) * expected_height;
         if (!approximately_equal(results[i].x, expected_height, 2.0e-5) ||
             !approximately_equal(results[i].y, expected_solid_angle, 2.0e-5)) {
             std::cerr << "spherical-cap invariant failed on " << backend
@@ -105,9 +105,9 @@ int main(int argc, char **argv) {
         const auto p0 = scale * make_float3(-2.0f, -2.0f, z);
         const auto p1 = scale * make_float3(2.0f, -2.0f, z);
         const auto p2 = scale * make_float3(0.0f, 2.0f, z);
-        const auto result = spherical_geometry::sample_triangle(
+        const auto result = spherical::sample_triangle(
             reference, p0, p1, p2, randoms.read(index), warp_uniform_branch);
-        const auto forward = spherical_geometry::triangle_directional_pdf(
+        const auto forward = spherical::triangle_directional_pdf(
             reference, result.position, p0, p1, p2);
         sample_a.write(index,
                        make_float4(result.barycentric,
@@ -124,7 +124,7 @@ int main(int argc, char **argv) {
                        make_float4(forward.value,
                                    select(0.0f, 1.0f, forward.uses_solid_angle),
                                    select(0.0f, 1.0f, forward.valid),
-                                   spherical_geometry::triangle_solid_angle(
+                                   spherical::triangle_solid_angle(
                                        reference, p0, p1, p2)));
     };
     auto triangle_shader = device.compile(sample_triangle);

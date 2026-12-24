@@ -159,8 +159,8 @@ bool check_pixel_pass_storage(Device &device, Stream &stream) {
   auto counts = device.create_buffer<unsigned>(pixels);
   auto light = device.create_buffer<luisa::float4>(1u);
   auto trace = device.create_buffer<luisa::float4>(1u);
-  auto raw = device.create_buffer<luisa::float4>(pixels * d::volume_guiding::raw_pixel_stride);
-  const auto denoised_slots = pixels * d::volume_guiding::denoised_pixel_stride;
+  auto raw = device.create_buffer<luisa::float4>(pixels * d::volumes::guiding::raw_pixel_stride);
+  const auto denoised_slots = pixels * d::volumes::guiding::denoised_pixel_stride;
   auto denoised = device.create_buffer<unsigned>(denoised_slots);
   auto intermediate = device.create_buffer<unsigned>(denoised_slots);
   auto resolved = device.create_buffer<float>(4u);
@@ -168,9 +168,9 @@ bool check_pixel_pass_storage(Device &device, Stream &stream) {
   // windows: full guiding storage always has several slots even then.
   for (const auto count : {1u, pixels}) {
     for (const auto present : {false, true}) {
-      const auto active_raw = count * d::volume_guiding::raw_pixel_stride;
-      const auto active_filtered = count * d::volume_guiding::denoised_pixel_stride;
-      std::array<luisa::float4, pixels * d::volume_guiding::raw_pixel_stride> seed_raw;
+      const auto active_raw = count * d::volumes::guiding::raw_pixel_stride;
+      const auto active_filtered = count * d::volumes::guiding::denoised_pixel_stride;
+      std::array<luisa::float4, pixels * d::volumes::guiding::raw_pixel_stride> seed_raw;
       std::array<unsigned, denoised_slots> seed, tmp{}, out{};
       seed_raw.fill(luisa::make_float4(17.f));
       seed.fill(17u);

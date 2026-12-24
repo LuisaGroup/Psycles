@@ -15,7 +15,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::background_sampling {
+namespace psycles::render::lights::background {
 
 inline constexpr float pi = 3.14159265358979323846f;
 inline constexpr float two_pi = 6.28318530717958647692f;
@@ -61,10 +61,10 @@ struct MapCoordinates {
 
 [[nodiscard]] inline MapCoordinates
 map_coordinates(luisa::compute::Float3 direction) noexcept {
-    direction = spherical_geometry::normalize_or(
+    direction = lights::spherical::normalize_or(
         direction, luisa::compute::make_float3(0.0f, 0.0f, -1.0f));
     const auto u = fract(
-        (pi - spherical_geometry::canonical_direction_azimuth(direction)) /
+        (pi - lights::spherical::canonical_direction_azimuth(direction)) /
         two_pi);
     // Near a pole, z can round to +/-1 even with a nonzero horizontal
     // component. Keep the texture's latitude convention for CDF lookup,
@@ -162,7 +162,7 @@ sample_equal_area(const Conditional &conditional, const Marginal &marginal,
     const auto v = sample_equal_area_bin(marginal, 0u, size, random.y);
     const auto u = sample_equal_area_bin(conditional, v.index * (size + 1u), size, random.x);
     const auto uv = luisa::compute::make_float2(u.coordinate, v.coordinate);
-    return {equal_area::world_direction(frame, uv),
+    return {lights::equal_area::world_direction(frame, uv),
             u.density * v.density * uniform_sphere_pdf};
 }
 
@@ -172,7 +172,7 @@ equal_area_pdf(const Conditional &conditional, const Marginal &marginal,
                std::uint32_t size, const Mat4f &frame,
                luisa::compute::Float3 direction) noexcept {
     using namespace luisa::compute;
-    const auto uv = equal_area::world_coordinates(frame, direction);
+    const auto uv = lights::equal_area::world_coordinates(frame, direction);
     const auto x = min(cast<std::uint32_t>(uv.x * float(size)), size - 1u);
     const auto y = min(cast<std::uint32_t>(uv.y * float(size)), size - 1u);
     const auto index = y * (size + 1u) + x;
@@ -273,7 +273,7 @@ sample_uniform_sphere(luisa::compute::Float2 random) noexcept {
 sample_sun(luisa::compute::Float3 axis,
            float angular_radius,
            luisa::compute::Float2 random) noexcept {
-    axis = spherical_geometry::normalize_or(
+    axis = lights::spherical::normalize_or(
         axis, luisa::compute::make_float3(0.0f, 0.0f, 1.0f));
     const auto one_minus_cosine =
         platform::sampling::one_minus_cosine_from_angle(angular_radius);
@@ -291,11 +291,11 @@ sun_pdf(luisa::compute::Float3 axis,
     if (angular_radius <= 0.0f) {
         return luisa::compute::Float{0.0f};
     }
-    axis = spherical_geometry::normalize_or(
+    axis = lights::spherical::normalize_or(
         axis, luisa::compute::make_float3(0.0f, 0.0f, 1.0f));
-    direction = spherical_geometry::normalize_or(direction, axis);
+    direction = lights::spherical::normalize_or(direction, axis);
     const auto inside =
-        spherical_geometry::precise_angle(axis, direction) < angular_radius;
+        lights::spherical::precise_angle(axis, direction) < angular_radius;
     const auto one_minus_cosine =
         platform::sampling::one_minus_cosine_from_angle(angular_radius);
     return luisa::compute::select(
@@ -387,4 +387,4 @@ sample(const Conditional &conditional,
     return {.direction = direction, .pdf = result_pdf};
 }
 
-} // namespace psycles::render::background_sampling
+} // namespace psycles::render::lights::background

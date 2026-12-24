@@ -85,7 +85,7 @@ public:
       // edges in Cycles. Advance every geometric lamp hit, including empty
       // spread/spot evaluations and indirect visibility exclusions.
       ray = make_ray(ray->origin(), ray->direction(),
-                     surface_ray::intersection_t_offset(
+                     surfaces::ray::intersection_t_offset(
                          max(ray->t_min(), event.distance)),
                      ray->t_max());
       const auto has_radiance =

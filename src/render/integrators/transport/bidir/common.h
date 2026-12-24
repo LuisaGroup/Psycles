@@ -30,7 +30,7 @@ inline constexpr std::uint32_t kFlagEmissive = 1u << 4u;
 inline constexpr std::uint32_t kFlagTwoSidedLight = 1u << 5u;
 inline constexpr std::uint32_t kFlagSpecTransmit = 1u << 6u;
 
-// Invalid sentinel matching surface_ray::invalid_primitive.
+// Invalid sentinel matching surfaces::ray::invalid_primitive.
 inline constexpr std::uint32_t kInvalidId = 0xffffffffu;
 // High-bit tag stored in prim_id to distinguish analytic lights from emissive mesh triangles.
 inline constexpr std::uint32_t kAnalyticLightTag = 0x80000000u;

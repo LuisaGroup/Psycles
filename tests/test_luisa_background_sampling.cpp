@@ -15,7 +15,7 @@
 namespace {
 
 using namespace luisa::compute;
-namespace background_sampling = psycles::render::background_sampling;
+namespace background = psycles::render::lights::background;
 using psycles::render::detail::BackgroundPortalSampling;
 using psycles::render::detail::LightGpu;
 
@@ -27,14 +27,14 @@ is_near(float actual, float expected, float tolerance) noexcept {
 // Asymmetric, sparse CDF with an empty first row and interior gaps. A
 // rotated frame ensures evaluation and generation agree in world space.
 bool check_equal_area(Device &device, Stream &stream) {
-    namespace ea = psycles::render::equal_area;
+    namespace ea = psycles::render::lights::equal_area;
     // Integrate a central texel and an off-centre hot corner of an
     // odd-sized source into an even 2 x 2 CDF. The centre straddles all
     // four bins and must contribute equal mass to each.
     Kernel1D integrate = [](BufferFloat out) noexcept {
         const auto i = dispatch_x();
         const auto b = make_uint2(i & 1u, i >> 1u);
-        const auto value = background_sampling::integrated_importance(
+        const auto value = background::integrated_importance(
             b, 5u, 2u, [](UInt x, UInt y) noexcept {
                 return select(0.f, 25.f, (x == 2u) & (y == 2u)) +
                        select(0.f, 50.f, (x == 4u) & (y == 0u));
@@ -76,12 +76,12 @@ bool check_equal_area(Device &device, Stream &stream) {
         const auto u = (cast<float>(i % side) + 0.5f) / float(side);
         const auto v = (cast<float>(i / side) + 0.5f) / float(side);
         const auto r = make_float2(u, v);
-        const auto sample = background_sampling::sample_equal_area(c, m, n, frame, r);
+        const auto sample = background::sample_equal_area(c, m, n, frame, r);
         const auto uv = ea::world_coordinates(frame, sample.direction);
-        const auto pdf = background_sampling::equal_area_pdf(c, m, n, frame, sample.direction);
+        const auto pdf = background::equal_area_pdf(c, m, n, frame, sample.direction);
         sampled.write(i, make_float4(uv, sample.pdf, pdf));
         const auto w = ea::world_direction(frame, r);
-        projected.write(i, make_float4(w, background_sampling::equal_area_pdf(c, m, n, frame, w)));
+        projected.write(i, make_float4(w, background::equal_area_pdf(c, m, n, frame, w)));
     };
     auto shader = device.compile(probe);
     std::vector<luisa::float4> samples(count), directions(count);
@@ -96,7 +96,7 @@ bool check_equal_area(Device &device, Stream &stream) {
         if (!(a.x >= 0 && a.x < 1 && a.y >= 0 && a.y < 1)) { return false; }
         const auto bin = unsigned(a.x * n) + n * unsigned(a.y * n);
         ++hits[bin];
-        const float expected = weights[bin] * background_sampling::uniform_sphere_pdf;
+        const float expected = weights[bin] * background::uniform_sphere_pdf;
         if (!(expected > 0) || !is_near(a.z, expected, 2.e-5f) || !is_near(a.w, expected, 2.e-5f)) {
             std::cerr << "equal-area density mismatch at " << i << ", " << a.z << ", " << a.w
                       << ", expected " << expected << "\n";
@@ -106,7 +106,7 @@ bool check_equal_area(Device &device, Stream &stream) {
         const float x = (2 * float(i % side) + 1) / side - 1;
         const float y = 1 - (2 * float(i / side) + 1) / side;
         const float d = 1 - std::abs(x) - std::abs(y), r = 1 - std::abs(d);
-        const float phi = (1 + (std::abs(y) - std::abs(x)) / r) * background_sampling::pi / 4;
+        const float phi = (1 + (std::abs(y) - std::abs(x)) / r) * background::pi / 4;
         const float s = r * std::sqrt(2 - r * r);
         if (!is_near(w.x, std::copysign(1 - r * r, d), 2.e-5f) ||
             !is_near(w.y, std::copysign(s * std::cos(phi), x), 2.e-5f) ||
@@ -122,7 +122,7 @@ bool check_equal_area(Device &device, Stream &stream) {
             return false;
         }
     }
-    return std::abs(integral / count / background_sampling::uniform_sphere_pdf - 1.0) < 1.e-5;
+    return std::abs(integral / count / background::uniform_sphere_pdf - 1.0) < 1.e-5;
 }
 
 } // namespace
@@ -200,7 +200,7 @@ int main(int argc, char **argv) {
                            BufferFloat4 cycles_sun_oracle,
                            BufferFloat4 portal_results) noexcept {
         const auto index = dispatch_x();
-        const auto sample = background_sampling::sample(conditional_cdf,
+        const auto sample = background::sample(conditional_cdf,
                                                         marginal_cdf,
                                                         width,
                                                         height,
@@ -211,7 +211,7 @@ int main(int argc, char **argv) {
                                                                     1.0f),
                                                         sun_radius,
                                                         randoms.read(index));
-        const auto forward_pdf = background_sampling::pdf(conditional_cdf,
+        const auto forward_pdf = background::pdf(conditional_cdf,
                                                           marginal_cdf,
                                                           width,
                                                           height,
@@ -223,24 +223,24 @@ int main(int argc, char **argv) {
                                                           sun_radius,
                                                           sample.direction);
         const auto uv =
-            background_sampling::direction_to_equirectangular(sample.direction);
+            background::direction_to_equirectangular(sample.direction);
         const auto reconstructed =
-            background_sampling::equirectangular_to_direction(uv.x, uv.y);
+            background::equirectangular_to_direction(uv.x, uv.y);
         direction_pdf.write(index, make_float4(sample.direction, sample.pdf));
         round_trip.write(index, make_float4(reconstructed, forward_pdf));
         $if (index == 0u) {
             pole_uv.write(
                 0u,
-                background_sampling::direction_to_equirectangular(
+                background::direction_to_equirectangular(
                     make_float3(0.0f, 0.0f, 1.0f)));
             pole_uv.write(
                 1u,
-                background_sampling::direction_to_equirectangular(
+                background::direction_to_equirectangular(
                     make_float3(0.0f, 0.0f, -1.0f)));
             pole_uv.write(2u, make_float2(
-                background_sampling::map_pdf(conditional_cdf, marginal_cdf,
+                background::map_pdf(conditional_cdf, marginal_cdf,
                     width, height, make_float3(0.0f, 0.0f, 1.0f)),
-                background_sampling::map_pdf(conditional_cdf, marginal_cdf,
+                background::map_pdf(conditional_cdf, marginal_cdf,
                     width, height, make_float3(0.0f, 0.0f, -1.0f))));
 
             // Lone Monk, film (491, 221), sample 0, first NEE event. These
@@ -255,7 +255,7 @@ int main(int argc, char **argv) {
                 -0.5211871266365051f,
                 0.7986355423927307f);
             const auto oracle_sample =
-                background_sampling::sample(
+                background::sample(
                     conditional_cdf,
                     marginal_cdf,
                     width,
@@ -271,7 +271,7 @@ int main(int argc, char **argv) {
                 0u,
                 make_float4(
                     oracle_sample.direction,
-                    background_sampling::sun_pdf(
+                    background::sun_pdf(
                         lone_monk_axis,
                         lone_monk_radius,
                         oracle_sample.direction)));

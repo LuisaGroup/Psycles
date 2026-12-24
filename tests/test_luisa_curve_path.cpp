@@ -341,8 +341,8 @@ int main(int argc, char **argv) {
                       << backend << '\n';
             return EXIT_FAILURE;
         }
-        using psycles::render::path_trace_schema::EventSlot;
-        using psycles::render::path_trace_schema::index;
+        using psycles::render::integrators::transport::trace::EventSlot;
+        using psycles::render::integrators::transport::trace::index;
         const auto &coordinate =
             trace_sink->trace->slots[index(0u, EventSlot::isect_coord)];
         const auto traced_u = coordinate[1u];

@@ -19,8 +19,8 @@ namespace psycles::render::detail::traversal {
 
 inline void initialize_shadow_intersection(Var<ShadowIntersectionCall> &hit,
                                     Expr<float> miss_distance) noexcept {
-  hit->instance = surface_ray::invalid_primitive;
-  hit->primitive = surface_ray::invalid_primitive;
+  hit->instance = surfaces::ray::invalid_primitive;
+  hit->primitive = surfaces::ray::invalid_primitive;
   hit->hit_type = static_cast<std::uint32_t>(luisa::compute::HitType::Miss);
   hit->distance = miss_distance;
   hit->barycentric = make_float2(0.0f);

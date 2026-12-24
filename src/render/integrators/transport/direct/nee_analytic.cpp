@@ -94,7 +94,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                     Bool normalize_power =
                         (light.flags & light_flag_normalize) != 0u;
                     const auto distant_sample =
-                        analytic_light_sampling::sample_distant_light(
+                        lights::analytic::sampling::sample_distant_light(
                             light_gpu_axis_z(light),
                             light_gpu_angle(light),
                             light_sample.xy(),
@@ -124,7 +124,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                          shaders::closure::runtime_bsdf_has_transmission) != 0u;
                     const auto normalize_power =
                         (light.flags & light_flag_normalize) != 0u;
-                    analytic_light_sampling::FiniteLightSample finite_sample{
+                    lights::analytic::sampling::FiniteLightSample finite_sample{
                         .valid = false,
                         .direction = make_float3(0.0f),
                         .position = light_gpu_position(light),
@@ -136,7 +136,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                     const auto spot =
                         light.type == static_cast<std::uint32_t>(LightType::spot);
                     $if(spot) {
-                        finite_sample = analytic_light_sampling::sample_spot_light(
+                        finite_sample = lights::analytic::sampling::sample_spot_light(
                             hit_position,
                             _context.shading.shading_normal,
                             has_transmission,
@@ -152,7 +152,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                             normalize_power);
                     }
                     $else {
-                        finite_sample = analytic_light_sampling::sample_point_light(
+                        finite_sample = lights::analytic::sampling::sample_point_light(
                             hit_position,
                             _context.shading.shading_normal,
                             has_transmission,
@@ -221,7 +221,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                         return (scene->light_type_mask & (1u << static_cast<unsigned>(type))) != 0u;
                     };
                     const auto normalized = (light.flags & light_flag_normalize) != 0u;
-                    namespace intersect = analytic_light_intersection;
+                    namespace intersect = lights::analytic::intersection;
                     if (has(LightType::area)) {
                         $if(light.type == static_cast<unsigned>(LightType::area)) {
                             accept_hit(intersect::intersect_area(

@@ -1,13 +1,15 @@
 #include "trace.h"
+#include <psycles/render/integrators/transport/trace_schema.h>
 
 namespace psycles::render::detail {
+namespace trace_schema = integrators::transport::trace;
 namespace {
 
 [[nodiscard]] Float trace_identity(UInt value) noexcept {
     return select(
         -1.0f,
         cast<float>(value),
-        value != surface_ray::invalid_primitive);
+        value != surfaces::ray::invalid_primitive);
 }
 
 class NullDirectLightTraceRecorder final
@@ -60,21 +62,21 @@ class CyclesDirectLightTraceRecorder final
         const auto &event = bounce.path_step;
         sample.trace_write_event(
             event,
-            path_trace_schema::EventSlot::light_meta,
+            trace_schema::EventSlot::light_meta,
             make_float3(
                 -1.0f,
                 cast<float>(record.emitter_id),
                 cast<float>(record.primitive)));
         sample.trace_write_event(
             event,
-            path_trace_schema::EventSlot::light_id,
+            trace_schema::EventSlot::light_id,
             make_float3(
                 cast<float>(record.object),
                 cast<float>(record.visibility_flag),
                 0.0f));
         sample.trace_write_event(
             event,
-            path_trace_schema::EventSlot::light_pdf,
+            trace_schema::EventSlot::light_pdf,
             make_float3(
                 0.0f,
                 record.selection_pdf,
@@ -89,40 +91,40 @@ class CyclesDirectLightTraceRecorder final
         const auto &event = bounce.path_step;
         sample.trace_write_event(
             event,
-            path_trace_schema::EventSlot::light_meta,
+            trace_schema::EventSlot::light_meta,
             make_float3(
                 cast<float>(record.type),
                 cast<float>(record.emitter_id),
                 cast<float>(record.primitive)));
         sample.trace_write_event(
             event,
-            path_trace_schema::EventSlot::light_id,
+            trace_schema::EventSlot::light_id,
             make_float3(
                 cast<float>(record.object),
                 cast<float>(record.light_group),
                 0.0f));
         sample.trace_write_event(
             event,
-            path_trace_schema::EventSlot::light_shader,
+            trace_schema::EventSlot::light_shader,
             sample.trace_uint32(record.shader));
         sample.trace_write_event(
             event,
-            path_trace_schema::EventSlot::light_pdf,
+            trace_schema::EventSlot::light_pdf,
             make_float3(
                 record.pdf,
                 record.selection_pdf,
                 record.evaluation_factor));
         sample.trace_write_event(
             event,
-            path_trace_schema::EventSlot::light_d,
+            trace_schema::EventSlot::light_d,
             record.direction);
         sample.trace_write_event(
             event,
-            path_trace_schema::EventSlot::light_p,
+            trace_schema::EventSlot::light_p,
             record.position);
         sample.trace_write_event(
             event,
-            path_trace_schema::EventSlot::light_ng,
+            trace_schema::EventSlot::light_ng,
             record.geometric_normal);
     }
 
@@ -132,22 +134,22 @@ class CyclesDirectLightTraceRecorder final
         const noexcept override {
         bounce.sample.trace_write_event(
             bounce.path_step,
-            path_trace_schema::EventSlot::light_eval,
+            trace_schema::EventSlot::light_eval,
             make_float3(
                 record.distance,
                 record.bsdf_pdf,
                 record.mis_weight));
         bounce.sample.trace_write_event(
             bounce.path_step,
-            path_trace_schema::EventSlot::nee_bsdf,
+            trace_schema::EventSlot::nee_bsdf,
             record.bsdf);
         bounce.sample.trace_write_event(
             bounce.path_step,
-            path_trace_schema::EventSlot::nee_diffuse,
+            trace_schema::EventSlot::nee_diffuse,
             record.diffuse);
         bounce.sample.trace_write_event(
             bounce.path_step,
-            path_trace_schema::EventSlot::nee_glossy,
+            trace_schema::EventSlot::nee_glossy,
             record.glossy);
     }
 
@@ -156,7 +158,7 @@ class CyclesDirectLightTraceRecorder final
         Float3 weighted_bsdf) const noexcept override {
         bounce.sample.trace_write_event(
             bounce.path_step,
-            path_trace_schema::EventSlot::nee_weighted_bsdf,
+            trace_schema::EventSlot::nee_weighted_bsdf,
             weighted_bsdf);
     }
 
@@ -166,11 +168,11 @@ class CyclesDirectLightTraceRecorder final
         const noexcept override {
         bounce.sample.trace_write_event(
             bounce.path_step,
-            path_trace_schema::EventSlot::nee_light_shader,
+            trace_schema::EventSlot::nee_light_shader,
             record.light_shader);
         bounce.sample.trace_write_event(
             bounce.path_step,
-            path_trace_schema::EventSlot::nee_unshadowed,
+            trace_schema::EventSlot::nee_unshadowed,
             record.unshadowed);
     }
 
@@ -182,36 +184,36 @@ class CyclesDirectLightTraceRecorder final
         const auto &event = bounce.path_step;
         sample.trace_write_shadow_event(
             event,
-            path_trace_schema::ShadowEventSlot::shadow_ray_p,
+            trace_schema::ShadowEventSlot::shadow_ray_p,
             record.origin);
         sample.trace_write_shadow_event(
             event,
-            path_trace_schema::ShadowEventSlot::shadow_ray_d,
+            trace_schema::ShadowEventSlot::shadow_ray_d,
             record.direction);
         sample.trace_write_shadow_event(
             event,
-            path_trace_schema::ShadowEventSlot::shadow_ray_range,
+            trace_schema::ShadowEventSlot::shadow_ray_range,
             make_float3(
                 record.minimum,
                 record.maximum,
                 select(0.0f, 1.0f, record.cast_shadow)));
         sample.trace_write_shadow_event(
             event,
-            path_trace_schema::ShadowEventSlot::shadow_source,
+            trace_schema::ShadowEventSlot::shadow_source,
             make_float3(
                 trace_identity(record.source_object),
                 trace_identity(record.source_primitive),
                 select(0.0f, 1.0f, record.skip_self)));
         sample.trace_write_shadow_event(
             event,
-            path_trace_schema::ShadowEventSlot::shadow_light,
+            trace_schema::ShadowEventSlot::shadow_light,
             make_float3(
                 trace_identity(record.light_object),
                 trace_identity(record.light_primitive),
                 0.0f));
         sample.trace_write_shadow_event(
             event,
-            path_trace_schema::ShadowEventSlot::shadow_hit_id,
+            trace_schema::ShadowEventSlot::shadow_hit_id,
             make_float3(
                 select(-1.0f,
                        trace_identity(record.first_object),
@@ -224,14 +226,14 @@ class CyclesDirectLightTraceRecorder final
                        record.first_hit)));
         sample.trace_write_shadow_event(
             event,
-            path_trace_schema::ShadowEventSlot::shadow_hit_coord,
+            trace_schema::ShadowEventSlot::shadow_hit_coord,
             select(make_float3(0.0f),
                    make_float3(record.first_distance,
                                record.first_barycentric),
                    record.first_hit));
         sample.trace_write_shadow_event(
             event,
-            path_trace_schema::ShadowEventSlot::shadow_transmittance,
+            trace_schema::ShadowEventSlot::shadow_transmittance,
             record.transmittance);
     }
 
@@ -240,7 +242,7 @@ class CyclesDirectLightTraceRecorder final
         Float3 contribution) const noexcept override {
         bounce.sample.trace_write_event(
             bounce.path_step,
-            path_trace_schema::EventSlot::nee_contribution,
+            trace_schema::EventSlot::nee_contribution,
             contribution);
     }
 };

@@ -78,7 +78,7 @@ CameraRaySample ProjectiveLens<Classic>::project(const LensSample &sample) const
         const auto camera_to_world = make_float4x4(t[0u], t[1u], -t[2u], t[3u]);
         Float2 lens = make_float2(0.0f);
         if (depth_of_field) {
-            lens = camera_sampling::sample_aperture(
+            lens = lenses::sample_aperture(
                 lens_time_sample.yz(), aperture_blades < 3u ? 0u : aperture_blades,
                 aperture_rotation);
             lens.x *= parameters.camera_inv_aperture_ratio;
@@ -164,7 +164,7 @@ CameraRaySample ProjectiveLens<Classic>::project(const LensSample &sample) const
         const auto dy = make_float3(cos(latitude_dy) * sin(longitude), sin(latitude_dy),
                                     -cos(latitude_dy) * cos(longitude));
         dD = 0.5f * (length(dx - local) + length(dy - local));
-        const auto ray = camera_sampling::camera_to_world_ray(
+        const auto ray = lenses::camera_to_world_ray(
             parameters.camera_transform, make_float3(0.0f), local);
         direction = platform::vector_math::normalize_or_z(ray.direction, make_float3(0.0f, 0.0f, -1.0f));
         origin = ray.origin + parameters.camera_near * direction;

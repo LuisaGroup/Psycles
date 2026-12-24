@@ -15,7 +15,7 @@
 namespace {
 using namespace luisa::compute;
 using namespace psycles::test_support;
-namespace bg = psycles::render::background_sampling;
+namespace bg = psycles::render::lights::background;
 namespace detail = psycles::render::detail;
 constexpr auto count = unsigned(background_sun_randoms.size());
 

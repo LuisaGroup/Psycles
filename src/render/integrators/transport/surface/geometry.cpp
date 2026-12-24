@@ -188,7 +188,7 @@ make_evaluate_shadow_surface_callable(
         Var<ShadowSurfaceEvaluationCall> result;
         result.transmittance = make_float3(1.0f);
         result.object = result.primitive = result.kind =
-            surface_ray::invalid_primitive;
+            surfaces::ray::invalid_primitive;
         result.vt_miss_page = vt_invalid_page;
         return result;
       };
@@ -362,7 +362,7 @@ ShadowTraceEmitter make_paged_shadow_trace_emitter(
         constexpr auto capacity = static_cast<luisa::uint>(shadow_intersection_batch_capacity);
         $if(state.batch.count < capacity) { $break; };
         state.previous_triangle = shadow_continuation_triangle(state.batch.hits[capacity - 1u]);
-        state.ray_minimum = surface_ray::intersection_t_offset(
+        state.ray_minimum = surfaces::ray::intersection_t_offset(
             state.batch.hits[capacity - 1u].distance);
         ray->set_t_min(state.ray_minimum);
         state.cursor = 0u;
@@ -383,7 +383,7 @@ ShadowTraceEmitter make_paged_shadow_trace_emitter(
     state.result.first_hit = 0u;
     state.result.shadow_only_skip = 0u;
     state.result.first_object = state.result.first_primitive = state.result.first_kind =
-        surface_ray::invalid_primitive;
+        surfaces::ray::invalid_primitive;
     state.result.first_distance = 0.0f;
     state.result.first_barycentric = make_float2(0.0f);
     state.result.ooc_miss_geometry = ooc_invalid_geometry;
@@ -427,9 +427,9 @@ ShadowTraceEmitter make_fused_shadow_trace_emitter(
     UInt ooc_miss = ooc_invalid_geometry;
     Bool first_hit = false;
     UInt shadow_only_skip = 0u;
-    UInt first_object = surface_ray::invalid_primitive;
-    UInt first_primitive = surface_ray::invalid_primitive;
-    UInt first_kind = surface_ray::invalid_primitive;
+    UInt first_object = surfaces::ray::invalid_primitive;
+    UInt first_primitive = surfaces::ray::invalid_primitive;
+    UInt first_kind = surfaces::ray::invalid_primitive;
     Float first_distance = 0.0f;
     Float2 first_barycentric = make_float2(0.0f);
     UInt2 previous_triangle = luisa::compute::make_uint2(~0u);
@@ -505,7 +505,7 @@ ShadowTraceEmitter make_fused_shadow_trace_emitter(
           previous_triangle = shadow_continuation_triangle(
               batch->hits[static_cast<uint>(shadow_intersection_batch_capacity) - 1u]);
           shadow_ray->set_t_min(
-              surface_ray::intersection_t_offset(last_distance));
+              surfaces::ray::intersection_t_offset(last_distance));
         };
       };
     };

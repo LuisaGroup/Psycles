@@ -120,8 +120,8 @@ struct FilmStoragePlan {
   return {.pixels = pixels,
           .attributes = normal_albedo_slots(pixels, optional_staged, passes),
           .lights = omit_light ? 1u : pixels * light_buffers,
-          .raw_guiding = omit_guiding ? 1u : pixels * volume_guiding::raw_pixel_stride,
-          .filtered_guiding = omit_guiding ? 1u : pixels * volume_guiding::denoised_pixel_stride,
+          .raw_guiding = omit_guiding ? 1u : pixels * volumes::guiding::raw_pixel_stride,
+          .filtered_guiding = omit_guiding ? 1u : pixels * volumes::guiding::denoised_pixel_stride,
           .diagnostics = diagnostic_pass_storage(optional_staged, passes)};
 }
 

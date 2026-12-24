@@ -20,7 +20,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace guiding =
-    psycles::render::volume_guiding;
+    psycles::render::volumes::guiding;
 using psycles::render::detail::
     VolumeGuidingFilter;
 

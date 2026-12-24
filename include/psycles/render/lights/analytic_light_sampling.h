@@ -11,7 +11,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::analytic_light_sampling {
+namespace psycles::render::lights::analytic::sampling {
 
 inline constexpr float pi = 3.1415926535897932f;
 inline constexpr float inverse_pi = 0.3183098861837907f;
@@ -1063,4 +1063,4 @@ point_has_competing_bsdf_technique(
     return use_mis & (radius > 0.0f);
 }
 
-}// namespace psycles::render::analytic_light_sampling
+}// namespace psycles::render::lights::analytic::sampling

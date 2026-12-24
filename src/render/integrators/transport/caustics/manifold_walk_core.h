@@ -29,11 +29,11 @@ inline constexpr float kSmsConvTol = 2.0e-5f;
 inline constexpr float kMinStepBeta = 1.0e-3f;
 inline constexpr float kRayEps = 1.0e-4f;
 inline constexpr std::uint32_t kTargetAnyCausticsCaster =
-    surface_ray::invalid_primitive - 1u;
+    surfaces::ray::invalid_primitive - 1u;
 inline constexpr std::uint32_t kTargetAnyCausticsReceiver =
-    surface_ray::invalid_primitive - 2u;
+    surfaces::ray::invalid_primitive - 2u;
 inline constexpr std::uint32_t kTargetCausticsVertex =
-    surface_ray::invalid_primitive - 3u;
+    surfaces::ray::invalid_primitive - 3u;
 
 // Compact geometric state for a smooth specular caster vertex during manifold
 // seed discovery and Newton iteration. Keeping closure payload out of this
@@ -48,8 +48,8 @@ struct CasterVertexVar {
   luisa::compute::Float3 ng{luisa::compute::make_float3(0.0f, 0.0f, 1.0f)};
   luisa::compute::Float2 bary{luisa::compute::make_float2(0.0f)};
   luisa::compute::Float eta{1.0f};
-  luisa::compute::UInt inst{surface_ray::invalid_primitive};
-  luisa::compute::UInt prim{surface_ray::invalid_primitive};
+  luisa::compute::UInt inst{surfaces::ray::invalid_primitive};
+  luisa::compute::UInt prim{surfaces::ray::invalid_primitive};
   luisa::compute::UInt cycles_object{0u};
   luisa::compute::Bool backfacing{false};
   // SMS fields (unused by MNEE).
@@ -119,8 +119,8 @@ namespace psycles::render::detail {
 
 struct MnTraceHit {
   luisa::compute::Bool hit{false};
-  luisa::compute::UInt inst{surface_ray::invalid_primitive};
-  luisa::compute::UInt prim{surface_ray::invalid_primitive};
+  luisa::compute::UInt inst{surfaces::ray::invalid_primitive};
+  luisa::compute::UInt prim{surfaces::ray::invalid_primitive};
   luisa::compute::Float2 bary{luisa::compute::make_float2(0.0f)};
   luisa::compute::Float t{0.0f};
   luisa::compute::UInt cycles_object{0u};

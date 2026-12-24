@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "shader_scatter.h"
+#include <psycles/render/integrators/transport/trace_schema.h>
 #include <psycles/platform/device_execution.h>
 #include "../caustics/manifold.h"
 #include "../volume/boundary.h"
@@ -18,6 +19,7 @@
 #include <psycles/render/integrators/transport/ray_differential.h>
 
 namespace psycles::render::detail {
+namespace trace_schema = integrators::transport::trace;
 namespace {
 
 // Volume shadows can run a second traversal between the surface hit
@@ -441,7 +443,7 @@ SurfaceScatterStage::Result commit_cycles_svm_surface_continuation(
   const auto commit_bsdf = [&] noexcept {
     const auto transparent = (prepared.label & closure::label_transparent) != 0u;
     $if(transparent) {
-      sample.ray->set_t_min(surface_ray::intersection_t_offset(
+      sample.ray->set_t_min(surfaces::ray::intersection_t_offset(
           max(sample.ray->t_min(), prepared.ray_length)));
     }
     $else {
@@ -559,7 +561,7 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
       .maximum_transmission = parameters.max_transmission_bounces,
       .maximum_transparent = parameters.transparent_max_bounces,
       .surface_reflection_limit = config.surface_reflection_limit};
-  const auto trace = [&](path_trace_schema::EventSlot slot, Float3 value) noexcept {
+  const auto trace = [&](trace_schema::EventSlot slot, Float3 value) noexcept {
     sample.trace_write_event(context.bounce.path_step, slot, value);
   };
   const auto path_state = [&] noexcept -> path::State {
@@ -591,12 +593,12 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
     const auto pick = native::surface_shader_bsdf_bssrdf_pick(sd, random);
     const auto sc = pool.common(pick.index);
     if (config.path_trace_enabled) {
-      trace(path_trace_schema::EventSlot::closure_pick,
+      trace(trace_schema::EventSlot::closure_pick,
             make_float3(pick.index.cast<float>(),
                         sc.type.cast<float>(), sc.sample_weight));
-      trace(path_trace_schema::EventSlot::closure_random, pick.random);
-      trace(path_trace_schema::EventSlot::closure_weight, sc.weight);
-      trace(path_trace_schema::EventSlot::closure_n, sc.N);
+      trace(trace_schema::EventSlot::closure_random, pick.random);
+      trace(trace_schema::EventSlot::closure_weight, sc.weight);
+      trace(trace_schema::EventSlot::closure_n, sc.N);
     }
 
     UInt label = closure::label_none;
@@ -662,21 +664,21 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
       $if((bsdf_pdf != 0.0f) & non_zero_eval) {
         label = bsdf_label;
         if (config.path_trace_enabled) {
-          trace(path_trace_schema::EventSlot::bsdf_meta,
+          trace(trace_schema::EventSlot::bsdf_meta,
                 make_float3(bsdf_pdf, bsdf_pdf, label.cast<float>()));
-          trace(path_trace_schema::EventSlot::bsdf_wo, bsdf_wo);
-          trace(path_trace_schema::EventSlot::bsdf_eval,
+          trace(trace_schema::EventSlot::bsdf_wo, bsdf_wo);
+          trace(trace_schema::EventSlot::bsdf_eval,
                 spectral ? sample.reflectance_to_rgb(
                                sample.spectrum_from_eval(*bsdf_spec_sum))
                          : bsdf_sum);
-          trace(path_trace_schema::EventSlot::bsdf_roughness_eta,
+          trace(trace_schema::EventSlot::bsdf_roughness_eta,
                 make_float3(bsdf_sampled_roughness, bsdf_eta));
         }
         const auto transparent = (label & closure::label_transparent) != 0u;
         $if(transparent) {
           // No direction normalization, geometry fetch/offset or differential
           // widening occurs on this edge of the original integrator.
-          sample.ray->set_t_min(surface_ray::intersection_t_offset(
+          sample.ray->set_t_min(surfaces::ray::intersection_t_offset(
               max(sample.ray->t_min(), sd.ray_length)));
         }
         $else {
@@ -760,18 +762,18 @@ SurfaceScatterStage::Result emit_cycles_svm_surface_scatter(
         sample.ray_source_object = continuation_source_object(context.surface);
         sample.ray_source_primitive = context.surface.cycles_primitive_index;
         if (config.path_trace_enabled) {
-          trace(path_trace_schema::EventSlot::post_depth,
+          trace(trace_schema::EventSlot::post_depth,
                 make_float3(sample.path_depth.cast<float>(), sample.transparent_depth.cast<float>(),
                             sample.cycles_rng_offset.cast<float>()));
-          trace(path_trace_schema::EventSlot::post_throughput,
+          trace(trace_schema::EventSlot::post_throughput,
                 spectral ? sample.reflectance_to_rgb(sample.throughput)
                          : sample.throughput.vec3());
-          trace(path_trace_schema::EventSlot::post_ray_p, sample.ray->origin());
-          trace(path_trace_schema::EventSlot::post_ray_d, sample.ray->direction());
-          trace(path_trace_schema::EventSlot::post_flags, sample.trace_uint32(sample.path_flags));
-          trace(path_trace_schema::EventSlot::post_mis,
+          trace(trace_schema::EventSlot::post_ray_p, sample.ray->origin());
+          trace(trace_schema::EventSlot::post_ray_d, sample.ray->direction());
+          trace(trace_schema::EventSlot::post_flags, sample.trace_uint32(sample.path_flags));
+          trace(trace_schema::EventSlot::post_mis,
                 make_float3(sample.previous_bsdf_pdf, sample.minimum_bsdf_pdf, sample.continuation_probability));
-          trace(path_trace_schema::EventSlot::post_visibility, sample.trace_uint32(sample.cycles_path_visibility));
+          trace(trace_schema::EventSlot::post_visibility, sample.trace_uint32(sample.cycles_path_visibility));
         }
       };
     };

@@ -18,7 +18,7 @@ bool use_epoch_optical_depth_diagnostic() noexcept {
 namespace {
 
 using namespace luisa::compute;
-namespace guiding = ::psycles::render::volume_guiding;
+namespace guiding = ::psycles::render::volumes::guiding;
 
 inline constexpr std::array gaussian{
     0.0012273699895602f,

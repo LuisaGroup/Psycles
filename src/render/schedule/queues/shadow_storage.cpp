@@ -148,8 +148,8 @@ ShadowIntersectionBatchStorage::materialize(
   for (auto index = std::size_t{0u}; index < shadow_intersection_batch_capacity;
        ++index) {
     auto &hit = batch->hits[static_cast<luisa::uint>(index)];
-    hit->instance = surface_ray::invalid_primitive;
-    hit->primitive = surface_ray::invalid_primitive;
+    hit->instance = surfaces::ray::invalid_primitive;
+    hit->primitive = surfaces::ray::invalid_primitive;
     hit->hit_type = static_cast<std::uint32_t>(luisa::compute::HitType::Miss);
     hit->distance = miss_distance;
     hit->barycentric = luisa::compute::make_float2(0.0f);

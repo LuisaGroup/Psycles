@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <string_view>
 
-namespace psycles::render::path_trace_schema {
+namespace psycles::render::integrators::transport::trace {
 
 inline constexpr std::string_view name{"psycles.cycles-path-trace"};
 inline constexpr std::uint32_t version = 3u;
@@ -134,4 +134,4 @@ enum class ForwardEventSlot : std::uint32_t {
            field;
 }
 
-}// namespace psycles::render::path_trace_schema
+}// namespace psycles::render::integrators::transport::trace

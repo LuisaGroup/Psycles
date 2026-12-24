@@ -106,13 +106,13 @@ class EnvironmentVolumeLightProvider final
                     _event.bounce.sample.invocation.config.scene
                         ->cycles_background_object_index;
                 _result.light_primitive =
-                    surface_ray::
+                    surfaces::ray::
                         invalid_primitive;
                 _result.light_instance =
-                    surface_ray::
+                    surfaces::ray::
                         invalid_primitive;
                 _result.light_accel_primitive =
-                    surface_ray::
+                    surfaces::ray::
                         invalid_primitive;
                 _result.use_mis = true;
                 _result.emission_is_constant =

@@ -404,7 +404,7 @@ DirectLightShadowStep DirectLightTaskEvaluator::shade_shadow(
                 ordered_batch->hits[static_cast<luisa::uint>(shadow_intersection_batch_capacity) - 1u]);
           }
           task.ray_minimum =
-              surface_ray::intersection_t_offset(last_distance);
+              surfaces::ray::intersection_t_offset(last_distance);
           continue_shadow = true;
         }
         $else { visible = true; };

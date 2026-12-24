@@ -301,7 +301,7 @@ template<typename ScenePtr, typename AccelT>
         trace_maximum);
     const auto reject_entry_primitive = bounce == 0u;
     Var<luisa::compute::CommittedHit> candidate_hit;
-    UInt primary_hit_instance = surface_ray::invalid_primitive;
+    UInt primary_hit_instance = surfaces::ray::invalid_primitive;
     if (scene->indexed_quads) {
         indexed::trace_closest_subsurface(
             *scene, query_ray, entry_primary_instance, path.ray_source_object,
@@ -381,7 +381,7 @@ template<typename ScenePtr, typename AccelT>
                             primary_instance,
                             instance.cycles_object_index,
                             instance.cycles_object_index != ~0u);
-                        const auto self = surface_ray::same_primitive(
+                        const auto self = surfaces::ray::same_primitive(
                             primary_instance,
                             candidate_value->prim,
                             path.pending_subsurface_hit.instance,
@@ -535,8 +535,8 @@ template<typename ScenePtr, typename AccelT>
     Float opposite_distance = 0.0f;
     Float exit_distance = 0.0f;
     Var<luisa::compute::CommittedHit> exit_hit;
-    exit_hit.inst = surface_ray::invalid_primitive;
-    exit_hit.prim = surface_ray::invalid_primitive;
+    exit_hit.inst = surfaces::ray::invalid_primitive;
+    exit_hit.prim = surfaces::ray::invalid_primitive;
     exit_hit.bary = make_float2(0.0f);
     exit_hit.hit_type = static_cast<std::uint32_t>(
         luisa::compute::HitType::Miss);
@@ -547,7 +547,7 @@ template<typename ScenePtr, typename AccelT>
         scene->traversal_object_instance_buffer.has_value();
     const UInt entry_primary_instance = path.pending_subsurface_hit.instance;
     const UInt entry_primitive = path.pending_subsurface_hit.primitive;
-    UInt entry_local_instance = surface_ray::invalid_primitive;
+    UInt entry_local_instance = surfaces::ray::invalid_primitive;
     Bool walk_active = guide_length != 1.0f;
     if (can_use_local_subsurface_id) {
         const auto table_size = static_cast<std::uint32_t>(
@@ -557,7 +557,7 @@ template<typename ScenePtr, typename AccelT>
                 (*scene->primary_to_subsurface_local_buffer)
                     ->read(entry_primary_instance);
         };
-        walk_active &= (entry_local_instance != surface_ray::invalid_primitive);
+        walk_active &= (entry_local_instance != surfaces::ray::invalid_primitive);
     }
 
     // The entry ray probes the opposite interface and excludes the source
@@ -968,8 +968,8 @@ Bool SubsurfaceRandomWalkComponent::transport(
     Float opposite_distance = 0.0f;
     Float exit_distance = 0.0f;
     Var<luisa::compute::CommittedHit> exit_hit;
-    exit_hit.inst = surface_ray::invalid_primitive;
-    exit_hit.prim = surface_ray::invalid_primitive;
+    exit_hit.inst = surfaces::ray::invalid_primitive;
+    exit_hit.prim = surfaces::ray::invalid_primitive;
     exit_hit.bary = make_float2(0.0f);
     exit_hit.hit_type = static_cast<std::uint32_t>(
         luisa::compute::HitType::Miss);
@@ -980,7 +980,7 @@ Bool SubsurfaceRandomWalkComponent::transport(
         scene->traversal_object_instance_buffer.has_value();
     const UInt entry_primary_instance = path.pending_subsurface_hit.instance;
     const UInt entry_primitive = path.pending_subsurface_hit.primitive;
-    UInt entry_local_instance = surface_ray::invalid_primitive;
+    UInt entry_local_instance = surfaces::ray::invalid_primitive;
     Bool walk_active = mapped.valid;
     if (can_use_local_subsurface_id) {
         const auto table_size = static_cast<std::uint32_t>(
@@ -990,7 +990,7 @@ Bool SubsurfaceRandomWalkComponent::transport(
                 (*scene->primary_to_subsurface_local_buffer)
                     ->read(entry_primary_instance);
         };
-        walk_active &= (entry_local_instance != surface_ray::invalid_primitive);
+        walk_active &= (entry_local_instance != surfaces::ray::invalid_primitive);
     }
 
     // The entry ray probes the opposite interface and excludes the source

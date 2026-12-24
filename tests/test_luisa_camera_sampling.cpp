@@ -18,7 +18,8 @@
 namespace {
 
 using namespace luisa::compute;
-namespace camera_sampling = psycles::render::camera_sampling;
+namespace lenses = psycles::render::lenses;
+namespace film = psycles::render::sensors::film;
 
 constexpr std::array random_samples{luisa::float2{0.5f, 0.5f},
                                     luisa::float2{0.75f, 0.5f},
@@ -98,9 +99,9 @@ int main(int argc, char **argv) {
                            BufferFloat2 polygon) noexcept {
         const auto index = dispatch_x();
         const auto random = randoms.read(index);
-        disk.write(index, camera_sampling::sample_aperture(random, 0u, 0.0f));
+        disk.write(index, lenses::sample_aperture(random, 0u, 0.0f));
         polygon.write(index,
-                      camera_sampling::sample_aperture(random, 5u, 0.37f));
+                      lenses::sample_aperture(random, 5u, 0.37f));
     };
     auto shader = device.compile(evaluate);
     Kernel1D evaluate_raster = [](BufferFloat2 samples,
@@ -109,8 +110,8 @@ int main(int argc, char **argv) {
         const auto sample = samples.read(index);
         const auto output_y = cast<uint>(sample.x);
         constexpr auto height = 8u;
-        const auto cycles_y = camera_sampling::cycles_pixel_y(output_y, height);
-        const auto output_filter = camera_sampling::output_filter_y(sample.y);
+        const auto cycles_y = film::cycles_pixel_y(output_y, height);
+        const auto output_filter = film::output_filter_y(sample.y);
         const auto cycles_raster = 2.0f * (cast<float>(cycles_y) + sample.y) /
                                        static_cast<float>(height) -
                                    1.0f;
@@ -128,7 +129,7 @@ int main(int argc, char **argv) {
                                   BufferFloat results) noexcept {
         const auto index = dispatch_x();
         results.write(index,
-                      psycles::render::pixel_filter::sample(
+                      psycles::render::sensors::film::filter::sample(
                           table, samples.read(index)));
     };
     auto filter_shader = device.compile(evaluate_filter);
@@ -148,7 +149,7 @@ int main(int argc, char **argv) {
                 4.25f,
                 index == 2u);
             auto range =
-                camera_sampling::camera_clip_range(
+                lenses::camera_clip_range(
                     near_clip,
                     far_clip,
                     cosine);
@@ -157,7 +158,7 @@ int main(int argc, char **argv) {
             const auto differential_direction =
                 0.2f + cast<float>(index) * 0.1f;
             const auto clipped_differential_position =
-                camera_sampling::advance_compact_differential_position(
+                lenses::advance_compact_differential_position(
                     differential_position,
                     differential_direction,
                     range.x);
@@ -182,7 +183,7 @@ int main(int argc, char **argv) {
                 make_float4(0.0f, 0.0f, 0.08164958655834198f, 0.0f),
                 make_float4(0.4866490066051483f, 4.260610580444336f,
                             0.8810397982597351f, 1.0f));
-            const auto camera_ray = camera_sampling::camera_to_world_ray(
+            const auto camera_ray = lenses::camera_to_world_ray(
                 transform,
                 make_float3(0.9460067749023438f, 0.0f, 0.0f),
                 make_float3(-0.3722669184207916f,
@@ -310,7 +311,7 @@ int main(int argc, char **argv) {
     std::array<float, knots.size()> actual{};
     Kernel1D invert = [](BufferFloat table, BufferFloat input, BufferFloat output) noexcept {
         const auto i = dispatch_x();
-        output.write(i, psycles::render::pixel_filter::sample_piecewise(table, input.read(i)));
+        output.write(i, psycles::render::sensors::film::filter::sample_piecewise(table, input.read(i)));
     };
     auto inverse_shader = device.compile(invert);
     stream << filter_table_buffer.copy_from(luisa::span{cdf})

@@ -505,15 +505,15 @@ struct TileComparisonError {
                     const auto &a = reference[i].guide;
                     const auto &b = sample[i].guide;
                     const auto pixels = window.width * window.height;
-                    check(a.raw.size() == pixels * volume_guiding::raw_pixel_stride &&
+                    check(a.raw.size() == pixels * volumes::guiding::raw_pixel_stride &&
                           b.raw.size() == a.raw.size() &&
-                          a.denoised.size() == pixels * volume_guiding::denoised_pixel_stride &&
+                          a.denoised.size() == pixels * volumes::guiding::denoised_pixel_stride &&
                           b.denoised.size() == a.denoised.size(), "invalid per-pixel guide buffers");
                     TileComparisonError raw_sum, raw_depth, frozen_sum, frozen_depth;
                     unsigned raw_count_changes = 0, frozen_count_changes = 0, populated = 0;
                     unsigned denoised_changes = 0, state_errors = 0;
                     for (unsigned p = 0; p < pixels; ++p) {
-                        const auto slot = p * volume_guiding::raw_pixel_stride + volume_guiding::optical_depth_slot;
+                        const auto slot = p * volumes::guiding::raw_pixel_stride + volumes::guiding::optical_depth_slot;
                         const auto av = a.raw[slot], bv = b.raw[slot];
                         raw_sum.add(av.x, bv.x);
                         frozen_sum.add(av.z, bv.z);

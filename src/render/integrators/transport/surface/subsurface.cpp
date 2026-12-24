@@ -701,7 +701,7 @@ private:
             } else if (scene->primary_to_subsurface_local_buffer.has_value() &&
                 scene->traversal_object_instance_buffer.has_value()) {
                 const UInt entry_primary_instance = pending_hit.instance;
-                UInt entry_local_instance = surface_ray::invalid_primitive;
+                UInt entry_local_instance = surfaces::ray::invalid_primitive;
                 const auto table_size = static_cast<std::uint32_t>(
                     scene->primary_to_subsurface_local_host.size());
                 $if(entry_primary_instance < table_size) {
@@ -709,7 +709,7 @@ private:
                         (*scene->primary_to_subsurface_local_buffer)
                             ->read(entry_primary_instance);
                 };
-                $if(entry_local_instance != surface_ray::invalid_primitive) {
+                $if(entry_local_instance != surfaces::ray::invalid_primitive) {
                     const auto handle_subsurface_probe =
                         [&](luisa::compute::SurfaceCandidate
                                 &candidate) noexcept {

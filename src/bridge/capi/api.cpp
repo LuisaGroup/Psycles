@@ -11,7 +11,7 @@
 #include <exception>
 #include <sstream>
 
-namespace psycles::capi::detail {
+namespace psycles::adapter::capi::detail {
 
 void write_cstr(char *dst, std::size_t cap, std::string_view text) noexcept {
     if (dst == nullptr || cap == 0u) {
@@ -300,9 +300,9 @@ void write_update_stats(
 
 }// namespace
 
-}// namespace psycles::capi::detail
+}// namespace psycles::adapter::capi::detail
 
-using namespace psycles::capi::detail;
+using namespace psycles::adapter::capi::detail;
 
 extern "C" {
 

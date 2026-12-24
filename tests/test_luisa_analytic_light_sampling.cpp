@@ -25,9 +25,9 @@ using psycles::render::make_area_light_parameters;
 using psycles::render::make_spot_light_parameters;
 using psycles::test_support::light_parameter_constant;
 namespace analytic_light =
-    psycles::render::analytic_light_sampling;
+    psycles::render::lights::analytic::sampling;
 namespace analytic_intersection =
-    psycles::render::analytic_light_intersection;
+    psycles::render::lights::analytic::intersection;
 namespace light_math =
     psycles::render::lights;
 

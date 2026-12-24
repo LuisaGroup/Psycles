@@ -18,8 +18,8 @@
 namespace psycles::render::detail {
 
 ScenePrimitiveIdentity ScenePrimitiveIdentity::invalid() noexcept {
-  return {.object = surface_ray::invalid_primitive,
-          .primitive = surface_ray::invalid_primitive};
+  return {.object = surfaces::ray::invalid_primitive,
+          .primitive = surfaces::ray::invalid_primitive};
 }
 
 Bool ScenePrimitiveIdentity::matches(
@@ -48,8 +48,8 @@ private:
         ClosestPagingCursor *paging = nullptr) const noexcept {
     if (_plan.primitives.empty()) {
       Var<luisa::compute::CommittedHit> miss;
-      miss->inst = surface_ray::invalid_primitive;
-      miss->prim = surface_ray::invalid_primitive;
+      miss->inst = surfaces::ray::invalid_primitive;
+      miss->prim = surfaces::ray::invalid_primitive;
       miss->bary = make_float2(0.0f);
       miss->hit_type =
           static_cast<std::uint32_t>(luisa::compute::HitType::Miss);
@@ -205,7 +205,7 @@ private:
                   .on_procedural_candidate(handle_procedural));
         }
         Var<luisa::compute::CommittedHit> result;
-        $if(src.inst == surface_ray::invalid_primitive) {
+        $if(src.inst == surfaces::ray::invalid_primitive) {
           const auto surface_hit =
               scene->accel->intersect(ray, {.visibility_mask = visibility_mask});
           result->inst = surface_hit.inst;
@@ -250,9 +250,9 @@ private:
 
     const Bool has_any_exclusion =
         has_light_exclusion
-            ? ((source.primitive != surface_ray::invalid_primitive) |
-               (light.primitive != surface_ray::invalid_primitive))
-            : (source.primitive != surface_ray::invalid_primitive);
+            ? ((source.primitive != surfaces::ray::invalid_primitive) |
+               (light.primitive != surfaces::ray::invalid_primitive))
+            : (source.primitive != surfaces::ray::invalid_primitive);
     const auto handle_surface =
         [&](auto &candidate) noexcept {
           $if(!has_any_exclusion & !Bool{has_light_exclusion && scene->has_shadow_links}) {
@@ -743,9 +743,9 @@ private:
           static_cast<void>(ignored);
         } else {
           const Bool bypass_excl =
-              (src.inst == surface_ray::invalid_primitive) &
-              (dst.inst == surface_ray::invalid_primitive) &
-              (previous_triangle.x == surface_ray::invalid_primitive);
+              (src.inst == surfaces::ray::invalid_primitive) &
+              (dst.inst == surfaces::ray::invalid_primitive) &
+              (previous_triangle.x == surfaces::ray::invalid_primitive);
           Bool occluded = false;
           $if(bypass_excl & (ray->t_min() == 0.0f)) {
             occluded = scene->accel->intersect_any(
@@ -1373,7 +1373,7 @@ private:
     std::array<Float, 4u> distances{0.0f, 0.0f, 0.0f, 0.0f};
     const bool has_object_table =
         scene->traversal_object_instance_buffer.has_value();
-    UInt fast_inst = surface_ray::invalid_primitive;
+    UInt fast_inst = surfaces::ray::invalid_primitive;
     UInt fast_prim_offset = 0u;
     if (has_object_table) {
       $if(source_object < scene->traversal_object_instance_count) {
@@ -1393,7 +1393,7 @@ private:
           Bool matched = false;
           UInt cycles_prim = 0u;
           if (has_object_table) {
-            $if(fast_inst != surface_ray::invalid_primitive) {
+            $if(fast_inst != surfaces::ray::invalid_primitive) {
               matched = primary_instance == fast_inst;
               cycles_prim = fast_prim_offset + hit->prim;
             }
@@ -1468,8 +1468,8 @@ public:
     }
 
     Var<luisa::compute::CommittedHit> best;
-    best->inst = surface_ray::invalid_primitive;
-    best->prim = surface_ray::invalid_primitive;
+    best->inst = surfaces::ray::invalid_primitive;
+    best->prim = surfaces::ray::invalid_primitive;
     best->bary = make_float2(0.0f);
     best->hit_type = static_cast<std::uint32_t>(luisa::compute::HitType::Miss);
     best->committed_ray_t = ray->t_max();

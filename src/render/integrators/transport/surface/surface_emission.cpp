@@ -1,7 +1,9 @@
 #include "../../../sensors/film/light_pass.h"
+#include <psycles/render/integrators/transport/trace_schema.h>
 #include "surface_emission.h"
 
 namespace psycles::render::detail {
+namespace trace_schema = integrators::transport::trace;
 
 void emit_surface_emission(
     SurfaceGeometryContext &surface, const SurfacePreparation &preparation,
@@ -130,17 +132,17 @@ void emit_surface_emission(
                                               LightPassBuffer::emission);
   };
   sample.trace_write_forward_event(
-      path_step, path_trace_schema::ForwardEventSlot::forward_emission,
+      path_step, trace_schema::ForwardEventSlot::forward_emission,
       emitted);
   sample.trace_write_forward_event(
-      path_step, path_trace_schema::ForwardEventSlot::forward_policy,
+      path_step, trace_schema::ForwardEventSlot::forward_policy,
       make_float3(cast<float>(surface.emission_sampling), forward_selection_pdf,
                   select(0.0f, 1.0f, forward_pdf_valid)));
   sample.trace_write_forward_event(
-      path_step, path_trace_schema::ForwardEventSlot::forward_mis,
+      path_step, trace_schema::ForwardEventSlot::forward_mis,
       make_float3(previous_bsdf_pdf, forward_light_pdf, emission_weight));
   sample.trace_write_forward_event(
-      path_step, path_trace_schema::ForwardEventSlot::forward_contribution,
+      path_step, trace_schema::ForwardEventSlot::forward_contribution,
       emission_contribution);
 }
 

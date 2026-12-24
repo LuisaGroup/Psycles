@@ -29,7 +29,7 @@ struct FilmSamplingSupport {
   // spectral segments use independent proposals. Keep the conservative
   // radius for plugins whose actual fixed-channel behavior is not known.
   if (has_volumes && support.volume_history) {
-    result.halo = volume_guiding::filter_radius * std::bit_width(samples - 1u);
+    result.halo = volumes::guiding::filter_radius * std::bit_width(samples - 1u);
   }
   // Probe statistics cover one absolute screen cell. A probe can itself
   // read filtered history, so the two support radii add.

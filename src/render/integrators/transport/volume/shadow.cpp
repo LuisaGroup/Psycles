@@ -138,7 +138,7 @@ class VolumeShadowComponentImpl final
         const bool use_volume_boundary_accel =
             _scene->volume_boundary_accel.has_value() &&
             _scene->primary_to_volume_local_buffer.has_value();
-        UInt local_light_inst = surface_ray::invalid_primitive;
+        UInt local_light_inst = surfaces::ray::invalid_primitive;
         if (use_volume_boundary_accel) {
             const auto n_primary = static_cast<std::uint32_t>(
                 _scene->primary_to_volume_local_host.size());
@@ -156,7 +156,7 @@ class VolumeShadowComponentImpl final
                     const auto hit = candidate.hit();
                     const auto &emitter = use_volume_boundary_accel ? local_light_inst : light_instance;
                     auto accept = !history.contains(hit->inst, hit->prim) &
-                                  !surface_ray::same_primitive(hit->inst, hit->prim,
+                                  !surfaces::ray::same_primitive(hit->inst, hit->prim,
                                                                emitter, light_primitive);
                     if (use_volume_boundary_accel &&
                         !_scene->all_volume_boundary_primitives_have_volume) {

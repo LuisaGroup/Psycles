@@ -8,7 +8,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::volume_guiding {
+namespace psycles::render::volumes::guiding {
 
 inline constexpr std::uint32_t raw_scatter_slot = 0u;
 inline constexpr std::uint32_t raw_transmit_slot = 1u;
@@ -31,4 +31,4 @@ encode_rgbe(luisa::compute::Float3 rgb) noexcept;
 [[nodiscard]] luisa::compute::Float3
 decode_rgbe(luisa::compute::UInt rgbe) noexcept;
 
-}// namespace psycles::render::volume_guiding
+}// namespace psycles::render::volumes::guiding

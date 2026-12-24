@@ -625,11 +625,11 @@ MnTraceHit trace_mnee_surface(
                  static_cast<unsigned>(abi::SD_OBJECT_CAUSTICS_RECEIVER)) != 0u;
     }
     $else {
-      $if(target_cycles_object != surface_ray::invalid_primitive) {
+      $if(target_cycles_object != surfaces::ray::invalid_primitive) {
         accept &= (cobj == target_cycles_object);
       };
     };
-    $if(ignore_light_cycles_object != surface_ray::invalid_primitive) {
+    $if(ignore_light_cycles_object != surfaces::ray::invalid_primitive) {
       accept &= (cobj != ignore_light_cycles_object);
     };
     return accept;
@@ -1182,9 +1182,9 @@ Bool run_newton_walk(
                       : vi.cycles_object;
               const auto h = trace_mnee_surface(
                   scene, proj_ray, skip_inst, skip_prim,
-                  surface_ray::invalid_primitive,
-                  surface_ray::invalid_primitive, proj_target_cobj,
-                  surface_ray::invalid_primitive, ooc_miss_geom);
+                  surfaces::ray::invalid_primitive,
+                  surfaces::ray::invalid_primitive, proj_target_cobj,
+                  surfaces::ray::invalid_primitive, ooc_miss_geom);
               $if(!h.hit) { step_accepted = false; }
               $else {
                 CasterVertexVar proj_v{};
@@ -1245,7 +1245,7 @@ Bool check_chain_visibility(
           prev_p, seg / seg_len, kRayEps, max(seg_len - kRayEps, kRayEps));
       const auto blk = trace_mnee_surface(
           scene, seg_ray, p_inst, p_prim, vi.inst, vi.prim,
-          surface_ray::invalid_primitive, task.light_cycles_object,
+          surfaces::ray::invalid_primitive, task.light_cycles_object,
           ooc_miss_geom);
       $if(blk.hit) { vis_ok = false; };
     };
@@ -1267,8 +1267,8 @@ Bool check_chain_visibility(
       const auto l_ray = make_ray(last_v.p, to_light_dir, kRayEps, tmax);
       const auto blk = trace_mnee_surface(
           scene, l_ray, last_v.inst, last_v.prim,
-          surface_ray::invalid_primitive, surface_ray::invalid_primitive,
-          surface_ray::invalid_primitive, task.light_cycles_object,
+          surfaces::ray::invalid_primitive, surfaces::ray::invalid_primitive,
+          surfaces::ray::invalid_primitive, task.light_cycles_object,
           ooc_miss_geom);
       $if(blk.hit) { vis_ok = false; };
     };
@@ -1339,7 +1339,7 @@ LightFactorResult evaluate_light_factor(
   }
   $elif(light.type == static_cast<std::uint32_t>(LightType::cylinder)) {
     out.ok = dot(-light_basis.last_wo, task.light_normal) > 0.0f;
-    scalar_eval_over_pdf = analytic_light_sampling::inverse_pi /
+    scalar_eval_over_pdf = lights::analytic::sampling::inverse_pi /
                            max(task.light_area_pdf, 1.0e-20f);
   }
   $elif(is_distant) {
@@ -1357,17 +1357,17 @@ LightFactorResult evaluate_light_factor(
   $else {
     const auto spot = light.type == static_cast<std::uint32_t>(LightType::spot);
     const auto normalize_power = (light.flags & light_flag_normalize) != 0u;
-    const auto pt_factor = analytic_light_sampling::point_eval_factor(
+    const auto pt_factor = lights::analytic::sampling::point_eval_factor(
         light_gpu_radius(light), normalize_power);
     Float atten = 1.0f;
     Bool side_ok = (light_gpu_radius(light) == 0.0f) |
                    (dot(-light_basis.last_wo, task.light_normal) > 0.0f);
     $if(spot) {
-      const auto l_tfm = analytic_light_sampling::light_linear_transform(
+      const auto l_tfm = lights::analytic::sampling::light_linear_transform(
           light_gpu_axis_x(light), light_gpu_axis_y(light), light_gpu_axis_z(light), light_gpu_axis_scale(light));
-      const auto local_ray = analytic_light_sampling::spot_light_to_local(
+      const auto local_ray = lights::analytic::sampling::spot_light_to_local(
           -light_basis.last_wo, l_tfm);
-      atten = analytic_light_sampling::spot_light_attenuation(
+      atten = lights::analytic::sampling::spot_light_attenuation(
           local_ray, light.spot);
     };
     out.ok = side_ok & (atten > 0.0f);

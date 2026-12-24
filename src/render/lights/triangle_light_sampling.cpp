@@ -11,7 +11,7 @@ namespace {
 [[nodiscard]] TriangleLightSample area_sample(
     const TriangleLightSampleInput &input) noexcept {
     const auto barycentric =
-        spherical_geometry::low_distortion_triangle_barycentric(
+        lights::spherical::low_distortion_triangle_barycentric(
             input.random);
     const auto position =
         (1.0f - barycentric.x - barycentric.y) * input.p0 +
@@ -58,7 +58,7 @@ TriangleLightSample
 TriangleLightSampling::from_position(
     const TriangleLightSampleInput &input) const noexcept {
     const auto sample =
-        spherical_geometry::sample_triangle(
+        lights::spherical::sample_triangle(
             input.reference,
             input.p0,
             input.p1,
@@ -80,7 +80,7 @@ TriangleLightSampling::from_intersection(
     const TriangleLightSampleInput &input,
     Float3 light_position) const noexcept {
     const auto pdf =
-        spherical_geometry::triangle_directional_pdf(
+        lights::spherical::triangle_directional_pdf(
             input.reference,
             light_position,
             input.p0,

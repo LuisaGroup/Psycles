@@ -441,7 +441,7 @@ def cpp_header() -> str:
         "#include <cstdint>",
         "#include <string_view>",
         "",
-        "namespace psycles::render::path_trace_schema {",
+        "namespace psycles::render::integrators::transport::trace {",
         "",
         f'inline constexpr std::string_view name{{"{SCHEMA_NAME}"}};',
         f"inline constexpr std::uint32_t version = {SCHEMA_VERSION}u;",
@@ -524,7 +524,7 @@ def cpp_header() -> str:
         "           field;",
         "}",
         "",
-        "}// namespace psycles::render::path_trace_schema",
+        "}// namespace psycles::render::integrators::transport::trace",
         "",
     ]
     return "\n".join(lines)
@@ -564,13 +564,13 @@ def cpp_scheduler_comparison_header() -> str:
         "#include <array>",
         "#include <cstdint>",
         "",
-        "namespace psycles::render::path_trace_schema {",
+        "namespace psycles::render::integrators::transport::trace {",
         "inline constexpr std::array<std::uint8_t, slot_count>",
         "    scheduler_exact_component_masks{",
         *[f"        0x{scheduler_exact_component_mask(slot):x}u, // {slot.index}: {slot.name}"
           for slot in SLOTS],
         "};",
-        "}// namespace psycles::render::path_trace_schema",
+        "}// namespace psycles::render::integrators::transport::trace",
         "",
     ])
 

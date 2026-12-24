@@ -188,8 +188,8 @@ void LuisaRenderSession::prepare_film_buffers(
         _volume_guiding_denoised = _scene->device.create_buffer<luisa::uint>(filtered_slots);
         _volume_guiding_intermediate = _scene->device.create_buffer<luisa::uint>(filtered_slots);
         if (raw_slots == 1u) {
-            const auto saved = (count * volume_guiding::raw_pixel_stride - raw_slots) * sizeof(luisa::float4) +
-                               (count * volume_guiding::denoised_pixel_stride - filtered_slots) *
+            const auto saved = (count * volumes::guiding::raw_pixel_stride - raw_slots) * sizeof(luisa::float4) +
+                               (count * volumes::guiding::denoised_pixel_stride - filtered_slots) *
                                    2u * sizeof(luisa::uint);
             LUISA_INFO("Omitting inactive volume guiding storage: pixels={} saved_bytes={}", count, saved);
         }

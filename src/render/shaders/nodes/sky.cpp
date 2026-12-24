@@ -26,7 +26,7 @@ constexpr auto two_over_pi = 2.0f / pi;
 [[nodiscard]] Float2 direction_to_spherical(Expr<luisa::float3> direction) {
   return make_float2(
       acos(clamp(direction.z, -1.0f, 1.0f)),
-      spherical_geometry::canonical_direction_azimuth(direction));
+      lights::spherical::canonical_direction_azimuth(direction));
 }
 
 [[nodiscard]] Float3 spherical_to_direction(Float theta, Float phi) {
@@ -79,7 +79,7 @@ sky_radiance_analytic(Cursor &cursor, const KernelGlobals &kg,
   const auto config_y = sky_configuration(cursor);
   const auto config_z = sky_configuration(cursor);
     const auto phi =
-        half_pi - spherical_geometry::canonical_direction_azimuth(direction);
+        half_pi - lights::spherical::canonical_direction_azimuth(direction);
     // Cycles computes the angular separation before clamping the query to the
     // horizon. Moving this clamp above gamma changes below-horizon radiance.
     const auto clamped_z = clamp(direction.z, -1.0f, 1.0f);
@@ -161,7 +161,7 @@ sky_radiance_nishita(Cursor &cursor, const KernelGlobals &kernel_globals,
   const auto sun_direction =
       spherical_to_direction(sun_elevation - half_pi, sun_rotation - half_pi);
   const auto sun_direction_angle =
-      spherical_geometry::precise_angle(direction, sun_direction);
+      lights::spherical::precise_angle(direction, sun_direction);
   const auto half_angular = angular_diameter * 0.5f;
   const auto direction_elevation = half_pi - spherical.x;
 

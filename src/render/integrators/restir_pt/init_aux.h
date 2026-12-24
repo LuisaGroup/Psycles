@@ -124,8 +124,8 @@ inline void restir_compile_init_aux_kernels(
         const UInt seed = restir_path_seed(params.seed, pix, pass_id);
         Float2 u_sub = restir_r2_2d(params.seed, pix, pass_id, 0x13579bdfu);
         $if(has_filter != 0u) {
-          const Float jx = pixel_filter::sample(filter_table, u_sub.x);
-          const Float jy = pixel_filter::sample(filter_table, u_sub.y);
+          const Float jx = sensors::film::filter::sample(filter_table, u_sub.x);
+          const Float jy = sensors::film::filter::sample(filter_table, u_sub.y);
           u_sub = make_float2(jx, 1.0f - jy);
         };
         const auto cr = bidir::bidir_camera_generate_ray(cam, px, py, u_sub);

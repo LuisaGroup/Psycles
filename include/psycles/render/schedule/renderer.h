@@ -137,7 +137,7 @@ struct LuisaPathTrace {
   // Cycles film convention: zero is the lower row of the full image.
   std::uint32_t pixel_y{};
   std::uint32_t sample{};
-  std::array<Slot, path_trace_schema::slot_count> slots{};
+  std::array<Slot, integrators::transport::trace::slot_count> slots{};
 };
 
 class LuisaPathTraceSink {

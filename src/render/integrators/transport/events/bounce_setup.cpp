@@ -101,7 +101,7 @@ class PathBounceSetupStageImpl final
                 parameters.ambient_occlusion_distance;
             const auto has_object_distance =
                 (parameters.ambient_occlusion_object_distance_count != 0u) &
-                (ray_source_object != surface_ray::invalid_primitive) &
+                (ray_source_object != surfaces::ray::invalid_primitive) &
                 (ray_source_object <
                  parameters.ambient_occlusion_object_distance_count);
             $if(ambient_occlusion_bounce & has_object_distance) {

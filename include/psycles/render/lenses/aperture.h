@@ -7,7 +7,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::camera_sampling {
+namespace psycles::render::lenses {
 
 inline constexpr float pi = 3.1415926535897932f;
 
@@ -48,4 +48,4 @@ sample_aperture(luisa::compute::Float2 random,
     return sample_regular_polygon(random, blade_count, rotation);
 }
 
-} // namespace psycles::render::camera_sampling
+} // namespace psycles::render::lenses

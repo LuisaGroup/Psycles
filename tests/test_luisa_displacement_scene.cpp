@@ -627,8 +627,8 @@ int main(int argc, char **argv) {
     return EXIT_FAILURE;
   }
 
-  using psycles::render::path_trace_schema::EventSlot;
-  using psycles::render::path_trace_schema::index;
+  using psycles::render::integrators::transport::trace::EventSlot;
+  using psycles::render::integrators::transport::trace::index;
   const auto &surface =
       trace_sink->trace()->slots[index(0u, EventSlot::surface_p)];
   // Native Cycles SVM decodes 16-bit octahedral packed_normal from

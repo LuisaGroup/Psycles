@@ -6,7 +6,7 @@
 #include <array>
 #include <cstdint>
 
-namespace psycles::render::path_trace_schema {
+namespace psycles::render::integrators::transport::trace {
 inline constexpr std::array<std::uint8_t, slot_count>
     scheduler_exact_component_masks{
         0xfu, // 0: header
@@ -354,4 +354,4 @@ inline constexpr std::array<std::uint8_t, slot_count>
         0x8u, // 342: forward_mis
         0x8u, // 343: forward_contribution
 };
-}// namespace psycles::render::path_trace_schema
+}// namespace psycles::render::integrators::transport::trace

@@ -10,7 +10,7 @@
 #include <thread>
 #include <vector>
 
-namespace psycles::capi::detail {
+namespace psycles::adapter::capi::detail {
 namespace {
 
 struct CoreViewportTaskImpl {
@@ -195,14 +195,14 @@ void viewport_worker_entry(std::shared_ptr<CoreViewportTaskImpl> task) noexcept 
 }
 
 }// namespace
-}// namespace psycles::capi::detail
+}// namespace psycles::adapter::capi::detail
 
 struct PsyclesCoreViewportTask {
-    std::shared_ptr<psycles::capi::detail::CoreViewportTaskImpl> impl;
+    std::shared_ptr<psycles::adapter::capi::detail::CoreViewportTaskImpl> impl;
     std::thread worker;
 };
 
-using namespace psycles::capi::detail;
+using namespace psycles::adapter::capi::detail;
 
 extern "C" {
 

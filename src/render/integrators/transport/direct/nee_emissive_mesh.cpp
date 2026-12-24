@@ -94,7 +94,7 @@ class EmissiveMeshDirectLightProvider final : public DirectLightProvider {
                     0.0f;
                 const auto same_primitive =
                     (emitter.cycles_primitive_index !=
-                     surface_ray::invalid_primitive) &
+                     surfaces::ray::invalid_primitive) &
                     (emitter.cycles_primitive_index ==
                      surface.cycles_primitive_index) &
                     (emitter.cycles_object_index ==

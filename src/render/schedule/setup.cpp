@@ -1,4 +1,5 @@
 #include "../sensors/film/light_pass.h"
+#include <psycles/render/integrators/transport/trace_schema.h>
 #include <psycles/render/integrators/transport/dimensions.h>
 #include "builder.h"
 #include "../shaders/context/emission.h"
@@ -11,6 +12,7 @@
 #include <utility>
 
 namespace psycles::render::detail {
+namespace trace_schema = integrators::transport::trace;
 
 PathKernelInvocation
 begin_path_kernel(const PathKernelConfig &config,
@@ -107,37 +109,37 @@ begin_path_kernel(const PathKernelConfig &config,
     if (config.volume_state) {
         volume_guiding_raw_base =
             pixel *
-            volume_guiding::raw_pixel_stride;
+            volumes::guiding::raw_pixel_stride;
         volume_guiding_scatter_sum =
             film_value(volume_guiding_raw,
                 volume_guiding_raw_base +
-                volume_guiding::
+                volumes::guiding::
                     raw_scatter_slot);
         volume_guiding_transmit_sum =
             film_value(volume_guiding_raw,
                 volume_guiding_raw_base +
-                volume_guiding::
+                volumes::guiding::
                     raw_transmit_slot);
         volume_guiding_optical_depth_sum =
             film_value(volume_guiding_raw,
                 volume_guiding_raw_base +
-                volume_guiding::
+                volumes::guiding::
                     optical_depth_slot);
         const auto denoised_base =
             pixel *
-            volume_guiding::
+            volumes::guiding::
                 denoised_pixel_stride;
         volume_guiding_scattered_radiance =
-            volume_guiding::decode_rgbe(
+            volumes::guiding::decode_rgbe(
                 volume_guiding_denoised.read(
                     denoised_base +
-                    volume_guiding::
+                    volumes::guiding::
                         denoised_scatter_slot));
         volume_guiding_transmitted_radiance =
-            volume_guiding::decode_rgbe(
+            volumes::guiding::decode_rgbe(
                 volume_guiding_denoised.read(
                     denoised_base +
-                    volume_guiding::
+                    volumes::guiding::
                         denoised_transmit_slot));
     }
     SurfaceQuery surface_query{
@@ -241,7 +243,7 @@ volume_guiding_majorant_optical_depth()
     if (film_accumulation == PathFilmAccumulation::atomic) {
         history = volume_guiding_raw.read(
             volume_guiding_raw_base +
-            volume_guiding::optical_depth_slot);
+            volumes::guiding::optical_depth_slot);
         if (use_epoch_optical_depth_diagnostic()) {
             history = make_float4(history.z, history.w, 0.0f, 0.0f);
         }
@@ -377,17 +379,17 @@ void PathSampleContext::trace_write(UInt slot, Float3 value) const noexcept {
     }
 }
 
-void PathSampleContext::trace_write_global(path_trace_schema::GlobalSlot slot,
+void PathSampleContext::trace_write_global(trace_schema::GlobalSlot slot,
                                            Float3 value) const noexcept {
-    trace_write(UInt{path_trace_schema::index(slot)}, value);
+    trace_write(UInt{trace_schema::index(slot)}, value);
 }
 
 void PathSampleContext::trace_write_event(UInt event,
-                                          path_trace_schema::EventSlot slot,
+                                          trace_schema::EventSlot slot,
                                           Float3 value) const noexcept {
-    $if(event < path_trace_schema::max_events) {
-        trace_write(path_trace_schema::global_slot_count +
-                        event * path_trace_schema::event_slot_count +
+    $if(event < trace_schema::max_events) {
+        trace_write(trace_schema::global_slot_count +
+                        event * trace_schema::event_slot_count +
                         static_cast<std::uint32_t>(slot),
                     value);
     };
@@ -395,11 +397,11 @@ void PathSampleContext::trace_write_event(UInt event,
 
 void PathSampleContext::trace_write_shadow_event(
     UInt event,
-    path_trace_schema::ShadowEventSlot slot,
+    trace_schema::ShadowEventSlot slot,
     Float3 value) const noexcept {
-    $if(event < path_trace_schema::max_events) {
-        trace_write(path_trace_schema::shadow_event_base +
-                        event * path_trace_schema::shadow_event_slot_count +
+    $if(event < trace_schema::max_events) {
+        trace_write(trace_schema::shadow_event_base +
+                        event * trace_schema::shadow_event_slot_count +
                         static_cast<std::uint32_t>(slot),
                     value);
     };
@@ -407,11 +409,11 @@ void PathSampleContext::trace_write_shadow_event(
 
 void PathSampleContext::trace_write_forward_event(
     UInt event,
-    path_trace_schema::ForwardEventSlot slot,
+    trace_schema::ForwardEventSlot slot,
     Float3 value) const noexcept {
-    $if(event < path_trace_schema::max_events) {
-        trace_write(path_trace_schema::forward_event_base +
-                        event * path_trace_schema::forward_event_slot_count +
+    $if(event < trace_schema::max_events) {
+        trace_write(trace_schema::forward_event_base +
+                        event * trace_schema::forward_event_slot_count +
                         static_cast<std::uint32_t>(slot),
                     value);
     };
@@ -421,11 +423,11 @@ void PathSampleContext::trace_write_closure(UInt event,
                                             std::uint32_t closure,
                                             std::uint32_t field,
                                             Float3 value) const noexcept {
-    $if(event < path_trace_schema::max_events) {
-        trace_write(path_trace_schema::global_slot_count +
-                        event * path_trace_schema::event_slot_count +
+    $if(event < trace_schema::max_events) {
+        trace_write(trace_schema::global_slot_count +
+                        event * trace_schema::event_slot_count +
                         static_cast<std::uint32_t>(
-                            path_trace_schema::EventSlot::closure_base) +
+                            trace_schema::EventSlot::closure_base) +
                         closure * 3u + field,
                     value);
     };
@@ -548,9 +550,9 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
             };
         }
     };
-    auto trace_write_global = [&](path_trace_schema::GlobalSlot slot,
+    auto trace_write_global = [&](trace_schema::GlobalSlot slot,
                                   Float3 value) noexcept {
-        trace_write(UInt{path_trace_schema::index(slot)}, value);
+        trace_write(UInt{trace_schema::index(slot)}, value);
     };
     auto throughput = SampledSpectrum::one(config.spectral_dimension());
     WavefrontSpectrumState spectrum_state{};
@@ -567,27 +569,27 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
     Float ray_dD = camera_ray.differential_direction;
     if (path_trace_enabled) {
         trace_write_global(
-            path_trace_schema::GlobalSlot::header,
-            make_float3(static_cast<float>(path_trace_schema::version),
+            trace_schema::GlobalSlot::header,
+            make_float3(static_cast<float>(trace_schema::version),
                         cast<float>(full_x),
                         cast<float>(cycles_y)));
-        trace_write_global(path_trace_schema::GlobalSlot::rng,
+        trace_write_global(trace_schema::GlobalSlot::rng,
                            make_float3(cast<float>(sample_index),
                                        cast<float>(rng_hash & 0xffffu),
                                        cast<float>(rng_hash >> 16u)));
-        trace_write_global(path_trace_schema::GlobalSlot::filter,
+        trace_write_global(trace_schema::GlobalSlot::filter,
                            make_float3(filter_sample, 0.0f));
-        trace_write_global(path_trace_schema::GlobalSlot::lens_time,
+        trace_write_global(trace_schema::GlobalSlot::lens_time,
                            camera_depth_of_field ? lens_time_sample
                                                  : make_float3(0.0f));
-        trace_write_global(path_trace_schema::GlobalSlot::ray_p, ray->origin());
-        trace_write_global(path_trace_schema::GlobalSlot::ray_d,
+        trace_write_global(trace_schema::GlobalSlot::ray_p, ray->origin());
+        trace_write_global(trace_schema::GlobalSlot::ray_d,
                            ray->direction());
-        trace_write_global(path_trace_schema::GlobalSlot::ray_range,
+        trace_write_global(trace_schema::GlobalSlot::ray_range,
                            make_float3(ray->t_min(), ray->t_max(), 0.5f));
     }
-    UInt ray_source_object = surface_ray::invalid_primitive;
-    UInt ray_source_primitive = surface_ray::invalid_primitive;
+    UInt ray_source_object = surfaces::ray::invalid_primitive;
+    UInt ray_source_primitive = surfaces::ray::invalid_primitive;
 
     Float3 radiance = make_float3(0.0f);
     Float3 sample_normal = make_float3(0.0f);
@@ -648,8 +650,8 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
     Float optical_depth = 0.0f;
     Bool pending_subsurface_exit = false;
     PendingSubsurfaceHit pending_subsurface_hit{
-        .instance = surface_ray::invalid_primitive,
-        .primitive = surface_ray::invalid_primitive,
+        .instance = surfaces::ray::invalid_primitive,
+        .primitive = surfaces::ray::invalid_primitive,
         .barycentric = make_float2(0.0f),
         .committed_ray_t = 0.0f};
     return {invocation,
@@ -664,7 +666,7 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
             std::move(ray_dD),
             std::move(ray_source_object),
             std::move(ray_source_primitive),
-            UInt{surface_ray::invalid_primitive},
+            UInt{surfaces::ray::invalid_primitive},
             std::move(radiance),
             std::move(throughput),
             std::move(spectrum_state),
@@ -757,35 +759,35 @@ void reset_path_sample(PathSampleContext &sample,
                 path_trace.write(slot, make_float4(value, 1.0f));
             };
         };
-        auto trace_write_global = [&](path_trace_schema::GlobalSlot slot,
+        auto trace_write_global = [&](trace_schema::GlobalSlot slot,
                                       Float3 value) noexcept {
-            trace_write(UInt{path_trace_schema::index(slot)}, value);
+            trace_write(UInt{trace_schema::index(slot)}, value);
         };
         trace_write_global(
-            path_trace_schema::GlobalSlot::header,
-            make_float3(static_cast<float>(path_trace_schema::version),
+            trace_schema::GlobalSlot::header,
+            make_float3(static_cast<float>(trace_schema::version),
                         cast<float>(full_x),
                         cast<float>(sample.cycles_y)));
-        trace_write_global(path_trace_schema::GlobalSlot::rng,
+        trace_write_global(trace_schema::GlobalSlot::rng,
                            make_float3(cast<float>(sample.sample_index),
                                        cast<float>(sample.rng_hash & 0xffffu),
                                        cast<float>(sample.rng_hash >> 16u)));
-        trace_write_global(path_trace_schema::GlobalSlot::filter,
+        trace_write_global(trace_schema::GlobalSlot::filter,
                            make_float3(sample.filter_sample, 0.0f));
-        trace_write_global(path_trace_schema::GlobalSlot::lens_time,
+        trace_write_global(trace_schema::GlobalSlot::lens_time,
                            camera_depth_of_field ? sample.lens_time_sample
                                                  : make_float3(0.0f));
-        trace_write_global(path_trace_schema::GlobalSlot::ray_p,
+        trace_write_global(trace_schema::GlobalSlot::ray_p,
                            sample.ray->origin());
-        trace_write_global(path_trace_schema::GlobalSlot::ray_d,
+        trace_write_global(trace_schema::GlobalSlot::ray_d,
                            sample.ray->direction());
-        trace_write_global(path_trace_schema::GlobalSlot::ray_range,
+        trace_write_global(trace_schema::GlobalSlot::ray_range,
                            make_float3(sample.ray->t_min(),
                                        sample.ray->t_max(), 0.5f));
     }
-    sample.ray_source_object = surface_ray::invalid_primitive;
-    sample.ray_source_primitive = surface_ray::invalid_primitive;
-    sample.light_receiver_object = surface_ray::invalid_primitive;
+    sample.ray_source_object = surfaces::ray::invalid_primitive;
+    sample.ray_source_primitive = surfaces::ray::invalid_primitive;
+    sample.light_receiver_object = surfaces::ray::invalid_primitive;
     sample.radiance = make_float3(0.0f);
     sample.sample_normal = make_float3(0.0f);
     sample.sample_albedo = make_float3(0.0f);
@@ -835,8 +837,8 @@ void reset_path_sample(PathSampleContext &sample,
     sample.volume_bounds_bounce = 0u;
     sample.optical_depth = 0.0f;
     sample.pending_subsurface_exit = false;
-    sample.pending_subsurface_hit.instance = surface_ray::invalid_primitive;
-    sample.pending_subsurface_hit.primitive = surface_ray::invalid_primitive;
+    sample.pending_subsurface_hit.instance = surfaces::ray::invalid_primitive;
+    sample.pending_subsurface_hit.primitive = surfaces::ray::invalid_primitive;
     sample.pending_subsurface_hit.barycentric = make_float2(0.0f);
     sample.pending_subsurface_hit.committed_ray_t = 0.0f;
 }

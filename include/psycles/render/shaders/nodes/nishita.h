@@ -412,7 +412,7 @@ template<typename Texture>
     Float sun_elevation,
     Float angular_diameter,
     Float sun_intensity) noexcept {
-    const auto angle = spherical_geometry::precise_angle(
+    const auto angle = lights::spherical::precise_angle(
         direction, sun_direction);
     const auto radius = angular_diameter * 0.5f;
     const auto direction_elevation =
@@ -494,7 +494,7 @@ template<typename Texture>
     const auto clamped_altitude =
         clamp(altitude, 1.0f, 59999.0f);
     const auto half_angular = angular_diameter * 0.5f;
-    const auto solid_angle = spherical_geometry::cap_solid_angle(half_angular);
+    const auto solid_angle = lights::spherical::cap_solid_angle(half_angular);
     const auto bottom =
         max(sun_elevation - half_angular, 0.0f);
     const auto top =

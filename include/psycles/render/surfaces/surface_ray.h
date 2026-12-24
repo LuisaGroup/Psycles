@@ -14,7 +14,7 @@
 
 #include <psycles/platform/transform.h>
 
-namespace psycles::render::surface_ray {
+namespace psycles::render::surfaces::ray {
 
 inline constexpr auto invalid_primitive =
     std::numeric_limits<std::uint32_t>::max();
@@ -483,4 +483,4 @@ closest_shadow_intersection(
         .trace();
 }
 
-} // namespace psycles::render::surface_ray
+} // namespace psycles::render::surfaces::ray

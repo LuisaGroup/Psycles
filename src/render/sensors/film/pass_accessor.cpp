@@ -442,17 +442,17 @@ compile_film_pass_accessor(luisa::compute::Device &device,
         with_optional_storage(volume_guiding_raw, [&] {
           clear_linear_buffer(
               volume_guiding_raw,
-              luisa::compute::min(pixel_count * volume_guiding::raw_pixel_stride,
+              luisa::compute::min(pixel_count * volumes::guiding::raw_pixel_stride,
                                   volume_guiding_raw.size()),
               i, stride, zero4);
           clear_linear_buffer(
               volume_guiding_denoised,
-              luisa::compute::min(pixel_count * volume_guiding::denoised_pixel_stride,
+              luisa::compute::min(pixel_count * volumes::guiding::denoised_pixel_stride,
                                   volume_guiding_denoised.size()),
               i, stride, 0u);
           clear_linear_buffer(
               volume_guiding_intermediate,
-              luisa::compute::min(pixel_count * volume_guiding::denoised_pixel_stride,
+              luisa::compute::min(pixel_count * volumes::guiding::denoised_pixel_stride,
                                   volume_guiding_intermediate.size()),
               i, stride, 0u);
         });

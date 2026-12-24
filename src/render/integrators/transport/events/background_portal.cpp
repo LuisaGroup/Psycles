@@ -8,7 +8,7 @@
 namespace psycles::render::detail {
 namespace {
 
-namespace sampling = analytic_light_sampling;
+namespace sampling = lights::analytic::sampling;
 
 [[nodiscard]] Bool possible_from(Var<LightGpu> light,
                                  Float3 reference) noexcept {

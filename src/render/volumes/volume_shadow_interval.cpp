@@ -42,7 +42,7 @@ luisa::compute::Float
 VolumeShadowIntervalCursor::advance(
     luisa::compute::Float committed_t) noexcept {
     _minimum = committed_t;
-    return surface_ray::
+    return surfaces::ray::
         intersection_t_offset(
             std::move(committed_t));
 }

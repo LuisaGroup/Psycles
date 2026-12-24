@@ -124,7 +124,7 @@ write_raw_path_trace(const psycles::render::LuisaPathTrace &trace,
   yyjson_mut_obj_add_str(document, root, "schema",
         "psycles.cycles-path-trace-raw");
   yyjson_mut_obj_add_uint(document, root, "trace_schema_version",
-        psycles::render::path_trace_schema::version);
+        psycles::render::integrators::transport::trace::version);
   yyjson_mut_obj_add_uint(document, root, "pixel_x", trace.pixel_x);
   yyjson_mut_obj_add_uint(document, root, "pixel_y", trace.pixel_y);
   yyjson_mut_obj_add_uint(document, root, "sample", trace.sample);

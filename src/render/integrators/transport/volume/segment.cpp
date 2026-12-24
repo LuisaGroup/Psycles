@@ -266,13 +266,13 @@ class PathVolumeSegmentStageImpl final
             .maximum_distance =
                 ray_maximum,
             .light_object =
-                surface_ray::invalid_primitive,
+                surfaces::ray::invalid_primitive,
             .light_primitive =
-                surface_ray::invalid_primitive,
+                surfaces::ray::invalid_primitive,
             .light_instance =
-                surface_ray::invalid_primitive,
+                surfaces::ray::invalid_primitive,
             .light_accel_primitive =
-                surface_ray::invalid_primitive,
+                surfaces::ray::invalid_primitive,
             .emission_is_constant = false,
             .use_mis = false,
             .valid = false};
@@ -804,9 +804,9 @@ class PathVolumeSegmentStageImpl final
                 sample.light_receiver_object = stack.entry(0u).object;
             }
             ray_source_object =
-                surface_ray::invalid_primitive;
+                surfaces::ray::invalid_primitive;
             ray_source_primitive =
-                surface_ray::invalid_primitive;
+                surfaces::ray::invalid_primitive;
             previous_bsdf_pdf =
                 result_phase.pdf;
             previous_mis_origin_normal =

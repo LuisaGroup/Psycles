@@ -16,7 +16,7 @@
 namespace {
 
 using namespace luisa::compute;
-namespace surface_ray = psycles::render::surface_ray;
+namespace rays = psycles::render::surfaces::ray;
 
 [[nodiscard]] bool equal_bits(float actual, float expected) noexcept {
     return std::bit_cast<std::uint32_t>(actual) ==
@@ -100,7 +100,7 @@ int main(int argc, char **argv) {
             const auto p2 =
                 make_float3(0.0f, 1.0f, 0.0f);
             const auto covered =
-                surface_ray::
+                rays::
                     source_triangle_covers_ray_origin(
                         object_origin,
                         object_direction,
@@ -108,7 +108,7 @@ int main(int argc, char **argv) {
                         p1,
                         p2);
             const auto origin =
-                surface_ray::
+                rays::
                     origin_with_explicit_self_exclusion(
                         world_origin,
                         world_normal,
@@ -118,13 +118,13 @@ int main(int argc, char **argv) {
                         p1,
                         p2);
             const auto excluded =
-                surface_ray::excluded_shadow_primitive(
+                rays::excluded_shadow_primitive(
                     7u,
                     11u,
                     select(7u, 3u, index == 3u),
                     11u,
-                    surface_ray::invalid_primitive,
-                    surface_ray::invalid_primitive);
+                    rays::invalid_primitive,
+                    rays::invalid_primitive);
             results.write(
                 index,
                 make_float4(
@@ -139,7 +139,7 @@ int main(int argc, char **argv) {
                     index == 0u);
                 offsets.write(
                     index,
-                    surface_ray::intersection_t_offset(
+                    rays::intersection_t_offset(
                         distance));
             };
 
@@ -164,7 +164,7 @@ int main(int argc, char **argv) {
                 make_float3(1.0f, 0.0f, -0.01f),
                 index == 3u));
             const auto terminator =
-                surface_ray::shadow_terminator_origin(
+                rays::shadow_terminator_origin(
                     make_float3(
                         0.0f, -1.0f / 3.0f, 0.0f),
                     curved_normal,
@@ -212,7 +212,7 @@ int main(int argc, char **argv) {
                 const auto flat_normal =
                     make_float3(0.0f, 0.0f, 1.0f);
                 const auto complete_origin =
-                    surface_ray::surface_shadow_origin(
+                    rays::surface_shadow_origin(
                         flat_position,
                         flat_normal,
                         flat_normal,
@@ -240,7 +240,7 @@ int main(int argc, char **argv) {
                                 1.0f,
                                 complete_origin.skip_self)));
                 const auto split_origin =
-                    surface_ray::surface_shadow_terminator_origin(
+                    rays::surface_shadow_terminator_origin(
                         flat_position,
                         flat_normal,
                         flat_normal,
@@ -257,7 +257,7 @@ int main(int argc, char **argv) {
                         flat_normal,
                         flat_normal);
                 const auto split_complete =
-                    surface_ray::surface_shadow_certificate(
+                    rays::surface_shadow_certificate(
                         split_origin.position,
                         flat_normal,
                         normalize(make_float3(0.3f, -0.2f, 1.0f)),
@@ -284,40 +284,40 @@ int main(int argc, char **argv) {
                 0.0f,
                 10.0f);
             const auto first =
-                surface_ray::
+                rays::
                     closest_shadow_intersection(
                         accel,
                         ray,
-                        surface_ray::invalid_primitive,
-                        surface_ray::invalid_primitive,
-                        surface_ray::invalid_primitive,
-                        surface_ray::invalid_primitive,
+                        rays::invalid_primitive,
+                        rays::invalid_primitive,
+                        rays::invalid_primitive,
+                        rays::invalid_primitive,
                         0xffu);
             ray->set_t_min(
-                surface_ray::intersection_t_offset(
+                rays::intersection_t_offset(
                     first->committed_ray_t));
             const auto second =
-                surface_ray::
+                rays::
                     closest_shadow_intersection(
                         accel,
                         ray,
-                        surface_ray::invalid_primitive,
-                        surface_ray::invalid_primitive,
-                        surface_ray::invalid_primitive,
-                        surface_ray::invalid_primitive,
+                        rays::invalid_primitive,
+                        rays::invalid_primitive,
+                        rays::invalid_primitive,
+                        rays::invalid_primitive,
                         0xffu);
             ray->set_t_min(
-                surface_ray::intersection_t_offset(
+                rays::intersection_t_offset(
                     second->committed_ray_t));
             const auto third =
-                surface_ray::
+                rays::
                     closest_shadow_intersection(
                         accel,
                         ray,
-                        surface_ray::invalid_primitive,
-                        surface_ray::invalid_primitive,
-                        surface_ray::invalid_primitive,
-                        surface_ray::invalid_primitive,
+                        rays::invalid_primitive,
+                        rays::invalid_primitive,
+                        rays::invalid_primitive,
+                        rays::invalid_primitive,
                         0xffu);
 
             const auto exclusion_ray = make_ray(
@@ -326,14 +326,14 @@ int main(int argc, char **argv) {
                 0.0f,
                 10.0f);
             const auto excluded_near =
-                surface_ray::
+                rays::
                     closest_shadow_intersection(
                         accel,
                         exclusion_ray,
                         0u,
                         1u,
-                        surface_ray::invalid_primitive,
-                        surface_ray::invalid_primitive,
+                        rays::invalid_primitive,
+                        rays::invalid_primitive,
                         0xffu);
             output.write(
                 0u,

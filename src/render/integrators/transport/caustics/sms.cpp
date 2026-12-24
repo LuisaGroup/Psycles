@@ -430,10 +430,10 @@ public:
                   cur_p, cur_dir, kRayEps, lights::distant_ray_length);
               const auto h = trace_mnee_surface(
                   scene, seed_ray, skip_inst, skip_prim,
-                  surface_ray::invalid_primitive,
-                  surface_ray::invalid_primitive, cur_target_cobj,
+                  surfaces::ray::invalid_primitive,
+                  surfaces::ray::invalid_primitive, cur_target_cobj,
                   task.light_cycles_object, local_ooc_ptr);
-              cur_target_cobj = surface_ray::invalid_primitive;
+              cur_target_cobj = surfaces::ray::invalid_primitive;
               if (local_ooc_ptr != nullptr) {
                 $if(local_ooc_miss != ooc_invalid_geometry) {
                   chain_ok = false;

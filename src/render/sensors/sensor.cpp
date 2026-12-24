@@ -18,7 +18,7 @@ public:
     [[nodiscard]] SensorJitter filter(
         const luisa::compute::BufferFloat &table, const luisa::compute::Float2 &sample,
         bool piecewise) const noexcept override {
-        const auto draw = piecewise ? pixel_filter::sample_piecewise : pixel_filter::sample;
+        const auto draw = piecewise ? sensors::film::filter::sample_piecewise : sensors::film::filter::sample;
         return {draw(table, sample.x), draw(table, sample.y)};
     }
 };
@@ -27,7 +27,7 @@ CameraDimensionSample RasterSensor::sample(
     const SensorAddress &address, const SamplerInstance *sampler) const noexcept {
     using namespace luisa::compute;
     const auto &[full_x, full_y, full_height, seed, sample_index] = address;
-    UInt cycles_y = camera_sampling::cycles_pixel_y(
+    UInt cycles_y = sensors::film::cycles_pixel_y(
         full_y, full_height);
     if (sampler == nullptr) {
         return {

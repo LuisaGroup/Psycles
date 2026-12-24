@@ -10,7 +10,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::pixel_filter {
+namespace psycles::render::sensors::film::filter {
 
 [[nodiscard]] inline luisa::compute::Float
 sample(const luisa::compute::BufferFloat &table,
@@ -58,4 +58,4 @@ sample_piecewise(const luisa::compute::BufferFloat &table,
     return .5f + lerp(-radius, radius, (cast<float>(i) + offset) / count);
 }
 
-} // namespace psycles::render::pixel_filter
+} // namespace psycles::render::sensors::film::filter

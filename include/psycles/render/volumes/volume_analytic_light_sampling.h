@@ -35,19 +35,19 @@ class VolumeAnalyticLightSampling {
 
   public:
     [[nodiscard]]
-    analytic_light_sampling::FiniteLightSample
+    lights::analytic::sampling::FiniteLightSample
     point(
         const VolumePointLightSampleInput
             &input) const noexcept;
 
     [[nodiscard]]
-    analytic_light_sampling::FiniteLightSample
+    lights::analytic::sampling::FiniteLightSample
     spot_from_segment(
         const VolumeSpotLightSampleInput
             &input) const noexcept;
 
     [[nodiscard]]
-    analytic_light_sampling::FiniteLightSample
+    lights::analytic::sampling::FiniteLightSample
     spot_from_position(
         const VolumeSpotLightSampleInput
             &input) const noexcept;

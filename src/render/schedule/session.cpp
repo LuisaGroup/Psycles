@@ -174,7 +174,7 @@ PathDiagnosticBufferLayout path_diagnostic_buffer_layout(
     const LuisaPathTracerOptions &options) noexcept {
   PathDiagnosticBufferLayout layout;
   layout.path_trace_slot_count =
-      options.path_trace ? path_trace_schema::slot_count : 0u;
+      options.path_trace ? integrators::transport::trace::slot_count : 0u;
   layout.surface_closure_count_histogram_base = layout.path_trace_slot_count;
   layout.surface_closure_count_histogram_slot_count =
       options.surface_closure_count_histogram
@@ -206,8 +206,8 @@ void LuisaRenderSession::deliver_path_trace() {
       !_options.path_trace->sink) {
     return;
   }
-  luisa::vector<luisa::float4> slots(path_trace_schema::slot_count);
-  _stream << _path_trace.view(0u, path_trace_schema::slot_count)
+  luisa::vector<luisa::float4> slots(integrators::transport::trace::slot_count);
+  _stream << _path_trace.view(0u, integrators::transport::trace::slot_count)
                  .copy_to(luisa::span{slots})
           << synchronize();
   LuisaPathTrace trace{.pixel_x = _options.path_trace->pixel_x,

@@ -291,7 +291,7 @@ Float3 SurfaceGeometryContext::make_ray_origin(Float3 direction) const noexcept 
       cycles_origin = platform::transform::point(w2o, hit_position);
       cycles_direction = platform::transform::direction(w2o, direction);
     };
-    origin = surface_ray::origin_with_explicit_self_exclusion(
+    origin = surfaces::ray::origin_with_explicit_self_exclusion(
         hit_position, geometric_normal, cycles_origin, cycles_direction,
         v0, v1, v2);
   };
@@ -307,7 +307,7 @@ Float3 SurfaceGeometryContext::make_ray_origin(Float3 direction) const noexcept 
   return origin;
 }
 
-surface_ray::ShadowOrigin
+surfaces::ray::ShadowOrigin
 SurfaceGeometryContext::make_shadow_origin(Float3 direction) const noexcept {
   auto origin = make_shadow_terminator_origin(direction);
   origin.position =
@@ -315,7 +315,7 @@ SurfaceGeometryContext::make_shadow_origin(Float3 direction) const noexcept {
   return origin;
 }
 
-surface_ray::ShadowOrigin
+surfaces::ray::ShadowOrigin
 SurfaceGeometryContext::make_shadow_terminator_origin(
     Float3 direction) const noexcept {
   Float3 position = hit_position;
@@ -380,7 +380,7 @@ SurfaceGeometryContext::make_shadow_terminator_origin(
         $if(!cycles_transform_applied) {
           o2w = fetch_object_to_world();
         };
-        const auto offset = surface_ray::smooth_surface_offset(
+        const auto offset = surfaces::ray::smooth_surface_offset(
             o2w, cycles_transform_applied, bounce.hit->bary,
             v0, v1, v2, vn0, vn1, vn2, offset_normal);
         position = hit_position + offset * amount;
@@ -413,7 +413,7 @@ Float3 SurfaceGeometryContext::apply_shadow_certificate(
         object_origin = platform::transform::point(w2o, position);
         object_direction = platform::transform::direction(w2o, direction);
       };
-      result = surface_ray::origin_with_explicit_self_exclusion(
+      result = surfaces::ray::origin_with_explicit_self_exclusion(
           position, geometric_normal, object_origin, object_direction,
           v0, v1, v2);
     };

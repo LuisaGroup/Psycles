@@ -18,7 +18,7 @@
 
 #include <luisa/luisa-compute.h>
 
-namespace psycles::capi::detail {
+namespace psycles::adapter::capi::detail {
 
 [[nodiscard]] inline std::filesystem::path utf8_path(std::string_view value) {
     return std::filesystem::path{std::u8string_view{
@@ -89,10 +89,10 @@ struct CoreSessionImpl {
 [[nodiscard]] psycles::scene::RenderSettings make_render_settings(
     const PsyclesCoreRenderParams *params);
 
-}// namespace psycles::capi::detail
+}// namespace psycles::adapter::capi::detail
 
 struct PsyclesCoreEngine {
-    std::shared_ptr<psycles::capi::detail::CoreEngineImpl> impl;
+    std::shared_ptr<psycles::adapter::capi::detail::CoreEngineImpl> impl;
 };
 
 struct PsyclesCoreSceneBuilder {
@@ -103,9 +103,9 @@ struct PsyclesCoreSceneBuilder {
 };
 
 struct PsyclesCoreScene {
-    std::shared_ptr<psycles::capi::detail::CoreSceneImpl> impl;
+    std::shared_ptr<psycles::adapter::capi::detail::CoreSceneImpl> impl;
 };
 
 struct PsyclesCoreSession {
-    std::shared_ptr<psycles::capi::detail::CoreSessionImpl> impl;
+    std::shared_ptr<psycles::adapter::capi::detail::CoreSessionImpl> impl;
 };

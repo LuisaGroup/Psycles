@@ -738,7 +738,7 @@ constexpr std::uint32_t kBackgroundImportanceMapHeight = 2u;
 //
 // `setup_cycles_svm_background_shader_data` binds Geometry.Incoming to the
 // negated equirectangular background ray direction produced by
-// `background_sampling::equirectangular_to_direction`, which itself goes
+// `lights::background::equirectangular_to_direction`, which itself goes
 // through `psycles::platform::fast_math::sine_cosine_turns(u)`.
 [[nodiscard]] psycles::scene::ShaderGraph
 make_background_importance_probe_shader() {
@@ -890,7 +890,7 @@ struct DistributionReadback {
     const auto v = (cast<float>(coordinate.y) + 0.5f) /
                    float(kBackgroundImportanceMapHeight);
     const auto direction =
-        background_sampling::equirectangular_to_direction(u, v);
+        lights::background::equirectangular_to_direction(u, v);
     const auto incoming = -direction;
     const auto gabor = psycles::render::shaders::gabor::evaluate(
         luisa::compute::UInt{static_cast<std::uint32_t>(

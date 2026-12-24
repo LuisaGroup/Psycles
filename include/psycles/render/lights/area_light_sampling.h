@@ -31,13 +31,13 @@ class AreaLightSampling {
 
   public:
     [[nodiscard]]
-    analytic_light_sampling::FiniteLightSample
+    lights::analytic::sampling::FiniteLightSample
     from_segment(
         const AreaLightSampleInput
             &input) const noexcept;
 
     [[nodiscard]]
-    analytic_light_sampling::FiniteLightSample
+    lights::analytic::sampling::FiniteLightSample
     from_position(
         const AreaLightSampleInput
             &input) const noexcept;
@@ -46,7 +46,7 @@ class AreaLightSampling {
     // intersected the authored area primitive. This applies the same spread
     // clamp as from_position without resampling the known hit point.
     [[nodiscard]]
-    analytic_light_sampling::FiniteLightSample
+    lights::analytic::sampling::FiniteLightSample
     from_intersection(
         const AreaLightSampleInput
             &input,

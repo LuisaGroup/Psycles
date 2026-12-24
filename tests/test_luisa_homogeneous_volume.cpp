@@ -953,7 +953,7 @@ int main(int argc, char **argv) {
                      .spot = spot_parameters(half_pi, 0.0f)}));
 
             VolumeAnalyticLightSampling
-                analytic_light_sampling;
+                lights::analytic::sampling;
             const VolumeSpotLightSampleInput
                 zero_attenuation_spot{
                     .point =

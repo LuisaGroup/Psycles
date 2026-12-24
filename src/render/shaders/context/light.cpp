@@ -95,7 +95,7 @@ void setup_lamp(const LuisaSceneData &scene,
                 -task.ray_direction, task.ray_maximum == ray_maximum);
   Float3 normal = -task.ray_direction;
   Float2 uv = make_float2(0.0f);
-  const auto transform = analytic_light_sampling::light_linear_transform(
+  const auto transform = lights::analytic::sampling::light_linear_transform(
       light_gpu_axis_x(light), light_gpu_axis_y(light), light_gpu_axis_z(light), light_gpu_axis_scale(light));
   auto setup_other = [&]() {
       $if((light.type == static_cast<unsigned>(LightType::point)) |
@@ -105,12 +105,12 @@ void setup_lamp(const LuisaSceneData &scene,
         };
         $if(light.type == static_cast<unsigned>(LightType::spot)) {
           auto local = platform::vector_math::normalize_with_length_floor(
-              analytic_light_sampling::world_to_light_direction(-task.ray_direction,
+              lights::analytic::sampling::world_to_light_direction(-task.ray_direction,
                                                                 transform));
           local.z = -local.z;
-          uv = analytic_light_sampling::spot_light_uv(local, light.spot.half_cot_half_spot_angle);
+          uv = lights::analytic::sampling::spot_light_uv(local, light.spot.half_cot_half_spot_angle);
         }
-        $else { uv = analytic_light_sampling::point_light_uv(normal, transform); };
+        $else { uv = lights::analytic::sampling::point_light_uv(normal, transform); };
       }
       $elif(light.type == static_cast<unsigned>(LightType::area)) {
         normal = -light_gpu_axis_z(light);
@@ -127,7 +127,7 @@ void setup_lamp(const LuisaSceneData &scene,
             select(0.5f / sin(0.25f * light_gpu_angle(light)), 0.0f, light_gpu_angle(light) == 0.0f);
         const auto factor =
             half_inverse / length(task.ray_direction + light_gpu_axis_z(light));
-        const auto local = analytic_light_sampling::world_to_light_direction(
+        const auto local = lights::analytic::sampling::world_to_light_direction(
             task.ray_direction, transform);
         const auto u = local.x * factor;
         const auto v = local.y * factor;

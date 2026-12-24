@@ -26,8 +26,8 @@ namespace psycles::render::detail::nrc {
     Float2 u) noexcept {
   Float2 uv = u;
   $if(has_filter != 0u) {
-    const Float jx = pixel_filter::sample(filter_table, u.x);
-    const Float jy = pixel_filter::sample(filter_table, u.y);
+    const Float jx = sensors::film::filter::sample(filter_table, u.x);
+    const Float jy = sensors::film::filter::sample(filter_table, u.y);
     uv = make_float2(jx, 1.0f - jy);
   };
   return uv;

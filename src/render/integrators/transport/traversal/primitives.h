@@ -79,16 +79,16 @@ struct ResolvedTriangleIdentity {
 [[nodiscard]] inline ResolvedTriangleIdentity resolve_excluded_triangle_identity(
     const std::shared_ptr<LuisaSceneData> &scene,
     const ScenePrimitiveIdentity &identity) noexcept {
-  UInt inst = surface_ray::invalid_primitive;
-  UInt prim = surface_ray::invalid_primitive;
-  $if((identity.primitive != surface_ray::invalid_primitive) &
+  UInt inst = surfaces::ray::invalid_primitive;
+  UInt prim = surfaces::ray::invalid_primitive;
+  $if((identity.primitive != surfaces::ray::invalid_primitive) &
       (identity.object < scene->traversal_object_instance_count)) {
     const auto entry =
         (*scene->traversal_object_instance_buffer)->read(identity.object);
-    const auto valid = (entry.x != surface_ray::invalid_primitive) &
+    const auto valid = (entry.x != surfaces::ray::invalid_primitive) &
                        (identity.primitive >= entry.y);
-    inst = select(surface_ray::invalid_primitive, entry.x, valid);
-    prim = select(surface_ray::invalid_primitive, identity.primitive - entry.y,
+    inst = select(surfaces::ray::invalid_primitive, entry.x, valid);
+    prim = select(surfaces::ray::invalid_primitive, identity.primitive - entry.y,
                   valid);
   };
   return {.inst = std::move(inst), .prim = std::move(prim),

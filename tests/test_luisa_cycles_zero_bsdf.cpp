@@ -20,7 +20,7 @@
 namespace {
 namespace scene = psycles::scene;
 namespace backend = psycles::render;
-namespace trace_schema = backend::path_trace_schema;
+namespace trace_schema = backend::integrators::transport::trace;
 
 void require(bool condition, const char *message) {
   if (!condition) { throw std::runtime_error{message}; }

@@ -104,7 +104,7 @@ public:
     const luisa::compute::UInt px{pixel};
     atomic_accumulate_radiance(
         _film.combined, _film.volume_guiding_raw, px,
-        px * volume_guiding::raw_pixel_stride, _volume_guiding,
+        px * volumes::guiding::raw_pixel_stride, _volume_guiding,
         luisa::compute::UInt{path_flags},
         luisa::compute::UInt{path_visibility},
         luisa::compute::UInt{path_depth},

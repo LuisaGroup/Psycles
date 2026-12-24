@@ -202,15 +202,15 @@ struct PathSampleContext {
     [[nodiscard]] Float3 surface_bsdf_sample() const noexcept;
     [[nodiscard]] Float3 trace_uint32(UInt value) const noexcept;
     void trace_write(UInt slot, Float3 value) const noexcept;
-    void trace_write_global(path_trace_schema::GlobalSlot slot,
+    void trace_write_global(integrators::transport::trace::GlobalSlot slot,
                             Float3 value) const noexcept;
-  void trace_write_event(UInt event, path_trace_schema::EventSlot slot,
+  void trace_write_event(UInt event, integrators::transport::trace::EventSlot slot,
                            Float3 value) const noexcept;
   void trace_write_shadow_event(UInt event,
-        path_trace_schema::ShadowEventSlot slot,
+        integrators::transport::trace::ShadowEventSlot slot,
         Float3 value) const noexcept;
   void trace_write_forward_event(UInt event,
-        path_trace_schema::ForwardEventSlot slot,
+        integrators::transport::trace::ForwardEventSlot slot,
         Float3 value) const noexcept;
   void trace_write_closure(UInt event, std::uint32_t closure,
                            std::uint32_t field, Float3 value) const noexcept;
@@ -401,9 +401,9 @@ struct SurfaceGeometryContext {
     // shadow-terminator geometry consumer without replaying the graph.
     void set_evaluated_shadow_shading_normal(Float3 normal) noexcept;
     [[nodiscard]] Float3 make_ray_origin(Float3 direction) const noexcept;
-    [[nodiscard]] surface_ray::ShadowOrigin
+    [[nodiscard]] surfaces::ray::ShadowOrigin
     make_shadow_origin(Float3 direction) const noexcept;
-    [[nodiscard]] surface_ray::ShadowOrigin
+    [[nodiscard]] surfaces::ray::ShadowOrigin
     make_shadow_terminator_origin(Float3 direction) const noexcept;
     [[nodiscard]] Float3 apply_shadow_certificate(
         Float3 position, Float3 direction, Bool skip_self) const noexcept;

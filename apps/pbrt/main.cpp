@@ -258,8 +258,8 @@ public:
         const auto &t=*value;
         std::ofstream out(path,std::ios::binary);
         out << std::setprecision(std::numeric_limits<float>::max_digits10)
-            << "{\"schema\":" << quote(render::path_trace_schema::name)
-            << ",\"version\":" << render::path_trace_schema::version
+            << "{\"schema\":" << quote(render::integrators::transport::trace::name)
+            << ",\"version\":" << render::integrators::transport::trace::version
             << ",\"pixel\":[" << t.pixel_x << ',' << height-1u-t.pixel_y << ']'
             << ",\"cycles_y\":" << t.pixel_y << ",\"sample\":" << t.sample << ",\"slots\":[";
         for (std::size_t i=0;i<t.slots.size();++i) {

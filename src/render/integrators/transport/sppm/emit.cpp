@@ -300,7 +300,7 @@ struct IncidentLight {
         };
     }
     $else {
-        const auto l = analytic_light_sampling::sample_distant_light(
+        const auto l = lights::analytic::sampling::sample_distant_light(
             light_gpu_axis_z(light), light_gpu_angle(light), xi, (light.flags & light_flag_normalize) != 0u);
         s.wi = l.direction;
         s.factor = l.evaluation_factor / l.conditional_pdf;
@@ -351,7 +351,7 @@ struct CasterChoice {
     const auto size = path.scene->background_map_width;
     const auto uniform = (random.bits() & 63u) == 0u;
     const auto xi = random.pair();
-    const auto draw = background_sampling::sample_equal_area(
+    const auto draw = lights::background::sample_equal_area(
         map.conditional, map.marginal, size, frame, xi);
     // A small uniform mixture supplies support at seams and on very dim
     // texels where the exclusive float CDF can have coincident endpoints.
@@ -359,11 +359,11 @@ struct CasterChoice {
     light.wi = draw.direction;
     Float map_pdf = draw.pdf;
     $if(uniform) {
-        light.wi = background_sampling::sample_uniform_sphere(xi);
-        map_pdf = background_sampling::equal_area_pdf(
+        light.wi = lights::background::sample_uniform_sphere(xi);
+        map_pdf = lights::background::equal_area_pdf(
             map.conditional, map.marginal, size, frame, light.wi);
     };
-    light.factor = 64.0f / (63.0f * map_pdf + background_sampling::uniform_sphere_pdf);
+    light.factor = 64.0f / (63.0f * map_pdf + lights::background::uniform_sphere_pdf);
     return light;
 }
 
@@ -1041,7 +1041,7 @@ void CausticPhotonMap::compile_emitter(
                            UInt target, UInt light, UInt &miss) noexcept {
         Float3 uvt = make_float3(0.f);
         const auto h = intersect(ray, source.inst, source.prim, target, light, uvt, miss);
-        return MnTraceHit{.hit = h.x != surface_ray::invalid_primitive, .inst = h.x, .prim = h.y,
+        return MnTraceHit{.hit = h.x != surfaces::ray::invalid_primitive, .inst = h.x, .prim = h.y,
                           .bary = uvt.xy(), .t = uvt.z, .cycles_object = h.z, .object_flags = h.w};
     };
     auto eval = make_caustics_task_evaluator(path);
@@ -1262,7 +1262,7 @@ void CausticPhotonMap::compile_emitter(
                     if (_caster_tri_cache) {
                         $if(l_c.type != unsigned(LightType::area)) {
                             const auto cached = (*_caster_tri_cache)->read(cand_tri_idx);
-                            const auto dl = analytic_light_sampling::sample_distant_light(
+                            const auto dl = lights::analytic::sampling::sample_distant_light(
                                 light_gpu_axis_z(l_c), light_gpu_angle(l_c), light_uv_c,
                                 (l_c.flags & light_flag_normalize) != 0u);
                             const auto factor_c = dl.evaluation_factor / dl.conditional_pdf;

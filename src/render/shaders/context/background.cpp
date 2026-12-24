@@ -66,10 +66,10 @@ svm::ShaderData setup_cycles_svm_background_shader_data(
 
 CyclesSvmBackgroundBakeRay cycles_svm_background_bake_ray(
     Float u, Float v, std::uint32_t width, std::uint32_t height) noexcept {
-  const auto direction = background_sampling::equirectangular_to_direction(u, v);
-  const auto du = background_sampling::equirectangular_to_direction(
+  const auto direction = lights::background::equirectangular_to_direction(u, v);
+  const auto du = lights::background::equirectangular_to_direction(
       u + 1.0f / width, v);
-  const auto dv = background_sampling::equirectangular_to_direction(
+  const auto dv = lights::background::equirectangular_to_direction(
       u, v + 1.0f / height);
   return {direction, 0.5f * (length(du - direction) + length(dv - direction))};
 }

@@ -78,7 +78,7 @@ class ClosestEventStageImpl final
         Float event_distance =
             bounce.hit->committed_ray_t;
         UInt light_hit_index =
-            surface_ray::invalid_primitive;
+            surfaces::ray::invalid_primitive;
         Float3 light_hit_position =
             make_float3(0.0f);
         Float3 light_hit_normal =
@@ -179,7 +179,7 @@ class ClosestEventStageImpl final
                                 const auto normalize_power =
                                     (light.flags & light_flag_normalize) != 0u;
                                 const auto candidate =
-                                    analytic_light_intersection::intersect_area(
+                                    lights::analytic::intersection::intersect_area(
                                         ray_origin,
                                         ray_direction,
                                         ray_t_min,
@@ -214,7 +214,7 @@ class ClosestEventStageImpl final
                                     (light.flags & light_flag_sphere) != 0u;
                                 const auto normalize_power =
                                     (light.flags & light_flag_normalize) != 0u;
-                                analytic_light_intersection::PointIntersection
+                                lights::analytic::intersection::PointIntersection
                                     candidate{
                                         .valid = false,
                                         .distance = 0.0f,
@@ -230,7 +230,7 @@ class ClosestEventStageImpl final
                                             LightType::spot);
                                     $if(is_spot) {
                                         candidate =
-                                            analytic_light_intersection::
+                                            lights::analytic::intersection::
                                                 intersect_spot(
                                                     ray_origin,
                                                     ray_direction,
@@ -250,7 +250,7 @@ class ClosestEventStageImpl final
                                     }
                                     $else {
                                         candidate =
-                                            analytic_light_intersection::
+                                            lights::analytic::intersection::
                                                 intersect_point(
                                                     ray_origin,
                                                     ray_direction,
@@ -269,7 +269,7 @@ class ClosestEventStageImpl final
                                     };
                                 } else if (has_spot) {
                                     candidate =
-                                        analytic_light_intersection::
+                                        lights::analytic::intersection::
                                             intersect_spot(
                                                 ray_origin,
                                                 ray_direction,
@@ -288,7 +288,7 @@ class ClosestEventStageImpl final
                                                 had_transmission);
                                 } else if (has_point) {
                                     candidate =
-                                        analytic_light_intersection::
+                                        lights::analytic::intersection::
                                             intersect_point(
                                                 ray_origin,
                                                 ray_direction,

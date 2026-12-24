@@ -1,4 +1,5 @@
 #include "../../../sensors/film/light_pass.h"
+#include <psycles/render/integrators/transport/trace_schema.h>
 #include <psycles/render/integrators/transport/dimensions.h>
 #include "../../../schedule/builder.h"
 #include "../events/emissive_triangle.h"
@@ -14,6 +15,7 @@
 #include <utility>
 
 namespace psycles::render::detail {
+namespace trace_schema = integrators::transport::trace;
 namespace {
 
 class SurfaceShadingStageImpl final : public SurfaceShadingStage {
@@ -64,7 +66,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
         const auto path_trace_enabled = config.path_trace_enabled;
         std::shared_ptr<PopulatedSurfaceShader> populated_surface;
         auto trace_write_event = [&](UInt event,
-                                     path_trace_schema::EventSlot slot,
+                                     trace_schema::EventSlot slot,
                                      Float3 value) noexcept {
             sample.trace_write_event(event, slot, value);
         };
@@ -413,69 +415,69 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
             const auto closure_summary = populated_surface->closure_trace(
                 0u, surface.path_surface_query);
             trace_write_event(path_step,
-                              path_trace_schema::EventSlot::state_depth,
+                              trace_schema::EventSlot::state_depth,
                               make_float3(cast<float>(path_step),
                                           cast<float>(cycles_rng_offset),
                                           cast<float>(path_depth)));
             trace_write_event(path_step,
-                              path_trace_schema::EventSlot::state_lobes,
+                              trace_schema::EventSlot::state_lobes,
                               make_float3(cast<float>(transparent_depth),
                                           cast<float>(diffuse_depth),
                                           cast<float>(glossy_depth)));
             trace_write_event(
                 path_step,
-                path_trace_schema::EventSlot::state_visibility,
+                trace_schema::EventSlot::state_visibility,
                 make_float3(cast<float>(transmission_depth),
                             trace_uint32(cycles_path_visibility).xy()));
             trace_write_event(path_step,
-                              path_trace_schema::EventSlot::state_flags,
+                              trace_schema::EventSlot::state_flags,
                               make_float3(trace_uint32(path_flags).xy(),
                                           continuation_probability));
             trace_write_event(path_step,
-                              path_trace_schema::EventSlot::throughput,
+                              trace_schema::EventSlot::throughput,
                               sample.is_spectral()
                                   ? sample.reflectance_to_rgb(throughput)
                                   : throughput.vec3());
             trace_write_event(
-                path_step, path_trace_schema::EventSlot::ray_p, ray->origin());
+                path_step, trace_schema::EventSlot::ray_p, ray->origin());
             trace_write_event(path_step,
-                              path_trace_schema::EventSlot::ray_d,
+                              trace_schema::EventSlot::ray_d,
                               ray->direction());
             trace_write_event(path_step,
-                              path_trace_schema::EventSlot::ray_range,
+                              trace_schema::EventSlot::ray_range,
                               make_float3(ray->t_min(), ray->t_max(), 0.5f));
             trace_write_event(path_step,
-                              path_trace_schema::EventSlot::isect_coord,
+                              trace_schema::EventSlot::isect_coord,
                               make_float3(hit->committed_ray_t,
                                           point.barycentric));
             trace_write_event(path_step,
-                              path_trace_schema::EventSlot::isect_id,
+                              trace_schema::EventSlot::isect_id,
                               make_float3(cast<float>(cycles_object_index),
                                           cast<float>(cycles_primitive_index),
                                           1.0f));
             trace_write_event(
                 path_step,
-                path_trace_schema::EventSlot::surface_meta,
+                trace_schema::EventSlot::surface_meta,
                 make_float3(trace_uint32(cycles_surface_shader).xy(),
                             cast<float>(closure_summary.count)));
             trace_write_event(
                 path_step,
-                path_trace_schema::EventSlot::surface_flags,
+                trace_schema::EventSlot::surface_flags,
                 make_float3(trace_uint32(
                                 populated_surface->native_shader_data_flags()).xy(),
                             0.0f));
             trace_write_event(path_step,
-                              path_trace_schema::EventSlot::surface_p,
+                              trace_schema::EventSlot::surface_p,
                               point.position);
             trace_write_event(path_step,
-                              path_trace_schema::EventSlot::surface_ng,
+                              trace_schema::EventSlot::surface_ng,
                               point.geometric_normal);
             trace_write_event(path_step,
-                              path_trace_schema::EventSlot::surface_n,
+                              trace_schema::EventSlot::surface_n,
                               preparation.shading_normal);
             trace_write_event(
                 path_step,
-                path_trace_schema::EventSlot::random_scalars,
+                trace_schema::EventSlot::random_scalars,
                 make_float3(
                     terminate_sample,
                     select(0.0f,
@@ -483,13 +485,13 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                            kernel_parameters.light_inv_rr_threshold > 0.0f),
                     0.0f));
             trace_write_event(path_step,
-                              path_trace_schema::EventSlot::random_light,
+                              trace_schema::EventSlot::random_light,
                               light_sample);
             trace_write_event(path_step,
-                              path_trace_schema::EventSlot::random_bsdf,
+                              trace_schema::EventSlot::random_bsdf,
                               bsdf_sample);
             for (auto closure_index = 0u;
-                 closure_index < path_trace_schema::max_closures;
+                 closure_index < trace_schema::max_closures;
                  ++closure_index) {
                 const auto closure = populated_surface->closure_trace(
                     closure_index, surface.path_surface_query);

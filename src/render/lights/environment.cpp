@@ -275,7 +275,7 @@ Float3 evaluate_background_importance(
     // sub-degree solar disc must not disappear between lat-long samples.
     const auto ray = scene->background_equal_area_frame
         ? CyclesSvmBackgroundBakeRay{
-              equal_area::world_direction(*scene->background_equal_area_frame,
+              lights::equal_area::world_direction(*scene->background_equal_area_frame,
                                           make_float2(u, v)), 0.0f}
         : cycles_svm_background_bake_ray(
               u, v, scene->background_map_width, scene->background_map_height);
@@ -301,7 +301,7 @@ namespace {
             set_block_size(16u, 16u, 1u);
             const auto coordinate = dispatch_id().xy();
             if (data->background_equal_area_frame && width < data->background_equal_area_source_width) {
-                const auto weight = background_sampling::integrated_importance(
+                const auto weight = lights::background::integrated_importance(
                     coordinate, data->background_equal_area_source_width, width,
                     [&](UInt x, UInt y) noexcept {
                         const auto uv = (make_float2(cast<float>(x), cast<float>(y)) + 0.5f) /

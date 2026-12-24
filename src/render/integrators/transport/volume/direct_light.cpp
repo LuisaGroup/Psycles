@@ -156,7 +156,7 @@ class AnalyticVolumeLightProvider final
             (light.flags &
              light_flag_normalize) != 0u;
         const auto distant_sample =
-            analytic_light_sampling::
+            lights::analytic::sampling::
                 sample_distant_light(
                     light_gpu_axis_z(light),
                     light_gpu_angle(light),
@@ -227,7 +227,7 @@ class AnalyticVolumeLightProvider final
     void _commit_finite_sample(
         Var<LightGpu> light,
         UInt light_index,
-        const analytic_light_sampling::
+        const lights::analytic::sampling::
             FiniteLightSample &finite,
         Bool active) const noexcept {
         auto radiance =
@@ -1063,8 +1063,8 @@ class PathVolumeDirectLightingComponent final
                         ->emit_trace_shadow_any_blocking(
                             surface_shadow_ray,
                             shadow_visibility,
-                            surface_ray::invalid_primitive,
-                            surface_ray::invalid_primitive,
+                            surfaces::ray::invalid_primitive,
+                            surfaces::ray::invalid_primitive,
                             part_occluded, sample.part_wait_resident, light.light_object);
                 }
                 contribution_out = make_float3(0.0f);
@@ -1073,8 +1073,8 @@ class PathVolumeDirectLightingComponent final
                         surface_shadow_ray,
                         0.0f,
                         0.0f,
-                        surface_ray::invalid_primitive,
-                        surface_ray::invalid_primitive,
+                        surfaces::ray::invalid_primitive,
+                        surfaces::ray::invalid_primitive,
                         light.light_object,
                         light.light_primitive,
                         invocation.parameters.transparent_max_bounces,

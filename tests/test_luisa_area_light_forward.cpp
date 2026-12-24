@@ -713,8 +713,8 @@ struct DirectLightTraceOracle {
     std::string_view backend,
     std::string_view label,
     const DirectLightTraceOracle &oracle) {
-    using psycles::render::path_trace_schema::EventSlot;
-    using psycles::render::path_trace_schema::index;
+    using psycles::render::integrators::transport::trace::EventSlot;
+    using psycles::render::integrators::transport::trace::index;
     if (!sink.trace()) {
         std::cerr << label
                   << " path trace was not delivered on "
@@ -825,8 +825,8 @@ struct DirectLightTraceOracle {
     const CapturingPathTraceSink &sink,
     std::string_view backend,
     std::string_view label) {
-    using psycles::render::path_trace_schema::EventSlot;
-    using psycles::render::path_trace_schema::index;
+    using psycles::render::integrators::transport::trace::EventSlot;
+    using psycles::render::integrators::transport::trace::index;
     if (!sink.trace()) {
         std::cerr << label
                   << " path trace was not delivered on "
@@ -873,8 +873,8 @@ struct DirectLightTraceOracle {
     const CapturingPathTraceSink &sink,
     std::string_view backend,
     std::string_view label) {
-    using psycles::render::path_trace_schema::EventSlot;
-    using psycles::render::path_trace_schema::index;
+    using psycles::render::integrators::transport::trace::EventSlot;
+    using psycles::render::integrators::transport::trace::index;
     if (!sink.trace()) {
         std::cerr << label
                   << " path trace was not delivered on "

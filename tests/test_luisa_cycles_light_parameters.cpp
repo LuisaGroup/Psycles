@@ -15,7 +15,7 @@ using namespace luisa::compute;
 using namespace psycles::render;
 using namespace psycles::render::detail;
 namespace f = psycles::test_support::light_parameters;
-namespace sampling = analytic_light_sampling;
+namespace sampling = lights::analytic::sampling;
 namespace scene = psycles::scene;
 
 auto prepare_scene(const std::vector<f::Record> &records) {
