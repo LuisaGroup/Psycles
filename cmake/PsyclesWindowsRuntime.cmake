@@ -3,6 +3,7 @@
 function(psycles_windows_image_runtime)
     set(dlls)
     set(paths)
+    set(zlib_import)
     foreach(library IN LISTS ARGN)
         if(NOT TARGET ${library})
             continue()
@@ -11,9 +12,14 @@ function(psycles_windows_image_runtime)
         if(type STREQUAL "SHARED_LIBRARY")
             list(APPEND dlls "$<TARGET_FILE:${library}>")
             list(APPEND paths "PATH=path_list_prepend:$<TARGET_FILE_DIR:${library}>")
+        elseif(library STREQUAL "ZLIB::ZLIB" AND type STREQUAL "UNKNOWN_LIBRARY")
+            # FindZLIB commonly exposes just the import library. The package
+            # may have a separate bin directory for each configuration.
+            set(zlib_import "$<TARGET_FILE:${library}>")
+            list(APPEND paths "PATH=path_list_prepend:$<TARGET_FILE_DIR:${library}>/../bin")
         endif()
     endforeach()
-    if(NOT dlls)
+    if(NOT dlls AND NOT zlib_import)
         return()
     endif()
 
@@ -33,15 +39,20 @@ function(psycles_windows_image_runtime)
         set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/StageImageRuntime.cmake")
         set(stamp "${CMAKE_CURRENT_BINARY_DIR}/psycles-image-runtime-$<CONFIG>.stamp")
         add_custom_command(OUTPUT "${stamp}"
-            COMMAND "${CMAKE_COMMAND}" "-DIMAGE_DLLS=${dlls}" "-DDESTINATION=${output}" -P "${script}"
+            COMMAND "${CMAKE_COMMAND}" "-DIMAGE_DLLS=${dlls}" "-DZLIB_IMPORT=${zlib_import}"
+                "-DDESTINATION=${output}" -P "${script}"
             COMMAND "${CMAKE_COMMAND}" -E touch "${stamp}"
-            DEPENDS "${script}" ${dlls}
+            DEPENDS "${script}" ${dlls} ${zlib_import}
             COMMENT "Staging the Windows image runtime"
             VERBATIM)
-        target_sources(psycles_io_objects PRIVATE "${stamp}")
+        if(dlls)
+            target_sources(psycles_io_objects PRIVATE "${stamp}")
+        else()
+            target_sources(psycles_frontend_pbrt PRIVATE "${stamp}")
+        endif()
 
         # Keep the real image tests independent of the developer's SDK PATH.
-        foreach(test IN ITEMS psycles.linear_light psycles.openexr)
+        foreach(test IN ITEMS psycles.linear_light psycles.openexr frontend_pbrt frontend_pbrt_materials)
             if(TEST ${test})
                 set_property(TEST ${test} APPEND PROPERTY ENVIRONMENT_MODIFICATION "PATH=unset:")
             endif()

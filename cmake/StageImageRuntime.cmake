@@ -19,18 +19,38 @@ foreach(directory IN LISTS directories)
     file(GLOB dlls LIST_DIRECTORIES FALSE "${directory}/*.dll")
     list(APPEND available ${dlls})
 endforeach()
-file(GET_RUNTIME_DEPENDENCIES
-    LIBRARIES ${IMAGE_DLLS}
-    DIRECTORIES ${directories}
-    RESOLVED_DEPENDENCIES_VAR dependencies
-    UNRESOLVED_DEPENDENCIES_VAR missing
-    PRE_EXCLUDE_REGEXES "^api-ms-" "^ext-ms-"
-    POST_INCLUDE_FILES ${available}
-    POST_EXCLUDE_REGEXES ".*")
-if(missing)
-    message(WARNING "Unresolved image DLL dependencies: ${missing}")
+set(dependencies)
+if(IMAGE_DLLS)
+    file(GET_RUNTIME_DEPENDENCIES
+        LIBRARIES ${IMAGE_DLLS}
+        DIRECTORIES ${directories}
+        RESOLVED_DEPENDENCIES_VAR dependencies
+        UNRESOLVED_DEPENDENCIES_VAR missing
+        PRE_EXCLUDE_REGEXES "^api-ms-" "^ext-ms-"
+        POST_INCLUDE_FILES ${available}
+        POST_EXCLUDE_REGEXES ".*")
+    if(missing)
+        message(WARNING "Unresolved image DLL dependencies: ${missing}")
+    endif()
+    list(APPEND dependencies ${IMAGE_DLLS})
 endif()
-list(APPEND dependencies ${IMAGE_DLLS})
+
+# Do not overwrite a codec already selected by OIIO in a different SDK.
+# A static zlib installation normally has no DLL next to the import library.
+if(ZLIB_IMPORT)
+    cmake_path(GET ZLIB_IMPORT PARENT_PATH libdir)
+    cmake_path(GET ZLIB_IMPORT STEM LAST_ONLY stem)
+    find_file(zlib_dll NAMES "${stem}.dll" zlib1.dll
+        PATHS "${libdir}/../bin" "${libdir}" NO_DEFAULT_PATH NO_CACHE)
+    if(zlib_dll)
+        cmake_path(GET zlib_dll FILENAME zlib_name)
+        set(names ${dependencies})
+        list(TRANSFORM names REPLACE "^.*/" "")
+        if(NOT zlib_name IN_LIST names)
+            list(APPEND dependencies "${zlib_dll}")
+        endif()
+    endif()
+endif()
 list(REMOVE_DUPLICATES dependencies)
 file(MAKE_DIRECTORY "${DESTINATION}")
 foreach(dll IN LISTS dependencies)
