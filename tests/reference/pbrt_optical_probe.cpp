@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "../../src/frontend_pbrt/pbrt_optical_data.h"
 #include "pbrt_surface_reference.h"
 #include "pbrt_scalar_ops.h"
 #include <psycles/contract/optical_table.h>
@@ -15,9 +16,8 @@ namespace {
 using namespace pbrt_oracle;
 using S=psycles::sampling::SurfaceScattering<ScalarOps>;
 namespace ot=psycles::contract::optical_table;
-struct OpticalData { std::string_view name; std::span<const float> knots; };
-struct ScatteringPreset { std::string_view name; V s,a; };
-#include "../../src/frontend_pbrt/pbrt_optical_data.inl"
+using psycles::frontend_pbrt::detail::optics::OpticalData;
+using psycles::frontend_pbrt::detail::optics::optical_data;
 
 float sample(const std::vector<float> &t,ot::Header h,float lambda) {
     return ot::sample(ot::HostTable{t},std::uint32_t(t[h]),lambda);

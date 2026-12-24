@@ -53,10 +53,11 @@ def emit(report):
         '// Contributed by Anders Langlands and Luca Fascione, SPDX-License-Identifier: Apache-2.0.',
         '// The calibrated output matrices are observations from PBRT PixelSensor.',
         '// The ColorChecker training data are not included.',
-        'static constexpr float detector_temperatures[] = '+record(GRID)+';',
-        'static constexpr size_t detector_planck_count = '+str(len(PLANCK))+';',
-        'static constexpr size_t detector_day_count = '+str(len(DAY))+';',
-        'static constexpr DetectorProfile detector_profiles[] = {',
+        '#pragma once\n\n#include <psycles/core/math.h>\n\n#include <cstddef>\n#include <string_view>\n\nnamespace psycles::frontend_pbrt::detail {\n\nstruct DetectorProfile {\n    std::string_view name;\n    Vec3f sensitivity[48];\n    float matrices[44][9];\n};',
+        'inline constexpr float detector_temperatures[] = '+record(GRID)+';',
+        'inline constexpr std::size_t detector_planck_count = '+str(len(PLANCK))+';',
+        'inline constexpr std::size_t detector_day_count = '+str(len(DAY))+';',
+        'inline constexpr DetectorProfile detector_profiles[] = {',
     ]
     score = {}
     for name, data in sorted(samples.items()):
@@ -85,6 +86,7 @@ def emit(report):
         score[name] = dict(peak_sensitivity_error=response_error, tested_temperatures=len(errors),
                            worst_relative_matrix_error=max(errors))
     lines.append('};')
+    lines.append('\n} // namespace psycles::frontend_pbrt::detail')
     return '\n'.join(lines)+'\n', score
 
 
@@ -92,7 +94,7 @@ def main():
     cmd = argparse.ArgumentParser(description=__doc__)
     cmd.add_argument('repo', type=pathlib.Path)
     cmd.add_argument('probe', type=pathlib.Path)
-    cmd.add_argument('--output',type=pathlib.Path, default=ROOT/'src/frontend_pbrt/pbrt_detector_data.inl')
+    cmd.add_argument('--output',type=pathlib.Path, default=ROOT/'src/frontend_pbrt/pbrt_detector_data.h')
     cmd.add_argument('--check', action='store_true')
     opts = cmd.parse_args()
     if subprocess.check_output(['git','rev-parse','HEAD'],cwd=opts.repo,text=True).strip()!=REVISION:

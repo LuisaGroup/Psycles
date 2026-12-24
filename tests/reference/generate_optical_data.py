@@ -37,6 +37,24 @@ def generated(pbrt):
     yield f"// Derived from mmp/pbrt-v4 {PIN}."
     yield "// Original wavelength/value pairs with constant extension for named spectra."
     yield "// Regenerate with tests/reference/generate_optical_data.py. See docs/licenses/pbrt-v4.txt."
+    yield """#pragma once
+
+#include <psycles/core/math.h>
+
+#include <cstddef>
+#include <span>
+#include <string_view>
+
+namespace psycles::frontend_pbrt::detail::optics {
+
+struct OpticalData {
+    std::string_view name;
+    std::span<const float> knots;
+};
+struct ScatteringPreset {
+    std::string_view name;
+    Vec3f sigma_s, sigma_a;
+};"""
     names = {}
     for name in ("Ag", "Al", "Au", "Cu", "CuZn", "MgO", "TiO2"):
         for field in ("eta", "k"):
@@ -57,11 +75,11 @@ def generated(pbrt):
             data[:0] = ["359", data[1]]
         if float(data[-2]) < 830:
             data.extend(["831", data[-1]])
-        yield f"constexpr float {key}[] = {{"
+        yield f"inline constexpr float {key}[] = {{"
         for i in range(0,len(data),6):
             yield "    " + ", ".join(scalar(x) for x in data[i:i+6]) + ","
         yield "};"
-    yield "constexpr OpticalData optical_data[] = {"
+    yield "inline constexpr OpticalData optical_data[] = {"
     for title, key in names.items():
         yield f'    {{"{title}", {key}}},'
     yield "};"
@@ -70,15 +88,16 @@ def generated(pbrt):
     if len(entries) != presets.count('{"'):
         raise ValueError("Failed to extract all subsurface presets")
     yield "// Jensen et al. (2001) and Narasimhan et al. (2006)."
-    yield "constexpr ScatteringPreset scattering_data[] = {"
+    yield "inline constexpr ScatteringPreset scattering_data[] = {"
     for name, scattering, absorption in entries:
         yield f'    {{"{name}", {vector(scattering)}, {vector(absorption)}}},'
     yield "};"
+    yield '\n} // namespace psycles::frontend_pbrt::detail::optics'
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pbrt", type=Path)
     args = parser.parse_args()
-    output = Path(__file__).resolve().parents[2] / "src/frontend_pbrt/pbrt_optical_data.inl"
+    output = Path(__file__).resolve().parents[2] / "src/frontend_pbrt/pbrt_optical_data.h"
     output.write_bytes(("\n".join(generated(args.pbrt)) + "\n").encode("utf-8"))

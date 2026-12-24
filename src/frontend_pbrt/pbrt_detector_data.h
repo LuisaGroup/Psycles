@@ -4,10 +4,24 @@
 // Contributed by Anders Langlands and Luca Fascione, SPDX-License-Identifier: Apache-2.0.
 // The calibrated output matrices are observations from PBRT PixelSensor.
 // The ColorChecker training data are not included.
-static constexpr float detector_temperatures[] = {2000.f,2125.f,2250.f,2375.f,2500.f,2625.f,2750.f,2875.f,3000.f,3250.f,3500.f,3750.f,3997.75f,4000.f,4250.f,4500.f,4750.f,5000.f,5250.f,5500.f,5750.f,6000.f,6250.f,6500.f,6750.f,7000.f,7500.f,8000.f,8500.f,9000.f,9500.f,10000.f,11250.f,12500.f,13750.f,15000.f,16250.f,17500.f,18750.f,20000.f,21250.f,22500.f,23750.f,25000.f};
-static constexpr size_t detector_planck_count = 13;
-static constexpr size_t detector_day_count = 13;
-static constexpr DetectorProfile detector_profiles[] = {
+#pragma once
+
+#include <psycles/core/math.h>
+
+#include <cstddef>
+#include <string_view>
+
+namespace psycles::frontend_pbrt::detail {
+
+struct DetectorProfile {
+    std::string_view name;
+    Vec3f sensitivity[48];
+    float matrices[44][9];
+};
+inline constexpr float detector_temperatures[] = {2000.f,2125.f,2250.f,2375.f,2500.f,2625.f,2750.f,2875.f,3000.f,3250.f,3500.f,3750.f,3997.75f,4000.f,4250.f,4500.f,4750.f,5000.f,5250.f,5500.f,5750.f,6000.f,6250.f,6500.f,6750.f,7000.f,7500.f,8000.f,8500.f,9000.f,9500.f,10000.f,11250.f,12500.f,13750.f,15000.f,16250.f,17500.f,18750.f,20000.f,21250.f,22500.f,23750.f,25000.f};
+inline constexpr std::size_t detector_planck_count = 13;
+inline constexpr std::size_t detector_day_count = 13;
+inline constexpr DetectorProfile detector_profiles[] = {
     {"canon_eos_100d", {
         {0.001034534071f,0.001363347052f,0.00113425625f},
         {0.001034534071f,0.001363347052f,0.00113425625f},
@@ -1671,3 +1685,5 @@ static constexpr DetectorProfile detector_profiles[] = {
         {7.164698124f,-1.006066442f,-0.2656677663f,-0.2651789784f,1.65233326f,-0.6582936645f,-0.04226518422f,-0.3794644475f,1.203006625f},
     }},
 };
+
+} // namespace psycles::frontend_pbrt::detail

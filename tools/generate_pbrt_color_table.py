@@ -48,7 +48,21 @@ def generate(root):
     yield f"// Derived estimates from mmp/pbrt-v4 {PIN}."
     yield "// Regenerate with tools/generate_pbrt_color_table.py. See docs/pbrt-v4.md."
     yield "// Metal samples at 610, 550 and 460 nm. Glass fields are nd and Vd."
-    yield "constexpr NamedSpectrum named_spectra[] = {"
+    yield """#pragma once
+
+#include <psycles/core/math.h>
+
+#include <cstddef>
+#include <string_view>
+
+namespace psycles::frontend_pbrt::detail {
+
+struct NamedSpectrum {
+    std::string_view name;
+    Vec3f value;
+    float abbe{};
+};"""
+    yield "inline constexpr NamedSpectrum named_spectra[] = {"
     for metal in ("Ag", "Al", "Au", "Cu", "CuZn", "MgO", "TiO2"):
         for parameter in ("eta", "k"):
             table = read(metal + "_" + parameter)
@@ -68,15 +82,16 @@ def generate(root):
     yield "// Derived from pbrt-v4 util/spectrum.cpp, Apache-2.0."
     yield "// Copyright (c) 1998-2020 Matt Pharr, Wenzel Jakob, and Greg Humphreys."
     yield "// One RGB weight per nm from 360 through 830. Preserve signed lobes."
-    yield "constexpr Vec3f spectrum_rgb_weights[] = {"
+    yield "inline constexpr Vec3f spectrum_rgb_weights[] = {"
     for cmf in zip(*xyz, strict=True):
         yield "    " + triple(v / 106.856895 for v in rgb_from_xyz(*cmf)) + ","
     yield "};"
+    yield '\n} // namespace psycles::frontend_pbrt::detail'
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pbrt", type=Path)
     args = parser.parse_args()
-    dest = Path(__file__).resolve().parents[1] / "src/frontend_pbrt/pbrt_named_colors.inl"
+    dest = Path(__file__).resolve().parents[1] / "src/frontend_pbrt/pbrt_named_colors.h"
     dest.write_bytes(("\n".join(generate(args.pbrt)) + "\n").encode("utf-8"))
