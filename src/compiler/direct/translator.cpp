@@ -259,36 +259,6 @@ void emit_jit_group_body(
 
 } // namespace
 
-void BytecodeVmTranslator::translate(
-    const SvmTranslationRequest &request) const noexcept {
-  struct OslTableKernelGlobals final : detail::DelegatingKernelGlobals {
-    std::span<const OslScriptBinding> _scripts;
-    OslTableKernelGlobals(const KernelGlobals &inner,
-                          std::span<const OslScriptBinding> scripts) noexcept
-        : DelegatingKernelGlobals{inner}, _scripts{scripts} {}
-    [[nodiscard]] std::span<const OslScriptBinding>
-    osl_scripts() const noexcept override {
-      return _scripts;
-    }
-  };
-  if (!request.table.osl_scripts.empty()) {
-    const OslTableKernelGlobals scoped_kg{request.kernel_globals,
-                                          request.table.osl_scripts};
-    eval_nodes_assume_valid(scoped_kg, request.words, request.shader_type,
-                            request.kernel_features, request.node_feature_mask,
-                            request.node_types_used, request.transform_state,
-                            request.shader_data, request.path_state,
-                            request.stack_size, request.noise_usage);
-    return;
-  }
-  eval_nodes_assume_valid(request.kernel_globals, request.words,
-                          request.shader_type, request.kernel_features,
-                          request.node_feature_mask, request.node_types_used,
-                          request.transform_state, request.shader_data,
-                          request.path_state, request.stack_size,
-                          request.noise_usage);
-}
-
 void DirectJitTranslator::translate(
     const SvmTranslationRequest &request) const noexcept {
   if (request.shader_type == SHADER_TYPE_BUMP) {
@@ -515,26 +485,6 @@ void DirectJitTranslator::translate(
       $default {};
     };
   };
-}
-
-
-const SvmTranslator &svm_translator_for(SvmBackendStrategy strategy) noexcept {
-  static const BytecodeVmTranslator vm_translator{};
-  static const DirectJitTranslator jit_translator{};
-  switch (strategy) {
-    case SvmBackendStrategy::bytecode_vm:
-      return vm_translator;
-    case SvmBackendStrategy::direct_jit:
-    case SvmBackendStrategy::auto_select:
-      return jit_translator;
-  }
-  return jit_translator;
-}
-
-void translate_svm_nodes_assume_valid(const SvmTranslationRequest &request,
-                                      SvmBackendStrategy preferred) noexcept {
-  const auto resolved = resolve_svm_backend_strategy(request, preferred);
-  svm_translator_for(resolved).translate(request);
 }
 
 } // namespace psycles::luisa_backend::cycles_svm

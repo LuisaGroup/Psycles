@@ -1,3 +1,4 @@
+#include "script.h"
 #include "../../../compiler/osl/device/compile.h"
 
 #include "../../surfaces/bsdf.h"

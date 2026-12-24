@@ -1,6 +1,10 @@
 set(PSYCLES_DEVICE_SVM_SOURCES
     src/compiler/svm/device/interpreter.cpp
     src/compiler/direct/translator.cpp
+    src/compiler/svm/device/translator.cpp
+    src/compiler/lowering/translator.cpp
+    src/render/shaders/context/shader.cpp
+    src/render/math/fast_math.cpp
     src/compiler/lowering/op_dispatch.cpp
     src/compiler/direct/shadow_dce.cpp
     src/compiler/direct/structural_dedup.cpp

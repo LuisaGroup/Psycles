@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../../render/shaders/osl/script.h"
+#include "abi.h"
 #include <luisa/ast/function_builder.h>
 
 namespace psycles::luisa_backend::cycles_svm::detail {

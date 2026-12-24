@@ -1,4 +1,5 @@
 #include "op_dispatch.h"
+#include "../../render/shaders/osl/script.h"
 
 #include "../../render/shaders/closures/volume.h"
 

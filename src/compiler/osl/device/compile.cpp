@@ -1,18 +1,6 @@
 #include "compile.h"
 
-#include "../../../render/surfaces/bsdf.h"
-#include "../../../render/shaders/context/evaluation.h"
-#include "../../../render/surfaces/microfacet.h"
-#include "../../../render/surfaces/microfacet_fresnel.h"
-#include "../../../render/surfaces/sheen.h"
-#include "../../../render/surfaces/simple_closure.h"
-#include "../../../render/surfaces/toon.h"
-#include "../../../render/surfaces/microfacet_albedo.h"
-
-#include <psycles/render/surfaces/bsdf_tables.h>
-#include <psycles/render/shaders/closures/closure.h>
-#include <psycles/render/samplers/sample_mapping.h>
-#include <psycles/render/math/native_vector_math.h>
+#include <psycles/render/shaders/context/shader.h>
 
 #include <algorithm>
 #include <bit>
@@ -44,7 +32,6 @@ using namespace luisa::compute;
 using namespace compiler::cycles_svm;
 namespace osl = luisa::compute::osl;
 namespace xir = luisa::compute::xir;
-namespace table_detail = ::psycles::luisa_backend::detail;
 
 [[nodiscard]] bool type_contains_closure(const osl::Type *t) noexcept {
   if (t == nullptr) {
