@@ -1,6 +1,6 @@
 # Building & Running Psycles
 
-Psycles embeds `third_party/LuisaCompute` (`next@d260a3eaa`) as a CMake subdirectory so standard builds configure, compile, and test in one pass. Alternatively, pass `-DPSYCLES_LUISA_DIR=/path/to/LuisaCompute` or place a `LuisaCompute` checkout/symlink in the repository root when `third_party/LuisaCompute` is absent.
+Psycles builds the pinned `third_party/LuisaCompute` submodule as a CMake subdirectory. Run `git ls-tree HEAD third_party/LuisaCompute` to check the exact revision for your checkout. Alternatively, pass `-DPSYCLES_LUISA_DIR=/path/to/LuisaCompute` or place a `LuisaCompute` checkout/symlink in the repository root when `third_party/LuisaCompute` is absent.
 
 ---
 
