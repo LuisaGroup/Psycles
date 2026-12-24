@@ -777,6 +777,62 @@ int main(int argc, char **argv) {
                "MaterialX normal-map scale or tangent frame changed");
     }
 
+    // Standard Surface directions are in the USD world frame. Base and
+    // coat may point in different directions, even without texture nodes.
+    for (const bool y_up : {true, false}) {
+        UsdShaderNetwork net;
+        net.material_name = "StandardSurfaceDirections";
+        auto &node = net.add_node("Standard", "ND_standard_surface_surfaceshader");
+        net.surface_output = UsdShaderConnection{"Standard", "out"};
+        node.inputs["coat"].value = .5f;
+        node.inputs["normal"].value = Vec3f{0.f, 1.f, 0.f};
+        node.inputs["coat_normal"].value = Vec3f{0.f, .8f, .6f};
+        node.inputs["tangent"].value = Vec3f{.8f, 0.f, .6f};
+        const UsdMaterialLowerOptions opts{.stage_y_up = y_up};
+        const auto lower = usd_fe.lower(net, {}, opts);
+        expect(lower.ok(), "constant Standard Surface directions failed to lower");
+        const auto &graph = lower.material->shader;
+        const auto check_axis = [&](const char *socket, Vec3f expected, bool normal) {
+            const auto &inputs = graph.nodes().front().inputs;
+            expect(inputs.contains(socket) && inputs.at(socket).source,
+                   std::string{"missing direction for "} + socket);
+            const auto *axis = graph.find(inputs.at(socket).source->node);
+            if (normal) {
+                expect(axis && axis->type == node_type::vector_to_normal &&
+                           axis->inputs.at("Vector").source,
+                       "explicit normal needs a typed conversion");
+                axis = graph.find(axis->inputs.at("Vector").source->node);
+            }
+            expect(axis && axis->type == node_type::combine_xyz &&
+                       std::get<float>(axis->inputs.at("X").value->value) == expected.x &&
+                       std::get<float>(axis->inputs.at("Y").value->value) == expected.y &&
+                       std::get<float>(axis->inputs.at("Z").value->value) == expected.z,
+                   std::string{"wrong stage rotation for "} + socket);
+        };
+        check_axis("Normal", y_up ? Vec3f{0.f, 0.f, 1.f} : Vec3f{0.f, 1.f, 0.f}, true);
+        check_axis("CoatNormal", y_up ? Vec3f{0.f, -.6f, .8f} : Vec3f{0.f, .8f, .6f}, true);
+        check_axis("Tangent", y_up ? Vec3f{.8f, -.6f, 0.f} : Vec3f{.8f, 0.f, .6f}, false);
+
+        // A raw vector connection wins over the constant and needs the
+        // same frame conversion. A typed normal-map connection does not.
+        node.inputs["coat_normal"].connection = UsdShaderConnection{"Tilt", "out"};
+        auto &tilt = net.add_node("Tilt", "ND_combine3");
+        tilt.inputs["in2"].value = .8f;
+        tilt.inputs["in3"].value = .6f;
+        const auto linked = usd_fe.lower(net, {}, opts);
+        expect(linked.ok(), "connected coat direction failed to lower");
+        const auto &g = linked.material->shader;
+        const auto &coat = g.nodes().front().inputs.at("CoatNormal");
+        const auto *conv = coat.source ? g.find(coat.source->node) : nullptr;
+        expect(conv && conv->type == node_type::vector_to_normal && conv->inputs.at("Vector").source,
+               "missing linked coat normal");
+        const auto *v = g.find(conv->inputs.at("Vector").source->node);
+        expect(v && (y_up ? v->type == node_type::combine_xyz && v->inputs.at("Z").source &&
+                                v->inputs.at("Z").source->socket == "Y"
+                          : v->type == node_type::color_to_vector),
+               "raw coat direction must rotate once on Y-up stages only");
+    }
+
     {
         // A smooth dielectric at 60 degrees distinguishes whole-layer weighting
         // from changing IOR to fit the normal-incidence reflectivity.

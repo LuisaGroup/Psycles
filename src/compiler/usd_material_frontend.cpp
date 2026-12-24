@@ -3435,16 +3435,16 @@ public:
                 if (!out) {
                     return;
                 }
-                if (out->type == SocketType::normal || !is_open_pbr) {
+                if (out->type == SocketType::normal) {
                     direction = *out;
                 } else {
                     const auto v = convert_output(graph, *out, SocketType::vector, name + "_v");
                     direction = TypedOutput{
                         convert_world_direction(name, v.ref, WorldFrame::core), SocketType::vector};
                 }
-            } else if (input->value && (is_open_pbr || type == SocketType::vector)) {
+            } else if (input->value) {
                 if (auto v = value_as_vec3(*input->value)) {
-                    if (is_open_pbr && options.stage_y_up) {
+                    if (options.stage_y_up) {
                         *v = Vec3f{v->x, -v->z, v->y};
                     }
                     const auto t = graph.add_node(node_type::combine_xyz, name);
