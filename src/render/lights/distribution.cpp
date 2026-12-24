@@ -1,9 +1,9 @@
-#include <psycles/sampling/light_distribution.h>
+#include <psycles/render/lights/distribution.h>
 
 #include <cmath>
 #include <limits>
 
-namespace psycles::sampling {
+namespace psycles::lights {
 
 namespace {
 
@@ -15,18 +15,18 @@ namespace {
 
 }// namespace
 
-bool CyclesLightDistribution::usable() const noexcept {
+bool LightDistribution::usable() const noexcept {
     return emitter_count > 0u &&
            entries.size() ==
                static_cast<std::size_t>(emitter_count) + 1u &&
            entries.back().cumulative > 0.0f;
 }
 
-CyclesLightDistribution build_cycles_light_distribution(
+LightDistribution build_light_distribution(
     std::span<const float> emissive_triangle_areas,
     std::uint32_t analytic_light_count,
     bool include_environment) {
-    CyclesLightDistribution result;
+    LightDistribution result;
     const auto triangle_count =
         static_cast<std::uint32_t>(
             std::min<std::size_t>(
@@ -137,4 +137,4 @@ CyclesLightDistribution build_cycles_light_distribution(
     return result;
 }
 
-}// namespace psycles::sampling
+}// namespace psycles::lights

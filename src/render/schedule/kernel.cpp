@@ -28,7 +28,7 @@
 #include <psycles/render/math/fast_math.h>
 #include <psycles/platform/device_features.h>
 #include <psycles/render/sensors/filter_sampling.h>
-#include <psycles/sampling/light_distribution.h>
+#include <psycles/render/lights/distribution.h>
 #include <psycles/render/lenses/table.h>
 #include <stdexcept>
 

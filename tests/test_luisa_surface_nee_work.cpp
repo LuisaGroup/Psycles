@@ -2,7 +2,7 @@
 
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/samplers/sampler.h>
-#include <psycles/sampling/tabulated_sobol.h>
+#include <psycles/render/samplers/sobol_table.h>
 
 #include <luisa/luisa-compute.h>
 
@@ -14,7 +14,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::luisa_backend::detail;
 namespace closure = psycles::luisa_backend::cycles_closure;
-namespace sobol = psycles::sampling::tabulated_sobol;
+namespace sobol = psycles::samplers::sobol;
 
 // Unused production stages are unbound, never replaced by a host evaluator.
 template<typename Function> Function unbound() {

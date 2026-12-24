@@ -348,7 +348,7 @@ Float PathSampleContext::continuation_terminate_sample() const noexcept {
         rng_hash,
         cycles_sampler::path_state_dimension(
             cycles_rng_offset,
-            sampling::tabulated_sobol::terminate_dimension));
+            samplers::sobol::terminate_dimension));
     value.set_name("path_continuation_terminate_sample");
     return value;
 }
@@ -360,7 +360,7 @@ Float3 PathSampleContext::surface_bsdf_sample() const noexcept {
     return sampler->sample_3d(
         sample_index, rng_hash,
         cycles_sampler::path_state_dimension(
-            cycles_rng_offset, sampling::tabulated_sobol::surface_bsdf_dimension));
+            cycles_rng_offset, samplers::sobol::surface_bsdf_dimension));
 }
 
 Float3 PathSampleContext::trace_uint32(UInt value) const noexcept {

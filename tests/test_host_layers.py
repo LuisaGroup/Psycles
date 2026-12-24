@@ -13,11 +13,12 @@ INCLUDE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]', re.M)
 HOST = {
     "core": set(),
     "scene": {"core"},
-    "sampling": {"core", "scene"},
+    "render/lenses": {"core", "scene"},
+    "render/lights": {"core", "scene"},
+    "render/samplers": {"core", "scene"},
     "render/surfaces": {"core", "scene"},
     "render/shaders/nodes": {"core", "scene"},
     "render/spectra": {"core", "scene"},
-    "render/lenses": {"core", "scene"},
     "render/schedule/memory": {"core", "scene"},
     "render/transport": {"core", "scene"},
     "render/sensors": {"core", "scene"},
@@ -125,6 +126,8 @@ class ModuleBoundaries(unittest.TestCase):
                           for p in expected.keys() | listed.keys() if expected.get(p) != listed[p]}, {})
 
     def test_public_layout(self):
+        for root in (SOURCE, PUBLIC):
+            self.assertFalse(any(sources(root / "sampling")))
         for path, data in self.files.items():
             if path.is_relative_to(PUBLIC):
                 # Public headers own declarations or definitions, not aliases.

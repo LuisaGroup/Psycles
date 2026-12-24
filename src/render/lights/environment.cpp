@@ -17,7 +17,7 @@
 #include <psycles/render/math/fast_math.h>
 #include <psycles/render/shaders/nodes/nishita.h>
 #include <psycles/platform/device_features.h>
-#include <psycles/sampling/background_distribution.h>
+#include <psycles/render/lights/background_distribution.h>
 
 namespace psycles::luisa_backend::detail {
 
@@ -328,7 +328,7 @@ namespace {
             const Float importance = data->background_equal_area_frame
                 ? Float{avg_abs}
                 : Float{avg_abs * sin(3.14159265358979323846f * v)};
-            // Match sampling::sanitize_importance: keep finite, strictly
+            // Match lights::sanitize_importance: keep finite, strictly
             // positive weights so device and host CDF builders agree.
             const auto finite =
                 !luisa::compute::dsl::isnan(importance) &
@@ -609,7 +609,7 @@ build_background_sampling_distribution(
         stream << commands.commit() << synchronize();
         return result;
     }
-    sampling::CyclesBackgroundMapDistribution distribution;
+    lights::BackgroundDistribution distribution;
     if (data->background_map_weight > 0.0f) {
         const auto width = data->background_map_width;
         const auto height = data->background_map_height;
@@ -643,14 +643,14 @@ build_background_sampling_distribution(
                    luisa::span{readback})
             << synchronize();
 
-        distribution = sampling::
-            build_cycles_background_map_distribution_from_importance(
+        distribution = lights::
+            build_background_distribution_from_importance(
                 std::span<const float>{readback.data(), readback.size()},
                 width, height);
     } else {
         const Vec3f single_radiance{1.0f, 1.0f, 1.0f};
         distribution =
-            sampling::build_cycles_background_map_distribution(
+            lights::build_background_distribution(
                 std::span{&single_radiance, 1u}, 1u, 1u);
     }
     luisa::vector<luisa::float2> conditional;

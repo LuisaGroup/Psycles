@@ -2,7 +2,7 @@
 
 #include "scene_data.h"
 
-#include <psycles/sampling/light_tree.h>
+#include <psycles/render/lights/tree.h>
 
 #include <span>
 #include <string>
@@ -19,7 +19,7 @@ struct LightTreeSceneUpload {
     luisa::vector<luisa::uint2> triangle_emitter_mappings;
     // Concatenated per-proxy local-emitter -> flat triangle emitter maps.
     luisa::vector<luisa::uint> mesh_triangles;
-    std::uint32_t root{sampling::invalid_light_tree_index};
+    std::uint32_t root{lights::invalid_light_tree_index};
     std::string diagnostic;
 
     [[nodiscard]] bool usable() const noexcept {
@@ -34,7 +34,7 @@ struct LightTreeSubtreeInput {
     // triangle ids are the tree's dense emitter identity, retained after its
     // private spatial reordering. Keeping the actual tree here also makes the
     // top-level proxy consume exactly the same root measure that is uploaded.
-    sampling::CyclesLightTree tree;
+    lights::LightTree tree;
     // One representative flat emissive-triangle id for every local emitter.
     // Cycles shares a subtree only between instances of the same semantic
     // mesh, so any representative contains the same local primitive and
@@ -44,7 +44,7 @@ struct LightTreeSubtreeInput {
 };
 
 struct LightTreeTopEmitterInput {
-    sampling::LightTreeEmitter emitter;
+    lights::LightTreeEmitter emitter;
     LightTreeEmitterKind kind{LightTreeEmitterKind::direct};
     // Direct: flat distribution id. Mesh: instance index.
     std::uint32_t payload{};
@@ -54,7 +54,7 @@ struct LightTreeTopEmitterInput {
     LightTreeEmitterSource source{LightTreeEmitterSource::measure};
     std::uint32_t source_index{};
     // Mesh-only subtree and one actual triangle id per local emitter id.
-    std::uint32_t subtree{sampling::invalid_light_tree_index};
+    std::uint32_t subtree{lights::invalid_light_tree_index};
     std::vector<std::uint32_t> triangle_emitters;
 };
 
@@ -73,7 +73,7 @@ struct LightTreeHierarchyInput {
 // spatial construction order is private to the tree.
 [[nodiscard]] LightTreeSceneUpload
 make_light_tree_scene_upload(
-    std::span<const sampling::LightTreeEmitter> emitters) noexcept;
+    std::span<const lights::LightTreeEmitter> emitters) noexcept;
 
 // Flattens the two-level Cycles light-tree quotient. Unique mesh subtrees are
 // stored once; every mesh instance remains a distinct top-level emitter whose
@@ -82,7 +82,7 @@ make_light_tree_scene_upload(
 make_light_tree_hierarchy_scene_upload(
     const LightTreeHierarchyInput &input) noexcept;
 
-[[nodiscard]] sampling::LightTreeEmitter
+[[nodiscard]] lights::LightTreeEmitter
 make_triangle_light_tree_emitter(
     std::uint32_t emitter_id,
     const Mat4f &object_to_world,
@@ -93,14 +93,14 @@ make_triangle_light_tree_emitter(
     contract::EmissionSampling emission_sampling,
     bool transform_applied = false) noexcept;
 
-[[nodiscard]] sampling::LightTreeEmitter
+[[nodiscard]] lights::LightTreeEmitter
 make_analytic_light_tree_emitter(
     std::uint32_t emitter_id,
     const LightGpu &light,
     const contract::LightDesc &source,
     Vec3f shader_emission_estimate) noexcept;
 
-[[nodiscard]] sampling::LightTreeEmitter
+[[nodiscard]] lights::LightTreeEmitter
 make_environment_light_tree_emitter(
     std::uint32_t emitter_id,
     Vec3f emission_estimate) noexcept;

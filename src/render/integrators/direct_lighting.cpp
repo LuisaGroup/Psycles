@@ -9,7 +9,7 @@
 #include "../shaders/context/surface.h"
 #include "../transport/primary_closest.h"
 
-#include <psycles/sampling/light_distribution.h>
+#include <psycles/render/lights/distribution.h>
 
 #include <memory>
 #include <utility>

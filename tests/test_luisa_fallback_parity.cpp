@@ -31,7 +31,7 @@
 #include <psycles/render/shaders/nodes/gabor.h>
 #include <psycles/platform/device_feature_dsl.h>
 #include <psycles/platform/device_features.h>
-#include <psycles/sampling/background_distribution.h>
+#include <psycles/render/lights/background_distribution.h>
 
 #include "../src/render/lights/environment.h"
 #include "../src/render/world/compiled_scene.h"
@@ -877,7 +877,7 @@ struct DistributionReadback {
     radiance.emplace_back(value.x, value.y, value.z);
   }
   const auto distribution =
-      psycles::sampling::build_cycles_background_map_distribution(
+      psycles::lights::build_background_distribution(
           radiance, kBackgroundImportanceMapWidth,
           kBackgroundImportanceMapHeight);
   expect(distribution.valid(),

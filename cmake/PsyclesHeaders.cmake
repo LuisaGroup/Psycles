@@ -53,28 +53,28 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/io/linear_light.h
     include/psycles/io/post_process.h
     include/psycles/io/progressive_pixel_probe.h
+    include/psycles/render/lenses/calibration.h
+    include/psycles/render/lenses/compound.h
+    include/psycles/render/lenses/table.h
+    include/psycles/render/lights/background_distribution.h
+    include/psycles/render/lights/distribution.h
+    include/psycles/render/lights/portal.h
+    include/psycles/render/lights/tree.h
+    include/psycles/render/samplers/sobol_table.h
     include/psycles/render/schedule/memory/render_memory.h
+    include/psycles/render/sensors/pixel_filter.h
+    include/psycles/render/sensors/response.h
+    include/psycles/render/shaders/nodes/cloud.h
+    include/psycles/render/spectra/thermal.h
+    include/psycles/render/surfaces/beam_diffusion.h
+    include/psycles/render/surfaces/fiber.h
+    include/psycles/render/surfaces/layered.h
+    include/psycles/render/surfaces/measured.h
+    include/psycles/render/surfaces/microfacet.h
+    include/psycles/render/surfaces/scattering.h
     include/psycles/render/transport/path_trace_scheduler_comparison.h
     include/psycles/render/transport/path_trace_schema.h
     include/psycles/render/transport/transport.h
-    include/psycles/sampling/background_distribution.h
-    include/psycles/render/surfaces/beam_diffusion.h
-    include/psycles/render/lenses/compound.h
-    include/psycles/render/lenses/calibration.h
-    include/psycles/render/lenses/table.h
-    include/psycles/sampling/environment_portal.h
-    include/psycles/render/surfaces/fiber.h
-    include/psycles/render/sensors/response.h
-    include/psycles/render/shaders/nodes/cloud.h
-    include/psycles/render/surfaces/layered.h
-    include/psycles/sampling/light_distribution.h
-    include/psycles/sampling/light_tree.h
-    include/psycles/render/surfaces/measured.h
-    include/psycles/render/surfaces/microfacet.h
-    include/psycles/render/sensors/pixel_filter.h
-    include/psycles/render/surfaces/scattering.h
-    include/psycles/sampling/tabulated_sobol.h
-    include/psycles/render/spectra/thermal.h
     include/psycles/scene/abi.h
     include/psycles/scene/beam_diffusion.h
     include/psycles/scene/compound_lens.h
@@ -98,7 +98,6 @@ if(TARGET psycles_dsl_config)
         include/psycles/platform/device_features.h
         include/psycles/platform/dstorage_support.h
         include/psycles/render/film/film_light.h
-        include/psycles/render/sensors/filter_sampling.h
         include/psycles/render/film/raster.h
         include/psycles/render/integrators/integrator.h
         include/psycles/render/lenses/aperture.h
@@ -121,6 +120,7 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/schedule/engine_config.h
         include/psycles/render/schedule/renderer.h
         include/psycles/render/sensors/camera_sampling.h
+        include/psycles/render/sensors/filter_sampling.h
         include/psycles/render/shaders/closures/closure.h
         include/psycles/render/shaders/context/shader.h
         include/psycles/render/shaders/nodes/checker.h

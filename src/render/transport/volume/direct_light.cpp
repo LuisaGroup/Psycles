@@ -18,7 +18,7 @@
 #include <psycles/render/surfaces/surface_ray.h>
 #include <psycles/render/volumes/volume_analytic_light_sampling.h>
 #include <psycles/render/volumes/volume_light_interval.h>
-#include <psycles/sampling/light_distribution.h>
+#include <psycles/render/lights/distribution.h>
 
 #include <utility>
 #include <vector>
@@ -28,7 +28,7 @@ namespace {
 
 inline constexpr auto analytic_emitter_kind =
     static_cast<std::uint32_t>(
-        sampling::
+        lights::
             LightDistributionEmitterKind::
                 analytic_light);
 

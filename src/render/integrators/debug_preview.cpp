@@ -9,7 +9,7 @@
 
 #include <psycles/render/samplers/sample_mapping.h>
 #include <psycles/render/samplers/sample_dimensions.h>
-#include <psycles/sampling/tabulated_sobol.h>
+#include <psycles/render/samplers/sobol_table.h>
 
 #include <luisa/dsl/func.h>
 
@@ -153,7 +153,7 @@ public:
                 const auto dim =
                     cycles_sampler::path_state_dimension(
                         sample.cycles_rng_offset,
-                        sampling::tabulated_sobol::surface_ao_dimension) +
+                        samplers::sobol::surface_ao_dimension) +
                     k * 2u;
                 const auto u2 = config.sampler->sample_2d(
                     sample.sample_index, sample.rng_hash, dim);

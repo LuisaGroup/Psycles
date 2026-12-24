@@ -10,7 +10,10 @@ Update old include paths to the module names and rebuild C++ consumers. The expo
 
 * Core utilities and scene contracts own SceneSnapshot, SceneDelta, graph and
   data types. They must build without Luisa, a DCC or an image codec.
-* Sampling depends on contracts. IO can consume sampling (lens prescriptions).
+* Each renderer category owns its portable math and any corresponding DSL code.
+  The host sensor, lens, light and sampler targets only require the public host headers.
+  Lens file parsing belongs to IO and uses host lens calibration. Lens tables are relative
+  to their own base, so the optics code has no dependency on pixel filter storage.
   The host compiler consumes contracts and IO (linear light and illuminants)
   and emits SVM IR and bytecode. Device SVM evaluation stays in the backend.
   Keep Psycles::contract as the compatibility archive. Psycles::core already
@@ -95,7 +98,7 @@ through the scene or compiler targets. The two configurations in
 
 | Owner | Implementation and build boundary |
 |---|---|
-| Host contracts, sampling, IO, compiler | `cmake/PsyclesHost.cmake` owns objects and compatibility archive |
+| Host contracts, portable renderer components, IO, compiler | `cmake/PsyclesHost.cmake` owns objects and compatibility archive |
 | Compiler | `src/compiler/CMakeLists.txt` declares VM, direct, OSL and lowering targets |
 | Shader implementations | `render/shaders` owns contexts, nodes, closure construction and OSL services |
 | Scene preparation | `render/world` owns bindings, geometry, acceleration, compiled data and deltas |

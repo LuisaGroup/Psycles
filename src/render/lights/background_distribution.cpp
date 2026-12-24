@@ -1,10 +1,10 @@
-#include <psycles/sampling/background_distribution.h>
+#include <psycles/render/lights/background_distribution.h>
 
 #include <cmath>
 #include <limits>
 #include <stdexcept>
 
-namespace psycles::sampling {
+namespace psycles::lights {
 namespace {
 
 [[nodiscard]] float average_absolute(Vec3f value) noexcept {
@@ -31,11 +31,11 @@ namespace {
 }
 
 template<typename PixelWeight>
-[[nodiscard]] CyclesBackgroundMapDistribution
+[[nodiscard]] BackgroundDistribution
 build_cycles_background_map_distribution_impl(std::uint32_t width,
                                               std::uint32_t height,
                                               PixelWeight &&pixel_weight) {
-    CyclesBackgroundMapDistribution result{
+    BackgroundDistribution result{
         .width = width,
         .height = height,
         .conditional = {},
@@ -118,7 +118,7 @@ build_cycles_background_map_distribution_impl(std::uint32_t width,
 
 } // namespace
 
-bool CyclesBackgroundMapDistribution::valid() const noexcept {
+bool BackgroundDistribution::valid() const noexcept {
     if (width == 0u || height == 0u) {
         return false;
     }
@@ -128,8 +128,8 @@ bool CyclesBackgroundMapDistribution::valid() const noexcept {
            marginal.size() == static_cast<std::size_t>(height) + 1u;
 }
 
-CyclesBackgroundMapDistribution
-build_cycles_background_map_distribution(std::span<const Vec3f> radiance,
+BackgroundDistribution
+build_background_distribution(std::span<const Vec3f> radiance,
                                          std::uint32_t width,
                                          std::uint32_t height) {
     const auto pixel_count = checked_pixel_count(width, height);
@@ -144,8 +144,8 @@ build_cycles_background_map_distribution(std::span<const Vec3f> radiance,
         });
 }
 
-CyclesBackgroundMapDistribution
-build_cycles_background_map_distribution_from_importance(
+BackgroundDistribution
+build_background_distribution_from_importance(
     std::span<const float> weighted_importance,
     std::uint32_t width,
     std::uint32_t height) {
@@ -162,4 +162,4 @@ build_cycles_background_map_distribution_from_importance(
         });
 }
 
-} // namespace psycles::sampling
+} // namespace psycles::lights

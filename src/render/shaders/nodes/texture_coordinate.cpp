@@ -5,7 +5,7 @@
 #include "../context/evaluation.h"
 
 #include <psycles/render/math/transform.h>
-#include <psycles/sampling/environment_portal.h>
+#include <psycles/render/lights/portal.h>
 
 #include <bit>
 
@@ -306,7 +306,7 @@ namespace {
   const auto origin = cycles_transform::point(matrix, sd.ray_P);
   const auto direction = cycles_transform::direction(matrix, sd.P);
   return make_float3(select(0.0f, 1.0f,
-      psycles::sampling::environment_portal_visible(origin, direction)));
+      psycles::lights::environment_portal_visible(origin, direction)));
 }
 
 [[nodiscard]] Float3 evaluate_plain_case(

@@ -9,7 +9,7 @@
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/graph/shader_program.h>
 #include <psycles/render/samplers/sampler.h>
-#include <psycles/sampling/tabulated_sobol.h>
+#include <psycles/render/samplers/sobol_table.h>
 
 #include <algorithm>
 #include <array>
@@ -1218,8 +1218,7 @@ void run_scene_build(
                     cycles_sampler::
                         path_state_dimension(
                             path_rng_offset,
-                            sampling::
-                                tabulated_sobol::
+                            samplers::sobol::
                                     volume_phase_dimension));
             const auto heterogeneous =
                 path_segment

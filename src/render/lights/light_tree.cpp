@@ -1,8 +1,8 @@
 #include "light_tree.h"
 #include "light_tree_importance.h"
 
-#include <psycles/sampling/light_distribution.h>
-#include <psycles/sampling/light_tree.h>
+#include <psycles/render/lights/distribution.h>
+#include <psycles/render/lights/tree.h>
 #include <psycles/render/transport/path_state.h>
 
 #include <algorithm>
@@ -82,7 +82,7 @@ namespace {
         scene->light_tree_node_buffer->read(node_index);
     Float2 result = make_float2(0.0f);
     const auto inner = node.topology.w == static_cast<std::uint32_t>(
-        sampling::LightTreeNodeKind::inner);
+        lights::LightTreeNodeKind::inner);
     $if (inner | (node.emitters.y > 1u)) {
         result = importance.node(
             node,
@@ -165,7 +165,7 @@ void select_leaf_emitter(
     $if (node.emitters.y > 1u) {
         random = random * 2.0f - cast<float>(sample_maximum);
     };
-    UInt uniform_selected = sampling::invalid_light_tree_index;
+    UInt uniform_selected = lights::invalid_light_tree_index;
     Float uniform_selected_maximum = 0.0f;
     Float uniform_total = 0.0f;
     Float uniform_random = random;
@@ -187,7 +187,7 @@ void select_leaf_emitter(
         const auto primary_total = select(
             total_minimum, total_maximum, sample_maximum);
         $if (primary > 0.0f) {
-            $if (selected == sampling::invalid_light_tree_index) {
+            $if (selected == lights::invalid_light_tree_index) {
                 selected = emitter_index;
                 selected_maximum = importance.x;
                 selected_minimum = importance.y;
@@ -209,7 +209,7 @@ void select_leaf_emitter(
         };
         $if (!sample_maximum & positive_max & (total_minimum == 0.0f)) {
             uniform_total += 1.0f;
-            $if (uniform_selected == sampling::invalid_light_tree_index) {
+            $if (uniform_selected == lights::invalid_light_tree_index) {
                 uniform_selected = emitter_index;
                 uniform_selected_maximum = importance.x;
             }
@@ -240,13 +240,13 @@ void select_leaf_emitter(
             selected_minimum = select(
                 0.0f,
                 1.0f,
-                selected != sampling::invalid_light_tree_index);
+                selected != lights::invalid_light_tree_index);
             total_minimum = uniform_total;
             random = uniform_random;
         };
     };
 
-    $if (selected != sampling::invalid_light_tree_index) {
+    $if (selected != lights::invalid_light_tree_index) {
         selection_pdf *= 0.5f *
                          (selected_maximum /
                               max(total_maximum, safe_distance) +
@@ -260,9 +260,9 @@ void initialize_invalid_light_selection(
     result.cumulative = 0.0f;
     result.selection_pdf = 0.0f;
     result.kind = static_cast<std::uint32_t>(
-        sampling::LightDistributionEmitterKind::sentinel);
+        lights::LightDistributionEmitterKind::sentinel);
     result.index = 0u;
-    result.emitter_id = sampling::invalid_light_tree_index;
+    result.emitter_id = lights::invalid_light_tree_index;
     result.padding_0 = 0u;
     result.padding_1 = 0u;
     result.padding_2 = 0u;
@@ -289,7 +289,7 @@ void initialize_invalid_light_selection(
         Float random = clamp(sample, 0.0f, 1.0f);
         Float selection_pdf = 1.0f;
         UInt node_index = scene->light_tree_root;
-        UInt selected = sampling::invalid_light_tree_index;
+        UInt selected = lights::invalid_light_tree_index;
         UInt mesh_triangle_offset = 0u;
         Bool inside_mesh = false;
         Bool active = true;
@@ -302,7 +302,7 @@ void initialize_invalid_light_selection(
                 (scene->light_tree_node_count <= 1u)
                     ? Bool{true}
                     : (node.topology.w != static_cast<std::uint32_t>(
-                                              sampling::LightTreeNodeKind::inner));
+                                              lights::LightTreeNodeKind::inner));
             $if (leaf) {
                 select_leaf_emitter(
                     importance,
@@ -315,7 +315,7 @@ void initialize_invalid_light_selection(
                     selected,
                     selection_pdf);
                 active = false;
-                $if (selected != sampling::invalid_light_tree_index) {
+                $if (selected != lights::invalid_light_tree_index) {
                     const auto emitter =
                         scene->light_tree_emitter_buffer->read(selected);
                     if (scene->light_tree_mesh_triangle_count > 0u) {
@@ -332,7 +332,7 @@ void initialize_invalid_light_selection(
                             node_index = emitter.identity.z;
                             mesh_triangle_offset = emitter.identity.w;
                             inside_mesh = true;
-                            selected = sampling::invalid_light_tree_index;
+                            selected = lights::invalid_light_tree_index;
                             active = node_index < scene->light_tree_node_count;
                         };
                     }
@@ -377,10 +377,10 @@ void initialize_invalid_light_selection(
             };
         };
 
-        $if (selected != sampling::invalid_light_tree_index) {
+        $if (selected != lights::invalid_light_tree_index) {
             Var<LightTreeEmitterGpu> emitter =
                 scene->light_tree_emitter_buffer->read(selected);
-            UInt distribution_emitter = sampling::invalid_light_tree_index;
+            UInt distribution_emitter = lights::invalid_light_tree_index;
             const auto kind = emitter_kind(emitter);
             $if (kind == static_cast<std::uint32_t>(
                              LightTreeEmitterKind::direct)) {
@@ -599,11 +599,11 @@ make_triangle_emitter_callable(
     const std::shared_ptr<LuisaSceneData> &scene) noexcept {
     if (scene->light_tree_triangle_lookup_count == 0u) {
         return [](UInt, UInt) noexcept {
-            return UInt{sampling::invalid_light_tree_index};
+            return UInt{lights::invalid_light_tree_index};
         };
     }
     return [scene](UInt object, UInt primitive) noexcept {
-        UInt result = sampling::invalid_light_tree_index;
+        UInt result = lights::invalid_light_tree_index;
         UInt first = 0u;
         UInt length = scene->light_tree_triangle_lookup_count;
         $while (length > 0u) {

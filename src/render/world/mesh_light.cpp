@@ -69,13 +69,13 @@ namespace {
     return false;
 }
 
-[[nodiscard]] sampling::LightTreeBounds transform_bounds(
-    const sampling::LightTreeBounds &bounds,
+[[nodiscard]] lights::LightTreeBounds transform_bounds(
+    const lights::LightTreeBounds &bounds,
     const Mat4f &transform) noexcept {
     if (bounds.empty) {
         return {};
     }
-    sampling::LightTreeBounds result;
+    lights::LightTreeBounds result;
     for (std::uint32_t corner = 0u; corner < 8u; ++corner) {
         const auto local = Vec3f{
             (corner & 1u) != 0u ? bounds.maximum.x : bounds.minimum.x,
@@ -100,8 +100,8 @@ namespace {
     return result;
 }
 
-[[nodiscard]] sampling::LightTreeMeasure transform_uniform_measure(
-    sampling::LightTreeMeasure measure,
+[[nodiscard]] lights::LightTreeMeasure transform_uniform_measure(
+    lights::LightTreeMeasure measure,
     const Mat4f &transform,
     float scale_squared) noexcept {
     measure.bounds = transform_bounds(measure.bounds, transform);
@@ -173,7 +173,7 @@ struct InstanceTriangle {
 [[nodiscard]] Vec3f object_centroid(
     const GeometryUpload &geometry,
     const Mat4f &transform) noexcept {
-    sampling::LightTreeBounds bounds;
+    lights::LightTreeBounds bounds;
     for (const auto position : geometry.positions) {
         const auto point = cycles_transform_point(transform, from_luisa(position));
         if (bounds.empty) {
@@ -297,7 +297,7 @@ MeshLightTreeScene MeshLightTreeSceneComponent::build(
                 .geometry = geometry_index,
                 .transform_applied = transform_applied};
             key.triangles.reserve(local_triangles.size());
-            std::vector<sampling::LightTreeEmitter> local_emitters;
+            std::vector<lights::LightTreeEmitter> local_emitters;
             local_emitters.reserve(local_triangles.size());
             for (std::size_t local = 0u;
                  local < local_triangles.size();
@@ -330,7 +330,7 @@ MeshLightTreeScene MeshLightTreeSceneComponent::build(
                 static_cast<std::uint32_t>(result.subtrees.size()));
             if (inserted) {
                 LightTreeSubtreeInput subtree{
-                    .tree = sampling::build_cycles_light_subtree(
+                    .tree = lights::build_light_subtree(
                         local_emitters)};
                 if (!subtree.tree.valid()) {
                     throw std::invalid_argument(
@@ -372,7 +372,7 @@ MeshLightTreeScene MeshLightTreeSceneComponent::build(
                             entry.emission,
                             static_cast<contract::EmissionSampling>(
                                 entry.triangle->emission_sampling));
-                        proxy_measure = sampling::merge_light_tree_measures(
+                        proxy_measure = lights::merge_light_tree_measures(
                             proxy_measure, world.measure);
                     }
                 }

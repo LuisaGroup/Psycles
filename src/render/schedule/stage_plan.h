@@ -24,7 +24,7 @@
 #include <psycles/render/spectra/spectrum.h>
 #include <psycles/render/surfaces/surface_ray.h>
 #include <psycles/render/volumes/volume_guiding.h>
-#include <psycles/sampling/light_distribution.h>
+#include <psycles/render/lights/distribution.h>
 
 #include <cstddef>
 #include <cstdint>

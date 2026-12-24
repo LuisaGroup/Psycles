@@ -1,7 +1,7 @@
 #include <psycles/render/samplers/sampler.h>
 
 #include <psycles/render/samplers/sample_dimensions.h>
-#include <psycles/sampling/tabulated_sobol.h>
+#include <psycles/render/samplers/sobol_table.h>
 
 #include <utility>
 
@@ -22,7 +22,7 @@ private:
   void upload_table(Device &device, Stream &stream, std::uint32_t sequence_size,
                     bool &reallocated) {
     const auto generated =
-        sampling::tabulated_sobol::generate_table(sequence_size);
+        samplers::sobol::generate_table(sequence_size);
     luisa::vector<luisa::float4> table;
     table.reserve(generated.size());
     for (const auto s : generated) {
@@ -34,7 +34,7 @@ private:
           std::max(sequence_size, initial_allocated_seq);
       _table = device.create_buffer<luisa::float4>(
           static_cast<std::size_t>(alloc_seq) *
-          sampling::tabulated_sobol::pattern_count);
+          samplers::sobol::pattern_count);
       _allocated_seq = alloc_seq;
       reallocated = true;
     }
@@ -58,7 +58,7 @@ public:
                                 contract::SamplerConfig config)
       : _config{std::move(config)} {
     bool ignored = false;
-    upload_table(device, stream, sampling::tabulated_sobol::min_sequence_size,
+    upload_table(device, stream, samplers::sobol::min_sequence_size,
                  ignored);
   }
 
@@ -72,7 +72,7 @@ public:
   [[nodiscard]] bool prepare_for_total_samples(
       Device &device, Stream &stream, std::uint32_t total_samples) override {
     const auto needed_seq =
-        sampling::tabulated_sobol::sequence_size_for_samples(total_samples);
+        samplers::sobol::sequence_size_for_samples(total_samples);
     if (_table && _uploaded_seq == needed_seq) {
       return false;
     }

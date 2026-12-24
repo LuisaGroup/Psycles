@@ -5,7 +5,7 @@
 #include <psycles/render/lights/light.h>
 
 #include <psycles/render/surfaces/surface_ray.h>
-#include <psycles/sampling/light_distribution.h>
+#include <psycles/render/lights/distribution.h>
 
 #include <utility>
 
@@ -14,7 +14,7 @@ namespace {
 
 inline constexpr auto environment_emitter_kind =
     static_cast<std::uint32_t>(
-        sampling::
+        lights::
             LightDistributionEmitterKind::
                 environment);
 

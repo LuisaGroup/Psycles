@@ -38,7 +38,7 @@ class EmissiveMeshDirectLightProvider final : public DirectLightProvider {
         const auto selected_mesh =
             selected_light.kind ==
             static_cast<std::uint32_t>(
-                sampling::
+                lights::
                     LightDistributionEmitterKind::
                         emissive_triangle);
         $if(selected_mesh) {
@@ -159,7 +159,7 @@ class EmissiveMeshDirectLightProvider final : public DirectLightProvider {
                          .normalization_pdf = light.pdf,
                          .distance = light.light.distance,
                          .emitter_kind = static_cast<std::uint32_t>(
-                             sampling::LightDistributionEmitterKind::
+                             lights::LightDistributionEmitterKind::
                                  emissive_triangle),
                          .emitter_index = selected_light.index,
                          .light_object = emitter.cycles_object_index,

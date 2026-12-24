@@ -25,12 +25,16 @@ target_link_libraries(psycles_host_lenses PUBLIC psycles_host_headers)
 add_library(psycles_lens_io OBJECT src/io/lens_prescription.cpp)
 target_link_libraries(psycles_lens_io PRIVATE Psycles::host_lenses)
 
-add_library(psycles_sampling_objects OBJECT
-    src/sampling/background_distribution.cpp
-    src/sampling/light_distribution.cpp
-    src/sampling/light_tree.cpp
-    src/sampling/tabulated_sobol.cpp)
-target_link_libraries(psycles_sampling_objects PRIVATE psycles_host_headers)
+add_library(psycles_host_lights OBJECT
+    src/render/lights/background_distribution.cpp
+    src/render/lights/distribution.cpp
+    src/render/lights/tree.cpp)
+add_library(Psycles::host_lights ALIAS psycles_host_lights)
+target_link_libraries(psycles_host_lights PUBLIC psycles_host_headers)
+
+add_library(psycles_host_samplers OBJECT src/render/samplers/sobol_table.cpp)
+add_library(Psycles::host_samplers ALIAS psycles_host_samplers)
+target_link_libraries(psycles_host_samplers PUBLIC psycles_host_headers)
 
 add_library(psycles_compiler_objects OBJECT
     src/compiler/graph/core_nodes.cpp
@@ -115,7 +119,8 @@ add_library(psycles_contract
     $<TARGET_OBJECTS:psycles_host_sensors>
     $<TARGET_OBJECTS:psycles_host_lenses>
     $<TARGET_OBJECTS:psycles_lens_io>
-    $<TARGET_OBJECTS:psycles_sampling_objects>
+    $<TARGET_OBJECTS:psycles_host_lights>
+    $<TARGET_OBJECTS:psycles_host_samplers>
     $<TARGET_OBJECTS:psycles_compiler_objects>
     $<TARGET_OBJECTS:psycles_io_objects>)
 target_link_libraries(psycles_contract PUBLIC psycles_host_headers)
@@ -125,7 +130,7 @@ target_include_directories(psycles_compiler_objects PRIVATE
 
 foreach(_host_target IN ITEMS psycles_contract psycles_contract_objects
         psycles_host_sensors psycles_host_lenses psycles_lens_io
-        psycles_sampling_objects psycles_compiler_objects psycles_io_objects)
+        psycles_host_lights psycles_host_samplers psycles_compiler_objects psycles_io_objects)
     if(BUILD_SHARED_LIBS)
         set_property(TARGET ${_host_target} PROPERTY POSITION_INDEPENDENT_CODE ON)
     endif()

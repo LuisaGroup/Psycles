@@ -60,9 +60,9 @@ constexpr auto light_tree_half_pi = 0.5f * light_tree_pi;
            3.0f;
 }
 
-[[nodiscard]] sampling::LightTreeBounds bounds_from_points(
+[[nodiscard]] lights::LightTreeBounds bounds_from_points(
     std::span<const Vec3f> points) noexcept {
-    sampling::LightTreeBounds result;
+    lights::LightTreeBounds result;
     for (const auto point : points) {
         if (result.empty) {
             result.minimum = point;
@@ -89,7 +89,7 @@ constexpr auto light_tree_half_pi = 0.5f * light_tree_pi;
 }
 
 [[nodiscard]] std::uint32_t measure_flags(
-    const sampling::LightTreeMeasure &measure,
+    const lights::LightTreeMeasure &measure,
     bool distant) noexcept {
     return (!measure.bounds.empty
                 ? light_tree_measure_has_bounds
@@ -101,7 +101,7 @@ constexpr auto light_tree_half_pi = 0.5f * light_tree_pi;
 }
 
 [[nodiscard]] luisa::float4 pack_min_energy(
-    const sampling::LightTreeMeasure &measure) noexcept {
+    const lights::LightTreeMeasure &measure) noexcept {
     return luisa::make_float4(
         measure.bounds.minimum.x,
         measure.bounds.minimum.y,
@@ -110,7 +110,7 @@ constexpr auto light_tree_half_pi = 0.5f * light_tree_pi;
 }
 
 [[nodiscard]] luisa::float4 pack_max_theta_o(
-    const sampling::LightTreeMeasure &measure) noexcept {
+    const lights::LightTreeMeasure &measure) noexcept {
     return luisa::make_float4(
         measure.bounds.maximum.x,
         measure.bounds.maximum.y,
@@ -119,7 +119,7 @@ constexpr auto light_tree_half_pi = 0.5f * light_tree_pi;
 }
 
 [[nodiscard]] luisa::float4 pack_cone_theta_e(
-    const sampling::LightTreeMeasure &measure) noexcept {
+    const lights::LightTreeMeasure &measure) noexcept {
     return luisa::make_float4(
         measure.orientation.axis.x,
         measure.orientation.axis.y,
@@ -136,29 +136,29 @@ struct DeviceEmitterIdentity {
 };
 
 struct AppendedTree {
-    std::uint32_t root{sampling::invalid_light_tree_index};
+    std::uint32_t root{lights::invalid_light_tree_index};
     std::vector<luisa::uint2> mappings;
 };
 
 [[nodiscard]] std::uint32_t offset_index(
     std::uint32_t index,
     std::uint32_t offset) noexcept {
-    return index == sampling::invalid_light_tree_index
-               ? sampling::invalid_light_tree_index
+    return index == lights::invalid_light_tree_index
+               ? lights::invalid_light_tree_index
                : index + offset;
 }
 
 [[nodiscard]] AppendedTree append_tree(
     LightTreeSceneUpload &result,
-    const sampling::CyclesLightTree &tree,
+    const lights::LightTree &tree,
     std::span<const DeviceEmitterIdentity> identities) {
     if (!tree.valid() || identities.size() != tree.emitters.size()) {
         throw std::invalid_argument("invalid light-tree append input");
     }
     if (result.nodes.size() + tree.nodes.size() >=
-            static_cast<std::size_t>(sampling::invalid_light_tree_index) ||
+            static_cast<std::size_t>(lights::invalid_light_tree_index) ||
         result.emitters.size() + tree.emitters.size() >=
-            static_cast<std::size_t>(sampling::invalid_light_tree_index)) {
+            static_cast<std::size_t>(lights::invalid_light_tree_index)) {
         throw std::length_error("light tree exceeds the 32-bit Luisa device ABI");
     }
 
@@ -168,7 +168,7 @@ struct AppendedTree {
     result.nodes.reserve(result.nodes.size() + tree.nodes.size());
     for (const auto &node : tree.nodes) {
         const auto distant =
-            node.kind == sampling::LightTreeNodeKind::distant;
+            node.kind == lights::LightTreeNodeKind::distant;
         result.nodes.emplace_back(LightTreeNodeGpu{
             .bounds_min_energy = pack_min_energy(node.measure),
             .bounds_max_theta_o = pack_max_theta_o(node.measure),
@@ -215,13 +215,13 @@ struct AppendedTree {
 }
 
 [[nodiscard]] bool mapping_is_invalid(luisa::uint2 mapping) noexcept {
-    return mapping.x == sampling::invalid_light_tree_index ||
-           mapping.y == sampling::invalid_light_tree_index;
+    return mapping.x == lights::invalid_light_tree_index ||
+           mapping.y == lights::invalid_light_tree_index;
 }
 
 }// namespace
 
-sampling::LightTreeEmitter make_triangle_light_tree_emitter(
+lights::LightTreeEmitter make_triangle_light_tree_emitter(
     std::uint32_t emitter_id,
     const Mat4f &object_to_world,
     Vec3f p0,
@@ -272,7 +272,7 @@ sampling::LightTreeEmitter make_triangle_light_tree_emitter(
         .distant = false};
 }
 
-sampling::LightTreeEmitter make_analytic_light_tree_emitter(
+lights::LightTreeEmitter make_analytic_light_tree_emitter(
     std::uint32_t emitter_id,
     const LightGpu &light,
     const contract::LightDesc &source,
@@ -308,7 +308,7 @@ sampling::LightTreeEmitter make_analytic_light_tree_emitter(
         strength = multiply(strength, area);
     }
 
-    sampling::LightTreeMeasure measure;
+    lights::LightTreeMeasure measure;
     measure.orientation.axis = multiply(axis_z, -1.0f);
     measure.orientation.empty = false;
     bool distant = false;
@@ -370,7 +370,7 @@ sampling::LightTreeEmitter make_analytic_light_tree_emitter(
             .distant = distant};
 }
 
-sampling::LightTreeEmitter make_environment_light_tree_emitter(
+lights::LightTreeEmitter make_environment_light_tree_emitter(
     std::uint32_t emitter_id,
     Vec3f emission_estimate) noexcept {
     return {
@@ -411,9 +411,9 @@ luisa::vector<luisa::uint4> make_light_tree_triangle_lookup(
 }
 
 LightTreeSceneUpload make_light_tree_scene_upload(
-    std::span<const sampling::LightTreeEmitter> emitters) noexcept {
+    std::span<const lights::LightTreeEmitter> emitters) noexcept {
     if (emitters.size() >=
-        static_cast<std::size_t>(sampling::invalid_light_tree_index)) {
+        static_cast<std::size_t>(lights::invalid_light_tree_index)) {
         LightTreeSceneUpload result;
         result.diagnostic = "light tree exceeds the 32-bit emitter ABI";
         return result;
@@ -438,7 +438,7 @@ LightTreeSceneUpload make_light_tree_hierarchy_scene_upload(
     LightTreeSceneUpload result;
     try {
         if (input.distribution_emitter_count >=
-                sampling::invalid_light_tree_index ||
+                lights::invalid_light_tree_index ||
             input.triangle_emitter_count >
                 input.distribution_emitter_count) {
             result.diagnostic = "invalid light-tree emitter population";
@@ -482,7 +482,7 @@ LightTreeSceneUpload make_light_tree_hierarchy_scene_upload(
             subtrees.emplace_back(append_tree(result, tree, identities));
         }
 
-        std::vector<sampling::LightTreeEmitter> top_emitters;
+        std::vector<lights::LightTreeEmitter> top_emitters;
         std::vector<DeviceEmitterIdentity> top_identities;
         top_emitters.reserve(input.top_emitters.size());
         top_identities.reserve(input.top_emitters.size());
@@ -495,7 +495,7 @@ LightTreeSceneUpload make_light_tree_hierarchy_scene_upload(
             top_emitters.emplace_back(emitter);
             if (source.kind == LightTreeEmitterKind::direct) {
                 if (source.payload >= input.distribution_emitter_count ||
-                    source.subtree != sampling::invalid_light_tree_index ||
+                    source.subtree != lights::invalid_light_tree_index ||
                     !source.triangle_emitters.empty()) {
                     throw std::invalid_argument(
                         "invalid direct light-tree emitter metadata");
@@ -517,7 +517,7 @@ LightTreeSceneUpload make_light_tree_hierarchy_scene_upload(
             }
             if (result.mesh_triangles.size() +
                     source.triangle_emitters.size() >=
-                static_cast<std::size_t>(sampling::invalid_light_tree_index)) {
+                static_cast<std::size_t>(lights::invalid_light_tree_index)) {
                 throw std::length_error(
                     "mesh light mapping exceeds the 32-bit device ABI");
             }
@@ -535,15 +535,15 @@ LightTreeSceneUpload make_light_tree_hierarchy_scene_upload(
         }
 
         const auto top_tree =
-            sampling::build_cycles_light_tree(top_emitters);
+            lights::build_light_tree(top_emitters);
         if (!top_tree.valid()) {
             throw std::invalid_argument("invalid top-level light tree");
         }
         const auto top = append_tree(result, top_tree, top_identities);
         result.root = top.root;
         const auto invalid_mapping = luisa::make_uint2(
-            sampling::invalid_light_tree_index,
-            sampling::invalid_light_tree_index);
+            lights::invalid_light_tree_index,
+            lights::invalid_light_tree_index);
         result.emitter_mappings.assign(
             input.distribution_emitter_count, invalid_mapping);
         result.triangle_emitter_mappings.assign(

@@ -66,7 +66,7 @@ libraries build independently of Blender, USD and LuisaCompute.
   - **Custom runners** implement BDPT, PSSMLT, MMLT, Veach MLT, GDPT, ReSTIR PT and the standalone NRC comparison. The optional `--nrc-cache` attachment to `path` shares the normal recorder and delays the final film commit.
   - **Caustics (`src/render/transport/caustics/`):** `none`, `mnee`, and `sms` (biased or multi-trial unbiased) with detached GPU caustics queue support (`CausticsTaskCall`).
 - **Entrypoints & Multi-Instance Isolation (`include/psycles/render/schedule/renderer.h`, `engine_config.h`, `src/render/schedule/env_config.cpp`):**
-  - `LuisaPathTracerBackend::compile_scene` specializes scene geometry, light distribution (`LightDistributionPayloadGpu`), LightTree (`src/sampling/`), and `cycles_svm` tables into an immutable compiled scene.
+  - `LuisaPathTracerBackend::compile_scene` specializes scene geometry, light distribution (`LightDistributionPayloadGpu`), LightTree (`src/render/lights/tree.cpp`), and `cycles_svm` tables into an immutable compiled scene.
   - `create_session` isolates tuning inside per-session `RenderTuningConfig` (environment variables are parsed strictly once in `src/render/schedule/env_config.cpp`), enabling concurrent sessions inside one host process.
 - **Unified `is_coro` Pipeline & Scheduler-Owned Tiling (`src/render/schedule/pipeline.cpp`, `src/render/schedule/executor.cpp`):**
   - The same DSL path program records both **`megakernel`** (`is_coro == false`, unsplit loop with local register `LocalRegisterFilmAccumulator`) and **`wavefront-staged`** (`is_coro == true`, `$suspend` coroutine boundaries, `AtomicBufferFilmAccumulator`, and detached shadow/caustics queues).

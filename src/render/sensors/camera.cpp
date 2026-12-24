@@ -6,7 +6,7 @@
 
 namespace psycles::luisa_backend::detail {
 
-namespace tabulated_sobol = ::psycles::sampling::tabulated_sobol;
+namespace tabulated_sobol = ::psycles::samplers::sobol;
 using luisa::compute::make_float2;
 using luisa::compute::make_float3;
 using luisa::compute::select;

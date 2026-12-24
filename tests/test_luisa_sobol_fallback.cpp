@@ -1,5 +1,5 @@
 #include <psycles/render/samplers/sample_dimensions.h>
-#include <psycles/sampling/tabulated_sobol.h>
+#include <psycles/render/samplers/sobol_table.h>
 
 #include <array>
 #include <cstdint>
@@ -17,7 +17,7 @@ using namespace luisa::compute;
 namespace cycles_sampler =
     psycles::luisa_backend::cycles_sampler;
 namespace tabulated_sobol =
-    psycles::sampling::tabulated_sobol;
+    psycles::samplers::sobol;
 
 constexpr auto probe_count = std::size_t{7u};
 constexpr auto metadata_count = std::size_t{11u};

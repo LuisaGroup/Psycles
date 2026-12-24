@@ -31,7 +31,7 @@ DirectLightSampleState DirectLightSampleState::empty(
         .normalization_pdf = 1.0f,
         .distance = ray_maximum,
         .emitter_kind = static_cast<std::uint32_t>(
-            sampling::LightDistributionEmitterKind::sentinel),
+            lights::LightDistributionEmitterKind::sentinel),
         .emitter_index = surface_ray::invalid_primitive,
         .light_object = surface_ray::invalid_primitive,
         .light_primitive = surface_ray::invalid_primitive,

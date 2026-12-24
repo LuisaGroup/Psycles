@@ -44,7 +44,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
         auto &path_depth = sample.path_depth;
         $if(selected_light.kind ==
             static_cast<std::uint32_t>(
-                sampling::LightDistributionEmitterKind::analytic_light)) {
+                lights::LightDistributionEmitterKind::analytic_light)) {
             UInt light_index = selected_light.index;
             Var<LightGpu> light = scene->light_buffer->read(light_index);
             const auto reached_max_bounces =
@@ -341,7 +341,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                      .normalization_pdf = max(light_pdf, 1.0e-20f),
                      .distance = light_distance,
                      .emitter_kind = static_cast<std::uint32_t>(
-                         sampling::LightDistributionEmitterKind::analytic_light),
+                         lights::LightDistributionEmitterKind::analytic_light),
                      .emitter_index = light_index,
                      .light_object = light.cycles_object_index,
                      .light_primitive = light_index,

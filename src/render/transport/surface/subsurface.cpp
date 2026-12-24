@@ -11,7 +11,7 @@
 #include <psycles/render/samplers/sample_mapping.h>
 #include <psycles/render/spectra/spectral_tables.h>
 #include <psycles/render/shaders/context/shader.h>
-#include <psycles/sampling/tabulated_sobol.h>
+#include <psycles/render/samplers/sobol_table.h>
 #include <psycles/render/surfaces/beam_diffusion.h>
 #include <psycles/render/surfaces/bsdf_tables.h>
 
@@ -459,7 +459,7 @@ public:
                 path.rng_hash,
                 cycles_sampler::path_state_dimension(
                     path.cycles_rng_offset,
-                    sampling::tabulated_sobol::subsurface_bsdf_dimension));
+                    samplers::sobol::subsurface_bsdf_dimension));
             const auto entry = _random_walk.sample_entry(
                 surface.point, closure_sample, entry_random, may_have_skin);
             entry_direction = entry.direction;
@@ -472,7 +472,7 @@ public:
                     path.rng_hash,
                     cycles_sampler::path_state_dimension(
                         path.cycles_rng_offset,
-                        sampling::tabulated_sobol::subsurface_bsdf_dimension));
+                        samplers::sobol::subsurface_bsdf_dimension));
                 const auto entry = _random_walk.sample_entry(
                     surface.point, closure_sample, entry_random, may_have_skin);
                 entry_direction = entry.direction;

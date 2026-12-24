@@ -402,11 +402,11 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
             const auto light_sample = config.sampler->sample_3d(
                 sample.sample_index, sample.rng_hash,
                 cycles_sampler::path_state_dimension(
-                    cycles_rng_offset, sampling::tabulated_sobol::light_dimension));
+                    cycles_rng_offset, samplers::sobol::light_dimension));
             const auto light_terminate_sample = config.sampler->sample_1d(
                 sample.sample_index, sample.rng_hash,
                 cycles_sampler::path_state_dimension(
-                    cycles_rng_offset, sampling::tabulated_sobol::light_terminate_dimension));
+                    cycles_rng_offset, samplers::sobol::light_terminate_dimension));
             const auto terminate_sample =
                 sample.continuation_terminate_sample();
             const auto closure_summary = populated_surface->closure_trace(

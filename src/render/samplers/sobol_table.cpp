@@ -7,7 +7,7 @@
  *   intern/cycles/util/hash.h
  */
 
-#include <psycles/sampling/tabulated_sobol.h>
+#include <psycles/render/samplers/sobol_table.h>
 
 #include <algorithm>
 #include <array>
@@ -16,7 +16,7 @@
 #include <span>
 #include <stdexcept>
 
-namespace psycles::sampling::tabulated_sobol {
+namespace psycles::samplers::sobol {
 namespace {
 
 using XorTable = std::array<
@@ -198,4 +198,4 @@ std::vector<Sample4> generate_table(
     return table;
 }
 
-}// namespace psycles::sampling::tabulated_sobol
+}// namespace psycles::samplers::sobol

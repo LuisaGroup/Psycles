@@ -1,7 +1,7 @@
 #include <psycles/render/samplers/sampler.h>
 
 #include <psycles/render/samplers/sample_dimensions.h>
-#include <psycles/sampling/tabulated_sobol.h>
+#include <psycles/render/samplers/sobol_table.h>
 
 #include <algorithm>
 #include <array>
@@ -414,7 +414,7 @@ public:
         sample, 0u,
         cycles_sampler::path_state_dimension(
             rng_offset,
-            sampling::tabulated_sobol::volume_expansion_order_dimension));
+            samplers::sobol::volume_expansion_order_dimension));
   }
 };
 

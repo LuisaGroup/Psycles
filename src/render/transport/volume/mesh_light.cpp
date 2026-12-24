@@ -14,7 +14,7 @@ namespace {
 
 inline constexpr auto mesh_emitter_kind =
     static_cast<std::uint32_t>(
-        sampling::
+        lights::
             LightDistributionEmitterKind::
                 emissive_triangle);
 

@@ -1,7 +1,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/transport/path_state.h>
 #include <psycles/render/samplers/sample_dimensions.h>
-#include <psycles/sampling/tabulated_sobol.h>
+#include <psycles/render/samplers/sobol_table.h>
 
 #include <array>
 #include <cstdlib>
@@ -187,8 +187,7 @@ int main(int argc, char **argv) {
                             path_state_dimension(
                                 transparent_twice
                                     .rng_offset,
-                                psycles::sampling::
-                                    tabulated_sobol::
+                                psycles::samplers::sobol::
                                         light_dimension)),
                     cast<float>(
                         transparent_twice.bounce),

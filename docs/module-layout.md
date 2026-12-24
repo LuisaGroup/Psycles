@@ -16,7 +16,6 @@ directory shared by both trees unless the public column says otherwise.
 |---|---|---|
 | `core` | Header-only | IDs, small math types, resource requests and budget arithmetic |
 | `scene` | Scene descriptions, graph, snapshots and deltas | Scene database, graph invariants and derived host attributes |
-| `sampling` | Host distributions and numerical routines | Filters, sequences, light trees, lens and spectrum math |
 | `io` | Image and prescription IO, color transforms | Readers, writers and optional OIIO and OCIO integration |
 | `bridge/blender/import`, `bridge/blender/plugin` | Import and plugin entry points | JSON graph conversion and host lifecycle respectively |
 | `bridge/cycles` | Normalized graph adapter | Convert normalized inputs without a JSON dependency |
@@ -45,8 +44,8 @@ directory shared by both trees unless the public column says otherwise.
 | `shaders/osl` | Private | Script invocation, attribute lookup and closure conversion |
 | `surfaces`, `volumes` | Surface and volume operations | BSDF, BSSRDF, hair and Fresnel, or medium tracking and phase functions |
 | `lights` | Sampling and light parameters | Environment, emitters, light distributions and light trees |
-| `sensors` | Raster conventions and sensor sampling | Filter, time, pupil dimensions, ray assembly and reverse importance |
-| `lenses` | Aperture sampling | Projection, distortion, pupil acceptance, dispersion, ray differentials and weights |
+| `sensors` | Raster conventions, shutter and detector response | Pixel filter, time and pupil dimensions, ray assembly and reverse importance |
+| `lenses` | Aperture sampling, prescription calibration and tables | Projection, distortion, pupil acceptance, dispersion, ray differentials and weights |
 | `spectra`, `samplers` | Host plugin contracts | Wavelength representation and random addressing respectively |
 | `film` | Filter and light-pass operations | Accumulation, sample counts, AOVs, resolution and readback |
 | `math` | Device math | Shared vector, transform and geometric functions |
@@ -69,7 +68,7 @@ directory shared by both trees unless the public column says otherwise.
 ## Dependency and execution rules
 
 1. Build scene and host compiler archives with Luisa disabled. No scene,
-   compiler-host or common sampling header may import a DCC or device API.
+   compiler-host or portable rendering header may import a DCC or device API.
    The engine links without Blender and USD. Imports produce scene contracts.
    Plugin and C API targets consume the engine at the outer edge.
 2. VM and direct translators consume the same shader table. OSL has its own

@@ -1,7 +1,7 @@
 #include "random.h"
 
 #include <psycles/render/samplers/sample_dimensions.h>
-#include <psycles/sampling/tabulated_sobol.h>
+#include <psycles/render/samplers/sobol_table.h>
 
 #include <utility>
 
@@ -34,7 +34,7 @@ Float PathVolumeTrackingRandomSource::
         _rng_hash,
         _dimension(
             rng_offset,
-            sampling::tabulated_sobol::
+            samplers::sobol::
                 volume_scatter_distance_dimension));
 }
 
@@ -46,7 +46,7 @@ Float PathVolumeTrackingRandomSource::shade_offset(
                _rng_hash,
                _dimension(
                    rng_offset,
-                   sampling::tabulated_sobol::
+                   samplers::sobol::
                        volume_shade_offset_dimension))
         .y;
 }
@@ -69,7 +69,7 @@ Float PathVolumeTrackingRandomSource::
         _rng_hash,
         _dimension(
             rng_offset,
-            sampling::tabulated_sobol::
+            samplers::sobol::
                 volume_shade_offset_dimension));
 }
 

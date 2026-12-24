@@ -6,7 +6,7 @@
 #include <span>
 #include <vector>
 
-namespace psycles::sampling {
+namespace psycles::lights {
 
 inline constexpr std::uint32_t invalid_light_tree_index = ~std::uint32_t{0u};
 
@@ -50,7 +50,7 @@ struct LightTreeNode {
   LightTreeNodeKind kind{LightTreeNodeKind::leaf};
 };
 
-struct CyclesLightTree {
+struct LightTree {
   std::vector<LightTreeEmitter> emitters;
   std::vector<LightTreeNode> nodes;
   // Indexed by emitter_id. The two mappings make selection and reverse-PDF
@@ -81,15 +81,15 @@ light_tree_measure_cost(const LightTreeMeasure &measure) noexcept;
 // Builds the spatial hierarchy used by Cycles' many-light proposal. Local
 // emitters use the 12-bucket surface-area-orientation heuristic; distant
 // emitters occupy the dedicated root branch and are sampled as one cluster.
-[[nodiscard]] CyclesLightTree
-build_cycles_light_tree(std::span<const LightTreeEmitter> emitters,
+[[nodiscard]] LightTree
+build_light_tree(std::span<const LightTreeEmitter> emitters,
                         std::uint32_t max_emitters_per_leaf = 8u);
 
 // Builds one mesh-local subtree. Unlike the top-level hierarchy this has no
 // synthetic local/distant fork: every input must be local, and root is the
 // actual recursive-build root used after a mesh-instance transition.
-[[nodiscard]] CyclesLightTree
-build_cycles_light_subtree(std::span<const LightTreeEmitter> emitters,
+[[nodiscard]] LightTree
+build_light_subtree(std::span<const LightTreeEmitter> emitters,
                            std::uint32_t max_emitters_per_leaf = 8u);
 
-} // namespace psycles::sampling
+} // namespace psycles::lights

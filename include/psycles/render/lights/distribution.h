@@ -5,7 +5,7 @@
 #include <span>
 #include <vector>
 
-namespace psycles::sampling {
+namespace psycles::lights {
 
 enum class LightDistributionEmitterKind : std::uint32_t {
     emissive_triangle,
@@ -22,7 +22,7 @@ struct LightDistributionEntry {
     std::uint32_t index{};
 };
 
-struct CyclesLightDistribution {
+struct LightDistribution {
     // Cycles stores one leading-CDF record per emitter plus a sentinel.
     // The sentinel's cumulative value is the total (one for a usable
     // normalized distribution).
@@ -39,10 +39,10 @@ struct CyclesLightDistribution {
 // Analytic lights follow in index order, with the optional environment
 // treated as the last lamp. When both emitter classes are present, triangles
 // and lamps receive half of the total probability each.
-[[nodiscard]] CyclesLightDistribution
-build_cycles_light_distribution(
+[[nodiscard]] LightDistribution
+build_light_distribution(
     std::span<const float> emissive_triangle_areas,
     std::uint32_t analytic_light_count,
     bool include_environment);
 
-}// namespace psycles::sampling
+}// namespace psycles::lights

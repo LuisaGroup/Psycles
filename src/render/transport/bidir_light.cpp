@@ -9,7 +9,7 @@
 #include <psycles/render/lights/analytic_light_sampling.h>
 #include <psycles/render/lights/light.h>
 #include <psycles/render/shaders/context/shader.h>
-#include <psycles/sampling/light_distribution.h>
+#include <psycles/render/lights/distribution.h>
 
 #include <algorithm>
 #include <cmath>
@@ -94,7 +94,7 @@ struct EmissiveTriGeom {
     Float u) noexcept {
   Var<LightDistributionGpu> res{};
   if (scene->light_distribution_count == 0u) {
-    res.kind = static_cast<std::uint32_t>(sampling::LightDistributionEmitterKind::sentinel);
+    res.kind = static_cast<std::uint32_t>(lights::LightDistributionEmitterKind::sentinel);
     return res;
   }
   const auto sampler = make_light_distribution_sample_callable(scene);
@@ -184,7 +184,7 @@ Var<BidirLightLeSample> bidir_light_sample_le(
     return out;
   }
 
-  using Kind = sampling::LightDistributionEmitterKind;
+  using Kind = lights::LightDistributionEmitterKind;
   const auto sel = sample_light_dist(scene, u_light);
   const Float sel_pdf = sel.selection_pdf;
   $if(sel_pdf > 0.0f) {
@@ -341,7 +341,7 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
     return out;
   }
 
-  using Kind = sampling::LightDistributionEmitterKind;
+  using Kind = lights::LightDistributionEmitterKind;
   const Float sel_pdf = sel.selection_pdf;
   $if(sel_pdf > 0.0f) {
     $if(sel.kind == static_cast<std::uint32_t>(Kind::emissive_triangle)) {

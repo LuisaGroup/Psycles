@@ -9,7 +9,7 @@
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/render/transport/path_state.h>
-#include <psycles/sampling/light_distribution.h>
+#include <psycles/render/lights/distribution.h>
 
 #include <algorithm>
 #include <array>
@@ -28,7 +28,7 @@ using namespace psycles;
 using namespace psycles::compiler;
 using namespace psycles::contract;
 using namespace psycles::luisa_backend::detail;
-using namespace psycles::sampling;
+using namespace psycles::lights;
 using namespace luisa;
 using namespace luisa::compute;
 
@@ -616,7 +616,7 @@ constexpr std::uint32_t sample_count = 8192u;
                 true));
     }
     const auto expected_applied_tree =
-        build_cycles_light_subtree(expected_applied_emitters);
+        build_light_subtree(expected_applied_emitters);
     const auto applied = MeshLightTreeSceneComponent{}.build(
         snapshot, scene, uploads, triangles);
     if (!applied.ok() || applied.subtrees.size() != 1u ||
@@ -695,7 +695,7 @@ int main(int argc, char **argv) {
     hierarchy.distribution_emitter_count = emitter_count;
     hierarchy.triangle_emitter_count = 3u;
     hierarchy.subtrees.emplace_back(LightTreeSubtreeInput{
-        .tree = build_cycles_light_subtree(
+        .tree = build_light_subtree(
             std::array{local_emitter(0u, 0.0f, 1.0f)})});
     for (std::uint32_t instance = 0u; instance < 3u; ++instance) {
         hierarchy.top_emitters.emplace_back(LightTreeTopEmitterInput{

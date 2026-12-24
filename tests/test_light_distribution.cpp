@@ -1,5 +1,5 @@
 #include <psycles/compiler/graph/emission_sampling.h>
-#include <psycles/sampling/light_distribution.h>
+#include <psycles/render/lights/distribution.h>
 
 #include <cmath>
 #include <cstdlib>
@@ -31,7 +31,7 @@ int main() {
     using psycles::Vec3f;
     using psycles::compiler::resolve_cycles_emission_sampling;
     using psycles::contract::EmissionSampling;
-    using namespace psycles::sampling;
+    using namespace psycles::lights;
 
     require(
         resolve_cycles_emission_sampling(
@@ -83,7 +83,7 @@ int main() {
         "effective sampling policies do not reproduce Cycles emitter discovery");
 
     const float triangle_areas[]{1.0f, 3.0f};
-    const auto mixed = build_cycles_light_distribution(
+    const auto mixed = build_light_distribution(
         std::span{triangle_areas}, 2u, true);
     require(mixed.usable(), "mixed distribution is unusable");
     require(
@@ -150,7 +150,7 @@ int main() {
 
     const float degenerate_areas[]{0.0f, 2.0f, -1.0f};
     const auto triangles_only =
-        build_cycles_light_distribution(
+        build_light_distribution(
             std::span{degenerate_areas}, 0u, false);
     require(
         triangles_only.usable(),
@@ -168,7 +168,7 @@ int main() {
         0.0f,
         "invalid triangle area received probability");
     const auto lights_only =
-        build_cycles_light_distribution({}, 2u, false);
+        build_light_distribution({}, 2u, false);
     require(lights_only.usable(), "lamp-only distribution is unusable");
     require_near(
         lights_only.entries[0u].selection_pdf,
@@ -180,7 +180,7 @@ int main() {
         "second lamp probability mismatch");
 
     const auto empty =
-        build_cycles_light_distribution({}, 0u, false);
+        build_light_distribution({}, 0u, false);
     require(
         !empty.usable(),
         "empty distribution unexpectedly became usable");

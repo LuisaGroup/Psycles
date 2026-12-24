@@ -13,7 +13,7 @@
 #include <psycles/render/spectra/spectral_tables.h>
 #include <psycles/render/volumes/homogeneous_volume_segment.h>
 #include <psycles/render/surfaces/surface_ray.h>
-#include <psycles/sampling/tabulated_sobol.h>
+#include <psycles/render/samplers/sobol_table.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -331,8 +331,7 @@ class PathVolumeSegmentStageImpl final
                 cycles_sampler::
                     path_state_dimension(
                         cycles_rng_offset,
-                        sampling::
-                            tabulated_sobol::
+                        samplers::sobol::
                                 volume_phase_dimension));
         const auto channel_random =
             sampler->sample_1d(
@@ -341,8 +340,7 @@ class PathVolumeSegmentStageImpl final
                 cycles_sampler::
                     path_state_dimension(
                         cycles_rng_offset,
-                        sampling::
-                            tabulated_sobol::
+                        samplers::sobol::
                                 volume_reservoir_dimension));
         const auto scatter_random =
             sampler->sample_1d(
@@ -351,8 +349,7 @@ class PathVolumeSegmentStageImpl final
                 cycles_sampler::
                     path_state_dimension(
                         cycles_rng_offset,
-                        sampling::
-                            tabulated_sobol::
+                        samplers::sobol::
                                 volume_scatter_distance_dimension));
         const auto heterogeneous =
             _heterogeneous

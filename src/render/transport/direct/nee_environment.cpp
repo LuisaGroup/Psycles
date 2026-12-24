@@ -37,7 +37,7 @@ class EnvironmentDirectLightProvider final : public DirectLightProvider {
         auto &light_sample = bounce.random().light_sample;
         $if(selected_light.kind ==
             static_cast<std::uint32_t>(
-                sampling::LightDistributionEmitterKind::environment)) {
+                lights::LightDistributionEmitterKind::environment)) {
             auto light =
                 _environment_light
                     ->from_position(
@@ -140,7 +140,7 @@ class EnvironmentDirectLightProvider final : public DirectLightProvider {
                      .normalization_pdf = light.pdf,
                      .distance = ray_maximum,
                      .emitter_kind = static_cast<std::uint32_t>(
-                         sampling::LightDistributionEmitterKind::environment),
+                         lights::LightDistributionEmitterKind::environment),
                      .emitter_index = selected_light.index,
                      .light_object =
                          UInt{config.scene->cycles_background_object_index},

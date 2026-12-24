@@ -1,13 +1,13 @@
 #include "light_distribution.h"
 
-#include <psycles/sampling/light_distribution.h>
+#include <psycles/render/lights/distribution.h>
 
 namespace psycles::luisa_backend::detail {
 
 LightDistributionSampleCallable
 make_light_distribution_sample_callable(
     const std::shared_ptr<LuisaSceneData> &scene) noexcept {
-    using sampling::LightDistributionEmitterKind;
+    using lights::LightDistributionEmitterKind;
 
     return [scene](Float sample) noexcept {
         Var<LightDistributionGpu> result;

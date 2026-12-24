@@ -1,4 +1,4 @@
-#include <psycles/sampling/light_tree.h>
+#include <psycles/render/lights/tree.h>
 
 #include <algorithm>
 #include <array>
@@ -18,10 +18,10 @@ void require(bool condition, std::string_view message) {
   }
 }
 
-[[nodiscard]] psycles::sampling::LightTreeEmitter
+[[nodiscard]] psycles::lights::LightTreeEmitter
 emitter(std::uint32_t identity, psycles::Vec3f position, float energy,
         bool distant = false) {
-  using namespace psycles::sampling;
+  using namespace psycles::lights;
   return {.measure = {.bounds = {.minimum = position,
                                  .maximum = position,
                                  .empty = distant},
@@ -36,10 +36,10 @@ emitter(std::uint32_t identity, psycles::Vec3f position, float energy,
           .distant = distant};
 }
 
-[[nodiscard]] psycles::sampling::LightTreeEmitter oriented_emitter(
+[[nodiscard]] psycles::lights::LightTreeEmitter oriented_emitter(
     std::uint32_t identity, psycles::Vec3f position, psycles::Vec3f axis,
     float theta_o, float theta_e, float energy = 1.0f) {
-  using namespace psycles::sampling;
+  using namespace psycles::lights;
   return {.measure = {.bounds = {.minimum = position,
                                  .maximum = position,
                                  .empty = false},
@@ -64,8 +64,8 @@ emitter(std::uint32_t identity, psycles::Vec3f position, float energy,
 }
 
 [[nodiscard]] bool close(
-    const psycles::sampling::LightTreeMeasure &a,
-    const psycles::sampling::LightTreeMeasure &b,
+    const psycles::lights::LightTreeMeasure &a,
+    const psycles::lights::LightTreeMeasure &b,
     float tolerance = 1.0e-6f) {
   return a.bounds.empty == b.bounds.empty &&
          (a.bounds.empty ||
@@ -82,7 +82,7 @@ emitter(std::uint32_t identity, psycles::Vec3f position, float energy,
 } // namespace
 
 int main() {
-  using namespace psycles::sampling;
+  using namespace psycles::lights;
 
   const LightTreeBounds a{.minimum = {-1.0f, 0.0f, 2.0f},
                           .maximum = {0.0f, 1.0f, 3.0f},
@@ -151,7 +151,7 @@ int main() {
   }
   require(!close(bucket_order_measure, input_order_measure, 1.0e-4f),
           "bucket-order regression fixture is accidentally associative");
-  const auto bucket_tree = build_cycles_light_subtree(bucket_inputs, 8u);
+  const auto bucket_tree = build_light_subtree(bucket_inputs, 8u);
   require(close(bucket_tree.nodes[bucket_tree.root].measure,
                 bucket_order_measure),
           "node measure does not follow Cycles' fixed bucket reduction");
@@ -188,8 +188,8 @@ int main() {
     renamed_inputs[index].emitter_id =
         static_cast<std::uint32_t>(renamed_inputs.size() - 1u - index);
   }
-  const auto rename_tree = build_cycles_light_subtree(rename_inputs, 3u);
-  const auto renamed_tree = build_cycles_light_subtree(renamed_inputs, 3u);
+  const auto rename_tree = build_light_subtree(rename_inputs, 3u);
+  const auto renamed_tree = build_light_subtree(renamed_inputs, 3u);
   require(rename_tree.nodes.size() == renamed_tree.nodes.size(),
           "emitter relabeling changed light-tree topology");
   for (std::size_t index = 0u; index < rename_tree.nodes.size(); ++index) {
@@ -213,7 +213,7 @@ int main() {
   inputs.emplace_back(emitter(10u, {0.0f, 0.0f, 1.0f}, 4.0f, true));
   inputs.emplace_back(emitter(11u, {0.0f, 0.0f, -1.0f}, 2.0f, true));
 
-  const auto tree = build_cycles_light_tree(inputs, 3u);
+  const auto tree = build_light_tree(inputs, 3u);
   require(tree.usable(), "non-empty light tree is unusable");
   require(tree.root == 0u, "root index is not stable");
   const auto &root = tree.nodes[tree.root];
@@ -245,13 +245,13 @@ int main() {
   }
 
   const auto zero =
-      build_cycles_light_tree(std::vector{emitter(0u, {}, 0.0f)}, 8u);
+      build_light_tree(std::vector{emitter(0u, {}, 0.0f)}, 8u);
   require(!zero.usable(), "zero-energy tree unexpectedly became usable");
 
   bool rejected_sparse_identity = false;
   try {
     static_cast<void>(
-        build_cycles_light_tree(std::vector{emitter(7u, {}, 1.0f)}, 8u));
+        build_light_tree(std::vector{emitter(7u, {}, 1.0f)}, 8u));
   } catch (const std::invalid_argument &) {
     rejected_sparse_identity = true;
   }
@@ -262,7 +262,7 @@ int main() {
     subtree_inputs.emplace_back(
         emitter(index, {static_cast<float>(index), 0.0f, 0.0f}, 1.0f));
   }
-  const auto subtree = build_cycles_light_subtree(subtree_inputs, 2u);
+  const auto subtree = build_light_subtree(subtree_inputs, 2u);
   require(subtree.valid() && subtree.usable(),
           "mesh-local subtree is invalid");
   require(subtree.nodes[subtree.root].parent == invalid_light_tree_index,
@@ -275,7 +275,7 @@ int main() {
 
   bool rejected_distant_subtree = false;
   try {
-    static_cast<void>(build_cycles_light_subtree(
+    static_cast<void>(build_light_subtree(
         std::vector{emitter(0u, {}, 1.0f, true)}, 8u));
   } catch (const std::invalid_argument &) {
     rejected_distant_subtree = true;

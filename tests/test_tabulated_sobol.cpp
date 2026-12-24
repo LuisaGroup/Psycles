@@ -1,4 +1,4 @@
-#include <psycles/sampling/tabulated_sobol.h>
+#include <psycles/render/samplers/sobol_table.h>
 
 #include <bit>
 #include <array>
@@ -10,7 +10,7 @@
 
 namespace {
 
-using namespace psycles::sampling::tabulated_sobol;
+using namespace psycles::samplers::sobol;
 
 void expect(bool condition, const std::string &message) {
     if (!condition) {

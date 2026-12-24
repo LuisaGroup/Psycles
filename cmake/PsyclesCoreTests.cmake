@@ -825,7 +825,7 @@ if(PSYCLES_BUILD_TESTS)
         tests/test_tabulated_sobol.cpp)
     target_link_libraries(
         psycles_tabulated_sobol_tests
-        PRIVATE Psycles::core)
+        PRIVATE Psycles::host_samplers)
     target_compile_features(
         psycles_tabulated_sobol_tests
         PRIVATE cxx_std_20)
@@ -851,7 +851,7 @@ if(PSYCLES_BUILD_TESTS)
         tests/test_background_distribution.cpp)
     target_link_libraries(
         psycles_background_distribution_tests
-        PRIVATE Psycles::core)
+        PRIVATE Psycles::host_lights)
     target_compile_features(
         psycles_background_distribution_tests
         PRIVATE cxx_std_20)
@@ -864,7 +864,7 @@ if(PSYCLES_BUILD_TESTS)
         tests/test_light_distribution.cpp)
     target_link_libraries(
         psycles_light_distribution_tests
-        PRIVATE Psycles::core)
+        PRIVATE Psycles::host_lights Psycles::compiler)
     target_compile_features(
         psycles_light_distribution_tests
         PRIVATE cxx_std_20)
@@ -877,7 +877,7 @@ if(PSYCLES_BUILD_TESTS)
         tests/test_light_tree.cpp)
     target_link_libraries(
         psycles_light_tree_tests
-        PRIVATE Psycles::core)
+        PRIVATE Psycles::host_lights)
     target_compile_features(
         psycles_light_tree_tests
         PRIVATE cxx_std_20)

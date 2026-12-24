@@ -4,7 +4,7 @@
 #include "mesh_light.h"
 #include "shader_scene.h"
 
-#include <psycles/sampling/light_distribution.h>
+#include <psycles/render/lights/distribution.h>
 
 #include <algorithm>
 #include <cmath>
@@ -62,7 +62,7 @@ void append_flat_distribution(
     std::span<const float> emissive_triangle_areas,
     std::uint32_t light_count,
     bool include_environment) {
-    const auto distribution = sampling::build_cycles_light_distribution(
+    const auto distribution = lights::build_light_distribution(
         emissive_triangle_areas, light_count, include_environment);
     result.distribution.reserve(distribution.entries.size());
     for (std::size_t emitter_id = 0u;
@@ -130,7 +130,7 @@ LightSamplingSceneUpload build_light_sampling_scene_upload(
         if (emissive_triangles.size() + lights.size() +
                 (include_environment ? 1u : 0u) >=
             static_cast<std::size_t>(
-                sampling::invalid_light_tree_index)) {
+                lights::invalid_light_tree_index)) {
             result.diagnostic =
                 "light population exceeds the 32-bit emitter ABI";
             return result;

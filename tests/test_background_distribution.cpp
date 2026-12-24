@@ -1,4 +1,4 @@
-#include <psycles/sampling/background_distribution.h>
+#include <psycles/render/lights/background_distribution.h>
 
 #include <array>
 #include <cmath>
@@ -27,7 +27,7 @@ void require_near(float actual,
 
 int main() {
     using psycles::Vec3f;
-    using psycles::sampling::build_cycles_background_map_distribution;
+    using psycles::lights::build_background_distribution;
 
     // Two equal-latitude rows make the sin(theta) factor identical. The
     // values are chosen so every conditional and marginal term has a simple
@@ -37,7 +37,7 @@ int main() {
                                   Vec3f{2.0f, 2.0f, 2.0f},
                                   Vec3f{6.0f, 6.0f, 6.0f}};
     const auto distribution =
-        build_cycles_background_map_distribution(radiance, 2u, 2u);
+        build_background_distribution(radiance, 2u, 2u);
     require(distribution.valid(), "2x2 distribution is invalid");
     require(distribution.conditional.size() == 6u,
             "conditional sentinel layout mismatch");
@@ -72,7 +72,7 @@ int main() {
 
     constexpr std::array black{Vec3f{}, Vec3f{}, Vec3f{}, Vec3f{}};
     const auto degenerate =
-        build_cycles_background_map_distribution(black, 2u, 2u);
+        build_background_distribution(black, 2u, 2u);
     require(degenerate.valid(), "black distribution is invalid");
     require_near(degenerate.marginal.back().function,
                  0.0f,
@@ -83,7 +83,7 @@ int main() {
 
     auto rejected = false;
     try {
-        static_cast<void>(build_cycles_background_map_distribution(
+        static_cast<void>(build_background_distribution(
             std::span<const Vec3f>{radiance}.first(3u), 2u, 2u));
     } catch (const std::invalid_argument &) {
         rejected = true;

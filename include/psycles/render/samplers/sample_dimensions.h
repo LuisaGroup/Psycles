@@ -7,7 +7,7 @@
 #include <array>
 #include <cstdint>
 
-#include <psycles/sampling/tabulated_sobol.h>
+#include <psycles/render/samplers/sobol_table.h>
 
 #include <luisa/dsl/builtin.h>
 #include <luisa/dsl/constant.h>
@@ -16,7 +16,7 @@
 namespace psycles::luisa_backend::cycles_sampler {
 
 static_assert(
-    sampling::tabulated_sobol::pattern_count == 256u,
+    samplers::sobol::pattern_count == 256u,
     "The device Sobol shuffle specializes Cycles' 256-pattern table.");
 
 using luisa::compute::Float;
@@ -251,9 +251,9 @@ inline constexpr std::array<std::uint32_t, 64u>
 [[nodiscard]] inline UInt path_dimension(
     UInt bounce,
     std::uint32_t bounce_dimension) noexcept {
-    return sampling::tabulated_sobol::first_bounce_offset +
+    return samplers::sobol::first_bounce_offset +
            bounce *
-               sampling::tabulated_sobol::bounce_dimension_count +
+               samplers::sobol::bounce_dimension_count +
            bounce_dimension;
 }
 
@@ -283,7 +283,7 @@ inline constexpr std::array<std::uint32_t, 64u>
         (shuffled & sample_mask);
     return ((pattern * sequence_size) + sample) %
            (sequence_size *
-            sampling::tabulated_sobol::pattern_count);
+            samplers::sobol::pattern_count);
 }
 
 [[nodiscard]] inline Float4 sample_4d(
@@ -331,7 +331,7 @@ inline constexpr std::array<std::uint32_t, 64u>
         0u,
         path_state_dimension(
             rng_offset,
-            sampling::tabulated_sobol::
+            samplers::sobol::
                 volume_expansion_order_dimension));
 }
 

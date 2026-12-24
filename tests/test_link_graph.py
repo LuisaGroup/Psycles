@@ -53,10 +53,15 @@ def check(build, config, engine, headless, osl=True):
     verify("psycles_cycles_svm_compiler_color_tests", compiler, compiler | utility)
     shared = (compiler - {"psycles_compiler", "psycles_scene"}) | {
         "psycles_host_lenses", "psycles_lens_io", "psycles_host_sensors",
-        "psycles_sampling_objects", "psycles_contract"} | utility
+        "psycles_host_lights", "psycles_host_samplers", "psycles_contract"} | utility
     lenses = {"psycles_host_lenses", "psycles_lens_io"}
     verify("psycles_lens_calibration_tests", lenses, lenses)
     verify("psycles_pixel_filter_tests", {"psycles_host_sensors"}, {"psycles_host_sensors"})
+    verify("psycles_tabulated_sobol_tests", {"psycles_host_samplers"}, {"psycles_host_samplers"})
+    for test in ("psycles_light_tree_tests", "psycles_background_distribution_tests"):
+        verify(test, {"psycles_host_lights"}, {"psycles_host_lights"})
+    verify("psycles_light_distribution_tests", {"psycles_host_lights", "psycles_compiler"},
+           compiler | utility | {"psycles_host_lights"})
     graph = {"psycles_cycles_graph", "psycles_cycles_graph_objects"}
     verify("psycles_shader_frontends_tests", graph, shared | graph)
     verify("psycles_tests", graph | {"psycles_contract"}, shared | graph)

@@ -1,4 +1,4 @@
-#include <psycles/sampling/light_tree.h>
+#include <psycles/render/lights/tree.h>
 
 #include <algorithm>
 #include <array>
@@ -7,7 +7,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace psycles::sampling {
+namespace psycles::lights {
 namespace {
 
 constexpr auto pi = 3.14159265358979323846f;
@@ -98,7 +98,7 @@ struct SplitAnalysis {
 class Builder {
 
 private:
-  CyclesLightTree _tree;
+  LightTree _tree;
   std::uint32_t _maximum_leaf_size;
 
   void initialize_mappings() {
@@ -299,7 +299,7 @@ public:
     }
   }
 
-  [[nodiscard]] CyclesLightTree build_top_level() {
+  [[nodiscard]] LightTree build_top_level() {
     if (_tree.emitters.empty()) {
       return std::move(_tree);
     }
@@ -335,7 +335,7 @@ public:
     return std::move(_tree);
   }
 
-  [[nodiscard]] CyclesLightTree build_subtree() {
+  [[nodiscard]] LightTree build_subtree() {
     if (_tree.emitters.empty()) {
       return std::move(_tree);
     }
@@ -356,13 +356,13 @@ public:
 
 } // namespace
 
-bool CyclesLightTree::valid() const noexcept {
+bool LightTree::valid() const noexcept {
   return root < nodes.size() && !emitters.empty() &&
          emitter_to_tree.size() == emitters.size() &&
          emitter_to_leaf.size() == emitters.size();
 }
 
-bool CyclesLightTree::usable() const noexcept {
+bool LightTree::usable() const noexcept {
   return valid() && nodes[root].measure.energy > 0.0f;
 }
 
@@ -472,16 +472,16 @@ float light_tree_measure_cost(const LightTreeMeasure &measure) noexcept {
   return measure.energy * spatial_measure * orientation_measure;
 }
 
-CyclesLightTree
-build_cycles_light_tree(std::span<const LightTreeEmitter> emitters,
+LightTree
+build_light_tree(std::span<const LightTreeEmitter> emitters,
                         std::uint32_t max_emitters_per_leaf) {
   return Builder{emitters, max_emitters_per_leaf}.build_top_level();
 }
 
-CyclesLightTree
-build_cycles_light_subtree(std::span<const LightTreeEmitter> emitters,
+LightTree
+build_light_subtree(std::span<const LightTreeEmitter> emitters,
                            std::uint32_t max_emitters_per_leaf) {
   return Builder{emitters, max_emitters_per_leaf}.build_subtree();
 }
 
-} // namespace psycles::sampling
+} // namespace psycles::lights

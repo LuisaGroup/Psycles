@@ -24,7 +24,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/render/volumes/volume_boundary.h>
-#include <psycles/sampling/light_distribution.h>
+#include <psycles/render/lights/distribution.h>
 #include "../../math/fast_u32_div.h"
 #include <algorithm>
 #include <charconv>
@@ -59,7 +59,7 @@ static void prepare_linked_direction(DirectLightingContext &lighting,
   linked.valid = false;
   linked.use_delta = false;
   const auto &selected = random.selected_light;
-  using Emitter = sampling::LightDistributionEmitterKind;
+  using Emitter = lights::LightDistributionEmitterKind;
   if (scene.light_count != 0u) {
     $if(selected.kind == static_cast<unsigned>(Emitter::analytic_light)) {
       const Var<LightGpu> light = scene.light_buffer->read(selected.index);
@@ -184,11 +184,11 @@ DirectLightTransportState emit_direct_light_nee(
           if (config.sppm.environment_only) {
             cand_photon_conn = direct_light.valid &
                 (direct_light.emitter_kind == static_cast<unsigned>(
-                    sampling::LightDistributionEmitterKind::environment));
+                    lights::LightDistributionEmitterKind::environment));
           } else {
             $if(direct_light.valid &
                 (direct_light.emitter_kind == static_cast<unsigned>(
-                    sampling::LightDistributionEmitterKind::analytic_light))) {
+                    lights::LightDistributionEmitterKind::analytic_light))) {
               const auto l = config.scene->light_buffer->read(direct_light.emitter_index);
               cand_photon_conn =
                   (l.flags & (light_flag_caustics | light_flag_caustics_shadow)) != 0u;
@@ -223,7 +223,7 @@ DirectLightTransportState emit_direct_light_nee(
           $if(direct_light.valid &
               (direct_light.emitter_kind ==
                static_cast<std::uint32_t>(
-                   sampling::LightDistributionEmitterKind::analytic_light))) {
+                   lights::LightDistributionEmitterKind::analytic_light))) {
             const Var<LightGpu> caustic_light =
                 config.scene->light_buffer->read(direct_light.emitter_index);
             const auto is_caustic_light =
@@ -531,7 +531,7 @@ DirectLightTransportState emit_direct_light_nee(
             $if(ris_cand_valid & !direct_light.constant_light_shader) {
               $if(direct_light.emitter_kind ==
                   static_cast<std::uint32_t>(
-                      sampling::LightDistributionEmitterKind::environment)) {
+                      lights::LightDistributionEmitterKind::environment)) {
                 Float env_flux = 1.0f;
                 if (config.scene->light_tree_emitter_count > 0u) {
                   const auto dist_idx = min(
@@ -555,7 +555,7 @@ DirectLightTransportState emit_direct_light_nee(
               }
               $elif(direct_light.emitter_kind ==
                     static_cast<std::uint32_t>(
-                        sampling::LightDistributionEmitterKind::emissive_triangle)) {
+                        lights::LightDistributionEmitterKind::emissive_triangle)) {
                 if (config.scene->light_tree_emitter_count > 0u &&
                     config.scene->light_tree_node_count > 0u &&
                     config.scene->emissive_triangle_count > 0u) {
