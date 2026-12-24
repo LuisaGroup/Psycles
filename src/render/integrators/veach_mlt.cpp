@@ -1,5 +1,5 @@
-#include "veach_mlt_bootstrap.h"
-#include "veach_mlt_mutations.h"
+#include "veach_mlt/bootstrap.h"
+#include "veach_mlt/mutations.h"
 #include "mlt/sampler.h"
 
 #include "../schedule/builder.h"

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "veach_mlt_manifold.h"
+#include "manifold.h"
 
 namespace psycles::luisa_backend::detail::bidir {
 
