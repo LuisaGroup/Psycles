@@ -1,8 +1,5 @@
-#include "veach_mlt/bootstrap.h"
-#include "veach_mlt/buffers.h"
-#include "veach_mlt/direct.h"
+#include "veach_mlt/program.h"
 #include "veach_mlt/mutations.h"
-#include "mlt/sampler.h"
 
 #include "../schedule/builder.h"
 #include "../schedule/executor.h"
@@ -44,6 +41,10 @@ public:
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(*config.scene)} {
     prepare_resident_subpath(config, exec_cfg);
+    if (scheduler::select_subpath_mode(_scene->device, exec_cfg.scheduler) ==
+        scheduler::SubpathMode::staged) {
+      _traversal.emplace(_scene, _camera_projection, _light_meta, exec_cfg);
+    }
   }
 
   [[nodiscard]] core::RenderMemoryPlan
@@ -76,10 +77,14 @@ public:
     // ------------------------------------------------------------------
     // 1. Direct lighting pass (len == 2 directly visible + len == 3 NEE/BSDF MIS)
     // ------------------------------------------------------------------
-    ensure_direct_kernel(is_cpu);
-    stream << (*_direct_kernel)(dispatch.combined, dispatch.parameters, cam_params,
-                                pixel_count, dispatch.sample_first, total_samples, max_depth)
-                  .dispatch(pixel_count);
+    if (_traversal) {
+      _traversal->direct(stream, dispatch, cam_params, shape, storage);
+    } else {
+      ensure_direct_kernel(is_cpu);
+      stream << (*_direct_kernel)(dispatch.combined, dispatch.parameters, cam_params,
+                                  pixel_count, dispatch.sample_first, total_samples, max_depth)
+                    .dispatch(pixel_count);
+    }
 
     // If max_verts < 4 (max_bounces <= 1), there is no indirect transport (len >= 4).
     if (max_verts < kVeachIndirectMinLen) {
@@ -101,12 +106,16 @@ public:
     const std::uint32_t batch_seed =
         host_pcg_hash32(dispatch.parameters.seed ^ (dispatch.sample_first * 0xbf58476du + 53u));
 
-    // 2a. Bootstrap pass (fast stack-local fused-2-SVM BDPT restricted to len >= 4)
+    // 2a. Bootstrap all eligible path lengths before chain selection.
     std::vector<float> host_weights(n_boot, 0.0f);
-    stream << (*_boot_kernel)(storage.boot_weights, storage.boot_headers, storage.boot_verts,
-                              dispatch.parameters, cam_params, n_boot, batch_seed)
-                  .dispatch(n_boot)
-           << storage.boot_weights.view(0u, n_boot).copy_to(host_weights.data())
+    if (_traversal) {
+      _traversal->bootstrap(stream, dispatch, cam_params, shape, storage, batch_seed);
+    } else {
+      stream << (*_boot_kernel)(storage.boot_weights, storage.boot_headers, storage.boot_verts,
+                                dispatch.parameters, cam_params, n_boot, batch_seed)
+                    .dispatch(n_boot);
+    }
+    stream << storage.boot_weights.view(0u, n_boot).copy_to(host_weights.data())
            << synchronize();
 
     double boot_sum = 0.0;
@@ -272,7 +281,14 @@ private:
     ShaderOption opt{};
     opt.enable_cache = _enable_cache;
 
-    if (!_boot_kernel) {
+    if (_compiled_vertices != max_verts) {
+      // These kernels address scratch using a captured vertex stride.
+      _boot_kernel.reset();
+      _cpu_mega_kernel.reset();
+      _step_bidir_kernel.reset();
+      _compiled_vertices = max_verts;
+    }
+    if (!_traversal && !_boot_kernel) {
       Kernel1D bk = [scene, proj, light_meta, max_depth, max_verts](
                         BufferFloat boot_w,
                         BufferVar<VeachPathHeaderGpu> boot_hdrs,
@@ -859,6 +875,8 @@ private:
   contract::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
   veach_mlt::Buffers _buffers;
+  std::optional<veach_mlt::Traversal> _traversal;
+  std::uint32_t _compiled_vertices{};
 
   // Persistent global fp64 normalization factor accumulator (bootstrap + all full-path mutations)
   double _norm_sum{0.0};
@@ -907,8 +925,9 @@ private:
 class VeachMltIntegratorPlugin final : public IntegratorPlugin, public RenderMemoryProvider {
 public:
   [[nodiscard]] bool uses_wavefront_frames(
-      const RenderMemoryRequest &) const noexcept override {
-    return false;
+      const RenderMemoryRequest &request) const noexcept override {
+    return scheduler::select_subpath_mode(request.device, request.scheduler) ==
+           scheduler::SubpathMode::staged;
   }
 
   [[nodiscard]] core::RenderMemoryPlan
