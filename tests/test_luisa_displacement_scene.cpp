@@ -265,7 +265,7 @@ public:
     luisa::float4x4 camera_transform,
     luisa::float4x4 camera_inverse_transform,
     luisa::float4x4 camera_world_to_ndc,
-    psycles::render::shaders::SvmBackendStrategy strategy) {
+    psycles::compiler::lowering::SvmBackendStrategy strategy) {
   namespace svm = psycles::render::shaders;
   namespace abi = psycles::compiler::svm;
   using namespace psycles::render::detail;
@@ -333,8 +333,8 @@ public:
             scene->shader_runtime->compilation.table.usage_for(
                 abi::SHADER_TYPE_DISPLACEMENT);
         const svm::PathState path_state{0u, 0u};
-        svm::translate_svm_nodes_assume_valid(
-            svm::SvmTranslationRequest{
+        psycles::compiler::lowering::translate_svm_nodes_assume_valid(
+            psycles::compiler::lowering::SvmTranslationRequest{
                 .kernel_globals = kg,
                 .table = scene->shader_runtime->compilation.table,
                 .words = *scene->shader_runtime->word_buffer,

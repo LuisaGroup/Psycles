@@ -468,7 +468,7 @@ build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
     diagnostic = runtime->compilation.table.diagnostic;
     return nullptr;
   }
-  if (const auto error = shaders::device_shader_error(runtime->compilation.table);
+  if (const auto error = compiler::lowering::device_shader_error(runtime->compilation.table);
       !error.empty()) {
     diagnostic = error;
     return nullptr;

@@ -5,8 +5,8 @@
 
 #include <luisa/core/logging.h>
 
-namespace psycles::render::shaders {
-namespace translator_internal {
+namespace psycles::compiler::lowering {
+namespace direct {
 
 using namespace compiler::svm;
 
@@ -143,9 +143,9 @@ using namespace compiler::svm;
 }
 
 
-} // namespace translator_internal
+} // namespace direct
 
-using namespace translator_internal;
+using namespace direct;
 using namespace compiler::svm;
 
 std::size_t svm_block_jit_weight(
@@ -274,4 +274,4 @@ SvmBackendStrategy resolve_svm_backend_strategy(
 }
 
 
-} // namespace psycles::render::shaders
+} // namespace psycles::compiler::lowering

@@ -8,6 +8,7 @@
 #error "Include <psycles/render/shaders/context/shader.h> through the Psycles::luisa target."
 #endif
 
+#include <psycles/scene/abi.h>
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/compiler/svm/node_types.h>
 #include <psycles/compiler/svm/noise_usage.h>
@@ -102,16 +103,14 @@ inline constexpr std::uint32_t kernel_feature_node_mask_displacement =
     kernel_feature_node_bump_state | kernel_feature_node_portal;
 
 /* Path visibility and path flags copied from Cycles 5.2.1 kernel/types.h. */
-inline constexpr std::uint32_t path_ray_visibility_camera = 1u << 0u;
-inline constexpr std::uint32_t path_ray_visibility_transmit = 1u << 1u;
-inline constexpr std::uint32_t path_ray_visibility_diffuse = 1u << 2u;
-inline constexpr std::uint32_t path_ray_visibility_glossy = 1u << 3u;
-inline constexpr std::uint32_t path_ray_visibility_volume_scatter = 1u << 4u;
-inline constexpr std::uint32_t path_ray_visibility_shadow_opaque = 1u << 5u;
-inline constexpr std::uint32_t path_ray_visibility_shadow_transparent = 1u
-                                                                        << 6u;
-inline constexpr std::uint32_t path_ray_visibility_shadow =
-    path_ray_visibility_shadow_opaque | path_ray_visibility_shadow_transparent;
+using scene::abi::path_ray_visibility_camera;
+using scene::abi::path_ray_visibility_transmit;
+using scene::abi::path_ray_visibility_diffuse;
+using scene::abi::path_ray_visibility_glossy;
+using scene::abi::path_ray_visibility_volume_scatter;
+using scene::abi::path_ray_visibility_shadow_opaque;
+using scene::abi::path_ray_visibility_shadow_transparent;
+using scene::abi::path_ray_visibility_shadow;
 
 inline constexpr std::uint32_t path_ray_reflect = 1u << 0u;
 inline constexpr std::uint32_t path_ray_singular = 1u << 1u;
@@ -145,12 +144,12 @@ inline constexpr std::uint32_t shader_data_use_bump_map_correction = 1u << 15u;
 /* Object sentinel and object flag copied from Cycles 5.2.1 kernel/types.h. */
 inline constexpr std::uint32_t object_none = ~0u;
 inline constexpr std::uint32_t primitive_none = ~0u;
-inline constexpr std::uint32_t primitive_triangle = 1u << 0u;
-inline constexpr std::uint32_t primitive_curve_thick = 1u << 1u;
-inline constexpr std::uint32_t primitive_curve_ribbon = 1u << 2u;
-inline constexpr std::uint32_t primitive_curve =
-    primitive_curve_thick | primitive_curve_ribbon;
-inline constexpr std::uint32_t primitive_point = 1u << 3u;
+using scene::abi::primitive_triangle;
+using scene::abi::primitive_curve_thick;
+using scene::abi::primitive_curve_ribbon;
+using scene::abi::primitive_curve;
+using scene::abi::primitive_point;
+
 inline constexpr std::uint32_t primitive_num_bits =
     static_cast<std::uint32_t>(compiler::svm::PRIMITIVE_NUM_BITS);
 inline constexpr std::uint32_t primitive_volume = 1u << 4u;
@@ -168,22 +167,17 @@ inline constexpr std::uint32_t camera_panorama = 2u;
 inline constexpr std::uint32_t camera_custom = 3u;
 
 /* Shader id decoration bits copied from Cycles 5.2.1 kernel/types.h. */
-inline constexpr std::uint32_t shader_smooth_normal = 1u << 31u;
-inline constexpr std::uint32_t shader_cast_shadow = 1u << 30u;
-inline constexpr std::uint32_t shader_use_mis = 1u << 28u;
-inline constexpr std::uint32_t shader_exclude_diffuse = 1u << 27u;
-inline constexpr std::uint32_t shader_exclude_glossy = 1u << 26u;
-inline constexpr std::uint32_t shader_exclude_transmit = 1u << 25u;
-inline constexpr std::uint32_t shader_exclude_camera = 1u << 24u;
-inline constexpr std::uint32_t shader_exclude_scatter = 1u << 23u;
-inline constexpr std::uint32_t shader_exclude_shadow_catcher = 1u << 22u;
-inline constexpr std::uint32_t shader_exclude_any =
-    shader_exclude_diffuse | shader_exclude_glossy | shader_exclude_transmit |
-    shader_exclude_camera | shader_exclude_scatter |
-    shader_exclude_shadow_catcher;
-inline constexpr std::uint32_t shader_mask =
-    ~(shader_smooth_normal | shader_cast_shadow | shader_use_mis |
-      shader_exclude_any);
+using scene::abi::shader_smooth_normal;
+using scene::abi::shader_cast_shadow;
+using scene::abi::shader_use_mis;
+using scene::abi::shader_exclude_diffuse;
+using scene::abi::shader_exclude_glossy;
+using scene::abi::shader_exclude_transmit;
+using scene::abi::shader_exclude_camera;
+using scene::abi::shader_exclude_scatter;
+using scene::abi::shader_exclude_shadow_catcher;
+using scene::abi::shader_exclude_any;
+using scene::abi::shader_mask;
 
 enum class EvaluationStatus : std::uint32_t {
   running = 0u,
@@ -777,7 +771,7 @@ public:
       luisa::compute::Expr<std::int32_t> interpolation,
       luisa::compute::Expr<bool> stochastic) const noexcept = 0;
 
-  [[nodiscard]] virtual std::span<const compiler::svm::OslScriptBinding>
+  [[nodiscard]] virtual std::span<const compiler::osl::ScriptBinding>
   osl_scripts() const noexcept {
     return {};
   }

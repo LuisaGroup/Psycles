@@ -7,11 +7,11 @@
 
 #include <luisa/dsl/syntax.h>
 
-namespace psycles::render::shaders::detail {
+namespace psycles::compiler::osl {
 
-inline constexpr std::uint32_t max_osl_closures = 8u;
+inline constexpr std::uint32_t max_closures = 8u;
 
-enum class OslClosureTag : std::uint32_t {
+enum class ClosureTag : std::uint32_t {
   none = 0u,
   diffuse = 1u,
   oren_nayar = 2u,
@@ -40,7 +40,7 @@ enum class OslClosureTag : std::uint32_t {
   generalized_schlick_bsdf = 25u,
 };
 
-struct OslEvalGlobals {
+struct EvalGlobals {
   luisa::float3 P{};
   luisa::float3 dPdx{};
   luisa::float3 dPdy{};
@@ -78,26 +78,26 @@ struct OslEvalGlobals {
   luisa::float3 object_color{};
 };
 
-struct OslTransformGlobals {
+struct TransformGlobals {
   luisa::float4x4 object_to_world{};
   luisa::float4x4 world_to_object{};
   luisa::float4x4 camera_to_world{};
   luisa::float4x4 world_to_camera{};
 };
 
-struct OslAttrInput {
+struct AttrInput {
   luisa::float4 val{};
   luisa::float4 dx{};
   luisa::float4 dy{};
   std::int32_t found{};
 };
 
-struct OslMutableState {
+struct MutableState {
   luisa::float3 N{};
   std::uint32_t wrote_N{};
 };
 
-struct OslClosureEntry {
+struct ClosureEntry {
   std::uint32_t tag{};
   luisa::float3 weight{};
   luisa::float3 N{};
@@ -111,14 +111,14 @@ struct OslClosureEntry {
   float p4{};
 };
 
-struct OslClosureList {
+struct ClosureList {
   std::uint32_t count{};
-  std::array<OslClosureEntry, max_osl_closures> entries{};
+  std::array<ClosureEntry, max_closures> entries{};
 };
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::compiler::osl
 
-LUISA_STRUCT(psycles::render::shaders::detail::OslEvalGlobals, P, dPdx,
+LUISA_STRUCT(psycles::compiler::osl::EvalGlobals, P, dPdx,
              dPdy, I, dIdx, dIdy, N, Ng, dPdu, dPdv, u, dudx, dudy, v, dvdx,
              dvdy, time, dtime, ray_length, ray_visibility, shader_raw, sd_flag,
              prim_type, bounce, diffuse_bounce, glossy_bounce,
@@ -126,18 +126,18 @@ LUISA_STRUCT(psycles::render::shaders::detail::OslEvalGlobals, P, dPdx,
              object_random, object_alpha, material_index, object_location,
              object_color){};
 
-LUISA_STRUCT(psycles::render::shaders::detail::OslTransformGlobals,
+LUISA_STRUCT(psycles::compiler::osl::TransformGlobals,
              object_to_world, world_to_object, camera_to_world,
              world_to_camera){};
 
-LUISA_STRUCT(psycles::render::shaders::detail::OslAttrInput, val, dx,
+LUISA_STRUCT(psycles::compiler::osl::AttrInput, val, dx,
              dy, found){};
 
-LUISA_STRUCT(psycles::render::shaders::detail::OslMutableState, N,
+LUISA_STRUCT(psycles::compiler::osl::MutableState, N,
              wrote_N){};
 
-LUISA_STRUCT(psycles::render::shaders::detail::OslClosureEntry, tag,
+LUISA_STRUCT(psycles::compiler::osl::ClosureEntry, tag,
              weight, N, T, color_arg, color_arg2, p0, p1, p2, p3, p4){};
 
-LUISA_STRUCT(psycles::render::shaders::detail::OslClosureList, count,
+LUISA_STRUCT(psycles::compiler::osl::ClosureList, count,
              entries){};

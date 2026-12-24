@@ -932,7 +932,7 @@ public:
     return _inner.kernel_image_interp_3d(shader_data, image_texture_id,
                                          position, interpolation, stochastic);
   }
-    [[nodiscard]] std::span<const compiler::svm::OslScriptBinding>
+    [[nodiscard]] std::span<const compiler::osl::ScriptBinding>
     osl_scripts() const noexcept override {
       return _inner.osl_scripts();
     }

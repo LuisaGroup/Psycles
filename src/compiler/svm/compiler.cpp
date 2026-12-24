@@ -329,7 +329,7 @@ private:
   BytecodeBuilder _stream;
   Stack _stack;
   AttributeRequestSet _attribute_requests;
-  std::vector<OslScriptBinding> _osl_scripts;
+  std::vector<compiler::osl::ScriptBinding> _osl_scripts;
   std::vector<std::uint32_t> _osl_script_patch_offsets;
   ShaderCompileMetadata _metadata;
   ShaderEntryUsageTable _entry_usage{};
@@ -662,7 +662,7 @@ private:
     return _ies_ids.get_ies_slot(content);
   }
 
-  [[nodiscard]] std::uint32_t add_osl_script(OslScriptBinding binding) override {
+  [[nodiscard]] std::uint32_t add_osl_script(compiler::osl::ScriptBinding binding) override {
     for (std::size_t i = 0u; i < _osl_scripts.size(); ++i) {
       if (_osl_scripts[i] == binding) {
         return static_cast<std::uint32_t>(i);

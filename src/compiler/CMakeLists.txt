@@ -1,6 +1,5 @@
 # Only these emitters require the device DSL. Host compilation is owned by PsyclesHost.
 psycles_device_component(device_svm
-    svm/device/interpreter.cpp
     svm/device/translator.cpp)
 
 psycles_device_component(direct
@@ -10,7 +9,6 @@ psycles_device_component(direct
     direct/translator.cpp)
 
 psycles_device_component(lowering
-    lowering/op_dispatch.cpp
     lowering/translator.cpp)
 
 if(PSYCLES_ENABLE_OSL)

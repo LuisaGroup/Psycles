@@ -7,7 +7,7 @@
 #include <optional>
 #include <span>
 
-namespace psycles::render::shaders::translator_internal {
+namespace psycles::compiler::lowering::direct {
 
 using namespace compiler::svm;
 
@@ -1565,4 +1565,4 @@ void run_shadow_dce_block(const SvmBlockIr &in_block,
 }
 
 
-} // namespace psycles::render::shaders::translator_internal
+} // namespace psycles::compiler::lowering::direct

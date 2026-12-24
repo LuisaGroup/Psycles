@@ -2,7 +2,7 @@
 
 int main() {
     namespace svm = psycles::compiler::svm;
-    using psycles::render::shaders::device_shader_error;
+    using psycles::compiler::lowering::device_shader_error;
     svm::ShaderTableImage table;
     if (!device_shader_error(table).empty()) { return 1; }
 #if defined(PSYCLES_WITH_LUISA_OSL)

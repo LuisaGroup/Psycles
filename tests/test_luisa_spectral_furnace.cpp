@@ -124,8 +124,8 @@ public:
   const auto surface_usage = table.table.usage_for(abi::SHADER_TYPE_SURFACE);
 
   for (std::size_t s = 0u; s < 2u; ++s) {
-    const auto strategy = s == 0u ? svm::SvmBackendStrategy::bytecode_vm
-                                  : svm::SvmBackendStrategy::direct_jit;
+    const auto strategy = s == 0u ? psycles::compiler::lowering::SvmBackendStrategy::bytecode_vm
+                                  : psycles::compiler::lowering::SvmBackendStrategy::direct_jit;
     auto out_buf = device.create_buffer<luisa::float4>(kCount);
     Kernel1D<Buffer<std::uint32_t>, Buffer<luisa::float4>> kernel =
         [&spec_inst, &table, surface_usage, strategy](
@@ -151,7 +151,7 @@ public:
               identity, identity, identity, identity};
           const svm::PathState path{svm::path_ray_visibility_camera, 0u};
           const SpectralTestKernelGlobals globals{spec_inst.get()};
-          svm::svm_translator_for(strategy).translate(svm::SvmTranslationRequest{
+          psycles::compiler::lowering::svm_translator_for(strategy).translate(psycles::compiler::lowering::SvmTranslationRequest{
               .kernel_globals = globals,
               .table = table.table,
               .words = word_buf,

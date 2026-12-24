@@ -522,8 +522,8 @@ bool check_heavy_tail_barbershop_bucketing(Device &device) {
 
   const auto plan =
       make_path_surface_bucket_plan(*scene, true, true, false, false, true);
-  const auto max_shaders = psycles::render::shaders::direct_jit_max_shaders();
-  const auto max_weight = psycles::render::shaders::direct_jit_max_weight();
+  const auto max_shaders = psycles::compiler::lowering::direct_jit_max_shaders();
+  const auto max_weight = psycles::compiler::lowering::direct_jit_max_weight();
   if (plan.buckets.size() < 2u ||
       plan.buckets.size() > path_transition::max_surface_buckets) {
     std::cerr << "Unexpected bucket count for heavy-tail 278-shader scene: "
@@ -561,7 +561,7 @@ bool check_heavy_tail_barbershop_bucketing(Device &device) {
         if (!merged) {
           unique_routines.push_back(&routine);
           bucket_weight +=
-              psycles::render::shaders::svm_block_jit_weight(routine);
+              psycles::compiler::lowering::svm_block_jit_weight(routine);
         }
       }
     }

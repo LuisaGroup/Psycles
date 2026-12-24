@@ -39,11 +39,11 @@ namespace table_detail = ::psycles::render::detail;
 using platform::vector_math::average;
 using platform::vector_math::square;
 
-[[nodiscard]] Var<OslAttrInput>
+[[nodiscard]] Var<compiler::osl::AttrInput>
 fetch_osl_attribute(const KernelGlobals &kernel_globals,
-                    const ShaderData &shader_data, const OslAttrBinding &attr,
+                    const ShaderData &shader_data, const compiler::osl::AttrBinding &attr,
                     bool want_derivs) noexcept {
-  Var<OslAttrInput> result;
+  Var<compiler::osl::AttrInput> result;
   result.val = make_float4(0.0f);
   result.dx = make_float4(0.0f);
   result.dy = make_float4(0.0f);
@@ -216,39 +216,39 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
                        std::uint32_t kernel_features,
                        std::uint32_t node_feature_mask,
                        Expr<float> mix_weight,
-                       const Var<OslClosureList> &closures,
+                       const Var<compiler::osl::ClosureList> &closures,
                        const EvaluationTransition &,
                        std::uint64_t allowed_tag_mask = ~0ull,
-                       std::uint32_t max_closures = max_osl_closures) noexcept {
+                       std::uint32_t max_closures = compiler::osl::max_closures) noexcept {
   const auto capped_closures =
-      std::min<std::uint32_t>(max_closures, max_osl_closures);
+      std::min<std::uint32_t>(max_closures, compiler::osl::max_closures);
   if (allowed_tag_mask == 0ull || capped_closures == 0u) {
     return;
   }
 
   constexpr std::uint64_t kNeedSpecNMask =
-      closure_tag_bit(OslClosureTag::translucent) |
-      closure_tag_bit(OslClosureTag::microfacet_ggx) |
-      closure_tag_bit(OslClosureTag::microfacet_beckmann) |
-      closure_tag_bit(OslClosureTag::ashikhmin_shirley) |
-      closure_tag_bit(OslClosureTag::microfacet_multi_ggx) |
-      closure_tag_bit(OslClosureTag::reflection) |
-      closure_tag_bit(OslClosureTag::microfacet_ggx_refraction) |
-      closure_tag_bit(OslClosureTag::microfacet_beckmann_refraction) |
-      closure_tag_bit(OslClosureTag::refraction) |
-      closure_tag_bit(OslClosureTag::microfacet_ggx_glass) |
-      closure_tag_bit(OslClosureTag::microfacet_beckmann_glass) |
-      closure_tag_bit(OslClosureTag::microfacet_multi_ggx_glass) |
-      closure_tag_bit(OslClosureTag::dielectric_bsdf) |
-      closure_tag_bit(OslClosureTag::generalized_schlick_bsdf) |
-      closure_tag_bit(OslClosureTag::conductor_bsdf);
+      compiler::osl::closure_tag_bit(compiler::osl::ClosureTag::translucent) |
+      compiler::osl::closure_tag_bit(compiler::osl::ClosureTag::microfacet_ggx) |
+      compiler::osl::closure_tag_bit(compiler::osl::ClosureTag::microfacet_beckmann) |
+      compiler::osl::closure_tag_bit(compiler::osl::ClosureTag::ashikhmin_shirley) |
+      compiler::osl::closure_tag_bit(compiler::osl::ClosureTag::microfacet_multi_ggx) |
+      compiler::osl::closure_tag_bit(compiler::osl::ClosureTag::reflection) |
+      compiler::osl::closure_tag_bit(compiler::osl::ClosureTag::microfacet_ggx_refraction) |
+      compiler::osl::closure_tag_bit(compiler::osl::ClosureTag::microfacet_beckmann_refraction) |
+      compiler::osl::closure_tag_bit(compiler::osl::ClosureTag::refraction) |
+      compiler::osl::closure_tag_bit(compiler::osl::ClosureTag::microfacet_ggx_glass) |
+      compiler::osl::closure_tag_bit(compiler::osl::ClosureTag::microfacet_beckmann_glass) |
+      compiler::osl::closure_tag_bit(compiler::osl::ClosureTag::microfacet_multi_ggx_glass) |
+      compiler::osl::closure_tag_bit(compiler::osl::ClosureTag::dielectric_bsdf) |
+      compiler::osl::closure_tag_bit(compiler::osl::ClosureTag::generalized_schlick_bsdf) |
+      compiler::osl::closure_tag_bit(compiler::osl::ClosureTag::conductor_bsdf);
   constexpr std::uint64_t kNeedPlainNMask =
-      closure_tag_bit(OslClosureTag::diffuse) |
-      closure_tag_bit(OslClosureTag::oren_nayar) |
-      closure_tag_bit(OslClosureTag::sheen) |
-      closure_tag_bit(OslClosureTag::ashikhmin_velvet) |
-      closure_tag_bit(OslClosureTag::diffuse_toon) |
-      closure_tag_bit(OslClosureTag::glossy_toon);
+      compiler::osl::closure_tag_bit(compiler::osl::ClosureTag::diffuse) |
+      compiler::osl::closure_tag_bit(compiler::osl::ClosureTag::oren_nayar) |
+      compiler::osl::closure_tag_bit(compiler::osl::ClosureTag::sheen) |
+      compiler::osl::closure_tag_bit(compiler::osl::ClosureTag::ashikhmin_velvet) |
+      compiler::osl::closure_tag_bit(compiler::osl::ClosureTag::diffuse_toon) |
+      compiler::osl::closure_tag_bit(compiler::osl::ClosureTag::glossy_toon);
   const bool need_norm_N =
       (allowed_tag_mask & (kNeedSpecNMask | kNeedPlainNMask)) != 0ull;
   const bool need_spec_N = (allowed_tag_mask & kNeedSpecNMask) != 0ull;
@@ -263,7 +263,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
   const Bool refractive_caustics =
       kernel_globals.caustics_refractive() | !diffuse_vis;
 
-  auto emit_entry = [&](const Var<OslClosureEntry> &entry) noexcept {
+  auto emit_entry = [&](const Var<compiler::osl::ClosureEntry> &entry) noexcept {
     const Float3 raw_w = max(entry.weight * mix_weight, make_float3(0.0f));
     const Float3 N =
         need_norm_N
@@ -276,7 +276,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
     auto emit_body = [&](bool use_switch) noexcept {
       auto add_cases = [&](auto &&body, auto... tags) noexcept {
         std::uint64_t group_mask = 0ull;
-        ((group_mask |= closure_tag_bit(tags)), ...);
+        ((group_mask |= compiler::osl::closure_tag_bit(tags)), ...);
         if ((allowed_tag_mask & group_mask) == 0ull) {
           return;
         }
@@ -295,7 +295,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
           [&]() noexcept {
             $if(bsdf_allowed) { diffuse_setup(shader_data, N, raw_w); };
           },
-          OslClosureTag::diffuse);
+          compiler::osl::ClosureTag::diffuse);
       add_cases(
           [&]() noexcept {
             $if(bsdf_allowed) {
@@ -307,19 +307,19 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
               };
             };
           },
-          OslClosureTag::oren_nayar);
+          compiler::osl::ClosureTag::oren_nayar);
       add_cases(
           [&]() noexcept {
             $if(bsdf_allowed) { translucent_setup(shader_data, spec_N, raw_w); };
           },
-          OslClosureTag::translucent);
+          compiler::osl::ClosureTag::translucent);
       add_cases(
           [&]() noexcept {
             $if(bsdf_allowed) {
               transparent_setup(shader_data, path_state, raw_w);
             };
           },
-          OslClosureTag::transparent);
+          compiler::osl::ClosureTag::transparent);
       add_cases(
           [&]() noexcept {
             $if(emission_allowed) {
@@ -341,7 +341,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
               };
             };
           },
-          OslClosureTag::emission);
+          compiler::osl::ClosureTag::emission);
       add_cases(
           [&]() noexcept {
             $if(emission_allowed & any(raw_w > 0.0f)) {
@@ -354,7 +354,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
               };
             };
           },
-          OslClosureTag::background);
+          compiler::osl::ClosureTag::background);
       add_cases(
           [&]() noexcept {
             $if(bsdf_allowed & any(raw_w > 0.0f)) {
@@ -365,7 +365,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
               shader_data.flag |= static_cast<std::uint32_t>(SD_HOLDOUT);
             };
           },
-          OslClosureTag::holdout);
+          compiler::osl::ClosureTag::holdout);
       add_cases(
           [&]() noexcept {
             $if(bsdf_allowed & reflective_caustics) {
@@ -373,19 +373,19 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
                 auto &pool = *shader_data.closure;
                 const auto is_refl =
                     entry.tag ==
-                    static_cast<std::uint32_t>(OslClosureTag::reflection);
+                    static_cast<std::uint32_t>(compiler::osl::ClosureTag::reflection);
                 const auto is_beckmann =
                     entry.tag ==
                     static_cast<std::uint32_t>(
-                        OslClosureTag::microfacet_beckmann);
+                        compiler::osl::ClosureTag::microfacet_beckmann);
                 const auto is_ashikhmin =
                     entry.tag ==
                     static_cast<std::uint32_t>(
-                        OslClosureTag::ashikhmin_shirley);
+                        compiler::osl::ClosureTag::ashikhmin_shirley);
                 const auto is_multi =
                     entry.tag ==
                     static_cast<std::uint32_t>(
-                        OslClosureTag::microfacet_multi_ggx);
+                        compiler::osl::ClosureTag::microfacet_multi_ggx);
 
                 const Float ax = select(
                     select(clamp(entry.p0, 0.0f, 1.0f),
@@ -472,9 +472,9 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
               }
             };
           },
-          OslClosureTag::microfacet_ggx, OslClosureTag::microfacet_beckmann,
-          OslClosureTag::ashikhmin_shirley, OslClosureTag::microfacet_multi_ggx,
-          OslClosureTag::reflection);
+          compiler::osl::ClosureTag::microfacet_ggx, compiler::osl::ClosureTag::microfacet_beckmann,
+          compiler::osl::ClosureTag::ashikhmin_shirley, compiler::osl::ClosureTag::microfacet_multi_ggx,
+          compiler::osl::ClosureTag::reflection);
       add_cases(
           [&]() noexcept {
             $if(bsdf_allowed & refractive_caustics) {
@@ -484,11 +484,11 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
                   auto &pool = *shader_data.closure;
                   const auto is_refr =
                       entry.tag ==
-                      static_cast<std::uint32_t>(OslClosureTag::refraction);
+                      static_cast<std::uint32_t>(compiler::osl::ClosureTag::refraction);
                   const auto is_beckmann =
                       entry.tag ==
                       static_cast<std::uint32_t>(
-                          OslClosureTag::microfacet_beckmann_refraction);
+                          compiler::osl::ClosureTag::microfacet_beckmann_refraction);
                   const Float ax =
                       select(clamp(entry.p0, 0.0f, 1.0f), Float{0.0f}, is_refr);
                   const Float ay =
@@ -524,9 +524,9 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
               }
             };
           },
-          OslClosureTag::microfacet_ggx_refraction,
-          OslClosureTag::microfacet_beckmann_refraction,
-          OslClosureTag::refraction);
+          compiler::osl::ClosureTag::microfacet_ggx_refraction,
+          compiler::osl::ClosureTag::microfacet_beckmann_refraction,
+          compiler::osl::ClosureTag::refraction);
       add_cases(
           [&]() noexcept {
             $if(bsdf_allowed & (reflective_caustics | refractive_caustics)) {
@@ -538,7 +538,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
                   const auto is_beckmann =
                       entry.tag ==
                       static_cast<std::uint32_t>(
-                          OslClosureTag::microfacet_beckmann_glass);
+                          compiler::osl::ClosureTag::microfacet_beckmann_glass);
                   const UInt ctype = select(
                       UInt{static_cast<std::uint32_t>(
                           CLOSURE_BSDF_MICROFACET_GGX_GLASS_ID)},
@@ -595,9 +595,9 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
               }
             };
           },
-          OslClosureTag::microfacet_ggx_glass,
-          OslClosureTag::microfacet_beckmann_glass,
-          OslClosureTag::microfacet_multi_ggx_glass);
+          compiler::osl::ClosureTag::microfacet_ggx_glass,
+          compiler::osl::ClosureTag::microfacet_beckmann_glass,
+          compiler::osl::ClosureTag::microfacet_multi_ggx_glass);
       add_cases(
           [&]() noexcept {
             $if(bsdf_allowed & (reflective_caustics | refractive_caustics)) {
@@ -625,7 +625,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
                     const auto is_dielectric =
                         entry.tag ==
                         static_cast<std::uint32_t>(
-                            OslClosureTag::dielectric_bsdf);
+                            compiler::osl::ClosureTag::dielectric_bsdf);
                     const auto orig_ior =
                         select(1.5f, max(entry.p2, 1.0e-5f), is_dielectric);
                     const auto backfacing =
@@ -680,8 +680,8 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
               }
             };
           },
-          OslClosureTag::dielectric_bsdf,
-          OslClosureTag::generalized_schlick_bsdf);
+          compiler::osl::ClosureTag::dielectric_bsdf,
+          compiler::osl::ClosureTag::generalized_schlick_bsdf);
       add_cases(
           [&]() noexcept {
             $if(bsdf_allowed & reflective_caustics) {
@@ -732,7 +732,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
               }
             };
           },
-          OslClosureTag::conductor_bsdf);
+          compiler::osl::ClosureTag::conductor_bsdf);
       add_cases(
           [&]() noexcept {
             $if(bsdf_allowed) {
@@ -745,7 +745,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
               }
             };
           },
-          OslClosureTag::sheen);
+          compiler::osl::ClosureTag::sheen);
       add_cases(
           [&]() noexcept {
             $if(bsdf_allowed) {
@@ -758,12 +758,12 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
               }
             };
           },
-          OslClosureTag::ashikhmin_velvet);
+          compiler::osl::ClosureTag::ashikhmin_velvet);
       add_cases(
           [&]() noexcept {
             const auto is_glossy =
                 entry.tag ==
-                static_cast<std::uint32_t>(OslClosureTag::glossy_toon);
+                static_cast<std::uint32_t>(compiler::osl::ClosureTag::glossy_toon);
             $if(bsdf_allowed & (!is_glossy | reflective_caustics)) {
               if (shader_data.closure != nullptr) {
                 const auto allocated = bsdf_allocate(shader_data, raw_w);
@@ -777,7 +777,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
               }
             };
           },
-          OslClosureTag::diffuse_toon, OslClosureTag::glossy_toon);
+          compiler::osl::ClosureTag::diffuse_toon, compiler::osl::ClosureTag::glossy_toon);
     };
 
     if (std::has_single_bit(allowed_tag_mask)) {
@@ -804,7 +804,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
   }
 }
 
-void eval_one_osl_script(const OslScriptBinding &script, Stack &stack,
+void eval_one_osl_script(const compiler::osl::ScriptBinding &script, Stack &stack,
                          const KernelGlobals &kernel_globals,
                          const TransformState &transform_state,
                          ShaderData &shader_data, const PathState &path_state,
@@ -812,9 +812,9 @@ void eval_one_osl_script(const OslScriptBinding &script, Stack &stack,
                          std::uint32_t node_feature_mask,
                          Expr<float> mix_weight,
                          const EvaluationTransition &transition) noexcept {
-  const auto compiled = compile_osl_callable(script);
+  const auto compiled = compiler::osl::compile_callable(script);
 
-  Var<OslEvalGlobals> globals;
+  Var<compiler::osl::EvalGlobals> globals;
   const auto dP = shading_position_dual(shader_data);
   const auto dI = differential_from_compact(shader_data.wi, shader_data.dI);
   globals.P = dP.val;
@@ -874,7 +874,7 @@ void eval_one_osl_script(const OslScriptBinding &script, Stack &stack,
     globals.object_color = make_float3(1.0f);
   }
 
-  Var<OslTransformGlobals> transforms;
+  Var<compiler::osl::TransformGlobals> transforms;
   if (compiled.uses_transforms) {
     Float4x4 o2w = make_float4x4(1.0f);
     Float4x4 w2o = make_float4x4(1.0f);
@@ -905,7 +905,7 @@ void eval_one_osl_script(const OslScriptBinding &script, Stack &stack,
     transforms.world_to_camera = id;
   }
 
-  luisa::vector<Var<OslAttrInput>> attrs;
+  luisa::vector<Var<compiler::osl::AttrInput>> attrs;
   attrs.reserve(script.attributes.size());
   for (const auto &attr : script.attributes) {
     attrs.emplace_back(fetch_osl_attribute(
@@ -913,7 +913,7 @@ void eval_one_osl_script(const OslScriptBinding &script, Stack &stack,
   }
 
   struct OutputStorage {
-    const OslParamBinding *param{nullptr};
+    const compiler::osl::ParamBinding *param{nullptr};
     luisa::optional<Var<float>> f;
     luisa::optional<Var<float>> f_dx;
     luisa::optional<Var<float>> f_dy;
@@ -932,13 +932,13 @@ void eval_one_osl_script(const OslScriptBinding &script, Stack &stack,
   }
 
   for (const auto &p : script.params) {
-    if (p.is_output || !p.is_linked || p.kind == OslParamKind::string ||
-        p.kind == OslParamKind::closure) {
+    if (p.is_output || !p.is_linked || p.kind == compiler::osl::ParamKind::string ||
+        p.kind == compiler::osl::ParamKind::closure) {
       continue;
     }
     const auto off = static_cast<std::uint32_t>(p.stack_offset);
     switch (p.kind) {
-      case OslParamKind::floating: {
+      case compiler::osl::ParamKind::floating: {
         arg_exprs.push_back(stack_load_float(stack, off).expression());
         if (p.has_derivatives) {
           arg_exprs.push_back(stack_load_float(stack, off + 1u).expression());
@@ -946,13 +946,13 @@ void eval_one_osl_script(const OslScriptBinding &script, Stack &stack,
         }
         break;
       }
-      case OslParamKind::integer:
+      case compiler::osl::ParamKind::integer:
         arg_exprs.push_back(stack_load_int(stack, off).expression());
         break;
-      case OslParamKind::color:
-      case OslParamKind::vector:
-      case OslParamKind::point:
-      case OslParamKind::normal: {
+      case compiler::osl::ParamKind::color:
+      case compiler::osl::ParamKind::vector:
+      case compiler::osl::ParamKind::point:
+      case compiler::osl::ParamKind::normal: {
         arg_exprs.push_back(stack_load_float3(stack, off).expression());
         if (p.has_derivatives) {
           arg_exprs.push_back(stack_load_float3(stack, off + 3u).expression());
@@ -960,26 +960,26 @@ void eval_one_osl_script(const OslScriptBinding &script, Stack &stack,
         }
         break;
       }
-      case OslParamKind::closure:
-      case OslParamKind::string:
+      case compiler::osl::ParamKind::closure:
+      case compiler::osl::ParamKind::string:
         break;
     }
   }
 
-  Var<OslMutableState> mut_state;
+  Var<compiler::osl::MutableState> mut_state;
   mut_state.N = shader_data.N;
   mut_state.wrote_N = 0u;
   arg_exprs.push_back(mut_state.expression());
 
   for (const auto &p : script.params) {
-    if (!p.is_output || p.kind == OslParamKind::closure ||
-        p.kind == OslParamKind::string) {
+    if (!p.is_output || p.kind == compiler::osl::ParamKind::closure ||
+        p.kind == compiler::osl::ParamKind::string) {
       continue;
     }
     auto &out = outputs.emplace_back();
     out.param = &p;
     switch (p.kind) {
-      case OslParamKind::floating:
+      case compiler::osl::ParamKind::floating:
         out.f.emplace(0.0f);
         arg_exprs.push_back(out.f->expression());
         if (p.has_derivatives) {
@@ -989,14 +989,14 @@ void eval_one_osl_script(const OslScriptBinding &script, Stack &stack,
           arg_exprs.push_back(out.f_dy->expression());
         }
         break;
-      case OslParamKind::integer:
+      case compiler::osl::ParamKind::integer:
         out.i.emplace(0);
         arg_exprs.push_back(out.i->expression());
         break;
-      case OslParamKind::color:
-      case OslParamKind::vector:
-      case OslParamKind::point:
-      case OslParamKind::normal:
+      case compiler::osl::ParamKind::color:
+      case compiler::osl::ParamKind::vector:
+      case compiler::osl::ParamKind::point:
+      case compiler::osl::ParamKind::normal:
         out.v.emplace(make_float3(0.0f));
         arg_exprs.push_back(out.v->expression());
         if (p.has_derivatives) {
@@ -1006,13 +1006,13 @@ void eval_one_osl_script(const OslScriptBinding &script, Stack &stack,
           arg_exprs.push_back(out.v_dy->expression());
         }
         break;
-      case OslParamKind::closure:
-      case OslParamKind::string:
+      case compiler::osl::ParamKind::closure:
+      case compiler::osl::ParamKind::string:
         break;
     }
   }
 
-  luisa::optional<Var<OslClosureList>> closures;
+  luisa::optional<Var<compiler::osl::ClosureList>> closures;
   if (script.has_closure_output) {
     closures.emplace();
     closures->count = 0u;
@@ -1034,7 +1034,7 @@ void eval_one_osl_script(const OslScriptBinding &script, Stack &stack,
       continue;
     }
     switch (out.param->kind) {
-      case OslParamKind::floating:
+      case compiler::osl::ParamKind::floating:
         if (out.param->has_derivatives && out.f_dx && out.f_dy) {
           stack_store_dual1(
               stack, off,
@@ -1043,13 +1043,13 @@ void eval_one_osl_script(const OslScriptBinding &script, Stack &stack,
           stack_store_float(stack, off, *out.f);
         }
         break;
-      case OslParamKind::integer:
+      case compiler::osl::ParamKind::integer:
         stack_store_int(stack, off, *out.i);
         break;
-      case OslParamKind::color:
-      case OslParamKind::vector:
-      case OslParamKind::point:
-      case OslParamKind::normal:
+      case compiler::osl::ParamKind::color:
+      case compiler::osl::ParamKind::vector:
+      case compiler::osl::ParamKind::point:
+      case compiler::osl::ParamKind::normal:
         if (out.param->has_derivatives && out.v_dx && out.v_dy) {
           stack_store_dual3(
               stack, off,
@@ -1058,8 +1058,8 @@ void eval_one_osl_script(const OslScriptBinding &script, Stack &stack,
           stack_store_float3(stack, off, *out.v);
         }
         break;
-      case OslParamKind::closure:
-      case OslParamKind::string:
+      case compiler::osl::ParamKind::closure:
+      case compiler::osl::ParamKind::string:
         break;
     }
   }
@@ -1094,7 +1094,7 @@ void node_osl_script(Cursor &cursor, Stack &stack,
     return;
   }
 
-  auto run_script = [&](const OslScriptBinding &script) noexcept {
+  auto run_script = [&](const compiler::osl::ScriptBinding &script) noexcept {
     const Float mix_weight =
         script.has_closure_output
             ? stack_load_float_default(stack, mix_weight_offset, 1.0f)

@@ -163,7 +163,7 @@ class PathCyclesSvmKernelGlobals final
     info_services() const noexcept override;
     [[nodiscard]] const shaders::AmbientOcclusionServices *
     ambient_occlusion_services() const noexcept override;
-    [[nodiscard]] std::span<const compiler::svm::OslScriptBinding>
+    [[nodiscard]] std::span<const compiler::osl::ScriptBinding>
     osl_scripts() const noexcept override;
 
       [[nodiscard]] Float cycles_bsdf_data(
@@ -326,27 +326,27 @@ class PathCyclesSvmKernelGlobals final
         UInt &lcg_state) const noexcept override;
 };
 
-[[nodiscard]] inline shaders::SvmTranslationRequest
+[[nodiscard]] inline compiler::lowering::SvmTranslationRequest
 with_cycles_svm_tuning(const LuisaSceneData &scene,
-                       shaders::SvmTranslationRequest request) noexcept {
+                       compiler::lowering::SvmTranslationRequest request) noexcept {
   const auto &t = scene.tuning;
   request.structural_dedup = t.svm_structural_dedup;
   request.direct_jit_max_shaders = t.svm_jit_max_shaders;
   request.direct_jit_max_weight = t.svm_jit_max_weight;
   request.allow_larger_outlined_programs =
       !t.svm_jit_max_shaders_explicit && !t.svm_jit_max_weight_explicit &&
-      t.svm_jit_max_shaders == shaders::direct_jit_max_shaders() &&
-      t.svm_jit_max_weight == shaders::direct_jit_max_weight();
+      t.svm_jit_max_shaders == compiler::lowering::direct_jit_max_shaders() &&
+      t.svm_jit_max_weight == compiler::lowering::direct_jit_max_weight();
   switch (t.svm_backend) {
     case LuisaSvmBackendMode::bytecode_vm:
-      request.backend_override = shaders::SvmBackendStrategy::bytecode_vm;
+      request.backend_override = compiler::lowering::SvmBackendStrategy::bytecode_vm;
       break;
     case LuisaSvmBackendMode::direct_jit:
-      request.backend_override = shaders::SvmBackendStrategy::direct_jit;
+      request.backend_override = compiler::lowering::SvmBackendStrategy::direct_jit;
       break;
     case LuisaSvmBackendMode::auto_select:
     default:
-      request.backend_override = shaders::SvmBackendStrategy::auto_select;
+      request.backend_override = compiler::lowering::SvmBackendStrategy::auto_select;
       break;
   }
   request.outline_chunk_groups_override = t.svm_outline_chunk_groups;

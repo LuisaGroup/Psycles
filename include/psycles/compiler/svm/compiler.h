@@ -212,7 +212,7 @@ struct ShaderImage {
   std::optional<ShaderEntryUsageTable> entry_usage;
   // Structured target-independent SVM IR emitted in lockstep with words.
   std::optional<SvmShaderIr> ir;
-  std::vector<OslScriptBinding> osl_scripts;
+  std::vector<compiler::osl::ScriptBinding> osl_scripts;
   std::vector<std::uint32_t> osl_script_patch_offsets;
   ShaderCompileMetadata metadata;
 

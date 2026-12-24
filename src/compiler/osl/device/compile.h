@@ -3,24 +3,24 @@
 #include "abi.h"
 #include <luisa/ast/function_builder.h>
 
-namespace psycles::render::shaders::detail {
+namespace psycles::compiler::osl {
 
-static_assert(static_cast<std::uint32_t>(OslClosureTag::generalized_schlick_bsdf) < 64u);
+static_assert(static_cast<std::uint32_t>(ClosureTag::generalized_schlick_bsdf) < 64u);
 
-[[nodiscard]] constexpr std::uint64_t closure_tag_bit(OslClosureTag tag) noexcept {
+[[nodiscard]] constexpr std::uint64_t closure_tag_bit(ClosureTag tag) noexcept {
   return std::uint64_t{1ull} << static_cast<std::uint32_t>(tag);
 }
 
-struct CompiledOslScript {
+struct CompiledScript {
   luisa::shared_ptr<const luisa::compute::detail::FunctionBuilder> ast;
   std::uint64_t emitted_closure_mask{0ull};
-  std::uint32_t max_emitted_closures{max_osl_closures};
+  std::uint32_t max_emitted_closures{max_closures};
   bool uses_transforms{false};
   bool uses_object_info{false};
   bool writes_N{false};
 };
 
-[[nodiscard]] CompiledOslScript
-compile_osl_callable(const compiler::svm::OslScriptBinding &script);
+[[nodiscard]] CompiledScript
+compile_callable(const ScriptBinding &script);
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::compiler::osl

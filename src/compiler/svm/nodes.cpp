@@ -1880,7 +1880,7 @@ std::unique_ptr<GraphNode> make_graph_node(std::string_view type) {
   if (auto node = make_volume_graph_node(type)) {
     return node;
   }
-  if (auto node = make_osl_graph_node(type)) {
+  if (auto node = compiler::osl::make_graph_node(type)) {
     return node;
   }
   if (type == node_type::null_closure || type == node_type::null_volume) {

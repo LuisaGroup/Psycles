@@ -19,7 +19,7 @@
 #include <span>
 #include <string_view>
 
-namespace psycles::render::shaders {
+namespace psycles::compiler::lowering {
 
 // Host-only capability check before recording either lowering strategy.
 [[nodiscard]] inline std::string_view device_shader_error(
@@ -44,16 +44,16 @@ enum class SvmBackendStrategy : std::uint8_t {
 };
 
 struct SvmTranslationRequest {
-  const KernelGlobals &kernel_globals;
+  const render::shaders::KernelGlobals &kernel_globals;
   const compiler::svm::ShaderTableImage &table;
   luisa::compute::Expr<luisa::compute::Buffer<luisa::uint>> words;
   compiler::svm::ShaderType shader_type;
   std::uint32_t kernel_features{};
   std::uint32_t node_feature_mask{};
   const std::array<bool, compiler::svm::NODE_NUM> &node_types_used;
-  const TransformState &transform_state;
-  ShaderData &shader_data;
-  const PathState &path_state;
+  const render::shaders::TransformState &transform_state;
+  render::shaders::ShaderData &shader_data;
+  const render::shaders::PathState &path_state;
   std::size_t stack_size{SVM_STACK_SIZE};
   compiler::svm::NoiseUsage noise_usage{};
   // Optional per-shader reachability filter in [0, table.shader_count). Empty
@@ -124,7 +124,7 @@ public:
     const compiler::svm::SvmBlockIr &rhs,
     bool shadow_eval_only,
     const std::function<
-        std::optional<DirectImageSlotInfo>(std::int32_t)> &slot_query = {},
+        std::optional<render::shaders::DirectImageSlotInfo>(std::int32_t)> &slot_query = {},
     bool allow_structural = true) noexcept;
 
 [[nodiscard]] std::size_t svm_block_jit_weight(
@@ -153,4 +153,4 @@ void translate_svm_nodes_assume_valid(
     const SvmTranslationRequest &request,
     SvmBackendStrategy preferred = SvmBackendStrategy::auto_select) noexcept;
 
-} // namespace psycles::render::shaders
+} // namespace psycles::compiler::lowering

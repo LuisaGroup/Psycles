@@ -404,7 +404,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
 
     bool merged = false;
     for (auto &g : groups) {
-      if (svm::can_merge_svm_blocks_structurally(
+      if (compiler::lowering::can_merge_svm_blocks_structurally(
               host_words, *g.routine, routine, false, direct_slot_query,
               scene.tuning.svm_structural_dedup)) {
         g.shader_ids.push_back(i);
@@ -418,7 +418,7 @@ PathSurfaceBucketPlan make_path_surface_bucket_plan(
       }
     }
     if (!merged) {
-      const auto raw_weight = svm::svm_block_jit_weight(
+      const auto raw_weight = compiler::lowering::svm_block_jit_weight(
           routine, host_words, abi::SHADER_TYPE_SURFACE,
           svm::kernel_feature_node_mask_surface, false);
       domain_unique_jit_weight += raw_weight;

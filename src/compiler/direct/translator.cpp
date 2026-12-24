@@ -4,7 +4,7 @@
 
 #include <psycles/compiler/lowering/translator.h>
 
-#include "../lowering/op_dispatch.h"
+#include "../../render/shaders/nodes/dispatch.h"
 #include "translator_internal.h"
 
 #include <algorithm>
@@ -16,18 +16,18 @@
 #include <luisa/dsl/sugar.h>
 #include <luisa/dsl/syntax.h>
 
-namespace psycles::render::shaders {
+namespace psycles::compiler::lowering {
 
 using namespace luisa::compute;
 using namespace compiler::svm;
-using namespace translator_internal;
+using namespace direct;
 
 namespace {
 
 void emit_jit_instruction(
     const SvmTranslationRequest &req, const SvmInstructionIr &inst,
-    detail::Stack &stack, Float3 &closure_weight,
-    detail::SpectralClosureWeight *spectral_weight = nullptr,
+    render::shaders::detail::Stack &stack, Float3 &closure_weight,
+    render::shaders::detail::SpectralClosureWeight *spectral_weight = nullptr,
     const CursorParamBinding *param_binding = nullptr,
     std::size_t leaf_idx = 0u) noexcept {
   const auto host_words = std::span<const std::uint32_t>{req.table.words};
@@ -56,7 +56,7 @@ void emit_jit_instruction(
       (req.dynamic_material_parameters || inst.opcode == NODE_TEX_SKY)
           ? dynamic_param_word_mask(inst, host_words, req.shadow_eval_only)
           : 0ull;
-  detail::Cursor cursor{
+  render::shaders::detail::Cursor cursor{
       req.words,
       payload_span,
       inst.payload_offset,
@@ -69,7 +69,7 @@ void emit_jit_instruction(
   const InstructionScopedKernelGlobals kg{req.kernel_globals,
                                           inst.specialization,
                                           req.table.osl_scripts};
-  const detail::EvaluationTransition transition{nullptr};
+  const render::shaders::detail::EvaluationTransition transition{nullptr};
   switch (inst.opcode) {
     case NODE_END:
     case NODE_SHADER_JUMP:
@@ -84,7 +84,7 @@ void emit_jit_instruction(
           ? NoiseUsage{.shape_mask = req.noise_usage.shape_mask &
                                      inst.specialization.noise_usage.shape_mask}
           : req.noise_usage;
-  detail::dispatch_svm_node_op(detail::SvmNodeDispatchContext{
+  render::shaders::detail::dispatch_svm_node_op(render::shaders::detail::SvmNodeDispatchContext{
       .opcode = inst.opcode,
       .cursor = cursor,
       .stack = stack,
@@ -125,8 +125,8 @@ void emit_jit_instruction(
 
 void emit_jit_block(
     const SvmTranslationRequest &req, const SvmBlockIr &block,
-    detail::Stack &stack, Float3 &closure_weight,
-    detail::SpectralClosureWeight *spectral_weight = nullptr,
+    render::shaders::detail::Stack &stack, Float3 &closure_weight,
+    render::shaders::detail::SpectralClosureWeight *spectral_weight = nullptr,
     const CursorParamBinding *param_binding = nullptr,
     std::size_t *leaf_cursor = nullptr) noexcept {
   std::size_t local_leaf_cursor = 0u;
@@ -150,7 +150,7 @@ void emit_jit_block(
         }
         continue;
       }
-      const auto cond_val = detail::stack_load_float(stack, cond_off);
+      const auto cond_val = render::shaders::detail::stack_load_float(stack, cond_off);
       const Bool take_children =
           op.jump_if_one ? !(cond_val >= 1.0f) : !(cond_val <= 0.0f);
       $if(take_children) {
@@ -169,7 +169,7 @@ void emit_jit_block(
   [[nodiscard]] UInt resolve_group_local_index(
       const StructuralShaderGroup &group,
       Expr<luisa::uint> shader_index,
-      const KernelGlobals &kernel_globals) noexcept {
+      const render::shaders::KernelGlobals &kernel_globals) noexcept {
   const auto G = group.shader_ids.size();
   if (G <= 1u) {
     return 0u;
@@ -203,15 +203,15 @@ void emit_jit_group_body(
     const StructuralShaderGroup &group,
     Expr<luisa::uint> shader_index,
     std::optional<GroupParameterPlan> plan = std::nullopt) noexcept {
-  detail::DirectJitCaseCacheGuard attr_cache_guard;
+  render::shaders::detail::DirectJitCaseCacheGuard attr_cache_guard;
   const bool has_spectral =
       req.shader_data.spectral_active() &&
       block_has_spectral_source(*group.representative(), req.table.words);
   const std::uint32_t spectral_dim =
       has_spectral ? req.shader_data.spectrum->dimension() : 0u;
-  auto case_stack = detail::Stack::direct_jit(req.stack_size, spectral_dim);
+  auto case_stack = render::shaders::detail::Stack::direct_jit(req.stack_size, spectral_dim);
   Float3 closure_weight = make_float3(0.0f);
-  std::optional<detail::SpectralClosureWeight> spectral_weight;
+  std::optional<render::shaders::detail::SpectralClosureWeight> spectral_weight;
   if (has_spectral) {
     spectral_weight.emplace(spectral_dim);
   }
@@ -414,7 +414,7 @@ void DirectJitTranslator::translate(
     }
     if (chunks.size() > 1u) {
       const auto emit_dispatcher = [&]() noexcept {
-        const UInt shader_index = request.shader_data.shader & shader_mask;
+        const UInt shader_index = request.shader_data.shader & render::shaders::shader_mask;
         const auto emit_range =
             [&](auto &&self, std::size_t lo, std::size_t hi) noexcept -> void {
           if (hi - lo == 1u) {
@@ -469,7 +469,7 @@ void DirectJitTranslator::translate(
     if (groups.empty()) {
       return;
     }
-    const UInt shader_index = request.shader_data.shader & shader_mask;
+    const UInt shader_index = request.shader_data.shader & render::shaders::shader_mask;
     if (groups.size() == 1u && active_empty_count == 0u) {
       emit_jit_group_body(request, groups.front(), shader_index);
       return;
@@ -487,4 +487,4 @@ void DirectJitTranslator::translate(
   };
 }
 
-} // namespace psycles::render::shaders
+} // namespace psycles::compiler::lowering

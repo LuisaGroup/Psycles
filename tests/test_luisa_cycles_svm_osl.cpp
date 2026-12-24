@@ -208,7 +208,7 @@ public:
 };
 
 void test_dynamic_inputs_init_and_isconnected(
-    Device &device, Stream &stream, device_svm::SvmBackendStrategy strategy) {
+    Device &device, Stream &stream, psycles::compiler::lowering::SvmBackendStrategy strategy) {
   static constexpr std::string_view oso = R"oso(
 OpenShadingLanguage 1.00
 shader test_dyn_init
@@ -300,7 +300,7 @@ end
             make_float3(0.0f, 1.0f, 0.0f), &pool);
         const device_svm::PathState path{device_svm::path_ray_visibility_camera,
                                          0u};
-        const device_svm::SvmTranslationRequest req{
+        const psycles::compiler::lowering::SvmTranslationRequest req{
             .kernel_globals = kg,
             .table = compiled.table,
             .words = words,
@@ -313,7 +313,7 @@ end
             .path_state = path,
             .stack_size = std::max(1u, usage.peak_stack_usage),
             .noise_usage = usage.noise_usage};
-        device_svm::translate_svm_nodes_assume_valid(req, strategy);
+        psycles::compiler::lowering::translate_svm_nodes_assume_valid(req, strategy);
         out.write(0u, make_float4(sd.closure_emission_background,
                                   pool.count().cast<float>()));
       });
@@ -326,7 +326,7 @@ end
 }
 
 void test_closures_and_mix_weight(Device &device, Stream &stream,
-                                  device_svm::SvmBackendStrategy strategy,
+                                  psycles::compiler::lowering::SvmBackendStrategy strategy,
                                   bool mixed) {
   static constexpr std::string_view oso = R"oso(
 OpenShadingLanguage 1.00
@@ -416,7 +416,7 @@ end
             make_float3(0.0f, 1.0f, 0.0f), &pool);
         const device_svm::PathState path{device_svm::path_ray_visibility_camera,
                                          0u};
-        const device_svm::SvmTranslationRequest req{
+        const psycles::compiler::lowering::SvmTranslationRequest req{
             .kernel_globals = kg,
             .table = compiled.table,
             .words = words,
@@ -429,7 +429,7 @@ end
             .path_state = path,
             .stack_size = std::max(1u, usage.peak_stack_usage),
             .noise_usage = usage.noise_usage};
-        device_svm::translate_svm_nodes_assume_valid(req, strategy);
+        psycles::compiler::lowering::translate_svm_nodes_assume_valid(req, strategy);
 
         const auto c0 = pool.common(0u);
         const auto c1 = pool.common(1u);
@@ -483,7 +483,7 @@ end
 }
 
 void test_transform_backfacing_raytype(
-    Device &device, Stream &stream, device_svm::SvmBackendStrategy strategy) {
+    Device &device, Stream &stream, psycles::compiler::lowering::SvmBackendStrategy strategy) {
   static constexpr std::string_view oso = R"oso(
 OpenShadingLanguage 1.00
 shader test_space_flags
@@ -569,7 +569,7 @@ end
             0.0f, 0.0f, make_float3(1.0f, 0.0f, 0.0f),
             make_float3(0.0f, 1.0f, 0.0f), &pool);
         const device_svm::PathState path{vis, 0u};
-        const device_svm::SvmTranslationRequest req{
+        const psycles::compiler::lowering::SvmTranslationRequest req{
             .kernel_globals = kg,
             .table = compiled.table,
             .words = words,
@@ -582,7 +582,7 @@ end
             .path_state = path,
             .stack_size = std::max(1u, usage.peak_stack_usage),
             .noise_usage = usage.noise_usage};
-        device_svm::translate_svm_nodes_assume_valid(req, strategy);
+        psycles::compiler::lowering::translate_svm_nodes_assume_valid(req, strategy);
         out.write(lane, make_float4(sd.closure_emission_background, 1.0f));
       });
 
@@ -596,7 +596,7 @@ end
 }
 
 void test_getattribute_uv_and_custom(Device &device, Stream &stream,
-                                     device_svm::SvmBackendStrategy strategy) {
+                                     psycles::compiler::lowering::SvmBackendStrategy strategy) {
   static constexpr std::string_view oso = R"oso(
 OpenShadingLanguage 1.00
 shader test_attrs
@@ -731,7 +731,7 @@ end
             make_float3(0.0f, 1.0f, 0.0f), &pool);
         const device_svm::PathState path{device_svm::path_ray_visibility_camera,
                                          0u};
-        const device_svm::SvmTranslationRequest req{
+        const psycles::compiler::lowering::SvmTranslationRequest req{
             .kernel_globals = kg,
             .table = compiled.table,
             .words = words,
@@ -744,7 +744,7 @@ end
             .path_state = path,
             .stack_size = std::max(1u, usage.peak_stack_usage),
             .noise_usage = usage.noise_usage};
-        device_svm::translate_svm_nodes_assume_valid(req, strategy);
+        psycles::compiler::lowering::translate_svm_nodes_assume_valid(req, strategy);
         out.write(0u, make_float4(sd.closure_emission_background, 0.0f));
       });
 
@@ -760,7 +760,7 @@ end
 }
 
 void test_derivatives(Device &device, Stream &stream,
-                      device_svm::SvmBackendStrategy strategy) {
+                      psycles::compiler::lowering::SvmBackendStrategy strategy) {
   static constexpr std::string_view oso = R"oso(
 OpenShadingLanguage 1.00
 shader test_derivs
@@ -826,7 +826,7 @@ end
             make_float3(0.0f, 3.0f, -1.0f), &pool);
         const device_svm::PathState path{device_svm::path_ray_visibility_camera,
                                          0u};
-        const device_svm::SvmTranslationRequest req{
+        const psycles::compiler::lowering::SvmTranslationRequest req{
             .kernel_globals = kg,
             .table = compiled.table,
             .words = words,
@@ -839,7 +839,7 @@ end
             .path_state = path,
             .stack_size = std::max(1u, usage.peak_stack_usage),
             .noise_usage = usage.noise_usage};
-        device_svm::translate_svm_nodes_assume_valid(req, strategy);
+        psycles::compiler::lowering::translate_svm_nodes_assume_valid(req, strategy);
         out.write(0u, make_float4(sd.closure_emission_background, 0.0f));
       });
 
@@ -851,7 +851,7 @@ end
 }
 
 void test_cycles_i_sign_and_perlin_noise(
-    Device &device, Stream &stream, device_svm::SvmBackendStrategy strategy) {
+    Device &device, Stream &stream, psycles::compiler::lowering::SvmBackendStrategy strategy) {
   static constexpr std::string_view valid_oso = R"oso(
 OpenShadingLanguage 1.00
 shader test_noise_and_i
@@ -933,7 +933,7 @@ end
             make_float3(0.0f, 1.0f, 0.0f), &pool);
         const device_svm::PathState path{device_svm::path_ray_visibility_camera,
                                          0u};
-        const device_svm::SvmTranslationRequest req{
+        const psycles::compiler::lowering::SvmTranslationRequest req{
             .kernel_globals = kg,
             .table = compiled.table,
             .words = words,
@@ -946,7 +946,7 @@ end
             .path_state = path,
             .stack_size = std::max(1u, usage.peak_stack_usage),
             .noise_usage = usage.noise_usage};
-        device_svm::translate_svm_nodes_assume_valid(req, strategy);
+        psycles::compiler::lowering::translate_svm_nodes_assume_valid(req, strategy);
         out.write(0u, make_float4(sd.closure_emission_background, 0.0f));
       });
 
@@ -970,9 +970,9 @@ int main(int argc, char **argv) {
     auto stream = device.create_stream();
 
     for (const auto strategy :
-         {device_svm::SvmBackendStrategy::direct_jit,
-          device_svm::SvmBackendStrategy::bytecode_vm}) {
-      const char *sname = strategy == device_svm::SvmBackendStrategy::direct_jit
+         {psycles::compiler::lowering::SvmBackendStrategy::direct_jit,
+          psycles::compiler::lowering::SvmBackendStrategy::bytecode_vm}) {
+      const char *sname = strategy == psycles::compiler::lowering::SvmBackendStrategy::direct_jit
                               ? "direct_jit"
                               : "bytecode_vm";
       test_dynamic_inputs_init_and_isconnected(device, stream, strategy);

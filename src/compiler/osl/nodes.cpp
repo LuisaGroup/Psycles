@@ -15,7 +15,8 @@
 #include <variant>
 #include <vector>
 
-namespace psycles::compiler::svm {
+namespace psycles::compiler::osl {
+using namespace compiler::svm;
 namespace {
 
 [[nodiscard]] std::optional<std::string_view>
@@ -83,37 +84,37 @@ parse_escaped_param_lines(std::string_view encoded) {
   return entries;
 }
 
-[[nodiscard]] OslParamKind kind_from_graph_socket(
+[[nodiscard]] ParamKind kind_from_graph_socket(
     GraphSocketType type) noexcept {
   switch (type) {
     case GraphSocketType::floating:
-      return OslParamKind::floating;
+      return ParamKind::floating;
     case GraphSocketType::integer:
-      return OslParamKind::integer;
+      return ParamKind::integer;
     case GraphSocketType::color:
-      return OslParamKind::color;
+      return ParamKind::color;
     case GraphSocketType::vector:
-      return OslParamKind::vector;
+      return ParamKind::vector;
     case GraphSocketType::point:
-      return OslParamKind::point;
+      return ParamKind::point;
     case GraphSocketType::normal:
-      return OslParamKind::normal;
+      return ParamKind::normal;
     case GraphSocketType::closure:
-      return OslParamKind::closure;
+      return ParamKind::closure;
   }
-  return OslParamKind::floating;
+  return ParamKind::floating;
 }
 
-[[nodiscard]] std::optional<OslParamKind> kind_from_oso_type(
+[[nodiscard]] std::optional<ParamKind> kind_from_oso_type(
     std::string_view type_name) noexcept {
-  if (type_name == "float") { return OslParamKind::floating; }
-  if (type_name == "int") { return OslParamKind::integer; }
-  if (type_name == "color") { return OslParamKind::color; }
-  if (type_name == "vector") { return OslParamKind::vector; }
-  if (type_name == "point") { return OslParamKind::point; }
-  if (type_name == "normal") { return OslParamKind::normal; }
-  if (type_name == "closure color") { return OslParamKind::closure; }
-  if (type_name == "string") { return OslParamKind::string; }
+  if (type_name == "float") { return ParamKind::floating; }
+  if (type_name == "int") { return ParamKind::integer; }
+  if (type_name == "color") { return ParamKind::color; }
+  if (type_name == "vector") { return ParamKind::vector; }
+  if (type_name == "point") { return ParamKind::point; }
+  if (type_name == "normal") { return ParamKind::normal; }
+  if (type_name == "closure color") { return ParamKind::closure; }
+  if (type_name == "string") { return ParamKind::string; }
   return std::nullopt;
 }
 
@@ -144,7 +145,7 @@ parse_escaped_param_lines(std::string_view encoded) {
 }
 
 struct OsoParamDecl {
-  OslParamKind kind{OslParamKind::floating};
+  ParamKind kind{ParamKind::floating};
   bool is_output{};
   bool has_init{};
 };
@@ -488,7 +489,7 @@ public:
     const auto scan = scan_oso_bytecode(*oso);
     const auto has_closure_output = boolean_property(this, "HasClosureOutput");
 
-    OslScriptBinding binding;
+    ScriptBinding binding;
     binding.script_name =
         std::string{string_property(this, "ScriptName").value_or("osl_script")};
     binding.oso_bytecode = std::string{*oso};
@@ -501,7 +502,7 @@ public:
       if (in.name == "SurfaceMixWeight" || in.name == "VolumeMixWeight") {
         continue;
       }
-      OslParamBinding param;
+      ParamBinding param;
       param.name = in.name;
       param.is_output = false;
       const auto sym_it = scan.params.find(in.name);
@@ -544,9 +545,9 @@ public:
 
     if (const auto str_params = string_property(this, "StringParams")) {
       for (auto &[key, val] : parse_escaped_param_lines(*str_params)) {
-        OslParamBinding param;
+        ParamBinding param;
         param.name = std::move(key);
-        param.kind = OslParamKind::string;
+        param.kind = ParamKind::string;
         param.default_string = std::move(val);
         binding.params.push_back(std::move(param));
       }
@@ -556,7 +557,7 @@ public:
       if (out.links.empty() || out.type == GraphSocketType::closure) {
         continue;
       }
-      OslParamBinding param;
+      ParamBinding param;
       param.name = out.name;
       param.is_output = true;
       param.is_linked = true;
@@ -571,7 +572,7 @@ public:
 
     for (const auto &attr_name : scan.attribute_names) {
       const auto attr_id = compiler.attribute_standard(attr_name);
-      binding.attributes.push_back(OslAttrBinding{
+      binding.attributes.push_back(AttrBinding{
           .name = attr_name,
           .attr_id = attr_id,
           .attr_i32 = static_cast<std::int32_t>(attr_id),
@@ -579,7 +580,7 @@ public:
     }
     if (scan.needs_uv) {
       const auto uv_id = compiler.attribute(ATTR_STD_UV);
-      binding.attributes.push_back(OslAttrBinding{
+      binding.attributes.push_back(AttrBinding{
           .name = "geom:uv",
           .attr_id = uv_id,
           .attr_i32 = static_cast<std::int32_t>(uv_id),
@@ -587,7 +588,7 @@ public:
     }
     if (scan.needs_generated) {
       const auto gen_id = compiler.attribute(ATTR_STD_GENERATED);
-      binding.attributes.push_back(OslAttrBinding{
+      binding.attributes.push_back(AttrBinding{
           .name = "geom:generated",
           .attr_id = gen_id,
           .attr_i32 = static_cast<std::int32_t>(gen_id),
@@ -610,11 +611,11 @@ public:
 
 } // namespace
 
-std::unique_ptr<GraphNode> make_osl_graph_node(std::string_view type) {
+std::unique_ptr<GraphNode> make_graph_node(std::string_view type) {
   if (type == node_type::osl_script) {
     return std::make_unique<OslScriptGraphNode>();
   }
   return nullptr;
 }
 
-} // namespace psycles::compiler::svm
+} // namespace psycles::compiler::osl

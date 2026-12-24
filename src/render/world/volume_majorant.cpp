@@ -512,10 +512,10 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
             sd.object_flag =
                 (sd.object_flag & ~static_cast<unsigned>(abi::SD_OBJECT_FLAGS)) |
                 select(0u, object_flags, has_object);
-            svm::translate_svm_nodes_assume_valid(
+            compiler::lowering::translate_svm_nodes_assume_valid(
                 with_cycles_svm_tuning(
                     *scene,
-                    svm::SvmTranslationRequest{
+                    compiler::lowering::SvmTranslationRequest{
                         .kernel_globals = cached_kg,
                         .table = scene->shader_runtime->compilation.table,
                         .words = *scene->shader_runtime->word_buffer,

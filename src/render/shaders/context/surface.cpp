@@ -672,10 +672,10 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
             _scene->tuning.simd_svm_chunk_weight);
         svm_detail::surface_shader_initialize_closures(
             *_closures, path_state.visibility, path_state.flag);
-        svm::translate_svm_nodes_assume_valid(
+        compiler::lowering::translate_svm_nodes_assume_valid(
             with_cycles_svm_tuning(
                 *_scene,
-                svm::SvmTranslationRequest{
+                compiler::lowering::SvmTranslationRequest{
                     .kernel_globals = _kernel_globals,
                     .table = _scene->shader_runtime->compilation.table,
                     .words = words,

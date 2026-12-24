@@ -7,9 +7,9 @@
 #include <string>
 #include <vector>
 
-namespace psycles::compiler::svm {
+namespace psycles::compiler::osl {
 
-enum class OslParamKind : std::uint8_t {
+enum class ParamKind : std::uint8_t {
   floating = 0u,
   integer = 1u,
   color = 2u,
@@ -20,9 +20,9 @@ enum class OslParamKind : std::uint8_t {
   string = 7u,
 };
 
-struct OslParamBinding {
+struct ParamBinding {
   std::string name;
-  OslParamKind kind{OslParamKind::floating};
+  ParamKind kind{ParamKind::floating};
   bool is_output{};
   bool is_linked{};
   bool has_derivatives{};
@@ -32,26 +32,26 @@ struct OslParamBinding {
   std::int32_t default_int{};
   std::string default_string;
 
-  bool operator==(const OslParamBinding &) const noexcept = default;
+  bool operator==(const ParamBinding &) const noexcept = default;
 };
 
-struct OslAttrBinding {
+struct AttrBinding {
   std::string name;
   std::uint64_t attr_id{};
   std::int32_t attr_i32{};
 
-  bool operator==(const OslAttrBinding &) const noexcept = default;
+  bool operator==(const AttrBinding &) const noexcept = default;
 };
 
-struct OslScriptBinding {
+struct ScriptBinding {
   std::string script_name;
   std::string oso_bytecode;
   bool has_closure_output{};
   bool outputs_have_derivatives{};
-  std::vector<OslParamBinding> params;
-  std::vector<OslAttrBinding> attributes;
+  std::vector<ParamBinding> params;
+  std::vector<AttrBinding> attributes;
 
-  bool operator==(const OslScriptBinding &) const noexcept = default;
+  bool operator==(const ScriptBinding &) const noexcept = default;
 };
 
-} // namespace psycles::compiler::svm
+} // namespace psycles::compiler::osl

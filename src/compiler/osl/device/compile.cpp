@@ -1,7 +1,7 @@
 #include "compile.h"
 #include <psycles/core/lookup3.h>
 
-#include <psycles/render/shaders/context/shader.h>
+#include <psycles/scene/abi.h>
 
 #include <algorithm>
 #include <bit>
@@ -26,23 +26,22 @@
 #include <luisa/osl/type.h>
 #include <luisa/xir/translators/xir2ast.h>
 
-namespace psycles::render::shaders::detail {
+namespace psycles::compiler::osl {
 namespace {
 
 using namespace luisa::compute;
-using namespace compiler::svm;
-namespace osl = luisa::compute::osl;
+namespace lc_osl = luisa::compute::osl;
 namespace xir = luisa::compute::xir;
 
-[[nodiscard]] bool type_contains_closure(const osl::Type *t) noexcept {
+[[nodiscard]] bool type_contains_closure(const lc_osl::Type *t) noexcept {
   if (t == nullptr) {
     return false;
   }
-  if (t->tag() == osl::Type::Tag::CLOSURE) {
+  if (t->tag() == lc_osl::Type::Tag::CLOSURE) {
     return true;
   }
-  if (t->tag() == osl::Type::Tag::STRUCT) {
-    const auto *st = static_cast<const osl::StructType *>(t);
+  if (t->tag() == lc_osl::Type::Tag::STRUCT) {
+    const auto *st = static_cast<const lc_osl::StructType *>(t);
     for (const auto &f : st->fields()) {
       if (type_contains_closure(f.type)) {
         return true;
@@ -53,18 +52,18 @@ namespace xir = luisa::compute::xir;
 }
 
 struct OslClosureBounds {
-  std::uint32_t emitted_bound{max_osl_closures};
-  std::uint32_t translator_bound{max_osl_closures};
+  std::uint32_t emitted_bound{max_closures};
+  std::uint32_t translator_bound{max_closures};
 };
 
 [[nodiscard]] OslClosureBounds
-analyze_osl_shader_closure_bounds(const osl::Shader &shader) noexcept {
+analyze_osl_shader_closure_bounds(const lc_osl::Shader &shader) noexcept {
   for (const auto &sym : shader.symbols()) {
     if (sym->is_array() && type_contains_closure(sym->type())) {
       return {};
     }
     if (sym->type() != nullptr &&
-        sym->type()->tag() == osl::Type::Tag::STRUCT &&
+        sym->type()->tag() == lc_osl::Type::Tag::STRUCT &&
         type_contains_closure(sym->type())) {
       return {};
     }
@@ -83,12 +82,12 @@ analyze_osl_shader_closure_bounds(const osl::Shader &shader) noexcept {
     }
   }
 
-  auto is_closure_sym = [](const osl::Symbol *s) noexcept {
+  auto is_closure_sym = [](const lc_osl::Symbol *s) noexcept {
     return s != nullptr && s->type() != nullptr &&
-           s->type()->tag() == osl::Type::Tag::CLOSURE;
+           s->type()->tag() == lc_osl::Type::Tag::CLOSURE;
   };
   std::unordered_map<std::string_view, std::uint32_t> sym_max;
-  auto get_sym_bound = [&](const osl::Symbol *s) noexcept -> std::uint32_t {
+  auto get_sym_bound = [&](const lc_osl::Symbol *s) noexcept -> std::uint32_t {
     if (!is_closure_sym(s)) {
       return 0u;
     }
@@ -97,12 +96,12 @@ analyze_osl_shader_closure_bounds(const osl::Shader &shader) noexcept {
   };
   std::uint32_t ci_max = 0u;
   std::uint32_t max_expr_bound = 0u;
-  auto update_dst = [&](const osl::Symbol *dst, std::uint32_t bound) noexcept {
-    const auto clamped = std::min<std::uint32_t>(max_osl_closures, bound);
+  auto update_dst = [&](const lc_osl::Symbol *dst, std::uint32_t bound) noexcept {
+    const auto clamped = std::min<std::uint32_t>(max_closures, bound);
     max_expr_bound = std::max(max_expr_bound, clamped);
-    if (dst->tag() == osl::Symbol::Tag::SYM_GLOBAL &&
+    if (dst->tag() == lc_osl::Symbol::Tag::SYM_GLOBAL &&
         dst->identifier() == "Ci") {
-      ci_max = std::min<std::uint32_t>(max_osl_closures, ci_max + clamped);
+      ci_max = std::min<std::uint32_t>(max_closures, ci_max + clamped);
     } else {
       auto &slot = sym_max[dst->identifier()];
       slot = std::max(slot, clamped);
@@ -130,28 +129,28 @@ analyze_osl_shader_closure_bounds(const osl::Shader &shader) noexcept {
     } else if (op == "add" && args.size() >= 3u) {
       update_dst(dst, get_sym_bound(args[1u]) + get_sym_bound(args[2u]));
     } else {
-      update_dst(dst, max_osl_closures);
+      update_dst(dst, max_closures);
     }
   }
 
   std::uint32_t total = ci_max;
   for (const auto &sym : shader.symbols()) {
-    if (sym->tag() == osl::Symbol::Tag::SYM_OUTPUT_PARAM && sym->is_root() &&
-        sym->type() != nullptr && sym->type()->tag() == osl::Type::Tag::CLOSURE) {
+    if (sym->tag() == lc_osl::Symbol::Tag::SYM_OUTPUT_PARAM && sym->is_root() &&
+        sym->type() != nullptr && sym->type()->tag() == lc_osl::Type::Tag::CLOSURE) {
       const auto it = sym_max.find(sym->identifier());
       if (it != sym_max.end()) {
-        total = std::min<std::uint32_t>(max_osl_closures, total + it->second);
+        total = std::min<std::uint32_t>(max_closures, total + it->second);
       }
     }
   }
   return {
-      .emitted_bound = std::min<std::uint32_t>(max_osl_closures, total),
+      .emitted_bound = std::min<std::uint32_t>(max_closures, total),
       .translator_bound = std::clamp<std::uint32_t>(
-          std::max(total, max_expr_bound), 1u, max_osl_closures)};
+          std::max(total, max_expr_bound), 1u, max_closures)};
 }
 
 [[nodiscard]] std::string
-script_cache_key(const OslScriptBinding &script) noexcept {
+script_cache_key(const ScriptBinding &script) noexcept {
   std::ostringstream os;
   os << script.script_name.size() << ':' << script.script_name << '|'
      << script.oso_bytecode.size() << ':' << script.oso_bytecode << '|'
@@ -176,84 +175,84 @@ script_cache_key(const OslScriptBinding &script) noexcept {
   return os.str();
 }
 
-[[nodiscard]] bool is_param_differentiable(OslParamKind kind) noexcept {
+[[nodiscard]] bool is_param_differentiable(ParamKind kind) noexcept {
   switch (kind) {
-    case OslParamKind::floating:
-    case OslParamKind::color:
-    case OslParamKind::vector:
-    case OslParamKind::point:
-    case OslParamKind::normal:
+    case ParamKind::floating:
+    case ParamKind::color:
+    case ParamKind::vector:
+    case ParamKind::point:
+    case ParamKind::normal:
       return true;
-    case OslParamKind::integer:
-    case OslParamKind::closure:
-    case OslParamKind::string:
+    case ParamKind::integer:
+    case ParamKind::closure:
+    case ParamKind::string:
       return false;
   }
   return false;
 }
 
-[[nodiscard]] const Type *param_xir_type(OslParamKind kind) noexcept {
+[[nodiscard]] const Type *param_xir_type(ParamKind kind) noexcept {
   switch (kind) {
-    case OslParamKind::floating:
+    case ParamKind::floating:
       return Type::of<float>();
-    case OslParamKind::integer:
+    case ParamKind::integer:
       return Type::of<std::int32_t>();
-    case OslParamKind::color:
-    case OslParamKind::vector:
-    case OslParamKind::point:
-    case OslParamKind::normal:
+    case ParamKind::color:
+    case ParamKind::vector:
+    case ParamKind::point:
+    case ParamKind::normal:
       return Type::of<luisa::float3>();
-    case OslParamKind::closure:
-      return Type::of<OslClosureList>();
-    case OslParamKind::string:
+    case ParamKind::closure:
+      return Type::of<ClosureList>();
+    case ParamKind::string:
       return Type::of<std::uint32_t>();
   }
   return Type::of<float>();
 }
 
-[[nodiscard]] const Type *osl_simple_xir_type(const osl::Type *t) noexcept {
-  if (t == nullptr || t->tag() != osl::Type::Tag::SIMPLE) {
+[[nodiscard]] const Type *osl_simple_xir_type(const lc_osl::Type *t) noexcept {
+  if (t == nullptr || t->tag() != lc_osl::Type::Tag::SIMPLE) {
     return nullptr;
   }
-  switch (static_cast<const osl::SimpleType *>(t)->primitive()) {
-    case osl::SimpleType::Primitive::INT:
+  switch (static_cast<const lc_osl::SimpleType *>(t)->primitive()) {
+    case lc_osl::SimpleType::Primitive::INT:
       return Type::of<std::int32_t>();
-    case osl::SimpleType::Primitive::FLOAT:
+    case lc_osl::SimpleType::Primitive::FLOAT:
       return Type::of<float>();
-    case osl::SimpleType::Primitive::POINT:
-    case osl::SimpleType::Primitive::VECTOR:
-    case osl::SimpleType::Primitive::NORMAL:
-    case osl::SimpleType::Primitive::COLOR:
+    case lc_osl::SimpleType::Primitive::POINT:
+    case lc_osl::SimpleType::Primitive::VECTOR:
+    case lc_osl::SimpleType::Primitive::NORMAL:
+    case lc_osl::SimpleType::Primitive::COLOR:
       return Type::of<luisa::float3>();
-    case osl::SimpleType::Primitive::MATRIX:
+    case lc_osl::SimpleType::Primitive::MATRIX:
       return Type::of<luisa::float4x4>();
-    case osl::SimpleType::Primitive::STRING:
+    case lc_osl::SimpleType::Primitive::STRING:
       return Type::of<std::uint32_t>();
   }
   return nullptr;
 }
 
-[[nodiscard]] bool is_triple_osl_type(const osl::Type *t) noexcept {
-  if (t == nullptr || t->tag() != osl::Type::Tag::SIMPLE) {
+[[nodiscard]] bool is_triple_osl_type(const lc_osl::Type *t) noexcept {
+  if (t == nullptr || t->tag() != lc_osl::Type::Tag::SIMPLE) {
     return false;
   }
-  const auto p = static_cast<const osl::SimpleType *>(t)->primitive();
-  return p == osl::SimpleType::Primitive::COLOR ||
-         p == osl::SimpleType::Primitive::VECTOR ||
-         p == osl::SimpleType::Primitive::POINT ||
-         p == osl::SimpleType::Primitive::NORMAL;
+  const auto p = static_cast<const lc_osl::SimpleType *>(t)->primitive();
+  return p == lc_osl::SimpleType::Primitive::COLOR ||
+         p == lc_osl::SimpleType::Primitive::VECTOR ||
+         p == lc_osl::SimpleType::Primitive::POINT ||
+         p == lc_osl::SimpleType::Primitive::NORMAL;
 }
 
 struct CompiledParamArgs {
-  const OslParamBinding *binding{nullptr};
+  const ParamBinding *binding{nullptr};
   xir::Argument *val_arg{nullptr};
   xir::Argument *dx_arg{nullptr};
   xir::Argument *dy_arg{nullptr};
 };
 
-class CyclesOslTranslator final : public osl::OSLTranslator {
+class CyclesOslTranslator final : public lc_osl::OSLTranslator {
 private:
-  const OslScriptBinding &_script;
+  const ScriptBinding &_script;
   xir::CallableFunction *_fn{nullptr};
   xir::ValueArgument *_arg_globals{nullptr};
   xir::ValueArgument *_arg_transforms{nullptr};
@@ -269,7 +268,7 @@ private:
   xir::Value *_local_dPdx_ptr{nullptr};
   xir::Value *_local_dPdy_ptr{nullptr};
   xir::Value *_local_closures_ptr{nullptr};
-  std::uint32_t _max_closures_bound{max_osl_closures};
+  std::uint32_t _max_closures_bound{max_closures};
   std::uint64_t _emitted_closure_mask{0ull};
   bool _uses_transforms{false};
   bool _uses_object_info{false};
@@ -315,7 +314,7 @@ private:
   }
 
   [[nodiscard]] xir::Value *
-  convert_float_to_dst(xir::Value *fv, const osl::Type *dst_type) noexcept {
+  convert_float_to_dst(xir::Value *fv, const lc_osl::Type *dst_type) noexcept {
     const auto *dst_xt = osl_simple_xir_type(dst_type);
     if (dst_xt == Type::of<float>()) {
       return fv;
@@ -331,7 +330,7 @@ private:
   }
 
   [[nodiscard]] xir::Value *
-  convert_int_to_dst(xir::Value *iv, const osl::Type *dst_type) noexcept {
+  convert_int_to_dst(xir::Value *iv, const lc_osl::Type *dst_type) noexcept {
     const auto *dst_xt = osl_simple_xir_type(dst_type);
     if (dst_xt == Type::of<std::int32_t>()) {
       return iv;
@@ -347,14 +346,14 @@ private:
     return zero_of(dst_xt ? dst_xt : Type::of<std::int32_t>());
   }
 
-  [[nodiscard]] osl::DualValue
+  [[nodiscard]] lc_osl::DualValue
   convert_float3_dual_to_dst(xir::Value *v3, xir::Value *dx3, xir::Value *dy3,
-                             const osl::Type *dst_type,
+                             const lc_osl::Type *dst_type,
                              bool want_deriv) noexcept {
     const auto *dst_xt = osl_simple_xir_type(dst_type);
     auto &b = xir_builder();
     if (dst_xt == Type::of<luisa::float3>()) {
-      osl::DualValue out{.val = v3};
+      lc_osl::DualValue out{.val = v3};
       if (want_deriv) {
         out.dx = dx3;
         out.dy = dy3;
@@ -364,7 +363,7 @@ private:
     if (dst_xt == Type::of<float>()) {
       auto *c0 = b.call(Type::of<float>(), xir::ArithmeticOp::EXTRACT,
                         {v3, const_uint(0u)});
-      osl::DualValue out{.val = c0};
+      lc_osl::DualValue out{.val = c0};
       if (want_deriv) {
         if (dx3) {
           out.dx = b.call(Type::of<float>(), xir::ArithmeticOp::EXTRACT,
@@ -390,11 +389,11 @@ private:
     auto &b = xir_builder();
     const auto *u_t = Type::of<std::uint32_t>();
     const auto *b_t = Type::of<bool>();
-    const auto *entry_t = Type::of<OslClosureEntry>();
-    const auto *list_t = Type::of<OslClosureList>();
-    const auto *arr_t = Type::array(entry_t, max_osl_closures);
+    const auto *entry_t = Type::of<ClosureEntry>();
+    const auto *list_t = Type::of<ClosureList>();
+    const auto *arr_t = Type::array(entry_t, max_closures);
     const std::uint32_t bound =
-        std::clamp<std::uint32_t>(_max_closures_bound, 1u, max_osl_closures);
+        std::clamp<std::uint32_t>(_max_closures_bound, 1u, max_closures);
 
     auto *lcount = b.call(u_t, xir::ArithmeticOp::EXTRACT, {lhs, const_uint(0u)});
     auto *rcount = b.call(u_t, xir::ArithmeticOp::EXTRACT, {rhs, const_uint(0u)});
@@ -409,7 +408,7 @@ private:
       auto *sum_idx =
           b.call(u_t, xir::ArithmeticOp::BINARY_ADD, {lcount, kv});
       auto *cap_ok = b.call(b_t, xir::ArithmeticOp::BINARY_LESS,
-                            {sum_idx, const_uint(max_osl_closures)});
+                            {sum_idx, const_uint(max_closures)});
       auto *cond =
           b.call(b_t, xir::ArithmeticOp::BINARY_BIT_AND, {r_lt, cap_ok});
       auto *then_bb = _fn->create_basic_block();
@@ -419,7 +418,7 @@ private:
       auto *rhs_k = b.call(entry_t, xir::ArithmeticOp::EXTRACT,
                            {rhs, const_uint(1u), kv});
       auto *safe_idx = b.call(u_t, xir::ArithmeticOp::MIN,
-                              {sum_idx, const_uint(max_osl_closures - 1u)});
+                              {sum_idx, const_uint(max_closures - 1u)});
       auto *dst_p = b.gep(entry_t, arr_ptr, {safe_idx});
       b.store(dst_p, rhs_k);
       b.br(merge_bb);
@@ -429,19 +428,19 @@ private:
     auto *new_arr = b.load(arr_t, arr_ptr);
     auto *total = b.call(u_t, xir::ArithmeticOp::BINARY_ADD, {lcount, rcount});
     auto *new_cnt = b.call(u_t, xir::ArithmeticOp::MIN,
-                           {total, const_uint(max_osl_closures)});
+                           {total, const_uint(max_closures)});
     return b.call(list_t, xir::ArithmeticOp::AGGREGATE, {new_cnt, new_arr});
   }
 
   [[nodiscard]] xir::Value *make_single_closure_list(
-      OslClosureTag tag, xir::Value *N, xir::Value *T, xir::Value *color_arg,
+      ClosureTag tag, xir::Value *N, xir::Value *T, xir::Value *color_arg,
       xir::Value *color_arg2, xir::Value *p0, xir::Value *p1, xir::Value *p2,
       xir::Value *p3, xir::Value *p4) noexcept {
     _emitted_closure_mask |= closure_tag_bit(tag);
     auto &b = xir_builder();
-    const auto *entry_t = Type::of<OslClosureEntry>();
-    const auto *list_t = Type::of<OslClosureList>();
-    const auto *arr_t = Type::array(entry_t, max_osl_closures);
+    const auto *entry_t = Type::of<ClosureEntry>();
+    const auto *list_t = Type::of<ClosureList>();
+    const auto *arr_t = Type::array(entry_t, max_closures);
     auto *entry = b.call(
         entry_t, xir::ArithmeticOp::AGGREGATE,
         {const_uint(static_cast<std::uint32_t>(tag)),
@@ -461,7 +460,7 @@ private:
   }
 
   void bind_closure_outputs(xir::Value *&closures_val,
-                            const osl::OutputBinding &binding) noexcept {
+                            const lc_osl::OutputBinding &binding) noexcept {
     if (!binding.fields.empty()) {
       for (const auto &f : binding.fields) {
         bind_closure_outputs(closures_val, f);
@@ -477,7 +476,7 @@ private:
     const auto *bt =
         binding.type ? binding.type
                      : (binding.symbol ? binding.symbol->type() : nullptr);
-    if (bt != nullptr && bt->tag() == osl::Type::Tag::CLOSURE &&
+    if (bt != nullptr && bt->tag() == lc_osl::Type::Tag::CLOSURE &&
         binding.closure.valid()) {
       closures_val = closures_val != nullptr
                          ? merge_closure_lists(closures_val, binding.closure.value)
@@ -487,21 +486,21 @@ private:
 
 public:
   CyclesOslTranslator(
-      const OslScriptBinding &script, xir::CallableFunction *fn,
-      std::uint32_t max_closures_bound = max_osl_closures) noexcept
+      const ScriptBinding &script, xir::CallableFunction *fn,
+      std::uint32_t max_closures_bound = max_closures) noexcept
       : _script{script},
         _fn{fn},
         _max_closures_bound{std::clamp<std::uint32_t>(
-            max_closures_bound, 1u, max_osl_closures)} {
-    _arg_globals = fn->create_value_argument(Type::of<OslEvalGlobals>());
-    _arg_transforms = fn->create_value_argument(Type::of<OslTransformGlobals>());
+            max_closures_bound, 1u, max_closures)} {
+    _arg_globals = fn->create_value_argument(Type::of<EvalGlobals>());
+    _arg_transforms = fn->create_value_argument(Type::of<TransformGlobals>());
     _arg_attrs.reserve(script.attributes.size());
     for (std::size_t i = 0u; i < script.attributes.size(); ++i) {
-      _arg_attrs.push_back(fn->create_value_argument(Type::of<OslAttrInput>()));
+      _arg_attrs.push_back(fn->create_value_argument(Type::of<AttrInput>()));
     }
     for (const auto &p : script.params) {
-      if (p.is_output || !p.is_linked || p.kind == OslParamKind::string ||
-          p.kind == OslParamKind::closure) {
+      if (p.is_output || !p.is_linked || p.kind == ParamKind::string ||
+          p.kind == ParamKind::closure) {
         continue;
       }
       const auto *xt = param_xir_type(p.kind);
@@ -513,10 +512,10 @@ public:
       }
       _dyn_inputs.push_back(cpa);
     }
-    _arg_mutable = fn->create_reference_argument(Type::of<OslMutableState>());
+    _arg_mutable = fn->create_reference_argument(Type::of<MutableState>());
     for (const auto &p : script.params) {
-      if (!p.is_output || p.kind == OslParamKind::closure ||
-          p.kind == OslParamKind::string) {
+      if (!p.is_output || p.kind == ParamKind::closure ||
+          p.kind == ParamKind::string) {
         continue;
       }
       const auto *xt = param_xir_type(p.kind);
@@ -530,7 +529,7 @@ public:
     }
     if (script.has_closure_output) {
       _arg_closures =
-          fn->create_reference_argument(Type::of<OslClosureList>());
+          fn->create_reference_argument(Type::of<ClosureList>());
     }
   }
 
@@ -549,10 +548,10 @@ public:
 
 protected:
   [[nodiscard]] const Type *closure_xir_type() const noexcept override {
-    return Type::of<OslClosureList>();
+    return Type::of<ClosureList>();
   }
 
-  void on_begin_group(const osl::ShaderGroup &) noexcept override {
+  void on_begin_group(const lc_osl::ShaderGroup &) noexcept override {
     auto &b = xir_builder();
     const auto *f3_t = Type::of<luisa::float3>();
     const auto *u_t = Type::of<std::uint32_t>();
@@ -569,12 +568,12 @@ protected:
   }
 
   void on_end_group(
-      const osl::ShaderGroup &,
-      luisa::span<const osl::OutputBinding> outputs) noexcept override {
+      const lc_osl::ShaderGroup &,
+      luisa::span<const lc_osl::OutputBinding> outputs) noexcept override {
     auto &b = xir_builder();
     const auto *f3_t = Type::of<luisa::float3>();
     const auto *u_t = Type::of<std::uint32_t>();
-    auto *mut = b.call(Type::of<OslMutableState>(),
+    auto *mut = b.call(Type::of<MutableState>(),
                        xir::ArithmeticOp::AGGREGATE,
                        {b.load(f3_t, _local_N_ptr),
                         b.load(u_t, _local_wrote_N_ptr)});
@@ -625,7 +624,7 @@ protected:
     }
 
     if (_arg_closures != nullptr) {
-      const auto *list_t = Type::of<OslClosureList>();
+      const auto *list_t = Type::of<ClosureList>();
       xir::Value *closures = (_local_closures_ptr != nullptr)
                                  ? b.load(list_t, _local_closures_ptr)
                                  : nullptr;
@@ -636,58 +635,58 @@ protected:
     }
   }
 
-  [[nodiscard]] osl::DualValue emit_global_read(osl::GlobalSymbol g,
+  [[nodiscard]] lc_osl::DualValue emit_global_read(lc_osl::GlobalSymbol g,
                                                 bool want_deriv) noexcept override {
     auto &b = xir_builder();
     const auto *f3_t = Type::of<luisa::float3>();
     const auto *f_t = Type::of<float>();
     switch (g) {
-      case osl::GlobalSymbol::P:
-      case osl::GlobalSymbol::Ps: {
-        osl::DualValue dv{.val = b.load(f3_t, _local_P_ptr)};
+      case lc_osl::GlobalSymbol::P:
+      case lc_osl::GlobalSymbol::Ps: {
+        lc_osl::DualValue dv{.val = b.load(f3_t, _local_P_ptr)};
         if (want_deriv) {
           dv.dx = b.load(f3_t, _local_dPdx_ptr);
           dv.dy = b.load(f3_t, _local_dPdy_ptr);
         }
         return dv;
       }
-      case osl::GlobalSymbol::I: {
-        osl::DualValue dv{.val = extract_global(3u, f3_t)};
+      case lc_osl::GlobalSymbol::I: {
+        lc_osl::DualValue dv{.val = extract_global(3u, f3_t)};
         if (want_deriv) {
           dv.dx = extract_global(4u, f3_t);
           dv.dy = extract_global(5u, f3_t);
         }
         return dv;
       }
-      case osl::GlobalSymbol::N:
+      case lc_osl::GlobalSymbol::N:
         return {.val = b.load(f3_t, _local_N_ptr)};
-      case osl::GlobalSymbol::Ng:
+      case lc_osl::GlobalSymbol::Ng:
         return {.val = extract_global(7u, f3_t)};
-      case osl::GlobalSymbol::dPdu:
+      case lc_osl::GlobalSymbol::dPdu:
         return {.val = extract_global(8u, f3_t)};
-      case osl::GlobalSymbol::dPdv:
+      case lc_osl::GlobalSymbol::dPdv:
         return {.val = extract_global(9u, f3_t)};
-      case osl::GlobalSymbol::u: {
-        osl::DualValue dv{.val = extract_global(10u, f_t)};
+      case lc_osl::GlobalSymbol::u: {
+        lc_osl::DualValue dv{.val = extract_global(10u, f_t)};
         if (want_deriv) {
           dv.dx = extract_global(11u, f_t);
           dv.dy = extract_global(12u, f_t);
         }
         return dv;
       }
-      case osl::GlobalSymbol::v: {
-        osl::DualValue dv{.val = extract_global(13u, f_t)};
+      case lc_osl::GlobalSymbol::v: {
+        lc_osl::DualValue dv{.val = extract_global(13u, f_t)};
         if (want_deriv) {
           dv.dx = extract_global(14u, f_t);
           dv.dy = extract_global(15u, f_t);
         }
         return dv;
       }
-      case osl::GlobalSymbol::time:
+      case lc_osl::GlobalSymbol::time:
         return {.val = extract_global(16u, f_t)};
-      case osl::GlobalSymbol::dtime:
+      case lc_osl::GlobalSymbol::dtime:
         return {.val = extract_global(17u, f_t)};
-      case osl::GlobalSymbol::dPdtime:
+      case lc_osl::GlobalSymbol::dPdtime:
         return {.val = const_float3(luisa::float3{0.0f})};
       default:
         report_error("Unsupported OSL global read.");
@@ -695,17 +694,17 @@ protected:
     }
   }
 
-  void emit_global_write(osl::GlobalSymbol g,
-                         const osl::DualValue &value) noexcept override {
+  void emit_global_write(lc_osl::GlobalSymbol g,
+                         const lc_osl::DualValue &value) noexcept override {
     auto &b = xir_builder();
     const auto *f3_t = Type::of<luisa::float3>();
-    if (g == osl::GlobalSymbol::N) {
+    if (g == lc_osl::GlobalSymbol::N) {
       _writes_N = true;
       b.store(_local_N_ptr, value.val);
       b.store(_local_wrote_N_ptr, const_uint(1u));
       return;
     }
-    if (g == osl::GlobalSymbol::P) {
+    if (g == lc_osl::GlobalSymbol::P) {
       b.store(_local_P_ptr, value.val);
       b.store(_local_dPdx_ptr, value.dx ? value.dx : zero_of(f3_t));
       b.store(_local_dPdy_ptr, value.dy ? value.dy : zero_of(f3_t));
@@ -714,12 +713,12 @@ protected:
     report_error("Unsupported OSL global write.");
   }
 
-  void emit_closure_output(const osl::ClosureValue &ci) noexcept override {
+  void emit_closure_output(const lc_osl::ClosureValue &ci) noexcept override {
     if (_arg_closures == nullptr || !ci.valid()) {
       return;
     }
     auto &b = xir_builder();
-    const auto *list_t = Type::of<OslClosureList>();
+    const auto *list_t = Type::of<ClosureList>();
     if (_local_closures_ptr == nullptr) {
       _local_closures_ptr = b.alloca_local(list_t);
       b.store(_local_closures_ptr, ci.value);
@@ -737,19 +736,19 @@ protected:
   emit_raytype(luisa::string_view type_name) noexcept override {
     std::uint32_t mask = 0u;
     if (type_name == "camera") {
-      mask = path_ray_visibility_camera;
+      mask = scene::abi::path_ray_visibility_camera;
     } else if (type_name == "shadow") {
-      mask = path_ray_visibility_shadow;
+      mask = scene::abi::path_ray_visibility_shadow;
     } else if (type_name == "diffuse") {
-      mask = path_ray_visibility_diffuse;
+      mask = scene::abi::path_ray_visibility_diffuse;
     } else if (type_name == "glossy" || type_name == "reflection") {
-      mask = path_ray_visibility_glossy;
+      mask = scene::abi::path_ray_visibility_glossy;
     } else if (type_name == "refraction" || type_name == "transmission") {
-      mask = path_ray_visibility_transmit;
+      mask = scene::abi::path_ray_visibility_transmit;
     } else if (type_name == "volume_scatter") {
-      mask = path_ray_visibility_volume_scatter;
+      mask = scene::abi::path_ray_visibility_volume_scatter;
     } else if (type_name == "transparent") {
-      mask = path_ray_visibility_shadow_transparent;
+      mask = scene::abi::path_ray_visibility_shadow_transparent;
     } else {
       return const_int(0);
     }
@@ -764,12 +763,12 @@ protected:
                   {const_int(0), const_int(1), nz});
   }
 
-  [[nodiscard]] osl::DualValue emit_dynamic_input(
-      std::uint32_t, luisa::string_view param_name, const osl::Type *, int,
+  [[nodiscard]] lc_osl::DualValue emit_dynamic_input(
+      std::uint32_t, luisa::string_view param_name, const lc_osl::Type *, int,
       bool want_deriv) noexcept override {
     for (const auto &in : _dyn_inputs) {
       if (in.binding->name == param_name) {
-        osl::DualValue dv{.val = in.val_arg};
+        lc_osl::DualValue dv{.val = in.val_arg};
         if (want_deriv && in.dx_arg != nullptr && in.dy_arg != nullptr) {
           dv.dx = in.dx_arg;
           dv.dy = in.dy_arg;
@@ -782,7 +781,7 @@ protected:
     return {};
   }
 
-  [[nodiscard]] osl::ClosureValue
+  [[nodiscard]] lc_osl::ClosureValue
   emit_dynamic_closure_input(std::uint32_t, luisa::string_view) noexcept override {
     return emit_closure_zero();
   }
@@ -840,9 +839,9 @@ protected:
 
   [[nodiscard]] xir::Value *emit_getattribute(
       luisa::optional<luisa::string_view> object_name,
-      luisa::string_view attr_name, const osl::Type *dst_type,
+      luisa::string_view attr_name, const lc_osl::Type *dst_type,
       int dst_array_len, bool want_deriv,
-      osl::DualValue &out_value) noexcept override {
+      lc_osl::DualValue &out_value) noexcept override {
     const auto *dst_xt = osl_simple_xir_type(dst_type);
     if (dst_array_len != 0 || dst_xt == nullptr) {
       return const_int(0);
@@ -915,7 +914,7 @@ protected:
       if (attr_name == "geom:is_smooth") {
         auto *sh = extract_global(20u, u_t);
         auto *bit = b.call(u_t, xir::ArithmeticOp::BINARY_BIT_AND,
-                           {sh, const_uint(shader_smooth_normal)});
+                           {sh, const_uint(scene::abi::shader_smooth_normal)});
         auto *nz = b.call(b_t, xir::ArithmeticOp::BINARY_NOT_EQUAL,
                           {bit, const_uint(0u)});
         auto *iv = b.call(i_t, xir::ArithmeticOp::SELECT,
@@ -925,7 +924,7 @@ protected:
       }
       if (attr_name == "geom:is_curve" || attr_name == "geom:is_point") {
         const std::uint32_t pmask =
-            attr_name == "geom:is_curve" ? primitive_curve : primitive_point;
+            attr_name == "geom:is_curve" ? scene::abi::primitive_curve : scene::abi::primitive_point;
         auto *pt = extract_global(22u, u_t);
         auto *bit = b.call(u_t, xir::ArithmeticOp::BINARY_BIT_AND,
                            {pt, const_uint(pmask)});
@@ -1005,13 +1004,13 @@ protected:
 
   [[nodiscard]] std::size_t closure_positional_arg_count(
       luisa::string_view name,
-      luisa::span<const osl::Type *const> arg_types) const noexcept override {
+      luisa::span<const lc_osl::Type *const> arg_types) const noexcept override {
     const std::size_t n = arg_types.size();
     auto has_string_at = [&](std::size_t idx) noexcept {
       return idx < n && arg_types[idx] != nullptr &&
-             arg_types[idx]->tag() == osl::Type::Tag::SIMPLE &&
-             static_cast<const osl::SimpleType *>(arg_types[idx])
-                     ->primitive() == osl::SimpleType::Primitive::STRING;
+             arg_types[idx]->tag() == lc_osl::Type::Tag::SIMPLE &&
+             static_cast<const lc_osl::SimpleType *>(arg_types[idx])
+                     ->primitive() == lc_osl::SimpleType::Primitive::STRING;
     };
     if (name == "dielectric_bsdf") {
       return std::min<std::size_t>(n, 8u);
@@ -1053,21 +1052,21 @@ protected:
     return min_pos;
   }
 
-  [[nodiscard]] osl::ClosureValue emit_closure_zero() noexcept override {
-    return {.value = zero_of(Type::of<OslClosureList>())};
+  [[nodiscard]] lc_osl::ClosureValue emit_closure_zero() noexcept override {
+    return {.value = zero_of(Type::of<ClosureList>())};
   }
 
-  [[nodiscard]] osl::ClosureValue
-  emit_closure_scale(const osl::ClosureValue &cl,
+  [[nodiscard]] lc_osl::ClosureValue
+  emit_closure_scale(const lc_osl::ClosureValue &cl,
                      xir::Value *color_weight) noexcept override {
     auto &b = xir_builder();
     const auto *u_t = Type::of<std::uint32_t>();
     const auto *f3_t = Type::of<luisa::float3>();
-    const auto *entry_t = Type::of<OslClosureEntry>();
-    const auto *list_t = Type::of<OslClosureList>();
-    const auto *arr_t = Type::array(entry_t, max_osl_closures);
+    const auto *entry_t = Type::of<ClosureEntry>();
+    const auto *list_t = Type::of<ClosureList>();
+    const auto *arr_t = Type::array(entry_t, max_closures);
     const std::uint32_t bound =
-        std::clamp<std::uint32_t>(_max_closures_bound, 1u, max_osl_closures);
+        std::clamp<std::uint32_t>(_max_closures_bound, 1u, max_closures);
 
     auto *cnt =
         b.call(u_t, xir::ArithmeticOp::EXTRACT, {cl.value, const_uint(0u)});
@@ -1087,16 +1086,16 @@ protected:
     return {.value = b.call(list_t, xir::ArithmeticOp::AGGREGATE, {cnt, arr})};
   }
 
-  [[nodiscard]] osl::ClosureValue
-  emit_closure_add(const osl::ClosureValue &lhs,
-                   const osl::ClosureValue &rhs) noexcept override {
+  [[nodiscard]] lc_osl::ClosureValue
+  emit_closure_add(const lc_osl::ClosureValue &lhs,
+                   const lc_osl::ClosureValue &rhs) noexcept override {
     return {.value = merge_closure_lists(lhs.value, rhs.value)};
   }
 
-  [[nodiscard]] osl::ClosureValue
+  [[nodiscard]] lc_osl::ClosureValue
   emit_closure(luisa::string_view name,
-               luisa::span<const osl::HookArg> args,
-               luisa::span<const osl::NamedOption> opts) noexcept override {
+               luisa::span<const lc_osl::HookArg> args,
+               luisa::span<const lc_osl::NamedOption> opts) noexcept override {
     auto arg_triple = [&](std::size_t idx,
                           luisa::float3 fallback = {0.0f, 0.0f, 0.0f}) noexcept {
       if (idx < args.size() && args[idx].value.valid()) {
@@ -1142,93 +1141,93 @@ protected:
 
     if (name == "diffuse") {
       return {.value = make_single_closure_list(
-                  OslClosureTag::diffuse, arg_triple(0u), nullptr, nullptr,
+                  ClosureTag::diffuse, arg_triple(0u), nullptr, nullptr,
                   nullptr, nullptr, nullptr, nullptr, nullptr, nullptr)};
     }
     if (name == "oren_nayar") {
       return {.value = make_single_closure_list(
-                  OslClosureTag::oren_nayar, arg_triple(0u), nullptr,
+                  ClosureTag::oren_nayar, arg_triple(0u), nullptr,
                   const_float3(luisa::float3{1.0f}), nullptr, arg_float(1u),
                   nullptr, nullptr, nullptr, nullptr)};
     }
     if (name == "oren_nayar_diffuse_bsdf") {
       return {.value = make_single_closure_list(
-                  OslClosureTag::oren_nayar, arg_triple(0u), nullptr,
+                  ClosureTag::oren_nayar, arg_triple(0u), nullptr,
                   arg_triple(1u, {1.0f, 1.0f, 1.0f}), nullptr, arg_float(2u),
                   nullptr, nullptr, nullptr, nullptr)};
     }
     if (name == "translucent") {
       return {.value = make_single_closure_list(
-                  OslClosureTag::translucent, arg_triple(0u), nullptr, nullptr,
+                  ClosureTag::translucent, arg_triple(0u), nullptr, nullptr,
                   nullptr, nullptr, nullptr, nullptr, nullptr, nullptr)};
     }
     if (name == "translucent_bsdf") {
       auto *base = make_single_closure_list(
-          OslClosureTag::translucent, arg_triple(0u), nullptr, nullptr, nullptr,
+          ClosureTag::translucent, arg_triple(0u), nullptr, nullptr, nullptr,
           nullptr, nullptr, nullptr, nullptr, nullptr);
       return emit_closure_scale({.value = base},
                                 arg_triple(1u, {1.0f, 1.0f, 1.0f}));
     }
     if (name == "transparent" || name == "transparent_bsdf") {
       return {.value = make_single_closure_list(
-                  OslClosureTag::transparent, nullptr, nullptr, nullptr,
+                  ClosureTag::transparent, nullptr, nullptr, nullptr,
                   nullptr, nullptr, nullptr, nullptr, nullptr, nullptr)};
     }
     if (name == "emission") {
       return {.value = make_single_closure_list(
-                  OslClosureTag::emission, nullptr, nullptr, nullptr, nullptr,
+                  ClosureTag::emission, nullptr, nullptr, nullptr, nullptr,
                   nullptr, nullptr, nullptr, nullptr, nullptr)};
     }
     if (name == "background") {
       return {.value = make_single_closure_list(
-                  OslClosureTag::background, nullptr, nullptr, nullptr, nullptr,
+                  ClosureTag::background, nullptr, nullptr, nullptr, nullptr,
                   nullptr, nullptr, nullptr, nullptr, nullptr)};
     }
     if (name == "holdout") {
       return {.value = make_single_closure_list(
-                  OslClosureTag::holdout, nullptr, nullptr, nullptr, nullptr,
+                  ClosureTag::holdout, nullptr, nullptr, nullptr, nullptr,
                   nullptr, nullptr, nullptr, nullptr, nullptr)};
     }
     if (name == "reflection") {
       auto *eta = args.size() >= 2u ? arg_float(1u) : opt_float("ior", const_float(0.0f));
       return {.value = make_single_closure_list(
-                  OslClosureTag::reflection, arg_triple(0u), nullptr, nullptr,
+                  ClosureTag::reflection, arg_triple(0u), nullptr, nullptr,
                   nullptr, eta, nullptr, nullptr, nullptr, nullptr)};
     }
     if (name == "refraction") {
       auto *eta = args.size() >= 2u ? arg_float(1u, 1.5f)
                                     : opt_float("ior", const_float(1.5f));
       return {.value = make_single_closure_list(
-                  OslClosureTag::refraction, arg_triple(0u), nullptr, nullptr,
+                  ClosureTag::refraction, arg_triple(0u), nullptr, nullptr,
                   nullptr, eta, nullptr, nullptr, nullptr, nullptr)};
     }
     if (name == "sheen" || name == "sheen_bsdf") {
       if (name == "sheen_bsdf" && args.size() >= 3u) {
         auto *base = make_single_closure_list(
-            OslClosureTag::sheen, arg_triple(0u), nullptr, nullptr, nullptr,
+            ClosureTag::sheen, arg_triple(0u), nullptr, nullptr, nullptr,
             arg_float(2u), nullptr, nullptr, nullptr, nullptr);
         return emit_closure_scale({.value = base},
                                   arg_triple(1u, {1.0f, 1.0f, 1.0f}));
       }
       return {.value = make_single_closure_list(
-                  OslClosureTag::sheen, arg_triple(0u), nullptr, nullptr,
+                  ClosureTag::sheen, arg_triple(0u), nullptr, nullptr,
                   nullptr, arg_float(1u), nullptr, nullptr, nullptr, nullptr)};
     }
     if (name == "ashikhmin_velvet") {
       return {.value = make_single_closure_list(
-                  OslClosureTag::ashikhmin_velvet, arg_triple(0u), nullptr,
+                  ClosureTag::ashikhmin_velvet, arg_triple(0u), nullptr,
                   nullptr, nullptr, arg_float(1u), nullptr, nullptr, nullptr,
                   nullptr)};
     }
     if (name == "diffuse_toon") {
       return {.value = make_single_closure_list(
-                  OslClosureTag::diffuse_toon, arg_triple(0u), nullptr, nullptr,
+                  ClosureTag::diffuse_toon, arg_triple(0u), nullptr, nullptr,
                   nullptr, arg_float(1u, 0.5f), arg_float(2u, 0.0f), nullptr,
                   nullptr, nullptr)};
     }
     if (name == "glossy_toon") {
       return {.value = make_single_closure_list(
-                  OslClosureTag::glossy_toon, arg_triple(0u), nullptr, nullptr,
+                  ClosureTag::glossy_toon, arg_triple(0u), nullptr, nullptr,
                   nullptr, arg_float(1u, 0.5f), arg_float(2u, 0.0f), nullptr,
                   nullptr, nullptr)};
     }
@@ -1242,20 +1241,20 @@ protected:
       xir::Value *ay = aniso ? arg_float(4u) : ax;
       xir::Value *eta = aniso ? arg_float(5u) : arg_float(3u);
       const int refr = aniso ? arg_int(6u, 0) : arg_int(4u, 0);
-      OslClosureTag tag = OslClosureTag::microfacet_ggx;
+      ClosureTag tag = ClosureTag::microfacet_ggx;
       if (dist == "ashikhmin_shirley") {
-        tag = OslClosureTag::ashikhmin_shirley;
+        tag = ClosureTag::ashikhmin_shirley;
       } else if (dist == "beckmann") {
-        tag = refr == 2   ? OslClosureTag::microfacet_beckmann_glass
-              : refr == 1 ? OslClosureTag::microfacet_beckmann_refraction
-                          : OslClosureTag::microfacet_beckmann;
+        tag = refr == 2   ? ClosureTag::microfacet_beckmann_glass
+              : refr == 1 ? ClosureTag::microfacet_beckmann_refraction
+                          : ClosureTag::microfacet_beckmann;
       } else if (dist == "multi_ggx" || dist == "Multiscatter GGX") {
-        tag = refr == 2 ? OslClosureTag::microfacet_multi_ggx_glass
-                        : OslClosureTag::microfacet_multi_ggx;
+        tag = refr == 2 ? ClosureTag::microfacet_multi_ggx_glass
+                        : ClosureTag::microfacet_multi_ggx;
       } else {
-        tag = refr == 2   ? OslClosureTag::microfacet_ggx_glass
-              : refr == 1 ? OslClosureTag::microfacet_ggx_refraction
-                          : OslClosureTag::microfacet_ggx;
+        tag = refr == 2   ? ClosureTag::microfacet_ggx_glass
+              : refr == 1 ? ClosureTag::microfacet_ggx_refraction
+                          : ClosureTag::microfacet_ggx;
       }
       return {.value = make_single_closure_list(
                   tag, n, t, const_float3(luisa::float3{1.0f}), nullptr, ax, ay,
@@ -1263,8 +1262,8 @@ protected:
     }
     if (name == "microfacet_ggx" || name == "microfacet_beckmann") {
       const auto tag = (name == "microfacet_beckmann")
-                           ? OslClosureTag::microfacet_beckmann
-                           : OslClosureTag::microfacet_ggx;
+                           ? ClosureTag::microfacet_beckmann
+                           : ClosureTag::microfacet_ggx;
       auto *a = arg_float(1u);
       return {.value = make_single_closure_list(
                   tag, arg_triple(0u), nullptr, nullptr, nullptr, a, a,
@@ -1272,8 +1271,8 @@ protected:
     }
     if (name == "microfacet_ggx_aniso" || name == "microfacet_beckmann_aniso") {
       const auto tag = (name == "microfacet_beckmann_aniso")
-                           ? OslClosureTag::microfacet_beckmann
-                           : OslClosureTag::microfacet_ggx;
+                           ? ClosureTag::microfacet_beckmann
+                           : ClosureTag::microfacet_ggx;
       return {.value = make_single_closure_list(
                   tag, arg_triple(0u), arg_triple(1u), nullptr, nullptr,
                   arg_float(2u), arg_float(3u), const_float(0.0f), nullptr,
@@ -1282,8 +1281,8 @@ protected:
     if (name == "microfacet_ggx_refraction" ||
         name == "microfacet_beckmann_refraction") {
       const auto tag = (name == "microfacet_beckmann_refraction")
-                           ? OslClosureTag::microfacet_beckmann_refraction
-                           : OslClosureTag::microfacet_ggx_refraction;
+                           ? ClosureTag::microfacet_beckmann_refraction
+                           : ClosureTag::microfacet_ggx_refraction;
       auto *a = arg_float(1u);
       return {.value = make_single_closure_list(
                   tag, arg_triple(0u), nullptr, nullptr, nullptr, a, a,
@@ -1292,13 +1291,13 @@ protected:
     if (name == "microfacet_multi_ggx") {
       auto *a = arg_float(1u);
       return {.value = make_single_closure_list(
-                  OslClosureTag::microfacet_multi_ggx, arg_triple(0u), nullptr,
+                  ClosureTag::microfacet_multi_ggx, arg_triple(0u), nullptr,
                   arg_triple(2u, {1.0f, 1.0f, 1.0f}), nullptr, a, a,
                   const_float(0.0f), nullptr, nullptr)};
     }
     if (name == "microfacet_multi_ggx_aniso") {
       return {.value = make_single_closure_list(
-                  OslClosureTag::microfacet_multi_ggx, arg_triple(0u),
+                  ClosureTag::microfacet_multi_ggx, arg_triple(0u),
                   arg_triple(1u), arg_triple(4u, {1.0f, 1.0f, 1.0f}), nullptr,
                   arg_float(2u), arg_float(3u), const_float(0.0f), nullptr,
                   nullptr)};
@@ -1306,13 +1305,13 @@ protected:
     if (name == "microfacet_multi_ggx_glass") {
       auto *a = arg_float(1u);
       return {.value = make_single_closure_list(
-                  OslClosureTag::microfacet_multi_ggx_glass, arg_triple(0u),
+                  ClosureTag::microfacet_multi_ggx_glass, arg_triple(0u),
                   nullptr, arg_triple(3u, {1.0f, 1.0f, 1.0f}), nullptr, a, a,
                   arg_float(2u, 1.5f), nullptr, nullptr)};
     }
     if (name == "ashikhmin_shirley") {
       return {.value = make_single_closure_list(
-                  OslClosureTag::ashikhmin_shirley, arg_triple(0u),
+                  ClosureTag::ashikhmin_shirley, arg_triple(0u),
                   arg_triple(1u), nullptr, nullptr, arg_float(2u),
                   arg_float(3u), nullptr, nullptr, nullptr)};
     }
@@ -1320,7 +1319,7 @@ protected:
       auto *tf_t = opt_float("thinfilm_thickness", const_float(0.0f));
       auto *tf_i = opt_float("thinfilm_ior", const_float(1.33f));
       return {.value = make_single_closure_list(
-                  OslClosureTag::dielectric_bsdf, arg_triple(0u),
+                  ClosureTag::dielectric_bsdf, arg_triple(0u),
                   arg_triple(1u), arg_triple(2u, {1.0f, 1.0f, 1.0f}),
                   arg_triple(3u, {1.0f, 1.0f, 1.0f}), arg_float(4u),
                   arg_float(5u), arg_float(6u, 1.5f), tf_t, tf_i)};
@@ -1329,7 +1328,7 @@ protected:
       auto *tf_t = opt_float("thinfilm_thickness", const_float(0.0f));
       auto *tf_i = opt_float("thinfilm_ior", const_float(1.33f));
       return {.value = make_single_closure_list(
-                  OslClosureTag::conductor_bsdf, arg_triple(0u), arg_triple(1u),
+                  ClosureTag::conductor_bsdf, arg_triple(0u), arg_triple(1u),
                   arg_triple(4u), arg_triple(5u), arg_float(2u), arg_float(3u),
                   nullptr, tf_t, tf_i)};
     }
@@ -1337,7 +1336,7 @@ protected:
       auto *tf_t = opt_float("thinfilm_thickness", const_float(0.0f));
       auto *tf_i = opt_float("thinfilm_ior", const_float(1.33f));
       return {.value = make_single_closure_list(
-                  OslClosureTag::generalized_schlick_bsdf, arg_triple(0u),
+                  ClosureTag::generalized_schlick_bsdf, arg_triple(0u),
                   arg_triple(1u), arg_triple(2u, {1.0f, 1.0f, 1.0f}),
                   arg_triple(3u, {0.0f, 0.0f, 0.0f}), arg_float(4u),
                   arg_float(5u), arg_float(8u, 5.0f), tf_t, tf_i)};
@@ -1347,21 +1346,21 @@ protected:
     return {};
   }
 
-  [[nodiscard]] osl::DualValue emit_noise(
-      luisa::string_view noise_type, osl::NoiseOp op,
-      luisa::span<const osl::DualValue> coords,
-      luisa::span<const osl::DualValue> periods,
-      const osl::Type *dst_type, bool want_deriv,
-      luisa::span<const osl::NamedOption> opts) noexcept override {
+  [[nodiscard]] lc_osl::DualValue emit_noise(
+      luisa::string_view noise_type, lc_osl::NoiseOp op,
+      luisa::span<const lc_osl::DualValue> coords,
+      luisa::span<const lc_osl::DualValue> periods,
+      const lc_osl::Type *dst_type, bool want_deriv,
+      luisa::span<const lc_osl::NamedOption> opts) noexcept override {
     const bool unsupported_op =
-        !periods.empty() || op == osl::NoiseOp::CELLNOISE ||
-        op == osl::NoiseOp::HASHNOISE || op == osl::NoiseOp::PNOISE ||
-        op == osl::NoiseOp::PSNOISE;
+        !periods.empty() || op == lc_osl::NoiseOp::CELLNOISE ||
+        op == lc_osl::NoiseOp::HASHNOISE || op == lc_osl::NoiseOp::PNOISE ||
+        op == lc_osl::NoiseOp::PSNOISE;
     const bool supported_type =
         noise_type.empty() || noise_type == "noise" || noise_type == "snoise" ||
         noise_type == "perlin" || noise_type == "uperlin";
     if (unsupported_op || !supported_type) {
-      return osl::OSLTranslator::emit_noise(noise_type, op, coords, periods,
+      return lc_osl::OSLTranslator::emit_noise(noise_type, op, coords, periods,
                                             dst_type, want_deriv, opts);
     }
 
@@ -1372,7 +1371,7 @@ protected:
     const auto *u_t = Type::of<std::uint32_t>();
     const auto *b_t = Type::of<bool>();
 
-    luisa::vector<osl::DualValue> c_scalars;
+    luisa::vector<lc_osl::DualValue> c_scalars;
     c_scalars.reserve(4u);
     for (const auto &c : coords) {
       if (c.val != nullptr && c.val->type() == f3_t) {
@@ -1398,7 +1397,7 @@ protected:
     }
     const std::size_t dim = c_scalars.size();
     if (dim == 0u || dim > 4u) {
-      return osl::OSLTranslator::emit_noise(noise_type, op, coords, periods,
+      return lc_osl::OSLTranslator::emit_noise(noise_type, op, coords, periods,
                                             dst_type, want_deriv, opts);
     }
 
@@ -1500,14 +1499,14 @@ protected:
     const std::uint32_t channels = is_triple ? 3u : 1u;
     const bool is_unsigned =
         noise_type == "uperlin" || noise_type == "noise" ||
-        (noise_type.empty() && op != osl::NoiseOp::SNOISE);
+        (noise_type.empty() && op != lc_osl::NoiseOp::SNOISE);
     const float dim_scale = dim == 1u   ? 0.25f
                             : dim == 2u ? 0.6616f
                             : dim == 3u ? 0.9820f
                                         : 0.8344f;
     const float total_scale = dim_scale * (is_unsigned ? 0.5f : 1.0f);
 
-    auto eval_channel = [&](std::uint32_t ch) noexcept -> osl::DualValue {
+    auto eval_channel = [&](std::uint32_t ch) noexcept -> lc_osl::DualValue {
       struct Node {
         xir::Value *val{nullptr};
         luisa::vector<xir::Value *> grad;
@@ -1703,10 +1702,10 @@ protected:
     if (!is_triple) {
       return eval_channel(0u);
     }
-    const osl::DualValue c0 = eval_channel(0u);
-    const osl::DualValue c1 = eval_channel(1u);
-    const osl::DualValue c2 = eval_channel(2u);
-    osl::DualValue out;
+    const lc_osl::DualValue c0 = eval_channel(0u);
+    const lc_osl::DualValue c1 = eval_channel(1u);
+    const lc_osl::DualValue c2 = eval_channel(2u);
+    lc_osl::DualValue out;
     out.val = b.call(f3_t, xir::ArithmeticOp::AGGREGATE,
                      {c0.val, c1.val, c2.val});
     if (need_grad &&
@@ -1725,10 +1724,10 @@ protected:
 
 } // namespace
 
-[[nodiscard]] CompiledOslScript
-compile_osl_callable(const OslScriptBinding &script) {
+[[nodiscard]] CompiledScript
+compile_callable(const ScriptBinding &script) {
   static std::mutex cache_mutex;
-  static std::unordered_map<std::string, CompiledOslScript> cache;
+  static std::unordered_map<std::string, CompiledScript> cache;
 
   const auto key = script_cache_key(script);
   {
@@ -1738,62 +1737,62 @@ compile_osl_callable(const OslScriptBinding &script) {
     }
   }
 
-  auto shader = osl::OSOParser::parse(script.oso_bytecode);
+  auto shader = lc_osl::OSOParser::parse(script.oso_bytecode);
   LUISA_ASSERT(shader != nullptr,
                "Failed to parse exported .oso bytecode for OSL script '{}'.",
                script.script_name);
   const auto bounds = analyze_osl_shader_closure_bounds(*shader);
 
-  osl::ShaderGroup group;
+  lc_osl::ShaderGroup group;
   const std::uint32_t layer =
       group.add_layer(script.script_name, shader.get());
   for (const auto &p : script.params) {
     if (p.is_output) {
-      if (p.kind != OslParamKind::closure && p.kind != OslParamKind::string) {
+      if (p.kind != ParamKind::closure && p.kind != ParamKind::string) {
         group.mark_output(layer, p.name, p.has_derivatives);
       }
       continue;
     }
-    if (p.kind == OslParamKind::string) {
-      group.set_parameter(layer, p.name, osl::ParameterValue{p.default_string});
+    if (p.kind == ParamKind::string) {
+      group.set_parameter(layer, p.name, lc_osl::ParameterValue{p.default_string});
       continue;
     }
-    if (p.kind == OslParamKind::closure) {
+    if (p.kind == ParamKind::closure) {
       continue;
     }
     if (p.is_linked) {
       group.mark_dynamic_input(layer, p.name, p.has_derivatives);
     } else if (!p.use_oso_init) {
       switch (p.kind) {
-        case OslParamKind::floating:
+        case ParamKind::floating:
           group.set_parameter(layer, p.name,
-                              osl::ParameterValue{p.default_float3[0]});
+                              lc_osl::ParameterValue{p.default_float3[0]});
           break;
-        case OslParamKind::integer:
+        case ParamKind::integer:
           group.set_parameter(layer, p.name,
-                              osl::ParameterValue{p.default_int});
+                              lc_osl::ParameterValue{p.default_int});
           break;
-        case OslParamKind::color:
-        case OslParamKind::vector:
-        case OslParamKind::point:
-        case OslParamKind::normal:
+        case ParamKind::color:
+        case ParamKind::vector:
+        case ParamKind::point:
+        case ParamKind::normal:
           group.set_parameter(
               layer, p.name,
-              osl::ParameterValue{luisa::float3{p.default_float3[0],
+              lc_osl::ParameterValue{luisa::float3{p.default_float3[0],
                                                 p.default_float3[1],
                                                 p.default_float3[2]}});
           break;
-        case OslParamKind::closure:
-        case OslParamKind::string:
+        case ParamKind::closure:
+        case ParamKind::string:
           break;
       }
     }
   }
   if (script.has_closure_output) {
     for (const auto &sym : shader->symbols()) {
-      if (sym->tag() == osl::Symbol::Tag::SYM_OUTPUT_PARAM &&
+      if (sym->tag() == lc_osl::Symbol::Tag::SYM_OUTPUT_PARAM &&
           sym->is_root() && sym->type() != nullptr &&
-          sym->type()->tag() == osl::Type::Tag::CLOSURE) {
+          sym->type()->tag() == lc_osl::Type::Tag::CLOSURE) {
         group.mark_output(layer, sym->identifier(), false);
       }
     }
@@ -1812,7 +1811,7 @@ compile_osl_callable(const OslScriptBinding &script) {
   }
   fn->set_name(xir_name);
   CyclesOslTranslator translator{script, fn, bounds.translator_bound};
-  osl::TranslatorOptions opts;
+  lc_osl::TranslatorOptions opts;
   opts.verify_xir = true;
   opts.run_xir_passes = true;
   opts.restructure_for_ast = true;
@@ -1831,14 +1830,14 @@ compile_osl_callable(const OslScriptBinding &script) {
   }
   auto ast = xir::xir_to_ast_translate(*fn, {});
   const auto mask = translator.emitted_closure_mask();
-  CompiledOslScript compiled{
+  CompiledScript compiled{
       .ast = std::move(ast),
       .emitted_closure_mask = mask,
       .max_emitted_closures =
           mask == 0ull
               ? 0u
               : std::clamp<std::uint32_t>(bounds.emitted_bound, 1u,
-                                            max_osl_closures),
+                                            max_closures),
       .uses_transforms = translator.uses_transforms(),
       .uses_object_info = translator.uses_object_info(),
       .writes_N = translator.writes_N()};
@@ -1849,4 +1848,4 @@ compile_osl_callable(const OslScriptBinding &script) {
   return iter->second;
 }
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::compiler::osl

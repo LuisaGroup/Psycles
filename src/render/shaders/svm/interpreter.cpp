@@ -4,9 +4,9 @@
 
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../../../render/shaders/context/evaluation.h"
-#include "../../../render/shaders/closures/volume.h"
-#include "../../lowering/op_dispatch.h"
+#include "../context/evaluation.h"
+#include "../closures/volume.h"
+#include "../nodes/dispatch.h"
 
 #include <optional>
 

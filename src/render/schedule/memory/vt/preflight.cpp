@@ -505,7 +505,7 @@ struct VtPreflightCacheEntry {
     const bool has_geom =
         !scene->geometries.empty() || !scene->curve_geometries.empty();
     const auto &translator =
-        svm::svm_translator_for(svm::SvmBackendStrategy::bytecode_vm);
+        compiler::lowering::svm_translator_for(compiler::lowering::SvmBackendStrategy::bytecode_vm);
     const auto identity = make_float4x4(1.0f);
     Bool active = def(true);
     UInt bounce = 0u;
@@ -554,7 +554,7 @@ struct VtPreflightCacheEntry {
               UInt(0u), UInt(0u), UInt(0u)};
           translator.translate(with_cycles_svm_tuning(
               *scene,
-              svm::SvmTranslationRequest{
+              compiler::lowering::SvmTranslationRequest{
                   .kernel_globals = bg_kg,
                   .table = preflight_svm.table,
                   .words = preflight_words,
@@ -603,7 +603,7 @@ struct VtPreflightCacheEntry {
                   UInt(0u), UInt(0u), UInt(0u)};
               translator.translate(with_cycles_svm_tuning(
                   *scene,
-                  svm::SvmTranslationRequest{
+                  compiler::lowering::SvmTranslationRequest{
                       .kernel_globals = surf_kg,
                       .table = preflight_svm.table,
                       .words = preflight_words,

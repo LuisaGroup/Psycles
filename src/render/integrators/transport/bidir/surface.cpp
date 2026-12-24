@@ -97,10 +97,10 @@ void eval_surface_svm_nodes(
     svm_detail::surface_shader_initialize_closures(
         *sd.closure, path_state.visibility, path_state.flag);
   }
-  svm::translate_svm_nodes_assume_valid(
+  compiler::lowering::translate_svm_nodes_assume_valid(
       with_cycles_svm_tuning(
           *scene,
-          svm::SvmTranslationRequest{
+          compiler::lowering::SvmTranslationRequest{
               .kernel_globals = ctx.kg,
               .table = scene->shader_runtime->compilation.table,
               .words = *scene->shader_runtime->word_buffer,

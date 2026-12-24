@@ -702,7 +702,7 @@ PathCyclesSvmKernelGlobals::ambient_occlusion_services() const noexcept {
              : nullptr;
 }
 
-std::span<const abi::OslScriptBinding>
+std::span<const compiler::osl::ScriptBinding>
 PathCyclesSvmKernelGlobals::osl_scripts() const noexcept {
   if (_scene->shader_runtime) {
     return _scene->shader_runtime->compilation.table.osl_scripts;

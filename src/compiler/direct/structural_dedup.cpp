@@ -9,8 +9,8 @@
 
 #include <luisa/core/logging.h>
 
-namespace psycles::render::shaders {
-namespace translator_internal {
+namespace psycles::compiler::lowering {
+namespace direct {
 
 using namespace luisa::compute;
 using namespace compiler::svm;
@@ -591,7 +591,7 @@ void flatten_leaf_instructions(
             std::bit_cast<std::int32_t>(word0));
         LUISA_ASSERT(
             info0.has_value(),
-            "Parameterized NODE_TEX_IMAGE missing DirectImageSlotInfo.");
+            "Parameterized NODE_TEX_IMAGE missing render::shaders::DirectImageSlotInfo.");
         plan.inst_direct_ch_mode[k] = info0->channel_mode;
       }
       indices[w] = static_cast<std::uint32_t>(sources.size());
@@ -622,7 +622,7 @@ void flatten_leaf_instructions(
             std::bit_cast<std::int32_t>(raw));
         LUISA_ASSERT(
             info.has_value(),
-            "Parameterized NODE_TEX_IMAGE shader {} missing DirectImageSlotInfo.",
+            "Parameterized NODE_TEX_IMAGE shader {} missing render::shaders::DirectImageSlotInfo.",
             group.shader_ids[s]);
         plan.param_data[s * plan.param_stride + p] = info->texture_slot;
       } else {
@@ -769,9 +769,9 @@ std::uint64_t dynamic_param_word_mask(
 }
 
 
-} // namespace translator_internal
+} // namespace direct
 
-using namespace translator_internal;
+using namespace direct;
 
 bool can_merge_svm_blocks_structurally(
     std::span<const std::uint32_t> words,
@@ -779,7 +779,7 @@ bool can_merge_svm_blocks_structurally(
     const SvmBlockIr &rhs,
     bool shadow_eval_only,
     const std::function<
-        std::optional<DirectImageSlotInfo>(std::int32_t)> &slot_query,
+        std::optional<render::shaders::DirectImageSlotInfo>(std::int32_t)> &slot_query,
     bool allow_structural) noexcept {
   if (same_linked_svm_block(words, lhs, rhs)) {
     return true;
@@ -796,4 +796,4 @@ bool can_merge_svm_blocks_structurally(
 }
 
 
-} // namespace psycles::render::shaders
+} // namespace psycles::compiler::lowering

@@ -15,7 +15,7 @@
 
 #include <luisa/dsl/syntax.h>
 
-namespace psycles::render::shaders::translator_internal {
+namespace psycles::compiler::lowering::direct {
 
 inline constexpr std::size_t default_auto_direct_jit_max_shaders = 80u;
 inline constexpr std::size_t default_auto_direct_jit_max_weight = 9000u;
@@ -80,7 +80,7 @@ struct CondStackOffsetMask {
 };
 
 using DirectImageSlotQueryFn =
-    std::function<std::optional<DirectImageSlotInfo>(std::int32_t)>;
+    std::function<std::optional<render::shaders::DirectImageSlotInfo>(std::int32_t)>;
 
 struct GroupParameterPlan {
   std::size_t param_stride{};
@@ -112,21 +112,21 @@ struct StructuralShaderGroup {
 };
 
 class InstructionScopedKernelGlobals final
-    : public detail::DelegatingKernelGlobals {
+    : public render::shaders::detail::DelegatingKernelGlobals {
   const compiler::svm::SvmInstructionSpecialization &_spec;
-  std::span<const compiler::svm::OslScriptBinding> _table_osl_scripts;
+  std::span<const compiler::osl::ScriptBinding> _table_osl_scripts;
 
 public:
   InstructionScopedKernelGlobals(
-      const KernelGlobals &inner,
+      const render::shaders::KernelGlobals &inner,
       const compiler::svm::SvmInstructionSpecialization &spec,
-      std::span<const compiler::svm::OslScriptBinding>
+      std::span<const compiler::osl::ScriptBinding>
           table_osl_scripts) noexcept
       : DelegatingKernelGlobals{inner},
         _spec{spec},
         _table_osl_scripts{table_osl_scripts} {}
 
-  [[nodiscard]] std::span<const compiler::svm::OslScriptBinding>
+  [[nodiscard]] std::span<const compiler::osl::ScriptBinding>
   osl_scripts() const noexcept override {
     if (!_table_osl_scripts.empty()) {
       return _table_osl_scripts;
@@ -153,7 +153,7 @@ public:
             base.diffuse_node_mask & _spec.closure_usage.diffuse_node_mask};
   }
 
-  [[nodiscard]] NormalMapUsage normal_map_usage() const noexcept override {
+  [[nodiscard]] render::shaders::NormalMapUsage normal_map_usage() const noexcept override {
     const auto base = _inner.normal_map_usage();
     return {.space_mask = base.space_mask & _spec.normal_map_space_mask,
             .uses_original_base =
@@ -164,7 +164,7 @@ public:
     return _inner.mix_blend_mask() & _spec.mix_blend_mask;
   }
 
-  [[nodiscard]] NoiseStaticOptions
+  [[nodiscard]] render::shaders::NoiseStaticOptions
   noise_static_options() const noexcept override {
     const auto base = _inner.noise_static_options();
     return {.may_have_distortion = base.may_have_distortion &&
@@ -193,7 +193,7 @@ public:
     return _inner.vector_math_type_mask() & _spec.vector_math_type_mask;
   }
 
-  [[nodiscard]] MappingStaticOptions
+  [[nodiscard]] render::shaders::MappingStaticOptions
   mapping_static_options() const noexcept override {
     const auto base = _inner.mapping_static_options();
     return {.type_mask = base.type_mask & _spec.mapping_type_mask,
@@ -204,7 +204,7 @@ public:
     return _inner.map_range_type_mask() & _spec.map_range_type_mask;
   }
 
-  [[nodiscard]] VoronoiStaticOptions
+  [[nodiscard]] render::shaders::VoronoiStaticOptions
   voronoi_static_options() const noexcept override {
     const auto base = _inner.voronoi_static_options();
     return {.dimension_mask =
@@ -223,7 +223,7 @@ public:
                 base.may_need_radius && _spec.voronoi_may_need_radius};
   }
 
-  [[nodiscard]] WaveStaticOptions
+  [[nodiscard]] render::shaders::WaveStaticOptions
   wave_static_options() const noexcept override {
     const auto base = _inner.wave_static_options();
     return {.type_mask = base.type_mask & _spec.wave_type_mask,
@@ -288,4 +288,4 @@ void flatten_leaf_instructions(
 [[nodiscard]] std::size_t count_active_nonempty_shaders(
     const SvmTranslationRequest &request) noexcept;
 
-} // namespace psycles::render::shaders::translator_internal
+} // namespace psycles::compiler::lowering::direct

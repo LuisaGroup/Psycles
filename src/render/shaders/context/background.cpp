@@ -124,10 +124,10 @@ Float3 evaluate_cycles_svm_background_emission(
     const auto active_mask = cycles_svm_domain_shader_mask(
         *scene, PathCyclesSvmShaderDomain::background);
     const auto strategy = svm_compilation_policy(scene->device).strategy;
-    svm::translate_svm_nodes_assume_valid(
+    compiler::lowering::translate_svm_nodes_assume_valid(
         with_cycles_svm_tuning(
             *scene,
-            svm::SvmTranslationRequest{
+            compiler::lowering::SvmTranslationRequest{
                 .kernel_globals = kg,
                 .table = scene->shader_runtime->compilation.table,
                 .words = *scene->shader_runtime->word_buffer,
@@ -212,10 +212,10 @@ SampledSpectrum evaluate_cycles_svm_background_emission_spectral(
     const auto active_mask = cycles_svm_domain_shader_mask(
         *scene, PathCyclesSvmShaderDomain::background);
     const auto strategy = svm_compilation_policy(scene->device).strategy;
-    svm::translate_svm_nodes_assume_valid(
+    compiler::lowering::translate_svm_nodes_assume_valid(
         with_cycles_svm_tuning(
             *scene,
-            svm::SvmTranslationRequest{
+            compiler::lowering::SvmTranslationRequest{
                 .kernel_globals = kg,
                 .table = scene->shader_runtime->compilation.table,
                 .words = *scene->shader_runtime->word_buffer,

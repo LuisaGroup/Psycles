@@ -13,6 +13,7 @@ psycles_device_component(nodes
     nodes/camera.cpp
     nodes/color.cpp
     nodes/convert.cpp
+    nodes/dispatch.cpp
     nodes/fresnel.cpp
     nodes/gabor.cpp
     nodes/gabor_node.cpp
@@ -54,6 +55,7 @@ if(PSYCLES_ENABLE_OSL)
 endif()
 
 psycles_device_component(shader_context
+    svm/interpreter.cpp
     context/dual_math.cpp
     context/shader.cpp
     context/stack.cpp

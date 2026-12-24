@@ -1,9 +1,9 @@
-#include "op_dispatch.h"
+#include "dispatch.h"
 #if defined(PSYCLES_WITH_LUISA_OSL)
-#include "../../render/shaders/osl/script.h"
+#include "../osl/script.h"
 #endif
 
-#include "../../render/shaders/closures/volume.h"
+#include "../closures/volume.h"
 
 #include <luisa/dsl/syntax.h>
 

@@ -603,8 +603,8 @@ MeshDisplacementSceneComponent::build(
                             scene->shader_runtime->compilation.table.usage_for(
                                 abi::SHADER_TYPE_DISPLACEMENT);
                         const svm::PathState path_state{0u, 0u};
-                        svm::translate_svm_nodes_assume_valid(
-                            svm::SvmTranslationRequest{
+                        compiler::lowering::translate_svm_nodes_assume_valid(
+                            compiler::lowering::SvmTranslationRequest{
                                 .kernel_globals = kg,
                                 .table = scene->shader_runtime->compilation.table,
                                 .words = *scene->shader_runtime->word_buffer,

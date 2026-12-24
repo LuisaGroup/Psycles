@@ -5,9 +5,9 @@
 #include <memory>
 #include <string_view>
 
-namespace psycles::compiler::svm {
+namespace psycles::compiler::osl {
 
-[[nodiscard]] std::unique_ptr<GraphNode>
-make_osl_graph_node(std::string_view type);
+[[nodiscard]] std::unique_ptr<svm::GraphNode>
+make_graph_node(std::string_view type);
 
-} // namespace psycles::compiler::svm
+} // namespace psycles::compiler::osl
