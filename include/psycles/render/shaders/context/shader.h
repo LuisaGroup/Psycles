@@ -14,7 +14,6 @@
 #include <psycles/compiler/svm/noise_usage.h>
 #include <psycles/compiler/osl/binding.h>
 #include <psycles/render/surfaces/bsdf_tables.h>
-#include <psycles/render/spectra/spectral_tables.h>
 #include <psycles/render/spectra/spectrum.h>
 
 #include <array>
@@ -509,11 +508,6 @@ public:
            s->needs_rough_dispersion_lane_pdf(has_dispersive_materials());
   }
 
-    [[nodiscard]] virtual const spectra::SpectralTablesGpu *
-    spectral_tables() const noexcept {
-      const auto *s = spectrum();
-      return s != nullptr ? s->tables() : nullptr;
-    }
   [[nodiscard]] virtual const luisa::compute::Buffer<luisa::float4> *
   color_nodes_table() const noexcept {
     return nullptr;

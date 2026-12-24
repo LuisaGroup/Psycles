@@ -11,6 +11,7 @@
 #include "../../../shaders/context/light.h"
 #include "../../../schedule/memory/vt/cache.h"
 
+#include <psycles/render/spectra/value.h>
 #include <psycles/render/lights/light.h>
 
 #include <psycles/render/lights/analytic_light_sampling.h>

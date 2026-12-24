@@ -1,7 +1,7 @@
 #pragma once
 
 #include <psycles/render/integrators/transport/state.h>
-#include <psycles/render/spectra/sampled.h>
+#include <psycles/render/spectra/value.h>
 #include <psycles/render/surfaces/surface_ray.h>
 
 #include <type_traits>

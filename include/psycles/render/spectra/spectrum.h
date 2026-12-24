@@ -1,26 +1,17 @@
 #pragma once
-#include <psycles/core/plugin_registry.h>
-#include <psycles/io/linear_light.h>
-#include <span>
 
 #if !defined(PSYCLES_WITH_LUISA)
 #error "Include <psycles/render/spectra/spectrum.h> through the Psycles::luisa target."
 #endif
 
+#include <psycles/core/plugin_registry.h>
+#include <psycles/render/spectra/value.h>
 #include <psycles/scene/render.h>
-#include <psycles/scene/scene.h>
-#include <psycles/render/surfaces/bsdf_tables.h>
-#include <psycles/render/spectra/sampled.h>
-#include <psycles/render/spectra/spectral_tables.h>
 
-#include <array>
 #include <cstdint>
 #include <memory>
-#include <mutex>
 #include <optional>
-#include <string>
 #include <string_view>
-#include <vector>
 
 #include <luisa/dsl/syntax.h>
 #include <luisa/luisa-compute.h>
@@ -47,66 +38,12 @@ struct DirectLightSpectrumExtension {
   luisa::compute::Float u_lambda{0.0f};
 };
 
-class SpectrumInstance;
+namespace spectra {
+struct DeviceLut;
+}
 
-// Per-scene thread-safe spectral LUT builder and lazy GPU upload cache.
-// Guarantees zero GPU buffer allocations/uploads when only `srgb` is used.
-class SpectrumTableCache final {
-private:
-  using ConfigKey = scene::SpectrumConfig;
-
-  luisa::compute::Device _device;
-  luisa::compute::Stream *_default_stream{nullptr};
-  luisa::compute::Stream *_override_stream{nullptr};
-  scene::ShaderColorSpace _color_space;
-  mutable std::mutex _mutex;
-  mutable std::mutex _create_mutex;
-  std::optional<spectra::SpectralTablesHost> _host_tables;
-  std::shared_ptr<spectra::SpectralTablesGpu> _gpu_tables;
-  // A device scene normally uses one detector. If a render session switches
-  // sensor, keep the previously compiled instance and its tables immutable.
-  using Detector = std::shared_ptr<const scene::SpectralDetector>;
-  Detector _first_detector;
-  std::vector<std::pair<Detector, std::shared_ptr<spectra::SpectralTablesGpu>>>
-      _other_detectors;
-  std::vector<std::pair<ConfigKey, std::shared_ptr<const SpectrumInstance>>>
-      _instances;
-
-public:
-  SpectrumTableCache(luisa::compute::Device device,
-                     scene::ShaderColorSpace color_space = {}) noexcept;
-  SpectrumTableCache(luisa::compute::Device &device,
-                     luisa::compute::Stream &stream,
-                     scene::ShaderColorSpace color_space = {}) noexcept;
-
-  void ensure_illuminants(std::span<const io::LinearLightSpace> spaces,
-                          luisa::compute::Stream &stream);
-  [[nodiscard]] luisa::compute::Device &device() noexcept { return _device; }
-  [[nodiscard]] luisa::compute::Stream *default_stream() noexcept {
-    return _default_stream;
-  }
-  [[nodiscard]] const scene::ShaderColorSpace &color_space() const noexcept {
-    return _color_space;
-  }
-
-  [[nodiscard]] const spectra::SpectralTablesGpu &ensure_base_tables(
-      luisa::compute::Stream *upload_stream = nullptr);
-  // The cached spectrum instance owns this film-only lookup. Do not change
-  // the shared transport or source tables when switching camera response.
-  [[nodiscard]] std::unique_ptr<const spectra::SpectralTablesGpu>
-  make_hero_response(const scene::SpectralDetector &detector);
-  [[nodiscard]] const spectra::SpectralTablesGpu &ensure_xyz3_tables(
-      luisa::compute::Stream *upload_stream = nullptr,
-      const std::shared_ptr<const scene::SpectralDetector> &detector = {});
-  [[nodiscard]] const spectra::SpectralTablesGpu *
-  try_gpu_tables() const noexcept;
-  [[nodiscard]] bool has_gpu_tables() const noexcept;
-  [[nodiscard]] bool has_xyz3_gpu_tables() const noexcept;
-
-  [[nodiscard]] std::shared_ptr<const SpectrumInstance> get_or_create(
-      const scene::SpectrumConfig &config,
-      luisa::compute::Stream *upload_stream = nullptr);
-};
+class CyclesBsdfTableReader;
+class SpectrumCache;
 
 // Host-polymorphic spectral transport contract recorded during DSL AST build.
 class SpectrumInstance {
@@ -131,8 +68,7 @@ public:
   [[nodiscard]] virtual bool needs_rough_dispersion_lane_pdf(
       bool scene_has_dispersive) const noexcept = 0;
 
-  [[nodiscard]] virtual const spectra::SpectralTablesGpu *
-  tables() const noexcept {
+  [[nodiscard]] virtual const spectra::DeviceLut *lut() const noexcept {
     return nullptr;
   }
 
@@ -382,7 +318,7 @@ public:
   [[nodiscard]] virtual std::string_view name() const noexcept = 0;
   [[nodiscard]] virtual SpectrumSupport support() const noexcept { return {}; }
   [[nodiscard]] virtual std::shared_ptr<SpectrumInstance> create(
-      SpectrumTableCache &table_cache,
+      SpectrumCache &cache,
       const scene::SpectrumConfig &config) const = 0;
 };
 
@@ -399,7 +335,7 @@ public:
   }
   [[nodiscard]] SpectrumSupport support(const scene::SpectrumConfig &config) const noexcept;
   [[nodiscard]] std::shared_ptr<SpectrumInstance> create(
-      SpectrumTableCache &table_cache,
+      SpectrumCache &cache,
       const scene::SpectrumConfig &config) const;
 };
 

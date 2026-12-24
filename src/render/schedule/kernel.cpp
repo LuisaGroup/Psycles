@@ -1,3 +1,4 @@
+#include <psycles/render/spectra/cache.h>
 #include <psycles/platform/recording.h>
 #include <psycles/platform/device_execution.h>
 #include "../integrators/transport/sppm/pass.h"
@@ -853,7 +854,7 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
     }
     prepare_film_buffers(count, settings, /*clear_now=*/false);
     LUISA_ASSERT(_scene && _scene->spectrum_cache,
-                 "LuisaSceneData requires SpectrumTableCache.");
+                 "LuisaSceneData requires SpectrumCache.");
     if (!_spectrum || _spectrum->config() != signature.spectrum) {
         _spectrum = _scene->spectrum_cache->get_or_create(
             signature.spectrum, &_stream);

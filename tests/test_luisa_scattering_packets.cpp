@@ -18,6 +18,7 @@
 #include <psycles/scene/optical_table.h>
 #include <psycles/scene/measured_brdf.h>
 #include <psycles/render/surfaces/bsdf_tables.h>
+#include <psycles/render/spectra/cache.h>
 #include <psycles/render/spectra/spectrum.h>
 #include <psycles/render/surfaces/fiber.h>
 #include <algorithm>
@@ -124,7 +125,7 @@ std::vector<float> measured_record() {
 
 bool measured(Device &device,bool xyz) {
     auto stream=device.create_stream();
-    backend::SpectrumTableCache cache(device,stream);
+    backend::SpectrumCache cache(device,stream);
     const auto spec=cache.get_or_create({.plugin_name=xyz ? "xyz3":"hero_4"},&stream);
     const auto table_data=measured_record();
     constexpr auto measured_mask=1ull<<tag::type_measured;
@@ -196,7 +197,7 @@ bool measured(Device &device,bool xyz) {
 
 bool run(Device &device,bool radiance,bool xyz) {
     auto stream=device.create_stream();
-    backend::SpectrumTableCache cache(device,stream);
+    backend::SpectrumCache cache(device,stream);
     const auto spec=cache.get_or_create({.plugin_name=xyz ? "xyz3":"hero_4"},&stream);
     const unsigned lanes=spec->dimension();
     const auto glass_table=table(),metal_table=conductor();
@@ -359,7 +360,7 @@ bool frame_diffuse_check(Device &device) {
     constexpr auto model=tag::type_frame_diffuse;
     constexpr auto cmask=(1ull<<model)|(1ull<<tag::type_diffuse);
     auto stream=device.create_stream();
-    backend::SpectrumTableCache cache(device,stream);
+    backend::SpectrumCache cache(device,stream);
     const auto spec=cache.get_or_create({.plugin_name = "xyz3"},&stream);
     Kernel1D kernel=[&](BufferFloat lut,BufferFloat4 variates,BufferFloat4 out) {
         const auto i=dispatch_x();
@@ -502,7 +503,7 @@ bool regularized_packet(Device &device) {
         p[22]=0xffffu|(t.enable<<24u);
     }
     auto stream=device.create_stream();
-    backend::SpectrumTableCache cache(device,stream);
+    backend::SpectrumCache cache(device,stream);
     const auto spec=cache.get_or_create({.plugin_name = "xyz3"},&stream);
     Kernel1D kernel=[&](BufferUInt source,BufferFloat lut,BufferFloat4 out) {
         const UInt i=dispatch_x();
@@ -619,7 +620,7 @@ double gain(const std::vector<float> &data,const Case &c,double mu,double eta,do
 
 bool check(Device &device,bool radiance,unsigned trials) {
     auto stream=device.create_stream();
-    backend::SpectrumTableCache cache(device,stream);
+    backend::SpectrumCache cache(device,stream);
     const auto spec=cache.get_or_create({.plugin_name = "xyz3"},&stream);
     const auto stock=backend::detail::make_cycles_bsdf_table_values(psycles::scene::ShaderColorSpace{});
     std::vector<float> data(stock.begin(),stock.end());
@@ -823,7 +824,7 @@ bool run(Device &device,const char *path,float endpoint,bool angular=false,bool 
         if (!std::isfinite(std::bit_cast<float>(code[i]))) throw std::runtime_error("need literal layer input");
     }
     auto stream=device.create_stream();
-    backend::SpectrumTableCache cache(device,stream);
+    backend::SpectrumCache cache(device,stream);
     const auto spec=cache.get_or_create({.plugin_name = "xyz3"},&stream);
     std::vector<luisa::float4> in(total*(angular?3u:2u)),values(total*fields);
     if (angular) {

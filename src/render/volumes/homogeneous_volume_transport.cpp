@@ -1,4 +1,3 @@
-#include <psycles/render/spectra/spectral_tables.h>
 #include <psycles/render/volumes/homogeneous_volume_transport.h>
 
 #include <luisa/dsl/sugar.h>

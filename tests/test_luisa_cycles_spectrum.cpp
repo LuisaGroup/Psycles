@@ -1,5 +1,8 @@
+#include <psycles/render/spectra/cache.h>
+#include <psycles/render/spectra/conversion.h>
+#include <psycles/render/spectra/lut.h>
+#include <psycles/render/spectra/sample.h>
 #include <psycles/render/spectra/spectrum.h>
-#include <psycles/render/spectra/spectral_tables.h>
 #include "../src/render/surfaces/thin_film_fresnel.h"
 
 #include <algorithm>
@@ -42,7 +45,7 @@ using namespace psycles::render::detail;
          std::max(r5 * d, 1.0e-30);
 }
 
-[[nodiscard]] bool run_host_tests(const SpectralTablesHost &tables) {
+[[nodiscard]] bool run_host_tests(const HostLut &lut) {
   // 1. Wavelength importance sampling CDF bounds, monotonicity & PDF integral.
   const float l0 = sample_visible_wavelength_host(0.0f);
   const float l1 = sample_visible_wavelength_host(0.999999f);
@@ -92,14 +95,14 @@ using namespace psycles::render::detail;
         const luisa::float3 in{static_cast<float>(r) / (N - 1),
                                static_cast<float>(g) / (N - 1),
                                static_cast<float>(b) / (N - 1)};
-        const auto xyz = integrate_reflectance_xyz_host(tables, in);
+        const auto xyz = integrate_reflectance_xyz_host(lut, in);
         const luisa::float3 out{
-            tables.spec_xyz_to_r.x * xyz.x + tables.spec_xyz_to_r.y * xyz.y +
-                tables.spec_xyz_to_r.z * xyz.z,
-            tables.spec_xyz_to_g.x * xyz.x + tables.spec_xyz_to_g.y * xyz.y +
-                tables.spec_xyz_to_g.z * xyz.z,
-            tables.spec_xyz_to_b.x * xyz.x + tables.spec_xyz_to_b.y * xyz.y +
-                tables.spec_xyz_to_b.z * xyz.z};
+            lut.spec_xyz_to_r.x * xyz.x + lut.spec_xyz_to_r.y * xyz.y +
+                lut.spec_xyz_to_r.z * xyz.z,
+            lut.spec_xyz_to_g.x * xyz.x + lut.spec_xyz_to_g.y * xyz.y +
+                lut.spec_xyz_to_g.z * xyz.z,
+            lut.spec_xyz_to_b.x * xyz.x + lut.spec_xyz_to_b.y * xyz.y +
+                lut.spec_xyz_to_b.z * xyz.z};
         const float err = std::max({std::abs(out.x - in.x),
                                     std::abs(out.y - in.y),
                                     std::abs(out.z - in.z)});
@@ -115,14 +118,14 @@ using namespace psycles::render::detail;
        {luisa::float3{0.99f, 0.99f, 0.99f},
         luisa::float3{0.999f, 0.999f, 0.999f},
         luisa::float3{0.99f, 0.95f, 0.97f}}) {
-    const auto xyz = integrate_reflectance_xyz_host(tables, nw);
+    const auto xyz = integrate_reflectance_xyz_host(lut, nw);
     const luisa::float3 out{
-        tables.spec_xyz_to_r.x * xyz.x + tables.spec_xyz_to_r.y * xyz.y +
-            tables.spec_xyz_to_r.z * xyz.z,
-        tables.spec_xyz_to_g.x * xyz.x + tables.spec_xyz_to_g.y * xyz.y +
-            tables.spec_xyz_to_g.z * xyz.z,
-        tables.spec_xyz_to_b.x * xyz.x + tables.spec_xyz_to_b.y * xyz.y +
-            tables.spec_xyz_to_b.z * xyz.z};
+        lut.spec_xyz_to_r.x * xyz.x + lut.spec_xyz_to_r.y * xyz.y +
+            lut.spec_xyz_to_r.z * xyz.z,
+        lut.spec_xyz_to_g.x * xyz.x + lut.spec_xyz_to_g.y * xyz.y +
+            lut.spec_xyz_to_g.z * xyz.z,
+        lut.spec_xyz_to_b.x * xyz.x + lut.spec_xyz_to_b.y * xyz.y +
+            lut.spec_xyz_to_b.z * xyz.z};
     const float err = std::max({std::abs(out.x - nw.x),
                                 std::abs(out.y - nw.y),
                                 std::abs(out.z - nw.z)});
@@ -144,18 +147,18 @@ using namespace psycles::render::detail;
   for (std::size_t i = 0; i < spectral_cie_sample_count; ++i) {
     const float w =
         (i == 0 || i + 1 == spectral_cie_sample_count) ? 0.5f : 1.0f;
-    const auto &e = tables.cie_illuminant[i];
+    const auto &e = lut.cie_illuminant[i];
     d65_xyz.x += w * e.x * e.w;
     d65_xyz.y += w * e.y * e.w;
     d65_xyz.z += w * e.z * e.w;
   }
   const luisa::float3 d65_rgb{
-      tables.spec_xyz_to_r.x * d65_xyz.x + tables.spec_xyz_to_r.y * d65_xyz.y +
-          tables.spec_xyz_to_r.z * d65_xyz.z,
-      tables.spec_xyz_to_g.x * d65_xyz.x + tables.spec_xyz_to_g.y * d65_xyz.y +
-          tables.spec_xyz_to_g.z * d65_xyz.z,
-      tables.spec_xyz_to_b.x * d65_xyz.x + tables.spec_xyz_to_b.y * d65_xyz.y +
-          tables.spec_xyz_to_b.z * d65_xyz.z};
+      lut.spec_xyz_to_r.x * d65_xyz.x + lut.spec_xyz_to_r.y * d65_xyz.y +
+          lut.spec_xyz_to_r.z * d65_xyz.z,
+      lut.spec_xyz_to_g.x * d65_xyz.x + lut.spec_xyz_to_g.y * d65_xyz.y +
+          lut.spec_xyz_to_g.z * d65_xyz.z,
+      lut.spec_xyz_to_b.x * d65_xyz.x + lut.spec_xyz_to_b.y * d65_xyz.y +
+          lut.spec_xyz_to_b.z * d65_xyz.z};
   if (!approx3(d65_rgb, {1.0f, 1.0f, 1.0f}, 2.0e-5f)) {
     std::cerr << "FAIL D65 white rgb={" << d65_rgb.x << "," << d65_rgb.y
               << "," << d65_rgb.z << "}\n";
@@ -175,16 +178,16 @@ using namespace psycles::render::detail;
                              static_cast<std::size_t>(blackbody_lut_count - 2u));
     const double frac = pos - static_cast<double>(i0);
     const double norm =
-        std::exp(std::log(static_cast<double>(tables.blackbody_norm[i0])) *
+        std::exp(std::log(static_cast<double>(lut.blackbody_norm[i0])) *
                      (1.0 - frac) +
-                 std::log(static_cast<double>(tables.blackbody_norm[i0 + 1u])) *
+                 std::log(static_cast<double>(lut.blackbody_norm[i0 + 1u])) *
                      frac);
     double Y = 0.0;
     for (std::size_t i = 0; i < spectral_cie_sample_count; ++i) {
       const double wl = static_cast<double>(spectral_lambda_min + i);
       const double w =
           (i == 0 || i + 1 == spectral_cie_sample_count) ? 0.5 : 1.0;
-      Y += w * tables.cie_illuminant[i].y * eval_planck_rel_ref(wl, T) * norm;
+      Y += w * lut.cie_illuminant[i].y * eval_planck_rel_ref(wl, T) * norm;
     }
     if (std::abs(Y - 1.0) > 5.0e-4) {
       std::cerr << "FAIL blackbody Y integral at T=" << T << " Y=" << Y << "\n";
@@ -199,21 +202,21 @@ using namespace psycles::render::detail;
 int main(int argc, char **argv) {
   const std::string_view backend = argc > 1 ? argv[1] : "fallback";
   const ShaderColorSpace cs{};
-  const auto host_tables = build_spectral_tables_host(cs);
-  if (!run_host_tests(host_tables)) {
+  const auto host_lut = build_lut(cs);
+  if (!run_host_tests(host_lut)) {
     return EXIT_FAILURE;
   }
 
   Context context{argv[0]};
   auto device = context.create_device(backend);
   auto stream = device.create_stream();
-  psycles::render::SpectrumTableCache cache{device, stream, cs};
+  psycles::render::SpectrumCache cache{device, stream, cs};
   const auto spectrum = cache.get_or_create({.plugin_name = "hero_4"}, &stream);
-  if (!spectrum || spectrum->dimension() != 4u || !spectrum->tables()) {
+  if (!spectrum || spectrum->dimension() != 4u || !spectrum->lut()) {
     std::cerr << "Expected a four-lane hero spectrum with uploaded tables.\n";
     return EXIT_FAILURE;
   }
-  const auto *gpu_tables = spectrum->tables();
+  const auto *device_lut = spectrum->lut();
 
   // Test colors for Monte Carlo round-trip on GPU.
   constexpr std::array<luisa::float3, 8> test_colors{{
@@ -261,7 +264,7 @@ int main(int argc, char **argv) {
       const Float T = temps->read(color_idx);
       const auto spd = spectrum->blackbody(T, sw);
       const Float3 rgb = spectrum->to_rgb(spd, sw);
-      const Float lum = dot(make_float3(gpu_tables->rgb_to_y), rgb);
+      const Float lum = dot(make_float3(device_lut->rgb_to_y), rgb);
       out_bb->write(color_idx * sample_count + sample_idx,
                     make_float4(rgb.x, rgb.y, rgb.z, lum));
     };
@@ -362,10 +365,10 @@ int main(int argc, char **argv) {
                              static_cast<std::size_t>(blackbody_lut_count - 2u));
     const double frac = pos - static_cast<double>(i0);
     const double norm =
-        std::exp(std::log(static_cast<double>(host_tables.blackbody_norm[i0])) *
+        std::exp(std::log(static_cast<double>(host_lut.blackbody_norm[i0])) *
                      (1.0 - frac) +
                  std::log(static_cast<double>(
-                     host_tables.blackbody_norm[i0 + 1u])) *
+                     host_lut.blackbody_norm[i0 + 1u])) *
                      frac);
     double ex_x = 0.0, ex_y = 0.0, ex_z = 0.0;
     for (std::size_t i = 0; i < spectral_cie_sample_count; ++i) {
@@ -373,20 +376,20 @@ int main(int argc, char **argv) {
       const double w =
           (i == 0 || i + 1 == spectral_cie_sample_count) ? 0.5 : 1.0;
       const double s = eval_planck_rel_ref(wl, T) * norm;
-      ex_x += w * host_tables.cie_illuminant[i].x * s;
-      ex_y += w * host_tables.cie_illuminant[i].y * s;
-      ex_z += w * host_tables.cie_illuminant[i].z * s;
+      ex_x += w * host_lut.cie_illuminant[i].x * s;
+      ex_y += w * host_lut.cie_illuminant[i].y * s;
+      ex_z += w * host_lut.cie_illuminant[i].z * s;
     }
     const luisa::float3 expected_bb{
-        static_cast<float>(host_tables.spec_xyz_to_r.x * ex_x +
-                           host_tables.spec_xyz_to_r.y * ex_y +
-                           host_tables.spec_xyz_to_r.z * ex_z),
-        static_cast<float>(host_tables.spec_xyz_to_g.x * ex_x +
-                           host_tables.spec_xyz_to_g.y * ex_y +
-                           host_tables.spec_xyz_to_g.z * ex_z),
-        static_cast<float>(host_tables.spec_xyz_to_b.x * ex_x +
-                           host_tables.spec_xyz_to_b.y * ex_y +
-                           host_tables.spec_xyz_to_b.z * ex_z)};
+        static_cast<float>(host_lut.spec_xyz_to_r.x * ex_x +
+                           host_lut.spec_xyz_to_r.y * ex_y +
+                           host_lut.spec_xyz_to_r.z * ex_z),
+        static_cast<float>(host_lut.spec_xyz_to_g.x * ex_x +
+                           host_lut.spec_xyz_to_g.y * ex_y +
+                           host_lut.spec_xyz_to_g.z * ex_z),
+        static_cast<float>(host_lut.spec_xyz_to_b.x * ex_x +
+                           host_lut.spec_xyz_to_b.y * ex_y +
+                           host_lut.spec_xyz_to_b.z * ex_z)};
 
     double sum_lum = 0.0;
     double sum_r = 0.0, sum_g = 0.0, sum_b = 0.0;

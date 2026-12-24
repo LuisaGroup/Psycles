@@ -5,7 +5,7 @@
 #endif
 
 #include <psycles/render/dsl/types.h>
-#include <psycles/render/spectra/sampled.h>
+#include <psycles/render/spectra/value.h>
 
 #include <optional>
 

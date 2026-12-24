@@ -1,3 +1,4 @@
+#include <psycles/render/spectra/value.h>
 #include <psycles/core/constants.h>
 #include <psycles/render/samplers/address.h>
 #include <psycles/render/integrators/transport/dimensions.h>
@@ -11,7 +12,6 @@
 #include <psycles/platform/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/platform/directions.h>
-#include <psycles/render/spectra/spectral_tables.h>
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/render/surfaces/beam_diffusion.h>
 #include <psycles/render/surfaces/bsdf_tables.h>

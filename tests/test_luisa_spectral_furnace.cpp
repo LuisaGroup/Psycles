@@ -6,10 +6,10 @@
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
-#include <psycles/render/spectra/spectral_tables.h>
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/compiler/lowering/translator.h>
 #include <psycles/render/schedule/renderer.h>
+#include <psycles/render/spectra/cache.h>
 #include <psycles/render/spectra/spectrum.h>
 
 #include "../src/render/shaders/context/evaluation.h"
@@ -37,7 +37,6 @@ namespace abi = psycles::compiler::svm;
 namespace c = psycles::scene;
 namespace b = psycles::render;
 namespace svm = psycles::render::shaders;
-namespace spec = psycles::render::spectra;
 
 static_assert(sizeof(b::detail::DirectLightTaskCall) == 224u,
               "DirectLightTaskCall must remain exactly 224 bytes.");
@@ -60,7 +59,7 @@ public:
 [[nodiscard]] bool test_translator_parity(Device &device, Stream &stream,
                                           std::string_view backend) {
   const c::ShaderColorSpace cs{};
-  b::SpectrumTableCache spec_cache{device, stream, cs};
+  b::SpectrumCache spec_cache{device, stream, cs};
   const auto spec_inst = b::SpectrumRegistry::instance().create(
       spec_cache, {.plugin_name = "hero_4"});
 

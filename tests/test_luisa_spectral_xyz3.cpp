@@ -4,9 +4,12 @@
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/render/spectra/spectral_tables.h>
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/render/schedule/renderer.h>
+#include <psycles/render/spectra/cache.h>
+#include <psycles/render/spectra/conversion.h>
+#include <psycles/render/spectra/lut.h>
+#include <psycles/render/spectra/sample.h>
 #include <psycles/render/spectra/spectrum.h>
 
 #include "../src/render/shaders/context/evaluation.h"
@@ -346,20 +349,20 @@ struct Stats {
 // 1. Host LUT & quadrature verification
 [[nodiscard]] bool test_xyz3_luts_and_quadrature(bool dump = false) {
   const c::ShaderColorSpace cs{};
-  const auto tables = spec::build_spectral_tables_host(cs);
-  if (tables.xyz3_cdfinv.size() != spec::xyz3_cdfinv_lut_count ||
-      tables.xyz3_collapse.size() != spec::xyz3_collapse_lut_count) {
+  const auto lut = spec::build_lut(cs);
+  if (lut.xyz3_cdfinv.size() != spec::xyz3_cdfinv_lut_count ||
+      lut.xyz3_collapse.size() != spec::xyz3_collapse_lut_count) {
     std::cerr << "FAIL Test 1: unexpected xyz3 LUT sizes\n";
     return false;
   }
 
   if (dump) {
-    const auto nm = spec::sample_xyz3_lambdas_host(tables, 0.43f);
+    const auto nm = spec::sample_xyz3_lambdas_host(lut, 0.43f);
     std::cout << std::setprecision(9) << "xyz3_nm," << nm.x << ',' << nm.y << ',' << nm.z << '\n';
   }
-  auto prev = tables.xyz3_cdfinv.front();
-  for (std::size_t i = 0u; i < tables.xyz3_cdfinv.size(); ++i) {
-    const auto v = tables.xyz3_cdfinv[i];
+  auto prev = lut.xyz3_cdfinv.front();
+  for (std::size_t i = 0u; i < lut.xyz3_cdfinv.size(); ++i) {
+    const auto v = lut.xyz3_cdfinv[i];
     if (v.x < spec::spectral_lambda_min - 1e-4f ||
         v.x > spec::spectral_lambda_max + 1e-4f ||
         v.y < spec::spectral_lambda_min - 1e-4f ||
@@ -388,8 +391,8 @@ struct Stats {
     const float lam = spec::spectral_lambda_min +
                       static_cast<float>(i * d_lambda);
     const double wt = (i == 0 || i == kSteps) ? 0.5 * d_lambda : d_lambda;
-    const auto w_raw = spec::xyz3_collapse_weight_host(tables, lam);
-    const auto p_xyz = spec::xyz3_pdf_host(tables, lam);
+    const auto w_raw = spec::xyz3_collapse_weight_host(lut, lam);
+    const auto p_xyz = spec::xyz3_pdf_host(lut, lam);
     const double p_mix =
         (static_cast<double>(p_xyz.x) + static_cast<double>(p_xyz.y) +
          static_cast<double>(p_xyz.z)) /
@@ -402,8 +405,8 @@ struct Stats {
         static_cast<std::size_t>(spec::spectral_cie_sample_count) - 2u);
     const double cf = cie_pos - static_cast<double>(c0);
     const double d65 =
-        static_cast<double>(tables.cie_illuminant[c0].w) * (1.0 - cf) +
-        static_cast<double>(tables.cie_illuminant[c0 + 1u].w) * cf;
+        static_cast<double>(lut.cie_illuminant[c0].w) * (1.0 - cf) +
+        static_cast<double>(lut.cie_illuminant[c0 + 1u].w) * cf;
     sum_pmix += wt * p_mix;
     sum_w_pmix[0u] += wt * static_cast<double>(w_raw.x) * p_mix;
     sum_w_pmix[1u] += wt * static_cast<double>(w_raw.y) * p_mix;
@@ -424,7 +427,7 @@ struct Stats {
     }
   }
   const auto rgb_white = spec::xyz3_to_rgb_host(
-      tables, {static_cast<float>(sum_d65_w_pmix[0u]),
+      lut, {static_cast<float>(sum_d65_w_pmix[0u]),
                static_cast<float>(sum_d65_w_pmix[1u]),
                static_cast<float>(sum_d65_w_pmix[2u])});
   if (std::abs(sum_pmix - 1.0) > 1.0e-3 ||
@@ -442,8 +445,8 @@ struct Stats {
   }
 
   // Verify signed negative Rec.709 R at monochromatic cyan-green 500 nm
-  const auto w500 = spec::xyz3_collapse_weight_host(tables, 500.0f);
-  const auto rgb500 = spec::xyz3_to_rgb_host(tables, w500);
+  const auto w500 = spec::xyz3_collapse_weight_host(lut, 500.0f);
+  const auto rgb500 = spec::xyz3_to_rgb_host(lut, w500);
   if (!(rgb500.x < -0.1f && rgb500.y > 0.2f)) {
     std::cerr << "FAIL Test 1: expected negative Rec.709 R at 500 nm, got ("
               << rgb500.x << ", " << rgb500.y << ", " << rgb500.z << ")\n";
@@ -460,7 +463,7 @@ struct Stats {
                                                   std::string_view backend,
                                                   bool sheet = false, bool dump = false) {
   const c::ShaderColorSpace cs{};
-  b::SpectrumTableCache spec_cache{device, stream, cs};
+  b::SpectrumCache spec_cache{device, stream, cs};
   const auto xyz3_spec = b::SpectrumRegistry::instance().create(
       spec_cache, {.plugin_name = "xyz3"});
 
@@ -1138,7 +1141,7 @@ struct Stats {
 // XYZ3 collapse and sampling must follow the active detector response, while
 // source RGB reconstruction remains a property of the scene.
 [[nodiscard]] bool test_xyz3_detectors(Device &device, Stream &stream) {
-  const auto base = spec::build_spectral_base_tables_host({});
+  const auto base = spec::build_base_lut({});
   auto a = std::make_shared<c::SpectralDetector>();
   a->to_rgb = {{{1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f, 1.f}}};
   a->sensitivity.assign(471u, {1.f / 470.f, 2.f / 470.f, 3.f / 470.f});
@@ -1182,7 +1185,7 @@ struct Stats {
   // A linear detector ramp has an analytic value at any sub-nanometer
   // wavelength. Setting L = PDF cancels the proposal in each lane.
   {
-    b::SpectrumTableCache hero_cache{device, stream};
+    b::SpectrumCache hero_cache{device, stream};
     auto ramp = std::make_shared<c::SpectralDetector>(*a);
     for (size_t i = 0; i < ramp->sensitivity.size(); ++i) {
       ramp->sensitivity[i].y = (1.f + float(i) / 470.f) / 470.f;
@@ -1197,7 +1200,7 @@ struct Stats {
     const auto balanced = hero_cache.get_or_create(
         {.plugin_name = "hero_4", .detector = wb}, &stream);
     if (!on || !off || !balanced || on == off || on == balanced ||
-        on->tables() != off->tables() || hero_cache.has_xyz3_gpu_tables() ||
+        on->lut() != off->lut() || hero_cache.has_xyz3_lut() ||
         hero_cache.get_or_create(film, &stream) != on) {
       std::cerr << "Hero sensor contaminated the shared transport cache\n";
       return false;
@@ -1257,13 +1260,13 @@ struct Stats {
     }
     std::cout << "Hero detector response, PDF, source isolation and white balance passed\n";
   }
-  b::SpectrumTableCache cache{device, stream};
+  b::SpectrumCache cache{device, stream};
   const c::SpectrumConfig standard{.plugin_name = "xyz3"};
   const c::SpectrumConfig custom{.plugin_name = "xyz3", .detector = a};
   const auto first = cache.get_or_create(standard, &stream);
   const auto second = cache.get_or_create(custom, &stream);
-  const auto *s = first->tables();
-  const auto *d = second->tables();
+  const auto *s = first->lut();
+  const auto *d = second->lut();
   if (first != cache.get_or_create(standard, &stream) ||
       second != cache.get_or_create(custom, &stream) || !s || !d || s == d ||
       std::abs(d->xyz3_to_b.z - 3.f) > 1.e-6f ||
@@ -1279,8 +1282,8 @@ struct Stats {
   const auto after = cache.get_or_create(
       {.plugin_name = "xyz3", .detector = third}, &stream);
   if (!s->illuminants || d->illuminants != s->illuminants ||
-      after->tables()->illuminants != s->illuminants ||
-      std::abs(after->tables()->xyz3_to_g.y - 1.f) > 1.e-6f) {
+      after->lut()->illuminants != s->illuminants ||
+      std::abs(after->lut()->xyz3_to_g.y - 1.f) > 1.e-6f) {
     std::cerr << "Detector variant lost its shared scene illuminant atlas\n";
     return false;
   }

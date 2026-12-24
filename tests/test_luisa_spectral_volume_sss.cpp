@@ -5,11 +5,14 @@
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
-#include <psycles/render/spectra/spectral_tables.h>
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/compiler/lowering/translator.h>
 #include <psycles/render/volumes/heterogeneous_volume_tracking.h>
 #include <psycles/render/schedule/renderer.h>
+#include <psycles/render/spectra/cache.h>
+#include <psycles/render/spectra/conversion.h>
+#include <psycles/render/spectra/lut.h>
+#include <psycles/render/spectra/sample.h>
 #include <psycles/render/spectra/spectrum.h>
 
 #include "../src/render/shaders/context/evaluation.h"
@@ -249,7 +252,7 @@ struct ImageStats {
                                                         Stream &stream,
                                                         std::string_view backend) {
   const c::ShaderColorSpace cs{};
-  b::SpectrumTableCache spec_cache{device, stream, cs};
+  b::SpectrumCache spec_cache{device, stream, cs};
   const auto spec_inst = b::SpectrumRegistry::instance().create(
       spec_cache, {.plugin_name = "hero_4"});
   const psycles::compiler::ShaderCompiler frontend{
@@ -433,7 +436,7 @@ struct ImageStats {
   // 2a: Beer-Lambert chromatic absorption vs analytic host spectral integral
   {
     const c::ShaderColorSpace cs{};
-    const auto host_tables = spec::build_spectral_tables_host(cs);
+    const auto host_lut = spec::build_lut(cs);
     const luisa::float3 abs_color{0.20f, 0.85f, 0.95f};
     constexpr std::uint32_t kStrata = 256u;
     double ref_x = 0.0, ref_y = 0.0, ref_z = 0.0;
@@ -446,7 +449,7 @@ struct ImageStats {
           spec::sample_visible_wavelength_host(h + 0.50f),
           spec::sample_visible_wavelength_host(h + 0.75f)};
       const luisa::float4 refl =
-          spec::eval_rgb2spec_reflectance_host(host_tables, abs_color, lambdas);
+          spec::eval_rgb2spec_reflectance_host(host_lut, abs_color, lambdas);
       const float *ls = &lambdas.x;
       const float *rs = &refl.x;
       for (std::size_t k = 0u; k < 4u; ++k) {
@@ -458,10 +461,10 @@ struct ImageStats {
             static_cast<float>(spec::spectral_lambda_max -
                                spec::spectral_lambda_min));
         const auto i0 = std::min(static_cast<std::size_t>(pos),
-                                 host_tables.cie_illuminant.size() - 2u);
+                                 host_lut.cie_illuminant.size() - 2u);
         const float f = pos - static_cast<float>(i0);
-        const auto c0 = host_tables.cie_illuminant[i0];
-        const auto c1 = host_tables.cie_illuminant[i0 + 1u];
+        const auto c0 = host_lut.cie_illuminant[i0];
+        const auto c1 = host_lut.cie_illuminant[i0 + 1u];
         const float cx = c0.x + (c1.x - c0.x) * f;
         const float cy = c0.y + (c1.y - c0.y) * f;
         const float cz = c0.z + (c1.z - c0.z) * f;
@@ -476,15 +479,15 @@ struct ImageStats {
     ref_y /= static_cast<double>(kStrata);
     ref_z /= static_cast<double>(kStrata);
     const std::array<float, 3u> ref_rgb{
-        static_cast<float>(ref_x * host_tables.spec_xyz_to_r.x +
-                           ref_y * host_tables.spec_xyz_to_r.y +
-                           ref_z * host_tables.spec_xyz_to_r.z),
-        static_cast<float>(ref_x * host_tables.spec_xyz_to_g.x +
-                           ref_y * host_tables.spec_xyz_to_g.y +
-                           ref_z * host_tables.spec_xyz_to_g.z),
-        static_cast<float>(ref_x * host_tables.spec_xyz_to_b.x +
-                           ref_y * host_tables.spec_xyz_to_b.y +
-                           ref_z * host_tables.spec_xyz_to_b.z)};
+        static_cast<float>(ref_x * host_lut.spec_xyz_to_r.x +
+                           ref_y * host_lut.spec_xyz_to_r.y +
+                           ref_z * host_lut.spec_xyz_to_r.z),
+        static_cast<float>(ref_x * host_lut.spec_xyz_to_g.x +
+                           ref_y * host_lut.spec_xyz_to_g.y +
+                           ref_z * host_lut.spec_xyz_to_g.z),
+        static_cast<float>(ref_x * host_lut.spec_xyz_to_b.x +
+                           ref_y * host_lut.spec_xyz_to_b.y +
+                           ref_z * host_lut.spec_xyz_to_b.z)};
 
     c::ShaderGraph vol_g;
     const auto transp = vol_g.add_node(

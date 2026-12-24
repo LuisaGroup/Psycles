@@ -11,6 +11,7 @@
 #include "../volumes/majorant_resources.h"
 
 #include <psycles/render/schedule/renderer.h>
+#include <psycles/render/spectra/cache.h>
 #include <psycles/render/spectra/spectrum.h>
 
 #include <array>
@@ -72,7 +73,7 @@ struct LuisaSceneData {
     std::uint32_t world_max_bounces{1024u};
           Buffer<float> cycles_bsdf_table_buffer;
       Buffer<luisa::float4> cycles_color_nodes_table;
-    std::shared_ptr<SpectrumTableCache> spectrum_cache;
+    std::shared_ptr<SpectrumCache> spectrum_cache;
     bool has_dispersive_materials{false};
     [[nodiscard]] bool needs_shadow_mis() const noexcept {
         return shader_runtime && shader_runtime->shadow_only_skip_buffer.has_value();

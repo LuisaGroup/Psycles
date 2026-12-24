@@ -3,6 +3,8 @@
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
 #include <psycles/render/schedule/renderer.h>
+#include <psycles/render/spectra/cache.h>
+#include <psycles/render/spectra/lut.h>
 #include <psycles/render/spectra/spectrum.h>
 
 #include "../src/render/integrators/transport/direct/task.h"
@@ -71,9 +73,8 @@ public:
       bool scene_has_dispersive) const noexcept override {
     return _inner->needs_rough_dispersion_lane_pdf(scene_has_dispersive);
   }
-  [[nodiscard]] const b::spectra::SpectralTablesGpu *
-  tables() const noexcept override {
-    return _inner->tables();
+  [[nodiscard]] const b::spectra::DeviceLut *lut() const noexcept override {
+    return _inner->lut();
   }
   [[nodiscard]] b::SampledWavelengths sample_wavelengths(
       Expr<float> u) const noexcept override {
@@ -320,11 +321,11 @@ public:
     return "test_custom_spectrum";
   }
   [[nodiscard]] std::shared_ptr<b::SpectrumInstance> create(
-      b::SpectrumTableCache &table_cache,
+      b::SpectrumCache &cache,
       const c::SpectrumConfig &config) const override {
     auto hero_plugin = b::SpectrumRegistry::instance().find("hero_4");
     auto inner = hero_plugin->create(
-        table_cache, c::SpectrumConfig{.plugin_name = "hero_4"});
+        cache, c::SpectrumConfig{.plugin_name = "hero_4"});
     return std::make_shared<ForwardingCustomSpectrumInstance>(
         config, std::move(inner));
   }
@@ -404,7 +405,7 @@ public:
 
   // Test srgb lazy zero-table invariant first on its own clean cache.
   {
-    b::SpectrumTableCache srgb_cache{device, stream};
+    b::SpectrumCache srgb_cache{device, stream};
     const auto srgb =
         srgb_cache.get_or_create({.plugin_name = "srgb"}, &stream);
     if (srgb->dimension() != 3u || !srgb->is_fixed() || srgb->is_spectral() ||
@@ -412,13 +413,13 @@ public:
         srgb->is_xyz3() || srgb->allows_negative_rgb() ||
         srgb->extra_direct_light_queue_bytes() != 0u ||
         srgb->extra_caustics_queue_bytes() != 0u ||
-        srgb_cache.has_gpu_tables() || srgb_cache.has_xyz3_gpu_tables()) {
+        srgb_cache.has_device_lut() || srgb_cache.has_xyz3_lut()) {
       std::cerr << "srgb invariant violation on " << backend << '\n';
       return false;
     }
   }
 
-  b::SpectrumTableCache cache{device, stream};
+  b::SpectrumCache cache{device, stream};
   const auto xyz3 =
       cache.get_or_create({.plugin_name = "xyz3"}, &stream);
   if (xyz3->dimension() != 3u || !xyz3->is_spectral() || !xyz3->is_xyz3() ||
@@ -430,7 +431,7 @@ public:
       !xyz3->needs_rough_dispersion_lane_pdf(true) ||
       xyz3->extra_direct_light_queue_bytes() != 4u ||
       xyz3->extra_caustics_queue_bytes() != 0u ||
-      !cache.has_xyz3_gpu_tables()) {
+      !cache.has_xyz3_lut()) {
     std::cerr << "xyz3 invariant violation on " << backend << '\n';
     return false;
   }

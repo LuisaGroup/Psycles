@@ -1,4 +1,5 @@
 #include "../../../world/geometry/indexed_quad_subsurface.h"
+#include <psycles/render/spectra/value.h>
 #include <psycles/core/constants.h>
 #include <psycles/render/integrators/transport/dimensions.h>
 #include "subsurface_random_walk_component.h"
@@ -10,7 +11,6 @@
 #include <psycles/platform/directions.h>
 #include <psycles/render/surfaces/visible_normal.h>
 #include <psycles/render/samplers/address.h>
-#include <psycles/render/spectra/spectral_tables.h>
 #include <psycles/render/volumes/volume_phase.h>
 #include <psycles/render/surfaces/surface_ray.h>
 

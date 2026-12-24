@@ -28,6 +28,7 @@
 #include <psycles/scene/optical_table.h>
 #include <psycles/scene/beam_diffusion.h>
 #include <psycles/render/surfaces/bsdf_tables.h>
+#include <psycles/render/spectra/cache.h>
 #include <psycles/render/spectra/spectrum.h>
 
 #include <cstdlib>
@@ -186,7 +187,7 @@ CompiledSceneDataResult compile_scene_data(
     data->has_cycles_compat = snapshot.cycles_compat.has_value();
     data->camera = camera_iter->second;
     data->shader_color_space = snapshot.shader_color_space;
-    data->spectrum_cache = std::make_shared<SpectrumTableCache>(
+    data->spectrum_cache = std::make_shared<SpectrumCache>(
         data->device, data->shader_color_space);
     data->cycles_background_object_index =
         scene::cycles_background_object_index_of(snapshot).value_or(

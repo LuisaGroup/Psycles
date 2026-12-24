@@ -1,4 +1,4 @@
-#include <psycles/render/spectra/spectral_tables.h>
+#include <psycles/render/spectra/value.h>
 #include <psycles/render/volumes/heterogeneous_volume_shadow.h>
 
 #include <type_traits>

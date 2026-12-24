@@ -1,10 +1,12 @@
 psycles_device_component(spectral_math
+    conversion.cpp
     illuminant_atlas.cpp
-    sampled.cpp
-    spectral_tables.cpp
-    spectrum_tables.cpp)
+    lut.cpp
+    sample.cpp
+    value.cpp)
 
 psycles_engine_component(spectrum
+    cache.cpp
     hero.cpp
     registry.cpp
     srgb.cpp

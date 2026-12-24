@@ -1,3 +1,7 @@
+#include <psycles/render/spectra/cache.h>
+#include <psycles/render/spectra/conversion.h>
+#include <psycles/render/spectra/lut.h>
+#include <psycles/render/spectra/sample.h>
 #include <psycles/render/spectra/spectrum.h>
 
 #include <psycles/render/integrators/transport/state.h>
@@ -31,13 +35,13 @@ namespace {
 class OneWavelengthSpectrumInstance final : public SpectrumInstance {
 private:
   scene::SpectrumConfig _config;
-  const spectra::SpectralTablesGpu *_tables;
+  const spectra::DeviceLut *_lut;
 
 public:
   OneWavelengthSpectrumInstance(
       scene::SpectrumConfig config,
-      const spectra::SpectralTablesGpu *tables) noexcept
-      : _config{std::move(config)}, _tables{tables} {}
+      const spectra::DeviceLut *lut) noexcept
+      : _config{std::move(config)}, _lut{lut} {}
 
   [[nodiscard]] std::string_view name() const noexcept override {
     return "one";
@@ -60,9 +64,8 @@ public:
       bool) const noexcept override {
     return false;
   }
-  [[nodiscard]] const spectra::SpectralTablesGpu *
-  tables() const noexcept override {
-    return _tables;
+  [[nodiscard]] const spectra::DeviceLut *lut() const noexcept override {
+    return _lut;
   }
 
   [[nodiscard]] SampledWavelengths sample_wavelengths(
@@ -149,7 +152,7 @@ public:
       Expr<luisa::float3> rgb, const SampledWavelengths &swl) const noexcept override {
     return SampledSpectrum::from_scalar(
         spectra::rgb_to_spectrum_reflectance(
-            *_tables, rgb, splat4_from_scalar(swl.lambdas.scalar()))
+            *_lut, rgb, splat4_from_scalar(swl.lambdas.scalar()))
             .x);
   }
 
@@ -157,7 +160,7 @@ public:
       Expr<luisa::float3> rgb, const SampledWavelengths &swl) const noexcept override {
     return SampledSpectrum::from_scalar(
         spectra::rgb_to_spectrum_illuminant(
-            *_tables, rgb, splat4_from_scalar(swl.lambdas.scalar()))
+            *_lut, rgb, splat4_from_scalar(swl.lambdas.scalar()))
             .x);
   }
 
@@ -165,7 +168,7 @@ public:
       Expr<luisa::float3> rgb, const SampledWavelengths &swl) const noexcept override {
     return SampledSpectrum::from_scalar(
         spectra::scale_invariant_rgb_to_spectrum(
-            *_tables, rgb, splat4_from_scalar(swl.lambdas.scalar()))
+            *_lut, rgb, splat4_from_scalar(swl.lambdas.scalar()))
             .x);
   }
 
@@ -188,7 +191,7 @@ public:
       const SampledWavelengths &swl) const noexcept override {
     return SampledSpectrum::from_scalar(
         spectra::sample_illuminant_4(
-            *_tables, splat4_from_scalar(swl.lambdas.scalar()))
+            *_lut, splat4_from_scalar(swl.lambdas.scalar()))
             .x);
   }
 
@@ -220,31 +223,31 @@ public:
   [[nodiscard]] Float3 to_rgb(
       const SampledSpectrum &radiance,
       const SampledWavelengths &swl) const noexcept override {
-    const spectra::SampledWavelengths swl4{
+    const spectra::WavelengthPacket4 swl4{
         .lambdas = splat4_from_scalar(swl.lambdas.scalar()),
         .pdfs = splat4_from_scalar(swl.pdfs.scalar())};
     return spectra::spectrum_to_rgb(
-        *_tables, splat4_from_scalar(radiance.scalar()), swl4, Bool{true});
+        *_lut, splat4_from_scalar(radiance.scalar()), swl4, Bool{true});
   }
 
   [[nodiscard]] Float3 reflectance_to_rgb(
       const SampledSpectrum &reflectance,
       const SampledWavelengths &swl) const noexcept override {
-    const spectra::SampledWavelengths swl4{
+    const spectra::WavelengthPacket4 swl4{
         .lambdas = splat4_from_scalar(swl.lambdas.scalar()),
         .pdfs = splat4_from_scalar(swl.pdfs.scalar())};
     return spectra::reflectance_to_rgb(
-        *_tables, splat4_from_scalar(reflectance.scalar()), swl4, Bool{true});
+        *_lut, splat4_from_scalar(reflectance.scalar()), swl4, Bool{true});
   }
 
   [[nodiscard]] Float luminance(
       const SampledSpectrum &reflectance,
       const SampledWavelengths &swl) const noexcept override {
-    const spectra::SampledWavelengths swl4{
+    const spectra::WavelengthPacket4 swl4{
         .lambdas = splat4_from_scalar(swl.lambdas.scalar()),
         .pdfs = splat4_from_scalar(swl.pdfs.scalar())};
     return spectra::spectrum_luminance(
-        *_tables, splat4_from_scalar(reflectance.scalar()), swl4, Bool{true});
+        *_lut, splat4_from_scalar(reflectance.scalar()), swl4, Bool{true});
   }
 
   [[nodiscard]] Float roulette_weight(
@@ -264,7 +267,7 @@ public:
       const SampledWavelengths &swl) const noexcept override {
     return SampledSpectrum::from_scalar(
         spectra::blackbody_spd(
-            *_tables, temperature_kelvin, splat4_from_scalar(swl.lambdas.scalar()))
+            *_lut, temperature_kelvin, splat4_from_scalar(swl.lambdas.scalar()))
             .x);
   }
 
@@ -395,8 +398,8 @@ class HeroSpectrumInstance final : public SpectrumInstance {
 
 private:
   scene::SpectrumConfig _config;
-  const spectra::SpectralTablesGpu *_tables;
-  std::unique_ptr<const spectra::SpectralTablesGpu> _response;
+  const spectra::DeviceLut *_lut;
+  std::unique_ptr<const spectra::DeviceLut> _response;
 
   template <typename Fn>
   [[nodiscard]] SampledSpectrum eval_chunked_1arg(
@@ -412,9 +415,9 @@ private:
 public:
   HeroSpectrumInstance(
       scene::SpectrumConfig config,
-      const spectra::SpectralTablesGpu *tables,
-      std::unique_ptr<const spectra::SpectralTablesGpu> response) noexcept
-      : _config{std::move(config)}, _tables{tables}, _response{std::move(response)} {}
+      const spectra::DeviceLut *lut,
+      std::unique_ptr<const spectra::DeviceLut> response) noexcept
+      : _config{std::move(config)}, _lut{lut}, _response{std::move(response)} {}
 
   [[nodiscard]] std::string_view name() const noexcept override {
     return N == 4u ? "hero_4" : "hero_8";
@@ -437,9 +440,8 @@ public:
       bool) const noexcept override {
     return false;
   }
-  [[nodiscard]] const spectra::SpectralTablesGpu *
-  tables() const noexcept override {
-    return _tables;
+  [[nodiscard]] const spectra::DeviceLut *lut() const noexcept override {
+    return _lut;
   }
 
   [[nodiscard]] SampledWavelengths sample_wavelengths(
@@ -540,21 +542,21 @@ public:
   [[nodiscard]] SampledSpectrum decode_reflectance(
       Expr<luisa::float3> rgb, const SampledWavelengths &swl) const noexcept override {
     return eval_chunked_1arg(swl, [&](const Float4 &lam4) noexcept {
-      return spectra::rgb_to_spectrum_reflectance(*_tables, rgb, lam4);
+      return spectra::rgb_to_spectrum_reflectance(*_lut, rgb, lam4);
     });
   }
 
   [[nodiscard]] SampledSpectrum decode_illuminant(
       Expr<luisa::float3> rgb, const SampledWavelengths &swl) const noexcept override {
     return eval_chunked_1arg(swl, [&](const Float4 &lam4) noexcept {
-      return spectra::rgb_to_spectrum_illuminant(*_tables, rgb, lam4);
+      return spectra::rgb_to_spectrum_illuminant(*_lut, rgb, lam4);
     });
   }
 
   [[nodiscard]] SampledSpectrum decode_scale_invariant(
       Expr<luisa::float3> rgb, const SampledWavelengths &swl) const noexcept override {
     return eval_chunked_1arg(swl, [&](const Float4 &lam4) noexcept {
-      return spectra::scale_invariant_rgb_to_spectrum(*_tables, rgb,
+      return spectra::scale_invariant_rgb_to_spectrum(*_lut, rgb,
                                                               lam4);
     });
   }
@@ -577,7 +579,7 @@ public:
   [[nodiscard]] SampledSpectrum illuminant_spd_eval(
       const SampledWavelengths &swl) const noexcept override {
     return eval_chunked_1arg(swl, [&](const Float4 &lam4) noexcept {
-      return spectra::sample_illuminant_4(*_tables, lam4);
+      return spectra::sample_illuminant_4(*_lut, lam4);
     });
   }
 
@@ -614,9 +616,9 @@ public:
       const SampledWavelengths &swl) const noexcept override {
     // Select once while recording the kernel. The sampled wavelengths,
     // PDFs, reflectance AOV and transport luminance still use the base observer.
-    const auto &sensor = _response ? *_response : *_tables;
+    const auto &sensor = _response ? *_response : *_lut;
     if constexpr (N == 4u) {
-      const spectra::SampledWavelengths swl4{
+      const spectra::WavelengthPacket4 swl4{
           .lambdas = swl.lambdas.vec4(), .pdfs = swl.pdfs.vec4()};
       return spectra::spectrum_to_rgb(
           sensor, radiance.vec4(), swl4, swl.secondary_terminated);
@@ -624,12 +626,12 @@ public:
       const auto &rv = radiance.vec8();
       const auto &lv = swl.lambdas.vec8();
       const auto &pv = swl.pdfs.vec8();
-      const spectra::SampledWavelengths swl0{.lambdas = lv[0u],
+      const spectra::WavelengthPacket4 swl0{.lambdas = lv[0u],
                                                      .pdfs = pv[0u]};
       Float3 out = spectra::spectrum_to_rgb(
           sensor, rv[0u], swl0, swl.secondary_terminated);
       $if(!swl.secondary_terminated) {
-        const spectra::SampledWavelengths swl1{.lambdas = lv[1u],
+        const spectra::WavelengthPacket4 swl1{.lambdas = lv[1u],
                                                        .pdfs = pv[1u]};
         const Float3 c1 =
             spectra::spectrum_to_rgb(sensor, rv[1u], swl1, Bool{false});
@@ -643,23 +645,23 @@ public:
       const SampledSpectrum &reflectance,
       const SampledWavelengths &swl) const noexcept override {
     if constexpr (N == 4u) {
-      const spectra::SampledWavelengths swl4{
+      const spectra::WavelengthPacket4 swl4{
           .lambdas = swl.lambdas.vec4(), .pdfs = swl.pdfs.vec4()};
       return spectra::reflectance_to_rgb(
-          *_tables, reflectance.vec4(), swl4, swl.secondary_terminated);
+          *_lut, reflectance.vec4(), swl4, swl.secondary_terminated);
     } else {
       const auto &rv = reflectance.vec8();
       const auto &lv = swl.lambdas.vec8();
       const auto &pv = swl.pdfs.vec8();
-      const spectra::SampledWavelengths swl0{.lambdas = lv[0u],
+      const spectra::WavelengthPacket4 swl0{.lambdas = lv[0u],
                                                      .pdfs = pv[0u]};
       Float3 out = spectra::reflectance_to_rgb(
-          *_tables, rv[0u], swl0, swl.secondary_terminated);
+          *_lut, rv[0u], swl0, swl.secondary_terminated);
       $if(!swl.secondary_terminated) {
-        const spectra::SampledWavelengths swl1{.lambdas = lv[1u],
+        const spectra::WavelengthPacket4 swl1{.lambdas = lv[1u],
                                                        .pdfs = pv[1u]};
         const Float3 c1 = spectra::reflectance_to_rgb(
-            *_tables, rv[1u], swl1, Bool{false});
+            *_lut, rv[1u], swl1, Bool{false});
         out = 0.5f * (out + c1);
       };
       return out;
@@ -670,23 +672,23 @@ public:
       const SampledSpectrum &reflectance,
       const SampledWavelengths &swl) const noexcept override {
     if constexpr (N == 4u) {
-      const spectra::SampledWavelengths swl4{
+      const spectra::WavelengthPacket4 swl4{
           .lambdas = swl.lambdas.vec4(), .pdfs = swl.pdfs.vec4()};
       return spectra::spectrum_luminance(
-          *_tables, reflectance.vec4(), swl4, swl.secondary_terminated);
+          *_lut, reflectance.vec4(), swl4, swl.secondary_terminated);
     } else {
       const auto &rv = reflectance.vec8();
       const auto &lv = swl.lambdas.vec8();
       const auto &pv = swl.pdfs.vec8();
-      const spectra::SampledWavelengths swl0{.lambdas = lv[0u],
+      const spectra::WavelengthPacket4 swl0{.lambdas = lv[0u],
                                                      .pdfs = pv[0u]};
       Float out = spectra::spectrum_luminance(
-          *_tables, rv[0u], swl0, swl.secondary_terminated);
+          *_lut, rv[0u], swl0, swl.secondary_terminated);
       $if(!swl.secondary_terminated) {
-        const spectra::SampledWavelengths swl1{.lambdas = lv[1u],
+        const spectra::WavelengthPacket4 swl1{.lambdas = lv[1u],
                                                        .pdfs = pv[1u]};
         const Float y1 = spectra::spectrum_luminance(
-            *_tables, rv[1u], swl1, Bool{false});
+            *_lut, rv[1u], swl1, Bool{false});
         out = 0.5f * (out + y1);
       };
       return out;
@@ -717,7 +719,7 @@ public:
       Expr<float> temperature_kelvin,
       const SampledWavelengths &swl) const noexcept override {
     return eval_chunked_1arg(swl, [&](const Float4 &lam4) noexcept {
-      return spectra::blackbody_spd(*_tables, temperature_kelvin, lam4);
+      return spectra::blackbody_spd(*_lut, temperature_kelvin, lam4);
     });
   }
 
@@ -963,11 +965,11 @@ public:
     return {.volume_history = false};
   }
   [[nodiscard]] std::shared_ptr<SpectrumInstance> create(
-      SpectrumTableCache &table_cache,
+      SpectrumCache &cache,
       const scene::SpectrumConfig &config) const override {
-    const auto &tables = table_cache.ensure_base_tables();
+    const auto &lut = cache.ensure_base_lut();
     return std::make_shared<HeroSpectrumInstance<N>>(
-        config, &tables, config.detector ? table_cache.make_hero_response(*config.detector)
+        config, &lut, config.detector ? cache.make_hero_response(*config.detector)
                                          : nullptr);
   }
 };
@@ -981,10 +983,10 @@ public:
     return {.volume_history = false};
   }
   [[nodiscard]] std::shared_ptr<SpectrumInstance> create(
-      SpectrumTableCache &table_cache,
+      SpectrumCache &cache,
       const scene::SpectrumConfig &config) const override {
-    const auto &tables = table_cache.ensure_base_tables();
-    return std::make_shared<OneWavelengthSpectrumInstance>(config, &tables);
+    const auto &lut = cache.ensure_base_lut();
+    return std::make_shared<OneWavelengthSpectrumInstance>(config, &lut);
   }
 };
 

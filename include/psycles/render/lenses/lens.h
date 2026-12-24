@@ -1,7 +1,7 @@
 #pragma once
 
 #include <psycles/core/plugin_registry.h>
-#include <psycles/render/spectra/sampled.h>
+#include <psycles/render/spectra/value.h>
 #include <psycles/scene/camera.h>
 #include <luisa/dsl/rtx/ray.h>
 #include <luisa/dsl/syntax.h>

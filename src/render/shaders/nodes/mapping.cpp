@@ -4,6 +4,7 @@
 
 #include "../context/evaluation.h"
 #include <psycles/platform/native_vector_math.h>
+#include <psycles/render/spectra/lut.h>
 #include <psycles/render/spectra/illuminant_atlas.h>
 
 #include <psycles/platform/transform.h>
@@ -291,7 +292,7 @@ void node_texture_mapping(Cursor &cursor, Stack &stack,
   const Float3 source = stack_load_float3(stack, vector_offset);
   const auto record = [&] {
     if (!stack.is_spectral() || !sd.spectral_active()) { return; }
-    const auto *tables = sd.spectrum->tables();
+    const auto *tables = sd.spectrum->lut();
     if (!tables || !tables->illuminants) { return; }
     const auto &atlas = *tables->illuminants;
     const auto evaluate = [&](Expr<std::uint32_t> slot) {

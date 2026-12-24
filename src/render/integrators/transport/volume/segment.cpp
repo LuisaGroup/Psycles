@@ -1,4 +1,5 @@
 #include "../../../sensors/film/light_pass.h"
+#include <psycles/render/spectra/value.h>
 #include <psycles/render/integrators/transport/dimensions.h>
 #include "../../../schedule/builder.h"
 #include <psycles/platform/device_execution.h>
@@ -11,7 +12,6 @@
 
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/samplers/address.h>
-#include <psycles/render/spectra/spectral_tables.h>
 #include <psycles/render/volumes/homogeneous_volume_segment.h>
 #include <psycles/render/surfaces/surface_ray.h>
 

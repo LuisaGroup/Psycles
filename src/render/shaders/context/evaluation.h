@@ -641,10 +641,6 @@ public:
   [[nodiscard]] bool xyz3_rough_dispersion() const noexcept override {
     return _inner.xyz3_rough_dispersion();
   }
-    [[nodiscard]] const spectra::SpectralTablesGpu *
-    spectral_tables() const noexcept override {
-      return _inner.spectral_tables();
-    }
     [[nodiscard]] const luisa::compute::Buffer<luisa::float4> *
     color_nodes_table() const noexcept override {
       return _inner.color_nodes_table();

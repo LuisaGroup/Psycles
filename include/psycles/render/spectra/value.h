@@ -1,7 +1,7 @@
 #pragma once
 
 #include <luisa/core/stl/vector.h>
-#include <luisa/dsl/syntax.h>
+#include <luisa/dsl/sugar.h>
 
 #include <array>
 #include <cstdint>
@@ -245,3 +245,47 @@ struct SampledWavelengths {
 };
 
 } // namespace psycles::render
+
+namespace psycles::render::spectra {
+
+[[nodiscard]] inline luisa::compute::Float avg_active(
+    luisa::compute::Expr<luisa::float4> v,
+    luisa::compute::Expr<bool> secondary_terminated,
+    std::uint32_t lane_count) noexcept {
+  if (lane_count == 3u) {
+    return luisa::compute::select(
+        (v.x + v.y + v.z) * (1.0f / 3.0f), v.x, secondary_terminated);
+  }
+  return luisa::compute::select(
+      (v.x + v.y + v.z + v.w) * 0.25f, v.x, secondary_terminated);
+}
+
+[[nodiscard]] inline luisa::compute::Float max_active(
+    luisa::compute::Expr<luisa::float4> v,
+    luisa::compute::Expr<bool> secondary_terminated) noexcept {
+  return luisa::compute::select(
+      luisa::compute::max(luisa::compute::max(v.x, v.y),
+                          luisa::compute::max(v.z, v.w)),
+      v.x, secondary_terminated);
+}
+
+[[nodiscard]] inline luisa::compute::Float max_abs_active(
+    luisa::compute::Expr<luisa::float4> v,
+    luisa::compute::Expr<bool> secondary_terminated) noexcept {
+  const auto a = luisa::compute::abs(v);
+  return luisa::compute::select(
+      luisa::compute::max(luisa::compute::max(a.x, a.y),
+                          luisa::compute::max(a.z, a.w)),
+      a.x, secondary_terminated);
+}
+
+[[nodiscard]] inline luisa::compute::Float min_active(
+    luisa::compute::Expr<luisa::float4> v,
+    luisa::compute::Expr<bool> secondary_terminated) noexcept {
+  return luisa::compute::select(
+      luisa::compute::min(luisa::compute::min(v.x, v.y),
+                          luisa::compute::min(v.z, v.w)),
+      v.x, secondary_terminated);
+}
+
+} // namespace psycles::render::spectra

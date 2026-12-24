@@ -10,7 +10,6 @@
 #include <psycles/render/spectra/thermal.h>
 
 #include <psycles/render/shaders/nodes/color_nodes.h>
-#include <psycles/render/spectra/spectral_tables.h>
 #include <psycles/render/volumes/volume_phase.h>
 
 #include <cstddef>

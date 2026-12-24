@@ -9,7 +9,6 @@
 #include <psycles/platform/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/samplers/address.h>
-#include <psycles/render/spectra/spectral_tables.h>
 #include <psycles/render/volumes/heterogeneous_volume_collision.h>
 #include <psycles/render/volumes/heterogeneous_volume_shadow.h>
 #include <psycles/render/surfaces/surface_ray.h>

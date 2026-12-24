@@ -11,6 +11,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/platform/directions.h>
 #include <psycles/render/shaders/context/shader.h>
+#include <psycles/render/spectra/cache.h>
 #include <psycles/render/spectra/spectrum.h>
 
 #include "../src/render/surfaces/bsdf.h"
@@ -824,7 +825,7 @@ inline constexpr std::array<const char *, 6u> kSpecNames{{
                               const Buffer<float> &table_buf,
                               std::string_view backend) {
   const c::ShaderColorSpace cs{};
-  b::SpectrumTableCache spec_cache{device, stream, cs};
+  b::SpectrumCache spec_cache{device, stream, cs};
   constexpr std::uint32_t samples_per_case = 256u;
   constexpr detail::ClosureTypeMask spec_mask =
       Usage::bit(closure::type_microfacet_ggx) |

@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include <psycles/render/spectra/lut.h>
 #include <psycles/render/shaders/context/shader.h>
 
 #include "../context/evaluation.h"
@@ -40,8 +41,8 @@ void eval_nodes_impl(
       (node_types_used[NODE_BLACKBODY] || node_types_used[NODE_WAVELENGTH] ||
        ((node_types_used[NODE_TEXTURE_MAPPING] ||
          node_types_used[NODE_TEXTURE_MAPPING_DERIVATIVE]) &&
-        shader_data.spectrum->tables() &&
-        shader_data.spectrum->tables()->illuminants));
+        shader_data.spectrum->lut() &&
+        shader_data.spectrum->lut()->illuminants));
   const std::uint32_t spectral_dim =
       has_spectral ? shader_data.spectrum->dimension() : 0u;
   detail::Stack stack{stack_size, spectral_dim};

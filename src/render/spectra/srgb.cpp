@@ -306,7 +306,7 @@ public:
     return {.spectral = false, .volume_history = true, .rgb_cache = true};
   }
   [[nodiscard]] std::shared_ptr<SpectrumInstance> create(
-      SpectrumTableCache &,
+      SpectrumCache &,
       const scene::SpectrumConfig &config) const override {
     return std::make_shared<SrgbSpectrumInstance>(config);
   }

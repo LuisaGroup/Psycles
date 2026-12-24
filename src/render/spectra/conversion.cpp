@@ -1,6 +1,7 @@
 #include <psycles/platform/recording.h>
-#include <psycles/render/spectra/spectral_tables.h>
+#include <psycles/render/spectra/conversion.h>
 
+#include <algorithm>
 #include <cmath>
 
 namespace psycles::render::spectra {
@@ -9,14 +10,9 @@ using namespace luisa::compute;
 
 namespace {
 
-[[nodiscard]] Float safe_atanh(Expr<float> x) noexcept {
-  const auto xc = clamp(x, -0.999999f, 0.999999f);
-  return 0.5f * log((1.0f + xc) / (1.0f - xc));
-}
-
-[[nodiscard]] Float4 safe_cosh4(Expr<luisa::float4> x) noexcept {
-  const auto e = exp(clamp(abs(x), make_float4(0.0f), make_float4(20.0f)));
-  return 0.5f * (e + 1.0f / e);
+[[nodiscard]] double inv_smoothstep(double v) noexcept {
+  const double arg = std::clamp(1.0 - 2.0 * v, -1.0, 1.0);
+  return 0.5 - std::sin(std::asin(arg) / 3.0);
 }
 
 [[nodiscard]] Float inv_smoothstep_device(Expr<float> v) noexcept {
@@ -108,64 +104,6 @@ namespace {
       (1.0f / spectral_lambda_span);
   const auto p = (coeffs.x * t + coeffs.y) * t + coeffs.z;
   return 0.5f + 0.5f * p * rsqrt(1.0f + p * p);
-}
-
-[[nodiscard]] Float4 wrap_fract_stratified(Expr<float> u) noexcept {
-  const auto base = clamp(u, 0.0f, 0.99999994f);
-  const auto u1 = base + 0.25f;
-  const auto u2 = base + 0.50f;
-  const auto u3 = base + 0.75f;
-  return make_float4(base,
-                     select(u1, u1 - 1.0f, u1 >= 1.0f),
-                     select(u2, u2 - 1.0f, u2 >= 1.0f),
-                     select(u3, u3 - 1.0f, u3 >= 1.0f));
-}
-
-[[nodiscard]] Callable<luisa::float4(luisa::float4)>
-visible_wavelength_pdfs_callable() noexcept {
-  return platform::record_once([]() noexcept {
-    Callable result{[](Float4 lambdas) noexcept {
-      constexpr float a = static_cast<float>(wavelength_sample_a);
-      constexpr float center = static_cast<float>(wavelength_sample_center);
-      constexpr float pdf_scale = static_cast<float>(wavelength_sample_pdf_scale);
-      const auto c = safe_cosh4(a * (lambdas - make_float4(center)));
-      const auto pdf = make_float4(pdf_scale) / (c * c);
-      const auto valid = (lambdas >= spectral_lambda_min) &&
-                         (lambdas <= spectral_lambda_max);
-      return select(make_float4(0.0f), pdf, valid);
-    }};
-    result.set_name("cycles_visible_wavelength_pdfs");
-    return result;
-  });
-}
-
-[[nodiscard]] Callable<luisa::float4(float)>
-sample_visible_wavelengths_callable() noexcept {
-  return platform::record_once([]() noexcept {
-    Callable result{[](Float u_lambda) noexcept {
-      const auto u = wrap_fract_stratified(u_lambda);
-      constexpr float inv_a = static_cast<float>(1.0 / wavelength_sample_a);
-      constexpr float center = static_cast<float>(wavelength_sample_center);
-      constexpr float t_lo = static_cast<float>(wavelength_sample_t_lo);
-      constexpr float span = static_cast<float>(wavelength_sample_span);
-
-      const auto l0 =
-          clamp(center + inv_a * safe_atanh(t_lo + span * u.x),
-                spectral_lambda_min, spectral_lambda_max);
-      const auto l1 =
-          clamp(center + inv_a * safe_atanh(t_lo + span * u.y),
-                spectral_lambda_min, spectral_lambda_max);
-      const auto l2 =
-          clamp(center + inv_a * safe_atanh(t_lo + span * u.z),
-                spectral_lambda_min, spectral_lambda_max);
-      const auto l3 =
-          clamp(center + inv_a * safe_atanh(t_lo + span * u.w),
-                spectral_lambda_min, spectral_lambda_max);
-      return make_float4(l0, l1, l2, l3);
-    }};
-    result.set_name("cycles_sample_visible_wavelengths");
-    return result;
-  });
 }
 
 [[nodiscard]] Callable<luisa::float4(Buffer<luisa::float4>, luisa::float4)>
@@ -352,50 +290,6 @@ cauchy_ior_callable() noexcept {
 }
 
 [[nodiscard]] Callable<luisa::float3(
-    Buffer<luisa::float4>, float)>
-sample_xyz3_lambdas_callable() noexcept {
-  return platform::record_once([]() noexcept {
-    Callable result{[](BufferVar<luisa::float4> cdfinv_buf, Float u) noexcept {
-      constexpr float max_idx = static_cast<float>(xyz3_cdfinv_lut_count - 1u);
-      const auto pos = clamp(u, 0.0f, 1.0f) * max_idx;
-      const auto i0 = min(cast<std::uint32_t>(pos), xyz3_cdfinv_lut_count - 2u);
-      const auto frac = clamp(pos - cast<float>(i0), 0.0f, 1.0f);
-      const auto a = cdfinv_buf.read(i0).xyz();
-      const auto b = cdfinv_buf.read(i0 + 1u).xyz();
-      return clamp(lerp(a, b, frac),
-                   make_float3(spectral_lambda_min),
-                   make_float3(spectral_lambda_max));
-    }};
-    result.set_name("cycles_sample_xyz3_lambdas");
-    return result;
-  });
-}
-
-[[nodiscard]] Callable<luisa::float3(
-    Buffer<luisa::float4>, float)>
-xyz3_collapse_weight_callable() noexcept {
-  return platform::record_once([]() noexcept {
-    Callable result{[](BufferVar<luisa::float4> collapse_buf,
-                       Float lambda_nm) noexcept {
-      constexpr float max_idx =
-          static_cast<float>(xyz3_collapse_lut_count - 1u);
-      const auto t =
-          clamp((lambda_nm - spectral_lambda_min) * (1.0f / spectral_lambda_span),
-                0.0f, 1.0f) *
-          max_idx;
-      const auto i0 =
-          min(cast<std::uint32_t>(t), xyz3_collapse_lut_count - 2u);
-      const auto frac = clamp(t - cast<float>(i0), 0.0f, 1.0f);
-      const auto a = collapse_buf.read(i0).xyz();
-      const auto b = collapse_buf.read(i0 + 1u).xyz();
-      return max(lerp(a, b, frac), make_float3(0.0f));
-    }};
-    result.set_name("cycles_xyz3_collapse_weight");
-    return result;
-  });
-}
-
-[[nodiscard]] Callable<luisa::float3(
     luisa::float3, luisa::float3, luisa::float3, luisa::float3)>
 xyz3_to_rgb_callable() noexcept {
   return platform::record_once([]() noexcept {
@@ -459,67 +353,58 @@ xyz3_luminance_callable() noexcept {
 
 } // namespace
 
-Float4 sample_illuminant_4(const SpectralTablesGpu &tables,
+Float4 sample_illuminant_4(const DeviceLut &lut,
                            Expr<luisa::float4> lambdas) noexcept {
-  return sample_illuminant_4_callable()(tables.cie_illuminant_buffer, lambdas);
+  return sample_illuminant_4_callable()(lut.cie_illuminant_buffer, lambdas);
 }
 
-SampledWavelengths sample_visible_wavelengths(Expr<float> u_lambda) noexcept {
-  const Float4 lambdas = sample_visible_wavelengths_callable()(u_lambda);
-  return {.lambdas = lambdas, .pdfs = visible_wavelength_pdfs(lambdas)};
-}
-
-Float4 visible_wavelength_pdfs(Expr<luisa::float4> lambdas) noexcept {
-  return visible_wavelength_pdfs_callable()(lambdas);
-}
-
-Float4 rgb_to_spectrum_reflectance(const SpectralTablesGpu &tables,
+Float4 rgb_to_spectrum_reflectance(const DeviceLut &lut,
                                    Expr<luisa::float3> rgb,
                                    Expr<luisa::float4> lambdas) noexcept {
-  return rgb_to_spectrum_reflectance_callable()(tables.rgb2spec_buffer, rgb,
+  return rgb_to_spectrum_reflectance_callable()(lut.rgb2spec_buffer, rgb,
                                                 lambdas);
 }
 
-Float4 rgb_to_spectrum_illuminant(const SpectralTablesGpu &tables,
+Float4 rgb_to_spectrum_illuminant(const DeviceLut &lut,
                                   Expr<luisa::float3> rgb,
                                   Expr<luisa::float4> lambdas) noexcept {
-  const auto illum = sample_illuminant_4(tables, lambdas);
-  return rgb_to_spectrum_reflectance(tables, rgb, lambdas) * illum;
+  const auto illum = sample_illuminant_4(lut, lambdas);
+  return rgb_to_spectrum_reflectance(lut, rgb, lambdas) * illum;
 }
 
-Float3 spectrum_to_rgb(const SpectralTablesGpu &tables,
+Float3 spectrum_to_rgb(const DeviceLut &lut,
                        Expr<luisa::float4> radiance,
-                       const SampledWavelengths &wavelengths,
+                       const WavelengthPacket4 &wavelengths,
                        Expr<bool> secondary_terminated) noexcept {
   return spectrum_to_rgb_callable()(
-      tables.cie_illuminant_buffer, radiance, wavelengths.lambdas,
+      lut.cie_illuminant_buffer, radiance, wavelengths.lambdas,
       wavelengths.pdfs, secondary_terminated,
-      make_float3(tables.spec_xyz_to_r), make_float3(tables.spec_xyz_to_g),
-      make_float3(tables.spec_xyz_to_b));
+      make_float3(lut.spec_xyz_to_r), make_float3(lut.spec_xyz_to_g),
+      make_float3(lut.spec_xyz_to_b));
 }
 
-Float3 reflectance_to_rgb(const SpectralTablesGpu &tables,
+Float3 reflectance_to_rgb(const DeviceLut &lut,
                           Expr<luisa::float4> reflectance,
-                          const SampledWavelengths &wavelengths,
+                          const WavelengthPacket4 &wavelengths,
                           Expr<bool> secondary_terminated) noexcept {
-  const auto illum = sample_illuminant_4(tables, wavelengths.lambdas);
-  return spectrum_to_rgb(tables, reflectance * illum, wavelengths,
+  const auto illum = sample_illuminant_4(lut, wavelengths.lambdas);
+  return spectrum_to_rgb(lut, reflectance * illum, wavelengths,
                          secondary_terminated);
 }
 
-Float spectrum_luminance(const SpectralTablesGpu &tables,
+Float spectrum_luminance(const DeviceLut &lut,
                          Expr<luisa::float4> reflectance,
-                         const SampledWavelengths &wavelengths,
+                         const WavelengthPacket4 &wavelengths,
                          Expr<bool> secondary_terminated) noexcept {
   return spectrum_luminance_callable()(
-      tables.cie_illuminant_buffer, reflectance, wavelengths.lambdas,
+      lut.cie_illuminant_buffer, reflectance, wavelengths.lambdas,
       wavelengths.pdfs, secondary_terminated);
 }
 
-Float4 blackbody_spd(const SpectralTablesGpu &tables,
+Float4 blackbody_spd(const DeviceLut &lut,
                      Expr<float> temperature_kelvin,
                      Expr<luisa::float4> lambdas) noexcept {
-  return blackbody_spd_callable()(tables.blackbody_norm_buffer,
+  return blackbody_spd_callable()(lut.blackbody_norm_buffer,
                                   temperature_kelvin, lambdas);
 }
 
@@ -540,50 +425,166 @@ Float4 cauchy_ior(Expr<float> ior_d, Expr<float> abbe_v,
   return cauchy_ior_callable()(ior_d, abbe_v, lambdas);
 }
 
-Xyz3DecodedU xyz3_decode_u(Expr<float> u_raw) noexcept {
-  const Float uc = clamp(u_raw, 0.0f, 0.99999994f);
-  const Float scaled = uc * 3.0f;
-  const UInt h = min(cast<std::uint32_t>(scaled), 2u);
-  const Float u = clamp(scaled - h.cast<float>(), 0.0f, 0.99999994f);
-  return {.hero_index = h, .u = u};
-}
-
-Float3 sample_xyz3_lambdas(const SpectralTablesGpu &tables,
-                           Expr<float> u) noexcept {
-  return sample_xyz3_lambdas_callable()(tables.xyz3_cdfinv_buffer, u);
-}
-
-Float3 xyz3_collapse_weight(const SpectralTablesGpu &tables,
-                            Expr<float> lambda_nm) noexcept {
-  return xyz3_collapse_weight_callable()(tables.xyz3_collapse_buffer,
-                                         lambda_nm);
-}
-
-Float xyz3_hero(Expr<luisa::float3> v, Expr<std::uint32_t> h) noexcept {
-  return select(select(v.z, v.y, h == 1u), v.x, h == 0u);
-}
-
-Float3 xyz3_to_rgb(const SpectralTablesGpu &tables,
+Float3 xyz3_to_rgb(const DeviceLut &lut,
                    Expr<luisa::float3> raw) noexcept {
   return xyz3_to_rgb_callable()(
-      raw, make_float3(tables.xyz3_to_r), make_float3(tables.xyz3_to_g),
-      make_float3(tables.xyz3_to_b));
+      raw, make_float3(lut.xyz3_to_r), make_float3(lut.xyz3_to_g),
+      make_float3(lut.xyz3_to_b));
 }
 
-Float3 xyz3_reflectance_to_rgb(const SpectralTablesGpu &tables,
+Float3 xyz3_reflectance_to_rgb(const DeviceLut &lut,
                                Expr<luisa::float3> reflectance,
                                Expr<luisa::float3> lambdas_xyz) noexcept {
   return xyz3_reflectance_to_rgb_callable()(
-      tables.cie_illuminant_buffer, reflectance, lambdas_xyz,
-      make_float3(tables.xyz3_to_r), make_float3(tables.xyz3_to_g),
-      make_float3(tables.xyz3_to_b));
+      lut.cie_illuminant_buffer, reflectance, lambdas_xyz,
+      make_float3(lut.xyz3_to_r), make_float3(lut.xyz3_to_g),
+      make_float3(lut.xyz3_to_b));
 }
 
-Float xyz3_luminance(const SpectralTablesGpu &tables,
+Float xyz3_luminance(const DeviceLut &lut,
                      Expr<luisa::float3> reflectance,
                      Expr<luisa::float3> lambdas_xyz) noexcept {
   return xyz3_luminance_callable()(
-      tables.cie_illuminant_buffer, reflectance, lambdas_xyz);
+      lut.cie_illuminant_buffer, reflectance, lambdas_xyz);
+}
+
+std::array<float, 3u> eval_rgb2spec_coeffs_host(
+    const HostLut &lut, luisa::float3 rgb) noexcept {
+  const float r = std::max(rgb.x, 0.0f);
+  const float g = std::max(rgb.y, 0.0f);
+  const float b = std::max(rgb.z, 0.0f);
+  std::uint32_t face = 0u;
+  float m = r;
+  float c1 = 0.0f;
+  float c2 = 0.0f;
+  if (r >= g && r >= b) {
+    face = 0u;
+    m = r;
+    c1 = m > 0.0f ? g / m : 0.0f;
+    c2 = m > 0.0f ? b / m : 0.0f;
+  } else if (g >= r && g >= b) {
+    face = 1u;
+    m = g;
+    c1 = m > 0.0f ? b / m : 0.0f;
+    c2 = m > 0.0f ? r / m : 0.0f;
+  } else {
+    face = 2u;
+    m = b;
+    c1 = m > 0.0f ? r / m : 0.0f;
+    c2 = m > 0.0f ? g / m : 0.0f;
+  }
+
+  constexpr double scale_n = static_cast<double>(rgb2spec_table_resolution - 1u);
+  const double u = inv_smoothstep(static_cast<double>(c1)) * scale_n;
+  const double v = inv_smoothstep(static_cast<double>(c2)) * scale_n;
+  const double w = inv_smoothstep(static_cast<double>(m)) * scale_n;
+
+  const auto clamp_idx = [](double val) noexcept {
+    const std::uint32_t max_i = rgb2spec_table_resolution - 2u;
+    const auto i = static_cast<std::uint32_t>(
+        std::clamp(std::floor(val), 0.0, static_cast<double>(max_i)));
+    const double f = std::clamp(val - static_cast<double>(i), 0.0, 1.0);
+    return std::pair{i, f};
+  };
+  const auto [ix, fx] = clamp_idx(u);
+  const auto [iy, fy] = clamp_idx(v);
+  const auto [iz, fz] = clamp_idx(w);
+
+  constexpr std::size_t res = rgb2spec_table_resolution;
+  auto at = [&](std::uint32_t x, std::uint32_t y, std::uint32_t z) noexcept {
+    return lut.rgb2spec_coeffs[(((static_cast<std::size_t>(face) * res + x) *
+                                        res +
+                                    y) *
+                                   res +
+                                   z)];
+  };
+  std::array<double, 3u> out{0.0, 0.0, 0.0};
+  for (std::uint32_t dx = 0u; dx < 2u; ++dx) {
+    const double wx = dx ? fx : (1.0 - fx);
+    for (std::uint32_t dy = 0u; dy < 2u; ++dy) {
+      const double wy = dy ? fy : (1.0 - fy);
+      for (std::uint32_t dz = 0u; dz < 2u; ++dz) {
+        const double wz = dz ? fz : (1.0 - fz);
+        const double weight = wx * wy * wz;
+        const auto cell = at(ix + dx, iy + dy, iz + dz);
+        out[0] += weight * cell.x;
+        out[1] += weight * cell.y;
+        out[2] += weight * cell.z;
+      }
+    }
+  }
+  return {static_cast<float>(out[0]), static_cast<float>(out[1]),
+          static_cast<float>(out[2])};
+}
+
+luisa::float4 eval_rgb2spec_reflectance_host(
+    const HostLut &lut, luisa::float3 rgb,
+    luisa::float4 lambdas) noexcept {
+  float r = std::max(rgb.x, 0.0f);
+  float g = std::max(rgb.y, 0.0f);
+  float b = std::max(rgb.z, 0.0f);
+  float m = std::max(r, std::max(g, b));
+  const float mn = std::min(r, std::min(g, b));
+  if (m - mn <= 1.0e-6f * std::max(m, 1.0f)) {
+    return luisa::make_float4(m);
+  }
+  float base = 0.0f;
+  float scale = 1.0f;
+  if (mn > 0.5f && m <= 1.0f && m > 0.9f) {
+    base = mn;
+    scale = 1.0f - mn;
+    r = (r - base) / scale;
+    g = (g - base) / scale;
+    b = (b - base) / scale;
+  } else if (m > 1.0f) {
+    scale = 2.0f * m;
+    r /= scale;
+    g /= scale;
+    b /= scale;
+  }
+  const auto c = eval_rgb2spec_coeffs_host(lut, luisa::make_float3(r, g, b));
+  auto eval_lane = [&](float wl) noexcept -> float {
+    const float t =
+        (std::clamp(wl, spectral_lambda_min, spectral_lambda_max) -
+         spectral_lambda_min) /
+        spectral_lambda_span;
+    const float p = (c[0] * t + c[1]) * t + c[2];
+    return base + scale * (0.5f + 0.5f * p / std::sqrt(1.0f + p * p));
+  };
+  return luisa::make_float4(eval_lane(lambdas.x), eval_lane(lambdas.y),
+                            eval_lane(lambdas.z), eval_lane(lambdas.w));
+}
+
+luisa::float3 integrate_reflectance_xyz_host(
+    const HostLut &lut, luisa::float3 rgb) noexcept {
+  double x = 0.0;
+  double y = 0.0;
+  double z = 0.0;
+  for (std::size_t i = 0u; i < spectral_cie_sample_count; ++i) {
+    const float wl = spectral_lambda_min + static_cast<float>(i);
+    const float refl = eval_rgb2spec_reflectance_host(
+                           lut, rgb, luisa::make_float4(wl)).x;
+    const double wt =
+        (i == 0u || i + 1u == spectral_cie_sample_count) ? 0.5 : 1.0;
+    const auto cie = lut.cie_illuminant[i];
+    const double contrib = wt * static_cast<double>(refl) *
+                           static_cast<double>(cie.w);
+    x += contrib * static_cast<double>(cie.x);
+    y += contrib * static_cast<double>(cie.y);
+    z += contrib * static_cast<double>(cie.z);
+  }
+  return luisa::make_float3(static_cast<float>(x), static_cast<float>(y),
+                            static_cast<float>(z));
+}
+
+luisa::float3 xyz3_to_rgb_host(
+    const HostLut &lut, luisa::float3 raw) noexcept {
+  auto d = [](luisa::float3 a, luisa::float3 b) noexcept {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+  };
+  return luisa::make_float3(d(lut.xyz3_to_r, raw),
+                            d(lut.xyz3_to_g, raw),
+                            d(lut.xyz3_to_b, raw));
 }
 
 } // namespace psycles::render::spectra

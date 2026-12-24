@@ -1,4 +1,4 @@
-#include <psycles/render/spectra/spectral_tables.h>
+#include <psycles/render/spectra/lut.h>
 
 #include <psycles/core/parallel.h>
 
@@ -146,11 +146,6 @@ constexpr std::array<double, 48u> cie_d65_10nm{{
 [[nodiscard]] double smoothstep(double x) noexcept {
   const double clamped = std::clamp(x, 0.0, 1.0);
   return clamped * clamped * (3.0 - 2.0 * clamped);
-}
-
-[[nodiscard]] double inv_smoothstep(double v) noexcept {
-  const double arg = std::clamp(1.0 - 2.0 * v, -1.0, 1.0);
-  return 0.5 - std::sin(std::asin(arg) / 3.0);
 }
 
 [[nodiscard]] std::uint64_t hash_color_space(
@@ -382,7 +377,7 @@ struct DiskCacheHeader {
 
 [[nodiscard]] bool try_load_cached(const std::filesystem::path &path,
                                     std::uint64_t cs_hash,
-                                    SpectralTablesHost &out) {
+                                    HostLut &out) {
   if (path.empty()) {
     return false;
   }
@@ -418,7 +413,7 @@ struct DiskCacheHeader {
 }
 
 void try_save_cached(const std::filesystem::path &path, std::uint64_t cs_hash,
-                     const SpectralTablesHost &tables) {
+                     const HostLut &lut) {
   if (path.empty()) {
     return;
   }
@@ -442,16 +437,16 @@ void try_save_cached(const std::filesystem::path &path, std::uint64_t cs_hash,
     DiskCacheHeader hdr{};
     hdr.cs_hash = cs_hash;
     out.write(reinterpret_cast<const char *>(&hdr), sizeof(hdr));
-    out.write(reinterpret_cast<const char *>(&tables.spec_xyz_to_r),
+    out.write(reinterpret_cast<const char *>(&lut.spec_xyz_to_r),
               sizeof(luisa::float3) * 4u);
-    out.write(reinterpret_cast<const char *>(tables.cie_illuminant.data()),
-              static_cast<std::streamsize>(tables.cie_illuminant.size() *
+    out.write(reinterpret_cast<const char *>(lut.cie_illuminant.data()),
+              static_cast<std::streamsize>(lut.cie_illuminant.size() *
                                            sizeof(luisa::float4)));
-    out.write(reinterpret_cast<const char *>(tables.rgb2spec_coeffs.data()),
-              static_cast<std::streamsize>(tables.rgb2spec_coeffs.size() *
+    out.write(reinterpret_cast<const char *>(lut.rgb2spec_coeffs.data()),
+              static_cast<std::streamsize>(lut.rgb2spec_coeffs.size() *
                                            sizeof(luisa::float4)));
-    out.write(reinterpret_cast<const char *>(tables.blackbody_norm.data()),
-              static_cast<std::streamsize>(tables.blackbody_norm.size() *
+    out.write(reinterpret_cast<const char *>(lut.blackbody_norm.data()),
+              static_cast<std::streamsize>(lut.blackbody_norm.size() *
                                            sizeof(float)));
     if (!out) {
       std::filesystem::remove(tmp, ec);
@@ -481,7 +476,7 @@ void try_save_cached(const std::filesystem::path &path, std::uint64_t cs_hash,
   return (exp_ratio * denom_peak) / std::max(l5 * denom, 1.0e-30);
 }
 
-void fill_xyz3_tables(SpectralTablesHost &tables,
+void fill_xyz3_lut(HostLut &lut,
                       bool measured_detector = false) noexcept {
   // Exact normalized CIE 1931 2-deg PDFs reconstructed from cie_illuminant
   // (.xyz stores CMF / Y_int) using the same trapezoidal rule on [360..830] nm.
@@ -495,7 +490,7 @@ void fill_xyz3_tables(SpectralTablesHost &tables,
 
   for (std::size_t c = 0u; c < 3u; ++c) {
     for (std::size_t i = 0u; i < n_cie; ++i) {
-      const auto v = tables.cie_illuminant[i];
+      const auto v = lut.cie_illuminant[i];
       const double cmf_c = (c == 0u) ? v.x : ((c == 1u) ? v.y : v.z);
       y_val[c][i] = std::max(cmf_c, 0.0);
     }
@@ -521,7 +516,7 @@ void fill_xyz3_tables(SpectralTablesHost &tables,
   }
 
   // 1. Build 2048-entry exact inverse CDF table by inverting piecewise-linear PDFs.
-  tables.xyz3_cdfinv.resize(xyz3_cdfinv_lut_count);
+  lut.xyz3_cdfinv.resize(xyz3_cdfinv_lut_count);
   for (std::uint32_t k = 0u; k < xyz3_cdfinv_lut_count; ++k) {
     const double u = static_cast<double>(k) /
                      static_cast<double>(xyz3_cdfinv_lut_count - 1u);
@@ -548,12 +543,12 @@ void fill_xyz3_tables(SpectralTablesHost &tables,
           std::clamp(wl, static_cast<double>(spectral_lambda_min),
                      static_cast<double>(spectral_lambda_max)));
     }
-    tables.xyz3_cdfinv[k] =
+    lut.xyz3_cdfinv[k] =
         luisa::make_float4(lam[0u], lam[1u], lam[2u], 0.0f);
   }
 
   // 2. Build 512-entry exact single-wavelength collapse weight LUT over [360..830] nm.
-  tables.xyz3_collapse.resize(xyz3_collapse_lut_count);
+  lut.xyz3_collapse.resize(xyz3_collapse_lut_count);
   for (std::uint32_t k = 0u; k < xyz3_collapse_lut_count; ++k) {
     const double t = static_cast<double>(k) /
                      static_cast<double>(xyz3_collapse_lut_count - 1u);
@@ -568,11 +563,11 @@ void fill_xyz3_tables(SpectralTablesHost &tables,
     const double p_mix = sum_p * (1.0 / 3.0);
     if (sum_p > 1.0e-30) {
       const double scale = 3.0 / sum_p;
-      tables.xyz3_collapse[k] = luisa::make_float4(
+      lut.xyz3_collapse[k] = luisa::make_float4(
           static_cast<float>(px * scale), static_cast<float>(py * scale),
           static_cast<float>(pz * scale), static_cast<float>(p_mix));
     } else {
-      tables.xyz3_collapse[k] = luisa::make_float4(1.0f, 1.0f, 1.0f, 0.0f);
+      lut.xyz3_collapse[k] = luisa::make_float4(1.0f, 1.0f, 1.0f, 0.0f);
     }
   }
 
@@ -580,22 +575,29 @@ void fill_xyz3_tables(SpectralTablesHost &tables,
   // A measured detector has already been scaled relative to the fixed CIE-Y
   // integral, so dividing by its green-channel integral would change exposure.
   const double inv_iy = measured_detector ? 1.0 : 1.0 / std::max(integrals[1u], 1.0e-30);
-  tables.xyz3_integral_ratio = luisa::make_float3(
+  lut.xyz3_integral_ratio = luisa::make_float3(
       static_cast<float>(integrals[0u] * inv_iy),
       measured_detector ? static_cast<float>(integrals[1u]) : 1.0f,
       static_cast<float>(integrals[2u] * inv_iy));
-  tables.xyz3_to_r = tables.spec_xyz_to_r * tables.xyz3_integral_ratio;
-  tables.xyz3_to_g = tables.spec_xyz_to_g * tables.xyz3_integral_ratio;
-  tables.xyz3_to_b = tables.spec_xyz_to_b * tables.xyz3_integral_ratio;
+  lut.xyz3_to_r = lut.spec_xyz_to_r * lut.xyz3_integral_ratio;
+  lut.xyz3_to_g = lut.spec_xyz_to_g * lut.xyz3_integral_ratio;
+  lut.xyz3_to_b = lut.spec_xyz_to_b * lut.xyz3_integral_ratio;
+}
+
+void populate_xyz3_lut(HostLut &lut) noexcept {
+  if (!lut.xyz3_cdfinv.empty() && !lut.xyz3_collapse.empty()) {
+    return;
+  }
+  fill_xyz3_lut(lut);
 }
 
 } // namespace
 
-SpectralTablesHost build_spectral_base_tables_host(
+HostLut build_base_lut(
     const scene::ShaderColorSpace &color_space) {
   const std::uint64_t cs_hash = hash_color_space(color_space);
   const auto cache_path = cache_file_path(cs_hash);
-  SpectralTablesHost cached;
+  HostLut cached;
   if (try_load_cached(cache_path, cs_hash, cached)) {
     return cached;
   }
@@ -657,7 +659,7 @@ SpectralTablesHost build_spectral_base_tables_host(
   const double adapt_y = xyz_white_target[1] / std::max(xyz_d65.y, 1.0e-12);
   const double adapt_z = xyz_white_target[2] / std::max(xyz_d65.z, 1.0e-12);
 
-  SpectralTablesHost out;
+  HostLut out;
   out.spec_xyz_to_r = luisa::make_float3(
       static_cast<float>(color_space.xyz_to_r.x * adapt_x),
       static_cast<float>(color_space.xyz_to_r.y * adapt_y),
@@ -771,18 +773,11 @@ SpectralTablesHost build_spectral_base_tables_host(
   return out;
 }
 
-void populate_xyz3_tables_host(SpectralTablesHost &tables) noexcept {
-  if (!tables.xyz3_cdfinv.empty() && !tables.xyz3_collapse.empty()) {
-    return;
-  }
-  fill_xyz3_tables(tables);
-}
-
-SpectralTablesHost build_detector_response_host(
-    const SpectralTablesHost &base, const scene::SpectralDetector &detector) {
+HostLut build_detector_response_host(
+    const HostLut &base, const scene::SpectralDetector &detector) {
   // Film-only data. Source illuminants, blackbody normalization and RGB
   // reconstruction continue to use the scene's standard observer.
-  SpectralTablesHost variant;
+  HostLut variant;
   variant.cie_illuminant = base.cie_illuminant;
   const bool measured = !detector.sensitivity.empty();
   if (variant.cie_illuminant.size() != spectral_cie_sample_count ||
@@ -818,23 +813,23 @@ SpectralTablesHost build_detector_response_host(
   return variant;
 }
 
-SpectralTablesHost build_xyz3_detector_host(
-    const SpectralTablesHost &base, const scene::SpectralDetector &detector) {
+HostLut build_xyz3_detector_host(
+    const HostLut &base, const scene::SpectralDetector &detector) {
   auto variant = build_detector_response_host(base, detector);
-  fill_xyz3_tables(variant, !detector.sensitivity.empty());
+  fill_xyz3_lut(variant, !detector.sensitivity.empty());
   return variant;
 }
 
-SpectralTablesHost build_spectral_tables_host(
+HostLut build_lut(
     const scene::ShaderColorSpace &color_space) {
-  auto out = build_spectral_base_tables_host(color_space);
-  populate_xyz3_tables_host(out);
+  auto out = build_base_lut(color_space);
+  populate_xyz3_lut(out);
   return out;
 }
 
-void upload_spectral_base_tables(
+void upload_base_lut(
     luisa::compute::Device &device, luisa::compute::Stream &stream,
-    const SpectralTablesHost &host, SpectralTablesGpu &gpu) {
+    const HostLut &host, DeviceLut &gpu) {
   if (gpu.cie_illuminant_buffer) {
     return;
   }
@@ -857,13 +852,13 @@ void upload_spectral_base_tables(
          << luisa::compute::synchronize();
 }
 
-void upload_spectral_xyz3_tables(
+void upload_xyz3_lut(
     luisa::compute::Device &device, luisa::compute::Stream &stream,
-    SpectralTablesHost &host, SpectralTablesGpu &gpu) {
+    HostLut &host, DeviceLut &gpu) {
   if (gpu.xyz3_cdfinv_buffer && gpu.xyz3_collapse_buffer) {
     return;
   }
-  populate_xyz3_tables_host(host);
+  populate_xyz3_lut(host);
   gpu.xyz3_integral_ratio = host.xyz3_integral_ratio;
   gpu.xyz3_to_r = host.xyz3_to_r;
   gpu.xyz3_to_g = host.xyz3_to_g;
@@ -877,231 +872,6 @@ void upload_spectral_xyz3_tables(
          << gpu.xyz3_collapse_buffer.copy_from(
                 luisa::span<const luisa::float4>{host.xyz3_collapse})
          << luisa::compute::synchronize();
-}
-
-std::shared_ptr<SpectralTablesGpu> upload_spectral_tables(
-    luisa::compute::Device &device, luisa::compute::Stream &stream,
-    const scene::ShaderColorSpace &color_space) {
-  auto host = build_spectral_tables_host(color_space);
-  auto gpu = std::make_shared<SpectralTablesGpu>();
-  upload_spectral_base_tables(device, stream, host, *gpu);
-  upload_spectral_xyz3_tables(device, stream, host, *gpu);
-  return gpu;
-}
-
-float sample_visible_wavelength_host(float u) noexcept {
-  const double uc = std::clamp(static_cast<double>(u), 0.0, 1.0);
-  const double t =
-      std::clamp(wavelength_sample_t_lo + wavelength_sample_span * uc,
-                 -0.99999999, 0.99999999);
-  const double wl = wavelength_sample_center +
-                    std::atanh(t) / wavelength_sample_a;
-  return static_cast<float>(
-      std::clamp(wl, static_cast<double>(spectral_lambda_min),
-                 static_cast<double>(spectral_lambda_max)));
-}
-
-float visible_wavelength_pdf_host(float lambda_nm) noexcept {
-  if (lambda_nm < spectral_lambda_min || lambda_nm > spectral_lambda_max) {
-    return 0.0f;
-  }
-  const double c = std::cosh(wavelength_sample_a *
-                             (static_cast<double>(lambda_nm) -
-                              wavelength_sample_center));
-  return static_cast<float>(wavelength_sample_pdf_scale / (c * c));
-}
-
-std::array<float, 3u> eval_rgb2spec_coeffs_host(
-    const SpectralTablesHost &tables, luisa::float3 rgb) noexcept {
-  const float r = std::max(rgb.x, 0.0f);
-  const float g = std::max(rgb.y, 0.0f);
-  const float b = std::max(rgb.z, 0.0f);
-  std::uint32_t face = 0u;
-  float m = r;
-  float c1 = 0.0f;
-  float c2 = 0.0f;
-  if (r >= g && r >= b) {
-    face = 0u;
-    m = r;
-    c1 = m > 0.0f ? g / m : 0.0f;
-    c2 = m > 0.0f ? b / m : 0.0f;
-  } else if (g >= r && g >= b) {
-    face = 1u;
-    m = g;
-    c1 = m > 0.0f ? b / m : 0.0f;
-    c2 = m > 0.0f ? r / m : 0.0f;
-  } else {
-    face = 2u;
-    m = b;
-    c1 = m > 0.0f ? r / m : 0.0f;
-    c2 = m > 0.0f ? g / m : 0.0f;
-  }
-
-  constexpr double scale_n = static_cast<double>(rgb2spec_table_resolution - 1u);
-  const double u = inv_smoothstep(static_cast<double>(c1)) * scale_n;
-  const double v = inv_smoothstep(static_cast<double>(c2)) * scale_n;
-  const double w = inv_smoothstep(static_cast<double>(m)) * scale_n;
-
-  const auto clamp_idx = [](double val) noexcept {
-    const std::uint32_t max_i = rgb2spec_table_resolution - 2u;
-    const auto i = static_cast<std::uint32_t>(
-        std::clamp(std::floor(val), 0.0, static_cast<double>(max_i)));
-    const double f = std::clamp(val - static_cast<double>(i), 0.0, 1.0);
-    return std::pair{i, f};
-  };
-  const auto [ix, fx] = clamp_idx(u);
-  const auto [iy, fy] = clamp_idx(v);
-  const auto [iz, fz] = clamp_idx(w);
-
-  constexpr std::size_t res = rgb2spec_table_resolution;
-  auto at = [&](std::uint32_t x, std::uint32_t y, std::uint32_t z) noexcept {
-    return tables.rgb2spec_coeffs[(((static_cast<std::size_t>(face) * res + x) *
-                                        res +
-                                    y) *
-                                   res +
-                                   z)];
-  };
-  std::array<double, 3u> out{0.0, 0.0, 0.0};
-  for (std::uint32_t dx = 0u; dx < 2u; ++dx) {
-    const double wx = dx ? fx : (1.0 - fx);
-    for (std::uint32_t dy = 0u; dy < 2u; ++dy) {
-      const double wy = dy ? fy : (1.0 - fy);
-      for (std::uint32_t dz = 0u; dz < 2u; ++dz) {
-        const double wz = dz ? fz : (1.0 - fz);
-        const double weight = wx * wy * wz;
-        const auto cell = at(ix + dx, iy + dy, iz + dz);
-        out[0] += weight * cell.x;
-        out[1] += weight * cell.y;
-        out[2] += weight * cell.z;
-      }
-    }
-  }
-  return {static_cast<float>(out[0]), static_cast<float>(out[1]),
-          static_cast<float>(out[2])};
-}
-
-luisa::float4 eval_rgb2spec_reflectance_host(
-    const SpectralTablesHost &tables, luisa::float3 rgb,
-    luisa::float4 lambdas) noexcept {
-  float r = std::max(rgb.x, 0.0f);
-  float g = std::max(rgb.y, 0.0f);
-  float b = std::max(rgb.z, 0.0f);
-  float m = std::max(r, std::max(g, b));
-  const float mn = std::min(r, std::min(g, b));
-  if (m - mn <= 1.0e-6f * std::max(m, 1.0f)) {
-    return luisa::make_float4(m);
-  }
-  float base = 0.0f;
-  float scale = 1.0f;
-  if (mn > 0.5f && m <= 1.0f && m > 0.9f) {
-    base = mn;
-    scale = 1.0f - mn;
-    r = (r - base) / scale;
-    g = (g - base) / scale;
-    b = (b - base) / scale;
-  } else if (m > 1.0f) {
-    scale = 2.0f * m;
-    r /= scale;
-    g /= scale;
-    b /= scale;
-  }
-  const auto c = eval_rgb2spec_coeffs_host(tables, luisa::make_float3(r, g, b));
-  auto eval_lane = [&](float wl) noexcept -> float {
-    const float t =
-        (std::clamp(wl, spectral_lambda_min, spectral_lambda_max) -
-         spectral_lambda_min) /
-        spectral_lambda_span;
-    const float p = (c[0] * t + c[1]) * t + c[2];
-    return base + scale * (0.5f + 0.5f * p / std::sqrt(1.0f + p * p));
-  };
-  return luisa::make_float4(eval_lane(lambdas.x), eval_lane(lambdas.y),
-                            eval_lane(lambdas.z), eval_lane(lambdas.w));
-}
-
-luisa::float3 integrate_reflectance_xyz_host(
-    const SpectralTablesHost &tables, luisa::float3 rgb) noexcept {
-  double x = 0.0;
-  double y = 0.0;
-  double z = 0.0;
-  for (std::size_t i = 0u; i < spectral_cie_sample_count; ++i) {
-    const float wl = spectral_lambda_min + static_cast<float>(i);
-    const float refl = eval_rgb2spec_reflectance_host(
-                           tables, rgb, luisa::make_float4(wl)).x;
-    const double wt =
-        (i == 0u || i + 1u == spectral_cie_sample_count) ? 0.5 : 1.0;
-    const auto cie = tables.cie_illuminant[i];
-    const double contrib = wt * static_cast<double>(refl) *
-                           static_cast<double>(cie.w);
-    x += contrib * static_cast<double>(cie.x);
-    y += contrib * static_cast<double>(cie.y);
-    z += contrib * static_cast<double>(cie.z);
-  }
-  return luisa::make_float3(static_cast<float>(x), static_cast<float>(y),
-                            static_cast<float>(z));
-}
-
-luisa::float3 sample_xyz3_lambdas_host(
-    const SpectralTablesHost &tables, float u) noexcept {
-  const double pos =
-      std::clamp(static_cast<double>(u), 0.0, 1.0) *
-      static_cast<double>(xyz3_cdfinv_lut_count - 1u);
-  const std::size_t i0 = std::min(static_cast<std::size_t>(pos),
-                                  static_cast<std::size_t>(xyz3_cdfinv_lut_count - 2u));
-  const float frac = static_cast<float>(pos - static_cast<double>(i0));
-  const auto a = tables.xyz3_cdfinv[i0];
-  const auto b = tables.xyz3_cdfinv[i0 + 1u];
-  return luisa::make_float3(
-      std::clamp(a.x + (b.x - a.x) * frac, spectral_lambda_min, spectral_lambda_max),
-      std::clamp(a.y + (b.y - a.y) * frac, spectral_lambda_min, spectral_lambda_max),
-      std::clamp(a.z + (b.z - a.z) * frac, spectral_lambda_min, spectral_lambda_max));
-}
-
-luisa::float3 xyz3_collapse_weight_host(
-    const SpectralTablesHost &tables, float lambda_nm) noexcept {
-  const double t =
-      std::clamp((static_cast<double>(lambda_nm) - spectral_lambda_min) /
-                     static_cast<double>(spectral_lambda_span),
-                 0.0, 1.0) *
-      static_cast<double>(xyz3_collapse_lut_count - 1u);
-  const std::size_t i0 = std::min(static_cast<std::size_t>(t),
-                                  static_cast<std::size_t>(xyz3_collapse_lut_count - 2u));
-  const float frac = static_cast<float>(t - static_cast<double>(i0));
-  const auto a = tables.xyz3_collapse[i0];
-  const auto b = tables.xyz3_collapse[i0 + 1u];
-  return luisa::make_float3(a.x + (b.x - a.x) * frac,
-                            a.y + (b.y - a.y) * frac,
-                            a.z + (b.z - a.z) * frac);
-}
-
-luisa::float3 xyz3_pdf_host(
-    const SpectralTablesHost &tables, float lambda_nm) noexcept {
-  if (lambda_nm < spectral_lambda_min || lambda_nm > spectral_lambda_max) {
-    return luisa::make_float3(0.0f);
-  }
-  const double pos = std::clamp(static_cast<double>(lambda_nm - spectral_lambda_min),
-                                0.0, static_cast<double>(spectral_lambda_span));
-  const std::size_t i0 = std::min(static_cast<std::size_t>(pos),
-                                  static_cast<std::size_t>(spectral_cie_sample_count - 2u));
-  const double frac = pos - static_cast<double>(i0);
-  const auto c0 = tables.cie_illuminant[i0];
-  const auto c1 = tables.cie_illuminant[i0 + 1u];
-  const double cx = std::max(0.0, c0.x * (1.0 - frac) + c1.x * frac);
-  const double cy = std::max(0.0, c0.y * (1.0 - frac) + c1.y * frac);
-  const double cz = std::max(0.0, c0.z * (1.0 - frac) + c1.z * frac);
-  const auto &ratio = tables.xyz3_integral_ratio;
-  return luisa::make_float3(static_cast<float>(cx / std::max<double>(ratio.x, 1.0e-30)),
-                            static_cast<float>(cy / std::max<double>(ratio.y, 1.0e-30)),
-                            static_cast<float>(cz / std::max<double>(ratio.z, 1.0e-30)));
-}
-
-luisa::float3 xyz3_to_rgb_host(
-    const SpectralTablesHost &tables, luisa::float3 raw) noexcept {
-  auto d = [](luisa::float3 a, luisa::float3 b) noexcept {
-    return a.x * b.x + a.y * b.y + a.z * b.z;
-  };
-  return luisa::make_float3(d(tables.xyz3_to_r, raw),
-                            d(tables.xyz3_to_g, raw),
-                            d(tables.xyz3_to_b, raw));
 }
 
 } // namespace psycles::render::spectra
