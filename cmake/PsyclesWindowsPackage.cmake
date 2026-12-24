@@ -4,6 +4,7 @@ function(psycles_windows_package component)
     set(executables)
     set(libraries)
     set(roots)
+    set(names)
     set(directories)
     set(usd_dir)
     set(backend_dir)
@@ -39,6 +40,7 @@ function(psycles_windows_package component)
             continue()
         endif()
         list(APPEND directories "$<TARGET_FILE_DIR:${target}>")
+        list(APPEND names "$<TARGET_FILE_NAME:${target}>")
     endforeach()
     # Prefer package targets over inferred prefix paths, especially when two
     # different SDKs provide a zlib import. Never search a developer's PATH.
@@ -81,9 +83,21 @@ include([==[@CMAKE_CURRENT_FUNCTION_LIST_DIR@/InstallWindowsRuntime.cmake]==])
     string(CONFIGURE "${content}" content @ONLY)
     file(GENERATE OUTPUT "${script}" CONTENT "${content}")
     if(component STREQUAL "PsyclesBlenderRuntime")
+        set(group windows_blender)
         install(SCRIPT "${script}" COMPONENT ${component} EXCLUDE_FROM_ALL)
     else()
+        set(group windows_runtime)
         install(SCRIPT "${script}" COMPONENT ${component})
+    endif()
+    add_custom_target(psycles_${group} DEPENDS ${roots})
+    if(PSYCLES_BUILD_TESTS AND Python3_Interpreter_FOUND)
+        add_test(NAME psycles.${group}_package
+            COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tests/test_windows_package.py"
+                "--cmake=${CMAKE_COMMAND}" "--component=${component}"
+                "--build=${CMAKE_BINARY_DIR}" "--config=$<CONFIG>" ${names})
+        # Both components use CMake's install manifests in the build tree.
+        set_tests_properties(psycles.${group}_package PROPERTIES
+            LABELS "packaging" RESOURCE_LOCK psycles_install TIMEOUT 300)
     endif()
 endfunction()
 

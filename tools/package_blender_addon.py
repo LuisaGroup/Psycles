@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import ast
+import filecmp
 import os
 import pathlib
 import platform
@@ -89,15 +91,33 @@ def _stage_windows_component(
     return True
 
 
-def _check_windows_archive(archive: pathlib.Path, scratch: pathlib.Path) -> None:
+def _check_windows_archive(
+    archive: pathlib.Path, scratch: pathlib.Path, source_bin: pathlib.Path
+) -> None:
     """Load the actual zip payload without the developer SDK or a running Blender."""
     with zipfile.ZipFile(archive) as zf:
+        # Read the packaged Python ABI constant without importing bpy or
+        # NumPy into the packaging environment.
+        tree = ast.parse(zf.read("bridge.py"))
+        versions = [
+            ast.literal_eval(node.value) for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "PSYCLES_CAPI_VERSION"
+                    for t in node.targets)
+        ]
+        if len(versions) != 1 or type(versions[0]) is not int:
+            raise ValueError("Missing or ambiguous PSYCLES_CAPI_VERSION in bridge.py")
         for item in zf.infolist():
             if item.filename.startswith("bin/") and not item.is_dir():
                 zf.extract(item, scratch)
     folder = scratch / "bin"
     if not (folder / "psycles_blender.dll").is_file():
         raise FileNotFoundError("Packaged archive is missing bin/psycles_blender.dll")
+    for source in source_bin.rglob("*"):
+        if source.is_file():
+            delivered = folder / source.relative_to(source_bin)
+            if not delivered.is_file() or not filecmp.cmp(source, delivered, shallow=False):
+                raise ValueError(f"Archive omitted or changed {source.relative_to(source_bin)}")
     env = os.environ.copy()
     system = pathlib.Path(env["SystemRoot"])
     env["PATH"] = os.pathsep.join([str(system / "System32"), str(system)])
@@ -105,18 +125,21 @@ def _check_windows_archive(archive: pathlib.Path, scratch: pathlib.Path) -> None
 import ctypes
 import os
 import pathlib
+import sys
 ctypes.windll.kernel32.SetErrorMode(0x8003)
 root = pathlib.Path.cwd()
 with os.add_dll_directory(str(root)):
     plugin = ctypes.CDLL(str(root / 'psycles_blender.dll'))
     plugin.psycles_capi_version.restype = ctypes.c_uint32
-    if not plugin.psycles_capi_version():
-        raise RuntimeError('Invalid Psycles Blender C API version')
+    version = plugin.psycles_capi_version()
+    if version != int(sys.argv[1]):
+        raise RuntimeError(f'Blender C API version {version}, expected {sys.argv[1]}')
     for dll in sorted(root.iterdir()):
         if dll.name.lower().startswith('luisa-backend-') and dll.suffix.lower() == '.dll':
             ctypes.CDLL(str(dll))
 """
-    subprocess.run([sys.executable, "-I", "-B", "-c", check], cwd=folder, env=env, check=True)
+    subprocess.run([sys.executable, "-I", "-B", "-c", check, str(versions[0])],
+                   cwd=folder, env=env, check=True)
 
 
 def _copy_runtime_binaries(
@@ -254,7 +277,7 @@ def main() -> int:
             _build_zip_fallback(staging, pending)
 
         if sys.platform == "win32":
-            _check_windows_archive(pending, pathlib.Path(tmp_dir) / "verify")
+            _check_windows_archive(pending, pathlib.Path(tmp_dir) / "verify", staging / "bin")
         pending.replace(output_zip)
         if args.install:
             subprocess.run(
