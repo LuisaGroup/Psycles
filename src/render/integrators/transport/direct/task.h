@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../surface/geometry.h"
+#include "../../../lights/lighting.h"
 #include "../../../lights/nee_ris_tile_table.h"
 
 #include <psycles/render/spectra/spectrum.h>

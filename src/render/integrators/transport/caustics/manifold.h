@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../surface/geometry.h"
+#include "../../../lights/lighting.h"
 #include "../direct/task.h"
 
 #include <psycles/render/spectra/spectrum.h>
