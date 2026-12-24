@@ -289,6 +289,15 @@ the capped batch. Use `MeasureBuffers` and `ReserveBuffers` from
 `schedule/memory/buffer_plan.h` on one list. BDPT and NRC show how to avoid
 charging for both a retired explicit queue and its Coro replacement.
 
+[Direct-light storage](../src/render/schedule/queues/direct_light_storage.h)
+charges the payload, optional miss and continuation records, indices, fused
+chains and counters through one visitor. The queue log reports task, traversal,
+bookkeeping and radix sort bytes separately. A traversal batch can be shared
+with the path recorder. Count it once. The early scene budget is a conservative
+estimate before recording. The live queue report uses the allocated buffers.
+The MLT splat film also uses its owner's reservation. Integrators must not
+issue private device buffer allocations outside the scheduler's visitors.
+
 [GDPT](../src/render/integrators/gdpt/buffers.h) counts reconstruction
 and gradient storage even on scalar CPU. The queued layout adds one shared
 intersection queue pair for the base and shifted phases. Surface visibility

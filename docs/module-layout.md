@@ -57,6 +57,26 @@ directory shared by both trees unless the public column says otherwise.
 | `spectra`, `samplers` | Host plugin contracts | Sampled values, LUTs, wavelength sampling and conversion, or random sequences and addressing |
 | `sensors/film` | Filter and light-pass operations | Accumulation, sample counts, AOVs, resolution and readback |
 
+## Blender export and import
+
+Keep operations used by both in-memory sync and offline conversion under
+[the extension's export package](../src/bridge/blender/addon/psycles/_export).
+It owns object and hair extraction, node links, settings and build identity.
+Importing a helper must work without registering Blender UI or loading the
+renderer. Keep registration and engine lifetime in the extension. Only the
+offline converter explicitly requests script compilation. Preserve bytecode
+that is already present when synchronizing a running scene.
+
+The [offline manifest](../tools/blender_scene_manifest.py) and the benchmark
+exporter import these same helpers. Register new exporter dependencies in
+[exporter_identity.py](../tools/exporter_identity.py). A benchmark cache key
+covers the code it runs, including helpers in the packaged extension.
+
+Build the native importer tests against `Psycles::bridge_blender_import`.
+They exercise scene contracts and shader translation without a rendering
+device. Use the Blender tests to feed real exported bundles into this
+importer, then test a packaged extension against the native engine.
+
 ## Naming and compatibility
 
 * Use the shortest unambiguous name within a category. For example,
