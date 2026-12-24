@@ -76,7 +76,6 @@ class SamplerPlugin {
 public:
   virtual ~SamplerPlugin() noexcept = default;
   [[nodiscard]] virtual std::string_view name() const noexcept = 0;
-  [[nodiscard]] virtual contract::SamplerKind kind() const noexcept = 0;
   [[nodiscard]] virtual std::shared_ptr<SamplerInstance> create(
       luisa::compute::Device &device,
       luisa::compute::Stream &stream,
@@ -102,8 +101,5 @@ public:
       luisa::compute::Stream &stream,
       const contract::SamplerConfig &config) const;
 };
-
-[[nodiscard]] std::string_view default_sampler_plugin_name(
-    contract::SamplerKind kind) noexcept;
 
 } // namespace psycles::luisa_backend

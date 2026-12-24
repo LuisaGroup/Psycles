@@ -104,7 +104,7 @@ struct CliArgs {
     PixelFilter pixel_filter{PixelFilter::blackman_harris};
     float filter_width{1.5f};
     float filter_sigma{0.5f};
-    SamplerKind sampler{SamplerKind::tabulated_sobol};
+    SamplerConfig sampler{};
     bool albedo_only{false};
     bool raw_ptex_only{false};
     std::filesystem::path verify_ptex_parity_dir;

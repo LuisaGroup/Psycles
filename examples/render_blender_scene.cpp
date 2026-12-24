@@ -1078,25 +1078,7 @@ int blender_render::Command::run() {
                        : resolved_spectrum.plugin_name;
         }
     }();
-    const auto sampler_name = [&]() -> std::string {
-        switch (imported.integrator.sampler.kind) {
-        case psycles::contract::SamplerKind::sobol_burley:
-            return "sobol_burley";
-        case psycles::contract::SamplerKind::pmj02bn:
-            return "pmj02bn";
-        case psycles::contract::SamplerKind::independent:
-            return "independent";
-        case psycles::contract::SamplerKind::custom:
-            return imported.integrator.sampler.plugin_name.empty()
-                       ? "custom"
-                       : imported.integrator.sampler.plugin_name;
-        case psycles::contract::SamplerKind::tabulated_sobol:
-        default:
-            return imported.integrator.sampler.plugin_name.empty()
-                       ? "tabulated_sobol"
-                       : imported.integrator.sampler.plugin_name;
-        }
-    }();
+    const auto &sampler_name = imported.integrator.sampler.plugin_name;
     const auto resolved_spectral_mode =
         psycles::contract::effective_spectral_mode(imported.integrator);
     const auto spectral_mode_name = [&]() -> const char * {

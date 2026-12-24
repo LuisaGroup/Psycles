@@ -150,17 +150,8 @@ struct SpectrumConfig {
     [[nodiscard]] bool operator==(const SpectrumConfig &) const noexcept = default;
 };
 
-enum class SamplerKind : std::uint8_t {
-    tabulated_sobol, // default: exact Cycles 5.3 parity
-    sobol_burley,    // zero-table Owen-scrambled Sobol-Burley
-    pmj02bn,         // screen-space blue-noise PMJ02BN (low-spp viewport quality)
-    independent,     // counter-based PCG / Hash-Prospector baseline
-    custom
-};
-
 struct SamplerConfig {
-    SamplerKind kind{SamplerKind::tabulated_sobol};
-    std::string plugin_name;
+    std::string plugin_name{"tabulated_sobol"};
 
     [[nodiscard]] bool operator==(const SamplerConfig &) const noexcept = default;
 };

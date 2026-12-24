@@ -186,9 +186,6 @@ public:
   [[nodiscard]] std::string_view name() const noexcept override {
     return "sobol_burley";
   }
-  [[nodiscard]] contract::SamplerKind kind() const noexcept override {
-    return contract::SamplerKind::sobol_burley;
-  }
   [[nodiscard]] std::shared_ptr<SamplerInstance> create(
       Device &device, Stream &stream,
       const contract::SamplerConfig &config) const override {

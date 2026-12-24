@@ -113,9 +113,6 @@ public:
   [[nodiscard]] std::string_view name() const noexcept override {
     return "independent";
   }
-  [[nodiscard]] contract::SamplerKind kind() const noexcept override {
-    return contract::SamplerKind::independent;
-  }
   [[nodiscard]] std::shared_ptr<SamplerInstance> create(
       Device &, Stream &, const contract::SamplerConfig &config) const override {
     return std::make_shared<IndependentSamplerInstance>(config);

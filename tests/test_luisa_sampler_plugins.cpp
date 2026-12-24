@@ -94,16 +94,13 @@ public:
   [[nodiscard]] std::string_view name() const noexcept override {
     return "test_custom_sampler";
   }
-  [[nodiscard]] c::SamplerKind kind() const noexcept override {
-    return c::SamplerKind::custom;
-  }
   [[nodiscard]] std::shared_ptr<b::SamplerInstance> create(
       Device &device, Stream &stream,
       const c::SamplerConfig &config) const override {
     auto ind = b::SamplerRegistry::instance().find("independent");
     auto inner = ind->create(
         device, stream,
-        c::SamplerConfig{.kind = c::SamplerKind::independent});
+        c::SamplerConfig{.plugin_name = "independent"});
     return std::make_shared<OffsetCustomSamplerInstance>(
         config, std::move(inner));
   }
@@ -165,7 +162,6 @@ public:
   }
   reg.register_plugin(std::make_shared<OffsetCustomSamplerPlugin>());
   const c::SamplerConfig custom_cfg{
-      .kind = c::SamplerKind::custom,
       .plugin_name = "test_custom_sampler"};
   if (!reg.find("test_custom_sampler") || !reg.find(custom_cfg)) {
     std::cerr << "Custom SamplerPlugin lookup failed\n";
@@ -173,10 +169,10 @@ public:
   }
 
   const std::vector<c::SamplerConfig> configs{
-      {.kind = c::SamplerKind::tabulated_sobol},
-      {.kind = c::SamplerKind::sobol_burley},
-      {.kind = c::SamplerKind::pmj02bn},
-      {.kind = c::SamplerKind::independent},
+      {.plugin_name = "tabulated_sobol"},
+      {.plugin_name = "sobol_burley"},
+      {.plugin_name = "pmj02bn"},
+      {.plugin_name = "independent"},
       custom_cfg,
   };
 
@@ -187,7 +183,7 @@ public:
 
   for (const auto &cfg : configs) {
     auto sampler = reg.create(device, stream, cfg);
-    if (cfg.kind == c::SamplerKind::pmj02bn && !test_pmj_seed(device, stream, *sampler)) {
+    if (cfg.plugin_name == "pmj02bn" && !test_pmj_seed(device, stream, *sampler)) {
       return false;
     }
     static_cast<void>(sampler->prepare_for_total_samples(device, stream, 64u));
@@ -302,13 +298,12 @@ public:
   }
 
   const std::vector<std::pair<const char *, c::SamplerConfig>> cases{
-      {"tabulated_sobol", {.kind = c::SamplerKind::tabulated_sobol}},
-      {"sobol_burley", {.kind = c::SamplerKind::sobol_burley}},
-      {"pmj02bn", {.kind = c::SamplerKind::pmj02bn}},
-      {"independent", {.kind = c::SamplerKind::independent}},
+      {"tabulated_sobol", {.plugin_name = "tabulated_sobol"}},
+      {"sobol_burley", {.plugin_name = "sobol_burley"}},
+      {"pmj02bn", {.plugin_name = "pmj02bn"}},
+      {"independent", {.plugin_name = "independent"}},
       {"test_custom_sampler",
-       {.kind = c::SamplerKind::custom,
-        .plugin_name = "test_custom_sampler"}},
+       {.plugin_name = "test_custom_sampler"}},
   };
 
   constexpr std::uint32_t kSize = 16u;
@@ -374,7 +369,7 @@ public:
                                .seed = 42u,
                                .pixel_filter = c::PixelFilter::box,
                                .filter_width = 1.0f};
-    settings.integrator.sampler = {.kind = c::SamplerKind::sobol_burley};
+    settings.integrator.sampler = {.plugin_name = "sobol_burley"};
     settings.integrator.caustics_method = c::CausticsMethod::none;
     settings.integrator.max_bounces = 4u;
     settings.integrator.diffuse_bounces = 4u;

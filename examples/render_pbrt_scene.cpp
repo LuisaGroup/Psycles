@@ -490,8 +490,7 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
     }
     it.nee_ris_candidates=1u;
     it.use_light_tree=true;
-    if (f.sampler=="independent") { it.sampler.kind=SamplerKind::independent; }
-    else if (f.sampler=="pmj02bn") { it.sampler.kind=SamplerKind::pmj02bn; }
+    if (f.sampler=="independent" || f.sampler=="pmj02bn") { it.sampler.plugin_name=f.sampler; }
     if (o.spectrum=="xyz3") { it.spectrum.kind=SpectrumKind::xyz3; }
     else if (o.spectrum=="hero4") { it.spectrum.kind=SpectrumKind::hero_4; }
     else if (o.spectrum!="rgb") { throw std::runtime_error("invalid spectrum"); }

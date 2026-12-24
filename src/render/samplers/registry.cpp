@@ -53,10 +53,7 @@ std::shared_ptr<const SamplerPlugin> SamplerRegistry::find(
 
 std::shared_ptr<const SamplerPlugin> SamplerRegistry::find(
     const contract::SamplerConfig &config) const noexcept {
-  if (!config.plugin_name.empty()) {
-    return find(config.plugin_name);
-  }
-  return find(default_sampler_plugin_name(config.kind));
+  return find(config.plugin_name);
 }
 
 std::shared_ptr<SamplerInstance> SamplerRegistry::create(
@@ -65,27 +62,9 @@ std::shared_ptr<SamplerInstance> SamplerRegistry::create(
   const auto plugin = find(config);
   if (!plugin) {
     LUISA_ERROR_WITH_LOCATION(
-        "Unknown SamplerPlugin requested: kind={} plugin_name='{}'.",
-        static_cast<unsigned>(config.kind), config.plugin_name);
+        "Unknown SamplerPlugin requested: '{}'.", config.plugin_name);
   }
   return plugin->create(device, stream, config);
-}
-
-std::string_view default_sampler_plugin_name(
-    contract::SamplerKind kind) noexcept {
-  switch (kind) {
-    case contract::SamplerKind::tabulated_sobol:
-      return "tabulated_sobol";
-    case contract::SamplerKind::sobol_burley:
-      return "sobol_burley";
-    case contract::SamplerKind::pmj02bn:
-      return "pmj02bn";
-    case contract::SamplerKind::independent:
-      return "independent";
-    case contract::SamplerKind::custom:
-      return "";
-  }
-  return "tabulated_sobol";
 }
 
 } // namespace psycles::luisa_backend

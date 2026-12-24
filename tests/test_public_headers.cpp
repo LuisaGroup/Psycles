@@ -21,6 +21,8 @@ static_assert(opcode_count > 0 && second_opcode_count == opcode_count);
 static_assert(psycles::bridge::integrator_id("cycles_path") == "path");
 static_assert(psycles::bridge::integrator_id("PATH", "path") == "path");
 static_assert(psycles::bridge::integrator_id("Studio.MyPT", "studio.mypt") == "Studio.MyPT");
+static_assert(psycles::bridge::sampler_id("PMJ02BN", "pmj02bn") == "pmj02bn");
+static_assert(psycles::bridge::sampler_id("Studio.RNG", "studio.rng") == "Studio.RNG");
 static_assert(PSYCLES_CORE_CAPI_VERSION == 1u);
 static_assert(psycles::frontend_usd::openusd_hydra_enabled() == bool(EXPECT_HYDRA));
 

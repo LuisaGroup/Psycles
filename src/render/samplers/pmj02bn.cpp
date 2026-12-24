@@ -423,9 +423,6 @@ public:
   [[nodiscard]] std::string_view name() const noexcept override {
     return "pmj02bn";
   }
-  [[nodiscard]] contract::SamplerKind kind() const noexcept override {
-    return contract::SamplerKind::pmj02bn;
-  }
   [[nodiscard]] std::shared_ptr<SamplerInstance> create(
       Device &device, Stream &stream,
       const contract::SamplerConfig &config) const override {

@@ -841,20 +841,9 @@ void read_placement_chunks(
                 samp_val != nullptr && !yyjson_is_null(samp_val)) {
                 const auto raw_sampler = text(samp_val);
                 const auto model = lower_ascii(raw_sampler);
-                contract::SamplerConfig cfg{};
-                if (model == "tabulated_sobol") {
-                    cfg.kind = contract::SamplerKind::tabulated_sobol;
-                } else if (model == "sobol_burley") {
-                    cfg.kind = contract::SamplerKind::sobol_burley;
-                } else if (model == "pmj02bn") {
-                    cfg.kind = contract::SamplerKind::pmj02bn;
-                } else if (model == "independent") {
-                    cfg.kind = contract::SamplerKind::independent;
-                } else if (!raw_sampler.empty()) {
-                    cfg.kind = contract::SamplerKind::custom;
-                    cfg.plugin_name = raw_sampler;
+                if (!raw_sampler.empty()) {
+                    result.integrator.sampler.plugin_name = psycles::bridge::sampler_id(raw_sampler, model);
                 }
-                result.integrator.sampler = std::move(cfg);
             }
             if (auto *caustics_val = member(psycles_cfg, "caustics_method");
                 caustics_val != nullptr && !yyjson_is_null(caustics_val)) {

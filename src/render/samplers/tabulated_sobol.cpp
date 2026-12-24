@@ -146,9 +146,6 @@ public:
   [[nodiscard]] std::string_view name() const noexcept override {
     return "tabulated_sobol";
   }
-  [[nodiscard]] contract::SamplerKind kind() const noexcept override {
-    return contract::SamplerKind::tabulated_sobol;
-  }
   [[nodiscard]] std::shared_ptr<SamplerInstance> create(
       Device &device, Stream &stream,
       const contract::SamplerConfig &config) const override {

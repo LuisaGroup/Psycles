@@ -408,14 +408,8 @@ void print_usage(const char *argv0) {
         } else if (a == "--sampler") {
             const auto v = next_val(a);
             if (!v) return false;
-            if (*v == "tabulated_sobol") args.sampler = SamplerKind::tabulated_sobol;
-            else if (*v == "sobol_burley") args.sampler = SamplerKind::sobol_burley;
-            else if (*v == "pmj02bn") args.sampler = SamplerKind::pmj02bn;
-            else if (*v == "independent") args.sampler = SamplerKind::independent;
-            else {
-                std::cerr << "Unknown sampler " << *v << '\n';
-                return false;
-            }
+            if (v->empty()) return false;
+            args.sampler.plugin_name = *v;
         } else if (a == "--gaussian-filter") {
             const auto read_positive = [&](float &x) {
                 const auto v = next_val(a);

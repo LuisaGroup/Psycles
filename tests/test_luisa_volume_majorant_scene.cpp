@@ -1161,7 +1161,7 @@ void run_scene_build(
     const auto sampler =
         luisa_backend::SamplerRegistry::instance().create(
             device, stream,
-            {.kind = contract::SamplerKind::tabulated_sobol});
+            {.plugin_name = "tabulated_sobol"});
     auto transport_output =
         device.create_buffer<luisa::float4>(
             6u);

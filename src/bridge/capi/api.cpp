@@ -192,19 +192,19 @@ psycles::contract::RenderSettings make_render_settings(
         switch (params->sampler_model) {
             case PSYCLES_CORE_SAMPLER_SOBOL_BURLEY:
                 settings.integrator.sampler = {
-                    .kind = SamplerKind::sobol_burley};
+                    .plugin_name = "sobol_burley"};
                 break;
             case PSYCLES_CORE_SAMPLER_PMJ02BN:
-                settings.integrator.sampler = {.kind = SamplerKind::pmj02bn};
+                settings.integrator.sampler = {.plugin_name = "pmj02bn"};
                 break;
             case PSYCLES_CORE_SAMPLER_INDEPENDENT:
                 settings.integrator.sampler = {
-                    .kind = SamplerKind::independent};
+                    .plugin_name = "independent"};
                 break;
             case PSYCLES_CORE_SAMPLER_TABULATED_SOBOL:
             default:
                 settings.integrator.sampler = {
-                    .kind = SamplerKind::tabulated_sobol};
+                    .plugin_name = "tabulated_sobol"};
                 break;
         }
         switch (params->caustics_method) {

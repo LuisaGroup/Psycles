@@ -630,23 +630,11 @@ int Command::parse(int argc, char **argv) {
                 std::cerr << "error: unknown option " << arg << '\n';
                 return EXIT_FAILURE;
             }
-            psycles::contract::SamplerConfig cfg{};
-            if (model == "tabulated_sobol") {
-                cfg.kind = psycles::contract::SamplerKind::tabulated_sobol;
-            } else if (model == "sobol_burley") {
-                cfg.kind = psycles::contract::SamplerKind::sobol_burley;
-            } else if (model == "pmj02bn") {
-                cfg.kind = psycles::contract::SamplerKind::pmj02bn;
-            } else if (model == "independent") {
-                cfg.kind = psycles::contract::SamplerKind::independent;
-            } else if (!model.empty()) {
-                cfg.kind = psycles::contract::SamplerKind::custom;
-                cfg.plugin_name = std::string{model};
-            } else {
+            if (model.empty()) {
                 std::cerr << "error: --sampler requires a non-empty value\n";
                 return EXIT_FAILURE;
             }
-            sampler_override = std::move(cfg);
+            sampler_override = psycles::contract::SamplerConfig{.plugin_name = std::string{model}};
             continue;
         }
         if (arg == "--nrc-cache") {

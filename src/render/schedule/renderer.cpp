@@ -55,6 +55,10 @@ bool detail::valid_transport_settings(
         LUISA_WARNING("Unknown integrator plugin '{}'.", config.plugin_name);
         return false;
     }
+    if (!SamplerRegistry::instance().find(settings.integrator.sampler)) {
+        LUISA_WARNING("Unknown sampler plugin '{}'.", settings.integrator.sampler.plugin_name);
+        return false;
+    }
     if (!config.use_nrc) { return true; }
     if (!plugin->support().surface_cache) {
         LUISA_WARNING("Integrator '{}' has no surface cache hook.", plugin->name());

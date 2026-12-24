@@ -798,7 +798,7 @@ int main(int argc, char **argv) {
     rset.pixel_filter = args.pixel_filter;
     rset.filter_width = args.filter_width;
     rset.filter_sigma = args.filter_sigma;
-    rset.integrator.sampler.kind = args.sampler;
+    rset.integrator.sampler = args.sampler;
     rset.integrator.max_bounces = args.max_bounces;
     rset.integrator.diffuse_bounces = args.diffuse_bounces;
     rset.integrator.glossy_bounces = args.glossy_bounces;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <initializer_list>
 #include <string_view>
 
 namespace psycles::bridge {
@@ -26,6 +27,14 @@ namespace psycles::bridge {
         for (const auto name : names) {
             if (builtin_key == name) return name;
         }
+    }
+    return value;
+}
+
+[[nodiscard]] constexpr std::string_view sampler_id(
+    std::string_view value, std::string_view builtin_key) noexcept {
+    for (const auto name : {"tabulated_sobol", "sobol_burley", "pmj02bn", "independent"}) {
+        if (builtin_key == name) return name;
     }
     return value;
 }
