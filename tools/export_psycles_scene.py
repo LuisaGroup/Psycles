@@ -41,12 +41,6 @@ from blender_mesh_attributes import (  # noqa: E402
 )
 from psycles._export.objects import (  # noqa: E402
     ParticleSourceRegistry as _ParticleSourceRegistry,
-    light_group as _cycles_light_group,
-    object_ao_distance as _cycles_object_ao_distance,
-    object_properties as _cycles_object_properties,
-    object_random_id as _cycles_object_random_id,
-    particle_parent_index as _cycles_particle_index,
-    shadow_catcher as _cycles_shadow_catcher,
     uses_light_linking as _cycles_object_uses_light_linking,
 )
 from psycles._export.geometry import (  # noqa: E402
@@ -55,6 +49,12 @@ from psycles._export.geometry import (  # noqa: E402
     uses_adaptive_subdivision,
     write_array,
     write_ndarray,
+)
+from psycles._export.instances import (  # noqa: E402
+    cycles_object_is_geometry,
+    extract_camera,
+    extract_geometry_instance,
+    extract_light,
 )
 from psycles._export.particle_hair import (  # noqa: E402
     material_named_color_attributes as _material_named_color_attributes,
@@ -72,10 +72,6 @@ import exporter_identity  # noqa: E402
 
 
 _EXPORTER_IDENTITY = exporter_identity.current(pathlib.Path(__file__))
-
-
-def _column_major(matrix: Any) -> list[float]:
-    return [float(matrix[row][column]) for column in range(4) for row in range(4)]
 
 
 def _geometry_cache_key(
@@ -618,230 +614,6 @@ def _curves_object_geometry(
     }
 
 
-def _cycles_object_is_geometry(object_instance: Any) -> bool:
-    if not object_instance.show_self:
-        return False
-    obj = object_instance.object
-    if obj.data is None:
-        return False
-    # BlenderSync::object_is_geometry accepts ordinary surface geometry only
-    # when the evaluated object-data ID is a Mesh. Legacy Curve/Surface/Font
-    # path objects can still be converted by Object.to_mesh(), but Cycles does
-    # not create an Object for them while their evaluated data remains Curve.
-    # Counting those objects shifts every later source object identity.
-    is_cycles_geometry = (
-        isinstance(obj.data, bpy.types.Mesh)
-        or obj.type in {"VOLUME", "CURVES", "POINTCLOUD", "LIGHT"}
-    )
-    return is_cycles_geometry and any(
-        _instance_ray_visibility(object_instance).values()
-    )
-
-
-def _light(
-    obj: Any,
-    *,
-    object_instance: Any,
-    particle_source: dict[str, Any] | None = None,
-    transform: Any | None = None,
-    visibility: dict[str, bool] | None = None,
-    is_shadow_catcher: bool = False,
-    cycles_sync: dict[str, int] | None = None,
-) -> dict[str, Any]:
-    light = obj.data
-    cycles = getattr(light, "cycles", None)
-    use_temperature = bool(getattr(light, "use_temperature", False))
-    temperature_color = (
-        list(light.temperature_color)
-        if use_temperature
-        else [1.0, 1.0, 1.0]
-    )
-    size = (
-        float(light.shadow_soft_size)
-        if light.type in {"POINT", "SPOT"}
-        else float(getattr(light, "size", 0.0))
-    )
-    return {
-        "name": obj.name,
-        # BlenderSync keys lamp shaders by the Light datablock ID and uses
-        # that ID's name for Shader::name. Keep this distinct from the object
-        # name/asset identity: multiple light objects may share one datablock
-        # and therefore one Cycles shader-vector entry.
-        "shader_name": original_id(light).name,
-        "type": light.type,
-        "transform": _column_major(
-            obj.matrix_world if transform is None else transform
-        ),
-        "color": list(light.color),
-        "temperature_color": temperature_color,
-        "energy": float(light.energy),
-        "exposure": float(getattr(light, "exposure", 0.0)),
-        "normalize": bool(getattr(light, "normalize", True)),
-        "shape": getattr(light, "shape", "POINT"),
-        "size": size,
-        "size_y": float(getattr(light, "size_y", 0.0)),
-        "spread": float(getattr(light, "spread", 3.141592653589793)),
-        "spot_size": float(getattr(light, "spot_size", 0.7853981633974483)),
-        "spot_blend": float(getattr(light, "spot_blend", 0.15)),
-        "angle": float(getattr(light, "angle", 0.0)),
-        "use_soft_falloff": bool(
-            getattr(light, "use_soft_falloff", False)
-        ),
-        "use_multiple_importance_sampling": bool(
-            getattr(cycles, "use_multiple_importance_sampling", True)
-        ),
-        "is_portal": bool(getattr(cycles, "is_portal", False)),
-        "is_caustics_light": bool(getattr(cycles, "is_caustics_light", False)),
-        "max_bounces": int(getattr(cycles, "max_bounces", 1024)),
-        "cast_shadow": bool(getattr(light, "use_shadow", True)),
-        "visibility": (
-            visibility
-            if visibility is not None
-            else {
-                "camera": bool(getattr(obj, "visible_camera", True)),
-                "diffuse": bool(getattr(obj, "visible_diffuse", True)),
-                "glossy": bool(getattr(obj, "visible_glossy", True)),
-                "transmission": bool(
-                    getattr(obj, "visible_transmission", True)
-                ),
-                "shadow": bool(getattr(obj, "visible_shadow", True)),
-                "volume_scatter": bool(
-                    getattr(obj, "visible_volume_scatter", True)
-                ),
-            }
-        ),
-        "is_shadow_catcher": is_shadow_catcher,
-        **_cycles_object_properties(object_instance, bpy.context.view_layer),
-        "random_id": int(
-            object_instance.random_id
-            if object_instance.is_instance
-            else _cycles_object_random_id(obj.name)
-        )
-        & hashing.UINT32_MASK,
-        "particle_index": _cycles_particle_index(object_instance),
-        "cycles_particle_source": particle_source,
-        "cycles_sync": cycles_sync,
-        "node_tree": (
-            serialize_shader_tree(light.node_tree, light=True, compile_scripts=True)
-            if light.use_nodes
-            else None
-        ),
-    }
-
-
-def _instance_ray_visibility(
-    object_instance: Any,
-) -> dict[str, bool]:
-    """Match Cycles' child-and-instancer ray visibility intersection."""
-
-    obj = object_instance.object
-    parent = (
-        object_instance.parent
-        if object_instance.is_instance
-        else None
-    )
-
-    def visible(property_name: str) -> bool:
-        result = bool(getattr(obj, property_name))
-        if parent is not None and parent != obj:
-            result = result and bool(
-                getattr(parent, property_name)
-            )
-        return result
-
-    return {
-        "camera": visible("visible_camera"),
-        "diffuse": visible("visible_diffuse"),
-        "glossy": visible("visible_glossy"),
-        "transmission": visible("visible_transmission"),
-        "shadow": visible("visible_shadow"),
-        "volume_scatter": visible("visible_volume_scatter"),
-    }
-
-
-def _geometry_instance(
-    object_instance: Any,
-    geometry_type: str,
-    geometry_index: int,
-    cycles_object_index: int,
-    light_groups: dict[str, int],
-    particle_source: dict[str, Any] | None,
-) -> dict[str, Any]:
-    return {
-        "name": object_instance.object.name,
-        "geometry_type": geometry_type,
-        "geometry": geometry_index,
-        "transform": _column_major(object_instance.matrix_world),
-        "persistent_id": list(object_instance.persistent_id),
-        "is_instance": bool(object_instance.is_instance),
-        # Match Cycles' parent-only particle table. Child particles retain
-        # the zero sentinel for both surface and hair objects.
-        "particle_index": _cycles_particle_index(object_instance),
-        "cycles_particle_source": particle_source,
-        # Cycles uses the dependency-graph random id for duplis and hashes
-        # the object name for ordinary objects. Its separate hair object
-        # intentionally receives the same random id.
-        "random_id": int(
-            object_instance.random_id
-            if object_instance.is_instance
-            else _cycles_object_random_id(object_instance.object.name)
-        )
-        & hashing.UINT32_MASK,
-        **_cycles_object_properties(object_instance, bpy.context.view_layer),
-        "ambient_occlusion_distance": _cycles_object_ao_distance(
-            object_instance
-        ),
-        "visibility": _instance_ray_visibility(object_instance),
-        "is_shadow_catcher": _cycles_shadow_catcher(object_instance),
-        "cycles_sync": {
-            "object_index": cycles_object_index,
-            "light_group": _cycles_light_group(
-                object_instance, light_groups
-            ),
-        },
-    }
-
-
-def _camera_focus_distance(camera: Any, depsgraph: Any) -> float:
-    """Return the effective Cycles focal distance for the render camera.
-
-    Blender stores an authored scalar distance and an optional focus object.
-    Cycles ignores the scalar when the object is present and projects the
-    camera-to-target displacement onto the camera's local Z axis.  A bone
-    subtarget replaces the focus object's origin when it resolves.
-    """
-    dof = camera.data.dof
-    focus_object = dof.focus_object
-    if focus_object is None:
-        return max(float(dof.focus_distance), 1.0e-5)
-
-    focus_object = focus_object.evaluated_get(depsgraph)
-    focus_transform = focus_object.matrix_world
-    focus_subtarget = str(getattr(dof, "focus_subtarget", ""))
-    pose = getattr(focus_object, "pose", None)
-    if pose is not None and focus_subtarget:
-        pose_bone = pose.bones.get(focus_subtarget)
-        if pose_bone is not None:
-            focus_transform = focus_transform @ pose_bone.matrix
-
-    camera_transform = camera.matrix_world
-    view_direction = camera_transform.col[2].xyz.normalized()
-    camera_to_focus = (
-        camera_transform.translation - focus_transform.translation
-    )
-    return max(abs(float(view_direction.dot(camera_to_focus))), 1.0e-5)
-
-
-def _camera_transform_without_scale(camera: Any) -> Any:
-    """Match Cycles' per-axis normalization of the camera transform."""
-    transform = camera.matrix_world.copy()
-    for column_index in range(3):
-        column = transform.col[column_index].xyz.normalized()
-        for row_index in range(3):
-            transform[row_index][column_index] = column[row_index]
-    return transform
-
-
 def _export_scene(
     output: pathlib.Path,
     depsgraph: Any,
@@ -872,9 +644,10 @@ def _export_scene(
     light_shader_indices, material_shader_indices = (
         cycles_shader_indices(depsgraph)
     )
+    view_layer = bpy.context.view_layer
     light_groups = {
         group.name: index
-        for index, group in enumerate(bpy.context.view_layer.lightgroups)
+        for index, group in enumerate(view_layer.lightgroups)
     }
     cycles_object_index = 0
     cycles_primitive_offset = 0
@@ -899,7 +672,7 @@ def _export_scene(
             obj = object_instance.object
             original = obj.original if obj.original is not None else obj
             source_object_index: int | None = None
-            if _cycles_object_is_geometry(object_instance):
+            if cycles_object_is_geometry(object_instance):
                 source_object_index = cycles_object_index
                 cycles_object_index += 1
                 cycles_uses_light_linking = (
@@ -936,30 +709,14 @@ def _export_scene(
                         f"identity for light data {light_data.name!r}"
                     )
                 lights.append(
-                    _light(
-                        obj,
-                        object_instance=object_instance,
-                        particle_source=particle_sources.capture(
-                            object_instance
-                        ),
-                        transform=object_instance.matrix_world,
-                        visibility=_instance_ray_visibility(
-                            object_instance
-                        ),
-                        is_shadow_catcher=_cycles_shadow_catcher(
-                            object_instance
-                        ),
-                        cycles_sync={
-                            "object_index": source_object_index,
-                            "light_group": _cycles_light_group(
-                                object_instance, light_groups
-                            ),
-                            "shader_index": light_shader_index,
-                            # BlenderSync only assigns Shader::pass_id to
-                            # material shaders. Lamp shaders retain Cycles'
-                            # default zero pass ID.
-                            "pass_id": 0,
-                        },
+                    extract_light(
+                        object_instance,
+                        view_layer,
+                        particle_source=particle_sources.capture(object_instance),
+                        cycles_object_index=source_object_index,
+                        light_groups=light_groups,
+                        shader_index=light_shader_index,
+                        compile_scripts=True,
                     )
                 )
                 continue
@@ -1012,13 +769,14 @@ def _export_scene(
                         curve_geometries.append(curve_geometry)
                 if curve_geometry_index is not None:
                     instances.append(
-                        _geometry_instance(
+                        extract_geometry_instance(
                             object_instance,
                             "CURVE",
                             curve_geometry_index,
                             source_object_index,
                             light_groups,
                             particle_sources.capture(object_instance),
+                            view_layer,
                         )
                     )
                 continue
@@ -1058,13 +816,14 @@ def _export_scene(
                         geometries.append(geometry_data)
                 if geometry_index is not None:
                     instances.append(
-                        _geometry_instance(
+                        extract_geometry_instance(
                             object_instance,
                             "MESH",
                             geometry_index,
                             source_object_index,
                             light_groups,
                             particle_sources.capture(object_instance),
+                            view_layer,
                         )
                     )
 
@@ -1107,13 +866,14 @@ def _export_scene(
                         curve_geometries.append(curve_geometry)
                 if curve_geometry_index is not None:
                     instances.append(
-                        _geometry_instance(
+                        extract_geometry_instance(
                             object_instance,
                             "CURVE",
                             curve_geometry_index,
                             hair_object_index,
                             light_groups,
                             particle_sources.capture(object_instance),
+                            view_layer,
                         )
                     )
 
@@ -1293,44 +1053,7 @@ def _export_scene(
             }
         )
 
-    camera = (
-        source_camera.evaluated_get(depsgraph)
-        if source_camera is not None
-        else None
-    )
-    camera_data = None
-    if camera is not None:
-        camera_data = {
-            "name": camera.name,
-            "type": camera.data.type,
-            "transform": _column_major(
-                _camera_transform_without_scale(camera)
-            ),
-            "angle": float(camera.data.angle),
-            "angle_x": float(camera.data.angle_x),
-            "angle_y": float(camera.data.angle_y),
-            "sensor_fit": str(camera.data.sensor_fit),
-            "lens": float(camera.data.lens),
-            "sensor_width": float(camera.data.sensor_width),
-            "sensor_height": float(camera.data.sensor_height),
-            "pixel_aspect_x": float(scene.render.pixel_aspect_x),
-            "pixel_aspect_y": float(scene.render.pixel_aspect_y),
-            "ortho_scale": float(camera.data.ortho_scale),
-            "shift_x": float(camera.data.shift_x),
-            "shift_y": float(camera.data.shift_y),
-            "clip_start": float(camera.data.clip_start),
-            "clip_end": float(camera.data.clip_end),
-            "dof": {
-                "enabled": bool(camera.data.dof.use_dof),
-                "focus_distance": _camera_focus_distance(
-                    camera, depsgraph
-                ),
-                "fstop": float(camera.data.dof.aperture_fstop),
-                "blades": int(camera.data.dof.aperture_blades),
-                "rotation": float(camera.data.dof.aperture_rotation),
-                "ratio": float(camera.data.dof.aperture_ratio),
-            },
-        }
+    camera_data = extract_camera(scene, depsgraph, source_camera)
 
     pixel_filter_type = str(scene.cycles.pixel_filter_type)
     # Cycles hard-codes a one-pixel support for BOX and does not synchronize
@@ -1364,7 +1087,7 @@ def _export_scene(
             "pixel_filter_type": pixel_filter_type,
             "filter_width": filter_width,
             "pass_alpha_threshold": float(
-                bpy.context.view_layer.pass_alpha_threshold
+                view_layer.pass_alpha_threshold
             ),
             "color_management": {
                 "display_device": scene.display_settings.display_device,

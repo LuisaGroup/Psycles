@@ -179,6 +179,7 @@ def _main() -> None:
     add_light("Zulu Light", "Group B", 3, portal=True)
     shared_light_data = add_light("Alpha Light", "Group A", 7)
     shared_light_data.use_nodes = True
+    shared_light_data.cycles.is_caustics_light = True
     add_light(
         "Alpha Light Twin",
         "Group B",
@@ -288,7 +289,28 @@ def _main() -> None:
     ):
         raise AssertionError("surface scalar KernelObject fields changed")
 
+    from psycles import scene_sync
+
+    memory, _, _ = scene_sync.export_depsgraph_memory(
+        bpy.context.evaluated_depsgraph_get(), scene=scene
+    )
+    interactive = json.loads(memory)
     lights = payload["lights"]
+    memory_lights = {light["name"]: light for light in interactive["lights"]}
+    if set(memory_lights) != {light["name"] for light in lights}:
+        raise AssertionError("In-memory and offline lamp sets differ")
+    for light in lights:
+        online = memory_lights[light["name"]]
+        for key in (
+            "shader_name", "transform", "visibility", "is_shadow_catcher",
+            "is_caustics_light", "random_id", "particle_index", "max_bounces",
+        ):
+            if light[key] != online[key]:
+                raise AssertionError(f"{light['name']} differs at {key} between export paths")
+        if light["is_caustics_light"] != (light["name"] != "Zulu Light"):
+            raise AssertionError(f"Lost caustic lamp membership on {light['name']}")
+    if interactive["camera"] is not None or payload["camera"] is not None:
+        raise AssertionError("A camera-less scene acquired the temporary export camera")
     names = [item["name"] for item in lights]
     if names != ["Zulu Light", "Alpha Light", "Alpha Light Twin"]:
         raise AssertionError(

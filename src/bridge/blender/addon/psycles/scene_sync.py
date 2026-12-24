@@ -22,20 +22,22 @@ from ._export import build_identity
 from ._export import manifest
 from ._export.objects import (
     ParticleSourceRegistry as _ParticleSourceRegistry,
-    light_group as _cycles_light_group,
     uses_light_linking as _cycles_object_uses_light_linking,
 )
 from ._export.geometry import (
-    camera_focus_distance,
-    column_major,
-    cycles_object_is_geometry,
-    extract_geometry_instance,
-    extract_light,
     extract_mesh_geometry,
     extract_particle_hair_geometry,
     geometry_cache_key,
-    normalized_transform,
     object_has_particle_hair,
+)
+from ._export.instances import (
+    camera_focus_distance,
+    column_major,
+    cycles_object_is_geometry,
+    extract_camera,
+    extract_geometry_instance,
+    extract_light,
+    normalized_transform,
 )
 from ._export.shader_nodes import (
     CYCLES_BACKGROUND_SHADER_INDEX,
@@ -334,43 +336,6 @@ def extract_viewport_camera(
     return json_cam, capi_cam, signature
 
 
-def _camera_from_scene(
-    scene: Any,
-    depsgraph: Any,
-    source_camera: Any | None,
-) -> dict[str, Any] | None:
-    if source_camera is None:
-        return None
-    camera = source_camera.evaluated_get(depsgraph)
-    return {
-        "name": camera.name,
-        "type": camera.data.type,
-        "transform": column_major(normalized_transform(camera.matrix_world)),
-        "angle": float(camera.data.angle),
-        "angle_x": float(camera.data.angle_x),
-        "angle_y": float(camera.data.angle_y),
-        "sensor_fit": str(camera.data.sensor_fit),
-        "lens": float(camera.data.lens),
-        "sensor_width": float(camera.data.sensor_width),
-        "sensor_height": float(camera.data.sensor_height),
-        "pixel_aspect_x": float(scene.render.pixel_aspect_x),
-        "pixel_aspect_y": float(scene.render.pixel_aspect_y),
-        "ortho_scale": float(camera.data.ortho_scale),
-        "shift_x": float(camera.data.shift_x),
-        "shift_y": float(camera.data.shift_y),
-        "clip_start": float(camera.data.clip_start),
-        "clip_end": float(camera.data.clip_end),
-        "dof": {
-            "enabled": bool(camera.data.dof.use_dof),
-            "focus_distance": camera_focus_distance(camera, depsgraph),
-            "fstop": float(camera.data.dof.aperture_fstop),
-            "blades": int(camera.data.dof.aperture_blades),
-            "rotation": float(camera.data.dof.aperture_rotation),
-            "ratio": float(camera.data.dof.aperture_ratio),
-        },
-    }
-
-
 def extract_scene_camera_capi(
     scene: Any,
     depsgraph: Any,
@@ -607,19 +572,12 @@ def export_depsgraph_with_hash(
                 light_shader_index = 5
             lights.append(
                 extract_light(
-                    obj,
+                    object_instance,
                     view_layer,
-                    object_instance=object_instance,
                     particle_source=particle_sources.capture(object_instance),
-                    transform=object_instance.matrix_world,
-                    cycles_sync={
-                        "object_index": source_object_index,
-                        "light_group": _cycles_light_group(
-                            object_instance, light_groups
-                        ),
-                        "shader_index": light_shader_index,
-                        "pass_id": 0,
-                    },
+                    cycles_object_index=source_object_index,
+                    light_groups=light_groups,
+                    shader_index=light_shader_index,
                 )
             )
             continue
@@ -761,7 +719,7 @@ def export_depsgraph_with_hash(
         camera_data = override_camera
     else:
         cam_obj = source_camera if source_camera is not None else scene.camera
-        camera_data = _camera_from_scene(scene, depsgraph, cam_obj)
+        camera_data = extract_camera(scene, depsgraph, cam_obj)
 
     pixel_filter_type = str(scene.cycles.pixel_filter_type)
     filter_width = (

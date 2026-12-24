@@ -431,7 +431,7 @@ def test_fast_update_camera(mod: Any) -> None:
 
     # Pan camera far away -> black sky/background (zero emissive cube pixels)
     moved_xform = Matrix.Translation((50.0, -6.0, 0.0)) @ Euler((math.pi * 0.5, 0.0, 0.0), "XYZ").to_matrix().to_4x4()
-    xform_col = mod._export.geometry.column_major(moved_xform)
+    xform_col = mod._export.instances.column_major(moved_xform)
     cam_desc = mod.bridge.PsyclesCameraDesc(
         projection=mod.bridge.PSYCLES_PROJECTION_PERSPECTIVE,
         sensor_fit=mod.bridge.PSYCLES_SENSOR_FIT_HORIZONTAL,

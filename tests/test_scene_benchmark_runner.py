@@ -567,6 +567,7 @@ class SceneBenchmarkRunnerContract(unittest.TestCase):
             f"{package}/_export/shader_nodes.py", f"{package}/__init__.py",
             f"{package}/_export/__init__.py", f"{package}/_export/build_identity.py",
             f"{package}/_export/hashing.py", f"{package}/_export/objects.py",
+            f"{package}/_export/instances.py",
             f"{package}/_export/particle_hair.py", f"{package}/_export/geometry.py",
         }
         self.assertFalse(required.difference(sources))

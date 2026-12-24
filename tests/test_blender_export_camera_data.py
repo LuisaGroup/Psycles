@@ -84,7 +84,14 @@ def _main() -> None:
             (directory / "scene.json").read_text(encoding="utf-8")
         )
 
+    from psycles import scene_sync
+
+    memory, _, _ = scene_sync.export_depsgraph_memory(
+        bpy.context.evaluated_depsgraph_get(), scene=scene
+    )
     camera_payload = manifest["camera"]
+    if json.loads(memory)["camera"] != camera_payload:
+        raise AssertionError("Camera fields differ between Blender and the offline exporter")
     for key, expected in {
         "lens": 25.5,
         "sensor_width": 36.0,
