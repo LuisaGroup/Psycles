@@ -27,7 +27,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace b = psycles::render;
-namespace c = psycles::contract;
+namespace c = psycles::scene;
 namespace nt = psycles::compiler::node_type;
 
 struct TileSpec {

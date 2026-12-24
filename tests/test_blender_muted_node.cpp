@@ -144,7 +144,7 @@ void test_muted_node_uses_internal_bypass() {
       psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "muted-node scene did not import");
 
-  const psycles::contract::MaterialDesc *material = nullptr;
+  const psycles::scene::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
     static_cast<void>(id);
     if (candidate.name == "Muted Mix Material") {
@@ -155,7 +155,7 @@ void test_muted_node_uses_internal_bypass() {
   expect(material != nullptr, "muted-node material is missing");
 
   const auto &graph = material->shader;
-  const psycles::contract::ShaderNode *diffuse = nullptr;
+  const psycles::scene::ShaderNode *diffuse = nullptr;
   for (const auto &node : graph.nodes()) {
     expect(node.type != psycles::compiler::node_type::mix_color,
            "muted Mix was evaluated instead of bypassed");

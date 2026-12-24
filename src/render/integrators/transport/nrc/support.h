@@ -10,7 +10,7 @@ namespace psycles::render::detail::nrc {
 // Never silently reinterpret a spectral value or a decomposed light pass
 // as that prediction. Uncached renders do not use these restrictions.
 [[nodiscard]] inline std::string_view attachment_error(
-    const contract::RenderSettings &settings, bool rgb_cache, bool volumes,
+    const scene::RenderSettings &settings, bool rgb_cache, bool volumes,
     bool manifold_caustics) noexcept {
   const auto &path = settings.integrator;
   const auto &config = path.integrator_config;
@@ -29,7 +29,7 @@ namespace psycles::render::detail::nrc {
     return "A summed NRC suffix cannot reproduce per-event light clamps.";
   }
   for (const auto &pass : settings.passes) {
-    using enum contract::PassKind;
+    using enum scene::PassKind;
     switch (pass.kind) {
       case combined: case normal: case albedo: case sample_count:
       case denoising_normal: case denoising_albedo: case geometric_normal:

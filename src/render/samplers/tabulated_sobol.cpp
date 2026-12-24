@@ -13,7 +13,7 @@ namespace {
 
 class TabulatedSobolSamplerInstance final : public SamplerInstance {
 private:
-  contract::SamplerConfig _config;
+  scene::SamplerConfig _config;
   Buffer<luisa::float4> _table;
   Buffer<luisa::uint> _sequence_size_buf;
   std::uint32_t _allocated_seq{0u};
@@ -55,7 +55,7 @@ private:
 
 public:
   TabulatedSobolSamplerInstance(Device &device, Stream &stream,
-                                contract::SamplerConfig config)
+                                scene::SamplerConfig config)
       : _config{std::move(config)} {
     bool ignored = false;
     upload_table(device, stream, samplers::sobol::min_sequence_size,
@@ -65,7 +65,7 @@ public:
   [[nodiscard]] std::string_view name() const noexcept override {
     return "tabulated_sobol";
   }
-  [[nodiscard]] contract::SamplerConfig config() const noexcept override {
+  [[nodiscard]] scene::SamplerConfig config() const noexcept override {
     return _config;
   }
 
@@ -140,7 +140,7 @@ public:
   }
   [[nodiscard]] std::shared_ptr<SamplerInstance> create(
       Device &device, Stream &stream,
-      const contract::SamplerConfig &config) const override {
+      const scene::SamplerConfig &config) const override {
     return std::make_shared<TabulatedSobolSamplerInstance>(device, stream,
                                                            config);
   }

@@ -41,7 +41,7 @@ struct LightSamplingSceneUpload {
 // participates only when its authored sampling mode allows it and its compiled
 // shader can emit. The finalized bindings own this domain, independently of
 // legacy material-cache residency; neither fact is inferred from sampled color.
-[[nodiscard]] std::set<contract::MaterialId>
+[[nodiscard]] std::set<scene::MaterialId>
 collect_emission_sampling_materials(
     const LuisaSceneData &scene);
 
@@ -50,11 +50,11 @@ collect_emission_sampling_materials(
 // the same final vertex support used by intersection, never the source mesh.
 [[nodiscard]] LightSamplingSceneUpload
 build_light_sampling_scene_upload(
-    const contract::SceneSnapshot &snapshot,
+    const scene::SceneSnapshot &snapshot,
     const LuisaSceneData &scene,
     std::span<const GeometryUpload> geometry_uploads,
     std::span<const LightGpu> lights,
-    std::span<const contract::LightId> analytic_light_ids,
+    std::span<const scene::LightId> analytic_light_ids,
     std::span<const Vec3f> analytic_light_emission_estimates,
     std::span<const EmissiveTriangleGpu> emissive_triangles,
     std::span<const float> emissive_triangle_areas,

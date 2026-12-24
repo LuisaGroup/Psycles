@@ -16,7 +16,7 @@
 
 namespace psycles::adapter::pbrt::detail {
 namespace {
-namespace layout = contract::measured_brdf;
+namespace layout = scene::measured_brdf;
 
 [[noreturn]] void invalid(std::string what) {
     throw std::runtime_error("measured BRDF: " + std::move(what));

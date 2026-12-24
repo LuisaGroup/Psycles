@@ -13,7 +13,7 @@
 #include <vector>
 
 namespace psycles::io {
-contract::CompoundLens load_pbrt_lens(const std::filesystem::path &file,float diagonal_mm,
+scene::CompoundLens load_pbrt_lens(const std::filesystem::path &file,float diagonal_mm,
                                                        float focus_m,float stop_mm,
                                                        std::span<const float> abbe_numbers) {
     std::ifstream stream(file);

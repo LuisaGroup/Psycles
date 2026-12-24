@@ -12,9 +12,9 @@
 #include <stdexcept>
 
 namespace {
-namespace bd=psycles::contract::beam_diffusion;
+namespace bd=psycles::scene::beam_diffusion;
 using namespace pbrt_oracle;
-struct Reader:psycles::contract::optical_table::HostTable {
+struct Reader:psycles::scene::optical_table::HostTable {
     using Bool=bool;
     static float abs(float x) { return std::abs(x); }
     template<class F> static void when(bool c,F body) { if (c) { body(); } }

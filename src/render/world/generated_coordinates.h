@@ -19,6 +19,6 @@ make_generated_coordinate_mapping(std::span<const Vec3f> positions) noexcept;
 
 [[nodiscard]] GeneratedCoordinateMapping
 make_generated_coordinate_mapping(
-    const contract::TriangleMeshDesc &geometry) noexcept;
+    const scene::TriangleMeshDesc &geometry) noexcept;
 
 }// namespace psycles::render::detail

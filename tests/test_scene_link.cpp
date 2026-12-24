@@ -2,7 +2,7 @@
 #include <psycles/scene/scene.h>
 
 int main() {
-    using namespace psycles::contract;
+    using namespace psycles::scene;
     SceneDatabase db;
     const auto applied = db.apply(SceneDelta{});
     if (!applied.committed || applied.revision != 1u || db.snapshot().revision != 1u) {

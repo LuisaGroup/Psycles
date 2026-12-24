@@ -14,22 +14,22 @@
 namespace psycles::io {
 
 struct PassImage {
-    contract::PassRequest pass;
-    contract::ImageExtent extent;
+    scene::PassRequest pass;
+    scene::ImageExtent extent;
     std::uint32_t channels{};
     std::vector<float> pixels;
 };
 
-class MemoryOutputSink final : public contract::OutputSink {
+class MemoryOutputSink final : public scene::OutputSink {
 
 private:
-    contract::RenderSettings _settings;
+    scene::RenderSettings _settings;
     std::vector<PassImage> _images;
     bool _cancelled{false};
 
 public:
-    void begin(const contract::RenderSettings &settings) override;
-    void write(const contract::PassTile &tile) override;
+    void begin(const scene::RenderSettings &settings) override;
+    void write(const scene::PassTile &tile) override;
     void end(bool cancelled) override;
 
     [[nodiscard]] bool cancelled() const noexcept {
@@ -39,7 +39,7 @@ public:
         return _images;
     }
     [[nodiscard]] const PassImage *find(
-        contract::PassKind kind,
+        scene::PassKind kind,
         std::string_view name = {}) const noexcept;
 };
 

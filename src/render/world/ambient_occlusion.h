@@ -30,10 +30,10 @@ public:
         return _plan.local_enabled();
     }
 
-    [[nodiscard]] std::set<contract::MaterialId>
+    [[nodiscard]] std::set<scene::MaterialId>
     collect_local_raytrace_materials(
         const CyclesSvmRuntime &svm,
-        const std::set<contract::MaterialId> &surface_materials) const;
+        const std::set<scene::MaterialId> &surface_materials) const;
 
     void initialize(
         const std::shared_ptr<LuisaSceneData> &scene,

@@ -7,7 +7,7 @@ namespace psycles::render::detail::bidir {
 
 inline void veach_perturb_pixel_offset(
     const Var<BidirCameraParams> &cam,
-    const contract::IntegratorConfig &cfg,
+    const scene::IntegratorConfig &cfg,
     PcgRngDsl &rng,
     Float &out_dx,
     Float &out_dy) noexcept {
@@ -25,7 +25,7 @@ inline void veach_perturb_pixel_offset(
 inline Float3 veach_perturb_direction(
     Float3 dir,
     const Var<BidirCameraParams> &cam,
-    const contract::IntegratorConfig &cfg,
+    const scene::IntegratorConfig &cfg,
     PcgRngDsl &rng,
     Float r1_cfg,
     Float r2_cfg) noexcept {
@@ -427,7 +427,7 @@ inline Float veach_mutate_lens(
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
     const Var<BidirCameraParams> &cam,
-    const contract::IntegratorConfig &cfg,
+    const scene::IntegratorConfig &cfg,
     const BufferVar<VeachVertexGpu> &cur_verts,
     UInt cur_base,
     const Var<VeachPathHeaderGpu> &cur_hdr,
@@ -518,7 +518,7 @@ inline Float veach_mutate_caustic(
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
     const Var<BidirCameraParams> &cam,
-    const contract::IntegratorConfig &cfg,
+    const scene::IntegratorConfig &cfg,
     const BufferVar<VeachVertexGpu> &cur_verts,
     UInt cur_base,
     const Var<VeachPathHeaderGpu> &cur_hdr,
@@ -792,7 +792,7 @@ inline Float veach_mutate_multichain(
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
     const Var<BidirCameraParams> &cam,
-    const contract::IntegratorConfig &cfg,
+    const scene::IntegratorConfig &cfg,
     const BufferVar<VeachVertexGpu> &cur_verts,
     UInt cur_base,
     const Var<VeachPathHeaderGpu> &cur_hdr,
@@ -1007,7 +1007,7 @@ inline Float veach_mutate_manifold(
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
     const Var<BidirCameraParams> &cam,
-    const contract::IntegratorConfig &cfg,
+    const scene::IntegratorConfig &cfg,
     const BufferVar<VeachVertexGpu> &cur_verts,
     UInt cur_base,
     const Var<VeachPathHeaderGpu> &cur_hdr,
@@ -1537,7 +1537,7 @@ inline Float veach_mutate_bidir_full(
     const BidirLightMeta &light_meta,
     const Var<RenderKernelParameters> &params,
     const Var<BidirCameraParams> &cam,
-    const contract::IntegratorConfig &cfg,
+    const scene::IntegratorConfig &cfg,
     UInt min_len,
     UInt max_verts,
     const BufferVar<BidirVertexGpu> &bidir_cam,

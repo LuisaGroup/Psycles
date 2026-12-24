@@ -82,7 +82,7 @@ int main(int argc, char **argv) {
     auto raster_result_buffer =
         device.create_buffer<luisa::float4>(raster_samples.size());
     const auto filter_table = psycles::sensors::make_pixel_filter_table(
-        psycles::contract::PixelFilter::blackman_harris, 1.5f);
+        psycles::scene::PixelFilter::blackman_harris, 1.5f);
     auto filter_table_buffer = device.create_buffer<float>(filter_table.size());
     auto filter_sample_buffer =
         device.create_buffer<float>(filter_samples.size());
@@ -296,7 +296,7 @@ int main(int argc, char **argv) {
     // A separate specialization leaves the Cycles inverse-table sampler
     // untouched. Sweep each midpoint and CDF knot, including the tails.
     const auto cdf = psycles::sensors::make_pixel_filter_table(
-        psycles::contract::PixelFilter::edge_subtracted_gaussian, 1.5f, .5f);
+        psycles::scene::PixelFilter::edge_subtracted_gaussian, 1.5f, .5f);
     constexpr auto cdf_base = psycles::sensors::filter_cdf_begin;
     std::array<float, 3u * 48u + 1u> knots{};
     for (unsigned i=0u; i<48u; ++i) {

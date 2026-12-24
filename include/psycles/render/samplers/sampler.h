@@ -23,7 +23,7 @@ public:
   virtual ~SamplerInstance() noexcept = default;
 
   [[nodiscard]] virtual std::string_view name() const noexcept = 0;
-  [[nodiscard]] virtual contract::SamplerConfig config() const noexcept = 0;
+  [[nodiscard]] virtual scene::SamplerConfig config() const noexcept = 0;
 
   // Ensures any sampler-owned GPU tables cover `total_samples`.
   // Returns true ONLY if a captured GPU buffer handle was reallocated and the
@@ -74,7 +74,7 @@ public:
   [[nodiscard]] virtual std::shared_ptr<SamplerInstance> create(
       luisa::compute::Device &device,
       luisa::compute::Stream &stream,
-      const contract::SamplerConfig &config) const = 0;
+      const scene::SamplerConfig &config) const = 0;
 };
 
 class SamplerRegistry final : public core::PluginRegistry<SamplerPlugin> {
@@ -85,13 +85,13 @@ public:
 
   using core::PluginRegistry<SamplerPlugin>::find;
   [[nodiscard]] std::shared_ptr<const SamplerPlugin>
-  find(const contract::SamplerConfig &config) const noexcept {
+  find(const scene::SamplerConfig &config) const noexcept {
     return find(config.plugin_name);
   }
   [[nodiscard]] std::shared_ptr<SamplerInstance> create(
       luisa::compute::Device &device,
       luisa::compute::Stream &stream,
-      const contract::SamplerConfig &config) const;
+      const scene::SamplerConfig &config) const;
 };
 
 } // namespace psycles::render

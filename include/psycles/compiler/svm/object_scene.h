@@ -21,8 +21,8 @@ struct ObjectIdentityPlan {
   bool valid{};
   std::string diagnostic;
   std::uint32_t object_count{};
-  std::map<contract::InstanceId, std::uint32_t> instance_indices;
-  std::map<contract::LightId, std::uint32_t> light_indices;
+  std::map<scene::InstanceId, std::uint32_t> instance_indices;
+  std::map<scene::LightId, std::uint32_t> light_indices;
   std::optional<std::uint32_t> background_index;
   std::set<std::uint32_t> occupied_indices;
 
@@ -34,7 +34,7 @@ struct ObjectIdentityPlan {
 struct ParticleTableObject {
   std::uint32_t object_index{};
   bool needs_particle{};
-  std::optional<contract::CyclesParticleSource> source;
+  std::optional<scene::CyclesParticleSource> source;
 };
 
 // Exact host image of Cycles' particles array plus the final device-table
@@ -44,7 +44,7 @@ struct ParticleTableObject {
 struct ParticleTableImage {
   bool valid{};
   std::string diagnostic;
-  std::vector<contract::CyclesParticleSource> particles;
+  std::vector<scene::CyclesParticleSource> particles;
   std::map<std::uint32_t, std::uint32_t> object_particle_indices;
 };
 
@@ -130,7 +130,7 @@ struct FinalizedKernelObject {
 // domain receive the least available indices in stable instance, light, then
 // background order after all explicit indices have been reserved.
 [[nodiscard]] ObjectIdentityPlan
-plan_object_identities(const contract::SceneSnapshot &scene);
+plan_object_identities(const scene::SceneSnapshot &scene);
 
 [[nodiscard]] ParticleTableImage
 pack_particle_table(std::span<const ParticleTableObject> objects);

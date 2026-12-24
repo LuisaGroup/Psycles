@@ -15,24 +15,24 @@
 namespace psycles::compiler::cycles_svm {
 namespace {
 
-[[nodiscard]] contract::SocketType
+[[nodiscard]] scene::SocketType
 constant_type(const GraphInput *input) noexcept {
   if (input->value) {
     return input->value->type;
   }
   switch (input->type) {
     case GraphSocketType::floating:
-      return contract::SocketType::floating;
+      return scene::SocketType::floating;
     case GraphSocketType::integer:
-      return contract::SocketType::integer;
+      return scene::SocketType::integer;
     case GraphSocketType::color:
-      return contract::SocketType::color;
+      return scene::SocketType::color;
     case GraphSocketType::vector:
-      return contract::SocketType::vector;
+      return scene::SocketType::vector;
     case GraphSocketType::normal:
-      return contract::SocketType::normal;
+      return scene::SocketType::normal;
     case GraphSocketType::point:
-      return contract::SocketType::point;
+      return scene::SocketType::point;
     case GraphSocketType::closure:
       break;
   }
@@ -41,27 +41,27 @@ constant_type(const GraphInput *input) noexcept {
 
 void set_constant(GraphInput *input, float value) {
   input->value.emplace(constant_type(input),
-                       contract::SocketLiteral{value});
+                       scene::SocketLiteral{value});
   input->constant_folded_in = true;
 }
 
 void set_constant(GraphInput *input, Vec3f value) {
   input->value.emplace(constant_type(input),
-                       contract::SocketLiteral{value});
+                       scene::SocketLiteral{value});
   input->constant_folded_in = true;
 }
 
 void set_constant(GraphInput *input, std::int32_t value) {
   input->value.emplace(
       constant_type(input),
-      contract::SocketLiteral{static_cast<std::int64_t>(value)});
+      scene::SocketLiteral{static_cast<std::int64_t>(value)});
   input->constant_folded_in = true;
 }
 
 [[nodiscard]] std::optional<float> float_value(
     const GraphInput *input) noexcept {
   if (input == nullptr || input->link != nullptr || !input->value ||
-      input->value->type != contract::SocketType::floating) {
+      input->value->type != scene::SocketType::floating) {
     return std::nullopt;
   }
   if (const auto *value = std::get_if<float>(&input->value->value)) {
@@ -73,7 +73,7 @@ void set_constant(GraphInput *input, std::int32_t value) {
 [[nodiscard]] std::optional<float> stored_float_value(
     const GraphInput *input) noexcept {
   if (input == nullptr || !input->value ||
-      input->value->type != contract::SocketType::floating) {
+      input->value->type != scene::SocketType::floating) {
     return std::nullopt;
   }
   if (const auto *value = std::get_if<float>(&input->value->value)) {

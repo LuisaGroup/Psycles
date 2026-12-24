@@ -37,7 +37,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace b = psycles::render;
-namespace c = psycles::contract;
+namespace c = psycles::scene;
 namespace closure = psycles::render::cycles_closure;
 namespace detail = psycles::render::cycles_svm::detail;
 namespace mapping = psycles::platform::sampling;

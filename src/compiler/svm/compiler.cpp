@@ -116,7 +116,7 @@ public:
 
 template<typename T>
 [[nodiscard]] std::optional<T> literal(const GraphInput *input,
-                                       contract::SocketType type) noexcept {
+                                       scene::SocketType type) noexcept {
   if (input == nullptr || input->link != nullptr || !input->value ||
       input->value->type != type) {
     return std::nullopt;
@@ -137,7 +137,7 @@ template<typename T>
                           ? node->input("ThinFilmThickness")
                           : nullptr;
   const auto value = literal<float>(
-      input, contract::SocketType::floating);
+      input, scene::SocketType::floating);
   return value && std::isfinite(*value) &&
          *value <= THINFILM_THICKNESS_CUTOFF;
 }
@@ -179,7 +179,7 @@ template<typename T>
     if (color != nullptr && color->link != nullptr) {
       is_constant = false;
     } else if (const auto value =
-                   literal<Vec3f>(color, contract::SocketType::color)) {
+                   literal<Vec3f>(color, scene::SocketType::color)) {
       estimate = multiply(estimate, *value);
     }
     if (strength != nullptr && strength->link != nullptr) {
@@ -188,7 +188,7 @@ template<typename T>
           estimate, output_estimate_emission(strength->link, is_constant));
     } else if (const auto value =
                    literal<float>(strength,
-                                  contract::SocketType::floating)) {
+                                  scene::SocketType::floating)) {
       estimate = multiply(estimate, *value);
     }
     return estimate;
@@ -207,7 +207,7 @@ template<typename T>
       const auto *a = node->input("Value1");
       const auto *b = node->input("Value2");
       if (a && a->link) { std::swap(a, b); }
-      const auto scale = literal<float>(a, contract::SocketType::floating);
+      const auto scale = literal<float>(a, scene::SocketType::floating);
       if (scale && std::isfinite(*scale) && *scale > 0.0f && b && b->link) {
         const auto estimate = output_estimate_emission(b->link, is_constant);
         const auto scaled = multiply(estimate, *scale);
@@ -227,7 +227,7 @@ template<typename T>
       return output_estimate_emission(strength->link, is_constant);
     }
     const auto value =
-        literal<float>(strength, contract::SocketType::floating)
+        literal<float>(strength, scene::SocketType::floating)
             .value_or(0.0f);
     return {value, value, value};
   }
@@ -256,7 +256,7 @@ template<typename T>
       return add(estimate1, estimate2);
     }
     const auto value =
-        literal<float>(factor, contract::SocketType::floating).value_or(0.0f);
+        literal<float>(factor, scene::SocketType::floating).value_or(0.0f);
     return add(multiply(estimate1, 1.0f - value),
                multiply(estimate2, value));
   }
@@ -441,7 +441,7 @@ private:
         }
         if (input->type == GraphSocketType::floating) {
           const auto value =
-              literal<float>(input, contract::SocketType::floating);
+              literal<float>(input, scene::SocketType::floating);
           if (!value) {
             static_cast<void>(reject("Cycles SVM float input is ill typed"));
             return 0u;
@@ -524,7 +524,7 @@ private:
     if (input->link != nullptr) {
       return cycles_svm::input_float(stack_assign(input));
     }
-    const auto value = literal<float>(input, contract::SocketType::floating);
+    const auto value = literal<float>(input, scene::SocketType::floating);
     if (!value) {
       static_cast<void>(reject("Cycles SVM float input is ill typed: " +
                                std::string{name}));
@@ -1305,7 +1305,7 @@ private:
                                    ? "VolumeMixWeight"
                                    : "SurfaceMixWeight");
     if (weight != nullptr) {
-      const auto value = literal<float>(weight, contract::SocketType::floating);
+      const auto value = literal<float>(weight, scene::SocketType::floating);
       if (weight->link != nullptr || (value && *value != 1.0f)) {
         _mix_weight_offset = stack_assign(weight);
       } else {
@@ -1590,7 +1590,7 @@ public:
         _ies_ids{ies_ids},
         _background{context.background},
         _use_bump_eval_state{
-            context.displacement_method == contract::DisplacementMethod::both} {
+            context.displacement_method == scene::DisplacementMethod::both} {
     // The compiler starts with a closed-world false fact and widens it while
     // traversing reachable finalized surface closures. Invalid/failed images
     // are never consumed by the scene linker, while inert holes explicitly
@@ -1629,20 +1629,20 @@ public:
     _metadata.has_surface = _graph.root(GraphDomain::surface) != nullptr;
     _metadata.has_volume = _graph.root(GraphDomain::volume) != nullptr;
     _metadata.has_volume_connected =
-        shader.graph().root(contract::ShaderDomain::volume).has_value();
+        shader.graph().root(scene::ShaderDomain::volume).has_value();
     _metadata.kernel_features |=
         _metadata.has_volume_connected ? kernel_feature_volume : 0u;
     const auto has_displacement =
-        shader.graph().root(contract::ShaderDomain::displacement).has_value();
+        shader.graph().root(scene::ShaderDomain::displacement).has_value();
     if (has_displacement) {
       _metadata.kernel_features |= kernel_feature_node_bump;
       if (context.displacement_method ==
-          contract::DisplacementMethod::both) {
+          scene::DisplacementMethod::both) {
         _metadata.kernel_features |= kernel_feature_node_bump_state;
       }
     }
     _metadata.has_bump_from_displacement =
-        context.displacement_method != contract::DisplacementMethod::displacement &&
+        context.displacement_method != scene::DisplacementMethod::displacement &&
         _graph.root(GraphDomain::surface) != nullptr &&
         _graph.root(GraphDomain::bump) != nullptr;
     _metadata.has_bssrdf_bump = _metadata.has_bump_from_displacement;
@@ -1670,7 +1670,7 @@ public:
         _attribute_requests.add(request.name);
       }
     }
-    if (context.displacement_method == contract::DisplacementMethod::both &&
+    if (context.displacement_method == scene::DisplacementMethod::both &&
         _graph.root(GraphDomain::displacement) != nullptr) {
       _attribute_requests.add(ATTR_STD_POSITION_UNDISPLACED);
       _attribute_requests.add(ATTR_STD_NORMAL_UNDISPLACED);

@@ -463,7 +463,7 @@ struct LinkedLightDirection {
     void accept_hit() noexcept {
         keep_probability = candidate_probability;
         use_delta = sample_bsdf &
-                    ((scatter.events & static_cast<unsigned>(contract::event_singular)) != 0u);
+                    ((scatter.events & static_cast<unsigned>(scene::event_singular)) != 0u);
     }
 };
 

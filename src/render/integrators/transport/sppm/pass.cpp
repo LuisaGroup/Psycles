@@ -360,8 +360,8 @@ void CausticPhotonMap::select_emitters(Stream &stream) {
         const auto &light = lights[i];
         if (i < suffix && (i >= _scene->light_count ||
                            (light.flags & light_flag_caustics) == 0u)) { continue; }
-        if ((light.type != static_cast<unsigned>(contract::LightType::distant) &&
-             light.type != static_cast<unsigned>(contract::LightType::area)) ||
+        if ((light.type != static_cast<unsigned>(scene::LightType::distant) &&
+             light.type != static_cast<unsigned>(scene::LightType::area)) ||
             (light.flags & light_flag_constant_emission) == 0u) {
             throw std::invalid_argument("SPPM requires constant distant or area emitters");
         }
@@ -371,7 +371,7 @@ void CausticPhotonMap::select_emitters(Stream &stream) {
              0.7152f * std::abs(light_gpu_color(light).y) +
              0.0722f * std::abs(light_gpu_color(light).z)) * std::abs(light_gpu_power(light)));
         float sharpness = 1.0f;
-        if (light.type == static_cast<unsigned>(contract::LightType::distant) && light_gpu_angle(light) > 0.0f) {
+        if (light.type == static_cast<unsigned>(scene::LightType::distant) && light_gpu_angle(light) > 0.0f) {
             sharpness = std::clamp(0.06f / std::max(std::sin(0.5f * light_gpu_angle(light)), 0.004f), 1.0f, 3.0f);
         }
         light_meta.emplace_back(luma, sharpness);

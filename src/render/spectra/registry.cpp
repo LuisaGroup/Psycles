@@ -25,14 +25,14 @@ make_one_wavelength_spectrum_plugin() noexcept;
 
 SpectrumTableCache::SpectrumTableCache(
     luisa::compute::Device device,
-    contract::ShaderColorSpace color_space) noexcept
+    scene::ShaderColorSpace color_space) noexcept
     : _device{std::move(device)},
       _default_stream{nullptr},
       _color_space{color_space} {}
 
 SpectrumTableCache::SpectrumTableCache(
     luisa::compute::Device &device, luisa::compute::Stream &stream,
-    contract::ShaderColorSpace color_space) noexcept
+    scene::ShaderColorSpace color_space) noexcept
     : _device{device}, _default_stream{&stream}, _color_space{color_space} {}
 
 const cycles_spectrum::SpectralTablesGpu &
@@ -62,7 +62,7 @@ SpectrumTableCache::ensure_base_tables(luisa::compute::Stream *upload_stream) {
 }
 
 std::unique_ptr<const cycles_spectrum::SpectralTablesGpu>
-SpectrumTableCache::make_hero_response(const contract::SpectralDetector &detector) {
+SpectrumTableCache::make_hero_response(const scene::SpectralDetector &detector) {
   std::lock_guard lock{_mutex};
   if (!_host_tables) {
     _host_tables = cycles_spectrum::build_spectral_base_tables_host(_color_space);
@@ -90,7 +90,7 @@ SpectrumTableCache::make_hero_response(const contract::SpectralDetector &detecto
 const cycles_spectrum::SpectralTablesGpu &
 SpectrumTableCache::ensure_xyz3_tables(
     luisa::compute::Stream *upload_stream,
-    const std::shared_ptr<const contract::SpectralDetector> &detector) {
+    const std::shared_ptr<const scene::SpectralDetector> &detector) {
   std::lock_guard lock{_mutex};
   if (!_host_tables) {
     _host_tables = cycles_spectrum::build_spectral_base_tables_host(_color_space);
@@ -195,7 +195,7 @@ bool SpectrumTableCache::has_xyz3_gpu_tables() const noexcept {
 }
 
 std::shared_ptr<const SpectrumInstance> SpectrumTableCache::get_or_create(
-    const contract::SpectrumConfig &config,
+    const scene::SpectrumConfig &config,
     luisa::compute::Stream *upload_stream) {
   const ConfigKey &key = config;
   {
@@ -244,7 +244,7 @@ SpectrumRegistry &SpectrumRegistry::instance() noexcept {
 
 std::shared_ptr<SpectrumInstance> SpectrumRegistry::create(
     SpectrumTableCache &table_cache,
-    const contract::SpectrumConfig &config) const {
+    const scene::SpectrumConfig &config) const {
   const auto plugin = find(config);
   if (!plugin) {
     LUISA_ERROR_WITH_LOCATION(
@@ -254,7 +254,7 @@ std::shared_ptr<SpectrumInstance> SpectrumRegistry::create(
 }
 
 SpectrumSupport SpectrumRegistry::support(
-    const contract::SpectrumConfig &config) const noexcept {
+    const scene::SpectrumConfig &config) const noexcept {
   const auto plugin = find(config);
   return plugin ? plugin->support() : SpectrumSupport{};
 }

@@ -9,7 +9,7 @@ using namespace luisa::compute;
 using analytic_light_sampling::FiniteLightSample;
 
 inline constexpr auto type =
-    static_cast<std::uint32_t>(contract::LightType::cylinder);
+    static_cast<std::uint32_t>(scene::LightType::cylinder);
 inline constexpr auto bit = 1u << type;
 inline constexpr auto tau = 2.0f * analytic_light_sampling::pi;
 

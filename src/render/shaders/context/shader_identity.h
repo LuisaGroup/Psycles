@@ -11,34 +11,34 @@ namespace psycles::render::detail::cycles_shader_identity {
 // high bits are composed at the same semantic boundary as
 // ShaderManager::get_shader_id and Light::copy_to_kernel.
 inline constexpr auto smooth_normal =
-    contract::cycles_abi::shader_smooth_normal;
+    scene::abi::shader_smooth_normal;
 inline constexpr auto cast_shadow =
-    contract::cycles_abi::shader_cast_shadow;
+    scene::abi::shader_cast_shadow;
 inline constexpr auto use_mis =
-    contract::cycles_abi::shader_use_mis;
+    scene::abi::shader_use_mis;
 inline constexpr auto exclude_diffuse =
-    contract::cycles_abi::shader_exclude_diffuse;
+    scene::abi::shader_exclude_diffuse;
 inline constexpr auto exclude_glossy =
-    contract::cycles_abi::shader_exclude_glossy;
+    scene::abi::shader_exclude_glossy;
 inline constexpr auto exclude_transmit =
-    contract::cycles_abi::shader_exclude_transmit;
+    scene::abi::shader_exclude_transmit;
 inline constexpr auto exclude_camera =
-    contract::cycles_abi::shader_exclude_camera;
+    scene::abi::shader_exclude_camera;
 inline constexpr auto exclude_scatter =
-    contract::cycles_abi::shader_exclude_scatter;
+    scene::abi::shader_exclude_scatter;
 inline constexpr auto exclude_shadow_catcher =
-    contract::cycles_abi::shader_exclude_shadow_catcher;
+    scene::abi::shader_exclude_shadow_catcher;
 inline constexpr auto exclude_any =
-    contract::cycles_abi::shader_exclude_any;
+    scene::abi::shader_exclude_any;
 inline constexpr auto shader_mask =
-    contract::cycles_abi::shader_mask;
+    scene::abi::shader_mask;
 inline constexpr std::uint32_t invalid_index = ~std::uint32_t{0u};
 
 // Cycles' KernelLightType order is a stable device ABI and differs from the
 // renderer-neutral scene-contract order.
 [[nodiscard]] constexpr std::uint32_t light_type(
-    contract::LightType type) noexcept {
-    using contract::LightType;
+    scene::LightType type) noexcept {
+    using scene::LightType;
     switch (type) {
         case LightType::point:
             return 0u;
@@ -66,8 +66,8 @@ inline constexpr std::uint32_t invalid_index = ~std::uint32_t{0u};
 [[nodiscard]] constexpr std::uint32_t object_visibility(
     std::uint32_t visibility,
     bool is_shadow_catcher) noexcept {
-    using contract::RayVisibility;
-    using contract::visibility_bit;
+    using scene::RayVisibility;
+    using scene::visibility_bit;
     std::uint32_t flags = 0u;
     flags |=
         (visibility & visibility_bit(RayVisibility::camera)) == 0u
@@ -149,8 +149,8 @@ inline constexpr std::uint32_t invalid_index = ~std::uint32_t{0u};
 [[nodiscard]] constexpr std::uint32_t background_light_flags(
     bool casts_shadow,
     std::uint32_t visibility) noexcept {
-    using contract::RayVisibility;
-    using contract::visibility_bit;
+    using scene::RayVisibility;
+    using scene::visibility_bit;
     // BackgroundLight::copy_to_kernel applies world visibility only to the
     // four scattering categories. Its synthetic Object is camera-visible and
     // is a shadow catcher by construction.

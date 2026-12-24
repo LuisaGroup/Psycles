@@ -16,7 +16,7 @@ namespace {
 
 using namespace psycles::compiler;
 using namespace psycles::compiler::cycles_svm;
-using namespace psycles::contract;
+using namespace psycles::scene;
 
 enum class Encoding : std::uint8_t { direct, attribute };
 

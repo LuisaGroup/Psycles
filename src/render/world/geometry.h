@@ -58,25 +58,25 @@ class CyclesPrimitiveIntervalResolver {
 // this domain cannot affect any renderer observation.
 struct SceneMaterialReachability {
     std::map<
-        contract::GeometryId,
-        std::set<contract::MaterialId>>
+        scene::GeometryId,
+        std::set<scene::MaterialId>>
         surface_by_geometry;
-    std::set<contract::MaterialId> surface_materials;
-    std::set<contract::MaterialId> shader_materials;
+    std::set<scene::MaterialId> surface_materials;
+    std::set<scene::MaterialId> shader_materials;
 };
 
 [[nodiscard]] SceneMaterialReachability
 build_scene_material_reachability(
-    const contract::SceneSnapshot &scene);
+    const scene::SceneSnapshot &scene);
 
 // Computes the exact host-side image of material bindings that a surface
 // primitive can produce. World and analytic-light shaders are intentionally
 // excluded: they cannot enter surface transport. Primitive slot selection,
 // instance overrides, and Cycles' last-slot clamp all mirror the device-side
 // PrimitiveMaterialComponent contract.
-[[nodiscard]] std::set<contract::MaterialId>
+[[nodiscard]] std::set<scene::MaterialId>
 collect_reachable_surface_materials(
-    const contract::SceneSnapshot &scene);
+    const scene::SceneSnapshot &scene);
 
 // Cycles Geometry::used_shaders domain. Unlike observable primitive
 // reachability, Cycles requests attributes (and particle data) from every
@@ -84,9 +84,9 @@ collect_reachable_surface_materials(
 // primitive. Instance overrides are the Psycles representation of additional
 // object-specific used-shader entries; analytic lights and the world share the
 // same scene-global shader table.
-[[nodiscard]] std::set<contract::MaterialId>
+[[nodiscard]] std::set<scene::MaterialId>
 collect_cycles_svm_shader_materials(
-    const contract::SceneSnapshot &scene);
+    const scene::SceneSnapshot &scene);
 
 // Returns stable SceneSnapshot instance ordinals whose triangle support may
 // enter BSSRDF transport. Material resolution is evaluated per primitive,
@@ -97,8 +97,8 @@ collect_cycles_svm_shader_materials(
 // contract accepts triangle and motion-triangle objects only.
 [[nodiscard]] std::vector<std::uint32_t>
 collect_triangle_instances_with_surface_materials(
-    const contract::SceneSnapshot &scene,
-    const std::set<contract::MaterialId> &materials);
+    const scene::SceneSnapshot &scene,
+    const std::set<scene::MaterialId> &materials);
 
 // One entry per SceneSnapshot instance, in stable map iteration order. The
 // explicit source ID lets every downstream transaction validate that the
@@ -106,15 +106,15 @@ collect_triangle_instances_with_surface_materials(
 // chosen for the actual accelerator; it does not manufacture traversal
 // candidates outside the backend BVH result.
 struct CyclesInstanceIntersectionPlan {
-    contract::InstanceId instance;
+    scene::InstanceId instance;
     bool transform_applied{};
     Mat4f world_to_object;
 };
 
 [[nodiscard]] std::vector<CyclesInstanceIntersectionPlan>
 build_cycles_instance_intersection_plan(
-    const contract::SceneSnapshot &scene,
-    const std::set<contract::MaterialId> &surface_bssrdf_materials);
+    const scene::SceneSnapshot &scene,
+    const std::set<scene::MaterialId> &surface_bssrdf_materials);
 
 // Host forms of Cycles' affine geometry operations. Static-transform vertices
 // and object-space rays are uploaded as floats so every device backend sees

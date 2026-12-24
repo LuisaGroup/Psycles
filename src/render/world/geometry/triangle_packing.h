@@ -16,7 +16,7 @@ using U = std::uint32_t;
 inline constexpr U block_bits = 6u;
 inline constexpr U block_size = 1u << block_bits;
 inline constexpr U extended = 1u << 31u;
-inline constexpr U inline_shader = contract::cycles_abi::shader_cast_shadow;
+inline constexpr U inline_shader = scene::abi::shader_cast_shadow;
 
 struct Stats {
     U blocks{};

@@ -7,7 +7,7 @@
 #include <span>
 #include <vector>
 
-namespace psycles::contract::optical_table {
+namespace psycles::scene::optical_table {
 
 // One immutable record per optical interface. These use the same read-only
 // storage as measured BRDFs; a negative tag cannot be a BRDF angle count.
@@ -99,4 +99,4 @@ struct HostTable {
     }
 };
 
-} // namespace psycles::contract::optical_table
+} // namespace psycles::scene::optical_table

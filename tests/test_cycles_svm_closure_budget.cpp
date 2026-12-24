@@ -13,7 +13,7 @@
 #include <string_view>
 
 namespace {
-using namespace psycles::contract;
+using namespace psycles::scene;
 using namespace psycles::compiler;
 namespace svm = psycles::compiler::cycles_svm;
 

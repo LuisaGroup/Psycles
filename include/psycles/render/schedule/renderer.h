@@ -562,13 +562,13 @@ struct LuisaPathTracerOptions {
   // output windows explicitly (work windows may include a guiding halo).
   struct BatchFilm {
     std::uint32_t samples{};
-    contract::ImageExtent tile_limit{};
+    scene::ImageExtent tile_limit{};
   } batch_film{};
 };
 
 using LuisaEngineConfig = LuisaPathTracerOptions;
 
-class LuisaPathTracerBackend final : public contract::RendererBackend {
+class LuisaPathTracerBackend final : public scene::RendererBackend {
 
 private:
   luisa::compute::Device _device;
@@ -579,19 +579,19 @@ public:
   explicit LuisaPathTracerBackend(luisa::compute::Device device,
                                   LuisaPathTracerOptions options = {}) noexcept;
 
-  [[nodiscard]] contract::SceneCompilation
-  compile_scene(const contract::SceneSnapshot &snapshot) override;
+  [[nodiscard]] scene::SceneCompilation
+  compile_scene(const scene::SceneSnapshot &snapshot) override;
 
   // A known initial render lets the residency planner account for the
   // actual film window and passes before committing optional resources.
   // This neither retains the reference nor restricts subsequent sessions.
-  [[nodiscard]] contract::SceneCompilation
-  compile_scene(const contract::SceneSnapshot &snapshot,
-                const contract::RenderSettings &initial_render);
+  [[nodiscard]] scene::SceneCompilation
+  compile_scene(const scene::SceneSnapshot &snapshot,
+                const scene::RenderSettings &initial_render);
 
-  [[nodiscard]] std::unique_ptr<contract::RenderSession>
-  create_session(const contract::CompiledScene &scene,
-                 const contract::RenderSettings &settings) override;
+  [[nodiscard]] std::unique_ptr<scene::RenderSession>
+  create_session(const scene::CompiledScene &scene,
+                 const scene::RenderSettings &settings) override;
 };
 
 // Explicitly overlays PSYCLES_* / LUISA_SIMD_WARP_WIDTH process environment
@@ -600,10 +600,10 @@ public:
 void apply_psycles_env_overrides(LuisaEngineConfig &config) noexcept;
 
 [[nodiscard]] std::string
-luisa_compiled_scene_fatal_error(const contract::CompiledScene &scene);
+luisa_compiled_scene_fatal_error(const scene::CompiledScene &scene);
 
 [[nodiscard]] std::optional<std::string>
 luisa_compiled_scene_ooc_partition_stats_json(
-    const contract::CompiledScene &scene);
+    const scene::CompiledScene &scene);
 
 } // namespace psycles::render

@@ -18,7 +18,7 @@ public:
     [[nodiscard]] std::optional<TypedOutput> lower(
         BlenderNodeLoweringContext &context,
         const BlenderNodeLoweringRequest &request) const override {
-        using contract::SocketType;
+        using scene::SocketType;
         [[maybe_unused]] const auto &node_name = request.node_name;
         [[maybe_unused]] const auto &socket = request.socket;
         [[maybe_unused]] const auto requested = request.requested;
@@ -576,7 +576,7 @@ public:
                 id,
                 "AttributeId",
                 SocketValue::unsigned_integer(
-                    contract::attribute_id(layer_name))));
+                    scene::attribute_id(layer_name))));
             return finish({
                 .ref = {
                     .node = id,
@@ -607,7 +607,7 @@ public:
                     id,
                     "AttributeId",
                     SocketValue::unsigned_integer(
-                        contract::attribute_id(name))));
+                        scene::attribute_id(name))));
                 return finish({
                     .ref = {
                         .node = id,

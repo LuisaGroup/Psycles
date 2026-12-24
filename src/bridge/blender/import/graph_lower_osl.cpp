@@ -13,8 +13,8 @@
 namespace psycles::adapter::blender::detail {
 namespace {
 
-using contract::SocketType;
-using contract::SocketValue;
+using scene::SocketType;
+using scene::SocketValue;
 
 [[nodiscard]] std::optional<SocketType> osl_blender_socket_type(
     std::string_view raw_type,

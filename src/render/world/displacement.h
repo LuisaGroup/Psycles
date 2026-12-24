@@ -26,11 +26,11 @@ public:
     [[nodiscard]] MeshDisplacementSceneBuildResult build(
         const std::shared_ptr<LuisaSceneData> &scene,
         Stream &stream,
-        const contract::SceneSnapshot &snapshot,
+        const scene::SceneSnapshot &snapshot,
         std::span<const CyclesInstanceIntersectionPlan> intersection_plans,
-        const std::map<contract::GeometryId, std::uint32_t> &geometry_indices,
-        const std::map<contract::GeometryId, std::uint32_t> &triangle_primitive_offsets,
-        const std::map<contract::GeometryId, std::uint32_t> &curve_primitive_offsets,
+        const std::map<scene::GeometryId, std::uint32_t> &geometry_indices,
+        const std::map<scene::GeometryId, std::uint32_t> &triangle_primitive_offsets,
+        const std::map<scene::GeometryId, std::uint32_t> &curve_primitive_offsets,
         std::vector<GeometryUpload> &uploads) const;
 };
 

@@ -20,7 +20,7 @@
 #include <limits>
 #include <sstream>
 
-namespace usd_render {
+namespace psycles::apps::usd {
 
 [[nodiscard]] bool write_tonemapped_png(
     const PassImage &combined,
@@ -280,4 +280,4 @@ namespace usd_render {
 }
 
 
-} // namespace usd_render
+} // namespace psycles::apps::usd

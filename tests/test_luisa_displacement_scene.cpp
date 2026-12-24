@@ -33,7 +33,7 @@ namespace {
 
 using namespace psycles;
 using namespace psycles::compiler;
-using namespace psycles::contract;
+using namespace psycles::scene;
 
 [[nodiscard]] Mat4f translated(float x, float y, float z) noexcept {
   Mat4f result;

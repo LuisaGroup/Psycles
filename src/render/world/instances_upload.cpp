@@ -38,7 +38,7 @@ namespace {
 }// namespace
 
 bool upload_scene_instances(SceneUploadBuildState &state,
-                            const contract::SceneSnapshot &snapshot) {
+                            const scene::SceneSnapshot &snapshot) {
     static_assert((emissive_geom_shader_mask & emissive_geom_sampling_mask) == 0u);
     static_assert((emissive_geom_shader_mask & emissive_geom_constant_bit) == 0u);
     static_assert((emissive_geom_sampling_mask & emissive_geom_constant_bit) == 0u);
@@ -167,8 +167,8 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             std::max(instance.ambient_occlusion_distance, 0.0f);
         state.has_ambient_occlusion_object_distance |=
             instance.ambient_occlusion_distance > 0.0f;
-        const bool sampled_only = contract::sampled_emission_only(instance.visibility_mask);
-        const auto normalized_visibility = contract::instance_ray_visibility(instance.visibility_mask);
+        const bool sampled_only = scene::sampled_emission_only(instance.visibility_mask);
+        const auto normalized_visibility = scene::instance_ray_visibility(instance.visibility_mask);
         state.instances.emplace_back(InstanceGpu{
             .geometry_index = geometry_iter->second,
             .override_offset = override_offset,
@@ -183,7 +183,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             .cycles_primitive_offset =
                 state.geometry_gpu[geometry_iter->second]
                     .cycles_primitive_offset,
-            .cycles_light_group = contract::cycles_light_group_of(instance),
+            .cycles_light_group = scene::cycles_light_group_of(instance),
             .is_shadow_catcher = instance.is_shadow_catcher ? 1u : 0u,
             .cycles_transform_applied =
                 intersection_plan.transform_applied ? 1u : 0u,
@@ -244,7 +244,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
         // A sampling-only emitter has no camera or continuation hits, yet
         // diffuse, glossy, transmission and volume paths can sample it.
         const auto light_visibility =
-            sampled_only ? contract::all_ray_visibility : normalized_visibility;
+            sampled_only ? scene::all_ray_visibility : normalized_visibility;
         const auto light_visible =
             (light_visibility & mesh_light_sampling_visibility) != 0u;
         const auto emission_start = profile && light_visible
@@ -272,7 +272,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                     primitive_index < geometry.triangle_material_slots.size()
                         ? geometry.triangle_material_slots[primitive_index]
                         : 0u;
-                std::optional<contract::MaterialId> material_id;
+                std::optional<scene::MaterialId> material_id;
                 if (material_slot < instance.material_overrides.size()) {
                     material_id = instance.material_overrides[material_slot];
                 } else if (!geometry.material_slots.empty()) {
@@ -348,7 +348,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                     .cycles_shader_id = tri_cycles_shader_id,
                     .cycles_shader_flags = tri_cycles_shader_flags,
                     .cycles_light_group =
-                        contract::cycles_light_group_of(instance)});
+                        scene::cycles_light_group_of(instance)});
                 const luisa::float3 lp0 = upload.positions[triangle[0u]];
                 const luisa::float3 lp1 = upload.positions[triangle[1u]];
                 const luisa::float3 lp2 = upload.positions[triangle[2u]];
@@ -596,7 +596,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             }
             const auto norm_vis =
                 ptpl.ray_visibility == ~std::uint32_t{0u}
-                    ? contract::all_ray_visibility
+                    ? scene::all_ray_visibility
                     : ptpl.ray_visibility;
             part_templates.push_back(OocInstancePartitionTemplateInit{
                 .mesh_handle = data->geometries[geom_it->second].mesh.handle(),

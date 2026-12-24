@@ -34,11 +34,11 @@ namespace psycles::capi::detail {
 
 void write_cstr(char *dst, std::size_t cap, std::string_view text) noexcept;
 
-class CoreOutputSink final : public psycles::contract::OutputSink {
+class CoreOutputSink final : public psycles::scene::OutputSink {
 private:
     bool _flip_y{true};
     bool _cancelled{false};
-    psycles::contract::PixelWindow _window;
+    psycles::scene::PixelWindow _window;
     std::uint32_t _width{};
     std::uint32_t _height{};
     std::vector<float> _rgba;
@@ -52,8 +52,8 @@ public:
         return _rgba;
     }
 
-    void begin(const psycles::contract::RenderSettings &settings) override;
-    void write(const psycles::contract::PassTile &tile) override;
+    void begin(const psycles::scene::RenderSettings &settings) override;
+    void write(const psycles::scene::PassTile &tile) override;
     void end(bool cancelled) override { _cancelled = cancelled; }
 };
 
@@ -67,26 +67,26 @@ struct CoreSceneImpl {
     // Declared first so `compiled` always destroys before `engine`.
     std::shared_ptr<CoreEngineImpl> engine;
     std::mutex scene_mutex;
-    psycles::contract::SceneDatabase database;
-    std::map<std::uint64_t, psycles::contract::NodeId> diffuse_color_nodes;
-    psycles::contract::CameraDesc default_camera{};
-    std::unique_ptr<psycles::contract::CompiledScene> compiled;
+    psycles::scene::SceneDatabase database;
+    std::map<std::uint64_t, psycles::scene::NodeId> diffuse_color_nodes;
+    psycles::scene::CameraDesc default_camera{};
+    std::unique_ptr<psycles::scene::CompiledScene> compiled;
 };
 
 struct CoreSessionImpl {
     // Declared first so `session` always destroys before `scene` and `engine`.
     std::shared_ptr<CoreSceneImpl> scene;
     std::mutex op_mutex;
-    psycles::contract::RenderSettings settings{};
+    psycles::scene::RenderSettings settings{};
     CoreOutputSink sink;
     std::atomic_bool cancelled{false};
-    std::unique_ptr<psycles::contract::RenderSession> session;
+    std::unique_ptr<psycles::scene::RenderSession> session;
 };
 
-[[nodiscard]] psycles::contract::CameraDesc convert_camera(
+[[nodiscard]] psycles::scene::CameraDesc convert_camera(
     const PsyclesCoreCameraDesc &src);
 
-[[nodiscard]] psycles::contract::RenderSettings make_render_settings(
+[[nodiscard]] psycles::scene::RenderSettings make_render_settings(
     const PsyclesCoreRenderParams *params);
 
 }// namespace psycles::capi::detail
@@ -96,10 +96,10 @@ struct PsyclesCoreEngine {
 };
 
 struct PsyclesCoreSceneBuilder {
-    psycles::contract::SceneDatabase database;
+    psycles::scene::SceneDatabase database;
     std::uint64_t next_id{1u};
-    std::map<std::uint64_t, psycles::contract::NodeId> diffuse_color_nodes;
-    psycles::contract::CameraDesc default_camera{};
+    std::map<std::uint64_t, psycles::scene::NodeId> diffuse_color_nodes;
+    psycles::scene::CameraDesc default_camera{};
 };
 
 struct PsyclesCoreScene {

@@ -12,7 +12,7 @@
 #include <string_view>
 
 namespace {
-using namespace psycles::contract;
+using namespace psycles::scene;
 using namespace psycles::compiler;
 using namespace psycles::render;
 using namespace psycles::render::detail;

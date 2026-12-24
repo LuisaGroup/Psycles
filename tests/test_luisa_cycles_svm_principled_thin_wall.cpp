@@ -218,7 +218,7 @@ inline constexpr std::uint32_t meta_stride = 13u;
   auto stream = device.create_stream();
   const auto table_values =
       psycles::render::detail::make_cycles_bsdf_table_values(
-          psycles::contract::ShaderColorSpace{});
+          psycles::scene::ShaderColorSpace{});
   auto singular_words = principled_thin_wall_words;
   singular_words[roughness_word] = 0u;
   auto table = device.create_buffer<float>(table_values.size());

@@ -146,6 +146,6 @@ inline constexpr auto add_volume = "psycles.volume.add";
 inline constexpr auto mix_volume = "psycles.volume.mix";
 }// namespace node_type
 
-[[nodiscard]] contract::NodeRegistry make_core_node_registry();
+[[nodiscard]] scene::NodeRegistry make_core_node_registry();
 
 }// namespace psycles::compiler

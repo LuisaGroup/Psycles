@@ -85,7 +85,7 @@ UsdLoadResult UsdSceneSession::load_usd_file(
         : (options.enable_depth_of_field && stage_enable_dof);
     const std::filesystem::path stage_dir = usd_path.parent_path();
 
-    _database = contract::SceneDatabase{};
+    _database = scene::SceneDatabase{};
     _retained_openusd.reset();
     _timing = {};
     _material_ids.clear();
@@ -140,7 +140,7 @@ auto UsdSceneSession::StageImport::resolve_inst_flags(const pxr::UsdPrim &prim,
     vis_mask = ray_visibility.resolve(sample, prim).resolved();
     if (!no_shadow_tokens.empty() &&
         element_tokens_allow_prim(no_shadow_tokens, prim)) {
-        vis_mask &= ~contract::visibility_bit(contract::RayVisibility::shadow);
+        vis_mask &= ~scene::visibility_bit(scene::RayVisibility::shadow);
     }
     is_caster = !caster_tokens.empty() &&
                 (casters_all || element_tokens_allow_prim(caster_tokens, prim));
@@ -329,8 +329,8 @@ bool UsdSceneSession::StageImport::setup() {
                     if (projection == pxr::UsdGeomTokens->perspective && !options.use_authored_camera_model) {
                         // Cover the complete film, two filter pixels beyond each
                         // edge and every aperture origin at every focus distance.
-                        contract::CameraDesc lens;
-                        lens.projection = contract::CameraProjection::perspective;
+                        scene::CameraDesc lens;
+                        lens.projection = scene::CameraProjection::perspective;
                         if (effective_enable_dof) {
                             float stop{}, focus{};
                             sample.attribute(usd_cam.GetFStopAttr(), &stop);
@@ -375,7 +375,7 @@ bool UsdSceneSession::StageImport::setup() {
         }
     }
 
-    default_mat_id = contract::MaterialId{session._next_id++};
+    default_mat_id = scene::MaterialId{session._next_id++};
     {
         PbrMaterialParams default_pbr;
         default_pbr.name = "UsdDefault";
@@ -384,11 +384,11 @@ bool UsdSceneSession::StageImport::setup() {
         auto default_mat = dmb.build_pbr(default_pbr);
         material_partition_eligible[default_mat_id.value] =
             is_material_partition_eligible(default_mat);
-        delta.emplace<contract::UpsertMaterial>(
+        delta.emplace<scene::UpsertMaterial>(
             default_mat_id, std::move(default_mat));
     }
     if (options.debug_material_color) {
-        const contract::MaterialId dmid{session._next_id++};
+        const scene::MaterialId dmid{session._next_id++};
         PbrMaterialParams dbg_pbr;
         dbg_pbr.name = "UsdDebugMaterial";
         dbg_pbr.base_color = *options.debug_material_color;
@@ -396,7 +396,7 @@ bool UsdSceneSession::StageImport::setup() {
         auto dbg_mat = dmb.build_pbr(dbg_pbr);
         material_partition_eligible[dmid.value] =
             is_material_partition_eligible(dbg_mat);
-        delta.emplace<contract::UpsertMaterial>(dmid, std::move(dbg_mat));
+        delta.emplace<scene::UpsertMaterial>(dmid, std::move(dbg_mat));
         debug_mat_id = dmid;
     }
     if (options.merge_static_meshes) {
@@ -495,23 +495,23 @@ bool UsdSceneSession::StageImport::finish() {
                     .environment_is_srgb = d->is_srgb,
                     .environment_rotation_rad = d->rotation_rad};
         };
-        const contract::MaterialId wid{session._next_id++};
+        const scene::MaterialId wid{session._next_id++};
         if (env_dome) { lighting_dome = env_dome->prim_path; }
         const auto env = background(env_dome);
-        delta.emplace<contract::UpsertMaterial>(
+        delta.emplace<scene::UpsertMaterial>(
             wid, env_dome == cam_dome ? dmb.build_background(env)
                                       : dmb.build_dual_background(env, background(cam_dome)));
         // Camera visibility can come from an independent backdrop. Only
         // the lighting dome supplies secondary visibility and lobe weights.
-        auto lighting = env_dome ? env_dome->lighting : contract::WorldLightSettings{};
-        const auto primary = contract::visibility_bit(contract::RayVisibility::camera);
+        auto lighting = env_dome ? env_dome->lighting : scene::WorldLightSettings{};
+        const auto primary = scene::visibility_bit(scene::RayVisibility::camera);
         lighting.visibility_mask = (lighting.visibility_mask & ~primary) |
                                    (cam_dome ? primary : 0u);
-        delta.emplace<contract::SetWorldShader>(wid, lighting);
+        delta.emplace<scene::SetWorldShader>(wid, lighting);
         if (env_dome && env_dome->image) {
             if (const auto pit = env_previews.find(env_dome->image->value);
                 pit != env_previews.end() && !pit->second.pixels.empty()) {
-                contract::EnvironmentDesc ed;
+                scene::EnvironmentDesc ed;
                 ed.name = env_dome->name;
                 ed.width = pit->second.width;
                 ed.height = pit->second.height;
@@ -524,22 +524,22 @@ bool UsdSceneSession::StageImport::finish() {
                         px.z *= std::max(c.z, 0.0f);
                     }
                 }
-                delta.emplace<contract::SetEnvironment>(std::move(ed));
+                delta.emplace<scene::SetEnvironment>(std::move(ed));
             }
         }
     } else {
-        const contract::MaterialId wid{session._next_id++};
+        const scene::MaterialId wid{session._next_id++};
         BackgroundMaterialParams default_bg;
         default_bg.name = "UsdDefaultWorld";
         default_bg.color = {0.03f, 0.03f, 0.03f};
         default_bg.strength = 1.0f;
-        delta.emplace<contract::UpsertMaterial>(
+        delta.emplace<scene::UpsertMaterial>(
             wid, dmb.build_background(default_bg));
-        delta.emplace<contract::SetWorldShader>(wid);
+        delta.emplace<scene::SetWorldShader>(wid);
     }
 
     if (preferred_camera) {
-        delta.emplace<contract::SetActiveCamera>(*preferred_camera);
+        delta.emplace<scene::SetActiveCamera>(*preferred_camera);
     } else if (!options.camera_name.empty()) {
         std::vector<std::string> avail_cams;
         avail_cams.reserve(session._camera_ids.size());
@@ -560,10 +560,10 @@ bool UsdSceneSession::StageImport::finish() {
         }
         out.diagnostics.push_back(std::move(cam_msg));
         if (first_camera) {
-            delta.emplace<contract::SetActiveCamera>(*first_camera);
+            delta.emplace<scene::SetActiveCamera>(*first_camera);
         }
     } else if (first_camera) {
-        delta.emplace<contract::SetActiveCamera>(*first_camera);
+        delta.emplace<scene::SetActiveCamera>(*first_camera);
     }
 
     if (bad_subset) { return false; }

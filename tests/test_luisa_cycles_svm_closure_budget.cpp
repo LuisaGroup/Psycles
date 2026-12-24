@@ -10,7 +10,7 @@
 #include <luisa/runtime/context.h>
 
 namespace {
-using namespace psycles::contract;
+using namespace psycles::scene;
 using namespace psycles::compiler;
 using namespace psycles::render;
 using namespace psycles::render::detail;
@@ -40,7 +40,7 @@ SceneSnapshot snapshot(bool folded_principled) {
   }
   graph.set_root(ShaderDomain::surface, root);
   scene.materials.emplace(MaterialId{1u}, MaterialDesc{
-      .name = "Diffuse plus Emission", .shader = std::move(graph), .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 5u}});
+      .name = "Diffuse plus Emission", .shader = std::move(graph), .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 5u}});
   TriangleMeshDesc mesh;
   mesh.positions = {{-1.0f, -1.0f, -2.0f}, {1.0f, -1.0f, -2.0f},
                      {0.0f, 1.0f, -2.0f}};
@@ -50,7 +50,7 @@ SceneSnapshot snapshot(bool folded_principled) {
   scene.geometries.emplace(GeometryId{2u}, std::move(mesh));
   scene.instances.emplace(InstanceId{3u}, InstanceDesc{
       .geometry = GeometryId{2u},
-      .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 0u}});
+      .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
   scene.cameras.emplace(CameraId{4u}, CameraDesc{});
   scene.active_camera = CameraId{4u};
   return scene;

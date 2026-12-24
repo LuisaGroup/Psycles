@@ -677,7 +677,7 @@ void UsdLoweringContext::bind_scalar(NodeId id, std::string_view socket, const S
     }
     const float exp_stops = constant_float_or(node, {"exposure"}, 1.0f);
     static_cast<void>(graph.set_input(em, "Strength", SocketValue::floating(std::exp2(exp_stops))));
-    emission_sampling = contract::EmissionSampling::none;
+    emission_sampling = scene::EmissionSampling::none;
     return OutputRef{.node = em, .socket = "Closure"};
 }
 

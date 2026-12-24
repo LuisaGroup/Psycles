@@ -30,7 +30,7 @@ namespace {
     std::initializer_list<float> values) {
     return {
         .pass = {
-            .kind = psycles::contract::PassKind::combined,
+            .kind = psycles::scene::PassKind::combined,
             .name = std::string{name},
             .channels =
                 static_cast<std::uint32_t>(values.size())},
@@ -44,7 +44,7 @@ int main() {
     bool ok = true;
 
     io::PixelOutputSink sink{3u, 2u};
-    contract::RenderSettings settings;
+    scene::RenderSettings settings;
     sink.begin(settings);
     const std::array<float, 18u> pixels{
         0.0f, 1.0f, 2.0f,
@@ -55,7 +55,7 @@ int main() {
         15.0f, 16.0f, 17.0f};
     sink.write({
         .pass = {
-            .kind = contract::PassKind::combined,
+            .kind = scene::PassKind::combined,
             .name = "Combined",
             .channels = 3u},
         .window = {
@@ -80,7 +80,7 @@ int main() {
     sink.begin(settings);
     sink.write({
         .pass = {
-            .kind = contract::PassKind::combined,
+            .kind = scene::PassKind::combined,
             .name = "Combined",
             .channels = 3u},
         .window = {

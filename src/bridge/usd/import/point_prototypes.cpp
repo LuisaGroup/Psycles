@@ -195,7 +195,7 @@ auto UsdSceneSession::StageImport::PointExpansion::scan_proto(const pxr::UsdPrim
         }
         const pxr::UsdPrim p = *sit;
         if (p != proto_prim && p.IsA<pxr::UsdGeomPointInstancer>()) {
-            std::uint32_t c_vis = contract::all_ray_visibility;
+            std::uint32_t c_vis = scene::all_ray_visibility;
             bool c_caster = false;
             bool c_recv = false;
             load.resolve_inst_flags(p, c_vis, c_caster, c_recv);
@@ -223,14 +223,14 @@ auto UsdSceneSession::StageImport::PointExpansion::scan_proto(const pxr::UsdPrim
                 continue;
             }
             const auto resolved_mat = load.resolve_bound_material(p);
-            std::uint32_t c_vis = contract::all_ray_visibility;
+            std::uint32_t c_vis = scene::all_ray_visibility;
             bool c_caster = false;
             bool c_recv = false;
             load.resolve_inst_flags(p, c_vis, c_caster, c_recv);
             const pxr::GfMatrix4d rel_gf =
                 load.sample.world(load.xform_cache, p) *
                 scan.proto_world_inv;
-            std::vector<contract::GeometryId> cgids;
+            std::vector<scene::GeometryId> cgids;
             if (load.build_curve_chunks(
                     curves, vcounts, p.GetPath().GetString(), "",
                     resolved_mat.id, resolved_mat.is_ri_surface, cgids)) {
@@ -261,7 +261,7 @@ auto UsdSceneSession::StageImport::PointExpansion::scan_proto(const pxr::UsdPrim
             load.sample.world(load.xform_cache, p) *
             scan.proto_world_inv;
         const Mat4f rel_mat = mat4d_to_core_mat4f(rel_gf);
-        std::uint32_t c_vis = contract::all_ray_visibility;
+        std::uint32_t c_vis = scene::all_ray_visibility;
         bool c_caster = false;
         bool c_recv = false;
         load.resolve_inst_flags(p, c_vis, c_caster, c_recv);
@@ -358,8 +358,8 @@ auto UsdSceneSession::StageImport::PointExpansion::prepare_proto(const pxr::UsdP
     }
 
     struct CollectedChildMesh {
-        contract::TriangleMeshDesc mesh;
-        std::uint32_t vis_mask{contract::all_ray_visibility};
+        scene::TriangleMeshDesc mesh;
+        std::uint32_t vis_mask{scene::all_ray_visibility};
         bool caster{false};
         bool receiver{false};
     };
@@ -370,7 +370,7 @@ auto UsdSceneSession::StageImport::PointExpansion::prepare_proto(const pxr::UsdP
     for (std::size_t mi = 0u; mi < scan.meshes.size(); ++mi) {
         const auto &cm = scan.meshes[mi];
         const int lv = mesh_levels[mi];
-        contract::TriangleMeshDesc local_mesh;
+        scene::TriangleMeshDesc local_mesh;
         bool got_mesh = false;
         const std::uint64_t t1_hash = hash_pi_tier1(
             cm.raw_cage, cm.rel_mat.elements, lv, cm.disp_enabled);
@@ -438,7 +438,7 @@ auto UsdSceneSession::StageImport::PointExpansion::prepare_proto(const pxr::UsdP
             any_smooth |= !cm.mesh.triangle_smooth.empty();
         }
 
-        contract::TriangleMeshDesc merged;
+        scene::TriangleMeshDesc merged;
         merged.name = proto_key;
         if (any_normals) {
             merged.normals.domain = MeshAttributeDomain::corner;
@@ -450,7 +450,7 @@ auto UsdSceneSession::StageImport::PointExpansion::prepare_proto(const pxr::UsdP
         if (any_ptex_uv) {
             merged.ptex_uv.domain = MeshAttributeDomain::corner;
         }
-        std::map<contract::MaterialId, std::uint32_t> slot_lookup;
+        std::map<scene::MaterialId, std::uint32_t> slot_lookup;
         std::uint32_t combined_vis = 0u;
         bool combined_caster = false;
         bool combined_recv = false;
@@ -808,8 +808,8 @@ auto UsdSceneSession::StageImport::PointExpansion::prepare_proto(const pxr::UsdP
                     std::size_t total_chunks_emitted = 0u;
                     for (const auto &[fkey, indices] : flag_groups) {
                         const auto [g_vis, g_caster, g_recv] = fkey;
-                        contract::TriangleMeshDesc chunk;
-                        std::map<contract::MaterialId, std::uint32_t> chunk_slots;
+                        scene::TriangleMeshDesc chunk;
+                        std::map<scene::MaterialId, std::uint32_t> chunk_slots;
                         auto flush_chunk = [&]() {
                             if (chunk.triangles.empty()) {
                                 return;
@@ -827,7 +827,7 @@ auto UsdSceneSession::StageImport::PointExpansion::prepare_proto(const pxr::UsdP
                                 .vis_mask = g_vis,
                                 .caster = g_caster,
                                 .receiver = g_recv});
-                            chunk = contract::TriangleMeshDesc{};
+                            chunk = scene::TriangleMeshDesc{};
                             chunk_slots.clear();
                             ++total_chunks_emitted;
                         };
@@ -871,7 +871,7 @@ auto UsdSceneSession::StageImport::PointExpansion::prepare_proto(const pxr::UsdP
             merged.uv_layers["st"] = merged.uv;
         }
         pp.mesh_vis_mask =
-            !merged.triangles.empty() ? combined_vis : contract::all_ray_visibility;
+            !merged.triangles.empty() ? combined_vis : scene::all_ray_visibility;
         pp.mesh_caster = combined_caster;
         pp.mesh_receiver = combined_recv;
         if (!merged.triangles.empty()) {

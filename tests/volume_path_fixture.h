@@ -10,7 +10,7 @@ namespace volume_path_fixture {
 
 using namespace psycles;
 using namespace psycles::compiler;
-using namespace psycles::contract;
+using namespace psycles::scene;
 
 [[nodiscard]] inline Mat4f translated(
     float x,
@@ -357,13 +357,13 @@ shadow_split_plane(
             .name =
                 "Cycles homogeneous absorption boundary",
             .shader = volume_boundary_shader(),
-            .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 0u}});
+            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 0u}});
     scene.materials.emplace(
         world_material,
         MaterialDesc{
             .name = "Cycles white world",
             .shader = world_shader(),
-            .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 1u}});
+            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 1u}});
     scene.geometries.emplace(
         geometry,
         volume_box(volume_material));
@@ -373,7 +373,7 @@ shadow_split_plane(
             .name = "Volume box",
             .geometry = geometry,
             .transform = {},
-            .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 0u}});
+            .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
     scene.cameras.emplace(
         camera,
         CameraDesc{
@@ -388,7 +388,7 @@ shadow_split_plane(
             .far_clip = 100.0f});
     scene.active_camera = camera;
     scene.world_shader = world_material;
-    ::psycles::contract::ensure_cycles_compat(scene).background_object_index = 1u;
+    ::psycles::scene::ensure_cycles_compat(scene).background_object_index = 1u;
     scene.world_sampling = WorldSampling::none;
     return scene;
 }
@@ -409,7 +409,7 @@ shadow_split_plane(
     scene.materials
         .at(MaterialId{2u})
         .shader = black_world_shader();
-    ::psycles::contract::ensure_cycles_compat(scene).background_object_index = 2u;
+    ::psycles::scene::ensure_cycles_compat(scene).background_object_index = 2u;
     scene.lights.emplace(
         LightId{6u},
         LightDesc{
@@ -424,7 +424,7 @@ shadow_split_plane(
             .cast_shadow = true,
             .visibility_mask =
                 all_ray_visibility,
-            .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{.shader_index = 2u, .object_index = 1u}});
+            .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.shader_index = 2u, .object_index = 1u}});
     return scene;
 }
 
@@ -472,7 +472,7 @@ make_shadow_ray_length_scene() {
                 "White transparent shadow splitter",
             .shader =
                 transparent_surface_shader(),
-            .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 3u}});
+            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 3u}});
     scene.geometries.emplace(
         splitter_geometry,
         shadow_split_plane(
@@ -485,7 +485,7 @@ make_shadow_ray_length_scene() {
             .geometry =
                 splitter_geometry,
             .transform = {},
-            .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 3u}});
+            .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 3u}});
     return scene;
 }
 
@@ -597,7 +597,7 @@ make_point_direct_scene() {
             .cast_shadow = true,
             .visibility_mask =
                 all_ray_visibility,
-            .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{.shader_index = 2u, .object_index = 1u}});
+            .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.shader_index = 2u, .object_index = 1u}});
     return scene;
 }
 
@@ -630,7 +630,7 @@ make_spot_direct_scene() {
             .cast_shadow = true,
             .visibility_mask =
                 all_ray_visibility,
-            .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{.shader_index = 2u, .object_index = 1u}});
+            .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.shader_index = 2u, .object_index = 1u}});
     return scene;
 }
 
@@ -663,7 +663,7 @@ make_area_direct_scene() {
             .cast_shadow = true,
             .visibility_mask =
                 all_ray_visibility,
-            .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{.shader_index = 2u, .object_index = 1u}});
+            .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.shader_index = 2u, .object_index = 1u}});
     return scene;
 }
 

@@ -62,7 +62,7 @@ static_assert(tag::type_scattering_diffuse_transmission==CLOSURE_BSDF_SCATTERING
 
 void setup_diffusion_exit(ShaderData &sd,const KernelGlobals &kg,Expr<unsigned> table,
                           Expr<luisa::float3> normal) noexcept {
-    namespace beam=contract::beam_diffusion;
+    namespace beam=scene::beam_diffusion;
     auto &pool=*sd.closure;
     const auto a=bsdf_allocate(sd,make_float3(1.f));
     const Bool valid=pool.allocate_extra(a,1u);
@@ -224,7 +224,7 @@ BsdfEvaluation scattering_eval(const ShaderData &sd,const ShaderClosureCommon &c
 }
 // SPDX-License-Identifier: Apache-2.0
 namespace {
-namespace table=contract::optical_table;
+namespace table=scene::optical_table;
 
 struct OpticalReader {
     using Float=luisa::compute::Float;

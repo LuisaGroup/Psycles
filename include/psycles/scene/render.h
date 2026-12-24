@@ -12,7 +12,7 @@
 #include <psycles/scene/integrator.h>
 #include <psycles/scene/scene.h>
 
-namespace psycles::contract {
+namespace psycles::scene {
 
 enum class PassKind : std::uint16_t {
     combined,
@@ -356,4 +356,4 @@ public:
         const RenderSettings &settings) = 0;
 };
 
-}// namespace psycles::contract
+}// namespace psycles::scene

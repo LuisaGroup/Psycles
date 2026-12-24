@@ -54,16 +54,16 @@ struct TableCache {
     std::uint32_t beam(Import &job,float eta,float g,bool reflectance) {
         const auto key=std::tuple(eta,g,reflectance);
         if (const auto it=beams.find(key);it!=beams.end()) { return it->second; }
-        const auto words=contract::beam_diffusion::make_table(eta,g,reflectance);
-        if (!contract::beam_diffusion::valid_table(words)) { job.fail("invalid beam diffusion parameters"); }
+        const auto words=scene::beam_diffusion::make_table(eta,g,reflectance);
+        if (!scene::beam_diffusion::valid_table(words)) { job.fail("invalid beam diffusion parameters"); }
         const auto handle=append(job,words);
         beams.emplace(key,handle);
         return handle;
     }
-    std::uint32_t store(Import &job,const contract::optical_table::Curves &c) {
+    std::uint32_t store(Import &job,const scene::optical_table::Curves &c) {
         if (c.empty()) { return 0u; }
         auto words=c.pack();
-        if (!contract::optical_table::valid_table(words)) { job.fail("invalid optical table"); }
+        if (!scene::optical_table::valid_table(words)) { job.fail("invalid optical table"); }
         if (const auto it=handles.find(words);it!=handles.end()) { return it->second; }
         const auto handle=append(job,words);
         handles.emplace(std::move(words),handle);

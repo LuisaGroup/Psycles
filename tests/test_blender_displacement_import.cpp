@@ -119,7 +119,7 @@ void test_object_displacement_import() {
 
   const auto imported = load_blender_scene_bundle(temporary.path());
   require(imported.ok(), "OBJECT Displacement scene did not import");
-  const psycles::contract::MaterialDesc *material = nullptr;
+  const psycles::scene::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
     static_cast<void>(id);
     if (candidate.name == "Object Displacement") {
@@ -129,16 +129,16 @@ void test_object_displacement_import() {
   }
   require(material != nullptr, "OBJECT Displacement material is missing");
   require(material->shader
-                  .root(psycles::contract::ShaderDomain::surface_normal)
+                  .root(psycles::scene::ShaderDomain::surface_normal)
                   .has_value() &&
               material->shader
-                   .root(psycles::contract::ShaderDomain::displacement)
+                   .root(psycles::scene::ShaderDomain::displacement)
                    .has_value(),
           "BUMP must add surface Normal while retaining Output.Displacement");
-  require(!psycles::contract::uses_true_displacement(material->displacement_method),
+  require(!psycles::scene::uses_true_displacement(material->displacement_method),
           "retained BUMP displacement entry must not enable mesh displacement");
 
-  const psycles::contract::ShaderNode *displacement = nullptr;
+  const psycles::scene::ShaderNode *displacement = nullptr;
   auto displacement_count = 0u;
   auto ad_hoc_algebra_count = 0u;
   for (const auto &node : material->shader.nodes()) {

@@ -18,7 +18,7 @@ namespace {
 
 using namespace psycles::compiler;
 using namespace psycles::compiler::cycles_svm;
-using namespace psycles::contract;
+using namespace psycles::scene;
 using psycles::Vec3f;
 
 [[nodiscard]] constexpr float f32(std::uint32_t bits) noexcept {

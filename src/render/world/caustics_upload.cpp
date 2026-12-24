@@ -34,14 +34,14 @@ void initialize_caustics_shader_masks(LuisaSceneData &data) {
 
 void accumulate_caustics_caster_instance(
     SceneUploadBuildState &state,
-    const contract::InstanceDesc &instance,
-    const contract::TriangleMeshDesc &geometry,
+    const scene::InstanceDesc &instance,
+    const scene::TriangleMeshDesc &geometry,
     std::uint32_t instance_index,
     std::uint32_t geometry_index,
     std::uint32_t cycles_object_index) {
     auto &data = *state.data;
     if (instance.is_caustics_caster || instance.is_caustics_receiver) {
-        const auto mark_material_mask = [&](contract::MaterialId mat_id) {
+        const auto mark_material_mask = [&](scene::MaterialId mat_id) {
             const auto it = data.material_bindings.find(mat_id);
             if (it == data.material_bindings.end()) {
                 return;

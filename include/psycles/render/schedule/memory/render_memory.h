@@ -4,7 +4,7 @@
 #include <psycles/core/render_memory.h>
 
 namespace luisa::compute { class Device; }
-namespace psycles::contract { struct IntegratorConfig; }
+namespace psycles::scene { struct IntegratorConfig; }
 
 namespace psycles::render {
 
@@ -12,7 +12,7 @@ enum class LuisaPathScheduler : std::uint8_t;
 
 struct RenderMemoryRequest {
   luisa::compute::Device &device;
-  const contract::IntegratorConfig &integrator;
+  const scene::IntegratorConfig &integrator;
   std::uint32_t pixels;
   LuisaPathScheduler scheduler{};
   // Zero samples describes a progressive session with unknown batches.

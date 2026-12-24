@@ -30,7 +30,7 @@ void require_near(
 int main() {
     using psycles::Vec3f;
     using psycles::compiler::resolve_cycles_emission_sampling;
-    using psycles::contract::EmissionSampling;
+    using psycles::scene::EmissionSampling;
     using namespace psycles::lights;
 
     require(

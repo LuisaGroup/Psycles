@@ -87,7 +87,7 @@ static void prepare_linked_direction(DirectLightingContext &lighting,
     // A transparent skip does not start a new link. A subsurface event
     // must exit the medium before it can connect to an emitter.
     constexpr auto skip = static_cast<unsigned>(
-        contract::event_transparent | contract::event_subsurface);
+        scene::event_transparent | scene::event_subsurface);
     linked.valid = bs.valid & (bs.evaluation.pdf > 0.0f) &
                    ((bs.evaluation.events & skip) == 0u);
     linked.scatter = bs.evaluation;
@@ -381,7 +381,7 @@ DirectLightTransportState emit_direct_light_nee(
               namespace path = cycles_path_state;
               const auto &picked = lighting.linked->scatter;
               const auto transmits =
-                  (picked.events & static_cast<unsigned>(contract::event_transmission)) != 0u;
+                  (picked.events & static_cast<unsigned>(scene::event_transmission)) != 0u;
               const UInt visibility = path::visibility_glossy |
                   select(0u, path::visibility_transmit, transmits);
               const UInt flags = select(path::flag_reflect, 0u, transmits);

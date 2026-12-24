@@ -15,7 +15,7 @@ namespace psycles::render::detail {
 // concatenation of the returned pages, retaining record order within each.
 // The caller checks native AS sizes and heap budgets before using the plan.
 [[nodiscard]] inline bool plan_partition_heat(
-    const contract::InstancedPartitionSet &set, std::uint32_t bank_count,
+    const scene::InstancedPartitionSet &set, std::uint32_t bank_count,
     std::uint64_t target_records, std::span<const std::uint64_t> queries,
     std::vector<std::uint32_t> &page_order, std::vector<std::uint32_t> &bank_starts) {
   constexpr std::uint32_t max_bank = 1u << 22u;

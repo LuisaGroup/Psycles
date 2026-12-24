@@ -5,14 +5,14 @@
 
 namespace psycles::compiler {
 
-using contract::feature_bit;
-using contract::NodeRegistry;
-using contract::NodeSchema;
-using contract::PropertySchema;
-using contract::ShaderFeature;
-using contract::SocketSchema;
-using contract::SocketType;
-using contract::SocketValue;
+using scene::feature_bit;
+using scene::NodeRegistry;
+using scene::NodeSchema;
+using scene::PropertySchema;
+using scene::ShaderFeature;
+using scene::SocketSchema;
+using scene::SocketType;
+using scene::SocketValue;
 
 namespace {
 
@@ -52,7 +52,7 @@ namespace {
     SocketValue default_value) {
   auto schema = property(
       std::move(name), type, std::move(default_value));
-  schema.role = contract::PropertyRole::runtime_parameter;
+  schema.role = scene::PropertyRole::runtime_parameter;
   return schema;
 }
 

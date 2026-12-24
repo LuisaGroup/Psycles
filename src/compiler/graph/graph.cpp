@@ -142,21 +142,21 @@ void run_constant_fold_stage(CyclesGraph &graph, ConstantFoldStage stage) {
   return {};
 }
 
-[[nodiscard]] contract::SocketValue zero_conversion_value(
+[[nodiscard]] scene::SocketValue zero_conversion_value(
     GraphSocketType type) {
   switch (type) {
     case GraphSocketType::color:
-      return contract::SocketValue::color({0.0f, 0.0f, 0.0f});
+      return scene::SocketValue::color({0.0f, 0.0f, 0.0f});
     case GraphSocketType::vector:
-      return contract::SocketValue::vector({0.0f, 0.0f, 0.0f});
+      return scene::SocketValue::vector({0.0f, 0.0f, 0.0f});
     case GraphSocketType::normal:
-      return contract::SocketValue::normal({0.0f, 0.0f, 0.0f});
+      return scene::SocketValue::normal({0.0f, 0.0f, 0.0f});
     case GraphSocketType::point:
-      return contract::SocketValue::point({0.0f, 0.0f, 0.0f});
+      return scene::SocketValue::point({0.0f, 0.0f, 0.0f});
     case GraphSocketType::floating:
-      return contract::SocketValue::floating(0.0f);
+      return scene::SocketValue::floating(0.0f);
     case GraphSocketType::integer:
-      return contract::SocketValue::integer(0);
+      return scene::SocketValue::integer(0);
     case GraphSocketType::closure:
       break;
   }
@@ -193,14 +193,14 @@ void run_constant_fold_stage(CyclesGraph &graph, ConstantFoldStage stage) {
   return contract_type;
 }
 
-[[nodiscard]] std::optional<contract::SocketValue> projected_input_value(
-    std::optional<contract::SocketValue> value, GraphSocketType type) {
-  if (!value || value->type == contract::SocketType::point ||
+[[nodiscard]] std::optional<scene::SocketValue> projected_input_value(
+    std::optional<scene::SocketValue> value, GraphSocketType type) {
+  if (!value || value->type == scene::SocketType::point ||
       type != GraphSocketType::point) {
     return value;
   }
   if (const auto *vector = std::get_if<Vec3f>(&value->value)) {
-    return contract::SocketValue::point(*vector);
+    return scene::SocketValue::point(*vector);
   }
   return value;
 }
@@ -281,7 +281,7 @@ void run_constant_fold_stage(CyclesGraph &graph, ConstantFoldStage stage) {
 [[nodiscard]] std::optional<float> float_value(
     const GraphInput *input) noexcept {
   if (input == nullptr || !input->value ||
-      input->value->type != contract::SocketType::floating) {
+      input->value->type != scene::SocketType::floating) {
     return std::nullopt;
   }
   if (const auto *value = std::get_if<float>(&input->value->value)) {
@@ -311,7 +311,7 @@ void run_constant_fold_stage(CyclesGraph &graph, ConstantFoldStage stage) {
 [[nodiscard]] std::vector<GraphInput> incoming_transform_inputs() {
   return {{.name = "Vector",
            .type = GraphSocketType::vector,
-           .value = contract::SocketValue::vector({0.0f, 0.0f, 0.0f})}};
+           .value = scene::SocketValue::vector({0.0f, 0.0f, 0.0f})}};
 }
 
 [[nodiscard]] std::vector<GraphOutput> incoming_transform_outputs() {
@@ -321,10 +321,10 @@ void run_constant_fold_stage(CyclesGraph &graph, ConstantFoldStage stage) {
 }
 
 [[nodiscard]] auto incoming_transform_properties() {
-  std::map<std::string, contract::SocketValue, std::less<>> properties;
-  properties.emplace("Type", contract::SocketValue::string("NORMAL"));
-  properties.emplace("Convert From", contract::SocketValue::string("WORLD"));
-  properties.emplace("Convert To", contract::SocketValue::string("OBJECT"));
+  std::map<std::string, scene::SocketValue, std::less<>> properties;
+  properties.emplace("Type", scene::SocketValue::string("NORMAL"));
+  properties.emplace("Convert From", scene::SocketValue::string("WORLD"));
+  properties.emplace("Convert To", scene::SocketValue::string("OBJECT"));
   return properties;
 }
 
@@ -345,11 +345,11 @@ void run_constant_fold_stage(CyclesGraph &graph, ConstantFoldStage stage) {
 }
 
 [[nodiscard]] auto texture_coordinate_properties() {
-  std::map<std::string, contract::SocketValue, std::less<>> properties;
-  properties.emplace("FromDupli", contract::SocketValue::boolean(false));
-  properties.emplace("UseTransform", contract::SocketValue::boolean(false));
+  std::map<std::string, scene::SocketValue, std::less<>> properties;
+  properties.emplace("FromDupli", scene::SocketValue::boolean(false));
+  properties.emplace("UseTransform", scene::SocketValue::boolean(false));
   properties.emplace("ObjectTransform",
-                     contract::SocketValue::transform(Mat4f{}));
+                     scene::SocketValue::transform(Mat4f{}));
   return properties;
 }
 
@@ -357,10 +357,10 @@ void run_constant_fold_stage(CyclesGraph &graph, ConstantFoldStage stage) {
   return {
       {.name = "Weight",
        .type = GraphSocketType::floating,
-       .value = contract::SocketValue::floating(1.0f)},
+       .value = scene::SocketValue::floating(1.0f)},
       {.name = "Fac",
        .type = GraphSocketType::floating,
-       .value = contract::SocketValue::floating(1.0f)},
+       .value = scene::SocketValue::floating(1.0f)},
   };
 }
 
@@ -375,13 +375,13 @@ void run_constant_fold_stage(CyclesGraph &graph, ConstantFoldStage stage) {
   return {
       {.name = "Value1",
        .type = GraphSocketType::floating,
-       .value = contract::SocketValue::floating(0.5f)},
+       .value = scene::SocketValue::floating(0.5f)},
       {.name = "Value2",
        .type = GraphSocketType::floating,
-       .value = contract::SocketValue::floating(0.5f)},
+       .value = scene::SocketValue::floating(0.5f)},
       {.name = "Value3",
        .type = GraphSocketType::floating,
-       .value = contract::SocketValue::floating(0.0f)},
+       .value = scene::SocketValue::floating(0.0f)},
   };
 }
 
@@ -399,10 +399,10 @@ void run_constant_fold_stage(CyclesGraph &graph, ConstantFoldStage stage) {
        .value = std::nullopt},
       {.name = "Displacement",
        .type = GraphSocketType::vector,
-       .value = contract::SocketValue::vector({0.0f, 0.0f, 0.0f})},
+       .value = scene::SocketValue::vector({0.0f, 0.0f, 0.0f})},
       {.name = "Normal",
        .type = GraphSocketType::normal,
-       .value = contract::SocketValue::normal({0.0f, 0.0f, 0.0f})},
+       .value = scene::SocketValue::normal({0.0f, 0.0f, 0.0f})},
   };
 }
 
@@ -440,30 +440,30 @@ const GraphOutput *GraphNode::output(std::string_view name) const noexcept {
 }
 
 std::optional<GraphSocketType>
-graph_socket_type(contract::SocketType type) noexcept {
+graph_socket_type(scene::SocketType type) noexcept {
   switch (type) {
-    case contract::SocketType::boolean:
-    case contract::SocketType::integer:
-    case contract::SocketType::unsigned_integer:
+    case scene::SocketType::boolean:
+    case scene::SocketType::integer:
+    case scene::SocketType::unsigned_integer:
       return GraphSocketType::integer;
-    case contract::SocketType::floating:
+    case scene::SocketType::floating:
       return GraphSocketType::floating;
-    case contract::SocketType::float3:
-    case contract::SocketType::vector:
+    case scene::SocketType::float3:
+    case scene::SocketType::vector:
       return GraphSocketType::vector;
-    case contract::SocketType::color:
-    case contract::SocketType::spectrum:
+    case scene::SocketType::color:
+    case scene::SocketType::spectrum:
       return GraphSocketType::color;
-    case contract::SocketType::point:
+    case scene::SocketType::point:
       return GraphSocketType::point;
-    case contract::SocketType::normal:
+    case scene::SocketType::normal:
       return GraphSocketType::normal;
-    case contract::SocketType::closure:
-    case contract::SocketType::volume_closure:
+    case scene::SocketType::closure:
+    case scene::SocketType::volume_closure:
       return GraphSocketType::closure;
-    case contract::SocketType::float2:
-    case contract::SocketType::transform:
-    case contract::SocketType::string:
+    case scene::SocketType::float2:
+    case scene::SocketType::transform:
+    case scene::SocketType::string:
       return std::nullopt;
   }
   return std::nullopt;
@@ -490,7 +490,7 @@ GraphOutput *CyclesGraph::root(GraphDomain domain) const noexcept {
 GraphNode *CyclesGraph::add_node(
     std::string type, std::string label, std::vector<GraphInput> inputs,
     std::vector<GraphOutput> outputs, GraphNodeSpecialType node_special_type,
-    std::map<std::string, contract::SocketValue, std::less<>> properties) {
+    std::map<std::string, scene::SocketValue, std::less<>> properties) {
   auto node = make_graph_node(type);
   node->id = _next_node_id++;
   node->type = std::move(type);
@@ -639,7 +639,7 @@ void CyclesGraph::reject(std::string diagnostic) {
 
 CyclesGraph CyclesGraph::project(
     const ShaderProgram &shader,
-    const contract::ShaderColorSpace &color_space,
+    const scene::ShaderColorSpace &color_space,
     bool enable_texture_derivatives) {
   CyclesGraph graph;
   graph._color_space = color_space;
@@ -677,11 +677,11 @@ CyclesGraph CyclesGraph::project(
     std::vector<GraphInput> inputs;
     std::vector<GraphOutput> outputs;
     const auto parse_type_spec =
-        [](const contract::ShaderNode &src, std::string_view prop_name,
-           std::vector<std::pair<std::string, contract::SocketType>> &out) {
+        [](const scene::ShaderNode &src, std::string_view prop_name,
+           std::vector<std::pair<std::string, scene::SocketType>> &out) {
           const auto it = src.properties.find(prop_name);
           if (it == src.properties.end() ||
-              it->second.type != contract::SocketType::string) {
+              it->second.type != scene::SocketType::string) {
             return;
           }
           const auto *spec = std::get_if<std::string>(&it->second.value);
@@ -698,22 +698,22 @@ CyclesGraph CyclesGraph::project(
             if (eq != std::string_view::npos) {
               const auto sock_name = entry.substr(0u, eq);
               const auto tok = entry.substr(eq + 1u);
-              std::optional<contract::SocketType> st;
-              if (tok == "float") { st = contract::SocketType::floating; }
-              else if (tok == "int") { st = contract::SocketType::integer; }
-              else if (tok == "bool") { st = contract::SocketType::boolean; }
-              else if (tok == "uint") { st = contract::SocketType::unsigned_integer; }
-              else if (tok == "float2") { st = contract::SocketType::float2; }
-              else if (tok == "float3") { st = contract::SocketType::float3; }
-              else if (tok == "color") { st = contract::SocketType::color; }
-              else if (tok == "spectrum") { st = contract::SocketType::spectrum; }
-              else if (tok == "vector") { st = contract::SocketType::vector; }
-              else if (tok == "point") { st = contract::SocketType::point; }
-              else if (tok == "normal") { st = contract::SocketType::normal; }
-              else if (tok == "transform") { st = contract::SocketType::transform; }
-              else if (tok == "string") { st = contract::SocketType::string; }
-              else if (tok == "closure") { st = contract::SocketType::closure; }
-              else if (tok == "volume_closure") { st = contract::SocketType::volume_closure; }
+              std::optional<scene::SocketType> st;
+              if (tok == "float") { st = scene::SocketType::floating; }
+              else if (tok == "int") { st = scene::SocketType::integer; }
+              else if (tok == "bool") { st = scene::SocketType::boolean; }
+              else if (tok == "uint") { st = scene::SocketType::unsigned_integer; }
+              else if (tok == "float2") { st = scene::SocketType::float2; }
+              else if (tok == "float3") { st = scene::SocketType::float3; }
+              else if (tok == "color") { st = scene::SocketType::color; }
+              else if (tok == "spectrum") { st = scene::SocketType::spectrum; }
+              else if (tok == "vector") { st = scene::SocketType::vector; }
+              else if (tok == "point") { st = scene::SocketType::point; }
+              else if (tok == "normal") { st = scene::SocketType::normal; }
+              else if (tok == "transform") { st = scene::SocketType::transform; }
+              else if (tok == "string") { st = scene::SocketType::string; }
+              else if (tok == "closure") { st = scene::SocketType::closure; }
+              else if (tok == "volume_closure") { st = scene::SocketType::volume_closure; }
               if (st) {
                 out.emplace_back(std::string{sock_name}, *st);
               }
@@ -726,7 +726,7 @@ CyclesGraph CyclesGraph::project(
         };
 
     if (source.type == node_type::osl_script) {
-      std::vector<std::pair<std::string, contract::SocketType>> dyn_inputs;
+      std::vector<std::pair<std::string, scene::SocketType>> dyn_inputs;
       parse_type_spec(source, "InputTypes", dyn_inputs);
       inputs.reserve(dyn_inputs.size() + 2u);
       for (const auto &[sock_name, sock_type] : dyn_inputs) {
@@ -747,12 +747,12 @@ CyclesGraph CyclesGraph::project(
       bool has_closure_out = false;
       if (const auto it = source.properties.find("HasClosureOutput");
           it != source.properties.end() &&
-          it->second.type == contract::SocketType::boolean) {
+          it->second.type == scene::SocketType::boolean) {
         if (const auto *b = std::get_if<bool>(&it->second.value)) {
           has_closure_out = *b;
         }
       }
-      std::vector<std::pair<std::string, contract::SocketType>> dyn_outputs;
+      std::vector<std::pair<std::string, scene::SocketType>> dyn_outputs;
       parse_type_spec(source, "OutputTypes", dyn_outputs);
       outputs.reserve(dyn_outputs.size());
       for (const auto &[sock_name, sock_type] : dyn_outputs) {
@@ -773,18 +773,18 @@ CyclesGraph CyclesGraph::project(
         inputs.emplace_back(GraphInput{
             .name = "SurfaceMixWeight",
             .type = GraphSocketType::floating,
-            .value = contract::SocketValue::floating(0.0f),
+            .value = scene::SocketValue::floating(0.0f),
         });
         inputs.emplace_back(GraphInput{
             .name = "VolumeMixWeight",
             .type = GraphSocketType::floating,
-            .value = contract::SocketValue::floating(0.0f),
+            .value = scene::SocketValue::floating(0.0f),
         });
       }
     } else {
       inputs.reserve(schema->inputs.size() + 2u);
       for (const auto &socket : schema->inputs) {
-        if (map_range && (socket.type == contract::SocketType::vector) != vector_range) {
+        if (map_range && (socket.type == scene::SocketType::vector) != vector_range) {
           continue;
         }
         const auto type = graph_socket_type(socket.type);
@@ -809,19 +809,19 @@ CyclesGraph CyclesGraph::project(
         inputs.emplace_back(GraphInput{
             .name = "Value3",
             .type = GraphSocketType::floating,
-            .value = contract::SocketValue::floating(0.0f),
+            .value = scene::SocketValue::floating(0.0f),
         });
       }
       if (source.type == node_type::clamp_float) {
         inputs.emplace_back(GraphInput{
             .name = "Min",
             .type = GraphSocketType::floating,
-            .value = contract::SocketValue::floating(0.0f),
+            .value = scene::SocketValue::floating(0.0f),
         });
         inputs.emplace_back(GraphInput{
             .name = "Max",
             .type = GraphSocketType::floating,
-            .value = contract::SocketValue::floating(1.0f),
+            .value = scene::SocketValue::floating(1.0f),
         });
       }
       if (source.type == node_type::bump) {
@@ -847,7 +847,7 @@ CyclesGraph CyclesGraph::project(
           inputs.emplace_back(GraphInput{
               .name = name,
               .type = GraphSocketType::floating,
-              .value = contract::SocketValue::floating(0.0f),
+              .value = scene::SocketValue::floating(0.0f),
           });
         }
         if (!append_authored("Normal") || !append_authored("Strength") ||
@@ -861,7 +861,7 @@ CyclesGraph CyclesGraph::project(
         inputs.emplace_back(GraphInput{
             .name = "SurfaceMixWeight",
             .type = GraphSocketType::floating,
-            .value = contract::SocketValue::floating(0.0f),
+            .value = scene::SocketValue::floating(0.0f),
         });
       }
       if (is_volume_closure(target_type) || target_type == node_type::emission ||
@@ -869,7 +869,7 @@ CyclesGraph CyclesGraph::project(
         inputs.emplace_back(GraphInput{
             .name = "VolumeMixWeight",
             .type = GraphSocketType::floating,
-            .value = contract::SocketValue::floating(0.0f),
+            .value = scene::SocketValue::floating(0.0f),
         });
       }
       if (is_surface_closure(target_type) &&
@@ -881,7 +881,7 @@ CyclesGraph CyclesGraph::project(
 
       outputs.reserve(schema->outputs.size());
       for (const auto &socket : schema->outputs) {
-        if (map_range && (socket.type == contract::SocketType::vector) != vector_range) {
+        if (map_range && (socket.type == scene::SocketType::vector) != vector_range) {
           continue;
         }
         const auto type = graph_socket_type(socket.type);
@@ -902,20 +902,20 @@ CyclesGraph CyclesGraph::project(
     auto properties = source.properties;
     if (source.type == node_type::multiply_color) {
       properties = {
-          {"BlendMode", contract::SocketValue::string("MULTIPLY")},
-          {"ClampFactor", contract::SocketValue::boolean(true)},
-          {"ClampResult", contract::SocketValue::boolean(false)},
+          {"BlendMode", scene::SocketValue::string("MULTIPLY")},
+          {"ClampFactor", scene::SocketValue::boolean(true)},
+          {"ClampResult", scene::SocketValue::boolean(false)},
       };
     }
     if (const auto operation = projected_binary_math_operation(source.type);
         !operation.empty()) {
       properties = {
-          {"Operation", contract::SocketValue::string(std::string{operation})},
+          {"Operation", scene::SocketValue::string(std::string{operation})},
       };
     }
     if (source.type == node_type::clamp_float) {
       properties = {
-          {"Mode", contract::SocketValue::string("MINMAX")},
+          {"Mode", scene::SocketValue::string("MINMAX")},
       };
     }
     // NormalLinked belongs to the legacy surface-program representation.
@@ -930,7 +930,7 @@ CyclesGraph CyclesGraph::project(
                                 std::move(inputs), std::move(outputs),
                                 special_type(target_type),
                                 std::move(properties));
-    if (!set_blender_value_origin(*node, contract::blender_node_origin_of(source))) {
+    if (!set_blender_value_origin(*node, scene::blender_node_origin_of(source))) {
       graph.reject("Invalid Blender source value category: " + source.type);
       return graph;
     }
@@ -961,9 +961,9 @@ CyclesGraph CyclesGraph::project(
   }
 
   for (auto index = std::size_t{};
-       index < static_cast<std::size_t>(contract::ShaderDomain::count);
+       index < static_cast<std::size_t>(scene::ShaderDomain::count);
        ++index) {
-    const auto domain = static_cast<contract::ShaderDomain>(index);
+    const auto domain = static_cast<scene::ShaderDomain>(index);
     const auto &source_root = shader.graph().root(domain);
     if (!source_root) {
       continue;
@@ -978,7 +978,7 @@ CyclesGraph CyclesGraph::project(
       graph.reject("Cycles SVM root refers to an absent output socket");
       return graph;
     }
-    if (domain == contract::ShaderDomain::surface_normal) {
+    if (domain == scene::ShaderDomain::surface_normal) {
       // Cycles ShaderGraph::bump_from_displacement terminates its generated
       // bump graph with a real SetNormalNode. This stateful node is what
       // writes ShaderData::N before the BUMP stream falls through to SURFACE;
@@ -987,7 +987,7 @@ CyclesGraph CyclesGraph::project(
           cycles_synthetic_set_normal, "Set Normal",
           {{.name = "Direction",
             .type = GraphSocketType::vector,
-            .value = contract::SocketValue::vector({0.0f, 0.0f, 0.0f})}},
+            .value = scene::SocketValue::vector({0.0f, 0.0f, 0.0f})}},
           {{.name = "Normal",
             .type = GraphSocketType::normal,
             .links = {}}});
@@ -1001,9 +1001,9 @@ CyclesGraph CyclesGraph::project(
       continue;
     }
     const auto output_input_name =
-        domain == contract::ShaderDomain::surface        ? "Surface"
-        : domain == contract::ShaderDomain::volume       ? "Volume"
-        : domain == contract::ShaderDomain::displacement ? "Displacement"
+        domain == scene::ShaderDomain::surface        ? "Surface"
+        : domain == scene::ShaderDomain::volume       ? "Volume"
+        : domain == scene::ShaderDomain::displacement ? "Displacement"
                                                          : nullptr;
     if (output_input_name == nullptr ||
         !graph.connect(output, output_node->input(output_input_name))) {
@@ -1182,7 +1182,7 @@ void CyclesGraph::project_texture_mappings() {
     const auto marker_iter =
         mapping_node->properties.find("LegacyTextureMapping");
     if (marker_iter == mapping_node->properties.end() ||
-        marker_iter->second.type != contract::SocketType::boolean) {
+        marker_iter->second.type != scene::SocketType::boolean) {
       reject("Cycles Mapping legacy marker is absent or ill typed");
       return;
     }
@@ -1280,7 +1280,7 @@ void CyclesGraph::refine_bump_nodes() {
     if (dot != nullptr) {
       const auto operation = dot->properties.find("Operation");
       if (operation != dot->properties.end() &&
-          operation->second.type == contract::SocketType::string) {
+          operation->second.type == scene::SocketType::string) {
         operation_name =
             std::get_if<std::string>(&operation->second.value);
       }
@@ -1684,7 +1684,7 @@ void CyclesGraph::optimize_volume_output() {
     traverse_queue.pop();
     if (nonlinear && current->type == node_type::attribute) {
       current->properties["Stochastic"] =
-          contract::SocketValue::boolean(false);
+          scene::SocketValue::boolean(false);
     }
     nonlinear = nonlinear || !current->is_linear_operation();
     has_valid_volume = has_valid_volume || current->has_volume_support();
@@ -1803,7 +1803,7 @@ void CyclesGraph::transform_multi_closure(GraphNode *node,
       if (factor->link != nullptr) {
         static_cast<void>(connect(factor->link, mix->input("Fac")));
       } else if (const auto value = float_value(factor)) {
-        mix->input("Fac")->value = contract::SocketValue::floating(*value);
+        mix->input("Fac")->value = scene::SocketValue::floating(*value);
       } else {
         reject("Cycles mix-closure factor is not a float");
         return;
@@ -1840,19 +1840,19 @@ void CyclesGraph::transform_multi_closure(GraphNode *node,
     auto *add = add_node(
         cycles_synthetic_math, "Closure Weight Add", closure_weight_add_inputs(),
         closure_weight_add_outputs(), GraphNodeSpecialType::none,
-        {{"Operation", contract::SocketValue::string("ADD")}});
+        {{"Operation", scene::SocketValue::string("ADD")}});
     if (weight->link != nullptr) {
       static_cast<void>(connect(weight->link, add->input("Value1")));
       disconnect(weight);
     } else {
       add->input("Value1")->value =
-          contract::SocketValue::floating(*literal);
+          scene::SocketValue::floating(*literal);
     }
     if (weight_output != nullptr) {
       static_cast<void>(connect(weight_output, add->input("Value2")));
     } else {
       add->input("Value2")->value =
-          contract::SocketValue::floating(1.0f);
+          scene::SocketValue::floating(1.0f);
     }
     weight_output = add->output("Value");
   }
@@ -1860,7 +1860,7 @@ void CyclesGraph::transform_multi_closure(GraphNode *node,
   if (weight_output != nullptr) {
     static_cast<void>(connect(weight_output, weight));
   } else {
-    weight->value = contract::SocketValue::floating(*literal + 1.0f);
+    weight->value = scene::SocketValue::floating(*literal + 1.0f);
   }
 }
 

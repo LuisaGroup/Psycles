@@ -22,8 +22,8 @@ inline void require(bool value, const std::string &message) {
 
 // These are the same four source graphs created by the original Blender
 // probe, not replacement word streams or a reference shading evaluator.
-inline contract::ShaderGraph make_graph(unsigned index) {
-  using namespace contract;
+inline scene::ShaderGraph make_graph(unsigned index) {
+  using namespace scene;
   using namespace compiler;
   const bool volume = index >= 2u;
   const bool nested = (index & 1u) != 0u;

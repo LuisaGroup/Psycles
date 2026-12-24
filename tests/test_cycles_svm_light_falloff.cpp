@@ -16,7 +16,7 @@ namespace {
 
 using namespace psycles::compiler;
 using namespace psycles::compiler::cycles_svm;
-using namespace psycles::contract;
+using namespace psycles::scene;
 
 using Record = std::array<std::uint32_t, 5u>;
 

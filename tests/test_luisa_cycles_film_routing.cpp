@@ -26,8 +26,8 @@ struct Oracle {
 bool is_near(float a, float b) { return std::isfinite(a) && std::abs(a - b) <= 2e-6f; }
 
 bool check_pixel_pass_storage(Device &device, Stream &stream) {
-  using psycles::contract::PassKind;
-  using psycles::contract::PassRequest;
+  using psycles::scene::PassKind;
+  using psycles::scene::PassRequest;
   constexpr unsigned pixels = 3u;
   const std::array combined_pass{PassRequest{.kind = PassKind::combined}};
   if (d::normal_albedo_slots(pixels, true, combined_pass) != 1u ||

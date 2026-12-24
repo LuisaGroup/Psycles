@@ -59,7 +59,7 @@ protected:
                                    compiler.input_link("Color"),
                                ._pad = {0u, 0u, 0u}});
     } else {
-      const auto value = literal<Vec3f>(color, contract::SocketType::color);
+      const auto value = literal<Vec3f>(color, scene::SocketType::color);
       if (!value) {
         compiler.fail("Cycles BSDF Color input is ill typed");
         return;
@@ -123,7 +123,7 @@ public:
     auto usage = ClosureUsage::none();
     usage.svm_bsdf_node_mask = ClosureUsage::bit(CLOSURE_BSDF_DIFFUSE_ID);
     const auto roughness =
-        literal<float>(input("Roughness"), contract::SocketType::floating);
+        literal<float>(input("Roughness"), scene::SocketType::floating);
     if (roughness && std::isfinite(*roughness)) {
       if (*roughness < 1.0e-5f) {
         usage.diffuse_node_mask = ClosureUsage::diffuse_lambertian;
@@ -145,7 +145,7 @@ public:
   void compile(SVMCompiler &compiler) override {
     const bool frame = shading_frame();
     if (frame) {
-      const auto roughness = literal<float>(input("Roughness"), contract::SocketType::floating);
+      const auto roughness = literal<float>(input("Roughness"), scene::SocketType::floating);
       if (!roughness || !std::isfinite(*roughness) || *roughness != 0.0f) {
         compiler.fail("ShadingFrame requires a Lambertian diffuse BSDF");
         return;
@@ -626,7 +626,7 @@ class GlassBsdfNode final : public BsdfNode {
     if (socket == nullptr) {
       return false;
     }
-    const auto tint = literal<Vec3f>(socket, contract::SocketType::color);
+    const auto tint = literal<Vec3f>(socket, scene::SocketType::color);
     return !tint || *tint != Vec3f{1.0f, 1.0f, 1.0f};
   }
 
@@ -690,7 +690,7 @@ class GlossyBsdfNode final : public BsdfNode {
 private:
   [[nodiscard]] bool is_isotropic() const noexcept {
     const auto anisotropy =
-        literal<float>(input("Anisotropy"), contract::SocketType::floating);
+        literal<float>(input("Anisotropy"), scene::SocketType::floating);
     return anisotropy && std::abs(*anisotropy) <= 1.0e-4f;
   }
 
@@ -817,7 +817,7 @@ class MetallicBsdfNode final : public BsdfNode {
 private:
   [[nodiscard]] bool is_isotropic() const noexcept {
     const auto anisotropy =
-        literal<float>(input("Anisotropy"), contract::SocketType::floating);
+        literal<float>(input("Anisotropy"), scene::SocketType::floating);
     return anisotropy && std::abs(*anisotropy) <= 1.0e-4f;
   }
 
@@ -962,7 +962,7 @@ private:
     if (weight == nullptr || weight->link != nullptr) {
       return true;
     }
-    const auto value = literal<float>(weight, contract::SocketType::floating);
+    const auto value = literal<float>(weight, scene::SocketType::floating);
     return !value || *value >= CLOSURE_WEIGHT_CUTOFF;
   }
 
@@ -989,9 +989,9 @@ private:
     const auto *color = input("EmissionColor");
     const auto *strength = input("EmissionStrength");
     const auto color_value =
-        literal<Vec3f>(color, contract::SocketType::color);
+        literal<Vec3f>(color, scene::SocketType::color);
     const auto strength_value =
-        literal<float>(strength, contract::SocketType::floating);
+        literal<float>(strength, scene::SocketType::floating);
     const auto color_nonzero =
         color != nullptr &&
         (color->link != nullptr ||
@@ -1010,7 +1010,7 @@ private:
     }
     const auto *scale = input("SubsurfaceScale");
     const auto value =
-        literal<float>(scale, contract::SocketType::floating);
+        literal<float>(scale, scene::SocketType::floating);
     return scale == nullptr || scale->link != nullptr || !value || *value != 0.0f;
   }
 
@@ -1019,7 +1019,7 @@ private:
     if (weight == nullptr || weight->link != nullptr) {
       return true;
     }
-    const auto value = literal<float>(weight, contract::SocketType::floating);
+    const auto value = literal<float>(weight, scene::SocketType::floating);
     return !value || !std::isfinite(*value) || *value > CLOSURE_WEIGHT_CUTOFF;
   }
 
@@ -1029,7 +1029,7 @@ private:
     if (weight == nullptr || weight->link != nullptr) {
       return false;
     }
-    const auto value = literal<float>(weight, contract::SocketType::floating);
+    const auto value = literal<float>(weight, scene::SocketType::floating);
     return value && std::isfinite(*value) && *value >= 1.0f;
   }
 
@@ -1100,7 +1100,7 @@ private:
     if (alpha == nullptr || alpha->link != nullptr) {
       return true;
     }
-    const auto value = literal<float>(alpha, contract::SocketType::floating);
+    const auto value = literal<float>(alpha, scene::SocketType::floating);
     return !value || !std::isfinite(*value) || *value < 1.0f;
   }
 
@@ -1110,7 +1110,7 @@ private:
       return true;
     }
     const auto value =
-        literal<float>(thickness, contract::SocketType::floating);
+        literal<float>(thickness, scene::SocketType::floating);
     return !value || !std::isfinite(*value) ||
            *value > THINFILM_THICKNESS_CUTOFF;
   }
@@ -1121,7 +1121,7 @@ private:
       return true;
     }
     const auto value =
-        literal<float>(anisotropic, contract::SocketType::floating);
+        literal<float>(anisotropic, scene::SocketType::floating);
     return !value || !std::isfinite(*value) || *value > 0.0f;
   }
 
@@ -1131,7 +1131,7 @@ private:
       return true;
     }
     const auto value =
-        literal<float>(roughness, contract::SocketType::floating);
+        literal<float>(roughness, scene::SocketType::floating);
     return !value || !std::isfinite(*value) || *value >= 1.0e-5f;
   }
 
@@ -1139,9 +1139,9 @@ private:
     const auto *color = input("EmissionColor");
     const auto *strength = input("EmissionStrength");
     const auto color_value =
-        literal<Vec3f>(color, contract::SocketType::color);
+        literal<Vec3f>(color, scene::SocketType::color);
     const auto strength_value =
-        literal<float>(strength, contract::SocketType::floating);
+        literal<float>(strength, scene::SocketType::floating);
     const auto color_zero =
         color != nullptr && color->link == nullptr && color_value &&
         color_value->x == 0.0f && color_value->y == 0.0f &&
@@ -1157,7 +1157,7 @@ private:
     if (s == nullptr || s->link != nullptr) {
       return true;
     }
-    const auto v = literal<Vec3f>(s, contract::SocketType::color);
+    const auto v = literal<Vec3f>(s, scene::SocketType::color);
     return !v || !std::isfinite(v->x) || !std::isfinite(v->y) ||
            !std::isfinite(v->z) || v->x != 1.0f || v->y != 1.0f ||
            v->z != 1.0f;
@@ -1168,7 +1168,7 @@ private:
     if (s == nullptr || s->link != nullptr) {
       return true;
     }
-    const auto v = literal<float>(s, contract::SocketType::floating);
+    const auto v = literal<float>(s, scene::SocketType::floating);
     return !v || !std::isfinite(*v) || *v != 0.5f;
   }
 
@@ -1182,7 +1182,7 @@ private:
     if (ior == nullptr || ior->link != nullptr) {
       return true;
     }
-    const auto ior_val = literal<float>(ior, contract::SocketType::floating);
+    const auto ior_val = literal<float>(ior, scene::SocketType::floating);
     return !ior_val || !std::isfinite(*ior_val) || *ior_val <= 1.0f;
   }
 
@@ -1417,7 +1417,7 @@ public:
         if (!full_subsurface) {
           const auto *roughness = input("DiffuseRoughness");
           const auto roughness_val =
-              literal<float>(roughness, contract::SocketType::floating);
+              literal<float>(roughness, scene::SocketType::floating);
           if (!roughness_val || !std::isfinite(*roughness_val) ||
               *roughness_val < 1.0e-5f) {
             usage.surface_closure_mask |=
@@ -1456,7 +1456,7 @@ public:
   [[nodiscard]] bool has_surface_transparent() const noexcept override {
     const auto *alpha = input("Alpha");
     const auto alpha_value =
-        literal<float>(alpha, contract::SocketType::floating);
+        literal<float>(alpha, scene::SocketType::floating);
     if (!alpha_transmission() && alpha != nullptr &&
         (alpha->link != nullptr ||
          (alpha_value && *alpha_value < 1.0f - CLOSURE_WEIGHT_CUTOFF))) {
@@ -1476,8 +1476,8 @@ public:
       return true;
     }
     const auto roughness_value =
-        literal<float>(roughness, contract::SocketType::floating);
-    const auto ior_value = literal<float>(ior, contract::SocketType::floating);
+        literal<float>(roughness, scene::SocketType::floating);
+    const auto ior_value = literal<float>(ior, scene::SocketType::floating);
     if (!roughness_value || !ior_value) {
       return true;
     }
@@ -1695,9 +1695,9 @@ public:
     auto *color = input("Color");
     auto *strength = input("Strength");
     const auto color_value =
-        literal<Vec3f>(color, contract::SocketType::color);
+        literal<Vec3f>(color, scene::SocketType::color);
     const auto strength_value =
-        literal<float>(strength, contract::SocketType::floating);
+        literal<float>(strength, scene::SocketType::floating);
     if ((color_value && *color_value == Vec3f{}) ||
         (strength_value && *strength_value == 0.0f)) {
       folder.discard();
@@ -1718,9 +1718,9 @@ public:
                                 .strength =
                                     compiler.input_float("Strength")});
     } else {
-      const auto c = literal<Vec3f>(color, contract::SocketType::color);
+      const auto c = literal<Vec3f>(color, scene::SocketType::color);
       const auto s =
-          literal<float>(strength, contract::SocketType::floating);
+          literal<float>(strength, scene::SocketType::floating);
       if (!c || !s) {
         compiler.fail("Cycles Emission inputs are ill typed");
         return;
@@ -1752,9 +1752,9 @@ public:
     auto *color = input("Color");
     auto *strength = input("Strength");
     const auto color_value =
-        literal<Vec3f>(color, contract::SocketType::color);
+        literal<Vec3f>(color, scene::SocketType::color);
     const auto strength_value =
-        literal<float>(strength, contract::SocketType::floating);
+        literal<float>(strength, scene::SocketType::floating);
     if ((color_value && *color_value == Vec3f{}) ||
         (strength_value && *strength_value == 0.0f)) {
       folder.discard();
@@ -1775,9 +1775,9 @@ public:
                                 .strength =
                                     compiler.input_float("Strength")});
     } else {
-      const auto c = literal<Vec3f>(color, contract::SocketType::color);
+      const auto c = literal<Vec3f>(color, scene::SocketType::color);
       const auto s =
-          literal<float>(strength, contract::SocketType::floating);
+          literal<float>(strength, scene::SocketType::floating);
       if (!c || !s) {
         compiler.fail("Cycles Background inputs are ill typed");
         return;

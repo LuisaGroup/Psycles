@@ -7,7 +7,7 @@
 namespace {
 
 using namespace psycles;
-using namespace psycles::contract;
+using namespace psycles::scene;
 using namespace psycles::render::detail;
 
 [[nodiscard]] bool is_near(

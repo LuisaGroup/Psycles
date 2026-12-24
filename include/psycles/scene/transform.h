@@ -2,7 +2,7 @@
 
 #include <psycles/core/math.h>
 
-namespace psycles::contract {
+namespace psycles::scene {
 
 struct MotionTransformKey {
     float time{};
@@ -10,4 +10,4 @@ struct MotionTransformKey {
 };
 using MotionTransform = MotionTransformKey;
 
-} // namespace psycles::contract
+} // namespace psycles::scene

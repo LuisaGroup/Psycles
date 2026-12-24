@@ -148,11 +148,11 @@ LUISA_STRUCT(psycles::render::detail::VtPtexMipGpu,
 namespace psycles::render::detail {
 
 struct VtProbedSceneImage {
-  contract::ImageId id{};
+  scene::ImageId id{};
   std::string name;
   std::vector<std::uint8_t> encoded_data;
-  contract::ImageAlphaType alpha_type{contract::ImageAlphaType::straight};
-  contract::ImageColorSpace color_space{contract::ImageColorSpace::data};
+  scene::ImageAlphaType alpha_type{scene::ImageAlphaType::straight};
+  scene::ImageColorSpace color_space{scene::ImageColorSpace::data};
   bool load_failed{false};
   bool force_direct{false};
   std::uint32_t texture_limit{0u};
@@ -285,12 +285,12 @@ struct VirtualTextureCacheStats {
   double native_format_ms{}, native_encode_ms{}, native_lookup_ms{}, native_store_ms{};
 };
 
-[[nodiscard]] std::set<contract::ImageId> collect_shader_routine_image_ids(
+[[nodiscard]] std::set<scene::ImageId> collect_shader_routine_image_ids(
     const compiler::cycles_svm::CompiledShaderTable &compilation,
     std::span<const std::uint32_t> shader_indices,
     compiler::cycles_svm::ShaderType routine_type);
 
-[[nodiscard]] std::set<contract::ImageId> world_surface_image_ids(const LuisaSceneData &scene);
+[[nodiscard]] std::set<scene::ImageId> world_surface_image_ids(const LuisaSceneData &scene);
 
 // RAII guard for pre-render standalone passes (displacement bake and
 // background importance bake) that need direct access to a small subset of
@@ -308,7 +308,7 @@ public:
   TemporaryDirectTextureScope(
       std::shared_ptr<LuisaSceneData> scene,
       luisa::compute::Stream &stream,
-      const std::set<contract::ImageId> &image_ids);
+      const std::set<scene::ImageId> &image_ids);
   TemporaryDirectTextureScope(const TemporaryDirectTextureScope &) = delete;
   TemporaryDirectTextureScope &
   operator=(const TemporaryDirectTextureScope &) = delete;
@@ -634,7 +634,7 @@ public:
   void populate_temporary_direct_textures(
       LuisaSceneData &scene,
       luisa::compute::Stream &stream,
-      const std::set<contract::ImageId> &image_ids,
+      const std::set<scene::ImageId> &image_ids,
       std::vector<luisa::compute::Image<float>> &temp_images,
       std::vector<std::uint32_t> &rebound_slots);
 };

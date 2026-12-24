@@ -178,7 +178,7 @@ void conditional_swap(Value &left, Value &right, Bool predicate) noexcept {
 }
 
 // SPDX-License-Identifier: Apache-2.0
-namespace beam=contract::beam_diffusion;
+namespace beam=scene::beam_diffusion;
 
 struct BeamReader {
     using Float=luisa::compute::Float;

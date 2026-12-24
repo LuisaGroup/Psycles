@@ -18,6 +18,6 @@ struct RasterProjection {
 // viewplane/sensor fitting and Camera::update in Cycles 5.2.1. Raster rows use
 // Cycles' lower-left convention. All matrix inversions are host setup work.
 [[nodiscard]] RasterProjection make_projection(
-    const contract::CameraDesc &camera, unsigned width, unsigned height);
+    const scene::CameraDesc &camera, unsigned width, unsigned height);
 
 } // namespace psycles::sensors

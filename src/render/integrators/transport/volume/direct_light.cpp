@@ -400,22 +400,22 @@ class AnalyticVolumeLightProvider final
         const auto distant =
             light.type ==
             static_cast<std::uint32_t>(
-                contract::LightType::
+                scene::LightType::
                     distant);
         const auto point =
             light.type ==
             static_cast<std::uint32_t>(
-                contract::LightType::
+                scene::LightType::
                     point);
         const auto spot =
             light.type ==
             static_cast<std::uint32_t>(
-                contract::LightType::
+                scene::LightType::
                     spot);
         const auto area =
             light.type ==
             static_cast<std::uint32_t>(
-                contract::LightType::
+                scene::LightType::
                     area);
         $if(active & distant) {
             _sample_distant(
@@ -863,27 +863,27 @@ class PathVolumeDirectLightingComponent final
             const auto distant =
                 light.type ==
                 static_cast<std::uint32_t>(
-                    contract::LightType::
+                    scene::LightType::
                         distant);
             const auto point =
                 light.type ==
                 static_cast<std::uint32_t>(
-                    contract::LightType::
+                    scene::LightType::
                         point);
             const auto spot =
                 light.type ==
                 static_cast<std::uint32_t>(
-                    contract::LightType::
+                    scene::LightType::
                         spot);
             const auto area =
                 light.type ==
                 static_cast<std::uint32_t>(
-                    contract::LightType::
+                    scene::LightType::
                         area);
             const auto visible_to_volume =
                 (light.visibility_mask &
-                 contract::visibility_bit(
-                     contract::
+                 scene::visibility_bit(
+                     scene::
                          RayVisibility::
                              volume_scatter)) !=
                 0u;

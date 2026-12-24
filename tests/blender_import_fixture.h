@@ -21,10 +21,10 @@
 namespace blender_import_test {
 
 using psycles::adapter::blender::load_blender_scene_bundle;
-using psycles::contract::DirectLightSampling;
-using psycles::contract::EmissionSampling;
-using psycles::contract::PixelFilter;
-using psycles::contract::WorldSampling;
+using psycles::scene::DirectLightSampling;
+using psycles::scene::EmissionSampling;
+using psycles::scene::PixelFilter;
+using psycles::scene::WorldSampling;
 
 inline void expect(bool condition, const std::string &message) {
   if (!condition) {
@@ -44,7 +44,7 @@ inline void expect(bool condition, const std::string &message) {
 }
 
 inline void expect_texture_coordinate_import(
-    const psycles::contract::MaterialDesc &material) {
+    const psycles::scene::MaterialDesc &material) {
   bool has_raw_reflection_coordinates = false;
   bool has_raw_projector_coordinates = false;
   bool rewrote_reflection_coordinates = false;

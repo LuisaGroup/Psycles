@@ -6,7 +6,7 @@ namespace psycles::adapter::usd {
 
 using namespace stage_detail;
 
-auto UsdSceneSession::StageImport::PointExpansion::partition_template(contract::GeometryId gid, const Mat4f &xf_core,
+auto UsdSceneSession::StageImport::PointExpansion::partition_template(scene::GeometryId gid, const Mat4f &xf_core,
         std::uint32_t vis_mask, bool receiver,
         const Vec3f &local_bmin, const Vec3f &local_bmax) -> std::uint32_t {
     const PartTemplateKey key{gid.value, vis_mask, placement_group, receiver};
@@ -17,8 +17,8 @@ auto UsdSceneSession::StageImport::PointExpansion::partition_template(contract::
     } else {
         tpl_idx = static_cast<std::uint32_t>(part_set->templates.size());
         part_template_lookup.emplace(key, tpl_idx);
-        const contract::InstanceId tpl_iid{load.session._next_id++};
-        part_set->templates.push_back(contract::PartitionedInstanceTemplate{
+        const scene::InstanceId tpl_iid{load.session._next_id++};
+        part_set->templates.push_back(scene::PartitionedInstanceTemplate{
             .template_instance_id = tpl_iid,
             .geometry = gid,
             .ray_visibility = vis_mask});
@@ -38,7 +38,7 @@ auto UsdSceneSession::StageImport::PointExpansion::partition_template(contract::
     return tpl_idx;
 }
 
-auto UsdSceneSession::StageImport::PointExpansion::writable_chunk() -> std::vector<contract::PartitionedInstanceRecord> & {
+auto UsdSceneSession::StageImport::PointExpansion::writable_chunk() -> std::vector<scene::PartitionedInstanceRecord> & {
     if (part_chunks.empty() ||
         part_chunks.back().size() >= kPartChunkCapacity) {
         part_chunks.emplace_back();
@@ -53,9 +53,9 @@ auto UsdSceneSession::StageImport::PointExpansion::writable_chunk() -> std::vect
     return part_chunks.back();
 }
 
-auto UsdSceneSession::StageImport::PointExpansion::partition_record(const Mat4f &xf_core, std::uint32_t tpl_idx, std::uint64_t index) -> contract::PartitionedInstanceRecord {
+auto UsdSceneSession::StageImport::PointExpansion::partition_record(const Mat4f &xf_core, std::uint32_t tpl_idx, std::uint64_t index) -> scene::PartitionedInstanceRecord {
     const auto &e = xf_core.elements;
-    return contract::PartitionedInstanceRecord{
+    return scene::PartitionedInstanceRecord{
         .transform_3x4 = {
             e[0u], e[4u], e[8u],  e[12u],
             e[1u], e[5u], e[9u],  e[13u],
@@ -64,7 +64,7 @@ auto UsdSceneSession::StageImport::PointExpansion::partition_record(const Mat4f 
         .global_id = static_cast<std::uint32_t>(index)};
 }
 
-auto UsdSceneSession::StageImport::PointExpansion::stage_partitioned_instance(contract::GeometryId gid, const Mat4f &xf_core,
+auto UsdSceneSession::StageImport::PointExpansion::stage_partitioned_instance(scene::GeometryId gid, const Mat4f &xf_core,
         std::uint32_t vis_mask, bool receiver,
         const Vec3f &local_bmin, const Vec3f &local_bmax,
         std::uint64_t &local_emitted) -> void {
@@ -74,7 +74,7 @@ auto UsdSceneSession::StageImport::PointExpansion::stage_partitioned_instance(co
     ++local_emitted;
 }
 
-auto UsdSceneSession::StageImport::PointExpansion::stage_or_count_instance(contract::GeometryId gid,
+auto UsdSceneSession::StageImport::PointExpansion::stage_or_count_instance(scene::GeometryId gid,
         const Mat4f &xf_core,
         std::uint32_t vis_mask,
         bool caster,
@@ -107,9 +107,9 @@ auto UsdSceneSession::StageImport::PointExpansion::max_core_axis_scale(const Mat
     return std::max({sx, sy, sz});
 }
 
-auto UsdSceneSession::StageImport::PointExpansion::publish_prototype(const contract::TriangleMeshDesc &mesh,
-        bool can_share) -> contract::GeometryId {
-    const contract::GeometryId gid{load.session._next_id++};
+auto UsdSceneSession::StageImport::PointExpansion::publish_prototype(const scene::TriangleMeshDesc &mesh,
+        bool can_share) -> scene::GeometryId {
+    const scene::GeometryId gid{load.session._next_id++};
     // Partition templates are keyed by (geometry, visibility).
     // Retain that identity even when two payloads compare equal.
     if (can_share && load.options.share_identical_meshes) {
@@ -119,18 +119,18 @@ auto UsdSceneSession::StageImport::PointExpansion::publish_prototype(const contr
         }
     }
     load.out.stats.emitted_triangles += mesh.triangles.size();
-    load.delta.emplace<contract::UpsertGeometry>(gid, mesh);
+    load.delta.emplace<scene::UpsertGeometry>(gid, mesh);
     load.session._geometry_ids.try_emplace(mesh.name, gid);
     ++load.out.stats.emitted_geometries;
     return gid;
 }
 
-auto UsdSceneSession::StageImport::PointExpansion::ensure_proto_mesh_gid(PreparedProto &pp) -> contract::GeometryId {
+auto UsdSceneSession::StageImport::PointExpansion::ensure_proto_mesh_gid(PreparedProto &pp) -> scene::GeometryId {
     if (pp.mesh_gid.has_value()) {
         return *pp.mesh_gid;
     }
     if (!pp.merged_mesh.has_value() || pp.merged_mesh->triangles.empty()) {
-        return contract::GeometryId{};
+        return scene::GeometryId{};
     }
     pp.mesh_gid = publish_prototype(
         *pp.merged_mesh,
@@ -138,12 +138,12 @@ auto UsdSceneSession::StageImport::PointExpansion::ensure_proto_mesh_gid(Prepare
     return *pp.mesh_gid;
 }
 
-auto UsdSceneSession::StageImport::PointExpansion::ensure_extra_mesh_gid(ProtoExtraMesh &em) -> contract::GeometryId {
+auto UsdSceneSession::StageImport::PointExpansion::ensure_extra_mesh_gid(ProtoExtraMesh &em) -> scene::GeometryId {
     if (em.gid.has_value()) {
         return *em.gid;
     }
     if (em.mesh.triangles.empty()) {
-        return contract::GeometryId{};
+        return scene::GeometryId{};
     }
     em.gid = publish_prototype(em.mesh, true);
     return *em.gid;
@@ -529,7 +529,7 @@ auto UsdSceneSession::StageImport::PointExpansion::expand_pi(const pxr::UsdPrim 
         int pidx{0};
         pxr::GfMatrix4d inst_world_gf{};
         Mat4f inst_core{};
-        std::uint32_t vis_mask{contract::all_ray_visibility};
+        std::uint32_t vis_mask{scene::all_ray_visibility};
         bool caster{false};
         bool receiver{false};
         Vec3f pos_core{};
@@ -902,10 +902,10 @@ auto UsdSceneSession::StageImport::PointExpansion::expand_pi(const pxr::UsdPrim 
                     if (pitems.empty()) {
                         continue;
                     }
-                    contract::TriangleMeshDesc patch_mesh;
+                    scene::TriangleMeshDesc patch_mesh;
                     patch_mesh.name =
                         pi_path + "#patch_" + std::to_string(patch_counter++);
-                    std::map<contract::MaterialId, std::uint32_t> patch_slots;
+                    std::map<scene::MaterialId, std::uint32_t> patch_slots;
                     for (const std::size_t ci : pitems) {
                         const auto &bc = batch_candidates[ci];
                         append_transformed_mesh(
@@ -926,9 +926,9 @@ auto UsdSceneSession::StageImport::PointExpansion::expand_pi(const pxr::UsdPrim 
                     load.out.stats.emitted_triangles += ptris;
                     batched_tris_cnt += ptris;
                     batched_orig_cnt += pitems.size();
-                    const contract::GeometryId gid{load.session._next_id++};
+                    const scene::GeometryId gid{load.session._next_id++};
                     const std::string gkey = patch_mesh.name;
-                    load.delta.emplace<contract::UpsertGeometry>(
+                    load.delta.emplace<scene::UpsertGeometry>(
                         gid, std::move(patch_mesh));
                     load.session._geometry_ids.try_emplace(gkey, gid);
                     ++load.out.stats.emitted_geometries;

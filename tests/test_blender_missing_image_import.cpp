@@ -8,7 +8,7 @@
 #include <stdexcept>
 
 namespace {
-using namespace psycles::contract;
+using namespace psycles::scene;
 
 void require(bool condition, const char *message) {
   if (!condition) {

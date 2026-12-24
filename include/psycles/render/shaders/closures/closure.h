@@ -225,25 +225,25 @@ label_from_events(luisa::compute::UInt events) noexcept {
   UInt label = label_none;
   label |= select(0u, label_transmit,
                   (events & static_cast<std::uint32_t>(
-                                contract::event_transmission)) != 0u);
+                                scene::event_transmission)) != 0u);
   label |= select(
       0u, label_reflect,
-      (events & static_cast<std::uint32_t>(contract::event_reflection)) != 0u);
+      (events & static_cast<std::uint32_t>(scene::event_reflection)) != 0u);
   label |= select(
       0u, label_diffuse,
-      (events & static_cast<std::uint32_t>(contract::event_diffuse)) != 0u);
+      (events & static_cast<std::uint32_t>(scene::event_diffuse)) != 0u);
   label |= select(
       0u, label_glossy,
-      (events & static_cast<std::uint32_t>(contract::event_glossy)) != 0u);
+      (events & static_cast<std::uint32_t>(scene::event_glossy)) != 0u);
   label |= select(
       0u, label_singular,
-      (events & static_cast<std::uint32_t>(contract::event_singular)) != 0u);
+      (events & static_cast<std::uint32_t>(scene::event_singular)) != 0u);
   label |= select(
       0u, label_transparent,
-      (events & static_cast<std::uint32_t>(contract::event_transparent)) != 0u);
+      (events & static_cast<std::uint32_t>(scene::event_transparent)) != 0u);
   label |= select(
       0u, label_subsurface_scatter,
-      (events & static_cast<std::uint32_t>(contract::event_subsurface)) != 0u);
+      (events & static_cast<std::uint32_t>(scene::event_subsurface)) != 0u);
   return label;
 }
 

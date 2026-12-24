@@ -73,7 +73,7 @@ class CausticPhotonMap final : public SppmPass {
                                 Buffer<luisa::uint>, Buffer<luisa::uint>, luisa::uint,
                                 luisa::uint, luisa::uint, luisa::uint>;
     std::shared_ptr<LuisaSceneData> _scene;
-    contract::SppmConfig _settings;
+    scene::SppmConfig _settings;
     std::uint32_t _photons;
     std::uint32_t _hash_mask;
     std::uint32_t _scan_block_count;

@@ -19,7 +19,7 @@ namespace {
 
 using namespace psycles::compiler;
 using namespace psycles::compiler::cycles_svm;
-using namespace psycles::contract;
+using namespace psycles::scene;
 
 constexpr std::string_view type_c = R"IES(IESNA:LM-63-2002
 [TEST] PSYCLES TYPE C

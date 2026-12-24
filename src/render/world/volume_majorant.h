@@ -21,7 +21,7 @@ struct VolumeMajorantSceneMaterial {
 };
 
 struct VolumeMajorantSceneRoot {
-    contract::MaterialId material;
+    scene::MaterialId material;
     std::uint32_t range_index{};
     std::uint32_t object{};
     std::uint32_t shader{};
@@ -82,7 +82,7 @@ class VolumeMajorantSceneComponent {
     [[nodiscard]] VolumeMajorantScenePlan plan(
         const SceneSnapshot &snapshot,
         const std::map<
-            contract::MaterialId,
+            scene::MaterialId,
             VolumeMajorantSceneMaterial>
             &materials) const;
 

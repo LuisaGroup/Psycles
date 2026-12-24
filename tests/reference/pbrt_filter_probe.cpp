@@ -39,7 +39,7 @@ struct Statistics {
 
 int main() {
     constexpr unsigned n=1u<<20;
-    using psycles::contract::PixelFilter;
+    using psycles::scene::PixelFilter;
     using psycles::sensors::make_pixel_filter_table;
     const auto previous=make_pixel_filter_table(PixelFilter::truncated_gaussian,1.5f);
     const auto candidate=make_pixel_filter_table(PixelFilter::edge_subtracted_gaussian,1.5f,.5f);

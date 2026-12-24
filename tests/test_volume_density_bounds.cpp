@@ -6,7 +6,7 @@
 
 namespace {
 using namespace psycles;
-using namespace psycles::contract;
+using namespace psycles::scene;
 namespace db = psycles::render::detail::density_bounds;
 namespace nt = psycles::compiler::node_type;
 

@@ -195,14 +195,14 @@ int main(int argc, char **argv) {
                             .transparent_bounce)));
 
             constexpr auto input_visibility =
-                psycles::contract::visibility_bit(
-                    psycles::contract::RayVisibility::camera) |
-                psycles::contract::visibility_bit(
-                    psycles::contract::
+                psycles::scene::visibility_bit(
+                    psycles::scene::RayVisibility::camera) |
+                psycles::scene::visibility_bit(
+                    psycles::scene::
                         RayVisibility::transmission);
             constexpr auto input_events =
-                psycles::contract::event_singular |
-                psycles::contract::event_reflection;
+                psycles::scene::event_singular |
+                psycles::scene::event_reflection;
             const auto surface_shader_state =
                 cycles_path_state::surface_shader_state(
                     input_visibility,
@@ -506,32 +506,32 @@ int main(int argc, char **argv) {
                         cycles_path_state::flag_terminate_on_next_surface,
                         false))));
             const auto from_contract =
-                [](psycles::contract::RayVisibility visibility) noexcept {
+                [](psycles::scene::RayVisibility visibility) noexcept {
                     return cycles_path_state::
                         from_contract_shader_visibility(
-                            psycles::contract::visibility_bit(visibility));
+                            psycles::scene::visibility_bit(visibility));
                 };
             output.write(
                 39u,
                 make_float4(
                     cast<float>(from_contract(
-                        psycles::contract::RayVisibility::camera)),
+                        psycles::scene::RayVisibility::camera)),
                     cast<float>(from_contract(
-                        psycles::contract::RayVisibility::transmission)),
+                        psycles::scene::RayVisibility::transmission)),
                     cast<float>(from_contract(
-                        psycles::contract::RayVisibility::diffuse)),
+                        psycles::scene::RayVisibility::diffuse)),
                     cast<float>(from_contract(
-                        psycles::contract::RayVisibility::glossy))));
+                        psycles::scene::RayVisibility::glossy))));
             const auto all_contract_visibility =
                 static_cast<std::uint32_t>(
-                    psycles::contract::all_ray_visibility);
+                    psycles::scene::all_ray_visibility);
             output.write(
                 40u,
                 make_float4(
                     cast<float>(from_contract(
-                        psycles::contract::RayVisibility::volume_scatter)),
+                        psycles::scene::RayVisibility::volume_scatter)),
                     cast<float>(from_contract(
-                        psycles::contract::RayVisibility::shadow)),
+                        psycles::scene::RayVisibility::shadow)),
                     cast<float>(cycles_path_state::
                         from_contract_shader_visibility(
                             all_contract_visibility)),

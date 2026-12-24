@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string>
 
-namespace psycles::contract {
+namespace psycles::scene {
 
 // A stable host plugin ID, resolved before JIT recording. Custom estimators
 // follow exactly the same lookup path as the builtins.
@@ -64,4 +64,4 @@ struct IntegratorConfig {
     [[nodiscard]] bool operator==(const IntegratorConfig &) const noexcept = default;
 };
 
-} // namespace psycles::contract
+} // namespace psycles::scene

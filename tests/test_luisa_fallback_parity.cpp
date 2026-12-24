@@ -693,9 +693,9 @@ constexpr std::uint32_t kBackgroundImportanceMapHeight = 2u;
 // negated equirectangular background ray direction produced by
 // `background_sampling::equirectangular_to_direction`, which itself goes
 // through `psycles::platform::fast_math::sine_cosine_turns(u)`.
-[[nodiscard]] psycles::contract::ShaderGraph
+[[nodiscard]] psycles::scene::ShaderGraph
 make_background_importance_probe_shader() {
-  using namespace psycles::contract;
+  using namespace psycles::scene;
   using namespace psycles::compiler;
   ShaderGraph graph;
   const auto geometry =
@@ -752,9 +752,9 @@ make_background_importance_probe_shader() {
   return graph;
 }
 
-[[nodiscard]] psycles::contract::SceneSnapshot
+[[nodiscard]] psycles::scene::SceneSnapshot
 make_background_importance_scene() {
-  using namespace psycles::contract;
+  using namespace psycles::scene;
   using namespace psycles::compiler;
   constexpr MaterialId material_id{1u};
   constexpr CameraId camera_id{2u};
@@ -788,7 +788,7 @@ make_background_importance_scene() {
 
 [[nodiscard]] std::shared_ptr<psycles::render::detail::LuisaSceneData>
 compile_background_importance_scene(
-    Device &device, const psycles::contract::SceneSnapshot &snapshot,
+    Device &device, const psycles::scene::SceneSnapshot &snapshot,
     psycles::platform::FeatureToggle sin_2pi_toggle, std::string_view label) {
   LuisaPathTracerOptions options{};
   options.tuning.device_features.shader_sin_2pi = sin_2pi_toggle;

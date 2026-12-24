@@ -16,7 +16,7 @@
 #include <psycles/core/id.h>
 #include <psycles/core/math.h>
 
-namespace psycles::contract {
+namespace psycles::scene {
 
 [[nodiscard]] constexpr std::uint64_t attribute_id(
     std::string_view name) noexcept {
@@ -1130,4 +1130,4 @@ public:
     [[nodiscard]] SceneApplyResult apply(const SceneDelta &delta);
 };
 
-}// namespace psycles::contract
+}// namespace psycles::scene

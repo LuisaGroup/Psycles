@@ -113,15 +113,15 @@ void grow(ObjectBounds &bounds, Vec3f value) noexcept {
 }
 
 [[nodiscard]] ObjectBounds
-curve_bounds(const contract::CurveGeometryDesc &geometry) noexcept {
+curve_bounds(const scene::CurveGeometryDesc &geometry) noexcept {
   const auto geometry_bounds = build_curve_geometry_bounds(geometry);
   return {.valid = geometry_bounds.valid,
           .minimum = geometry_bounds.minimum,
           .maximum = geometry_bounds.maximum};
 }
 
-[[nodiscard]] bool material_has_volume(const contract::SceneSnapshot &snapshot,
-                                       contract::MaterialId material,
+[[nodiscard]] bool material_has_volume(const scene::SceneSnapshot &snapshot,
+                                       scene::MaterialId material,
                                        bool &has_volume,
                                        std::string &diagnostic) {
   const auto iter = snapshot.materials.find(material);
@@ -132,15 +132,15 @@ curve_bounds(const contract::CurveGeometryDesc &geometry) noexcept {
     return false;
   }
   has_volume |=
-      iter->second.shader.root(contract::ShaderDomain::volume).has_value();
+      iter->second.shader.root(scene::ShaderDomain::volume).has_value();
   return true;
 }
 
 template <typename Geometry>
 [[nodiscard]] bool
-geometry_has_volume(const contract::SceneSnapshot &snapshot,
+geometry_has_volume(const scene::SceneSnapshot &snapshot,
                     const Geometry &geometry,
-                    std::span<const contract::MaterialId> override_materials,
+                    std::span<const scene::MaterialId> override_materials,
                     bool &has_volume, std::string &diagnostic) {
   has_volume = false;
   for (const auto material : geometry.material_slots) {
@@ -162,25 +162,25 @@ geometry_has_volume(const contract::SceneSnapshot &snapshot,
 [[nodiscard]] std::optional<std::uint32_t>
 cycles_visibility(std::uint32_t visibility) noexcept {
   if (visibility == std::numeric_limits<std::uint32_t>::max()) {
-    visibility = contract::all_ray_visibility;
+    visibility = scene::all_ray_visibility;
   }
-  if ((visibility & ~contract::all_ray_visibility) != 0u) {
+  if ((visibility & ~scene::all_ray_visibility) != 0u) {
     return std::nullopt;
   }
   auto result = std::uint32_t{};
-  const auto include = [&](contract::RayVisibility source,
+  const auto include = [&](scene::RayVisibility source,
                            std::uint32_t destination) {
-    if ((visibility & contract::visibility_bit(source)) != 0u) {
+    if ((visibility & scene::visibility_bit(source)) != 0u) {
       result |= destination;
     }
   };
-  include(contract::RayVisibility::camera, PATH_RAY_VISIBILITY_CAMERA);
-  include(contract::RayVisibility::transmission, PATH_RAY_VISIBILITY_TRANSMIT);
-  include(contract::RayVisibility::diffuse, PATH_RAY_VISIBILITY_DIFFUSE);
-  include(contract::RayVisibility::glossy, PATH_RAY_VISIBILITY_GLOSSY);
-  include(contract::RayVisibility::volume_scatter,
+  include(scene::RayVisibility::camera, PATH_RAY_VISIBILITY_CAMERA);
+  include(scene::RayVisibility::transmission, PATH_RAY_VISIBILITY_TRANSMIT);
+  include(scene::RayVisibility::diffuse, PATH_RAY_VISIBILITY_DIFFUSE);
+  include(scene::RayVisibility::glossy, PATH_RAY_VISIBILITY_GLOSSY);
+  include(scene::RayVisibility::volume_scatter,
           PATH_RAY_VISIBILITY_VOLUME_SCATTER);
-  include(contract::RayVisibility::shadow, PATH_RAY_VISIBILITY_SHADOW);
+  include(scene::RayVisibility::shadow, PATH_RAY_VISIBILITY_SHADOW);
   return result;
 }
 
@@ -190,9 +190,9 @@ cycles_visibility(std::uint32_t visibility) noexcept {
 }
 
 [[nodiscard]] std::string
-source_asset_name(const contract::SceneSnapshot &snapshot,
+source_asset_name(const scene::SceneSnapshot &snapshot,
                   std::string_view name, std::string_view asset_name) {
-  if (!asset_name.empty() || contract::cycles_object_count_of(snapshot)) {
+  if (!asset_name.empty() || scene::cycles_object_count_of(snapshot)) {
     return std::string{asset_name};
   }
   return std::string{name};
@@ -241,17 +241,17 @@ particle_index(const ParticleTableImage &particles,
 }
 
 [[nodiscard]] KernelObjectSource
-instance_source(const contract::SceneSnapshot &snapshot,
-                const contract::InstanceDesc &instance, std::uint32_t particle,
+instance_source(const scene::SceneSnapshot &snapshot,
+                const scene::InstanceDesc &instance, std::uint32_t particle,
                 std::uint32_t visibility) {
   return {.transform = instance.transform,
           .name = instance.name,
           .asset_name = source_asset_name(snapshot, instance.name,
-                                          contract::cycles_asset_name_of(instance)),
+                                          scene::cycles_asset_name_of(instance)),
           .color = instance.object_color,
           .alpha = instance.object_alpha,
           .pass_id = instance.object_pass_id,
-          .random_id = contract::cycles_random_id_of(instance).value_or(
+          .random_id = scene::cycles_random_id_of(instance).value_or(
               quantize_legacy_random(instance.random)),
           .particle_index = particle,
           .dupli_generated = instance.dupli_generated,
@@ -264,7 +264,7 @@ instance_source(const contract::SceneSnapshot &snapshot,
           .shadow_terminator_geometry_offset =
               instance.shadow_terminator_geometry_offset,
           .ao_distance = instance.ambient_occlusion_distance,
-          .lightgroup = contract::cycles_light_group_of(instance),
+          .lightgroup = scene::cycles_light_group_of(instance),
           .visibility = visibility,
           .use_holdout = instance.use_holdout,
           .is_shadow_catcher = instance.is_shadow_catcher,
@@ -273,17 +273,17 @@ instance_source(const contract::SceneSnapshot &snapshot,
 }
 
 [[nodiscard]] KernelObjectSource
-light_source(const contract::SceneSnapshot &snapshot,
-             const contract::LightDesc &light, std::uint32_t particle,
+light_source(const scene::SceneSnapshot &snapshot,
+             const scene::LightDesc &light, std::uint32_t particle,
              std::uint32_t visibility) {
   return {.transform = light.transform,
           .name = light.name,
           .asset_name = source_asset_name(
-              snapshot, light.name, contract::cycles_asset_name_of(light)),
+              snapshot, light.name, scene::cycles_asset_name_of(light)),
           .color = light.object_color,
           .alpha = light.object_alpha,
           .pass_id = light.object_pass_id,
-          .random_id = contract::cycles_random_id_of(light).value_or(
+          .random_id = scene::cycles_random_id_of(light).value_or(
               quantize_legacy_random(light.object_random)),
           .particle_index = particle,
           .dupli_generated = light.dupli_generated,
@@ -296,7 +296,7 @@ light_source(const contract::SceneSnapshot &snapshot,
           .shadow_terminator_geometry_offset =
               light.shadow_terminator_geometry_offset,
           .ao_distance = 0.0f,
-          .lightgroup = contract::cycles_light_group_of(light),
+          .lightgroup = scene::cycles_light_group_of(light),
           .visibility = visibility,
           .use_holdout = light.use_holdout,
           .is_shadow_catcher = light.is_shadow_catcher,
@@ -305,11 +305,11 @@ light_source(const contract::SceneSnapshot &snapshot,
 }
 
 [[nodiscard]] KernelObjectSource
-background_source(const contract::SceneSnapshot &snapshot) {
+background_source(const scene::SceneSnapshot &snapshot) {
   KernelObjectSource source;
-  source.asset_name = std::string{contract::cycles_background_asset_name_of(snapshot)};
+  source.asset_name = std::string{scene::cycles_background_asset_name_of(snapshot)};
   source.shadow_terminator_geometry_offset = 0.1f;
-  source.lightgroup = contract::cycles_background_light_group_of(snapshot);
+  source.lightgroup = scene::cycles_background_light_group_of(snapshot);
   source.visibility = PATH_RAY_VISIBILITY_ALL;
   source.is_shadow_catcher = true;
   return source;
@@ -331,13 +331,13 @@ bool CyclesSvmObjectSceneImage::has_shadow_terminator_shading_offset() const noe
 }
 
 CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
-    const contract::SceneSnapshot &snapshot,
+    const scene::SceneSnapshot &snapshot,
     const ObjectIdentityPlan &object_identities,
     const ParticleTableImage &particles,
     const CyclesSvmGeometrySceneImage &geometry_image,
     std::span<const CyclesInstanceIntersectionPlan> intersection_plans,
     std::span<const GeometryUpload> mesh_uploads,
-    const std::map<contract::GeometryId, std::uint32_t>
+    const std::map<scene::GeometryId, std::uint32_t>
         &resource_geometry_indices) {
   const auto start = std::chrono::steady_clock::now();
   const auto *fast = std::getenv("PSYCLES_FAST_SVM_GEOMETRY");
@@ -354,7 +354,7 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
   if (!geometry_image.valid || !geometry_image.attributes.valid) {
     return reject("Cycles object image received an invalid geometry image");
   }
-  if (contract::cycles_uses_light_linking_of(snapshot)) {
+  if (scene::cycles_uses_light_linking_of(snapshot)) {
     return reject("Cycles light/shadow linking is enabled, but the scene "
                   "contract does not preserve native object link sets");
   }
@@ -372,7 +372,7 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
     bool used{};
   };
   std::unordered_map<std::uint64_t, CachedBounds> local_bounds;
-  std::unordered_map<std::uint64_t, std::vector<contract::MaterialId>>
+  std::unordered_map<std::uint64_t, std::vector<scene::MaterialId>>
       override_materials_by_geometry;
   std::size_t plan_cursor = 0;
   for (const auto &[instance_id, instance] : snapshot.instances) {
@@ -388,8 +388,8 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
                  instance.material_overrides.end());
     }
   }
-  const auto lookup_override_materials = [&](contract::GeometryId id)
-      -> std::span<const contract::MaterialId> {
+  const auto lookup_override_materials = [&](scene::GeometryId id)
+      -> std::span<const scene::MaterialId> {
     if (const auto iter = override_materials_by_geometry.find(id.value);
         iter != override_materials_by_geometry.end()) {
       return iter->second;
@@ -397,7 +397,7 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
     return {};
   };
 
-  std::map<contract::GeometryId, bool> geometry_volumes;
+  std::map<scene::GeometryId, bool> geometry_volumes;
   std::string diagnostic;
   for (const auto &[id, geometry] : snapshot.geometries) {
     bool has_volume = false;
@@ -433,7 +433,7 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
       }
       psycles::parallel_for(jobs.size(), [&](std::size_t i) {
         auto &[key, entry] = *jobs[i];
-        const contract::GeometryId id{key};
+        const scene::GeometryId id{key};
         if (snapshot.geometries.contains(id)) {
           const auto resource = resource_geometry_indices.find(id);
           if (resource != resource_geometry_indices.end() &&
@@ -475,7 +475,7 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
   // Only local bounds are shared. Every instance still transforms all eight
   // corners, and statically baked world-space mesh positions bypass the cache.
   std::uint64_t saved_scans = 0, saved_elements = 0;
-  const auto instance_bounds = [&](const contract::InstanceDesc &instance,
+  const auto instance_bounds = [&](const scene::InstanceDesc &instance,
                                    std::size_t elements, auto compute_local) {
     if (!cache_bounds) return transform_bounds(compute_local(), instance.transform);
     auto [it, inserted] = local_bounds.try_emplace(instance.geometry.value);
@@ -508,7 +508,7 @@ CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
     if (!resolved_particle) {
       return reject("Cycles particle table omits an instance object");
     }
-    const auto visibility = cycles_visibility(contract::instance_ray_visibility(instance.visibility_mask));
+    const auto visibility = cycles_visibility(scene::instance_ray_visibility(instance.visibility_mask));
     if (!visibility) {
       return reject("Cycles instance visibility leaves the contract domain");
     }

@@ -33,14 +33,14 @@ template<typename Mapping>
 }// namespace
 
 void CyclesNormalizedShaderGraph::set_root(
-    contract::ShaderDomain domain,
+    scene::ShaderDomain domain,
     std::optional<CyclesOutputRef> root_value) {
     roots[static_cast<std::size_t>(domain)] = std::move(root_value);
 }
 
 const std::optional<CyclesOutputRef> &
 CyclesNormalizedShaderGraph::root(
-    contract::ShaderDomain domain) const noexcept {
+    scene::ShaderDomain domain) const noexcept {
     return roots[static_cast<std::size_t>(domain)];
 }
 
@@ -376,7 +376,7 @@ CyclesShaderGraphAdaptation adapt_cycles_shader_graph(
         return result;
     }
 
-    contract::ShaderGraph graph;
+    scene::ShaderGraph graph;
     std::map<CyclesNodeId, const CyclesNode *> source_nodes;
     std::map<CyclesNodeId, const CyclesNodeMapping *> node_mappings;
 
@@ -522,9 +522,9 @@ CyclesShaderGraphAdaptation adapt_cycles_shader_graph(
     }
 
     for (std::size_t i = 0u;
-         i < static_cast<std::size_t>(contract::ShaderDomain::count);
+         i < static_cast<std::size_t>(scene::ShaderDomain::count);
          ++i) {
-        const auto domain = static_cast<contract::ShaderDomain>(i);
+        const auto domain = static_cast<scene::ShaderDomain>(i);
         const auto &root = source.root(domain);
         if (!root) {
             continue;
@@ -553,7 +553,7 @@ CyclesShaderGraphAdaptation adapt_cycles_shader_graph(
         }
         graph.set_root(
             domain,
-            contract::OutputRef{
+            scene::OutputRef{
                 .node = node_iter->second,
                 .socket = *socket});
     }

@@ -7,10 +7,10 @@
 
 namespace psycles::render::detail {
 
-using contract::PassKind;
-using contract::PassRequest;
-using contract::PixelWindow;
-using contract::RenderSettings;
+using scene::PassKind;
+using scene::PassRequest;
+using scene::PixelWindow;
+using scene::RenderSettings;
 
 [[nodiscard]] PixelWindow effective_window(
     const RenderSettings &settings) noexcept;

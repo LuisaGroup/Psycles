@@ -20,7 +20,7 @@ namespace {
 using psycles::adapter::blender::load_blender_scene_bundle;
 using namespace psycles::compiler;
 using namespace psycles::compiler::cycles_svm;
-using namespace psycles::contract;
+using namespace psycles::scene;
 
 constexpr std::string_view ies_content = R"IES(IESNA:LM-63-2002
 [TEST] PSYCLES TYPE C

@@ -15,7 +15,7 @@ namespace {
 
 using namespace psycles::compiler;
 using namespace psycles::compiler::cycles_svm;
-using namespace psycles::contract;
+using namespace psycles::scene;
 using psycles::Mat4f;
 
 void require(bool condition, const char *message) {

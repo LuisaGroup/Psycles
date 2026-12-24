@@ -65,7 +65,7 @@ public:
     UInt surface_tag = 0u;
     UInt parameter_block = 0u;
     UInt triangle_emission_sampling =
-        static_cast<std::uint32_t>(contract::EmissionSampling::none);
+        static_cast<std::uint32_t>(scene::EmissionSampling::none);
     UInt volume_sampling = 0u;
     Bool has_volume = false;
     {
@@ -77,20 +77,20 @@ public:
           (sd.flag & static_cast<unsigned>(abi::SD_MIS_BACK)) != 0u;
       const UInt emission_sampling = select(
           select(UInt{static_cast<std::uint32_t>(
-                     contract::EmissionSampling::none)},
+                     scene::EmissionSampling::none)},
                  UInt{static_cast<std::uint32_t>(
-                     contract::EmissionSampling::back)},
+                     scene::EmissionSampling::back)},
                  back),
           select(UInt{static_cast<std::uint32_t>(
-                     contract::EmissionSampling::front)},
+                     scene::EmissionSampling::front)},
                  UInt{static_cast<std::uint32_t>(
-                     contract::EmissionSampling::front_back)},
+                     scene::EmissionSampling::front_back)},
                  back),
           front);
       const Bool light_visible =
           (instance.visibility_mask & mesh_light_sampling_visibility) != 0u;
       triangle_emission_sampling = select(
-          UInt{static_cast<std::uint32_t>(contract::EmissionSampling::none)},
+          UInt{static_cast<std::uint32_t>(scene::EmissionSampling::none)},
           emission_sampling,
           may_emit & light_visible & (!is_curve) & (front | back));
     }

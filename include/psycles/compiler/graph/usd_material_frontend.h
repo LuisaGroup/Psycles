@@ -59,9 +59,9 @@ struct UsdShaderNetwork {
     UsdShaderNode &add_node(std::string name, std::string shader_id);
 };
 
-using UsdImageResolver = std::function<std::optional<contract::ImageId>(
+using UsdImageResolver = std::function<std::optional<scene::ImageId>(
     std::string_view asset_path,
-    contract::ImageColorSpace color_space)>;
+    scene::ImageColorSpace color_space)>;
 
 // Affects only the thin dielectric reflection and transmission lobes.
 // Coating, fuzz, material coverage and path depth are independent.
@@ -74,15 +74,15 @@ struct UsdMaterialLowerOptions {
     bool raw_ptex_only_override{false};
     bool strict{false};
     bool stage_y_up{true};
-    contract::ImageColorSpace exr_color_space{contract::ImageColorSpace::linear};
+    scene::ImageColorSpace exr_color_space{scene::ImageColorSpace::linear};
     // Path tracing evaluates geometric visibility. Enable only to reproduce
     // baked diffuseColor * occlusion in assets that deliberately rely on it.
     bool multiply_baked_occlusion{false};
     OpenPbrThinScattering open_pbr_thin_scattering{OpenPbrThinScattering::multi};
     // Optional resolver for shader-defined missing tiles. UsdUVTexture
     // supplies its fallback input, and MDL texture lookups supply zero.
-    std::function<std::optional<contract::ImageId>(
-        std::string_view, contract::ImageColorSpace, Vec4f)> resolve_uv_texture;
+    std::function<std::optional<scene::ImageId>(
+        std::string_view, scene::ImageColorSpace, Vec4f)> resolve_uv_texture;
 };
 
 class UsdMaterialFrontend final : public ShaderGraphFrontend {

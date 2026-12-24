@@ -62,7 +62,7 @@ public:
   virtual ~IntegratorInstance() noexcept = default;
 
   [[nodiscard]] virtual std::string_view name() const noexcept = 0;
-  [[nodiscard]] virtual const contract::IntegratorConfig &
+  [[nodiscard]] virtual const scene::IntegratorConfig &
   config() const noexcept = 0;
   [[nodiscard]] virtual IntegratorCapabilities capabilities() const noexcept = 0;
 
@@ -114,7 +114,7 @@ public:
 
   [[nodiscard]] virtual std::string_view name() const noexcept = 0;
   [[nodiscard]] virtual std::shared_ptr<IntegratorInstance>
-  create(const contract::IntegratorConfig &config) const = 0;
+  create(const scene::IntegratorConfig &config) const = 0;
 };
 
 class IntegratorRegistry final : public core::PluginRegistry<IntegratorPlugin> {
@@ -128,11 +128,11 @@ public:
 
   using core::PluginRegistry<IntegratorPlugin>::find;
   [[nodiscard]] std::shared_ptr<const IntegratorPlugin>
-  find(const contract::IntegratorConfig &config) const noexcept {
+  find(const scene::IntegratorConfig &config) const noexcept {
     return find(config.plugin_name);
   }
   [[nodiscard]] std::shared_ptr<IntegratorInstance>
-  create(const contract::IntegratorConfig &config) const;
+  create(const scene::IntegratorConfig &config) const;
 };
 
 } // namespace psycles::render

@@ -29,7 +29,7 @@ struct OnlineCache::Impl {
   bool pending{};
 
   Impl(const std::shared_ptr<LuisaSceneData> &scene, CameraProjection projection,
-       const BidirLightMeta &lights, const contract::IntegratorConfig &config, bool cache)
+       const BidirLightMeta &lights, const scene::IntegratorConfig &config, bool cache)
       : device{scene->device},
         model{device, lights, config.nrc_hash_table_log2, config.nrc_mode, cache},
         trace{compile_training(scene, projection, lights,
@@ -48,7 +48,7 @@ struct OnlineCache::Impl {
 
 OnlineCache::OnlineCache(const std::shared_ptr<LuisaSceneData> &scene,
                          CameraProjection projection, const BidirLightMeta &lights,
-                         const contract::IntegratorConfig &config, bool enable_shader_cache)
+                         const scene::IntegratorConfig &config, bool enable_shader_cache)
     : _impl{std::make_unique<Impl>(scene, projection, lights, config, enable_shader_cache)} {}
 
 OnlineCache::~OnlineCache() noexcept = default;

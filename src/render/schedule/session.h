@@ -33,7 +33,7 @@ struct PathDiagnosticBufferLayout {
 [[nodiscard]] bool valid_transport_settings(
     const LuisaSceneData &scene, const RenderSettings &settings) noexcept;
 
-class LuisaRenderSession final : public contract::RenderSession {
+class LuisaRenderSession final : public scene::RenderSession {
     friend struct TileGuidingTestAccess;
 
 private:
@@ -51,7 +51,7 @@ private:
     // Consistent mode keeps the bounded sum in _combined and resolves to
     // the first scratch plane after the last complete sample of each call.
     Buffer<luisa::float4> _sample_combined;
-    using FilmMode = contract::FilmSampleLimit::Mode;
+    using FilmMode = scene::FilmSampleLimit::Mode;
     FilmMode _sample_response_mode{FilmMode::sensor};
     std::optional<luisa::compute::Shader1D<
         Buffer<luisa::float4>, Buffer<luisa::float4>, luisa::uint, luisa::uint,
@@ -99,10 +99,10 @@ private:
         luisa::compute::invalid_resource_handle};
     std::uint64_t _built_nee_ris_tile_stats_handle{
         luisa::compute::invalid_resource_handle};
-    contract::PixelFilter _allocated_filter{contract::PixelFilter::box};
+    scene::PixelFilter _allocated_filter{scene::PixelFilter::box};
     float _allocated_filter_width{-1.0f};
     float _allocated_filter_sigma{-1.0f};
-    std::shared_ptr<const contract::CompoundLens> _allocated_lens;
+    std::shared_ptr<const scene::CompoundLens> _allocated_lens;
     std::shared_ptr<const BackgroundSamplingDistribution> _background_sampling;
     std::shared_ptr<const VolumeMajorantRuntime> _volume_majorants;
     std::uint32_t _total_aa_samples{};
@@ -119,7 +119,7 @@ private:
     std::unique_ptr<VolumeGuidingFilter>
         _volume_guiding_filter;
     bool _path_trace_delivered{false};
-    std::optional<contract::RenderSampleTimings> _last_render_timings;
+    std::optional<scene::RenderSampleTimings> _last_render_timings;
     std::atomic_bool _cancelled{false};
     std::uint64_t _executor_build_count{0u};
     std::uint64_t _built_structural_generation{0u};
@@ -146,7 +146,7 @@ private:
                              bool skip_vt_preflight = false);
     void initialize(const RenderSettings &settings,
                     const CameraDesc *camera_override = nullptr);
-    [[nodiscard]] bool write_passes(contract::OutputSink &output);
+    [[nodiscard]] bool write_passes(scene::OutputSink &output);
     void deliver_path_trace();
     void deliver_surface_closure_count_histogram();
     void deliver_texture_lod_telemetry();
@@ -163,9 +163,9 @@ private:
         const RenderSettings &settings) override;
     bool render_samples(
         const SampleRange &samples,
-        contract::OutputSink &output) override;
+        scene::OutputSink &output) override;
     void cancel() noexcept override;
-    [[nodiscard]] std::optional<contract::RenderSampleTimings>
+    [[nodiscard]] std::optional<scene::RenderSampleTimings>
     last_render_timings() const noexcept override;
 };
 

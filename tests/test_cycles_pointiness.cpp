@@ -90,7 +90,7 @@ void test_split_cube_welding_and_edge_deduplication() {
     }
 
     const auto values =
-        psycles::contract::make_cycles_pointiness_attribute(
+        psycles::scene::make_cycles_pointiness_attribute(
             positions, normals, edges);
     const auto expected =
         std::acos(-1.0f / std::sqrt(3.0f)) /
@@ -109,7 +109,7 @@ void test_isolated_vertex_and_validation() {
     const std::array positions{Vec3f{0.0f, 0.0f, 0.0f}};
     const std::array normals{Vec3f{0.0f, 0.0f, 1.0f}};
     const auto values =
-        psycles::contract::make_cycles_pointiness_attribute(
+        psycles::scene::make_cycles_pointiness_attribute(
             positions,
             normals,
             std::span<const std::array<std::uint32_t, 2u>>{});
@@ -119,7 +119,7 @@ void test_isolated_vertex_and_validation() {
     auto rejected_normals = false;
     try {
         static_cast<void>(
-            psycles::contract::make_cycles_pointiness_attribute(
+            psycles::scene::make_cycles_pointiness_attribute(
                 positions,
                 std::span<const Vec3f>{},
                 std::span<
@@ -134,7 +134,7 @@ void test_isolated_vertex_and_validation() {
         const std::array<std::array<std::uint32_t, 2u>, 1u>
             invalid_edges{{{0u, 1u}}};
         static_cast<void>(
-            psycles::contract::make_cycles_pointiness_attribute(
+            psycles::scene::make_cycles_pointiness_attribute(
                 positions, normals, invalid_edges));
     } catch (const std::invalid_argument &) {
         rejected_edge = true;

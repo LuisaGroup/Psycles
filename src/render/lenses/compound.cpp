@@ -43,7 +43,7 @@ struct CameraSample {
     // Cycles raster is bottom-up. A real sensor receives an inverted image.
     const Float pitch=diagonal/length(extent);
     const Float2 film=(.5f*extent-raster)*pitch;
-    constexpr auto n=contract::CompoundLens::ring_count;
+    constexpr auto n=scene::CompoundLens::ring_count;
     const UInt ring=min(cast<unsigned>(length(film)*(2.f*n)/diagonal),n-1u);
     const UInt base=pupils+4u*ring;
     const auto pupil=lens::sample_pupil<Dsl>(
@@ -101,10 +101,10 @@ class CompoundProjection final : public LensPlugin {
 public:
     [[nodiscard]] std::string_view name() const noexcept override { return "compound_lens"; }
 
-    [[nodiscard]] LensSupport support(const contract::CameraDesc &camera) const override {
+    [[nodiscard]] LensSupport support(const scene::CameraDesc &camera) const override {
         const auto &lens = camera.model.compound_lens;
-        if (camera.projection != contract::CameraProjection::perspective ||
-            camera.model.kind != contract::CameraModelKind::compound_lens || !lens || !lens->valid()) {
+        if (camera.projection != scene::CameraProjection::perspective ||
+            camera.model.kind != scene::CameraModelKind::compound_lens || !lens || !lens->valid()) {
             throw std::invalid_argument{"A compound lens needs a calibrated perspective camera."};
         }
         return {.geometric_dispersion = !lens->dispersion.empty()};

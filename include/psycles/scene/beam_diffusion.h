@@ -10,7 +10,7 @@
 #include <span>
 #include <vector>
 
-namespace psycles::contract::beam_diffusion {
+namespace psycles::scene::beam_diffusion {
 inline constexpr std::uint32_t rows=100,columns=64;
 inline constexpr float tag=-2.f;
 inline constexpr std::uint32_t length=0u,kind=1u,ior=2u,phase=3u,
@@ -121,4 +121,4 @@ inline float profile(float rho,float g,float eta,float r) {
     }
     return t;
 }
-} // namespace psycles::contract::beam_diffusion
+} // namespace psycles::scene::beam_diffusion

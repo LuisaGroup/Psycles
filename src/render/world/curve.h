@@ -20,7 +20,7 @@ struct CurveGeometryBounds {
 };
 
 [[nodiscard]] CurveGeometryBounds
-build_curve_geometry_bounds(const contract::CurveGeometryDesc &geometry);
+build_curve_geometry_bounds(const scene::CurveGeometryDesc &geometry);
 
 struct CurveGeometryUpload {
   luisa::vector<luisa::float4> keys;
@@ -38,18 +38,18 @@ struct CurveGeometryUpload {
 };
 
 [[nodiscard]] CurveGeometryUpload
-build_curve_geometry_upload(const contract::CurveGeometryDesc &geometry,
+build_curve_geometry_upload(const scene::CurveGeometryDesc &geometry,
                             std::uint32_t cycles_curve_offset,
                             std::uint32_t cycles_segment_offset);
 
 struct CurveSceneUploadResult {
   std::string diagnostic;
-  std::map<contract::GeometryId, std::uint32_t> resource_indices;
+  std::map<scene::GeometryId, std::uint32_t> resource_indices;
   // Exact intervals chosen by the single production resolver. Downstream
   // Cycles DeviceScene packing consumes these values; it must not reconstruct
   // a second, potentially divergent curve address space.
-  std::map<contract::GeometryId, std::uint32_t> cycles_curve_offsets;
-  std::map<contract::GeometryId, std::uint32_t> cycles_segment_offsets;
+  std::map<scene::GeometryId, std::uint32_t> cycles_curve_offsets;
+  std::map<scene::GeometryId, std::uint32_t> cycles_segment_offsets;
 
   [[nodiscard]] bool ok() const noexcept { return diagnostic.empty(); }
 };
@@ -60,7 +60,7 @@ public:
   [[nodiscard]] CurveSceneUploadResult
   upload(const std::shared_ptr<LuisaSceneData> &data,
          const SceneSnapshot &snapshot, Stream &stream,
-         std::map<contract::GeometryId, std::uint32_t> &geometry_indices,
+         std::map<scene::GeometryId, std::uint32_t> &geometry_indices,
          luisa::vector<GeometryGpu> &geometry_gpu,
          luisa::vector<MaterialBindingGpu> &geometry_materials,
          const SceneAttributeResidencyPlan &attribute_residency,

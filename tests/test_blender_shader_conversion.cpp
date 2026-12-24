@@ -62,9 +62,9 @@ void test_cycles_float_to_boolean_conversion() {
 
   const auto imported = load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "linked float Thin Wall scene did not import");
-  expect(!::psycles::contract::cycles_uses_light_linking_of(*imported.scene),
+  expect(!::psycles::scene::cycles_uses_light_linking_of(*imported.scene),
          "absent light-linking capability did not default to false");
-  const psycles::contract::MaterialDesc *material = nullptr;
+  const psycles::scene::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
     static_cast<void>(id);
     if (candidate.name == "Linked Thin Wall") {
@@ -282,7 +282,7 @@ void test_cycles_default_microfacet_tangent_import() {
            std::pair{"Standalone Ashikhmin Sheen",
                      std::string_view{
                          psycles::compiler::node_type::sheen_bsdf}}}) {
-    const psycles::contract::MaterialDesc *material = nullptr;
+    const psycles::scene::MaterialDesc *material = nullptr;
     for (const auto &[id, candidate] : imported.scene->materials) {
       static_cast<void>(id);
       if (candidate.name == material_name) {
@@ -292,7 +292,7 @@ void test_cycles_default_microfacet_tangent_import() {
     }
     expect(material != nullptr,
            std::string{material_name} + " material is missing");
-    const psycles::contract::ShaderNode *closure_node = nullptr;
+    const psycles::scene::ShaderNode *closure_node = nullptr;
     for (const auto &node : material->shader.nodes()) {
       if (node.type == expected_type) {
         closure_node = &node;
@@ -305,11 +305,11 @@ void test_cycles_default_microfacet_tangent_import() {
       expect(
           closure_node->properties.contains("FresnelType") &&
               closure_node->properties.at("FresnelType") ==
-                  psycles::contract::SocketValue::string(
+                  psycles::scene::SocketValue::string(
                       "PHYSICAL_CONDUCTOR") &&
               closure_node->properties.contains("Distribution") &&
               closure_node->properties.at("Distribution") ==
-                  psycles::contract::SocketValue::string("BECKMANN") &&
+                  psycles::scene::SocketValue::string("BECKMANN") &&
               closure_node->inputs.contains("BaseColor") &&
               closure_node->inputs.contains("EdgeTint") &&
               closure_node->inputs.contains("IOR") &&
@@ -324,7 +324,7 @@ void test_cycles_default_microfacet_tangent_import() {
       expect(
           closure_node->properties.contains("Distribution") &&
               closure_node->properties.at("Distribution") ==
-                  psycles::contract::SocketValue::string("ASHIKHMIN") &&
+                  psycles::scene::SocketValue::string("ASHIKHMIN") &&
               closure_node->inputs.contains("Color") &&
               closure_node->inputs.contains("Roughness") &&
               closure_node->inputs.contains("Normal") &&
@@ -469,7 +469,7 @@ void test_cycles_boolean_and_closure_conversions() {
 
   const auto imported = load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "boolean/color conversion scene did not import");
-  const psycles::contract::MaterialDesc *material = nullptr;
+  const psycles::scene::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
     static_cast<void>(id);
     if (candidate.name == "Boolean And Color To Surface") {
@@ -486,7 +486,7 @@ void test_cycles_boolean_and_closure_conversions() {
       if (it != node.inputs.end() && !it->second.source &&
           it->second.value &&
           it->second.value->type ==
-              psycles::contract::SocketType::floating &&
+              psycles::scene::SocketType::floating &&
           std::get<float>(it->second.value->value) == 1.0f) {
         has_one_input = true;
       }
@@ -503,7 +503,7 @@ void test_cycles_boolean_and_closure_conversions() {
                diagnostic.message);
   }
   const auto surface_root =
-      material->shader.root(psycles::contract::ShaderDomain::surface);
+      material->shader.root(psycles::scene::ShaderDomain::surface);
   expect(surface_root.has_value(), "surface root missing");
   const auto *emission_node = material->shader.find(surface_root->node);
   expect(emission_node != nullptr &&
@@ -518,7 +518,7 @@ void test_cycles_boolean_and_closure_conversions() {
   const auto shader = compiler.compile(material->shader);
   expect(shader.ok(), "boolean/closure converted graph did not validate");
 
-  const psycles::contract::MaterialDesc *int_material = nullptr;
+  const psycles::scene::MaterialDesc *int_material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
     static_cast<void>(id);
     if (candidate.name == "Integer Conversions") {

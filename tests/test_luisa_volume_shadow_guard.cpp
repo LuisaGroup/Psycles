@@ -23,7 +23,7 @@ namespace {
 
 using namespace psycles;
 using namespace psycles::compiler;
-using namespace psycles::contract;
+using namespace psycles::scene;
 using namespace psycles::render;
 using namespace luisa::compute;
 
@@ -194,13 +194,13 @@ using namespace luisa::compute;
         MaterialDesc{
             .name = "Scatter slab",
             .shader = volume_scatter_shader(0.5f),
-            .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 0u}});
+            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 0u}});
     scene.materials.emplace(
         world_mat,
         MaterialDesc{
             .name = "Black world",
             .shader = black_world_shader(),
-            .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 1u}});
+            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 1u}});
     // Camera at origin looks down -Z. Scattering medium lies in z in [-2.0, -0.5].
     scene.geometries.emplace(
         scatter_geom, unit_box_mesh(scatter_mat, 10.0f, -2.0f, -0.5f));
@@ -210,7 +210,7 @@ using namespace luisa::compute;
             .name = "Scatter slab",
             .geometry = scatter_geom,
             .transform = {},
-            .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 0u}});
+            .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
     scene.cameras.emplace(
         camera,
         CameraDesc{
@@ -239,7 +239,7 @@ using namespace luisa::compute;
             MaterialDesc{
                 .name = "Absorber slab",
                 .shader = volume_absorption_shader(1.0f),
-                .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 2u}});
+                .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 2u}});
         // Single shared mesh of thickness 0.5 in Z ([-0.25, +0.25]), instanced 3 times
         // with narrow gaps so all 3 distinct instances share identical prim IDs 0..11.
         scene.geometries.emplace(
@@ -252,7 +252,7 @@ using namespace luisa::compute;
                     .name = "Absorber instance " + std::to_string(i),
                     .geometry = slab_geom,
                     .transform = translated(0.0f, 0.0f, z_centers[i]),
-                    .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = next_obj++}});
+                    .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = next_obj++}});
         }
     }
     scene.lights.emplace(
@@ -268,10 +268,10 @@ using namespace luisa::compute;
             .use_mis = true,
             .cast_shadow = true,
             .visibility_mask = all_ray_visibility,
-            .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{
+            .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{
                 .shader_index = with_absorbers ? 3u : 2u,
                 .object_index = next_obj++}});
-    ::psycles::contract::ensure_cycles_compat(scene).background_object_index = next_obj;
+    ::psycles::scene::ensure_cycles_compat(scene).background_object_index = next_obj;
     return scene;
 }
 
@@ -285,7 +285,7 @@ using namespace luisa::compute;
         MaterialDesc{
             .name = "Nested absorber (sigma_a=0.7)",
             .shader = volume_absorption_shader(0.7f),
-            .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 2u}});
+            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 2u}});
     // Shared unit cube in z in [-0.5, 0.5]; distinct nested instances differ only by
     // transform, keeping geometry, material, and primitive indices 0..11 identical.
     scene.geometries.emplace(
@@ -297,7 +297,7 @@ using namespace luisa::compute;
             .name = "Outer nested absorber",
             .geometry = unit_cube_geom,
             .transform = scaled_translated(10.0f, 10.0f, 1.2f, 0.0f, 0.0f, -3.2f),
-            .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 1u}});
+            .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 1u}});
     // Inner covers z in [-3.6, -2.8] (thickness 0.8, sigma_a=0.7 -> tau_inner=0.56).
     // Combined optical depth across the nested boundary crossings is 1.40.
     scene.instances.emplace(
@@ -306,7 +306,7 @@ using namespace luisa::compute;
             .name = "Inner nested absorber",
             .geometry = unit_cube_geom,
             .transform = scaled_translated(10.0f, 10.0f, 0.8f, 0.0f, 0.0f, -3.2f),
-            .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 2u}});
+            .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 2u}});
     scene.lights.emplace(
         LightId{1u},
         LightDesc{
@@ -320,10 +320,10 @@ using namespace luisa::compute;
             .use_mis = true,
             .cast_shadow = true,
             .visibility_mask = all_ray_visibility,
-            .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{
+            .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{
                 .shader_index = 3u,
                 .object_index = 3u}});
-    ::psycles::contract::ensure_cycles_compat(scene).background_object_index = 4u;
+    ::psycles::scene::ensure_cycles_compat(scene).background_object_index = 4u;
     return scene;
 }
 

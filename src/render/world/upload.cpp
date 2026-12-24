@@ -395,13 +395,13 @@ build_scene_traversal_tables(SceneTraversalTableBuildInput input) {
 }
 
 std::uint32_t encode_attribute_domain(
-    contract::MeshAttributeDomain domain) noexcept {
+    scene::MeshAttributeDomain domain) noexcept {
     switch (domain) {
-        case contract::MeshAttributeDomain::point:
+        case scene::MeshAttributeDomain::point:
             return attribute_domain_point;
-        case contract::MeshAttributeDomain::corner:
+        case scene::MeshAttributeDomain::corner:
             return attribute_domain_corner;
-        case contract::MeshAttributeDomain::face:
+        case scene::MeshAttributeDomain::face:
             return attribute_domain_face;
     }
     return attribute_domain_point;

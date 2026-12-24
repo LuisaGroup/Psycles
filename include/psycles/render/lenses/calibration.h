@@ -27,7 +27,7 @@ struct ScalarOps {
 };
 
 template<class Ops>
-[[nodiscard]] Ray<Ops> transmit(const contract::CompoundLens &lens, Ray<Ops> ray, bool reverse=false) noexcept {
+[[nodiscard]] Ray<Ops> transmit(const scene::CompoundLens &lens, Ray<Ops> ray, bool reverse=false) noexcept {
     const auto n=lens.surfaces.size();
     for (size_t i=0;i<n && ray.valid;++i) {
         const auto &s=lens.surfaces[reverse?n-1-i:i];
@@ -36,7 +36,7 @@ template<class Ops>
     return ray;
 }
 
-[[nodiscard]] contract::CompoundLens calibrate(
+[[nodiscard]] scene::CompoundLens calibrate(
     const std::vector<Prescription> &elements,float diagonal,float focus,float stop_diameter,
     std::span<const float> abbe_numbers={});
 

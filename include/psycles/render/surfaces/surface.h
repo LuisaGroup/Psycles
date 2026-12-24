@@ -14,16 +14,16 @@
 
 namespace psycles::render {
 
-using contract::event_diffuse;
-using contract::event_glossy;
-using contract::event_none;
-using contract::event_reflection;
-using contract::event_singular;
-using contract::event_subsurface;
-using contract::event_transmission;
-using contract::event_transparent;
-using contract::SurfaceEvent;
-using contract::TransportMode;
+using scene::event_diffuse;
+using scene::event_glossy;
+using scene::event_none;
+using scene::event_reflection;
+using scene::event_singular;
+using scene::event_subsurface;
+using scene::event_transmission;
+using scene::event_transparent;
+using scene::SurfaceEvent;
+using scene::TransportMode;
 
 struct SurfacePoint {
     Float3 position;

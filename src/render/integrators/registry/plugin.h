@@ -10,16 +10,16 @@ namespace psycles::render::detail {
 // configuration independently of both the caller and the factory lifetime.
 class ConfiguredIntegrator : public IntegratorInstance {
 public:
-  ConfiguredIntegrator(std::string_view key, contract::IntegratorConfig config) noexcept
+  ConfiguredIntegrator(std::string_view key, scene::IntegratorConfig config) noexcept
       : _config{std::move(config)}, _key{key} {}
 
   [[nodiscard]] std::string_view name() const noexcept final { return _key; }
-  [[nodiscard]] const contract::IntegratorConfig &config() const noexcept final {
+  [[nodiscard]] const scene::IntegratorConfig &config() const noexcept final {
     return _config;
   }
 
 protected:
-  contract::IntegratorConfig _config;
+  scene::IntegratorConfig _config;
 
 private:
   std::string_view _key;
@@ -31,7 +31,7 @@ public:
   [[nodiscard]] std::string_view name() const noexcept final { return Instance::key; }
 
   [[nodiscard]] std::shared_ptr<IntegratorInstance>
-  create(const contract::IntegratorConfig &config) const final {
+  create(const scene::IntegratorConfig &config) const final {
     return std::make_shared<Instance>(Instance::key, config);
   }
 };

@@ -10,7 +10,7 @@
 namespace {
 
 using namespace psycles::compiler;
-using namespace psycles::contract;
+using namespace psycles::scene;
 namespace svm = psycles::compiler::cycles_svm;
 
 void require(bool condition, std::string_view message) {

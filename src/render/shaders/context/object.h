@@ -15,13 +15,13 @@ struct CyclesInstanceIntersectionPlan;
 // is accompanied by a scene identity map; no resource or source-object ordinal
 // is inferred from container order.
 [[nodiscard]] CyclesSvmObjectSceneImage build_cycles_svm_object_scene_image(
-    const contract::SceneSnapshot &snapshot,
+    const scene::SceneSnapshot &snapshot,
     const compiler::cycles_svm::ObjectIdentityPlan &object_identities,
     const compiler::cycles_svm::ParticleTableImage &particles,
     const CyclesSvmGeometrySceneImage &geometry_image,
     std::span<const CyclesInstanceIntersectionPlan> intersection_plans,
     std::span<const GeometryUpload> mesh_uploads,
-    const std::map<contract::GeometryId, std::uint32_t>
+    const std::map<scene::GeometryId, std::uint32_t>
         &resource_geometry_indices);
 
 } // namespace psycles::render::detail

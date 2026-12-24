@@ -73,11 +73,11 @@ AmbientOcclusionSceneComponent::AmbientOcclusionSceneComponent(
     }
 }
 
-std::set<contract::MaterialId>
+std::set<scene::MaterialId>
 AmbientOcclusionSceneComponent::collect_local_raytrace_materials(
     const CyclesSvmRuntime &svm,
-    const std::set<contract::MaterialId> &surface_materials) const {
-    std::set<contract::MaterialId> result;
+    const std::set<scene::MaterialId> &surface_materials) const {
+    std::set<scene::MaterialId> result;
     if (!_plan.local_enabled()) {
         return result;
     }

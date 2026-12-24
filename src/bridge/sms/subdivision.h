@@ -18,10 +18,10 @@ struct SubdivisionCage {
 
 // Keep a uniform level per cage so that connected faces share every edge
 // and all placements continue to use one indexed prototype.
-[[nodiscard]] unsigned choose_level(const contract::TriangleMeshDesc &mesh,
+[[nodiscard]] unsigned choose_level(const scene::TriangleMeshDesc &mesh,
                                     const SubdivisionCage &cage,
                                     std::span<const Mat4f> placements,
-                                    const contract::CameraDesc &camera,
+                                    const scene::CameraDesc &camera,
                                     const SmsLoadOptions::Adaptive &view,
                                     SmsLoadStats &stats);
 
@@ -30,12 +30,12 @@ struct RefinedQuads {
     std::vector<Vec2f> coordinates;
 };
 
-[[nodiscard]] std::shared_ptr<const contract::QuadRefinement>
+[[nodiscard]] std::shared_ptr<const scene::QuadRefinement>
 defer_quads(SubdivisionCage cage, bool left_handed, std::string name);
 
 // Finite uniform refinement, not evaluation on the limit surface. Positions
 // and vertex attributes are replaced in-place. Winding is applied at fan
 // triangulation, after interpolation in the original topology.
-[[nodiscard]] RefinedQuads refine_mesh(contract::TriangleMeshDesc &mesh, SubdivisionCage cage);
+[[nodiscard]] RefinedQuads refine_mesh(scene::TriangleMeshDesc &mesh, SubdivisionCage cage);
 
 } // namespace psycles::adapter::sms::detail

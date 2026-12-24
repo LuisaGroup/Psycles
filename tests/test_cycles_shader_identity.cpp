@@ -16,9 +16,9 @@ namespace {
 
 namespace identity =
     psycles::render::detail::cycles_shader_identity;
-using psycles::contract::RayVisibility;
-using psycles::contract::all_ray_visibility;
-using psycles::contract::visibility_bit;
+using psycles::scene::RayVisibility;
+using psycles::scene::all_ray_visibility;
+using psycles::scene::visibility_bit;
 using psycles::render::detail::
     CyclesPrimitiveIntervalError;
 using psycles::render::detail::
@@ -55,7 +55,7 @@ void test_surface_shader_composition() {
 }
 
 void test_light_shader_composition() {
-    using psycles::contract::LightType;
+    using psycles::scene::LightType;
     require(
         identity::light_type(LightType::point) == 0u &&
             identity::light_type(LightType::distant) == 1u &&
@@ -209,7 +209,7 @@ void test_geometry_identity() {
 }
 
 void test_cycles_intersection_representation_plan() {
-    using namespace psycles::contract;
+    using namespace psycles::scene;
     using psycles::Mat4f;
     using psycles::Vec3f;
     SceneSnapshot scene;
@@ -285,7 +285,7 @@ void test_cycles_intersection_representation_plan() {
             .name = "unique depsgraph instance",
             .geometry = GeometryId{1u},
             .transform = transform,
-            .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.is_blender_instance = true}});
+            .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.is_blender_instance = true}});
     scene.instances.emplace(
         InstanceId{2u},
         InstanceDesc{
@@ -369,7 +369,7 @@ void test_cycles_intersection_representation_plan() {
 }
 
 void test_cycles_displacement_vertex_ownership() {
-    using namespace psycles::contract;
+    using namespace psycles::scene;
     const auto displacement_graph = [] {
         ShaderGraph graph;
         const auto output = graph.add_node("test_displacement");

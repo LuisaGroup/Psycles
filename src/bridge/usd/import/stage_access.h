@@ -160,7 +160,7 @@
 
 namespace psycles::adapter::usd::stage_detail {
 
-using namespace psycles::contract;
+using namespace psycles::scene;
 using namespace psycles::compiler;
 
 // Exact deduplication for PointInstancer prototypes and unmerged static meshes.
@@ -176,8 +176,8 @@ class StaticMeshInterner {
     }
 
     template<typename T>
-    static bool same(const contract::MeshAttribute<T> &a,
-                     const contract::MeshAttribute<T> &b) noexcept {
+    static bool same(const scene::MeshAttribute<T> &a,
+                     const scene::MeshAttribute<T> &b) noexcept {
         return a.domain == b.domain && same(a.values, b.values);
     }
 
@@ -188,8 +188,8 @@ class StaticMeshInterner {
         });
     }
 
-    static bool equal(const contract::TriangleMeshDesc &a,
-                      const contract::TriangleMeshDesc &b) noexcept {
+    static bool equal(const scene::TriangleMeshDesc &a,
+                      const scene::TriangleMeshDesc &b) noexcept {
         return a.material_slots == b.material_slots &&
                a.default_uv_available == b.default_uv_available &&
                a.default_color_attribute == b.default_color_attribute &&
@@ -210,9 +210,9 @@ class StaticMeshInterner {
     }
 
 public:
-    std::optional<contract::GeometryId> find_or_record(
-        const contract::SceneDelta &delta,
-        const contract::TriangleMeshDesc &mesh) {
+    std::optional<scene::GeometryId> find_or_record(
+        const scene::SceneDelta &delta,
+        const scene::TriangleMeshDesc &mesh) {
         if (mesh.refinement || mesh.pointiness_source || mesh.generated_transform ||
             mesh.cycles_compat || mesh.uses_adaptive_subdivision ||
             !mesh.volume_grids.empty() || mesh.positions.empty()) {
@@ -230,7 +230,7 @@ public:
         }
         auto &candidates = _buckets[key];
         for (auto idx : candidates) {
-            const auto &entry = std::get<contract::UpsertGeometry>(delta.commands.at(idx));
+            const auto &entry = std::get<scene::UpsertGeometry>(delta.commands.at(idx));
             if (equal(entry.value, mesh)) return entry.id;
         }
         candidates.push_back(delta.commands.size());
@@ -393,10 +393,10 @@ inline constexpr Vec4f default_display{0.5f, 0.5f, 0.5f, 1.f};
 void append_corner_layers(TriangleMeshDesc &dst, const TriangleMeshDesc &src, bool flip = false);
 
 void append_transformed_mesh(
-    const contract::TriangleMeshDesc &src,
+    const scene::TriangleMeshDesc &src,
     const Mat4f &xf,
-    contract::TriangleMeshDesc &dst,
-    std::map<contract::MaterialId, std::uint32_t> &slot_lookup,
+    scene::TriangleMeshDesc &dst,
+    std::map<scene::MaterialId, std::uint32_t> &slot_lookup,
     Vec3f *bbox_min = nullptr,
     Vec3f *bbox_max = nullptr);
 
@@ -665,7 +665,7 @@ struct CurveUvSource {
     Domain domain{};
     pxr::VtArray<pxr::GfVec2f> values;
 
-    void append(contract::CurveGeometryDesc &geom, const basis_curves::Layout &layout,
+    void append(scene::CurveGeometryDesc &geom, const basis_curves::Layout &layout,
                 std::size_t strand, std::size_t first, std::size_t varying_first,
                 std::size_t count) const {
         const auto uv = [&](std::size_t i) {
@@ -677,7 +677,7 @@ struct CurveUvSource {
         }
         auto &layer = geom.key_uv_layers[name];
         if (domain == Domain::vertex) {
-            layer.interpolation = contract::CurveKeyUvLayer::Interpolation::basis;
+            layer.interpolation = scene::CurveKeyUvLayer::Interpolation::basis;
         }
         layout.visit_keys(count, [&](std::size_t j, std::size_t knot) {
             const auto i = domain == Domain::vertex ? first + j : varying_first + knot;
@@ -702,9 +702,9 @@ struct CurveUvSource {
     const basis_curves::Layout &layout, std::vector<CurveUvSource> *layers = nullptr,
     CurveNormals *normals = nullptr);
 
-[[nodiscard]] contract::CameraModelDesc authored_camera_model(
+[[nodiscard]] scene::CameraModelDesc authored_camera_model(
     const UsdSample &sample, const pxr::UsdPrim &prim,
-    contract::CameraProjection projection, float focal, float film_radius,
+    scene::CameraProjection projection, float focal, float film_radius,
     std::vector<std::string> &diagnostics);
 
 void apply_usd_lux_color_temperature(
@@ -721,10 +721,10 @@ void apply_usd_lux_color_temperature(
 
 [[nodiscard]] bool set_compound_lens(
     const UsdSample &sample, const pxr::UsdPrim &prim, const UsdStageSpace &space,
-    float gate_width, float gate_height, float focus, contract::CameraDesc &camera,
+    float gate_width, float gate_height, float focus, scene::CameraDesc &camera,
     std::vector<std::string> &diagnostics);
 
-[[nodiscard]] std::optional<contract::CameraDesc> evaluate_usd_camera_desc(
+[[nodiscard]] std::optional<scene::CameraDesc> evaluate_usd_camera_desc(
     const UsdSample &sample,
     pxr::UsdGeomXformCache &xform_cache,
     const pxr::UsdPrim &prim,
@@ -734,19 +734,19 @@ void apply_usd_lux_color_temperature(
     std::vector<std::string> *diagnostics);
 
 [[nodiscard]] bool camera_desc_equal(
-    const contract::CameraDesc &a,
-    const contract::CameraDesc &b) noexcept;
+    const scene::CameraDesc &a,
+    const scene::CameraDesc &b) noexcept;
 
 [[nodiscard]] bool world_transform_might_be_time_varying(pxr::UsdPrim cur);
 
 struct AnimatedInstanceEntry {
     pxr::SdfPath prim_path;
-    contract::InstanceId id{};
+    scene::InstanceId id{};
 };
 
 struct AnimatedLightEntry {
     pxr::SdfPath prim_path;
-    contract::LightId id{};
+    scene::LightId id{};
     bool is_caustics_light{false};
     bool photon_only{false};
 };
@@ -757,7 +757,7 @@ struct RetainedOpenUsdStage {
     UsdStageSpace space;
     mutable detail::RayVisibilityResolver ray_visibility;
     bool effective_enable_dof{true};
-    std::vector<std::pair<pxr::SdfPath, contract::CameraId>> cameras;
+    std::vector<std::pair<pxr::SdfPath, scene::CameraId>> cameras;
     std::vector<AnimatedInstanceEntry> animated_instances;
     std::vector<AnimatedLightEntry> animated_lights;
 };
@@ -768,7 +768,7 @@ struct RetainedOpenUsdStage {
 [[nodiscard]] std::optional<bool> render_light_geometry(
     const UsdSample &sample, const pxr::UsdPrim &prim);
 
-[[nodiscard]] std::optional<contract::LightDesc> evaluate_usd_analytic_light(
+[[nodiscard]] std::optional<scene::LightDesc> evaluate_usd_analytic_light(
     const UsdSample &sample,
     pxr::UsdGeomXformCache &xform_cache,
     const pxr::UsdPrim &prim,
@@ -780,8 +780,8 @@ struct RetainedOpenUsdStage {
     std::vector<std::string> *diagnostics);
 
 [[nodiscard]] bool light_desc_equal(
-    const contract::LightDesc &a,
-    const contract::LightDesc &b) noexcept;
+    const scene::LightDesc &a,
+    const scene::LightDesc &b) noexcept;
 
 struct ReconcileChecksum128 {
     std::uint64_t sum_lo{};
@@ -893,8 +893,8 @@ struct PiPlacementHashPrefix {
         ++uses;
     }
 };
-void hash_partition_record(ReconcileChecksum128 &digest, const contract::PartitionedInstanceRecord &r,
-                           const contract::PartitionedInstanceTemplate &tpl) noexcept;
+void hash_partition_record(ReconcileChecksum128 &digest, const scene::PartitionedInstanceRecord &r,
+                           const scene::PartitionedInstanceTemplate &tpl) noexcept;
 
 struct PartitionRecordTiming {
     double wall_ms{};
@@ -1099,7 +1099,7 @@ struct DomeLightRecord {
     bool is_srgb{false};
     Vec3f rotation_rad{0.0f, 0.0f, 0.0f};
     std::optional<int> cam_vis;
-    contract::WorldLightSettings lighting;
+    scene::WorldLightSettings lighting;
     bool excludes_root{false};
 
     [[nodiscard]] bool camera_visible() const noexcept {
@@ -1113,7 +1113,7 @@ struct MeshBucket {
     std::size_t prim_count{0u};
     TriangleMeshDesc mesh;
     std::map<MaterialId, std::uint32_t> slot_lookup;
-    std::uint32_t visibility_mask{contract::all_ray_visibility};
+    std::uint32_t visibility_mask{scene::all_ray_visibility};
     bool is_caustics_caster{false};
     bool is_caustics_receiver{false};
     bool has_normals{false};
@@ -1127,7 +1127,7 @@ struct MergeBucketKey {
     std::int32_t cx{};
     std::int32_t cy{};
     std::int32_t cz{};
-    std::uint32_t visibility_mask{contract::all_ray_visibility};
+    std::uint32_t visibility_mask{scene::all_ray_visibility};
     bool is_caustics_caster{false};
     bool is_caustics_receiver{false};
     bool has_normals{};
@@ -1157,7 +1157,7 @@ struct ProtoSubSlot {
 struct ProtoInstanceRec {
     std::string inst_root_path;
     Mat4f world_core;
-    std::uint32_t visibility_mask{contract::all_ray_visibility};
+    std::uint32_t visibility_mask{scene::all_ray_visibility};
     bool is_caustics_caster{false};
     bool is_caustics_receiver{false};
     std::unordered_map<

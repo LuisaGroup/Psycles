@@ -39,10 +39,10 @@ auto UsdSceneSession::StageImport::resolve_face_bindings(const pxr::UsdPrim &pri
     return result;
 }
 
-auto UsdSceneSession::StageImport::requested_uvs(contract::MaterialId material,
+auto UsdSceneSession::StageImport::requested_uvs(scene::MaterialId material,
         const std::vector<FaceBinding> &bindings) -> std::set<std::string> {
     std::set<std::string> names;
-    const auto collect = [&](contract::MaterialId id) {
+    const auto collect = [&](scene::MaterialId id) {
         const auto it = material_uv_names.find(id.value);
         if (it != material_uv_names.end()) names.insert(it->second.begin(), it->second.end());
     };
@@ -51,7 +51,7 @@ auto UsdSceneSession::StageImport::requested_uvs(contract::MaterialId material,
     return names;
 }
 
-auto UsdSceneSession::StageImport::named_uvs(const pxr::UsdGeomPrimvarsAPI &api, contract::MaterialId material,
+auto UsdSceneSession::StageImport::named_uvs(const pxr::UsdGeomPrimvarsAPI &api, scene::MaterialId material,
         const std::vector<FaceBinding> &bindings) -> NamedUVs {
     NamedUVs result;
     for (const auto &name : requested_uvs(material, bindings)) {
@@ -61,13 +61,13 @@ auto UsdSceneSession::StageImport::named_uvs(const pxr::UsdGeomPrimvarsAPI &api,
     return result;
 }
 
-auto UsdSceneSession::StageImport::uv_key(contract::MaterialId material, const std::vector<FaceBinding> &bindings) -> std::string {
+auto UsdSceneSession::StageImport::uv_key(scene::MaterialId material, const std::vector<FaceBinding> &bindings) -> std::string {
     std::string suffix;
     for (const auto &name : requested_uvs(material, bindings)) suffix += "|uv=" + name;
     return suffix;
 }
 
-auto UsdSceneSession::StageImport::independent_domain(contract::MaterialId material,
+auto UsdSceneSession::StageImport::independent_domain(scene::MaterialId material,
         const std::vector<FaceBinding> &bindings,
         const PtexDisplacementSpec &disp) -> bool {
     return !material_ptex_paths.contains(material.value) &&
@@ -80,10 +80,10 @@ auto UsdSceneSession::StageImport::independent_domain(contract::MaterialId mater
 auto UsdSceneSession::StageImport::convert_mesh_data(const pxr::UsdGeomMesh &mesh_prim,
         const Mat4f *bake_transform,
         const Mat4f &world_for_size,
-        contract::MaterialId mat_id,
+        scene::MaterialId mat_id,
         const PtexDisplacementSpec &disp_spec,
         const std::vector<FaceBinding> &bindings,
-        contract::TriangleMeshDesc &dst_mesh,
+        scene::TriangleMeshDesc &dst_mesh,
         bool is_pi_prototype,
         MeshReport *report,
         std::span<const Mat4f> extra_placements,
@@ -188,7 +188,7 @@ auto UsdSceneSession::StageImport::convert_mesh_data(const pxr::UsdGeomMesh &mes
                 }
             }
         };
-        const auto check_material = [&](contract::MaterialId id) {
+        const auto check_material = [&](scene::MaterialId id) {
             if (const auto it = material_ptex_paths.find(id.value);
                 it != material_ptex_paths.end()) {
                 for (const auto &path : it->second) check_file(path);

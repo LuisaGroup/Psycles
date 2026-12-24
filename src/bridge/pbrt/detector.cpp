@@ -43,7 +43,7 @@ std::array<Vec3f,3> calibration(const DetectorProfile &p, float temperature,
     return result_rows;
 }
 
-contract::FilmSampleLimit inverse_response(const std::array<Vec3f,3> &rows, float limit) {
+scene::FilmSampleLimit inverse_response(const std::array<Vec3f,3> &rows, float limit) {
     const Vec3f a = cross(rows[1],rows[2]);
     const Vec3f b = cross(rows[2],rows[0]);
     const Vec3f c = cross(rows[0],rows[1]);
@@ -68,7 +68,7 @@ void configure_detector(PbrtFilmSettings &film, std::string sensor, float kelvin
         // The default PixelSensor channels are CIE X/Y/Z. Match PBRT's
         // pinned sRGB XYZFromRGB as checked by the numeric sensor oracle.
         if (max_component) {
-            film.sample_limit=contract::FilmSampleLimit{
+            film.sample_limit=scene::FilmSampleLimit{
                 *max_component,
                 {.4124580622f,.3575753868f,.1804371029f},
                 {.2126736939f,.7151507735f,.07217483222f},
@@ -86,7 +86,7 @@ void configure_detector(PbrtFilmSettings &film, std::string sensor, float kelvin
     if (p==std::end(detector_profiles)) {
         throw std::runtime_error("unsupported Film sensor "+film.sensor);
     }
-    auto response=std::make_shared<contract::SpectralDetector>();
+    auto response=std::make_shared<scene::SpectralDetector>();
     response->to_rgb=calibration(*p,kelvin,film.interpolated_calibration);
     if (film.sensor!="cie1931") {
         response->sensitivity.reserve(471);

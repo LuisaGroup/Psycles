@@ -93,9 +93,9 @@ LuisaPathTracerBackend::LuisaPathTracerBackend(
     : _device{std::move(device)},
       _options{std::move(options)} {}
 
-std::unique_ptr<contract::RenderSession>
+std::unique_ptr<scene::RenderSession>
 LuisaPathTracerBackend::create_session(
-    const contract::CompiledScene &scene,
+    const scene::CompiledScene &scene,
     const RenderSettings &settings) {
     const auto &compiled =
         static_cast<const LuisaCompiledScene &>(scene);
@@ -126,13 +126,13 @@ LuisaPathTracerBackend::create_session(
     if (
         !_options.next_event_estimation &&
         settings.integrator.direct_light_sampling !=
-            contract::DirectLightSampling::
+            scene::DirectLightSampling::
                 forward_path_tracing) {
         return nullptr;
     }
     if (
         settings.integrator.direct_light_sampling ==
-            contract::DirectLightSampling::
+            scene::DirectLightSampling::
                 forward_path_tracing &&
         compiled.data()->light_count > 0u) {
         // Analytic lights are not acceleration-structure primitives yet, so

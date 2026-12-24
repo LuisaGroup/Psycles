@@ -31,7 +31,7 @@
 namespace psycles::render::detail {
 
 bool upload_scene_geometry(SceneUploadBuildState &state,
-                           const contract::SceneSnapshot &snapshot) {
+                           const scene::SceneSnapshot &snapshot) {
     auto &data = state.data;
     auto reset_upload_stream = [&]() {
         if (state.stream) {
@@ -45,8 +45,8 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         state.delta_state->apply_static_mesh_bvh;
 
     struct MeshPrepEntry {
-        contract::GeometryId id{};
-        const contract::TriangleMeshDesc *geometry{};
+        scene::GeometryId id{};
+        const scene::TriangleMeshDesc *geometry{};
         std::uint32_t primitive_offset{};
     };
     std::vector<MeshPrepEntry> mesh_entries;
@@ -67,7 +67,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         const auto cycles_primitive_interval =
             cycles_primitive_intervals.resolve(
                 geometry.triangles.size(),
-                contract::cycles_primitive_offset_of(geometry));
+                scene::cycles_primitive_offset_of(geometry));
         if (!cycles_primitive_interval.offset) {
             diagnose(
                 state.diagnostics,
@@ -100,10 +100,10 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         std::vector<float> pointiness_values;
         if (geometry.pointiness_source &&
             geometry_attribute_residency.contains(
-                contract::cycles_pointiness_attribute_id)) {
+                scene::cycles_pointiness_attribute_id)) {
             try {
                 pointiness_values =
-                    contract::make_cycles_pointiness_attribute(
+                    scene::make_cycles_pointiness_attribute(
                         geometry.positions,
                         geometry.pointiness_source->point_normals,
                         geometry.pointiness_source->edges);
@@ -138,9 +138,9 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
             }
         }
         const auto require_vertex_or_corner =
-            [&](std::string_view name, contract::MeshAttributeDomain domain) {
-                if (domain != contract::MeshAttributeDomain::point &&
-                    domain != contract::MeshAttributeDomain::corner) {
+            [&](std::string_view name, scene::MeshAttributeDomain domain) {
+                if (domain != scene::MeshAttributeDomain::point &&
+                    domain != scene::MeshAttributeDomain::corner) {
                     diags.emplace_back(
                         "Geometry '" + geometry.name +
                         "' uses unsupported " + std::string{name} +
@@ -152,21 +152,21 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
             };
         const auto normal_domain =
             geometry.normals.values.empty()
-                ? contract::MeshAttributeDomain::point
+                ? scene::MeshAttributeDomain::point
                 : geometry.normals.domain;
         const auto uv_domain =
             geometry.uv.values.empty()
-                ? contract::MeshAttributeDomain::point
+                ? scene::MeshAttributeDomain::point
                 : geometry.uv.domain;
         upload.default_uv_available =
             geometry.default_uv_available.value_or(!geometry.uv.values.empty());
         const auto uv_tangent_domain =
             geometry.uv_tangents.values.empty()
-                ? contract::MeshAttributeDomain::point
+                ? scene::MeshAttributeDomain::point
                 : geometry.uv_tangents.domain;
         const auto generated_domain =
             geometry.generated.values.empty()
-                ? contract::MeshAttributeDomain::point
+                ? scene::MeshAttributeDomain::point
                 : geometry.generated.domain;
         if (!require_vertex_or_corner("normal", normal_domain) ||
             !require_vertex_or_corner("UV", uv_domain) ||
@@ -175,16 +175,16 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
             return;
         }
         upload.attribute_domains =
-            (normal_domain == contract::MeshAttributeDomain::corner
+            (normal_domain == scene::MeshAttributeDomain::corner
                  ? geometry_normal_corner
                  : 0u) |
-            (uv_domain == contract::MeshAttributeDomain::corner
+            (uv_domain == scene::MeshAttributeDomain::corner
                  ? geometry_uv_corner
                  : 0u) |
-            (uv_tangent_domain == contract::MeshAttributeDomain::corner
+            (uv_tangent_domain == scene::MeshAttributeDomain::corner
                  ? geometry_uv_tangent_corner
                  : 0u) |
-            (generated_domain == contract::MeshAttributeDomain::corner
+            (generated_domain == scene::MeshAttributeDomain::corner
                  ? geometry_generated_corner
                  : 0u);
         if (geometry.normals.values.empty()) {
@@ -228,7 +228,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
             (pointiness_values.empty() ? 0u : 1u));
         if (!pointiness_values.empty()) {
             auto &attribute = upload.attributes.emplace_back();
-            attribute.id = contract::cycles_pointiness_attribute_id;
+            attribute.id = scene::cycles_pointiness_attribute_id;
             attribute.domain = attribute_domain_point;
             attribute.values.reserve(pointiness_values.size());
             for (const auto value : pointiness_values) {
@@ -237,7 +237,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
             }
         }
         for (const auto &[name, source] : geometry.color_attributes) {
-            const auto id = contract::attribute_id(name);
+            const auto id = scene::attribute_id(name);
             if (!geometry_attribute_residency.contains(id)) {
                 continue;
             }
@@ -307,7 +307,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         }
         if (diags.empty() &&
             !geometry.triangles.empty() &&
-            geometry.ptex_uv.domain == contract::MeshAttributeDomain::corner &&
+            geometry.ptex_uv.domain == scene::MeshAttributeDomain::corner &&
             geometry.ptex_uv.values.size() == geometry.triangles.size() * 3u) {
             upload.ptex_uv_corner.reserve(geometry.ptex_uv.values.size());
             for (const auto &v : geometry.ptex_uv.values) {
@@ -433,12 +433,12 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
     if (can_release_redundant_mesh_buffers) {
         const auto emissive_materials =
             collect_emission_sampling_materials(*data);
-        const auto has_volume_material = [&](contract::MaterialId mat) noexcept {
+        const auto has_volume_material = [&](scene::MaterialId mat) noexcept {
             const auto it = data->material_bindings.find(mat);
             return it != data->material_bindings.end() &&
                    (it->second.flags & material_flag_has_volume) != 0u;
         };
-        const auto keeps_bindless = [&](contract::MaterialId mat) noexcept {
+        const auto keeps_bindless = [&](scene::MaterialId mat) noexcept {
             return emissive_materials.contains(mat) ||
                    state.surface_bssrdf_materials.contains(mat) ||
                    has_volume_material(mat);
@@ -474,14 +474,14 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         bool any_disp_material = false;
         for (const auto &[mat_id, mat] : snapshot.materials) {
             static_cast<void>(mat_id);
-            if (contract::uses_true_displacement(mat.displacement_method) &&
-                mat.shader.root(contract::ShaderDomain::displacement)) {
+            if (scene::uses_true_displacement(mat.displacement_method) &&
+                mat.shader.root(scene::ShaderDomain::displacement)) {
                 any_disp_material = true;
                 break;
             }
         }
         if (any_disp_material) {
-            std::unordered_map<std::uint64_t, const contract::InstanceDesc *>
+            std::unordered_map<std::uint64_t, const scene::InstanceDesc *>
                 first_obj;
             for (const auto &[inst_id, inst] : snapshot.instances) {
                 static_cast<void>(inst_id);
@@ -491,9 +491,9 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
                 const auto obj_it = first_obj.find(entry.id.value);
                 const auto overrides =
                     obj_it != first_obj.end() && obj_it->second != nullptr
-                        ? std::span<const contract::MaterialId>{
+                        ? std::span<const scene::MaterialId>{
                               obj_it->second->material_overrides}
-                        : std::span<const contract::MaterialId>{};
+                        : std::span<const scene::MaterialId>{};
                 if (!make_cycles_mesh_displacement_plan(
                          *entry.geometry, snapshot.materials, overrides)
                          .empty()) {
@@ -860,7 +860,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         // Explicit primitive intervals preserve the source renderer's per-face
         // identity. Coincident layers may shade and shadow each other.
         if (mesh_entries[i].geometry->refinement ||
-            contract::cycles_primitive_offset_of(*mesh_entries[i].geometry)) { return; }
+            scene::cycles_primitive_offset_of(*mesh_entries[i].geometry)) { return; }
         const auto &mesh = state.uploads[i];
         aliases[i] = build_triangle_self_aliases(mesh.positions, mesh.triangles,
                                                   mesh.triangle_material_slots);

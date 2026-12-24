@@ -31,7 +31,7 @@ static_assert(PSYCLES_CORE_CAPI_VERSION == 1u);
 static_assert(psycles::adapter::usd::openusd_hydra_enabled() == bool(EXPECT_HYDRA));
 
 int main() {
-    if (psycles::contract::IntegratorConfig{}.plugin_name != "path") return 2;
-    psycles::contract::SceneDatabase scene;
-    return scene.apply(psycles::contract::SceneDelta{}).committed ? 0 : 1;
+    if (psycles::scene::IntegratorConfig{}.plugin_name != "path") return 2;
+    psycles::scene::SceneDatabase scene;
+    return scene.apply(psycles::scene::SceneDelta{}).committed ? 0 : 1;
 }

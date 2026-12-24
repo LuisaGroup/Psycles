@@ -50,7 +50,7 @@ constexpr auto particle_outputs = std::array{
                                  bool fallback = false) noexcept {
   const auto iter = node->properties.find(name);
   if (iter == node->properties.end() ||
-      iter->second.type != contract::SocketType::boolean) {
+      iter->second.type != scene::SocketType::boolean) {
     return fallback;
   }
   if (const auto *value = std::get_if<bool>(&iter->second.value)) {
@@ -64,7 +64,7 @@ constexpr auto particle_outputs = std::array{
                                           std::uint64_t fallback = 0u) noexcept {
   const auto iter = node->properties.find(name);
   if (iter == node->properties.end() ||
-      iter->second.type != contract::SocketType::unsigned_integer) {
+      iter->second.type != scene::SocketType::unsigned_integer) {
     return fallback;
   }
   if (const auto *value = std::get_if<std::uint64_t>(&iter->second.value)) {

@@ -24,7 +24,7 @@ void expect(bool cond, const std::string &msg) {
 }
 
 void test_texel_transfer() {
-  using namespace psycles::contract;
+  using namespace psycles::scene;
   using namespace psycles::io;
   using namespace psycles::render::detail;
   constexpr auto filter = ImageColorSpace::srgb_linear_filter;
@@ -56,7 +56,7 @@ void test_texel_transfer() {
 }
 
 void test_texture_limit_downscale() {
-  using namespace psycles::contract;
+  using namespace psycles::scene;
   using namespace psycles::io;
   using namespace psycles::render::detail;
 

@@ -16,16 +16,16 @@ using namespace psycles::render;
 using namespace psycles::render::detail;
 namespace f = psycles::test_support::light_parameters;
 namespace sampling = analytic_light_sampling;
-namespace contract = psycles::contract;
+namespace scene = psycles::scene;
 
 auto prepare_scene(const std::vector<f::Record> &records) {
-  contract::SceneSnapshot snapshot;
+  scene::SceneSnapshot snapshot;
   LuisaSceneData scene;
   scene.cycles_svm = std::make_unique<CyclesSvmRuntime>();
   for (unsigned i = 0; i < records.size(); ++i) {
     const auto &r = records[i]; const auto &v = r.v;
-    contract::LightDesc light;
-    light.type = r.spot ? contract::LightType::spot : contract::LightType::area;
+    scene::LightDesc light;
+    light.type = r.spot ? scene::LightType::spot : scene::LightType::area;
     light.power = 1;
     light.color = {1,1,1};
     for (unsigned column = 0; column < 4; ++column) {
@@ -36,7 +36,7 @@ auto prepare_scene(const std::vector<f::Record> &records) {
     light.spread = light.spot_angle = v[12];
     light.spot_smooth = v[13]; light.size = v[14]; light.size_y = v[15];
     light.normalize = r.normalize; light.ellipse = r.ellipse; light.is_sphere = r.sphere;
-    const contract::LightId id{i+1u};
+    const scene::LightId id{i+1u};
     snapshot.lights.emplace(id, std::move(light));
     scene.cycles_svm->object_identities.light_indices.emplace(id, i);
   }
@@ -186,7 +186,7 @@ int main(int argc, char **argv) {
     const auto normalize = (light.flags & light_flag_normalize) != 0u;
     for (unsigned j = 0; j < f::outputs; ++j) { out.write(base+j, 0.0f); }
     VolumeLightIntervalResult interval{{0.0f,10.0f},false};
-    $if(light.type == unsigned(contract::LightType::spot)) {
+    $if(light.type == unsigned(scene::LightType::spot)) {
       out.write(base, sampling::spot_light_attenuation(local_ray, light.spot));
       const auto uv = sampling::spot_light_uv(local_ray, light.spot.half_cot_half_spot_angle);
       out.write(base+1u, uv.x); out.write(base+2u, uv.y);

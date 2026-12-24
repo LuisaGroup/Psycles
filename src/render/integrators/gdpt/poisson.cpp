@@ -233,7 +233,7 @@ void GdptPoissonSolver::solve(Device &device,
                               std::uint32_t width,
                               std::uint32_t height,
                               std::uint32_t total_samples,
-                              const contract::IntegratorConfig &cfg) {
+                              const scene::IntegratorConfig &cfg) {
   const std::uint32_t pixel_count = std::max(width * height, 1u);
   const std::uint32_t samples = std::max(total_samples, 1u);
   const std::uint32_t mode = cfg.gdpt_reconstruct_mode;

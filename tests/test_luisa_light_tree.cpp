@@ -26,7 +26,7 @@ namespace {
 
 using namespace psycles;
 using namespace psycles::compiler;
-using namespace psycles::contract;
+using namespace psycles::scene;
 using namespace psycles::render::detail;
 using namespace psycles::lights;
 using namespace luisa;
@@ -130,7 +130,7 @@ constexpr std::uint32_t sample_count = 8192u;
             .geometry = geometry_id,
             .transform = transform,
             .material_overrides = {override_material},
-            .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 9u}});
+            .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 9u}});
     snapshot.lights.emplace(
         light_id,
         LightDesc{.name = "point emitter", .type = LightType::point});
@@ -263,14 +263,14 @@ constexpr std::uint32_t sample_count = 8192u;
     LightDesc regular{
         .name = "regular",
         .type = LightType::point,
-        .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{.object_index = 11u}};
+        .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.object_index = 11u}};
     LightDesc portal{
         .name = "portal",
         .type = LightType::area,
         .size = 2.0f,
         .size_y = 3.0f,
         .is_portal = true,
-        .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{.object_index = 12u}};
+        .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.object_index = 12u}};
     LightDesc zero_strength{
         .name = "zero strength",
         .type = LightType::point,

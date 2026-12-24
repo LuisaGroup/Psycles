@@ -69,21 +69,21 @@ reject_final_object(std::string diagnostic) {
   return dot(cross(c0, c1), c2) < 0.0f;
 }
 
-[[nodiscard]] std::string instance_label(contract::InstanceId id) {
+[[nodiscard]] std::string instance_label(scene::InstanceId id) {
   return "instance " + std::to_string(id.value);
 }
 
-[[nodiscard]] std::string light_label(contract::LightId id) {
+[[nodiscard]] std::string light_label(scene::LightId id) {
   return "light " + std::to_string(id.value);
 }
 
 } // namespace
 
 ObjectIdentityPlan
-plan_object_identities(const contract::SceneSnapshot &scene) {
-  const auto declared_count = contract::cycles_object_count_of(scene);
+plan_object_identities(const scene::SceneSnapshot &scene) {
+  const auto declared_count = scene::cycles_object_count_of(scene);
   const auto background_object_index =
-      contract::cycles_background_object_index_of(scene);
+      scene::cycles_background_object_index_of(scene);
   const auto has_background = scene.world_shader.has_value() ||
                               background_object_index.has_value();
   std::map<std::uint32_t, std::string> owners;
@@ -111,7 +111,7 @@ plan_object_identities(const contract::SceneSnapshot &scene) {
 
   ObjectIdentityPlan result;
   for (const auto &[instance_id, instance] : scene.instances) {
-    if (const auto obj_idx = contract::cycles_object_index_of(instance)) {
+    if (const auto obj_idx = scene::cycles_object_index_of(instance)) {
       if (auto error = claim(*obj_idx, instance_label(instance_id))) {
         return reject(std::move(*error));
       }
@@ -122,7 +122,7 @@ plan_object_identities(const contract::SceneSnapshot &scene) {
     }
   }
   for (const auto &[light_id, light] : scene.lights) {
-    if (const auto obj_idx = contract::cycles_object_index_of(light)) {
+    if (const auto obj_idx = scene::cycles_object_index_of(light)) {
       if (auto error = claim(*obj_idx, light_label(light_id))) {
         return reject(std::move(*error));
       }
@@ -169,7 +169,7 @@ plan_object_identities(const contract::SceneSnapshot &scene) {
     };
 
     for (const auto &[instance_id, instance] : scene.instances) {
-      if (contract::cycles_object_index_of(instance)) {
+      if (scene::cycles_object_index_of(instance)) {
         continue;
       }
       const auto index = allocate();
@@ -180,7 +180,7 @@ plan_object_identities(const contract::SceneSnapshot &scene) {
       result.instance_indices.emplace(instance_id, *index);
     }
     for (const auto &[light_id, light] : scene.lights) {
-      if (contract::cycles_object_index_of(light)) {
+      if (scene::cycles_object_index_of(light)) {
         continue;
       }
       const auto index = allocate();
@@ -231,7 +231,7 @@ pack_particle_table(std::span<const ParticleTableObject> objects) {
   };
   struct Group {
     std::uint32_t source_system{};
-    std::vector<contract::CyclesParticleSource> particles;
+    std::vector<scene::CyclesParticleSource> particles;
   };
 
   std::vector<Group> groups;
@@ -266,7 +266,7 @@ pack_particle_table(std::span<const ParticleTableObject> objects) {
 
   // Cycles ParticleSystemManager always creates dummy entry zero, including
   // scenes with no qualifying particle systems.
-  result.particles.emplace_back(contract::CyclesParticleSource{});
+  result.particles.emplace_back(scene::CyclesParticleSource{});
   std::map<std::uint32_t, std::uint32_t> group_offsets;
   for (const auto &group : groups) {
     const auto offset = result.particles.size();

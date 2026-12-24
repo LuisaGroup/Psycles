@@ -62,7 +62,7 @@ optional_unsigned_number(yyjson_val *value) noexcept;
     yyjson_val *value,
     Vec4f fallback = {}) noexcept;
 
-[[nodiscard]] std::optional<contract::CyclesParticleSource>
+[[nodiscard]] std::optional<scene::CyclesParticleSource>
 cycles_particle_source(yyjson_val *value) noexcept;
 
 [[nodiscard]] Mat4f matrix(yyjson_val *value) noexcept;
@@ -72,32 +72,32 @@ cycles_particle_source(yyjson_val *value) noexcept;
     const char *collection,
     std::string_view identifier) noexcept;
 
-[[nodiscard]] std::optional<contract::NishitaSkyDesc>
+[[nodiscard]] std::optional<scene::NishitaSkyDesc>
 find_simple_world_nishita(yyjson_val *world);
 
-[[nodiscard]] contract::ShaderGraph diffuse_graph(
+[[nodiscard]] scene::ShaderGraph diffuse_graph(
     Vec3f color,
     float roughness = 0.0f);
 
-[[nodiscard]] contract::ShaderGraph cycles_default_surface_graph();
+[[nodiscard]] scene::ShaderGraph cycles_default_surface_graph();
 
-[[nodiscard]] contract::ShaderGraph emission_graph(
+[[nodiscard]] scene::ShaderGraph emission_graph(
     Vec3f color,
     float strength);
 
-[[nodiscard]] contract::ShaderGraph normalized_material_graph(
+[[nodiscard]] scene::ShaderGraph normalized_material_graph(
     yyjson_val *material,
     const std::map<
         std::string,
-        contract::ImageId,
+        scene::ImageId,
         std::less<>> &image_ids,
     const std::map<
         std::string,
-        contract::ImageColorSpace,
+        scene::ImageColorSpace,
         std::less<>> &image_color_spaces,
     const std::map<
         std::string,
-        contract::ImageAlphaType,
+        scene::ImageAlphaType,
         std::less<>> &image_alpha_types,
     const std::map<
         std::string,

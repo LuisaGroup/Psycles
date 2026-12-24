@@ -52,13 +52,13 @@ struct OrderedGeometry {
 };
 
 struct StaticMeshTransform {
-  const contract::InstanceDesc *instance{};
+  const scene::InstanceDesc *instance{};
   const CyclesInstanceIntersectionPlan *plan{};
 };
 
 struct GeometryInstanceUser {
   std::uint32_t object_index{};
-  const contract::InstanceDesc *instance{nullptr};
+  const scene::InstanceDesc *instance{nullptr};
 };
 
 struct GeometryPackingStats {
@@ -158,8 +158,8 @@ struct NormalVector {
 }
 
 [[nodiscard]] AttributeElement
-mesh_element(contract::MeshAttributeDomain domain) noexcept {
-  using enum contract::MeshAttributeDomain;
+mesh_element(scene::MeshAttributeDomain domain) noexcept {
+  using enum scene::MeshAttributeDomain;
   switch (domain) {
   case point:
     return ATTR_ELEMENT_VERTEX;
@@ -251,8 +251,8 @@ void append_tangent_sources(GeometryAttributeInput &input,
 
 [[nodiscard]] bool append_shader_requests(
     std::vector<std::uint64_t> &requests, std::set<std::uint64_t> &seen,
-    contract::MaterialId material,
-    const std::map<contract::MaterialId, std::uint32_t>
+    scene::MaterialId material,
+    const std::map<scene::MaterialId, std::uint32_t>
         &material_shader_indices,
     const CompiledShaderTable &compilation, std::string &diagnostic) {
   const auto shader = material_shader_indices.find(material);
@@ -275,9 +275,9 @@ void append_tangent_sources(GeometryAttributeInput &input,
 template <typename Geometry>
 [[nodiscard]] bool resolve_geometry_shader_slots(
     std::span<const GeometryInstanceUser> users, const Geometry &geometry,
-    std::vector<contract::MaterialId> &resolved,
+    std::vector<scene::MaterialId> &resolved,
     std::string &diagnostic) {
-  const auto effective_slots = [&](const contract::InstanceDesc &instance) {
+  const auto effective_slots = [&](const scene::InstanceDesc &instance) {
     auto slots = geometry.material_slots;
     if (slots.size() < instance.material_overrides.size()) {
       slots.resize(instance.material_overrides.size());
@@ -316,8 +316,8 @@ template <typename Geometry>
 }
 
 [[nodiscard]] bool resolve_shader_index(
-    contract::MaterialId material,
-    const std::map<contract::MaterialId, std::uint32_t>
+    scene::MaterialId material,
+    const std::map<scene::MaterialId, std::uint32_t>
         &material_shader_indices,
     const CompiledShaderTable &compilation, std::uint32_t &shader,
     std::string &diagnostic) {
@@ -340,7 +340,7 @@ template <typename Geometry>
 template <typename Geometry>
 [[nodiscard]] bool collect_geometry_requests(
     std::span<const GeometryInstanceUser> users, const Geometry &geometry,
-    const std::map<contract::MaterialId, std::uint32_t>
+    const std::map<scene::MaterialId, std::uint32_t>
         &material_shader_indices,
     const CompiledShaderTable &compilation,
     std::vector<std::uint64_t> &requests, std::string &diagnostic) {
@@ -365,7 +365,7 @@ template <typename Geometry>
 }
 
 [[nodiscard]] bool append_mesh_named_sources(
-    GeometryAttributeInput &input, const contract::TriangleMeshDesc &geometry,
+    GeometryAttributeInput &input, const scene::TriangleMeshDesc &geometry,
     const GeometryUpload &upload,
     const std::map<std::string, std::uint64_t, std::less<>> &named_ids,
     std::string &diagnostic) {
@@ -398,7 +398,7 @@ template <typename Geometry>
       continue;
     }
     if (const auto *bytes_map =
-            contract::cycles_byte_color_attributes_of(geometry);
+            scene::cycles_byte_color_attributes_of(geometry);
         bytes_map != nullptr) {
       if (const auto bytes = bytes_map->find(name); bytes != bytes_map->end()) {
         input.attributes.emplace_back(GeometryAttributeSource{
@@ -502,8 +502,8 @@ template <typename Geometry>
       }
       const auto legacy_id =
           suffix.undisplaced
-              ? contract::uv_undisplaced_tangent_attribute_id(base)
-              : contract::uv_tangent_attribute_id(base);
+              ? scene::uv_undisplaced_tangent_attribute_id(base)
+              : scene::uv_tangent_attribute_id(base);
       const auto *attribute = find_upload_attribute(upload, legacy_id);
       if (attribute == nullptr || attribute->values.empty()) {
         diagnostic =
@@ -542,10 +542,10 @@ template <typename Geometry>
 
 [[nodiscard]] GeometryAttributeInput make_mesh_input(
     std::span<const GeometryInstanceUser> users,
-    const contract::TriangleMeshDesc &geometry, const GeometryUpload &upload,
+    const scene::TriangleMeshDesc &geometry, const GeometryUpload &upload,
     std::uint32_t primitive_offset,
     const std::map<std::string, std::uint64_t, std::less<>> &named_ids,
-    const std::map<contract::MaterialId, std::uint32_t>
+    const std::map<scene::MaterialId, std::uint32_t>
         &material_shader_indices,
     const CompiledShaderTable &compilation,
     std::span<const std::uint8_t> shader_uses_ptex,
@@ -563,7 +563,7 @@ template <typename Geometry>
                                  diagnostic)) {
     return {};
   }
-  const auto material_uses_ptex = [&](contract::MaterialId mat) noexcept {
+  const auto material_uses_ptex = [&](scene::MaterialId mat) noexcept {
     const auto it = material_shader_indices.find(mat);
     return it != material_shader_indices.end() &&
            it->second < shader_uses_ptex.size() &&
@@ -732,7 +732,7 @@ template <typename Geometry>
                            undisplaced_uv_tangents);
   }
 
-  const auto material_may_read_generated = [&](contract::MaterialId mat) noexcept {
+  const auto material_may_read_generated = [&](scene::MaterialId mat) noexcept {
     const auto it = material_shader_indices.find(mat);
     if (it == material_shader_indices.end() ||
         it->second >= compilation.shader_node_types_used.size()) {
@@ -956,7 +956,7 @@ template <typename Geometry>
   if (geometry.default_color_attribute) {
     const auto &name = *geometry.default_color_attribute;
     const auto *bytes_map =
-        contract::cycles_byte_color_attributes_of(geometry);
+        scene::cycles_byte_color_attributes_of(geometry);
     if (bytes_map != nullptr && bytes_map->contains(name)) {
       const auto &bytes = bytes_map->at(name);
       input.attributes.emplace_back(GeometryAttributeSource{
@@ -981,7 +981,7 @@ template <typename Geometry>
   }
 
   const auto pointiness =
-      find_upload_attribute(upload, contract::cycles_pointiness_attribute_id);
+      find_upload_attribute(upload, scene::cycles_pointiness_attribute_id);
   if (pointiness != nullptr) {
     input.attributes.emplace_back(GeometryAttributeSource{
         .standard = ATTR_STD_POINTINESS,
@@ -1000,10 +1000,10 @@ template <typename Geometry>
 
 [[nodiscard]] bool append_mesh_volume_grid_sources(
     GeometryAttributeInput &input,
-    const contract::TriangleMeshDesc &geometry,
+    const scene::TriangleMeshDesc &geometry,
     const std::map<std::string, std::uint64_t, std::less<>> &named_ids,
     CyclesSvmGeometrySceneImage &result,
-    contract::GeometryId geometry_id,
+    scene::GeometryId geometry_id,
     std::string &diagnostic) {
   if (geometry.volume_grids.empty()) {
     return true;
@@ -1012,13 +1012,13 @@ template <typename Geometry>
   std::set<std::uint64_t> emitted_named;
   bool any_emitted = false;
   for (const auto &grid : geometry.volume_grids) {
-    const bool cloud = grid.format == contract::VolumeGridFormat::procedural_cloud;
+    const bool cloud = grid.format == scene::VolumeGridFormat::procedural_cloud;
     constexpr auto parameters = shaders::cloud::parameter_count;
     if (cloud && grid.payload.size() != parameters * sizeof(float)) {
       diagnostic = "malformed procedural cloud parameters";
       return false;
     }
-    if (!cloud && (grid.format != contract::VolumeGridFormat::dense_float32 ||
+    if (!cloud && (grid.format != scene::VolumeGridFormat::dense_float32 ||
                    grid.payload.size() < 16u)) {
       continue;
     }
@@ -1114,9 +1114,9 @@ template <typename Geometry>
 
 [[nodiscard]] GeometryAttributeInput make_curve_input(
     std::span<const GeometryInstanceUser> users,
-    const contract::CurveGeometryDesc &geometry, std::uint32_t curve_offset,
+    const scene::CurveGeometryDesc &geometry, std::uint32_t curve_offset,
     const std::map<std::string, std::uint64_t, std::less<>> &named_ids,
-    const std::map<contract::MaterialId, std::uint32_t>
+    const std::map<scene::MaterialId, std::uint32_t>
         &material_shader_indices,
     const CompiledShaderTable &compilation, std::string &diagnostic) {
   GeometryAttributeInput input;
@@ -1133,7 +1133,7 @@ template <typename Geometry>
   const auto curve_values = [&](const auto &source, auto convert, bool cubic = true) {
     using T = decltype(convert(source.front()));
     auto payload = convert_values<T>(source, convert);
-    if (cubic && geometry.basis == contract::CurveBasis::bezier_spans) {
+    if (cubic && geometry.basis == scene::CurveBasis::bezier_spans) {
       bezier_to_cardinal(payload);
     }
     return payload;
@@ -1173,11 +1173,11 @@ template <typename Geometry>
       continue;
     }
     auto element = ATTR_ELEMENT_CURVE_KEY;
-    const bool cubic = layer.interpolation == contract::CurveKeyUvLayer::Interpolation::basis &&
-                       geometry.basis != contract::CurveBasis::linear &&
-                       geometry.shape != contract::CurveShape::thick_linear;
+    const bool cubic = layer.interpolation == scene::CurveKeyUvLayer::Interpolation::basis &&
+                       geometry.basis != scene::CurveBasis::linear &&
+                       geometry.shape != scene::CurveShape::thick_linear;
     if (cubic) {
-      const auto qualifier = contract::curve_basis_is_bspline(geometry.basis)
+      const auto qualifier = scene::curve_basis_is_bspline(geometry.basis)
                                  ? ATTR_ELEMENT_IS_BSPLINE
                                  : ATTR_ELEMENT_IS_CATMULL_ROM;
       element = static_cast<AttributeElement>(element | qualifier);
@@ -1250,18 +1250,18 @@ template <typename Geometry>
 } // namespace
 
 CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
-    const contract::SceneSnapshot &snapshot,
+    const scene::SceneSnapshot &snapshot,
     const CompiledShaderTable &compilation,
-    const std::map<contract::MaterialId, std::uint32_t>
+    const std::map<scene::MaterialId, std::uint32_t>
         &material_shader_indices,
     const ObjectIdentityPlan &object_identities,
     std::span<const CyclesInstanceIntersectionPlan> intersection_plans,
     std::span<const GeometryUpload> mesh_uploads,
-    const std::map<contract::GeometryId, std::uint32_t>
+    const std::map<scene::GeometryId, std::uint32_t>
         &resource_geometry_indices,
-    const std::map<contract::GeometryId, std::uint32_t>
+    const std::map<scene::GeometryId, std::uint32_t>
         &triangle_primitive_offsets,
-    const std::map<contract::GeometryId, std::uint32_t>
+    const std::map<scene::GeometryId, std::uint32_t>
         &curve_primitive_offsets) {
   if (!compilation.table.valid) {
     return reject("Cycles geometry image received an invalid shader table");
@@ -1281,9 +1281,9 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
     }
   }
 
-  std::map<contract::GeometryId, std::uint32_t> first_object;
-  std::map<contract::GeometryId, std::size_t> geometry_users;
-  std::map<contract::GeometryId, StaticMeshTransform> static_mesh_transforms;
+  std::map<scene::GeometryId, std::uint32_t> first_object;
+  std::map<scene::GeometryId, std::size_t> geometry_users;
+  std::map<scene::GeometryId, StaticMeshTransform> static_mesh_transforms;
   std::unordered_map<std::uint64_t, std::vector<GeometryInstanceUser>>
       instances_by_geometry;
   auto plan_index = std::size_t{};
@@ -1342,7 +1342,7 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
       return lhs.object_index < rhs.object_index;
     });
   }
-  const auto lookup_users = [&](contract::GeometryId id)
+  const auto lookup_users = [&](scene::GeometryId id)
       -> std::span<const GeometryInstanceUser> {
     if (const auto iter = instances_by_geometry.find(id.value);
         iter != instances_by_geometry.end()) {
@@ -1364,7 +1364,7 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
                 (object_identities.background_index ? 1u : 0u));
   auto unowned_order =
       static_cast<std::uint64_t>(object_identities.object_count);
-  const auto append_geometry = [&](contract::GeometryId id,
+  const auto append_geometry = [&](scene::GeometryId id,
                                    OrderedGeometryKind kind) {
     const auto owner = first_object.find(id);
     order.emplace_back(OrderedGeometry{
@@ -1462,7 +1462,7 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
     status.worker = std::this_thread::get_id();
     switch (item.kind) {
     case OrderedGeometryKind::mesh: {
-      const contract::GeometryId id{item.id};
+      const scene::GeometryId id{item.id};
       const auto resource = resource_geometry_indices.find(id);
       const auto primitive = triangle_primitive_offsets.find(id);
       if (resource == resource_geometry_indices.end() ||
@@ -1485,7 +1485,7 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
       break;
     }
     case OrderedGeometryKind::curve: {
-      const contract::GeometryId id{item.id};
+      const scene::GeometryId id{item.id};
       const auto primitive = curve_primitive_offsets.find(id);
       if (primitive == curve_primitive_offsets.end()) {
         diagnostic = "Cycles curve geometry " + std::to_string(id.value) +
@@ -1499,7 +1499,7 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
       break;
     }
     case OrderedGeometryKind::light: {
-      const contract::LightId id{item.id};
+      const scene::LightId id{item.id};
       const auto &light = snapshot.lights.at(id);
       input.name = light.name;
       input.kind = GeometryAttributeKind::light;
@@ -1546,11 +1546,11 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
       const auto item = order[base + i];
       const auto image_index = static_cast<std::uint32_t>(base + i);
       if (item.kind == OrderedGeometryKind::light) {
-        result.light_attribute_geometry_indices.emplace(contract::LightId{item.id}, image_index);
+        result.light_attribute_geometry_indices.emplace(scene::LightId{item.id}, image_index);
       } else if (item.kind == OrderedGeometryKind::background) {
         result.background_attribute_geometry_index = image_index;
       } else {
-        const contract::GeometryId id{item.id};
+        const scene::GeometryId id{item.id};
         if (item.kind == OrderedGeometryKind::mesh &&
             !append_mesh_volume_grid_sources(inputs[base + i], snapshot.geometries.at(id),
                                              named_ids, result, id, diagnostic)) {
@@ -1585,7 +1585,7 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
   // The device reads them only for the meshes that explicitly request them.
   for (const auto &[id, mesh] : snapshot.geometries) {
     if (!mesh.authoritative_vertex_normals) { continue; }
-    if (mesh.refinement || mesh.normals.domain != contract::MeshAttributeDomain::point ||
+    if (mesh.refinement || mesh.normals.domain != scene::MeshAttributeDomain::point ||
         mesh.normals.values.size() != mesh.positions.size() || mesh.normals.values.empty()) {
       return reject("Expected an authored normal vector per linear mesh vertex");
     }
@@ -1649,7 +1649,7 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
   static_assert(cycles_shader_identity::shader_mask != unresolved);
   std::vector<std::uint32_t> slot_shaders;
   std::size_t saved_lookups = 0;
-  const auto shader_for = [&](const std::vector<contract::MaterialId> &slots,
+  const auto shader_for = [&](const std::vector<scene::MaterialId> &slots,
                               std::size_t slot, std::uint32_t &shader,
                               std::string &diagnostic) {
     if (fast && slot_shaders[slot] != unresolved) {
@@ -1691,7 +1691,7 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
       return reject(
           "Cycles mesh finalized topology differs from its primitive interval");
     }
-    std::vector<contract::MaterialId> shader_slots;
+    std::vector<scene::MaterialId> shader_slots;
     std::string diagnostic;
     if (!resolve_geometry_shader_slots(lookup_users(id), geometry, shader_slots,
                                        diagnostic)) {
@@ -1787,7 +1787,7 @@ CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
         static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max())) {
       return reject("Cycles curve key table is not representable as uint32");
     }
-    std::vector<contract::MaterialId> shader_slots;
+    std::vector<scene::MaterialId> shader_slots;
     std::string diagnostic;
     if (!resolve_geometry_shader_slots(lookup_users(id), geometry, shader_slots,
                                        diagnostic)) {

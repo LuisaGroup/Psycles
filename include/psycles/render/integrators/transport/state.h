@@ -202,8 +202,8 @@ shadow_shader_state(
     luisa::compute::UInt portal_depth = 0u) noexcept {
     return {
         .ray_visibility =
-            contract::visibility_bit(
-                contract::RayVisibility::shadow),
+            scene::visibility_bit(
+                scene::RayVisibility::shadow),
         .ray_events = 0u,
         .ray_depth = ray_depth + 1u,
         .diffuse_depth = diffuse_depth,
@@ -659,17 +659,17 @@ decide_closest_continuation(
 from_contract_shader_visibility(
     luisa::compute::UInt contract_visibility) noexcept {
     constexpr auto contract_camera =
-        contract::visibility_bit(contract::RayVisibility::camera);
+        scene::visibility_bit(scene::RayVisibility::camera);
     constexpr auto contract_diffuse =
-        contract::visibility_bit(contract::RayVisibility::diffuse);
+        scene::visibility_bit(scene::RayVisibility::diffuse);
     constexpr auto contract_glossy =
-        contract::visibility_bit(contract::RayVisibility::glossy);
+        scene::visibility_bit(scene::RayVisibility::glossy);
     constexpr auto contract_transmission =
-        contract::visibility_bit(contract::RayVisibility::transmission);
+        scene::visibility_bit(scene::RayVisibility::transmission);
     constexpr auto contract_shadow =
-        contract::visibility_bit(contract::RayVisibility::shadow);
+        scene::visibility_bit(scene::RayVisibility::shadow);
     constexpr auto contract_volume =
-        contract::visibility_bit(contract::RayVisibility::volume_scatter);
+        scene::visibility_bit(scene::RayVisibility::volume_scatter);
     // This is a fixed bit permutation, except that the single contract
     // shadow category expands to Cycles' opaque and transparent bits.
     return

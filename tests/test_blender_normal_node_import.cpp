@@ -20,7 +20,7 @@ using psycles::Vec3f;
 using psycles::adapter::blender::load_blender_scene_bundle;
 using namespace psycles::compiler;
 using namespace psycles::compiler::cycles_svm;
-using namespace psycles::contract;
+using namespace psycles::scene;
 
 constexpr auto cycles_record = std::array<std::uint32_t, 8u>{
     0x00000048u, 0xc0800000u, 0x40a00000u, 0x3f800000u,

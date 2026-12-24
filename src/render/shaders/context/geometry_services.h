@@ -19,18 +19,18 @@ struct CyclesInstanceIntersectionPlan;
 // Cycles' first-insertion-wins set algebra, and all typed arrays are committed
 // only if every interval and source relation is valid.
 [[nodiscard]] CyclesSvmGeometrySceneImage build_cycles_svm_geometry_scene_image(
-    const contract::SceneSnapshot &snapshot,
+    const scene::SceneSnapshot &snapshot,
     const compiler::cycles_svm::CompiledShaderTable &compilation,
-    const std::map<contract::MaterialId, std::uint32_t>
+    const std::map<scene::MaterialId, std::uint32_t>
         &material_shader_indices,
     const compiler::cycles_svm::ObjectIdentityPlan &object_identities,
     std::span<const CyclesInstanceIntersectionPlan> intersection_plans,
     std::span<const GeometryUpload> mesh_uploads,
-    const std::map<contract::GeometryId, std::uint32_t>
+    const std::map<scene::GeometryId, std::uint32_t>
         &resource_geometry_indices,
-    const std::map<contract::GeometryId, std::uint32_t>
+    const std::map<scene::GeometryId, std::uint32_t>
         &triangle_primitive_offsets,
-    const std::map<contract::GeometryId, std::uint32_t>
+    const std::map<scene::GeometryId, std::uint32_t>
         &curve_primitive_offsets);
 
 } // namespace psycles::render::detail

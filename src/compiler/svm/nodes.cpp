@@ -44,7 +44,7 @@ namespace {
 
 template<typename T>
 [[nodiscard]] std::optional<T> literal(const GraphInput *input,
-                                       contract::SocketType type) noexcept {
+                                       scene::SocketType type) noexcept {
   if (input == nullptr || input->link != nullptr || !input->value ||
       input->value->type != type) {
     return std::nullopt;
@@ -59,7 +59,7 @@ template<typename T>
     const GraphNode *node, std::string_view name) noexcept {
   const auto iter = node->properties.find(name);
   if (iter == node->properties.end() ||
-      iter->second.type != contract::SocketType::string) {
+      iter->second.type != scene::SocketType::string) {
     return std::nullopt;
   }
   if (const auto *value = std::get_if<std::string>(&iter->second.value)) {
@@ -72,7 +72,7 @@ template<typename T>
     const GraphNode *node, std::string_view name) noexcept {
   const auto iter = node->properties.find(name);
   if (iter == node->properties.end() ||
-      iter->second.type != contract::SocketType::boolean) {
+      iter->second.type != scene::SocketType::boolean) {
     return std::nullopt;
   }
   if (const auto *value = std::get_if<bool>(&iter->second.value)) {
@@ -760,7 +760,7 @@ public:
       folder.bypass_or_discard(closure1);
     } else if (factor->link == nullptr) {
       const auto value =
-          literal<float>(factor, contract::SocketType::floating);
+          literal<float>(factor, scene::SocketType::floating);
       if (!value) {
         return;
       }
@@ -816,11 +816,11 @@ public:
       return;
     }
     const auto height =
-        literal<float>(input("Height"), contract::SocketType::floating);
+        literal<float>(input("Height"), scene::SocketType::floating);
     const auto midlevel =
-        literal<float>(input("Midlevel"), contract::SocketType::floating);
+        literal<float>(input("Midlevel"), scene::SocketType::floating);
     const auto scale =
-        literal<float>(input("Scale"), contract::SocketType::floating);
+        literal<float>(input("Scale"), scene::SocketType::floating);
     if (height && midlevel && scale &&
         ((*height - *midlevel == 0.0f) || *scale == 0.0f)) {
       folder.make_zero();
@@ -885,11 +885,11 @@ public:
       return;
     }
     const auto vector =
-        literal<Vec3f>(input("Vector"), contract::SocketType::color);
+        literal<Vec3f>(input("Vector"), scene::SocketType::color);
     const auto midlevel =
-        literal<float>(input("Midlevel"), contract::SocketType::floating);
+        literal<float>(input("Midlevel"), scene::SocketType::floating);
     const auto scale =
-        literal<float>(input("Scale"), contract::SocketType::floating);
+        literal<float>(input("Scale"), scene::SocketType::floating);
     if (vector && midlevel && scale &&
         (((vector->x == 0.0f && vector->y == 0.0f && vector->z == 0.0f) &&
           *midlevel == 0.0f) ||
@@ -968,14 +968,14 @@ public:
     auto *clamp = graph.add_node(
         node_type::clamp_range, label + " Clamp",
         {{.name = "Value", .type = GraphSocketType::floating,
-          .value = contract::SocketValue::floating(1.0f)},
+          .value = scene::SocketValue::floating(1.0f)},
          {.name = "Min", .type = GraphSocketType::floating,
-          .value = contract::SocketValue::floating(0.0f)},
+          .value = scene::SocketValue::floating(0.0f)},
          {.name = "Max", .type = GraphSocketType::floating,
-          .value = contract::SocketValue::floating(1.0f)}},
+          .value = scene::SocketValue::floating(1.0f)}},
         {{.name = "Result", .type = GraphSocketType::floating, .links = {}}},
         GraphNodeSpecialType::none,
-        {{"Mode", contract::SocketValue::string("MINMAX")}});
+        {{"Mode", scene::SocketValue::string("MINMAX")}});
     const auto users = result->links;
     for (auto *input : users) {
       graph.disconnect(input);
@@ -1012,11 +1012,11 @@ public:
     }
     if (folder.all_inputs_constant()) {
       const auto value1 =
-          literal<float>(input("Value1"), contract::SocketType::floating);
+          literal<float>(input("Value1"), scene::SocketType::floating);
       const auto value2 =
-          literal<float>(input("Value2"), contract::SocketType::floating);
+          literal<float>(input("Value2"), scene::SocketType::floating);
       const auto value3 =
-          literal<float>(input("Value3"), contract::SocketType::floating);
+          literal<float>(input("Value3"), scene::SocketType::floating);
       if (value1 && value2 && value3) {
         folder.make_constant(
             svm_math(*operation, *value1, *value2, *value3));
@@ -1059,13 +1059,13 @@ public:
       return;
     }
     const auto factor_value =
-        literal<float>(factor, contract::SocketType::floating);
+        literal<float>(factor, scene::SocketType::floating);
     if (!factor_value) {
       return;
     }
     if (color != nullptr && color->link == nullptr) {
       const auto color_value =
-          literal<Vec3f>(color, contract::SocketType::color);
+          literal<Vec3f>(color, scene::SocketType::color);
       if (color_value) {
         folder.make_constant(cycles_invert(*color_value, *factor_value));
       }
@@ -1094,11 +1094,11 @@ public:
     }
     if (folder.all_inputs_constant()) {
       const auto factor =
-          literal<float>(input("Fac"), contract::SocketType::floating);
+          literal<float>(input("Fac"), scene::SocketType::floating);
       const auto color1 =
-          literal<Vec3f>(input("Color1"), contract::SocketType::color);
+          literal<Vec3f>(input("Color1"), scene::SocketType::color);
       const auto color2 =
-          literal<Vec3f>(input("Color2"), contract::SocketType::color);
+          literal<Vec3f>(input("Color2"), scene::SocketType::color);
       if (factor && color1 && color2) {
         folder.make_constant_clamp(
             cycles_svm_mix_clamped_factor(*type, *factor, *color1, *color2),
@@ -1191,9 +1191,9 @@ public:
     }
     if (folder.all_inputs_constant()) {
       const auto factor =
-          literal<float>(input("Factor"), contract::SocketType::floating);
-      const auto a = literal<Vec3f>(input("A"), contract::SocketType::color);
-      const auto b = literal<Vec3f>(input("B"), contract::SocketType::color);
+          literal<float>(input("Factor"), scene::SocketType::floating);
+      const auto a = literal<Vec3f>(input("A"), scene::SocketType::color);
+      const auto b = literal<Vec3f>(input("B"), scene::SocketType::color);
       if (factor && a && b) {
         const auto t = *use_clamp
                            ? cycles_clamp(*factor, 0.0f, 1.0f)
@@ -1253,11 +1253,11 @@ public:
     }
     if (folder.all_inputs_constant()) {
       const auto factor =
-          literal<float>(input("Factor"), contract::SocketType::floating);
+          literal<float>(input("Factor"), scene::SocketType::floating);
       const auto a =
-          literal<float>(input("A"), contract::SocketType::floating);
+          literal<float>(input("A"), scene::SocketType::floating);
       const auto b =
-          literal<float>(input("B"), contract::SocketType::floating);
+          literal<float>(input("B"), scene::SocketType::floating);
       if (factor && a && b) {
         const auto t = *use_clamp
                            ? cycles_clamp(*factor, 0.0f, 1.0f)
@@ -1302,9 +1302,9 @@ public:
     }
     if (folder.all_inputs_constant()) {
       const auto factor =
-          literal<float>(input("Factor"), contract::SocketType::floating);
-      const auto a = literal<Vec3f>(input("A"), contract::SocketType::vector);
-      const auto b = literal<Vec3f>(input("B"), contract::SocketType::vector);
+          literal<float>(input("Factor"), scene::SocketType::floating);
+      const auto a = literal<Vec3f>(input("A"), scene::SocketType::vector);
+      const auto b = literal<Vec3f>(input("B"), scene::SocketType::vector);
       if (factor && a && b) {
         const auto t = *use_clamp
                            ? cycles_clamp(*factor, 0.0f, 1.0f)
@@ -1353,9 +1353,9 @@ public:
       return;
     }
     const auto factor =
-        literal<Vec3f>(input("Factor"), contract::SocketType::vector);
-    const auto a = literal<Vec3f>(input("A"), contract::SocketType::vector);
-    const auto b = literal<Vec3f>(input("B"), contract::SocketType::vector);
+        literal<Vec3f>(input("Factor"), scene::SocketType::vector);
+    const auto a = literal<Vec3f>(input("A"), scene::SocketType::vector);
+    const auto b = literal<Vec3f>(input("B"), scene::SocketType::vector);
     if (factor && a && b) {
       const auto t = *use_clamp ? cycles_saturate(*factor) : *factor;
       folder.make_constant(
@@ -1377,8 +1377,8 @@ class GammaNode final : public GraphNode {
 public:
   void inline_blender_constant_fold(const ConstantFolder &folder) override {
     if (!folder.all_inputs_constant()) { return; }
-    const auto color = literal<Vec3f>(input("Color"), contract::SocketType::color);
-    const auto gamma = literal<float>(input("Gamma"), contract::SocketType::floating);
+    const auto color = literal<Vec3f>(input("Color"), scene::SocketType::color);
+    const auto gamma = literal<float>(input("Gamma"), scene::SocketType::floating);
     if (!color || !gamma) { return; }
     // Blender BLI_math_base.hh::safe_pow, before Cycles' distinct gamma==0
     // identity. RGB/Value node outputs are still links in this phase.
@@ -1394,9 +1394,9 @@ public:
     auto *gamma = input("Gamma");
     if (folder.all_inputs_constant()) {
       const auto color_value =
-          literal<Vec3f>(color, contract::SocketType::color);
+          literal<Vec3f>(color, scene::SocketType::color);
       const auto gamma_value =
-          literal<float>(gamma, contract::SocketType::floating);
+          literal<float>(gamma, scene::SocketType::floating);
       if (color_value && gamma_value) {
         folder.make_constant(cycles_gamma(*color_value, *gamma_value));
       }
@@ -1424,11 +1424,11 @@ public:
       return;
     }
     const auto color =
-        literal<Vec3f>(input("Color"), contract::SocketType::color);
+        literal<Vec3f>(input("Color"), scene::SocketType::color);
     const auto bright =
-        literal<float>(input("Bright"), contract::SocketType::floating);
+        literal<float>(input("Bright"), scene::SocketType::floating);
     const auto contrast =
-        literal<float>(input("Contrast"), contract::SocketType::floating);
+        literal<float>(input("Contrast"), scene::SocketType::floating);
     if (color && bright && contrast) {
       folder.make_constant(
           cycles_brightness_contrast(*color, *bright, *contrast));
@@ -1469,11 +1469,11 @@ public:
     }
     const auto type = clamp_type(this);
     const auto value =
-        literal<float>(input("Value"), contract::SocketType::floating);
+        literal<float>(input("Value"), scene::SocketType::floating);
     const auto minimum =
-        literal<float>(input("Min"), contract::SocketType::floating);
+        literal<float>(input("Min"), scene::SocketType::floating);
     const auto maximum =
-        literal<float>(input("Max"), contract::SocketType::floating);
+        literal<float>(input("Max"), scene::SocketType::floating);
     if (!type || !value || !minimum || !maximum) {
       return;
     }
@@ -1509,7 +1509,7 @@ public:
     }
     const auto type = combsep_color_type(this);
     const auto color =
-        literal<Vec3f>(input("Color"), contract::SocketType::color);
+        literal<Vec3f>(input("Color"), scene::SocketType::color);
     if (!type || !color) {
       return;
     }
@@ -1548,11 +1548,11 @@ public:
     }
     const auto type = combsep_color_type(this);
     const auto red =
-        literal<float>(input("Red"), contract::SocketType::floating);
+        literal<float>(input("Red"), scene::SocketType::floating);
     const auto green =
-        literal<float>(input("Green"), contract::SocketType::floating);
+        literal<float>(input("Green"), scene::SocketType::floating);
     const auto blue =
-        literal<float>(input("Blue"), contract::SocketType::floating);
+        literal<float>(input("Blue"), scene::SocketType::floating);
     if (type && red && green && blue) {
       folder.make_constant(cycles_combine_color(*type, {*red, *green, *blue}));
     }
@@ -1604,11 +1604,11 @@ public:
       return;
     }
     const auto x =
-        literal<float>(input("X"), contract::SocketType::floating);
+        literal<float>(input("X"), scene::SocketType::floating);
     const auto y =
-        literal<float>(input("Y"), contract::SocketType::floating);
+        literal<float>(input("Y"), scene::SocketType::floating);
     const auto z =
-        literal<float>(input("Z"), contract::SocketType::floating);
+        literal<float>(input("Z"), scene::SocketType::floating);
     if (x && y && z) {
       folder.make_constant({*x, *y, *z});
     }
@@ -1651,7 +1651,7 @@ public:
       return;
     }
     const auto vector =
-        literal<Vec3f>(input("Vector"), contract::SocketType::color);
+        literal<Vec3f>(input("Vector"), scene::SocketType::color);
     if (!vector) {
       return;
     }

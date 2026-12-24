@@ -16,10 +16,10 @@
 #include <type_traits>
 #include <utility>
 
-namespace psycles::examples::pbrt_audit {
+namespace psycles::apps::pbrt::audit {
 
-inline std::string_view image_space_name(contract::ImageColorSpace space) {
-    using contract::ImageColorSpace;
+inline std::string_view image_space_name(scene::ImageColorSpace space) {
+    using scene::ImageColorSpace;
     switch (space) {
         case ImageColorSpace::data: return "data";
         case ImageColorSpace::linear: return "linear";
@@ -31,8 +31,8 @@ inline std::string_view image_space_name(contract::ImageColorSpace space) {
 }
 
 template<class Quote>
-void bindings(const std::filesystem::path &path, const contract::SceneSnapshot &scene, Quote quote) {
-    using namespace contract;
+void bindings(const std::filesystem::path &path, const scene::SceneSnapshot &scene, Quote quote) {
+    using namespace scene;
     std::ofstream out(path, std::ios::binary);
     if (!out) { throw std::runtime_error("cannot open binding report"); }
     out << std::setprecision(std::numeric_limits<float>::max_digits10) << std::boolalpha;
@@ -154,4 +154,4 @@ void bindings(const std::filesystem::path &path, const contract::SceneSnapshot &
     if (!out) { throw std::runtime_error("cannot write binding report"); }
 }
 
-} // namespace psycles::examples::pbrt_audit
+} // namespace psycles::apps::pbrt::audit

@@ -6,11 +6,11 @@
 namespace psycles::render::detail {
 namespace {
 
-[[nodiscard]] std::optional<contract::MaterialId>
+[[nodiscard]] std::optional<scene::MaterialId>
 triangle_material(
-    const contract::TriangleMeshDesc &geometry,
+    const scene::TriangleMeshDesc &geometry,
     std::size_t primitive_index,
-    std::span<const contract::MaterialId> material_overrides) noexcept {
+    std::span<const scene::MaterialId> material_overrides) noexcept {
     const auto slot =
         primitive_index < geometry.triangle_material_slots.size()
             ? geometry.triangle_material_slots[primitive_index]
@@ -28,10 +28,10 @@ triangle_material(
 }// namespace
 
 CyclesMeshDisplacementPlan make_cycles_mesh_displacement_plan(
-    const contract::TriangleMeshDesc &geometry,
-    const std::map<contract::MaterialId,
-                   contract::MaterialDesc> &materials,
-    std::span<const contract::MaterialId> material_overrides) {
+    const scene::TriangleMeshDesc &geometry,
+    const std::map<scene::MaterialId,
+                   scene::MaterialDesc> &materials,
+    std::span<const scene::MaterialId> material_overrides) {
     CyclesMeshDisplacementPlan result;
     result.true_displacement_triangles.resize(
         geometry.triangles.size(), false);
@@ -47,15 +47,15 @@ CyclesMeshDisplacementPlan make_cycles_mesh_displacement_plan(
         }
         const auto material = materials.find(*material_id);
         if (material == materials.end() ||
-            !contract::uses_true_displacement(
+            !scene::uses_true_displacement(
                 material->second.displacement_method) ||
             !material->second.shader
-                 .root(contract::ShaderDomain::displacement)) {
+                 .root(scene::ShaderDomain::displacement)) {
             continue;
         }
         result.true_displacement_triangles[primitive_index] =
             material->second.displacement_method ==
-            contract::DisplacementMethod::displacement;
+            scene::DisplacementMethod::displacement;
 
         const auto &triangle = geometry.triangles[primitive_index];
         for (std::uint32_t corner = 0u; corner < 3u; ++corner) {

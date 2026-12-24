@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace psycles::contract {
+namespace psycles::scene {
 
 enum class CameraProjection : std::uint8_t {
     perspective,
@@ -62,4 +62,4 @@ struct CameraDesc {
     std::string lens_plugin{};
 };
 
-} // namespace psycles::contract
+} // namespace psycles::scene

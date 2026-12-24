@@ -137,11 +137,11 @@ struct VirtualTextureCache::Impl final {
   using PreflightPtexDemandCallable = VirtualTextureCache::PreflightPtexDemandCallable;
 
   struct SourceImageEntry {
-    contract::ImageId id{};
+    scene::ImageId id{};
     std::string name;
     std::vector<std::uint8_t> encoded_data;
-    contract::ImageAlphaType alpha_type{contract::ImageAlphaType::straight};
-    contract::ImageColorSpace color_space{contract::ImageColorSpace::data};
+    scene::ImageAlphaType alpha_type{scene::ImageAlphaType::straight};
+    scene::ImageColorSpace color_space{scene::ImageColorSpace::data};
     std::uint32_t width{};
     std::uint32_t height{};
     std::uint32_t texture_limit{0u};
@@ -1269,7 +1269,7 @@ struct VirtualTextureCache::Impl final {
   void populate_temporary_direct_textures(
       LuisaSceneData &scene,
       luisa::compute::Stream &stream,
-      const std::set<contract::ImageId> &image_ids,
+      const std::set<scene::ImageId> &image_ids,
       std::vector<luisa::compute::Image<float>> &temp_images,
       std::vector<std::uint32_t> &rebound_slots);
 };

@@ -138,7 +138,7 @@ ShaderFrontendResult UsdMaterialFrontend::lower(
         return out;
     }
 
-    contract::MaterialDesc material;
+    scene::MaterialDesc material;
     material.name = network.material_name;
     material.shader = std::move(ctx.graph);
     material.dispersion_abbe = ctx.dispersion_abbe;

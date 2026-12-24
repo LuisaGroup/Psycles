@@ -43,7 +43,7 @@ namespace psycles::render::detail {
 namespace {
 
 [[nodiscard]] std::uint32_t material_shader_index(
-    const LuisaSceneData &scene, contract::MaterialId material) {
+    const LuisaSceneData &scene, scene::MaterialId material) {
   if (!scene.cycles_svm || !scene.cycles_svm->compilation.table.valid) {
     throw std::invalid_argument{"native material metadata has no compiled "
                                 "Cycles shader table"};
@@ -115,7 +115,7 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
 
 [[nodiscard]] bool material_uses_particle(
     const CyclesSvmRuntime &runtime,
-    contract::MaterialId material,
+    scene::MaterialId material,
     bool &uses_particle,
     std::string &diagnostic) {
   const auto shader = runtime.material_shader_indices.find(material);
@@ -135,12 +135,12 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
 
 [[nodiscard]] bool geometry_uses_particle(
     const CyclesSvmRuntime &runtime,
-    const contract::SceneSnapshot &snapshot,
-    const contract::InstanceDesc &instance,
+    const scene::SceneSnapshot &snapshot,
+    const scene::InstanceDesc &instance,
     bool &uses_particle,
     std::string &diagnostic) {
   uses_particle = false;
-  const std::vector<contract::MaterialId> *materials = nullptr;
+  const std::vector<scene::MaterialId> *materials = nullptr;
   if (const auto mesh = snapshot.geometries.find(instance.geometry);
       mesh != snapshot.geometries.end()) {
     materials = &mesh->second.material_slots;
@@ -154,7 +154,7 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
     return false;
   }
 
-  const auto include = [&](contract::MaterialId material) {
+  const auto include = [&](scene::MaterialId material) {
     bool shader_uses_particle = false;
     if (!material_uses_particle(runtime, material, shader_uses_particle,
                                 diagnostic)) {
@@ -178,7 +178,7 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
 
 [[nodiscard]] bool build_particle_table(
     CyclesSvmRuntime &runtime,
-    const contract::SceneSnapshot &snapshot,
+    const scene::SceneSnapshot &snapshot,
     std::string &diagnostic) {
   std::vector<compiler::cycles_svm::ParticleTableObject> objects;
   objects.reserve(snapshot.instances.size() + snapshot.lights.size() + 1u);
@@ -192,7 +192,7 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
         .object_index = runtime.object_identities.instance_indices.at(
             instance_id),
         .needs_particle = needs_particle,
-        .source = contract::cycles_particle_source_of(instance)});
+        .source = scene::cycles_particle_source_of(instance)});
   }
   for (const auto &[light_id, light] : snapshot.lights) {
     bool needs_particle = false;
@@ -205,7 +205,7 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
         .object_index =
             runtime.object_identities.light_indices.at(light_id),
         .needs_particle = needs_particle,
-        .source = contract::cycles_particle_source_of(light)});
+        .source = scene::cycles_particle_source_of(light)});
   }
   if (runtime.object_identities.background_index) {
     objects.emplace_back(compiler::cycles_svm::ParticleTableObject{
@@ -229,13 +229,13 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
 // forward sampler cannot generate the same transparent skip when all
 // closures on the non-shadow branch have zero transparency. Be conservative
 // about dynamic alpha, custom closures and ordinary alpha cutouts.
-[[nodiscard]] bool has_shadow_only_skip(const contract::ShaderGraph &graph) {
+[[nodiscard]] bool has_shadow_only_skip(const scene::ShaderGraph &graph) {
   namespace node = compiler::node_type;
-  const auto &root = graph.root(contract::ShaderDomain::surface);
+  const auto &root = graph.root(scene::ShaderDomain::surface);
   const auto *mix = root ? graph.find(root->node) : nullptr;
   if (!mix || mix->type != node::mix_closure) { return false; }
-  const auto source = [](const contract::ShaderNode &n, std::string_view key)
-      -> const contract::OutputRef * {
+  const auto source = [](const scene::ShaderNode &n, std::string_view key)
+      -> const scene::OutputRef * {
     const auto it = n.inputs.find(key);
     return it != n.inputs.end() && it->second.source ? &*it->second.source : nullptr;
   };
@@ -247,8 +247,8 @@ void upload_device_scene_array(Stream &stream, Buffer<T> &destination,
   const auto *skip = shadow ? graph.find(shadow->node) : nullptr;
   if (!path || path->type != node::light_path || !skip ||
       skip->type != node::transparent_bsdf || !forward) { return false; }
-  std::vector<contract::NodeId> pending{forward->node};
-  std::set<contract::NodeId> visited;
+  std::vector<scene::NodeId> pending{forward->node};
+  std::set<scene::NodeId> visited;
   while (!pending.empty()) {
     const auto id = pending.back();
     pending.pop_back();
@@ -312,13 +312,13 @@ void CyclesSvmObjectRuntime::update_objects(Stream &stream) noexcept {
 
 const compiler::cycles_svm::ShaderCompileMetadata &
 cycles_svm_material_metadata(const LuisaSceneData &scene,
-                             contract::MaterialId material) {
+                             scene::MaterialId material) {
   const auto index = material_shader_index(scene, material);
   return scene.cycles_svm->compilation.shader_metadata.at(index);
 }
 
 MaterialBinding make_cycles_svm_material_binding(
-    const LuisaSceneData &scene, contract::MaterialId material,
+    const LuisaSceneData &scene, scene::MaterialId material,
     std::uint32_t surface_tag, std::uint32_t parameter_block,
     std::uint32_t material_identity) {
   namespace svm = compiler::cycles_svm;
@@ -343,20 +343,20 @@ MaterialBinding make_cycles_svm_material_binding(
                ? material_flag_has_bssrdf_bump : 0u) |
           ((flags & svm::SD_HAS_TRANSPARENT_SHADOW)
                ? material_flag_has_transparent_shadow : 0u),
-      .emission_sampling = front && back ? contract::EmissionSampling::front_back
-                           : front ? contract::EmissionSampling::front
-                           : back ? contract::EmissionSampling::back
-                                  : contract::EmissionSampling::none,
+      .emission_sampling = front && back ? scene::EmissionSampling::front_back
+                           : front ? scene::EmissionSampling::front
+                           : back ? scene::EmissionSampling::back
+                                  : scene::EmissionSampling::none,
       .volume_sampling = (flags & svm::SD_VOLUME_MIS)
-                             ? contract::VolumeSampling::multiple_importance
+                             ? scene::VolumeSampling::multiple_importance
                          : (flags & svm::SD_VOLUME_EQUIANGULAR)
-                             ? contract::VolumeSampling::equiangular
-                             : contract::VolumeSampling::distance};
+                             ? scene::VolumeSampling::equiangular
+                             : scene::VolumeSampling::distance};
 }
 
 std::unique_ptr<CyclesSvmRuntime>
 build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
-                         const contract::SceneSnapshot &snapshot,
+                         const scene::SceneSnapshot &snapshot,
                          std::string &diagnostic,
                          bool enable_texture_derivatives) {
   diagnostic.clear();
@@ -376,7 +376,7 @@ build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
   // and lets a same-id cached graph override a newer scene snapshot.
   const compiler::ShaderCompiler shader_compiler{
       compiler::make_core_node_registry()};
-  std::map<contract::MaterialId, std::shared_ptr<const compiler::ShaderProgram>>
+  std::map<scene::MaterialId, std::shared_ptr<const compiler::ShaderProgram>>
       shader_programs;
   for (const auto material : shader_materials) {
     const auto source = snapshot.materials.find(material);
@@ -402,7 +402,7 @@ build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
   auto has_source_index = false;
   for (const auto material_id : shader_materials) {
     const auto &source = snapshot.materials.at(material_id);
-    if (const auto src_idx = contract::cycles_shader_index_of(source)) {
+    if (const auto src_idx = scene::cycles_shader_index_of(source)) {
       occupied_indices.emplace(*src_idx);
       maximum_source_index = std::max(maximum_source_index, *src_idx);
       has_source_index = true;
@@ -414,7 +414,7 @@ build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
                        : std::uint64_t{};
   for (const auto material_id : shader_materials) {
     const auto &source = snapshot.materials.at(material_id);
-    auto shader_index = contract::cycles_shader_index_of(source);
+    auto shader_index = scene::cycles_shader_index_of(source);
     if (!shader_index) {
       while (next_authored_index <= std::numeric_limits<std::uint32_t>::max() &&
              occupied_indices.contains(
@@ -432,7 +432,7 @@ build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
     runtime->material_shader_indices.emplace(material_id, *shader_index);
   }
 
-  std::vector<std::pair<std::uint32_t, contract::MaterialId>>
+  std::vector<std::pair<std::uint32_t, scene::MaterialId>>
       shader_compile_order;
   shader_compile_order.reserve(shader_materials.size());
   for (const auto material : shader_materials) {
@@ -460,7 +460,7 @@ build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
                    .emission_sampling = source.emission_sampling,
                    .volume_sampling = source.volume_sampling,
                    .volume_interpolation = source.volume_interpolation,
-                   .pass_id = contract::cycles_pass_id_of(source)}});
+                   .pass_id = scene::cycles_pass_id_of(source)}});
   }
 
   runtime->compilation = compiler::cycles_svm::compile_shader_table(units);
@@ -534,7 +534,7 @@ build_cycles_svm_runtime(const std::shared_ptr<LuisaSceneData> &scene,
                    "Luisa bindless address space";
       return nullptr;
     }
-    const contract::ImageId image_id{binding.resource_id};
+    const scene::ImageId image_id{binding.resource_id};
     const auto tile = runtime->udim.physical.find(image_id);
     const bool is_tile = tile != runtime->udim.physical.end();
     if (!is_tile && !snapshot.images.contains(image_id)) {
@@ -635,14 +635,14 @@ void upload_cycles_svm_runtime(Stream &stream,
 
 bool finalize_cycles_svm_scene_runtime(
     const std::shared_ptr<LuisaSceneData> &scene,
-    const contract::SceneSnapshot &snapshot,
+    const scene::SceneSnapshot &snapshot,
     std::span<const CyclesInstanceIntersectionPlan> intersection_plans,
     std::span<const GeometryUpload> mesh_uploads,
-    const std::map<contract::GeometryId, std::uint32_t>
+    const std::map<scene::GeometryId, std::uint32_t>
         &resource_geometry_indices,
-    const std::map<contract::GeometryId, std::uint32_t>
+    const std::map<scene::GeometryId, std::uint32_t>
         &triangle_primitive_offsets,
-    const std::map<contract::GeometryId, std::uint32_t>
+    const std::map<scene::GeometryId, std::uint32_t>
         &curve_primitive_offsets,
     std::string &diagnostic) {
   diagnostic.clear();
@@ -1126,7 +1126,7 @@ bool finalize_cycles_svm_scene_runtime(
       continue;
     }
     kernel_features |=
-        curve->second.shape == contract::CurveShape::ribbon
+        curve->second.shape == scene::CurveShape::ribbon
             ? compiler::cycles_svm::kernel_feature_hair_ribbon
             : compiler::cycles_svm::kernel_feature_hair_thick;
   }

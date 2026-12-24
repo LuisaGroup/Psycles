@@ -5,7 +5,7 @@
 namespace psycles::render::detail {
 
 LightTransportCallables
-make_light_transport_callables(contract::DirectLightSampling mode) noexcept {
+make_light_transport_callables(scene::DirectLightSampling mode) noexcept {
   SafeNormalizeCallable safe_normalize = [](Float3 value,
                                                   Float3 fallback) noexcept {
         auto valid = dot(value, value) > 1.0e-20f;
@@ -22,10 +22,10 @@ make_light_transport_callables(contract::DirectLightSampling mode) noexcept {
     ForwardLightWeightCallable forward_light_weight =
       [=](Float forward_pdf, Float nee_pdf, Bool competing,
             Bool nee_available) noexcept {
-        if (mode == contract::DirectLightSampling::forward_path_tracing) {
+        if (mode == scene::DirectLightSampling::forward_path_tracing) {
                 return Float{1.0f};
             }
-        if (mode == contract::DirectLightSampling::next_event_estimation) {
+        if (mode == scene::DirectLightSampling::next_event_estimation) {
           return select(1.0f, 0.0f, competing & nee_available);
             }
         return select(1.0f, power_heuristic(forward_pdf, nee_pdf),
@@ -33,10 +33,10 @@ make_light_transport_callables(contract::DirectLightSampling mode) noexcept {
         };
   NeeLightWeightCallable nee_light_weight = [=](Float nee_pdf,
             Float forward_pdf) noexcept {
-    if (mode == contract::DirectLightSampling::next_event_estimation) {
+    if (mode == scene::DirectLightSampling::next_event_estimation) {
                 return Float{1.0f};
             }
-    if (mode == contract::DirectLightSampling::forward_path_tracing) {
+    if (mode == scene::DirectLightSampling::forward_path_tracing) {
       return select(0.0f, 1.0f, forward_pdf <= 0.0f);
             }
     return power_heuristic(nee_pdf, forward_pdf);

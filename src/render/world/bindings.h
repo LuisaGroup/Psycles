@@ -14,20 +14,20 @@
 
 namespace psycles::render::detail {
 
-using contract::CameraDesc;
-using contract::CameraProjection;
-using contract::CameraSensorFit;
-using contract::ImageExtent;
-using contract::LightType;
-using contract::PassKind;
-using contract::PassRequest;
-using contract::PassTile;
-using contract::PixelWindow;
-using contract::RayVisibility;
-using contract::RenderDiagnostic;
-using contract::RenderSettings;
-using contract::SampleRange;
-using contract::SceneSnapshot;
+using scene::CameraDesc;
+using scene::CameraProjection;
+using scene::CameraSensorFit;
+using scene::ImageExtent;
+using scene::LightType;
+using scene::PassKind;
+using scene::PassRequest;
+using scene::PassTile;
+using scene::PixelWindow;
+using scene::RayVisibility;
+using scene::RenderDiagnostic;
+using scene::RenderSettings;
+using scene::SampleRange;
+using scene::SceneSnapshot;
 
 // Cycles uses FLT_MAX both as the unbounded ray interval and as the observable
 // distant/background shader distance. A smaller finite sentinel changes the
@@ -61,17 +61,17 @@ constexpr std::uint32_t attribute_format_float2 = 1u;
            (format << attribute_format_shift);
 }
 constexpr auto camera_visibility =
-    contract::visibility_bit(RayVisibility::camera);
+    scene::visibility_bit(RayVisibility::camera);
 constexpr auto diffuse_visibility =
-    contract::visibility_bit(RayVisibility::diffuse);
+    scene::visibility_bit(RayVisibility::diffuse);
 constexpr auto glossy_visibility =
-    contract::visibility_bit(RayVisibility::glossy);
+    scene::visibility_bit(RayVisibility::glossy);
 constexpr auto transmission_visibility =
-    contract::visibility_bit(RayVisibility::transmission);
+    scene::visibility_bit(RayVisibility::transmission);
 constexpr auto shadow_visibility =
-    contract::visibility_bit(RayVisibility::shadow);
+    scene::visibility_bit(RayVisibility::shadow);
 constexpr auto volume_scatter_visibility =
-    contract::visibility_bit(RayVisibility::volume_scatter);
+    scene::visibility_bit(RayVisibility::volume_scatter);
 // Cycles considers a mesh usable as a sampled light only when at least one
 // non-camera transport class can reach it. Keep this mask shared by scene
 // construction and JIT-stage primitive resolution so forward-hit MIS and the
@@ -81,7 +81,7 @@ constexpr auto mesh_light_sampling_visibility =
     volume_scatter_visibility;
 static_assert(
     static_cast<std::uint32_t>(
-        contract::EmissionSampling::front_back) <=
+        scene::EmissionSampling::front_back) <=
     (material_emission_sampling_mask >>
      material_emission_sampling_shift));
 constexpr std::uint32_t light_flag_normalize = 1u << 0u;
@@ -111,10 +111,10 @@ struct MaterialBinding {
     // Authored Cycles sampling policy. This is intentionally independent of
     // material_flag_may_emit: an emissive closure remains visible when light
     // sampling is disabled, but it must not compete in forward-hit MIS.
-    contract::EmissionSampling emission_sampling{
-        contract::EmissionSampling::automatic};
-    contract::VolumeSampling volume_sampling{
-        contract::VolumeSampling::
+    scene::EmissionSampling emission_sampling{
+        scene::EmissionSampling::automatic};
+    scene::VolumeSampling volume_sampling{
+        scene::VolumeSampling::
             multiple_importance};
 };
 
@@ -132,11 +132,11 @@ pack_shader_evaluation_state(
 [[nodiscard]] Vec3f matrix_translation(
     const Mat4f &matrix) noexcept;
 [[nodiscard]] float scalar_parameter_value(
-    const contract::SocketValue &value) noexcept;
+    const scene::SocketValue &value) noexcept;
 [[nodiscard]] luisa::float3 vector_parameter_value(
-    const contract::SocketValue &value) noexcept;
+    const scene::SocketValue &value) noexcept;
 [[nodiscard]] luisa::float3 unsigned_parameter_value(
-    const contract::SocketValue &value) noexcept;
+    const scene::SocketValue &value) noexcept;
 void diagnose(
     std::vector<RenderDiagnostic> &diagnostics,
     std::string message);

@@ -302,7 +302,7 @@ template <typename Texture>
     std::string_view device_name,
     const psycles_bench::BenchOptions &bench_opt) {
   namespace nishita = psycles::render::cycles_nishita;
-  const psycles::contract::NishitaSkyDesc sky{
+  const psycles::scene::NishitaSkyDesc sky{
       .sun_elevation = 0.9250245094299316f,
       .sun_rotation = 3.6651914755450647f,
       .angular_diameter = 0.01745329238474369f,
@@ -380,7 +380,7 @@ template <typename Texture>
         -cosine_elevation * std::sin(sky.sun_rotation),
         cosine_elevation * std::cos(sky.sun_rotation),
         std::sin(sky.sun_elevation));
-    const psycles::contract::ShaderColorSpace color_space{};
+    const psycles::scene::ShaderColorSpace color_space{};
     const auto to_f3 = [](psycles::Vec3f v) noexcept {
       return luisa::make_float3(v.x, v.y, v.z);
     };

@@ -17,7 +17,7 @@ namespace {
 
 template<typename T>
 [[nodiscard]] std::optional<T> literal(const GraphInput *input,
-                                       contract::SocketType type) noexcept {
+                                       scene::SocketType type) noexcept {
   if (input == nullptr || input->link != nullptr || !input->value ||
       input->value->type != type) {
     return std::nullopt;
@@ -148,7 +148,7 @@ public:
     if (folder.all_inputs_constant()) {
       if (in->type == GraphSocketType::floating) {
         const auto value =
-            literal<float>(in, contract::SocketType::floating);
+            literal<float>(in, scene::SocketType::floating);
         if (!value) {
           return;
         }
@@ -201,7 +201,7 @@ public:
   }
 
   void inline_blender_constant_fold(const ConstantFolder &folder) override {
-    if (origin != contract::BlenderNodeCompatMeta::Origin::implicit_conversion ||
+    if (origin != scene::BlenderNodeCompatMeta::Origin::implicit_conversion ||
         !folder.all_inputs_constant() || inputs.size() != 1u || outputs.size() != 1u) {
       return;
     }
@@ -209,7 +209,7 @@ public:
     const auto &out = outputs.front();
     if (in.type == GraphSocketType::color &&
         (out.type == GraphSocketType::floating || out.type == GraphSocketType::integer)) {
-      const auto value = literal<Vec3f>(&in, contract::SocketType::color);
+      const auto value = literal<Vec3f>(&in, scene::SocketType::color);
       if (!value) { return; }
       const auto gray = folder.graph->blender_rgb_to_gray(*value);
       if (out.type == GraphSocketType::integer) {

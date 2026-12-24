@@ -8,10 +8,10 @@
 namespace psycles::compiler {
 namespace {
 
-using contract::OutputRef;
-using contract::ShaderDomain;
-using contract::ShaderGraph;
-using contract::SocketValue;
+using scene::OutputRef;
+using scene::ShaderDomain;
+using scene::ShaderGraph;
+using scene::SocketValue;
 
 [[nodiscard]] OutputRef make_uv_output(
     ShaderGraph &graph,
@@ -30,7 +30,7 @@ using contract::SocketValue;
 [[nodiscard]] std::pair<OutputRef, OutputRef> add_image_sampler(
     ShaderGraph &graph,
     std::string_view name,
-    contract::ImageId image,
+    scene::ImageId image,
     const OutputRef *uv_source,
     bool is_srgb) {
     const auto tex = graph.add_node(node_type::image_texture, std::string{name});
@@ -58,7 +58,7 @@ using contract::SocketValue;
 
 }// namespace
 
-contract::MaterialDesc DirectMaterialBuilder::build_pbr(
+scene::MaterialDesc DirectMaterialBuilder::build_pbr(
     const PbrMaterialParams &params) const {
     ShaderGraph graph;
     const auto pbr = graph.add_node(node_type::principled_bsdf, "PrincipledBSDF");
@@ -174,13 +174,13 @@ contract::MaterialDesc DirectMaterialBuilder::build_pbr(
 
     graph.set_root(ShaderDomain::surface,
                    OutputRef{.node = pbr, .socket = "Closure"});
-    return contract::MaterialDesc{
+    return scene::MaterialDesc{
         .name = params.name,
         .shader = std::move(graph),
         .dispersion_abbe = std::max(params.dispersion_abbe, 0.0f)};
 }
 
-contract::MaterialDesc DirectMaterialBuilder::build_diffuse(
+scene::MaterialDesc DirectMaterialBuilder::build_diffuse(
     const DiffuseMaterialParams &params) const {
     ShaderGraph graph;
     const auto diff = graph.add_node(node_type::diffuse_bsdf, "DiffuseBSDF");
@@ -190,12 +190,12 @@ contract::MaterialDesc DirectMaterialBuilder::build_diffuse(
         diff, "Roughness", SocketValue::floating(params.roughness)));
     graph.set_root(ShaderDomain::surface,
                    OutputRef{.node = diff, .socket = "Closure"});
-    return contract::MaterialDesc{
+    return scene::MaterialDesc{
         .name = params.name,
         .shader = std::move(graph)};
 }
 
-contract::MaterialDesc DirectMaterialBuilder::build_dispersive_glass(
+scene::MaterialDesc DirectMaterialBuilder::build_dispersive_glass(
     const DispersiveGlassParams &params) const {
     ShaderGraph graph;
     const auto glass = graph.add_node(node_type::glass_bsdf, "DispersiveGlass");
@@ -216,13 +216,13 @@ contract::MaterialDesc DirectMaterialBuilder::build_dispersive_glass(
     }
     graph.set_root(ShaderDomain::surface,
                    OutputRef{.node = glass, .socket = "Closure"});
-    return contract::MaterialDesc{
+    return scene::MaterialDesc{
         .name = params.name,
         .shader = std::move(graph),
         .dispersion_abbe = std::max(params.abbe_number, 0.0f)};
 }
 
-contract::MaterialDesc DirectMaterialBuilder::build_conductor(
+scene::MaterialDesc DirectMaterialBuilder::build_conductor(
     const ConductorMaterialParams &params) const {
     ShaderGraph graph;
     const auto metal = graph.add_node(node_type::metallic_bsdf, "ConductorBSDF");
@@ -256,12 +256,12 @@ contract::MaterialDesc DirectMaterialBuilder::build_conductor(
     }
     graph.set_root(ShaderDomain::surface,
                    OutputRef{.node = metal, .socket = "Closure"});
-    return contract::MaterialDesc{
+    return scene::MaterialDesc{
         .name = params.name,
         .shader = std::move(graph)};
 }
 
-contract::MaterialDesc DirectMaterialBuilder::build_thin_film(
+scene::MaterialDesc DirectMaterialBuilder::build_thin_film(
     const ThinFilmMaterialParams &params) const {
     if (params.metallic_substrate) {
         return build_conductor(ConductorMaterialParams{
@@ -294,7 +294,7 @@ contract::MaterialDesc DirectMaterialBuilder::build_thin_film(
         .dispersion_abbe = params.dispersion_abbe});
 }
 
-contract::MaterialDesc DirectMaterialBuilder::build_principled_volume(
+scene::MaterialDesc DirectMaterialBuilder::build_principled_volume(
     const PrincipledVolumeParams &params) const {
     ShaderGraph graph;
     const auto vol =
@@ -328,12 +328,12 @@ contract::MaterialDesc DirectMaterialBuilder::build_principled_volume(
         SocketValue::string(params.temperature_attribute)));
     graph.set_root(ShaderDomain::volume,
                    OutputRef{.node = vol, .socket = "Volume"});
-    return contract::MaterialDesc{
+    return scene::MaterialDesc{
         .name = params.name,
         .shader = std::move(graph)};
 }
 
-contract::MaterialDesc DirectMaterialBuilder::build_random_walk_sss(
+scene::MaterialDesc DirectMaterialBuilder::build_random_walk_sss(
     const RandomWalkSssParams &params) const {
     if (params.principled) {
         return build_pbr(PbrMaterialParams{
@@ -365,12 +365,12 @@ contract::MaterialDesc DirectMaterialBuilder::build_random_walk_sss(
         sss, "Method", SocketValue::string("RANDOM_WALK")));
     graph.set_root(ShaderDomain::surface,
                    OutputRef{.node = sss, .socket = "Closure"});
-    return contract::MaterialDesc{
+    return scene::MaterialDesc{
         .name = params.name,
         .shader = std::move(graph)};
 }
 
-contract::MaterialDesc DirectMaterialBuilder::build_emissive(
+scene::MaterialDesc DirectMaterialBuilder::build_emissive(
     const EmissiveMaterialParams &params) const {
     ShaderGraph graph;
     const auto em = graph.add_node(node_type::emission, "Emission");
@@ -380,12 +380,12 @@ contract::MaterialDesc DirectMaterialBuilder::build_emissive(
         graph.set_input(em, "Strength", SocketValue::floating(params.strength)));
     graph.set_root(ShaderDomain::surface,
                    OutputRef{.node = em, .socket = "Closure"});
-    return contract::MaterialDesc{
+    return scene::MaterialDesc{
         .name = params.name,
         .shader = std::move(graph)};
 }
 
-contract::MaterialDesc DirectMaterialBuilder::build_background(
+scene::MaterialDesc DirectMaterialBuilder::build_background(
     const BackgroundMaterialParams &params) const {
     ShaderGraph graph;
     const auto bg = graph.add_node(node_type::background, "Background");
@@ -451,12 +451,12 @@ contract::MaterialDesc DirectMaterialBuilder::build_background(
 
     graph.set_root(ShaderDomain::surface,
                    OutputRef{.node = bg, .socket = "Closure"});
-    return contract::MaterialDesc{
+    return scene::MaterialDesc{
         .name = params.name,
         .shader = std::move(graph)};
 }
 
-contract::MaterialDesc DirectMaterialBuilder::build_dual_background(
+scene::MaterialDesc DirectMaterialBuilder::build_dual_background(
     const BackgroundMaterialParams &env_params,
     const BackgroundMaterialParams &cam_params) const {
     ShaderGraph graph;
@@ -537,7 +537,7 @@ contract::MaterialDesc DirectMaterialBuilder::build_dual_background(
 
     graph.set_root(ShaderDomain::surface,
                    OutputRef{.node = mix, .socket = "Closure"});
-    return contract::MaterialDesc{
+    return scene::MaterialDesc{
         .name = env_params.name.empty() ? "DualWorld" : env_params.name,
         .shader = std::move(graph)};
 }

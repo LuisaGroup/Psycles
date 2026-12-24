@@ -183,7 +183,7 @@ void test_light_falloff_import() {
   require(imported.scene->lights.size() == 1u,
           "imported SUN light is missing");
   const auto &light = imported.scene->lights.begin()->second;
-  require(light.type == psycles::contract::LightType::distant &&
+  require(light.type == psycles::scene::LightType::distant &&
               light.shader.has_value(),
           "SUN light did not retain its authored shader graph");
   const auto &material = imported.scene->materials.at(*light.shader);
@@ -191,7 +191,7 @@ void test_light_falloff_import() {
               material.name != light.name,
           "light datablock shader identity was replaced by object identity");
 
-  const psycles::contract::ShaderNode *falloff = nullptr;
+  const psycles::scene::ShaderNode *falloff = nullptr;
   auto falloff_count = 0u;
   auto light_path_count = 0u;
   auto ad_hoc_algebra_count = 0u;
@@ -225,11 +225,11 @@ void test_light_falloff_import() {
               schema->outputs[1].name == "Linear" &&
               schema->outputs[2].name == "Constant" &&
               schema->outputs[0].type ==
-                  psycles::contract::SocketType::floating &&
+                  psycles::scene::SocketType::floating &&
               schema->outputs[1].type ==
-                  psycles::contract::SocketType::floating &&
+                  psycles::scene::SocketType::floating &&
               schema->outputs[2].type ==
-                  psycles::contract::SocketType::floating,
+                  psycles::scene::SocketType::floating,
           "Light Falloff schema lost one of its typed semantic outputs");
   psycles::compiler::ShaderCompiler compiler{std::move(registry)};
   const auto shader = compiler.compile(material.shader);

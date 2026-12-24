@@ -8,8 +8,8 @@ void initialize_caustics_shader_masks(LuisaSceneData &data);
 
 void accumulate_caustics_caster_instance(
     SceneUploadBuildState &state,
-    const contract::InstanceDesc &instance,
-    const contract::TriangleMeshDesc &geometry,
+    const scene::InstanceDesc &instance,
+    const scene::TriangleMeshDesc &geometry,
     std::uint32_t instance_index,
     std::uint32_t geometry_index,
     std::uint32_t cycles_object_index);

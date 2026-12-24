@@ -9,7 +9,7 @@
 // exact integers, relative to the start of a single table. A distribution
 // slice stores its PDF knots, the prefix integral of each row, then the
 // marginal prefix integral. Integration is trapezoidal in grid coordinates.
-namespace psycles::contract::measured_brdf {
+namespace psycles::scene::measured_brdf {
 
 enum Header : std::uint32_t {
     length, angle_count, ndf_width, ndf_height, sigma_width, sigma_height,
@@ -89,4 +89,4 @@ inline constexpr std::uint32_t max_table_size = 1u << 24u;
     return false;
 }
 
-} // namespace psycles::contract::measured_brdf
+} // namespace psycles::scene::measured_brdf

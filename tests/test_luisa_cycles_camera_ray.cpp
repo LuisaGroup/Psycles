@@ -42,9 +42,9 @@ class TestLens final : public backend::LensPlugin {
 public:
   std::string_view name() const noexcept override { return "test_coating"; }
 
-  backend::LensSupport support(const psycles::contract::CameraDesc &camera) const override {
+  backend::LensSupport support(const psycles::scene::CameraDesc &camera) const override {
     return {.spectral_transmission = true,
-            .top_left_raster = camera.projection == psycles::contract::CameraProjection::panorama,
+            .top_left_raster = camera.projection == psycles::scene::CameraProjection::panorama,
             .specialization = 17u};
   }
 
@@ -65,7 +65,7 @@ bool check_camera_plugins(Device &device, Stream &stream, const SafeNormalizeCal
   using backend::SampledSpectrum;
   auto &lenses = backend::LensRegistry::instance();
   auto &sensors = backend::SensorRegistry::instance();
-  psycles::contract::CameraDesc desc;
+  psycles::scene::CameraDesc desc;
   desc.sensor_plugin = "test_gate";
   desc.lens_plugin = "test_coating";
   try {
@@ -83,7 +83,7 @@ bool check_camera_plugins(Device &device, Stream &stream, const SafeNormalizeCal
       camera.optics.specialization != 17u || !(camera == bind_camera(desc, true))) return false;
   lenses.register_plugin(std::make_shared<TestLens>());
   if (camera == bind_camera(desc, true)) return false;
-  desc.projection = psycles::contract::CameraProjection::panorama;
+  desc.projection = psycles::scene::CameraProjection::panorama;
   const auto panorama = bind_camera(desc, false);
   if (camera.optics.top_left_raster || !panorama.optics.top_left_raster) return false;
 
@@ -245,7 +245,7 @@ bool run(const char *program, const char *backend_name) {
 
   // Analytic film-plane control, independent of the Cycles camera oracle.
   // Every adjacent ray must use the identical lens/time sample.
-  using psycles::contract::CameraModelKind;
+  using psycles::scene::CameraModelKind;
   CameraProjectionInput c{};
   c.width = 96u;
   c.height = 64u;
@@ -278,7 +278,7 @@ bool run(const char *program, const char *backend_name) {
       const UInt y = cast<unsigned>(floor(raster.y)) + select(0u, 1u, i == 2u);
       CameraDimensionSample draw{y, UInt{0u}, raster - floor(raster),
                                  make_float3(0.31f, 0.84f, 0.41f)};
-      psycles::contract::CameraDesc desc{};
+      psycles::scene::CameraDesc desc{};
       desc.model.kind = CameraModelKind::classic_3de;
       desc.model.classic_3de.distortion = 0.047f;
       desc.aperture_radius = dof ? .05f : 0.f;

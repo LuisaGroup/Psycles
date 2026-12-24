@@ -15,7 +15,7 @@ public:
     [[nodiscard]] std::optional<TypedOutput> lower(
         BlenderNodeLoweringContext &context,
         const BlenderNodeLoweringRequest &request) const override {
-        using contract::SocketType;
+        using scene::SocketType;
         [[maybe_unused]] const auto &node_name = request.node_name;
         [[maybe_unused]] const auto &socket = request.socket;
         [[maybe_unused]] const auto requested = request.requested;

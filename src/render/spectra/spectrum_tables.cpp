@@ -154,7 +154,7 @@ constexpr std::array<double, 48u> cie_d65_10nm{{
 }
 
 [[nodiscard]] std::uint64_t hash_color_space(
-    const contract::ShaderColorSpace &cs) noexcept {
+    const scene::ShaderColorSpace &cs) noexcept {
   std::uint64_t h = 14695981039346656037ull;
   auto mix_float = [&](float v) noexcept {
     const auto bits = std::bit_cast<std::uint32_t>(v);
@@ -175,7 +175,7 @@ constexpr std::array<double, 48u> cie_d65_10nm{{
 }
 
 [[nodiscard]] std::array<std::array<double, 3u>, 3u> invert_3x3(
-    const contract::ShaderColorSpace &cs) noexcept {
+    const scene::ShaderColorSpace &cs) noexcept {
   const double m[3][3] = {
       {cs.xyz_to_r.x, cs.xyz_to_r.y, cs.xyz_to_r.z},
       {cs.xyz_to_g.x, cs.xyz_to_g.y, cs.xyz_to_g.z},
@@ -592,7 +592,7 @@ void fill_xyz3_tables(SpectralTablesHost &tables,
 } // namespace
 
 SpectralTablesHost build_spectral_base_tables_host(
-    const contract::ShaderColorSpace &color_space) {
+    const scene::ShaderColorSpace &color_space) {
   const std::uint64_t cs_hash = hash_color_space(color_space);
   const auto cache_path = cache_file_path(cs_hash);
   SpectralTablesHost cached;
@@ -779,7 +779,7 @@ void populate_xyz3_tables_host(SpectralTablesHost &tables) noexcept {
 }
 
 SpectralTablesHost build_detector_response_host(
-    const SpectralTablesHost &base, const contract::SpectralDetector &detector) {
+    const SpectralTablesHost &base, const scene::SpectralDetector &detector) {
   // Film-only data. Source illuminants, blackbody normalization and RGB
   // reconstruction continue to use the scene's standard observer.
   SpectralTablesHost variant;
@@ -819,14 +819,14 @@ SpectralTablesHost build_detector_response_host(
 }
 
 SpectralTablesHost build_xyz3_detector_host(
-    const SpectralTablesHost &base, const contract::SpectralDetector &detector) {
+    const SpectralTablesHost &base, const scene::SpectralDetector &detector) {
   auto variant = build_detector_response_host(base, detector);
   fill_xyz3_tables(variant, !detector.sensitivity.empty());
   return variant;
 }
 
 SpectralTablesHost build_spectral_tables_host(
-    const contract::ShaderColorSpace &color_space) {
+    const scene::ShaderColorSpace &color_space) {
   auto out = build_spectral_base_tables_host(color_space);
   populate_xyz3_tables_host(out);
   return out;
@@ -881,7 +881,7 @@ void upload_spectral_xyz3_tables(
 
 std::shared_ptr<SpectralTablesGpu> upload_spectral_tables(
     luisa::compute::Device &device, luisa::compute::Stream &stream,
-    const contract::ShaderColorSpace &color_space) {
+    const scene::ShaderColorSpace &color_space) {
   auto host = build_spectral_tables_host(color_space);
   auto gpu = std::make_shared<SpectralTablesGpu>();
   upload_spectral_base_tables(device, stream, host, *gpu);

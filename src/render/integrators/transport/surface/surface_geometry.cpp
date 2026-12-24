@@ -104,19 +104,19 @@ public:
       path_lobe_mask = select(
           path_lobe_mask,
           path_lobe_mask &
-              ~static_cast<std::uint32_t>(contract::event_glossy),
+              ~static_cast<std::uint32_t>(scene::event_glossy),
           previous_ray_was_diffuse);
     }
     if (!refractive_caustics) {
       path_lobe_mask = select(
           path_lobe_mask,
           path_lobe_mask &
-              ~static_cast<std::uint32_t>(contract::event_transmission),
+              ~static_cast<std::uint32_t>(scene::event_transmission),
           previous_ray_was_diffuse);
     }
     path_lobe_mask = select(
         path_lobe_mask,
-        static_cast<std::uint32_t>(contract::event_transparent),
+        static_cast<std::uint32_t>(scene::event_transparent),
         terminate_after_transparent);
     Float3 subsurface_normal = point.shading_normal;
     SurfaceQuery path_surface_query{

@@ -15,7 +15,7 @@ namespace psycles::compiler::cycles_svm {
 
 template<typename T>
 [[nodiscard]] std::optional<T> literal(const GraphInput *input,
-                                       contract::SocketType type) noexcept {
+                                       scene::SocketType type) noexcept {
   if (input == nullptr || input->link != nullptr || !input->value ||
       input->value->type != type) {
     return std::nullopt;

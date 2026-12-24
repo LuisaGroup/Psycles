@@ -119,7 +119,7 @@ void test_wireframe_import(bool use_pixel_size) {
       psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "Wireframe scene did not import");
 
-  const psycles::contract::MaterialDesc *material = nullptr;
+  const psycles::scene::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
     static_cast<void>(id);
     if (candidate.name == "SVM Wireframe Import") {
@@ -129,7 +129,7 @@ void test_wireframe_import(bool use_pixel_size) {
   }
   expect(material != nullptr, "Wireframe imported material is absent");
 
-  const psycles::contract::ShaderNode *wireframe = nullptr;
+  const psycles::scene::ShaderNode *wireframe = nullptr;
   for (const auto &node : material->shader.nodes()) {
     if (node.label == "Wireframe") {
       wireframe = &node;

@@ -8,7 +8,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace psycles::contract {
+namespace psycles::scene {
 namespace {
 
 [[nodiscard]] float coordinate_sum(const Vec3f value) noexcept {
@@ -195,4 +195,4 @@ std::vector<float> make_cycles_pointiness_attribute(
     return values;
 }
 
-}// namespace psycles::contract
+}// namespace psycles::scene

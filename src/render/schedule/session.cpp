@@ -401,7 +401,7 @@ void LuisaRenderSession::prepare_film_pass_accessor() {
   _resolved_pass_host.reserve(staging_floats);
 }
 
-bool LuisaRenderSession::write_passes(contract::OutputSink &output) {
+bool LuisaRenderSession::write_passes(scene::OutputSink &output) {
   [[maybe_unused]] auto _hp_write = detail::host_profile_zone("psycles.session.write_passes");
   const auto count = pixel_count();
   if (count > static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max())) {
@@ -859,7 +859,7 @@ void LuisaRenderSession::reset(const RenderSettings &settings) {
 }
 
 bool LuisaRenderSession::render_samples(const SampleRange &samples,
-                                        contract::OutputSink &output) {
+                                        scene::OutputSink &output) {
   maybe_register_host_profile_dump();
   [[maybe_unused]] auto _hp_render = detail::host_profile_zone("psycles.session.render_samples");
   _last_render_timings.reset();
@@ -1441,7 +1441,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
     }
   }
   const auto call_end = std::chrono::steady_clock::now();
-  _last_render_timings = contract::RenderSampleTimings{
+  _last_render_timings = scene::RenderSampleTimings{
       .integration_seconds =
           std::chrono::duration<double>(integration_end - integration_begin)
               .count(),
@@ -1470,7 +1470,7 @@ bool LuisaRenderSession::render_samples(const SampleRange &samples,
 
 void LuisaRenderSession::cancel() noexcept { _cancelled.store(true); }
 
-std::optional<contract::RenderSampleTimings>
+std::optional<scene::RenderSampleTimings>
 LuisaRenderSession::last_render_timings() const noexcept {
   return _last_render_timings;
 }

@@ -90,14 +90,14 @@ make_triangle_light_tree_emitter(
     Vec3f p1,
     Vec3f p2,
     Vec3f emission_estimate,
-    contract::EmissionSampling emission_sampling,
+    scene::EmissionSampling emission_sampling,
     bool transform_applied = false) noexcept;
 
 [[nodiscard]] lights::LightTreeEmitter
 make_analytic_light_tree_emitter(
     std::uint32_t emitter_id,
     const LightGpu &light,
-    const contract::LightDesc &source,
+    const scene::LightDesc &source,
     Vec3f shader_emission_estimate) noexcept;
 
 [[nodiscard]] lights::LightTreeEmitter

@@ -67,8 +67,8 @@ struct VtPrepackedPageKeyHash {
     std::uint32_t width,
     std::uint32_t height,
     io::DecodedImageStorage storage,
-    contract::ImageAlphaType alpha_type,
-    contract::ImageColorSpace color_space,
+    scene::ImageAlphaType alpha_type,
+    scene::ImageColorSpace color_space,
     std::string_view source_path = {},
     std::uint8_t native_mip_count = 0u) noexcept;
 
@@ -77,7 +77,7 @@ struct VtPrepackedPageKeyHash {
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
 [[nodiscard]] bool vt_read_native_exr_page(
     io::NativeExrReader &reader,
-    contract::ImageAlphaType alpha, contract::ImageColorSpace color,
+    scene::ImageAlphaType alpha, scene::ImageColorSpace color,
     std::uint32_t level, std::uint32_t tile_x, std::uint32_t tile_y,
     std::uint32_t extension, std::uint32_t side, std::uint32_t border,
     std::span<std::uint8_t> dst);

@@ -16,7 +16,7 @@ struct FilmPostProcessContext {
     float exposure_stops{0.0f};
 
     [[nodiscard]] PassImage *find(
-        contract::PassKind kind,
+        scene::PassKind kind,
         std::string_view name = {}) noexcept;
 };
 

@@ -23,7 +23,7 @@ IntegratorRegistry &IntegratorRegistry::instance() noexcept {
 }
 
 std::shared_ptr<IntegratorInstance>
-IntegratorRegistry::create(const contract::IntegratorConfig &config) const {
+IntegratorRegistry::create(const scene::IntegratorConfig &config) const {
   const auto plugin = find(config);
   if (!plugin) {
     LUISA_ERROR_WITH_LOCATION(

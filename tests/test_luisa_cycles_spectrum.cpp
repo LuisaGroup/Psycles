@@ -15,7 +15,7 @@
 namespace {
 
 using namespace luisa::compute;
-using namespace psycles::contract;
+using namespace psycles::scene;
 using namespace psycles::render::cycles_spectrum;
 using namespace psycles::render::detail;
 

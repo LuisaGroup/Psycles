@@ -13,21 +13,21 @@ namespace psycles::adapter::usd::stage_detail {
         !widths.supported(counts.size(), points.size(), layout.varying)) {
         return false;
     }
-    if (layout.basis == contract::CurveBasis::bspline_spans) {
+    if (layout.basis == scene::CurveBasis::bspline_spans) {
         const pxr::UsdGeomNurbsCurves nurbs{curves.GetPrim()};
         return prepare_cubic_nurbs(nurbs, sample, counts, points, widths, layers, normals);
     }
     return true;
 }
 
-[[nodiscard]] contract::CameraModelDesc authored_camera_model(
+[[nodiscard]] scene::CameraModelDesc authored_camera_model(
     const UsdSample &sample, const pxr::UsdPrim &prim,
-    contract::CameraProjection projection, float focal, float film_radius,
+    scene::CameraProjection projection, float focal, float film_radius,
     std::vector<std::string> &diagnostics) {
     const auto unsupported = [&](const std::string &why) {
         diagnostics.push_back(prim.GetPath().GetString() +
                               " uses the standard camera because " + why);
-        return contract::CameraModelDesc{};
+        return scene::CameraModelDesc{};
     };
     const auto get = [&](const char *name, auto &v) {
         const auto attr = prim.GetAttribute(pxr::TfToken(name));
@@ -41,7 +41,7 @@ namespace psycles::adapter::usd::stage_detail {
         model != pxr::TfToken("AL_3DE_Classic_LD_Model")) {
         return unsupported("the authored distortion model is unsupported: " + model.GetString());
     }
-    if (projection != contract::CameraProjection::perspective ||
+    if (projection != scene::CameraProjection::perspective ||
         !(film_radius > 0.f && focal > 0.f)) {
         return unsupported("Classic 3DE requires a perspective gate with a positive focal length");
     }
@@ -53,7 +53,7 @@ namespace psycles::adapter::usd::stage_detail {
         automatic || pin || cx != 0.f || cy != 0.f || breathing != 1.f) {
         return unsupported("automatic distortion, pinned edges, shifted centers or breathing are unsupported");
     }
-    contract::Classic3DECoefficients c{.focal_over_radius = focal / film_radius};
+    scene::Classic3DECoefficients c{.focal_over_radius = focal / film_radius};
     if (!get("al_distort_distortion", c.distortion) ||
         !get("al_distort_anamorphic_squeeze", c.anamorphic_squeeze) ||
         !get("al_distort_curvature_x", c.curvature_x) ||
@@ -66,7 +66,7 @@ namespace psycles::adapter::usd::stage_detail {
         !std::isfinite(c.focal_over_radius)) {
         return unsupported("Classic 3DE calibration data is invalid");
     }
-    return {.kind = contract::CameraModelKind::classic_3de, .classic_3de = c};
+    return {.kind = scene::CameraModelKind::classic_3de, .classic_3de = c};
 }
 
 void apply_usd_lux_color_temperature(
@@ -135,7 +135,7 @@ void apply_usd_lux_color_temperature(
 // is a physical iris, distinct from an entrance pupil or the nominal f-number.
 [[nodiscard]] bool set_compound_lens(
     const UsdSample &sample, const pxr::UsdPrim &prim, const UsdStageSpace &space,
-    float gate_width, float gate_height, float focus, contract::CameraDesc &camera,
+    float gate_width, float gate_height, float focus, scene::CameraDesc &camera,
     std::vector<std::string> &diagnostics) {
     const auto file = prim.GetAttribute(pxr::TfToken("psycles:lens:file"));
     if (!file || !file.HasAuthoredValueOpinion()) { return true; }
@@ -143,11 +143,11 @@ void apply_usd_lux_color_temperature(
         diagnostics.emplace_back(prim.GetPath().GetString() + " compound lens: " + reason);
         return false;
     };
-    if (camera.projection != contract::CameraProjection::perspective ||
+    if (camera.projection != scene::CameraProjection::perspective ||
         !(gate_width > 0.f && gate_height > 0.f && focus > 0.f)) {
         return error("a perspective camera, positive aperture dimensions and focusDistance are required");
     }
-    if (camera.model.kind != contract::CameraModelKind::standard) {
+    if (camera.model.kind != scene::CameraModelKind::standard) {
         return error("a second optical projection is already enabled");
     }
     pxr::SdfAssetPath asset;
@@ -169,17 +169,17 @@ void apply_usd_lux_color_temperature(
     const float width = gate_width * mm, height = gate_height * mm;
     const float distance = focus * space.meters_per_unit;
     try {
-        auto lens = std::make_shared<contract::CompoundLens>(io::load_pbrt_lens(
+        auto lens = std::make_shared<scene::CompoundLens>(io::load_pbrt_lens(
             io::image_path_from_utf8(asset.GetResolvedPath()), std::hypot(width, height), distance, diameter,
             std::span<const float>{abbe.cdata(), abbe.size()}));
         if (!lens->valid()) { return error("invalid calibrated prescription"); }
         const float focal = 1000.f * lens->effective_focal_length;
-        camera.sensor = contract::CameraSensor{.lens_mm = focal, .width_mm = width, .height_mm = height};
+        camera.sensor = scene::CameraSensor{.lens_mm = focal, .width_mm = width, .height_mm = height};
         camera.horizontal_field_of_view = 2.f * std::atan(.5f * width / focal);
         camera.field_of_view = 2.f * std::atan(.5f * height / focal);
         camera.focal_distance = distance;
         camera.aperture_radius = lens->surfaces.back().opening;
-        camera.model.kind = contract::CameraModelKind::compound_lens;
+        camera.model.kind = scene::CameraModelKind::compound_lens;
         camera.model.compound_lens = std::move(lens);
     } catch (const std::runtime_error &e) {
         return error(e.what());
@@ -187,7 +187,7 @@ void apply_usd_lux_color_temperature(
     return true;
 }
 
-[[nodiscard]] std::optional<contract::CameraDesc> evaluate_usd_camera_desc(
+[[nodiscard]] std::optional<scene::CameraDesc> evaluate_usd_camera_desc(
     const UsdSample &sample,
     pxr::UsdGeomXformCache &xform_cache,
     const pxr::UsdPrim &prim,
@@ -211,20 +211,20 @@ void apply_usd_lux_color_temperature(
     pxr::GfVec2f clip_range(0.1f, 100000.0f);
     sample.attribute(usd_cam.GetClippingRangeAttr(), &clip_range);
 
-    contract::CameraDesc cam;
+    scene::CameraDesc cam;
     cam.name = prim.GetName().GetString();
     cam.transform = usd_camera_transform_to_core(space, world_usd);
     cam.projection = (proj_tok == pxr::UsdGeomTokens->orthographic)
-                         ? contract::CameraProjection::orthographic
-                         : contract::CameraProjection::perspective;
-    cam.sensor_fit = contract::CameraSensorFit::horizontal;
+                         ? scene::CameraProjection::orthographic
+                         : scene::CameraProjection::perspective;
+    cam.sensor_fit = scene::CameraSensorFit::horizontal;
     if (options.use_authored_camera_model) {
         std::vector<std::string> local_diag;
         cam.model = authored_camera_model(
             sample, prim, cam.projection, focal_mm, film_radius,
             diagnostics ? *diagnostics : local_diag);
     }
-    cam.sensor = contract::CameraSensor{
+    cam.sensor = scene::CameraSensor{
         .lens_mm = focal_mm,
         .width_mm = haperture,
         .height_mm = vaperture};
@@ -252,12 +252,12 @@ void apply_usd_lux_color_temperature(
 }
 
 [[nodiscard]] bool camera_desc_equal(
-    const contract::CameraDesc &a,
-    const contract::CameraDesc &b) noexcept {
+    const scene::CameraDesc &a,
+    const scene::CameraDesc &b) noexcept {
     auto model_eq = [&]() noexcept {
         if (a.sensor_plugin != b.sensor_plugin || a.lens_plugin != b.lens_plugin ||
             a.model.kind != b.model.kind) return false;
-        if (a.model.kind == contract::CameraModelKind::compound_lens) {
+        if (a.model.kind == scene::CameraModelKind::compound_lens) {
             const auto &x = a.model.compound_lens;
             const auto &y = b.model.compound_lens;
             if (x == y) { return true; }
@@ -271,7 +271,7 @@ void apply_usd_lux_color_temperature(
                                       l.opening == r.opening && l.incident_over_exit == r.incident_over_exit;
                            });
         }
-        if (a.model.kind == contract::CameraModelKind::classic_3de) {
+        if (a.model.kind == scene::CameraModelKind::classic_3de) {
             const auto &x = a.model.classic_3de;
             const auto &y = b.model.classic_3de;
             return x.distortion == y.distortion &&
@@ -336,7 +336,7 @@ void apply_usd_lux_color_temperature(
     return light_bool_opinion(sample, prim, input, legacy);
 }
 
-[[nodiscard]] std::optional<contract::LightDesc> evaluate_usd_analytic_light(
+[[nodiscard]] std::optional<scene::LightDesc> evaluate_usd_analytic_light(
     const UsdSample &sample,
     pxr::UsdGeomXformCache &xform_cache,
     const pxr::UsdPrim &prim,
@@ -360,7 +360,7 @@ void apply_usd_lux_color_temperature(
     const Mat4f world_usd = mat4d_to_core_mat4f(sample.world(xform_cache, prim));
     const auto lt = usd_light_transform_to_core(space, world_usd);
 
-    contract::LightDesc light;
+    scene::LightDesc light;
     light.name = prim.GetName().GetString();
     light.is_caustics_light = is_caustics_light;
     light.photon_only = photon_only;
@@ -427,7 +427,7 @@ void apply_usd_lux_color_temperature(
         float w = 1.0f, h = 1.0f;
         sample.attribute(rect.GetWidthAttr(), &w);
         sample.attribute(rect.GetHeightAttr(), &h);
-        light.type = contract::LightType::area;
+        light.type = scene::LightType::area;
         light.power *= kPi;
         if (light.normalize) {
             light.power *= usd_area_norm_scale;
@@ -440,7 +440,7 @@ void apply_usd_lux_color_temperature(
         sample.attribute(disk.GetRadiusAttr(), &r);
         // The cone restricts the disk's emission. Keep the emitting plane
         // and its affine radii, including for off-axis and specular hits.
-        light.type = contract::LightType::area;
+        light.type = scene::LightType::area;
         light.power *= kPi;
         if (light.normalize) {
             light.power *= usd_area_norm_scale;
@@ -460,7 +460,7 @@ void apply_usd_lux_color_temperature(
             }
             return std::nullopt;
         }
-        light.type = contract::LightType::cylinder;
+        light.type = scene::LightType::cylinder;
         light.transform = usd_transform_to_core(space, world_usd);
         light.size = length;
         light.size_y = radius;
@@ -480,7 +480,7 @@ void apply_usd_lux_color_temperature(
         }
 
         light.size = std::max(r * lt.scale.x, 0.0f);
-        light.type = light.angular_cone ? contract::LightType::spot : contract::LightType::point;
+        light.type = light.angular_cone ? scene::LightType::spot : scene::LightType::point;
         light.is_sphere = !treat_as_point && (light.size > 0.0f);
         light.power *= kPi;
         if (light.size > 0.0f) {
@@ -495,15 +495,15 @@ void apply_usd_lux_color_temperature(
         float angle_deg = 0.53f;
         sample.attribute(dist.GetAngleAttr(), &angle_deg);
         constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
-        light.type = contract::LightType::distant;
+        light.type = scene::LightType::distant;
         light.angle = angle_deg * kDegToRad;
     }
     return light;
 }
 
 [[nodiscard]] bool light_desc_equal(
-    const contract::LightDesc &a,
-    const contract::LightDesc &b) noexcept {
+    const scene::LightDesc &a,
+    const scene::LightDesc &b) noexcept {
     return a.name == b.name &&
            a.type == b.type &&
            a.transform.elements == b.transform.elements &&
@@ -534,8 +534,8 @@ void apply_usd_lux_color_temperature(
 // MurmurHash3 x64 128, seed zero, on five explicit 16-byte little-endian
 // blocks. No record padding, host endianness, float formatting or page order
 // enters the checksum. Include the template's resolved geometry and visibility.
-void hash_partition_record(ReconcileChecksum128 &digest, const contract::PartitionedInstanceRecord &r,
-                           const contract::PartitionedInstanceTemplate &tpl) noexcept {
+void hash_partition_record(ReconcileChecksum128 &digest, const scene::PartitionedInstanceRecord &r,
+                           const scene::PartitionedInstanceTemplate &tpl) noexcept {
     std::uint64_t a = 0, b = 0;
     const auto block = [&](std::uint64_t x, std::uint64_t y) {
         constexpr std::uint64_t c1 = 0x87c37b91114253d5ull, c2 = 0x4cf5ad432745937full;

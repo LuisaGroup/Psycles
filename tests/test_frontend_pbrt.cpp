@@ -19,7 +19,7 @@
 namespace fs=std::filesystem;
 using psycles::Vec3f;
 using namespace psycles::adapter::pbrt;
-using namespace psycles::contract;
+using namespace psycles::scene;
 namespace {
 
 void expect(bool pass,const std::string &msg) {

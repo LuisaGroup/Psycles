@@ -263,7 +263,7 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
     const BufferVar<VeachVertexGpu> &verts,
     UInt base,
     UInt len,
-    const contract::IntegratorConfig &cfg) noexcept {
+    const scene::IntegratorConfig &cfg) noexcept {
   const auto pa = veach_analyze_path(verts, base, len);
   const Float w0 = std::max(0.0f, cfg.veach_bidir_prob);
   const Float w1 = select(0.0f, std::max(0.0f, cfg.veach_lens_prob), pa.lens_a >= 0);

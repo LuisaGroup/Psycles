@@ -12,7 +12,7 @@
 namespace psycles::render::detail {
 
 luisa::vector<float> make_cycles_bsdf_table_values(
-    const contract::ShaderColorSpace &color_space) {
+    const scene::ShaderColorSpace &color_space) {
     using namespace cycles45_tables;
     static_assert(std::size(table_ggx_E) == ggx_e_size);
     static_assert(std::size(table_ggx_Eavg) == ggx_eavg_size);

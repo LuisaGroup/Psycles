@@ -41,7 +41,7 @@ public:
     HdPsyclesRenderPass(
         HdRenderIndex *index,
         const HdRprimCollection &collection,
-        psycles::contract::SceneDatabase *db)
+        psycles::scene::SceneDatabase *db)
         : HdRenderPass{index, collection}, _database{db} {}
 
     ~HdPsyclesRenderPass() override = default;
@@ -58,7 +58,7 @@ protected:
     }
 
 private:
-    psycles::contract::SceneDatabase *_database{nullptr};
+    psycles::scene::SceneDatabase *_database{nullptr};
 };
 
 class HdPsyclesMesh final : public HdMesh {

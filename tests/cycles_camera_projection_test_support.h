@@ -7,16 +7,16 @@
 
 namespace psycles::test_support {
 
-inline contract::CameraDesc camera_projection_description(const CameraProjectionInput &c) {
-  contract::CameraDesc result;
-  result.projection = c.orthographic ? contract::CameraProjection::orthographic
-                                     : contract::CameraProjection::perspective;
+inline scene::CameraDesc camera_projection_description(const CameraProjectionInput &c) {
+  scene::CameraDesc result;
+  result.projection = c.orthographic ? scene::CameraProjection::orthographic
+                                     : scene::CameraProjection::perspective;
   result.transform = c.transform;
   result.field_of_view = 2.0f * std::atan(c.sensor_height * 0.5f / c.lens);
   result.horizontal_field_of_view = 2.0f * std::atan(c.sensor_width * 0.5f / c.lens);
-  result.sensor_fit = c.fit == 0u ? contract::CameraSensorFit::automatic
-      : c.fit == 1u ? contract::CameraSensorFit::horizontal : contract::CameraSensorFit::vertical;
-  result.sensor = contract::CameraSensor{c.lens, c.sensor_width, c.sensor_height};
+  result.sensor_fit = c.fit == 0u ? scene::CameraSensorFit::automatic
+      : c.fit == 1u ? scene::CameraSensorFit::horizontal : scene::CameraSensorFit::vertical;
+  result.sensor = scene::CameraSensor{c.lens, c.sensor_width, c.sensor_height};
   result.pixel_aspect = c.pixel_aspect;
   result.orthographic_scale = c.ortho_scale;
   result.lens_shift_x = c.shift.x; result.lens_shift_y = c.shift.y;

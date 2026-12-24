@@ -8,8 +8,8 @@ namespace psycles::io {
 namespace {
 
 [[nodiscard]] bool same_pass(
-    const contract::PassRequest &lhs,
-    const contract::PassRequest &rhs) noexcept {
+    const scene::PassRequest &lhs,
+    const scene::PassRequest &rhs) noexcept {
     return lhs.kind == rhs.kind &&
            lhs.name == rhs.name &&
            lhs.light_group == rhs.light_group &&
@@ -24,13 +24,13 @@ PixelOutputSink::PixelOutputSink(
     : _pixel_x{pixel_x}, _pixel_y{pixel_y} {}
 
 void PixelOutputSink::begin(
-    const contract::RenderSettings &) {
+    const scene::RenderSettings &) {
     _passes.clear();
     _cancelled = false;
 }
 
 void PixelOutputSink::write(
-    const contract::PassTile &tile) {
+    const scene::PassTile &tile) {
     const auto pixel_end_x =
         static_cast<std::uint64_t>(tile.window.x) +
         tile.window.width;

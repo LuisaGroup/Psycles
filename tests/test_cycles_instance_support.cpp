@@ -8,14 +8,14 @@
 
 namespace {
 
-using psycles::contract::GeometryId;
-using psycles::contract::InstanceDesc;
-using psycles::contract::InstanceId;
-using psycles::contract::LightDesc;
-using psycles::contract::LightId;
-using psycles::contract::MaterialId;
-using psycles::contract::SceneSnapshot;
-using psycles::contract::TriangleMeshDesc;
+using psycles::scene::GeometryId;
+using psycles::scene::InstanceDesc;
+using psycles::scene::InstanceId;
+using psycles::scene::LightDesc;
+using psycles::scene::LightId;
+using psycles::scene::MaterialId;
+using psycles::scene::SceneSnapshot;
+using psycles::scene::TriangleMeshDesc;
 using psycles::render::detail::build_cycles_instance_intersection_plan;
 using psycles::render::detail::build_scene_material_reachability;
 using psycles::render::detail::collect_cycles_svm_shader_materials;
@@ -57,7 +57,7 @@ void test_reachable_surface_materials() {
           .material_slots = {MaterialId{10u}}});
   scene.curve_geometries.emplace(
       GeometryId{3u},
-      psycles::contract::CurveGeometryDesc{
+      psycles::scene::CurveGeometryDesc{
           .name = "instanced curves",
           .keys = {
               {0.0f, 0.0f, 0.0f, 0.1f},
@@ -143,7 +143,7 @@ void test_triangle_instances_with_surface_materials() {
           .material_slots = {MaterialId{7u}}});
   scene.curve_geometries.emplace(
       GeometryId{3u},
-      psycles::contract::CurveGeometryDesc{
+      psycles::scene::CurveGeometryDesc{
           .name = "target curve",
           .keys = {{0.0f, 0.0f, 0.0f, 0.1f},
                    {1.0f, 0.0f, 0.0f, 0.1f}},

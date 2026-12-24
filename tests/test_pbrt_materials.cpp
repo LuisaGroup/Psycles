@@ -33,7 +33,7 @@
 namespace {
 using namespace psycles::compiler;
 using namespace psycles::compiler::cycles_svm;
-using namespace psycles::contract;
+using namespace psycles::scene;
 using psycles::adapter::pbrt::PbrtSceneSession;
 namespace fs = std::filesystem;
 

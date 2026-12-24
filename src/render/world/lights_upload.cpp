@@ -14,7 +14,7 @@
 namespace psycles::render::detail {
 
 bool upload_scene_lights(SceneUploadBuildState &state,
-                         const contract::SceneSnapshot &snapshot) {
+                         const scene::SceneSnapshot &snapshot) {
     auto &data = state.data;
     auto &stream = *state.stream;
     const auto &options = state.options;
@@ -90,7 +90,7 @@ bool upload_scene_lights(SceneUploadBuildState &state,
     const auto include_environment =
         data->cycles_background_shader_id != ~0u &&
         (data->portal_count != 0u ||
-         (snapshot.world_sampling != contract::WorldSampling::none &&
+         (snapshot.world_sampling != scene::WorldSampling::none &&
           (world_is_spatially_varying || linked_world)));
     auto light_sampling = build_light_sampling_scene_upload(
         snapshot,

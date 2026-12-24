@@ -90,21 +90,21 @@ struct SpectralTablesGpu {
 
 // Host builders & test/CPU reference utilities.
 [[nodiscard]] SpectralTablesHost build_spectral_base_tables_host(
-    const contract::ShaderColorSpace &color_space);
+    const scene::ShaderColorSpace &color_space);
 
 void populate_xyz3_tables_host(SpectralTablesHost &tables) noexcept;
 
 // Sensitivity and calibration only. Does not generate a sampling distribution.
 [[nodiscard]] SpectralTablesHost build_detector_response_host(
-    const SpectralTablesHost &base, const contract::SpectralDetector &detector);
+    const SpectralTablesHost &base, const scene::SpectralDetector &detector);
 
 // Only the sampling PDFs, collapse weights and detector-to-working-space
 // matrix vary. The RGB reconstruction table and physical illuminant stay fixed.
 [[nodiscard]] SpectralTablesHost build_xyz3_detector_host(
-    const SpectralTablesHost &base, const contract::SpectralDetector &detector);
+    const SpectralTablesHost &base, const scene::SpectralDetector &detector);
 
 [[nodiscard]] SpectralTablesHost build_spectral_tables_host(
-    const contract::ShaderColorSpace &color_space);
+    const scene::ShaderColorSpace &color_space);
 
 void upload_spectral_base_tables(
     luisa::compute::Device &device, luisa::compute::Stream &stream,
@@ -116,7 +116,7 @@ void upload_spectral_xyz3_tables(
 
 [[nodiscard]] std::shared_ptr<SpectralTablesGpu> upload_spectral_tables(
     luisa::compute::Device &device, luisa::compute::Stream &stream,
-    const contract::ShaderColorSpace &color_space);
+    const scene::ShaderColorSpace &color_space);
 
 [[nodiscard]] float sample_visible_wavelength_host(float u) noexcept;
 [[nodiscard]] float visible_wavelength_pdf_host(float lambda_nm) noexcept;

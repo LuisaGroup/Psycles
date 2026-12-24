@@ -79,8 +79,8 @@ pack_shader_evaluation_state(
 }
 
 [[nodiscard]] float scalar_parameter_value(
-    const contract::SocketValue &value) noexcept {
-    using contract::SocketType;
+    const scene::SocketValue &value) noexcept {
+    using scene::SocketType;
     switch (value.type) {
         case SocketType::boolean:
             return std::get<bool>(value.value) ? 1.0f : 0.0f;
@@ -98,8 +98,8 @@ pack_shader_evaluation_state(
 }
 
 [[nodiscard]] luisa::float3 vector_parameter_value(
-    const contract::SocketValue &value) noexcept {
-    using contract::SocketType;
+    const scene::SocketValue &value) noexcept {
+    using scene::SocketType;
     switch (value.type) {
         case SocketType::float2: {
             const auto v = std::get<Vec2f>(value.value);
@@ -120,8 +120,8 @@ pack_shader_evaluation_state(
 }
 
 [[nodiscard]] luisa::float3 unsigned_parameter_value(
-    const contract::SocketValue &value) noexcept {
-    if (value.type != contract::SocketType::unsigned_integer) {
+    const scene::SocketValue &value) noexcept {
+    if (value.type != scene::SocketType::unsigned_integer) {
         std::abort();
     }
     const auto word = std::get<std::uint64_t>(value.value);

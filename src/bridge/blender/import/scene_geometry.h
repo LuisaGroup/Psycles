@@ -51,17 +51,17 @@ template <typename T>
     std::span<const std::uint32_t> edge_vertices,
     std::span<const std::array<std::uint32_t, 3u>> triangles);
 
-[[nodiscard]] contract::TriangleMeshDesc parse_blender_triangle_mesh(
+[[nodiscard]] scene::TriangleMeshDesc parse_blender_triangle_mesh(
     yyjson_val *geometry,
     std::span<const std::byte> geometry_bin,
     bool compact_geometry,
-    const std::map<std::string, contract::MaterialId, std::less<>> &material_ids,
-    contract::MaterialId default_material);
+    const std::map<std::string, scene::MaterialId, std::less<>> &material_ids,
+    scene::MaterialId default_material);
 
-[[nodiscard]] contract::CurveGeometryDesc parse_blender_curve_geometry(
+[[nodiscard]] scene::CurveGeometryDesc parse_blender_curve_geometry(
     yyjson_val *geometry,
     std::span<const std::byte> geometry_bin,
-    const std::map<std::string, contract::MaterialId, std::less<>> &material_ids,
-    contract::MaterialId default_material);
+    const std::map<std::string, scene::MaterialId, std::less<>> &material_ids,
+    scene::MaterialId default_material);
 
 } // namespace psycles::adapter::blender::detail

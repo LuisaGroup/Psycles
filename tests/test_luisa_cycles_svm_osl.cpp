@@ -28,7 +28,7 @@ namespace {
 using namespace luisa::compute;
 namespace compiler = psycles::compiler;
 namespace compiler_svm = psycles::compiler::cycles_svm;
-namespace contract = psycles::contract;
+namespace scene = psycles::scene;
 namespace device_svm = psycles::render::cycles_svm;
 namespace closure = psycles::render::cycles_closure;
 
@@ -49,7 +49,7 @@ void require(bool condition, std::string_view message) {
 }
 
 [[nodiscard]] compiler_svm::CompiledShaderTable compile_graph(
-    const contract::ShaderGraph &graph, bool enable_derivatives = false) {
+    const scene::ShaderGraph &graph, bool enable_derivatives = false) {
   const compiler::ShaderCompiler frontend{
       compiler::make_core_node_registry()};
   const auto compiled = frontend.compile(graph);
@@ -67,7 +67,7 @@ void require(bool condition, std::string_view message) {
           .shader = compiled.program.get(),
           .context =
               {.background = false,
-               .displacement_method = contract::DisplacementMethod::bump,
+               .displacement_method = scene::DisplacementMethod::bump,
                .enable_texture_derivatives = enable_derivatives},
           .kernel = {.name = "osl_unit_shader"},
       },
@@ -77,7 +77,7 @@ void require(bool condition, std::string_view message) {
   return result;
 }
 
-contract::NodeId add_osl_node(contract::ShaderGraph &graph,
+scene::NodeId add_osl_node(scene::ShaderGraph &graph,
                               std::string_view name, std::string_view oso,
                               std::string_view input_types,
                               std::string_view output_types,
@@ -85,19 +85,19 @@ contract::NodeId add_osl_node(contract::ShaderGraph &graph,
   const auto node =
       graph.add_node(compiler::node_type::osl_script, std::string{name});
   require(graph.set_property(node, "ScriptName",
-                             contract::SocketValue::string(std::string{name})) &&
+                             scene::SocketValue::string(std::string{name})) &&
               graph.set_property(
                   node, "Bytecode",
-                  contract::SocketValue::string(std::string{oso})) &&
+                  scene::SocketValue::string(std::string{oso})) &&
               graph.set_property(
                   node, "InputTypes",
-                  contract::SocketValue::string(std::string{input_types})) &&
+                  scene::SocketValue::string(std::string{input_types})) &&
               graph.set_property(
                   node, "OutputTypes",
-                  contract::SocketValue::string(std::string{output_types})) &&
+                  scene::SocketValue::string(std::string{output_types})) &&
               graph.set_property(
                   node, "HasClosureOutput",
-                  contract::SocketValue::boolean(has_closure_output)),
+                  scene::SocketValue::boolean(has_closure_output)),
           "failed to configure osl.script node");
   return node;
 }
@@ -257,7 +257,7 @@ code ___main___
 end
 )oso";
 
-  contract::ShaderGraph graph;
+  scene::ShaderGraph graph;
   const auto c_f =
       graph.add_node(compiler::node_type::constant_float, "InF");
   const auto c_c =
@@ -267,19 +267,19 @@ end
                                 "out_c=color", false);
   const auto emit = graph.add_node(compiler::node_type::emission, "Emit");
   require(
-      graph.set_input(c_f, "Value", contract::SocketValue::floating(3.0f)) &&
+      graph.set_input(c_f, "Value", scene::SocketValue::floating(3.0f)) &&
           graph.set_input(c_c, "Color",
-                          contract::SocketValue::color({0.2f, 0.7f, 0.4f})) &&
+                          scene::SocketValue::color({0.2f, 0.7f, 0.4f})) &&
           graph.set_input(osl, "unlinked_f",
-                          contract::SocketValue::floating(2.5f)) &&
+                          scene::SocketValue::floating(2.5f)) &&
           graph.connect({c_f, "Value"}, osl, "in_f") &&
           graph.connect({c_c, "Color"}, osl, "in_c") &&
           graph.connect({osl, "out_c"}, emit, "Color") &&
           graph.set_input(emit, "Strength",
-                          contract::SocketValue::floating(1.0f)),
+                          scene::SocketValue::floating(1.0f)),
       "failed to wire dyn_init graph");
-  graph.set_root(contract::ShaderDomain::surface,
-                 contract::OutputRef{emit, "Closure"});
+  graph.set_root(scene::ShaderDomain::surface,
+                 scene::OutputRef{emit, "Closure"});
 
   const auto compiled = compile_graph(graph);
   const auto usage = compiled.table.usage_for(compiler_svm::SHADER_TYPE_SURFACE);
@@ -364,37 +364,37 @@ code ___main___
 end
 )oso";
 
-  contract::ShaderGraph graph;
+  scene::ShaderGraph graph;
   const auto osl =
       add_osl_node(graph, "closure_node", oso, "alpha=float", "BSDF=closure",
                    true);
-  require(graph.set_input(osl, "alpha", contract::SocketValue::floating(0.25f)),
+  require(graph.set_input(osl, "alpha", scene::SocketValue::floating(0.25f)),
           "failed to set OSL alpha");
   if (!mixed) {
-    graph.set_root(contract::ShaderDomain::surface,
-                   contract::OutputRef{osl, "BSDF"});
+    graph.set_root(scene::ShaderDomain::surface,
+                   scene::OutputRef{osl, "BSDF"});
   } else {
     const auto emit2 =
         graph.add_node(compiler::node_type::emission, "SecondEmit");
     const auto mix = graph.add_node(compiler::node_type::mix_closure, "Mix");
     require(graph.set_input(emit2, "Color",
-                            contract::SocketValue::color({4.0f, 8.0f, 12.0f})) &&
+                            scene::SocketValue::color({4.0f, 8.0f, 12.0f})) &&
                 graph.set_input(emit2, "Strength",
-                                contract::SocketValue::floating(1.0f)) &&
+                                scene::SocketValue::floating(1.0f)) &&
                 graph.set_input(mix, "Factor",
-                                contract::SocketValue::floating(0.75f)) &&
+                                scene::SocketValue::floating(0.75f)) &&
                 graph.connect({osl, "BSDF"}, mix, "A") &&
                 graph.connect({emit2, "Closure"}, mix, "B"),
             "failed to wire Mix Shader closure graph");
-    graph.set_root(contract::ShaderDomain::surface,
-                   contract::OutputRef{mix, "Closure"});
+    graph.set_root(scene::ShaderDomain::surface,
+                   scene::OutputRef{mix, "Closure"});
   }
 
   const auto compiled = compile_graph(graph);
   const auto usage = compiled.table.usage_for(compiler_svm::SHADER_TYPE_SURFACE);
   const auto bsdf_host =
       psycles::render::detail::make_cycles_bsdf_table_values(
-          contract::ShaderColorSpace{});
+          scene::ShaderColorSpace{});
   auto table_buf = device.create_buffer<float>(bsdf_host.size());
   auto words_buf = device.create_buffer<std::uint32_t>(compiled.table.words.size());
   auto f4_out = device.create_buffer<luisa::float4>(5u);
@@ -525,16 +525,16 @@ code ___main___
 end
 )oso";
 
-  contract::ShaderGraph graph;
+  scene::ShaderGraph graph;
   const auto osl =
       add_osl_node(graph, "space_flags", oso, "", "out_c=color", false);
   const auto emit = graph.add_node(compiler::node_type::emission, "Emit");
   require(graph.connect({osl, "out_c"}, emit, "Color") &&
               graph.set_input(emit, "Strength",
-                              contract::SocketValue::floating(1.0f)),
+                              scene::SocketValue::floating(1.0f)),
           "failed to wire space_flags graph");
-  graph.set_root(contract::ShaderDomain::surface,
-                 contract::OutputRef{emit, "Closure"});
+  graph.set_root(scene::ShaderDomain::surface,
+                 scene::OutputRef{emit, "Closure"});
 
   const auto compiled = compile_graph(graph);
   const auto usage = compiled.table.usage_for(compiler_svm::SHADER_TYPE_SURFACE);
@@ -642,15 +642,15 @@ code ___main___
 end
 )oso";
 
-  contract::ShaderGraph graph;
+  scene::ShaderGraph graph;
   const auto osl = add_osl_node(graph, "attrs_node", oso, "",
                                 "out_c=color;out_f=float", false);
   const auto emit = graph.add_node(compiler::node_type::emission, "Emit");
   require(graph.connect({osl, "out_c"}, emit, "Color") &&
               graph.connect({osl, "out_f"}, emit, "Strength"),
           "failed to wire attr test graph");
-  graph.set_root(contract::ShaderDomain::surface,
-                 contract::OutputRef{emit, "Closure"});
+  graph.set_root(scene::ShaderDomain::surface,
+                 scene::OutputRef{emit, "Closure"});
 
   const auto compiled = compile_graph(graph);
   std::uint64_t my_attr_id = 0u;
@@ -787,7 +787,7 @@ code ___main___
 end
 )oso";
 
-  contract::ShaderGraph graph;
+  scene::ShaderGraph graph;
   const auto geom = graph.add_node(compiler::node_type::geometry, "Geom");
   const auto osl =
       add_osl_node(graph, "deriv_node", oso, "in_p=point", "out_c=color", false);
@@ -795,10 +795,10 @@ end
   require(graph.connect({geom, "Position"}, osl, "in_p") &&
               graph.connect({osl, "out_c"}, emit, "Color") &&
               graph.set_input(emit, "Strength",
-                              contract::SocketValue::floating(1.0f)),
+                              scene::SocketValue::floating(1.0f)),
           "failed to wire derivative graph");
-  graph.set_root(contract::ShaderDomain::surface,
-                 contract::OutputRef{emit, "Closure"});
+  graph.set_root(scene::ShaderDomain::surface,
+                 scene::OutputRef{emit, "Closure"});
 
   const auto compiled = compile_graph(graph, true);
   require(!compiled.table.osl_scripts.empty() &&
@@ -896,7 +896,7 @@ code ___main___
 end
 )oso";
 
-  contract::ShaderGraph graph;
+  scene::ShaderGraph graph;
   const auto osl = add_osl_node(graph, "test_noise.osl", valid_oso, "",
                                 "out_c=color;out_c2=color", false);
   const auto emit_a = graph.add_node(compiler::node_type::emission, "EmitA");
@@ -904,15 +904,15 @@ end
   const auto add_c = graph.add_node(compiler::node_type::add_closure, "Add");
   require(graph.connect({osl, "out_c"}, emit_a, "Color") &&
               graph.set_input(emit_a, "Strength",
-                              contract::SocketValue::floating(1.0f)) &&
+                              scene::SocketValue::floating(1.0f)) &&
               graph.connect({osl, "out_c2"}, emit_b, "Color") &&
               graph.set_input(emit_b, "Strength",
-                              contract::SocketValue::floating(1000.0f)) &&
+                              scene::SocketValue::floating(1000.0f)) &&
               graph.connect({emit_a, "Closure"}, add_c, "A") &&
               graph.connect({emit_b, "Closure"}, add_c, "B"),
           "failed to wire dual emission closure");
-  graph.set_root(contract::ShaderDomain::surface,
-                 contract::OutputRef{add_c, "Closure"});
+  graph.set_root(scene::ShaderDomain::surface,
+                 scene::OutputRef{add_c, "Closure"});
 
   const auto compiled = compile_graph(graph);
   const auto usage = compiled.table.usage_for(compiler_svm::SHADER_TYPE_SURFACE);

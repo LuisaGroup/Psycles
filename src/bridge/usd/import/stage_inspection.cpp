@@ -1443,7 +1443,7 @@ bool inspect_ptex_file(
 
 UsdDeltaUpdate UsdSceneSession::advance_frame(
     double time_code,
-    contract::CompiledScene *compiled) {
+    scene::CompiledScene *compiled) {
     UsdDeltaUpdate res;
 #ifndef PSYCLES_HAS_OPENUSD
     (void)time_code;
@@ -1466,7 +1466,7 @@ UsdDeltaUpdate UsdSceneSession::advance_frame(
     pxr::UsdGeomXformCache xform_cache{pxr::UsdTimeCode(time_code)};
     const auto &snap0 = _database.snapshot();
 
-    contract::SceneDelta inst_delta;
+    scene::SceneDelta inst_delta;
     for (const auto &entry : retained->animated_instances) {
         const auto it = snap0.instances.find(entry.id);
         if (it == snap0.instances.end()) {
@@ -1481,11 +1481,11 @@ UsdDeltaUpdate UsdSceneSession::advance_frame(
         if (world_core.elements != it->second.transform.elements) {
             auto updated = it->second;
             updated.transform = world_core;
-            inst_delta.emplace<contract::UpsertInstance>(entry.id, std::move(updated));
+            inst_delta.emplace<scene::UpsertInstance>(entry.id, std::move(updated));
         }
     }
 
-    contract::SceneDelta light_delta;
+    scene::SceneDelta light_delta;
     for (const auto &entry : retained->animated_lights) {
         const auto it = snap0.lights.find(entry.id);
         if (it == snap0.lights.end()) {
@@ -1500,11 +1500,11 @@ UsdDeltaUpdate UsdSceneSession::advance_frame(
             retained->ray_visibility, entry.is_caustics_light, entry.photon_only,
             &res.diagnostics);
         if (opt_light && !light_desc_equal(*opt_light, it->second)) {
-            light_delta.emplace<contract::UpsertLight>(entry.id, *opt_light);
+            light_delta.emplace<scene::UpsertLight>(entry.id, *opt_light);
         }
     }
 
-    contract::SceneDelta cam_delta;
+    scene::SceneDelta cam_delta;
     for (const auto &[cam_path, cid] : retained->cameras) {
         const auto it = snap0.cameras.find(cid);
         if (it == snap0.cameras.end()) {
@@ -1519,14 +1519,14 @@ UsdDeltaUpdate UsdSceneSession::advance_frame(
             retained->effective_enable_dof, &res.diagnostics);
         if (!cam) { return res; }
         if (!camera_desc_equal(*cam, it->second)) {
-            cam_delta.emplace<contract::UpsertCamera>(cid, std::move(*cam));
+            cam_delta.emplace<scene::UpsertCamera>(cid, std::move(*cam));
         }
     }
 
     if (inst_delta.commands.empty() && light_delta.commands.empty() && cam_delta.commands.empty()) {
         res.committed = true;
         if (compiled != nullptr) {
-            res.compiled_result = contract::SceneUpdateResult{
+            res.compiled_result = scene::SceneUpdateResult{
                 .updated = false,
                 .new_revision = snap0.revision};
         }
@@ -1534,9 +1534,9 @@ UsdDeltaUpdate UsdSceneSession::advance_frame(
     }
 
     bool first_sub = true;
-    contract::SceneUpdateResult merged_cu;
+    scene::SceneUpdateResult merged_cu;
     bool has_cu = false;
-    auto apply_sub = [&](contract::SceneDelta &sub) -> bool {
+    auto apply_sub = [&](scene::SceneDelta &sub) -> bool {
         if (sub.commands.empty()) {
             return true;
         }

@@ -189,7 +189,7 @@ bool run_static_offset_nodes_test(Device &device, Stream &stream) {
 namespace closure = psycles::render::cycles_closure;
 namespace device_svm = psycles::render::cycles_svm;
 namespace compiler = psycles::compiler;
-namespace contract = psycles::contract;
+namespace scene = psycles::scene;
 
 class StructuralDedupKernelGlobals final
     : public psycles::test_support::DefaultCyclesSvmKernelGlobals {
@@ -295,7 +295,7 @@ bool run_principled_structural_dedup_test(Device &device, Stream &stream) {
   std::uint32_t union_features = 0u;
 
   for (std::size_t idx = 0u; idx < shader_count; ++idx) {
-    contract::ShaderGraph graph;
+    scene::ShaderGraph graph;
     const auto geom =
         graph.add_node(compiler::node_type::geometry, "Geometry");
     const auto img =
@@ -310,43 +310,43 @@ bool run_principled_structural_dedup_test(Device &device, Stream &stream) {
         graph.connect({geom, "Incoming"}, img, "Vector") &&
         graph.set_property(
             img, "Image",
-            contract::SocketValue::unsigned_integer(100u + idx)) &&
+            scene::SocketValue::unsigned_integer(100u + idx)) &&
         graph.set_property(img, "Extension",
-                           contract::SocketValue::string("REPEAT")) &&
+                           scene::SocketValue::string("REPEAT")) &&
         graph.set_property(img, "Interpolation",
-                           contract::SocketValue::string("Linear")) &&
+                           scene::SocketValue::string("Linear")) &&
         graph.set_property(img, "Projection",
-                           contract::SocketValue::string("FLAT")) &&
+                           scene::SocketValue::string("FLAT")) &&
         graph.set_property(img, "ProjectionBlend",
-                           contract::SocketValue::floating(0.0f)) &&
+                           scene::SocketValue::floating(0.0f)) &&
         graph.set_property(img, "ColorSpace",
-                           contract::SocketValue::string("Non-Color")) &&
+                           scene::SocketValue::string("Non-Color")) &&
         graph.set_property(img, "UnassociateAlpha",
-                           contract::SocketValue::boolean(false)) &&
+                           scene::SocketValue::boolean(false)) &&
         graph.set_property(math, "Operation",
-                           contract::SocketValue::string("MULTIPLY")) &&
+                           scene::SocketValue::string("MULTIPLY")) &&
         graph.set_property(math, "Clamp",
-                           contract::SocketValue::boolean(false)) &&
+                           scene::SocketValue::boolean(false)) &&
         graph.connect({img, "Alpha"}, math, "A") &&
         graph.set_input(math, "B",
-                        contract::SocketValue::floating(math_bs[idx])) &&
+                        scene::SocketValue::floating(math_bs[idx])) &&
         graph.set_property(nmap, "Space",
-                           contract::SocketValue::string("OBJECT")) &&
+                           scene::SocketValue::string("OBJECT")) &&
         graph.connect({img, "Color"}, nmap, "Color") &&
         graph.set_input(nmap, "Strength",
-                        contract::SocketValue::floating(strengths[idx])) &&
+                        scene::SocketValue::floating(strengths[idx])) &&
         graph.connect({img, "Color"}, bsdf, "BaseColor") &&
         graph.connect({math, "Value"}, bsdf, "Roughness") &&
         graph.connect({nmap, "Normal"}, bsdf, "Normal") &&
         graph.set_input(bsdf, "IOR",
-                        contract::SocketValue::floating(iors[idx]));
+                        scene::SocketValue::floating(iors[idx]));
     if (!wired) {
       std::cerr << "structural_dedup: failed to wire shader graph " << idx
                 << '\n';
       return false;
     }
-    graph.set_root(contract::ShaderDomain::surface,
-                   contract::OutputRef{bsdf, "Closure"});
+    graph.set_root(scene::ShaderDomain::surface,
+                   scene::OutputRef{bsdf, "Closure"});
 
     const auto compiled_ir = frontend.compile(graph);
     if (!compiled_ir.ok()) {
@@ -680,7 +680,7 @@ bool run_microfacet_node_data_view_dedup_test(Device &device, Stream &stream) {
   std::uint32_t union_features = 0u;
 
   for (std::size_t idx = 0u; idx < shader_count; ++idx) {
-    contract::ShaderGraph graph;
+    scene::ShaderGraph graph;
     const bool is_glass = idx >= 3u;
     const auto node = graph.add_node(
         is_glass ? compiler::node_type::glass_bsdf
@@ -689,20 +689,20 @@ bool run_microfacet_node_data_view_dedup_test(Device &device, Stream &stream) {
     const bool wired =
         graph.set_property(
             node, "Distribution",
-            contract::SocketValue::string(is_glass ? "GGX" : "MULTI_GGX")) &&
+            scene::SocketValue::string(is_glass ? "GGX" : "MULTI_GGX")) &&
         graph.set_input(node, "Color",
-                        contract::SocketValue::color(colors[idx])) &&
+                        scene::SocketValue::color(colors[idx])) &&
         graph.set_input(node, "Roughness",
-                        contract::SocketValue::floating(roughnesses[idx])) &&
+                        scene::SocketValue::floating(roughnesses[idx])) &&
         (!is_glass ||
          graph.set_input(node, "IOR",
-                         contract::SocketValue::floating(iors[idx])));
+                         scene::SocketValue::floating(iors[idx])));
     if (!wired) {
       std::cerr << "microfacet_dedup: failed to wire shader " << idx << '\n';
       return false;
     }
-    graph.set_root(contract::ShaderDomain::surface,
-                   contract::OutputRef{node, "Closure"});
+    graph.set_root(scene::ShaderDomain::surface,
+                   scene::OutputRef{node, "Closure"});
     const auto compiled_ir = frontend.compile(graph);
     if (!compiled_ir.ok()) {
       std::cerr << "microfacet_dedup: frontend compile failed for shader "
@@ -877,7 +877,7 @@ bool run_principled_thin_wall_compact_pool_test(Device &device,
   bool may_thin_film = false;
 
   for (std::size_t idx = 0u; idx < shader_count; ++idx) {
-    contract::ShaderGraph graph;
+    scene::ShaderGraph graph;
     const auto geom =
         graph.add_node(compiler::node_type::geometry, "Geometry");
     const auto math = graph.add_node(compiler::node_type::math, "Math");
@@ -885,26 +885,26 @@ bool run_principled_thin_wall_compact_pool_test(Device &device,
         graph.add_node(compiler::node_type::principled_bsdf, "Principled");
     const bool wired =
         graph.set_property(math, "Operation",
-                           contract::SocketValue::string("ADD")) &&
+                           scene::SocketValue::string("ADD")) &&
         graph.set_property(math, "Clamp",
-                           contract::SocketValue::boolean(false)) &&
+                           scene::SocketValue::boolean(false)) &&
         graph.connect({geom, "Backfacing"}, math, "A") &&
-        graph.set_input(math, "B", contract::SocketValue::floating(0.45f)) &&
+        graph.set_input(math, "B", scene::SocketValue::floating(0.45f)) &&
         graph.set_input(bsdf, "ThinWall",
-                        contract::SocketValue::boolean(true)) &&
+                        scene::SocketValue::boolean(true)) &&
         graph.connect({math, "Value"}, bsdf, "SubsurfaceWeight") &&
         graph.set_input(bsdf, "SubsurfaceScale",
-                        contract::SocketValue::floating(0.05f)) &&
+                        scene::SocketValue::floating(0.05f)) &&
         graph.set_input(bsdf, "BaseColor",
-                        contract::SocketValue::color(base_colors[idx])) &&
+                        scene::SocketValue::color(base_colors[idx])) &&
         graph.set_input(bsdf, "Roughness",
-                        contract::SocketValue::floating(roughnesses[idx]));
+                        scene::SocketValue::floating(roughnesses[idx]));
     if (!wired) {
       std::cerr << "thin_wall_compact: failed to wire shader " << idx << '\n';
       return false;
     }
-    graph.set_root(contract::ShaderDomain::surface,
-                   contract::OutputRef{bsdf, "Closure"});
+    graph.set_root(scene::ShaderDomain::surface,
+                   scene::OutputRef{bsdf, "Closure"});
     const auto compiled_ir = frontend.compile(graph);
     if (!compiled_ir.ok()) {
       std::cerr << "thin_wall_compact: frontend compile failed for shader "

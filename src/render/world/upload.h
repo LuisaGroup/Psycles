@@ -9,7 +9,7 @@
 namespace psycles::render::detail {
 
 [[nodiscard]] std::uint32_t encode_attribute_domain(
-    contract::MeshAttributeDomain domain) noexcept;
+    scene::MeshAttributeDomain domain) noexcept;
 
 [[nodiscard]] Vec3f from_luisa(luisa::float3 value) noexcept;
 

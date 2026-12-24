@@ -23,8 +23,8 @@ class SubsurfaceSceneComponent final {
 
 public:
     [[nodiscard]] SubsurfaceScenePlan plan(
-        const contract::SceneSnapshot &snapshot,
-        const std::set<contract::MaterialId> &
+        const scene::SceneSnapshot &snapshot,
+        const std::set<scene::MaterialId> &
             bssrdf_materials) const;
 
     void initialize_accel(

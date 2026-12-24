@@ -208,7 +208,7 @@ inline constexpr std::uint32_t meta_stride = 10u;
   auto stream = device.create_stream();
   const auto table_values =
       psycles::render::detail::make_cycles_bsdf_table_values(
-          psycles::contract::ShaderColorSpace{});
+          psycles::scene::ShaderColorSpace{});
   auto table = device.create_buffer<float>(table_values.size());
   auto words =
       device.create_buffer<std::uint32_t>(principled_metallic_words.size());

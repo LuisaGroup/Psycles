@@ -17,7 +17,7 @@ struct Batch {
   std::uint32_t depth;
 
   [[nodiscard]] static constexpr Batch for_render(
-      const contract::IntegratorConfig &cfg, bool scalar, std::uint32_t pixels,
+      const scene::IntegratorConfig &cfg, bool scalar, std::uint32_t pixels,
       std::uint32_t samples, std::uint32_t bounces) noexcept {
     return make(cfg.mlt_bootstrap_samples, cfg.mlt_num_chains, scalar ? 256u : 32768u,
                 scalar ? 4096u : 65536u, pixels, samples, bounces);

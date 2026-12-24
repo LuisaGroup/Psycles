@@ -105,7 +105,7 @@ void test_legacy_hair_closure_import() {
   const auto imported =
       psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "legacy Hair scene did not import");
-  const psycles::contract::MaterialDesc *material = nullptr;
+  const psycles::scene::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
     static_cast<void>(id);
     if (candidate.name == "Legacy Hair Transmission") {
@@ -114,7 +114,7 @@ void test_legacy_hair_closure_import() {
     }
   }
   expect(material != nullptr, "legacy Hair material is missing");
-  const psycles::contract::ShaderNode *hair = nullptr;
+  const psycles::scene::ShaderNode *hair = nullptr;
   for (const auto &node : material->shader.nodes()) {
     if (node.type == psycles::compiler::node_type::hair_bsdf) {
       hair = &node;
@@ -124,7 +124,7 @@ void test_legacy_hair_closure_import() {
   expect(
       hair != nullptr && hair->properties.contains("Component") &&
           hair->properties.at("Component") ==
-              psycles::contract::SocketValue::string("Transmission") &&
+              psycles::scene::SocketValue::string("Transmission") &&
           hair->inputs.contains("Color") &&
           hair->inputs.contains("Offset") &&
           hair->inputs.contains("RoughnessU") &&

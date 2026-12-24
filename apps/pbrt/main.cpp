@@ -40,7 +40,7 @@
 
 namespace {
 using namespace psycles;
-using namespace psycles::contract;
+using namespace psycles::scene;
 using namespace psycles::adapter::pbrt;
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
@@ -51,7 +51,7 @@ double elapsed(Clock::time_point start) {
 double peak_mib() {
 #ifdef _WIN32
 #ifdef PSYCLES_PBRT_RENDER
-    return examples::query_memory_telemetry().peak_rss_mib;
+    return apps::query_memory_telemetry().peak_rss_mib;
 #else
     PROCESS_MEMORY_COUNTERS counters{};
     if (GetProcessMemoryInfo(GetCurrentProcess(),&counters,sizeof(counters))) {
@@ -87,7 +87,7 @@ struct Options {
     std::string film_tile{"auto"};
     std::optional<unsigned> frame_capacity;
 #ifdef PSYCLES_PBRT_RENDER
-    examples::RenderDeviceOptions devices;
+    apps::RenderDeviceOptions devices;
     bool inspect{};
 #else
     bool inspect{true};
@@ -118,8 +118,8 @@ Options parse(int argc,char **argv) {
     for (int i=1;i<argc;++i) {
 #ifdef PSYCLES_PBRT_RENDER
         const auto d=o.devices.parse(i,argc,argv);
-        if (d == examples::RenderDeviceOptions::Parse::handled) { continue; }
-        if (d == examples::RenderDeviceOptions::Parse::invalid) { throw std::runtime_error("invalid device option"); }
+        if (d == apps::RenderDeviceOptions::Parse::handled) { continue; }
+        if (d == apps::RenderDeviceOptions::Parse::invalid) { throw std::runtime_error("invalid device option"); }
 #endif
         const std::string_view arg=argv[i];
         auto value=[&] {
@@ -556,7 +556,7 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
         config.path_trace=LuisaPathTraceRequest{tx,m.h-1u-ty,ts,trace};
     }
     auto device=o.devices.create_device(program);
-    std::optional<examples::VramPeakMonitor> memory;
+    std::optional<apps::VramPeakMonitor> memory;
     if (o.devices.backend!="fallback" && o.devices.backend!="simd") { memory.emplace(device,o.exr,true); }
     // Luisa accepts static transforms. For translation motion, integrate
     // coherent, stratified shutter samples preserving global sample IDs.
@@ -565,7 +565,7 @@ void render(const char *program,Options &o,const PbrtFilmSettings &f,
         return std::any_of(items.begin(),items.end(),[](const auto &item){return !item.second.motion.empty();});
     };
     const auto motion=animated(scene.instances) || animated(scene.cameras);
-    config.batch_film=examples::batch_film(o.film_tile,m.spp,!motion);
+    config.batch_film=apps::batch_film(o.film_tile,m.spp,!motion);
     LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()},config};
     if (motion && o.load.mark_caustics) {
         throw std::runtime_error("progressive photon estimates require static transforms");
@@ -815,7 +815,7 @@ int main(int argc,char **argv) try {
         }
     }
     if (result.ok && !o.bindings.empty()) {
-        examples::pbrt_audit::bindings(o.bindings,frontend.snapshot(),quote);
+        apps::pbrt::audit::bindings(o.bindings,frontend.snapshot(),quote);
     }
 #ifdef PSYCLES_PBRT_RENDER
     if (result.ok && !o.inspect) {

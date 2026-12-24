@@ -42,7 +42,7 @@ struct UsdSceneSession::StageImport {
     [[nodiscard]] bool finish();
     struct PointExpansion;
 
-    contract::SceneDelta delta;
+    scene::SceneDelta delta;
     StaticMeshInterner static_meshes;
     const std::vector<std::string> filter_tokens = split_filter_tokens(options.element_filter);
     const std::vector<std::string> no_shadow_tokens = split_filter_tokens(options.no_shadow_elements);
@@ -127,49 +127,49 @@ struct UsdSceneSession::StageImport {
     struct PendingPointInstancer {
         pxr::UsdPrim prim;
         pxr::GfMatrix4d world_gf{1.0};
-        std::uint32_t visibility_mask{contract::all_ray_visibility};
+        std::uint32_t visibility_mask{scene::all_ray_visibility};
         bool is_caustics_caster{false};
         bool is_caustics_receiver{false};
     };
 
     std::vector<PendingPointInstancer> pending_instancers;
-    std::unordered_map<std::string, std::vector<contract::GeometryId>> curve_proto_cache;
-    std::map<std::string, std::vector<contract::GeometryId>> reconcile_curve_chunks;
+    std::unordered_map<std::string, std::vector<scene::GeometryId>> curve_proto_cache;
+    std::map<std::string, std::vector<scene::GeometryId>> reconcile_curve_chunks;
     auto build_curve_chunks(const pxr::UsdGeomCurves &curves,
         pxr::VtArray<int> vcounts,
         const std::string &geom_name,
         const std::string &reg_key_prefix,
-        contract::MaterialId mat_id,
+        scene::MaterialId mat_id,
         bool is_ri_surface,
-        std::vector<contract::GeometryId> &out_gids) -> bool;
+        std::vector<scene::GeometryId> &out_gids) -> bool;
     std::unordered_set<std::string> dumped_material_keys;
     static auto format_socket_value(const SocketValue &sv) -> std::string;
     const DirectMaterialBuilder dmb{};
     const UsdMaterialFrontend usd_mat_fe{};
-    static auto is_material_partition_eligible(const contract::MaterialDesc &mat) noexcept -> bool;
+    static auto is_material_partition_eligible(const scene::MaterialDesc &mat) noexcept -> bool;
     std::unordered_map<std::uint64_t, bool> material_partition_eligible;
     std::unordered_set<std::uint64_t> volume_materials;
-    contract::MaterialId default_mat_id{};
+    scene::MaterialId default_mat_id{};
     const std::string debug_material_match = to_lower_ascii(options.debug_material_match);
-    std::optional<contract::MaterialId> debug_mat_id;
+    std::optional<scene::MaterialId> debug_mat_id;
     UdimFiles udim_files;
     bool strict_material_failed = false;
     auto record_strict_failure(std::string msg) -> void;
-    std::unordered_map<std::string, contract::ImageId> resolved_images;
+    std::unordered_map<std::string, scene::ImageId> resolved_images;
     std::unordered_map<std::uint64_t, std::filesystem::path> ptex_image_paths;
     std::unordered_map<std::uint64_t, LoadedEnvPreview> env_previews;
     auto resolve_image_asset_impl(std::string_view asset_path,
-        contract::ImageColorSpace cs,
+        scene::ImageColorSpace cs,
         bool capture_env_preview,
-        std::optional<Vec4f> missing = std::nullopt) -> std::optional<contract::ImageId>;
-    std::unordered_map<std::string, contract::MaterialId> material_cache;
+        std::optional<Vec4f> missing = std::nullopt) -> std::optional<scene::ImageId>;
+    std::unordered_map<std::string, scene::MaterialId> material_cache;
     // One immutable graph per full material path within this composed stage.
     // Mesh inputs, bindings and the lowered material remain per occurrence.
     std::unordered_map<std::string, UsdShaderNetwork> base_networks;
     std::unordered_map<std::string, bool> base_network_is_ri;
     std::unordered_map<std::string, PtexDisplacementSpec> material_disp_cache;
     std::unordered_map<std::string, bool> material_is_ri_cache;
-    std::unordered_map<std::string, contract::MaterialId> lowered_material_cache;
+    std::unordered_map<std::string, scene::MaterialId> lowered_material_cache;
     std::unordered_map<std::uint64_t, std::vector<std::filesystem::path>> material_ptex_paths;
     std::unordered_map<std::uint64_t, std::set<std::string>> material_uv_names;
     std::set<std::string> unknown_shaders;
@@ -177,7 +177,7 @@ struct UsdSceneSession::StageImport {
     pxr::UsdShadeMaterialBindingAPI::CollectionQueryCache mat_col_cache;
 
     struct ResolvedBoundMaterial {
-        contract::MaterialId id{};
+        scene::MaterialId id{};
         PtexDisplacementSpec disp{};
         bool is_ri_surface{false};
     };
@@ -240,7 +240,7 @@ struct UsdSceneSession::StageImport {
     auto find_display(const pxr::UsdPrim &prim) -> const DisplayData *;
     // A composed material always wins. Only fold a primvar when every
     // addressed element is the same, including for indexed swatches.
-    auto unbound_display_material(const pxr::UsdPrim &prim) -> contract::MaterialId;
+    auto unbound_display_material(const pxr::UsdPrim &prim) -> scene::MaterialId;
     auto resolve_bound_material(const pxr::UsdPrim &prim,
         MaterialRead *prepared = nullptr,
         const pxr::UsdPrim &binding = {}) -> ResolvedBoundMaterial;
@@ -256,7 +256,7 @@ struct UsdSceneSession::StageImport {
         }
     } disp_ptex_cache_guard;
 
-    std::unordered_map<std::string, contract::GeometryId> prototype_geometries;
+    std::unordered_map<std::string, scene::GeometryId> prototype_geometries;
     std::unordered_map<std::string, ProtoGroup> proto_groups;
     // OpenUSD's generated prototype names can change between stage opens.
     // Assign runtime geometry/instance indices in authored traversal order.
@@ -288,7 +288,7 @@ struct UsdSceneSession::StageImport {
 
     struct FaceBinding {
         pxr::UsdGeomSubset subset;
-        contract::MaterialId material;
+        scene::MaterialId material;
     };
 
     struct MeshReport {
@@ -305,43 +305,43 @@ struct UsdSceneSession::StageImport {
     auto resolve_face_bindings(const pxr::UsdPrim &prim, const ResolvedBoundMaterial &parent) -> std::vector<FaceBinding>;
     // Most meshes have one shaded set and some have large, unused preview
     // charts. Only retain explicit lookups, including those on face subsets.
-    auto requested_uvs(contract::MaterialId material,
+    auto requested_uvs(scene::MaterialId material,
         const std::vector<FaceBinding> &bindings) -> std::set<std::string>;
     using NamedUVs = std::map<std::string, MeshUV>;
-    auto named_uvs(const pxr::UsdGeomPrimvarsAPI &api, contract::MaterialId material,
+    auto named_uvs(const pxr::UsdGeomPrimvarsAPI &api, scene::MaterialId material,
         const std::vector<FaceBinding> &bindings) -> NamedUVs;
-    auto uv_key(contract::MaterialId material, const std::vector<FaceBinding> &bindings) -> std::string;
+    auto uv_key(scene::MaterialId material, const std::vector<FaceBinding> &bindings) -> std::string;
     const char *mesh_setting = std::getenv("PSYCLES_USD_PARALLEL_MESHES");
     const std::size_t mesh_batch_size = std::min<std::size_t>(psycles::default_parallel_threads(), 16u);
     const bool parallel_meshes = options.adaptive_subdivision && mesh_batch_size > 1u &&
         (!mesh_setting || std::string_view{mesh_setting} != "0");
-    auto independent_domain(contract::MaterialId material,
+    auto independent_domain(scene::MaterialId material,
         const std::vector<FaceBinding> &bindings,
         const PtexDisplacementSpec &disp) -> bool;
     auto convert_mesh_data(const pxr::UsdGeomMesh &mesh_prim,
         const Mat4f *bake_transform,
         const Mat4f &world_for_size,
-        contract::MaterialId mat_id,
+        scene::MaterialId mat_id,
         const PtexDisplacementSpec &disp_spec,
         const std::vector<FaceBinding> &bindings,
-        contract::TriangleMeshDesc &dst_mesh,
+        scene::TriangleMeshDesc &dst_mesh,
         bool is_pi_prototype = false,
         MeshReport *report = nullptr,
         std::span<const Mat4f> extra_placements = {},
         std::optional<int> forced_uniform_subdiv_level = std::nullopt) -> bool;
     static constexpr std::size_t kMaxSingleMeshTris = 2'000'000u;
-    static auto split_oversized_mesh(contract::TriangleMeshDesc &&src,
-        std::vector<contract::TriangleMeshDesc> &out_parts) -> void;
-    auto append_single_mesh(contract::TriangleMeshDesc &&local_mesh,
-        contract::MaterialId fallback_mat,
+    static auto split_oversized_mesh(scene::TriangleMeshDesc &&src,
+        std::vector<scene::TriangleMeshDesc> &out_parts) -> void;
+    auto append_single_mesh(scene::TriangleMeshDesc &&local_mesh,
+        scene::MaterialId fallback_mat,
         const std::string &prim_path,
         std::uint32_t vis_mask,
         bool is_caustics_caster,
         bool is_caustics_receiver) -> void;
-    auto append_to_merge_buckets(contract::TriangleMeshDesc &&local_mesh,
-        contract::MaterialId fallback_mat,
+    auto append_to_merge_buckets(scene::TriangleMeshDesc &&local_mesh,
+        scene::MaterialId fallback_mat,
         const std::string &prim_path,
-        std::uint32_t vis_mask = contract::all_ray_visibility,
+        std::uint32_t vis_mask = scene::all_ray_visibility,
         bool is_caustics_caster = false,
         bool is_caustics_receiver = false) -> void;
     std::string partition_page_summary;
@@ -355,14 +355,14 @@ struct UsdSceneSession::StageImport {
     std::string reconcile_id_scratch;
     pxr::UsdGeomXformCache xform_cache{sample.time()};
     std::vector<DomeLightRecord> domes;
-    std::optional<contract::CameraId> first_camera;
-    std::optional<contract::CameraId> preferred_camera;
+    std::optional<scene::CameraId> first_camera;
+    std::optional<scene::CameraId> preferred_camera;
     auto append_prototype(ProtoGroup &pg, const pxr::UsdPrim &prim,
         const pxr::UsdPrim &proto, const std::string &sub_key,
-        const contract::TriangleMeshDesc &local_mesh) -> void;
-    auto append_static(const pxr::UsdPrim &prim, contract::MaterialId material,
+        const scene::TriangleMeshDesc &local_mesh) -> void;
+    auto append_static(const pxr::UsdPrim &prim, scene::MaterialId material,
         std::uint32_t visibility, bool caster, bool receiver,
-        contract::TriangleMeshDesc &&mesh) -> void;
+        scene::TriangleMeshDesc &&mesh) -> void;
     // Stage reads are concurrent only within a flush. Resolve materials, mutate
     // transform/binding caches and assign slots on the traversal thread. Ptex,
     // displacement and the legacy global subdivision budget stay serial.
@@ -372,11 +372,11 @@ struct UsdSceneSession::StageImport {
         pxr::UsdPrim prim, proto;
         std::string key;
         Mat4f bake, world;
-        contract::MaterialId material;
+        scene::MaterialId material;
         std::vector<FaceBinding> bindings;
         std::uint32_t visibility;
         bool caster, receiver;
-        contract::TriangleMeshDesc mesh{};
+        scene::TriangleMeshDesc mesh{};
         MeshReport report{};
         bool valid{};
     };
@@ -408,7 +408,7 @@ struct UsdSceneSession::StageImport {
         pxr::TfToken interp_boundary, face_varying_linear, triangle_rule;
         SubdivisionPolicy policy{};
         bool has_authored_creases_or_corners{false};
-        contract::MaterialId mat_id{};
+        scene::MaterialId mat_id{};
         std::vector<std::pair<std::uint64_t, pxr::VtIntArray>> subset_bindings;
         pxr::TfToken subset_family;
     };
@@ -417,9 +417,9 @@ struct UsdSceneSession::StageImport {
         pxr::UsdPrim prim;
         std::string prim_path;
         std::string name;
-        contract::InstanceId iid{};
-        std::uint32_t visibility_mask{contract::all_ray_visibility};
-        std::shared_ptr<const contract::InstanceLightLinks> light_links;
+        scene::InstanceId iid{};
+        std::uint32_t visibility_mask{scene::all_ray_visibility};
+        std::shared_ptr<const scene::InstanceLightLinks> light_links;
         bool is_caustics_caster{false};
         bool is_caustics_receiver{false};
     };
@@ -427,8 +427,8 @@ struct UsdSceneSession::StageImport {
     struct PreSubdivGroup {
         RawCageKey key;
         pxr::UsdGeomMesh first_mesh;
-        contract::GeometryId gid{};
-        contract::MaterialId mat_id{};
+        scene::GeometryId gid{};
+        scene::MaterialId mat_id{};
         PtexDisplacementSpec disp_spec{};
         std::vector<FaceBinding> bindings;
         Mat4f largest_world_core{};
@@ -448,7 +448,7 @@ struct UsdSceneSession::StageImport {
     auto raw_cage_equal(const RawCageKey &a, const RawCageKey &b) -> bool;
     static auto hash_raw_cage(const RawCageKey &k) noexcept -> std::uint64_t;
     auto read_raw_cage(const pxr::UsdGeomMesh &mesh_schema,
-        contract::MaterialId mat_id,
+        scene::MaterialId mat_id,
         const std::vector<FaceBinding> &bindings,
         RawCageKey &key) -> bool;
 

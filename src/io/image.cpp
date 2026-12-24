@@ -9,9 +9,9 @@
 
 namespace psycles::io {
 
-using contract::PassKind;
-using contract::PassTile;
-using contract::RenderSettings;
+using scene::PassKind;
+using scene::PassTile;
+using scene::RenderSettings;
 
 void MemoryOutputSink::begin(const RenderSettings &settings) {
     _settings = settings;

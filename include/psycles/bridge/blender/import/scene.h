@@ -39,7 +39,7 @@ struct BlenderColorManagement {
 };
 
 struct BlenderSceneImport {
-    std::optional<contract::SceneSnapshot> scene;
+    std::optional<scene::SceneSnapshot> scene;
     std::uint32_t width{};
     std::uint32_t height{};
     std::uint32_t samples{};
@@ -47,12 +47,12 @@ struct BlenderSceneImport {
     bool adaptive_sampling{};
     bool denoising{};
     bool transparent_background{};
-    contract::PixelFilter pixel_filter{
-        contract::PixelFilter::box};
+    scene::PixelFilter pixel_filter{
+        scene::PixelFilter::box};
     float filter_width{1.0f};
     float pass_alpha_threshold{0.5f};
     BlenderColorManagement color_management;
-    contract::PathIntegratorSettings integrator;
+    scene::PathIntegratorSettings integrator;
     std::vector<BlenderSceneDiagnostic> diagnostics;
 
     [[nodiscard]] bool ok() const noexcept {

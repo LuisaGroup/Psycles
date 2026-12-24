@@ -143,7 +143,7 @@ struct CyclesSvmRuntime {
     std::uint32_t kernel_features{};
     compiler::cycles_svm::ObjectIdentityPlan object_identities;
     compiler::cycles_svm::ParticleTableImage particles;
-    std::map<contract::MaterialId, std::uint32_t>
+    std::map<scene::MaterialId, std::uint32_t>
         material_shader_indices;
     luisa::vector<CyclesSvmImageBindingGpu> image_bindings;
     UdimImageLayout udim;

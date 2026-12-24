@@ -120,13 +120,13 @@ void LuisaRenderSession::clear_film_buffers(std::size_t count) {
 }
 
 void LuisaRenderSession::prepare_camera_sample_table(const RenderSettings &settings) {
-    const auto lens = _camera.model.effective_kind() == contract::CameraModelKind::compound_lens
+    const auto lens = _camera.model.effective_kind() == scene::CameraModelKind::compound_lens
                           ? _camera.model.compound_lens : nullptr;
     const bool rebuild_filter =
         !_pixel_filter_table || _allocated_lens != lens ||
         settings.pixel_filter != _allocated_filter ||
         settings.filter_width != _allocated_filter_width ||
-        (settings.pixel_filter == contract::PixelFilter::edge_subtracted_gaussian &&
+        (settings.pixel_filter == scene::PixelFilter::edge_subtracted_gaussian &&
          settings.filter_sigma != _allocated_filter_sigma);
     if (rebuild_filter) {
         const auto generated_filter_table = sensors::make_pixel_filter_table(
@@ -245,7 +245,7 @@ void LuisaRenderSession::prepare_film_buffers(
     const bool need_nee_ris =
         _options.next_event_estimation &&
         settings.integrator.direct_light_sampling !=
-            contract::DirectLightSampling::forward_path_tracing &&
+            scene::DirectLightSampling::forward_path_tracing &&
         !_options.path_trace.has_value() &&
         nee_ris_bands.any();
     const std::size_t target_nee_ris_slots =
@@ -337,12 +337,12 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
     const auto next_event_estimation =
         _options.next_event_estimation &&
         integrator.direct_light_sampling !=
-            contract::DirectLightSampling::forward_path_tracing &&
+            scene::DirectLightSampling::forward_path_tracing &&
         direct_light_available;
     const auto direct_light_sampling =
         next_event_estimation
             ? integrator.direct_light_sampling
-            : contract::DirectLightSampling::forward_path_tracing;
+            : scene::DirectLightSampling::forward_path_tracing;
     const std::uint32_t nee_ris_max_m =
         integrator.nee_ris_candidates == 0u
             ? (integrator.nee_ris_adaptive ? 8u : 1u)
@@ -371,7 +371,7 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
     const auto camera_transform = to_luisa(_camera.transform);
     const auto camera_projection = _camera.projection;
     const auto camera = bind_camera(_camera,
-        settings.pixel_filter == contract::PixelFilter::edge_subtracted_gaussian);
+        settings.pixel_filter == scene::PixelFilter::edge_subtracted_gaussian);
     const auto &calibration = _camera.model.classic_3de;
     const auto camera_setup = sensors::make_projection(
         _camera, settings.full_extent.width, settings.full_extent.height);
@@ -480,7 +480,7 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         .camera_inv_aperture_ratio = 1.0f / camera_aperture_ratio,
         .camera_distortion = {calibration.distortion, calibration.quartic,
                               calibration.curvature_x, calibration.curvature_y},
-        .camera_film = _camera.model.effective_kind() == contract::CameraModelKind::classic_3de
+        .camera_film = _camera.model.effective_kind() == scene::CameraModelKind::classic_3de
                            ? luisa::make_float2(calibration.focal_over_radius,
                                                1.0f / calibration.anamorphic_squeeze)
                            : luisa::make_float2(0.0f),
@@ -501,7 +501,7 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
     return SessionKernelSignature{
         .camera = camera,
         .project_secondary_footprint =
-            settings.secondary_footprint == contract::SecondaryFootprint::projected,
+            settings.secondary_footprint == scene::SecondaryFootprint::projected,
         .medium_emission_requires_bounce =
             integrator.maximum_bounces_include_direct && scene->volume_metadata.has_volumes(),
         .camera_may_be_inside_volume = camera_may_be_inside_volume,
@@ -925,12 +925,12 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
                 const bool want_sppm_pass = std::any_of(
                     settings.passes.begin(), settings.passes.end(),
                     [](const auto &p) {
-                        return p.kind == contract::PassKind::sppm_caustic;
+                        return p.kind == scene::PassKind::sppm_caustic;
                     });
                 const bool want_sppm_vol_pass = std::any_of(
                     settings.passes.begin(), settings.passes.end(),
                     [](const auto &p) {
-                        return p.kind == contract::PassKind::sppm_volume_caustic;
+                        return p.kind == scene::PassKind::sppm_volume_caustic;
                     });
                 upcoming_sppm_bytes = estimate_sppm_device_bytes(
                     SppmMemoryEstimateInput{

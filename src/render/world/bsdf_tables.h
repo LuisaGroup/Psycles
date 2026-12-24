@@ -10,6 +10,6 @@ namespace psycles::render::detail {
 // Keeping payload ownership here prevents scene orchestration from depending
 // on the generated table symbols or their textual implementation file.
 [[nodiscard]] luisa::vector<float> make_cycles_bsdf_table_values(
-    const contract::ShaderColorSpace &color_space);
+    const scene::ShaderColorSpace &color_space);
 
 }// namespace psycles::render::detail

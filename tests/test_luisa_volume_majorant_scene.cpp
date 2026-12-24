@@ -47,7 +47,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles;
 using namespace psycles::compiler;
-using namespace psycles::contract;
+using namespace psycles::scene;
 using namespace psycles::render;
 using namespace psycles::render::detail;
 
@@ -120,7 +120,7 @@ void add_instance(
             .transform = std::move(matrix),
             .material_overrides =
                 std::move(overrides),
-            .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index =
+            .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index =
                 cycles_object}});
 }
 
@@ -228,7 +228,7 @@ void test_scene_plan() {
         collapsed_geometry,
         transform({7.0f, 8.0f, 9.0f}));
     scene.world_shader = world;
-    ::psycles::contract::ensure_cycles_compat(scene).background_object_index = 99u;
+    ::psycles::scene::ensure_cycles_compat(scene).background_object_index = 99u;
 
     const VolumeMajorantSceneComponent component;
     const auto plan =

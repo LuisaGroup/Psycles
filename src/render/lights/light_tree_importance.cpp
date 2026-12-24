@@ -373,10 +373,10 @@ void triangle_parameters(
     bool in_volume) noexcept {
     const auto front_only =
         reference.emission_sampling ==
-        static_cast<std::uint32_t>(contract::EmissionSampling::front);
+        static_cast<std::uint32_t>(scene::EmissionSampling::front);
     const auto back_only =
         reference.emission_sampling ==
-        static_cast<std::uint32_t>(contract::EmissionSampling::back);
+        static_cast<std::uint32_t>(scene::EmissionSampling::back);
     const auto one_sided = front_only | back_only;
     auto triangle_axis = safe_normalize(
         cross(p1 - p0, p2 - p0),
@@ -588,16 +588,16 @@ void analytic_parameters(
     ExactEmitterState &state,
     bool in_volume) noexcept {
     constexpr auto area_bit =
-        1u << static_cast<std::uint32_t>(contract::LightType::area);
+        1u << static_cast<std::uint32_t>(scene::LightType::area);
     constexpr auto point_bit =
-        1u << static_cast<std::uint32_t>(contract::LightType::point);
+        1u << static_cast<std::uint32_t>(scene::LightType::point);
     constexpr auto spot_bit =
-        1u << static_cast<std::uint32_t>(contract::LightType::spot);
+        1u << static_cast<std::uint32_t>(scene::LightType::spot);
     constexpr auto distant_bit =
-        1u << static_cast<std::uint32_t>(contract::LightType::distant);
+        1u << static_cast<std::uint32_t>(scene::LightType::distant);
     const auto type = light.type;
     if ((light_type_mask & area_bit) != 0u) {
-        $if (type == static_cast<std::uint32_t>(contract::LightType::area)) {
+        $if (type == static_cast<std::uint32_t>(scene::LightType::area)) {
             area_parameters(
                 light,
                 evaluation_point,
@@ -607,9 +607,9 @@ void analytic_parameters(
         };
     }
     constexpr auto cylinder_bit =
-        1u << static_cast<std::uint32_t>(contract::LightType::cylinder);
+        1u << static_cast<std::uint32_t>(scene::LightType::cylinder);
     if ((light_type_mask & cylinder_bit) != 0u) {
-        $if (type == static_cast<std::uint32_t>(contract::LightType::cylinder)) {
+        $if (type == static_cast<std::uint32_t>(scene::LightType::cylinder)) {
               // A bounding sphere is used only for light selection.
               const auto effective_radius =
                   0.5f * light_gpu_size_u(light) +
@@ -623,7 +623,7 @@ void analytic_parameters(
         };
     }
     if ((light_type_mask & point_bit) != 0u) {
-        $if (type == static_cast<std::uint32_t>(contract::LightType::point)) {
+        $if (type == static_cast<std::uint32_t>(scene::LightType::point)) {
             point_parameters(
                 light,
                 original_point,
@@ -633,12 +633,12 @@ void analytic_parameters(
         };
     }
     if ((light_type_mask & spot_bit) != 0u) {
-        $if (type == static_cast<std::uint32_t>(contract::LightType::spot)) {
+        $if (type == static_cast<std::uint32_t>(scene::LightType::spot)) {
             spot_parameters(light, evaluation_point, state, in_volume);
         };
     }
     if ((light_type_mask & distant_bit) != 0u) {
-        $if (type == static_cast<std::uint32_t>(contract::LightType::distant)) {
+        $if (type == static_cast<std::uint32_t>(scene::LightType::distant)) {
             state.centroid = state.cone_axis;
             state.point_to_centroid = -state.centroid;
             state.cos_theta_u = cos(state.theta_e);
@@ -686,7 +686,7 @@ void analytic_parameters(
         scene->light_count > 0u &&
         static_cast<bool>(scene->light_buffer);
     constexpr auto distant_bit =
-        1u << static_cast<std::uint32_t>(contract::LightType::distant);
+        1u << static_cast<std::uint32_t>(scene::LightType::distant);
 
     $if (source == static_cast<std::uint32_t>(
                        LightTreeEmitterSource::triangle)) {
@@ -740,7 +740,7 @@ void analytic_parameters(
             if ((scene->light_type_mask & distant_bit) != 0u) {
                 const auto distant =
                     light.type == static_cast<std::uint32_t>(
-                                      contract::LightType::distant);
+                                      scene::LightType::distant);
                 $if (distant) {
                     state.centroid = state.cone_axis;
                 };
@@ -794,7 +794,7 @@ void analytic_parameters(
                 const auto light =
                     scene->light_buffer->read(emitter.identity.z);
                 $if (light.type == static_cast<std::uint32_t>(
-                                      contract::LightType::distant)) {
+                                      scene::LightType::distant)) {
                     state.point_to_centroid = -state.cone_axis;
                 };
             };

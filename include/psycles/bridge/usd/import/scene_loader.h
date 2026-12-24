@@ -78,7 +78,7 @@ struct UsdLoadOptions {
     bool enable_depth_of_field{true};
     bool explicit_depth_of_field{false};
     bool strict{false};
-    contract::ImageColorSpace exr_color_space{contract::ImageColorSpace::linear};
+    scene::ImageColorSpace exr_color_space{scene::ImageColorSpace::linear};
     bool multiply_baked_occlusion{false};
     compiler::OpenPbrThinScattering open_pbr_thin_scattering{compiler::OpenPbrThinScattering::multi};
     // Display width / height including pixel aspect, independent of a crop.
@@ -173,33 +173,33 @@ struct UsdLoadResult {
 
 struct UsdDeltaUpdate {
     bool committed{false};
-    contract::SceneDelta delta;
+    scene::SceneDelta delta;
     std::uint64_t changes{0u};
-    std::optional<contract::SceneUpdateResult> compiled_result;
+    std::optional<scene::SceneUpdateResult> compiled_result;
     std::vector<std::string> diagnostics;
 };
 
 class UsdSceneSession {
 private:
     struct StageImport;
-    contract::SceneDatabase _database;
+    scene::SceneDatabase _database;
     UsdStageSpace _space{};
     UsdStageTiming _timing{};
     std::uint64_t _next_id{1u};
     std::shared_ptr<void> _retained_openusd;
-    std::map<std::string, contract::MaterialId, std::less<>> _material_ids;
-    std::map<std::string, contract::ImageId, std::less<>> _image_ids;
-    std::map<std::string, contract::GeometryId, std::less<>> _geometry_ids;
-    std::map<std::string, contract::InstanceId, std::less<>> _instance_ids;
-    std::map<std::string, contract::LightId, std::less<>> _light_ids;
-    std::map<std::string, contract::CameraId, std::less<>> _camera_ids;
+    std::map<std::string, scene::MaterialId, std::less<>> _material_ids;
+    std::map<std::string, scene::ImageId, std::less<>> _image_ids;
+    std::map<std::string, scene::GeometryId, std::less<>> _geometry_ids;
+    std::map<std::string, scene::InstanceId, std::less<>> _instance_ids;
+    std::map<std::string, scene::LightId, std::less<>> _light_ids;
+    std::map<std::string, scene::CameraId, std::less<>> _camera_ids;
 
 public:
-    [[nodiscard]] const contract::SceneDatabase &database() const noexcept {
+    [[nodiscard]] const scene::SceneDatabase &database() const noexcept {
         return _database;
     }
 
-    [[nodiscard]] const contract::SceneSnapshot &snapshot() const noexcept {
+    [[nodiscard]] const scene::SceneSnapshot &snapshot() const noexcept {
         return _database.snapshot();
     }
 
@@ -211,16 +211,16 @@ public:
         return _timing;
     }
 
-    [[nodiscard]] std::optional<contract::InstanceId> find_instance(
+    [[nodiscard]] std::optional<scene::InstanceId> find_instance(
         std::string_view prim_path) const noexcept;
 
-    [[nodiscard]] std::optional<contract::LightId> find_light(
+    [[nodiscard]] std::optional<scene::LightId> find_light(
         std::string_view prim_path) const noexcept;
 
-    [[nodiscard]] std::optional<contract::CameraId> find_camera(
+    [[nodiscard]] std::optional<scene::CameraId> find_camera(
         std::string_view prim_path) const noexcept;
 
-    [[nodiscard]] std::optional<contract::MaterialId> find_material(
+    [[nodiscard]] std::optional<scene::MaterialId> find_material(
         std::string_view prim_path) const noexcept;
 
     [[nodiscard]] UsdLoadResult load_usda_stage(
@@ -241,24 +241,24 @@ public:
     [[nodiscard]] UsdDeltaUpdate update_prim_transform(
         std::string_view prim_path,
         const Mat4f &usd_world_transform,
-        contract::CompiledScene *compiled = nullptr);
+        scene::CompiledScene *compiled = nullptr);
 
     [[nodiscard]] UsdDeltaUpdate update_light(
         std::string_view light_path,
         Vec3f color,
         float intensity,
         float exposure = 0.0f,
-        contract::CompiledScene *compiled = nullptr);
+        scene::CompiledScene *compiled = nullptr);
 
     [[nodiscard]] UsdDeltaUpdate update_camera(
         std::string_view camera_path,
         const Mat4f &usd_world_transform,
         std::optional<float> focal_length_mm = std::nullopt,
-        contract::CompiledScene *compiled = nullptr);
+        scene::CompiledScene *compiled = nullptr);
 
     [[nodiscard]] UsdDeltaUpdate advance_frame(
         double time_code,
-        contract::CompiledScene *compiled = nullptr);
+        scene::CompiledScene *compiled = nullptr);
 };
 
 [[nodiscard]] bool inspect_usd_prims(

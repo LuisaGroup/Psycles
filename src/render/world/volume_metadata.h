@@ -20,7 +20,7 @@ struct WorldBounds {
 };
 
 struct VolumeObjectMetadata {
-    contract::InstanceId instance;
+    scene::InstanceId instance;
     WorldBounds bounds;
     bool intersects_volume{};
 };
@@ -48,8 +48,8 @@ inline constexpr std::uint32_t
         maximum_volume_stack_size;
 
 struct CameraVolumeBoundsQuery {
-    contract::CameraProjection projection{
-        contract::CameraProjection::perspective};
+    scene::CameraProjection projection{
+        scene::CameraProjection::perspective};
     Mat4f transform;
     float aspect{1.0f};
     float horizontal_tangent{};
@@ -73,8 +73,8 @@ class VolumeSceneMetadataComponent {
   public:
     [[nodiscard]] VolumeSceneMetadata
     analyze(
-        const contract::SceneSnapshot &snapshot,
-        const std::set<contract::MaterialId>
+        const scene::SceneSnapshot &snapshot,
+        const std::set<scene::MaterialId>
             &volume_materials) const;
 
     [[nodiscard]] bool

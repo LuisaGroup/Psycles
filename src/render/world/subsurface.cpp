@@ -12,8 +12,8 @@ bool SubsurfaceScenePlan::contains(
 }
 
 SubsurfaceScenePlan SubsurfaceSceneComponent::plan(
-    const contract::SceneSnapshot &snapshot,
-    const std::set<contract::MaterialId> &
+    const scene::SceneSnapshot &snapshot,
+    const std::set<scene::MaterialId> &
         bssrdf_materials) const {
     SubsurfaceScenePlan result;
     result.triangle_instance_mask.resize(snapshot.instances.size(), 0u);

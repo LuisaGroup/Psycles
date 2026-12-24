@@ -228,7 +228,7 @@ lights::LightTreeEmitter make_triangle_light_tree_emitter(
     Vec3f p1,
     Vec3f p2,
     Vec3f emission_estimate,
-    contract::EmissionSampling emission_sampling,
+    scene::EmissionSampling emission_sampling,
     bool transform_applied) noexcept {
     std::array vertices{
         transform_applied ? p0 : cycles_transform_point(object_to_world, p0),
@@ -239,9 +239,9 @@ lights::LightTreeEmitter make_triangle_light_tree_emitter(
         subtract(vertices[2u], vertices[0u]));
     const auto area = 0.5f * vector_length(cross);
     const auto front_only =
-        emission_sampling == contract::EmissionSampling::front;
+        emission_sampling == scene::EmissionSampling::front;
     const auto back_only =
-        emission_sampling == contract::EmissionSampling::back;
+        emission_sampling == scene::EmissionSampling::back;
     auto axis = front_only || back_only
                     ? normalize_or(cross, {0.0f, 0.0f, 1.0f})
                     : normalize_or(
@@ -275,9 +275,9 @@ lights::LightTreeEmitter make_triangle_light_tree_emitter(
 lights::LightTreeEmitter make_analytic_light_tree_emitter(
     std::uint32_t emitter_id,
     const LightGpu &light,
-    const contract::LightDesc &source,
+    const scene::LightDesc &source,
     Vec3f shader_emission_estimate) noexcept {
-    const auto type = static_cast<contract::LightType>(light.type);
+    const auto type = static_cast<scene::LightType>(light.type);
     const auto position = from_luisa_host(light_gpu_position(light));
     const auto axis_x = from_luisa_host(light_gpu_axis_x(light));
     const auto axis_y = from_luisa_host(light_gpu_axis_y(light));
@@ -288,19 +288,19 @@ lights::LightTreeEmitter make_analytic_light_tree_emitter(
     const auto normalize = (light.flags & light_flag_normalize) != 0u;
     if (!normalize) {
         auto area = 1.0f;
-        if (type == contract::LightType::point ||
-            type == contract::LightType::spot) {
+        if (type == scene::LightType::point ||
+            type == scene::LightType::spot) {
             area = light_gpu_radius(light) > 0.0f
                        ? 4.0f * light_tree_pi * light_gpu_radius(light) * light_gpu_radius(light)
                        : 4.0f;
-        } else if (type == contract::LightType::cylinder) {
+        } else if (type == scene::LightType::cylinder) {
             area = cylinder_light::side_area(light);
-        } else if (type == contract::LightType::area) {
+        } else if (type == scene::LightType::area) {
             area = std::abs(light_gpu_size_u(light) * light_gpu_size_v(light));
             if ((light.flags & light_flag_ellipse) != 0u) {
                 area *= 0.25f * light_tree_pi;
             }
-        } else if (type == contract::LightType::distant &&
+        } else if (type == scene::LightType::distant &&
                    light_gpu_angle(light) > 0.0f) {
             const auto sine = std::sin(0.5f * light_gpu_angle(light));
             area = light_tree_pi * sine * sine;
@@ -312,7 +312,7 @@ lights::LightTreeEmitter make_analytic_light_tree_emitter(
     measure.orientation.axis = multiply(axis_z, -1.0f);
     measure.orientation.empty = false;
     bool distant = false;
-    if (type == contract::LightType::area) {
+    if (type == scene::LightType::area) {
         measure.orientation.theta_e = 0.5f * (source.angular_cone
             ? std::min(source.spread, source.spot_angle) : source.spread);
         const auto half_u = multiply(axis_x, 0.5f * light_gpu_size_u(light));
@@ -324,7 +324,7 @@ lights::LightTreeEmitter make_analytic_light_tree_emitter(
             subtract(position, add(half_u, half_v))};
         measure.bounds = bounds_from_points(corners);
         strength = multiply(strength, 1.0f / light_tree_pi);
-    } else if (type == contract::LightType::cylinder) {
+    } else if (type == scene::LightType::cylinder) {
         const auto extent = [&](float x, float y, float z) noexcept {
             return 0.5f * light_gpu_size_u(light) * std::abs(x) +
                    std::hypot(light_gpu_size_v(light) * y, light_gpu_radius(light) * z);
@@ -338,10 +338,10 @@ lights::LightTreeEmitter make_analytic_light_tree_emitter(
         measure.orientation.theta_o = light_tree_pi;
         measure.orientation.theta_e = light_tree_half_pi;
         strength = multiply(strength, 1.0f / light_tree_pi);
-    } else if (type == contract::LightType::point) {
+    } else if (type == scene::LightType::point) {
         measure.orientation.theta_o = light_tree_pi;
         measure.orientation.theta_e = light_tree_half_pi;
-    } else if (type == contract::LightType::spot) {
+    } else if (type == scene::LightType::spot) {
         auto theta_e = std::min(
             0.5f * source.spot_angle, light_tree_half_pi);
         if (std::abs(light_tree_half_pi - theta_e) >= 1.0e-6f) {
@@ -351,12 +351,12 @@ lights::LightTreeEmitter make_analytic_light_tree_emitter(
                 std::max(light_gpu_axis_scale(light).z, 1.0e-20f));
         }
         measure.orientation.theta_e = theta_e;
-    } else if (type == contract::LightType::distant) {
+    } else if (type == scene::LightType::distant) {
         measure.orientation.theta_e = 0.5f * light_gpu_angle(light);
         distant = true;
     }
-    if (type == contract::LightType::point ||
-        type == contract::LightType::spot) {
+    if (type == scene::LightType::point ||
+        type == scene::LightType::spot) {
         const auto radius = Vec3f{light_gpu_radius(light), light_gpu_radius(light), light_gpu_radius(light)};
         const std::array points{
             subtract(position, radius), add(position, radius)};

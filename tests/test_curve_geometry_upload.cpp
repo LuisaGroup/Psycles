@@ -10,9 +10,9 @@
 
 namespace {
 
-using psycles::contract::CurveGeometryDesc;
-using psycles::contract::CurveShape;
-using psycles::contract::MaterialId;
+using psycles::scene::CurveGeometryDesc;
+using psycles::scene::CurveShape;
+using psycles::scene::MaterialId;
 using psycles::render::detail::build_curve_geometry_bounds;
 using psycles::render::detail::build_curve_geometry_upload;
 using psycles::render::detail::curve_segment_curve_index;
@@ -107,7 +107,7 @@ void test_independent_bezier_spans() {
   const CurveGeometryDesc geometry{
       .name = "Two span Bezier",
       .shape = CurveShape::thick,
-      .basis = psycles::contract::CurveBasis::bezier_spans,
+      .basis = psycles::scene::CurveBasis::bezier_spans,
       .keys = {{1, 2, 1, .3f}, {0, 0, 1, 0}, {3, 0, 1, .1f}, {2, 2, 1, .4f},
                {4, -1, 0, .02f}, {3, 0, 1, .1f}, {6, 2, 3, 0}, {5, -1, 2, .05f}},
       .curve_first_key = {0u},
@@ -197,7 +197,7 @@ void test_bezier_bspline_envelopes() {
   const CurveGeometryDesc geometry{
       .name = "B-spline ribbons",
       .shape = CurveShape::ribbon,
-      .basis = psycles::contract::CurveBasis::bspline,
+      .basis = psycles::scene::CurveBasis::bspline,
       .subdivisions = 4u,
       .keys = {{-1, 0, 0, 1e-7f}, {0, 0, 0, 1e-7f}, {1, 0, 0, 1e-7f}, {2, 0, 0, 1e-7f},
                {-7, 2, 1, 0}, {2, 4, 1, .8f}, {-3, -2, 1, .8f}, {6, 3, 1, 0},

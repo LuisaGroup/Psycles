@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <memory>
 
-namespace psycles::contract {
+namespace psycles::scene {
 
 // Projection defines the ideal gate. The optional camera model changes how a
 // sensor sample generates a ray, independently of aperture sampling.
@@ -44,4 +44,4 @@ struct CameraModelDesc {
     }
 };
 
-} // namespace psycles::contract
+} // namespace psycles::scene

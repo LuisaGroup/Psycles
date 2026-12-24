@@ -26,7 +26,7 @@ Vec3f GeneratedCoordinateMapping::apply(
 
 GeneratedCoordinateMapping
 make_generated_coordinate_mapping(
-    const contract::TriangleMeshDesc &geometry) noexcept {
+    const scene::TriangleMeshDesc &geometry) noexcept {
     if (geometry.generated_transform) {
         return {
             .object_to_generated =

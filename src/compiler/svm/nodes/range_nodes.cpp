@@ -69,7 +69,7 @@ public:
         node_type::clamp_range, "Clamp",
         {{.name = "Value",
           .type = GraphSocketType::floating,
-          .value = contract::SocketValue::floating(1.0f)},
+          .value = scene::SocketValue::floating(1.0f)},
          {.name = "Min",
           .type = GraphSocketType::floating,
           .value = input("To Min")->value},
@@ -78,7 +78,7 @@ public:
           .value = input("To Max")->value}},
         {{.name = "Result", .type = GraphSocketType::floating, .links = {}}},
         GraphNodeSpecialType::none,
-        {{"Mode", contract::SocketValue::string("RANGE")}});
+        {{"Mode", scene::SocketValue::string("RANGE")}});
     // Both nodes survive. CyclesGraph::relink also disconnects the replaced
     // node's inputs, so it is not the ShaderGraph output-only relink needed
     // here.

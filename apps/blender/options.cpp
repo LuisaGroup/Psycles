@@ -9,12 +9,12 @@
 #include <limits>
 #include <string>
 
-namespace blender_render {
+namespace psycles::apps::blender {
 namespace {
 
-[[nodiscard]] std::optional<psycles::contract::PixelWindow>
+[[nodiscard]] std::optional<psycles::scene::PixelWindow>
 parse_crop(std::string_view text) {
-    psycles::contract::PixelWindow region{};
+    psycles::scene::PixelWindow region{};
     for (auto *field : {&region.x, &region.y, &region.width, &region.height}) {
         const auto comma = text.find(',');
         if ((comma == std::string_view::npos) != (field == &region.height)) {
@@ -568,11 +568,11 @@ int Command::parse(int argc, char **argv) {
                 return EXIT_FAILURE;
             }
             if (mode == "none") {
-                spectral_mode_override = psycles::contract::SpectralMode::none;
+                spectral_mode_override = psycles::scene::SpectralMode::none;
             } else if (mode == "hero4") {
-                spectral_mode_override = psycles::contract::SpectralMode::hero4;
+                spectral_mode_override = psycles::scene::SpectralMode::hero4;
             } else if (mode == "xyz3") {
-                spectral_mode_override = psycles::contract::SpectralMode::xyz3;
+                spectral_mode_override = psycles::scene::SpectralMode::xyz3;
             } else {
                 std::cerr << "error: --spectral-mode must be none, hero4, or xyz3\n";
                 return EXIT_FAILURE;
@@ -598,7 +598,7 @@ int Command::parse(int argc, char **argv) {
                 std::cerr << "error: --spectrum requires a non-empty value\n";
                 return EXIT_FAILURE;
             }
-            spectrum_override = psycles::contract::SpectrumConfig{
+            spectrum_override = psycles::scene::SpectrumConfig{
                 .plugin_name = std::string{psycles::bridge::spectrum_id(model)}};
             continue;
         }
@@ -621,7 +621,7 @@ int Command::parse(int argc, char **argv) {
                 std::cerr << "error: --sampler requires a non-empty value\n";
                 return EXIT_FAILURE;
             }
-            sampler_override = psycles::contract::SamplerConfig{.plugin_name = std::string{model}};
+            sampler_override = psycles::scene::SamplerConfig{.plugin_name = std::string{model}};
             continue;
         }
         if (arg == "--nrc-cache") {
@@ -644,7 +644,7 @@ int Command::parse(int argc, char **argv) {
                 std::cerr << "error: unknown option " << arg << '\n';
                 return EXIT_FAILURE;
             }
-            psycles::contract::IntegratorConfig cfg{};
+            psycles::scene::IntegratorConfig cfg{};
             if (model.empty()) {
                 std::cerr << "error: --integrator requires a non-empty value\n";
                 return EXIT_FAILURE;
@@ -902,4 +902,4 @@ int Command::parse(int argc, char **argv) {
     return EXIT_SUCCESS;
 }
 
-} // namespace blender_render
+} // namespace psycles::apps::blender

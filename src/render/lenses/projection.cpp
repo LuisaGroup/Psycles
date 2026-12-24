@@ -40,13 +40,13 @@ public:
         return Classic ? "classic_3de" : "standard";
     }
 
-    [[nodiscard]] LensSupport support(const contract::CameraDesc &camera) const override {
+    [[nodiscard]] LensSupport support(const scene::CameraDesc &camera) const override {
         if constexpr (Classic) {
-            if (camera.projection != contract::CameraProjection::perspective)
+            if (camera.projection != scene::CameraProjection::perspective)
                 throw std::invalid_argument{"Classic 3DE requires a perspective camera."};
         }
         return {.ideal_projection = !Classic,
-                .top_left_raster = camera.projection == contract::CameraProjection::panorama};
+                .top_left_raster = camera.projection == scene::CameraProjection::panorama};
     }
 
     [[nodiscard]] CameraRaySample project(const LensSample &sample) const noexcept override;
@@ -54,7 +54,7 @@ public:
 
 template<bool Classic>
 CameraRaySample ProjectiveLens<Classic>::project(const LensSample &sample) const noexcept {
-    using contract::CameraProjection;
+    using scene::CameraProjection;
     const auto &parameters = sample.parameters;
     const auto &lens_time_sample = sample.lens_time_sample;
     const auto projection = sample.projection;

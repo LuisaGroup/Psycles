@@ -127,8 +127,8 @@ VtSourceIdentityKey vt_make_source_identity_key(
     std::uint32_t width,
     std::uint32_t height,
     io::DecodedImageStorage storage,
-    contract::ImageAlphaType alpha_type,
-    contract::ImageColorSpace color_space,
+    scene::ImageAlphaType alpha_type,
+    scene::ImageColorSpace color_space,
     std::string_view source_path,
     std::uint8_t native_mip_count) noexcept {
   VtSourceIdentityKey key{};

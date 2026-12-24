@@ -5,7 +5,7 @@
 
 namespace psycles::lenses {
 namespace detail {
-[[nodiscard]] inline float focus_offset(const contract::CompoundLens &lens,float distance,float &focal_length) {
+[[nodiscard]] inline float focus_offset(const scene::CompoundLens &lens,float distance,float &focal_length) {
     using Ops=ScalarOps<double>;
     // Intersections with the axis and the incoming paraxial ray yield the
     // two principal planes. Keep the focus solve in double, using the
@@ -25,7 +25,7 @@ namespace detail {
     return float(image.first+2.*f/(1.+std::sqrt(1.-4.*f/d)));
 }
 
-inline void propose_pupil(contract::CompoundLens &lens) {
+inline void propose_pupil(scene::CompoundLens &lens) {
     using Ops=ScalarOps<float>;
     const auto &rear=lens.surfaces.front();
     // Every transmitted ray intersects the rear cap somewhere between
@@ -68,7 +68,7 @@ inline void propose_pupil(contract::CompoundLens &lens) {
 }
 } // namespace detail
 
-contract::CompoundLens calibrate(
+scene::CompoundLens calibrate(
     const std::vector<Prescription> &elements,float diagonal,float focus,float stop_diameter,
     std::span<const float> abbe_numbers) {
     if (!abbe_numbers.empty() && abbe_numbers.size()!=elements.size()) {
@@ -78,7 +78,7 @@ contract::CompoundLens calibrate(
         !std::isfinite(diagonal)||!std::isfinite(focus)||!std::isfinite(stop_diameter)) {
         throw std::runtime_error("invalid lens, film diagonal, aperture or focus");
     }
-    contract::CompoundLens lens;
+    scene::CompoundLens lens;
     lens.film_diagonal=diagonal;
     lens.surfaces.reserve(elements.size());
     // V_d is defined for the medium on the film side of each surface.

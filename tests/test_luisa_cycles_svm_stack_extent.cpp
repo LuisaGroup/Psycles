@@ -13,7 +13,7 @@
 
 namespace {
 using namespace luisa::compute;
-using namespace psycles::contract;
+using namespace psycles::scene;
 using namespace psycles::compiler;
 using namespace psycles::render;
 using namespace psycles::render::detail;
@@ -49,7 +49,7 @@ ShaderGraph emission_graph(bool geometry_inputs) {
 SceneSnapshot snapshot(bool second_shader) {
   SceneSnapshot scene;
   scene.materials.emplace(MaterialId{1u}, MaterialDesc{
-      .name = "Constant emission", .shader = emission_graph(false), .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 5u}});
+      .name = "Constant emission", .shader = emission_graph(false), .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 5u}});
   TriangleMeshDesc mesh;
   mesh.positions = {{-1.0f, -1.0f, -2.0f}, {1.0f, -1.0f, -2.0f},
                      {0.0f, 1.0f, -2.0f}};
@@ -58,7 +58,7 @@ SceneSnapshot snapshot(bool second_shader) {
   mesh.triangle_material_slots = {0u};
   if (second_shader) {
     scene.materials.emplace(MaterialId{2u}, MaterialDesc{
-        .name = "Geometry cross product", .shader = emission_graph(true), .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index = 8u}});
+        .name = "Geometry cross product", .shader = emission_graph(true), .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index = 8u}});
     mesh.material_slots.emplace_back(MaterialId{2u});
     // This triangle is behind the camera. Its material must still contribute
     // to the static scene bound; no camera ray or pre-render is involved.
@@ -71,7 +71,7 @@ SceneSnapshot snapshot(bool second_shader) {
   scene.geometries.emplace(GeometryId{3u}, std::move(mesh));
   scene.instances.emplace(InstanceId{4u}, InstanceDesc{
       .geometry = GeometryId{3u},
-      .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 0u}});
+      .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0u}});
   scene.cameras.emplace(CameraId{5u}, CameraDesc{});
   scene.active_camera = CameraId{5u};
   return scene;

@@ -140,14 +140,14 @@ make_kernel_shader(const ShaderImage &image,
       unit.kernel.emission_sampling, metadata.emission_estimate,
       metadata.emission_from_auto_conversion);
   auto flags = std::uint32_t{};
-  flags |= effective_emission_sampling == contract::EmissionSampling::front ||
+  flags |= effective_emission_sampling == scene::EmissionSampling::front ||
                    effective_emission_sampling ==
-                       contract::EmissionSampling::front_back
+                       scene::EmissionSampling::front_back
                ? SD_MIS_FRONT
                : 0u;
-  flags |= effective_emission_sampling == contract::EmissionSampling::back ||
+  flags |= effective_emission_sampling == scene::EmissionSampling::back ||
                    effective_emission_sampling ==
-                       contract::EmissionSampling::front_back
+                       scene::EmissionSampling::front_back
                ? SD_MIS_BACK
                : 0u;
   flags |= metadata.emission_estimate != Vec3f{} ? SD_HAS_EMISSION : 0u;
@@ -169,15 +169,15 @@ make_kernel_shader(const ShaderImage &image,
                : 0u;
   flags |= metadata.has_bssrdf_bump ? SD_HAS_BSSRDF_BUMP : 0u;
   flags |= unit.kernel.volume_sampling ==
-                   contract::VolumeSampling::equiangular
+                   scene::VolumeSampling::equiangular
                ? SD_VOLUME_EQUIANGULAR
                : 0u;
   flags |= unit.kernel.volume_sampling ==
-                   contract::VolumeSampling::multiple_importance
+                   scene::VolumeSampling::multiple_importance
                ? SD_VOLUME_MIS
                : 0u;
   flags |= unit.kernel.volume_interpolation ==
-                   contract::VolumeInterpolation::cubic
+                   scene::VolumeInterpolation::cubic
                ? SD_VOLUME_CUBIC
                : 0u;
   flags |= metadata.has_bump_from_displacement
@@ -185,7 +185,7 @@ make_kernel_shader(const ShaderImage &image,
                : 0u;
   flags |= metadata.has_bump_from_surface ? SD_HAS_BUMP_FROM_SURFACE : 0u;
   flags |= unit.context.displacement_method !=
-                   contract::DisplacementMethod::bump
+                   scene::DisplacementMethod::bump
                ? SD_HAS_DISPLACEMENT
                : 0u;
   flags |= unit.kernel.use_bump_map_correction

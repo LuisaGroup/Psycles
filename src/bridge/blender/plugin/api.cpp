@@ -70,10 +70,10 @@ void configure_plugin_environment(std::string_view plugin,
     }
 }
 
-[[nodiscard]] psycles::contract::PixelFilter resolve_pixel_filter(
+[[nodiscard]] psycles::scene::PixelFilter resolve_pixel_filter(
     std::uint8_t value,
-    psycles::contract::PixelFilter fallback) noexcept {
-    using PF = psycles::contract::PixelFilter;
+    psycles::scene::PixelFilter fallback) noexcept {
+    using PF = psycles::scene::PixelFilter;
     switch (value) {
         case PSYCLES_PIXEL_FILTER_BOX:
             return PF::box;
@@ -100,11 +100,11 @@ void write_cstr(char *dst, std::size_t cap, std::string_view text) noexcept {
     dst[n] = '\0';
 }
 
-void BridgeOutputSink::begin(const psycles::contract::RenderSettings &settings) {
+void BridgeOutputSink::begin(const psycles::scene::RenderSettings &settings) {
     _cancelled = false;
     _window = settings.window.width > 0u && settings.window.height > 0u
                   ? settings.window
-                  : psycles::contract::PixelWindow{
+                  : psycles::scene::PixelWindow{
                         .x = 0u,
                         .y = 0u,
                         .width = std::max(settings.full_extent.width, 1u),
@@ -125,7 +125,7 @@ void BridgeOutputSink::begin(const psycles::contract::RenderSettings &settings) 
     }
 }
 
-void BridgeOutputSink::write(const psycles::contract::PassTile &tile) {
+void BridgeOutputSink::write(const psycles::scene::PassTile &tile) {
     auto it = std::find_if(
         _buffers.begin(), _buffers.end(), [&](const PassBuffer &b) {
             return b.request.kind == tile.pass.kind &&
@@ -166,15 +166,15 @@ void BridgeOutputSink::write(const psycles::contract::PassTile &tile) {
     }
 }
 
-std::vector<psycles::contract::PassRequest> parse_pass_descs(
+std::vector<psycles::scene::PassRequest> parse_pass_descs(
     const PsyclesPassDesc *passes,
     std::size_t pass_count) {
-    std::vector<psycles::contract::PassRequest> req_passes;
+    std::vector<psycles::scene::PassRequest> req_passes;
     if (passes != nullptr && pass_count > 0u) {
         req_passes.reserve(pass_count);
         for (std::size_t i = 0u; i < pass_count; ++i) {
-            req_passes.push_back(psycles::contract::PassRequest{
-                .kind = static_cast<psycles::contract::PassKind>(
+            req_passes.push_back(psycles::scene::PassRequest{
+                .kind = static_cast<psycles::scene::PassKind>(
                     passes[i].kind),
                 .name = passes[i].name != nullptr ? passes[i].name : "Combined",
                 .light_group = passes[i].light_group != nullptr
@@ -183,8 +183,8 @@ std::vector<psycles::contract::PassRequest> parse_pass_descs(
                 .channels = passes[i].channels > 0u ? passes[i].channels : 4u});
         }
     } else {
-        req_passes.push_back(psycles::contract::PassRequest{
-            .kind = psycles::contract::PassKind::combined,
+        req_passes.push_back(psycles::scene::PassRequest{
+            .kind = psycles::scene::PassKind::combined,
             .name = "Combined",
             .light_group = {},
             .channels = 4u});
@@ -192,11 +192,11 @@ std::vector<psycles::contract::PassRequest> parse_pass_descs(
     return req_passes;
 }
 
-psycles::contract::RenderSettings make_render_settings(
+psycles::scene::RenderSettings make_render_settings(
     const psycles::adapter::blender::BlenderSceneImport &imported,
     const PsyclesRenderParams *params,
-    std::vector<psycles::contract::PassRequest> passes) {
-    psycles::contract::RenderSettings settings;
+    std::vector<psycles::scene::PassRequest> passes) {
+    psycles::scene::RenderSettings settings;
     const auto width =
         params != nullptr && params->full_width > 0u ? params->full_width
                                                      : imported.width;
@@ -237,7 +237,7 @@ psycles::contract::RenderSettings make_render_settings(
             : imported.pass_alpha_threshold;
     settings.integrator = imported.integrator;
     if (params != nullptr) {
-        using namespace psycles::contract;
+        using namespace psycles::scene;
         switch (params->spectrum_model) {
             case PSYCLES_SPECTRUM_SRGB:
                 settings.integrator.spectrum =
@@ -307,7 +307,7 @@ psycles::contract::RenderSettings make_render_settings(
 }
 
 SessionSpecializationKey session_specialization_key(
-    const psycles::contract::RenderSettings &settings) {
+    const psycles::scene::RenderSettings &settings) {
     return {
         .spectrum = settings.integrator.spectrum,
         .sampler = settings.integrator.sampler,
@@ -319,8 +319,8 @@ SessionSpecializationKey session_specialization_key(
 
 bool apply_session_reconfigure_locked(
     SessionImpl &impl,
-    const psycles::contract::CameraDesc &camera,
-    const psycles::contract::RenderSettings &settings,
+    const psycles::scene::CameraDesc &camera,
+    const psycles::scene::RenderSettings &settings,
     std::string &out_error) {
     if (!impl.scene || !impl.scene->engine || !impl.scene->engine->renderer ||
         !impl.scene->compiled) {
@@ -345,30 +345,30 @@ bool apply_session_reconfigure_locked(
     return true;
 }
 
-psycles::contract::CameraDesc convert_camera(const PsyclesCameraDesc &src) {
-    psycles::contract::CameraDesc dst;
+psycles::scene::CameraDesc convert_camera(const PsyclesCameraDesc &src) {
+    psycles::scene::CameraDesc dst;
     switch (src.projection) {
         case PSYCLES_PROJECTION_ORTHOGRAPHIC:
-            dst.projection = psycles::contract::CameraProjection::orthographic;
+            dst.projection = psycles::scene::CameraProjection::orthographic;
             break;
         case PSYCLES_PROJECTION_PANORAMA:
-            dst.projection = psycles::contract::CameraProjection::panorama;
+            dst.projection = psycles::scene::CameraProjection::panorama;
             break;
         case PSYCLES_PROJECTION_PERSPECTIVE:
         default:
-            dst.projection = psycles::contract::CameraProjection::perspective;
+            dst.projection = psycles::scene::CameraProjection::perspective;
             break;
     }
     switch (src.sensor_fit) {
         case PSYCLES_SENSOR_FIT_HORIZONTAL:
-            dst.sensor_fit = psycles::contract::CameraSensorFit::horizontal;
+            dst.sensor_fit = psycles::scene::CameraSensorFit::horizontal;
             break;
         case PSYCLES_SENSOR_FIT_VERTICAL:
-            dst.sensor_fit = psycles::contract::CameraSensorFit::vertical;
+            dst.sensor_fit = psycles::scene::CameraSensorFit::vertical;
             break;
         case PSYCLES_SENSOR_FIT_AUTO:
         default:
-            dst.sensor_fit = psycles::contract::CameraSensorFit::automatic;
+            dst.sensor_fit = psycles::scene::CameraSensorFit::automatic;
             break;
     }
     for (std::size_t i = 0u; i < 16u; ++i) {
@@ -387,7 +387,7 @@ psycles::contract::CameraDesc convert_camera(const PsyclesCameraDesc &src) {
     dst.aperture_rotation = src.aperture_rotation;
     dst.aperture_ratio = std::max(src.aperture_ratio, 1.0e-5f);
     if (src.has_sensor != 0u && src.sensor_lens_mm > 0.0f) {
-        dst.sensor = psycles::contract::CameraSensor{
+        dst.sensor = psycles::scene::CameraSensor{
             .lens_mm = std::max(src.sensor_lens_mm, 1.0e-4f),
             .width_mm = std::max(src.sensor_width_mm, 1.0e-4f),
             .height_mm = std::max(src.sensor_height_mm, 1.0e-4f)};
@@ -427,7 +427,7 @@ std::shared_ptr<SceneImpl> compile_scene_impl(
         out_error = oss.str().empty() ? "scene import failed" : oss.str();
         return nullptr;
     }
-    psycles::contract::CameraDesc default_camera{};
+    psycles::scene::CameraDesc default_camera{};
     if (imported.scene->active_camera) {
         if (const auto it = imported.scene->cameras.find(
                 *imported.scene->active_camera);
@@ -475,7 +475,7 @@ std::shared_ptr<SceneImpl> compile_scene_impl(
 std::shared_ptr<SessionImpl> create_session_impl(
     const std::shared_ptr<SceneImpl> &scene,
     const PsyclesRenderParams *params,
-    std::vector<psycles::contract::PassRequest> passes,
+    std::vector<psycles::scene::PassRequest> passes,
     std::string &out_error) {
     out_error.clear();
     if (!scene || !scene->engine || !scene->engine->renderer ||
@@ -784,7 +784,7 @@ int psycles_session_render_samples(
         std::scoped_lock lock{impl->op_mutex};
         impl->sink.set_flip_y(flip_y != 0u);
         const bool ok = impl->session->render_samples(
-            psycles::contract::SampleRange{.first = sample_first,
+            psycles::scene::SampleRange{.first = sample_first,
                                            .count = sample_count,
                                            .offset = 0u,
                                            .total = total_samples},

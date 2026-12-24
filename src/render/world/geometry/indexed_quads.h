@@ -65,6 +65,6 @@ struct IndexedQuads {
     }
 };
 
-void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSnapshot &snapshot);
+void upload_indexed_quads(SceneUploadBuildState &state, const scene::SceneSnapshot &snapshot);
 
 } // namespace psycles::render::detail

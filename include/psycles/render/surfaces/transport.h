@@ -7,7 +7,7 @@ namespace psycles::render {
 
 // These are host choices made while emitting the kernel. No transport flag
 // travels with a ray or alters the closure layout.
-using contract::TransportMode;
+using scene::TransportMode;
 enum class RadianceConvention : std::uint8_t { Physical, CyclesReduced };
 enum class ClosureDomain : std::uint8_t { All, SpecularInterfaces };
 

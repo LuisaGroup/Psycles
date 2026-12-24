@@ -53,19 +53,19 @@ class SpectrumInstance;
 // Guarantees zero GPU buffer allocations/uploads when only `srgb` is used.
 class SpectrumTableCache final {
 private:
-  using ConfigKey = contract::SpectrumConfig;
+  using ConfigKey = scene::SpectrumConfig;
 
   luisa::compute::Device _device;
   luisa::compute::Stream *_default_stream{nullptr};
   luisa::compute::Stream *_override_stream{nullptr};
-  contract::ShaderColorSpace _color_space;
+  scene::ShaderColorSpace _color_space;
   mutable std::mutex _mutex;
   mutable std::mutex _create_mutex;
   std::optional<cycles_spectrum::SpectralTablesHost> _host_tables;
   std::shared_ptr<cycles_spectrum::SpectralTablesGpu> _gpu_tables;
   // A device scene normally uses one detector. If a render session switches
   // sensor, keep the previously compiled instance and its tables immutable.
-  using Detector = std::shared_ptr<const contract::SpectralDetector>;
+  using Detector = std::shared_ptr<const scene::SpectralDetector>;
   Detector _first_detector;
   std::vector<std::pair<Detector, std::shared_ptr<cycles_spectrum::SpectralTablesGpu>>>
       _other_detectors;
@@ -74,10 +74,10 @@ private:
 
 public:
   SpectrumTableCache(luisa::compute::Device device,
-                     contract::ShaderColorSpace color_space = {}) noexcept;
+                     scene::ShaderColorSpace color_space = {}) noexcept;
   SpectrumTableCache(luisa::compute::Device &device,
                      luisa::compute::Stream &stream,
-                     contract::ShaderColorSpace color_space = {}) noexcept;
+                     scene::ShaderColorSpace color_space = {}) noexcept;
 
   void ensure_illuminants(std::span<const io::LinearLightSpace> spaces,
                           luisa::compute::Stream &stream);
@@ -85,7 +85,7 @@ public:
   [[nodiscard]] luisa::compute::Stream *default_stream() noexcept {
     return _default_stream;
   }
-  [[nodiscard]] const contract::ShaderColorSpace &color_space() const noexcept {
+  [[nodiscard]] const scene::ShaderColorSpace &color_space() const noexcept {
     return _color_space;
   }
 
@@ -94,17 +94,17 @@ public:
   // The cached spectrum instance owns this film-only lookup. Do not change
   // the shared transport or source tables when switching camera response.
   [[nodiscard]] std::unique_ptr<const cycles_spectrum::SpectralTablesGpu>
-  make_hero_response(const contract::SpectralDetector &detector);
+  make_hero_response(const scene::SpectralDetector &detector);
   [[nodiscard]] const cycles_spectrum::SpectralTablesGpu &ensure_xyz3_tables(
       luisa::compute::Stream *upload_stream = nullptr,
-      const std::shared_ptr<const contract::SpectralDetector> &detector = {});
+      const std::shared_ptr<const scene::SpectralDetector> &detector = {});
   [[nodiscard]] const cycles_spectrum::SpectralTablesGpu *
   try_gpu_tables() const noexcept;
   [[nodiscard]] bool has_gpu_tables() const noexcept;
   [[nodiscard]] bool has_xyz3_gpu_tables() const noexcept;
 
   [[nodiscard]] std::shared_ptr<const SpectrumInstance> get_or_create(
-      const contract::SpectrumConfig &config,
+      const scene::SpectrumConfig &config,
       luisa::compute::Stream *upload_stream = nullptr);
 };
 
@@ -114,7 +114,7 @@ public:
   virtual ~SpectrumInstance() noexcept = default;
 
   [[nodiscard]] virtual std::string_view name() const noexcept = 0;
-  [[nodiscard]] virtual contract::SpectrumConfig config() const noexcept = 0;
+  [[nodiscard]] virtual scene::SpectrumConfig config() const noexcept = 0;
   [[nodiscard]] virtual std::uint32_t dimension() const noexcept = 0;
   [[nodiscard]] virtual bool is_fixed() const noexcept = 0;
   [[nodiscard]] bool is_spectral() const noexcept { return !is_fixed(); }
@@ -383,7 +383,7 @@ public:
   [[nodiscard]] virtual SpectrumSupport support() const noexcept { return {}; }
   [[nodiscard]] virtual std::shared_ptr<SpectrumInstance> create(
       SpectrumTableCache &table_cache,
-      const contract::SpectrumConfig &config) const = 0;
+      const scene::SpectrumConfig &config) const = 0;
 };
 
 class SpectrumRegistry final : public core::PluginRegistry<SpectrumPlugin> {
@@ -394,13 +394,13 @@ public:
 
   using core::PluginRegistry<SpectrumPlugin>::find;
   [[nodiscard]] std::shared_ptr<const SpectrumPlugin>
-  find(const contract::SpectrumConfig &config) const noexcept {
+  find(const scene::SpectrumConfig &config) const noexcept {
     return find(config.plugin_name);
   }
-  [[nodiscard]] SpectrumSupport support(const contract::SpectrumConfig &config) const noexcept;
+  [[nodiscard]] SpectrumSupport support(const scene::SpectrumConfig &config) const noexcept;
   [[nodiscard]] std::shared_ptr<SpectrumInstance> create(
       SpectrumTableCache &table_cache,
-      const contract::SpectrumConfig &config) const;
+      const scene::SpectrumConfig &config) const;
 };
 
 } // namespace psycles::render

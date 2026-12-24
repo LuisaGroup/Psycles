@@ -112,7 +112,7 @@ struct GraphInput {
   std::string name;
   GraphSocketType type{};
   std::uint16_t flags{};
-  std::optional<contract::SocketValue> value;
+  std::optional<scene::SocketValue> value;
   GraphOutput *link{};
   SVMStackOffset stack_offset{SVM_STACK_INVALID};
   bool constant_folded_in{};
@@ -143,14 +143,14 @@ struct GraphNode {
   std::string label;
   std::vector<GraphInput> inputs;
   std::vector<GraphOutput> outputs;
-  std::map<std::string, contract::SocketValue, std::less<>> properties;
+  std::map<std::string, scene::SocketValue, std::less<>> properties;
   GraphNodeSpecialType special_type{GraphNodeSpecialType::none};
   ShaderBump bump{SHADER_BUMP_NONE};
   float bump_filter_width{};
   bool added_to_svm{};
   bool need_derivatives{};
-  contract::BlenderNodeCompatMeta::Origin origin{
-      contract::BlenderNodeCompatMeta::Origin::authored};
+  scene::BlenderNodeCompatMeta::Origin origin{
+      scene::BlenderNodeCompatMeta::Origin::authored};
 
   virtual void compile(SVMCompiler &compiler) = 0;
   virtual void attributes(const GraphAttributeContext &context,
@@ -214,13 +214,13 @@ private:
   std::vector<std::unique_ptr<GraphNode>> _nodes;
   std::uint32_t _next_node_id{};
   std::string _diagnostic;
-  contract::ShaderColorSpace _color_space;
+  scene::ShaderColorSpace _color_space;
   std::vector<AttributeRequest> _attribute_requests;
 
 public:
   [[nodiscard]] static CyclesGraph
   project(const ShaderProgram &shader,
-          const contract::ShaderColorSpace &color_space = {},
+          const scene::ShaderColorSpace &color_space = {},
           bool enable_texture_derivatives = false);
 
   [[nodiscard]] bool valid() const noexcept { return _diagnostic.empty(); }
@@ -257,7 +257,7 @@ public:
       std::vector<GraphInput> inputs,
       std::vector<GraphOutput> outputs,
       GraphNodeSpecialType special_type = GraphNodeSpecialType::none,
-      std::map<std::string, contract::SocketValue, std::less<>> properties = {});
+      std::map<std::string, scene::SocketValue, std::less<>> properties = {});
   [[nodiscard]] bool connect(GraphOutput *output, GraphInput *input) noexcept;
   void disconnect(GraphInput *input) noexcept;
   void disconnect(GraphOutput *output) noexcept;
@@ -296,6 +296,6 @@ private:
 };
 
 [[nodiscard]] std::optional<GraphSocketType>
-graph_socket_type(contract::SocketType type) noexcept;
+graph_socket_type(scene::SocketType type) noexcept;
 
 } // namespace psycles::compiler::cycles_svm

@@ -104,16 +104,16 @@ Vec3f world_direction(const Mat4f &m, Vec3f v) {
 } // namespace
 
 RasterProjection make_projection(
-    const contract::CameraDesc &camera, unsigned width, unsigned height) {
+    const scene::CameraDesc &camera, unsigned width, unsigned height) {
   width = std::max(width, 1u); height = std::max(height, 1u);
   const float xratio = float(width) * camera.pixel_aspect.x;
   const float yratio = float(height) * camera.pixel_aspect.y;
-  const bool horizontal = camera.sensor_fit == contract::CameraSensorFit::horizontal ||
-      (camera.sensor_fit == contract::CameraSensorFit::automatic && xratio > yratio);
+  const bool horizontal = camera.sensor_fit == scene::CameraSensorFit::horizontal ||
+      (camera.sensor_fit == scene::CameraSensorFit::automatic && xratio > yratio);
   float ratio = horizontal ? xratio / yratio : yratio / xratio;
   float x = horizontal ? ratio : 1.0f, y = horizontal ? 1.0f : ratio;
-  const bool orthographic = camera.projection == contract::CameraProjection::orthographic;
-  const bool vertical_sensor = camera.sensor_fit == contract::CameraSensorFit::vertical;
+  const bool orthographic = camera.projection == scene::CameraProjection::orthographic;
+  const bool vertical_sensor = camera.sensor_fit == scene::CameraSensorFit::vertical;
   const float fov = camera.sensor
       ? 2.0f * std::atan((0.5f * (vertical_sensor ? camera.sensor->height_mm
                                                               : camera.sensor->width_mm)) /

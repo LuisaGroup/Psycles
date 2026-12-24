@@ -85,7 +85,7 @@ void run(Device &device, bool have_object_table) {
           parameters.camera_transform = identity;
           parameters.camera_inverse_transform = identity;
           const detail::PathCyclesSvmKernelGlobals scene_kg{
-              scene, parameters, psycles::contract::CameraProjection::perspective,
+              scene, parameters, psycles::scene::CameraProjection::perspective,
               true, true};
           const DefaultCyclesSvmKernelGlobals empty_kg;
           const svm::KernelGlobals &kg = have_object_table

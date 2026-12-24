@@ -47,8 +47,8 @@ struct PbrtFilmSettings {
     std::uint32_t width{1280u}, height{720u}, samples{16u}, max_depth{5u};
     float iso{100.f}, shutter_open{}, shutter_close{1.f};
     float exposure{1.f};
-    std::optional<contract::FilmSampleLimit> sample_limit;
-    std::shared_ptr<const contract::SpectralDetector> detector;
+    std::optional<scene::FilmSampleLimit> sample_limit;
+    std::shared_ptr<const scene::SpectralDetector> detector;
     std::string sensor{"cie1931"};
     float white_balance{};
     bool interpolated_calibration{};
@@ -112,10 +112,10 @@ struct PbrtLoadResult {
 };
 
 class PbrtSceneSession {
-    contract::SceneDatabase _database;
+    scene::SceneDatabase _database;
 public:
-    [[nodiscard]] const contract::SceneDatabase &database() const noexcept { return _database; }
-    [[nodiscard]] const contract::SceneSnapshot &snapshot() const noexcept { return _database.snapshot(); }
+    [[nodiscard]] const scene::SceneDatabase &database() const noexcept { return _database; }
+    [[nodiscard]] const scene::SceneSnapshot &snapshot() const noexcept { return _database.snapshot(); }
 
     // A failed load or a parse-only inspection preserves the current scene.
     [[nodiscard]] PbrtLoadResult load_pbrt_file(const std::filesystem::path &path,

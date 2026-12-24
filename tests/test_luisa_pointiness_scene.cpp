@@ -14,7 +14,7 @@ namespace {
 
 using namespace psycles;
 using namespace psycles::compiler;
-using namespace psycles::contract;
+using namespace psycles::scene;
 
 [[nodiscard]] ShaderGraph pointiness_shader() {
     ShaderGraph graph;

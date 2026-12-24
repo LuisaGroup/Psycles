@@ -71,10 +71,10 @@
 
 namespace {
 
-using namespace usd_render;
-using psycles::examples::TelemetryMem;
-using psycles::examples::query_memory_telemetry;
-using psycles::examples::VramPeakMonitor;
+using namespace psycles::apps::usd;
+using psycles::apps::TelemetryMem;
+using psycles::apps::query_memory_telemetry;
+using psycles::apps::VramPeakMonitor;
 
 // CPU time includes all process threads. Divide by the matching wall interval
 // to measure average logical CPU use, including worker and driver threads.
@@ -767,7 +767,7 @@ int main(int argc, char **argv) {
     backend_opts.adaptive_wavefront_capacity =
         backend_opts.ooc_accel_cache.enabled && !args.wavefront_frame_capacity;
     apply_psycles_env_overrides(backend_opts);
-    backend_opts.batch_film = psycles::examples::batch_film(
+    backend_opts.batch_film = psycles::apps::batch_film(
         args.film_tile, args.spp, !args.progress_spp && !args.frame_range);
 
     const auto t_dev0 = std::chrono::steady_clock::now();

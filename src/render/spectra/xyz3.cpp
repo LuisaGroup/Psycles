@@ -33,18 +33,18 @@ namespace {
 
 class Xyz3SpectrumInstance final : public SpectrumInstance {
 private:
-  contract::SpectrumConfig _config;
+  scene::SpectrumConfig _config;
   const cycles_spectrum::SpectralTablesGpu *_tables;
 
 public:
-  Xyz3SpectrumInstance(contract::SpectrumConfig config,
+  Xyz3SpectrumInstance(scene::SpectrumConfig config,
                        const cycles_spectrum::SpectralTablesGpu *tables) noexcept
       : _config{std::move(config)}, _tables{tables} {}
 
   [[nodiscard]] std::string_view name() const noexcept override {
     return "xyz3";
   }
-  [[nodiscard]] contract::SpectrumConfig config() const noexcept override {
+  [[nodiscard]] scene::SpectrumConfig config() const noexcept override {
     return _config;
   }
   [[nodiscard]] std::uint32_t dimension() const noexcept override { return 3u; }
@@ -560,7 +560,7 @@ public:
   }
   [[nodiscard]] std::shared_ptr<SpectrumInstance> create(
       SpectrumTableCache &table_cache,
-      const contract::SpectrumConfig &config) const override {
+      const scene::SpectrumConfig &config) const override {
     const auto &tables = table_cache.ensure_xyz3_tables(nullptr, config.detector);
     return std::make_shared<Xyz3SpectrumInstance>(config, &tables);
   }

@@ -16,14 +16,14 @@
 
 namespace psycles::compiler::usd_lowering {
 
-using contract::ImageColorSpace;
-using contract::ImageId;
-using contract::NodeId;
-using contract::OutputRef;
-using contract::ShaderDomain;
-using contract::ShaderGraph;
-using contract::SocketType;
-using contract::SocketValue;
+using scene::ImageColorSpace;
+using scene::ImageId;
+using scene::NodeId;
+using scene::OutputRef;
+using scene::ShaderDomain;
+using scene::ShaderGraph;
+using scene::SocketType;
+using scene::SocketValue;
 
 struct TypedOutput {
     OutputRef ref;
@@ -233,7 +233,7 @@ public:
     std::uint64_t synthetic_image_id{1000000u};
     std::uint64_t helper_seq{0u};
     float dispersion_abbe{0.0f};
-    contract::EmissionSampling emission_sampling{contract::EmissionSampling::automatic};
+    scene::EmissionSampling emission_sampling{scene::EmissionSampling::automatic};
 
     [[nodiscard]] static bool is_ptex_shader(std::string_view id) noexcept {
         return id == "PxrPtexture" || id == "HwPtexTexture_1";

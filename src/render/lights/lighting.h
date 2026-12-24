@@ -23,6 +23,6 @@ struct LightTransportCallables {
 };
 
 [[nodiscard]] LightTransportCallables
-make_light_transport_callables(contract::DirectLightSampling mode) noexcept;
+make_light_transport_callables(scene::DirectLightSampling mode) noexcept;
 
 }// namespace psycles::render::detail

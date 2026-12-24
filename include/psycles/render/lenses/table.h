@@ -7,10 +7,10 @@
 namespace psycles::lenses {
 inline constexpr unsigned lens_header=0u;
 inline constexpr unsigned pupil_base=lens_header+4u;
-inline constexpr unsigned surface_base=pupil_base+4u*contract::CompoundLens::ring_count;
+inline constexpr unsigned surface_base=pupil_base+4u*scene::CompoundLens::ring_count;
 
 template<class Container>
-void append_calibration(const contract::CompoundLens &lens,Container &table) {
+void append_calibration(const scene::CompoundLens &lens,Container &table) {
     table.reserve(table.size()+surface_base+4u*lens.surfaces.size()+2u*lens.dispersion.size());
     table.emplace_back(static_cast<float>(lens.surfaces.size()));
     table.emplace_back(lens.film_diagonal);

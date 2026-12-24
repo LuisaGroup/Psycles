@@ -236,7 +236,7 @@ bool run(const char *program, const char *backend, bool no_cache) {
   auto intersection =
       std::make_shared<ShadowIntersectionComponent>(std::move(collect));
   const auto light_transport = make_light_transport_callables(
-      psycles::contract::DirectLightSampling::next_event_estimation);
+      psycles::scene::DirectLightSampling::next_event_estimation);
   const DirectLightTaskEvaluator evaluator{
       .intersect_shadow = intersection,
       .shade_shadow_surface = evaluate,

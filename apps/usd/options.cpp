@@ -12,13 +12,13 @@
 #include <sstream>
 #include <utility>
 
-namespace usd_render {
+namespace psycles::apps::usd {
 
 void print_usage(const char *argv0) {
     std::cout
         << "Usage: " << argv0 << " --usd <file.usd|usda|usdc> [options]\n"
         << "  --backend <vk|dx|hip|fallback|simd>   (default: vk)\n"
-        << psycles::examples::device_help
+        << psycles::apps::device_help
         << "  --scheduler <wavefront-staged|megakernel|...>\n"
         << "  --camera <name_or_path>\n"
         << "  --camera-fit <horizontal|fit>  Match width (default) or retain the entire USD camera gate\n"
@@ -95,7 +95,7 @@ void print_usage(const char *argv0) {
 }
 
 [[nodiscard]] bool parse_cli(int argc, char **argv, CliArgs &args) {
-    using Parse = psycles::examples::RenderDeviceOptions::Parse;
+    using Parse = psycles::apps::RenderDeviceOptions::Parse;
     for (int i = 1; i < argc; ++i) {
         const std::string_view a{argv[i]};
         const auto device_arg = args.devices.parse(i, argc, argv);
@@ -1039,4 +1039,4 @@ void print_usage(const char *argv0) {
 }
 
 
-} // namespace usd_render
+} // namespace psycles::apps::usd

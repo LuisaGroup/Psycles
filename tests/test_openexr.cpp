@@ -26,7 +26,7 @@ void require(bool condition, std::string_view message) {
 }// namespace
 
 int main() {
-    using psycles::contract::PassKind;
+    using psycles::scene::PassKind;
     using psycles::io::PassImage;
 
     {

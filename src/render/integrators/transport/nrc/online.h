@@ -51,7 +51,7 @@ class OnlineCache {
 
 public:
   OnlineCache(const std::shared_ptr<LuisaSceneData> &scene, CameraProjection projection,
-              const BidirLightMeta &lights, const contract::IntegratorConfig &config,
+              const BidirLightMeta &lights, const scene::IntegratorConfig &config,
               bool enable_shader_cache);
   ~OnlineCache() noexcept;
 

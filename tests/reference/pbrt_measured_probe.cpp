@@ -8,7 +8,7 @@
 #include <random>
 
 namespace {
-namespace meas=psycles::contract::measured_brdf;
+namespace meas=psycles::scene::measured_brdf;
 using Table=psycles::tests::ScalarMeasured;
 constexpr float pi=3.14159265358979323846f;
 struct Errors {

@@ -6,7 +6,7 @@
 namespace psycles::io {
 
 PassImage *FilmPostProcessContext::find(
-    contract::PassKind kind,
+    scene::PassKind kind,
     std::string_view name) noexcept {
     auto iter = std::find_if(
         passes.begin(),
@@ -57,7 +57,7 @@ std::array<std::uint8_t, 3u> linear_rgb_to_srgb8(
 
 bool DisplayTransformPostProcessor::process(
     FilmPostProcessContext &context) const {
-    auto *combined = context.find(contract::PassKind::combined);
+    auto *combined = context.find(scene::PassKind::combined);
     if (combined == nullptr ||
         combined->extent.width == 0u ||
         combined->extent.height == 0u ||

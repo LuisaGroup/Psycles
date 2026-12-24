@@ -470,7 +470,7 @@ def Xform "Stage" {
         }
     }
     expect(found_glass_pbr, "OmniGlass must lower to transmissive thin-walled Principled BSDF");
-    const auto *gp = gshader.find(gshader.root(psycles::contract::ShaderDomain::surface)->node);
+    const auto *gp = gshader.find(gshader.root(psycles::scene::ShaderDomain::surface)->node);
     const auto glass_color_id = [&](const char *socket, const char *color_space) {
         const auto &source = gp->inputs.at(socket).source;
         expect(source.has_value(), "glass color map connection missing");
@@ -487,7 +487,7 @@ def Xform "Stage" {
         const auto id = session.find_material(name);
         expect(id.has_value(), "missing preset in multi-export MDL file");
         const auto &graph = session.snapshot().materials.at(*id).shader;
-        const auto *shader = graph.find(graph.root(psycles::contract::ShaderDomain::surface)->node);
+        const auto *shader = graph.find(graph.root(psycles::scene::ShaderDomain::surface)->node);
         return std::get<float>(shader->inputs.at("Roughness").value->value);
     };
     expect(std::abs(preset_roughness("/MdlMat") - .35f) < 1.e-6f &&
@@ -497,7 +497,7 @@ def Xform "Stage" {
         const auto id = session.find_material(path);
         expect(id.has_value(), "MDL preset material missing");
         const auto &graph = session.snapshot().materials.at(*id).shader;
-        const auto *pbr = graph.find(graph.root(psycles::contract::ShaderDomain::surface)->node);
+        const auto *pbr = graph.find(graph.root(psycles::scene::ShaderDomain::surface)->node);
         const auto &rough = pbr->inputs.at("Roughness").source;
         expect(rough.has_value() && rough->socket == "R", "roughness map lost its data channel");
         const auto *split = graph.find(rough->node);
@@ -505,7 +505,7 @@ def Xform "Stage" {
         expect(rgb.has_value(), "roughness map disconnected");
         const auto *map = graph.find(rgb->node);
         const auto tex = std::get<std::uint64_t>(map->properties.at("Image").value);
-        const auto &image = session.snapshot().images.at(psycles::contract::ImageId{tex});
+        const auto &image = session.snapshot().images.at(psycles::scene::ImageId{tex});
         expect(std::get<std::string>(map->properties.at("ColorSpace").value) == "Non-Color" &&
                    image.udim.has_value() == inherit, "preset UDIM or connected USD asset was ignored");
         if (inherit) {
@@ -532,7 +532,7 @@ def Xform "Stage" {
         const auto id = session.find_material(path);
         expect(id.has_value(), "missing referenced MaterialX binding");
         const auto &graph = session.snapshot().materials.at(*id).shader;
-        const auto *surface = graph.find(graph.root(psycles::contract::ShaderDomain::surface)->node);
+        const auto *surface = graph.find(graph.root(psycles::scene::ShaderDomain::surface)->node);
         const auto scalar = [&](const char *socket) {
             return std::get<float>(surface->inputs.at(socket).value->value);
         };
@@ -553,7 +553,7 @@ def Xform "Stage" {
     const auto inline_id = session.find_material("/InlineMaps");
     expect(inline_id.has_value(), "missing inline MaterialX material");
     const auto &maps = session.snapshot().materials.at(*inline_id).shader;
-    const auto &pins = maps.find(maps.root(psycles::contract::ShaderDomain::surface)->node)->inputs;
+    const auto &pins = maps.find(maps.root(psycles::scene::ShaderDomain::surface)->node)->inputs;
     const auto input_image = [&](const char *pin, const char *encoding) {
         const auto &connection = pins.at(pin).source;
         expect(connection.has_value(), "inline MaterialX image not connected");
@@ -862,13 +862,13 @@ def Xform "Stage" {
     expect(inherit_iid.has_value() && override_iid.has_value() && invis_sec_iid.has_value(),
            "omniverse_ray_vis missing expected instances");
 
-    using RV = psycles::contract::RayVisibility;
-    const auto cam_bit = psycles::contract::visibility_bit(RV::camera);
-    const auto diff_bit = psycles::contract::visibility_bit(RV::diffuse);
-    const auto gloss_bit = psycles::contract::visibility_bit(RV::glossy);
-    const auto trans_bit = psycles::contract::visibility_bit(RV::transmission);
-    const auto vol_bit = psycles::contract::visibility_bit(RV::volume_scatter);
-    const auto sh_bit = psycles::contract::visibility_bit(RV::shadow);
+    using RV = psycles::scene::RayVisibility;
+    const auto cam_bit = psycles::scene::visibility_bit(RV::camera);
+    const auto diff_bit = psycles::scene::visibility_bit(RV::diffuse);
+    const auto gloss_bit = psycles::scene::visibility_bit(RV::glossy);
+    const auto trans_bit = psycles::scene::visibility_bit(RV::transmission);
+    const auto vol_bit = psycles::scene::visibility_bit(RV::volume_scatter);
+    const auto sh_bit = psycles::scene::visibility_bit(RV::shadow);
 
     const auto inherit_mask = snap.instances.at(*inherit_iid).visibility_mask;
     expect((inherit_mask & sh_bit) == 0u && (inherit_mask & cam_bit) != 0u &&

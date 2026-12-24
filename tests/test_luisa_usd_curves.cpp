@@ -31,7 +31,7 @@ def Xform "Stage" {
     expect(lights.size() == 1u, "expected one finite cylinder");
     const auto &lamp = lights.begin()->second;
     // OpenUSD default metersPerUnit = 0.01 scales area-normalized power by 1e-4.
-    expect(lamp.type == psycles::contract::LightType::cylinder &&
+    expect(lamp.type == psycles::scene::LightType::cylinder &&
            lamp.size == 3.0f && lamp.size_y == 0.5f && lamp.normalize &&
            std::abs(lamp.power - 12.5663706f * 1.0e-4f) < 1.0e-8f,
            "finite cylinder must retain authored length, radius and exposure");

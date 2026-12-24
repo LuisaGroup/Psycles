@@ -39,9 +39,9 @@ using namespace detail;
 namespace detail {
 
 namespace {
-[[nodiscard]] bool check_measured_tables(const contract::SceneSnapshot &snapshot) {
-    namespace table = contract::measured_brdf;
-    namespace optical = contract::optical_table;
+[[nodiscard]] bool check_measured_tables(const scene::SceneSnapshot &snapshot) {
+    namespace table = scene::measured_brdf;
+    namespace optical = scene::optical_table;
     std::set<std::uint32_t> offsets, optics, beams;
     if (snapshot.measured_brdf_tables) {
         std::span<const float> values{*snapshot.measured_brdf_tables};
@@ -57,8 +57,8 @@ namespace {
             if (values[optical::kind] == optical::tag) {
                 if (!optical::valid_table(values.first(n))) { return false; }
                 optics.insert(offset + 1u);
-            } else if (values[optical::kind] == contract::beam_diffusion::tag) {
-                if (!contract::beam_diffusion::valid_table(values.first(n))) { return false; }
+            } else if (values[optical::kind] == scene::beam_diffusion::tag) {
+                if (!scene::beam_diffusion::valid_table(values.first(n))) { return false; }
                 beams.insert(offset + 1u);
             } else {
                 if (!table::valid_table(values.first(n))) { return false; }
@@ -102,8 +102,8 @@ namespace {
 CompiledSceneDataResult compile_scene_data(
     luisa::compute::Device device,
     const LuisaPathTracerOptions &options,
-    const contract::SceneSnapshot &snapshot,
-    const contract::RenderSettings &initial_render) {
+    const scene::SceneSnapshot &snapshot,
+    const scene::RenderSettings &initial_render) {
     CompiledSceneDataResult result;
     if (!device) {
         diagnose(result.diagnostics, "Luisa device is invalid.");
@@ -189,10 +189,10 @@ CompiledSceneDataResult compile_scene_data(
     data->spectrum_cache = std::make_shared<SpectrumTableCache>(
         data->device, data->shader_color_space);
     data->cycles_background_object_index =
-        contract::cycles_background_object_index_of(snapshot).value_or(
+        scene::cycles_background_object_index_of(snapshot).value_or(
             cycles_shader_identity::invalid_index);
     data->cycles_background_light_group =
-        contract::cycles_background_light_group_of(snapshot);
+        scene::cycles_background_light_group_of(snapshot);
     data->world_visibility_mask = snapshot.world_visibility_mask;
     data->world_max_bounces = snapshot.world_max_bounces;
     data->cycles_background_shader_flags =
@@ -291,7 +291,7 @@ CompiledSceneDataResult compile_scene_data(
     }
 
     {
-        std::set<contract::MaterialId> volume_materials;
+        std::set<scene::MaterialId> volume_materials;
         for (const auto &[material_id, shader_index] :
              data->cycles_svm->material_shader_indices) {
             if (shader_index <
@@ -315,7 +315,7 @@ CompiledSceneDataResult compile_scene_data(
     std::uint64_t caustics_caster_tri_count = 0ull;
     std::uint64_t caustics_caster_obj_count = 0ull;
     std::uint64_t estimated_emissive_tris = 0ull;
-    const auto is_emissive_material = [&](contract::MaterialId mat_id) noexcept {
+    const auto is_emissive_material = [&](scene::MaterialId mat_id) noexcept {
         const auto it = data->cycles_svm->material_shader_indices.find(mat_id);
         if (it == data->cycles_svm->material_shader_indices.end() ||
             it->second >= data->cycles_svm->compilation.kernel_shaders.size()) {
@@ -440,10 +440,10 @@ CompiledSceneDataResult compile_scene_data(
         film_bytes = frame.film_bytes(film_pixels);
         want_sppm_pass = std::any_of(
             initial_render.passes.begin(), initial_render.passes.end(),
-            [](const auto &p) { return p.kind == contract::PassKind::sppm_caustic; });
+            [](const auto &p) { return p.kind == scene::PassKind::sppm_caustic; });
         want_sppm_vol_pass = std::any_of(
             initial_render.passes.begin(), initial_render.passes.end(),
-            [](const auto &p) { return p.kind == contract::PassKind::sppm_volume_caustic; });
+            [](const auto &p) { return p.kind == scene::PassKind::sppm_volume_caustic; });
         sppm_bytes = estimate_sppm_device_bytes(
             SppmMemoryEstimateInput{
                 .enabled = sppm_enabled,
@@ -506,7 +506,7 @@ CompiledSceneDataResult compile_scene_data(
             film_pixels * 16ull, 8ull << 20u),
         .session_misc_bytes = 64ull << 20u,
         .environment_cdf = snapshot.world_equal_area_frame &&
-                                   snapshot.world_sampling == contract::WorldSampling::automatic
+                                   snapshot.world_sampling == scene::WorldSampling::automatic
                                ? equal_area_cdf_memory(snapshot.world_sample_map_resolution)
                                : EnvironmentCdfMemory{},
         .pass_memory = pass_memory,
@@ -604,7 +604,7 @@ CompiledSceneDataResult compile_scene_data(
     for (const auto &[id, geometry] : snapshot.geometries) {
         const auto requires_pointiness =
             state.attribute_residency.geometry(id).contains(
-                contract::cycles_pointiness_attribute_id);
+                scene::cycles_pointiness_attribute_id);
         if (requires_pointiness && !geometry.pointiness_source) {
             diagnose(
                 state.diagnostics,
@@ -818,14 +818,14 @@ CompiledSceneDataResult compile_scene_data(
 
 }// namespace detail
 
-contract::SceneCompilation LuisaPathTracerBackend::compile_scene(
+scene::SceneCompilation LuisaPathTracerBackend::compile_scene(
     const SceneSnapshot &snapshot) {
-    return compile_scene(snapshot, contract::RenderSettings{});
+    return compile_scene(snapshot, scene::RenderSettings{});
 }
 
-contract::SceneCompilation LuisaPathTracerBackend::compile_scene(
-    const SceneSnapshot &snapshot, const contract::RenderSettings &initial_render) {
-    contract::SceneCompilation result;
+scene::SceneCompilation LuisaPathTracerBackend::compile_scene(
+    const SceneSnapshot &snapshot, const scene::RenderSettings &initial_render) {
+    scene::SceneCompilation result;
     auto compiled = detail::compile_scene_data(
         luisa::compute::Device{_device.impl_shared()}, _options, snapshot, initial_render);
     result.diagnostics = std::move(compiled.diagnostics);
@@ -837,7 +837,7 @@ contract::SceneCompilation LuisaPathTracerBackend::compile_scene(
     return result;
 }
 
-std::string luisa_compiled_scene_fatal_error(const contract::CompiledScene &scene) {
+std::string luisa_compiled_scene_fatal_error(const scene::CompiledScene &scene) {
     const auto *luisa_scene = dynamic_cast<const LuisaCompiledScene *>(&scene);
     if (luisa_scene != nullptr && luisa_scene->data() &&
         luisa_scene->data()->virtual_texture_cache &&
@@ -848,7 +848,7 @@ std::string luisa_compiled_scene_fatal_error(const contract::CompiledScene &scen
 }
 
 std::optional<std::string> luisa_compiled_scene_ooc_partition_stats_json(
-    const contract::CompiledScene &scene) {
+    const scene::CompiledScene &scene) {
     const auto *luisa_scene = dynamic_cast<const LuisaCompiledScene *>(&scene);
     if (luisa_scene != nullptr && luisa_scene->data() &&
         luisa_scene->data()->ooc_instance_partition_cache) {

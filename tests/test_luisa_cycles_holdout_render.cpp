@@ -10,9 +10,9 @@
 #include <iostream>
 
 namespace f = psycles::test_support::holdout;
-namespace contract = psycles::contract;
+namespace scene = psycles::scene;
 namespace backend = psycles::render;
-using contract::PassKind;
+using scene::PassKind;
 constexpr std::array passes{PassKind::combined, PassKind::normal, PassKind::albedo,
     PassKind::glossy_color, PassKind::transmission_color, PassKind::diffuse_direct,
     PassKind::diffuse_indirect, PassKind::glossy_direct, PassKind::glossy_indirect,
@@ -20,12 +20,12 @@ constexpr std::array passes{PassKind::combined, PassKind::normal, PassKind::albe
     PassKind::environment, PassKind::volume_direct, PassKind::volume_indirect};
 
 bool render(luisa::compute::Device &device, std::string_view name,
-            const contract::CompiledScene &compiled,
+            const scene::CompiledScene &compiled,
             const psycles::adapter::blender::BlenderSceneImport &imported,
             backend::LuisaPathScheduler scheduler) {
   backend::LuisaPathTracerBackend renderer{luisa::compute::Device{device.impl_shared()},
       {.scheduler = scheduler, .wavefront_frame_capacity = 64u}};
-  contract::RenderSettings settings{
+  scene::RenderSettings settings{
       .full_extent = {16u, 16u}, .seed = imported.seed,
       .transparent_background = imported.transparent_background,
       .pixel_filter = imported.pixel_filter, .filter_width = imported.filter_width,

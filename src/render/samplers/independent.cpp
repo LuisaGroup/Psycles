@@ -27,16 +27,16 @@ namespace {
 
 class IndependentSamplerInstance final : public SamplerInstance {
 private:
-  contract::SamplerConfig _config;
+  scene::SamplerConfig _config;
 
 public:
-  explicit IndependentSamplerInstance(contract::SamplerConfig config) noexcept
+  explicit IndependentSamplerInstance(scene::SamplerConfig config) noexcept
       : _config{std::move(config)} {}
 
   [[nodiscard]] std::string_view name() const noexcept override {
     return "independent";
   }
-  [[nodiscard]] contract::SamplerConfig config() const noexcept override {
+  [[nodiscard]] scene::SamplerConfig config() const noexcept override {
     return _config;
   }
 
@@ -103,7 +103,7 @@ public:
     return "independent";
   }
   [[nodiscard]] std::shared_ptr<SamplerInstance> create(
-      Device &, Stream &, const contract::SamplerConfig &config) const override {
+      Device &, Stream &, const scene::SamplerConfig &config) const override {
     return std::make_shared<IndependentSamplerInstance>(config);
   }
 };

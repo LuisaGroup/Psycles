@@ -31,7 +31,7 @@ class CachedPath final : public CustomIntegratorRunner, public RenderMemoryProvi
 
 public:
   CachedPath(const PathKernelConfig &path, const PathKernelExecutorConfig &execution,
-             const contract::IntegratorConfig &config)
+             const scene::IntegratorConfig &config)
       : _scene{path.scene}, _projection{path.camera.projection},
         _cache{path.scene, _projection, bidir::build_bidir_light_meta(*path.scene),
                config, execution.shader_option.enable_cache},
@@ -102,7 +102,7 @@ public:
 
 std::shared_ptr<CustomIntegratorRunner> make_cached_path_runner(
     const PathKernelConfig &path, const PathKernelExecutorConfig &execution,
-    const contract::IntegratorConfig &config) {
+    const scene::IntegratorConfig &config) {
   if (!config.caches_path()) { return {}; }
   // Training suffixes currently require resident bindings, even when
   // camera paths can replay. Check before recording either program.

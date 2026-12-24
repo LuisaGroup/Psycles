@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace psycles::contract {
+namespace psycles::scene {
 
 enum class TransportMode : std::uint32_t {
     radiance = 0u,
@@ -20,4 +20,4 @@ enum SurfaceEvent : std::uint32_t {
     event_subsurface = 1u << 6u
 };
 
-}// namespace psycles::contract
+}// namespace psycles::scene

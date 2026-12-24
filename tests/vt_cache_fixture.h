@@ -64,7 +64,7 @@
 namespace vt_cache_test {
 
 using namespace psycles;
-using namespace psycles::contract;
+using namespace psycles::scene;
 using namespace psycles::compiler;
 using namespace psycles::render;
 using namespace psycles::render::detail;

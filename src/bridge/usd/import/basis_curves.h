@@ -12,8 +12,8 @@
 
 namespace psycles::adapter::usd::basis_curves {
 
-using contract::CurveBasis;
-using contract::CurveShape;
+using scene::CurveBasis;
+using scene::CurveShape;
 
 [[nodiscard]] inline CurveShape shape(CurveBasis basis, bool oriented) noexcept {
     if (oriented) { return CurveShape::ribbon; }
@@ -29,7 +29,7 @@ struct Layout {
     [[nodiscard]] std::size_t minimum_points() const noexcept {
         if (pinned) { return 2u; }
         if (periodic) { return 3u; }
-        return contract::curve_uses_four_controls(basis) ? 4u : 2u;
+        return scene::curve_uses_four_controls(basis) ? 4u : 2u;
     }
 
     // One varying sample per segment boundary. A periodic seam has a
@@ -93,7 +93,7 @@ struct Layout {
     // UsdGeomBasisCurves defines a phantom position on each end as
     // 2*endpoint-neighbor. Only the XYZ handles are extrapolated. Working
     // in double avoids overflowing the intermediate multiply for large CVs.
-    [[nodiscard]] bool finish_strand(contract::CurveGeometryDesc &curve) const noexcept {
+    [[nodiscard]] bool finish_strand(scene::CurveGeometryDesc &curve) const noexcept {
         if (!pinned) { return true; }
         const auto extend = [](auto &dst, const auto &end, const auto &neighbor) {
             dst.x = static_cast<float>(2.0 * end.x - neighbor.x);

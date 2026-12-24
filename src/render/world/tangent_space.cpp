@@ -246,14 +246,14 @@ void compute_tangents(
 
 void append_cycles_named_uv_layers(
     GeometryUpload &upload,
-    const contract::TriangleMeshDesc &geometry,
+    const scene::TriangleMeshDesc &geometry,
     const GeometryAttributeResidency &residency,
     std::vector<std::string> &diagnostics) {
     // Keep UV bindings first, in their original sort order. Derive only
     // requested frames, preserving the pre-displacement/current split.
     auto uv_index = upload.attributes.size();
     for (const auto &[name, source] : geometry.uv_layers) {
-        const auto id = contract::uv_attribute_id(name);
+        const auto id = scene::uv_attribute_id(name);
         if (!residency.contains(id)) {
             continue;
         }
@@ -267,9 +267,9 @@ void append_cycles_named_uv_layers(
         }
     }
     for (const auto &[name, source] : geometry.uv_layers) {
-        const auto uv_resident = residency.contains(contract::uv_attribute_id(name));
-        const auto current = contract::uv_tangent_attribute_id(name);
-        const auto original = contract::uv_undisplaced_tangent_attribute_id(name);
+        const auto uv_resident = residency.contains(scene::uv_attribute_id(name));
+        const auto current = scene::uv_tangent_attribute_id(name);
+        const auto original = scene::uv_undisplaced_tangent_attribute_id(name);
         if (residency.contains(current) || residency.contains(original)) {
             if (!uv_resident || source.values.empty()) {
                 diagnostics.emplace_back(
@@ -297,8 +297,8 @@ void append_cycles_named_uv_layers(
     for (const auto &[name, layer] : geometry.uv_tangent_layers) {
         static_cast<void>(layer);
         if (!geometry.uv_layers.contains(name) &&
-            (residency.contains(contract::uv_tangent_attribute_id(name)) ||
-             residency.contains(contract::uv_undisplaced_tangent_attribute_id(name)))) {
+            (residency.contains(scene::uv_tangent_attribute_id(name)) ||
+             residency.contains(scene::uv_undisplaced_tangent_attribute_id(name)))) {
             diagnostics.emplace_back("Geometry '" + geometry.name +
                                      "' has a named tangent layer without its UV layer.");
             return;

@@ -36,8 +36,8 @@ namespace svm = cycles_svm;
 namespace abi = compiler::cycles_svm;
 
 struct DisplacementObjectContext {
-    contract::InstanceId instance_id{};
-    const contract::InstanceDesc *instance{};
+    scene::InstanceId instance_id{};
+    const scene::InstanceDesc *instance{};
     std::uint32_t instance_index{};
 };
 
@@ -189,11 +189,11 @@ void recompute_cycles_displaced_normals(
     }
 }
 
-[[nodiscard]] std::map<contract::GeometryId,
+[[nodiscard]] std::map<scene::GeometryId,
                        DisplacementObjectContext>
 first_objects_by_geometry(
-    const contract::SceneSnapshot &snapshot) {
-    std::map<contract::GeometryId, DisplacementObjectContext> result;
+    const scene::SceneSnapshot &snapshot) {
+    std::map<scene::GeometryId, DisplacementObjectContext> result;
     std::uint32_t index = 0u;
     for (const auto &[id, instance] : snapshot.instances) {
         result.try_emplace(
@@ -237,11 +237,11 @@ MeshDisplacementSceneBuildResult
 MeshDisplacementSceneComponent::build(
     const std::shared_ptr<LuisaSceneData> &scene,
     Stream &stream,
-    const contract::SceneSnapshot &snapshot,
+    const scene::SceneSnapshot &snapshot,
     std::span<const CyclesInstanceIntersectionPlan> intersection_plans,
-    const std::map<contract::GeometryId, std::uint32_t> &geometry_indices,
-    const std::map<contract::GeometryId, std::uint32_t> &triangle_primitive_offsets,
-    const std::map<contract::GeometryId, std::uint32_t> &curve_primitive_offsets,
+    const std::map<scene::GeometryId, std::uint32_t> &geometry_indices,
+    const std::map<scene::GeometryId, std::uint32_t> &triangle_primitive_offsets,
+    const std::map<scene::GeometryId, std::uint32_t> &curve_primitive_offsets,
     std::vector<GeometryUpload> &uploads) const {
     MeshDisplacementSceneBuildResult result;
     if (!scene || !scene->cycles_svm) {
@@ -251,8 +251,8 @@ MeshDisplacementSceneComponent::build(
     }
 
     struct DisplacedGeometryWork {
-        contract::GeometryId geometry_id{};
-        const contract::TriangleMeshDesc *geometry{};
+        scene::GeometryId geometry_id{};
+        const scene::TriangleMeshDesc *geometry{};
         DisplacementObjectContext object;
         std::uint32_t geometry_index{};
         std::uint32_t primitive_offset{};
@@ -268,9 +268,9 @@ MeshDisplacementSceneComponent::build(
         const auto overrides =
             object_iter != objects.end() &&
                     object_iter->second.instance != nullptr
-                ? std::span<const contract::MaterialId>{
+                ? std::span<const scene::MaterialId>{
                       object_iter->second.instance->material_overrides}
-                : std::span<const contract::MaterialId>{};
+                : std::span<const scene::MaterialId>{};
         auto plan = make_cycles_mesh_displacement_plan(
             geometry, snapshot.materials, overrides);
         if (plan.empty()) {
@@ -382,7 +382,7 @@ MeshDisplacementSceneComponent::build(
                       scene->cycles_svm->compilation,
                       displacement_shader_indices,
                       compiler::cycles_svm::SHADER_TYPE_DISPLACEMENT)
-                : std::set<contract::ImageId>{}};
+                : std::set<scene::ImageId>{}};
 
         // Cache compiled displacement shaders by their complete pass-time
         // specialization. The finalized scene runtime, camera transforms, SVM

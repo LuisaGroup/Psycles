@@ -16,7 +16,7 @@ namespace psycles::compiler::cycles_svm {
 namespace {
 template <typename T>
 [[nodiscard]] std::optional<T> literal(const GraphInput *input,
-                                       contract::SocketType type) noexcept {
+                                       scene::SocketType type) noexcept {
   if (input == nullptr || input->link != nullptr || !input->value ||
       input->value->type != type) {
     return std::nullopt;
@@ -31,7 +31,7 @@ template <typename T>
 string_property(const GraphNode *node, std::string_view name) noexcept {
   const auto iter = node->properties.find(name);
   if (iter == node->properties.end() ||
-      iter->second.type != contract::SocketType::string) {
+      iter->second.type != scene::SocketType::string) {
     return std::nullopt;
   }
   if (const auto *value = std::get_if<std::string>(&iter->second.value)) {
@@ -65,7 +65,7 @@ class VolumeClosureNode : public GraphNode {
 protected:
   [[nodiscard]] bool
   compile_weight(SVMCompiler &compiler, std::string_view name = "Color",
-                 contract::SocketType type = contract::SocketType::color) {
+                 scene::SocketType type = scene::SocketType::color) {
     auto *weight = input(name);
     if (weight == nullptr) {
       compiler.fail("Cycles Volume weight input is absent");
@@ -217,7 +217,7 @@ public:
       return;
     }
     if (!compile_weight(compiler, "ScatterCoefficients",
-                        contract::SocketType::vector)) {
+                        scene::SocketType::vector)) {
       return;
     }
     const auto model = string_property(this, "EmissionModel").value_or("COEFFICIENTS");
@@ -228,7 +228,7 @@ public:
     }
     if (thermal) {
       const auto coeffs = literal<Vec3f>(input("EmissionCoefficients"),
-                                         contract::SocketType::vector);
+                                         scene::SocketType::vector);
       if (!coeffs || coeffs->x != 0.f || coeffs->y != 0.f || coeffs->z != 0.f) {
         compiler.fail("Thermal volume emission requires zero explicit emission coefficients");
         return;
@@ -271,7 +271,7 @@ public:
       const auto positive_or_linked = [&](std::string_view name) {
         const auto *socket = input(name);
         const auto value =
-            literal<float>(socket, contract::SocketType::floating);
+            literal<float>(socket, scene::SocketType::floating);
         return socket != nullptr &&
                (socket->link != nullptr || (value && *value > 0.0f));
       };

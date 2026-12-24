@@ -83,7 +83,7 @@ namespace abi = ::psycles::compiler::cycles_svm;
 }
 
 [[nodiscard]] Vec3f rgb_to_y_coefficients(
-    const contract::ShaderColorSpace &color_space) noexcept {
+    const scene::ShaderColorSpace &color_space) noexcept {
   // ShaderColorSpace stores the three rows of XYZ -> scene-linear RGB.
   // Film::rgb_to_y is row one of its inverse. Computing that row here keeps
   // arbitrary OCIO working spaces exact without adding a second serialized
@@ -108,7 +108,7 @@ namespace abi = ::psycles::compiler::cycles_svm;
 }
 
 [[nodiscard]] bool is_rec709(
-    const contract::ShaderColorSpace &color_space) noexcept {
+    const scene::ShaderColorSpace &color_space) noexcept {
   return color_space.rec709_to_r == Vec3f{1.0f, 0.0f, 0.0f} &&
          color_space.rec709_to_g == Vec3f{0.0f, 1.0f, 0.0f} &&
          color_space.rec709_to_b == Vec3f{0.0f, 0.0f, 1.0f};
@@ -292,7 +292,7 @@ PathCyclesSvmKernelGlobals::PathCyclesSvmKernelGlobals(
           nullptr,
           spectrum != nullptr ? spectrum : context.spectrum,
           Bool(((context.point.ray_visibility &
-                 contract::visibility_bit(contract::RayVisibility::camera)) !=
+                 scene::visibility_bit(scene::RayVisibility::camera)) !=
                 0u) &
                (context.portal_depth == 0u)),
           context.partition_hit) {

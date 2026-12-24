@@ -158,7 +158,7 @@ struct PathKernelConfig {
     std::shared_ptr<const CausticsSolverPlugin> caustics;
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
-    contract::SppmConfig sppm{};
+    scene::SppmConfig sppm{};
     NeeRisTileTableBinding nee_ris_table{};
     std::shared_ptr<class SppmPass> photon_map{};
     bool transparent_background{true};

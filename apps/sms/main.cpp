@@ -21,7 +21,7 @@
 
 namespace {
 using namespace psycles;
-using namespace psycles::contract;
+using namespace psycles::scene;
 using namespace psycles::adapter::sms;
 using namespace psycles::render;
 namespace fs = std::filesystem;
@@ -30,7 +30,7 @@ using Clock = std::chrono::steady_clock;
 struct Options {
     fs::path input, exr{"combined.exr"}, png{"combined.png"};
     SmsLoadOptions load;
-    examples::RenderDeviceOptions devices;
+    apps::RenderDeviceOptions devices;
     unsigned width{960}, height{540}, samples{8}, seed{};
     std::optional<unsigned> bounces, transmission_depth;
     std::optional<PixelWindow> window;
@@ -64,8 +64,8 @@ Options parse(int argc, char **argv) {
     Options o;
     for (int i = 1; i < argc; ++i) {
         const auto dev = o.devices.parse(i, argc, argv);
-        if (dev == examples::RenderDeviceOptions::Parse::handled) { continue; }
-        if (dev == examples::RenderDeviceOptions::Parse::invalid) { throw std::runtime_error{"invalid device option"}; }
+        if (dev == apps::RenderDeviceOptions::Parse::handled) { continue; }
+        if (dev == apps::RenderDeviceOptions::Parse::invalid) { throw std::runtime_error{"invalid device option"}; }
         const std::string_view key{argv[i]};
         auto arg = [&]() {
             if (++i == argc) { throw std::runtime_error{"missing value for " + std::string{key}}; }
@@ -90,7 +90,7 @@ Options parse(int argc, char **argv) {
                          "  [--film-tile auto|off|WIDTHxHEIGHT]\n"
                          "  [--ooc-disk-dir DIR] [--queue-size auto|N] [--mip-mode mip0|isotropic|anisotropic]\n"
                          "  [--meters-per-unit SCALE] [--hide-object EXACT_PATH] ...\n"
-                      << examples::device_help;
+                      << apps::device_help;
             std::exit(0);
         } else if (key == "--sms") { o.input = arg(); }
         else if (key == "--texture-root") { o.load.texture_root = arg(); }
@@ -331,7 +331,7 @@ int main(int argc, char **argv) try {
     }
     config.adaptive_wavefront_capacity = config.ooc_accel_cache.enabled && !o.queue_size;
     apply_psycles_env_overrides(config);
-    config.batch_film = examples::batch_film(o.film_tile, o.samples, !o.progress_spp);
+    config.batch_film = apps::batch_film(o.film_tile, o.samples, !o.progress_spp);
     RenderSettings settings{};
     settings.full_extent = {o.width, o.height};
     settings.window = o.window.value_or(PixelWindow{0u, 0u, o.width, o.height});
@@ -403,7 +403,7 @@ int main(int argc, char **argv) try {
 
     const auto compile = Clock::now();
     auto device = o.devices.create_device(argv[0]);
-    std::optional<examples::VramPeakMonitor> memory;
+    std::optional<apps::VramPeakMonitor> memory;
     if (o.trace_vram) {
         if (o.exr.has_parent_path()) { fs::create_directories(o.exr.parent_path()); }
         memory.emplace(device, o.exr, true);

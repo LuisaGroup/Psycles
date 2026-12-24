@@ -14,7 +14,7 @@ struct CyclesDisplacementVertexEvaluation {
     std::uint32_t vertex_index{};
     std::uint32_t primitive_index{};
     std::uint32_t corner_index{};
-    contract::MaterialId material{};
+    scene::MaterialId material{};
 };
 
 struct CyclesMeshDisplacementPlan {
@@ -34,9 +34,9 @@ struct CyclesMeshDisplacementPlan {
 // vertex's one displacement evaluation.
 [[nodiscard]] CyclesMeshDisplacementPlan
 make_cycles_mesh_displacement_plan(
-    const contract::TriangleMeshDesc &geometry,
-    const std::map<contract::MaterialId,
-                   contract::MaterialDesc> &materials,
-    std::span<const contract::MaterialId> material_overrides = {});
+    const scene::TriangleMeshDesc &geometry,
+    const std::map<scene::MaterialId,
+                   scene::MaterialDesc> &materials,
+    std::span<const scene::MaterialId> material_overrides = {});
 
 }// namespace psycles::render::detail

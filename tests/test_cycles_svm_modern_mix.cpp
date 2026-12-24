@@ -17,7 +17,7 @@ namespace {
 
 using namespace psycles::compiler;
 using namespace psycles::compiler::cycles_svm;
-using namespace psycles::contract;
+using namespace psycles::scene;
 
 constexpr std::array mix_modes{
     std::pair{"MIX", NODE_MIX_BLEND},

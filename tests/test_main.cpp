@@ -15,7 +15,7 @@ namespace {
 using namespace psycles;
 using namespace psycles::adapter::blender;
 using namespace psycles::compiler;
-using namespace psycles::contract;
+using namespace psycles::scene;
 
 void expect(bool condition, const std::string &message) {
     if (!condition) {

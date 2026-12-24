@@ -37,13 +37,13 @@ namespace {
     std::uint32_t component) {
     constexpr std::array rgba{"R", "G", "B", "A"};
     constexpr std::array xyz{"X", "Y", "Z"};
-    if ((image.pass.kind == contract::PassKind::normal ||
-         image.pass.kind == contract::PassKind::position ||
-         image.pass.kind == contract::PassKind::geometric_normal) &&
+    if ((image.pass.kind == scene::PassKind::normal ||
+         image.pass.kind == scene::PassKind::position ||
+         image.pass.kind == scene::PassKind::geometric_normal) &&
         component < xyz.size()) {
         return xyz[component];
     }
-    if (image.pass.kind == contract::PassKind::depth &&
+    if (image.pass.kind == scene::PassKind::depth &&
         component == 0u) {
         return "Z";
     }

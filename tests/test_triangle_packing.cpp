@@ -131,7 +131,7 @@ void test_attributes() {
 }
 
 void run() {
-    constexpr auto smooth = psycles::contract::cycles_abi::shader_smooth_normal;
+    constexpr auto smooth = psycles::scene::abi::shader_smooth_normal;
     for (const auto n : {64u, 65u, 511u, 1023u, 1024u, 1025u}) {
         std::vector<Triple> indices(n);
         std::vector<U> materials(n, inline_shader | smooth | 11u);

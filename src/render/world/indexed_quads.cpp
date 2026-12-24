@@ -228,7 +228,7 @@ struct BlockQuality {
     double faces{}, leaves{}, blocks{};
 };
 
-BlockQuality measure(const contract::RefinedQuadMesh &mesh, std::span<const FaceCenter> order,
+BlockQuality measure(const scene::RefinedQuadMesh &mesh, std::span<const FaceCenter> order,
                      std::size_t stride) {
     BlockQuality sum;
     const auto count = mesh.quads.size();
@@ -256,7 +256,7 @@ BlockQuality measure(const contract::RefinedQuadMesh &mesh, std::span<const Face
     return sum;
 }
 
-std::vector<FaceCenter> spatial_order(const contract::RefinedQuadMesh &mesh,
+std::vector<FaceCenter> spatial_order(const scene::RefinedQuadMesh &mesh,
                                       BlockQuality &before, BlockQuality &after) {
     const auto count = mesh.quads.size();
     if (count <= Layout::leaf_size) { return {}; }
@@ -285,12 +285,12 @@ std::vector<FaceCenter> spatial_order(const contract::RefinedQuadMesh &mesh,
 }
 
 struct PreparedQuads {
-    contract::RefinedQuadMesh mesh;
+    scene::RefinedQuadMesh mesh;
     std::vector<FaceCenter> sorted;
     BlockQuality before, after;
 };
 
-PreparedQuads prepare_quads(const contract::TriangleMeshDesc &mesh) {
+PreparedQuads prepare_quads(const scene::TriangleMeshDesc &mesh) {
     PreparedQuads prep;
     auto &refined = prep.mesh;
     refined = mesh.refinement->evaluate(mesh.positions);
@@ -343,7 +343,7 @@ struct PendingBuild {
 
 } // namespace
 
-void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSnapshot &snapshot) {
+void upload_indexed_quads(SceneUploadBuildState &state, const scene::SceneSnapshot &snapshot) {
     const auto begin = Clock::now();
     auto &scene = *state.data;
     auto &out = *scene.indexed_quads;
@@ -355,7 +355,7 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
     auto *pinned = allow_host_mapping
         ? scene.device.extension<luisa::compute::PinnedMemoryExt>() : nullptr;
     if (pinned && pinned->device() != scene.device.impl()) { pinned = nullptr; }
-    std::vector<contract::GeometryId> order;
+    std::vector<scene::GeometryId> order;
     std::uint64_t block_count = 0;
     std::uint64_t total_quads = 0;
     std::uint64_t dense_end = 0;
@@ -448,7 +448,7 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
                 static_cast<void>(cid);
                 total_curves += curve_geom.curve_first_key.size();
                 total_curve_keys += curve_geom.keys.size();
-                const bool exterior_controls = contract::curve_uses_four_controls(curve_geom.basis);
+                const bool exterior_controls = scene::curve_uses_four_controls(curve_geom.basis);
                 for (std::size_t curve = 0u; curve < curve_geom.curve_first_key.size(); ++curve) {
                     const auto first_k = static_cast<std::size_t>(curve_geom.curve_first_key[curve]);
                     const auto end_k = curve + 1u < curve_geom.curve_first_key.size()
@@ -456,7 +456,7 @@ void upload_indexed_quads(SceneUploadBuildState &state, const contract::SceneSna
                         : curve_geom.keys.size();
                     if (exterior_controls) {
                         if (end_k > first_k + 3u) {
-                            total_curve_segments += contract::curve_uses_independent_spans(curve_geom.basis)
+                            total_curve_segments += scene::curve_uses_independent_spans(curve_geom.basis)
                                 ? (end_k - first_k) / 4u : (end_k - first_k - 3u);
                         }
                     } else if (end_k > first_k + 1u) {

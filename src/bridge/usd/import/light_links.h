@@ -21,11 +21,11 @@ namespace psycles::adapter::usd::detail {
 // on an already visible prim. Inherited opinions must be constant primvars.
 struct RayOpinions {
     std::optional<bool> primary;
-    std::uint32_t mask{contract::all_ray_visibility};
+    std::uint32_t mask{scene::all_ray_visibility};
 
     [[nodiscard]] std::uint32_t resolved(bool default_primary = true) const {
         return primary.value_or(default_primary)
-            ? mask : mask & ~contract::visibility_bit(contract::RayVisibility::camera);
+            ? mask : mask & ~scene::visibility_bit(scene::RayVisibility::camera);
     }
 };
 
@@ -73,7 +73,7 @@ class RayVisibilityResolver {
 public:
     template<typename Sample>
     [[nodiscard]] RayOpinions resolve(const Sample &sample, const pxr::UsdPrim &prim) {
-        using Ray = contract::RayVisibility;
+        using Ray = scene::RayVisibility;
         RayOpinions out;
         std::optional<bool> ri_primary;
         for (const auto &pv : composed(prim, inherited(prim.GetParent()), true)) {
@@ -93,7 +93,7 @@ public:
                        !sample.attribute(attr, &value)) { continue; }
             if (name == "ri:attributes:visibility:camera") { ri_primary = value; }
             if (name == "glimpse:visibility:primary") { out.primary = value; }
-            const auto exclude = [&](Ray flag) { out.mask &= ~contract::visibility_bit(flag); };
+            const auto exclude = [&](Ray flag) { out.mask &= ~scene::visibility_bit(flag); };
             if (name == "doNotCastShadows") {
                 if (value) { exclude(Ray::shadow); }
                 continue;
@@ -130,7 +130,7 @@ public:
 // static merges. Intern identical rows. The contract uses stable light IDs and
 // contains no USD paths or implementation-specific light array indices.
 class LightLinkResolver {
-    using Links = contract::InstanceLightLinks;
+    using Links = scene::InstanceLightLinks;
     using Row = std::vector<unsigned char>;
     struct Rule {
         std::string path;

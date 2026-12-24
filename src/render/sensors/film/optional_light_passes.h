@@ -54,10 +54,10 @@ struct DiagnosticPassStorage {
 };
 
 [[nodiscard]] inline DiagnosticPassStorage diagnostic_pass_storage(
-    bool optional_staged, std::span<const contract::PassRequest> passes) noexcept {
+    bool optional_staged, std::span<const scene::PassRequest> passes) noexcept {
   DiagnosticPassStorage storage;
   for (const auto &p : passes) {
-    using contract::PassKind;
+    using scene::PassKind;
     storage.depth |= p.kind == PassKind::depth;
     storage.position |= p.kind == PassKind::position;
     storage.vectors |= p.kind == PassKind::geometric_normal || p.kind == PassKind::object_id;
@@ -70,10 +70,10 @@ struct DiagnosticPassStorage {
 // passes still need the denominator even without an explicit albedo request.
 [[nodiscard]] inline std::size_t normal_albedo_slots(
     std::size_t pixels, bool optional_staged,
-    std::span<const contract::PassRequest> passes) noexcept {
+    std::span<const scene::PassRequest> passes) noexcept {
   const bool omit = optional_staged && !passes.empty() &&
       std::all_of(passes.begin(), passes.end(), [](const auto &pass) {
-        using contract::PassKind;
+        using scene::PassKind;
         return pass.kind == PassKind::combined || pass.kind == PassKind::depth ||
                pass.kind == PassKind::geometric_normal || pass.kind == PassKind::object_id ||
                pass.kind == PassKind::position ||
@@ -103,11 +103,11 @@ struct FilmStoragePlan {
 };
 
 [[nodiscard]] inline FilmStoragePlan plan_film_storage(
-    std::size_t pixels, std::span<const contract::PassRequest> passes,
+    std::size_t pixels, std::span<const scene::PassRequest> passes,
     bool optional_staged, bool volume_state, std::size_t light_buffers) noexcept {
   const bool omit_light = optional_staged && !passes.empty() &&
       std::all_of(passes.begin(), passes.end(), [](const auto &p) {
-        using contract::PassKind;
+        using scene::PassKind;
         return p.kind == PassKind::combined || p.kind == PassKind::normal ||
                p.kind == PassKind::geometric_normal || p.kind == PassKind::albedo ||
                p.kind == PassKind::object_id || p.kind == PassKind::depth ||

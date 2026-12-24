@@ -35,7 +35,7 @@ public:
 
   NrcRunner(const PathKernelConfig &config,
             const PathKernelExecutorConfig &exec_cfg,
-            contract::IntegratorConfig int_cfg)
+            scene::IntegratorConfig int_cfg)
       : _scene{config.scene},
         _camera_projection{config.camera.projection},
         _enable_cache{exec_cfg.shader_option.enable_cache},
@@ -437,7 +437,7 @@ private:
   std::shared_ptr<LuisaSceneData> _scene;
   CameraProjection _camera_projection;
   bool _enable_cache{true};
-  contract::IntegratorConfig _int_cfg;
+  scene::IntegratorConfig _int_cfg;
   BidirLightMeta _light_meta;
 
   std::unique_ptr<OnlineCache> _pass;

@@ -15,7 +15,7 @@ namespace {
 using namespace psycles;
 using namespace psycles::compiler;
 using namespace psycles::compiler::cycles_svm;
-using namespace psycles::contract;
+using namespace psycles::scene;
 
 enum class OutputMode : std::uint8_t { dot, normal, both };
 

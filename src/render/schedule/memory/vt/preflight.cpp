@@ -517,10 +517,10 @@ struct VtPreflightCacheEntry {
       const Bool is_camera_step = (bounce == 0u);
       const UInt trav_vis = ite(
           is_camera_step,
-          UInt(contract::visibility_bit(contract::RayVisibility::camera)),
-          UInt(contract::visibility_bit(contract::RayVisibility::diffuse) |
-               contract::visibility_bit(contract::RayVisibility::glossy) |
-               contract::visibility_bit(contract::RayVisibility::transmission)));
+          UInt(scene::visibility_bit(scene::RayVisibility::camera)),
+          UInt(scene::visibility_bit(scene::RayVisibility::diffuse) |
+               scene::visibility_bit(scene::RayVisibility::glossy) |
+               scene::visibility_bit(scene::RayVisibility::transmission)));
       const UInt svm_vis = ite(
           is_camera_step,
           UInt(static_cast<std::uint32_t>(abi::PATH_RAY_VISIBILITY_CAMERA)),

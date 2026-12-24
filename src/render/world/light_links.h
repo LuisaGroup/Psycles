@@ -22,7 +22,7 @@ struct LightLinkUpload {
     bool shadows{};
 
     [[nodiscard]] static bool needs_contributions(
-        const contract::SceneSnapshot &scene,
+        const scene::SceneSnapshot &scene,
         const compiler::cycles_svm::ObjectIdentityPlan &ids) {
         return (ids.background_index &&
                 (scene.world_diffuse != 1.f || scene.world_specular != 1.f)) ||
@@ -32,7 +32,7 @@ struct LightLinkUpload {
     }
 
     [[nodiscard]] bool build(
-        const contract::SceneSnapshot &scene,
+        const scene::SceneSnapshot &scene,
         const compiler::cycles_svm::ObjectIdentityPlan &ids) {
         using U = std::uint32_t;
         constexpr U limit = std::numeric_limits<U>::max();
@@ -51,7 +51,7 @@ struct LightLinkUpload {
                     luisa::make_float2(lamp.diffuse, lamp.specular);
             }
         }
-        std::map<const contract::InstanceLightLinks *, U> rows;
+        std::map<const scene::InstanceLightLinks *, U> rows;
         std::map<U, U> columns;
         for (const auto &[id, instance] : scene.instances) {
             const auto *links = instance.light_links.get();

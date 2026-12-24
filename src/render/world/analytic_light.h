@@ -21,7 +21,7 @@ enum class AnalyticLightRole : std::uint8_t {
 };
 
 [[nodiscard]] AnalyticLightRole
-classify_analytic_light(const contract::LightDesc &light,
+classify_analytic_light(const scene::LightDesc &light,
                         Vec3f shader_emission_estimate) noexcept;
 
 struct AnalyticLightSceneUpload {
@@ -30,7 +30,7 @@ struct AnalyticLightSceneUpload {
   luisa::vector<LightGpu> device_lights;
   // Host-only source identity for light-tree construction. Authored angles
   // do not need to remain in the device sampling table.
-  luisa::vector<contract::LightId> regular_light_ids;
+  luisa::vector<scene::LightId> regular_light_ids;
   luisa::vector<Vec3f> regular_shader_emission_estimates;
   Vec3f background{};
   std::uint32_t regular_count{};
@@ -53,7 +53,7 @@ class AnalyticLightSceneComponent {
 
 public:
   [[nodiscard]] AnalyticLightSceneUpload
-  build(const contract::SceneSnapshot &snapshot,
+  build(const scene::SceneSnapshot &snapshot,
         const LuisaSceneData &scene) const noexcept;
 };
 

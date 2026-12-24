@@ -19,7 +19,7 @@ namespace {
 boolean_property(const GraphNode *node, std::string_view name) noexcept {
   const auto iter = node->properties.find(name);
   if (iter == node->properties.end() ||
-      iter->second.type != contract::SocketType::boolean) {
+      iter->second.type != scene::SocketType::boolean) {
     return std::nullopt;
   }
   if (const auto *value = std::get_if<bool>(&iter->second.value)) {
@@ -31,7 +31,7 @@ boolean_property(const GraphNode *node, std::string_view name) noexcept {
 [[nodiscard]] std::optional<float>
 float_socket_value(const GraphInput *input) noexcept {
   if (input == nullptr || !input->value ||
-      input->value->type != contract::SocketType::floating) {
+      input->value->type != scene::SocketType::floating) {
     return std::nullopt;
   }
   if (const auto *value = std::get_if<float>(&input->value->value)) {

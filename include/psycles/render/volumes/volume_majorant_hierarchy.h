@@ -30,7 +30,7 @@ inline constexpr float
 // makes host planning and device lookup share one authoritative identity.
 inline constexpr std::uint32_t
     volume_majorant_cycles_shader_mask =
-        contract::cycles_abi::shader_mask;
+        scene::abi::shader_mask;
 
 struct VolumeMajorantExtrema {
     float minimum{};

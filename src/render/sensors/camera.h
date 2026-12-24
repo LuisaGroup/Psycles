@@ -6,7 +6,7 @@
 
 namespace psycles::render::detail {
 
-using contract::CameraProjection;
+using scene::CameraProjection;
 using luisa::compute::BufferFloat;
 using luisa::compute::Float;
 using luisa::compute::Float2;

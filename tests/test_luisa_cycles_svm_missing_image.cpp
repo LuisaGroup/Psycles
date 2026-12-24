@@ -15,7 +15,7 @@
 
 namespace {
 using namespace luisa::compute;
-using namespace psycles::contract;
+using namespace psycles::scene;
 using namespace psycles::compiler;
 namespace abi = psycles::compiler::cycles_svm;
 namespace svm = psycles::render::cycles_svm;

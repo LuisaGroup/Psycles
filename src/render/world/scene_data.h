@@ -27,7 +27,7 @@ class VirtualTextureCache;
 class DirectPtexStore;
 
 struct NishitaEnvironmentRuntime {
-    contract::NishitaSkyDesc parameters;
+    scene::NishitaSkyDesc parameters;
     luisa::float3 pixel_bottom_xyz{};
     luisa::float3 pixel_top_xyz{};
     luisa::float3 sun_direction{};
@@ -58,7 +58,7 @@ struct LuisaSceneData {
     bool has_ambient_occlusion{};
     bool has_local_ambient_occlusion{};
     std::optional<Buffer<float>> ambient_occlusion_distance_buffer;
-    std::map<contract::MaterialId, MaterialBinding>
+    std::map<scene::MaterialId, MaterialBinding>
         material_bindings;
     std::optional<MaterialBinding> world_surface;
     std::uint32_t cycles_background_object_index{
@@ -68,7 +68,7 @@ struct LuisaSceneData {
     std::uint32_t cycles_background_shader_flags{};
     std::int32_t cycles_background_light_group{-1};
     std::uint32_t world_visibility_mask{
-        contract::all_ray_visibility};
+        scene::all_ray_visibility};
     std::uint32_t world_max_bounces{1024u};
           Buffer<float> cycles_bsdf_table_buffer;
       Buffer<luisa::float4> cycles_color_nodes_table;
@@ -116,7 +116,7 @@ struct LuisaSceneData {
     std::optional<std::uint32_t> environment_texture_slot;
     std::uint32_t environment_width{};
     std::uint32_t environment_height{};
-    std::vector<contract::EnvironmentSunDesc> environment_suns;
+    std::vector<scene::EnvironmentSunDesc> environment_suns;
     std::optional<NishitaEnvironmentRuntime>
         nishita_environment;
     bool environment_emission_is_constant{true};
@@ -213,7 +213,7 @@ struct LuisaSceneData {
     float light_selection_pdf{};
     bool environment_in_light_distribution{};
     luisa::float3 background{};
-    contract::ShaderColorSpace shader_color_space;
+    scene::ShaderColorSpace shader_color_space;
     // Cycles local intersection traverses only the current object's triangle
     // BLAS. Luisa's public traversal abstraction is TLAS-based, so the first
     // exact domain reduction is a secondary TLAS containing every complete

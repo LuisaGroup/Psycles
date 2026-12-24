@@ -54,32 +54,32 @@ int main(int argc, char **argv) {
         };
 
         const auto front = pdf(static_cast<std::uint32_t>(
-                                   psycles::contract::EmissionSampling::front),
+                                   psycles::scene::EmissionSampling::front),
                                density, front_normal, p2);
         const auto back = pdf(static_cast<std::uint32_t>(
-                                  psycles::contract::EmissionSampling::back),
+                                  psycles::scene::EmissionSampling::back),
                               density, front_normal, p2);
         records.write(0u, make_float4(front.value, flag(front.valid),
                                       back.value, flag(back.valid)));
 
         const auto automatic =
             pdf(static_cast<std::uint32_t>(
-                    psycles::contract::EmissionSampling::automatic),
+                    psycles::scene::EmissionSampling::automatic),
                 density, front_normal, p2);
         const auto front_back =
             pdf(static_cast<std::uint32_t>(
-                    psycles::contract::EmissionSampling::front_back),
+                    psycles::scene::EmissionSampling::front_back),
                 density, front_normal, p2);
         records.write(1u,
                       make_float4(automatic.value, flag(automatic.valid),
                                   front_back.value, flag(front_back.valid)));
 
         const auto none = pdf(static_cast<std::uint32_t>(
-                                  psycles::contract::EmissionSampling::none),
+                                  psycles::scene::EmissionSampling::none),
                               density, front_normal, p2);
         const auto doubled_density =
             pdf(static_cast<std::uint32_t>(
-                    psycles::contract::EmissionSampling::front),
+                    psycles::scene::EmissionSampling::front),
                 density * 2.0f, front_normal, p2);
         records.write(2u, make_float4(none.value, flag(none.valid),
                                       doubled_density.value,
@@ -87,11 +87,11 @@ int main(int argc, char **argv) {
 
         const auto flipped_front =
             pdf(static_cast<std::uint32_t>(
-                    psycles::contract::EmissionSampling::front),
+                    psycles::scene::EmissionSampling::front),
                 density, back_normal, p2);
         const auto flipped_back =
             pdf(static_cast<std::uint32_t>(
-                    psycles::contract::EmissionSampling::back),
+                    psycles::scene::EmissionSampling::back),
                 density, back_normal, p2);
         records.write(
             3u, make_float4(flipped_front.value, flag(flipped_front.valid),
@@ -99,7 +99,7 @@ int main(int argc, char **argv) {
 
         const auto degenerate =
             pdf(static_cast<std::uint32_t>(
-                    psycles::contract::EmissionSampling::front_back),
+                    psycles::scene::EmissionSampling::front_back),
                 density, front_normal, p1);
         records.write(4u, make_float4(degenerate.value, flag(degenerate.valid),
                                       0.0f, 0.0f));

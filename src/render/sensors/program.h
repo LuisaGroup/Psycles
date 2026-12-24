@@ -11,7 +11,7 @@ struct CameraProgram {
     std::shared_ptr<const SensorPlugin> sensor{SensorRegistry::instance().find("raster")};
     std::shared_ptr<const LensPlugin> lens{LensRegistry::instance().find("standard")};
     LensSupport optics{.ideal_projection = true};
-    contract::CameraProjection projection{contract::CameraProjection::perspective};
+    scene::CameraProjection projection{scene::CameraProjection::perspective};
     bool piecewise_filter{};
     bool depth_of_field{};
     std::uint32_t aperture_blades{};
@@ -20,6 +20,6 @@ struct CameraProgram {
     [[nodiscard]] bool operator==(const CameraProgram &) const noexcept = default;
 };
 
-[[nodiscard]] CameraProgram bind_camera(const contract::CameraDesc &camera, bool piecewise);
+[[nodiscard]] CameraProgram bind_camera(const scene::CameraDesc &camera, bool piecewise);
 
 } // namespace psycles::render::detail

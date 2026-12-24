@@ -5,8 +5,8 @@
 
 namespace psycles::compiler::cycles_svm {
 
-bool set_blender_value_origin(GraphNode &node, contract::BlenderNodeCompatMeta::Origin origin) noexcept {
-  using Origin = contract::BlenderNodeCompatMeta::Origin;
+bool set_blender_value_origin(GraphNode &node, scene::BlenderNodeCompatMeta::Origin origin) noexcept {
+  using Origin = scene::BlenderNodeCompatMeta::Origin;
   switch (origin) {
     case Origin::authored:
       break;
@@ -30,7 +30,7 @@ bool set_blender_value_origin(GraphNode &node, contract::BlenderNodeCompatMeta::
 
 void inline_blender_socket_value(const ConstantFolder &folder) {
   auto *node = folder.node;
-  using Origin = contract::BlenderNodeCompatMeta::Origin;
+  using Origin = scene::BlenderNodeCompatMeta::Origin;
   if (node->origin == Origin::input_value) {
     node->constant_fold(folder);
   } else if (node->origin == Origin::implicit_conversion &&
@@ -51,7 +51,7 @@ void finish_blender_socket_values(CyclesGraph &graph) noexcept {
   // All links now have native Cycles types. Source-only metadata must not
   // enter deduplication, bump clones, node compilation or the interpreter.
   for (const auto &node : graph.nodes()) {
-    node->origin = contract::BlenderNodeCompatMeta::Origin::authored;
+    node->origin = scene::BlenderNodeCompatMeta::Origin::authored;
     for (auto &output : node->outputs) { output.blender_source = nullptr; }
   }
 }

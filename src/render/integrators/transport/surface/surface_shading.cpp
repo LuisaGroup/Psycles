@@ -92,8 +92,8 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
             const auto emission_reflective_caustics =
                 Bool{config.reflective_caustics} |
                 ((point.ray_visibility &
-                  contract::visibility_bit(
-                      contract::RayVisibility::diffuse)) == 0u);
+                  scene::visibility_bit(
+                      scene::RayVisibility::diffuse)) == 0u);
             const SurfacePopulationQuery population_query{
                 .emission_reflective_caustics =
                     emission_reflective_caustics,

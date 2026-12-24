@@ -8,10 +8,10 @@
 
 namespace psycles::adapter::blender::detail {
 
-using contract::NishitaSkyDesc;
-using contract::ShaderDomain;
-using contract::ShaderGraph;
-using contract::SocketValue;
+using scene::NishitaSkyDesc;
+using scene::ShaderDomain;
+using scene::ShaderGraph;
+using scene::SocketValue;
 
 void DocumentDeleter::operator()(
     yyjson_doc *document) const noexcept {
@@ -111,26 +111,26 @@ optional_unsigned_number(yyjson_val *value) noexcept {
     for (const auto &[name, bit] : {
              std::pair{
                  "camera",
-                 contract::RayVisibility::camera},
+                 scene::RayVisibility::camera},
              std::pair{
                  "diffuse",
-                 contract::RayVisibility::diffuse},
+                 scene::RayVisibility::diffuse},
              std::pair{
                  "glossy",
-                 contract::RayVisibility::glossy},
+                 scene::RayVisibility::glossy},
              std::pair{
                  "transmission",
-                 contract::RayVisibility::transmission},
+                 scene::RayVisibility::transmission},
              std::pair{
                  "shadow",
-                 contract::RayVisibility::shadow},
+                 scene::RayVisibility::shadow},
              std::pair{
                  "volume_scatter",
-                 contract::RayVisibility::volume_scatter}}) {
+                 scene::RayVisibility::volume_scatter}}) {
         if (boolean(
                 member(visibility, name),
                 visibility == nullptr)) {
-            mask |= contract::visibility_bit(bit);
+            mask |= scene::visibility_bit(bit);
         }
     }
     return mask;
@@ -175,12 +175,12 @@ optional_unsigned_number(yyjson_val *value) noexcept {
         number(yyjson_arr_get(value, 3u), fallback.w)};
 }
 
-[[nodiscard]] std::optional<contract::CyclesParticleSource>
+[[nodiscard]] std::optional<scene::CyclesParticleSource>
 cycles_particle_source(yyjson_val *value) noexcept {
     if (value == nullptr || !yyjson_is_obj(value)) {
         return std::nullopt;
     }
-    return contract::CyclesParticleSource{
+    return scene::CyclesParticleSource{
         .system = static_cast<std::uint32_t>(
             unsigned_number(member(value, "system"))),
         .source_index = static_cast<std::uint32_t>(
@@ -386,7 +386,7 @@ find_simple_world_nishita(yyjson_val *world) {
         SocketValue::normal({0.0f, 0.0f, 0.0f})));
     graph.set_root(
         ShaderDomain::surface,
-        contract::OutputRef{closure, "Closure"});
+        scene::OutputRef{closure, "Closure"});
     return graph;
 }
 
@@ -497,7 +497,7 @@ find_simple_world_nishita(yyjson_val *world) {
         SocketValue::string("MULTI_GGX")));
     graph.set_root(
         ShaderDomain::surface,
-        contract::OutputRef{closure, "Closure"});
+        scene::OutputRef{closure, "Closure"});
     return graph;
 }
 
@@ -515,7 +515,7 @@ find_simple_world_nishita(yyjson_val *world) {
         SocketValue::floating(strength)));
     graph.set_root(
         ShaderDomain::surface,
-        contract::OutputRef{closure, "Closure"});
+        scene::OutputRef{closure, "Closure"});
     return graph;
 }
 

@@ -10,12 +10,12 @@
 
 namespace psycles::render::detail::bidir {
 
-using contract::CameraProjection;
+using scene::CameraProjection;
 
 BidirCameraParams build_bidir_camera_params(
     const RenderKernelParameters &params,
     CameraProjection projection,
-    contract::ImageExtent extent) noexcept {
+    scene::ImageExtent extent) noexcept {
   BidirCameraParams out{};
   const auto &t = params.camera_transform;
   // Matches path_tracer_camera.cpp:105: flip Z so camera forward is +Z in local space.

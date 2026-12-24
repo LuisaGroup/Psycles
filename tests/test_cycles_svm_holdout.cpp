@@ -61,7 +61,7 @@ int main() {
       const auto imported = psycles::adapter::blender::load_blender_scene_bundle(bundle.path);
       for (const auto &d : imported.diagnostics) { std::cerr << d.message << '\n'; }
       f::require(imported.ok(), "original holdout scene import failed");
-      const psycles::contract::MaterialDesc *material = nullptr;
+      const psycles::scene::MaterialDesc *material = nullptr;
       for (const auto &[id, candidate] : imported.scene->materials) {
         if (candidate.name == name) { material = &candidate; }
       }

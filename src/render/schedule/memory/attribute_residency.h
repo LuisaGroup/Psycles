@@ -31,7 +31,7 @@ struct GeometryAttributeResidency {
 };
 
 struct SceneAttributeResidencyPlan {
-    std::map<contract::GeometryId, GeometryAttributeResidency> geometries;
+    std::map<scene::GeometryId, GeometryAttributeResidency> geometries;
     std::size_t source_binding_count{};
     std::size_t resident_binding_count{};
     std::uint64_t source_device_bytes{};
@@ -41,7 +41,7 @@ struct SceneAttributeResidencyPlan {
     std::uint64_t random_per_island_triangles{};
 
     [[nodiscard]] const GeometryAttributeResidency &geometry(
-        contract::GeometryId id) const noexcept;
+        scene::GeometryId id) const noexcept;
 };
 
 // Native shader requests use Cycles' scene-assigned names/standard IDs, not
@@ -50,8 +50,8 @@ struct SceneAttributeResidencyPlan {
 // including unused slots and overrides, matching the native attribute-map packer.
 [[nodiscard]] SceneAttributeResidencyPlan
 build_scene_attribute_residency_plan(
-    const contract::SceneSnapshot &snapshot,
+    const scene::SceneSnapshot &snapshot,
     const compiler::cycles_svm::CompiledShaderTable &compilation,
-    const std::map<contract::MaterialId, std::uint32_t> &material_shader_indices);
+    const std::map<scene::MaterialId, std::uint32_t> &material_shader_indices);
 
 }// namespace psycles::render::detail

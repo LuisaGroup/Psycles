@@ -182,7 +182,7 @@ make_shader_data(device_svm::ClosurePool *closure) noexcept {
   auto stream = device.create_stream();
   const auto table_values =
       psycles::render::detail::make_cycles_bsdf_table_values(
-          psycles::contract::ShaderColorSpace{});
+          psycles::scene::ShaderColorSpace{});
   auto table = device.create_buffer<float>(table_values.size());
   auto words =
       device.create_buffer<std::uint32_t>(principled_default_words.size());
@@ -572,7 +572,7 @@ inline constexpr std::uint32_t bench_specular_ior_level_slot = 14u;
   auto stream = device.create_stream();
   const auto table_values =
       psycles::render::detail::make_cycles_bsdf_table_values(
-          psycles::contract::ShaderColorSpace{});
+          psycles::scene::ShaderColorSpace{});
   auto table = device.create_buffer<float>(table_values.size());
   auto words =
       device.create_buffer<std::uint32_t>(principled_default_words.size());

@@ -8,7 +8,7 @@
 
 namespace psycles::render::detail {
 
-CameraProgram bind_camera(const contract::CameraDesc &camera, bool piecewise) {
+CameraProgram bind_camera(const scene::CameraDesc &camera, bool piecewise) {
     auto sensor = SensorRegistry::instance().find(camera.sensor_plugin);
     if (!sensor) {
         throw std::invalid_argument{"Unknown sensor plugin '" + camera.sensor_plugin + "'."};

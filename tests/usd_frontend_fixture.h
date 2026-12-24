@@ -45,7 +45,7 @@
 namespace usd_frontend_test {
 
 namespace fs = std::filesystem;
-using namespace psycles::contract;
+using namespace psycles::scene;
 using namespace psycles::adapter::usd;
 using namespace psycles::render;
 

@@ -10,7 +10,7 @@
 
 namespace psycles::adapter::sms::detail {
 
-using namespace contract;
+using namespace scene;
 using Parameter = std::variant<std::monostate, std::int32_t, float, Vec4f, std::string>;
 
 struct Link {

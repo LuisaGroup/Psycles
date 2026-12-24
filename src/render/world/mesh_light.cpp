@@ -114,9 +114,9 @@ namespace {
     return measure;
 }
 
-[[nodiscard]] std::optional<contract::MaterialId> triangle_material(
-    const contract::TriangleMeshDesc &geometry,
-    const contract::InstanceDesc &instance,
+[[nodiscard]] std::optional<scene::MaterialId> triangle_material(
+    const scene::TriangleMeshDesc &geometry,
+    const scene::InstanceDesc &instance,
     std::size_t primitive) noexcept {
     const auto slot = primitive < geometry.triangle_material_slots.size()
                           ? geometry.triangle_material_slots[primitive]
@@ -133,7 +133,7 @@ namespace {
 
 [[nodiscard]] Vec3f emission_estimate(
     const LuisaSceneData &scene,
-    contract::MaterialId material) {
+    scene::MaterialId material) {
     return cycles_svm_material_metadata(scene, material).emission_estimate;
 }
 
@@ -199,13 +199,13 @@ struct InstanceTriangle {
 }// namespace
 
 MeshLightTreeScene MeshLightTreeSceneComponent::build(
-    const contract::SceneSnapshot &snapshot,
+    const scene::SceneSnapshot &snapshot,
     const LuisaSceneData &scene,
     std::span<const GeometryUpload> geometry_uploads,
     std::span<const EmissiveTriangleGpu> triangles) const noexcept {
     MeshLightTreeScene result;
     try {
-        std::vector<const contract::InstanceDesc *> instances;
+        std::vector<const scene::InstanceDesc *> instances;
         instances.reserve(snapshot.instances.size());
         for (const auto &[id, instance] : snapshot.instances) {
             static_cast<void>(id);
@@ -320,7 +320,7 @@ MeshLightTreeScene MeshLightTreeSceneComponent::build(
                     from_luisa(light_positions[indices[1u]]),
                     from_luisa(light_positions[indices[2u]]),
                     entry.emission,
-                    static_cast<contract::EmissionSampling>(
+                    static_cast<scene::EmissionSampling>(
                         entry.triangle->emission_sampling),
                     transform_applied));
             }
@@ -370,7 +370,7 @@ MeshLightTreeScene MeshLightTreeSceneComponent::build(
                             from_luisa(upload.positions[indices[1u]]),
                             from_luisa(upload.positions[indices[2u]]),
                             entry.emission,
-                            static_cast<contract::EmissionSampling>(
+                            static_cast<scene::EmissionSampling>(
                                 entry.triangle->emission_sampling));
                         proxy_measure = lights::merge_light_tree_measures(
                             proxy_measure, world.measure);

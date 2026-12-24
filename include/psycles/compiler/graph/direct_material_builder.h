@@ -39,12 +39,12 @@ struct PbrMaterialParams {
     Vec3f emission_color{1.0f, 1.0f, 1.0f};
     float emission_strength{0.0f};
     float dispersion_abbe{0.0f};
-    std::optional<contract::ImageId> base_color_image;
-    std::optional<contract::ImageId> roughness_image;
-    std::optional<contract::ImageId> metallic_image;
-    std::optional<contract::ImageId> normal_image;
+    std::optional<scene::ImageId> base_color_image;
+    std::optional<scene::ImageId> roughness_image;
+    std::optional<scene::ImageId> metallic_image;
+    std::optional<scene::ImageId> normal_image;
     float normal_strength{1.0f};
-    std::optional<contract::ImageId> emissive_image;
+    std::optional<scene::ImageId> emissive_image;
     bool base_color_is_srgb{true};
     bool emissive_is_srgb{true};
     std::string uv_map_name{};
@@ -132,7 +132,7 @@ struct BackgroundMaterialParams {
     std::string name{"World"};
     Vec3f color{0.05f, 0.05f, 0.05f};
     float strength{1.0f};
-    std::optional<contract::ImageId> environment_image;
+    std::optional<scene::ImageId> environment_image;
     bool environment_is_srgb{false};
     Vec3f environment_rotation_rad{0.0f, 0.0f, 0.0f};
 };
@@ -148,34 +148,34 @@ public:
         return "Direct typed C++/Python material builders targeting canonical ShaderGraph";
     }
 
-    [[nodiscard]] contract::MaterialDesc build_pbr(
+    [[nodiscard]] scene::MaterialDesc build_pbr(
         const PbrMaterialParams &params) const;
 
-    [[nodiscard]] contract::MaterialDesc build_diffuse(
+    [[nodiscard]] scene::MaterialDesc build_diffuse(
         const DiffuseMaterialParams &params) const;
 
-    [[nodiscard]] contract::MaterialDesc build_dispersive_glass(
+    [[nodiscard]] scene::MaterialDesc build_dispersive_glass(
         const DispersiveGlassParams &params) const;
 
-    [[nodiscard]] contract::MaterialDesc build_conductor(
+    [[nodiscard]] scene::MaterialDesc build_conductor(
         const ConductorMaterialParams &params) const;
 
-    [[nodiscard]] contract::MaterialDesc build_thin_film(
+    [[nodiscard]] scene::MaterialDesc build_thin_film(
         const ThinFilmMaterialParams &params) const;
 
-    [[nodiscard]] contract::MaterialDesc build_principled_volume(
+    [[nodiscard]] scene::MaterialDesc build_principled_volume(
         const PrincipledVolumeParams &params) const;
 
-    [[nodiscard]] contract::MaterialDesc build_random_walk_sss(
+    [[nodiscard]] scene::MaterialDesc build_random_walk_sss(
         const RandomWalkSssParams &params) const;
 
-    [[nodiscard]] contract::MaterialDesc build_emissive(
+    [[nodiscard]] scene::MaterialDesc build_emissive(
         const EmissiveMaterialParams &params) const;
 
-    [[nodiscard]] contract::MaterialDesc build_background(
+    [[nodiscard]] scene::MaterialDesc build_background(
         const BackgroundMaterialParams &params) const;
 
-    [[nodiscard]] contract::MaterialDesc build_dual_background(
+    [[nodiscard]] scene::MaterialDesc build_dual_background(
         const BackgroundMaterialParams &env_params,
         const BackgroundMaterialParams &cam_params) const;
 };

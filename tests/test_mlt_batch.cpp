@@ -5,7 +5,7 @@
 
 int main() {
   using psycles::render::detail::mlt::Batch;
-  psycles::contract::IntegratorConfig config{};
+  psycles::scene::IntegratorConfig config{};
   config.mlt_bootstrap_samples = 90000u;
   const auto cpu = Batch::for_render(config, true, 100000u, 3u, 14u);
   const auto gpu = Batch::for_render(config, false, 100000u, 3u, 0u);

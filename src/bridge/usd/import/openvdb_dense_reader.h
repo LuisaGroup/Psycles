@@ -43,7 +43,7 @@ namespace psycles::adapter::usd {
     const Mat4f &local_to_core_world,
     float meters_per_unit,
     std::uint32_t max_dim,
-    contract::VolumeGridDesc &out_grid,
+    scene::VolumeGridDesc &out_grid,
     std::uint64_t *out_active_voxel_count = nullptr,
     float *out_max_density_per_m = nullptr,
     std::string *out_diagnostic = nullptr);

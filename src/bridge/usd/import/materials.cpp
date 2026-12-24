@@ -29,17 +29,17 @@ auto UsdSceneSession::StageImport::format_socket_value(const SocketValue &sv) ->
     return oss.str();
 }
 
-auto UsdSceneSession::StageImport::is_material_partition_eligible(const contract::MaterialDesc &mat) noexcept -> bool {
-    if (mat.shader.root(contract::ShaderDomain::volume).has_value()) {
+auto UsdSceneSession::StageImport::is_material_partition_eligible(const scene::MaterialDesc &mat) noexcept -> bool {
+    if (mat.shader.root(scene::ShaderDomain::volume).has_value()) {
         return false;
     }
-    auto constant_socket = [&](const contract::ShaderNode &node, std::string_view name,
+    auto constant_socket = [&](const scene::ShaderNode &node, std::string_view name,
                                float fallback) noexcept -> std::optional<float> {
         const auto it = node.inputs.find(name);
         if (it == node.inputs.end()) {
             return fallback;
         }
-        const contract::InputBinding *binding = &it->second;
+        const scene::InputBinding *binding = &it->second;
         if (binding->source) {
             // The USD frontend lowers authored scalar material interface inputs
             // to constant_float.Value nodes, including fully opaque opacity.
@@ -108,9 +108,9 @@ auto UsdSceneSession::StageImport::record_strict_failure(std::string msg) -> voi
 }
 
 auto UsdSceneSession::StageImport::resolve_image_asset_impl(std::string_view asset_path,
-        contract::ImageColorSpace cs,
+        scene::ImageColorSpace cs,
         bool capture_env_preview,
-        std::optional<Vec4f> missing) -> std::optional<contract::ImageId> {
+        std::optional<Vec4f> missing) -> std::optional<scene::ImageId> {
     if (asset_path.empty()) {
         return std::nullopt;
     }
@@ -159,14 +159,14 @@ auto UsdSceneSession::StageImport::resolve_image_asset_impl(std::string_view ass
         }
     }
     if (img->udim) img->udim->missing_value = missing;
-    const contract::ImageId iid{session._next_id++};
+    const scene::ImageId iid{session._next_id++};
     if (img->source_format == "ptex") {
         ptex_image_paths.emplace(iid.value, p);
     }
     if (capture_env_preview && !preview.pixels.empty()) {
         env_previews.emplace(iid.value, std::move(preview));
     }
-    delta.emplace<contract::UpsertImage>(iid, std::move(*img));
+    delta.emplace<scene::UpsertImage>(iid, std::move(*img));
     session._image_ids.emplace(path_utf8, iid);
     resolved_images.emplace(key, iid);
     ++out.stats.emitted_images;
@@ -271,7 +271,7 @@ auto UsdSceneSession::StageImport::find_display(const pxr::UsdPrim &prim) -> con
     return it == display_data.end() ? nullptr : &it->second;
 }
 
-auto UsdSceneSession::StageImport::unbound_display_material(const pxr::UsdPrim &prim) -> contract::MaterialId {
+auto UsdSceneSession::StageImport::unbound_display_material(const pxr::UsdPrim &prim) -> scene::MaterialId {
     const bool mesh = prim.IsA<pxr::UsdGeomMesh>();
     if (!mesh && !prim.IsA<pxr::UsdGeomCurves>()) return default_mat_id;
     const pxr::UsdGeomPrimvarsAPI api{prim};
@@ -334,9 +334,9 @@ auto UsdSceneSession::StageImport::unbound_display_material(const pxr::UsdPrim &
     const auto signature = canonical_material_signature(material);
     if (const auto it = lowered_material_cache.find(signature);
         it != lowered_material_cache.end()) { return it->second; }
-    const contract::MaterialId id{session._next_id++};
+    const scene::MaterialId id{session._next_id++};
     material_partition_eligible[id.value] = is_material_partition_eligible(material);
-    delta.emplace<contract::UpsertMaterial>(id, std::move(material));
+    delta.emplace<scene::UpsertMaterial>(id, std::move(material));
     lowered_material_cache.emplace(signature, id);
     ++out.stats.emitted_materials;
     return id;
@@ -350,7 +350,7 @@ auto UsdSceneSession::StageImport::resolve_bound_material(const pxr::UsdPrim &pr
     // and shader input primvars.
     auto resolve_image_asset =
     [&](std::string_view asset_path,
-        contract::ImageColorSpace cs) -> std::optional<contract::ImageId> {
+        scene::ImageColorSpace cs) -> std::optional<scene::ImageId> {
     return resolve_image_asset_impl(asset_path, cs, false);
 };
     const auto bound = prepared ? prepared->bound : bind_material(binding ? binding : prim);
@@ -446,7 +446,7 @@ auto UsdSceneSession::StageImport::resolve_bound_material(const pxr::UsdPrim &pr
         .exr_color_space = options.exr_color_space,
         .multiply_baked_occlusion = options.multiply_baked_occlusion,
         .open_pbr_thin_scattering = options.open_pbr_thin_scattering,
-        .resolve_uv_texture = [&](std::string_view asset, contract::ImageColorSpace cs, Vec4f value) {
+        .resolve_uv_texture = [&](std::string_view asset, scene::ImageColorSpace cs, Vec4f value) {
             return resolve_image_asset_impl(asset, cs, false, value);
         }};
     auto res = [&] {
@@ -552,12 +552,12 @@ auto UsdSceneSession::StageImport::resolve_bound_material(const pxr::UsdPrim &pr
     const std::string mat_sig = canonical_material_signature(*res.material);
     if (const auto lit = lowered_material_cache.find(mat_sig);
         lit != lowered_material_cache.end()) {
-        const contract::MaterialId existing_mid = lit->second;
+        const scene::MaterialId existing_mid = lit->second;
         session._material_ids.try_emplace(mat_path, existing_mid);
         material_cache.emplace(cache_key, existing_mid);
         return {existing_mid, disp_spec, is_ri_surface};
     }
-    const contract::MaterialId mid{session._next_id++};
+    const scene::MaterialId mid{session._next_id++};
     for (const auto &node : res.material->shader.nodes()) {
         if (node.type == compiler::node_type::uv_map ||
             node.type == compiler::node_type::normal_map) {
@@ -579,10 +579,10 @@ auto UsdSceneSession::StageImport::resolve_bound_material(const pxr::UsdPrim &pr
     }
     material_partition_eligible[mid.value] =
         is_material_partition_eligible(*res.material);
-    if (res.material->shader.root(contract::ShaderDomain::volume).has_value()) {
+    if (res.material->shader.root(scene::ShaderDomain::volume).has_value()) {
         volume_materials.insert(mid.value);
     }
-    delta.emplace<contract::UpsertMaterial>(mid, std::move(*res.material));
+    delta.emplace<scene::UpsertMaterial>(mid, std::move(*res.material));
     lowered_material_cache.emplace(mat_sig, mid);
     session._material_ids.try_emplace(mat_path, mid);
     material_cache.emplace(cache_key, mid);

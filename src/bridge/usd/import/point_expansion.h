@@ -17,9 +17,9 @@ struct UsdSceneSession::StageImport::PointExpansion {
         UsdLoadProfile::enabled("PSYCLES_USD_PROTO_MATERIALS");
 
     struct ProtoCurveRec {
-        std::vector<contract::GeometryId> chunk_gids;
+        std::vector<scene::GeometryId> chunk_gids;
         pxr::GfMatrix4d rel_gf{1.0};
-        std::uint32_t vis_mask{contract::all_ray_visibility};
+        std::uint32_t vis_mask{scene::all_ray_visibility};
         bool caster{false};
         bool receiver{false};
     };
@@ -27,15 +27,15 @@ struct UsdSceneSession::StageImport::PointExpansion {
     struct ProtoNestedPiRec {
         pxr::UsdPrim prim;
         pxr::GfMatrix4d rel_gf{1.0};
-        std::uint32_t vis_mask{contract::all_ray_visibility};
+        std::uint32_t vis_mask{scene::all_ray_visibility};
         bool caster{false};
         bool receiver{false};
     };
 
     struct ProtoExtraMesh {
-        contract::TriangleMeshDesc mesh;
-        std::optional<contract::GeometryId> gid;
-        std::uint32_t vis_mask{contract::all_ray_visibility};
+        scene::TriangleMeshDesc mesh;
+        std::optional<scene::GeometryId> gid;
+        std::uint32_t vis_mask{scene::all_ray_visibility};
         bool caster{false};
         bool receiver{false};
     };
@@ -43,9 +43,9 @@ struct UsdSceneSession::StageImport::PointExpansion {
     struct PreparedProto {
         bool built{false};
         bool has_mesh{false};
-        std::optional<contract::TriangleMeshDesc> merged_mesh;
-        std::optional<contract::GeometryId> mesh_gid;
-        std::uint32_t mesh_vis_mask{contract::all_ray_visibility};
+        std::optional<scene::TriangleMeshDesc> merged_mesh;
+        std::optional<scene::GeometryId> mesh_gid;
+        std::uint32_t mesh_vis_mask{scene::all_ray_visibility};
         bool mesh_caster{false};
         bool mesh_receiver{false};
         std::vector<ProtoExtraMesh> extra_meshes;
@@ -81,10 +81,10 @@ struct UsdSceneSession::StageImport::PointExpansion {
         RawCageKey raw_cage;
         pxr::GfMatrix4d rel_gf{1.0};
         Mat4f rel_mat{};
-        contract::MaterialId mat_id{};
+        scene::MaterialId mat_id{};
         PtexDisplacementSpec disp{};
         std::vector<FaceBinding> bindings;
-        std::uint32_t vis_mask{contract::all_ray_visibility};
+        std::uint32_t vis_mask{scene::all_ray_visibility};
         bool caster{false};
         bool receiver{false};
         Vec3f local_center{0.0f, 0.0f, 0.0f};
@@ -113,7 +113,7 @@ struct UsdSceneSession::StageImport::PointExpansion {
         std::array<float, 16> rel_mat{};
         int uniform_lv{0};
         bool disp_enabled{false};
-        contract::TriangleMeshDesc mesh;
+        scene::TriangleMeshDesc mesh;
     };
 
     std::vector<PiTier1Entry> pi_tier1_entries;
@@ -132,9 +132,9 @@ struct UsdSceneSession::StageImport::PointExpansion {
 
     struct StagedPiInstance {
         std::uint32_t light_group{};
-        contract::GeometryId gid{};
+        scene::GeometryId gid{};
         Mat4f transform{};
-        std::uint32_t visibility_mask{contract::all_ray_visibility};
+        std::uint32_t visibility_mask{scene::all_ray_visibility};
         bool is_caustics_caster{false};
         bool is_caustics_receiver{false};
     };
@@ -146,7 +146,7 @@ struct UsdSceneSession::StageImport::PointExpansion {
 
     struct PartTemplateMeta {
         std::uint32_t light_group{};
-        contract::GeometryId gid{};
+        scene::GeometryId gid{};
         Vec3f local_bmin{};
         Vec3f local_bmax{};
         Vec3f local_center{};
@@ -155,25 +155,25 @@ struct UsdSceneSession::StageImport::PointExpansion {
         Mat4f first_transform{};
     };
 
-    std::shared_ptr<contract::InstancedPartitionSet> part_set = std::make_shared<contract::InstancedPartitionSet>();
+    std::shared_ptr<scene::InstancedPartitionSet> part_set = std::make_shared<scene::InstancedPartitionSet>();
     std::vector<PartTemplateMeta> part_template_metas;
     using PartTemplateKey = std::tuple<std::uint64_t, std::uint32_t, std::uint32_t, bool>;
     std::map<PartTemplateKey, std::uint32_t> part_template_lookup;
-    std::vector<std::vector<contract::PartitionedInstanceRecord>> part_chunks;
+    std::vector<std::vector<scene::PartitionedInstanceRecord>> part_chunks;
     std::uint64_t total_partitioned_count = 0ull;
     static constexpr std::size_t kPartChunkCapacity = 1'048'576u;
     const bool parallel_pi = load.profile.fast && UsdLoadProfile::enabled("PSYCLES_USD_PARALLEL_PI");
     std::uint64_t parallel_pi_records = 0, parallel_pi_groups = 0;
-    auto partition_template(contract::GeometryId gid, const Mat4f &xf_core,
+    auto partition_template(scene::GeometryId gid, const Mat4f &xf_core,
         std::uint32_t vis_mask, bool receiver,
         const Vec3f &local_bmin, const Vec3f &local_bmax) -> std::uint32_t;
-    auto writable_chunk() -> std::vector<contract::PartitionedInstanceRecord> &;
-    static auto partition_record(const Mat4f &xf_core, std::uint32_t tpl_idx, std::uint64_t index) -> contract::PartitionedInstanceRecord;
-    auto stage_partitioned_instance(contract::GeometryId gid, const Mat4f &xf_core,
+    auto writable_chunk() -> std::vector<scene::PartitionedInstanceRecord> &;
+    static auto partition_record(const Mat4f &xf_core, std::uint32_t tpl_idx, std::uint64_t index) -> scene::PartitionedInstanceRecord;
+    auto stage_partitioned_instance(scene::GeometryId gid, const Mat4f &xf_core,
         std::uint32_t vis_mask, bool receiver,
         const Vec3f &local_bmin, const Vec3f &local_bmax,
         std::uint64_t &local_emitted) -> void;
-    auto stage_or_count_instance(contract::GeometryId gid,
+    auto stage_or_count_instance(scene::GeometryId gid,
         const Mat4f &xf_core,
         std::uint32_t vis_mask,
         bool caster,
@@ -189,10 +189,10 @@ struct UsdSceneSession::StageImport::PointExpansion {
         int max_depth{0};
     };
 
-    auto publish_prototype(const contract::TriangleMeshDesc &mesh,
-        bool can_share) -> contract::GeometryId;
-    auto ensure_proto_mesh_gid(PreparedProto &pp) -> contract::GeometryId;
-    auto ensure_extra_mesh_gid(ProtoExtraMesh &em) -> contract::GeometryId;
+    auto publish_prototype(const scene::TriangleMeshDesc &mesh,
+        bool can_share) -> scene::GeometryId;
+    auto ensure_proto_mesh_gid(PreparedProto &pp) -> scene::GeometryId;
+    auto ensure_extra_mesh_gid(ProtoExtraMesh &em) -> scene::GeometryId;
 
     struct ParsedPiCacheEntry {
         bool valid{false};

@@ -5,7 +5,7 @@
 #include <psycles/scene/beam_diffusion.h>
 
 namespace psycles::surfaces {
-namespace beam=contract::beam_diffusion;
+namespace beam=scene::beam_diffusion;
 template<typename Reader>
 struct BeamDiffusion {
     using F=typename Reader::Float;

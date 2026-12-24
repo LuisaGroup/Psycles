@@ -59,7 +59,7 @@ void collect_block_image_ids(
     const compiler::cycles_svm::SvmBlockIr &block,
     std::span<const std::uint32_t> words,
     std::span<const compiler::cycles_svm::ImageBinding> images,
-    std::set<contract::ImageId> &out_ids) {
+    std::set<scene::ImageId> &out_ids) {
   namespace abi = compiler::cycles_svm;
   for (const auto &op : block) {
     if (op.is_conditional) {
@@ -77,7 +77,7 @@ void collect_block_image_ids(
       if (offset < words.size()) {
         const auto binding_id = words[offset];
         if (binding_id < images.size() && !images[binding_id].nishita) {
-          out_ids.insert(contract::ImageId{images[binding_id].resource_id});
+          out_ids.insert(scene::ImageId{images[binding_id].resource_id});
         }
       }
     }
@@ -181,18 +181,18 @@ void vt_init_pool_geometry(
       .pad1 = 0u};
 }
 
-std::set<contract::ImageId> collect_shader_routine_image_ids(
+std::set<scene::ImageId> collect_shader_routine_image_ids(
     const compiler::cycles_svm::CompiledShaderTable &compilation,
     std::span<const std::uint32_t> shader_indices,
     compiler::cycles_svm::ShaderType routine_type) {
-  std::set<contract::ImageId> result;
+  std::set<scene::ImageId> result;
   if (compilation.images.empty()) {
     return result;
   }
   const auto add_all = [&] {
     for (const auto &img : compilation.images) {
       if (!img.nishita) {
-        result.insert(contract::ImageId{img.resource_id});
+        result.insert(scene::ImageId{img.resource_id});
       }
     }
   };
@@ -214,7 +214,7 @@ std::set<contract::ImageId> collect_shader_routine_image_ids(
   return result;
 }
 
-std::set<contract::ImageId> world_surface_image_ids(const LuisaSceneData &scene) {
+std::set<scene::ImageId> world_surface_image_ids(const LuisaSceneData &scene) {
   if (!scene.world_surface || !scene.cycles_svm ||
       scene.world_surface->cycles_shader_index == cycles_shader_identity::invalid_index) {
     return {};
@@ -227,7 +227,7 @@ std::set<contract::ImageId> world_surface_image_ids(const LuisaSceneData &scene)
 TemporaryDirectTextureScope::TemporaryDirectTextureScope(
     std::shared_ptr<LuisaSceneData> scene,
     Stream &stream,
-    const std::set<contract::ImageId> &image_ids)
+    const std::set<scene::ImageId> &image_ids)
     : _scene{std::move(scene)} {
   if (!_scene || !_scene->virtual_texture_cache || image_ids.empty()) {
     return;
@@ -491,7 +491,7 @@ VirtualTextureCache::Impl::Impl(
       if (block.empty()) {
         continue;
       }
-      std::set<contract::ImageId> shader_img_ids;
+      std::set<scene::ImageId> shader_img_ids;
       collect_block_image_ids(block, words, compilation->images, shader_img_ids);
       if (shader_img_ids.size() < 2u) {
         continue;
@@ -708,7 +708,7 @@ VirtualTextureCache::Impl::Impl(
         // transforms. Clip extension needs the border's transparent alpha.
         const bool scalar = src.probed_info.channels == 1u &&
             !src.probed_info.has_alpha && (ext & 3u) != 1u &&
-            src.color_space == contract::ImageColorSpace::data;
+            src.color_space == scene::ImageColorSpace::data;
         fmt = scalar ? VtTileFormat::bc4 : VtTileFormat::bc7;
       } else if (!native_formats.empty() && native_page_source(src)) {
         fmt = native_formats[src_it->second];
@@ -717,7 +717,7 @@ VirtualTextureCache::Impl::Impl(
         if ((ext & 0x3u) == 1u && fmt != VtTileFormat::bc7) fmt = VtTileFormat::float4;
       }
       const bool srgb_view =
-          src.color_space == contract::ImageColorSpace::srgb_linear_filter &&
+          src.color_space == scene::ImageColorSpace::srgb_linear_filter &&
           src.storage == io::DecodedImageStorage::unorm8;
       const auto key = static_cast<std::size_t>(fmt) +
                        (srgb_view ? kVtTileFormatCount : 0u);

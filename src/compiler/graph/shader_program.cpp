@@ -2,7 +2,7 @@
 
 namespace psycles::compiler {
 
-ShaderCompilation ShaderCompiler::compile(const contract::ShaderGraph &graph) const {
+ShaderCompilation ShaderCompiler::compile(const scene::ShaderGraph &graph) const {
     auto normalized = graph;
 
     for (const auto &source_node : graph.nodes()) {

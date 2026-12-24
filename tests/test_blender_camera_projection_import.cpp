@@ -37,7 +37,7 @@ int main() {
     if (variant == 2u) { passed &= !imported.ok(); continue; }
     if (!imported.ok() || imported.scene->cameras.size() != 1u) { return 1; }
     const auto &camera = imported.scene->cameras.begin()->second;
-    passed &= camera.sensor_fit == psycles::contract::CameraSensorFit::automatic;
+    passed &= camera.sensor_fit == psycles::scene::CameraSensorFit::automatic;
     passed &= camera.pixel_aspect == psycles::Vec2f{1.5f, 1.0f};
     passed &= camera.sensor.has_value() == (variant == 1u);
     if (camera.sensor) {

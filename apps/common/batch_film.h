@@ -9,7 +9,7 @@
 #include <stdexcept>
 #include <string_view>
 
-namespace psycles::examples {
+namespace psycles::apps {
 
 // Film windows control device accumulation only. They never change the
 // camera, requested crop, texture page size, or sampling sequence.
@@ -33,4 +33,4 @@ inline render::LuisaPathTracerOptions::BatchFilm batch_film(
     return {.samples = samples, .tile_limit = {extent(value.substr(0, x)), extent(value.substr(x + 1u))}};
 }
 
-} // namespace psycles::examples
+} // namespace psycles::apps

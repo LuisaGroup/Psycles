@@ -15,7 +15,7 @@ public:
     [[nodiscard]] std::optional<TypedOutput> lower(
         BlenderNodeLoweringContext &context,
         const BlenderNodeLoweringRequest &request) const override {
-        using contract::SocketType;
+        using scene::SocketType;
         [[maybe_unused]] const auto &node_name = request.node_name;
         [[maybe_unused]] const auto &socket = request.socket;
         [[maybe_unused]] const auto requested = request.requested;
@@ -808,10 +808,10 @@ public:
                     uv_map.empty()
                         ? 0u
                         : base == "ORIGINAL"
-                              ? contract::
+                              ? scene::
                                     uv_undisplaced_tangent_attribute_id(
                                         uv_map)
-                              : contract::uv_tangent_attribute_id(
+                              : scene::uv_tangent_attribute_id(
                                     uv_map))));
             return finish({
                 .ref = {.node = id, .socket = "Normal"},

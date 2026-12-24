@@ -20,7 +20,7 @@ struct FilmSamplingSupport {
 
 // Query the selected plugin before allocating the film or its halo.
 [[nodiscard]] inline FilmSamplingSupport film_sampling_support(
-    const contract::PathIntegratorSettings &it, std::uint32_t samples,
+    const scene::PathIntegratorSettings &it, std::uint32_t samples,
     bool has_volumes, bool next_event_estimation) {
   const auto support = SpectrumRegistry::instance().support(it.spectrum);
   FilmSamplingSupport result{support.spectral};

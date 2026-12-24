@@ -153,8 +153,8 @@ void write_scene(const std::filesystem::path &path) {
 })JSON";
 }
 
-[[nodiscard]] const psycles::contract::MaterialDesc &
-find_material(const psycles::contract::SceneSnapshot &scene,
+[[nodiscard]] const psycles::scene::MaterialDesc &
+find_material(const psycles::scene::SceneSnapshot &scene,
               const std::string &name) {
   for (const auto &[id, material] : scene.materials) {
     static_cast<void>(id);
@@ -165,8 +165,8 @@ find_material(const psycles::contract::SceneSnapshot &scene,
   throw std::runtime_error{"imported material is absent: " + name};
 }
 
-[[nodiscard]] const psycles::contract::ShaderNode &
-find_node(const psycles::contract::MaterialDesc &material,
+[[nodiscard]] const psycles::scene::ShaderNode &
+find_node(const psycles::scene::MaterialDesc &material,
           const std::string &label) {
   for (const auto &node : material.shader.nodes()) {
     if (node.label == label) {
@@ -178,7 +178,7 @@ find_node(const psycles::contract::MaterialDesc &material,
 
 [[nodiscard]] psycles::compiler::cycles_svm::ShaderImage
 compile_material(
-    const psycles::contract::MaterialDesc &material,
+    const psycles::scene::MaterialDesc &material,
     psycles::compiler::cycles_svm::AttributeIDMap &attribute_ids) {
   const psycles::compiler::ShaderCompiler frontend{
       psycles::compiler::make_core_node_registry()};

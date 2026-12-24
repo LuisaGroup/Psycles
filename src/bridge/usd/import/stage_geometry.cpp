@@ -154,10 +154,10 @@ void append_corner_layers(TriangleMeshDesc &dst, const TriangleMeshDesc &src, bo
 }
 
 void append_transformed_mesh(
-    const contract::TriangleMeshDesc &src,
+    const scene::TriangleMeshDesc &src,
     const Mat4f &xf,
-    contract::TriangleMeshDesc &dst,
-    std::map<contract::MaterialId, std::uint32_t> &slot_lookup,
+    scene::TriangleMeshDesc &dst,
+    std::map<scene::MaterialId, std::uint32_t> &slot_lookup,
     Vec3f *bbox_min,
     Vec3f *bbox_max) {
     const std::size_t src_tris = src.triangles.size();
@@ -213,7 +213,7 @@ void append_transformed_mesh(
         !src_normals_corner && (src.normals.values.size() == src.positions.size());
     const bool src_has_normals = src_normals_corner || src_normals_vertex;
     if (src_has_normals && dst.normals.values.empty()) {
-        dst.normals.domain = contract::MeshAttributeDomain::corner;
+        dst.normals.domain = scene::MeshAttributeDomain::corner;
         if (prev_tris > 0u) {
             dst.normals.values.reserve(prev_tris * 3u + src_tris * 3u);
             for (std::size_t pt = 0u; pt < prev_tris; ++pt) {
@@ -230,13 +230,13 @@ void append_transformed_mesh(
     }
     const bool emit_normals = !dst.normals.values.empty() || src_has_normals;
     if (emit_normals) {
-        dst.normals.domain = contract::MeshAttributeDomain::corner;
+        dst.normals.domain = scene::MeshAttributeDomain::corner;
         dst.normals.values.reserve(dst.normals.values.size() + src_tris * 3u);
     }
 
     const bool src_has_uv = (src.uv.values.size() == src_tris * 3u);
     if (src_has_uv && dst.uv.values.empty()) {
-        dst.uv.domain = contract::MeshAttributeDomain::corner;
+        dst.uv.domain = scene::MeshAttributeDomain::corner;
         dst.default_uv_available = true;
         if (prev_tris > 0u) {
             dst.uv.values.assign(prev_tris * 3u, Vec2f{0.0f, 0.0f});
@@ -244,21 +244,21 @@ void append_transformed_mesh(
     }
     const bool emit_uv = !dst.uv.values.empty() || src_has_uv;
     if (emit_uv) {
-        dst.uv.domain = contract::MeshAttributeDomain::corner;
+        dst.uv.domain = scene::MeshAttributeDomain::corner;
         dst.default_uv_available = true;
         dst.uv.values.reserve(dst.uv.values.size() + src_tris * 3u);
     }
 
     const bool src_has_ptex_uv = (src.ptex_uv.values.size() == src_tris * 3u);
     if (src_has_ptex_uv && dst.ptex_uv.values.empty()) {
-        dst.ptex_uv.domain = contract::MeshAttributeDomain::corner;
+        dst.ptex_uv.domain = scene::MeshAttributeDomain::corner;
         if (prev_tris > 0u) {
             dst.ptex_uv.values.assign(prev_tris * 3u, Vec2f{0.0f, 0.0f});
         }
     }
     const bool emit_ptex_uv = !dst.ptex_uv.values.empty() || src_has_ptex_uv;
     if (emit_ptex_uv) {
-        dst.ptex_uv.domain = contract::MeshAttributeDomain::corner;
+        dst.ptex_uv.domain = scene::MeshAttributeDomain::corner;
         dst.ptex_uv.values.reserve(dst.ptex_uv.values.size() + src_tris * 3u);
     }
 
@@ -463,7 +463,7 @@ void append_transformed_mesh(
     const pxr::VtArray<int> &counts, std::size_t points) {
     const auto prim = curves.GetPrim();
     if (prim.IsA<pxr::UsdGeomNurbsCurves>()) {
-        return basis_curves::Layout{contract::CurveBasis::bspline_spans, 0u};
+        return basis_curves::Layout{scene::CurveBasis::bspline_spans, 0u};
     }
     const pxr::UsdGeomBasisCurves source{prim};
     pxr::TfToken kind, basis, wrap;

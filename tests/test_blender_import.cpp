@@ -659,24 +659,24 @@ void test_integrator_settings_round_trip() {
   expect(imported.scene->world_max_bounces == 23u,
          "world max-bounces policy did not round-trip");
   expect(!imported.scene->world_cast_shadow &&
-             ::psycles::contract::cycles_background_light_group_of(*imported.scene) == 4,
+             ::psycles::scene::cycles_background_light_group_of(*imported.scene) == 4,
          "world shadow/light-group policy did not round-trip");
-  expect(::psycles::contract::cycles_background_asset_name_of(*imported.scene) == "Nishita World",
+  expect(::psycles::scene::cycles_background_asset_name_of(*imported.scene) == "Nishita World",
          "world asset identity did not round-trip");
-  expect(::psycles::contract::cycles_uses_light_linking_of(*imported.scene),
+  expect(::psycles::scene::cycles_uses_light_linking_of(*imported.scene),
          "light-linking capability did not round-trip");
   expect(imported.scene->world_visibility_mask ==
-             (psycles::contract::visibility_bit(
-                  psycles::contract::RayVisibility::camera) |
-              psycles::contract::visibility_bit(
-                  psycles::contract::RayVisibility::glossy) |
-              psycles::contract::visibility_bit(
-                  psycles::contract::RayVisibility::shadow)),
+             (psycles::scene::visibility_bit(
+                  psycles::scene::RayVisibility::camera) |
+              psycles::scene::visibility_bit(
+                  psycles::scene::RayVisibility::glossy) |
+              psycles::scene::visibility_bit(
+                  psycles::scene::RayVisibility::shadow)),
          "world ray visibility did not round-trip");
   const auto imported_material =
-      imported.scene->materials.find(psycles::contract::MaterialId{2u});
+      imported.scene->materials.find(psycles::scene::MaterialId{2u});
   const auto default_material =
-      imported.scene->materials.find(psycles::contract::MaterialId{1u});
+      imported.scene->materials.find(psycles::scene::MaterialId{1u});
   expect(default_material != imported.scene->materials.end() &&
              default_material->second.name == "__cycles_default_surface__",
          "empty Blender material slots did not retain the Cycles default "
@@ -696,15 +696,15 @@ void test_integrator_settings_round_trip() {
              imported_material->second.emission_sampling ==
                  EmissionSampling::back &&
              imported_material->second.volume_sampling ==
-                 psycles::contract::VolumeSampling::equiangular &&
+                 psycles::scene::VolumeSampling::equiangular &&
              imported_material->second.volume_interpolation ==
-                 psycles::contract::VolumeInterpolation::cubic &&
-             ::psycles::contract::cycles_shader_index_of(imported_material->second) ==
+                 psycles::scene::VolumeInterpolation::cubic &&
+             ::psycles::scene::cycles_shader_index_of(imported_material->second) ==
                  std::optional<std::uint32_t>{6u} &&
-             ::psycles::contract::cycles_pass_id_of(imported_material->second) == 27,
+             ::psycles::scene::cycles_pass_id_of(imported_material->second) == 27,
          "material sampling policies did not round-trip");
   expect(imported_material->second.shader
-             .root(psycles::contract::ShaderDomain::volume)
+             .root(psycles::scene::ShaderDomain::volume)
              .has_value(),
          "raw Blender Volume root was not retained");
   bool has_absorption = false;
@@ -750,10 +750,10 @@ void test_integrator_settings_round_trip() {
   expect(has_null_surface && !has_transparent_boundary,
          "volume-only Blender material acquired a synthetic surface BSDF");
   const auto imported_light =
-      imported.scene->lights.find(psycles::contract::LightId{1u});
+      imported.scene->lights.find(psycles::scene::LightId{1u});
   expect(imported_light != imported.scene->lights.end() &&
              imported_light->second.type ==
-                 psycles::contract::LightType::area &&
+                 psycles::scene::LightType::area &&
              imported_light->second.ellipse &&
              imported_light->second.is_portal &&
              std::abs(imported_light->second.size - 1.3f) <= 1.0e-6f &&
@@ -761,14 +761,14 @@ void test_integrator_settings_round_trip() {
              !imported_light->second.use_mis &&
              !imported_light->second.cast_shadow &&
              imported_light->second.is_shadow_catcher &&
-             ::psycles::contract::cycles_asset_name_of(imported_light->second) ==
+             ::psycles::scene::cycles_asset_name_of(imported_light->second) ==
                  "Lighting Collection" &&
              imported_light->second.use_holdout &&
              imported_light->second.is_caustics_caster &&
              !imported_light->second.is_caustics_receiver &&
-             ::psycles::contract::cycles_shader_index_of(imported_light->second) ==
+             ::psycles::scene::cycles_shader_index_of(imported_light->second) ==
                  std::optional<std::uint32_t>{5u} &&
-             ::psycles::contract::cycles_object_index_of(imported_light->second) ==
+             ::psycles::scene::cycles_object_index_of(imported_light->second) ==
                  std::optional<std::uint32_t>{9u} &&
              imported_light->second.object_color ==
                  psycles::Vec3f{0.125f, 0.25f, 0.5f} &&
@@ -777,7 +777,7 @@ void test_integrator_settings_round_trip() {
              imported_light->second.object_pass_id == 19 &&
              std::abs(imported_light->second.object_random -
                       (2147483648.0f / 4294967295.0f)) <= 1.0e-6f &&
-             ::psycles::contract::cycles_random_id_of(imported_light->second) ==
+             ::psycles::scene::cycles_random_id_of(imported_light->second) ==
                  std::optional<std::uint32_t>{2147483648u} &&
              imported_light->second.particle_index == 7u &&
              imported_light->second.dupli_generated ==
@@ -790,36 +790,36 @@ void test_integrator_settings_round_trip() {
              std::abs(imported_light->second
                           .shadow_terminator_geometry_offset -
                       0.625f) <= 1.0e-6f &&
-             ::psycles::contract::cycles_particle_source_of(imported_light->second) &&
-             ::psycles::contract::cycles_particle_source_of(imported_light->second)->system == 3u &&
-             ::psycles::contract::cycles_particle_source_of(imported_light->second)->source_index ==
+             ::psycles::scene::cycles_particle_source_of(imported_light->second) &&
+             ::psycles::scene::cycles_particle_source_of(imported_light->second)->system == 3u &&
+             ::psycles::scene::cycles_particle_source_of(imported_light->second)->source_index ==
                  5u &&
-             ::psycles::contract::cycles_particle_source_of(imported_light->second)->location ==
+             ::psycles::scene::cycles_particle_source_of(imported_light->second)->location ==
                  psycles::Vec3f{1.0f, 2.0f, 3.0f} &&
-             ::psycles::contract::cycles_particle_source_of(imported_light->second)->rotation ==
+             ::psycles::scene::cycles_particle_source_of(imported_light->second)->rotation ==
                  psycles::Vec4f{0.1f, 0.2f, 0.3f, 0.4f} &&
-             ::psycles::contract::cycles_light_group_of(imported_light->second) == 2 &&
+             ::psycles::scene::cycles_light_group_of(imported_light->second) == 2 &&
              imported_light->second.max_bounces == 13u &&
              imported_light->second.visibility_mask ==
-                 (psycles::contract::visibility_bit(
-                      psycles::contract::RayVisibility::diffuse) |
-                  psycles::contract::visibility_bit(
-                      psycles::contract::RayVisibility::transmission) |
-                  psycles::contract::visibility_bit(
-                      psycles::contract::RayVisibility::shadow)),
+                 (psycles::scene::visibility_bit(
+                      psycles::scene::RayVisibility::diffuse) |
+                  psycles::scene::visibility_bit(
+                      psycles::scene::RayVisibility::transmission) |
+                  psycles::scene::visibility_bit(
+                      psycles::scene::RayVisibility::shadow)),
          "light shape, Cycles identity, or shader policy did not round-trip");
   const auto imported_world =
-      imported.scene->materials.find(psycles::contract::MaterialId{3u});
+      imported.scene->materials.find(psycles::scene::MaterialId{3u});
   expect(imported_world != imported.scene->materials.end() &&
-             ::psycles::contract::cycles_shader_index_of(imported_world->second) ==
+             ::psycles::scene::cycles_shader_index_of(imported_world->second) ==
                  std::optional<std::uint32_t>{3u} &&
              imported_world->second.volume_sampling ==
-                 psycles::contract::VolumeSampling::distance &&
+                 psycles::scene::VolumeSampling::distance &&
              imported_world->second.volume_interpolation ==
-                 psycles::contract::VolumeInterpolation::cubic &&
-             ::psycles::contract::cycles_background_object_index_of(*imported.scene) ==
+                 psycles::scene::VolumeInterpolation::cubic &&
+             ::psycles::scene::cycles_background_object_index_of(*imported.scene) ==
                  std::optional<std::uint32_t>{12u} &&
-             ::psycles::contract::cycles_object_count_of(*imported.scene) ==
+             ::psycles::scene::cycles_object_count_of(*imported.scene) ==
                  std::optional<std::uint32_t>{13u},
          "world object/shader identity did not round-trip");
   expect(imported.scene->environment->nishita.has_value(),
@@ -1126,16 +1126,16 @@ void test_integrator_settings_round_trip() {
   const auto bump_imported = load_blender_scene_bundle(temporary.path());
   expect(bump_imported.ok(), "bump-only displacement material did not import");
   const auto bump_material =
-      bump_imported.scene->materials.find(psycles::contract::MaterialId{2u});
+      bump_imported.scene->materials.find(psycles::scene::MaterialId{2u});
   expect(bump_material != bump_imported.scene->materials.end() &&
              bump_material->second.shader
-                 .root(psycles::contract::ShaderDomain::surface_normal)
+                 .root(psycles::scene::ShaderDomain::surface_normal)
                  .has_value() &&
              bump_material->second.shader
-                  .root(psycles::contract::ShaderDomain::displacement)
+                  .root(psycles::scene::ShaderDomain::displacement)
                   .has_value() &&
              bump_material->second.displacement_method ==
-                 psycles::contract::DisplacementMethod::bump,
+                 psycles::scene::DisplacementMethod::bump,
          "BUMP must retain displacement and add the surface-normal root");
   bool has_automatic_bump = false;
   bool has_texture_mapping_node = false;
@@ -1237,7 +1237,7 @@ void test_integrator_settings_round_trip() {
         const auto loaded = load_blender_scene_bundle(temporary.path());
         expect(loaded.ok(), "Normal Map semantic scene did not import");
         const auto material = loaded.scene->materials.find(
-            psycles::contract::MaterialId{2u});
+            psycles::scene::MaterialId{2u});
         expect(material != loaded.scene->materials.end(),
                "Normal Map semantic material is missing");
         const auto shader = bump_compiler.compile(material->second.shader);
@@ -1256,9 +1256,9 @@ void test_integrator_settings_round_trip() {
                   std::get<std::uint64_t>(
                       node.properties.at("UvMapId").value) ==
                       (expected_base == "ORIGINAL"
-                           ? psycles::contract::
+                           ? psycles::scene::
                                  uv_undisplaced_tangent_attribute_id("MappedUV")
-                           : psycles::contract::uv_tangent_attribute_id(
+                           : psycles::scene::uv_tangent_attribute_id(
                                  "MappedUV")),
               "Normal Map semantic node lost its Cycles properties or UV map");
           return;
@@ -1287,15 +1287,15 @@ void test_integrator_settings_round_trip() {
          "combined displacement did not import");
   const auto &combined_material =
       combined_displacement_imported.scene->materials.at(
-          psycles::contract::MaterialId{2u});
+          psycles::scene::MaterialId{2u});
   expect(
       combined_material.displacement_method ==
-              psycles::contract::DisplacementMethod::both &&
+              psycles::scene::DisplacementMethod::both &&
           combined_material.shader
-              .root(psycles::contract::ShaderDomain::surface_normal)
+              .root(psycles::scene::ShaderDomain::surface_normal)
               .has_value() &&
           combined_material.shader
-              .root(psycles::contract::ShaderDomain::displacement)
+              .root(psycles::scene::ShaderDomain::displacement)
               .has_value(),
       "combined displacement did not retain both semantic roots");
   const auto combined_shader =
@@ -1316,15 +1316,15 @@ void test_integrator_settings_round_trip() {
          "true geometry displacement did not import");
   const auto &true_material =
       true_displacement_imported.scene->materials.at(
-          psycles::contract::MaterialId{2u});
+          psycles::scene::MaterialId{2u});
   expect(
       true_material.displacement_method ==
-              psycles::contract::DisplacementMethod::displacement &&
+              psycles::scene::DisplacementMethod::displacement &&
           true_material.shader
-              .root(psycles::contract::ShaderDomain::displacement)
+              .root(psycles::scene::ShaderDomain::displacement)
               .has_value() &&
           !true_material.shader
-               .root(psycles::contract::ShaderDomain::surface_normal)
+               .root(psycles::scene::ShaderDomain::surface_normal)
                .has_value(),
       "true displacement was conflated with automatic bump");
 
@@ -1397,7 +1397,7 @@ void test_integrator_settings_round_trip() {
   const auto hosek_imported = load_blender_scene_bundle(temporary.path());
   expect(hosek_imported.ok(), "legacy Hosek-Wilkie world did not import");
   const auto hosek_world =
-      hosek_imported.scene->materials.find(psycles::contract::MaterialId{3u});
+      hosek_imported.scene->materials.find(psycles::scene::MaterialId{3u});
   expect(hosek_world != hosek_imported.scene->materials.end(),
          "legacy Hosek-Wilkie world material is missing");
   bool has_hosek_node = false;

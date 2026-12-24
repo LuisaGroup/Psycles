@@ -15,28 +15,28 @@
 
 namespace psycles::adapter::blender::detail {
 
-using contract::ImageAlphaType;
-using contract::ImageColorSpace;
-using contract::ImageId;
-using contract::SocketValue;
+using scene::ImageAlphaType;
+using scene::ImageColorSpace;
+using scene::ImageId;
+using scene::SocketValue;
 
 using ImageIdMap = std::map<
     std::string,
-    contract::ImageId,
+    scene::ImageId,
     std::less<>>;
 using ImageColorSpaceMap = std::map<
     std::string,
-    contract::ImageColorSpace,
+    scene::ImageColorSpace,
     std::less<>>;
 using ImageAlphaTypeMap = std::map<
     std::string,
-    contract::ImageAlphaType,
+    scene::ImageAlphaType,
     std::less<>>;
 
 struct TypedOutput {
-    contract::OutputRef ref;
-    contract::SocketType type{
-        contract::SocketType::floating};
+    scene::OutputRef ref;
+    scene::SocketType type{
+        scene::SocketType::floating};
     // Blender InputSocketValue provenance, not a property of the numeric
     // value. Forward through group/reroute/same-SOCK_VECTOR type aliases;
     // materialized node outputs and real implicit conversions clear it.
@@ -55,7 +55,7 @@ class BlenderNodeLoweringContext {
 public:
     virtual ~BlenderNodeLoweringContext() noexcept = default;
 
-    [[nodiscard]] virtual contract::ShaderGraph &graph()
+    [[nodiscard]] virtual scene::ShaderGraph &graph()
         noexcept = 0;
     [[nodiscard]] virtual const ImageIdMap &image_ids()
         const noexcept = 0;
@@ -102,18 +102,18 @@ public:
 
     [[nodiscard]] virtual TypedOutput geometry_output(
         std::string socket,
-        contract::SocketType type) = 0;
+        scene::SocketType type) = 0;
 
     [[nodiscard]] virtual TypedOutput conversion(
         TypedOutput source,
-        contract::SocketType target) = 0;
+        scene::SocketType target) = 0;
 
     [[nodiscard]] virtual bool bind(
-        contract::NodeId destination,
+        scene::NodeId destination,
         std::string target_socket,
         yyjson_val *raw_destination,
         std::string_view raw_input_name,
-        contract::SocketType target_type) = 0;
+        scene::SocketType target_type) = 0;
 
     [[nodiscard]] virtual std::string color_ramp_table(
         yyjson_val *node) const = 0;
@@ -125,12 +125,12 @@ public:
     [[nodiscard]] virtual TypedOutput constant_from_output(
         yyjson_val *node,
         std::string_view socket,
-        contract::SocketType type) = 0;
+        scene::SocketType type) = 0;
 
-    [[nodiscard]] virtual contract::SocketValue output_default(
+    [[nodiscard]] virtual scene::SocketValue output_default(
         yyjson_val *node,
         std::string_view socket,
-        contract::SocketType type) const = 0;
+        scene::SocketType type) const = 0;
 
     // A Blender node may expose several outputs backed by one semantic
     // computation (AO is one ray trace whose scalar also multiplies Color).
@@ -151,7 +151,7 @@ public:
 struct BlenderNodeLoweringRequest {
     const std::string &node_name;
     const std::string &socket;
-    contract::SocketType requested;
+    scene::SocketType requested;
     yyjson_val *node;
     const std::string &type;
     const std::function<TypedOutput(TypedOutput)> &finish;
@@ -175,7 +175,7 @@ public:
 // receives the same transform and implicit-coordinate behavior.
 void bind_blender_texture_vector(
     BlenderNodeLoweringContext &context,
-    contract::NodeId destination,
+    scene::NodeId destination,
     yyjson_val *raw_node,
     std::optional<TypedOutput> implicit_coordinates);
 

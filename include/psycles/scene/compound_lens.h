@@ -4,7 +4,7 @@
 #include <cmath>
 #include <vector>
 
-namespace psycles::contract {
+namespace psycles::scene {
 
 // All lengths in metres. Surfaces are ordered from film to scene along +Z.
 // Signed radii follow conventional object-side optical prescriptions. The
@@ -52,4 +52,4 @@ struct CompoundLens {
     }
 };
 
-} // namespace psycles::contract
+} // namespace psycles::scene

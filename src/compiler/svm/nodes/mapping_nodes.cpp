@@ -211,7 +211,7 @@ using Transform = PackedTransform;
 string_property(const GraphNode *node, std::string_view name) noexcept {
   const auto iter = node->properties.find(name);
   if (iter == node->properties.end() ||
-      iter->second.type != contract::SocketType::string) {
+      iter->second.type != scene::SocketType::string) {
     return std::nullopt;
   }
   if (const auto *value = std::get_if<std::string>(&iter->second.value)) {
@@ -224,7 +224,7 @@ string_property(const GraphNode *node, std::string_view name) noexcept {
 boolean_property(const GraphNode *node, std::string_view name) noexcept {
   const auto iter = node->properties.find(name);
   if (iter == node->properties.end() ||
-      iter->second.type != contract::SocketType::boolean) {
+      iter->second.type != scene::SocketType::boolean) {
     return std::nullopt;
   }
   if (const auto *value = std::get_if<bool>(&iter->second.value)) {
@@ -344,7 +344,7 @@ mapping_axis(std::string_view name) noexcept {
 class OcioMatrixNode final : public GraphNode {
   [[nodiscard]] const Mat4f *matrix() const noexcept {
     const auto it = properties.find("Matrix");
-    if (it == properties.end() || it->second.type != contract::SocketType::transform) {
+    if (it == properties.end() || it->second.type != scene::SocketType::transform) {
       return nullptr;
     }
     const auto *m = std::get_if<Mat4f>(&it->second.value);

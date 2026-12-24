@@ -8,7 +8,7 @@
 #include <sstream>
 #include <type_traits>
 
-namespace psycles::contract {
+namespace psycles::scene {
 
 namespace {
 
@@ -791,4 +791,4 @@ GraphValidation validate_shader_graph(
     return result;
 }
 
-}// namespace psycles::contract
+}// namespace psycles::scene

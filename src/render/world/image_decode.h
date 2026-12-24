@@ -50,7 +50,7 @@ probe_scene_image_info_from_file(
 // and when the caller requests decoded textures.
 [[nodiscard]] VtSourceBlocks scene_image_blocks(
     std::span<const std::uint8_t> encoded,
-    contract::ImageAlphaType alpha, contract::ImageColorSpace color,
+    scene::ImageAlphaType alpha, scene::ImageColorSpace color,
     std::uint32_t texture_limit) noexcept;
 [[nodiscard]] bool decode_scene_blocks(
     std::span<const std::uint8_t> encoded, const VtSourceBlocks &source,
@@ -61,7 +61,7 @@ probe_scene_image_info_from_file(
 // to every authored level. Call only for a complete native chain.
 [[nodiscard]] bool read_scene_native_mips(
     std::string_view source_path, const io::ProbedImageInfo &probe,
-    contract::ImageAlphaType alpha_type, contract::ImageColorSpace color_space,
+    scene::ImageAlphaType alpha_type, scene::ImageColorSpace color_space,
     io::DecodedImageRgba &base, std::vector<VtFloat4MipLevel> &tail,
     std::uint32_t first_level = 0u);
 
@@ -82,8 +82,8 @@ decode_scene_image(
 
 void apply_scene_image_alpha(
     io::DecodedImageRgba &image,
-    contract::ImageAlphaType alpha_type,
-    contract::ImageColorSpace color_space) noexcept;
+    scene::ImageAlphaType alpha_type,
+    scene::ImageColorSpace color_space) noexcept;
 
 [[nodiscard]] std::uint32_t compute_texture_limit_shift(
     std::uint32_t width,
@@ -99,6 +99,6 @@ compute_texture_limit_extent(
 void downscale_scene_image_to_limit(
     io::DecodedImageRgba &image,
     std::uint32_t texture_limit,
-    contract::ImageColorSpace color_space = contract::ImageColorSpace::data);
+    scene::ImageColorSpace color_space = scene::ImageColorSpace::data);
 
 }// namespace psycles::render::detail

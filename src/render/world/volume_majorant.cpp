@@ -174,7 +174,7 @@ class MajorantCellKernelGlobals final
 
 [[nodiscard]] std::optional<VolumeMajorantBounds>
 object_bounds(
-    const contract::TriangleMeshDesc &geometry)
+    const scene::TriangleMeshDesc &geometry)
     noexcept {
     if (geometry.positions.empty()) {
         return std::nullopt;
@@ -219,11 +219,11 @@ object_bounds(
         transformed.z * transformed.z);
 }
 
-[[nodiscard]] std::set<contract::MaterialId>
+[[nodiscard]] std::set<scene::MaterialId>
 effective_materials(
-    const contract::TriangleMeshDesc &geometry,
-    const contract::InstanceDesc &instance) {
-    std::set<contract::MaterialId> result;
+    const scene::TriangleMeshDesc &geometry,
+    const scene::InstanceDesc &instance) {
+    std::set<scene::MaterialId> result;
     const auto slot_count =
         std::max(
             geometry.material_slots.size(),
@@ -553,7 +553,7 @@ VolumeMajorantScenePlan
 VolumeMajorantSceneComponent::plan(
     const SceneSnapshot &snapshot,
     const std::map<
-        contract::MaterialId,
+        scene::MaterialId,
         VolumeMajorantSceneMaterial>
         &materials) const {
     const auto start = std::chrono::steady_clock::now();
@@ -579,7 +579,7 @@ VolumeMajorantSceneComponent::plan(
     result.ranges.resize(instance_count + 1u);
 
     auto append_material =
-        [&](contract::MaterialId material_id,
+        [&](scene::MaterialId material_id,
             std::uint32_t range_index,
             std::uint32_t object,
             std::uint32_t instance_id,
@@ -629,8 +629,8 @@ VolumeMajorantSceneComponent::plan(
     // from SVM object bounds, so use the original reduction in both modes.
     std::unordered_map<std::uint64_t, std::optional<VolumeMajorantBounds>> local_bounds;
     std::uint64_t saved_scans = 0, saved_vertices = 0;
-    const auto bounds_for = [&](contract::GeometryId id,
-                                const contract::TriangleMeshDesc &mesh) {
+    const auto bounds_for = [&](scene::GeometryId id,
+                                const scene::TriangleMeshDesc &mesh) {
         if (!cache_bounds) return object_bounds(mesh);
         auto [it, inserted] = local_bounds.try_emplace(id.value);
         if (inserted) {
@@ -641,7 +641,7 @@ VolumeMajorantSceneComponent::plan(
         }
         return it->second;
     };
-    std::map<std::pair<contract::GeometryId, contract::MaterialId>,
+    std::map<std::pair<scene::GeometryId, scene::MaterialId>,
              std::shared_ptr<const std::vector<float>>> density_cache;
     auto instance_index = std::uint32_t{0u};
     for (const auto &[instance_id, instance] :
@@ -672,7 +672,7 @@ VolumeMajorantSceneComponent::plan(
                     return result;
                 }
                 const auto object =
-                    contract::cycles_object_index_of(instance)
+                    scene::cycles_object_index_of(instance)
                         .value_or(instance_index);
                 const bool geom_has_voxels =
                     !geometry->second.volume_grids.empty();
@@ -762,7 +762,7 @@ VolumeMajorantSceneComponent::plan(
         if (!append_material(
                 *snapshot.world_shader,
                 result.world_range,
-                contract::cycles_background_object_index_of(snapshot)
+                scene::cycles_background_object_index_of(snapshot)
                     .value_or(
                         invalid_volume_identity),
                 invalid_volume_identity,
@@ -1230,7 +1230,7 @@ VolumeMajorantScenePlan VolumeMajorantSceneComponent::plan(
         result.diagnostic = "volume majorants require a native Cycles shader image";
         return result;
     }
-    std::map<contract::MaterialId, VolumeMajorantSceneMaterial> materials;
+    std::map<scene::MaterialId, VolumeMajorantSceneMaterial> materials;
     const auto &shaders = scene->cycles_svm->compilation.kernel_shaders;
     for (const auto &[id, binding] : scene->material_bindings) {
         const auto index = binding.cycles_shader_index;

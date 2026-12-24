@@ -23,15 +23,15 @@ namespace {
     return
         (sampling ==
          static_cast<std::uint32_t>(
-             contract::EmissionSampling::
+             scene::EmissionSampling::
                  automatic)) |
         (sampling ==
          static_cast<std::uint32_t>(
-             contract::EmissionSampling::
+             scene::EmissionSampling::
                  front)) |
         (sampling ==
          static_cast<std::uint32_t>(
-             contract::EmissionSampling::
+             scene::EmissionSampling::
                  front_back));
 }
 
@@ -40,15 +40,15 @@ namespace {
     return
         (sampling ==
          static_cast<std::uint32_t>(
-             contract::EmissionSampling::
+             scene::EmissionSampling::
                  automatic)) |
         (sampling ==
          static_cast<std::uint32_t>(
-             contract::EmissionSampling::
+             scene::EmissionSampling::
                  back)) |
         (sampling ==
          static_cast<std::uint32_t>(
-             contract::EmissionSampling::
+             scene::EmissionSampling::
                  front_back));
 }
 
@@ -483,7 +483,7 @@ class PathEmissiveTriangleComponent final
         const auto valid =
             (emission_sampling !=
              static_cast<std::uint32_t>(
-                 contract::EmissionSampling::none)) &
+                 scene::EmissionSampling::none)) &
             side_valid &
             pdf.valid &
             (area > 0.0f) &

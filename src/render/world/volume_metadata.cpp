@@ -72,7 +72,7 @@ void grow(
 }
 
 [[nodiscard]] WorldBounds object_bounds(
-    const contract::TriangleMeshDesc &geometry,
+    const scene::TriangleMeshDesc &geometry,
     const Mat4f &transform) noexcept {
     WorldBounds local;
     for (const auto point : geometry.positions) {
@@ -101,9 +101,9 @@ void grow(
 }
 
 [[nodiscard]] bool instance_has_volume(
-    const contract::TriangleMeshDesc &geometry,
-    const contract::InstanceDesc &instance,
-    const std::set<contract::MaterialId>
+    const scene::TriangleMeshDesc &geometry,
+    const scene::InstanceDesc &instance,
+    const std::set<scene::MaterialId>
         &volume_materials) noexcept {
     const auto slot_count =
         std::max(
@@ -112,7 +112,7 @@ void grow(
     for (auto slot = std::size_t{0u};
          slot < slot_count;
          ++slot) {
-        std::optional<contract::MaterialId>
+        std::optional<scene::MaterialId>
             material;
         if (slot <
             instance.material_overrides.size()) {
@@ -157,7 +157,7 @@ void grow(
             maximum_aperture_radius(camera),
             0.0f);
     if (camera.projection ==
-        contract::CameraProjection::panorama) {
+        scene::CameraProjection::panorama) {
         grow(
             bounds,
             transform_point(
@@ -190,7 +190,7 @@ void grow(
               2.0f * camera.shift_y}};
     const auto point_count =
         camera.projection ==
-                contract::CameraProjection::
+                scene::CameraProjection::
                     perspective
             ? screen_points.size()
             : screen_points.size() - 1u;
@@ -200,7 +200,7 @@ void grow(
         const auto screen = screen_points[index];
         Vec3f local;
         if (camera.projection ==
-            contract::CameraProjection::
+            scene::CameraProjection::
                 perspective) {
             local = {
                 screen.x *
@@ -249,12 +249,12 @@ bool VolumeSceneMetadata::has_volumes()
 
 VolumeSceneMetadata
 VolumeSceneMetadataComponent::analyze(
-    const contract::SceneSnapshot &snapshot,
-    const std::set<contract::MaterialId>
+    const scene::SceneSnapshot &snapshot,
+    const std::set<scene::MaterialId>
         &volume_materials) const {
     VolumeSceneMetadata metadata;
     metadata.outgoing_medium = snapshot.medium_boundary_policy ==
-        contract::MediumBoundaryPolicy::outgoing_side;
+        scene::MediumBoundaryPolicy::outgoing_side;
     metadata.has_world_volume =
         snapshot.world_shader &&
         volume_materials.contains(

@@ -99,8 +99,8 @@ using DecodedSourcePayload = VirtualTextureCache::Impl::DecodedSourcePayload;
     if (build_mips) {
       out.unorm8_mips = vt_build_unorm8_tail_mips(
           out.unorm8_pixels, out.width, out.height,
-          src.color_space == contract::ImageColorSpace::srgb ||
-          src.color_space == contract::ImageColorSpace::srgb_linear_filter);
+          src.color_space == scene::ImageColorSpace::srgb ||
+          src.color_space == scene::ImageColorSpace::srgb_linear_filter);
     }
   } else {
     if (decoded->storage == io::DecodedImageStorage::float32) {
@@ -126,7 +126,7 @@ using DecodedSourcePayload = VirtualTextureCache::Impl::DecodedSourcePayload;
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
 bool vt_read_native_exr_page(
     io::NativeExrReader &reader,
-    contract::ImageAlphaType alpha, contract::ImageColorSpace color,
+    scene::ImageAlphaType alpha, scene::ImageColorSpace color,
     std::uint32_t level, std::uint32_t tile_x, std::uint32_t tile_y,
     std::uint32_t extension, std::uint32_t side, std::uint32_t border,
     std::span<std::uint8_t> dst) {
@@ -705,7 +705,7 @@ void VirtualTextureCache::Impl::ensure_eager_direct_textures_uploaded(
       continue;
     }
     const auto storage = !is_unorm8 ? PixelStorage::FLOAT4 :
-        src.color_space == contract::ImageColorSpace::srgb_linear_filter
+        src.color_space == scene::ImageColorSpace::srgb_linear_filter
             ? PixelStorage::BYTE4_SRGB : PixelStorage::BYTE4;
     auto &resource = scene.images.emplace_back(
         scene.device.create_image<float>(storage, src.width, src.height));
@@ -742,7 +742,7 @@ void VirtualTextureCache::Impl::ensure_eager_direct_textures_uploaded(
 void VirtualTextureCache::Impl::populate_temporary_direct_textures(
     LuisaSceneData &scene,
     Stream &stream,
-    const std::set<contract::ImageId> &image_ids,
+    const std::set<scene::ImageId> &image_ids,
     std::vector<Image<float>> &temp_images,
     std::vector<std::uint32_t> &rebound_slots) {
   if (image_ids.empty() || !scene.cycles_svm) {
@@ -778,7 +778,7 @@ void VirtualTextureCache::Impl::populate_temporary_direct_textures(
       continue;
     }
     const auto storage = !is_unorm8 ? PixelStorage::FLOAT4 :
-        src.color_space == contract::ImageColorSpace::srgb_linear_filter
+        src.color_space == scene::ImageColorSpace::srgb_linear_filter
             ? PixelStorage::BYTE4_SRGB : PixelStorage::BYTE4;
     const std::uint32_t mip_levels =
         is_unorm8
@@ -831,7 +831,7 @@ void VirtualTextureCache::ensure_eager_direct_textures_uploaded(LuisaSceneData &
 void VirtualTextureCache::populate_temporary_direct_textures(
     LuisaSceneData &scene,
     Stream &stream,
-    const std::set<contract::ImageId> &image_ids,
+    const std::set<scene::ImageId> &image_ids,
     std::vector<Image<float>> &temp_images,
     std::vector<std::uint32_t> &rebound_slots) {
   _impl->populate_temporary_direct_textures(

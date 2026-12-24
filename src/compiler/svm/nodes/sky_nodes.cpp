@@ -27,7 +27,7 @@ namespace {
 literal_float(const GraphNode *node, std::string_view name) noexcept {
   const auto *input = node->input(name);
   if (input == nullptr || input->link != nullptr || !input->value ||
-      input->value->type != contract::SocketType::floating) {
+      input->value->type != scene::SocketType::floating) {
     return std::nullopt;
   }
   if (const auto *value = std::get_if<float>(&input->value->value)) {
@@ -39,7 +39,7 @@ literal_float(const GraphNode *node, std::string_view name) noexcept {
 template <typename T>
 [[nodiscard]] std::optional<T> property(const GraphNode *node,
                                         std::string_view name,
-                                        contract::SocketType type) noexcept {
+                                        scene::SocketType type) noexcept {
   const auto iter = node->properties.find(name);
   if (iter == node->properties.end() || iter->second.type != type) {
     return std::nullopt;
@@ -103,15 +103,15 @@ public:
 
   void compile(SVMCompiler &compiler) override {
     const auto x =
-        property<float>(this, "SunDirectionX", contract::SocketType::floating);
+        property<float>(this, "SunDirectionX", scene::SocketType::floating);
     const auto y =
-        property<float>(this, "SunDirectionY", contract::SocketType::floating);
+        property<float>(this, "SunDirectionY", scene::SocketType::floating);
     const auto z =
-        property<float>(this, "SunDirectionZ", contract::SocketType::floating);
+        property<float>(this, "SunDirectionZ", scene::SocketType::floating);
     const auto turbidity =
-        property<float>(this, "Turbidity", contract::SocketType::floating);
+        property<float>(this, "Turbidity", scene::SocketType::floating);
     const auto albedo =
-        property<float>(this, "GroundAlbedo", contract::SocketType::floating);
+        property<float>(this, "GroundAlbedo", scene::SocketType::floating);
     if (!x || !y || !z || !turbidity || !albedo) {
       compiler.fail("Cycles analytic Sky properties are invalid");
       return;
@@ -165,11 +165,11 @@ public:
 
   void compile(SVMCompiler &compiler) override {
     const auto sky_type_name =
-        property<std::string>(this, "SkyType", contract::SocketType::string);
+        property<std::string>(this, "SkyType", scene::SocketType::string);
     const auto sun_disc =
-        property<bool>(this, "SunDisc", contract::SocketType::boolean);
+        property<bool>(this, "SunDisc", scene::SocketType::boolean);
     const auto authored_sun_size = property<float>(
-        this, "AuthoredSunSize", contract::SocketType::floating);
+        this, "AuthoredSunSize", scene::SocketType::floating);
     const auto sun_elevation = literal_float(this, "SunElevation");
     const auto sun_rotation = literal_float(this, "SunRotation");
     const auto sun_intensity = literal_float(this, "SunIntensity");

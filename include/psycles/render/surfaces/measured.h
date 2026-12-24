@@ -8,7 +8,7 @@
 // interpolation, normalization and Jacobian rules.
 namespace psycles::surfaces {
 
-namespace measured_layout = contract::measured_brdf;
+namespace measured_layout = scene::measured_brdf;
 
 template<typename Ops>
 class MeasuredBrdf {

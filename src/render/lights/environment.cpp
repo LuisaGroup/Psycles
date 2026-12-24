@@ -373,7 +373,7 @@ void configure_background_sampling(
         data.portal_count > 0u ? 1.0f : 0.0f;
     data.background_map_weight =
         include_environment &&
-                snapshot.world_sampling != contract::WorldSampling::none
+                snapshot.world_sampling != scene::WorldSampling::none
             ? 1.0f
             : 0.0f;
     data.background_guided_sun_weight = 0.0f;
@@ -409,7 +409,7 @@ void configure_background_sampling(
     }
 
     if (snapshot.world_sampling ==
-        contract::WorldSampling::manual) {
+        scene::WorldSampling::manual) {
         data.background_map_width =
             std::max(
                 snapshot.world_sample_map_resolution,
@@ -471,7 +471,7 @@ build_background_sampling_distribution(
     const std::shared_ptr<LuisaSceneData> &data,
     Stream &stream, const RenderKernelParameters &parameters) {
     const auto env_image_ids = data->virtual_texture_cache
-        ? world_surface_image_ids(*data) : std::set<contract::ImageId>{};
+        ? world_surface_image_ids(*data) : std::set<scene::ImageId>{};
     TemporaryDirectTextureScope vt_temp_direct_textures{data, stream, env_image_ids};
     auto result = std::make_shared<BackgroundSamplingDistribution>();
     const auto ws =

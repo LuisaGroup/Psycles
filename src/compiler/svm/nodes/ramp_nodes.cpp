@@ -50,7 +50,7 @@ struct FloatCurveTable {
 string_property(const GraphNode *node, std::string_view name) noexcept {
   const auto iter = node->properties.find(name);
   if (iter == node->properties.end() ||
-      iter->second.type != contract::SocketType::string) {
+      iter->second.type != scene::SocketType::string) {
     return std::nullopt;
   }
   if (const auto *value = std::get_if<std::string>(&iter->second.value)) {
@@ -63,7 +63,7 @@ string_property(const GraphNode *node, std::string_view name) noexcept {
 boolean_property(const GraphNode *node, std::string_view name) noexcept {
   const auto iter = node->properties.find(name);
   if (iter == node->properties.end() ||
-      iter->second.type != contract::SocketType::boolean) {
+      iter->second.type != scene::SocketType::boolean) {
     return std::nullopt;
   }
   if (const auto *value = std::get_if<bool>(&iter->second.value)) {
@@ -76,7 +76,7 @@ boolean_property(const GraphNode *node, std::string_view name) noexcept {
 floating_property(const GraphNode *node, std::string_view name) noexcept {
   const auto iter = node->properties.find(name);
   if (iter == node->properties.end() ||
-      iter->second.type != contract::SocketType::floating) {
+      iter->second.type != scene::SocketType::floating) {
     return std::nullopt;
   }
   if (const auto *value = std::get_if<float>(&iter->second.value)) {
@@ -288,7 +288,7 @@ float_curve_table(const GraphNode *node) {
 [[nodiscard]] std::optional<float>
 float_literal(const GraphInput *input) noexcept {
   if (input == nullptr || input->link != nullptr || !input->value ||
-      input->value->type != contract::SocketType::floating) {
+      input->value->type != scene::SocketType::floating) {
     return std::nullopt;
   }
   if (const auto *value = std::get_if<float>(&input->value->value)) {
@@ -298,7 +298,7 @@ float_literal(const GraphInput *input) noexcept {
 }
 
 [[nodiscard]] std::optional<Vec3f>
-float3_literal(const GraphInput *input, contract::SocketType type) noexcept {
+float3_literal(const GraphInput *input, scene::SocketType type) noexcept {
   if (input == nullptr || input->link != nullptr || !input->value ||
       input->value->type != type) {
     return std::nullopt;
@@ -383,7 +383,7 @@ rgb_ramp_lookup(const std::vector<packed_float4> &values, float factor,
 
 [[nodiscard]] std::optional<Vec3f>
 fold_curve3(const GraphNode *node, std::string_view value_name,
-            contract::SocketType value_type) noexcept {
+            scene::SocketType value_type) noexcept {
   const auto table = curve3_table(node);
   const auto factor = float_literal(node->input("Factor"));
   const auto value = float3_literal(node->input(value_name), value_type);
@@ -476,7 +476,7 @@ class CurvesNode : public GraphNode {
 protected:
   void constant_fold_curve3(const ConstantFolder &folder,
                             std::string_view value_name,
-                            contract::SocketType value_type) {
+                            scene::SocketType value_type) {
     if (folder.all_inputs_constant()) {
       if (const auto value = fold_curve3(this, value_name, value_type)) {
         folder.make_constant(*value);
@@ -493,7 +493,7 @@ protected:
 
   void inline_blender_constant_fold_curve3(const ConstantFolder &folder,
                                            std::string_view value_name,
-                                           contract::SocketType value_type) {
+                                           scene::SocketType value_type) {
     // Blender's curve multi-functions fold only when both inputs are
     // primitive. Cycles' later zero-Factor bypass must not feed back into
     // this earlier graph stage.
@@ -536,12 +536,12 @@ public:
   }
 
   void constant_fold(const ConstantFolder &folder) override {
-    constant_fold_curve3(folder, "Color", contract::SocketType::color);
+    constant_fold_curve3(folder, "Color", scene::SocketType::color);
   }
 
   void inline_blender_constant_fold(const ConstantFolder &folder) override {
     inline_blender_constant_fold_curve3(folder, "Color",
-                                        contract::SocketType::color);
+                                        scene::SocketType::color);
   }
 
   void compile(SVMCompiler &compiler) override {
@@ -556,12 +556,12 @@ public:
   }
 
   void constant_fold(const ConstantFolder &folder) override {
-    constant_fold_curve3(folder, "Vector", contract::SocketType::vector);
+    constant_fold_curve3(folder, "Vector", scene::SocketType::vector);
   }
 
   void inline_blender_constant_fold(const ConstantFolder &folder) override {
     inline_blender_constant_fold_curve3(folder, "Vector",
-                                        contract::SocketType::vector);
+                                        scene::SocketType::vector);
   }
 
   void compile(SVMCompiler &compiler) override {

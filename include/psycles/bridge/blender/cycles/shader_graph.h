@@ -28,7 +28,7 @@ struct CyclesOutputRef {
 struct CyclesInput {
     std::string socket;
     std::optional<CyclesOutputRef> source;
-    std::optional<contract::SocketValue> value;
+    std::optional<scene::SocketValue> value;
 };
 
 struct CyclesNode {
@@ -39,21 +39,21 @@ struct CyclesNode {
     std::string variant;
     std::string label;
     std::vector<CyclesInput> inputs;
-    std::map<std::string, contract::SocketValue, std::less<>> properties;
+    std::map<std::string, scene::SocketValue, std::less<>> properties;
 };
 
 struct CyclesNormalizedShaderGraph {
     CyclesGraphStage stage{CyclesGraphStage::normalized};
     std::vector<CyclesNode> nodes;
     std::array<std::optional<CyclesOutputRef>,
-               static_cast<std::size_t>(contract::ShaderDomain::count)>
+               static_cast<std::size_t>(scene::ShaderDomain::count)>
         roots;
 
     void set_root(
-        contract::ShaderDomain domain,
+        scene::ShaderDomain domain,
         std::optional<CyclesOutputRef> root);
     [[nodiscard]] const std::optional<CyclesOutputRef> &root(
-        contract::ShaderDomain domain) const noexcept;
+        scene::ShaderDomain domain) const noexcept;
 };
 
 struct CyclesNodeMapping {
@@ -99,8 +99,8 @@ struct CyclesAdapterDiagnostic {
 };
 
 struct CyclesShaderGraphAdaptation {
-    std::optional<contract::ShaderGraph> graph;
-    std::map<CyclesNodeId, contract::NodeId> node_map;
+    std::optional<scene::ShaderGraph> graph;
+    std::map<CyclesNodeId, scene::NodeId> node_map;
     std::vector<CyclesAdapterDiagnostic> diagnostics;
 
     [[nodiscard]] bool ok() const noexcept {

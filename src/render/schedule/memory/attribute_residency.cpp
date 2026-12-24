@@ -45,25 +45,25 @@ void add_bytes(std::uint64_t &total, std::uint64_t bytes) noexcept {
 
 void close_tangent_dependencies(
     SurfaceAttributeDemand &demand,
-    const contract::TriangleMeshDesc &geometry) {
+    const scene::TriangleMeshDesc &geometry) {
     if (demand.all) {
         return;
     }
     for (const auto &[name, uv] : geometry.uv_layers) {
         static_cast<void>(uv);
-        if (demand.contains(contract::uv_tangent_attribute_id(name)) ||
+        if (demand.contains(scene::uv_tangent_attribute_id(name)) ||
             demand.contains(
-                contract::uv_undisplaced_tangent_attribute_id(name))) {
+                scene::uv_undisplaced_tangent_attribute_id(name))) {
             // MikkTSpace construction consumes the corresponding UV layer at
             // scene-build time.
-            demand.ids.emplace(contract::uv_attribute_id(name));
+            demand.ids.emplace(scene::uv_attribute_id(name));
         }
     }
 }
 
 void measure_geometry(
     SceneAttributeResidencyPlan &plan,
-    const contract::TriangleMeshDesc &geometry,
+    const scene::TriangleMeshDesc &geometry,
     const GeometryAttributeResidency &residency) {
     const auto measure = [&](std::uint64_t id, std::size_t count) {
         const auto bytes = float4_bytes(count);
@@ -75,11 +75,11 @@ void measure_geometry(
         }
     };
     for (const auto &[name, attribute] : geometry.color_attributes) {
-        measure(contract::attribute_id(name), attribute.values.size());
+        measure(scene::attribute_id(name), attribute.values.size());
     }
     const auto measure_typed = [&](const auto &attributes, auto bytes_fn) {
         for (const auto &[name, attribute] : attributes) {
-            const auto id = contract::attribute_id(name);
+            const auto id = scene::attribute_id(name);
             const auto bytes = bytes_fn(attribute.values.size());
             ++plan.source_binding_count;
             add_bytes(plan.source_device_bytes, bytes);
@@ -94,12 +94,12 @@ void measure_geometry(
     measure_typed(geometry.float3_attributes, float3_bytes);
     const auto tangent_count = geometry.triangles.size() * 3u;
     for (const auto &[name, attribute] : geometry.uv_layers) {
-        measure(contract::uv_attribute_id(name), attribute.values.size());
+        measure(scene::uv_attribute_id(name), attribute.values.size());
         // Serialized frames are part of the source inventory. For UV-only
         // inputs count just the frames requested and generated at upload.
         const bool serialized = geometry.uv_tangent_layers.contains(name);
-        for (const auto id : {contract::uv_tangent_attribute_id(name),
-                              contract::uv_undisplaced_tangent_attribute_id(name)}) {
+        for (const auto id : {scene::uv_tangent_attribute_id(name),
+                              scene::uv_undisplaced_tangent_attribute_id(name)}) {
             if (serialized || residency.contains(id)) {
                 measure(id, tangent_count);
             }
@@ -107,17 +107,17 @@ void measure_geometry(
     }
     if (geometry.pointiness_source) {
         measure(
-            contract::cycles_pointiness_attribute_id,
+            scene::cycles_pointiness_attribute_id,
             geometry.positions.size());
     }
 }
 
 void measure_geometry(
     SceneAttributeResidencyPlan &plan,
-    const contract::CurveGeometryDesc &geometry,
+    const scene::CurveGeometryDesc &geometry,
     const GeometryAttributeResidency &residency) {
     for (const auto &[name, values] : geometry.color_attributes) {
-        const auto id = contract::attribute_id(name);
+        const auto id = scene::attribute_id(name);
         const auto bytes = float4_bytes(values.size());
         ++plan.source_binding_count;
         add_bytes(plan.source_device_bytes, bytes);
@@ -127,7 +127,7 @@ void measure_geometry(
         }
     }
     const auto measure_uv = [&](const auto &name, const auto &values) {
-        const auto id = contract::uv_attribute_id(name);
+        const auto id = scene::uv_attribute_id(name);
         const auto bytes = float2_bytes(values.size());
         ++plan.source_binding_count;
         add_bytes(plan.source_device_bytes, bytes);
@@ -151,7 +151,7 @@ bool SurfaceAttributeDemand::contains(std::uint64_t id) const noexcept {
 }
 
 const GeometryAttributeResidency &SceneAttributeResidencyPlan::geometry(
-    contract::GeometryId id) const noexcept {
+    scene::GeometryId id) const noexcept {
     static const GeometryAttributeResidency conservative{
         .demand = SurfaceAttributeDemand{.all = true, .ids = {}},
         .generated_needed = true};
@@ -183,11 +183,11 @@ namespace {
 }// namespace
 
 SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
-    const contract::SceneSnapshot &snapshot,
+    const scene::SceneSnapshot &snapshot,
     const compiler::cycles_svm::CompiledShaderTable &compilation,
-    const std::map<contract::MaterialId, std::uint32_t> &material_shader_indices) {
+    const std::map<scene::MaterialId, std::uint32_t> &material_shader_indices) {
     namespace abi = compiler::cycles_svm;
-    std::unordered_map<std::uint64_t, std::vector<contract::MaterialId>>
+    std::unordered_map<std::uint64_t, std::vector<scene::MaterialId>>
         override_materials_by_geometry;
     for (const auto &[instance_id, instance] : snapshot.instances) {
         static_cast<void>(instance_id);
@@ -229,13 +229,13 @@ SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
         return ids.empty() || !ordered.empty();
     };
     const auto geometry_requests =
-        [&](contract::GeometryId id, const auto &geometry, bool *out_reads_generated,
+        [&](scene::GeometryId id, const auto &geometry, bool *out_reads_generated,
             bool *out_known = nullptr) {
             std::set<std::uint64_t> requests;
             bool reads_generated = false;
             bool known = true;
             bool any_material = false;
-            const auto append = [&](contract::MaterialId material) {
+            const auto append = [&](scene::MaterialId material) {
                 const auto index = material_shader_indices.at(material);
                 const auto &ids = compilation.shader_attribute_ids_used.at(index);
                 requests.insert(ids.begin(), ids.end());
@@ -263,26 +263,26 @@ SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
         for (const auto &[name, id] : compilation.named_attributes) {
             if (!requests.contains(id)) { continue; }
             if (geometry.uv_layers.contains(name)) {
-                demand.ids.emplace(contract::uv_attribute_id(name));
+                demand.ids.emplace(scene::uv_attribute_id(name));
                 continue;
             }
             if constexpr (requires {
-                              contract::cycles_byte_color_attributes_of(
+                              scene::cycles_byte_color_attributes_of(
                                   geometry);
                           }) {
                 if (const auto *bytes =
-                        contract::cycles_byte_color_attributes_of(geometry);
+                        scene::cycles_byte_color_attributes_of(geometry);
                     bytes != nullptr && bytes->contains(name)) {
                     continue;
                 }
             }
             if (geometry.color_attributes.contains(name)) {
-                demand.ids.emplace(contract::attribute_id(name));
+                demand.ids.emplace(scene::attribute_id(name));
             } else if constexpr (requires { geometry.float_attributes; }) {
                 if (geometry.float_attributes.contains(name) ||
                     geometry.float2_attributes.contains(name) ||
                     geometry.float3_attributes.contains(name)) {
-                    demand.ids.emplace(contract::attribute_id(name));
+                    demand.ids.emplace(scene::attribute_id(name));
                 } else {
                     constexpr std::array<std::pair<std::string_view, bool>, 4u> suffixes{{
                         {".undisplaced_tangent_sign", true}, {".undisplaced_tangent", true},
@@ -292,8 +292,8 @@ SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
                         const auto base = name.substr(0u, name.size() - suffix.size());
                         if (geometry.uv_layers.contains(base)) {
                             demand.ids.emplace(undisplaced
-                                ? contract::uv_undisplaced_tangent_attribute_id(base)
-                                : contract::uv_tangent_attribute_id(base));
+                                ? scene::uv_undisplaced_tangent_attribute_id(base)
+                                : scene::uv_tangent_attribute_id(base));
                         } else if (base == "st" || base == "st0") {
                             // append_mesh_named_sources resolves an absent
                             // st or st0 layer to the primary Mikk frame.
@@ -322,7 +322,7 @@ SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
         residency.generated_needed =
             reads_generated && requests.contains(abi::ATTR_STD_GENERATED);
         if (requests.contains(abi::ATTR_STD_POINTINESS)) {
-            residency.demand.ids.emplace(contract::cycles_pointiness_attribute_id);
+            residency.demand.ids.emplace(scene::cycles_pointiness_attribute_id);
         }
         residency.default_tangents_needed |=
             project_named(residency.demand, geometry, requests);

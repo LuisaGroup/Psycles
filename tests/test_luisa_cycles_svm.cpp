@@ -23,7 +23,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles;
-using namespace psycles::contract;
+using namespace psycles::scene;
 using namespace psycles::compiler;
 using namespace psycles::compiler::cycles_svm;
 namespace device_svm = psycles::render::cycles_svm;
@@ -320,11 +320,11 @@ static constexpr auto vector_transform_cases = make_vector_transform_cases();
   const auto emission = graph.add_node(node_type::emission, "Emission");
   const auto configured =
       graph.set_property(math, "Operation",
-                         contract::SocketValue::string("ADD")) &&
+                         scene::SocketValue::string("ADD")) &&
       graph.connect({geometry_a, "Backfacing"}, math, "A") &&
       graph.connect({geometry_b, "Backfacing"}, math, "B") &&
       graph.set_input(emission, "Color",
-                      contract::SocketValue::color(
+                      scene::SocketValue::color(
                           {0.21f, 0.47f, 0.83f})) &&
       graph.connect({math, "Value"}, emission, "Strength");
   if (!configured) {
@@ -354,13 +354,13 @@ static constexpr auto vector_transform_cases = make_vector_transform_cases();
   const auto mix = graph.add_node(node_type::mix_closure, "Dynamic Mix");
   const auto configured =
       graph.set_input(transparent, "Color",
-                      contract::SocketValue::color(
+                      scene::SocketValue::color(
                           {0.75f, 0.9f, 0.6f})) &&
       graph.set_input(emission, "Color",
-                      contract::SocketValue::color(
+                      scene::SocketValue::color(
                           {0.85f, 0.08f, 0.03f})) &&
       graph.set_input(emission, "Strength",
-                      contract::SocketValue::floating(1.2f)) &&
+                      scene::SocketValue::floating(1.2f)) &&
       graph.connect({geometry, "Backfacing"}, mix, "Factor") &&
       graph.connect({transparent, "Closure"}, mix, "A") &&
       graph.connect({emission, "Closure"}, mix, "B");
@@ -395,29 +395,29 @@ static constexpr auto vector_transform_cases = make_vector_transform_cases();
   const auto emission = graph.add_node(node_type::emission, "Emission");
   const auto configured =
       graph.set_input(invert, "Color",
-                      contract::SocketValue::color({0.12f, 0.47f, 0.81f})) &&
+                      scene::SocketValue::color({0.12f, 0.47f, 0.81f})) &&
       graph.connect({geometry, "Backfacing"}, invert, "Factor") &&
       graph.set_input(gamma, "Gamma",
-                      contract::SocketValue::floating(2.2f)) &&
+                      scene::SocketValue::floating(2.2f)) &&
       graph.connect({invert, "Color"}, gamma, "Color") &&
       graph.set_input(brightness, "Bright",
-                      contract::SocketValue::floating(0.17f)) &&
+                      scene::SocketValue::floating(0.17f)) &&
       graph.connect({gamma, "Color"}, brightness, "Color") &&
       graph.connect({geometry, "Backfacing"}, brightness, "Contrast") &&
       graph.set_input(hsv, "Hue",
-                      contract::SocketValue::floating(0.3f)) &&
+                      scene::SocketValue::floating(0.3f)) &&
       graph.set_input(hsv, "Saturation",
-                      contract::SocketValue::floating(1.4f)) &&
+                      scene::SocketValue::floating(1.4f)) &&
       graph.set_input(hsv, "Value",
-                      contract::SocketValue::floating(0.75f)) &&
+                      scene::SocketValue::floating(0.75f)) &&
       graph.connect({brightness, "Color"}, hsv, "Color") &&
       graph.connect({geometry, "Backfacing"}, hsv, "Factor") &&
       graph.set_property(clamp, "Mode",
-                         contract::SocketValue::string("RANGE")) &&
+                         scene::SocketValue::string("RANGE")) &&
       graph.set_input(clamp, "Min",
-                      contract::SocketValue::floating(0.8f)) &&
+                      scene::SocketValue::floating(0.8f)) &&
       graph.set_input(clamp, "Max",
-                      contract::SocketValue::floating(0.2f)) &&
+                      scene::SocketValue::floating(0.2f)) &&
       graph.connect({geometry, "Backfacing"}, clamp, "Value") &&
       graph.connect({hsv, "Color"}, emission, "Color") &&
       graph.connect({clamp, "Result"}, emission, "Strength");
@@ -460,33 +460,33 @@ static constexpr auto vector_transform_cases = make_vector_transform_cases();
   const auto emission = graph.add_node(node_type::emission, "Emission");
   const auto configured =
       graph.set_property(combine_hsl, "Mode",
-                         contract::SocketValue::string("HSL")) &&
+                         scene::SocketValue::string("HSL")) &&
       graph.set_input(combine_hsl, "R",
-                      contract::SocketValue::floating(0.13f)) &&
+                      scene::SocketValue::floating(0.13f)) &&
       graph.set_input(combine_hsl, "B",
-                      contract::SocketValue::floating(0.36f)) &&
+                      scene::SocketValue::floating(0.36f)) &&
       graph.connect({geometry, "Backfacing"}, combine_hsl, "G") &&
       graph.set_property(separate_hsv, "Mode",
-                         contract::SocketValue::string("HSV")) &&
+                         scene::SocketValue::string("HSV")) &&
       graph.connect({combine_hsl, "Color"}, separate_hsv, "Color") &&
       graph.set_property(combine_rgb, "Mode",
-                         contract::SocketValue::string("RGB")) &&
+                         scene::SocketValue::string("RGB")) &&
       graph.connect({separate_hsv, "B"}, combine_rgb, "R") &&
       graph.connect({separate_hsv, "R"}, combine_rgb, "G") &&
       graph.connect({separate_hsv, "G"}, combine_rgb, "B") &&
       graph.set_property(separate_hsl, "Mode",
-                         contract::SocketValue::string("HSL")) &&
+                         scene::SocketValue::string("HSL")) &&
       graph.connect({combine_rgb, "Color"}, separate_hsl, "Color") &&
       graph.set_property(combine_hsv, "Mode",
-                         contract::SocketValue::string("HSV")) &&
+                         scene::SocketValue::string("HSV")) &&
       graph.connect({separate_hsl, "R"}, combine_hsv, "R") &&
       graph.connect({separate_hsl, "G"}, combine_hsv, "G") &&
       graph.connect({separate_hsl, "B"}, combine_hsv, "B") &&
       graph.set_property(separate_rgb, "Mode",
-                         contract::SocketValue::string("RGB")) &&
+                         scene::SocketValue::string("RGB")) &&
       graph.connect({combine_hsv, "Color"}, separate_rgb, "Color") &&
       graph.set_property(combine_rgb_final, "Mode",
-                         contract::SocketValue::string("RGB")) &&
+                         scene::SocketValue::string("RGB")) &&
       graph.connect({separate_rgb, "B"}, combine_rgb_final, "R") &&
       graph.connect({separate_rgb, "R"}, combine_rgb_final, "G") &&
       graph.connect({separate_rgb, "G"}, combine_rgb_final, "B") &&
@@ -568,18 +568,18 @@ compile_dynamic_vector_rotate(const VectorRotateCase &item) {
       graph.connect({geometry, "Normal"}, normal_to_vector, "Normal") &&
       graph.connect({normal_to_vector, "Vector"}, rotate, "Vector") &&
       graph.set_input(rotate, "Center",
-                      contract::SocketValue::point({0.17f, -0.23f, 0.31f})) &&
+                      scene::SocketValue::point({0.17f, -0.23f, 0.31f})) &&
       graph.set_input(rotate, "Axis",
-                      contract::SocketValue::vector(item.axis)) &&
+                      scene::SocketValue::vector(item.axis)) &&
       graph.set_input(rotate, "Rotation",
-                      contract::SocketValue::point(item.rotation)) &&
+                      scene::SocketValue::point(item.rotation)) &&
       graph.set_input(rotate, "Angle",
-                      contract::SocketValue::floating(item.angle)) &&
+                      scene::SocketValue::floating(item.angle)) &&
       graph.set_property(
           rotate, "Type",
-          contract::SocketValue::string(std::string{item.type})) &&
+          scene::SocketValue::string(std::string{item.type})) &&
       graph.set_property(rotate, "Invert",
-                         contract::SocketValue::boolean(item.invert)) &&
+                         scene::SocketValue::boolean(item.invert)) &&
       graph.connect({rotate, "Vector"}, vector_to_color, "Vector") &&
       graph.connect({vector_to_color, "Color"}, emission, "Color");
   if (!configured) {
@@ -611,16 +611,16 @@ compile_dynamic_vector_transform(const VectorTransformCase &item,
   const auto emission = graph.add_node(node_type::emission, "Emission");
   const auto configured =
       graph.set_input(transform, "Vector",
-                      contract::SocketValue::vector(vector)) &&
+                      scene::SocketValue::vector(vector)) &&
       graph.set_property(
           transform, "Type",
-          contract::SocketValue::string(std::string{item.type})) &&
+          scene::SocketValue::string(std::string{item.type})) &&
       graph.set_property(
           transform, "Convert From",
-          contract::SocketValue::string(std::string{item.convert_from})) &&
+          scene::SocketValue::string(std::string{item.convert_from})) &&
       graph.set_property(
           transform, "Convert To",
-          contract::SocketValue::string(std::string{item.convert_to})) &&
+          scene::SocketValue::string(std::string{item.convert_to})) &&
       graph.connect({transform, "Vector"}, vector_to_color, "Vector") &&
       graph.connect({vector_to_color, "Color"}, emission, "Color");
   if (!configured) {
@@ -651,19 +651,19 @@ compile_dynamic_vector_transform(const VectorTransformCase &item,
   const auto emission = graph.add_node(node_type::emission, "Emission");
   const auto configured =
       graph.set_property(factor, "Operation",
-                         contract::SocketValue::string("MULTIPLY_ADD")) &&
+                         scene::SocketValue::string("MULTIPLY_ADD")) &&
       graph.connect({geometry, "Backfacing"}, factor, "A") &&
-      graph.set_input(factor, "B", contract::SocketValue::floating(0.41f)) &&
-      graph.set_input(factor, "C", contract::SocketValue::floating(0.23f)) &&
+      graph.set_input(factor, "B", scene::SocketValue::floating(0.41f)) &&
+      graph.set_input(factor, "C", scene::SocketValue::floating(0.23f)) &&
       graph.set_property(mix, "BlendMode",
-                         contract::SocketValue::string(std::string{mode})) &&
+                         scene::SocketValue::string(std::string{mode})) &&
       graph.set_property(mix, "ClampResult",
-                         contract::SocketValue::boolean(type == NODE_MIX_ADD)) &&
+                         scene::SocketValue::boolean(type == NODE_MIX_ADD)) &&
       graph.connect({factor, "Value"}, mix, "Factor") &&
       graph.set_input(
-          mix, "A", contract::SocketValue::color({0.17f, 0.63f, 0.89f})) &&
+          mix, "A", scene::SocketValue::color({0.17f, 0.63f, 0.89f})) &&
       graph.set_input(
-          mix, "B", contract::SocketValue::color({0.82f, 0.24f, 0.51f})) &&
+          mix, "B", scene::SocketValue::color({0.82f, 0.24f, 0.51f})) &&
       graph.connect({mix, "Color"}, emission, "Color");
   if (!configured) {
     throw std::runtime_error{"failed to create dynamic legacy Mix graph"};
@@ -693,24 +693,24 @@ compile_dynamic_vector_transform(const VectorTransformCase &item,
   const auto emission = graph.add_node(node_type::emission, "Emission");
   const auto configured =
       graph.set_property(factor, "Operation",
-                         contract::SocketValue::string("MULTIPLY_ADD")) &&
+                         scene::SocketValue::string("MULTIPLY_ADD")) &&
       graph.connect({geometry, "Backfacing"}, factor, "A") &&
-      graph.set_input(factor, "B", contract::SocketValue::floating(1.5f)) &&
-      graph.set_input(factor, "C", contract::SocketValue::floating(-0.25f)) &&
+      graph.set_input(factor, "B", scene::SocketValue::floating(1.5f)) &&
+      graph.set_input(factor, "C", scene::SocketValue::floating(-0.25f)) &&
       graph.set_property(
           mix, "BlendMode",
-          contract::SocketValue::string(std::string{mode})) &&
+          scene::SocketValue::string(std::string{mode})) &&
       graph.set_property(
           mix, "ClampFactor",
-          contract::SocketValue::boolean(index % 2u == 0u)) &&
+          scene::SocketValue::boolean(index % 2u == 0u)) &&
       graph.set_property(
           mix, "ClampResult",
-          contract::SocketValue::boolean(index % 3u == 0u)) &&
+          scene::SocketValue::boolean(index % 3u == 0u)) &&
       graph.connect({factor, "Value"}, mix, "Factor") &&
       graph.set_input(
-          mix, "A", contract::SocketValue::color({0.17f, 0.63f, 0.89f})) &&
+          mix, "A", scene::SocketValue::color({0.17f, 0.63f, 0.89f})) &&
       graph.set_input(
-          mix, "B", contract::SocketValue::color({0.82f, 0.24f, 0.51f})) &&
+          mix, "B", scene::SocketValue::color({0.82f, 0.24f, 0.51f})) &&
       graph.connect({mix, "Color"}, emission, "Color");
   if (!configured) {
     throw std::runtime_error{"failed to create dynamic modern MixColor graph"};
@@ -740,19 +740,19 @@ compile_dynamic_vector_transform(const VectorTransformCase &item,
   const auto mix = graph.add_node(type, "Dynamic Modern Typed Mix");
   const auto emission = graph.add_node(node_type::emission, "Emission");
   auto configured = graph.set_property(
-      mix, "ClampFactor", contract::SocketValue::boolean(clamp));
+      mix, "ClampFactor", scene::SocketValue::boolean(clamp));
   if (kind != 2u) {
     const auto geometry = graph.add_node(node_type::geometry, "Backfacing");
     const auto factor = graph.add_node(node_type::math, "Dynamic Factor");
     configured =
         configured &&
         graph.set_property(factor, "Operation",
-                           contract::SocketValue::string("MULTIPLY_ADD")) &&
+                           scene::SocketValue::string("MULTIPLY_ADD")) &&
         graph.connect({geometry, "Backfacing"}, factor, "A") &&
         graph.set_input(factor, "B",
-                        contract::SocketValue::floating(1.5f)) &&
+                        scene::SocketValue::floating(1.5f)) &&
         graph.set_input(factor, "C",
-                        contract::SocketValue::floating(-0.25f)) &&
+                        scene::SocketValue::floating(-0.25f)) &&
         graph.connect({factor, "Value"}, mix, "Factor");
   } else {
     const auto geometry = graph.add_node(node_type::geometry, "Normal");
@@ -765,11 +765,11 @@ compile_dynamic_vector_transform(const VectorTransformCase &item,
   if (kind == 0u) {
     configured =
         configured &&
-        graph.set_input(mix, "A", contract::SocketValue::floating(0.2f)) &&
-        graph.set_input(mix, "B", contract::SocketValue::floating(0.8f)) &&
+        graph.set_input(mix, "A", scene::SocketValue::floating(0.2f)) &&
+        graph.set_input(mix, "B", scene::SocketValue::floating(0.8f)) &&
         graph.set_input(
             emission, "Color",
-            contract::SocketValue::color({0.31f, 0.57f, 0.83f})) &&
+            scene::SocketValue::color({0.31f, 0.57f, 0.83f})) &&
         graph.connect({mix, "Value"}, emission, "Strength");
   } else {
     const auto convert =
@@ -777,9 +777,9 @@ compile_dynamic_vector_transform(const VectorTransformCase &item,
     configured =
         configured &&
         graph.set_input(
-            mix, "A", contract::SocketValue::vector({0.1f, 0.7f, -0.2f})) &&
+            mix, "A", scene::SocketValue::vector({0.1f, 0.7f, -0.2f})) &&
         graph.set_input(
-            mix, "B", contract::SocketValue::vector({0.9f, -0.1f, 0.6f})) &&
+            mix, "B", scene::SocketValue::vector({0.9f, -0.1f, 0.6f})) &&
         graph.connect({mix, "Vector"}, convert, "Vector") &&
         graph.connect({convert, "Color"}, emission, "Color");
   }
@@ -818,41 +818,41 @@ compile_dynamic_vector_transform(const VectorTransformCase &item,
   const auto emission = graph.add_node(node_type::emission, "Emission");
   const auto configured =
       graph.set_property(mix_float, "ClampFactor",
-                         contract::SocketValue::boolean(false)) &&
+                         scene::SocketValue::boolean(false)) &&
       graph.connect({geometry, "Backfacing"}, mix_float, "Factor") &&
       graph.set_input(mix_float, "A",
-                      contract::SocketValue::floating(0.2f)) &&
+                      scene::SocketValue::floating(0.2f)) &&
       graph.set_input(mix_float, "B",
-                      contract::SocketValue::floating(0.8f)) &&
+                      scene::SocketValue::floating(0.8f)) &&
       graph.set_property(mix_uniform, "ClampFactor",
-                         contract::SocketValue::boolean(true)) &&
+                         scene::SocketValue::boolean(true)) &&
       graph.connect({mix_float, "Value"}, mix_uniform, "Factor") &&
       graph.set_input(
           mix_uniform, "A",
-          contract::SocketValue::vector({0.1f, 0.7f, -0.2f})) &&
+          scene::SocketValue::vector({0.1f, 0.7f, -0.2f})) &&
       graph.set_input(
           mix_uniform, "B",
-          contract::SocketValue::vector({0.9f, -0.1f, 0.6f})) &&
+          scene::SocketValue::vector({0.9f, -0.1f, 0.6f})) &&
       graph.set_property(mix_nonuniform, "ClampFactor",
-                         contract::SocketValue::boolean(false)) &&
+                         scene::SocketValue::boolean(false)) &&
       graph.connect({geometry, "Normal"}, normal_to_vector, "Normal") &&
       graph.connect({normal_to_vector, "Vector"}, mix_nonuniform,
                     "Factor") &&
       graph.set_input(
           mix_nonuniform, "A",
-          contract::SocketValue::vector({0.3f, -0.4f, 0.8f})) &&
+          scene::SocketValue::vector({0.3f, -0.4f, 0.8f})) &&
       graph.set_input(
           mix_nonuniform, "B",
-          contract::SocketValue::vector({-0.2f, 0.6f, 0.1f})) &&
+          scene::SocketValue::vector({-0.2f, 0.6f, 0.1f})) &&
       graph.connect({mix_uniform, "Vector"}, uniform_to_color, "Vector") &&
       graph.connect({mix_nonuniform, "Vector"}, nonuniform_to_color,
                     "Vector") &&
       graph.set_property(mix_color, "BlendMode",
-                         contract::SocketValue::string("OVERLAY")) &&
+                         scene::SocketValue::string("OVERLAY")) &&
       graph.set_property(mix_color, "ClampFactor",
-                         contract::SocketValue::boolean(false)) &&
+                         scene::SocketValue::boolean(false)) &&
       graph.set_property(mix_color, "ClampResult",
-                         contract::SocketValue::boolean(true)) &&
+                         scene::SocketValue::boolean(true)) &&
       graph.connect({geometry, "Backfacing"}, mix_color, "Factor") &&
       graph.connect({uniform_to_color, "Color"}, mix_color, "A") &&
       graph.connect({nonuniform_to_color, "Color"}, mix_color, "B") &&

@@ -16,7 +16,7 @@ namespace {
 
 void connect_source(
     BlenderNodeLoweringContext &context,
-    contract::NodeId destination,
+    scene::NodeId destination,
     yyjson_val *raw_node,
     std::optional<TypedOutput> implicit_coordinates) {
     if (context.input_source(raw_node, "Vector")) {
@@ -25,7 +25,7 @@ void connect_source(
             "Vector",
             raw_node,
             "Vector",
-            contract::SocketType::vector));
+            scene::SocketType::vector));
     } else if (implicit_coordinates) {
         static_cast<void>(context.graph().connect(
             implicit_coordinates->ref,
@@ -38,7 +38,7 @@ void connect_source(
 
 void bind_blender_texture_vector(
     BlenderNodeLoweringContext &context,
-    contract::NodeId destination,
+    scene::NodeId destination,
     yyjson_val *raw_node,
     std::optional<TypedOutput> implicit_coordinates) {
     auto *mapping = member(
@@ -55,7 +55,7 @@ void bind_blender_texture_vector(
     static_cast<void>(context.graph().set_property(
         mapping_node,
         "LegacyTextureMapping",
-        contract::SocketValue::boolean(true)));
+        scene::SocketValue::boolean(true)));
     connect_source(
         context, mapping_node, raw_node, implicit_coordinates);
 
@@ -74,17 +74,17 @@ void bind_blender_texture_vector(
     static_cast<void>(context.graph().set_input(
         mapping_node,
         "Location",
-        contract::SocketValue::vector(float3(
+        scene::SocketValue::vector(float3(
             member(mapping, "translation")))));
     static_cast<void>(context.graph().set_input(
         mapping_node,
         "Rotation",
-        contract::SocketValue::vector(float3(
+        scene::SocketValue::vector(float3(
             member(mapping, "rotation")))));
     static_cast<void>(context.graph().set_input(
         mapping_node,
         "Scale",
-        contract::SocketValue::vector(scale)));
+        scene::SocketValue::vector(scale)));
     for (const auto &[property, source, fallback] : {
              std::tuple{"VectorType", "vector_type", "POINT"},
              std::tuple{"XMapping", "mapping_x", "X"},
@@ -93,7 +93,7 @@ void bind_blender_texture_vector(
         static_cast<void>(context.graph().set_property(
             mapping_node,
             property,
-            contract::SocketValue::string(
+            scene::SocketValue::string(
                 property == std::string_view{"VectorType"}
                     ? vector_type
                     : text(member(mapping, source), fallback))));

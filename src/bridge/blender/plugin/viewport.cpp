@@ -163,9 +163,9 @@ void run_session_render_loop(
             }
 
             session->cancelled.store(false, std::memory_order_release);
-            const auto passes = std::vector<psycles::contract::PassRequest>{
-                psycles::contract::PassRequest{
-                    .kind = psycles::contract::PassKind::combined,
+            const auto passes = std::vector<psycles::scene::PassRequest>{
+                psycles::scene::PassRequest{
+                    .kind = psycles::scene::PassKind::combined,
                     .name = "Combined",
                     .light_group = {},
                     .channels = 4u}};
@@ -230,7 +230,7 @@ void run_session_render_loop(
         session->cancelled.store(false, std::memory_order_release);
         session->sink.set_flip_y(flip_y);
         const bool ok = session->session->render_samples(
-            psycles::contract::SampleRange{.first = rendered,
+            psycles::scene::SampleRange{.first = rendered,
                                            .count = count,
                                            .offset = 0u,
                                            .total = target},
@@ -331,9 +331,9 @@ void viewport_worker_entry(std::shared_ptr<ViewportTaskImpl> task) noexcept {
                 params_desc = task->pending_params;
                 has_params = task->has_pending_params;
             }
-            const std::vector<psycles::contract::PassRequest> passes{
-                psycles::contract::PassRequest{
-                    .kind = psycles::contract::PassKind::combined,
+            const std::vector<psycles::scene::PassRequest> passes{
+                psycles::scene::PassRequest{
+                    .kind = psycles::scene::PassKind::combined,
                     .name = "Combined",
                     .light_group = {},
                     .channels = 4u}};

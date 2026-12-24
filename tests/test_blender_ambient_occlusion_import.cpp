@@ -16,8 +16,8 @@
 namespace {
 
 using psycles::adapter::blender::load_blender_scene_bundle;
-using psycles::contract::feature_bit;
-using psycles::contract::ShaderFeature;
+using psycles::scene::feature_bit;
+using psycles::scene::ShaderFeature;
 
 void require(bool condition, const char *message) {
   if (!condition) {
@@ -141,7 +141,7 @@ void test_ambient_occlusion_import() {
   require(imported.ok(), "Ambient Occlusion scene did not import");
   require(imported.scene->ambient_occlusion_distance == 10.0f,
           "old scene bundles did not retain Cycles' AO-distance default");
-  const psycles::contract::MaterialDesc *material = nullptr;
+  const psycles::scene::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
     static_cast<void>(id);
     if (candidate.name == "AO Material") {
@@ -151,7 +151,7 @@ void test_ambient_occlusion_import() {
   }
   require(material != nullptr, "Ambient Occlusion material is missing");
 
-  const psycles::contract::ShaderNode *ao_node = nullptr;
+  const psycles::scene::ShaderNode *ao_node = nullptr;
   auto ao_node_count = 0u;
   auto multiply_node_count = 0u;
   for (const auto &node : material->shader.nodes()) {
@@ -353,7 +353,7 @@ void test_closure_zone_import() {
   require(imported.ok(), "Closure Zone scene did not import");
   require(imported.diagnostics.empty(),
           "Closure Zone import emitted unexpected diagnostics");
-  const psycles::contract::MaterialDesc *material = nullptr;
+  const psycles::scene::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
     static_cast<void>(id);
     if (candidate.name == "Closure Zone Material") {
@@ -490,8 +490,8 @@ void test_bevel_import() {
   require(imported.diagnostics.empty(),
           "Bevel import emitted unexpected diagnostics");
 
-  const psycles::contract::MaterialDesc *unlinked = nullptr;
-  const psycles::contract::MaterialDesc *linked = nullptr;
+  const psycles::scene::MaterialDesc *unlinked = nullptr;
+  const psycles::scene::MaterialDesc *linked = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
     static_cast<void>(id);
     if (candidate.name == "Bevel Unlinked") {

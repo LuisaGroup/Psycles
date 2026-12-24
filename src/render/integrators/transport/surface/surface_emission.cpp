@@ -66,25 +66,25 @@ void emit_surface_emission(
       // legacy light distribution.
       $if((!surface.is_curve) &
           (surface.emission_sampling !=
-           static_cast<std::uint32_t>(contract::EmissionSampling::none))) {
+           static_cast<std::uint32_t>(scene::EmissionSampling::none))) {
         // Cycles' light_sample_mis_weight_forward_surface initializes both
         // PDFs and returns unit weight before touching triangle geometry when
         // MIS is skipped or the hit side is not sampled. Keep that exact
         // predicate around all expensive forward-hit work.
         const auto samples_front =
             (surface.emission_sampling ==
-             static_cast<std::uint32_t>(contract::EmissionSampling::automatic)) |
+             static_cast<std::uint32_t>(scene::EmissionSampling::automatic)) |
             (surface.emission_sampling ==
-             static_cast<std::uint32_t>(contract::EmissionSampling::front)) |
+             static_cast<std::uint32_t>(scene::EmissionSampling::front)) |
             (surface.emission_sampling ==
-             static_cast<std::uint32_t>(contract::EmissionSampling::front_back));
+             static_cast<std::uint32_t>(scene::EmissionSampling::front_back));
         const auto samples_back =
             (surface.emission_sampling ==
-             static_cast<std::uint32_t>(contract::EmissionSampling::automatic)) |
+             static_cast<std::uint32_t>(scene::EmissionSampling::automatic)) |
             (surface.emission_sampling ==
-             static_cast<std::uint32_t>(contract::EmissionSampling::back)) |
+             static_cast<std::uint32_t>(scene::EmissionSampling::back)) |
             (surface.emission_sampling ==
-             static_cast<std::uint32_t>(contract::EmissionSampling::front_back));
+             static_cast<std::uint32_t>(scene::EmissionSampling::front_back));
         Bool has_mis =
             (!mis_competition_skipped) &
             select(samples_front, samples_back, point.back_facing);

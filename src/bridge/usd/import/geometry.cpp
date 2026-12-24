@@ -10,9 +10,9 @@ auto UsdSceneSession::StageImport::build_curve_chunks(const pxr::UsdGeomCurves &
         pxr::VtArray<int> vcounts,
         const std::string &geom_name,
         const std::string &reg_key_prefix,
-        contract::MaterialId mat_id,
+        scene::MaterialId mat_id,
         bool is_ri_surface,
-        std::vector<contract::GeometryId> &out_gids) -> bool {
+        std::vector<scene::GeometryId> &out_gids) -> bool {
     const auto curve_timer = profile.measure(profile.curve);
     pxr::VtArray<pxr::GfVec3f> points;
     sample.attribute(curves.GetPointsAttr(), &points);
@@ -69,22 +69,22 @@ auto UsdSceneSession::StageImport::build_curve_chunks(const pxr::UsdGeomCurves &
         }
     }
     const bool ri_ribbon_fallback =
-        normals.empty() && contract::curve_uses_four_controls(c_basis) &&
+        normals.empty() && scene::curve_uses_four_controls(c_basis) &&
         (explicit_roundcurve.has_value() ? !*explicit_roundcurve : is_ri_surface);
     for (std::size_t c_start = 0u, chunk_idx = 0u; c_start < total_c;
          c_start += kMaxCurvesPerChunk, ++chunk_idx) {
         const std::size_t c_end =
             std::min(total_c, c_start + kMaxCurvesPerChunk);
-        contract::CurveGeometryDesc geom;
+        scene::CurveGeometryDesc geom;
         geom.name = (total_c > kMaxCurvesPerChunk)
                         ? (geom_name + "#chunk" + std::to_string(chunk_idx))
                         : geom_name;
         geom.shape = ri_ribbon_fallback
-                         ? contract::CurveShape::ribbon
+                         ? scene::CurveShape::ribbon
                          : basis_curves::shape(c_basis, !normals.empty());
         geom.ray_facing_normals = ri_ribbon_fallback;
-        geom.linear_radii = varying_widths && c_basis != contract::CurveBasis::linear;
-        geom.linear_normals = varying_normals && c_basis != contract::CurveBasis::linear;
+        geom.linear_radii = varying_widths && c_basis != scene::CurveBasis::linear;
+        geom.linear_normals = varying_normals && c_basis != scene::CurveBasis::linear;
         geom.basis = c_basis;
         geom.subdivisions = 2u;
         geom.material_slots.push_back(mat_id);
@@ -133,8 +133,8 @@ auto UsdSceneSession::StageImport::build_curve_chunks(const pxr::UsdGeomCurves &
         }
         if (!geom.curve_first_key.empty()) {
             const std::uint64_t emitted_in_chunk = geom.curve_first_key.size();
-            const contract::GeometryId gid{session._next_id++};
-            delta.emplace<contract::UpsertCurveGeometry>(gid, std::move(geom));
+            const scene::GeometryId gid{session._next_id++};
+            delta.emplace<scene::UpsertCurveGeometry>(gid, std::move(geom));
             if (!reg_key_prefix.empty()) {
                 session._geometry_ids.try_emplace(
                     reg_key_prefix + "#c" + std::to_string(chunk_idx), gid);
@@ -240,7 +240,7 @@ auto UsdSceneSession::StageImport::hash_raw_cage(const RawCageKey &k) noexcept -
 }
 
 auto UsdSceneSession::StageImport::read_raw_cage(const pxr::UsdGeomMesh &mesh_schema,
-        contract::MaterialId mat_id,
+        scene::MaterialId mat_id,
         const std::vector<FaceBinding> &bindings,
         RawCageKey &key) -> bool {
     if (!sample.attribute(mesh_schema.GetPointsAttr(), &key.points) ||

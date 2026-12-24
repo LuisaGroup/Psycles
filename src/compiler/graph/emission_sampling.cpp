@@ -5,11 +5,11 @@
 
 namespace psycles::compiler {
 
-contract::EmissionSampling resolve_cycles_emission_sampling(
-    contract::EmissionSampling authored,
+scene::EmissionSampling resolve_cycles_emission_sampling(
+    scene::EmissionSampling authored,
     Vec3f emission_estimate,
     bool from_auto_conversion) noexcept {
-    using contract::EmissionSampling;
+    using scene::EmissionSampling;
     if (emission_estimate == Vec3f{}) {
         return EmissionSampling::none;
     }

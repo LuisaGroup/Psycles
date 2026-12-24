@@ -95,7 +95,7 @@ class MaterialBuilder final : public Textures {
         input(id,base ? "BaseAlphaV":"AlphaV",v);
         return oriented;
     }
-    Signal interface_ior(const Params &p,const std::string &key,contract::optical_table::Curves &curves) {
+    Signal interface_ior(const Params &p,const std::string &key,scene::optical_table::Curves &curves) {
         const auto *value=p.get(key);
         if (!value || value->type!="spectrum") { return scalar(p,key,1.5f); }
         auto &eta=curves.interface_eta;
@@ -116,7 +116,7 @@ class MaterialBuilder final : public Textures {
         job.approximate("RGB conductors sample complex index at 610/550/460 nm; spectral modes preserve wavelength knots");
         return Vec3f{optics::at(knots,610.f),optics::at(knots,550.f),optics::at(knots,460.f)};
     }
-    void optical_table(NodeId id,const contract::optical_table::Curves &curves) {
+    void optical_table(NodeId id,const scene::optical_table::Curves &curves) {
         if (!curves.empty()) { property(id,"OpticalTable",Literal::unsigned_integer(tables.store(job,curves))); }
     }
     OutputRef measured(const Params &p) {
@@ -136,7 +136,7 @@ class MaterialBuilder final : public Textures {
         }
         const auto id=g.add_node(nt::measured_bsdf);
         property(id,"TableOffset",Literal::unsigned_integer(it->second));
-        namespace layout=contract::measured_brdf;
+        namespace layout=scene::measured_brdf;
         const auto record=std::span<const float>(*job.measured_tables).subspan(it->second);
         if (layout::requires_frame(record)) {
             input(id,"Tangent",parameter_tangent());
@@ -144,7 +144,7 @@ class MaterialBuilder final : public Textures {
         job.approximate("RGB measured BRDF uses 610/550/460 nm; spectral modes retain measured samples");
         return {id,"Closure"};
     }
-    void metal_params(NodeId id,const Params &p,contract::optical_table::Curves &curves,
+    void metal_params(NodeId id,const Params &p,scene::optical_table::Curves &curves,
                       const std::string &prefix={}) {
         if (p.get("reflectance")) {
             if (p.get(prefix+"eta") || p.get(prefix+"k")) {
@@ -161,7 +161,7 @@ class MaterialBuilder final : public Textures {
     }
     OutputRef conductor(const Params &p) {
         const auto id=physical("CONDUCTOR");
-        contract::optical_table::Curves curves;
+        scene::optical_table::Curves curves;
         metal_params(id,p,curves);
         optical_table(id,curves);
         if (axes(id,p)) { input(id,"Tangent",parameter_tangent()); }
@@ -169,7 +169,7 @@ class MaterialBuilder final : public Textures {
     }
     OutputRef coated(const Params &p,bool metal) {
         const auto id=physical(metal ? "COATED_CONDUCTOR":"COATED_DIFFUSE",&p);
-        contract::optical_table::Curves curves;
+        scene::optical_table::Curves curves;
         input(id,"IOR",interface_ior(p,metal ? "interface.eta":"eta",curves));
         bool directional=axes(id,p,metal ? "interface.":"");
         if (metal) {
@@ -406,7 +406,7 @@ class MaterialBuilder final : public Textures {
             }
             if (e.type=="dielectric") {
                 const auto id=physical("DIELECTRIC");
-                contract::optical_table::Curves curves;
+                scene::optical_table::Curves curves;
                 auto eta=interface_ior(p,"eta",curves);
                 curves.invert=exterior;
                 optical_table(id,curves);
@@ -416,7 +416,7 @@ class MaterialBuilder final : public Textures {
             }
             if (e.type=="thindielectric") {
                 const auto id=physical("THIN_DIELECTRIC");
-                contract::optical_table::Curves curves;
+                scene::optical_table::Curves curves;
                 input(id,"IOR",interface_ior(p,"eta",curves));
                 optical_table(id,curves);
                 return {id,"Closure"};

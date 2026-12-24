@@ -87,9 +87,9 @@ public:
     const Bool participates_in_triangle_sampling =
         may_emit & light_visible & is_triangle &
         (emission_sampling !=
-         static_cast<std::uint32_t>(contract::EmissionSampling::none));
+         static_cast<std::uint32_t>(scene::EmissionSampling::none));
     UInt triangle_emission_sampling =
-        select(static_cast<std::uint32_t>(contract::EmissionSampling::none),
+        select(static_cast<std::uint32_t>(scene::EmissionSampling::none),
                emission_sampling, participates_in_triangle_sampling);
     return {.binding = std::move(binding),
             .cycles_surface_shader = std::move(cycles_surface_shader),

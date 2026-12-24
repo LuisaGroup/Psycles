@@ -199,7 +199,7 @@ template<std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
   auto stream = device.create_stream();
   const auto table_values =
       psycles::render::detail::make_cycles_bsdf_table_values(
-          psycles::contract::ShaderColorSpace{});
+          psycles::scene::ShaderColorSpace{});
 
   auto low_microfiber = microfiber_words;
   low_microfiber[roughness_word] =

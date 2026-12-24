@@ -142,11 +142,11 @@ begin_path_kernel(const PathKernelConfig &config,
     }
     SurfaceQuery surface_query{
         .lobe_mask = static_cast<std::uint32_t>(
-            contract::event_diffuse | contract::event_glossy |
-            contract::event_singular | contract::event_reflection |
-            contract::event_transmission | contract::event_transparent),
+            scene::event_diffuse | scene::event_glossy |
+            scene::event_singular | scene::event_reflection |
+            scene::event_transmission | scene::event_transparent),
         .transport_mode =
-            static_cast<std::uint32_t>(contract::TransportMode::radiance),
+            static_cast<std::uint32_t>(scene::TransportMode::radiance),
         .glossy_filter_roughness = 0.0f,
         .reflective_caustics = true,
         .refractive_caustics = true};

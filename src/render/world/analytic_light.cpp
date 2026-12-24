@@ -23,15 +23,15 @@ namespace {
 }
 
 [[nodiscard]] Vec3f shader_emission_estimate(const LuisaSceneData &scene,
-                                             const contract::LightDesc &light) {
+                                             const scene::LightDesc &light) {
   if (!light.shader) {
     return {1.0f, 1.0f, 1.0f};
   }
   return cycles_svm_material_metadata(scene, *light.shader).emission_estimate;
 }
 
-[[nodiscard]] LightGpu make_device_light(contract::LightId light_id,
-                                         const contract::LightDesc &light,
+[[nodiscard]] LightGpu make_device_light(scene::LightId light_id,
+                                         const scene::LightDesc &light,
                                          const LuisaSceneData &scene) {
   const auto [axis_x, axis_x_length] =
       normalized_axis(matrix_axis(light.transform, 0u));
@@ -61,23 +61,23 @@ namespace {
 
   const auto effective_mis =
       light.use_mis &&
-      (light.type == contract::LightType::point ||
-               light.type == contract::LightType::spot
+      (light.type == scene::LightType::point ||
+               light.type == scene::LightType::spot
            ? light.size > 0.0f
-       : light.type == contract::LightType::area
+       : light.type == scene::LightType::area
            ? light.size * axis_x_length != 0.0f &&
                  (light.size_y > 0.0f ? light.size_y : light.size) *
                          axis_y_length !=
                      0.0f &&
                  light.spread > 0.0f
-       : light.type == contract::LightType::distant ? light.angle > 0.0f
+       : light.type == scene::LightType::distant ? light.angle > 0.0f
                                                     : true);
   // A graph-bearing lamp uses the compiled material's shader coordinate.
   // A non-node lamp has unit shader emission, but retains its exported
   // Cycles default-light shader identity for flags, MIS and tracing.
   const auto shader_index = light.shader
       ? binding.cycles_shader_index
-      : contract::cycles_shader_index_of(light).value_or(
+      : scene::cycles_shader_index_of(light).value_or(
             cycles_shader_identity::invalid_index);
   const auto cycles_shader_id =
       shader_index != cycles_shader_identity::invalid_index
@@ -89,10 +89,10 @@ namespace {
       light.cast_shadow, light.visibility_mask, light.is_shadow_catcher,
       effective_mis);
   flags |= effective_mis ? light_flag_use_mis : 0u;
-  flags |= effective_mis && (light.type == contract::LightType::area ||
-                             light.type == contract::LightType::cylinder ||
-                             light.type == contract::LightType::point ||
-                             light.type == contract::LightType::spot)
+  flags |= effective_mis && (light.type == scene::LightType::area ||
+                             light.type == scene::LightType::cylinder ||
+                             light.type == scene::LightType::point ||
+                             light.type == scene::LightType::spot)
                ? light_flag_forward_intersectable
                : 0u;
   flags |= (binding.surface_tag == ~std::uint32_t{0u} ||
@@ -118,12 +118,12 @@ namespace {
       .axis_scale_angle = luisa::make_float4(axis_x_length, axis_y_length,
                                             axis_z_length, light.angle),
       .color_pad = luisa::make_float4(color.x, color.y, color.z, 0.0f),
-      .area = light.type == contract::LightType::area && !light.is_portal
+      .area = light.type == scene::LightType::area && !light.is_portal
                   ? make_area_light_parameters(light.spread,
                         light.angular_cone ? 0.5f * light.spot_angle : -1.f,
                         light.spot_smooth)
                   : AreaLightParameters{},
-      .spot = light.type == contract::LightType::spot
+      .spot = light.type == scene::LightType::spot
                   ? make_spot_light_parameters(light.spot_angle,
                         light.spot_smooth, light.size,
                         matrix_axis(light.transform, 0u),
@@ -137,13 +137,13 @@ namespace {
       .parameter_block = binding.parameter_block,
       .cycles_object_index =
           scene.cycles_svm->object_identities.light_indices.at(light_id),
-      .cycles_light_group = contract::cycles_light_group_of(light),
+      .cycles_light_group = scene::cycles_light_group_of(light),
       .cycles_shader_id = cycles_shader_id,
       .cycles_shader_flags = cycles_shader_flags,
       .cycles_type = cycles_shader_identity::light_type(light.type),
       .visibility_mask = light.visibility_mask,
       .max_bounces = light.max_bounces};
-  if (light.type == contract::LightType::cylinder) {
+  if (light.type == scene::LightType::cylinder) {
     result.axis_y_size_v.w = light.size_y * axis_y_length;
     result.axis_z_radius.w = light.size_y * axis_z_length;
     const auto area = cylinder_light::side_area(result);
@@ -160,9 +160,9 @@ namespace {
 } // namespace
 
 AnalyticLightRole
-classify_analytic_light(const contract::LightDesc &light,
+classify_analytic_light(const scene::LightDesc &light,
                         Vec3f shader_emission_estimate) noexcept {
-  if (light.type == contract::LightType::background) {
+  if (light.type == scene::LightType::background) {
     return AnalyticLightRole::background;
   }
   // Portals are copied independently of Light::has_contribution(). Their
@@ -176,7 +176,7 @@ classify_analytic_light(const contract::LightDesc &light,
   if (strength == Vec3f{} || shader_emission_estimate == Vec3f{}) {
     return AnalyticLightRole::disabled;
   }
-  if (light.type == contract::LightType::area) {
+  if (light.type == scene::LightType::area) {
     const auto axis_x = matrix_axis(light.transform, 0u);
     const auto axis_y = matrix_axis(light.transform, 1u);
     const auto size_y = light.size_y > 0.0f ? light.size_y : light.size;
@@ -188,7 +188,7 @@ classify_analytic_light(const contract::LightDesc &light,
 }
 
 AnalyticLightSceneUpload
-AnalyticLightSceneComponent::build(const contract::SceneSnapshot &snapshot,
+AnalyticLightSceneComponent::build(const scene::SceneSnapshot &snapshot,
                                    const LuisaSceneData &scene) const noexcept {
   AnalyticLightSceneUpload result;
   try {
@@ -209,7 +209,7 @@ AnalyticLightSceneComponent::build(const contract::SceneSnapshot &snapshot,
       // Forward hits and NEE can therefore use the same one-sided PDF.
       const auto emit_faces = [&](auto &list) {
         auto face = make_device_light(light_id, light, scene);
-        const bool both = light.type == contract::LightType::area && light.two_sided;
+        const bool both = light.type == scene::LightType::area && light.two_sided;
         if (both) { face.flags |= light_flag_two_sided; }
         list.emplace_back(face);
       if (both) {
@@ -221,8 +221,8 @@ AnalyticLightSceneComponent::build(const contract::SceneSnapshot &snapshot,
       };
       if (light.photon_only && role != AnalyticLightRole::disabled) {
         if (role != AnalyticLightRole::regular ||
-            (light.type != contract::LightType::area &&
-             light.type != contract::LightType::distant)) {
+            (light.type != scene::LightType::area &&
+             light.type != scene::LightType::distant)) {
           result.diagnostic = "Photon-only emitters must be area or distant lights";
           return result;
         }
@@ -238,7 +238,7 @@ AnalyticLightSceneComponent::build(const contract::SceneSnapshot &snapshot,
         result.background.z += light.color.z * light.power;
         break;
       case AnalyticLightRole::portal:
-        if (light.type != contract::LightType::area) {
+        if (light.type != scene::LightType::area) {
           result.diagnostic = "Cycles portal light is not an area light";
           return result;
         }
@@ -283,8 +283,8 @@ void mark_caustics_shadow_lights(AnalyticLightSceneUpload &upload,
   const auto photon_begin = upload.regular_count + upload.portal_count;
   const auto photon_end = photon_begin + upload.photon_only_count;
   const auto is_directional_caustic = [](std::uint32_t type) noexcept {
-    return type == static_cast<std::uint32_t>(contract::LightType::distant) ||
-           type == static_cast<std::uint32_t>(contract::LightType::area);
+    return type == static_cast<std::uint32_t>(scene::LightType::distant) ||
+           type == static_cast<std::uint32_t>(scene::LightType::area);
   };
   for (std::uint32_t i = 0u; i < upload.regular_count; ++i) {
     auto &light = upload.device_lights[i];

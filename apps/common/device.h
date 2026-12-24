@@ -11,7 +11,7 @@
 #include <string>
 #include <string_view>
 
-namespace psycles::examples {
+namespace psycles::apps {
 
 inline constexpr std::string_view device_help =
     "  --list-devices [backend]  List visible devices and exit without loading a scene.\n"
@@ -130,4 +130,4 @@ private:
     std::optional<luisa::compute::Context> _context;
 };
 
-} // namespace psycles::examples
+} // namespace psycles::apps

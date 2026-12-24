@@ -7,7 +7,7 @@ namespace psycles::render::detail {
 
 [[nodiscard]] std::shared_ptr<CustomIntegratorRunner> make_cached_path_runner(
     const PathKernelConfig &path, const PathKernelExecutorConfig &execution,
-    const contract::IntegratorConfig &config);
+    const scene::IntegratorConfig &config);
 
 [[nodiscard]] core::RenderMemoryPlan plan_cached_path(
     const RenderMemoryRequest &request) noexcept;

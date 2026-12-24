@@ -18,7 +18,7 @@
 
 namespace psycles::adapter::pbrt::detail {
 
-using namespace contract;
+using namespace scene;
 namespace fs = std::filesystem;
 inline constexpr float pi = std::numbers::pi_v<float>;
 inline float rad(float x) noexcept { return x * (pi / 180.f); }

@@ -6,6 +6,6 @@ namespace psycles::render::detail {
 
 [[nodiscard]] bool upload_scene_images(
     SceneUploadBuildState &state,
-    const contract::SceneSnapshot &snapshot);
+    const scene::SceneSnapshot &snapshot);
 
 }// namespace psycles::render::detail

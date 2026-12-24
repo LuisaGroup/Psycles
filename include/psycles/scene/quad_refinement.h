@@ -7,7 +7,7 @@
 #include <span>
 #include <vector>
 
-namespace psycles::contract {
+namespace psycles::scene {
 
 // Finite, indexed quads with a common point index for all attributes. Seams
 // duplicate attribute records after computing the frame on the welded mesh.
@@ -37,4 +37,4 @@ public:
     }
 };
 
-} // namespace psycles::contract
+} // namespace psycles::scene

@@ -24,7 +24,7 @@ namespace {
     const GraphNode &node) noexcept {
   const auto it = node.properties.find("Bytecode");
   if (it == node.properties.end() ||
-      it->second.type != contract::SocketType::string) {
+      it->second.type != scene::SocketType::string) {
     return false;
   }
   const auto *bc = std::get_if<std::string>(&it->second.value);

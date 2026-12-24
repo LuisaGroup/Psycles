@@ -399,8 +399,8 @@ float vt_half_bits_to_float(std::uint16_t h) noexcept {
 VtTileFormat vt_select_tile_format(
     LuisaVirtualTextureCompressionMode mode,
     const io::ProbedImageInfo &probed,
-    contract::ImageAlphaType alpha_type,
-    contract::ImageColorSpace color_space,
+    scene::ImageAlphaType alpha_type,
+    scene::ImageColorSpace color_space,
     std::uint32_t extension,
     bool supports_batch_copy) noexcept {
   const bool is_float =
@@ -412,7 +412,7 @@ VtTileFormat vt_select_tile_format(
   // BYTE4 and BC7 have sRGB sampling views. BC1/3 and scalar BC4/5
   // have no such view in the shared texture API. Do not select a format
   // that would interpolate the encoded values.
-  if (!is_float && color_space == contract::ImageColorSpace::srgb_linear_filter) {
+  if (!is_float && color_space == scene::ImageColorSpace::srgb_linear_filter) {
     return VtTileFormat::bc7;
   }
   switch (mode) {
@@ -434,7 +434,7 @@ VtTileFormat vt_select_tile_format(
   const bool is_clip = (extension == 1u);
   const bool eff_alpha =
       is_clip ||
-      (probed.has_alpha && alpha_type != contract::ImageAlphaType::ignore);
+      (probed.has_alpha && alpha_type != scene::ImageAlphaType::ignore);
 
   if (!is_float) {
     if (probed.channels == 1u) {
@@ -454,7 +454,7 @@ VtTileFormat vt_select_tile_format(
                                                  : VtTileFormat::short4;
   }
   if (probed.is_floating_point && !eff_alpha &&
-      color_space != contract::ImageColorSpace::data &&
+      color_space != scene::ImageColorSpace::data &&
       probed.channels >= 3u) {
     return VtTileFormat::bc6h;
   }

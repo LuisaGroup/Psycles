@@ -201,7 +201,7 @@ std::vector<Observation> check_window(Device &device, Stream &stream, Producer &
 }
 
 void check_storage(Device &device) {
-  namespace c = psycles::contract;
+  namespace c = psycles::scene;
   c::IntegratorConfig cfg{};
   cfg.plugin_name = "nrc";
   cfg.nrc_hash_table_log2 = 10u;

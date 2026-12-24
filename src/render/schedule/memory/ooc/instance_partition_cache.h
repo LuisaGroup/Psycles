@@ -161,7 +161,7 @@ public:
   OocInstancePartitionCache(
       luisa::compute::Device device,
       const LuisaOocInstancePartitionOptions &options,
-      std::shared_ptr<const contract::InstancedPartitionSet> partition_set,
+      std::shared_ptr<const scene::InstancedPartitionSet> partition_set,
       luisa::vector<OocInstancePartitionTemplateInit> templates,
       std::shared_ptr<const struct TriangleSelfMap> triangle_self_map = {});
   ~OocInstancePartitionCache() noexcept;

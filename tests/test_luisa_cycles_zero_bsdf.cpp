@@ -18,7 +18,7 @@
 #include <luisa/runtime/context.h>
 
 namespace {
-namespace contract = psycles::contract;
+namespace scene = psycles::scene;
 namespace backend = psycles::render;
 namespace trace_schema = backend::path_trace_schema;
 
@@ -54,7 +54,7 @@ public:
 };
 
 bool render(luisa::compute::Device &device,
-            const contract::CompiledScene &compiled,
+            const scene::CompiledScene &compiled,
             const psycles::adapter::blender::BlenderSceneImport &imported,
             backend::LuisaPathScheduler scheduler, unsigned pixel_x) {
   const auto sink = std::make_shared<TraceSink>();
@@ -63,15 +63,15 @@ bool render(luisa::compute::Device &device,
       {.scheduler = scheduler, .wavefront_frame_capacity = 64u,
        .path_trace = backend::LuisaPathTraceRequest{
            .pixel_x = pixel_x, .pixel_y = 2u, .sample = 0u, .sink = sink}}};
-  contract::RenderSettings settings{
+  scene::RenderSettings settings{
       .full_extent = {12u, 4u},
-      .window = contract::PixelWindow{.x = pixel_x, .y = 1u, .width = 1u, .height = 1u},
+      .window = scene::PixelWindow{.x = pixel_x, .y = 1u, .width = 1u, .height = 1u},
       .seed = imported.seed,
       .transparent_background = imported.transparent_background,
       .pixel_filter = imported.pixel_filter, .filter_width = imported.filter_width,
       .pass_alpha_threshold = imported.pass_alpha_threshold,
       .integrator = imported.integrator};
-  settings.passes = {{.kind = contract::PassKind::combined, .channels = 4u}};
+  settings.passes = {{.kind = scene::PassKind::combined, .channels = 4u}};
   auto session = renderer.create_session(compiled, settings);
   require(bool(session), "zero-BSDF session creation failed");
   psycles::io::MemoryOutputSink output;
@@ -149,16 +149,16 @@ int main(int argc, char **argv) {
     // Renderer-authored scenes have no Blender indices. Reserve a sparse
     // explicit index as well: container order is not the native object ID.
     auto authored = *imported.scene;
-    ::psycles::contract::ensure_cycles_compat(authored).object_count.reset();
-    ::psycles::contract::ensure_cycles_compat(authored).background_object_index.reset();
+    ::psycles::scene::ensure_cycles_compat(authored).object_count.reset();
+    ::psycles::scene::ensure_cycles_compat(authored).background_object_index.reset();
     for (auto &[id, instance] : authored.instances) {
       static_cast<void>(id);
-      ::psycles::contract::ensure_cycles_compat(instance).object_index.reset();
+      ::psycles::scene::ensure_cycles_compat(instance).object_index.reset();
     }
-    ::psycles::contract::ensure_cycles_compat(authored.instances.begin()->second).object_index = 8u;
+    ::psycles::scene::ensure_cycles_compat(authored.instances.begin()->second).object_index = 8u;
     for (auto &[id, light] : authored.lights) {
       static_cast<void>(id);
-      ::psycles::contract::ensure_cycles_compat(light).object_index.reset();
+      ::psycles::scene::ensure_cycles_compat(light).object_index.reset();
     }
     const auto assigned = compiler.compile_scene(authored);
     require(assigned.ok(), "authored native identity fixture did not compile");

@@ -35,7 +35,7 @@ namespace backend=psycles::render;
 namespace svm=backend::cycles_svm;
 namespace shader=svm::detail;
 namespace tag=backend::cycles_closure;
-namespace optical=psycles::contract::optical_table;
+namespace optical=psycles::scene::optical_table;
 using S=psycles::surfaces::SurfaceScattering<pbrt_oracle::ScalarOps>;
 using Fiber=psycles::surfaces::FiberScattering<pbrt_oracle::ScalarOps>;
 using Layer=psycles::surfaces::LayeredSurface<pbrt_oracle::ScalarOps>;
@@ -88,7 +88,7 @@ std::vector<float> conductor() {
 // sampling distributions are uniform, so the directional density has
 // a closed form. The response changes with phi_o and wavelength.
 std::vector<float> measured_record() {
-    namespace m=psycles::contract::measured_brdf;
+    namespace m=psycles::scene::measured_brdf;
     std::vector<float> data(m::header_size,2.f);
     const auto mark=[&](m::Header which){data[which]=float(data.size());};
     mark(m::angles);
@@ -621,7 +621,7 @@ bool check(Device &device,bool radiance,unsigned trials) {
     auto stream=device.create_stream();
     backend::SpectrumTableCache cache(device,stream);
     const auto spec=cache.get_or_create({.plugin_name = "xyz3"},&stream);
-    const auto stock=backend::detail::make_cycles_bsdf_table_values(psycles::contract::ShaderColorSpace{});
+    const auto stock=backend::detail::make_cycles_bsdf_table_values(psycles::scene::ShaderColorSpace{});
     std::vector<float> data(stock.begin(),stock.end());
     if (data.size()!=tables::total_size || spec->dimension()!=3u) { return false; }
     auto append=[&](const std::vector<float> &record) {

@@ -20,7 +20,7 @@ inline PathKernelConfig config(bool nee, bool trace) {
           .next_event_estimation = nee,
           .path_trace_enabled = trace,
           .light_transport = make_light_transport_callables(
-              contract::DirectLightSampling::multiple_importance_sampling),
+              scene::DirectLightSampling::multiple_importance_sampling),
           .light_distribution_sample =
               unbound<LightDistributionSampleCallable>(),
           .light_tree = {unbound<LightTreeSampleCallable>(),

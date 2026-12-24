@@ -76,8 +76,8 @@ using namespace luisa::compute;
 // Extent is the current launch, including partial tiles at image borders.
 [[nodiscard]] BidirCameraParams build_bidir_camera_params(
     const RenderKernelParameters &params,
-    contract::CameraProjection projection,
-    contract::ImageExtent extent) noexcept;
+    scene::CameraProjection projection,
+    scene::ImageExtent extent) noexcept;
 
 [[nodiscard]] Var<BidirCameraRay> bidir_camera_generate_ray(
     const Var<BidirCameraParams> &cam,

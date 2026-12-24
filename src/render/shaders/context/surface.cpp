@@ -56,19 +56,19 @@ namespace abi = ::psycles::compiler::cycles_svm;
 }
 
 [[nodiscard]] UInt events_from_label(Expr<std::uint32_t> label) noexcept {
-  UInt result = static_cast<std::uint32_t>(contract::event_none);
+  UInt result = static_cast<std::uint32_t>(scene::event_none);
   const auto append = [&](std::uint32_t source,
-                          contract::SurfaceEvent destination) noexcept {
+                          scene::SurfaceEvent destination) noexcept {
     result |= select(0u, static_cast<std::uint32_t>(destination),
                      (label & source) != 0u);
   };
-  append(closure::label_transmit, contract::event_transmission);
-  append(closure::label_reflect, contract::event_reflection);
-  append(closure::label_diffuse, contract::event_diffuse);
-  append(closure::label_glossy, contract::event_glossy);
-  append(closure::label_singular, contract::event_singular);
-  append(closure::label_transparent, contract::event_transparent);
-  append(closure::label_subsurface_scatter, contract::event_subsurface);
+  append(closure::label_transmit, scene::event_transmission);
+  append(closure::label_reflect, scene::event_reflection);
+  append(closure::label_diffuse, scene::event_diffuse);
+  append(closure::label_glossy, scene::event_glossy);
+  append(closure::label_singular, scene::event_singular);
+  append(closure::label_transparent, scene::event_transparent);
+  append(closure::label_subsurface_scatter, scene::event_subsurface);
   // LABEL_TRANSMIT_TRANSPARENT is a path-visibility hint on an ordinary
   // transmission event, not Cycles' transparent closure identity.
   return result;
@@ -115,23 +115,23 @@ namespace abi = ::psycles::compiler::cycles_svm;
                                ? any_nonzero(*evaluation.spectral_sum)
                                : nonzero(evaluation.sum);
   UInt result = 0u;
-  result |= select(0u, static_cast<std::uint32_t>(contract::event_diffuse),
+  result |= select(0u, static_cast<std::uint32_t>(scene::event_diffuse),
                    has_diffuse);
-  result |= select(0u, static_cast<std::uint32_t>(contract::event_glossy),
+  result |= select(0u, static_cast<std::uint32_t>(scene::event_glossy),
                    has_glossy);
   if (sides) {
-    result |= select(0u, static_cast<std::uint32_t>(contract::event_reflection),
+    result |= select(0u, static_cast<std::uint32_t>(scene::event_reflection),
                      (*sides & closure::label_reflect) != 0u);
-    result |= select(0u, static_cast<std::uint32_t>(contract::event_transmission),
+    result |= select(0u, static_cast<std::uint32_t>(scene::event_transmission),
                      (*sides & closure::label_transmit) != 0u);
     return result;
   }
   const auto reflection = dot(shader_data.Ng, outgoing) >= 0.0f;
   result |= select(0u,
-                   static_cast<std::uint32_t>(contract::event_reflection),
+                   static_cast<std::uint32_t>(scene::event_reflection),
                    has_scatter & reflection);
   result |= select(0u,
-                   static_cast<std::uint32_t>(contract::event_transmission),
+                   static_cast<std::uint32_t>(scene::event_transmission),
                    has_scatter & !reflection);
   return result;
 }
@@ -370,7 +370,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
             0.0f, sampled.evaluation.pdf,
             sampled_valid &
                 ((sampled_events & static_cast<std::uint32_t>(
-                                       contract::event_diffuse)) != 0u));
+                                       scene::event_diffuse)) != 0u));
         result.evaluation.average_roughness_squared = select(
             0.0f, sampled.evaluation.average_roughness_squared,
             sampled_valid);
@@ -403,7 +403,7 @@ class CyclesSvmPopulatedSurface final : public PopulatedSurfaceShader {
           }
           result.evaluation.pdf = 1.0f;
           result.evaluation.events =
-              static_cast<std::uint32_t>(contract::event_subsurface);
+              static_cast<std::uint32_t>(scene::event_subsurface);
           result.wi = common.N;
           result.bssrdf_method = bssrdf_method(common.type);
           result.bssrdf_radius = bssrdf.param.radius;

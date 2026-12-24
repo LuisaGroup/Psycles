@@ -53,7 +53,7 @@ void require_unit_sign(float value, std::string_view message) {
     upload.triangle_smooth = {0u};
 
     AttributeUpload named_uv;
-    named_uv.id = psycles::contract::uv_attribute_id("MappedUV");
+    named_uv.id = psycles::scene::uv_attribute_id("MappedUV");
     named_uv.domain = attribute_domain_corner;
     named_uv.values = {
         luisa::make_float4(0.0f, 0.0f, 0.0f, 0.0f),
@@ -62,13 +62,13 @@ void require_unit_sign(float value, std::string_view message) {
     upload.attributes.emplace_back(std::move(named_uv));
 
     AttributeUpload current;
-    current.id = psycles::contract::uv_tangent_attribute_id("MappedUV");
+    current.id = psycles::scene::uv_tangent_attribute_id("MappedUV");
     current.domain = attribute_domain_corner;
     upload.attributes.emplace_back(std::move(current));
 
     AttributeUpload original;
     original.id =
-        psycles::contract::uv_undisplaced_tangent_attribute_id("MappedUV");
+        psycles::scene::uv_undisplaced_tangent_attribute_id("MappedUV");
     original.domain = attribute_domain_corner;
     upload.attributes.emplace_back(std::move(original));
     upload.uv_tangent_layers.emplace_back(UvTangentLayerUpload{
@@ -133,7 +133,7 @@ void test_current_and_original_frames_are_distinct() {
 }
 
 void test_uv_only_named_tangent_upload() {
-    using namespace psycles::contract;
+    using namespace psycles::scene;
     using namespace psycles::render::detail;
     namespace abi = psycles::compiler::cycles_svm;
 

@@ -17,8 +17,8 @@
 namespace psycles::render::detail::density_bounds {
 
 namespace nt = compiler::node_type;
-using contract::ShaderGraph;
-using contract::ShaderNode;
+using scene::ShaderGraph;
+using scene::ShaderNode;
 
 // A proof of a scalar, nonnegative product of constants and at most one
 // deterministic, linearly interpolated density field. Reject other graphs.
@@ -86,10 +86,10 @@ inline std::optional<Term> term(const ShaderGraph &g, const ShaderNode &n,
     return Term{scale, a->field || b->field};
 }
 
-inline std::optional<Term> extinction(const contract::MaterialDesc &material) {
-    if (material.volume_interpolation != contract::VolumeInterpolation::linear) { return {}; }
+inline std::optional<Term> extinction(const scene::MaterialDesc &material) {
+    if (material.volume_interpolation != scene::VolumeInterpolation::linear) { return {}; }
     const auto &g = material.shader;
-    const auto &root = g.root(contract::ShaderDomain::volume);
+    const auto &root = g.root(scene::ShaderDomain::volume);
     if (!root) { return {}; }
     const auto *n = g.find(root->node);
     if (!n || n->type != nt::volume_coefficients || root->socket != "Volume") { return {}; }
@@ -141,8 +141,8 @@ inline std::vector<Range> support(double lower, double upper, double lo, double 
     return result;
 }
 
-inline std::vector<float> majorants(const contract::TriangleMeshDesc &geometry,
-                                    const contract::MaterialDesc &material,
+inline std::vector<float> majorants(const scene::TriangleMeshDesc &geometry,
+                                    const scene::MaterialDesc &material,
                                     Vec3f lower, Vec3f upper, std::uint32_t res) {
     const auto k = extinction(material);
     if (!k || !res || res > 512u) { return {}; }
@@ -152,17 +152,17 @@ inline std::vector<float> majorants(const contract::TriangleMeshDesc &geometry,
         if (res != 1u) { return {}; }
         return {k->scale * round_up};
     }
-    const contract::VolumeGridDesc *g = nullptr;
+    const scene::VolumeGridDesc *g = nullptr;
     for (const auto &grid : geometry.volume_grids) {
         if (grid.name != "density") { continue; }
         if (g) { return {}; }
         g = &grid;
     }
     if (!g || g->channels != 1u) { return {}; }
-    if (g->format == contract::VolumeGridFormat::procedural_cloud) {
+    if (g->format == scene::VolumeGridFormat::procedural_cloud) {
         return std::vector<float>(size, k->scale * round_up);
     }
-    if (g->format != contract::VolumeGridFormat::dense_float32 || g->payload.size() < 16u) {
+    if (g->format != scene::VolumeGridFormat::dense_float32 || g->payload.size() < 16u) {
         return {};
     }
     std::array<std::uint32_t, 4> dims{};

@@ -75,7 +75,7 @@ static_assert(sobol_burley_directions_1_2_3[66u] == 0x00000005u);
 
 class SobolBurleySamplerInstance final : public SamplerInstance {
 private:
-  contract::SamplerConfig _config;
+  scene::SamplerConfig _config;
   Buffer<std::uint32_t> _directions_buffer;
   [[nodiscard]] Expr<Buffer<std::uint32_t>> directions() const noexcept {
     return Expr<Buffer<std::uint32_t>>{_directions_buffer};
@@ -92,7 +92,7 @@ private:
 
 public:
   SobolBurleySamplerInstance(Device &device, Stream &stream,
-                             contract::SamplerConfig config) noexcept
+                             scene::SamplerConfig config) noexcept
       : _config{std::move(config)} {
     _directions_buffer = device.create_buffer<std::uint32_t>(
         sobol_burley_directions_1_2_3.size());
@@ -104,7 +104,7 @@ public:
   [[nodiscard]] std::string_view name() const noexcept override {
     return "sobol_burley";
   }
-  [[nodiscard]] contract::SamplerConfig config() const noexcept override {
+  [[nodiscard]] scene::SamplerConfig config() const noexcept override {
     return _config;
   }
 
@@ -177,7 +177,7 @@ public:
   }
   [[nodiscard]] std::shared_ptr<SamplerInstance> create(
       Device &device, Stream &stream,
-      const contract::SamplerConfig &config) const override {
+      const scene::SamplerConfig &config) const override {
     return std::make_shared<SobolBurleySamplerInstance>(device, stream, config);
   }
 };

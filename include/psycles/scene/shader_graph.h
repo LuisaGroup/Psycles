@@ -11,7 +11,7 @@
 
 #include <psycles/core/math.h>
 
-namespace psycles::contract {
+namespace psycles::scene {
 
 enum class SocketType : std::uint8_t {
     boolean,
@@ -270,4 +270,4 @@ struct GraphValidation {
     const ShaderGraph &graph,
     const NodeRegistry &registry);
 
-}// namespace psycles::contract
+}// namespace psycles::scene

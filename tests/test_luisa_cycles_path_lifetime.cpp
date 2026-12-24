@@ -16,7 +16,7 @@
 #include <string>
 
 namespace {
-namespace contract = psycles::contract;
+namespace scene = psycles::scene;
 namespace backend = psycles::render;
 
 void require(bool condition, const char *message) {
@@ -60,25 +60,25 @@ struct Bundle {
 };
 
 bool render(luisa::compute::Device &device, const Case &input,
-            const contract::CompiledScene &compiled,
+            const scene::CompiledScene &compiled,
             const psycles::adapter::blender::BlenderSceneImport &imported,
             backend::LuisaPathScheduler scheduler) {
   backend::LuisaPathTracerBackend renderer{
       luisa::compute::Device{device.impl_shared()},
       {.scheduler = scheduler, .wavefront_frame_capacity = 64u}};
-  contract::RenderSettings settings{
+  scene::RenderSettings settings{
       .full_extent = {16u, 16u}, .seed = imported.seed,
       .transparent_background = imported.transparent_background,
       .pixel_filter = imported.pixel_filter, .filter_width = imported.filter_width,
       .pass_alpha_threshold = imported.pass_alpha_threshold,
       .integrator = imported.integrator};
-  settings.passes = {{.kind = contract::PassKind::combined, .channels = 4u}};
+  settings.passes = {{.kind = scene::PassKind::combined, .channels = 4u}};
   auto session = renderer.create_session(compiled, settings);
   require(bool(session), "path lifetime session creation failed");
   psycles::io::MemoryOutputSink output;
   require(session->render_samples({.first = 0u, .count = 1u, .offset = 0u, .total = 1u}, output),
           "path lifetime render failed");
-  const auto *image = output.find(contract::PassKind::combined);
+  const auto *image = output.find(scene::PassKind::combined);
   require(image && image->extent.width == 16u && image->extent.height == 16u &&
               image->channels == 4u, "missing complete path lifetime film");
   std::ifstream oracle{(std::filesystem::path{PSYCLES_PATH_LIFETIME_FIXTURES} /

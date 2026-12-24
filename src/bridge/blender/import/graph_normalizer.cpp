@@ -15,17 +15,17 @@
 
 namespace psycles::adapter::blender::detail {
 
-using contract::ImageAlphaType;
-using contract::ImageColorSpace;
-using contract::ImageId;
-using contract::ShaderDomain;
-using contract::ShaderGraph;
-using contract::SocketValue;
+using scene::ImageAlphaType;
+using scene::ImageColorSpace;
+using scene::ImageId;
+using scene::ShaderDomain;
+using scene::ShaderGraph;
+using scene::SocketValue;
 
 struct LoweredOutputKey {
     RawOutputKey raw;
-    contract::SocketType source_type{
-        contract::SocketType::floating};
+    scene::SocketType source_type{
+        scene::SocketType::floating};
 
     auto operator<=>(const LoweredOutputKey &) const noexcept = default;
 };
@@ -99,7 +99,7 @@ private:
     std::set<std::string, std::less<>> _warned;
     std::optional<TypedOutput> _default_image_coordinates;
     std::optional<TypedOutput> _default_generated_coordinates;
-    std::optional<contract::NodeId> _geometry;
+    std::optional<scene::NodeId> _geometry;
     bool _automatic_bump_from_displacement{};
     bool _true_displacement{};
 
@@ -154,11 +154,11 @@ private:
         return find_socket(node, "outputs", identifier);
     }
 
-    [[nodiscard]] static contract::SocketType socket_type(
+    [[nodiscard]] static scene::SocketType socket_type(
         yyjson_val *socket,
-        contract::SocketType fallback =
-            contract::SocketType::color) {
-        using contract::SocketType;
+        scene::SocketType fallback =
+            scene::SocketType::color) {
+        using scene::SocketType;
         const auto type = text(member(socket, "type"));
         if (type.find("Shader") != std::string::npos) {
             return SocketType::closure;
@@ -322,8 +322,8 @@ private:
 
     [[nodiscard]] static SocketValue literal(
         yyjson_val *value,
-        contract::SocketType type) {
-        using contract::SocketType;
+        scene::SocketType type) {
+        using scene::SocketType;
         switch (type) {
             case SocketType::floating:
                 return SocketValue::floating(number(value));
@@ -362,8 +362,8 @@ private:
                 "Default Image Coordinates");
             _default_image_coordinates = conversion(
                 {.ref = {.node = coordinate, .socket = "UV"},
-                 .type = contract::SocketType::point},
-                contract::SocketType::vector);
+                 .type = scene::SocketType::point},
+                scene::SocketType::vector);
         }
         return *_default_image_coordinates;
     }
@@ -376,15 +376,15 @@ private:
                 "Default Generated Coordinates");
             _default_generated_coordinates = conversion(
                 {.ref = {.node = coordinate, .socket = "Generated"},
-                 .type = contract::SocketType::point},
-                contract::SocketType::vector);
+                 .type = scene::SocketType::point},
+                scene::SocketType::vector);
         }
         return *_default_generated_coordinates;
     }
 
     [[nodiscard]] TypedOutput geometry_output(
         std::string socket,
-        contract::SocketType type) override {
+        scene::SocketType type) override {
         if (!_geometry) {
             _geometry = _graph.add_node(
                 compiler::node_type::geometry,
@@ -399,8 +399,8 @@ private:
 
     [[nodiscard]] TypedOutput conversion(
         TypedOutput source,
-        contract::SocketType target) override {
-        using contract::SocketType;
+        scene::SocketType target) override {
+        using scene::SocketType;
         if (source.type == target) {
             return source;
         }
@@ -637,8 +637,8 @@ private:
 
         const auto converted =
             _graph.add_node(node_type, "Implicit Conversion");
-        _graph.find(converted)->blender_compat = contract::BlenderNodeCompatMeta{
-            .origin = contract::BlenderNodeCompatMeta::Origin::implicit_conversion};
+        _graph.find(converted)->blender_compat = scene::BlenderNodeCompatMeta{
+            .origin = scene::BlenderNodeCompatMeta::Origin::implicit_conversion};
         static_cast<void>(_graph.connect(
             source.ref, converted, input));
         return {
@@ -656,7 +656,7 @@ private:
             std::move(label));
         return {
             .ref = {.node = id, .socket = "Closure"},
-            .type = contract::SocketType::closure};
+            .type = scene::SocketType::closure};
     }
 
     [[nodiscard]] TypedOutput null_volume(std::string label) {
@@ -665,15 +665,15 @@ private:
             std::move(label));
         return {
             .ref = {.node = id, .socket = "Volume"},
-            .type = contract::SocketType::volume_closure};
+            .type = scene::SocketType::volume_closure};
     }
 
     [[nodiscard]] bool bind(
-        contract::NodeId destination,
+        scene::NodeId destination,
         std::string target_socket,
         yyjson_val *raw_destination,
         std::string_view raw_input_name,
-        contract::SocketType target_type) override {
+        scene::SocketType target_type) override {
         // shader.cpp skips unavailable inputs before set_default_value().
         // Do not replace the Cycles node prototype default with a hidden
         // authored value (for example Map Range Steps outside STEPPED).
@@ -727,8 +727,8 @@ private:
                     literal(member(raw_input(raw_destination, raw_input_name),
                                    "default"), target_type));
             }
-            if (target_type != contract::SocketType::closure &&
-                target_type != contract::SocketType::volume_closure) {
+            if (target_type != scene::SocketType::closure &&
+                target_type != scene::SocketType::volume_closure) {
                 // Cycles copies Blender's socket value even when the socket
                 // is linked. Keep the same fallback for constant-fold graph
                 // rewrites which later disconnect that link.
@@ -746,7 +746,7 @@ private:
         }
         auto *socket =
             raw_input(raw_destination, raw_input_name);
-        if (target_type == contract::SocketType::closure) {
+        if (target_type == scene::SocketType::closure) {
             auto source = null_closure(
                 text(member(raw_destination, "name")) +
                 " Empty Closure");
@@ -757,7 +757,7 @@ private:
         }
         if (
             target_type ==
-            contract::SocketType::volume_closure) {
+            scene::SocketType::volume_closure) {
             auto source = null_volume(
                 text(member(raw_destination, "name")) +
                 " Empty Volume");
@@ -871,9 +871,9 @@ private:
     [[nodiscard]] TypedOutput constant_from_socket(
         yyjson_val *socket,
         std::string label,
-        contract::SocketType type,
+        scene::SocketType type,
         bool input_value = false) {
-        using contract::SocketType;
+        using scene::SocketType;
         if (type == SocketType::closure) {
             return null_closure(std::move(label));
         }
@@ -888,8 +888,8 @@ private:
                 compiler::node_type::constant_float,
                 std::move(label));
             if (input_value) {
-                _graph.find(id)->blender_compat = contract::BlenderNodeCompatMeta{
-                    .origin = contract::BlenderNodeCompatMeta::Origin::input_value};
+                _graph.find(id)->blender_compat = scene::BlenderNodeCompatMeta{
+                    .origin = scene::BlenderNodeCompatMeta::Origin::input_value};
             }
             static_cast<void>(_graph.set_input(
                 id,
@@ -904,8 +904,8 @@ private:
             compiler::node_type::constant_color,
             std::move(label));
         if (input_value) {
-            _graph.find(id)->blender_compat = contract::BlenderNodeCompatMeta{
-                .origin = contract::BlenderNodeCompatMeta::Origin::input_value};
+            _graph.find(id)->blender_compat = scene::BlenderNodeCompatMeta{
+                .origin = scene::BlenderNodeCompatMeta::Origin::input_value};
         }
         static_cast<void>(_graph.set_input(
             id,
@@ -924,7 +924,7 @@ private:
     [[nodiscard]] TypedOutput constant_from_output(
         yyjson_val *node,
         std::string_view socket,
-        contract::SocketType type) override {
+        scene::SocketType type) override {
         return constant_from_socket(
             raw_output(node, socket),
             text(member(node, "name")),
@@ -932,7 +932,7 @@ private:
     }
 
     [[nodiscard]] TypedOutput default_from_input(
-        yyjson_val *socket, std::string label, contract::SocketType type) {
+        yyjson_val *socket, std::string label, scene::SocketType type) {
         auto output = constant_from_socket(socket, std::move(label), type, true);
         output.hidden_input_default = boolean(member(socket, "hide_value"));
         return output;
@@ -941,7 +941,7 @@ private:
     [[nodiscard]] SocketValue output_default(
         yyjson_val *node,
         std::string_view socket,
-        contract::SocketType type) const override {
+        scene::SocketType type) const override {
         return literal(
             member(raw_output(node, socket), "default"),
             type);
@@ -983,8 +983,8 @@ private:
     lower_muted_output(
         yyjson_val *node,
         const std::string &socket,
-        contract::SocketType requested) {
-        using contract::SocketType;
+        scene::SocketType requested) {
+        using scene::SocketType;
         if (!boolean(member(node, "mute"))) {
             return std::nullopt;
         }
@@ -1049,8 +1049,8 @@ private:
     [[nodiscard]] TypedOutput lower_natural_output(
         const std::string &node_name,
         const std::string &socket,
-        contract::SocketType requested) {
-        using contract::SocketType;
+        scene::SocketType requested) {
+        using scene::SocketType;
         auto *node = raw_node(node_name);
         if (node == nullptr) {
             warn_once(
@@ -1350,7 +1350,7 @@ private:
     }
 
     void lower_displacement_roots() {
-        using contract::SocketType;
+        using scene::SocketType;
         auto *root = member(_context->tree, "displacement_root");
         const auto node = text(member(root, "node"));
         const auto socket = text(member(root, "socket"));
@@ -1431,7 +1431,7 @@ private:
     [[nodiscard]] TypedOutput lower_output(
         const std::string &node,
         const std::string &socket,
-        contract::SocketType requested) {
+        scene::SocketType requested) {
         // One Blender output has one natural producer, independently of the
         // conversions requested by its consumers. In particular, preparing a
         // vector input before a color consumer must not copy the same curve
@@ -1439,9 +1439,9 @@ private:
         // volume closure projections remain distinct domains.
         auto source_type = socket_type(
             raw_output(raw_node(node), socket), requested);
-        if (source_type == contract::SocketType::closure &&
-            requested == contract::SocketType::volume_closure) {
-            source_type = contract::SocketType::volume_closure;
+        if (source_type == scene::SocketType::closure &&
+            requested == scene::SocketType::volume_closure) {
+            source_type = scene::SocketType::volume_closure;
         }
         const auto key = LoweredOutputKey{
             .raw = {.node = node, .socket = socket},
@@ -1605,8 +1605,8 @@ private:
     [[nodiscard]] TypedOutput lower_evaluate_closure(
         yyjson_val *eval_node,
         const std::string &socket,
-        contract::SocketType requested) {
-        using contract::SocketType;
+        scene::SocketType requested) {
+        using scene::SocketType;
         const auto resolved = resolve_closure_source(_context, eval_node, "Closure");
         if (!resolved) {
             warn_once(
@@ -1677,8 +1677,8 @@ private:
     [[nodiscard]] TypedOutput lower_group_output(
         yyjson_val *instance,
         const std::string &socket,
-        contract::SocketType requested) {
-        using contract::SocketType;
+        scene::SocketType requested) {
+        using scene::SocketType;
         const auto instance_name =
             text(member(instance, "name"));
         const auto group_name =
@@ -1838,11 +1838,11 @@ public:
                 SocketValue::normal({0.0f, 0.0f, 0.0f})));
             _graph.set_root(
                 ShaderDomain::surface,
-                contract::OutputRef{
+                scene::OutputRef{
                     closure, "Closure"});
         } else {
             auto output = lower_output(
-                node, socket, contract::SocketType::closure);
+                node, socket, scene::SocketType::closure);
             _graph.set_root(
                 ShaderDomain::surface, output.ref);
         }
@@ -1851,7 +1851,7 @@ public:
             auto output = lower_output(
                 volume_node,
                 volume_socket,
-                contract::SocketType::volume_closure);
+                scene::SocketType::volume_closure);
             _graph.set_root(
                 ShaderDomain::volume, output.ref);
         }

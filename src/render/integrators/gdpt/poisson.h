@@ -24,7 +24,7 @@ public:
              std::uint32_t width,
              std::uint32_t height,
              std::uint32_t total_samples,
-             const contract::IntegratorConfig &cfg);
+             const scene::IntegratorConfig &cfg);
 
 private:
   void ensure_buffers(Device &device, std::uint32_t pixel_count, bool need_l1);

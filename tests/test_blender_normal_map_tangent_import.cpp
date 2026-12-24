@@ -157,8 +157,8 @@ void write_scene(const std::filesystem::path &path) {
 })JSON";
 }
 
-[[nodiscard]] const psycles::contract::MaterialDesc &find_material(
-    const psycles::contract::SceneSnapshot &scene, std::string_view name) {
+[[nodiscard]] const psycles::scene::MaterialDesc &find_material(
+    const psycles::scene::SceneSnapshot &scene, std::string_view name) {
   for (const auto &[id, material] : scene.materials) {
     static_cast<void>(id);
     if (material.name == name) { return material; }
@@ -166,8 +166,8 @@ void write_scene(const std::filesystem::path &path) {
   throw std::runtime_error{"imported normal-family material is missing"};
 }
 
-[[nodiscard]] const psycles::contract::ShaderNode &find_node(
-    const psycles::contract::MaterialDesc &material, std::string_view type) {
+[[nodiscard]] const psycles::scene::ShaderNode &find_node(
+    const psycles::scene::MaterialDesc &material, std::string_view type) {
   for (const auto &node : material.shader.nodes()) {
     if (node.type == type) { return node; }
   }
@@ -175,7 +175,7 @@ void write_scene(const std::filesystem::path &path) {
 }
 
 [[nodiscard]] std::string property_string(
-    const psycles::contract::ShaderNode &node, std::string_view name) {
+    const psycles::scene::ShaderNode &node, std::string_view name) {
   const auto found = node.properties.find(std::string{name});
   require(found != node.properties.end(), "imported node property is missing");
   return std::get<std::string>(found->second.value);
@@ -195,7 +195,7 @@ template<std::size_t N>
 }
 
 [[nodiscard]] ShaderImage compile_material(
-    const psycles::contract::MaterialDesc &material) {
+    const psycles::scene::MaterialDesc &material) {
   const ShaderCompiler frontend{make_core_node_registry()};
   const auto shader = frontend.compile(material.shader);
   require(shader.ok(), "imported normal-family graph did not validate");

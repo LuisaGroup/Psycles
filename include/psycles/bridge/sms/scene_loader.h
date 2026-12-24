@@ -101,19 +101,19 @@ struct SmsLoadResult {
 };
 
 class SmsSceneSession {
-    contract::SceneDatabase _database;
-    std::map<std::string, contract::CameraId, std::less<>> _cameras;
-    std::map<std::string, contract::MaterialId, std::less<>> _materials;
+    scene::SceneDatabase _database;
+    std::map<std::string, scene::CameraId, std::less<>> _cameras;
+    std::map<std::string, scene::MaterialId, std::less<>> _materials;
 
 public:
-    [[nodiscard]] const contract::SceneDatabase &database() const noexcept {
+    [[nodiscard]] const scene::SceneDatabase &database() const noexcept {
         return _database;
     }
-    [[nodiscard]] const contract::SceneSnapshot &snapshot() const noexcept {
+    [[nodiscard]] const scene::SceneSnapshot &snapshot() const noexcept {
         return _database.snapshot();
     }
-    [[nodiscard]] std::optional<contract::CameraId> find_camera(std::string_view name) const noexcept;
-    [[nodiscard]] std::optional<contract::MaterialId> find_material(std::string_view name) const noexcept;
+    [[nodiscard]] std::optional<scene::CameraId> find_camera(std::string_view name) const noexcept;
+    [[nodiscard]] std::optional<scene::MaterialId> find_material(std::string_view name) const noexcept;
 
     // A failed load leaves the previous scene and all lookup tables intact.
     [[nodiscard]] SmsLoadResult load_sms_file(

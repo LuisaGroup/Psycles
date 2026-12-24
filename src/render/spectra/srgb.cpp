@@ -10,16 +10,16 @@ namespace {
 
 class SrgbSpectrumInstance final : public SpectrumInstance {
 private:
-  contract::SpectrumConfig _config;
+  scene::SpectrumConfig _config;
 
 public:
-  explicit SrgbSpectrumInstance(contract::SpectrumConfig config) noexcept
+  explicit SrgbSpectrumInstance(scene::SpectrumConfig config) noexcept
       : _config{std::move(config)} {}
 
   [[nodiscard]] std::string_view name() const noexcept override {
     return "srgb";
   }
-  [[nodiscard]] contract::SpectrumConfig config() const noexcept override {
+  [[nodiscard]] scene::SpectrumConfig config() const noexcept override {
     return _config;
   }
   [[nodiscard]] std::uint32_t dimension() const noexcept override { return 3u; }
@@ -307,7 +307,7 @@ public:
   }
   [[nodiscard]] std::shared_ptr<SpectrumInstance> create(
       SpectrumTableCache &,
-      const contract::SpectrumConfig &config) const override {
+      const scene::SpectrumConfig &config) const override {
     return std::make_shared<SrgbSpectrumInstance>(config);
   }
 };

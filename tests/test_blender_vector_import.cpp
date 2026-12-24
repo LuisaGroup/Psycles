@@ -154,7 +154,7 @@ void test_blender_separate_combine_xyz_import() {
   const auto imported =
       psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "Separate/Combine XYZ scene did not import");
-  const psycles::contract::MaterialDesc *material = nullptr;
+  const psycles::scene::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
     static_cast<void>(id);
     if (candidate.name == "SVM Separate Combine Vector") {
@@ -164,8 +164,8 @@ void test_blender_separate_combine_xyz_import() {
   }
   expect(material != nullptr,
          "Separate/Combine XYZ imported material is absent");
-  const psycles::contract::ShaderNode *separate = nullptr;
-  const psycles::contract::ShaderNode *combine = nullptr;
+  const psycles::scene::ShaderNode *separate = nullptr;
+  const psycles::scene::ShaderNode *combine = nullptr;
   for (const auto &node : material->shader.nodes()) {
     if (node.label == "Separate XYZ") {
       separate = &node;
@@ -324,7 +324,7 @@ void test_blender_vector_rotate_import() {
   const auto imported =
       psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "Vector Rotate scene did not import");
-  const psycles::contract::MaterialDesc *material = nullptr;
+  const psycles::scene::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
     static_cast<void>(id);
     if (candidate.name == "SVM Vector Rotate Import") {
@@ -333,7 +333,7 @@ void test_blender_vector_rotate_import() {
     }
   }
   expect(material != nullptr, "Vector Rotate imported material is absent");
-  const psycles::contract::ShaderNode *rotate = nullptr;
+  const psycles::scene::ShaderNode *rotate = nullptr;
   for (const auto &node : material->shader.nodes()) {
     if (node.label == "Vector Rotate") {
       rotate = &node;
@@ -446,7 +446,7 @@ void test_blender_vector_transform_import() {
   const auto imported =
       psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "Vector Transform scene did not import");
-  const psycles::contract::MaterialDesc *material = nullptr;
+  const psycles::scene::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
     static_cast<void>(id);
     if (candidate.name == "SVM Vector Transform Import") {
@@ -455,7 +455,7 @@ void test_blender_vector_transform_import() {
     }
   }
   expect(material != nullptr, "Vector Transform imported material is absent");
-  const psycles::contract::ShaderNode *transform = nullptr;
+  const psycles::scene::ShaderNode *transform = nullptr;
   for (const auto &node : material->shader.nodes()) {
     if (node.label == "Vector Transform") {
       transform = &node;
@@ -466,11 +466,11 @@ void test_blender_vector_transform_import() {
   expect(transform->type == psycles::compiler::node_type::vector_transform,
          "Blender Vector Transform type differs from Cycles projection");
   expect(transform->properties.at("Type").value ==
-                 psycles::contract::SocketValue::string("NORMAL").value &&
+                 psycles::scene::SocketValue::string("NORMAL").value &&
              transform->properties.at("Convert From").value ==
-                 psycles::contract::SocketValue::string("CAMERA").value &&
+                 psycles::scene::SocketValue::string("CAMERA").value &&
              transform->properties.at("Convert To").value ==
-                 psycles::contract::SocketValue::string("OBJECT").value,
+                 psycles::scene::SocketValue::string("OBJECT").value,
          "Blender Vector Transform properties were not preserved");
 
   const psycles::compiler::ShaderCompiler frontend{
@@ -624,7 +624,7 @@ void test_blender_geometry_tangent_parametric_import() {
   const auto imported =
       psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "Geometry Tangent/Parametric scene did not import");
-  const psycles::contract::MaterialDesc *material = nullptr;
+  const psycles::scene::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
     static_cast<void>(id);
     if (candidate.name == "SVM Geometry Tangent Parametric Import") {
@@ -634,8 +634,8 @@ void test_blender_geometry_tangent_parametric_import() {
   }
   expect(material != nullptr,
          "Geometry Tangent/Parametric imported material is absent");
-  const psycles::contract::ShaderNode *separate_tangent = nullptr;
-  const psycles::contract::ShaderNode *separate_parametric = nullptr;
+  const psycles::scene::ShaderNode *separate_tangent = nullptr;
+  const psycles::scene::ShaderNode *separate_parametric = nullptr;
   for (const auto &node : material->shader.nodes()) {
     if (node.label == "Separate Tangent") {
       separate_tangent = &node;
@@ -812,7 +812,7 @@ void test_blender_vector_rotate_linked_point_inputs_import() {
   const auto imported =
       psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "Vector Rotate linked point inputs scene did not import");
-  const psycles::contract::MaterialDesc *material = nullptr;
+  const psycles::scene::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
     static_cast<void>(id);
     if (candidate.name == "SVM Vector Rotate Linked Point Inputs") {
@@ -822,7 +822,7 @@ void test_blender_vector_rotate_linked_point_inputs_import() {
   }
   expect(material != nullptr,
          "Vector Rotate linked point inputs material is absent");
-  const psycles::contract::ShaderNode *rotate = nullptr;
+  const psycles::scene::ShaderNode *rotate = nullptr;
   for (const auto &node : material->shader.nodes()) {
     if (node.label == "Vector Rotate") {
       rotate = &node;
@@ -924,7 +924,7 @@ void test_blender_vect_transform_rna_type_import() {
   const auto imported =
       psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "VECT_TRANSFORM scene did not import");
-  const psycles::contract::MaterialDesc *material = nullptr;
+  const psycles::scene::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
     static_cast<void>(id);
     if (candidate.name == "SVM VECT_TRANSFORM Import") {
@@ -933,7 +933,7 @@ void test_blender_vect_transform_rna_type_import() {
     }
   }
   expect(material != nullptr, "VECT_TRANSFORM imported material is absent");
-  const psycles::contract::ShaderNode *transform = nullptr;
+  const psycles::scene::ShaderNode *transform = nullptr;
   for (const auto &node : material->shader.nodes()) {
     if (node.label == "Vector Transform") {
       transform = &node;

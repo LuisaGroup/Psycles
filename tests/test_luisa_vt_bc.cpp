@@ -62,7 +62,7 @@ int run_vt_bc_gpu_benchmarks(int argc, char **argv) noexcept;
 namespace {
 
 using namespace psycles;
-using namespace psycles::contract;
+using namespace psycles::scene;
 using namespace psycles::render;
 using namespace psycles::render::detail;
 using namespace luisa::compute;

@@ -7,7 +7,7 @@
 
 #include <psycles/core/math.h>
 
-namespace psycles::contract {
+namespace psycles::scene {
 
 // Construct Cycles' ATTR_STD_POINTINESS point-domain attribute from the
 // evaluated mesh-sync inputs. Invalid cardinalities or edge indices throw
@@ -17,4 +17,4 @@ namespace psycles::contract {
     std::span<const Vec3f> point_normals,
     std::span<const std::array<std::uint32_t, 2u>> edges);
 
-}// namespace psycles::contract
+}// namespace psycles::scene

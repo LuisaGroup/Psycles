@@ -20,7 +20,7 @@
 #include <psapi.h>
 #endif
 
-namespace psycles::examples {
+namespace psycles::apps {
 
 struct TelemetryMem {
     double peak_rss_mib{};
@@ -149,4 +149,4 @@ public:
     }
 };
 
-}// namespace psycles::examples
+}// namespace psycles::apps

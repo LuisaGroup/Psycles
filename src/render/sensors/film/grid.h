@@ -12,15 +12,15 @@
 namespace psycles::render::detail {
 
 struct FilmTile {
-  contract::PixelWindow work;   // Includes any guiding halo.
-  contract::PixelWindow output; // Written exactly once.
+  scene::PixelWindow work;   // Includes any guiding halo.
+  scene::PixelWindow output; // Written exactly once.
 };
 
 // Partition the requested window, in absolute raster coordinates. All work
 // rectangles have the same extent, even along odd edges, so changing the
 // origin does not invalidate film allocations or captured shader bindings.
 struct FilmGrid {
-  contract::PixelWindow window{};
+  scene::PixelWindow window{};
   std::uint32_t columns{1u}, rows{1u};
   std::uint32_t halo{};
 
@@ -53,7 +53,7 @@ struct FilmGrid {
     const auto work = tile(0u).work;
     return std::uint64_t{work.width} * work.height;
   }
-  [[nodiscard]] constexpr FilmGrid bounded(contract::ImageExtent cap) const noexcept {
+  [[nodiscard]] constexpr FilmGrid bounded(scene::ImageExtent cap) const noexcept {
     auto grid = *this;
     grid.columns = divide(window.width, cap.width);
     grid.rows = divide(window.height, cap.height);

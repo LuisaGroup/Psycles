@@ -58,7 +58,7 @@ bool UsdSceneSession::StageImport::traverse() {
                 it.PruneChildren();
                 continue;
             }
-            std::uint32_t inst_vis_mask = contract::all_ray_visibility;
+            std::uint32_t inst_vis_mask = scene::all_ray_visibility;
             bool inst_caster = false;
             bool inst_receiver = false;
             resolve_inst_flags(prim, inst_vis_mask, inst_caster, inst_receiver);
@@ -84,7 +84,7 @@ bool UsdSceneSession::StageImport::traverse() {
                 continue;
             }
             const auto resolved_mat = resolve_bound_material(prim);
-            const contract::MaterialId mat_id = resolved_mat.id;
+            const scene::MaterialId mat_id = resolved_mat.id;
             const std::string ppath = prim.GetPath().GetString();
             std::string cache_key;
             if (prim.IsInstanceProxy()) {
@@ -95,7 +95,7 @@ bool UsdSceneSession::StageImport::traverse() {
             } else {
                 cache_key = ppath;
             }
-            std::vector<contract::GeometryId> chunk_gids;
+            std::vector<scene::GeometryId> chunk_gids;
             if (const auto cit = curve_proto_cache.find(cache_key);
                 cit != curve_proto_cache.end()) {
                 chunk_gids = cit->second;
@@ -107,7 +107,7 @@ bool UsdSceneSession::StageImport::traverse() {
 
             if (!chunk_gids.empty()) {
                 reconcile_non_pi_curves_hash.add("curve", ppath);
-                std::uint32_t inst_vis_mask = contract::all_ray_visibility;
+                std::uint32_t inst_vis_mask = scene::all_ray_visibility;
                 bool inst_caster = false;
                 bool inst_receiver = false;
                 resolve_inst_flags(prim, inst_vis_mask, inst_caster, inst_receiver);
@@ -116,7 +116,7 @@ bool UsdSceneSession::StageImport::traverse() {
                     mat4d_to_core_mat4f(
                         sample.world(xform_cache, prim)));
                 for (std::size_t k = 0u; k < chunk_gids.size(); ++k) {
-                    contract::InstanceDesc inst;
+                    scene::InstanceDesc inst;
                     inst.name = (chunk_gids.size() > 1u)
                                     ? (prim.GetName().GetString() + "#c" + std::to_string(k))
                                     : prim.GetName().GetString();
@@ -126,8 +126,8 @@ bool UsdSceneSession::StageImport::traverse() {
                     inst.light_links = light_links.links(light_links.group(prim.GetPath()));
                     inst.is_caustics_caster = inst_caster;
                     inst.is_caustics_receiver = inst_receiver;
-                    const contract::InstanceId iid{session._next_id++};
-                    delta.emplace<contract::UpsertInstance>(iid, std::move(inst));
+                    const scene::InstanceId iid{session._next_id++};
+                    delta.emplace<scene::UpsertInstance>(iid, std::move(inst));
                     if (!options.reconcile_json_path.empty()) {
                         reconcile_curve_chunks[ppath].push_back(chunk_gids[k]);
                     }
@@ -152,7 +152,7 @@ bool UsdSceneSession::StageImport::traverse() {
             const pxr::UsdVolVolume usd_vol(prim);
             const auto resolved_mat = resolve_bound_material(prim);
             const auto volume_timer = profile.measure(profile.volume);
-            const contract::MaterialId mat_id = resolved_mat.id;
+            const scene::MaterialId mat_id = resolved_mat.id;
             const pxr::GfMatrix4d vol_world_gf =
                 sample.world(xform_cache, prim);
             const Mat4f local_to_core = usd_transform_to_core(
@@ -219,9 +219,9 @@ bool UsdSceneSession::StageImport::traverse() {
                 }
             }
 
-            std::vector<contract::VolumeGridDesc> loaded_grids;
+            std::vector<scene::VolumeGridDesc> loaded_grids;
             for (const auto &[fname, disk_path] : vdb_fields) {
-                contract::VolumeGridDesc grid;
+                scene::VolumeGridDesc grid;
                 std::uint64_t active_vox = 0ull;
                 float peak_dens = 0.0f;
                 std::string vdb_err;
@@ -269,7 +269,7 @@ bool UsdSceneSession::StageImport::traverse() {
                 bmax.z = std::max(bmax.z, loaded_grids[gi].bounds_max.z);
             }
 
-            contract::TriangleMeshDesc vol_mesh;
+            scene::TriangleMeshDesc vol_mesh;
             vol_mesh.name = prim.GetPath().GetString();
             vol_mesh.positions = {
                 {bmin.x, bmin.y, bmin.z},
@@ -296,17 +296,17 @@ bool UsdSceneSession::StageImport::traverse() {
             out.stats.logical_triangles += ntris;
             out.stats.emitted_triangles += ntris;
 
-            const contract::GeometryId gid{session._next_id++};
-            delta.emplace<contract::UpsertGeometry>(gid, std::move(vol_mesh));
+            const scene::GeometryId gid{session._next_id++};
+            delta.emplace<scene::UpsertGeometry>(gid, std::move(vol_mesh));
             session._geometry_ids.try_emplace(prim.GetPath().GetString(), gid);
             ++out.stats.emitted_geometries;
 
-            std::uint32_t inst_vis_mask = contract::all_ray_visibility;
+            std::uint32_t inst_vis_mask = scene::all_ray_visibility;
             bool inst_caster = false;
             bool inst_receiver = false;
             resolve_inst_flags(prim, inst_vis_mask, inst_caster, inst_receiver);
 
-            contract::InstanceDesc inst;
+            scene::InstanceDesc inst;
             inst.name = prim.GetName().GetString();
             inst.geometry = gid;
             inst.transform = Mat4f{};
@@ -314,8 +314,8 @@ bool UsdSceneSession::StageImport::traverse() {
             inst.light_links = light_links.links(light_links.group(prim.GetPath()));
             inst.is_caustics_caster = inst_caster;
             inst.is_caustics_receiver = inst_receiver;
-            const contract::InstanceId iid{session._next_id++};
-            delta.emplace<contract::UpsertInstance>(iid, std::move(inst));
+            const scene::InstanceId iid{session._next_id++};
+            delta.emplace<scene::UpsertInstance>(iid, std::move(inst));
             session._instance_ids.try_emplace(prim.GetPath().GetString(), iid);
             ++out.stats.emitted_instances;
             reconcile_volumes_hash.add("vol", prim.GetPath().GetString());
@@ -329,9 +329,9 @@ bool UsdSceneSession::StageImport::traverse() {
                 sample, xform_cache, prim, session._space, options, effective_enable_dof,
                 &out.diagnostics);
             if (!cam) { return false; }
-            const contract::CameraId cid{session._next_id++};
+            const scene::CameraId cid{session._next_id++};
             const std::string ppath = prim.GetPath().GetString();
-            delta.emplace<contract::UpsertCamera>(cid, std::move(*cam));
+            delta.emplace<scene::UpsertCamera>(cid, std::move(*cam));
             session._camera_ids.emplace(ppath, cid);
             ++out.stats.emitted_cameras;
             if (!first_camera) {
@@ -355,7 +355,7 @@ bool UsdSceneSession::StageImport::traverse() {
             sample.attribute(dome.GetIntensityAttr(), &intensity);
             sample.attribute(dome.GetExposureAttr(), &exposure);
             pxr::SdfAssetPath tex_asset;
-            std::optional<contract::ImageId> env_img;
+            std::optional<scene::ImageId> env_img;
             bool is_srgb = false;
             if (sample.attribute(prim.GetAttribute(pxr::TfToken("inputs:texture:file")), &tex_asset)) {
                 const auto disk_p = resolve_asset_disk_path(tex_asset, stage_dir);
@@ -365,8 +365,8 @@ bool UsdSceneSession::StageImport::traverse() {
                                ext == ".tga" || ext == ".bmp");
                     env_img = resolve_image_asset_impl(
                         disk_p.string(),
-                        is_srgb ? contract::ImageColorSpace::srgb
-                                : contract::ImageColorSpace::data,
+                        is_srgb ? scene::ImageColorSpace::srgb
+                                : scene::ImageColorSpace::data,
                         true);
                 }
             }
@@ -503,8 +503,8 @@ bool UsdSceneSession::StageImport::traverse() {
             if (!opt_light) {
                 continue;
             }
-            const contract::LightId lid{session._next_id++};
-            delta.emplace<contract::UpsertLight>(lid, std::move(*opt_light));
+            const scene::LightId lid{session._next_id++};
+            delta.emplace<scene::UpsertLight>(lid, std::move(*opt_light));
             session._light_ids.emplace(ppath, lid);
             if (options.retain_stage_for_animation) {
                 emitted_lights_for_anim.push_back(AnimatedLightEntry{
@@ -521,12 +521,12 @@ bool UsdSceneSession::StageImport::traverse() {
             const pxr::UsdGeomMesh mesh_schema(prim);
             const auto resolved_mat = resolve_bound_material(prim, prepared_mesh(prim));
             const auto bindings = resolve_face_bindings(prim, resolved_mat);
-            const contract::MaterialId mat_id = resolved_mat.id;
+            const scene::MaterialId mat_id = resolved_mat.id;
             const pxr::GfMatrix4d prim_world_gf =
                 sample.world(xform_cache, prim);
             const Mat4f world_usd = mat4d_to_core_mat4f(prim_world_gf);
             const Mat4f world_core = usd_transform_to_core(session._space, world_usd);
-            std::uint32_t inst_vis_mask = contract::all_ray_visibility;
+            std::uint32_t inst_vis_mask = scene::all_ray_visibility;
             bool inst_caster = false;
             bool inst_receiver = false;
             resolve_inst_flags(prim, inst_vis_mask, inst_caster, inst_receiver);
@@ -549,7 +549,7 @@ bool UsdSceneSession::StageImport::traverse() {
                     }
                 }
                 flush_meshes();
-                contract::TriangleMeshDesc mesh;
+                scene::TriangleMeshDesc mesh;
                 if (!convert_mesh_data(
                         mesh_schema, &bake, world_core, mat_id, resolved_mat.disp, bindings, mesh)) {
                     return;
@@ -587,8 +587,8 @@ bool UsdSceneSession::StageImport::traverse() {
                     }
                 }
                 const float occ_scale = max_axis_scale(world_core);
-                const contract::GeometryId reserved_gid{session._next_id++};
-                const contract::InstanceId reserved_iid{session._next_id++};
+                const scene::GeometryId reserved_gid{session._next_id++};
+                const scene::InstanceId reserved_iid{session._next_id++};
                 PreSubdivOccurrence occ{
                     .prim = prim,
                     .prim_path = prim.GetPath().GetString(),
@@ -641,13 +641,13 @@ bool UsdSceneSession::StageImport::traverse() {
                         }
                     }
                 }
-                contract::GeometryId gid{};
+                scene::GeometryId gid{};
                 std::uint64_t mesh_tris = 0u;
                 if (const auto git = prototype_geometries.find(proto_key);
                     git != prototype_geometries.end()) {
                     gid = git->second;
                 } else {
-                    contract::TriangleMeshDesc mesh;
+                    scene::TriangleMeshDesc mesh;
                     mesh.name = prim.GetName().GetString();
                     if (!convert_mesh_data(
                             mesh_schema, nullptr, world_core, mat_id, resolved_mat.disp, bindings, mesh)) {
@@ -655,8 +655,8 @@ bool UsdSceneSession::StageImport::traverse() {
                     }
                     mesh_tris = mesh.triangles.size();
                     out.stats.logical_triangles += mesh_tris;
-                    gid = contract::GeometryId{session._next_id++};
-                    std::optional<contract::GeometryId> shared;
+                    gid = scene::GeometryId{session._next_id++};
+                    std::optional<scene::GeometryId> shared;
                     if (options.share_identical_meshes && !prim.IsInstanceProxy() &&
                         !volume_boundary && !(options.enable_displacement && resolved_mat.disp.enabled)) {
                         shared = static_meshes.find_or_record(delta, mesh);
@@ -665,7 +665,7 @@ bool UsdSceneSession::StageImport::traverse() {
                         gid = *shared;
                     } else {
                         out.stats.emitted_triangles += mesh_tris;
-                        delta.emplace<contract::UpsertGeometry>(gid, std::move(mesh));
+                        delta.emplace<scene::UpsertGeometry>(gid, std::move(mesh));
                         ++out.stats.emitted_geometries;
                     }
                     session._geometry_ids.try_emplace(proto_key, gid);
@@ -674,7 +674,7 @@ bool UsdSceneSession::StageImport::traverse() {
                 ++out.stats.logical_meshes;
                 reconcile_non_pi_meshes_hash.add("mesh", prim.GetPath().GetString());
 
-                contract::InstanceDesc inst;
+                scene::InstanceDesc inst;
                 inst.name = prim.GetName().GetString();
                 inst.geometry = gid;
                 inst.transform = world_core;
@@ -685,8 +685,8 @@ bool UsdSceneSession::StageImport::traverse() {
                 if (prim.IsInstanceProxy() && bindings.empty()) {
                     inst.material_overrides = {mat_id};
                 }
-                const contract::InstanceId iid{session._next_id++};
-                delta.emplace<contract::UpsertInstance>(iid, std::move(inst));
+                const scene::InstanceId iid{session._next_id++};
+                delta.emplace<scene::UpsertInstance>(iid, std::move(inst));
                 session._instance_ids.emplace(prim.GetPath().GetString(), iid);
                 ++out.stats.emitted_instances;
             } else if (prim.IsInstanceProxy()) {

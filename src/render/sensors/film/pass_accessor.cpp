@@ -14,7 +14,7 @@
 #include <type_traits>
 
 namespace psycles::render::detail {
-using contract::PassKind;
+using scene::PassKind;
 
 namespace {
 

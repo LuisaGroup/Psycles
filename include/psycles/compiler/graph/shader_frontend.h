@@ -18,7 +18,7 @@ struct ShaderFrontendDiagnostic {
 };
 
 struct ShaderFrontendResult {
-    std::optional<contract::MaterialDesc> material;
+    std::optional<scene::MaterialDesc> material;
     std::vector<ShaderFrontendDiagnostic> diagnostics;
 
     [[nodiscard]] bool ok() const noexcept {
@@ -43,7 +43,7 @@ public:
 };
 
 [[nodiscard]] ShaderFrontendResult validate_material_graph(
-    contract::MaterialDesc material);
+    scene::MaterialDesc material);
 
 class ShaderFrontendRegistry {
 private:

@@ -22,7 +22,7 @@
 namespace psycles::adapter::usd {
 namespace {
 
-using namespace psycles::contract;
+using namespace psycles::scene;
 using namespace psycles::compiler;
 
 constexpr float k_deg_to_rad = 3.14159265358979323846f / 180.0f;

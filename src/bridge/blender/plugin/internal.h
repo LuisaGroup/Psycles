@@ -36,18 +36,18 @@ namespace psycles::adapter::blender::plugin {
 void write_cstr(char *dst, std::size_t cap, std::string_view text) noexcept;
 
 struct PassBuffer {
-    psycles::contract::PassRequest request;
+    psycles::scene::PassRequest request;
     std::uint32_t width{};
     std::uint32_t height{};
     std::uint32_t channels{};
     std::vector<float> pixels;
 };
 
-class BridgeOutputSink final : public psycles::contract::OutputSink {
+class BridgeOutputSink final : public psycles::scene::OutputSink {
 private:
     bool _flip_y{true};
     bool _cancelled{false};
-    psycles::contract::PixelWindow _window;
+    psycles::scene::PixelWindow _window;
     std::vector<PassBuffer> _buffers;
 
 public:
@@ -57,8 +57,8 @@ public:
         return _buffers;
     }
 
-    void begin(const psycles::contract::RenderSettings &settings) override;
-    void write(const psycles::contract::PassTile &tile) override;
+    void begin(const psycles::scene::RenderSettings &settings) override;
+    void write(const psycles::scene::PassTile &tile) override;
     void end(bool cancelled) override { _cancelled = cancelled; }
 };
 
@@ -72,13 +72,13 @@ struct SceneImpl {
     // Declared first so `compiled` always destroys before `engine`.
     std::shared_ptr<EngineImpl> engine;
     psycles::adapter::blender::BlenderSceneImport imported;
-    psycles::contract::CameraDesc default_camera{};
-    std::unique_ptr<psycles::contract::CompiledScene> compiled;
+    psycles::scene::CameraDesc default_camera{};
+    std::unique_ptr<psycles::scene::CompiledScene> compiled;
 };
 
 struct SessionSpecializationKey {
-    psycles::contract::SpectrumConfig spectrum{};
-    psycles::contract::SamplerConfig sampler{};
+    psycles::scene::SpectrumConfig spectrum{};
+    psycles::scene::SamplerConfig sampler{};
     std::string caustics_solver{"mnee"};
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
@@ -91,32 +91,32 @@ struct SessionImpl {
     // Declared first so `session` always destroys before `scene` and `engine`.
     std::shared_ptr<SceneImpl> scene;
     std::mutex op_mutex;
-    std::vector<psycles::contract::PassRequest> passes;
+    std::vector<psycles::scene::PassRequest> passes;
     BridgeOutputSink sink;
     std::atomic_bool cancelled{false};
     SessionSpecializationKey specialization_key{};
-    std::unique_ptr<psycles::contract::RenderSession> session;
+    std::unique_ptr<psycles::scene::RenderSession> session;
 };
 
 [[nodiscard]] SessionSpecializationKey session_specialization_key(
-    const psycles::contract::RenderSettings &settings);
+    const psycles::scene::RenderSettings &settings);
 
-[[nodiscard]] std::vector<psycles::contract::PassRequest> parse_pass_descs(
+[[nodiscard]] std::vector<psycles::scene::PassRequest> parse_pass_descs(
     const PsyclesPassDesc *passes,
     std::size_t pass_count);
 
-[[nodiscard]] psycles::contract::RenderSettings make_render_settings(
+[[nodiscard]] psycles::scene::RenderSettings make_render_settings(
     const psycles::adapter::blender::BlenderSceneImport &imported,
     const PsyclesRenderParams *params,
-    std::vector<psycles::contract::PassRequest> passes);
+    std::vector<psycles::scene::PassRequest> passes);
 
 [[nodiscard]] bool apply_session_reconfigure_locked(
     SessionImpl &impl,
-    const psycles::contract::CameraDesc &camera,
-    const psycles::contract::RenderSettings &settings,
+    const psycles::scene::CameraDesc &camera,
+    const psycles::scene::RenderSettings &settings,
     std::string &out_error);
 
-[[nodiscard]] psycles::contract::CameraDesc convert_camera(
+[[nodiscard]] psycles::scene::CameraDesc convert_camera(
     const PsyclesCameraDesc &src);
 
 [[nodiscard]] std::shared_ptr<SceneImpl> compile_scene_impl(
@@ -130,7 +130,7 @@ struct SessionImpl {
 [[nodiscard]] std::shared_ptr<SessionImpl> create_session_impl(
     const std::shared_ptr<SceneImpl> &scene,
     const PsyclesRenderParams *params,
-    std::vector<psycles::contract::PassRequest> passes,
+    std::vector<psycles::scene::PassRequest> passes,
     std::string &out_error);
 
 } // namespace psycles::adapter::blender::plugin

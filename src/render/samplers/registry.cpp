@@ -29,7 +29,7 @@ SamplerRegistry &SamplerRegistry::instance() noexcept {
 
 std::shared_ptr<SamplerInstance> SamplerRegistry::create(
     luisa::compute::Device &device, luisa::compute::Stream &stream,
-    const contract::SamplerConfig &config) const {
+    const scene::SamplerConfig &config) const {
   const auto plugin = find(config);
   if (!plugin) {
     LUISA_ERROR_WITH_LOCATION(

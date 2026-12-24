@@ -28,7 +28,7 @@ struct TileGuidingTestAccess {
         std::vector<luisa::uint> denoised;
     };
 
-    static Snapshot read(contract::RenderSession &base) {
+    static Snapshot read(scene::RenderSession &base) {
         auto &session = static_cast<LuisaRenderSession &>(base);
         Snapshot result;
         result.raw.resize(session._volume_guiding_raw.size());
@@ -46,7 +46,7 @@ namespace {
 
 using namespace psycles;
 using namespace psycles::compiler;
-using namespace psycles::contract;
+using namespace psycles::scene;
 
 using namespace volume_path_fixture;
 

@@ -26,37 +26,37 @@ namespace psycles::adapter::blender {
 
 namespace {
 
-using contract::CameraDesc;
-using contract::CameraId;
-using contract::CameraProjection;
-using contract::CameraSensorFit;
-using contract::CurveGeometryDesc;
-using contract::CurveShape;
-using contract::DisplacementMethod;
-using contract::EnvironmentDesc;
-using contract::EnvironmentSunDesc;
-using contract::EmissionSampling;
-using contract::GeometryId;
-using contract::ImageAlphaType;
-using contract::ImageColorSpace;
-using contract::ImageDesc;
-using contract::ImageId;
-using contract::InstanceId;
-using contract::LightDesc;
-using contract::LightId;
-using contract::LightType;
-using contract::MaterialDesc;
-using contract::MaterialId;
-using contract::MeshAttributeDomain;
-using contract::NishitaSkyDesc;
-using contract::SceneSnapshot;
-using contract::ShaderDomain;
-using contract::ShaderGraph;
-using contract::SocketValue;
-using contract::TriangleMeshDesc;
-using contract::VolumeInterpolation;
-using contract::VolumeSampling;
-using contract::WorldSampling;
+using scene::CameraDesc;
+using scene::CameraId;
+using scene::CameraProjection;
+using scene::CameraSensorFit;
+using scene::CurveGeometryDesc;
+using scene::CurveShape;
+using scene::DisplacementMethod;
+using scene::EnvironmentDesc;
+using scene::EnvironmentSunDesc;
+using scene::EmissionSampling;
+using scene::GeometryId;
+using scene::ImageAlphaType;
+using scene::ImageColorSpace;
+using scene::ImageDesc;
+using scene::ImageId;
+using scene::InstanceId;
+using scene::LightDesc;
+using scene::LightId;
+using scene::LightType;
+using scene::MaterialDesc;
+using scene::MaterialId;
+using scene::MeshAttributeDomain;
+using scene::NishitaSkyDesc;
+using scene::SceneSnapshot;
+using scene::ShaderDomain;
+using scene::ShaderGraph;
+using scene::SocketValue;
+using scene::TriangleMeshDesc;
+using scene::VolumeInterpolation;
+using scene::VolumeSampling;
+using scene::WorldSampling;
 
 using detail::Document;
 using detail::boolean;
@@ -104,7 +104,7 @@ static_assert(std::is_trivially_copyable_v<BlenderPlacement>);
 void read_placement_chunks(
     yyjson_val *layout,
     std::span<const std::byte> bytes,
-    const std::vector<contract::InstanceDesc> &templates,
+    const std::vector<scene::InstanceDesc> &templates,
     SceneSnapshot &scene) {
     auto *chunks = member(layout, "chunks");
     const auto total = placement_field(layout, "count");
@@ -354,7 +354,7 @@ void read_placement_chunks(
         scene.revision = 1u;
         auto *scene_cycles_sync = member(root, "cycles_sync");
         if (scene_cycles_sync != nullptr && !yyjson_is_null(scene_cycles_sync)) {
-            auto &compat = contract::ensure_cycles_compat(scene);
+            auto &compat = scene::ensure_cycles_compat(scene);
             compat.object_count = optional_unsigned_number(
                 member(scene_cycles_sync, "object_count"));
             compat.uses_light_linking = boolean(
@@ -423,7 +423,7 @@ void read_placement_chunks(
             MaterialDesc{
                 .name = "__cycles_default_surface__",
                 .shader = cycles_default_surface_graph(),
-                .cycles_compat = contract::CyclesMaterialCompatMeta{}});
+                .cycles_compat = scene::CyclesMaterialCompatMeta{}});
 
         auto *materials = member(root, "materials");
         std::vector<yyjson_val *> material_vals;
@@ -483,7 +483,7 @@ void read_placement_chunks(
                     }
                     return 0.0f;
                 }(),
-                .cycles_compat = contract::CyclesMaterialCompatMeta{
+                .cycles_compat = scene::CyclesMaterialCompatMeta{
                     .shader_index = optional_unsigned_number(
                         member(cycles_sync, "shader_index")),
                     .pass_id = static_cast<std::int32_t>(
@@ -605,7 +605,7 @@ void read_placement_chunks(
             scene.shader_color_space.luma_weights);
         scene.shader_color_space.luma_weights = parsed_luma;
         scene.shader_color_space.blender_compat =
-            contract::BlenderColorSpaceCompatMeta{.luma_weights = parsed_luma};
+            scene::BlenderColorSpaceCompatMeta{.luma_weights = parsed_luma};
         auto *xyz_to_rgb =
             member(shader_transforms, "xyz_to_rgb");
         auto *rec709_to_rgb =
@@ -780,19 +780,19 @@ void read_placement_chunks(
         if (direct_light_sampling ==
             "MULTIPLE_IMPORTANCE_SAMPLING") {
             result.integrator.direct_light_sampling =
-                contract::DirectLightSampling::
+                scene::DirectLightSampling::
                     multiple_importance_sampling;
         } else if (
             direct_light_sampling ==
             "FORWARD_PATH_TRACING") {
             result.integrator.direct_light_sampling =
-                contract::DirectLightSampling::
+                scene::DirectLightSampling::
                     forward_path_tracing;
         } else if (
             direct_light_sampling ==
             "NEXT_EVENT_ESTIMATION") {
             result.integrator.direct_light_sampling =
-                contract::DirectLightSampling::
+                scene::DirectLightSampling::
                     next_event_estimation;
         } else {
             throw std::runtime_error(
@@ -900,19 +900,19 @@ void read_placement_chunks(
         if (pixel_filter_type.empty() ||
             pixel_filter_type == "BOX") {
             result.pixel_filter =
-                contract::PixelFilter::box;
+                scene::PixelFilter::box;
             // Cycles defines BOX as one complete pixel regardless of the
             // dormant Blender filter_width property. Normalize legacy or
             // third-party bundles here as well as in the exporter.
             result.filter_width = 1.0f;
         } else if (pixel_filter_type == "GAUSSIAN") {
             result.pixel_filter =
-                contract::PixelFilter::gaussian;
+                scene::PixelFilter::gaussian;
             result.filter_width = requested_filter_width;
         } else if (
             pixel_filter_type == "BLACKMAN_HARRIS") {
             result.pixel_filter =
-                contract::PixelFilter::blackman_harris;
+                scene::PixelFilter::blackman_harris;
             result.filter_width = requested_filter_width;
         } else {
             throw std::runtime_error(
@@ -948,11 +948,11 @@ void read_placement_chunks(
                       : number(member(camera, "lens"), 50.0f) *
                             1.0e-3f / (2.0f * f_stop)
                 : 0.0f;
-        std::optional<contract::CameraSensor> camera_sensor;
+        std::optional<scene::CameraSensor> camera_sensor;
         if (member(camera, "sensor_width") != nullptr &&
             member(camera, "sensor_height") != nullptr &&
             member(camera, "lens") != nullptr) {
-            camera_sensor = contract::CameraSensor{
+            camera_sensor = scene::CameraSensor{
                 number(member(camera, "lens")),
                 number(member(camera, "sensor_width")),
                 number(member(camera, "sensor_height"))};
@@ -1085,7 +1085,7 @@ void read_placement_chunks(
         if (binary_instances && (!yyjson_is_arr(records) || geometry_bin.size() < 16u)) {
             throw std::runtime_error("missing Blender placement templates or header");
         }
-        std::vector<contract::InstanceDesc> templates;
+        std::vector<scene::InstanceDesc> templates;
         yyjson_arr_iter instance_iterator = yyjson_arr_iter_with(records);
         std::uint64_t instance_index = 1u;
         while (auto *instance =
@@ -1108,7 +1108,7 @@ void read_placement_chunks(
             auto *visibility = member(instance, "visibility");
             auto *cycles_sync =
                 member(instance, "cycles_sync");
-            auto desc = contract::InstanceDesc{
+            auto desc = scene::InstanceDesc{
                     .name = text(member(instance, "name")),
                     .geometry = geometry_id,
                     .transform =
@@ -1167,7 +1167,7 @@ void read_placement_chunks(
                             instance,
                             "shadow_terminator_shading_offset"),
                         0.0f),
-                    .cycles_compat = contract::CyclesInstanceCompatMeta{
+                    .cycles_compat = scene::CyclesInstanceCompatMeta{
                         .asset_name = text(member(instance, "asset_name")),
                         .random_id = optional_unsigned_number(
                             member(instance, "random_id")),
@@ -1255,7 +1255,7 @@ void read_placement_chunks(
                                 image_alpha_types,
                                 node_groups,
                                 result.diagnostics),
-                        .cycles_compat = contract::CyclesMaterialCompatMeta{
+                        .cycles_compat = scene::CyclesMaterialCompatMeta{
                             .shader_index = optional_unsigned_number(member(
                                 cycles_sync,
                                 "shader_index")),
@@ -1362,7 +1362,7 @@ void read_placement_chunks(
                             light,
                             "shadow_terminator_geometry_offset"),
                         0.1f),
-                    .cycles_compat = contract::CyclesLightCompatMeta{
+                    .cycles_compat = scene::CyclesLightCompatMeta{
                         .asset_name = text(member(light, "asset_name")),
                         .shader_index = optional_unsigned_number(member(
                             cycles_sync,
@@ -1439,7 +1439,7 @@ void read_placement_chunks(
                         volume_interpolation(text(
                             member(world, "volume_interpolation"),
                             "LINEAR")),
-                    .cycles_compat = contract::CyclesMaterialCompatMeta{
+                    .cycles_compat = scene::CyclesMaterialCompatMeta{
                         .shader_index = optional_unsigned_number(member(
                             world_cycles_sync,
                             "shader_index")),
@@ -1448,7 +1448,7 @@ void read_placement_chunks(
                                 member(world_cycles_sync, "pass_id"), 0))}});
             scene.world_shader = world_id;
             {
-                auto &compat = contract::ensure_cycles_compat(scene);
+                auto &compat = scene::ensure_cycles_compat(scene);
                 compat.background_asset_name = text(member(world, "name"));
                 compat.background_object_index = optional_unsigned_number(
                     member(world_cycles_sync, "object_index"));

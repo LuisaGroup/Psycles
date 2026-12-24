@@ -373,13 +373,13 @@ void Import::read_scene() {
 
 } // namespace detail
 
-std::optional<contract::CameraId> SmsSceneSession::find_camera(std::string_view name) const noexcept {
+std::optional<scene::CameraId> SmsSceneSession::find_camera(std::string_view name) const noexcept {
     const auto it = _cameras.find(name);
     if (it == _cameras.end()) { return {}; }
     return it->second;
 }
 
-std::optional<contract::MaterialId> SmsSceneSession::find_material(std::string_view name) const noexcept {
+std::optional<scene::MaterialId> SmsSceneSession::find_material(std::string_view name) const noexcept {
     const auto it = _materials.find(name);
     if (it == _materials.end()) { return {}; }
     return it->second;
@@ -408,7 +408,7 @@ SmsLoadResult SmsSceneSession::load_sms_file(const std::filesystem::path &path, 
         if (options.strict && !job.warnings.empty()) {
             throw std::runtime_error{"strict SMS import rejected unsupported content"};
         }
-        contract::SceneDatabase next;
+        scene::SceneDatabase next;
         const auto applied = next.apply(job.delta);
         for (const auto &d : applied.diagnostics) { out.diagnostics.push_back(d.message); }
         if (!applied.committed) { return out; }

@@ -11,20 +11,20 @@ namespace psycles::compiler {
 class ShaderProgram {
 
 private:
-    contract::ShaderGraph _graph;
-    contract::GraphAnalysis _analysis;
+    scene::ShaderGraph _graph;
+    scene::GraphAnalysis _analysis;
 
 public:
-    ShaderProgram(contract::ShaderGraph graph, contract::GraphAnalysis analysis) noexcept
+    ShaderProgram(scene::ShaderGraph graph, scene::GraphAnalysis analysis) noexcept
         : _graph{std::move(graph)}, _analysis{std::move(analysis)} {}
 
-    [[nodiscard]] const contract::ShaderGraph &graph() const noexcept { return _graph; }
-    [[nodiscard]] const contract::GraphAnalysis &analysis() const noexcept { return _analysis; }
+    [[nodiscard]] const scene::ShaderGraph &graph() const noexcept { return _graph; }
+    [[nodiscard]] const scene::GraphAnalysis &analysis() const noexcept { return _analysis; }
 };
 
 struct ShaderCompilation {
     std::shared_ptr<const ShaderProgram> program;
-    std::vector<contract::GraphDiagnostic> diagnostics;
+    std::vector<scene::GraphDiagnostic> diagnostics;
 
     [[nodiscard]] bool ok() const noexcept { return program != nullptr; }
 };
@@ -32,17 +32,17 @@ struct ShaderCompilation {
 class ShaderCompiler {
 
 private:
-    contract::NodeRegistry _registry;
+    scene::NodeRegistry _registry;
 
 public:
-    explicit ShaderCompiler(contract::NodeRegistry registry) noexcept
+    explicit ShaderCompiler(scene::NodeRegistry registry) noexcept
         : _registry{std::move(registry)} {}
 
-    [[nodiscard]] const contract::NodeRegistry &registry() const noexcept {
+    [[nodiscard]] const scene::NodeRegistry &registry() const noexcept {
         return _registry;
     }
 
-    [[nodiscard]] ShaderCompilation compile(const contract::ShaderGraph &graph) const;
+    [[nodiscard]] ShaderCompilation compile(const scene::ShaderGraph &graph) const;
 };
 
 }// namespace psycles::compiler

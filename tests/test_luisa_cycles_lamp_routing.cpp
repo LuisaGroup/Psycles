@@ -19,7 +19,7 @@ namespace {
 using namespace luisa::compute;
 using namespace luisa::compute::coro;
 using namespace psycles::render::detail;
-namespace contract = psycles::contract;
+namespace scene = psycles::scene;
 namespace f = psycles::test_support::lamp_routing;
 namespace path = psycles::render::cycles_path_state;
 
@@ -35,7 +35,7 @@ PathKernelConfig make_config(
       .scene = scene,
       .sampler = std::move(sampler),
       .light_transport = make_light_transport_callables(
-          contract::DirectLightSampling::multiple_importance_sampling),
+          scene::DirectLightSampling::multiple_importance_sampling),
       .light_distribution_sample = unbound<LightDistributionSampleCallable>(),
       .light_tree = {unbound<LightTreeSampleCallable>(),
                      unbound<LightTreeSampleCallable>(),
@@ -49,30 +49,30 @@ PathKernelConfig make_config(
       .trace_shadow = unbound<TraceShadowCallable>()};
 }
 
-contract::SceneSnapshot fixture() {
-  contract::SceneSnapshot scene;
-  const contract::CameraId camera{1};
-  scene.cameras.emplace(camera, contract::CameraDesc{});
+scene::SceneSnapshot fixture() {
+  scene::SceneSnapshot scene;
+  const scene::CameraId camera{1};
+  scene.cameras.emplace(camera, scene::CameraDesc{});
   scene.active_camera = camera;
   // A genuine, off-ray mesh keeps the production scene traversal bound.
   // Every fixture ray misses it, matching the supplied Cycles BVH result.
-  contract::ShaderGraph graph;
+  scene::ShaderGraph graph;
   const auto closure = graph.add_node(
       psycles::compiler::node_type::null_closure, "Off-ray material");
-  graph.set_root(contract::ShaderDomain::surface,
-                 contract::OutputRef{closure, "Closure"});
-  const contract::MaterialId material{1};
-  const contract::GeometryId geometry{1};
+  graph.set_root(scene::ShaderDomain::surface,
+                 scene::OutputRef{closure, "Closure"});
+  const scene::MaterialId material{1};
+  const scene::GeometryId geometry{1};
   scene.materials.emplace(material,
-                          contract::MaterialDesc{.shader = std::move(graph)});
-  contract::TriangleMeshDesc mesh;
+                          scene::MaterialDesc{.shader = std::move(graph)});
+  scene::TriangleMeshDesc mesh;
   mesh.positions = {{10, 0, 10}, {11, 0, 10}, {10, 1, 10}};
   mesh.triangles = {{0, 1, 2}};
   mesh.material_slots = {material};
   scene.geometries.emplace(geometry, std::move(mesh));
   scene.instances.emplace(
-      contract::InstanceId{1},
-      contract::InstanceDesc{.geometry = geometry, .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index = 0}});
+      scene::InstanceId{1},
+      scene::InstanceDesc{.geometry = geometry, .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index = 0}});
   for (unsigned i = 0; i < f::light_count; ++i) {
     psycles::Mat4f transform;
     transform.elements[0] = transform.elements[10] = f::axis;
@@ -80,9 +80,9 @@ contract::SceneSnapshot fixture() {
     transform.elements[8] = f::axis;
     transform.elements[14] = float(i + 1);
     scene.lights.emplace(
-        contract::LightId{i + 1},
-        contract::LightDesc{.name = "Dark spot endpoint",
-                            .type = contract::LightType::spot,
+        scene::LightId{i + 1},
+        scene::LightDesc{.name = "Dark spot endpoint",
+                            .type = scene::LightType::spot,
                             .transform = transform,
                             .color = {1, 1, 1},
                             .power = 1,
@@ -92,7 +92,7 @@ contract::SceneSnapshot fixture() {
                             .normalize = true,
                             .is_sphere = true,
                             .use_mis = true,
-                            .cycles_compat = ::psycles::contract::CyclesLightCompatMeta{.object_index = f::first_light_object + i}});
+                            .cycles_compat = ::psycles::scene::CyclesLightCompatMeta{.object_index = f::first_light_object + i}});
   }
   return scene;
 }

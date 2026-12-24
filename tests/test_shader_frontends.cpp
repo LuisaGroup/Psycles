@@ -22,7 +22,7 @@ void expect(bool cond, const std::string &msg) {
     }
 }
 
-void compile_to_svm(const psycles::contract::MaterialDesc &mat) {
+void compile_to_svm(const psycles::scene::MaterialDesc &mat) {
     const psycles::compiler::ShaderCompiler compiler{
         psycles::compiler::make_core_node_registry()};
     const auto compiled = compiler.compile(mat.shader);
@@ -47,7 +47,7 @@ void compile_to_svm(const psycles::contract::MaterialDesc &mat) {
 
 int main() {
     using namespace psycles::compiler;
-    using namespace psycles::contract;
+    using namespace psycles::scene;
     using psycles::Vec2f;
     using psycles::Vec3f;
 

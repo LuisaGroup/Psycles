@@ -25,9 +25,9 @@ struct SceneImageUploadScratch {
 };
 
 struct InstanceDeltaRecord {
-    contract::GeometryId geometry_id{};
+    scene::GeometryId geometry_id{};
     Mat4f transform{};
-    std::vector<contract::MaterialId> material_overrides;
+    std::vector<scene::MaterialId> material_overrides;
     std::uint32_t visibility_mask{~std::uint32_t{0u}};
     bool is_shadow_catcher{false};
     bool is_caustics_caster{false};
@@ -51,7 +51,7 @@ struct SceneDeltaHostState {
     bool has_partitioned_instances{false};
     // Both upload and delta validation walk SceneSnapshot's ordered instance
     // map. Keep that order and the IDs without duplicating the tree.
-    std::vector<std::pair<contract::InstanceId, InstanceDeltaRecord>> instances;
+    std::vector<std::pair<scene::InstanceId, InstanceDeltaRecord>> instances;
     luisa::vector<InstanceGpu> instance_gpu;
     bool instances_mapped{};
     luisa::vector<EmissiveTriangleGpu> emissive_triangles;
@@ -69,7 +69,7 @@ struct SceneDeltaHostState {
     std::uint32_t intersectable_light_type_mask{0u};
     bool any_intersectable_light_camera_visible{false};
     bool any_intersectable_light_indirect_mis{false};
-    std::map<contract::MaterialId, std::uint32_t> material_shader_indices;
+    std::map<scene::MaterialId, std::uint32_t> material_shader_indices;
 };
 
 struct SceneUploadBuildState {
@@ -78,24 +78,24 @@ struct SceneUploadBuildState {
     std::shared_ptr<LuisaSceneData> data;
     std::shared_ptr<SceneDeltaHostState> delta_state;
     std::optional<Stream> stream;
-    std::vector<contract::RenderDiagnostic> diagnostics;
+    std::vector<scene::RenderDiagnostic> diagnostics;
 
-    std::set<contract::MaterialId> surface_bssrdf_materials;
+    std::set<scene::MaterialId> surface_bssrdf_materials;
     SubsurfaceSceneComponent subsurface_scene{};
     SubsurfaceScenePlan subsurface_scene_plan{};
     std::optional<AmbientOcclusionSceneComponent> ambient_occlusion_scene;
     std::vector<std::uint8_t> ao_local_pin_instance_mask;
     std::vector<CyclesInstanceIntersectionPlan> cycles_instance_intersection_plan;
-    std::map<contract::GeometryId, Mat4f> cycles_static_transform_by_geometry;
-    std::set<contract::InstanceId> volume_object_instances;
+    std::map<scene::GeometryId, Mat4f> cycles_static_transform_by_geometry;
+    std::set<scene::InstanceId> volume_object_instances;
     SceneAttributeResidencyPlan attribute_residency{};
     std::uint32_t next_attribute_slot{0u};
 
     SceneImageUploadScratch image_scratch{};
 
     std::vector<GeometryUpload> uploads;
-    std::map<contract::GeometryId, std::uint32_t> geometry_indices;
-    std::map<contract::GeometryId, std::uint32_t> cycles_primitive_offsets;
+    std::map<scene::GeometryId, std::uint32_t> geometry_indices;
+    std::map<scene::GeometryId, std::uint32_t> cycles_primitive_offsets;
     CurveSceneUploadResult curve_upload{};
     luisa::vector<GeometryGpu> geometry_gpu;
     luisa::vector<MaterialBindingGpu> geometry_materials;
@@ -115,13 +115,13 @@ struct SceneUploadBuildState {
 struct CompiledSceneDataResult {
     std::shared_ptr<LuisaSceneData> data;
     std::shared_ptr<SceneDeltaHostState> delta_state;
-    std::vector<contract::RenderDiagnostic> diagnostics;
+    std::vector<scene::RenderDiagnostic> diagnostics;
 };
 
 [[nodiscard]] CompiledSceneDataResult compile_scene_data(
     luisa::compute::Device device,
     const LuisaPathTracerOptions &options,
-    const contract::SceneSnapshot &snapshot,
-    const contract::RenderSettings &initial_render = {});
+    const scene::SceneSnapshot &snapshot,
+    const scene::RenderSettings &initial_render = {});
 
 }// namespace psycles::render::detail

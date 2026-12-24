@@ -179,7 +179,7 @@ bool run(const char *program, const char *backend) {
                     (input.sphere ? light_flag_sphere : 0u) |
                     (input.ellipse ? light_flag_ellipse : 0u) |
                     (mode != 4u ? light_flag_use_mis : 0u);
-      light.visibility_mask = psycles::contract::all_ray_visibility;
+      light.visibility_mask = psycles::scene::all_ray_visibility;
       if (mode == 2u) {
         light.visibility_mask &= ~diffuse_visibility;
       }
@@ -277,7 +277,7 @@ bool run(const char *program, const char *backend) {
     light.flags = light_flag_normalize | light_flag_use_mis |
                   ((i & 1u) != 0u ? light_flag_sphere : 0u) |
                   ((i & 2u) != 0u ? light_flag_ellipse : 0u);
-    light.visibility_mask = psycles::contract::all_ray_visibility;
+    light.visibility_mask = psycles::scene::all_ray_visibility;
     bvh_lights.push_back(light);
   }
   const auto guide = build_intersectable_lights_and_guide(

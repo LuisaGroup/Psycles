@@ -6,8 +6,8 @@ namespace psycles::adapter::usd {
 
 using namespace stage_detail;
 
-auto UsdSceneSession::StageImport::split_oversized_mesh(contract::TriangleMeshDesc &&src,
-        std::vector<contract::TriangleMeshDesc> &out_parts) -> void {
+auto UsdSceneSession::StageImport::split_oversized_mesh(scene::TriangleMeshDesc &&src,
+        std::vector<scene::TriangleMeshDesc> &out_parts) -> void {
     const std::size_t total_tris = src.triangles.size();
     if (total_tris == 0u) {
         return;
@@ -49,7 +49,7 @@ auto UsdSceneSession::StageImport::split_oversized_mesh(contract::TriangleMeshDe
             std::min(t0 + kMaxSingleMeshTris, total_tris);
         const std::size_t c_tris = t1 - t0;
 
-        contract::TriangleMeshDesc chunk;
+        scene::TriangleMeshDesc chunk;
         chunk.name = src.name + "_part" + std::to_string(part_idx);
         chunk.material_slots = src.material_slots;
         chunk.default_uv_available = src.default_uv_available;
@@ -164,8 +164,8 @@ auto UsdSceneSession::StageImport::split_oversized_mesh(contract::TriangleMeshDe
     src = {};
 }
 
-auto UsdSceneSession::StageImport::append_single_mesh(contract::TriangleMeshDesc &&local_mesh,
-        contract::MaterialId fallback_mat,
+auto UsdSceneSession::StageImport::append_single_mesh(scene::TriangleMeshDesc &&local_mesh,
+        scene::MaterialId fallback_mat,
         const std::string &prim_path,
         std::uint32_t vis_mask,
         bool is_caustics_caster,
@@ -257,7 +257,7 @@ auto UsdSceneSession::StageImport::append_single_mesh(contract::TriangleMeshDesc
         slot_remap.push_back(mapped_slot);
     } else {
         slot_remap.reserve(local_mesh.material_slots.size());
-        for (const contract::MaterialId src_mat : local_mesh.material_slots) {
+        for (const scene::MaterialId src_mat : local_mesh.material_slots) {
             std::uint32_t mapped_slot = 0u;
             if (const auto sit = b.slot_lookup.find(src_mat);
                 sit != b.slot_lookup.end()) {
@@ -320,8 +320,8 @@ auto UsdSceneSession::StageImport::append_single_mesh(contract::TriangleMeshDesc
     }
 }
 
-auto UsdSceneSession::StageImport::append_to_merge_buckets(contract::TriangleMeshDesc &&local_mesh,
-        contract::MaterialId fallback_mat,
+auto UsdSceneSession::StageImport::append_to_merge_buckets(scene::TriangleMeshDesc &&local_mesh,
+        scene::MaterialId fallback_mat,
         const std::string &prim_path,
         std::uint32_t vis_mask,
         bool is_caustics_caster,
@@ -329,7 +329,7 @@ auto UsdSceneSession::StageImport::append_to_merge_buckets(contract::TriangleMes
     if (local_mesh.triangles.empty()) {
         return;
     }
-    std::vector<contract::TriangleMeshDesc> parts;
+    std::vector<scene::TriangleMeshDesc> parts;
     split_oversized_mesh(std::move(local_mesh), parts);
     for (auto &part : parts) {
         append_single_mesh(
@@ -340,7 +340,7 @@ auto UsdSceneSession::StageImport::append_to_merge_buckets(contract::TriangleMes
 
 auto UsdSceneSession::StageImport::append_prototype(ProtoGroup &pg, const pxr::UsdPrim &prim,
         const pxr::UsdPrim &proto, const std::string &sub_key,
-        const contract::TriangleMeshDesc &local_mesh) -> void {
+        const scene::TriangleMeshDesc &local_mesh) -> void {
     const std::uint64_t ntris = local_mesh.triangles.size();
     ++out.stats.logical_meshes;
     out.stats.logical_triangles += ntris;
@@ -456,9 +456,9 @@ auto UsdSceneSession::StageImport::append_prototype(ProtoGroup &pg, const pxr::U
             .tri_count = ntris});
 }
 
-auto UsdSceneSession::StageImport::append_static(const pxr::UsdPrim &prim, contract::MaterialId material,
+auto UsdSceneSession::StageImport::append_static(const pxr::UsdPrim &prim, scene::MaterialId material,
         std::uint32_t visibility, bool caster, bool receiver,
-        contract::TriangleMeshDesc &&mesh) -> void {
+        scene::TriangleMeshDesc &&mesh) -> void {
     ++out.stats.logical_meshes;
     out.stats.logical_triangles += mesh.triangles.size();
     const auto path = prim.GetPath().GetString();
@@ -530,24 +530,24 @@ bool UsdSceneSession::StageImport::flush_prototypes() {
                         [&](const PreSubdivGroup &g) {
                             return independent_domain(g.mat_id, g.bindings, g.disp_spec);
                         });
-        auto emit_group = [&](PreSubdivGroup &group, contract::TriangleMeshDesc &&mesh) {
+        auto emit_group = [&](PreSubdivGroup &group, scene::TriangleMeshDesc &&mesh) {
             const std::uint64_t mesh_tris = mesh.triangles.size();
             const std::uint64_t n_occ = group.occurrences.size();
             out.stats.logical_meshes += n_occ;
             out.stats.logical_triangles += mesh_tris * n_occ;
-            contract::GeometryId gid = group.gid;
+            scene::GeometryId gid = group.gid;
             if (const auto shared = static_meshes.find_or_record(delta, mesh)) {
                 gid = *shared;
             } else {
                 out.stats.emitted_triangles += mesh_tris;
-                delta.emplace<contract::UpsertGeometry>(gid, std::move(mesh));
+                delta.emplace<scene::UpsertGeometry>(gid, std::move(mesh));
                 ++out.stats.emitted_geometries;
             }
             session._geometry_ids.try_emplace(group.occurrences.front().prim_path, gid);
             for (std::size_t oi = 0u; oi < group.occurrences.size(); ++oi) {
                 const auto &occ = group.occurrences[oi];
                 reconcile_non_pi_meshes_hash.add("mesh", occ.prim_path);
-                contract::InstanceDesc inst;
+                scene::InstanceDesc inst;
                 inst.name = occ.name;
                 inst.geometry = gid;
                 inst.transform = group.placements[oi];
@@ -555,7 +555,7 @@ bool UsdSceneSession::StageImport::flush_prototypes() {
                 inst.light_links = occ.light_links;
                 inst.is_caustics_caster = occ.is_caustics_caster;
                 inst.is_caustics_receiver = occ.is_caustics_receiver;
-                delta.emplace<contract::UpsertInstance>(occ.iid, std::move(inst));
+                delta.emplace<scene::UpsertInstance>(occ.iid, std::move(inst));
                 session._instance_ids.emplace(occ.prim_path, occ.iid);
                 ++out.stats.emitted_instances;
             }
@@ -572,7 +572,7 @@ bool UsdSceneSession::StageImport::flush_prototypes() {
             }
         }
         if (can_parallel_chunk) {
-            std::vector<contract::TriangleMeshDesc> meshes(chunk);
+            std::vector<scene::TriangleMeshDesc> meshes(chunk);
             std::vector<MeshReport> reports(chunk);
             std::vector<std::uint8_t> valid(chunk, 0u);
             const auto convert_group = [&](std::size_t k, MeshReport *rep) {
@@ -632,7 +632,7 @@ bool UsdSceneSession::StageImport::flush_prototypes() {
                 if (group.occurrences.empty()) {
                     continue;
                 }
-                contract::TriangleMeshDesc mesh;
+                scene::TriangleMeshDesc mesh;
                 mesh.name = group.occurrences.front().name;
                 const bool bake_single = (singleton_merge[k] != 0u);
                 const Mat4f *bake_ptr = bake_single ? &group.placements.front() : nullptr;
@@ -782,15 +782,15 @@ bool UsdSceneSession::StageImport::flush_prototypes() {
                         }
                         const std::uint64_t ntris = part.triangles.size();
                         out.stats.emitted_triangles += ntris;
-                        const contract::GeometryId gid{session._next_id++};
-                        delta.emplace<contract::UpsertGeometry>(gid, std::move(part));
+                        const scene::GeometryId gid{session._next_id++};
+                        delta.emplace<scene::UpsertGeometry>(gid, std::move(part));
                         const std::string reg_gid_key =
                             p_idx == 0u ? pg.proto_key
                                         : (pg.proto_key + "_part" + std::to_string(p_idx));
                         session._geometry_ids.try_emplace(reg_gid_key, gid);
                         ++out.stats.emitted_geometries;
 
-                        contract::InstanceDesc inst;
+                        scene::InstanceDesc inst;
                         inst.name =
                             p_idx == 0u
                                 ? inst_rec.inst_root_path
@@ -801,8 +801,8 @@ bool UsdSceneSession::StageImport::flush_prototypes() {
                         inst.light_links = light_links.links(light_links.group(inst_rec.inst_root_path));
                         inst.is_caustics_caster = inst_rec.is_caustics_caster;
                         inst.is_caustics_receiver = inst_rec.is_caustics_receiver;
-                        const contract::InstanceId iid{session._next_id++};
-                        delta.emplace<contract::UpsertInstance>(iid, std::move(inst));
+                        const scene::InstanceId iid{session._next_id++};
+                        delta.emplace<scene::UpsertInstance>(iid, std::move(inst));
                         const std::string reg_iid_key =
                             p_idx == 0u
                                 ? inst_rec.inst_root_path
@@ -863,8 +863,8 @@ bool UsdSceneSession::StageImport::flush_prototypes() {
                     }
                     const std::uint64_t ntris = part.triangles.size();
                     out.stats.emitted_triangles += ntris;
-                    const contract::GeometryId gid{session._next_id++};
-                    delta.emplace<contract::UpsertGeometry>(gid, std::move(part));
+                    const scene::GeometryId gid{session._next_id++};
+                    delta.emplace<scene::UpsertGeometry>(gid, std::move(part));
                     const std::string reg_gid_key =
                         p_idx == 0u ? pg.proto_key
                                     : (pg.proto_key + "_part" + std::to_string(p_idx));
@@ -873,7 +873,7 @@ bool UsdSceneSession::StageImport::flush_prototypes() {
 
                     for (const std::size_t i_idx : vg.inst_indices) {
                         const auto &inst_rec = pg.instances[i_idx];
-                        contract::InstanceDesc inst;
+                        scene::InstanceDesc inst;
                         inst.name =
                             p_idx == 0u
                                 ? inst_rec.inst_root_path
@@ -884,8 +884,8 @@ bool UsdSceneSession::StageImport::flush_prototypes() {
                         inst.light_links = light_links.links(light_links.group(inst_rec.inst_root_path));
                         inst.is_caustics_caster = inst_rec.is_caustics_caster;
                         inst.is_caustics_receiver = inst_rec.is_caustics_receiver;
-                        const contract::InstanceId iid{session._next_id++};
-                        delta.emplace<contract::UpsertInstance>(iid, std::move(inst));
+                        const scene::InstanceId iid{session._next_id++};
+                        delta.emplace<scene::UpsertInstance>(iid, std::move(inst));
                         const std::string reg_iid_key =
                             p_idx == 0u
                                 ? inst_rec.inst_root_path
@@ -911,15 +911,15 @@ bool UsdSceneSession::StageImport::flush_prototypes() {
                 b.mesh.uv_layers["st"] = b.mesh.uv;
             }
             out.stats.emitted_triangles += b.mesh.triangles.size();
-            const contract::GeometryId gid{session._next_id++};
-            const contract::InstanceId iid{session._next_id++};
+            const scene::GeometryId gid{session._next_id++};
+            const scene::InstanceId iid{session._next_id++};
             const std::string reg_key =
                 (b.prim_count == 1u) ? b.first_prim_path : b.name;
-            delta.emplace<contract::UpsertGeometry>(gid, std::move(b.mesh));
+            delta.emplace<scene::UpsertGeometry>(gid, std::move(b.mesh));
             session._geometry_ids.emplace(reg_key, gid);
             ++out.stats.emitted_geometries;
 
-            contract::InstanceDesc inst;
+            scene::InstanceDesc inst;
             inst.name = reg_key;
             inst.geometry = gid;
             inst.transform = Mat4f{};
@@ -927,7 +927,7 @@ bool UsdSceneSession::StageImport::flush_prototypes() {
             inst.light_links = light_links.links(key.light_group);
             inst.is_caustics_caster = b.is_caustics_caster;
             inst.is_caustics_receiver = b.is_caustics_receiver;
-            delta.emplace<contract::UpsertInstance>(iid, std::move(inst));
+            delta.emplace<scene::UpsertInstance>(iid, std::move(inst));
             session._instance_ids.try_emplace(reg_key, iid);
             ++out.stats.emitted_instances;
         }

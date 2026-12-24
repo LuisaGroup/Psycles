@@ -18,7 +18,7 @@ namespace {
 
 template<typename T>
 [[nodiscard]] std::optional<T> literal(const GraphInput *input,
-                                       contract::SocketType type) noexcept {
+                                       scene::SocketType type) noexcept {
   if (input == nullptr || input->link != nullptr || !input->value ||
       input->value->type != type) {
     return std::nullopt;
@@ -33,14 +33,14 @@ class ValueNode final : public GraphNode {
 public:
   void constant_fold(const ConstantFolder &folder) override {
     if (const auto value =
-            literal<float>(input("Value"), contract::SocketType::floating)) {
+            literal<float>(input("Value"), scene::SocketType::floating)) {
       folder.make_constant(*value);
     }
   }
 
   void compile(SVMCompiler &compiler) override {
     const auto value =
-        literal<float>(input("Value"), contract::SocketType::floating);
+        literal<float>(input("Value"), scene::SocketType::floating);
     if (!value) {
       compiler.fail("Cycles Value node input is ill typed or linked");
       return;
@@ -60,14 +60,14 @@ class ColorNode final : public GraphNode {
 public:
   void constant_fold(const ConstantFolder &folder) override {
     if (const auto value =
-            literal<Vec3f>(input("Color"), contract::SocketType::color)) {
+            literal<Vec3f>(input("Color"), scene::SocketType::color)) {
       folder.make_constant(*value);
     }
   }
 
   void compile(SVMCompiler &compiler) override {
     const auto value =
-        literal<Vec3f>(input("Color"), contract::SocketType::color);
+        literal<Vec3f>(input("Color"), scene::SocketType::color);
     if (!value) {
       compiler.fail("Cycles Color node input is ill typed or linked");
       return;

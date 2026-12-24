@@ -10,7 +10,7 @@
 #include <string_view>
 #include <vector>
 
-namespace blender_render {
+namespace psycles::apps::blender {
 
 template<typename T>
 [[nodiscard]] std::optional<T> parse_unsigned(std::string_view text) {
@@ -29,16 +29,16 @@ struct Command {
     bool trace_vram = false;
     bool combined_only = false;
     bool depth_pass = false;
-    std::optional<psycles::contract::PixelWindow> crop;
+    std::optional<psycles::scene::PixelWindow> crop;
     std::uint32_t required_free_mib = 0u;
     psycles::render::LuisaOocAccelCacheOptions ooc_accel_options{};
     psycles::render::LuisaTextureMipMode direct_texture_mip_mode =
         psycles::render::LuisaTextureMipMode::mip0;
     std::optional<bool> spectral_override;
-    std::optional<psycles::contract::SpectralMode> spectral_mode_override;
-    std::optional<psycles::contract::SpectrumConfig> spectrum_override;
-    std::optional<psycles::contract::SamplerConfig> sampler_override;
-    std::optional<psycles::contract::IntegratorConfig> integrator_override;
+    std::optional<psycles::scene::SpectralMode> spectral_mode_override;
+    std::optional<psycles::scene::SpectrumConfig> spectrum_override;
+    std::optional<psycles::scene::SamplerConfig> sampler_override;
+    std::optional<psycles::scene::IntegratorConfig> integrator_override;
     std::optional<std::uint32_t> ao_samples_override;
     std::optional<float> ao_distance_override;
     std::optional<std::uint32_t> mlt_bootstrap_override;
@@ -54,8 +54,8 @@ struct Command {
     std::optional<std::string> caustics_override;
     std::optional<bool> sms_unbiased_override;
     std::optional<std::uint32_t> sms_max_trials_override;
-    psycles::examples::RenderDeviceOptions devices;
-    using Parse = psycles::examples::RenderDeviceOptions::Parse;
+    psycles::apps::RenderDeviceOptions devices;
+    using Parse = psycles::apps::RenderDeviceOptions::Parse;
     bool show_help = false;
     std::vector<char *> positional_argv;
 
@@ -63,4 +63,4 @@ struct Command {
     [[nodiscard]] int run();
 };
 
-} // namespace blender_render
+} // namespace psycles::apps::blender

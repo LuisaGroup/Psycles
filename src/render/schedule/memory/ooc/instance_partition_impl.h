@@ -213,7 +213,7 @@ inline void set_cell_bit(luisa::compute::UInt4 &lo,
 // The static instance inputs and hit metadata must use exactly the same
 // permutation. Stage one physical bank at a time.
 template<typename F>
-inline void for_each_bank_record(const contract::InstancedPartitionSet &set,
+inline void for_each_bank_record(const scene::InstancedPartitionSet &set,
                           std::span<const std::uint32_t> order, std::uint32_t first,
                           std::uint32_t count, F emit) {
   if (order.empty()) {
@@ -437,7 +437,7 @@ struct OocInstancePartitionCache::Impl {
   luisa::compute::Device device;
   std::uint32_t warp_size{0u};
   LuisaOocInstancePartitionOptions options;
-  std::shared_ptr<const contract::InstancedPartitionSet> partition_set;
+  std::shared_ptr<const scene::InstancedPartitionSet> partition_set;
   luisa::vector<OocInstancePartitionTemplateInit> templates;
 
   std::uint32_t cell_count{0u};
@@ -495,7 +495,7 @@ struct OocInstancePartitionCache::Impl {
 
   Impl(luisa::compute::Device dev,
        const LuisaOocInstancePartitionOptions &opts,
-       std::shared_ptr<const contract::InstancedPartitionSet> pset,
+       std::shared_ptr<const scene::InstancedPartitionSet> pset,
        luisa::vector<OocInstancePartitionTemplateInit> tpls, bool allow_static = true)
       : device{std::move(dev)},
         warp_size{static_cast<std::uint32_t>(device.compute_warp_size())},
@@ -837,7 +837,7 @@ struct OocInstancePartitionCache::Impl {
     return (t < current_t) | ((t == current_t) & (page < current_page));
   }
 
-  [[nodiscard]] std::span<const contract::PartitionedInstanceRecord>
+  [[nodiscard]] std::span<const scene::PartitionedInstanceRecord>
   records_for_cell(std::uint32_t cell_idx) const noexcept {
     if (cell_idx == ooc_part_invalid_id) { return {}; }
     const auto &cell = partition_set->cells[cell_idx];

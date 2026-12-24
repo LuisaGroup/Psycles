@@ -1352,7 +1352,7 @@ int main(int argc, char **argv) {
   }
   const auto table_values =
       psycles::render::detail::make_cycles_bsdf_table_values(
-          psycles::contract::ShaderColorSpace{});
+          psycles::scene::ShaderColorSpace{});
   auto table = device.create_buffer<float>(table_values.size());
   stream << table.copy_from(luisa::span{table_values}) << synchronize();
   auto shader = device.compile(

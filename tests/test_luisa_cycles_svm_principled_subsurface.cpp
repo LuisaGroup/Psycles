@@ -264,7 +264,7 @@ template <std::size_t Capacity> [[nodiscard]] auto transition_kernel() {
   auto stream = device.create_stream();
   const auto table_values =
       psycles::render::detail::make_cycles_bsdf_table_values(
-          psycles::contract::ShaderColorSpace{});
+          psycles::scene::ShaderColorSpace{});
   auto small_radius_words = random_walk_skin_words;
   small_radius_words[subsurface_radius_y_word] = 0u;
   auto thin_rough_words = random_walk_skin_words;

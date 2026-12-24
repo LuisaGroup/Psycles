@@ -42,9 +42,9 @@ struct EmissiveTriGeom {
   g.emission_sampling = emitter.emission_sampling;
   g.two_sided =
       (emitter.emission_sampling ==
-       static_cast<std::uint32_t>(contract::EmissionSampling::automatic)) |
+       static_cast<std::uint32_t>(scene::EmissionSampling::automatic)) |
       (emitter.emission_sampling ==
-       static_cast<std::uint32_t>(contract::EmissionSampling::front_back));
+       static_cast<std::uint32_t>(scene::EmissionSampling::front_back));
   if (scene->emissive_triangle_geometry_buffer.has_value()) {
     const auto geom = (*scene->emissive_triangle_geometry_buffer)->read(tri_idx);
     g.p0 = make_float3(as<float>(geom.p0_area.x), as<float>(geom.p0_area.y), as<float>(geom.p0_area.z));
@@ -208,7 +208,7 @@ Var<BidirLightLeSample> bidir_light_sample_le(
               n_emit = -g.ng;
             };
           }
-          $elif(g.emission_sampling == static_cast<std::uint32_t>(contract::EmissionSampling::back)) {
+          $elif(g.emission_sampling == static_cast<std::uint32_t>(scene::EmissionSampling::back)) {
             n_emit = -g.ng;
           };
           Float3 s_tan = make_float3(1.0f, 0.0f, 0.0f);
@@ -357,13 +357,13 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
             const Float3 wi = to_l / dist;
             const Float raw_cos = dot(g.ng, -wi);
             const Bool front_ok =
-                (g.emission_sampling == static_cast<std::uint32_t>(contract::EmissionSampling::automatic)) |
-                (g.emission_sampling == static_cast<std::uint32_t>(contract::EmissionSampling::front)) |
-                (g.emission_sampling == static_cast<std::uint32_t>(contract::EmissionSampling::front_back));
+                (g.emission_sampling == static_cast<std::uint32_t>(scene::EmissionSampling::automatic)) |
+                (g.emission_sampling == static_cast<std::uint32_t>(scene::EmissionSampling::front)) |
+                (g.emission_sampling == static_cast<std::uint32_t>(scene::EmissionSampling::front_back));
             const Bool back_ok =
-                (g.emission_sampling == static_cast<std::uint32_t>(contract::EmissionSampling::automatic)) |
-                (g.emission_sampling == static_cast<std::uint32_t>(contract::EmissionSampling::back)) |
-                (g.emission_sampling == static_cast<std::uint32_t>(contract::EmissionSampling::front_back));
+                (g.emission_sampling == static_cast<std::uint32_t>(scene::EmissionSampling::automatic)) |
+                (g.emission_sampling == static_cast<std::uint32_t>(scene::EmissionSampling::back)) |
+                (g.emission_sampling == static_cast<std::uint32_t>(scene::EmissionSampling::front_back));
             const Bool side_ok = select(back_ok, front_ok, raw_cos > 0.0f);
             const Float cos_l = abs(raw_cos);
             $if(side_ok & (cos_l > 1.0e-6f)) {

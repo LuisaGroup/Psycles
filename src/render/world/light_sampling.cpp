@@ -19,12 +19,12 @@ namespace {
 
 [[nodiscard]] Vec3f emission_estimate(
     const LuisaSceneData &scene,
-    contract::MaterialId material) {
+    scene::MaterialId material) {
     return cycles_svm_material_metadata(scene, material).emission_estimate;
 }
 
 [[nodiscard]] Vec3f environment_emission_estimate(
-    const contract::SceneSnapshot &snapshot,
+    const scene::SceneSnapshot &snapshot,
     const LuisaSceneData &scene) {
     auto estimate = Vec3f{1.0f, 1.0f, 1.0f};
     if (snapshot.world_shader) {
@@ -89,13 +89,13 @@ void append_flat_distribution(
 
 }// namespace
 
-std::set<contract::MaterialId>
+std::set<scene::MaterialId>
 collect_emission_sampling_materials(
     const LuisaSceneData &scene) {
-    std::set<contract::MaterialId> result;
+    std::set<scene::MaterialId> result;
     for (const auto &[material_id, binding] : scene.material_bindings) {
         if (binding.emission_sampling !=
-                contract::EmissionSampling::none &&
+                scene::EmissionSampling::none &&
             (binding.flags & material_flag_may_emit) != 0u) {
             result.emplace(material_id);
         }
@@ -104,11 +104,11 @@ collect_emission_sampling_materials(
 }
 
 LightSamplingSceneUpload build_light_sampling_scene_upload(
-    const contract::SceneSnapshot &snapshot,
+    const scene::SceneSnapshot &snapshot,
     const LuisaSceneData &scene,
     std::span<const GeometryUpload> geometry_uploads,
     std::span<const LightGpu> lights,
-    std::span<const contract::LightId> analytic_light_ids,
+    std::span<const scene::LightId> analytic_light_ids,
     std::span<const Vec3f> analytic_light_emission_estimates,
     std::span<const EmissiveTriangleGpu> emissive_triangles,
     std::span<const float> emissive_triangle_areas,

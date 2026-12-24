@@ -24,7 +24,7 @@ namespace {
 
 using namespace psycles;
 using namespace psycles::compiler;
-using namespace psycles::contract;
+using namespace psycles::scene;
 
 [[nodiscard]] ShaderGraph
 volume_scatter_shader() {
@@ -233,7 +233,7 @@ make_scene(
             .volume_sampling =
                 VolumeSampling::
                     multiple_importance,
-            .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index =
+            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index =
                 0u}});
     scene.materials.emplace(
         world_material,
@@ -242,7 +242,7 @@ make_scene(
                 "Cycles black world",
             .shader =
                 black_world_shader(),
-            .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{.shader_index =
+            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{.shader_index =
                 1u}});
     scene.materials.emplace(
         emitter_material,
@@ -253,7 +253,7 @@ make_scene(
                 emission_shader(),
             .emission_sampling =
                 EmissionSampling::front,
-            .cycles_compat = ::psycles::contract::CyclesMaterialCompatMeta{
+            .cycles_compat = ::psycles::scene::CyclesMaterialCompatMeta{
                 .shader_index = 2u}});
     scene.geometries.emplace(
         volume_geometry,
@@ -270,7 +270,7 @@ make_scene(
             .geometry =
                 volume_geometry,
             .transform = {},
-            .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{.object_index =
+            .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{.object_index =
                 0u}});
     scene.instances.emplace(
         emitter_instance,
@@ -283,7 +283,7 @@ make_scene(
                 reflected_x(),
             .visibility_mask =
                 emitter_visibility,
-            .cycles_compat = ::psycles::contract::CyclesInstanceCompatMeta{
+            .cycles_compat = ::psycles::scene::CyclesInstanceCompatMeta{
                 .object_index = 1u}});
     scene.cameras.emplace(
         camera,
@@ -306,7 +306,7 @@ make_scene(
         world_material;
     scene.world_sampling =
         WorldSampling::none;
-    ::psycles::contract::ensure_cycles_compat(scene).background_object_index =
+    ::psycles::scene::ensure_cycles_compat(scene).background_object_index =
         2u;
     return scene;
 }

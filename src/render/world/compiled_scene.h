@@ -9,7 +9,7 @@ namespace psycles::render::detail {
 
 struct SceneDeltaHostState;
 
-class LuisaCompiledScene final : public contract::CompiledScene {
+class LuisaCompiledScene final : public scene::CompiledScene {
 
 private:
     std::shared_ptr<LuisaSceneData> _data;
@@ -37,9 +37,9 @@ public:
         return _delta_state;
     }
 
-    [[nodiscard]] contract::SceneUpdateResult apply_delta(
-        const contract::SceneSnapshot &snapshot,
-        const contract::SceneDelta &delta,
+    [[nodiscard]] scene::SceneUpdateResult apply_delta(
+        const scene::SceneSnapshot &snapshot,
+        const scene::SceneDelta &delta,
         std::uint64_t change_mask) override;
 
     [[nodiscard]] std::uint64_t blas_build_count()

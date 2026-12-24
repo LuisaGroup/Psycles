@@ -26,7 +26,7 @@ compiler::ShaderFrontendResult CyclesShaderFrontend::adapt(
         }
         return out;
     }
-    contract::MaterialDesc mat{
+    scene::MaterialDesc mat{
         .name = std::move(material_name),
         .shader = std::move(*adapted.graph)};
     return compiler::validate_material_graph(std::move(mat));

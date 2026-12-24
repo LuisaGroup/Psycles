@@ -66,7 +66,7 @@ int main(int argc, char **argv) {
             .flags =
                 material_emission_sampling_bits(
                     static_cast<std::uint32_t>(
-                        psycles::contract::
+                        psycles::scene::
                             EmissionSampling::automatic))},
         MaterialBindingGpu{
             .surface_tag = 20u,
@@ -78,7 +78,7 @@ int main(int argc, char **argv) {
                 material_flag_may_emit |
                 material_emission_sampling_bits(
                     static_cast<std::uint32_t>(
-                        psycles::contract::
+                        psycles::scene::
                             EmissionSampling::front))}};
     constexpr std::array override_materials{
         MaterialBindingGpu{
@@ -93,7 +93,7 @@ int main(int argc, char **argv) {
                 material_flag_may_emit |
                 material_emission_sampling_bits(
                     static_cast<std::uint32_t>(
-                        psycles::contract::
+                        psycles::scene::
                             EmissionSampling::back))},
         MaterialBindingGpu{
             .surface_tag = 40u,
@@ -104,7 +104,7 @@ int main(int argc, char **argv) {
                 material_flag_may_emit |
                 material_emission_sampling_bits(
                     static_cast<std::uint32_t>(
-                        psycles::contract::
+                        psycles::scene::
                             EmissionSampling::front_back))}};
     constexpr std::array triangles{
         Triangle{0u, 1u, 2u},
@@ -460,7 +460,7 @@ int main(int argc, char **argv) {
             static_cast<float>(
                 material_emission_sampling_bits(
                     static_cast<std::uint32_t>(
-                        psycles::contract::
+                        psycles::scene::
                             EmissionSampling::automatic)))},
         luisa::float4{1.0f, 1.0f, 0.0f, 0.0f},
         luisa::float4{0.0f, 1.0f, 2.0f, 0.0f},
@@ -473,7 +473,7 @@ int main(int argc, char **argv) {
                 material_flag_may_emit |
                 material_emission_sampling_bits(
                     static_cast<std::uint32_t>(
-                        psycles::contract::
+                        psycles::scene::
                             EmissionSampling::front)))},
         luisa::float4{1.0f, 1.0f, 0.0f, 1.0f},
         luisa::float4{0.0f, 2.0f, 20.0f, 200.0f},
@@ -491,18 +491,18 @@ int main(int argc, char **argv) {
                 material_flag_may_emit |
                 material_emission_sampling_bits(
                     static_cast<std::uint32_t>(
-                        psycles::contract::
+                        psycles::scene::
                             EmissionSampling::front_back))),
             1201.0f},
         luisa::float4{0.0f, 0.0f, 1.0f, 0.0f},
         luisa::float4{
             1.0f,
             static_cast<float>(
-                psycles::contract::
+                psycles::scene::
                     EmissionSampling::back),
             1.0f,
             static_cast<float>(
-                psycles::contract::
+                psycles::scene::
                     EmissionSampling::front_back)}};
     for (auto index = std::size_t{0u};
          index < expected.size();

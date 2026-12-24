@@ -11,7 +11,7 @@
 namespace {
 
 using namespace psycles::io;
-using namespace psycles::contract;
+using namespace psycles::scene;
 
 void expect(bool condition, const std::string &message) {
     if (!condition) {

@@ -17,19 +17,19 @@ namespace psycles::render::detail {
 // Only complete-frame clients opt in. One underlying session owns the
 // compiled executors, queues, film buffers, scene and texture cache. The
 // caller sees one begin/end pair and disjoint, absolute pass rectangles.
-class TiledFrameSession final : public contract::RenderSession {
-  class WindowSink final : public contract::OutputSink {
-    contract::OutputSink &_out;
+class TiledFrameSession final : public scene::RenderSession {
+  class WindowSink final : public scene::OutputSink {
+    scene::OutputSink &_out;
     std::vector<float> _packed;
 
   public:
-    contract::PixelWindow core{};
+    scene::PixelWindow core{};
     bool failed{};
-    explicit WindowSink(contract::OutputSink &out) : _out{out} {}
-    void begin(const contract::RenderSettings &) override {}
+    explicit WindowSink(scene::OutputSink &out) : _out{out} {}
+    void begin(const scene::RenderSettings &) override {}
     void end(bool cancelled) override { failed |= cancelled; }
 
-    void write(const contract::PassTile &pass) override {
+    void write(const scene::PassTile &pass) override {
       const auto &work = pass.window;
       const auto channels = pass.pass.channels;
       if (!channels || core.x < work.x || core.y < work.y ||
@@ -57,29 +57,29 @@ class TiledFrameSession final : public contract::RenderSession {
 
   FilmGrid _grid;
   std::uint32_t _spp;
-  contract::RenderSettings _settings;
-  std::unique_ptr<contract::RenderSession> _session;
+  scene::RenderSettings _settings;
+  std::unique_ptr<scene::RenderSession> _session;
   std::atomic_bool _cancelled{};
   bool _submitted{};
   bool _compatible{true};
-  std::optional<contract::RenderSampleTimings> _timings;
+  std::optional<scene::RenderSampleTimings> _timings;
 
-  [[nodiscard]] contract::RenderSettings window_settings(std::uint64_t i) const {
+  [[nodiscard]] scene::RenderSettings window_settings(std::uint64_t i) const {
     auto s = _settings;
     s.window = _grid.tile(i).work;
     return s;
   }
 
 public:
-  TiledFrameSession(FilmGrid grid, std::uint32_t spp, const contract::RenderSettings &settings,
-                    std::unique_ptr<contract::RenderSession> first)
+  TiledFrameSession(FilmGrid grid, std::uint32_t spp, const scene::RenderSettings &settings,
+                    std::unique_ptr<scene::RenderSession> first)
       : _grid{grid}, _spp{spp}, _settings{settings}, _session{std::move(first)} {}
 
   void cancel() noexcept override {
     _cancelled.store(true);
     _session->cancel();
   }
-  void reset(const contract::RenderSettings &settings) override {
+  void reset(const scene::RenderSettings &settings) override {
     _cancelled.store(false);
     _submitted = false;
     _timings.reset();
@@ -102,12 +102,12 @@ public:
   [[nodiscard]] std::uint64_t executor_build_count() const noexcept override {
     return _session->executor_build_count();
   }
-  [[nodiscard]] std::optional<contract::RenderSampleTimings>
+  [[nodiscard]] std::optional<scene::RenderSampleTimings>
   last_render_timings() const noexcept override { return _timings; }
 
-  bool render_samples(const contract::SampleRange &samples, contract::OutputSink &out) override {
+  bool render_samples(const scene::SampleRange &samples, scene::OutputSink &out) override {
     const auto window = _settings.window.width && _settings.window.height
-        ? _settings.window : contract::PixelWindow{0u, 0u, _settings.full_extent.width, _settings.full_extent.height};
+        ? _settings.window : scene::PixelWindow{0u, 0u, _settings.full_extent.width, _settings.full_extent.height};
     const auto &w = _grid.window;
     if (!_compatible || _submitted || _cancelled.load() || samples.first || samples.offset ||
         samples.count != _spp || samples.total != _spp ||
@@ -116,7 +116,7 @@ public:
     _submitted = true;
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();
-    contract::RenderSampleTimings total{};
+    scene::RenderSampleTimings total{};
     bool timed = true;
     WindowSink sink{out};
     out.begin(_settings);

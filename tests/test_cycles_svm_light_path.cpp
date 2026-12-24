@@ -15,7 +15,7 @@ namespace {
 
 using namespace psycles::compiler;
 using namespace psycles::compiler::cycles_svm;
-using namespace psycles::contract;
+using namespace psycles::scene;
 
 struct LightPathOutput {
   std::string_view projected_name;

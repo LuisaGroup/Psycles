@@ -15,7 +15,7 @@
 namespace {
 
 using namespace psycles;
-using namespace psycles::contract;
+using namespace psycles::scene;
 using namespace psycles::render::detail;
 
 [[nodiscard]] Mat4f transform(

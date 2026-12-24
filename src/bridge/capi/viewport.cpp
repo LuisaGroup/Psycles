@@ -146,7 +146,7 @@ void viewport_worker_entry(std::shared_ptr<CoreViewportTaskImpl> task) noexcept 
             session->cancelled.store(false, std::memory_order_release);
             session->sink.set_flip_y(flip_y);
             const bool ok = session->session->render_samples(
-                psycles::contract::SampleRange{.first = rendered,
+                psycles::scene::SampleRange{.first = rendered,
                                                .count = count,
                                                .offset = 0u,
                                                .total = target},

@@ -22,37 +22,37 @@ static_assert(std::is_trivially_copyable_v<std::array<std::uint32_t, 3u>> &&
 static_assert(std::is_trivially_copyable_v<std::array<std::uint8_t, 4u>> &&
               sizeof(std::array<std::uint8_t, 4u>) == 4u);
 
-[[nodiscard]] contract::MeshAttributeDomain mesh_attribute_domain(
+[[nodiscard]] scene::MeshAttributeDomain mesh_attribute_domain(
     yyjson_val *value,
-    contract::MeshAttributeDomain fallback =
-        contract::MeshAttributeDomain::point) {
+    scene::MeshAttributeDomain fallback =
+        scene::MeshAttributeDomain::point) {
     const auto name = text(value);
     if (name.empty()) {
         return fallback;
     }
     if (name == "POINT") {
-        return contract::MeshAttributeDomain::point;
+        return scene::MeshAttributeDomain::point;
     }
     if (name == "CORNER") {
-        return contract::MeshAttributeDomain::corner;
+        return scene::MeshAttributeDomain::corner;
     }
     if (name == "FACE") {
-        return contract::MeshAttributeDomain::face;
+        return scene::MeshAttributeDomain::face;
     }
     throw std::runtime_error(
         "unsupported mesh attribute domain '" + name + "'");
 }
 
-[[nodiscard]] contract::CurveShape parse_curve_shape(yyjson_val *value) {
+[[nodiscard]] scene::CurveShape parse_curve_shape(yyjson_val *value) {
     const auto name = text(value);
     if (name == "RIBBON" || name == "RIBBONS") {
-        return contract::CurveShape::ribbon;
+        return scene::CurveShape::ribbon;
     }
     if (name == "THICK") {
-        return contract::CurveShape::thick;
+        return scene::CurveShape::thick;
     }
     if (name == "THICK_LINEAR") {
-        return contract::CurveShape::thick_linear;
+        return scene::CurveShape::thick_linear;
     }
     throw std::runtime_error(
         "unsupported Cycles curve shape '" + name + "'");
@@ -127,14 +127,14 @@ std::vector<float> compute_cycles_random_per_island(
     return result;
 }
 
-contract::TriangleMeshDesc parse_blender_triangle_mesh(
+scene::TriangleMeshDesc parse_blender_triangle_mesh(
     yyjson_val *geometry,
     std::span<const std::byte> geometry_bin,
     bool compact_geometry,
-    const std::map<std::string, contract::MaterialId, std::less<>> &material_ids,
-    contract::MaterialId default_material) {
-    using contract::MeshAttributeDomain;
-    using contract::TriangleMeshDesc;
+    const std::map<std::string, scene::MaterialId, std::less<>> &material_ids,
+    scene::MaterialId default_material) {
+    using scene::MeshAttributeDomain;
+    using scene::TriangleMeshDesc;
 
     const auto triangle_count = static_cast<std::size_t>(
         unsigned_number(member(geometry, "triangle_count")));
@@ -287,7 +287,7 @@ contract::TriangleMeshDesc parse_blender_triangle_mesh(
                 if (auto *byte_section = member(attribute, "byte_values");
                     byte_section != nullptr && !yyjson_is_null(byte_section)) {
                     auto &raw =
-                        contract::ensure_cycles_compat(mesh).byte_color_attributes[name];
+                        scene::ensure_cycles_compat(mesh).byte_color_attributes[name];
                     raw.domain = domain;
                     raw.values = read_packed_values<std::array<std::uint8_t, 4u>>(
                         geometry_bin,
@@ -373,7 +373,7 @@ contract::TriangleMeshDesc parse_blender_triangle_mesh(
 
     if (auto prim_off = optional_unsigned_number(
             member(member(geometry, "cycles_sync"), "primitive_offset"))) {
-        contract::ensure_cycles_compat(mesh).primitive_offset = prim_off;
+        scene::ensure_cycles_compat(mesh).primitive_offset = prim_off;
     }
     mesh.uses_adaptive_subdivision = boolean(
         member(geometry, "uses_adaptive_subdivision"), false);
@@ -395,12 +395,12 @@ contract::TriangleMeshDesc parse_blender_triangle_mesh(
     return mesh;
 }
 
-contract::CurveGeometryDesc parse_blender_curve_geometry(
+scene::CurveGeometryDesc parse_blender_curve_geometry(
     yyjson_val *geometry,
     std::span<const std::byte> geometry_bin,
-    const std::map<std::string, contract::MaterialId, std::less<>> &material_ids,
-    contract::MaterialId default_material) {
-    using contract::CurveGeometryDesc;
+    const std::map<std::string, scene::MaterialId, std::less<>> &material_ids,
+    scene::MaterialId default_material) {
+    using scene::CurveGeometryDesc;
 
     const auto key_count = static_cast<std::size_t>(
         unsigned_number(member(geometry, "key_count")));
@@ -452,11 +452,11 @@ contract::CurveGeometryDesc parse_blender_curve_geometry(
         geometry_bin, section_offset(geometry, "random"), curve_count);
     if (auto curve_off = optional_unsigned_number(
             member(member(geometry, "cycles_sync"), "curve_offset"))) {
-        contract::ensure_cycles_compat(curves).curve_offset = curve_off;
+        scene::ensure_cycles_compat(curves).curve_offset = curve_off;
     }
     if (auto seg_off = optional_unsigned_number(
             member(member(geometry, "cycles_sync"), "segment_offset"))) {
-        contract::ensure_cycles_compat(curves).segment_offset = seg_off;
+        scene::ensure_cycles_compat(curves).segment_offset = seg_off;
     }
 
     auto *slots = member(geometry, "material_slots");

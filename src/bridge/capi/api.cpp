@@ -24,11 +24,11 @@ void write_cstr(char *dst, std::size_t cap, std::string_view text) noexcept {
     dst[n] = '\0';
 }
 
-void CoreOutputSink::begin(const psycles::contract::RenderSettings &settings) {
+void CoreOutputSink::begin(const psycles::scene::RenderSettings &settings) {
     _cancelled = false;
     _window = settings.window.width > 0u && settings.window.height > 0u
                   ? settings.window
-                  : psycles::contract::PixelWindow{
+                  : psycles::scene::PixelWindow{
                         .x = 0u,
                         .y = 0u,
                         .width = std::max(settings.full_extent.width, 1u),
@@ -41,8 +41,8 @@ void CoreOutputSink::begin(const psycles::contract::RenderSettings &settings) {
         0.0f);
 }
 
-void CoreOutputSink::write(const psycles::contract::PassTile &tile) {
-    if (tile.pass.kind != psycles::contract::PassKind::combined ||
+void CoreOutputSink::write(const psycles::scene::PassTile &tile) {
+    if (tile.pass.kind != psycles::scene::PassKind::combined ||
         tile.pass.channels != 4u) {
         return;
     }
@@ -74,30 +74,30 @@ void CoreOutputSink::write(const psycles::contract::PassTile &tile) {
     }
 }
 
-psycles::contract::CameraDesc convert_camera(const PsyclesCoreCameraDesc &src) {
-    psycles::contract::CameraDesc dst;
+psycles::scene::CameraDesc convert_camera(const PsyclesCoreCameraDesc &src) {
+    psycles::scene::CameraDesc dst;
     switch (src.projection) {
         case PSYCLES_CORE_PROJECTION_ORTHOGRAPHIC:
-            dst.projection = psycles::contract::CameraProjection::orthographic;
+            dst.projection = psycles::scene::CameraProjection::orthographic;
             break;
         case PSYCLES_CORE_PROJECTION_PANORAMA:
-            dst.projection = psycles::contract::CameraProjection::panorama;
+            dst.projection = psycles::scene::CameraProjection::panorama;
             break;
         case PSYCLES_CORE_PROJECTION_PERSPECTIVE:
         default:
-            dst.projection = psycles::contract::CameraProjection::perspective;
+            dst.projection = psycles::scene::CameraProjection::perspective;
             break;
     }
     switch (src.sensor_fit) {
         case PSYCLES_CORE_SENSOR_FIT_HORIZONTAL:
-            dst.sensor_fit = psycles::contract::CameraSensorFit::horizontal;
+            dst.sensor_fit = psycles::scene::CameraSensorFit::horizontal;
             break;
         case PSYCLES_CORE_SENSOR_FIT_VERTICAL:
-            dst.sensor_fit = psycles::contract::CameraSensorFit::vertical;
+            dst.sensor_fit = psycles::scene::CameraSensorFit::vertical;
             break;
         case PSYCLES_CORE_SENSOR_FIT_AUTO:
         default:
-            dst.sensor_fit = psycles::contract::CameraSensorFit::automatic;
+            dst.sensor_fit = psycles::scene::CameraSensorFit::automatic;
             break;
     }
     for (std::size_t i = 0u; i < 16u; ++i) {
@@ -123,9 +123,9 @@ psycles::contract::CameraDesc convert_camera(const PsyclesCoreCameraDesc &src) {
     return dst;
 }
 
-psycles::contract::RenderSettings make_render_settings(
+psycles::scene::RenderSettings make_render_settings(
     const PsyclesCoreRenderParams *params) {
-    using namespace psycles::contract;
+    using namespace psycles::scene;
     RenderSettings settings;
     const auto width =
         params != nullptr && params->width > 0u ? params->width : 256u;
@@ -251,8 +251,8 @@ namespace {
 
 void write_update_stats(
     PsyclesCoreSceneUpdateStats *out_stats,
-    const psycles::contract::SceneUpdateResult &res,
-    const psycles::contract::CompiledScene &compiled) noexcept {
+    const psycles::scene::SceneUpdateResult &res,
+    const psycles::scene::CompiledScene &compiled) noexcept {
     if (out_stats == nullptr) {
         return;
     }
@@ -272,7 +272,7 @@ void write_update_stats(
 
 [[nodiscard]] int commit_and_apply_delta(
     CoreSceneImpl &scene,
-    psycles::contract::SceneDelta delta,
+    psycles::scene::SceneDelta delta,
     PsyclesCoreSceneUpdateStats *out_stats,
     char *err_buf,
     std::size_t err_cap) {
@@ -420,7 +420,7 @@ uint64_t psycles_core_scene_builder_add_diffuse_material(
     float b,
     float roughness) {
     if (builder == nullptr) return 0u;
-    using namespace psycles::contract;
+    using namespace psycles::scene;
     using namespace psycles::compiler;
     const auto id_val = builder->next_id++;
     ShaderGraph graph;
@@ -451,7 +451,7 @@ uint64_t psycles_core_scene_builder_add_emissive_material(
     float b,
     float strength) {
     if (builder == nullptr) return 0u;
-    using namespace psycles::contract;
+    using namespace psycles::scene;
     using namespace psycles::compiler;
     const auto id_val = builder->next_id++;
     ShaderGraph graph;
@@ -477,7 +477,7 @@ uint64_t psycles_core_scene_builder_set_background_color(
     float b,
     float strength) {
     if (builder == nullptr) return 0u;
-    using namespace psycles::contract;
+    using namespace psycles::scene;
     using namespace psycles::compiler;
     const auto id_val = builder->next_id++;
     ShaderGraph graph;
@@ -499,9 +499,9 @@ namespace {
 
 uint64_t commit_builder_material(
     PsyclesCoreSceneBuilder *builder,
-    psycles::contract::MaterialDesc material) {
+    psycles::scene::MaterialDesc material) {
     if (builder == nullptr) return 0u;
-    using namespace psycles::contract;
+    using namespace psycles::scene;
     const auto id_val = builder->next_id++;
     SceneDelta delta{.base_revision = builder->database.snapshot().revision};
     delta.emplace<UpsertMaterial>(MaterialId{id_val}, std::move(material));
@@ -665,7 +665,7 @@ uint64_t psycles_core_scene_builder_add_mesh(
         mesh->vertex_count == 0u || mesh->triangle_count == 0u) {
         return 0u;
     }
-    using namespace psycles::contract;
+    using namespace psycles::scene;
     const auto id_val = builder->next_id++;
     TriangleMeshDesc desc;
     desc.name = mesh->name != nullptr ? mesh->name : "Mesh";
@@ -725,7 +725,7 @@ uint64_t psycles_core_scene_builder_add_instance(
     uint64_t geometry_id,
     const float *transform_col_major_16) {
     if (builder == nullptr || geometry_id == 0u) return 0u;
-    using namespace psycles::contract;
+    using namespace psycles::scene;
     const auto id_val = builder->next_id++;
     InstanceDesc desc;
     desc.name = name != nullptr ? name : "Instance";
@@ -752,7 +752,7 @@ uint64_t psycles_core_scene_builder_add_point_light(
     float power,
     float radius) {
     if (builder == nullptr) return 0u;
-    using namespace psycles::contract;
+    using namespace psycles::scene;
     const auto id_val = builder->next_id++;
     LightDesc light;
     light.name = name != nullptr ? name : "PointLight";
@@ -781,7 +781,7 @@ uint64_t psycles_core_scene_builder_add_area_light(
     float size_x,
     float size_y) {
     if (builder == nullptr) return 0u;
-    using namespace psycles::contract;
+    using namespace psycles::scene;
     const auto id_val = builder->next_id++;
     LightDesc light;
     light.name = name != nullptr ? name : "AreaLight";
@@ -804,7 +804,7 @@ uint64_t psycles_core_scene_builder_set_camera(
     PsyclesCoreSceneBuilder *builder,
     const PsyclesCoreCameraDesc *camera) {
     if (builder == nullptr || camera == nullptr) return 0u;
-    using namespace psycles::contract;
+    using namespace psycles::scene;
     const auto id_val = builder->next_id++;
     auto desc = convert_camera(*camera);
     SceneDelta delta{.base_revision = builder->database.snapshot().revision};
@@ -844,7 +844,7 @@ PsyclesCoreScene *psycles_core_scene_compile(
         }
         auto scene = std::make_shared<CoreSceneImpl>();
         scene->engine = engine->impl;
-        scene->database = psycles::contract::SceneDatabase{
+        scene->database = psycles::scene::SceneDatabase{
             builder->database.snapshot()};
         scene->diffuse_color_nodes = builder->diffuse_color_nodes;
         scene->default_camera = builder->default_camera;
@@ -875,12 +875,12 @@ int psycles_core_scene_set_camera(
         }
         std::scoped_lock lock{scene->impl->scene_mutex};
         auto desc = convert_camera(*camera);
-        psycles::contract::SceneDelta delta{
+        psycles::scene::SceneDelta delta{
             .base_revision = scene->impl->database.snapshot().revision};
-        delta.emplace<psycles::contract::UpsertCamera>(
-            psycles::contract::CameraId{camera_id}, desc);
-        delta.emplace<psycles::contract::SetActiveCamera>(
-            psycles::contract::CameraId{camera_id});
+        delta.emplace<psycles::scene::UpsertCamera>(
+            psycles::scene::CameraId{camera_id}, desc);
+        delta.emplace<psycles::scene::SetActiveCamera>(
+            psycles::scene::CameraId{camera_id});
         const int rc = commit_and_apply_delta(
             *scene->impl, std::move(delta), out_stats, err_buf, err_cap);
         if (rc > 0) {
@@ -910,7 +910,7 @@ int psycles_core_scene_set_instance_transform(
         std::scoped_lock lock{scene->impl->scene_mutex};
         const auto &snap = scene->impl->database.snapshot();
         const auto it =
-            snap.instances.find(psycles::contract::InstanceId{instance_id});
+            snap.instances.find(psycles::scene::InstanceId{instance_id});
         if (it == snap.instances.end()) {
             write_cstr(err_buf, err_cap, "instance id not found");
             return -1;
@@ -919,9 +919,9 @@ int psycles_core_scene_set_instance_transform(
         for (std::size_t i = 0u; i < 16u; ++i) {
             updated_inst.transform.elements[i] = transform_col_major_16[i];
         }
-        psycles::contract::SceneDelta delta{.base_revision = snap.revision};
-        delta.emplace<psycles::contract::UpsertInstance>(
-            psycles::contract::InstanceId{instance_id},
+        psycles::scene::SceneDelta delta{.base_revision = snap.revision};
+        delta.emplace<psycles::scene::UpsertInstance>(
+            psycles::scene::InstanceId{instance_id},
             std::move(updated_inst));
         return commit_and_apply_delta(
             *scene->impl, std::move(delta), out_stats, err_buf, err_cap);
@@ -949,7 +949,7 @@ int psycles_core_scene_set_diffuse_material_color(
         std::scoped_lock lock{scene->impl->scene_mutex};
         const auto &snap = scene->impl->database.snapshot();
         const auto mit =
-            snap.materials.find(psycles::contract::MaterialId{material_id});
+            snap.materials.find(psycles::scene::MaterialId{material_id});
         const auto nit = scene->impl->diffuse_color_nodes.find(material_id);
         if (mit == snap.materials.end() ||
             nit == scene->impl->diffuse_color_nodes.end()) {
@@ -960,10 +960,10 @@ int psycles_core_scene_set_diffuse_material_color(
         (void)mat.shader.set_input(
             nit->second,
             "Color",
-            psycles::contract::SocketValue::color({r, g, b}));
-        psycles::contract::SceneDelta delta{.base_revision = snap.revision};
-        delta.emplace<psycles::contract::UpsertMaterial>(
-            psycles::contract::MaterialId{material_id}, std::move(mat));
+            psycles::scene::SocketValue::color({r, g, b}));
+        psycles::scene::SceneDelta delta{.base_revision = snap.revision};
+        delta.emplace<psycles::scene::UpsertMaterial>(
+            psycles::scene::MaterialId{material_id}, std::move(mat));
         return commit_and_apply_delta(
             *scene->impl, std::move(delta), out_stats, err_buf, err_cap);
     } catch (const std::exception &e) {
@@ -995,7 +995,7 @@ int psycles_core_scene_set_point_light(
         std::scoped_lock lock{scene->impl->scene_mutex};
         const auto &snap = scene->impl->database.snapshot();
         const auto it =
-            snap.lights.find(psycles::contract::LightId{light_id});
+            snap.lights.find(psycles::scene::LightId{light_id});
         if (it == snap.lights.end()) {
             write_cstr(err_buf, err_cap, "light id not found");
             return -1;
@@ -1007,9 +1007,9 @@ int psycles_core_scene_set_point_light(
         light.color = {r, g, b};
         light.power = power;
         light.size = std::max(radius, 0.0f);
-        psycles::contract::SceneDelta delta{.base_revision = snap.revision};
-        delta.emplace<psycles::contract::UpsertLight>(
-            psycles::contract::LightId{light_id}, std::move(light));
+        psycles::scene::SceneDelta delta{.base_revision = snap.revision};
+        delta.emplace<psycles::scene::UpsertLight>(
+            psycles::scene::LightId{light_id}, std::move(light));
         return commit_and_apply_delta(
             *scene->impl, std::move(delta), out_stats, err_buf, err_cap);
     } catch (const std::exception &e) {
@@ -1136,7 +1136,7 @@ int psycles_core_session_render_samples(
         std::scoped_lock lock{session->impl->op_mutex};
         session->impl->sink.set_flip_y(flip_y != 0u);
         const bool ok = session->impl->session->render_samples(
-            psycles::contract::SampleRange{.first = sample_first,
+            psycles::scene::SampleRange{.first = sample_first,
                                            .count = sample_count,
                                            .offset = 0u,
                                            .total = total_samples},

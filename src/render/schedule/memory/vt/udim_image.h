@@ -20,10 +20,10 @@ namespace psycles::render::detail {
 // first tile keeps the authored image ID and the authored binding index.
 struct UdimImageLayout {
     struct Tile {
-        contract::ImageId parent;
-        contract::ImageDesc image;
+        scene::ImageId parent;
+        scene::ImageDesc image;
     };
-    std::map<contract::ImageId, Tile> physical;
+    std::map<scene::ImageId, Tile> physical;
     // First logical_count pairs are (offset,count). Sampler counts are
     // bounded by INT32_MAX. If the high count bit is set, the two pairs
     // immediately before the span encode a float4 for missing tiles.
@@ -38,7 +38,7 @@ struct UdimImageLayout {
     }
 
     [[nodiscard]] bool expand(
-        const std::map<contract::ImageId, contract::ImageDesc> &images,
+        const std::map<scene::ImageId, scene::ImageDesc> &images,
         std::vector<compiler::cycles_svm::ImageBinding> &bindings,
         std::uint64_t &next_id, std::string &diagnostic) {
         if (std::none_of(images.begin(), images.end(),
@@ -47,7 +47,7 @@ struct UdimImageLayout {
                          })) {
             return true;
         }
-        using namespace contract;
+        using namespace scene;
         constexpr auto max_id = std::numeric_limits<std::uint32_t>::max();
         constexpr auto max_binding = std::numeric_limits<std::int32_t>::max();
         if (bindings.size() > static_cast<std::size_t>(max_binding)) {

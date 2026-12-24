@@ -10,7 +10,7 @@
 
 namespace psycles::compiler {
 
-ShaderFrontendResult validate_material_graph(contract::MaterialDesc material) {
+ShaderFrontendResult validate_material_graph(scene::MaterialDesc material) {
     ShaderFrontendResult result;
     const ShaderCompiler compiler{make_core_node_registry()};
     const auto compiled = compiler.compile(material.shader);

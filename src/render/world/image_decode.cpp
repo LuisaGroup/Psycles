@@ -243,10 +243,10 @@ bool is_exr_path(std::string_view path) noexcept {
 
 VtSourceBlocks scene_image_blocks(
     std::span<const std::uint8_t> encoded,
-    contract::ImageAlphaType alpha, contract::ImageColorSpace color,
+    scene::ImageAlphaType alpha, scene::ImageColorSpace color,
     std::uint32_t texture_limit) noexcept {
-  if (alpha != contract::ImageAlphaType::channel_packed ||
-      color != contract::ImageColorSpace::data) { return {}; }
+  if (alpha != scene::ImageAlphaType::channel_packed ||
+      color != scene::ImageColorSpace::data) { return {}; }
   const auto source = VtSourceBlocks::inspect(encoded);
   if (texture_limit && std::max(source.width, source.height) > texture_limit) { return {}; }
   return source;
@@ -288,7 +288,7 @@ bool decode_scene_blocks(
 
 bool read_scene_native_mips(
     std::string_view source_path, const io::ProbedImageInfo &probe,
-    contract::ImageAlphaType alpha_type, contract::ImageColorSpace color_space,
+    scene::ImageAlphaType alpha_type, scene::ImageColorSpace color_space,
     io::DecodedImageRgba &base, std::vector<VtFloat4MipLevel> &tail,
     std::uint32_t first_level) {
 #if defined(PSYCLES_WITH_OPENIMAGEIO)
@@ -705,14 +705,14 @@ decode_scene_image(
 
 void apply_scene_image_alpha(
     io::DecodedImageRgba &image,
-    contract::ImageAlphaType alpha_type,
-    contract::ImageColorSpace color_space) noexcept {
-    const bool scalar_alpha = alpha_type == contract::ImageAlphaType::alpha_as_color;
+    scene::ImageAlphaType alpha_type,
+    scene::ImageColorSpace color_space) noexcept {
+    const bool scalar_alpha = alpha_type == scene::ImageAlphaType::alpha_as_color;
     const auto premultiply =
-        alpha_type == contract::ImageAlphaType::straight &&
-        color_space != contract::ImageColorSpace::data;
+        alpha_type == scene::ImageAlphaType::straight &&
+        color_space != scene::ImageColorSpace::data;
     const auto ignore =
-        alpha_type == contract::ImageAlphaType::ignore;
+        alpha_type == scene::ImageAlphaType::ignore;
     if (image.storage ==
         io::DecodedImageStorage::unorm8) {
         for (std::size_t offset = 0u;
@@ -752,7 +752,7 @@ void apply_scene_image_alpha(
         }
         // Only byte textures use an sRGB sampling view. Keep higher bit
         // depths in float and linearize once before generating any mips.
-        if (color_space == contract::ImageColorSpace::srgb_linear_filter) {
+        if (color_space == scene::ImageColorSpace::srgb_linear_filter) {
             const auto &lut = srgb_16_lut();
             auto *rgb = image.float_pixels.data() + offset;
             if (rgb[0] == rgb[1] && rgb[0] == rgb[2]) {
@@ -767,7 +767,7 @@ void apply_scene_image_alpha(
         // AP1 / D60 to linear Rec.709 / D65, Bradford adapted. Do this
         // before filtering and mip generation on both the direct and VT
         // paths. Preserve out-of-gamut negatives and HDR highlights.
-        if (color_space == contract::ImageColorSpace::acescg) {
+        if (color_space == scene::ImageColorSpace::acescg) {
             auto *rgb = image.float_pixels.data() + offset;
             const auto r = rgb[0], g = rgb[1], b = rgb[2];
             rgb[0] =  1.70505099f * r - 0.62179212f * g - 0.08325887f * b;
@@ -821,7 +821,7 @@ std::pair<std::uint32_t, std::uint32_t> compute_texture_limit_extent(
 void downscale_scene_image_to_limit(
     io::DecodedImageRgba &image,
     std::uint32_t texture_limit,
-    contract::ImageColorSpace color_space) {
+    scene::ImageColorSpace color_space) {
     const std::uint32_t shift =
         compute_texture_limit_shift(image.width, image.height, texture_limit);
     if (shift == 0u) {
@@ -838,7 +838,7 @@ void downscale_scene_image_to_limit(
         }
         std::vector<std::uint8_t> dst(
             static_cast<std::size_t>(dst_w) * dst_h * 4u);
-        if (color_space == contract::ImageColorSpace::srgb_linear_filter) {
+        if (color_space == scene::ImageColorSpace::srgb_linear_filter) {
             static const auto lut = [] {
                 std::array<float, 256u> values{};
                 for (std::size_t i = 0u; i != values.size(); ++i) {

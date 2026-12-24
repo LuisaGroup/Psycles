@@ -14,9 +14,9 @@
 #include <string_view>
 #include <vector>
 
-namespace usd_render {
+namespace psycles::apps::usd {
 
-using namespace psycles::contract;
+using namespace psycles::scene;
 using namespace psycles::adapter::usd;
 using namespace psycles::io;
 using namespace psycles::render;
@@ -37,7 +37,7 @@ struct CliArgs {
         std::filesystem::path directory;
     };
     std::filesystem::path usd_path;
-    psycles::examples::RenderDeviceOptions devices;
+    psycles::apps::RenderDeviceOptions devices;
     std::string scheduler{"wavefront-staged"};
     std::string camera;
     std::vector<AdditionalView> additional_views;
@@ -147,7 +147,7 @@ struct CliArgs {
     bool enable_depth_of_field{true};
     bool explicit_depth_of_field{false};
     bool strict{false};
-    psycles::contract::ImageColorSpace exr_color_space{psycles::contract::ImageColorSpace::linear};
+    psycles::scene::ImageColorSpace exr_color_space{psycles::scene::ImageColorSpace::linear};
     bool multiply_baked_occlusion{false};
     psycles::compiler::OpenPbrThinScattering open_pbr_thin_scattering{
         psycles::compiler::OpenPbrThinScattering::multi};
@@ -213,4 +213,4 @@ void print_usage(const char *argv0);
     const PassImage *ng_pass);
 #endif
 
-} // namespace usd_render
+} // namespace psycles::apps::usd

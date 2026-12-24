@@ -7,7 +7,7 @@
 #include <set>
 #include <type_traits>
 
-namespace psycles::contract {
+namespace psycles::scene {
 
 namespace {
 
@@ -896,4 +896,4 @@ SceneApplyResult SceneDatabase::apply(const SceneDelta &delta) {
         .diagnostics = {}};
 }
 
-}// namespace psycles::contract
+}// namespace psycles::scene

@@ -26,9 +26,9 @@ inline constexpr std::size_t filter_max_segments = filter_coarse_begin - filter_
 [[nodiscard]] float sample_piecewise_filter(const PixelFilterTable &table, float u);
 
 [[nodiscard]] PixelFilterTable
-make_pixel_filter_table(contract::PixelFilter filter, float width);
+make_pixel_filter_table(scene::PixelFilter filter, float width);
 [[nodiscard]] PixelFilterTable
-make_pixel_filter_table(contract::PixelFilter filter, float width,
+make_pixel_filter_table(scene::PixelFilter filter, float width,
                         float sigma);
 
 } // namespace psycles::sensors

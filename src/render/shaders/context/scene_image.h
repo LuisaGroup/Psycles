@@ -37,11 +37,11 @@ struct CyclesSvmGeometrySceneImage {
   bool valid{};
   std::string diagnostic;
   compiler::cycles_svm::GeometryAttributeTableImage attributes;
-  std::map<contract::GeometryId, std::uint32_t> attribute_geometry_indices;
+  std::map<scene::GeometryId, std::uint32_t> attribute_geometry_indices;
   // Zero (absent) keeps the Cycles convention. Code 1 means authoritative
   // unit normals, code 2 + i adds per-vertex lengths at normal-buffer word i.
-  std::map<contract::GeometryId, std::uint32_t> normal_vector_codes;
-  std::map<contract::LightId, std::uint32_t>
+  std::map<scene::GeometryId, std::uint32_t> normal_vector_codes;
+  std::map<scene::LightId, std::uint32_t>
       light_attribute_geometry_indices;
   std::optional<std::uint32_t> background_attribute_geometry_index;
   // The builder produces linear tables in the same sparse primitive domain.
@@ -79,8 +79,8 @@ struct CyclesSvmObjectSceneImage {
 };
 
 [[nodiscard]] constexpr std::int32_t cycles_svm_curve_primitive_type(
-    contract::CurveShape shape) noexcept {
-  using enum contract::CurveShape;
+    scene::CurveShape shape) noexcept {
+  using enum scene::CurveShape;
   using namespace compiler::cycles_svm;
   switch (shape) {
   case ribbon:
@@ -119,7 +119,7 @@ struct alignas(16) CyclesSvmParticleGpu {
 };
 
 [[nodiscard]] constexpr CyclesSvmParticleGpu make_cycles_svm_particle(
-    const contract::CyclesParticleSource &source) noexcept {
+    const scene::CyclesParticleSource &source) noexcept {
   return {
       .index = source.source_index,
       .age = source.age,

@@ -20,7 +20,7 @@ struct BlenderImageBinding {
 struct InfoSocket {
   std::string_view blender_name;
   std::string_view graph_name;
-  contract::SocketType type;
+  scene::SocketType type;
 };
 
 [[nodiscard]] std::string ies_content(yyjson_val *node,
@@ -75,7 +75,7 @@ resolve_image_binding(BlenderNodeLoweringContext &context, yyjson_val *node,
 }
 
 void set_image_resource_properties(BlenderNodeLoweringContext &context,
-                                   contract::NodeId node,
+                                   scene::NodeId node,
                                    const BlenderImageBinding &binding) {
   static_cast<void>(context.graph().set_property(
       node, "Image", SocketValue::unsigned_integer(binding.id)));
@@ -89,7 +89,7 @@ public:
   [[nodiscard]] std::optional<TypedOutput>
   lower(BlenderNodeLoweringContext &context,
         const BlenderNodeLoweringRequest &request) const override {
-    using contract::SocketType;
+    using scene::SocketType;
     [[maybe_unused]] const auto &node_name = request.node_name;
     [[maybe_unused]] const auto &socket = request.socket;
     [[maybe_unused]] const auto requested = request.requested;
@@ -187,7 +187,7 @@ public:
         static_cast<void>(context.graph().set_property(
             id, "AttributeId",
             SocketValue::unsigned_integer(
-                uv_map.empty() ? 0u : contract::uv_attribute_id(uv_map))));
+                uv_map.empty() ? 0u : scene::uv_attribute_id(uv_map))));
       }
       const auto output_socket = type == "UVMAP" ? std::string{"UV"} : socket;
       const auto output_type =

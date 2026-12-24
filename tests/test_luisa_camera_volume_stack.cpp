@@ -544,9 +544,9 @@ int main(int argc, char **argv) {
                 cycles_closure::
                     label_from_events(
                         UInt{
-                            psycles::contract::
+                            psycles::scene::
                                 event_diffuse |
-                            psycles::contract::
+                            psycles::scene::
                                 event_reflection});
             path_volume->cross_surface(
                 background_only,
@@ -570,9 +570,9 @@ int main(int argc, char **argv) {
                 cycles_closure::
                     label_from_events(
                         UInt{
-                            psycles::contract::
+                            psycles::scene::
                                 event_transmission |
-                            psycles::contract::
+                            psycles::scene::
                                 event_transparent});
             path_volume->cross_surface(
                 background_only,

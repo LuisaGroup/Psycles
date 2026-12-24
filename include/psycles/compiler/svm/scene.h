@@ -41,12 +41,12 @@ struct ShaderKernelSettings {
   std::string_view name;
   bool use_transparent_shadow{true};
   bool use_bump_map_correction{true};
-  contract::EmissionSampling emission_sampling{
-      contract::EmissionSampling::automatic};
-  contract::VolumeSampling volume_sampling{
-      contract::VolumeSampling::multiple_importance};
-  contract::VolumeInterpolation volume_interpolation{
-      contract::VolumeInterpolation::linear};
+  scene::EmissionSampling emission_sampling{
+      scene::EmissionSampling::automatic};
+  scene::VolumeSampling volume_sampling{
+      scene::VolumeSampling::multiple_importance};
+  scene::VolumeInterpolation volume_interpolation{
+      scene::VolumeInterpolation::linear};
   std::int32_t pass_id{};
 };
 

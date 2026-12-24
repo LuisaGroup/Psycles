@@ -30,19 +30,19 @@ namespace {
 // ============================================================================
 class OneWavelengthSpectrumInstance final : public SpectrumInstance {
 private:
-  contract::SpectrumConfig _config;
+  scene::SpectrumConfig _config;
   const cycles_spectrum::SpectralTablesGpu *_tables;
 
 public:
   OneWavelengthSpectrumInstance(
-      contract::SpectrumConfig config,
+      scene::SpectrumConfig config,
       const cycles_spectrum::SpectralTablesGpu *tables) noexcept
       : _config{std::move(config)}, _tables{tables} {}
 
   [[nodiscard]] std::string_view name() const noexcept override {
     return "one";
   }
-  [[nodiscard]] contract::SpectrumConfig config() const noexcept override {
+  [[nodiscard]] scene::SpectrumConfig config() const noexcept override {
     return _config;
   }
   [[nodiscard]] std::uint32_t dimension() const noexcept override { return 1u; }
@@ -394,7 +394,7 @@ class HeroSpectrumInstance final : public SpectrumInstance {
   static_assert(N == 4u || N == 8u);
 
 private:
-  contract::SpectrumConfig _config;
+  scene::SpectrumConfig _config;
   const cycles_spectrum::SpectralTablesGpu *_tables;
   std::unique_ptr<const cycles_spectrum::SpectralTablesGpu> _response;
 
@@ -411,7 +411,7 @@ private:
 
 public:
   HeroSpectrumInstance(
-      contract::SpectrumConfig config,
+      scene::SpectrumConfig config,
       const cycles_spectrum::SpectralTablesGpu *tables,
       std::unique_ptr<const cycles_spectrum::SpectralTablesGpu> response) noexcept
       : _config{std::move(config)}, _tables{tables}, _response{std::move(response)} {}
@@ -419,7 +419,7 @@ public:
   [[nodiscard]] std::string_view name() const noexcept override {
     return N == 4u ? "hero_4" : "hero_8";
   }
-  [[nodiscard]] contract::SpectrumConfig config() const noexcept override {
+  [[nodiscard]] scene::SpectrumConfig config() const noexcept override {
     return _config;
   }
   [[nodiscard]] std::uint32_t dimension() const noexcept override { return N; }
@@ -964,7 +964,7 @@ public:
   }
   [[nodiscard]] std::shared_ptr<SpectrumInstance> create(
       SpectrumTableCache &table_cache,
-      const contract::SpectrumConfig &config) const override {
+      const scene::SpectrumConfig &config) const override {
     const auto &tables = table_cache.ensure_base_tables();
     return std::make_shared<HeroSpectrumInstance<N>>(
         config, &tables, config.detector ? table_cache.make_hero_response(*config.detector)
@@ -982,7 +982,7 @@ public:
   }
   [[nodiscard]] std::shared_ptr<SpectrumInstance> create(
       SpectrumTableCache &table_cache,
-      const contract::SpectrumConfig &config) const override {
+      const scene::SpectrumConfig &config) const override {
     const auto &tables = table_cache.ensure_base_tables();
     return std::make_shared<OneWavelengthSpectrumInstance>(config, &tables);
   }

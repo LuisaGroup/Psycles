@@ -44,13 +44,13 @@ namespace {
 
 // Preserve the film extent and raster origin through sampling. Only the
 // output sink uses crop-local coordinates and allocates crop-sized images.
-class FrameOutput final : public psycles::contract::OutputSink {
-    psycles::contract::PixelWindow window{};
+class FrameOutput final : public psycles::scene::OutputSink {
+    psycles::scene::PixelWindow window{};
 
 public:
     psycles::io::MemoryOutputSink images;
 
-    void begin(const psycles::contract::RenderSettings &settings) override {
+    void begin(const psycles::scene::RenderSettings &settings) override {
         window = settings.window;
         if (!window.width) { return images.begin(settings); }
         auto local = settings;
@@ -59,7 +59,7 @@ public:
         images.begin(local);
     }
 
-    void write(const psycles::contract::PassTile &tile) override {
+    void write(const psycles::scene::PassTile &tile) override {
         if (!window.width) { return images.write(tile); }
         auto local = tile;
         local.full_extent = {window.width, window.height};
@@ -242,13 +242,13 @@ write_raw_path_trace(const psycles::render::LuisaPathTrace &trace,
 int main(int argc, char **argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::setvbuf(stderr, nullptr, _IONBF, 0);
-    blender_render::Command command;
+    psycles::apps::blender::Command command;
     const int status = command.parse(argc, argv);
     if (status != EXIT_SUCCESS) { return status; }
     return command.run();
 }
 
-int blender_render::Command::run() {
+int psycles::apps::blender::Command::run() {
     int argc = static_cast<int>(positional_argv.size());
     char **argv = positional_argv.data();
     const auto program_begin = std::chrono::steady_clock::now();
@@ -319,7 +319,7 @@ int blender_render::Command::run() {
                 << "  --crop x,y,w,h            Render a window of the full frame (top left origin)\n"
                 << "  --vram-trace              Record device memory beside the output (.vram.csv)\n"
                 << "  --require-free-vram-mib N  Require N MiB of device budget before scene upload\n"
-                << psycles::examples::device_help;
+                << psycles::apps::device_help;
       return show_help ? EXIT_SUCCESS : EXIT_FAILURE;
     }
     if (devices.backend.empty() && argc > 3 &&
@@ -745,7 +745,7 @@ int blender_render::Command::run() {
 
     const auto device_begin = std::chrono::steady_clock::now();
     auto device = devices.create_device(argv[0]);
-    std::optional<psycles::examples::VramPeakMonitor> memory;
+    std::optional<psycles::apps::VramPeakMonitor> memory;
     if (trace_vram || required_free_mib != 0u) {
         memory.emplace(device, trace_vram ? output : std::filesystem::path{}, true);
         const auto start = memory->sample_now();
@@ -796,78 +796,78 @@ int blender_render::Command::run() {
     psycles::render::apply_psycles_env_overrides(backend_options);
     psycles::render::LuisaPathTracerBackend renderer{
         luisa::compute::Device{device.impl_shared()}, std::move(backend_options)};
-    psycles::contract::RenderSettings settings{
+    psycles::scene::RenderSettings settings{
         .full_extent = {.width = width, .height = height},
       .window =
           sample_chunk_output && !probe_full_frame
-              ? psycles::contract::PixelWindow{.x = path_trace_x,
+              ? psycles::scene::PixelWindow{.x = path_trace_x,
                             .y = height - 1u - path_trace_y,
                             .width = 1u,
                             .height = 1u}
-                      : crop.value_or(psycles::contract::PixelWindow{}),
+                      : crop.value_or(psycles::scene::PixelWindow{}),
         .seed = imported.seed,
       .transparent_background = imported.transparent_background,
         .pixel_filter = imported.pixel_filter,
         .filter_width = imported.filter_width,
       .pass_alpha_threshold = imported.pass_alpha_threshold,
         .integrator = imported.integrator,
-      .passes = {{.kind = psycles::contract::PassKind::combined,
+      .passes = {{.kind = psycles::scene::PassKind::combined,
              .name = "Combined",
              .light_group = {},
              .channels = 4u},
-            {.kind = psycles::contract::PassKind::normal,
+            {.kind = psycles::scene::PassKind::normal,
              .name = "Normal",
              .light_group = {},
              .channels = 3u},
-            {.kind = psycles::contract::PassKind::albedo,
+            {.kind = psycles::scene::PassKind::albedo,
              .name = "DiffCol",
              .light_group = {},
              .channels = 3u},
-                 {.kind = psycles::contract::PassKind::glossy_color,
+                 {.kind = psycles::scene::PassKind::glossy_color,
              .name = "GlossCol",
              .light_group = {},
              .channels = 3u},
-                 {.kind = psycles::contract::PassKind::transmission_color,
+                 {.kind = psycles::scene::PassKind::transmission_color,
              .name = "TransCol",
              .light_group = {},
              .channels = 3u},
-            {.kind = psycles::contract::PassKind::emission,
+            {.kind = psycles::scene::PassKind::emission,
              .name = "Emit",
              .light_group = {},
              .channels = 3u},
-                 {.kind = psycles::contract::PassKind::environment,
+                 {.kind = psycles::scene::PassKind::environment,
              .name = "Env",
              .light_group = {},
              .channels = 3u},
-                 {.kind = psycles::contract::PassKind::diffuse_direct,
+                 {.kind = psycles::scene::PassKind::diffuse_direct,
              .name = "DiffDir",
              .light_group = {},
              .channels = 3u},
-                 {.kind = psycles::contract::PassKind::diffuse_indirect,
+                 {.kind = psycles::scene::PassKind::diffuse_indirect,
              .name = "DiffInd",
              .light_group = {},
              .channels = 3u},
-                 {.kind = psycles::contract::PassKind::glossy_direct,
+                 {.kind = psycles::scene::PassKind::glossy_direct,
              .name = "GlossDir",
              .light_group = {},
              .channels = 3u},
-                 {.kind = psycles::contract::PassKind::glossy_indirect,
+                 {.kind = psycles::scene::PassKind::glossy_indirect,
              .name = "GlossInd",
              .light_group = {},
              .channels = 3u},
-                 {.kind = psycles::contract::PassKind::transmission_direct,
+                 {.kind = psycles::scene::PassKind::transmission_direct,
              .name = "TransDir",
              .light_group = {},
              .channels = 3u},
-                 {.kind = psycles::contract::PassKind::transmission_indirect,
+                 {.kind = psycles::scene::PassKind::transmission_indirect,
              .name = "TransInd",
              .light_group = {},
              .channels = 3u},
-                 {.kind = psycles::contract::PassKind::volume_direct,
+                 {.kind = psycles::scene::PassKind::volume_direct,
              .name = "VolumeDir",
              .light_group = {},
              .channels = 3u},
-                 {.kind = psycles::contract::PassKind::volume_indirect,
+                 {.kind = psycles::scene::PassKind::volume_indirect,
              .name = "VolumeInd",
              .light_group = {},
              .channels = 3u}}};
@@ -875,7 +875,7 @@ int blender_render::Command::run() {
     settings.passes.resize(1u);
   }
   if (depth_pass) {
-    settings.passes.push_back({.kind = psycles::contract::PassKind::depth,
+    settings.passes.push_back({.kind = psycles::scene::PassKind::depth,
                                .name = "Depth", .channels = 1u});
   }
 
@@ -1040,11 +1040,11 @@ int blender_render::Command::run() {
         psycles::bridge::spectral_mode(spectrum_name);
     const auto spectral_mode_name = [&]() -> const char * {
         switch (resolved_spectral_mode) {
-        case psycles::contract::SpectralMode::hero4:
+        case psycles::scene::SpectralMode::hero4:
             return "hero4";
-        case psycles::contract::SpectralMode::xyz3:
+        case psycles::scene::SpectralMode::xyz3:
             return "xyz3";
-        case psycles::contract::SpectralMode::none:
+        case psycles::scene::SpectralMode::none:
         default:
             return "none";
         }
@@ -1057,7 +1057,7 @@ int blender_render::Command::run() {
                    " integrator=" + integrator_name +
                    " spectral=" +
                    std::string{resolved_spectral_mode !=
-                                       psycles::contract::SpectralMode::none
+                                       psycles::scene::SpectralMode::none
                                    ? "1"
                                    : "0"} +
                    " spectral_mode=" + std::string{spectral_mode_name} +
@@ -1071,7 +1071,7 @@ int blender_render::Command::run() {
                        scheduler)});
     const auto render_begin = std::chrono::steady_clock::now();
     bool render_ok = true;
-    std::optional<psycles::contract::RenderSampleTimings> total_session_timings;
+    std::optional<psycles::scene::RenderSampleTimings> total_session_timings;
     const auto accumulate_chunk_timings = [&]() {
         const auto chunk = session->last_render_timings();
         if (!chunk) {
@@ -1199,9 +1199,9 @@ int blender_render::Command::run() {
     const auto render_seconds =
         session_timings ? session_timings->integration_seconds
                         : render_call_seconds;
-  const auto *combined = sink.find(psycles::contract::PassKind::combined);
-  const auto *normal = sink.find(psycles::contract::PassKind::normal);
-  const auto *albedo = sink.find(psycles::contract::PassKind::albedo);
+  const auto *combined = sink.find(psycles::scene::PassKind::combined);
+  const auto *normal = sink.find(psycles::scene::PassKind::normal);
+  const auto *albedo = sink.find(psycles::scene::PassKind::albedo);
   if (combined == nullptr || (!combined_only && (normal == nullptr || albedo == nullptr))) {
         return EXIT_FAILURE;
     }
@@ -1226,29 +1226,29 @@ int blender_render::Command::run() {
         return EXIT_FAILURE;
     }
     constexpr std::array component_passes{
-      std::pair{psycles::contract::PassKind::glossy_color,
+      std::pair{psycles::scene::PassKind::glossy_color,
             std::string_view{"glossy-color"}},
-      std::pair{psycles::contract::PassKind::transmission_color,
+      std::pair{psycles::scene::PassKind::transmission_color,
             std::string_view{"transmission-color"}},
-      std::pair{psycles::contract::PassKind::emission,
+      std::pair{psycles::scene::PassKind::emission,
             std::string_view{"emission"}},
-      std::pair{psycles::contract::PassKind::environment,
+      std::pair{psycles::scene::PassKind::environment,
             std::string_view{"environment"}},
-      std::pair{psycles::contract::PassKind::diffuse_direct,
+      std::pair{psycles::scene::PassKind::diffuse_direct,
             std::string_view{"diffuse-direct"}},
-      std::pair{psycles::contract::PassKind::diffuse_indirect,
+      std::pair{psycles::scene::PassKind::diffuse_indirect,
             std::string_view{"diffuse-indirect"}},
-      std::pair{psycles::contract::PassKind::glossy_direct,
+      std::pair{psycles::scene::PassKind::glossy_direct,
             std::string_view{"glossy-direct"}},
-      std::pair{psycles::contract::PassKind::glossy_indirect,
+      std::pair{psycles::scene::PassKind::glossy_indirect,
             std::string_view{"glossy-indirect"}},
-      std::pair{psycles::contract::PassKind::transmission_direct,
+      std::pair{psycles::scene::PassKind::transmission_direct,
             std::string_view{"transmission-direct"}},
-      std::pair{psycles::contract::PassKind::transmission_indirect,
+      std::pair{psycles::scene::PassKind::transmission_indirect,
             std::string_view{"transmission-indirect"}},
-      std::pair{psycles::contract::PassKind::volume_direct,
+      std::pair{psycles::scene::PassKind::volume_direct,
             std::string_view{"volume-direct"}},
-      std::pair{psycles::contract::PassKind::volume_indirect,
+      std::pair{psycles::scene::PassKind::volume_indirect,
             std::string_view{"volume-indirect"}}};
     if (!combined_only) {
       for (const auto &[kind, suffix] : component_passes) {

@@ -11,7 +11,7 @@
 namespace {
 
 using namespace psycles;
-using namespace psycles::contract;
+using namespace psycles::scene;
 using namespace psycles::compiler::cycles_svm;
 
 void require(bool condition, std::string_view message) {
@@ -23,24 +23,24 @@ void require(bool condition, std::string_view message) {
 
 [[nodiscard]] InstanceDesc instance(std::uint32_t object_index) {
   InstanceDesc result;
-  ::psycles::contract::ensure_cycles_compat(result).object_index = object_index;
+  ::psycles::scene::ensure_cycles_compat(result).object_index = object_index;
   return result;
 }
 
 [[nodiscard]] LightDesc light(std::uint32_t object_index) {
   LightDesc result;
-  ::psycles::contract::ensure_cycles_compat(result).object_index = object_index;
+  ::psycles::scene::ensure_cycles_compat(result).object_index = object_index;
   return result;
 }
 
 void test_declared_sparse_source_domain_is_not_compacted() {
   SceneSnapshot scene;
-  ::psycles::contract::ensure_cycles_compat(scene).object_count = 9u;
+  ::psycles::scene::ensure_cycles_compat(scene).object_count = 9u;
   scene.instances.emplace(InstanceId{2u}, instance(1u));
   scene.instances.emplace(InstanceId{7u}, instance(6u));
   scene.lights.emplace(LightId{3u}, light(3u));
   scene.world_shader = MaterialId{5u};
-  ::psycles::contract::ensure_cycles_compat(scene).background_object_index = 8u;
+  ::psycles::scene::ensure_cycles_compat(scene).background_object_index = 8u;
 
   const auto plan = plan_object_identities(scene);
   require(plan.valid, "valid sparse Cycles object domain was rejected");
@@ -60,7 +60,7 @@ void test_declared_sparse_source_domain_is_not_compacted() {
 void test_declared_domain_rejects_ambiguous_or_impossible_identity() {
   {
     SceneSnapshot scene;
-    ::psycles::contract::ensure_cycles_compat(scene).object_count = 4u;
+    ::psycles::scene::ensure_cycles_compat(scene).object_count = 4u;
     scene.instances.emplace(InstanceId{0u}, instance(1u));
     scene.lights.emplace(LightId{0u}, light(1u));
     require(!plan_object_identities(scene).valid,
@@ -68,23 +68,23 @@ void test_declared_domain_rejects_ambiguous_or_impossible_identity() {
   }
   {
     SceneSnapshot scene;
-    ::psycles::contract::ensure_cycles_compat(scene).object_count = 4u;
+    ::psycles::scene::ensure_cycles_compat(scene).object_count = 4u;
     scene.instances.emplace(InstanceId{0u}, instance(4u));
     require(!plan_object_identities(scene).valid,
             "out-of-domain Cycles object identity was accepted");
   }
   {
     SceneSnapshot scene;
-    ::psycles::contract::ensure_cycles_compat(scene).object_count = 4u;
+    ::psycles::scene::ensure_cycles_compat(scene).object_count = 4u;
     scene.instances.emplace(InstanceId{0u}, InstanceDesc{});
     require(!plan_object_identities(scene).valid,
             "missing identity was guessed inside a source domain");
   }
   {
     SceneSnapshot scene;
-    ::psycles::contract::ensure_cycles_compat(scene).object_count = 4u;
+    ::psycles::scene::ensure_cycles_compat(scene).object_count = 4u;
     scene.world_shader = MaterialId{0u};
-    ::psycles::contract::ensure_cycles_compat(scene).background_object_index = 2u;
+    ::psycles::scene::ensure_cycles_compat(scene).background_object_index = 2u;
     require(!plan_object_identities(scene).valid,
             "non-final Cycles background object was accepted");
   }

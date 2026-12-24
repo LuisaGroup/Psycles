@@ -22,7 +22,7 @@
 namespace {
 
 namespace b = psycles::render;
-namespace c = psycles::contract;
+namespace c = psycles::scene;
 using namespace luisa::compute;
 
 [[nodiscard]] c::ShaderGraph diffuse_graph(psycles::Vec3f color) {

@@ -37,17 +37,17 @@ bool constant_diffuse_literals(std::span<const std::uint32_t> actual,
 
 void check_literal_comparison_and_origin_hash() {
   using namespace psycles;
-  contract::ShaderGraph graph;
+  scene::ShaderGraph graph;
   const auto color = graph.add_node(compiler::node_type::constant_color);
   const auto diffuse = graph.add_node(compiler::node_type::diffuse_bsdf);
-  require(graph.set_input(color, "Color", contract::SocketValue::color({0.25f, 0.5f, 0.75f})), "color input");
+  require(graph.set_input(color, "Color", scene::SocketValue::color({0.25f, 0.5f, 0.75f})), "color input");
   require(graph.connect({color, "Color"}, diffuse, "Color"), "color link");
-  graph.set_root(contract::ShaderDomain::surface, contract::OutputRef{diffuse, "Closure"});
+  graph.set_root(scene::ShaderDomain::surface, scene::OutputRef{diffuse, "Closure"});
   compiler::ShaderCompiler compiler{compiler::make_core_node_registry()};
   const auto authored = compiler.compile(graph);
   require(authored.ok(), "authored graph");
-  graph.find(color)->blender_compat = contract::BlenderNodeCompatMeta{
-      .origin = contract::BlenderNodeCompatMeta::Origin::input_value};
+  graph.find(color)->blender_compat = scene::BlenderNodeCompatMeta{
+      .origin = scene::BlenderNodeCompatMeta::Origin::input_value};
   const auto primitive = compiler.compile(graph);
   require(primitive.ok() && authored.program->analysis().structure_signature !=
           primitive.program->analysis().structure_signature, "source origin must enter structural hash");
@@ -69,8 +69,8 @@ void check_literal_comparison_and_origin_hash() {
   auto nonfinite = original.words;
   nonfinite[weight + 1] = std::bit_cast<std::uint32_t>(std::numeric_limits<float>::infinity());
   require(!constant_diffuse_literals(nonfinite, nonfinite), "non-finite fields are not literal tolerance");
-  graph.find(color)->blender_compat = contract::BlenderNodeCompatMeta{
-      .origin = contract::BlenderNodeCompatMeta::Origin::implicit_conversion};
+  graph.find(color)->blender_compat = scene::BlenderNodeCompatMeta{
+      .origin = scene::BlenderNodeCompatMeta::Origin::implicit_conversion};
   const auto invalid = compiler.compile(graph);
   require(invalid.ok() && !compile_shader(*invalid.program, attributes, images, ShaderCompileContext{}).valid,
           "source metadata must not turn an arbitrary node into a forwarding conversion");

@@ -18,7 +18,7 @@ using WalkProgram = scheduler::SubpathProgram<
 inline void compile_walks(WalkProgram &program, PathKernelExecutorConfig execution,
                           const std::shared_ptr<LuisaSceneData> &scene,
                           CameraProjection proj, const BidirLightMeta &lights,
-                          const contract::IntegratorConfig &config) {
+                          const scene::IntegratorConfig &config) {
   if (scheduler::select_subpath_mode(scene->device, execution.scheduler) ==
       scheduler::SubpathMode::scalar) {
     execution.scheduler = LuisaPathScheduler::megakernel;

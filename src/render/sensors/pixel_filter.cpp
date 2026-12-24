@@ -94,27 +94,27 @@ using FilterFunction = float (*)(float, float);
 
 } // namespace
 
-PixelFilterTable make_pixel_filter_table(contract::PixelFilter filter,
+PixelFilterTable make_pixel_filter_table(scene::PixelFilter filter,
                                          float width) {
     return make_pixel_filter_table(filter, width, 0.5f);
 }
 
-PixelFilterTable make_pixel_filter_table(contract::PixelFilter filter,
+PixelFilterTable make_pixel_filter_table(scene::PixelFilter filter,
                                          float width, float sigma) {
     width = std::max(width, 1.0e-5f);
     FilterFunction function = box_filter;
     switch (filter) {
-    case contract::PixelFilter::edge_subtracted_gaussian:
+    case scene::PixelFilter::edge_subtracted_gaussian:
         return edge_subtracted_gaussian(width, sigma);
-    case contract::PixelFilter::truncated_gaussian:
+    case scene::PixelFilter::truncated_gaussian:
         return truncated_gaussian(std::isfinite(width) ? width : 1.0f);
-    case contract::PixelFilter::box:
+    case scene::PixelFilter::box:
         break;
-    case contract::PixelFilter::gaussian:
+    case scene::PixelFilter::gaussian:
         function = gaussian_filter;
         width *= 3.0f;
         break;
-    case contract::PixelFilter::blackman_harris:
+    case scene::PixelFilter::blackman_harris:
         function = blackman_harris_filter;
         width *= 2.0f;
         break;

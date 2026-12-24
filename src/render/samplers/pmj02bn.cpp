@@ -274,7 +274,7 @@ struct SplitMix64 {
 
 class Pmj02BnSamplerInstance final : public SamplerInstance {
 private:
-  contract::SamplerConfig _config;
+  scene::SamplerConfig _config;
   Buffer<luisa::float2> _pmj_table;
   Buffer<luisa::uint> _blue_noise_mask;
 
@@ -317,7 +317,7 @@ private:
 
 public:
   Pmj02BnSamplerInstance(Device &device, Stream &stream,
-                         contract::SamplerConfig config)
+                         scene::SamplerConfig config)
       : _config{std::move(config)} {
     luisa::vector<luisa::float2> all_patterns;
     all_patterns.reserve(static_cast<std::size_t>(kPmjPatternCount) *
@@ -342,7 +342,7 @@ public:
   [[nodiscard]] std::string_view name() const noexcept override {
     return "pmj02bn";
   }
-  [[nodiscard]] contract::SamplerConfig config() const noexcept override {
+  [[nodiscard]] scene::SamplerConfig config() const noexcept override {
     return _config;
   }
 
@@ -414,7 +414,7 @@ public:
   }
   [[nodiscard]] std::shared_ptr<SamplerInstance> create(
       Device &device, Stream &stream,
-      const contract::SamplerConfig &config) const override {
+      const scene::SamplerConfig &config) const override {
     return std::make_shared<Pmj02BnSamplerInstance>(device, stream, config);
   }
 };

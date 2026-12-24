@@ -1306,7 +1306,7 @@ DirectPtexStore::Impl::Impl(
       _logical_tile_size{_physical_tile_size - 2u * _tile_border} {
   std::unordered_map<std::uint64_t, std::uint32_t> id_to_ptex;
   struct DirectPtexSource {
-    contract::ImageId id{};
+    scene::ImageId id{};
     std::string source_path;
     VtTileFormat format{VtTileFormat::rgba8};
     std::uint32_t face_count{};

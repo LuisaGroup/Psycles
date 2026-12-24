@@ -45,7 +45,7 @@ void cloud(const char *path) {
     auto result=session.load_pbrt_file(path);
     if (!result.ok || result.stats.media!=1) { throw std::runtime_error("failed to load cloud"); }
     const auto &grid=session.snapshot().geometries.begin()->second.volume_grids.at(0);
-    if (grid.format==psycles::contract::VolumeGridFormat::procedural_cloud) {
+    if (grid.format==psycles::scene::VolumeGridFormat::procedural_cloud) {
         namespace field=psycles::shaders::cloud;
         if (grid.payload.size()!=field::parameter_count*sizeof(float)) {
             throw std::runtime_error("cloud parameters missing");

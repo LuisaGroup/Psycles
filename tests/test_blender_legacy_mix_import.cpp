@@ -259,7 +259,7 @@ void test_blender_legacy_mix_import() {
   const auto imported =
       psycles::adapter::blender::load_blender_scene_bundle(temporary.path());
   expect(imported.ok(), "legacy MixRGB scene did not import");
-  const psycles::contract::MaterialDesc *material = nullptr;
+  const psycles::scene::MaterialDesc *material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
     static_cast<void>(id);
     if (candidate.name == "Legacy Mix Import") {
@@ -269,7 +269,7 @@ void test_blender_legacy_mix_import() {
   }
   expect(material != nullptr, "legacy MixRGB material is missing");
 
-  const psycles::contract::ShaderNode *legacy_mix = nullptr;
+  const psycles::scene::ShaderNode *legacy_mix = nullptr;
   for (const auto &node : material->shader.nodes()) {
     if (node.label == "Legacy Mix") {
       legacy_mix = &node;
@@ -305,7 +305,7 @@ void test_blender_legacy_mix_import() {
              image.words[7] == 0x3f640c63u,
          "imported legacy MixRGB fold differs from Cycles 5.2.1");
 
-  const psycles::contract::MaterialDesc *modern_material = nullptr;
+  const psycles::scene::MaterialDesc *modern_material = nullptr;
   for (const auto &[id, candidate] : imported.scene->materials) {
     static_cast<void>(id);
     if (candidate.name == "Modern Mix Import") {
@@ -321,7 +321,7 @@ void test_blender_legacy_mix_import() {
         return &node;
       }
     }
-    return static_cast<const psycles::contract::ShaderNode *>(nullptr);
+    return static_cast<const psycles::scene::ShaderNode *>(nullptr);
   };
   const auto *mix_float = find_node("Mix Float");
   const auto *mix_uniform = find_node("Mix Vector Uniform");
@@ -365,7 +365,7 @@ void test_blender_legacy_mix_import() {
              mix_color->inputs.at("B").source.has_value(),
          "Blender modern Mix socket identifiers were not linked exactly");
   const auto blender_linked_color_default =
-      psycles::contract::SocketValue::color({0.5f, 0.5f, 0.5f});
+      psycles::scene::SocketValue::color({0.5f, 0.5f, 0.5f});
   expect(mix_color->inputs.at("A").value == blender_linked_color_default &&
              mix_color->inputs.at("B").value ==
                  blender_linked_color_default,

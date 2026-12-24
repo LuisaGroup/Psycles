@@ -15,8 +15,8 @@ struct SessionKernelSignature {
     bool camera_may_be_inside_volume{false};
     bool next_event_estimation{false};
     bool use_light_tree{false};
-    contract::DirectLightSampling direct_light_sampling{
-        contract::DirectLightSampling::multiple_importance_sampling};
+    scene::DirectLightSampling direct_light_sampling{
+        scene::DirectLightSampling::multiple_importance_sampling};
     bool nee_ris_enabled{false};
     bool nee_ris_adaptive{false};
     bool reflective_caustics{true};
@@ -27,14 +27,14 @@ struct SessionKernelSignature {
     bool transparent_background{false};
     std::uint32_t transparent_max_bounces{8u};
     std::uint32_t wavefront_frame_capacity{1u};
-    contract::SpectrumConfig spectrum{};
+    scene::SpectrumConfig spectrum{};
     bool xyz3_force_collapse{false};
-    contract::SamplerConfig sampler{};
-    contract::IntegratorConfig integrator_config{};
+    scene::SamplerConfig sampler{};
+    scene::IntegratorConfig integrator_config{};
     std::shared_ptr<const CausticsSolverPlugin> caustics;
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
-    contract::SppmConfig sppm{};
+    scene::SppmConfig sppm{};
     std::uint32_t captured_query_pixels{};
     std::uint32_t sppm_pixels{};
     bool sppm_pass{};

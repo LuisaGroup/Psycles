@@ -204,7 +204,7 @@ bool run(const char *program, const char *backend) {
   // exist. Keep both sessions' CDFs alive and verify the second bake cannot
   // mutate the first. The reference radiance is Cycles' GPU bake above;
   // the separately tested distribution builder is not a shader evaluator.
-  scene->camera.projection = psycles::contract::CameraProjection::orthographic;
+  scene->camera.projection = psycles::scene::CameraProjection::orthographic;
   scene->background_map_width = 4u; scene->background_map_height = 2u;
   r.compilation.table.words = background_words(true);
   r.word_buffer = upload(device, stream, r.compilation.table.words);
@@ -276,9 +276,9 @@ bool run(const char *program, const char *backend) {
 
 // Strictly positive spatially varying world environment:
 // radiance(direction) = abs(direction) + (0.25, 0.5, 1.0).
-[[nodiscard]] psycles::contract::ShaderGraph make_bench_environment_graph() {
+[[nodiscard]] psycles::scene::ShaderGraph make_bench_environment_graph() {
   using namespace psycles::compiler;
-  using namespace psycles::contract;
+  using namespace psycles::scene;
   ShaderGraph graph;
   const auto geometry =
       graph.add_node(node_type::geometry, "Environment direction");

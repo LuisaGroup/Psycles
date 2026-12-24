@@ -33,9 +33,9 @@ inline void fit_camera_window(float &width, float &height,
 // USD lens lengths are in tenths of a scene unit, and focus distance is
 // in scene units. The core camera transform has a unit-length basis, so
 // both distances on the ray generator must be expressed in meters.
-inline void set_camera_focus(contract::CameraDesc &camera, const UsdStageSpace &space,
+inline void set_camera_focus(scene::CameraDesc &camera, const UsdStageSpace &space,
                              float lens, float f_stop, float focus_distance) noexcept {
-    if (camera.projection != contract::CameraProjection::perspective ||
+    if (camera.projection != scene::CameraProjection::perspective ||
         !(lens > 0.f && f_stop > 0.f && focus_distance > 0.f)) {
         return;
     }

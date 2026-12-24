@@ -65,7 +65,7 @@ void interpolate(const Far::TopologyRefiner &refiner, std::vector<T> &values, bo
 }
 
 std::unique_ptr<Far::TopologyRefiner>
-create_refiner(const contract::TriangleMeshDesc &mesh, const SubdivisionCage &cage) {
+create_refiner(const scene::TriangleMeshDesc &mesh, const SubdivisionCage &cage) {
     using Descriptor = Far::TopologyDescriptor;
     const auto fail = [&](const char *message) {
         throw std::runtime_error{std::string{message} + " " + mesh.name};
@@ -118,7 +118,7 @@ struct ScreenTransform {
     std::array<std::array<double, 4>, 3> m{};
     double near_plane{}, far_plane{}, focal{}, half_x{}, half_y{}, aperture{};
 
-    ScreenTransform(const Mat4f &placement, const contract::CameraDesc &camera,
+    ScreenTransform(const Mat4f &placement, const scene::CameraDesc &camera,
                     const SmsLoadOptions::Adaptive &view) {
         const auto &p = placement.elements, &c = camera.transform.elements;
         for (int i = 0; i < 3; ++i) {
@@ -130,8 +130,8 @@ struct ScreenTransform {
             }
         }
         const auto &s = camera.sensor.value();
-        const auto vertical = camera.sensor_fit == contract::CameraSensorFit::vertical;
-        const auto horizontal = camera.sensor_fit == contract::CameraSensorFit::horizontal ||
+        const auto vertical = camera.sensor_fit == scene::CameraSensorFit::vertical;
+        const auto horizontal = camera.sensor_fit == scene::CameraSensorFit::horizontal ||
             (!vertical && view.width > view.height);
         focal = double(horizontal ? view.width : view.height) * s.lens_mm /
                 (vertical ? s.height_mm : s.width_mm);
@@ -189,9 +189,9 @@ struct ScreenTransform {
 } // namespace
 #endif
 
-unsigned choose_level(const contract::TriangleMeshDesc &mesh,
+unsigned choose_level(const scene::TriangleMeshDesc &mesh,
                       const SubdivisionCage &cage,
-                      std::span<const Mat4f> placements, const contract::CameraDesc &camera,
+                      std::span<const Mat4f> placements, const scene::CameraDesc &camera,
                       const SmsLoadOptions::Adaptive &view, SmsLoadStats &stats) {
 #ifndef PSYCLES_SMS_WITH_OPENSUBDIV
     throw std::runtime_error{"SMS adaptive subdivision requires OpenSubdiv"};
@@ -263,7 +263,7 @@ unsigned choose_level(const contract::TriangleMeshDesc &mesh,
 #endif
 }
 
-RefinedQuads refine_mesh(contract::TriangleMeshDesc &mesh, SubdivisionCage cage) {
+RefinedQuads refine_mesh(scene::TriangleMeshDesc &mesh, SubdivisionCage cage) {
 #ifndef PSYCLES_SMS_WITH_OPENSUBDIV
     (void)cage;
     throw std::runtime_error{"SMS subdivision requires OpenSubdiv or explicit control mode for " + mesh.name};
@@ -303,7 +303,7 @@ RefinedQuads refine_mesh(contract::TriangleMeshDesc &mesh, SubdivisionCage cage)
 }
 namespace {
 
-using contract::RefinedQuadMesh;
+using scene::RefinedQuadMesh;
 using Quad = std::array<std::uint32_t, 4>;
 
 Vec3f sub(Vec3f a, Vec3f b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
@@ -344,7 +344,7 @@ void add_frame(RefinedQuadMesh &mesh, const std::vector<Vec2f> &uv, const Quad &
     for (auto v : {q[0], q[b], q[c]}) { add(mesh.tangents[v], t); }
 }
 
-class UniformQuads final : public contract::QuadRefinement {
+class UniformQuads final : public scene::QuadRefinement {
     std::vector<std::uint32_t> _degrees, _indices;
     SubdivisionCage _cage;
     bool _flip;
@@ -375,7 +375,7 @@ public:
     }
 
     RefinedQuadMesh evaluate(std::span<const Vec3f> points) const override {
-        contract::TriangleMeshDesc mesh;
+        scene::TriangleMeshDesc mesh;
         mesh.name = _label;
         mesh.positions.assign(points.begin(), points.end());
         auto result = refine_mesh(mesh, _cage);
@@ -444,7 +444,7 @@ public:
 
 } // namespace
 
-std::shared_ptr<const contract::QuadRefinement>
+std::shared_ptr<const scene::QuadRefinement>
 defer_quads(SubdivisionCage cage, bool left_handed, std::string name) {
     return std::make_shared<UniformQuads>(std::move(cage), left_handed, std::move(name));
 }

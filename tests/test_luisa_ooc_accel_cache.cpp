@@ -43,7 +43,7 @@
 namespace {
 
 namespace b = psycles::render;
-namespace c = psycles::contract;
+namespace c = psycles::scene;
 using namespace luisa::compute;
 
 void require(bool cond, std::string_view msg) {

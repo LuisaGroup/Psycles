@@ -75,11 +75,11 @@ bool run(const char *program, const char *backend) {
     }
     auto &light = lights[i];
     light.type = static_cast<unsigned>(
-        input.kind == NeeSetupKind::spot   ? psycles::contract::LightType::spot
-        : input.kind == NeeSetupKind::area ? psycles::contract::LightType::area
+        input.kind == NeeSetupKind::spot   ? psycles::scene::LightType::spot
+        : input.kind == NeeSetupKind::area ? psycles::scene::LightType::area
         : input.kind == NeeSetupKind::sun
-            ? psycles::contract::LightType::distant
-            : psycles::contract::LightType::point);
+            ? psycles::scene::LightType::distant
+            : psycles::scene::LightType::point);
     light.position_power = luisa::make_float4(
         input.tfm.x.w, input.tfm.y.w, input.tfm.z.w, 0.0f);
     light.axis_x_size_u =
@@ -148,7 +148,7 @@ bool run(const char *program, const char *backend) {
         parameters.camera_transform = make_float4x4(1.0f);
         parameters.camera_inverse_transform = make_float4x4(1.0f);
         const PathCyclesSvmKernelGlobals kg{
-            scene, parameters, psycles::contract::CameraProjection{}, true,
+            scene, parameters, psycles::scene::CameraProjection{}, true,
             true};
         const auto light =
             setup_cycles_svm_light_shader_data(scene, kg, task, parameters);

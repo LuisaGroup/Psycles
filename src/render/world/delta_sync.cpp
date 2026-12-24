@@ -201,11 +201,11 @@ void update_kernel_object_transform(
 
 }// namespace
 
-contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
-    const contract::SceneSnapshot &snapshot,
-    const contract::SceneDelta &delta,
+scene::SceneUpdateResult LuisaCompiledScene::apply_delta(
+    const scene::SceneSnapshot &snapshot,
+    const scene::SceneDelta &delta,
     std::uint64_t change_mask) {
-    contract::SceneUpdateResult result;
+    scene::SceneUpdateResult result;
     if (!_data || !_delta_state) {
         result.diagnostics.push_back(
             {.message = "Compiled scene state is uninitialized."});
@@ -226,8 +226,8 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
         return result;
     }
 
-    const auto structural_fallback = [&]() -> contract::SceneUpdateResult {
-        contract::SceneUpdateResult fallback;
+    const auto structural_fallback = [&]() -> scene::SceneUpdateResult {
+        scene::SceneUpdateResult fallback;
         const auto old_blas = _data->blas_build_count;
         const auto old_tlas = _data->tlas_build_count;
         const auto old_gen = _data->structural_generation;
@@ -283,17 +283,17 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
     };
 
     constexpr std::uint64_t cam_bit =
-        contract::change_bit(contract::SceneChange::cameras);
+        scene::change_bit(scene::SceneChange::cameras);
     constexpr std::uint64_t inst_bit =
-        contract::change_bit(contract::SceneChange::instances);
+        scene::change_bit(scene::SceneChange::instances);
     constexpr std::uint64_t light_bit =
-        contract::change_bit(contract::SceneChange::lights);
+        scene::change_bit(scene::SceneChange::lights);
     constexpr std::uint64_t mat_bit =
-        contract::change_bit(contract::SceneChange::materials);
+        scene::change_bit(scene::SceneChange::materials);
     constexpr std::uint64_t structural_bits =
-        contract::change_bit(contract::SceneChange::geometry) |
-        contract::change_bit(contract::SceneChange::world) |
-        contract::change_bit(contract::SceneChange::images);
+        scene::change_bit(scene::SceneChange::geometry) |
+        scene::change_bit(scene::SceneChange::world) |
+        scene::change_bit(scene::SceneChange::images);
 
     if ((change_mask & inst_bit) &&
         (_data->light_link_table ||
@@ -340,8 +340,8 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
             return structural_fallback();
         }
         struct PendingTransformUpdate {
-            contract::InstanceId id{};
-            const contract::InstanceDesc *desc{};
+            scene::InstanceId id{};
+            const scene::InstanceDesc *desc{};
             InstanceDeltaRecord *record{};
         };
         std::vector<PendingTransformUpdate> updates;
@@ -564,7 +564,7 @@ contract::SceneUpdateResult LuisaCompiledScene::apply_delta(
         if (_data->light_contributions) {
             contributions.reserve(delta.commands.size());
             for (const auto &command : delta.commands) {
-                const auto *op = std::get_if<contract::UpsertLight>(&command);
+                const auto *op = std::get_if<scene::UpsertLight>(&command);
                 if (!op) { continue; }
                 const auto light = snapshot.lights.find(op->id);
                 if (light == snapshot.lights.end()) { continue; }

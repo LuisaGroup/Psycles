@@ -38,7 +38,7 @@ struct LensSample {
     // Absolute, filtered raster coordinates in the origin requested by the lens.
     const luisa::compute::Float2 &raster;
     const luisa::compute::Float3 &lens_time_sample;
-    contract::CameraProjection projection;
+    scene::CameraProjection projection;
     bool depth_of_field;
     std::uint32_t aperture_blades;
     float aperture_rotation;
@@ -78,7 +78,7 @@ class LensPlugin {
 public:
     virtual ~LensPlugin() noexcept = default;
     [[nodiscard]] virtual std::string_view name() const noexcept = 0;
-    [[nodiscard]] virtual LensSupport support(const contract::CameraDesc &) const = 0;
+    [[nodiscard]] virtual LensSupport support(const scene::CameraDesc &) const = 0;
     [[nodiscard]] virtual CameraRaySample project(const LensSample &) const noexcept = 0;
 };
 
@@ -87,7 +87,7 @@ class LensRegistry final : public core::PluginRegistry<LensPlugin> {
 
 public:
     [[nodiscard]] static LensRegistry &instance();
-    [[nodiscard]] std::shared_ptr<const LensPlugin> resolve(const contract::CameraDesc &) const;
+    [[nodiscard]] std::shared_ptr<const LensPlugin> resolve(const scene::CameraDesc &) const;
 };
 
 } // namespace psycles::render

@@ -38,7 +38,7 @@ namespace {
 } // namespace
 
 bool upload_scene_images(SceneUploadBuildState &state,
-                         const contract::SceneSnapshot &snapshot) {
+                         const scene::SceneSnapshot &snapshot) {
     auto &data = state.data;
     auto &stream = *state.stream;
     const auto &options = state.options;
@@ -135,7 +135,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
         luisa::compute::Sampler::linear_point_repeat());
     stream << dummy_image.copy_from(luisa::span{dummy_pixels});
 
-    const auto bind_scene_image = [&](contract::ImageId image_id,
+    const auto bind_scene_image = [&](scene::ImageId image_id,
                                       const Image<float> &resource) {
         // Retained only for the private displacement bridge. Native handles
         // have separate immutable sampler descriptors sharing this storage.
@@ -162,7 +162,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
         (use_vt &&
          luisa_texture_mip_mode_uses_mipmaps(
              options.virtual_texture_cache.mip_mode));
-    std::set<contract::ImageId> vt_force_direct_ids;
+    std::set<scene::ImageId> vt_force_direct_ids;
     if (use_vt && data->cycles_svm) {
         const auto shader_count = static_cast<std::uint32_t>(
             data->cycles_svm->compilation.table.ir.shaders.size());
@@ -184,7 +184,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
     }
 
     struct DecodedImageSlot {
-        contract::ImageId id{};
+        scene::ImageId id{};
         bool skip{false};
         bool has_clip{false};
         std::optional<std::size_t> duplicate_of;
@@ -205,18 +205,18 @@ bool upload_scene_images(SceneUploadBuildState &state,
         bool is_ptex{false};
         VtProbedSceneImage vt_probed{};
     };
-    std::set<contract::ImageId> clip_extension_image_ids;
+    std::set<scene::ImageId> clip_extension_image_ids;
     if (data->cycles_svm) {
         for (const auto &handle : data->cycles_svm->compilation.images) {
             if (!handle.nishita &&
                 handle.extension ==
                     compiler::cycles_svm::ImageExtension::clip) {
                 clip_extension_image_ids.emplace(
-                    contract::ImageId{handle.resource_id});
+                    scene::ImageId{handle.resource_id});
             }
         }
     }
-    std::vector<std::pair<contract::ImageId, const contract::ImageDesc *>>
+    std::vector<std::pair<scene::ImageId, const scene::ImageDesc *>>
         image_entries;
     image_entries.reserve(snapshot.images.size() + udim_tiles.size());
     for (const auto &[image_id, image] : snapshot.images) {
@@ -483,7 +483,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
         // BYTE1/BYTE2 cannot expose an sRGB sample view. Preserve all
         // four byte channels for scalar as well as color input in this mode.
         const bool linear_filter =
-            image.color_space == contract::ImageColorSpace::srgb_linear_filter;
+            image.color_space == scene::ImageColorSpace::srgb_linear_filter;
         const bool allow_opaque_gray = !use_vt && !slot.has_clip;
         if (allow_opaque_gray && !linear_filter) {
             if (const auto probed =
@@ -545,7 +545,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
                     slot.width,
                     slot.height,
                     slot.channels,
-                    slot.srgb_view || image.color_space == contract::ImageColorSpace::srgb);
+                    slot.srgb_view || image.color_space == scene::ImageColorSpace::srgb);
             } else {
                 slot.float_mips = vt_build_float_channel_tail_mips(
                     std::span<const float>{slot.float_pixels},
@@ -905,7 +905,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
         luisa::vector<luisa::float4> sun_readback(2u);
         const auto precompute =
             [&](std::uint32_t texture_slot,
-                const contract::NishitaSkyDesc &sky,
+                const scene::NishitaSkyDesc &sky,
                 luisa::float3 &pixel_bottom,
                 luisa::float3 &pixel_top) {
                 auto &resource = data->images.emplace_back(

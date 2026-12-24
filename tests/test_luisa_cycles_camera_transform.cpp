@@ -49,7 +49,7 @@ bool run(const char *program, const char *backend) {
       kernel = [scene](Var<RenderKernelParameters> parameters, Float3 position,
                        BufferFloat4 output) noexcept {
         const PathCyclesSvmKernelGlobals kg{
-            scene, parameters, psycles::contract::CameraProjection::orthographic,
+            scene, parameters, psycles::scene::CameraProjection::orthographic,
             true, true};
         Var<DirectLightTaskCall> task;
         task.light_object = 0u;

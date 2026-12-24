@@ -13,7 +13,7 @@
 #include <luisa/runtime/context.h>
 
 namespace {
-namespace contract = psycles::contract;
+namespace scene = psycles::scene;
 namespace backend = psycles::render;
 
 void require(bool condition, std::string_view message) {
@@ -52,19 +52,19 @@ void render(luisa::compute::Context &context, std::string_view device_name,
   auto compiled = renderer.compile_scene(*imported.scene);
   for (const auto &diagnostic : compiled.diagnostics) { std::cerr << diagnostic.message << '\n'; }
   require(compiled.ok(), "original volume scene did not compile");
-  contract::RenderSettings settings{
+  scene::RenderSettings settings{
       .full_extent = {8u, 8u}, .seed = imported.seed,
       .transparent_background = imported.transparent_background,
       .pixel_filter = imported.pixel_filter, .filter_width = imported.filter_width,
       .pass_alpha_threshold = imported.pass_alpha_threshold,
       .integrator = imported.integrator};
-  settings.passes = {{.kind = contract::PassKind::combined, .channels = 4u}};
+  settings.passes = {{.kind = scene::PassKind::combined, .channels = 4u}};
   auto session = renderer.create_session(*compiled.scene, settings);
   require(bool(session), "volume session creation failed");
   psycles::io::MemoryOutputSink output;
   require(session->render_samples({.first = 0u, .count = 16u, .offset = 0u, .total = 16u}, output),
           "volume render failed");
-  const auto *image = output.find(contract::PassKind::combined);
+  const auto *image = output.find(scene::PassKind::combined);
   require(image && image->extent.width == 8u && image->extent.height == 8u,
           "volume film is missing");
   for (const auto value : image->pixels) { require(std::isfinite(value), "nonfinite volume film"); }

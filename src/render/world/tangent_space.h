@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-namespace psycles::contract {
+namespace psycles::scene {
 struct TriangleMeshDesc;
 }
 
@@ -16,7 +16,7 @@ struct GeometryAttributeResidency;
 // the shader. A frontend need not serialize placeholder tangents.
 void append_cycles_named_uv_layers(
     GeometryUpload &upload,
-    const contract::TriangleMeshDesc &geometry,
+    const scene::TriangleMeshDesc &geometry,
     const GeometryAttributeResidency &residency,
     std::vector<std::string> &diagnostics);
 

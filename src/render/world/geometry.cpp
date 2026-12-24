@@ -44,10 +44,10 @@ CyclesPrimitiveIntervalResolver::resolve(
 
 namespace {
 
-[[nodiscard]] std::optional<contract::MaterialId>
+[[nodiscard]] std::optional<scene::MaterialId>
 resolve_surface_material(
-    std::span<const contract::MaterialId> geometry_materials,
-    std::span<const contract::MaterialId> material_overrides,
+    std::span<const scene::MaterialId> geometry_materials,
+    std::span<const scene::MaterialId> material_overrides,
     std::uint32_t slot) noexcept {
     if (slot < material_overrides.size()) {
         return material_overrides[slot];
@@ -68,7 +68,7 @@ resolve_surface_material(
 // primitives + instances * distinct_slots without approximating reachability.
 [[nodiscard]] std::vector<std::uint32_t>
 collect_triangle_material_slot_image(
-    const contract::TriangleMeshDesc &geometry) {
+    const scene::TriangleMeshDesc &geometry) {
     std::vector<std::uint32_t> result;
     std::unordered_set<std::uint32_t> seen;
     seen.reserve(std::min<std::size_t>(geometry.triangles.size(), 64u));
@@ -89,7 +89,7 @@ collect_triangle_material_slot_image(
 
 [[nodiscard]] std::vector<std::uint32_t>
 collect_curve_material_slot_image(
-    const contract::CurveGeometryDesc &geometry) {
+    const scene::CurveGeometryDesc &geometry) {
     std::vector<std::uint32_t> result;
     std::unordered_set<std::uint32_t> seen;
     seen.reserve(std::min<std::size_t>(
@@ -124,12 +124,12 @@ collect_curve_material_slot_image(
 
 void include_geometry_material_slot_image(
     std::map<
-        contract::GeometryId,
-        std::set<contract::MaterialId>> &result,
-    contract::GeometryId geometry,
+        scene::GeometryId,
+        std::set<scene::MaterialId>> &result,
+    scene::GeometryId geometry,
     std::span<const std::uint32_t> slots,
-    std::span<const contract::MaterialId> geometry_materials,
-    std::span<const contract::MaterialId> material_overrides) {
+    std::span<const scene::MaterialId> geometry_materials,
+    std::span<const scene::MaterialId> material_overrides) {
     // The map is the sparse canonical representation of non-empty images.
     // Defer operator[] until a slot resolves so empty/unbound geometry cannot
     // create an observationally meaningless entry or perturb cache identity.
@@ -143,9 +143,9 @@ void include_geometry_material_slot_image(
 
 [[nodiscard]] bool material_slot_image_intersects(
     std::span<const std::uint32_t> slots,
-    std::span<const contract::MaterialId> geometry_materials,
-    std::span<const contract::MaterialId> material_overrides,
-    const std::set<contract::MaterialId> &materials) noexcept {
+    std::span<const scene::MaterialId> geometry_materials,
+    std::span<const scene::MaterialId> material_overrides,
+    const std::set<scene::MaterialId> &materials) noexcept {
     for (const auto slot : slots) {
         const auto material = resolve_surface_material(
             geometry_materials, material_overrides, slot);
@@ -175,15 +175,15 @@ void include_geometry_material_slot_image(
 }
 
 [[nodiscard]] bool material_blocks_static_transform(
-    const contract::SceneSnapshot &scene,
-    contract::MaterialId material,
-    const std::set<contract::MaterialId> &surface_bssrdf_materials) {
+    const scene::SceneSnapshot &scene,
+    scene::MaterialId material,
+    const std::set<scene::MaterialId> &surface_bssrdf_materials) {
     if (surface_bssrdf_materials.contains(material)) {
         return true;
     }
     const auto iter = scene.materials.find(material);
     return iter != scene.materials.end() &&
-           contract::uses_true_displacement(
+           scene::uses_true_displacement(
                iter->second.displacement_method);
 }
 
@@ -212,11 +212,11 @@ void include_geometry_material_slot_image(
 }// namespace
 
 SceneMaterialReachability build_scene_material_reachability(
-    const contract::SceneSnapshot &scene) {
+    const scene::SceneSnapshot &scene) {
     SceneMaterialReachability result;
-    std::map<contract::GeometryId, std::vector<std::uint32_t>>
+    std::map<scene::GeometryId, std::vector<std::uint32_t>>
         triangle_slot_images;
-    std::map<contract::GeometryId, std::vector<std::uint32_t>>
+    std::map<scene::GeometryId, std::vector<std::uint32_t>>
         curve_slot_images;
     for (const auto &[instance_id, instance] : scene.instances) {
         static_cast<void>(instance_id);
@@ -272,15 +272,15 @@ SceneMaterialReachability build_scene_material_reachability(
     return result;
 }
 
-std::set<contract::MaterialId>
+std::set<scene::MaterialId>
 collect_reachable_surface_materials(
-    const contract::SceneSnapshot &scene) {
+    const scene::SceneSnapshot &scene) {
     return build_scene_material_reachability(scene).surface_materials;
 }
 
-std::set<contract::MaterialId> collect_cycles_svm_shader_materials(
-    const contract::SceneSnapshot &scene) {
-    std::set<contract::MaterialId> result;
+std::set<scene::MaterialId> collect_cycles_svm_shader_materials(
+    const scene::SceneSnapshot &scene) {
+    std::set<scene::MaterialId> result;
     for (const auto &[geometry_id, geometry] : scene.geometries) {
         static_cast<void>(geometry_id);
         result.insert(
@@ -310,10 +310,10 @@ std::set<contract::MaterialId> collect_cycles_svm_shader_materials(
 
 std::vector<std::uint32_t>
 collect_triangle_instances_with_surface_materials(
-    const contract::SceneSnapshot &scene,
-    const std::set<contract::MaterialId> &materials) {
+    const scene::SceneSnapshot &scene,
+    const std::set<scene::MaterialId> &materials) {
     std::vector<std::uint32_t> result;
-    std::map<contract::GeometryId, std::vector<std::uint32_t>>
+    std::map<scene::GeometryId, std::vector<std::uint32_t>>
         triangle_slot_images;
     auto instance_index = std::uint32_t{0u};
     for (const auto &[instance_id, instance] : scene.instances) {
@@ -418,9 +418,9 @@ Mat4f cycles_inverse_transform(
 
 std::vector<CyclesInstanceIntersectionPlan>
 build_cycles_instance_intersection_plan(
-    const contract::SceneSnapshot &scene,
-    const std::set<contract::MaterialId> &surface_bssrdf_materials) {
-    std::map<contract::GeometryId, std::size_t> geometry_users;
+    const scene::SceneSnapshot &scene,
+    const std::set<scene::MaterialId> &surface_bssrdf_materials) {
+    std::map<scene::GeometryId, std::size_t> geometry_users;
     for (const auto &[id, instance] : scene.instances) {
         static_cast<void>(id);
         if (scene.geometries.contains(instance.geometry)) {

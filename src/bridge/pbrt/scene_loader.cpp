@@ -160,7 +160,7 @@ void Import::build_camera() {
         if (filename.empty()) { fail("realistic camera requires lensfile"); }
         if (!p.text("aperture","").empty()) { fail("unsupported realistic camera aperture image"); }
         cam.focal_distance = p.number("focusdistance",10.f);
-        const auto lens = std::make_shared<contract::CompoundLens>(load_lens(
+        const auto lens = std::make_shared<scene::CompoundLens>(load_lens(
             resolve(filename),fp.number("diagonal",35.f),cam.focal_distance,p.number("aperturediameter",1.f)));
         if (!lens->valid()) { fail("invalid calibrated camera prescription"); }
         cam.model.kind = CameraModelKind::compound_lens;
@@ -256,7 +256,7 @@ void Import::finish() {
     for (const auto &[name,t] : uses) {
         for (const auto &p : objects.at(name)) { instantiate({p.geometry,t*p.transform}); }
     }
-    scene.medium_boundary_policy = contract::MediumBoundaryPolicy::outgoing_side;
+    scene.medium_boundary_policy = scene::MediumBoundaryPolicy::outgoing_side;
     build_camera();
     build_lights();
     build_materials();
@@ -327,7 +327,7 @@ PbrtLoadResult PbrtSceneSession::load_pbrt_file(const std::filesystem::path &pat
             // not type-check shader graphs already in the snapshot.
             const auto registry = compiler::make_core_node_registry();
             for (const auto &[id,material] : job.scene.materials) {
-                auto graph = contract::validate_shader_graph(material.shader,registry);
+                auto graph = scene::validate_shader_graph(material.shader,registry);
                 if (!graph.ok()) {
                     for (const auto &d : graph.diagnostics) {
                         r.diagnostics.push_back("material " + material.name + ": " + d.message);
@@ -335,7 +335,7 @@ PbrtLoadResult PbrtSceneSession::load_pbrt_file(const std::filesystem::path &pat
                     job.fail("invalid material graph");
                 }
             }
-            contract::SceneDatabase db{std::move(job.scene)};
+            scene::SceneDatabase db{std::move(job.scene)};
             const auto applied = db.apply({});
             for (const auto &d : applied.diagnostics) { r.diagnostics.push_back(d.message); }
             if (!applied.committed) { job.fail("scene contract validation failed"); }

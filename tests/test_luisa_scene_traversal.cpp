@@ -211,8 +211,8 @@ inline constexpr std::size_t record_count = 23u;
 [[nodiscard]] bool check_bspline_shadows(Device &device, Stream &stream, const char *bounds_mode) {
   namespace abi = psycles::compiler::cycles_svm;
   constexpr float r = 0x1p-18f;
-  const psycles::contract::CurveGeometryDesc geometry{
-      .basis = psycles::contract::CurveBasis::bspline,
+  const psycles::scene::CurveGeometryDesc geometry{
+      .basis = psycles::scene::CurveBasis::bspline,
       .subdivisions = 4u,
       .keys = {{-1, 0, 0, r}, {0, 0, 0, 2*r}, {1, 0, 0, 3*r}, {2, 0, 0, 4*r},
                {-1, 3.5f, 0, 4*r}, {0, 2, 0, r}, {1, 2, 0, r}, {2, 3.5f, 0, 4*r}},

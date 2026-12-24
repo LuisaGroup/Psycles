@@ -464,7 +464,7 @@ bool read_openvdb_dense_float32(
     const Mat4f &local_to_core_world,
     float meters_per_unit,
     std::uint32_t max_dim,
-    contract::VolumeGridDesc &out_grid,
+    scene::VolumeGridDesc &out_grid,
     std::uint64_t *out_active_voxel_count,
     float *out_max_density_per_m,
     std::string *out_diagnostic) {
@@ -1004,9 +1004,9 @@ bool read_openvdb_dense_float32(
         }
     }
 
-    out_grid = contract::VolumeGridDesc{};
+    out_grid = scene::VolumeGridDesc{};
     out_grid.name = matched_grid_name;
-    out_grid.format = contract::VolumeGridFormat::dense_float32;
+    out_grid.format = scene::VolumeGridFormat::dense_float32;
     out_grid.channels = 1u;
     out_grid.index_to_object = Mat4f{};
     out_grid.bounds_min = bounds_min;

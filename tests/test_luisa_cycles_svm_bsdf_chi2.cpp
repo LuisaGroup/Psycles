@@ -814,7 +814,7 @@ template <Family Fam>
   auto stream = device.create_stream();
 
   const auto table_values = table_detail::make_cycles_bsdf_table_values(
-      psycles::contract::ShaderColorSpace{});
+      psycles::scene::ShaderColorSpace{});
   auto table_buf = device.create_buffer<float>(table_values.size());
   stream << table_buf.copy_from(table_values.data()) << synchronize();
 

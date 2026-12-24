@@ -21,7 +21,7 @@
 #include <thread>
 #include <unordered_map>
 
-namespace usd_render {
+namespace psycles::apps::usd {
 
 struct ParityCpuTri {
     Vec3f v0{};
@@ -1071,6 +1071,6 @@ struct ParityBvhNode {
     return true;
 }
 
-} // namespace usd_render
+} // namespace psycles::apps::usd
 
 #endif

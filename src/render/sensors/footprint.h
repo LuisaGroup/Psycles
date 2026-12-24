@@ -10,9 +10,9 @@ namespace psycles::render::detail {
 // raster ray. Estimate one pixel in world units at the shading position.
 // The compact SVM differential is a length, not a solid angle or a PDF.
 [[nodiscard]] inline luisa::compute::Float projected_pixel_width(
-    contract::CameraProjection projection, const luisa::compute::Var<RenderKernelParameters> &p,
+    scene::CameraProjection projection, const luisa::compute::Var<RenderKernelParameters> &p,
     luisa::compute::Float3 position) noexcept {
-    using contract::CameraProjection;
+    using scene::CameraProjection;
     using namespace luisa::compute;
     if (projection == CameraProjection::orthographic) {
         return 0.5f * (length(p.camera_dx) + length(p.camera_dy));

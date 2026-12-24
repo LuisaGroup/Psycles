@@ -138,12 +138,12 @@ bool UsdSceneSession::StageImport::PointExpansion::run() {
                 part_set->records.end(),
                 std::make_move_iterator(chunk.begin()),
                 std::make_move_iterator(chunk.end()));
-            std::vector<contract::PartitionedInstanceRecord>{}.swap(chunk);
+            std::vector<scene::PartitionedInstanceRecord>{}.swap(chunk);
         }
-        std::vector<std::vector<contract::PartitionedInstanceRecord>>{}.swap(part_chunks);
+        std::vector<std::vector<scene::PartitionedInstanceRecord>>{}.swap(part_chunks);
         load.profile.finish("partition_collect");
 
-        auto centroid_of = [&](const contract::PartitionedInstanceRecord &r) noexcept -> Vec3f {
+        auto centroid_of = [&](const scene::PartitionedInstanceRecord &r) noexcept -> Vec3f {
             const Vec3f &lc = part_template_metas[r.template_index].local_center;
             const auto &t = r.transform_3x4;
             return {
@@ -208,8 +208,8 @@ bool UsdSceneSession::StageImport::PointExpansion::run() {
             auto end_it = begin_it + cur.count;
             std::nth_element(
                 begin_it, mid_it, end_it,
-                [&](const contract::PartitionedInstanceRecord &a,
-                    const contract::PartitionedInstanceRecord &b) noexcept {
+                [&](const scene::PartitionedInstanceRecord &a,
+                    const scene::PartitionedInstanceRecord &b) noexcept {
                     const Vec3f ca = centroid_of(a);
                     const Vec3f cb = centroid_of(b);
                     if (axis == 0) return ca.x < cb.x;
@@ -437,7 +437,7 @@ bool UsdSceneSession::StageImport::PointExpansion::run() {
                     }
                 }
             }
-            part_set->cells[ci] = contract::InstancedPartitionCell{
+            part_set->cells[ci] = scene::InstancedPartitionCell{
                 .bounds_min = bmin,
                 .bounds_max = bmax,
                 .first_record = cr.first,
@@ -505,7 +505,7 @@ bool UsdSceneSession::StageImport::PointExpansion::run() {
         for (std::size_t ti = 0u; ti < part_set->templates.size(); ++ti) {
             const auto &ptpl = part_set->templates[ti];
             const auto &meta = part_template_metas[ti];
-            contract::InstanceDesc tinst;
+            scene::InstanceDesc tinst;
             tinst.name = "pi_part_tpl_" + std::to_string(ti);
             tinst.geometry = ptpl.geometry;
             tinst.transform = meta.first_transform;
@@ -514,7 +514,7 @@ bool UsdSceneSession::StageImport::PointExpansion::run() {
             tinst.is_caustics_caster = meta.caster;
             tinst.is_caustics_receiver = meta.receiver;
             tinst.hidden_in_primary_tlas = true;
-            load.delta.emplace<contract::UpsertInstance>(
+            load.delta.emplace<scene::UpsertInstance>(
                 ptpl.template_instance_id, std::move(tinst));
         }
 
@@ -574,7 +574,7 @@ bool UsdSceneSession::StageImport::PointExpansion::run() {
                   << " records=" << part_set->records.size()
                   << " templates=" << part_set->templates.size()
                   << " cell_insts=[" << min_cell_obs << ".." << max_cell_obs << "]\n";
-        load.delta.emplace<contract::SetPartitionedInstances>(std::move(part_set));
+        load.delta.emplace<scene::SetPartitionedInstances>(std::move(part_set));
         load.profile.finish("partition_bounds_and_audit");
     }
 
@@ -590,7 +590,7 @@ bool UsdSceneSession::StageImport::PointExpansion::run() {
         }
     }
     for (const auto &si : staged_pi_instances) {
-        contract::InstanceDesc inst;
+        scene::InstanceDesc inst;
         inst.name = "pi";
         inst.geometry = si.gid;
         inst.transform = si.transform;
@@ -598,8 +598,8 @@ bool UsdSceneSession::StageImport::PointExpansion::run() {
         inst.light_links = load.light_links.links(si.light_group);
         inst.is_caustics_caster = si.is_caustics_caster;
         inst.is_caustics_receiver = si.is_caustics_receiver;
-        const contract::InstanceId iid{load.session._next_id++};
-        load.delta.emplace<contract::UpsertInstance>(iid, std::move(inst));
+        const scene::InstanceId iid{load.session._next_id++};
+        load.delta.emplace<scene::UpsertInstance>(iid, std::move(inst));
         ++load.out.stats.emitted_instances;
         ++load.out.stats.emitted_pi_instances;
     }
