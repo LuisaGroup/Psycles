@@ -8,6 +8,8 @@ namespace psycles::contract { struct IntegratorConfig; }
 
 namespace psycles::luisa_backend {
 
+enum class LuisaPathScheduler : std::uint8_t;
+
 struct RenderMemoryRequest {
   luisa::compute::Device &device;
   const contract::IntegratorConfig &integrator;
@@ -20,6 +22,11 @@ struct RenderMemoryRequest {
 class RenderMemoryProvider {
 public:
   virtual ~RenderMemoryProvider() noexcept = default;
+  // The scheduler asks the factory before reserving any shared frames.
+  [[nodiscard]] virtual bool uses_wavefront_frames(
+      const contract::IntegratorConfig &, LuisaPathScheduler) const noexcept {
+    return true;
+  }
   [[nodiscard]] virtual core::RenderMemoryPlan
   plan_render_memory(const RenderMemoryRequest &request) const noexcept = 0;
 };

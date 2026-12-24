@@ -210,17 +210,26 @@ void check_storage(Device &device) {
   const auto estimate = [&](unsigned n) {
     return transport::plan_integrator_memory({device, cfg, n});
   };
+  using Scheduler = psycles::luisa_backend::LuisaPathScheduler;
+  require(!transport::uses_wavefront_frames(cfg, Scheduler::wavefront_staged),
+          "serial cached prefix charged for frames", 0u);
   const auto cold = estimate(100u);
   require(cold.current == 0u && cold.retained > 0u && cold.peak() == cold.retained,
           "cold pass plan", 0u);
   require(estimate(0u).peak() == 0u, "empty request", 0u);
   cfg.plugin_name = "cycles_path";
   require(estimate(100u).peak() == 0u, "explicit plugin override", 0u);
+  require(transport::uses_wavefront_frames(cfg, Scheduler::wavefront_staged),
+          "default staged frames lost", 0u);
   cfg.kind = c::IntegratorKind::custom;
   cfg.plugin_name = "nrc";
   require(estimate(100u).peak() == cold.peak(), "named plugin planning", 0u);
   cfg.nrc_mode = 0x302u;
   require(estimate(100u).peak() == 0u, "disabled pass plan", 0u);
+  require(transport::uses_wavefront_frames(cfg, Scheduler::wavefront_staged) &&
+              !transport::uses_wavefront_frames(cfg, Scheduler::megakernel) &&
+              !transport::uses_wavefront_frames(cfg, Scheduler::wavefront),
+          "uncached subpath frame selection", 0u);
 
   // Allocate the real typed buffers without compiling a model. Stay below
   // the minimum training-ray count so only the four per-pixel buffers grow.

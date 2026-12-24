@@ -968,10 +968,7 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
                     });
             }
         }
-        const bool is_wf =
-            _options.scheduler == LuisaPathScheduler::wavefront_staged ||
-            _options.scheduler == LuisaPathScheduler::wavefront_graph ||
-            _options.scheduler == LuisaPathScheduler::wavefront;
+        const bool is_wf = uses_wavefront_frames(signature.integrator_config, _options.scheduler);
         const std::uint64_t wf_frame_bytes = _scene->ooc_wavefront_frame_bytes;
         const std::uint64_t upcoming_wf_bytes =
             (will_rebuild && is_wf)
@@ -1122,8 +1119,12 @@ bool LuisaRenderSession::update_camera(
         (nee_ris_slot_count(settings.full_extent.width,
                             settings.full_extent.height) ==
          _allocated_nee_ris_slots);
+    // A resized window can change film and pass storage without changing
+    // the kernel signature. Re-enter the allocation audit on that path.
+    const bool same_extent = saved_window.width == _window.width &&
+                             saved_window.height == _window.height;
     if (_executor_build_count > 0u &&
-        !_sppm &&
+        same_extent && !_sppm &&
         _kernel_signature.valid &&
         signature == _kernel_signature &&
         _built_structural_generation == target_generation &&

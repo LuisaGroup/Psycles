@@ -300,9 +300,8 @@ CompiledSceneDataResult compile_scene_data(
         data->volume_metadata =
             VolumeSceneMetadataComponent{}.analyze(snapshot, volume_materials);
     }
-    const bool wavefront = options.scheduler == LuisaPathScheduler::wavefront_staged ||
-                           options.scheduler == LuisaPathScheduler::wavefront_graph ||
-                           options.scheduler == LuisaPathScheduler::wavefront;
+    const bool wavefront = uses_wavefront_frames(
+        initial_render.integrator.integrator_config, options.scheduler);
     const auto frames = wavefront ? options.wavefront_frame_capacity : 0u;
     if (options.ooc_accel_cache.enabled && options.adaptive_wavefront_capacity) {
         data->ooc_wavefront_capacity = frames;

@@ -926,6 +926,11 @@ public:
 
 class NrcIntegratorPlugin final : public IntegratorPlugin, public RenderMemoryProvider {
 public:
+  [[nodiscard]] bool uses_wavefront_frames(
+      const contract::IntegratorConfig &config, LuisaPathScheduler scheduler) const noexcept override {
+    return (config.nrc_mode & 0xffu) == 2u && scheduler == LuisaPathScheduler::wavefront_staged;
+  }
+
   [[nodiscard]] core::RenderMemoryPlan
   plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
     return nrc::cold_plan(request);

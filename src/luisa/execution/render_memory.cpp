@@ -1,8 +1,21 @@
 #include "render_memory.h"
 
 #include <psycles/luisa/integrator.h>
+#include <psycles/luisa/path_tracer.h>
 
 namespace psycles::luisa_backend::detail {
+
+bool uses_wavefront_frames(const contract::IntegratorConfig &config,
+                           LuisaPathScheduler scheduler) {
+  if (scheduler != LuisaPathScheduler::wavefront &&
+      scheduler != LuisaPathScheduler::wavefront_graph &&
+      scheduler != LuisaPathScheduler::wavefront_staged) {
+    return false;
+  }
+  const auto plugin = IntegratorRegistry::instance().find(config);
+  const auto *provider = dynamic_cast<const RenderMemoryProvider *>(plugin.get());
+  return !provider || provider->uses_wavefront_frames(config, scheduler);
+}
 
 core::RenderMemoryPlan plan_integrator_memory(const RenderMemoryRequest &request,
                                               const CustomIntegratorRunner *live) {
