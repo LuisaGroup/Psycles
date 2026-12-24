@@ -216,6 +216,18 @@ void check_sppm(Device &device) {
   request.config.guiding = false;
   const auto no_guide = check(unguided);
   require(!no_guide.caster_tri_cache && !no_guide.guiding[1], "SPPM unwanted caster storage");
+  // Fixed photon count keeps the hash grids and scan scratch unchanged.
+  // Only progress, match counts and both radiance passes scale with this window.
+  constexpr auto window_delta = (13u - 5u) * (12u + 2u * 16u);
+  request.pixels = 5u;
+  const auto smaller = check(unguided - window_delta);
+  require(smaller.progress.size() == 5u && smaller.matches.size() == 5u &&
+              smaller.radiance->size() == 5u && smaller.volume_radiance->size() == 5u &&
+              !sppm::replacement_growth(request, no_guide.plan().current),
+          "SPPM shrinking a film window reserved additional memory");
+  request.pixels = 13u;
+  require(sppm::replacement_growth(request, smaller.plan().current) == window_delta,
+          "SPPM restoring the film window charged unchanged photon storage");
   request.pixels = UINT64_MAX;
   require(sppm::plan(request).additional == UINT64_MAX, "SPPM planning narrowed the pixel count");
   std::cout << "SPPM minimal=" << simple << " volume_guiding=" << guided + domain
