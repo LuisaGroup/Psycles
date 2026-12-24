@@ -12,7 +12,7 @@
 #include <luisa/dsl/rtx/ray.h>
 #include <luisa/dsl/sugar.h>
 
-#include <psycles/luisa/cycles_transform.h>
+#include <psycles/render/math/transform.h>
 
 namespace psycles::luisa_backend::surface_ray {
 

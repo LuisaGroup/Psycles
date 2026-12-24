@@ -4,7 +4,7 @@
 #error "Include <psycles/luisa/cycles_volume_phase.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/luisa/cycles_fast_math.h>
+#include <psycles/render/math/fast_math.h>
 #include <psycles/luisa/cycles_sample_mapping.h>
 #include <psycles/compiler/svm/types.h>
 

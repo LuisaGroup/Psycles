@@ -14,8 +14,8 @@
 #include <optional>
 #include <string>
 
-#include <psycles/luisa/device_features.h>
-#include <psycles/luisa/dstorage_support.h>
+#include <psycles/platform/device_features.h>
+#include <psycles/platform/dstorage_support.h>
 
 namespace psycles::luisa_backend {
 

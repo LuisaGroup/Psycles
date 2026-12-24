@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include <psycles/luisa/spherical_geometry.h>
+#include <psycles/render/math/spherical_geometry.h>
 
 #include <psycles/luisa/surface.h>
 

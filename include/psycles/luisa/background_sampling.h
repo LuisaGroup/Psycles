@@ -7,10 +7,10 @@
 
 #include <cstdint>
 
-#include <psycles/luisa/cycles_fast_math.h>
+#include <psycles/render/math/fast_math.h>
 #include <psycles/luisa/cycles_sample_mapping.h>
-#include <psycles/luisa/equal_area.h>
-#include <psycles/luisa/spherical_geometry.h>
+#include <psycles/render/math/equal_area.h>
+#include <psycles/render/math/spherical_geometry.h>
 
 #include <luisa/dsl/sugar.h>
 

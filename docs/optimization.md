@@ -35,7 +35,7 @@ Psycles lowers every Cycles shader domain — **surface, background, light emiss
    - `PathKernelConfig::inline_constant_background()` inlines constant-emission backgrounds directly inside closest-hit resolution (eliminating the `shade_background` subroutine on constant-sky scenes such as `bmw27`: `4 -> 3` subroutines), configurable via `RenderTuningConfig::inline_constant_background` (`PSYCLES_INLINE_CONSTANT_BACKGROUND` in `src/luisa/path_tracer_env_config.cpp`).
 6. **Safe Native Fast Math:**
    - Production kernels compile with `enable_fast_math = true` (using `rsqrt` normalizations enforced by `tests/test_luisa_shader_performance_policy.py`), while CPU LLVM backends omit `nnan`/`ninf` poison flags to keep Cycles IEEE edge predicates exact.
-   - Spherical triangle NEE (`include/psycles/luisa/spherical_geometry.h`) uses `warp_active_any(uses_solid_angle)` when `compute_warp_size() > 1u` (`simd`, `hip`, `dx`, `vk`) and plain scalar branching when `compute_warp_size() == 1u` (`fallback`).
+   - Spherical triangle NEE (`include/psycles/render/math/spherical_geometry.h`) uses `warp_active_any(uses_solid_angle)` when `compute_warp_size() > 1u` (`simd`, `hip`, `dx`, `vk`) and plain scalar branching when `compute_warp_size() == 1u` (`fallback`).
 
 ---
 

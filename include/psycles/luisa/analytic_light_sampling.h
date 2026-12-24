@@ -6,7 +6,7 @@
 
 #include <psycles/luisa/cycles_sample_mapping.h>
 #include <psycles/luisa/analytic_light_parameters.h>
-#include <psycles/luisa/native_vector_math.h>
+#include <psycles/render/math/native_vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 

@@ -69,6 +69,8 @@ def main() -> int:
         root / "src" / "luisa",
         root / "src" / "render",
         root / "include" / "psycles" / "luisa",
+        root / "include" / "psycles" / "render",
+        root / "include" / "psycles" / "platform",
     )
     for source_root in source_roots:
         if not source_root.is_dir():
@@ -107,7 +109,7 @@ def main() -> int:
                 )
 
     native_normalize_path = (
-        root / "include" / "psycles" / "luisa" / "native_vector_math.h"
+        root / "include" / "psycles" / "render" / "math" / "native_vector_math.h"
     )
     native_normalize_source = native_normalize_path.read_text(encoding="utf-8")
     for function, required_operation in NATIVE_NORMALIZE_CONTRACT.items():
@@ -116,7 +118,7 @@ def main() -> int:
             or required_operation not in native_normalize_source
         ):
             violations.append(
-                "include/psycles/luisa/native_vector_math.h: missing native "
+                "include/psycles/render/math/native_vector_math.h: missing native "
                 f"normalization contract {function!r} -> {required_operation!r}"
             )
 

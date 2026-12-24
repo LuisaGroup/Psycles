@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include <psycles/luisa/native_vector_math.h>
+#include <psycles/render/math/native_vector_math.h>
 #include <psycles/sampling/microfacet.h>
 
 namespace psycles::luisa_backend {
