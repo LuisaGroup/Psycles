@@ -566,6 +566,7 @@ class SceneBenchmarkRunnerContract(unittest.TestCase):
                 "blender_build_identity.py",
                 "blender_particle_hair.py",
                 "blender_image_export.py",
+                "blender_instance_stream.py",
                 "cycles_hash.py",
                 "exporter_identity.py",
             ):
@@ -633,6 +634,7 @@ class SceneBenchmarkRunnerContract(unittest.TestCase):
                 "blender_build_identity.py",
                 "blender_particle_hair.py",
                 "blender_image_export.py",
+                "blender_instance_stream.py",
                 "cycles_hash.py",
                 "exporter_identity.py",
             ):
@@ -647,41 +649,22 @@ class SceneBenchmarkRunnerContract(unittest.TestCase):
                 document, root / "scene.json", export_script
             )
 
-            (root / "cycles_hash.py").write_text(
-                "changed dependency", encoding="utf-8"
-            )
-            with self.assertRaisesRegex(
-                RuntimeError, "different exporter implementation"
+            for dependency in (
+                "cycles_hash.py",
+                "blender_particle_hair.py",
+                "blender_image_export.py",
+                "blender_instance_stream.py",
             ):
-                self.runner.exporter_identity.require_current(
-                    document, root / "scene.json", export_script
-                )
-
-            (root / "cycles_hash.py").write_text(
-                "cycles_hash.py", encoding="utf-8"
-            )
-            (root / "blender_particle_hair.py").write_text(
-                "changed particle hair dependency", encoding="utf-8"
-            )
-            with self.assertRaisesRegex(
-                RuntimeError, "different exporter implementation"
-            ):
-                self.runner.exporter_identity.require_current(
-                    document, root / "scene.json", export_script
-                )
-
-            (root / "blender_particle_hair.py").write_text(
-                "blender_particle_hair.py", encoding="utf-8"
-            )
-            (root / "blender_image_export.py").write_text(
-                "changed image dependency", encoding="utf-8"
-            )
-            with self.assertRaisesRegex(
-                RuntimeError, "different exporter implementation"
-            ):
-                self.runner.exporter_identity.require_current(
-                    document, root / "scene.json", export_script
-                )
+                with self.subTest(dependency=dependency):
+                    source = root / dependency
+                    source.write_text("changed dependency", encoding="utf-8")
+                    with self.assertRaisesRegex(
+                        RuntimeError, "different exporter implementation"
+                    ):
+                        self.runner.exporter_identity.require_current(
+                            document, root / "scene.json", export_script
+                        )
+                    source.write_text(dependency, encoding="utf-8")
 
             with self.assertRaisesRegex(
                 RuntimeError, "no exact exporter identity"
