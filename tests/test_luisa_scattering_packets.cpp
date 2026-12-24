@@ -211,7 +211,7 @@ bool run(Device &device,bool radiance,bool xyz) {
     auto u=[&] { return (float(rng()>>9)+.5f)*0x1p-23f; };
     std::vector<luisa::float4> values(count*stride),randoms(count);
     for (auto &v:randoms) { v={u(),u(),u(),u()}; }
-    const auto mode=radiance ? render::physical_radiance:backend::adjoint_importance;
+    const auto mode=radiance ? render::physical_radiance : render::adjoint_importance;
     Kernel1D kernel=[&](BufferFloat data,BufferFloat4 input,BufferFloat4 out) {
         const UInt i=dispatch_x(),k=i/n;
         const auto base=select(select(hair,diffuse,k==3u),select(glass,metal,k==1u),k<2u);
@@ -657,7 +657,7 @@ bool check(Device &device,bool radiance,unsigned trials) {
     std::mt19937 rng(823916u);
     auto uniform=[&]{return (float(rng()>>9)+.5f)*0x1p-23f;};
     for (auto &x:randoms) { x={uniform(),uniform(),uniform(),uniform()}; }
-    const auto mode=radiance ? render::physical_radiance:backend::adjoint_importance;
+    const auto mode=radiance ? render::physical_radiance : render::adjoint_importance;
     Kernel1D program=[&](BufferFloat lut,BufferFloat4 inputs,BufferFloat4 random,BufferFloat4 output) {
         const UInt i=dispatch_x(),j=i/2u,h=(j/trials)*2u;
         const auto p=inputs.read(h),m=inputs.read(h+1u),r=random.read(j%trials);

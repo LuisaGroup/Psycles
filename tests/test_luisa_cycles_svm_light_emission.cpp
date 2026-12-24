@@ -134,13 +134,13 @@ bool is_near(float actual, float expected) {
 }
 
 bool production_lamp(Device &device, Stream &stream) {
-  namespace backend = psycles::render::detail;
-  auto scene = std::make_shared<backend::SceneData>();
+  namespace render_detail = psycles::render::detail;
+  auto scene = std::make_shared<render_detail::SceneData>();
   scene->device = Device{device.impl_shared()};
-  scene->shader_runtime = std::make_unique<backend::ShaderRuntime>();
+  scene->shader_runtime = std::make_unique<render_detail::ShaderRuntime>();
   auto &runtime = *scene->shader_runtime;
-  runtime.geometry = std::make_unique<backend::GeometryRuntime>();
-  runtime.objects = std::make_unique<backend::ObjectRuntime>();
+  runtime.geometry = std::make_unique<render_detail::GeometryRuntime>();
+  runtime.objects = std::make_unique<render_detail::ObjectRuntime>();
   runtime.compilation.table.words =
       psycles::test_support::make_light_emission_image();
   auto &used = runtime.compilation.table.node_types_used;
@@ -153,7 +153,7 @@ bool production_lamp(Device &device, Stream &stream) {
   records[case_count].flags = SD_HAS_CONSTANT_EMISSION;
   records[case_count + 1u].flags = SD_HAS_CONSTANT_EMISSION;
   records[case_count + 1u].constant_emission = {0.25f, -0.5f, 2.0f};
-  const auto table = backend::make_cycles_bsdf_table_values({});
+  const auto table = render_detail::make_cycles_bsdf_table_values({});
   std::array<KernelObject, 1u> objects{};
   objects[0].tfm = objects[0].itfm =
       PackedTransform{{1.0f, 0.0f, 0.0f, 0.0f},
@@ -182,11 +182,11 @@ bool production_lamp(Device &device, Stream &stream) {
   Kernel1D kernel = [scene](BufferFloat cosines, BufferFloat4 output) noexcept {
     const auto i = dispatch_x();
     const auto c = cosines.read(i);
-    Var<backend::RenderKernelParameters> parameters;
+    Var<render_detail::RenderKernelParameters> parameters;
     parameters.camera_transform = parameters.camera_inverse_transform =
         make_float4x4(1.0f);
     const shaders::PathState state{0u, shaders::path_ray_emission};
-    const auto emission = backend::evaluate_lamp_emission(
+    const auto emission = render_detail::evaluate_lamp_emission(
         scene, parameters, i, 0u, 0u, make_float3(0.0f),
         make_float3(0.0f, 0.0f, 1.0f),
         make_float3(sqrt(1.0f - c * c), 0.0f, c),

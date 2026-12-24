@@ -179,6 +179,7 @@ class ModuleBoundaries(unittest.TestCase):
         old = re.compile(
             r"\bpsycles::(?:frontend(?:_\w+)?|luisa_backend|cycles_\w+|contract|examples|bridge|capi|tests?)\b"
             r"|\bnamespace\s+(?:frontend_\w+|cycles_\w+|luisa_backend)\b"
+            r"|(?<!::)\b(?:backend|lb_detail)::"
             r"|\bnamespace\s+(?:svm|device_svm|svm_detail)\s*=\s*[:\w]*shaders\b")
         declared = re.compile(r"(?m)^\s*(?:inline\s+)?namespace\s+(psycles(?:::\w+)*)\s*\{")
         errors = []

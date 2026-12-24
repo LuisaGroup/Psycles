@@ -24,6 +24,7 @@
 
 #include <psycles/platform/recording.h>
 #include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/render/schedule/renderer.h>
 #include <psycles/compiler/svm/types.h>
 #include <psycles/compiler/graph/shader_program.h>
 #include <psycles/scene/scene.h>
@@ -60,7 +61,7 @@ namespace {
 
 using namespace luisa::compute;
 using namespace psycles::render;
-namespace lb_detail = psycles::render::detail;
+namespace render_detail = psycles::render::detail;
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr std::uint32_t kSentinel = 0xffffffffu;
@@ -851,7 +852,7 @@ compile_background_importance_scene(
     fail(std::string{label} + ": compile_scene failed: " + diagnostic);
   }
   const auto *compiled =
-      dynamic_cast<const lb_detail::DeviceScene *>(
+      dynamic_cast<const render_detail::DeviceScene *>(
           compilation.scene.get());
   if (compiled == nullptr || !compiled->data()) {
     fail(std::string{label} +
@@ -966,16 +967,16 @@ void test_background_importance_uses_device_features(
          std::string{backend} +
              ": world shader must be installed as the background closure");
 
-  lb_detail::RenderKernelParameters parameters{};
+  render_detail::RenderKernelParameters parameters{};
   parameters.full_width = 1u;
   parameters.full_height = 1u;
   parameters.camera_transform =
       parameters.camera_inverse_transform = luisa::make_float4x4(1.0f);
 
   const auto read_distribution =
-      [&](const std::shared_ptr<lb_detail::SceneData> &data) {
+      [&](const std::shared_ptr<render_detail::SceneData> &data) {
         auto distribution =
-            lb_detail::build_background_sampling_distribution(
+            render_detail::build_background_sampling_distribution(
                 data, stream, parameters);
         expect(distribution != nullptr,
                std::string{backend} +

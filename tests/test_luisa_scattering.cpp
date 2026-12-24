@@ -93,7 +93,7 @@ bool run(Device &device,bool radiance) {
     std::vector<luisa::float4> values(count*3),randoms(count);
     std::vector<luisa::uint4> metadata(count);
     for (auto &random:randoms) { random={u(),u(),u(),0}; }
-    const auto transport=radiance ? render::physical_radiance:backend::adjoint_importance;
+    const auto transport=radiance ? render::physical_radiance : render::adjoint_importance;
     Kernel1D kernel=[&](BufferFloat4 random,BufferFloat4 output,BufferUInt4 meta) {
         const UInt i=dispatch_x(),type=i/draws+first;
         const Bool smooth=(i&3u)==0u;

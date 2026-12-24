@@ -4,6 +4,7 @@
 #include "../src/render/shaders/context/shadow.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/render/schedule/renderer.h>
 
 #include <algorithm>
 #include <cstdlib>

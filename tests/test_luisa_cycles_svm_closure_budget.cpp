@@ -1,6 +1,7 @@
 #include "../src/render/world/compiled_scene.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/render/schedule/renderer.h>
 
 #include <cstdlib>
 #include <iostream>
