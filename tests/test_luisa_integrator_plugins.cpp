@@ -384,6 +384,7 @@ public:
   std::vector<std::vector<float>> mk_images(cases.size());
   std::vector<std::vector<float>> wf_images(cases.size());
   for (std::size_t idx = 0u; idx < cases.size(); ++idx) {
+    std::cout << "  Comparing schedulers for " << cases[idx].label << '\n';
     if (!render_with(device, compiled, b::LuisaPathScheduler::megakernel,
                      cases[idx].cfg, kW, kH, kSpp, mk_images[idx]) ||
         !render_with(device, compiled, b::LuisaPathScheduler::wavefront_staged,
@@ -511,13 +512,19 @@ int main(int argc, char **argv) {
       }
       return EXIT_FAILURE;
     }
-    std::cout << "Running test_luisa_integrator_plugins on " << backend
+    std::cout << std::unitbuf << "Running test_luisa_integrator_plugins on " << backend
               << "...\n";
-    if (!test_registry_and_custom_plugin(device, *compiled.scene, backend) ||
-        !test_builtin_integrators(device, *compiled.scene, backend)) {
+    // The regular backend test exercises both groups. A separate process can
+    // still report built-in parity if custom DSL compilation aborts the first.
+    const bool builtins_only = argc == 3 && std::string_view{argv[2]} == "--builtins";
+    if (!builtins_only && !test_registry_and_custom_plugin(device, *compiled.scene, backend)) {
       return EXIT_FAILURE;
     }
-    std::cout << "test_luisa_integrator_plugins PASSED on " << backend << '\n';
+    if (!test_builtin_integrators(device, *compiled.scene, backend)) {
+      return EXIT_FAILURE;
+    }
+    std::cout << (builtins_only ? "builtin integrators" : "test_luisa_integrator_plugins")
+              << " PASSED on " << backend << '\n';
     return EXIT_SUCCESS;
   } catch (const std::exception &e) {
     std::cerr << "Exception in test_luisa_integrator_plugins: " << e.what()
