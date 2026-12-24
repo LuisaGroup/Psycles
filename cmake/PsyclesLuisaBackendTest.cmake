@@ -9,8 +9,8 @@ function(psycles_add_luisa_backend_test)
         PARSE_ARGV 0
         PSYCLES_TEST
         ""
-        "TARGET;SOURCE;TEST_STEM"
-        "LIBRARIES")
+        "TARGET;TEST_STEM"
+        "SOURCE;LIBRARIES;VARIANTS")
 
     foreach(_required IN ITEMS TARGET SOURCE TEST_STEM)
         if(NOT PSYCLES_TEST_${_required})
@@ -41,12 +41,17 @@ function(psycles_add_luisa_backend_test)
             add_dependencies(
                 ${PSYCLES_TEST_TARGET}
                 ${_backend_target})
-            add_test(
-                NAME
-                    "psycles.${PSYCLES_TEST_TEST_STEM}_${_backend}"
-                COMMAND
-                    ${PSYCLES_TEST_TARGET}
-                    ${_backend})
+            if(PSYCLES_TEST_VARIANTS)
+                foreach(_variant IN LISTS PSYCLES_TEST_VARIANTS)
+                    add_test(
+                        NAME "psycles.${PSYCLES_TEST_TEST_STEM}_${_variant}_${_backend}"
+                        COMMAND ${PSYCLES_TEST_TARGET} ${_backend} ${_variant})
+                endforeach()
+            else()
+                add_test(
+                    NAME "psycles.${PSYCLES_TEST_TEST_STEM}_${_backend}"
+                    COMMAND ${PSYCLES_TEST_TARGET} ${_backend})
+            endif()
         endif()
     endforeach()
 endfunction()

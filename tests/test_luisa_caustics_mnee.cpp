@@ -894,16 +894,24 @@ inline constexpr float kPi = 3.14159265358979323846f;
 int main(int argc, char **argv) {
   try {
     const std::string_view backend{argc > 1 ? argv[1] : "fallback"};
+    const std::string_view group = argc > 2 ? argv[2] : "";
+    const bool slab = group.empty() || group == "slab";
+    const bool focus = group.empty() || group == "focus";
+    const bool dispersion = group.empty() || group == "dispersion";
+    if (argc > 3 || !(slab || focus || dispersion)) {
+      std::cerr << "Expected [backend [slab|focus|dispersion]]\n";
+      return EXIT_FAILURE;
+    }
     Context context{argv[0]};
     auto device = context.create_device(backend);
     std::cout << "Running test_luisa_caustics_mnee on " << backend << "...\n";
-    if (!test_analytical_flat_slab(device, backend)) {
+    if (slab && !test_analytical_flat_slab(device, backend)) {
       return EXIT_FAILURE;
     }
-    if (!test_sphere_focus_and_energy(device, backend)) {
+    if (focus && !test_sphere_focus_and_energy(device, backend)) {
       return EXIT_FAILURE;
     }
-    if (!test_spectral_dispersive_caustic(device, backend)) {
+    if (dispersion && !test_spectral_dispersive_caustic(device, backend)) {
       return EXIT_FAILURE;
     }
     std::cout << "test_luisa_caustics_mnee PASSED on " << backend << '\n';

@@ -2319,76 +2319,47 @@ if(PSYCLES_ENABLE_LUISA)
                 endif()
             endforeach()
 
-            psycles_add_luisa_backend_test(
-                TARGET
-                    psycles_luisa_caustics_mnee_tests
-                SOURCE
-                    tests/test_luisa_caustics_mnee.cpp
-                TEST_STEM
-                    luisa_caustics_mnee
-                LIBRARIES Psycles::luisa_runtime)
-            target_include_directories(
-                psycles_luisa_caustics_mnee_tests
-                PRIVATE
-                    "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
-            foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-                if(TEST psycles.luisa_caustics_mnee_${_backend})
-                    set_tests_properties(
-                        psycles.luisa_caustics_mnee_${_backend}
-                        PROPERTIES TIMEOUT 180)
+            # Keep paired scheduler/energy assertions in one process.
+            # Independent scene families get their own cold JIT time budget.
+            # The backend-only CLI for each executable still runs all groups.
+            foreach(_method IN ITEMS mnee sms)
+                set(_stem "luisa_caustics_${_method}")
+                set(_target "psycles_${_stem}_tests")
+                if(_method STREQUAL "mnee")
+                    set(_groups slab focus dispersion)
+                else()
+                    set(_groups lens mirror dispersion)
                 endif()
+                psycles_add_luisa_backend_test(
+                    TARGET ${_target}
+                    SOURCE tests/test_${_stem}.cpp
+                    TEST_STEM ${_stem}
+                    VARIANTS ${_groups}
+                    LIBRARIES Psycles::luisa_runtime)
+                target_include_directories(
+                    ${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
+                foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
+                    if(_backend STREQUAL "dx" OR
+                       (_backend STREQUAL "simd" AND _method STREQUAL "sms"))
+                        set(_timeout 900)
+                    elseif(_method STREQUAL "mnee")
+                        set(_timeout 180)
+                    else()
+                        set(_timeout 240)
+                    endif()
+                    foreach(_group IN LISTS _groups)
+                        set(_case "psycles.${_stem}_${_group}_${_backend}")
+                        if(TEST "${_case}")
+                            set_tests_properties("${_case}" PROPERTIES
+                                TIMEOUT ${_timeout} RUN_SERIAL TRUE)
+                            if(_backend STREQUAL "vk")
+                                set_tests_properties("${_case}" PROPERTIES ENVIRONMENT
+                                    "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+                            endif()
+                        endif()
+                    endforeach()
+                endforeach()
             endforeach()
-            # The DX backend re-JITs the whole staged coroutine from HLSL for
-            # every session, which is several times slower than the
-            # SPIR-V/CUDA code generators on the same scene; the 180 s gate is
-            # sized for those backends.
-            if(TEST psycles.luisa_caustics_mnee_dx)
-                set_tests_properties(
-                    psycles.luisa_caustics_mnee_dx
-                    PROPERTIES TIMEOUT 900)
-            endif()
-            if(TEST psycles.luisa_caustics_mnee_vk)
-                set_tests_properties(
-                    psycles.luisa_caustics_mnee_vk
-                    PROPERTIES ENVIRONMENT
-                        "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
-            endif()
-
-            psycles_add_luisa_backend_test(
-                TARGET
-                    psycles_luisa_caustics_sms_tests
-                SOURCE
-                    tests/test_luisa_caustics_sms.cpp
-                TEST_STEM
-                    luisa_caustics_sms
-                LIBRARIES Psycles::luisa_runtime)
-            target_include_directories(
-                psycles_luisa_caustics_sms_tests
-                PRIVATE
-                    "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa")
-            foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-                if(TEST psycles.luisa_caustics_sms_${_backend})
-                    set_tests_properties(
-                        psycles.luisa_caustics_sms_${_backend}
-                        PROPERTIES TIMEOUT 240)
-                endif()
-            endforeach()
-            if(TEST psycles.luisa_caustics_sms_simd)
-                set_tests_properties(
-                    psycles.luisa_caustics_sms_simd
-                    PROPERTIES TIMEOUT 900)
-            endif()
-            if(TEST psycles.luisa_caustics_sms_dx)
-                set_tests_properties(
-                    psycles.luisa_caustics_sms_dx
-                    PROPERTIES TIMEOUT 900)
-            endif()
-            if(TEST psycles.luisa_caustics_sms_vk)
-                set_tests_properties(
-                    psycles.luisa_caustics_sms_vk
-                    PROPERTIES ENVIRONMENT
-                        "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
-            endif()
 
             psycles_add_luisa_backend_test(
                 TARGET
@@ -2427,6 +2398,7 @@ if(PSYCLES_ENABLE_LUISA)
                         "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
             endif()
 
+            set(_spectral_pairs hero4_mnee hero4_sms xyz3_mnee xyz3_sms)
             psycles_add_luisa_backend_test(
                 TARGET
                     psycles_luisa_spectral_caustics_kitchen_sink_tests
@@ -2434,6 +2406,7 @@ if(PSYCLES_ENABLE_LUISA)
                     tests/test_luisa_spectral_caustics_kitchen_sink.cpp
                 TEST_STEM
                     luisa_spectral_caustics_kitchen_sink
+                VARIANTS ${_spectral_pairs}
                 LIBRARIES Psycles::luisa_runtime)
             target_include_directories(
                 psycles_luisa_spectral_caustics_kitchen_sink_tests
@@ -2441,28 +2414,19 @@ if(PSYCLES_ENABLE_LUISA)
                     "${CMAKE_CURRENT_SOURCE_DIR}/src/luisa"
                     "${CMAKE_CURRENT_SOURCE_DIR}/tests")
             foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-                if(TEST psycles.luisa_spectral_caustics_kitchen_sink_${_backend})
-                    set_tests_properties(
-                        psycles.luisa_spectral_caustics_kitchen_sink_${_backend}
-                        PROPERTIES TIMEOUT 240)
-                endif()
+                foreach(_pair IN LISTS _spectral_pairs)
+                    set(_case "psycles.luisa_spectral_caustics_kitchen_sink_${_pair}_${_backend}")
+                    if(TEST "${_case}")
+                        set_tests_properties("${_case}" PROPERTIES TIMEOUT 240 RUN_SERIAL TRUE)
+                        if(_backend MATCHES "^(simd|dx)$")
+                            set_tests_properties("${_case}" PROPERTIES TIMEOUT 900)
+                        elseif(_backend STREQUAL "vk")
+                            set_tests_properties("${_case}" PROPERTIES ENVIRONMENT
+                                "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
+                        endif()
+                    endif()
+                endforeach()
             endforeach()
-            if(TEST psycles.luisa_spectral_caustics_kitchen_sink_simd)
-                set_tests_properties(
-                    psycles.luisa_spectral_caustics_kitchen_sink_simd
-                    PROPERTIES TIMEOUT 900)
-            endif()
-            if(TEST psycles.luisa_spectral_caustics_kitchen_sink_dx)
-                set_tests_properties(
-                    psycles.luisa_spectral_caustics_kitchen_sink_dx
-                    PROPERTIES TIMEOUT 900)
-            endif()
-            if(TEST psycles.luisa_spectral_caustics_kitchen_sink_vk)
-                set_tests_properties(
-                    psycles.luisa_spectral_caustics_kitchen_sink_vk
-                    PROPERTIES ENVIRONMENT
-                        "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
-            endif()
 
             psycles_add_luisa_backend_test(
                 TARGET
