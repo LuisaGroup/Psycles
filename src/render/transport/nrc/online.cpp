@@ -10,6 +10,7 @@
 namespace psycles::luisa_backend::detail::nrc {
 
 struct OnlineCache::Impl {
+  Device &device;
   NrcPass model;
   TraceTrainShader trace;
   bool scalar;
@@ -22,13 +23,15 @@ struct OnlineCache::Impl {
   bool self_training;
   bool persist;
   std::uint32_t pixels{};
+  std::uint32_t bound_capacity{};
   NrcTrainingShape shape{};
   std::uint64_t sequence{};
   bool pending{};
 
   Impl(const std::shared_ptr<LuisaSceneData> &scene, CameraProjection projection,
        const BidirLightMeta &lights, const contract::IntegratorConfig &config, bool cache)
-      : model{scene->device, lights, config.nrc_hash_table_log2, config.nrc_mode, cache},
+      : device{scene->device},
+        model{device, lights, config.nrc_hash_table_log2, config.nrc_mode, cache},
         trace{compile_training(scene, projection, lights,
             ShaderOption{.enable_cache = cache, .enable_fast_math = true,
                          .name = "nrc_trace_train_paths"})},
@@ -60,10 +63,22 @@ bool OnlineCache::uses_cooperative_vectors() const noexcept {
   return _impl->model.uses_cooperative_vectors();
 }
 
+BufferView<NrcQueryRecordGpu> OnlineCache::bind_queries(std::uint32_t capacity) {
+  auto &state = *_impl;
+  LUISA_ASSERT(capacity && !state.pending && !state.bound_capacity,
+               "A captured NRC query buffer must have a unique positive capacity.");
+  auto &queries = state.model.records.render_queries;
+  scheduler::ReserveBuffers{state.device}(queries, capacity);
+  state.bound_capacity = capacity;
+  return queries.view();
+}
+
 void OnlineCache::prepare(Stream &stream, std::uint32_t pixels, bool first_batch,
                           std::uint32_t seed) {
   auto &state = *_impl;
   LUISA_ASSERT(!state.pending && pixels, "Cannot replace pending NRC transport records.");
+  LUISA_ASSERT(!state.bound_capacity || pixels <= state.bound_capacity,
+               "NRC window exceeds the query buffer bound at JIT time.");
   state.pixels = pixels;
   state.shape = nrc_training_shape(pixels, state.requested_batch, state.scalar);
   state.model.prepare(stream, pixels, state.shape.rays, state.shape.batch_size,

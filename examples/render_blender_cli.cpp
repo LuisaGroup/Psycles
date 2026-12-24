@@ -647,6 +647,11 @@ int Command::parse(int argc, char **argv) {
             sampler_override = std::move(cfg);
             continue;
         }
+        if (arg == "--nrc-cache") {
+            if (!integrator_override) { integrator_override.emplace(); }
+            integrator_override->use_nrc = true;
+            continue;
+        }
         if (arg.starts_with("--integrator")) {
             std::string_view model;
             if (arg == "--integrator") {
@@ -694,6 +699,7 @@ int Command::parse(int argc, char **argv) {
                 std::cerr << "error: --integrator requires a non-empty value\n";
                 return EXIT_FAILURE;
             }
+            cfg.use_nrc = integrator_override && integrator_override->use_nrc;
             integrator_override = std::move(cfg);
             continue;
         }

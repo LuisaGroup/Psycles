@@ -1,4 +1,7 @@
 #include "session.h"
+#include "../transport/nrc/support.h"
+
+#include <luisa/core/logging.h>
 #include "../world/compiled_scene.h"
 #include "../film/layout.h"
 #include "tiled_frame_session.h"
@@ -44,6 +47,19 @@ namespace {
 
 }// namespace
 
+bool detail::valid_transport_settings(
+    const LuisaSceneData &scene, const RenderSettings &settings) noexcept {
+    if (!settings.integrator.integrator_config.use_nrc) { return true; }
+    const auto reason = nrc::attachment_error(
+        settings, scene.volume_metadata.has_volumes() || scene.volume_metadata.stack_size != 0u,
+        scene.scene_has_mnee_caustics());
+    if (!reason.empty()) {
+        LUISA_WARNING("Cannot attach the neural radiance cache. {}", reason);
+        return false;
+    }
+    return true;
+}
+
 LuisaPathTracerBackend::LuisaPathTracerBackend(
     luisa::compute::Device device,
     LuisaPathTracerOptions options) noexcept
@@ -58,7 +74,8 @@ LuisaPathTracerBackend::create_session(
         static_cast<const LuisaCompiledScene &>(scene);
     if (settings.full_extent.width == 0u ||
         settings.full_extent.height == 0u ||
-        !valid_scheduler_options(_options)) {
+        !valid_scheduler_options(_options) ||
+        !valid_transport_settings(*compiled.data(), settings)) {
         return nullptr;
     }
     if (const auto &trace = _options.path_trace) {

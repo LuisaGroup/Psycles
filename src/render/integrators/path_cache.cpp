@@ -1,0 +1,122 @@
+#include "path_cache.h"
+
+#include "../schedule/executor.h"
+#include "../schedule/stage_plan.h"
+#include "../schedule/memory/buffer_plan.h"
+#include "../transport/nrc/budget.h"
+#include "../transport/nrc/online.h"
+#include "../transport/nrc/surface.h"
+
+#include <psycles/sampling/pixel_filter.h>
+#include <luisa/core/logging.h>
+
+namespace psycles::luisa_backend::detail {
+namespace {
+
+using namespace luisa::compute;
+
+// The canonical path program writes one prefix into private film views.
+// Always use the normal executor, including its scalar or coroutine sampler,
+// closure population, transport stages, direct-light tasks and film layout.
+class CachedPath final : public CustomIntegratorRunner, public RenderMemoryProvider {
+  std::shared_ptr<LuisaSceneData> _scene;
+  CameraProjection _projection;
+  nrc::OnlineCache _cache;
+  Buffer<luisa::uint> _prefix_counts;
+  Shader1D<Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>,
+           Buffer<luisa::uint>> _clear;
+  PathKernelExecutor _executor;
+  std::uint32_t _frame{};
+  bool _trained;
+
+public:
+  CachedPath(const PathKernelConfig &path, const PathKernelExecutorConfig &execution,
+             const contract::IntegratorConfig &config)
+      : _scene{path.scene}, _projection{path.camera_projection},
+        _cache{path.scene, _projection, bidir::build_bidir_light_meta(*path.scene),
+               config, execution.shader_option.enable_cache},
+        _trained{config.nrc_warmup_steps != 0u || config.nrc_train_steps_per_pass != 0u} {
+    auto &device = _scene->device;
+    const auto pixels = execution.render_pixel_count;
+    auto program = path;
+    program.surface_cache = nrc::make_surface_cache(
+        _cache.bind_queries(pixels), config.nrc_mode & 0xffu,
+        std::max(0.f, config.nrc_area_spread_threshold), _trained);
+    scheduler::ReserveBuffers{device}(_prefix_counts, pixels);
+    Kernel1D clear = [](BufferFloat4 radiance, BufferFloat4 normal, BufferFloat4 albedo,
+                        BufferUInt counts) noexcept {
+      const auto i = dispatch_x();
+      radiance.write(i, make_float4(0.f));
+      normal.write(i, make_float4(0.f));
+      albedo.write(i, make_float4(0.f));
+      counts.write(i, 0u);
+    };
+    clear.function()->set_name("nrc_clear_prefix");
+    _clear = device.compile(clear, ShaderOption{.enable_cache = execution.shader_option.enable_cache});
+    _executor = build_path_kernel_executor(device, program, execution);
+  }
+
+  [[nodiscard]] core::RenderMemoryPlan
+  plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
+    auto plan = _cache.plan(request.pixels);
+    scheduler::MeasureBuffers{plan}(_prefix_counts, request.pixels);
+    return plan;
+  }
+
+  void render(Stream &stream, const PathKernelDispatch &dispatch, bool first_batch) override {
+    if (first_batch) { ++_frame; }
+    const auto pixels = dispatch.pixel_count;
+    _cache.prepare(stream, pixels, first_batch, dispatch.parameters.seed);
+    const auto camera = bidir::build_bidir_camera_params(
+        dispatch.parameters, _projection, {dispatch.width, dispatch.height});
+    const nrc::TrainingInputs training{
+        dispatch.filter_table, dispatch.filter_table.size() >= sampling::pixel_filter_table_size,
+        dispatch.parameters, camera, std::clamp(dispatch.parameters.max_bounces, 1u, 32u),
+        _scene->triangle_area_pdf, _scene->light_selection_pdf};
+    const bool aux = dispatch.normal.size() >= pixels && dispatch.albedo.size() >= pixels;
+    for (std::uint32_t s = 0u; s < dispatch.samples; ++s) {
+      auto launch = dispatch;
+      launch.samples = 1u;
+      launch.sample_first += s;
+      const auto seed = bidir::host_pcg_hash32(
+          dispatch.parameters.seed ^ (_frame * 0x9e3779b9u) ^ (launch.sample_first * 0x85ebca6bu));
+      _cache.train(stream, training, seed);
+      const auto prefix = _cache.prefix();
+      LUISA_ASSERT(_trained == (prefix.version != 0u), "NRC publication and query policy diverged.");
+      launch.combined = prefix.radiance;
+      launch.normal = prefix.normal;
+      launch.albedo = prefix.albedo;
+      launch.sample_count = _prefix_counts.view();
+      stream << _clear(launch.combined, launch.normal, launch.albedo, launch.sample_count)
+                    .dispatch(pixels);
+      _executor.dispatch(stream, launch);
+      // The prefix count is private. Only the delayed resolve commits to
+      // the user's film, including on a miss or an all-delta walk.
+      _cache.resolve(stream, prefix, dispatch.combined, dispatch.normal, dispatch.albedo,
+                     dispatch.sample_count, aux);
+    }
+  }
+};
+
+} // namespace
+
+std::shared_ptr<CustomIntegratorRunner> make_cached_path_runner(
+    const PathKernelConfig &path, const PathKernelExecutorConfig &execution,
+    const contract::IntegratorConfig &config) {
+  if (!config.caches_path()) { return {}; }
+  // Training suffixes currently require resident bindings, even when
+  // camera paths can replay. Check before recording either program.
+  prepare_resident_subpath(path, execution);
+  auto ready = execution;
+  ready.on_before_register_extensions = {};
+  return std::make_shared<CachedPath>(path, ready, config);
+}
+
+core::RenderMemoryPlan plan_cached_path(const RenderMemoryRequest &request) noexcept {
+  if (!request.integrator.caches_path()) { return {}; }
+  auto plan = nrc::cold_plan(request);
+  plan.request(0u, std::uint64_t{request.pixels} * sizeof(luisa::uint));
+  return plan;
+}
+
+} // namespace psycles::luisa_backend::detail

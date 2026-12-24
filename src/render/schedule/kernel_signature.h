@@ -39,6 +39,7 @@ struct SessionKernelSignature {
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
     contract::SppmConfig sppm{};
+    std::uint32_t captured_query_pixels{};
     std::uint32_t sppm_pixels{};
     bool sppm_pass{};
     bool sppm_volume_pass{};

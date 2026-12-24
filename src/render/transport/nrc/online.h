@@ -58,6 +58,9 @@ public:
   [[nodiscard]] core::RenderMemoryPlan plan(std::uint32_t pixels) const noexcept;
   [[nodiscard]] bool uses_cooperative_vectors() const noexcept;
 
+  // Recorders that capture a query buffer at JIT time must bind it
+  // before compilation. The handle remains stable across training rounds.
+  [[nodiscard]] BufferView<NrcQueryRecordGpu> bind_queries(std::uint32_t capacity);
   void prepare(Stream &stream, std::uint32_t pixels, bool first_batch, std::uint32_t seed);
   void train(Stream &stream, const TrainingInputs &input, std::uint32_t pass_seed,
              TrainingProfile *profile = nullptr);

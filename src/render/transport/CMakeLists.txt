@@ -17,6 +17,7 @@ psycles_engine_component(direct_lighting
 psycles_engine_component(nrc
     nrc/budget.cpp
     nrc/online.cpp
+    nrc/surface.cpp
     nrc/training.cpp)
 
 psycles_engine_component(surface_transport

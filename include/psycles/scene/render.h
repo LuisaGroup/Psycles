@@ -227,6 +227,13 @@ struct IntegratorConfig {
     bool nrc_self_training{true};
     bool nrc_persist_weights{true};
     std::uint32_t nrc_mode{0u}; // 0=standard NRC, 1=cache_vis (primary hit), 2=path_only
+    // Opt into the transport cache on the ordinary Cycles path. The
+    // standalone NRC estimator remains an independent comparison entry.
+    bool use_nrc{false};
+
+    [[nodiscard]] constexpr bool caches_path() const noexcept {
+        return use_nrc && (nrc_mode & 0xffu) != 2u;
+    }
 
     [[nodiscard]] bool operator==(const IntegratorConfig &) const noexcept = default;
 };

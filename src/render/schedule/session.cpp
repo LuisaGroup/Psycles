@@ -850,6 +850,10 @@ LuisaRenderSession::LuisaRenderSession(std::shared_ptr<LuisaSceneData> scene,
 }
 
 void LuisaRenderSession::reset(const RenderSettings &settings) {
+  if (!valid_transport_settings(*_scene, settings)) {
+    _cancelled.store(true);
+    return;
+  }
   _cancelled.store(false);
   initialize(settings);
 }

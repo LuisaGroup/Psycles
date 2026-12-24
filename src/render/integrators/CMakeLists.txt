@@ -7,6 +7,7 @@ psycles_engine_component(integrator
     mmlt.cpp
     nrc.cpp
     path.cpp
+    path_cache.cpp
     pssmlt.cpp
     registry.cpp
     restir_pt.cpp

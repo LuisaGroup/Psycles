@@ -1,5 +1,6 @@
 #include <psycles/render/integrators/integrator.h>
 
+#include "path_cache.h"
 #include "../schedule/builder.h"
 #include "../schedule/scheduler_tiling.h"
 
@@ -52,6 +53,12 @@ public:
         volume_guiding_active);
   }
 
+  [[nodiscard]] std::shared_ptr<CustomIntegratorRunner>
+  create_custom_runner(const PathKernelConfig &path,
+                       const PathKernelExecutorConfig &execution) const override {
+    return make_cached_path_runner(path, execution, _config);
+  }
+
   void emit_sample(
       const PathKernelConfig &config, PathSampleContext &sample,
       PathCoroutineCutPolicy cut_policy,
@@ -61,8 +68,13 @@ public:
   }
 };
 
-class CyclesPathIntegratorPlugin final : public IntegratorPlugin {
+class CyclesPathIntegratorPlugin final : public IntegratorPlugin, public RenderMemoryProvider {
 public:
+  [[nodiscard]] core::RenderMemoryPlan
+  plan_render_memory(const RenderMemoryRequest &request) const noexcept override {
+    return plan_cached_path(request);
+  }
+
   [[nodiscard]] std::string_view name() const noexcept override {
     return "cycles_path";
   }

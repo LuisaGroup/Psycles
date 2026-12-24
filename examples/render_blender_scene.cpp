@@ -312,6 +312,7 @@ int blender_render::Command::run() {
                    "[surface-closure-count-histogram.json|-]\n"
                    "  --backend <name>          Alternative to the positional backend.\n"
                 << "  --combined-only           Omit default auxiliary passes\n"
+              << "  --nrc-cache               Attach an online RGB radiance cache to cycles_path\n"
               << "  --depth-pass              Include camera Z in the linear EXR\n"
                 << "  --crop x,y,w,h            Render a window of the full frame (top left origin)\n"
                 << "  --vram-trace              Record device memory beside the output (.vram.csv)\n"

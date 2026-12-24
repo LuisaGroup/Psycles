@@ -30,6 +30,9 @@ struct PathDiagnosticBufferLayout {
 [[nodiscard]] PathDiagnosticBufferLayout path_diagnostic_buffer_layout(
     const LuisaPathTracerOptions &options) noexcept;
 
+[[nodiscard]] bool valid_transport_settings(
+    const LuisaSceneData &scene, const RenderSettings &settings) noexcept;
+
 class LuisaRenderSession final : public contract::RenderSession {
     friend struct TileGuidingTestAccess;
 

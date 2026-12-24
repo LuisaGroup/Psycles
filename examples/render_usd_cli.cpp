@@ -86,6 +86,7 @@ void print_usage(const char *argv0) {
         << "  --photon-only-lights <csv>   Exact analytic light names or USD paths, excluded from ordinary lighting\n"
         << "  --dump-material <substr> --save-light-aovs\n"
         << "  --out-exr <path> --out-png <path> --out-aces-png <path> --out-ppm <path>\n"
+        << "  --nrc-cache               Attach an online RGB radiance cache to cycles_path\n"
         << "  --depth-pass                   Include camera Z in the linear EXR\n"
         << "  --save-aovs-dir <dir>\n";
 }
@@ -711,6 +712,8 @@ void print_usage(const char *argv0) {
                 cfg.kind = IntegratorKind::custom;
                 cfg.plugin_name = std::string{*v};
             }
+        } else if (a == "--nrc-cache") {
+            args.integrator_config.use_nrc = true;
         } else if (a == "--nrc-lr") {
             const auto v = next_val(a);
             if (!v) return false;

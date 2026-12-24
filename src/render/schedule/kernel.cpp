@@ -544,6 +544,8 @@ LuisaRenderSession::update_kernel_parameters(const RenderSettings &settings) {
         .sms_unbiased = integrator.sms_unbiased,
         .sms_max_trials = integrator.sms_max_trials,
         .sppm = integrator.sppm,
+        .captured_query_pixels = integrator.integrator_config.caches_path()
+                                     ? static_cast<std::uint32_t>(count) : 0u,
         // Progressive counts and photon radii are indexed in window space.
         .sppm_pixels = integrator.caustics_method == contract::CausticsMethod::sppm
                            ? static_cast<std::uint32_t>(count) : 0u,
@@ -1099,6 +1101,7 @@ void LuisaRenderSession::initialize(const RenderSettings &settings,
 bool LuisaRenderSession::update_camera(
     const CameraDesc &camera,
     const RenderSettings &settings) {
+    if (!valid_transport_settings(*_scene, settings)) { return false; }
     _camera = camera;
     _cancelled.store(false);
     const auto saved_settings = _settings;
