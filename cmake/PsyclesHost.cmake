@@ -1,0 +1,113 @@
+# Host-only objects share a public header root. The layer test checks which
+# subtrees each component can include. Keep the legacy archive for consumers.
+add_library(psycles_host_headers INTERFACE)
+target_include_directories(psycles_host_headers INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+target_compile_features(psycles_host_headers INTERFACE cxx_std_20)
+
+add_library(psycles_contract_objects OBJECT
+    src/contract/cycles_pointiness.cpp
+    src/contract/scene.cpp
+    src/contract/shader_graph.cpp)
+target_link_libraries(psycles_contract_objects PRIVATE psycles_host_headers)
+
+add_library(psycles_sampling_objects OBJECT
+    src/sampling/background_distribution.cpp
+    src/sampling/light_distribution.cpp
+    src/sampling/light_tree.cpp
+    src/sampling/pixel_filter.cpp
+    src/sampling/tabulated_sobol.cpp)
+target_link_libraries(psycles_sampling_objects PRIVATE psycles_host_headers)
+
+add_library(psycles_compiler_objects OBJECT
+    src/compiler/core_nodes.cpp
+    src/compiler/cycles_hash.cpp
+    src/compiler/cycles_ies.cpp
+    src/compiler/cycles_svm_attribute_nodes.cpp
+    src/compiler/cycles_svm_attribute_request.cpp
+    src/compiler/cycles_svm_bytecode.cpp
+    src/compiler/cycles_svm_camera_nodes.cpp
+    src/compiler/cycles_svm_closure_nodes.cpp
+    src/compiler/cycles_svm_convert_nodes.cpp
+    src/compiler/cycles_svm_blender_values.cpp
+    src/compiler/cycles_svm_constant_fold.cpp
+    src/compiler/cycles_svm_compiler.cpp
+    src/compiler/cycles_svm_ir.cpp
+    src/compiler/cycles_svm_scene.cpp
+    src/compiler/cycles_svm_fresnel_nodes.cpp
+    src/compiler/cycles_svm_geometry_nodes.cpp
+    src/compiler/cycles_svm_geometry_scene.cpp
+    src/compiler/cycles_svm_graph.cpp
+    src/compiler/cycles_svm_graph_derivatives.cpp
+    src/compiler/cycles_svm_image_nodes.cpp
+    src/compiler/cycles_svm_info_nodes.cpp
+    src/compiler/cycles_svm_ies_nodes.cpp
+    src/compiler/cycles_svm_light_path_nodes.cpp
+    src/compiler/cycles_svm_light_falloff_nodes.cpp
+    src/compiler/cycles_svm_mapping_nodes.cpp
+    src/compiler/cycles_svm_noise_nodes.cpp
+    src/compiler/cycles_svm_normal_nodes.cpp
+    src/compiler/cycles_svm_nodes.cpp
+    src/compiler/cycles_svm_osl_nodes.cpp
+    src/compiler/cycles_svm_object_scene.cpp
+    src/compiler/cycles_svm_procedural_texture_nodes.cpp
+    src/compiler/cycles_svm_ramp_nodes.cpp
+    src/compiler/cycles_svm_sky_nodes.cpp
+    src/compiler/cycles_svm_range_nodes.cpp
+    src/compiler/cycles_svm_spectral_nodes.cpp
+    src/compiler/cycles_svm_texture_coordinate_nodes.cpp
+    src/compiler/cycles_svm_value_nodes.cpp
+    src/compiler/cycles_svm_vector_nodes.cpp
+    src/compiler/cycles_svm_volume_nodes.cpp
+    src/compiler/cycles_nishita.cpp
+    src/compiler/cycles_transform.cpp
+    src/compiler/cycles_camera.cpp
+    src/compiler/cycles_emission_sampling.cpp
+    src/compiler/direct_material_builder.cpp
+    src/compiler/shader_frontend.cpp
+    src/compiler/shader_program.cpp
+    src/compiler/usd_material_frontend.cpp)
+target_link_libraries(psycles_compiler_objects PRIVATE psycles_host_headers)
+
+add_library(psycles_io_objects OBJECT
+    src/io/image.cpp
+    src/io/post_process.cpp
+    src/io/progressive_pixel_probe.cpp
+    src/io/linear_light.cpp
+    src/io/illuminant_lut.cpp)
+target_link_libraries(psycles_io_objects PRIVATE psycles_host_headers)
+
+add_library(psycles_contract
+    $<TARGET_OBJECTS:psycles_contract_objects>
+    $<TARGET_OBJECTS:psycles_sampling_objects>
+    $<TARGET_OBJECTS:psycles_compiler_objects>
+    $<TARGET_OBJECTS:psycles_io_objects>
+    third_party/sky_hosek/sky_hosek.cpp
+    third_party/sky_nishita/sky_single_scattering.cpp
+    third_party/sky_nishita/sky_multiple_scattering.cpp)
+target_link_libraries(psycles_contract PUBLIC psycles_host_headers)
+target_include_directories(psycles_compiler_objects PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sky_hosek
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sky_nishita)
+
+foreach(_host_target IN ITEMS psycles_contract psycles_contract_objects
+        psycles_sampling_objects psycles_compiler_objects psycles_io_objects)
+    if(BUILD_SHARED_LIBS)
+        set_property(TARGET ${_host_target} PROPERTY POSITION_INDEPENDENT_CODE ON)
+    endif()
+    if(MSVC)
+        target_compile_options(${_host_target} PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(${_host_target} PRIVATE
+            -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
+    endif()
+endforeach()
+
+if(PSYCLES_BUILD_TESTS)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME psycles_host_layers
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_host_layers.py")
+    endif()
+endif()

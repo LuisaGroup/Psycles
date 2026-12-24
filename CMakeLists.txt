@@ -80,68 +80,7 @@ if(PSYCLES_BUILD_TESTS)
 endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PsyclesLuisaSources.cmake")
 
-add_library(psycles_contract
-    src/contract/cycles_pointiness.cpp
-    src/contract/scene.cpp
-    src/contract/shader_graph.cpp
-    src/compiler/core_nodes.cpp
-    src/compiler/cycles_hash.cpp
-    src/compiler/cycles_ies.cpp
-    src/compiler/cycles_svm_attribute_nodes.cpp
-    src/compiler/cycles_svm_attribute_request.cpp
-    src/compiler/cycles_svm_bytecode.cpp
-    src/compiler/cycles_svm_camera_nodes.cpp
-    src/compiler/cycles_svm_closure_nodes.cpp
-    src/compiler/cycles_svm_convert_nodes.cpp
-    src/compiler/cycles_svm_blender_values.cpp
-    src/compiler/cycles_svm_constant_fold.cpp
-    src/compiler/cycles_svm_compiler.cpp
-    src/compiler/cycles_svm_ir.cpp
-    src/compiler/cycles_svm_scene.cpp
-    src/compiler/cycles_svm_fresnel_nodes.cpp
-    src/compiler/cycles_svm_geometry_nodes.cpp
-    src/compiler/cycles_svm_geometry_scene.cpp
-    src/compiler/cycles_svm_graph.cpp
-    src/compiler/cycles_svm_graph_derivatives.cpp
-    src/compiler/cycles_svm_image_nodes.cpp
-    src/compiler/cycles_svm_info_nodes.cpp
-    src/compiler/cycles_svm_ies_nodes.cpp
-    src/compiler/cycles_svm_light_path_nodes.cpp
-    src/compiler/cycles_svm_light_falloff_nodes.cpp
-    src/compiler/cycles_svm_mapping_nodes.cpp
-    src/compiler/cycles_svm_noise_nodes.cpp
-    src/compiler/cycles_svm_normal_nodes.cpp
-    src/compiler/cycles_svm_nodes.cpp
-    src/compiler/cycles_svm_osl_nodes.cpp
-    src/compiler/cycles_svm_object_scene.cpp
-    src/compiler/cycles_svm_procedural_texture_nodes.cpp
-    src/compiler/cycles_svm_ramp_nodes.cpp
-    src/compiler/cycles_svm_sky_nodes.cpp
-    src/compiler/cycles_svm_range_nodes.cpp
-    src/compiler/cycles_svm_spectral_nodes.cpp
-    src/compiler/cycles_svm_texture_coordinate_nodes.cpp
-    src/compiler/cycles_svm_value_nodes.cpp
-    src/compiler/cycles_svm_vector_nodes.cpp
-    src/compiler/cycles_svm_volume_nodes.cpp
-    src/compiler/cycles_nishita.cpp
-    src/compiler/cycles_transform.cpp
-    src/compiler/cycles_camera.cpp
-    src/compiler/cycles_emission_sampling.cpp
-    src/compiler/direct_material_builder.cpp
-    src/compiler/shader_frontend.cpp
-    src/compiler/shader_program.cpp
-    src/compiler/usd_material_frontend.cpp
-    src/io/image.cpp
-    src/io/post_process.cpp
-    src/io/progressive_pixel_probe.cpp
-    src/sampling/background_distribution.cpp
-    src/sampling/light_distribution.cpp
-    src/sampling/light_tree.cpp
-    src/sampling/pixel_filter.cpp
-    src/sampling/tabulated_sobol.cpp
-    third_party/sky_hosek/sky_hosek.cpp
-    third_party/sky_nishita/sky_single_scattering.cpp
-    third_party/sky_nishita/sky_multiple_scattering.cpp)
+include(cmake/PsyclesHost.cmake)
 add_library(Psycles::contract ALIAS psycles_contract)
 if(WIN32)
     set_target_properties(
@@ -151,19 +90,11 @@ if(WIN32)
             RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endif()
 
-target_include_directories(psycles_contract
-    PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-        $<INSTALL_INTERFACE:include>
-    PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sky_hosek
-        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sky_nishita)
-target_compile_features(psycles_contract PUBLIC cxx_std_20)
-target_sources(psycles_contract PRIVATE src/io/linear_light.cpp src/io/illuminant_lut.cpp)
 option(PSYCLES_ENABLE_OCIO "Use OpenColorIO for affine shader color transforms when available" ON)
 if(PSYCLES_ENABLE_OCIO)
     find_package(OpenColorIO CONFIG QUIET)
     if(TARGET OpenColorIO::OpenColorIO AND OpenColorIO_VERSION VERSION_GREATER_EQUAL 2.2)
+        target_link_libraries(psycles_io_objects PRIVATE OpenColorIO::OpenColorIO)
         target_link_libraries(psycles_contract PRIVATE OpenColorIO::OpenColorIO)
         set_property(SOURCE src/io/linear_light.cpp APPEND PROPERTY
                      COMPILE_DEFINITIONS PSYCLES_WITH_OCIO=1)
@@ -173,7 +104,9 @@ endif()
 
 if(PSYCLES_ENABLE_OPENIMAGEIO)
     find_package(OpenImageIO CONFIG REQUIRED)
-    target_sources(psycles_contract PRIVATE src/io/openexr.cpp)
+    target_sources(psycles_io_objects PRIVATE src/io/openexr.cpp)
+    target_compile_definitions(psycles_io_objects PRIVATE PSYCLES_WITH_OPENIMAGEIO=1)
+    target_link_libraries(psycles_io_objects PRIVATE OpenImageIO::OpenImageIO)
     target_compile_definitions(
         psycles_contract PUBLIC PSYCLES_WITH_OPENIMAGEIO=1)
     target_link_libraries(
@@ -186,13 +119,6 @@ if(TARGET Ptex::Ptex_dynamic)
     set(_psycles_ptex_target Ptex::Ptex_dynamic)
 elseif(TARGET Ptex::Ptex_static)
     set(_psycles_ptex_target Ptex::Ptex_static)
-endif()
-
-if(MSVC)
-    target_compile_options(psycles_contract PRIVATE /W4 /permissive-)
-else()
-    target_compile_options(psycles_contract PRIVATE
-        -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
 endif()
 
 add_library(psycles_frontend_blender
