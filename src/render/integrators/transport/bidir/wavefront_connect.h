@@ -1,5 +1,7 @@
 #pragma once
 
+#include "connection_surface.h"
+#include "endpoints.h"
 #include "pdf.h"
 #include "wavefront.h"
 
@@ -35,7 +37,10 @@ inline void bidir_connect_wf_enqueue(
     UInt &out_splat_px,
     UInt &out_splat_py,
     Bool &out_is_splat) noexcept {
+  const ConnectionSurface surface{scene, surf_ctx, params, /*use_recorded_position=*/false};
   out_is_splat = false;
+  // Excluding (1, 1) guarantees a predecessor on the longer subpath in
+  // both the sensor splat (s >= 2) and direct light (t >= 2) cases.
   $if((t > 0u) & (s + t >= 2u) & !((s == 1u) & (t == 1u))) {
     Var<BidirVertexGpu> sampled_end{};
 
@@ -75,47 +80,16 @@ inline void bidir_connect_wf_enqueue(
         const auto cw = bidir_camera_sample_wi(cam, qs.p);
         $if(cw.valid & (cw.dist > 1.0e-5f)) {
           const Float3 wi_to_cam = -cw.wi_from_cam;
-          Float3 f_cos = make_float3(0.0f);
-          Float qs_minus_rev = 0.0f;
-          const Bool has_qs_minus = s >= 2u;
-          Var<BidirVertexGpu> qs_minus{};
-          Float3 dir_to_qsm = make_float3(0.0f);
-          $if(has_qs_minus) {
-            qs_minus = light_verts.read(light_base + (s - 2u) * vert_stride);
-            dir_to_qsm = safe_normalize(qs_minus.p - qs.p);
-          };
+          const auto qs_minus = light_verts.read(light_base + (s - 2u) * vert_stride);
+          const Float3 dir_to_qsm = safe_normalize(qs_minus.p - qs.p);
+          const auto at_qs = surface.evaluate(
+              adjoint_importance, qs, qs_minus, wi_to_cam, dir_to_qsm);
 
-          bidir_with_surface_svm(
-              scene, surf_ctx, params, qs.inst_id, qs.prim_id, qs.bary, qs.wo,
-              [&](shaders::ShaderData &sd,
-                  const shaders::ClosurePool &pool,
-                  const shaders::TransformState &,
-                  const shaders::TriangleVertices &,
-                  const shaders::TriangleNormals &,
-                  Bool) noexcept {
-                const auto ev = bidir_bsdf_eval(
-                    surf_ctx, sd, pool, wi_to_cam, adjoint_importance);
-                f_cos = ev.f_cos;
-                $if(has_qs_minus & !is_black(f_cos)) {
-                  const auto saved_wi = sd.wi;
-                  sd.wi = wi_to_cam;
-                  const auto rev_ev = bidir_bsdf_eval(
-                      surf_ctx, sd, pool, dir_to_qsm, physical_radiance);
-                  sd.wi = saved_wi;
-                  qs_minus_rev = bidir_convert_pdf(rev_ev.pdf_w, qs, qs_minus);
-                };
-              });
-
-          $if(!is_black(f_cos)) {
+          $if(!is_black(at_qs.f_cos)) {
             const Float d2 = cw.dist * cw.dist;
-            const Float3 L_raw = sanitize_radiance(qs.beta * f_cos * (cw.we_splat / d2));
+            const Float3 L_raw = sanitize_radiance(qs.beta * at_qs.f_cos * (cw.we_splat / d2));
             $if(!is_black(L_raw)) {
-              sampled_end.p = cw.cam_pos;
-              sampled_end.ng = cam.cam_forward;
-              sampled_end.ns = cam.cam_forward;
-              sampled_end.inst_id = kInvalidId;
-              sampled_end.prim_id = kInvalidId;
-              sampled_end.packed_type_flags = pack_type_flags(kVertCamera, 0u);
+              set_camera_endpoint(sampled_end, cam, cw.cam_pos);
               Float mis_w = 1.0f;
               $if(!disable_mis) {
                 const Float qs_rev = bidir_eval_vertex_pdf_area(
@@ -123,7 +97,7 @@ inline void bidir_connect_wf_enqueue(
                 mis_w = connection_weight(
                     light_meta, StridedVertices{light_verts, light_base, vert_stride},
                     StridedVertices{cam_verts, cam_base, vert_stride},
-                    sampled_end, s, t, 0.0f, 0.0f, qs_rev, qs_minus_rev,
+                    sampled_end, s, t, 0.0f, 0.0f, qs_rev, at_qs.previous_pdf,
                     Bool{false}, Bool{false});
               };
               const Float3 contrib = sanitize_radiance(L_raw * mis_w);
@@ -152,56 +126,15 @@ inline void bidir_connect_wf_enqueue(
         const Float2 u_2d = sampler.next_float2();
         const auto li = bidir_light_sample_li(scene, light_meta, pt.p, u_light, u_2d);
         $if(li.valid & (li.pdf_solid > 0.0f)) {
-          UInt lflags = kFlagEmissive;
-          $if(li.is_delta) { lflags |= kFlagDelta; };
-          $if(li.is_infinite) { lflags |= kFlagInfiniteLight; };
-          $if(li.two_sided) { lflags |= kFlagTwoSidedLight; };
-          sampled_end.p = li.light_p;
-          sampled_end.ng = li.light_ng;
-          sampled_end.ns = li.light_ng;
-          sampled_end.pdf_fwd = select(li.pdf_pos, li.pdf_dir, li.is_infinite);
-          sampled_end.inst_id = kInvalidId;
-          sampled_end.prim_id = li.light_prim;
-          sampled_end.light_dist_idx = li.shader_id;
-          sampled_end.packed_type_flags = pack_type_flags(kVertLight, lflags);
+          set_light_endpoint(sampled_end, li, li.light_p, li.light_ng);
 
-          const Bool has_pt_minus = t >= 2u;
-          Var<BidirVertexGpu> pt_minus{};
-          Float3 dir_to_ptm = make_float3(0.0f);
-          $if(has_pt_minus) {
-            pt_minus = cam_verts.read(cam_base + (t - 2u) * vert_stride);
-            dir_to_ptm = safe_normalize(pt_minus.p - pt.p);
-          };
+          const auto pt_minus = cam_verts.read(cam_base + (t - 2u) * vert_stride);
+          const Float3 dir_to_ptm = safe_normalize(pt_minus.p - pt.p);
+          const auto at_pt = surface.evaluate(
+              physical_radiance, pt, pt_minus, li.wi, dir_to_ptm, &sampled_end);
 
-          Float3 f_cos = make_float3(0.0f);
-          Float qs_rev = 0.0f;
-          Float pt_minus_rev = 0.0f;
-          bidir_with_surface_svm(
-              scene, surf_ctx, params, pt.inst_id, pt.prim_id, pt.bary, pt.wo,
-              [&](shaders::ShaderData &sd,
-                  const shaders::ClosurePool &pool,
-                  const shaders::TransformState &,
-                  const shaders::TriangleVertices &,
-                  const shaders::TriangleNormals &,
-                  Bool) noexcept {
-                const auto ev = bidir_bsdf_eval(
-                    surf_ctx, sd, pool, li.wi, physical_radiance);
-                f_cos = ev.f_cos;
-                $if(!is_black(f_cos)) {
-                  qs_rev = bidir_convert_pdf(ev.pdf_w, pt, sampled_end);
-                  $if(has_pt_minus) {
-                    const auto saved_wi = sd.wi;
-                    sd.wi = li.wi;
-                    const auto rev_ev = bidir_bsdf_eval(
-                        surf_ctx, sd, pool, dir_to_ptm, adjoint_importance);
-                    sd.wi = saved_wi;
-                    pt_minus_rev = bidir_convert_pdf(rev_ev.pdf_w, pt, pt_minus);
-                  };
-                };
-              });
-
-          $if(!is_black(f_cos)) {
-            const Float3 L_raw = sanitize_radiance(pt.beta * f_cos * li.Le / li.pdf_solid);
+          $if(!is_black(at_pt.f_cos)) {
+            const Float3 L_raw = sanitize_radiance(pt.beta * at_pt.f_cos * li.Le / li.pdf_solid);
             $if(!is_black(L_raw)) {
               Float mis_w = 1.0f;
               $if(!disable_mis) {
@@ -209,7 +142,7 @@ inline void bidir_connect_wf_enqueue(
                 mis_w = connection_weight(
                     light_meta, StridedVertices{light_verts, light_base, vert_stride},
                     StridedVertices{cam_verts, cam_base, vert_stride},
-                    sampled_end, s, t, pt_rev, pt_minus_rev, qs_rev, 0.0f,
+                    sampled_end, s, t, pt_rev, at_pt.previous_pdf, at_pt.target_pdf, 0.0f,
                     Bool{false}, has_flag(sampled_end, kFlagDelta));
               };
               const Float3 contrib = sanitize_radiance(L_raw * mis_w);
@@ -242,62 +175,23 @@ inline void bidir_connect_wf_enqueue(
           const Float3 dir_to_ptm = safe_normalize(pt_minus.p - pt.p);
           const Float3 dir_to_qsm = safe_normalize(qs_minus.p - qs.p);
 
-          Float3 f_pt_cos = make_float3(0.0f);
-          Float qs_rev = 0.0f;
-          Float pt_minus_rev = 0.0f;
-          bidir_with_surface_svm(
-              scene, surf_ctx, params, pt.inst_id, pt.prim_id, pt.bary, pt.wo,
-              [&](shaders::ShaderData &sd,
-                  const shaders::ClosurePool &pool,
-                  const shaders::TransformState &,
-                  const shaders::TriangleVertices &,
-                  const shaders::TriangleNormals &,
-                  Bool) noexcept {
-                const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, w_zy, physical_radiance);
-                f_pt_cos = ev.f_cos;
-                $if(!is_black(f_pt_cos)) {
-                  qs_rev = bidir_convert_pdf(ev.pdf_w, pt, qs);
-                  const auto saved_wi = sd.wi;
-                  sd.wi = w_zy;
-                  const auto rev_ev = bidir_bsdf_eval(surf_ctx, sd, pool, dir_to_ptm, adjoint_importance);
-                  sd.wi = saved_wi;
-                  pt_minus_rev = bidir_convert_pdf(rev_ev.pdf_w, pt, pt_minus);
-                };
-              });
+          const auto at_pt = surface.evaluate(
+              physical_radiance, pt, pt_minus, w_zy, dir_to_ptm, &qs);
 
-          $if(!is_black(f_pt_cos)) {
-            Float3 f_qs_cos = make_float3(0.0f);
-            Float pt_rev = 0.0f;
-            Float qs_minus_rev = 0.0f;
-            bidir_with_surface_svm(
-                scene, surf_ctx, params, qs.inst_id, qs.prim_id, qs.bary, qs.wo,
-                [&](shaders::ShaderData &sd,
-                    const shaders::ClosurePool &pool,
-                    const shaders::TransformState &,
-                    const shaders::TriangleVertices &,
-                    const shaders::TriangleNormals &,
-                    Bool) noexcept {
-                  const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, w_yz, adjoint_importance);
-                  f_qs_cos = ev.f_cos;
-                  $if(!is_black(f_qs_cos)) {
-                    pt_rev = bidir_convert_pdf(ev.pdf_w, qs, pt);
-                    const auto saved_wi = sd.wi;
-                    sd.wi = w_yz;
-                    const auto rev_ev = bidir_bsdf_eval(surf_ctx, sd, pool, dir_to_qsm, physical_radiance);
-                    sd.wi = saved_wi;
-                    qs_minus_rev = bidir_convert_pdf(rev_ev.pdf_w, qs, qs_minus);
-                  };
-                });
+          $if(!is_black(at_pt.f_cos)) {
+            const auto at_qs = surface.evaluate(
+                adjoint_importance, qs, qs_minus, w_yz, dir_to_qsm, &pt);
 
-            $if(!is_black(f_qs_cos)) {
-              const Float3 L_raw = sanitize_radiance(pt.beta * f_pt_cos * f_qs_cos * qs.beta / d2);
+            $if(!is_black(at_qs.f_cos)) {
+              const Float3 L_raw = sanitize_radiance(pt.beta * at_pt.f_cos * at_qs.f_cos * qs.beta / d2);
               $if(!is_black(L_raw)) {
                 Float mis_w = 1.0f;
                 $if(!disable_mis) {
                   mis_w = connection_weight(
                       light_meta, StridedVertices{light_verts, light_base, vert_stride},
                       StridedVertices{cam_verts, cam_base, vert_stride},
-                      sampled_end, s, t, pt_rev, pt_minus_rev, qs_rev, qs_minus_rev,
+                      sampled_end, s, t, at_qs.target_pdf, at_pt.previous_pdf,
+                      at_pt.target_pdf, at_qs.previous_pdf,
                       Bool{false}, Bool{false});
                 };
                 const Float3 contrib = sanitize_radiance(L_raw * mis_w);

@@ -5,21 +5,45 @@
 
 namespace psycles::render::detail::bidir {
 
+inline void set_camera_endpoint(Var<BidirVertexGpu> &v, const Var<BidirCameraParams> &cam,
+                                const Float3 &p) noexcept {
+  v.p = p;
+  v.ng = cam.cam_forward;
+  v.ns = cam.cam_forward;
+  v.inst_id = kInvalidId;
+  v.prim_id = kInvalidId;
+  v.packed_type_flags = pack_type_flags(kVertCamera, 0u);
+}
+
+// Emission and direct sampling use the same endpoint flags and area
+// measure. Infinite lights keep their directional density.
+template<typename LightSample>
+inline void set_light_endpoint(Var<BidirVertexGpu> &v, const LightSample &sample,
+                               const Float3 &p, const Float3 &ng) noexcept {
+  UInt flags = kFlagEmissive;
+  $if(sample.is_delta) { flags |= kFlagDelta; };
+  $if(sample.is_infinite) { flags |= kFlagInfiniteLight; };
+  $if(sample.two_sided) { flags |= kFlagTwoSidedLight; };
+  v.p = p;
+  v.ng = ng;
+  v.ns = ng;
+  v.pdf_fwd = select(sample.pdf_pos, sample.pdf_dir, sample.is_infinite);
+  v.inst_id = kInvalidId;
+  v.prim_id = sample.light_prim;
+  v.light_dist_idx = sample.shader_id;
+  v.packed_type_flags = pack_type_flags(kVertLight, flags);
+}
+
 [[nodiscard]] inline Var<BidirVertexGpu> camera_endpoint(
     const Var<BidirCameraParams> &cam, const Var<BidirCameraRay> &cam_ray) noexcept {
   Var<BidirVertexGpu> v0{};
-  v0.p = cam_ray.origin;
-  v0.ng = cam.cam_forward;
-  v0.ns = cam.cam_forward;
+  set_camera_endpoint(v0, cam, cam_ray.origin);
   v0.wo = make_float3(0.0f);
   v0.beta = make_float3(1.0f);
   v0.pdf_fwd = 1.0f;
   v0.pdf_rev = 0.0f;
   v0.spec_eta = 1.0f;
-  v0.inst_id = kInvalidId;
-  v0.prim_id = kInvalidId;
   v0.light_dist_idx = kInvalidId;
-  v0.packed_type_flags = pack_type_flags(kVertCamera, 0u);
   return v0;
 }
 
@@ -35,23 +59,12 @@ inline void start_emitter(const std::shared_ptr<SceneData> &scene, const BidirLi
     const Float cos_f = select(cos_l, 1.0f, le.is_infinite | le.is_delta);
     const Float3 beta0 = le.Le * (cos_f / (le.pdf_pos * le.pdf_dir));
     $if(is_finite3(beta0) & !is_black(beta0)) {
-      UInt flags0 = kFlagEmissive;
-      $if(le.is_delta) { flags0 |= kFlagDelta; };
-      $if(le.is_infinite) { flags0 |= kFlagInfiniteLight; };
-      $if(le.two_sided) { flags0 |= kFlagTwoSidedLight; };
       Var<BidirVertexGpu> lv0{};
-      lv0.p = le.origin;
-      lv0.ng = le.ng;
-      lv0.ns = le.ng;
+      set_light_endpoint(lv0, le, le.origin, le.ng);
       lv0.wo = le.dir;
       lv0.beta = beta0;
-      lv0.pdf_fwd = select(le.pdf_pos, le.pdf_dir, le.is_infinite);
       lv0.pdf_rev = 0.0f;
       lv0.spec_eta = 1.0f;
-      lv0.inst_id = kInvalidId;
-      lv0.prim_id = le.light_prim;
-      lv0.light_dist_idx = le.shader_id;
-      lv0.packed_type_flags = pack_type_flags(kVertLight, flags0);
       begin(le, lv0);
     };
   };

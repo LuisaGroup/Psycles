@@ -1,5 +1,6 @@
 psycles_engine_component(bidir
     bidir/common.cpp
+    bidir/connection_surface.cpp
     bidir/light.cpp
     bidir/surface.cpp
     bidir/traversal.cpp
