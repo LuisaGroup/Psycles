@@ -1,3 +1,6 @@
+#include "../src/render/integrators/bdpt/buffers.h"
+#include "../src/render/schedule/memory/render_memory.h"
+#include <psycles/platform/device_execution.h>
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
@@ -327,6 +330,128 @@ void write_ppm(const std::string &path,
   return std::abs(a - ref) / std::max(std::abs(ref), 1.0e-6);
 }
 
+bool check_bdpt_storage(Device &device) {
+  namespace impl = b::detail;
+  using namespace impl::bdpt;
+  using Scheduler = b::LuisaPathScheduler;
+  const c::IntegratorConfig cfg{.kind = c::IntegratorKind::bdpt};
+  const bool scalar = impl::execution_policy(device).is_scalar_cpu();
+  constexpr auto lane_bytes = 2u * sizeof(luisa::uint) +
+      sizeof(impl::bidir::WfTraceRayGpu) + sizeof(impl::bidir::WfTraceHitGpu);
+  const auto layout = [](Execution mode) {
+    return Shape::for_render(mode, 13u, 3u, 4u);
+  };
+  Buffers queued, staged, cpu;
+  const auto q = queued.plan(layout(Execution::queued));
+  const auto s = staged.plan(layout(Execution::staged));
+  const auto host = cpu.plan(layout(Execution::scalar));
+  if (q.additional != s.additional + 39u * lane_bytes ||
+      host.additional != 13u * 3u * sizeof(float) ||
+      !impl::uses_wavefront_frames(cfg, Scheduler::wavefront_staged) ||
+      impl::uses_wavefront_frames(cfg, Scheduler::wavefront)) {
+    return false;
+  }
+  for (auto schedule : {Scheduler::wavefront, Scheduler::wavefront_staged}) {
+    const auto expected = scalar ? host : schedule == Scheduler::wavefront ? q : s;
+    const auto cold = impl::plan_integrator_memory({device, cfg, 13u, schedule, 3u, 4u});
+    if (cold.peak() != expected.peak()) { return false; }
+  }
+  for (auto mode : {Execution::scalar, Execution::queued, Execution::staged}) {
+    Buffers storage;
+    const auto initial = layout(mode);
+    const auto cold = storage.plan(initial);
+    storage.reserve(device, initial);
+    const auto smaller = storage.plan(Shape::for_render(mode, 12u, 1u, 2u));
+    if (smaller.current != cold.retained || smaller.additional != 0u ||
+        bool(storage.trace_rays) != (mode == Execution::queued)) {
+      return false;
+    }
+    const auto deep = Shape::for_render(mode, 13u, 3u, 7u);
+    const auto grow = storage.plan(deep);
+    const auto replacement = mode == Execution::scalar ? 0u :
+        2u * 39u * deep.max_vertices() * sizeof(impl::bidir::BidirVertexGpu);
+    if (grow.additional != replacement || grow.peak() != cold.retained + replacement) {
+      return false;
+    }
+    storage.reserve(device, deep);
+    const auto after = storage.plan(deep);
+    if (after.current != grow.retained || after.additional) { return false; }
+  }
+  std::cout << "[PASS] BDPT storage and growth, explicit queue bytes per lane=" << lane_bytes << '\n';
+  return true;
+}
+
+bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed,
+                    c::PixelWindow window) {
+  using Scheduler = b::LuisaPathScheduler;
+  constexpr unsigned width = 27u, height = 21u, spp = 3u;
+  c::RenderSettings settings{.full_extent = {width, height}, .window = window, .seed = seed};
+  settings.integrator.integrator_config.kind = c::IntegratorKind::bdpt;
+  settings.integrator.caustics_method = c::CausticsMethod::none;
+  settings.integrator.max_bounces = 4u;
+  settings.integrator.direct_light_sampling = c::DirectLightSampling::multiple_importance_sampling;
+  settings.passes = {{.kind = c::PassKind::combined, .channels = 4u},
+                     {.kind = c::PassKind::sample_count, .channels = 1u}};
+  std::vector<float> reference;
+  for (auto schedule : {Scheduler::wavefront, Scheduler::wavefront_staged}) {
+    // Force refills and an incomplete final block. Keep the sample and
+    // logical lane indices identical across the two schedule choices.
+    b::LuisaPathTracerBackend renderer{
+        Device{device.impl_shared()},
+        {.next_event_estimation = true, .scheduler = schedule,
+         .wavefront_frame_capacity = 128u, .wavefront_tail_megakernel_threshold = 0u}};
+    auto session = renderer.create_session(scene, settings);
+    psycles::io::MemoryOutputSink output;
+    if (!session || !session->render_samples(
+            {.first = 5u, .count = spp, .offset = 0u, .total = 8u}, output) || output.cancelled()) {
+      return false;
+    }
+    const auto *image = output.find(c::PassKind::combined);
+    const auto *counts = output.find(c::PassKind::sample_count);
+    if (!image || !counts || image->pixels.size() != width * height * 4u ||
+        counts->pixels.size() != width * height) {
+      return false;
+    }
+    float maximum = 0.f;
+    unsigned signal = 0u;
+    double signed_sum = 0.;
+    for (unsigned i = 0u; i < width * height; ++i) {
+      const auto x = i % width, y = i / width;
+      const bool inside = x >= window.x && y >= window.y &&
+                          x < window.x + window.width && y < window.y + window.height;
+      if (counts->pixels[i] != (inside ? float(spp) : 0.f)) { return false; }
+      for (unsigned ch = 0u; ch < 4u; ++ch) {
+        const auto k = 4u * i + ch;
+        const auto sample = image->pixels[k];
+        if (!std::isfinite(sample) || (!inside && sample != 0.f)) { return false; }
+        if (ch < 3u && sample > 0.f) { ++signal; }
+        if (reference.empty()) { continue; }
+        const float delta = std::abs(sample - reference[k]);
+        const float scale = std::max(std::abs(sample), std::abs(reference[k]));
+        // The RGB splat reduction uses atomics. Alpha and sample counts
+        // must be exact even when the order of additions changes.
+        const float bound = ch == 3u ? 0.f : 1.e-5f + 2.e-5f * scale;
+        if (delta > bound) {
+          std::cerr << "BDPT mismatch seed=" << seed << " pixel=(" << x << ',' << y
+                    << ") channel=" << ch << " queued=" << reference[k]
+                    << " staged=" << sample << " delta=" << delta << " bound=" << bound << '\n';
+          return false;
+        }
+        signed_sum += sample - reference[k];
+        maximum = std::max(maximum, delta);
+      }
+    }
+    if (!signal) { return false; }
+    if (reference.empty()) {
+      reference = image->pixels;
+    } else {
+      std::cout << "[PASS] BDPT subpaths seed=" << seed << " origin=(" << window.x << ','
+                << window.y << ") max_abs=" << maximum << " signed_sum=" << signed_sum << '\n';
+    }
+  }
+  return true;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -364,6 +489,22 @@ int main(int argc, char **argv) {
   b::LuisaPathTracerBackend compiler_backend{
       Device{device.impl_shared()},
       {.next_event_estimation = true, .scheduler = b::LuisaPathScheduler::megakernel}};
+
+  if (argc > 2 && std::string_view{argv[2]} == "subpaths") {
+    if (!check_bdpt_storage(device)) {
+      std::cerr << "BDPT storage plan differs from actual allocations\n";
+      return 31;
+    }
+    for (bool glass : {false, true}) {
+      const auto compiled = compiler_backend.compile_scene(make_cornell_box(glass));
+      if (!compiled.ok() || !check_subpaths(
+              device, *compiled.scene, glass ? 113u : 42u,
+              glass ? c::PixelWindow{4u, 3u, 19u, 13u} : c::PixelWindow{0u, 0u, 27u, 21u})) {
+        return 32;
+      }
+    }
+    return 0;
+  }
 
   // Test 2: Cornell box unbiasedness
   {
