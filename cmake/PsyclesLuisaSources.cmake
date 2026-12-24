@@ -24,8 +24,7 @@ set(PSYCLES_FRONTEND_USD_SOURCES
     src/frontend_usd/usd_space.cpp
     src/frontend_usd/usda_parser.cpp)
 
-set(PSYCLES_LUISA_SOURCES
-    src/luisa/cycles_bsdf_tables.cpp
+set(PSYCLES_DEVICE_SVM_SOURCES
     src/luisa/cycles_svm.cpp
     src/luisa/cycles_svm_translator.cpp
     src/luisa/svm_translator/cycles_svm_op_dispatch.cpp
@@ -80,10 +79,6 @@ set(PSYCLES_LUISA_SOURCES
     src/luisa/cycles_svm_procedural_texture.cpp
     src/luisa/cycles_svm_ramp.cpp
     src/luisa/cycles_svm_spectral.cpp
-    src/luisa/cycles_spectrum.cpp
-    src/luisa/cycles_spectrum_tables.cpp
-    src/luisa/spectrum/illuminant_atlas.cpp
-    src/luisa/spectrum/sampled_spectrum.cpp
     src/luisa/cycles_svm_volume_attribute.cpp
     src/luisa/cycles_svm_stack.cpp
     src/luisa/cycles_svm_transform.cpp
@@ -96,7 +91,41 @@ set(PSYCLES_LUISA_SOURCES
     src/luisa/cycles_svm_vector_rotate.cpp
     src/luisa/cycles_svm_vector_transform.cpp
     src/luisa/cycles_svm_vertex_color.cpp
-    src/luisa/cycles_svm_wireframe.cpp
+    src/luisa/cycles_svm_wireframe.cpp)
+
+set(PSYCLES_VOLUME_SOURCES
+    src/luisa/volume/heterogeneous_volume_candidate.cpp
+    src/luisa/volume/heterogeneous_volume_collision.cpp
+    src/luisa/volume/heterogeneous_volume_guiding.cpp
+    src/luisa/volume/heterogeneous_volume_reservoir.cpp
+    src/luisa/volume/heterogeneous_volume_segment.cpp
+    src/luisa/volume/heterogeneous_volume_shadow.cpp
+    src/luisa/volume/heterogeneous_volume_tracking.cpp
+    src/luisa/volume/heterogeneous_volume_transmittance.cpp
+    src/luisa/volume/homogeneous_volume_segment.cpp
+    src/luisa/volume/homogeneous_volume_transport.cpp
+    src/luisa/volume/volume_scatter_probability.cpp
+    src/luisa/volume/volume_direct_sampling.cpp
+    src/luisa/volume/volume_analytic_light_sampling.cpp
+    src/luisa/volume/volume_light_interval.cpp
+    src/luisa/volume/volume_guiding.cpp
+    src/luisa/volume/volume_majorant_hierarchy.cpp
+    src/luisa/volume/volume_majorant_overlap.cpp
+    src/luisa/volume/volume_majorant_traversal.cpp
+    src/luisa/volume/volume_phase_set.cpp
+    src/luisa/volume/volume_shadow_interval.cpp
+    src/luisa/volume/volume_stack.cpp)
+
+set(PSYCLES_LIGHT_SOURCES
+    src/luisa/light/area_light_sampling.cpp
+    src/luisa/light/triangle_light_sampling.cpp)
+
+set(PSYCLES_LUISA_SOURCES
+    src/luisa/cycles_bsdf_tables.cpp
+    src/luisa/cycles_spectrum.cpp
+    src/luisa/cycles_spectrum_tables.cpp
+    src/luisa/spectrum/illuminant_atlas.cpp
+    src/luisa/spectrum/sampled_spectrum.cpp
     src/luisa/cycles_thin_film_table_5_2_1.cpp
     src/luisa/cost_model.cpp
     src/luisa/thin_film_fresnel.cpp
@@ -114,30 +143,7 @@ set(PSYCLES_LUISA_SOURCES
     src/luisa/cycles_gabor.cpp
     src/luisa/curve_ribbon_component.cpp
     src/luisa/curve_intersection.cpp
-    src/luisa/volume/heterogeneous_volume_candidate.cpp
-    src/luisa/volume/heterogeneous_volume_collision.cpp
-    src/luisa/volume/heterogeneous_volume_guiding.cpp
-    src/luisa/volume/heterogeneous_volume_reservoir.cpp
-    src/luisa/volume/heterogeneous_volume_segment.cpp
-    src/luisa/volume/heterogeneous_volume_shadow.cpp
-    src/luisa/volume/heterogeneous_volume_tracking.cpp
-    src/luisa/volume/heterogeneous_volume_transmittance.cpp
-    src/luisa/volume/homogeneous_volume_segment.cpp
-    src/luisa/volume/homogeneous_volume_transport.cpp
-    src/luisa/volume/volume_scatter_probability.cpp
-    src/luisa/volume/volume_direct_sampling.cpp
-    src/luisa/light/area_light_sampling.cpp
-    src/luisa/light/triangle_light_sampling.cpp
-    src/luisa/path_kernel_area_light.cpp
-    src/luisa/volume/volume_analytic_light_sampling.cpp
-    src/luisa/volume/volume_light_interval.cpp
-    src/luisa/volume/volume_guiding.cpp
-    src/luisa/volume/volume_majorant_hierarchy.cpp
-    src/luisa/volume/volume_majorant_overlap.cpp
-    src/luisa/volume/volume_majorant_traversal.cpp
-    src/luisa/volume/volume_phase_set.cpp
-    src/luisa/volume/volume_shadow_interval.cpp
-    src/luisa/volume/volume_stack.cpp)
+    src/luisa/path_kernel_area_light.cpp)
 
 set(PSYCLES_ENGINE_SPECTRUM_SOURCES
     src/luisa/spectrum/spectrum_registry.cpp
@@ -298,8 +304,4 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/virtual_texture_cache_prepack.cpp
     src/luisa/virtual_texture_cache_service.cpp
     src/luisa/virtual_texture_preflight.cpp
-    src/luisa/volume_guiding_filter.cpp
-    ${PSYCLES_ENGINE_SPECTRUM_SOURCES}
-    ${PSYCLES_ENGINE_SAMPLER_SOURCES}
-    ${PSYCLES_ENGINE_INTEGRATOR_SOURCES}
-    ${PSYCLES_ENGINE_TRANSPORT_SOURCES})
+    src/luisa/volume_guiding_filter.cpp)

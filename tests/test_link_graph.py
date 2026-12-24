@@ -47,9 +47,19 @@ def check(build, config, engine, headless):
     verify("psycles_scene_link_tests", scene, scene)
     verify("psycles_cycles_svm_compiler_color_tests", compiler, compiler)
     if engine:
-        runtime = (compiler - {"psycles_compiler", "psycles_scene"}) | {
-            "psycles_sampling_objects", "psycles_contract", "psycles_luisa"}
-        verify("psycles_engine", {"psycles_contract", "psycles_luisa"}, runtime, True)
+        shared = (compiler - {"psycles_compiler", "psycles_scene"}) | {
+            "psycles_sampling_objects", "psycles_contract"}
+        device = {"psycles_device_svm_objects", "psycles_volume_objects", "psycles_light_objects"}
+        for name in sorted(device):
+            verify(name, {"psycles_contract"}, shared, True)
+        dsl = shared | device | {"psycles_luisa"}
+        verify("psycles_luisa", device, dsl, True)
+        categories = {f"psycles_{kind}_objects"
+                      for kind in ("spectrum", "sampler", "integrator", "transport")}
+        for name in sorted(categories):
+            verify(name, {"psycles_luisa"}, dsl, True)
+        runtime = dsl | categories
+        verify("psycles_engine", categories | {"psycles_contract", "psycles_luisa"}, runtime, True)
         verify("psycles_capi", {"psycles_engine"}, runtime | {"psycles_engine"}, True)
         if headless:
             compat = {"psycles_engine", "psycles_cycles_graph"}
