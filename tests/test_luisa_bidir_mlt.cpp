@@ -351,7 +351,12 @@ bool check_veach_storage(Device &device) {
   const auto large = veach::Shape::for_render(indirect);
   const auto film_bytes = 13u * 3u * sizeof(float);
   veach::Buffers storage;
-  if (impl::plan_integrator_memory(direct).peak() != film_bytes) { return false; }
+  if (impl::plan_integrator_memory(direct).peak() != film_bytes ||
+      impl::uses_wavefront_frames(direct) == small.scalar ||
+      impl::uses_wavefront_frames(indirect) == large.scalar ||
+      impl::uses_wavefront_frames({device, cfg, 13u, Scheduler::wavefront, 2u, 4u})) {
+    return false;
+  }
   storage.reserve(device, small, true);
   if (storage.boot_verts || storage.chain_verts || storage.mut_counts) { return false; }
   const auto grow = storage.plan(large);
@@ -465,7 +470,7 @@ bool check_bdpt_storage(Device &device) {
 }
 
 bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed,
-                    c::PixelWindow window, c::IntegratorKind kind, std::string_view label) {
+                    c::PixelWindow window, c::IntegratorKind kind, std::string_view label, unsigned bounces = 4u) {
   using Scheduler = b::LuisaPathScheduler;
   constexpr unsigned width = 27u, height = 21u, spp = 3u;
   c::RenderSettings settings{.full_extent = {width, height}, .window = window, .seed = seed};
@@ -476,13 +481,14 @@ bool check_subpaths(Device &device, const c::CompiledScene &scene, unsigned seed
   cfg.mlt_bootstrap_samples = 521u;
   cfg.mlt_num_chains = 257u;
   settings.integrator.caustics_method = c::CausticsMethod::none;
-  settings.integrator.max_bounces = 4u;
+  settings.integrator.max_bounces = bounces;
   settings.integrator.direct_light_sampling = c::DirectLightSampling::multiple_importance_sampling;
   settings.passes = {{.kind = c::PassKind::combined, .channels = 4u},
                      {.kind = c::PassKind::sample_count, .channels = 1u}};
   std::vector<float> reference;
   std::vector<Scheduler> modes{Scheduler::wavefront, Scheduler::wavefront_staged};
-  if (kind != c::IntegratorKind::bdpt && !b::detail::execution_policy(device).is_scalar_cpu()) {
+  if ((kind == c::IntegratorKind::mmlt || kind == c::IntegratorKind::pssmlt) &&
+      !b::detail::execution_policy(device).is_scalar_cpu()) {
     modes.push_back(Scheduler::megakernel);
   }
   for (auto schedule : modes) {
@@ -584,17 +590,21 @@ int main(int argc, char **argv) {
       {.next_event_estimation = true, .scheduler = b::LuisaPathScheduler::megakernel}};
 
   const std::string_view test = argc > 2 ? argv[2] : "";
-  if (test == "subpaths" || test == "pssmlt_subpaths" || test == "mmlt_subpaths") {
+  if (test == "subpaths" || test == "pssmlt_subpaths" ||
+      test == "mmlt_subpaths" || test == "veach_mlt_subpaths") {
     const auto kind = test == "subpaths" ? c::IntegratorKind::bdpt :
-                      test == "pssmlt_subpaths" ? c::IntegratorKind::pssmlt : c::IntegratorKind::mmlt;
-    const auto label = test == "subpaths" ? "BDPT" : test == "pssmlt_subpaths" ? "PSSMLT" : "MMLT";
+                      test == "pssmlt_subpaths" ? c::IntegratorKind::pssmlt :
+                      test == "mmlt_subpaths" ? c::IntegratorKind::mmlt : c::IntegratorKind::veach_mlt;
+    const auto label = test == "subpaths" ? "BDPT" :
+                       test == "pssmlt_subpaths" ? "PSSMLT" :
+                       test == "mmlt_subpaths" ? "MMLT" : "Veach MLT";
     if (!check_veach_storage(device) ||
         !check_mlt_storage<b::detail::pssmlt::Storage>(device, c::IntegratorKind::pssmlt) ||
         !check_mlt_storage<b::detail::mmlt::Storage>(device, c::IntegratorKind::mmlt)) {
-      std::cerr << "MLT storage plan differs from actual allocations\\n";
+      std::cerr << "MLT storage plan differs from actual allocations\n";
       return 33;
     }
-    std::cout << "[PASS] MLT chain growth, bootstrap and queue storage\\n";
+    std::cout << "[PASS] MLT chain growth, bootstrap and queue storage\n";
     if (!check_bdpt_storage(device)) {
       std::cerr << "BDPT storage plan differs from actual allocations\n";
       return 31;
@@ -605,6 +615,11 @@ int main(int argc, char **argv) {
               device, *compiled.scene, glass ? 113u : 42u,
               glass ? c::PixelWindow{4u, 3u, 19u, 13u} : c::PixelWindow{0u, 0u, 27u, 21u}, kind, label)) {
         return 32;
+      }
+      if (!glass && kind == c::IntegratorKind::veach_mlt &&
+          !check_subpaths(device, *compiled.scene, 93u, {1u, 2u, 23u, 15u}, kind,
+                          "Veach direct only", 0u)) {
+        return 34;
       }
     }
     return 0;

@@ -45,7 +45,7 @@ int main() {
     invalid |= steps != (last ? 2u : UINT32_MAX) || last != (chunks == 3u);
   });
   if (invalid || chunks != 3u || counted != large.mutations_per_chain(512u)) {
-    std::cerr << "Device counter range does not cover the requested chain\\n";
+    std::cerr << "Device counter range does not cover the requested chain\n";
     return 4;
   }
   return 0;
