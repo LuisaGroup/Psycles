@@ -432,7 +432,7 @@ Mat4f shutter_transform(const std::vector<MotionTransformKey> &keys,float u) {
     }
     return out;
 }
-void render(const char *program,Options &o,const PbrtFilmSettings &f,
+void render_scene(const char *program,Options &o,const PbrtFilmSettings &f,
             const SceneSnapshot &scene,Measurements &m) {
     using namespace psycles::render;
     m.w=o.width.value_or(f.width); m.h=o.height.value_or(f.height);
@@ -819,7 +819,7 @@ int main(int argc,char **argv) try {
     }
 #ifdef PSYCLES_PBRT_RENDER
     if (result.ok && !o.inspect) {
-        try { render(argv[0],o,result.settings,frontend.snapshot(),m); }
+        try { render_scene(argv[0],o,result.settings,frontend.snapshot(),m); }
         catch (const std::exception &e) { m.error=e.what(); std::cerr << m.error << '\n'; }
     }
 #endif
