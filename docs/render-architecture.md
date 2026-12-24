@@ -1,7 +1,9 @@
 # Render ownership and migration
 
-Inventory at 2f79b1bc, LuisaCompute ece16c7f. There are 380 files directly in
-src/luisa. Directory names below describe ownership, not public include changes.
+The initial inventory at Psycles 2f79b1bc, LuisaCompute ece16c7f, found
+380 files directly under `src/luisa`. The branch also contains the upstream
+source splits and Coro fixes at Psycles 8dc86939, LuisaCompute 7b55122b.
+The public include layout and existing plugin vtables are preserved.
 
 ## Dependency direction
 
@@ -20,21 +22,24 @@ src/luisa. Directory names below describe ownership, not public include changes.
   boundary during moves. Blender bridge, Hydra, C API and CLI are outer clients.
   Split Hydra from USD ingestion before making the latter a leaf.
 
-Use the base interfaces and category organization of
-[LuisaRender](https://github.com/LuisaGroup/LuisaRender/blob/next/src/base/CMakeLists.txt)
-and the [Mitsuba layout](https://github.com/mitsuba-renderer/mitsuba3/blob/master/src/CMakeLists.txt).
-Register factories in the existing host registries, preserve numeric IDs and
-defaults, add the implementation to the matching CMake list and exercise the
-factory through a public entry point. Record only selected DSL operations.
-Do not introduce a device vtable or require a dynamic plugin loader.
+[LuisaRender base](https://github.com/LuisaGroup/LuisaRender/blob/next/src/base/CMakeLists.txt)
+groups the pipeline and component interfaces. Its
+[category builds](https://github.com/LuisaGroup/LuisaRender/blob/next/src/CMakeLists.txt)
+register implementations separately. Mitsuba also splits
+[core, render and component categories](https://github.com/mitsuba-renderer/mitsuba3/blob/master/src/CMakeLists.txt)
+and documents their [responsibilities](https://mitsuba.readthedocs.io/en/stable/src/developer_guide.html).
+Here the engine assembles category object targets. Factories and virtual
+calls stay on the host during DSL recording. The recorded device program
+contains only selected operations and has no plugin loader or vtable.
 
 ## Actual execution paths
 
 Cycles path uses path_kernel_pipeline and its cut policy. Direct lighting and
-debug preview share the primary closest-hit recorder and its cut policy. None of these seven CustomIntegratorRunner
-implementations enters that common coroutine path.
+debug preview share the primary closest-hit recorder and its cut policy.
+All seven custom runners below use explicit dispatch on the public base.
+The last column identifies work that still needs a phase boundary.
 
-| Runner | Local traversal today | Algorithm-owned work |
+| Runner | Local traversal at 2f79b1bc | Algorithm-owned work |
 |---|---|---|
 | BDPT | BidirWavefrontTracer closest and shadow, CPU mega | camera/light vertices, connections, MIS and splats |
 | PSSMLT | closest and single-output shadow | bootstrap, primary sample replay, mutations and acceptance |
@@ -94,9 +99,10 @@ through the scene or compiler targets. The two configurations in
 | Volume and light sampling | `psycles_volume_objects` and `psycles_light_objects` feed the DSL archive |
 | Sensor | `psycles_sensor_objects` owns the bidirectional projective camera and reverse PDF |
 | Spectrum, sampler, integrator | Separate object targets supply factories in the engine |
+| Execution | `psycles_execution_objects` builds serial and coroutine entry points, sample ordering and scheduler construction |
 | Shared traversal | `psycles_transport_objects` owns bidirectional transport. The scheduler owns host recording and bounded batches |
 | Scene and residency | `scene/` owns upload, instances, acceleration and delta application. `residency/` owns attribute budgets. Other VT and OOC implementations remain at backend root |
-| Film and passes | `film/` owns pass routing. `passes/nrc/` owns the neural model, training records, inference and delayed resolve |
+| Film and passes | `film/` owns pass routing. `psycles_pass_objects` builds the budget provider. `passes/nrc/` owns the model, training records, inference and delayed resolve |
 
 All backend directories in this table are under `src/luisa`. See
 `cmake/PsyclesRenderTargets.cmake` for the target graph. Category objects
@@ -114,6 +120,11 @@ layers. Existing private root headers remain a source of coupling.
    add its factory in the corresponding registry and keep existing names and
    defaults. Resolve capabilities before recording. Exercise the registration
    through a scene or CLI. Ensure the disabled path records no extra operations.
+   Built-in factories live in `integrator_registry.cpp`, `sampler_registry.cpp`
+   and `spectrum_registry.cpp`. External host code calls the corresponding
+   registry’s `register_plugin` before creating a session. For an integrator,
+   set `IntegratorKind::custom` and `plugin_name` to its unique factory name.
+   See `tests/test_luisa_integrator_plugins.cpp` for both execution modes.
 3. Add an isolated backend fixture with `psycles_add_luisa_backend_test`.
    Include a scalar reference and a staged case where supported. Run
    `psycles_host_layers`, `psycles.link_graph` and `psycles.capi_exports`.
@@ -136,7 +147,27 @@ two splat targets. ReSTIR keeps fused tracing. These are host dispatch loops.
 The reusable primary closest-hit recorder emits a real Coro cut for direct
 lighting and debug preview when staged recording is selected.
 
-The next subpath migration must carry camera or light origin and direction,
+`execution/path_program.cpp` selects serial, per-sample and Coro entry
+points and binds film accumulation. The updated Luisa pin handles merge
+phis in the Coro compiler. No artificial cut is inserted for a constant
+integrator. The full plugin test exercises this case alongside built-ins.
+
+`scheduler::SubpathProgram` is defined in `scheduler/subpath_program.h`.
+Supply typed buffer and uniform arguments plus a recorder parameterized by
+`PathCoroutineCutPolicy`. The program records one scalar shader by default.
+An explicit `wavefront_staged` request records a Luisa coroutine and verifies
+that `intersect_closest` names a non-entry continuation. Frame capacity is a
+limit on concurrent paths. Dispatch the entire logical batch, retain the
+program and payloads through completion and index RNG by full raster address.
+The main executor and the subpath share launch, frame compaction and refill
+settings in `scheduler/wavefront_config.h`.
+
+This version handles resident inputs. Call `prepare_resident_subpath` before
+recording a raw traversal. It waits for VT preflight, prepares eager direct
+textures and geometry, and requires all partition cells to fit. It provides
+no page-fault retry or partition streaming.
+
+The next bidirectional migration must carry camera or light origin and direction,
 logical sample and dimension, medium, wavelengths, path throughput, directional
 PDFs, vertex destination and pending shadow destination through a continuation.
 Trace, shade and shadow completion are scheduler boundaries. Keep MLT selection,
@@ -144,22 +175,78 @@ reconstruction, spatial reuse and optimization outside individual ray programs.
 A queue drain must precede phase changes. Until replay support exists, do not
 evict pages on behalf of a custom runner based only on estimated free memory.
 
+## Planning memory across components
+
+The value type in [render_memory.h](../include/psycles/core/render_memory.h)
+is host-only. A component calls `request(existing, required)` for each owned
+buffer and `merge` for disjoint allocations with overlapping lifetimes. The
+sum saturates at the maximum 64-bit unsigned value.
+
+| Field | Meaning |
+|---|---|
+| `current` | Bytes already held by the component |
+| `additional` | New allocations while old buffers may still be in flight |
+| `retained` | Bytes after replaced buffers retire, retaining excess capacity on reuse |
+| `peak()` | Current plus additional while both can be live |
+
+For example, growing a 32-byte buffer to 64 bytes requires a 64-byte new
+allocation and can temporarily use 96 bytes. A later 16-byte request reuses
+that 64-byte buffer. Include only growth when adding to live telemetry.
+
+The [optional provider](../include/psycles/luisa/render_memory.h) is a second
+host interface on a plugin factory and its running instance. Implement
+`plan_render_memory` on the factory using empty buffer handles. Implement the
+same method on the runner using its current buffers, and use the same typed
+buffer visitor to allocate them. The registry resolves explicit plugin names
+before default kinds. A plugin without this interface contributes no declared
+pass bytes. Override `uses_wavefront_frames` on a factory that specializes
+a requested wavefront schedule to a serial kernel. The planning decision
+must match the selected recorder. Test explicit names and kind defaults.
+An extent change re-enters the live audit even with a reusable kernel.
+
+`execution/render_memory.cpp` performs host queries. Scene admission reserves
+the retained pass payload in the Stage D ledger. During the live OOC budget
+audit, pass growth is combined with upcoming SPPM and wavefront allocations.
+The scheduler owns its frame and queue estimate separately. A traversal
+without geometry replay cannot trim resident BLAS to finance a pass.
+Estimates exclude allocator padding, driver caches and kernel binaries.
+The frame size reported by the recorder is a logical size and does not
+measure physical VRAM. Existing wavefront estimates are structural estimates.
+
 ## NRC session and tests
 
 Construct `NrcPass` once per device, grid and precision. Create a fresh pass
 when these change. `plan` and `prepare` use the same buffer list for retained
-bytes and peak replacement storage. This reports the allocation requirement.
-Global residency admission is still pending. The optimizer updates MLP and hash
+bytes and peak replacement storage. The cold query uses empty handles
+without compiling the networks. The optimizer updates MLP and hash
 EMA on one stream before publishing a step. `NrcInference` binds the same
 query and film layout for portable FP32 and native cooperative-vector FP16.
 The standalone runner is the current production caller.
+
+In `path_only` mode the runner omits the pass, network shaders, optimizer,
+query buffers, training and inference. The same prefix recorder targets
+`DirectFilm` and can suspend before each closest intersection. Its serial
+and staged variants share the film guard used by delayed inference.
+Cache-enabled modes use `CachedPrefix` and retain serial training and
+render kernels with the original phase order. Profile fields
+`frame_bytes` and `frame_capacity` report the logical frame and concurrent
+slots. They exclude scheduler scratch, queues and allocator overhead.
+`pass_peak_bytes` covers the neural pass only.
+
+Run `psycles_luisa_nrc_tests fallback --transport [file.bin]` to compare
+two seeds, full images and nonzero-origin crops through public sessions.
+The optional file contains interleaved float32 pixels per pass in the order
+documented in `tests/test_luisa_nrc.cpp`. Run `psycles.nrc_frozen_device_fallback`
+for fixed network weights, event keys, delta continuation, secondary spread,
+misses, emission and delayed commit. The online test is `psycles.luisa_nrc_fallback`.
+It also keeps one trained model while growing and shrinking a render window.
+When profiling, check `pass_current_bytes`, `pass_additional_bytes`,
+`pass_retained_bytes` and `pass_peak_bytes` before each allocation.
 
 At an eligible non-delta hit, first record analytic emission. A cache query
 replaces local NEE and scattering. Resolve the prefix plus the predicted
 suffix weighted by throughput and reflectance and commit the sample once.
 A delta hit continues. Local film indices and full-raster RNG keys are distinct.
-The synthetic frozen test exercises event routing, packed records, padding and
-delayed resolve in serial and Coro producers with a fixed network. The online
-NRC test checks convergence and persistence separately. Neither proves a
-general Cycles pass. Binding it to other estimators still requires a compatible
+These tests cover the standalone estimator and fixed-network responses.
+Binding a pass to other estimators still requires a compatible
 pre-NEE hook, delayed completion and replay-safe training and film writes.
