@@ -206,7 +206,7 @@ auto UsdSceneSession::StageImport::prepare_material_reads() -> void {
         auto &row = reads[fresh[j]];
         UsdLoadProfile local{graph_begin};
         std::string unused;
-        if (!extract_usd_shader_network(sample, row.bound, nullptr, stage_dir, *row.graph,
+        if (!extract_usd_shader_network(shader_assets, sample, row.bound, nullptr, stage_dir, *row.graph,
                                         unused, unknown[j], local, &row.is_ri_surface,
                                         options.material_purpose)) {
             row.graph->surface_output.reset();
@@ -390,7 +390,7 @@ auto UsdSceneSession::StageImport::resolve_bound_material(const pxr::UsdPrim &pr
     } else if (profile.fast) {
         const auto [it, inserted] = base_networks.try_emplace(mat_path);
         if (inserted) {
-            if (!extract_usd_shader_network(sample,
+            if (!extract_usd_shader_network(shader_assets, sample,
                     bound, nullptr, stage_dir, it->second, ov_sig, unknown_shaders, profile,
                     &is_ri_surface, options.material_purpose)) {
                 base_networks.erase(it);
@@ -407,7 +407,7 @@ auto UsdSceneSession::StageImport::resolve_bound_material(const pxr::UsdPrim &pr
             [&](const std::string &base, UsdShaderInput ov) {
                 overrides.emplace_back(base, std::move(ov));
             });
-    } else if (!extract_usd_shader_network(sample,
+    } else if (!extract_usd_shader_network(shader_assets, sample,
                    bound, &prim, stage_dir, local_net, ov_sig, unknown_shaders, profile,
                    &is_ri_surface, options.material_purpose)) {
         record_strict_failure("Material '" + mat_path + "' has no supported surface or volume shader");

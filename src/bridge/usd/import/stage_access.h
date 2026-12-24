@@ -1278,43 +1278,7 @@ void read_mesh_overrides(
     }
 }
 
-struct MdlWrapperParsed {
-    std::string shader_id;
-    std::map<std::string, UsdShaderInput, std::less<>> inputs;
-};
-[[nodiscard]] std::string trim_ascii(std::string_view sv);
-
-[[nodiscard]] std::string canonical_mdl_shader_id(
-    std::string_view asset_or_name,
-    std::string_view sub_id);
-
-[[nodiscard]] bool is_supported_mdl_shader_id(std::string_view sid) noexcept;
-
-[[nodiscard]] bool parse_mdl_number(std::string_view tok, float &out_val);
-
-[[nodiscard]] std::size_t mdl_wrapper_assignment(
-    std::string_view text, std::string_view name);
-
-[[nodiscard]] bool parse_mdl_wrapper_file(
-    const std::filesystem::path &mdl_path, std::string_view sub_id,
-    MdlWrapperParsed &parsed_out);
-
-[[nodiscard]] std::string decode_xml_entities(std::string_view sv);
-
-[[nodiscard]] std::optional<UsdShaderValue> parse_mtlx_typed_value(
-    std::string_view type,
-    std::string_view val_raw,
-    const std::filesystem::path &mtlx_dir);
-
-[[nodiscard]] bool is_supported_mdl_value_shader_id(std::string_view sid) noexcept;
-
-[[nodiscard]] bool is_supported_mtlx_or_usd_shader(std::string_view sid) noexcept;
-
-[[nodiscard]] bool parse_mtlx_file(
-    const std::filesystem::path &mtlx_path,
-    std::string_view preferred_mat_name,
-    UsdShaderNetwork &net,
-    std::set<std::string> &unknown_shaders);
+struct ShaderAssets;
 
 [[nodiscard]] bool recover_empty_preview_inputs(
     UsdShaderNetwork &net,
@@ -1407,7 +1371,7 @@ void compose_mtlx_inputs(const pxr::UsdShadeMaterial &mat,
     }
 }
 [[nodiscard]] bool extract_usd_shader_network(
-    const UsdSample &sample,
+    ShaderAssets &assets, const UsdSample &sample,
     const pxr::UsdShadeMaterial &mat,
     const pxr::UsdPrim *mesh_prim,
     const std::filesystem::path &stage_dir,

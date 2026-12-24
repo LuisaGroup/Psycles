@@ -3,6 +3,8 @@
 #include "stage_access.h"
 
 #ifdef PSYCLES_HAS_OPENUSD
+#include "shader_assets.h"
+
 namespace psycles::adapter::usd {
 
 using namespace stage_detail;
@@ -162,6 +164,7 @@ struct UsdSceneSession::StageImport {
         scene::ImageColorSpace cs,
         bool capture_env_preview,
         std::optional<Vec4f> missing = std::nullopt) -> std::optional<scene::ImageId>;
+    ShaderAssets shader_assets;
     std::unordered_map<std::string, scene::MaterialId> material_cache;
     // One immutable graph per full material path within this composed stage.
     // Mesh inputs, bindings and the lowered material remain per occurrence.

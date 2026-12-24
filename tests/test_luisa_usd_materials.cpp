@@ -483,15 +483,15 @@ def Xform "Stage" {
     expect(glass_color_id("TransmissionTint", "Non-Color") !=
                glass_color_id("SpecularTint", "sRGB"),
            "raw and sRGB references to a shared texture must retain separate decode identities");
-    const auto preset_roughness = [&](const char *name) {
-        const auto id = session.find_material(name);
+    const auto preset_roughness = [&](const UsdSceneSession &source, const char *name) {
+        const auto id = source.find_material(name);
         expect(id.has_value(), "missing preset in multi-export MDL file");
-        const auto &graph = session.snapshot().materials.at(*id).shader;
+        const auto &graph = source.snapshot().materials.at(*id).shader;
         const auto *shader = graph.find(graph.root(psycles::scene::ShaderDomain::surface)->node);
         return std::get<float>(shader->inputs.at("Roughness").value->value);
     };
-    expect(std::abs(preset_roughness("/MdlMat") - .35f) < 1.e-6f &&
-               std::abs(preset_roughness("/SecondPreset") - .62f) < 1.e-6f,
+    expect(std::abs(preset_roughness(session, "/MdlMat") - .35f) < 1.e-6f &&
+               std::abs(preset_roughness(session, "/SecondPreset") - .62f) < 1.e-6f,
            "MDL export selection and cache must use the full subidentifier name");
     const auto check_maps = [&](const char *path, bool inherit) {
         const auto id = session.find_material(path);
@@ -528,10 +528,11 @@ def Xform "Stage" {
     check_maps("/OverriddenTextures", false);
     // Surface values, generated Material interfaces and the cached XML
     // graph must remain independent across two references to one document.
-    const auto check_mtlx = [&](const char *path, bool first) {
-        const auto id = session.find_material(path);
+    const auto check_mtlx = [&](const UsdSceneSession &source, const char *path,
+                                bool first, float source_opacity) {
+        const auto id = source.find_material(path);
         expect(id.has_value(), "missing referenced MaterialX binding");
-        const auto &graph = session.snapshot().materials.at(*id).shader;
+        const auto &graph = source.snapshot().materials.at(*id).shader;
         const auto *surface = graph.find(graph.root(psycles::scene::ShaderDomain::surface)->node);
         const auto scalar = [&](const char *socket) {
             return std::get<float>(surface->inputs.at(socket).value->value);
@@ -545,11 +546,11 @@ def Xform "Stage" {
         const auto alpha = surface->inputs.at("Alpha").source;
         expect(alpha.has_value(), "lost the connected opacity node");
         const auto &opacity = graph.find(alpha->node)->inputs.at("Value");
-        expect(std::get<float>(opacity.value->value) == (first ? .5f : .75f),
+        expect(std::get<float>(opacity.value->value) == (first ? .5f : source_opacity),
                "only the NodeGraphs path can override upstream values");
     };
-    check_mtlx("/MtlxMat", true);
-    check_mtlx("/OtherMtlx", false);
+    check_mtlx(session, "/MtlxMat", true, .75f);
+    check_mtlx(session, "/OtherMtlx", false, .75f);
     const auto inline_id = session.find_material("/InlineMaps");
     expect(inline_id.has_value(), "missing inline MaterialX material");
     const auto &maps = session.snapshot().materials.at(*inline_id).shader;
@@ -582,6 +583,37 @@ def Xform "Stage" {
         expect(compiled.ok() && compiled.scene != nullptr,
                "MDL/Mtlx SVM compilation failed:" + diag);
     }
+    // Editors and asset synchronizers can preserve both size and timestamp.
+    // A second import must read new documents even with identical metadata.
+    const auto edit = [](const std::filesystem::path &path, std::string_view before,
+                         std::string_view after) {
+        const auto time = std::filesystem::last_write_time(path);
+        const auto size = std::filesystem::file_size(path);
+        std::fstream file(path, std::ios::binary | std::ios::in | std::ios::out);
+        const std::string bytes{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+        const auto pos = bytes.find(before);
+        expect(before.size() == after.size() && pos != std::string::npos,
+               "shader fixture edit must preserve size");
+        file.clear();
+        file.seekp(static_cast<std::streamoff>(pos));
+        file.write(after.data(), static_cast<std::streamsize>(after.size()));
+        file.close();
+        expect(file.good(), "shader fixture edit failed");
+        std::filesystem::last_write_time(path, time);
+        expect(std::filesystem::last_write_time(path) == time &&
+                   std::filesystem::file_size(path) == size,
+               "shader fixture metadata changed");
+    };
+    edit(mdl_file, "0.35f", "0.47f");
+    edit(mtlx_file, R"(value="0.75")", R"(value="0.25")");
+    UsdSceneSession reload;
+    expect(reload.load_usd_file(usda_file, opts).ok, "second import failed");
+    expect(std::abs(preset_roughness(reload, "/MdlMat") - .47f) < 1.e-6f &&
+               std::abs(preset_roughness(session, "/MdlMat") - .35f) < 1.e-6f,
+           "MDL source cache leaked across imports");
+    check_mtlx(reload, "/OtherMtlx", false, .25f);
+    check_mtlx(reload, "/MtlxMat", true, .25f);
+    check_mtlx(session, "/OtherMtlx", false, .75f);
     std::cout << "[PASS] Omniverse MDL wrappers, OmniGlass, and referenced MaterialX .mtlx\n";
 }
 

@@ -1,8 +1,10 @@
 #include "stage_access.h"
 
 #ifdef PSYCLES_HAS_OPENUSD
+#include "shader_assets.h"
 
 namespace psycles::adapter::usd::stage_detail {
+namespace {
 
 [[nodiscard]] std::string trim_ascii(std::string_view sv) {
     while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) {
@@ -95,6 +97,7 @@ namespace psycles::adapter::usd::stage_detail {
 }
 
 [[nodiscard]] bool parse_mdl_wrapper_file(
+    ShaderFileCache<MdlWrapperParsed> &cache,
     const std::filesystem::path &mdl_path, std::string_view sub_id,
     MdlWrapperParsed &parsed_out) {
     std::error_code ec;
@@ -108,21 +111,8 @@ namespace psycles::adapter::usd::stage_detail {
     const auto name = requested.substr(sep == std::string::npos ? 0u : sep + 2u);
     const std::string cache_key = io::image_path_utf8(mdl_path.lexically_normal()) +
                                   '\0' + name;
-    struct MdlCacheEntry {
-        std::uintmax_t size{};
-        std::filesystem::file_time_type mtime{};
-        bool ok{false};
-        MdlWrapperParsed data;
-    };
-    static std::mutex cache_mu;
-    static std::unordered_map<std::string, MdlCacheEntry> cache;
-    {
-        std::lock_guard lock(cache_mu);
-        if (const auto it = cache.find(cache_key);
-            it != cache.end() && it->second.size == fsize && it->second.mtime == mtime) {
-            parsed_out = it->second.data;
-            return it->second.ok;
-        }
+    if (cache.lookup(cache_key, fsize, mtime, parsed_out)) {
+        return parsed_out.ok;
     }
 
     MdlWrapperParsed parsed;
@@ -296,10 +286,8 @@ namespace psycles::adapter::usd::stage_detail {
         }
     }
 
-    {
-        std::lock_guard lock(cache_mu);
-        cache.insert_or_assign(cache_key, MdlCacheEntry{fsize, mtime, ok, parsed});
-    }
+    parsed.ok = ok;
+    cache.store(cache_key, fsize, mtime, parsed);
     parsed_out = std::move(parsed);
     return ok;
 }
@@ -418,6 +406,7 @@ namespace psycles::adapter::usd::stage_detail {
 }
 
 [[nodiscard]] bool parse_mtlx_file(
+    ShaderFileCache<MaterialXDocument> &cache,
     const std::filesystem::path &mtlx_path,
     std::string_view preferred_mat_name,
     UsdShaderNetwork &net,
@@ -426,38 +415,13 @@ namespace psycles::adapter::usd::stage_detail {
     const auto fsize = std::filesystem::file_size(mtlx_path, ec);
     const auto mtime = std::filesystem::last_write_time(mtlx_path, ec);
     if (ec || fsize == 0u || fsize > 16u * 1024u * 1024u) return false;
-    struct CachedMtlx {
-        std::uintmax_t size{};
-        std::filesystem::file_time_type mtime{};
-        struct SurfaceMatRec {
-            std::string name;
-            std::string surface_node;
-        };
-        std::vector<SurfaceMatRec> surfacemats;
-        std::vector<UsdShaderNode> nodes;
-        std::vector<std::string> unknown_ids;
-        bool ok{false};
-    };
     const std::string cache_key = io::image_path_utf8(mtlx_path.lexically_normal());
-    static std::mutex mtlx_mu;
-    static std::unordered_map<std::string, CachedMtlx> mtlx_cache;
-    CachedMtlx rec;
-    bool hit = false;
-    {
-        std::lock_guard lock(mtlx_mu);
-        if (const auto it = mtlx_cache.find(cache_key);
-            it != mtlx_cache.end() && it->second.size == fsize && it->second.mtime == mtime) {
-            rec = it->second;
-            hit = true;
-        }
-    }
-    if (!hit) {
+    MaterialXDocument rec;
+    if (!cache.lookup(cache_key, fsize, mtime, rec)) {
         std::ifstream ifs(mtlx_path, std::ios::binary);
         if (!ifs) return false;
         const std::string xml((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
         const std::filesystem::path mtlx_dir = mtlx_path.parent_path();
-        rec.size = fsize;
-        rec.mtime = mtime;
 
         auto parse_attrs = [](std::string_view tag_text) {
             std::map<std::string, std::string, std::less<>> attrs;
@@ -615,8 +579,7 @@ namespace psycles::adapter::usd::stage_detail {
             if (!self_closing) ++depth;
         }
         rec.ok = !rec.nodes.empty() && !rec.surfacemats.empty();
-        std::lock_guard lock(mtlx_mu);
-        mtlx_cache.insert_or_assign(cache_key, rec);
+        cache.store(cache_key, fsize, mtime, rec);
     }
 
     if (!rec.ok) return false;
@@ -648,6 +611,8 @@ namespace psycles::adapter::usd::stage_detail {
 // implementation. This is different from an unsupported, real shader.
 // In permissive mode, recover only the affected PreviewSurface inputs.
 // Keep authored values on those inputs, and preserve every other edge.
+} // namespace
+
 [[nodiscard]] bool recover_empty_preview_inputs(
     UsdShaderNetwork &net,
     const pxr::UsdStageRefPtr &stage,
@@ -680,7 +645,7 @@ namespace psycles::adapter::usd::stage_detail {
 }
 
 [[nodiscard]] bool extract_usd_shader_network(
-    const UsdSample &sample,
+    ShaderAssets &assets, const UsdSample &sample,
     const pxr::UsdShadeMaterial &mat,
     const pxr::UsdPrim *mesh_prim,
     const std::filesystem::path &stage_dir,
@@ -764,7 +729,7 @@ namespace psycles::adapter::usd::stage_detail {
         MdlWrapperParsed local_parsed;
         MdlWrapperParsed &dst = parsed_opt ? *parsed_opt : local_parsed;
         if (!disk_p.empty() && std::filesystem::exists(disk_p) &&
-            parse_mdl_wrapper_file(disk_p, sub_id.GetString(), dst)) {
+            parse_mdl_wrapper_file(assets.mdl, disk_p, sub_id.GetString(), dst)) {
             if (!sub_id.IsEmpty() && sub_id.GetString().starts_with("OmniProject_Environment")) {
                 dst.shader_id = sub_id.GetString();
             }
@@ -851,7 +816,7 @@ namespace psycles::adapter::usd::stage_detail {
             mp = mp.lexically_normal();
             if (!std::filesystem::exists(mp)) return false;
             const auto name = target.IsEmpty() ? mat.GetPrim().GetName().GetString() : target.GetName();
-            return parse_mtlx_file(mp, name, net, unknown_shaders);
+            return parse_mtlx_file(assets.material_x, mp, name, net, unknown_shaders);
         };
         for (const auto &spec : mat.GetPrim().GetPrimStack()) {
             const auto try_arcs = [&](const auto &arcs) {
