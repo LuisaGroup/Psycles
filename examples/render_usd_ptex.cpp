@@ -2,8 +2,8 @@
 
 #ifdef PSYCLES_HAS_PTEX
 #include <Ptexture.h>
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/cycles_camera.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/graph/camera.h>
 
 #include <algorithm>
 #include <array>

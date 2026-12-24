@@ -1,11 +1,11 @@
 #pragma once
 
 #include "render_device_cli.h"
-#include <psycles/contract/scene.h>
-#include <psycles/frontend_usd/usd_scene_loader.h>
+#include <psycles/scene/scene.h>
+#include <psycles/bridge/usd/import/scene_loader.h>
 #include <psycles/io/image.h>
 #include <psycles/io/post_process.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/render/schedule/renderer.h>
 
 #include <cstdint>
 #include <filesystem>

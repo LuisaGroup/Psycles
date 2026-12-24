@@ -1,15 +1,15 @@
 #include "render_usd_cli.h"
 
-#include <psycles/compiler/core_nodes.h>
-#include <psycles/compiler/cycles_camera.h>
-#include <psycles/compiler/direct_material_builder.h>
-#include <psycles/contract/render.h>
-#include <psycles/contract/scene.h>
-#include <psycles/contract/compound_lens.h>
-#include <psycles/frontend_usd/usd_scene_loader.h>
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/graph/camera.h>
+#include <psycles/compiler/graph/direct_material_builder.h>
+#include <psycles/scene/render.h>
+#include <psycles/scene/scene.h>
+#include <psycles/scene/compound_lens.h>
+#include <psycles/bridge/usd/import/scene_loader.h>
 #include <psycles/io/image.h>
 #include <psycles/io/post_process.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/render/schedule/renderer.h>
 #include "batch_film.h"
 
 #include "render_device_cli.h"

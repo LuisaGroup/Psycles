@@ -1,8 +1,8 @@
 #pragma once
 
 #include "render_device_cli.h"
-#include <psycles/contract/render.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/scene/render.h>
+#include <psycles/render/schedule/renderer.h>
 
 #include <charconv>
 #include <cstdint>

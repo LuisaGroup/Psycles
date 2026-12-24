@@ -1,9 +1,9 @@
-#include <psycles/compiler/direct_material_builder.h>
-#include <psycles/contract/render.h>
-#include <psycles/contract/scene.h>
+#include <psycles/compiler/graph/direct_material_builder.h>
+#include <psycles/scene/render.h>
+#include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
-#include <psycles/luisa/device_execution.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/platform/device_execution.h>
+#include <psycles/render/schedule/renderer.h>
 
 #include <algorithm>
 #include <cstdint>

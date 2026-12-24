@@ -1,9 +1,9 @@
 #include "render_blender_cli.h"
-#include <psycles/adapter/blender_scene.h>
-#include <psycles/contract/render.h>
+#include <psycles/bridge/blender/import/scene.h>
+#include <psycles/scene/render.h>
 #include <psycles/io/image.h>
 #include <psycles/io/progressive_pixel_probe.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/render/schedule/renderer.h>
 
 #include <algorithm>
 #include <array>

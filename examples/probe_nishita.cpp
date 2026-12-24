@@ -1,5 +1,5 @@
-#include <psycles/luisa/cost_model.h>
-#include <psycles/luisa/cycles_nishita.h>
+#include <psycles/platform/cost_model.h>
+#include <psycles/render/shaders/nodes/nishita.h>
 
 #include <array>
 #include <cmath>

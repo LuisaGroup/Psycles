@@ -2,7 +2,7 @@
 // original shared contract, including shader roots and instance overrides.
 #pragma once
 
-#include <psycles/contract/scene.h>
+#include <psycles/scene/scene.h>
 
 #include <algorithm>
 #include <cstdint>

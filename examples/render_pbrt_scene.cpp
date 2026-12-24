@@ -1,4 +1,4 @@
-#include <psycles/frontend_pbrt/pbrt_scene_loader.h>
+#include <psycles/bridge/pbrt/scene_loader.h>
 #include "pbrt_binding_audit.h"
 
 #if defined(PSYCLES_PBRT_RENDER)
@@ -6,7 +6,7 @@
 #include "render_memory_telemetry.h"
 #include <psycles/io/post_process.h>
 #include <psycles/sampling/film_response.h>
-#include <psycles/luisa/path_tracer.h>
+#include <psycles/render/schedule/renderer.h>
 #include "batch_film.h"
 #ifdef PSYCLES_WITH_OPENIMAGEIO
 #include <OpenImageIO/imageio.h>
