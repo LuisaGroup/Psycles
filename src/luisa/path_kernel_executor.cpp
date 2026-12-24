@@ -13,6 +13,7 @@
 #include <psycles/luisa/device_execution.h>
 #include <psycles/luisa/cost_model.h>
 #include "scheduler/scheduler_tiling.h"
+#include "scheduler/wavefront_config.h"
 #include "ooc_accel_cache.h"
 #include "ooc_instance_partition_cache.h"
 #include "virtual_texture_cache.h"
@@ -30,7 +31,6 @@
 #include <optional>
 #include <sstream>
 #include <string_view>
-#include <thread>
 #include <utility>
 #include <vector>
 #if defined(_M_X64) || defined(__x86_64__)
@@ -279,15 +279,7 @@ void populate_common_wavefront_scheduler_config(
     SchedulerConfig &scheduler_config, const PathKernelConfig &path,
     const PathKernelExecutorConfig &config,
     std::uint32_t execution_block_size, bool vt_active) noexcept {
-  scheduler_config.thread_count = config.wavefront_frame_capacity;
-  scheduler_config.execution_block_size = execution_block_size;
-  scheduler_config.shader_compile_threads =
-      std::clamp<std::uint32_t>(std::thread::hardware_concurrency(), 1u, 16u);
-  if (config.tuning.shader_compile_threads != 0u) {
-    scheduler_config.shader_compile_threads =
-        config.tuning.shader_compile_threads;
-  }
-  scheduler_config.shader_option = config.shader_option;
+  scheduler::configure_wavefront(scheduler_config, config, execution_block_size);
   if (vt_active && path.scene->virtual_texture_cache->async_worker_enabled()) {
     scheduler_config.max_async_in_flight_batches =
         path.scene->virtual_texture_cache->async_batch_slots();
@@ -1109,13 +1101,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
                                      path.path_trace_enabled, stage_plan);
     const auto pso_t0 = VtProfileRecorder::steady_ns();
     const auto execution = execution_policy(device);
-    auto effective_execution_block_size = config.wavefront_execution_block_size;
-    if (config.tuning.wavefront_execution_block_size_override.has_value() &&
-        valid_luisa_execution_block_size(
-            *config.tuning.wavefront_execution_block_size_override)) {
-      effective_execution_block_size =
-          *config.tuning.wavefront_execution_block_size_override;
-    }
+    const auto effective_execution_block_size = scheduler::staged_block_size(config);
     if (can_publish_direct_light) {
       direct_light_queue = make_direct_light_task_queue(
           device, staged_path, config.wavefront_frame_capacity,
@@ -1205,11 +1191,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
              .execution_block_size = effective_execution_block_size});
       }
     }
-            scheduler_config.largest_continuation_first = true;
-            scheduler_config.incremental_continuation_counts = true;
-            scheduler_config.fused_continuation_counts = true;
-            scheduler_config.frame_buffer_compaction =
-                config.tuning.wavefront_frame_compaction;
+    scheduler::configure_staged_frames(scheduler_config, config);
             if (coroutine.graph().node_by_name(
                     path_transition::intersect_closest) != nullptr) {
               scheduler_config.refill_continuations = {
@@ -1223,19 +1205,6 @@ build_path_kernel_executor(luisa::compute::Device &device,
                     path_transition::intersect_closest};
               }
             }
-    const float refill_ratio =
-        std::clamp(config.tuning.wavefront_refill_ratio, 0.0f, 1.0f);
-    scheduler_config.refill_threshold =
-        std::clamp<std::uint32_t>(
-            static_cast<std::uint32_t>(
-                std::lround(static_cast<double>(refill_ratio) *
-                            static_cast<double>(
-                                scheduler_config.thread_count))),
-            1u, scheduler_config.thread_count);
-    if (config.tuning.wavefront_refill_threshold.has_value()) {
-        scheduler_config.refill_threshold =
-            *config.tuning.wavefront_refill_threshold;
-    }
     if (config.on_after_coroutine_build) {
         config.on_after_coroutine_build();
     }
