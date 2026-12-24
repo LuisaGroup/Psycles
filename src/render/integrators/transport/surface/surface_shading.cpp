@@ -3,7 +3,7 @@
 #include "../../../schedule/builder.h"
 #include "../events/emissive_triangle.h"
 #include "surface_emission.h"
-#include "../../../shaders/closures/surface_shader.h"
+#include "../../../surfaces/mixture.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
 #include "../../../schedule/memory/vt/cache.h"
 

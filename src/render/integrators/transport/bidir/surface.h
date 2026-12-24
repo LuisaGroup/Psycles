@@ -1,7 +1,7 @@
 #pragma once
 
 #include "common.h"
-#include "../../../shaders/closures/surface_shader.h"
+#include "../../../surfaces/mixture.h"
 #include "../../../shaders/context/kernel_globals.h"
 #include "../../../shaders/context/shadow.h"
 

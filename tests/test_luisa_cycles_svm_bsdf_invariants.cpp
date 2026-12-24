@@ -17,7 +17,7 @@
 #include "../src/render/surfaces/microfacet_scattering.h"
 #include "../src/render/surfaces/principled_hair_huang.h"
 #include "../src/render/surfaces/simple_closure.h"
-#include "../src/render/shaders/closures/surface_shader.h"
+#include "../src/render/surfaces/mixture.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/world/bsdf_tables.h"
 

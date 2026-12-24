@@ -6,7 +6,7 @@
 #include "../../integrators/transport/caustics/manifold.h"
 #include "../../surfaces/bsdf.h"
 #include "evaluation.h"
-#include "../closures/surface_shader.h"
+#include "../../surfaces/mixture.h"
 #include "../../surfaces/subsurface.h"
 
 #include <psycles/render/shaders/closures/closure.h>

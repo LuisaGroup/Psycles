@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include "surface_integrator.h"
+#include "ray_portal.h"
 
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/platform/transform.h>

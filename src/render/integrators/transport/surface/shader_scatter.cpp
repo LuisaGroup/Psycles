@@ -5,8 +5,8 @@
 #include <psycles/platform/device_execution.h>
 #include "../caustics/manifold.h"
 #include "../volume/boundary.h"
-#include "../../../shaders/closures/surface_integrator.h"
-#include "../../../shaders/closures/surface_shader.h"
+#include "ray_portal.h"
+#include "../../../surfaces/mixture.h"
 #include "../../../surfaces/scattering_closure.h"
 
 #include <cstdlib>

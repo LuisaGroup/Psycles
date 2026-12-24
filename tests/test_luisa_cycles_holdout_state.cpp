@@ -1,6 +1,6 @@
 #include "cycles_holdout_state_fixture.h"
 #include "../src/render/shaders/context/evaluation.h"
-#include "../src/render/shaders/closures/surface_shader.h"
+#include "../src/render/surfaces/mixture.h"
 
 #include <luisa/luisa-compute.h>
 

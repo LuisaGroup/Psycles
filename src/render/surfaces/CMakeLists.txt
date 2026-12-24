@@ -9,6 +9,7 @@ psycles_device_component(surfaces
     microfacet_albedo.cpp
     microfacet_fresnel.cpp
     microfacet_scattering.cpp
+    mixture.cpp
     principled_hair_chiang.cpp
     principled_hair_huang.cpp
     principled_hair_math.cpp

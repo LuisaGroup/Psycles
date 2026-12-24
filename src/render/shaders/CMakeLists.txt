@@ -5,8 +5,6 @@ psycles_device_component(closures
     closures/surface_nodes.cpp
     closures/principled.cpp
     closures/principled_hair.cpp
-    closures/surface_integrator.cpp
-    closures/surface_shader.cpp
     closures/volume.cpp)
 
 psycles_device_component(nodes

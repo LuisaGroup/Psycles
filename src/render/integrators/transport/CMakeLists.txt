@@ -50,6 +50,7 @@ psycles_engine_component(surface_transport
     surface/geometry.cpp
     surface/partitioned_bsdf.cpp
     surface/primitive_material.cpp
+    surface/ray_portal.cpp
     surface/shader_geometry.cpp
     surface/shader_scatter.cpp
     surface/subsurface.cpp

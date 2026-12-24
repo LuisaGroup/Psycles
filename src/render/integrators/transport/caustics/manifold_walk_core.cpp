@@ -3,7 +3,7 @@
 #include "../../../schedule/svm_compilation_policy.h"
 
 #include "../../../surfaces/microfacet_fresnel.h"
-#include "../../../shaders/closures/surface_shader.h"
+#include "../../../surfaces/mixture.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
 #include "../../../lights/area_light.h"
 #include "../../../schedule/builder.h"

@@ -1,6 +1,6 @@
 #include "cycles_ray_portal_fixture.h"
-#include "../src/render/shaders/closures/surface_integrator.h"
-#include "../src/render/shaders/closures/surface_shader.h"
+#include "../src/render/integrators/transport/surface/ray_portal.h"
+#include "../src/render/surfaces/mixture.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <psycles/render/shaders/closures/closure.h>

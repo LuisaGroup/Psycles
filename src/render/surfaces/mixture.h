@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include "../../surfaces/bsdf.h"
+#include "bsdf.h"
 
 #include <psycles/render/spectra/spectrum.h>
 

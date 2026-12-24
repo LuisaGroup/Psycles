@@ -1,7 +1,7 @@
 #include "photon_map.h"
 #include "../../../schedule/queues/warp_append_task_queue.h"
 #include "../caustics/manifold_walk_core.h"
-#include "../../../shaders/closures/surface_shader.h"
+#include "../../../surfaces/mixture.h"
 
 #include "../../../world/geometry/indexed_quad_access.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
