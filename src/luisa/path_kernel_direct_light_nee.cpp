@@ -5,8 +5,8 @@
 #include <psycles/luisa/cycles_sample_mapping.h>
 #include "path_kernel_builder.h"
 #include "path_kernel_volume_boundary.h"
-#include "caustics/sppm.h"
-#include "path_kernel_caustics_manifold.h"
+#include "../render/passes/sppm/pass.h"
+#include "../render/transport/caustics/manifold.h"
 #include "path_kernel_coro_transitions.h"
 #include "path_kernel_cycles_svm_surface_scatter.h"
 #include "path_kernel_direct_light_task.h"

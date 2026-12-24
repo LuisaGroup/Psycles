@@ -1,10 +1,10 @@
-#include "sppm_internal.h"
-#include "../warp_append_task_queue.h"
+#include "internal.h"
+#include "../../../luisa/warp_append_task_queue.h"
 
-#include "../ooc_accel_cache.h"
-#include "../ooc_instance_partition_cache.h"
-#include "../film/path_kernel_film_accumulator.h"
-#include "../virtual_texture_cache.h"
+#include "../../../luisa/ooc_accel_cache.h"
+#include "../../../luisa/ooc_instance_partition_cache.h"
+#include "../../../luisa/film/path_kernel_film_accumulator.h"
+#include "../../../luisa/virtual_texture_cache.h"
 
 #include <psycles/luisa/cycles_noise.h>
 #include <psycles/luisa/cycles_path_state.h>

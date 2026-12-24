@@ -1,7 +1,7 @@
 #include "path_kernel_volume_shadow.h"
 
 #include "path_kernel_volume_boundary.h"
-#include "caustics/manifold_walk_core.h"
+#include "../render/transport/caustics/manifold_walk_core.h"
 #include "path_kernel_volume_majorant_provider.h"
 #include "path_kernel_volume_random.h"
 #include "path_tracer_cycles_svm_volume.h"

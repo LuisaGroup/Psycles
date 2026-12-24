@@ -1,6 +1,6 @@
 #include "path_kernel_builder.h"
 #include <psycles/luisa/device_execution.h>
-#include "caustics/sppm.h"
+#include "../render/passes/sppm/pass.h"
 #include "path_kernel_heterogeneous_volume.h"
 #include "path_kernel_volume_direct_light.h"
 #include "path_tracer_cycles_svm_volume.h"

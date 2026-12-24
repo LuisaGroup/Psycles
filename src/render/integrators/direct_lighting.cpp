@@ -1,7 +1,7 @@
 #include <psycles/luisa/integrator.h>
 
 #include "../../luisa/path_kernel_builder.h"
-#include "../../luisa/path_kernel_caustics_manifold.h"
+#include "../transport/caustics/manifold.h"
 #include "../../luisa/path_kernel_coro_transitions.h"
 #include "../../luisa/path_kernel_direct_light_task.h"
 #include "../../luisa/path_kernel_direct_light_trace.h"

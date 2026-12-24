@@ -1,5 +1,5 @@
 #include <psycles/luisa/device_execution.h>
-#include "caustics/sppm.h"
+#include "../render/passes/sppm/pass.h"
 #include <psycles/luisa/cost_model.h>
 #include "../render/surfaces/filter_glossy.h"
 #include "../render/world/geometry/curve_ribbon_component.h"

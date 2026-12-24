@@ -1,8 +1,8 @@
 #pragma once
 
-#include "caustics_solver.h"
-#include "../../render/shaders/context/evaluation.h"
-#include "../path_tracer_cycles_svm_kernel_globals.h"
+#include "solver.h"
+#include "../../shaders/context/evaluation.h"
+#include "../../../luisa/path_tracer_cycles_svm_kernel_globals.h"
 
 #include <psycles/luisa/cycles_closure.h>
 #include <psycles/luisa/cycles_light.h>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../path_kernel_caustics_manifold.h"
+#include "manifold.h"
 
 #include <psycles/contract/render.h>
 

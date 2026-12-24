@@ -1,6 +1,6 @@
 #pragma once
 
-#include "path_kernel_caustics_manifold.h"
+#include "../render/transport/caustics/manifold.h"
 #include "path_kernel_direct_light_queue.h"
 
 #include <memory>

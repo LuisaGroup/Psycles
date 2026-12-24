@@ -1,6 +1,6 @@
 #include "manifold_walk_core.h"
 
-#include "../ooc_accel_cache.h"
+#include "../../../luisa/ooc_accel_cache.h"
 
 #include <psycles/luisa/cycles_noise.h>
 #include <psycles/luisa/cycles_svm.h>

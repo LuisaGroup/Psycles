@@ -1,11 +1,11 @@
-#include "path_kernel_caustics_manifold.h"
+#include "manifold.h"
 
-#include "caustics/caustics_solver.h"
-#include "ooc_accel_cache.h"
-#include "path_kernel_builder.h"
-#include "film/path_kernel_film_accumulator.h"
-#include "path_tracer_cycles_svm_light.h"
-#include "virtual_texture_cache.h"
+#include "solver.h"
+#include "../../../luisa/ooc_accel_cache.h"
+#include "../../../luisa/path_kernel_builder.h"
+#include "../../../luisa/film/path_kernel_film_accumulator.h"
+#include "../../../luisa/path_tracer_cycles_svm_light.h"
+#include "../../../luisa/virtual_texture_cache.h"
 
 namespace psycles::luisa_backend::detail {
 

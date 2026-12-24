@@ -1,9 +1,9 @@
-#include "sppm_internal.h"
+#include "internal.h"
 
-#include "../warp_append_task_queue.h"
+#include "../../../luisa/warp_append_task_queue.h"
 
-#include "../path_kernel_direct_light_task.h"
-#include "../path_kernel_volume_shadow.h"
+#include "../../../luisa/path_kernel_direct_light_task.h"
+#include "../../../luisa/path_kernel_volume_shadow.h"
 
 #include <psycles/luisa/volume_phase_set.h>
 

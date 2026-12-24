@@ -1,5 +1,5 @@
 #include <psycles/luisa/device_execution.h>
-#include "caustics/sppm.h"
+#include "../render/passes/sppm/pass.h"
 #include "path_tracer_internal.h"
 #include "detail/optional_light_passes.h"
 #include "detail/host_profiler_hook.h"

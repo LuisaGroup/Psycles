@@ -1,13 +1,13 @@
 #include "manifold_walk_core.h"
-#include "../detail/svm_compilation_policy.h"
+#include "../../../luisa/detail/svm_compilation_policy.h"
 
-#include "../../render/surfaces/microfacet_fresnel.h"
-#include "../../render/shaders/closures/surface_shader.h"
-#include "../ooc_accel_cache.h"
-#include "../../render/lights/area_light.h"
-#include "../path_kernel_builder.h"
-#include "../path_tracer_cycles_svm_light.h"
-#include "../path_tracer_cycles_svm_shadow.h"
+#include "../../surfaces/microfacet_fresnel.h"
+#include "../../shaders/closures/surface_shader.h"
+#include "../../../luisa/ooc_accel_cache.h"
+#include "../../lights/area_light.h"
+#include "../../../luisa/path_kernel_builder.h"
+#include "../../../luisa/path_tracer_cycles_svm_light.h"
+#include "../../../luisa/path_tracer_cycles_svm_shadow.h"
 
 #include <psycles/luisa/analytic_light_sampling.h>
 #include <psycles/luisa/cycles_noise.h>

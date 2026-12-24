@@ -1,6 +1,6 @@
 #include "bidir_surface.h"
 
-#include "../../luisa/caustics/manifold_walk_core.h"
+#include "caustics/manifold_walk_core.h"
 #include "../world/geometry/curve_intersection.h"
 #include "../world/geometry/curve_ribbon_component.h"
 #include "../../luisa/detail/indexed_quad_access.h"

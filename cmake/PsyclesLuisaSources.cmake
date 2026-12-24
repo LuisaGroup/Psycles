@@ -226,13 +226,13 @@ set(PSYCLES_ENGINE_SOURCES
     src/luisa/path_kernel_background_portal.cpp
     src/luisa/path_kernel_bounce_random.cpp
     src/luisa/path_kernel_bounce_setup.cpp
-    src/luisa/path_kernel_caustics_manifold.cpp
-    src/luisa/caustics/manifold_walk_core.cpp
-    src/luisa/caustics/mnee_caustics_solver.cpp
-    src/luisa/caustics/sms_caustics_solver.cpp
-    src/luisa/caustics/sppm.cpp
-    src/luisa/caustics/sppm_emit.cpp
-    src/luisa/caustics/sppm_volume.cpp
+    src/render/transport/caustics/manifold.cpp
+    src/render/transport/caustics/manifold_walk_core.cpp
+    src/render/transport/caustics/mnee.cpp
+    src/render/transport/caustics/sms.cpp
+    src/render/passes/sppm/pass.cpp
+    src/render/passes/sppm/emit.cpp
+    src/render/passes/sppm/volume.cpp
     src/luisa/path_kernel_caustics_queue.cpp
     src/luisa/path_kernel_closest_event.cpp
     src/luisa/path_kernel_curve_geometry.cpp

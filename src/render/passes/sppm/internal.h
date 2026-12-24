@@ -1,8 +1,8 @@
 #pragma once
 
-#include "sppm.h"
-#include "../path_kernel_builder.h"
-#include "../path_kernel_executor.h"
+#include "pass.h"
+#include "../../../luisa/path_kernel_builder.h"
+#include "../../../luisa/path_kernel_executor.h"
 
 #include <array>
 

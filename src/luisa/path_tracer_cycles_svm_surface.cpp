@@ -2,7 +2,7 @@
 #include "detail/svm_compilation_policy.h"
 
 #include "path_tracer_cycles_svm_kernel_globals.h"
-#include "path_kernel_caustics_manifold.h"
+#include "../render/transport/caustics/manifold.h"
 #include "../render/surfaces/bsdf.h"
 #include "../render/shaders/context/evaluation.h"
 #include "../render/shaders/closures/surface_shader.h"
