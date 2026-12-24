@@ -89,7 +89,7 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_with_udim(
     svm::ShaderData &sd, Expr<std::int32_t> image_texture_id,
     const svm::Dual2 &uv) const noexcept {
   const auto &runtime = *_scene->cycles_svm;
-  const auto cid = svm_detail::try_const_int(image_texture_id);
+  const auto cid = try_const_int(image_texture_id);
   if (!runtime.udim_lookup || (cid && !runtime.udim.needs_lookup(*cid))) {
     return kernel_image_interp_resolved(sd, image_texture_id, uv);
   }
@@ -319,7 +319,7 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
     };
   };
 
-  if (const auto cid = svm_detail::try_const_int(image_texture_id)) {
+  if (const auto cid = try_const_int(image_texture_id)) {
     constexpr auto magenta = luisa::make_float4(1.0f, 0.0f, 1.0f, 1.0f);
     if (*cid < 0 ||
         static_cast<std::size_t>(*cid) >=
@@ -427,7 +427,7 @@ Float4 PathCyclesSvmKernelGlobals::kernel_image_interp_resolved(
       luisa_texture_mip_mode_uses_mipmaps(_scene->direct_texture_mip_mode) ||
       vt_isotropic;
 
-  if (const auto cid = svm_detail::try_const_int(image_texture_id)) {
+  if (const auto cid = try_const_int(image_texture_id)) {
     constexpr auto magenta = luisa::make_float4(1.0f, 0.0f, 1.0f, 1.0f);
     if (*cid < 0 ||
         static_cast<std::size_t>(*cid) >=

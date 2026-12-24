@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "../../../platform/expression.h"
+
 #include <psycles/render/shaders/nodes/color_nodes.h>
 #include <psycles/render/shaders/context/shader.h>
 
@@ -226,12 +228,6 @@ void store_cached_deriv_attr(const ShaderData &shader_data,
                              std::uint32_t output_type,
                              const Dual3 &value) noexcept;
 
-[[nodiscard]] std::optional<std::uint32_t>
-try_const_uint(luisa::compute::Expr<std::uint32_t> expr) noexcept;
-[[nodiscard]] std::optional<std::int32_t>
-try_const_int(luisa::compute::Expr<std::int32_t> expr) noexcept;
-[[nodiscard]] std::optional<float>
-try_const_float(luisa::compute::Expr<float> expr) noexcept;
 [[nodiscard]] luisa::compute::Expr<std::uint32_t>
 stack_offset_add(luisa::compute::Expr<std::uint32_t> base,
                  std::uint32_t delta) noexcept;

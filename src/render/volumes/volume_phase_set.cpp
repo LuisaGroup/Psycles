@@ -5,7 +5,7 @@
 #include <psycles/render/volumes/volume_phase.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../shaders/context/evaluation.h"
+#include "../../platform/expression.h"
 
 #include <luisa/dsl/sugar.h>
 
@@ -17,7 +17,7 @@ UInt VolumePhaseSet::_read_type(
         return _ssa_types[0u];
     }
     if (_capacity == 2u) {
-        if (const auto c = cycles_svm::detail::try_const_uint(index)) {
+        if (const auto c = try_const_uint(index)) {
             return _ssa_types[*c == 1u ? 1u : 0u];
         }
         UInt result = _ssa_types[0u];
@@ -35,7 +35,7 @@ void VolumePhaseSet::_write_type(
         return;
     }
     if (_capacity == 2u) {
-        if (const auto c = cycles_svm::detail::try_const_uint(index)) {
+        if (const auto c = try_const_uint(index)) {
             if (*c < 2u) {
                 _ssa_types[*c] = type;
             }
@@ -54,7 +54,7 @@ Float4 VolumePhaseSet::_read_parameters(
         return _ssa_parameters[0u];
     }
     if (_capacity == 2u) {
-        if (const auto c = cycles_svm::detail::try_const_uint(index)) {
+        if (const auto c = try_const_uint(index)) {
             return _ssa_parameters[*c == 1u ? 1u : 0u];
         }
         Float4 result = _ssa_parameters[0u];
@@ -72,7 +72,7 @@ void VolumePhaseSet::_write_parameters(
         return;
     }
     if (_capacity == 2u) {
-        if (const auto c = cycles_svm::detail::try_const_uint(index)) {
+        if (const auto c = try_const_uint(index)) {
             if (*c < 2u) {
                 _ssa_parameters[*c] = parameters;
             }
@@ -93,7 +93,7 @@ Float4 VolumePhaseSet::_read_weights(
         return _ssa_weights[0u];
     }
     if (_capacity == 2u) {
-        if (const auto c = cycles_svm::detail::try_const_uint(index)) {
+        if (const auto c = try_const_uint(index)) {
             return _ssa_weights[*c == 1u ? 1u : 0u];
         }
         Float4 result = _ssa_weights[0u];
@@ -111,7 +111,7 @@ void VolumePhaseSet::_write_weights(
         return;
     }
     if (_capacity == 2u) {
-        if (const auto c = cycles_svm::detail::try_const_uint(index)) {
+        if (const auto c = try_const_uint(index)) {
             if (*c < 2u) {
                 _ssa_weights[*c] = weights;
             }

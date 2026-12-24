@@ -3,5 +3,6 @@ psycles_device_component(platform
     cost_model.cpp
     device_features.cpp
     dstorage_support.cpp
+    expression.cpp
     fast_math.cpp
     transform.cpp)
