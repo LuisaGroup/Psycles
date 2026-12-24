@@ -77,3 +77,23 @@ nonfinite pixels, max and percentile errors, energy and outliers. Use paired
 multiple seeds for estimator changes. Record cold/warm JIT, first pixel, peak
 memory, reloads, stage counts and timings on Moana, ALab, PBRT and Cycles.
 Keep ABI/export and host CTest gates separate from device acceptance.
+
+## Working on this branch
+
+* Add host sources to the relevant object target in cmake/PsyclesHost.cmake.
+  IO owns optional codec dependencies. Keep their link dependencies on the
+  compatibility archive too. Run the psycles_host_layers CTest for direct include
+  rules and the psycles_wavefront_step test for queue ownership.
+* Add render plugins to PSYCLES_ENGINE_INTEGRATOR_SOURCES,
+  PSYCLES_ENGINE_SPECTRUM_SOURCES or PSYCLES_ENGINE_SAMPLER_SOURCES in
+  cmake/PsyclesLuisaSources.cmake. Declare the factory and add its instance in
+  the matching category registry. Shared bidirectional code belongs in transport.
+* For an immediate stream use begin_wavefront_step with a zero-based iteration.
+  Fused or batched recording uses wavefront_step and records the clear itself.
+  The returned queue references must stay alive through recording.
+* The NRC comparison runner owns one NrcPass. Initialize once with the device
+  and light bounds. Prepare storage before writing training chains, finalize
+  targets, run optimizer steps, then trace render records and evaluate into film.
+  All operations share one stream. Only this runner currently supplies the
+  required records. General path hooks and admission against the global memory
+  budget remain migration gates.
