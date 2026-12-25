@@ -1,6 +1,6 @@
 #include <psycles/render/volumes/volume_shadow_interval.h>
 
-#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/integrators/transport/surface/ray.h>
 
 #include <utility>
 
@@ -42,7 +42,7 @@ luisa::compute::Float
 VolumeShadowIntervalCursor::advance(
     luisa::compute::Float committed_t) noexcept {
     _minimum = committed_t;
-    return surfaces::ray::
+    return surface_ray::
         intersection_t_offset(
             std::move(committed_t));
 }

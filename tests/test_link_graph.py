@@ -131,7 +131,7 @@ def check(build, config, engine, headless, osl=True):
             "nodes",
             "shader_context",
             "spectral_math",
-            "surfaces",
+            "bsdf",
             "volume",
         )}
         optional = {"psycles_osl_compiler_objects", "psycles_osl_shaders_objects"}
@@ -160,6 +160,7 @@ def check(build, config, engine, headless, osl=True):
             "shader_services",
             "spectrum",
             "photon",
+            "bssrdf",
             "surface_transport",
             "bidir",
             "path_events",

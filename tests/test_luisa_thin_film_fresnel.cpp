@@ -1,6 +1,6 @@
-#include <psycles/render/surfaces/bsdf_tables.h>
+#include <psycles/render/shaders/closures/bsdf_tables.h>
 #include "../src/render/world/bsdf_tables.h"
-#include "../src/render/surfaces/thin_film_fresnel.h"
+#include "../src/render/shaders/closures/thin_film_fresnel.h"
 
 #include <algorithm>
 #include <array>

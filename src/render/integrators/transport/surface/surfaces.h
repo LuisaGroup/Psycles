@@ -3,7 +3,7 @@
 #include "../../../world/scene_data.h"
 #include "../../../schedule/memory/ooc/instance_partition_cache.h"
 #include "../traversal/scene.h"
-#include "../../../surfaces/bsdf.h"
+#include "../bsdf/bsdf.h"
 
 #include <psycles/render/samplers/sampler.h>
 
@@ -58,7 +58,7 @@ struct SurfacePopulationContext {
 struct SurfaceState {
     const shaders::KernelGlobals &kernel_globals;
     shaders::ShaderData &shader_data;
-    surfaces::ClosureTypeMask closure_types;
+    shaders::closure::ClosureTypeMask closure_types;
 };
 
 struct UpperHemisphereGuard {

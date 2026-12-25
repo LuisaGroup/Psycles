@@ -1,17 +1,16 @@
 #include "script.h"
-#include "../../surfaces/fresnel.h"
+#include <psycles/render/shaders/closures/fresnel.h>
 #include "../../../compiler/osl/device/compile.h"
 
-#include "../../surfaces/bsdf.h"
 #include "../context/evaluation.h"
 #include "../closures/allocation.h"
 #include "../closures/microfacet.h"
-#include "../../surfaces/microfacet_fresnel.h"
+#include <psycles/render/shaders/closures/microfacet_fresnel.h>
 #include "../closures/sheen.h"
 #include "../closures/basic.h"
-#include "../../surfaces/microfacet_albedo.h"
+#include "../closures/microfacet_albedo.h"
 
-#include <psycles/render/surfaces/bsdf_tables.h>
+#include <psycles/render/shaders/closures/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/core/device/vector_math.h>
 
@@ -442,14 +441,14 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
                     const auto table_roughness = sqrt(sqrt(ax * ay));
                     const auto energy = table_detail::sample_lut_2d(
                         kernel_globals, table_roughness, mu,
-                        UInt{surfaces::bsdf_lut::ggx_e_offset}, 32u, 32u);
+                        UInt{shaders::closure::bsdf_lut::ggx_e_offset}, 32u, 32u);
                     const auto missing_factor = (1.0f - energy) / energy;
                     microfacet.energy_scale = 1.0f + missing_factor;
                     const auto c = max(entry.color_arg, make_float3(0.0f));
                     $if(!all(c == make_float3(1.0f))) {
                       const auto avg_e = table_detail::sample_lut_1d(
                           kernel_globals, table_roughness,
-                          UInt{surfaces::bsdf_lut::ggx_eavg_offset}, 32u);
+                          UInt{shaders::closure::bsdf_lut::ggx_eavg_offset}, 32u);
                       const auto ms_fres =
                           c * avg_e / (make_float3(1.0f) - c * (1.0f - avg_e));
                       const auto dark =
@@ -562,7 +561,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
                             select(make_float3(0.0f), raw_w, reflective_caustics),
                         .transmission_tint =
                             select(make_float3(0.0f), raw_w, refractive_caustics),
-                        .f0 = clamp(make_float3(surfaces::f0_from_ior(orig_ior)), 0.0f,
+                        .f0 = clamp(make_float3(shaders::closure::f0_from_ior(orig_ior)), 0.0f,
                                     1.0f),
                         .f90 = make_float3(1.0f),
                         .exponent = -orig_ior};
@@ -645,7 +644,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
                         .transmission_tint = select(make_float3(0.0f), t_tint,
                                                     refractive_caustics),
                         .f0 = select(clamp(entry.color_arg, 0.0f, 1.0f),
-                                     clamp(make_float3(surfaces::f0_from_ior(orig_ior)),
+                                     clamp(make_float3(shaders::closure::f0_from_ior(orig_ior)),
                                            0.0f, 1.0f),
                                      is_dielectric),
                         .f90 = make_float3(1.0f),

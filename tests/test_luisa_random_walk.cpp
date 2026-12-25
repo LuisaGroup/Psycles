@@ -1,7 +1,7 @@
-#include "../src/render/integrators/transport/surface/subsurface_random_walk_component.h"
+#include "../src/render/integrators/transport/bssrdf/random_walk.h"
 
 #include <psycles/core/device/directions.h>
-#include <psycles/render/surfaces/visible_normal.h>
+#include <psycles/render/integrators/transport/bsdf/visible_normal.h>
 
 #include <algorithm>
 #include <array>
@@ -305,7 +305,7 @@ int main(int argc, char **argv) {
         const auto regular_entry = random_walk.sample_entry(
             point, closure, regular_random);
         const auto regular_half =
-            psycles::render::surfaces::sample_ggx_visible_normal(
+            psycles::render::bsdf::sample_ggx_visible_normal(
                 closure.bssrdf_normal,
                 point.incoming,
                 closure.bssrdf_roughness,
@@ -345,7 +345,7 @@ int main(int argc, char **argv) {
         const auto skin_refractive_entry = random_walk.sample_entry(
             point, closure, make_float2(0.75f, 0.19f));
         const auto skin_half =
-            psycles::render::surfaces::sample_ggx_visible_normal(
+            psycles::render::bsdf::sample_ggx_visible_normal(
                 closure.bssrdf_normal,
                 point.incoming,
                 closure.bssrdf_roughness,

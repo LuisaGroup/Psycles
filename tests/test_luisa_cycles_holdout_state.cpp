@@ -2,7 +2,7 @@
 #include <psycles/render/shaders/context/shader.h>
 #include "../src/render/shaders/closures/prepare.h"
 #include "../src/render/shaders/context/evaluation.h"
-#include "../src/render/surfaces/mixture.h"
+#include "../src/render/integrators/transport/bsdf/mixture.h"
 
 #include <luisa/luisa-compute.h>
 

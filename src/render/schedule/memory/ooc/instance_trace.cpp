@@ -85,7 +85,7 @@ void OocInstancePartitionCache::Impl::emit_trace_closest_step_impl(
   const auto ray_dir = ray->direction();
   const auto ray_tmin = ray->t_min();
   const auto is_part_src =
-      (source_object != surfaces::ray::invalid_primitive) &
+      (source_object != surface_ray::invalid_primitive) &
       ((source_object & ooc_part_source_object_bit) != 0u);
   const auto src_gid = source_object & ooc_part_source_object_mask;
 
@@ -432,7 +432,7 @@ OocPartitionShadowStepResult OocInstancePartitionCache::emit_trace_shadow_any_st
   const auto ray_tmin = ray->t_min();
   const auto ray_tmax = ray->t_max();
   const auto is_part_src =
-      (source_object != surfaces::ray::invalid_primitive) &
+      (source_object != surface_ray::invalid_primitive) &
       ((source_object & ooc_part_source_object_bit) != 0u);
   const auto src_gid = source_object & ooc_part_source_object_mask;
 

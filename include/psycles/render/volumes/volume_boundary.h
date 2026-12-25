@@ -2,7 +2,7 @@
 
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/spectra/value.h>
-#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/integrators/transport/surface/ray.h>
 
 #include <type_traits>
 
@@ -47,7 +47,7 @@ template<typename Throughput>
     result.valid = result.bounds_bounce <= 1024u; // VOLUME_BOUNDS_MAX
     $if(result.valid) {
       result.rng_offset += integrators::transport::state::bounce_dimension_count;
-      result.ray_tmin = surfaces::ray::intersection_t_offset(ray_length);
+      result.ray_tmin = surface_ray::intersection_t_offset(ray_length);
     };
   };
   return result;

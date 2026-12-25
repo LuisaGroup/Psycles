@@ -5,7 +5,7 @@
 #include "../../../schedule/queues/warp_append_task_queue.h"
 #include "../manifold/walk.h"
 #include "../ris/reservoir.h"
-#include "../../../surfaces/mixture.h"
+#include "../bsdf/mixture.h"
 
 #include "../../../world/geometry/indexed_quad_access.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
@@ -422,7 +422,7 @@ struct CasterChoice {
                 Usage::bit(cc::type_scattering_conductor) |
                 Usage::bit(cc::type_transparent);
             $if(pool.count() > 0u) {
-                const auto pick = surfaces::pick_closure(
+                const auto pick = bsdf::pick_closure(
                     sd, xi, photon_importance.domain);
                 const auto type = pool.closure_type(pick.index);
                 const auto eligible = cc::is_glass_microfacet(type) |
@@ -432,7 +432,7 @@ struct CasterChoice {
                     (type == cc::type_scattering_conductor) |
                     (type == cc::type_thin_glass_transmission) | (type == cc::type_transparent);
                 $if(eligible & (pool.closure_sample_weight(pick.index) > 0.f)) {
-                    const auto sample = surfaces::sample_selected_closure(
+                    const auto sample = bsdf::sample_selected_closure(
                         ctx.kg_caster, sd, pick,
                         types & ctx.kg_caster.closure_usage().surface_closure_mask,
                         photon_importance);
@@ -1031,7 +1031,7 @@ void CausticPhotonMap::compile_emitter(
                            UInt target, UInt light, UInt &miss) noexcept {
         Float3 uvt = make_float3(0.f);
         const auto h = intersect(ray, source.inst, source.prim, target, light, uvt, miss);
-        return MnTraceHit{.hit = h.x != surfaces::ray::invalid_primitive, .inst = h.x, .prim = h.y,
+        return MnTraceHit{.hit = h.x != surface_ray::invalid_primitive, .inst = h.x, .prim = h.y,
                           .bary = uvt.xy(), .t = uvt.z, .shader_object = h.z, .object_flags = h.w};
     };
     auto eval = make_caustics_task_evaluator(path);

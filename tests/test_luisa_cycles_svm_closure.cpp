@@ -1,7 +1,7 @@
 #include "eon_reference.h"
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/surfaces/bsdf.h"
+#include "../src/render/integrators/transport/bsdf/bsdf.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/world/bsdf_tables.h"
 
@@ -20,7 +20,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
 namespace shaders = psycles::render::shaders;
-namespace surfaces = psycles::render::surfaces;
+namespace bsdf = psycles::render::bsdf;
 
 /* These tails are copied word-for-word from the final global SVM buffers of
  * unmodified Cycles 5.2.1 probe scenes. Only the four-word shader jump is
@@ -991,11 +991,11 @@ make_shader_data(Expr<luisa::float3> normal,
         output.write(9u, make_float4(transmission_tint, 0.0f));
         output.write(10u, make_float4(f0, 0.0f));
         output.write(11u, make_float4(f90, 0.0f));
-        const auto direct = surfaces::bsdf_eval(
+        const auto direct = bsdf::bsdf_eval(
             kernel_globals, shader_data, 0u,
             make_float3(0.7956017255783081f, 0.0f,
                         0.6058201789855957f),
-            surfaces::all_closure_types);
+            psycles::render::shaders::closure::all_closure_types);
         output.write(12u, make_float4(direct.value, direct.pdf));
         meta.write(0u, type);
         meta.write(1u, closures.count());

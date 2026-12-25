@@ -8,7 +8,7 @@
 #include <psycles/render/lights/light.h>
 #include <psycles/compiler/translator.h>
 #include <psycles/render/spectra/spectrum.h>
-#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/integrators/transport/surface/ray.h>
 
 #include <array>
 #include <cstddef>
@@ -29,11 +29,11 @@ inline constexpr float kSmsConvTol = 2.0e-5f;
 inline constexpr float kMinStepBeta = 1.0e-3f;
 inline constexpr float kRayEps = 1.0e-4f;
 inline constexpr std::uint32_t kTargetAnyCausticsCaster =
-    surfaces::ray::invalid_primitive - 1u;
+    surface_ray::invalid_primitive - 1u;
 inline constexpr std::uint32_t kTargetAnyCausticsReceiver =
-    surfaces::ray::invalid_primitive - 2u;
+    surface_ray::invalid_primitive - 2u;
 inline constexpr std::uint32_t kTargetCausticsVertex =
-    surfaces::ray::invalid_primitive - 3u;
+    surface_ray::invalid_primitive - 3u;
 
 // Compact geometric state for a smooth specular caster vertex during manifold
 // seed discovery and Newton iteration. Keeping closure payload out of this
@@ -48,8 +48,8 @@ struct CasterVertexVar {
   luisa::compute::Float3 ng{luisa::compute::make_float3(0.0f, 0.0f, 1.0f)};
   luisa::compute::Float2 bary{luisa::compute::make_float2(0.0f)};
   luisa::compute::Float eta{1.0f};
-  luisa::compute::UInt inst{surfaces::ray::invalid_primitive};
-  luisa::compute::UInt prim{surfaces::ray::invalid_primitive};
+  luisa::compute::UInt inst{surface_ray::invalid_primitive};
+  luisa::compute::UInt prim{surface_ray::invalid_primitive};
   luisa::compute::UInt shader_object{0u};
   luisa::compute::Bool backfacing{false};
   // SMS fields (unused by MNEE).
@@ -119,8 +119,8 @@ namespace psycles::render::detail {
 
 struct MnTraceHit {
   luisa::compute::Bool hit{false};
-  luisa::compute::UInt inst{surfaces::ray::invalid_primitive};
-  luisa::compute::UInt prim{surfaces::ray::invalid_primitive};
+  luisa::compute::UInt inst{surface_ray::invalid_primitive};
+  luisa::compute::UInt prim{surface_ray::invalid_primitive};
   luisa::compute::Float2 bary{luisa::compute::make_float2(0.0f)};
   luisa::compute::Float t{0.0f};
   luisa::compute::UInt shader_object{0u};
@@ -172,7 +172,7 @@ struct CausticsSpectralContext {
   std::optional<SampledWavelengths> swl;
   luisa::compute::UInt *vt_miss_page{nullptr};
   SceneKernelGlobals kg_caster;
-  surfaces::ClosureTypeMask caster_closure_types{};
+  shaders::closure::ClosureTypeMask caster_closure_types{};
   shaders::ClosurePool::Options caster_pool_opts{};
   std::size_t closure_cap{2u};
 };

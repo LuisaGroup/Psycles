@@ -89,7 +89,7 @@ proposals in the internal solid angle instead gives exactly one. This
 pairwise value does not specify a film exposure.
 
 A separate *test-only* control can be built without changing any renderer.
-Copy `include/psycles/render/surfaces/layered.h` to a scratch include tree,
+Copy `include/psycles/render/integrators/transport/bsdf/layered.h` to a scratch include tree,
 and prepend the scratch include directory to the coating probe's include
 path. In `connect`, change only the second competitor
 `mis(proposal,e.pdf)` to

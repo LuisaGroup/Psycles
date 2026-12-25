@@ -9,7 +9,7 @@ namespace {
     return select(
         -1.0f,
         cast<float>(value),
-        value != surfaces::ray::invalid_primitive);
+        value != surface_ray::invalid_primitive);
 }
 
 class NullDirectLightTraceRecorder final

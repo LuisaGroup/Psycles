@@ -1,3 +1,5 @@
+add_subdirectory(bsdf)
+
 psycles_engine_component(bidir
     bidir/common.cpp
     bidir/history.cpp
@@ -7,6 +9,12 @@ psycles_engine_component(bidir
     bidir/surface.cpp
     bidir/traversal.cpp
     bidir/wavefront.cpp)
+
+psycles_engine_component(bssrdf
+    bssrdf/intersection.cpp
+    bssrdf/random_walk.cpp
+    bssrdf/state.cpp
+    bssrdf/transport.cpp)
 
 psycles_engine_component(manifold
     manifold/mnee.cpp
@@ -56,14 +64,11 @@ psycles_engine_component(surface_transport
     surface/curve_primitive.cpp
     surface/geometry.cpp
     surface/partitioned_bsdf.cpp
+    surface/population.cpp
     surface/primitive_material.cpp
     surface/ray_portal.cpp
     surface/shader_geometry.cpp
     surface/shader_scatter.cpp
-    surface/subsurface.cpp
-    surface/subsurface_intersection.cpp
-    surface/subsurface_random_walk_component.cpp
-    surface/subsurface_state.cpp
     surface/surface_emission.cpp
     surface/surface_geometry.cpp
     surface/surface_shading.cpp

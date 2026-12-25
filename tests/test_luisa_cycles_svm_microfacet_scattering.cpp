@@ -3,8 +3,8 @@
 #include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/surfaces/microfacet_energy.h"
-#include "../src/render/surfaces/microfacet_scattering.h"
+#include <psycles/render/shaders/closures/microfacet_energy.h>
+#include "../src/render/integrators/transport/bsdf/microfacet_scattering.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "psycles_kernel_bench_support.h"
 
@@ -24,7 +24,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
-namespace surfaces = psycles::render::surfaces;
+namespace bsdf = psycles::render::bsdf;
 namespace mapping = psycles::core::sampling;
 namespace shaders = psycles::render::shaders;
 
@@ -76,7 +76,7 @@ public:
 
         const auto record_sample = [&](std::uint32_t value_index,
                                        std::uint32_t label_index,
-                                       const surfaces::BsdfSample &sample) {
+                                       const bsdf::BsdfSample &sample) {
           output.write(value_index,
                        make_float4(sample.wo, sample.pdf));
           output.write(value_index + 1u,
@@ -101,11 +101,11 @@ public:
                           shaders::MicrofacetFresnel::none),
                       .T = basis.tangent},
             .generalized_schlick = empty_fresnel()};
-        const auto ggx_sample = surfaces::bsdf_microfacet_ggx_sample(
+        const auto ggx_sample = bsdf::bsdf_microfacet_ggx_sample(
             kernel_globals, ggx, geometric_normal, incoming,
             make_float3(0.37f, 0.73f, 0.42f));
         record_sample(0u, 0u, ggx_sample);
-        const auto ggx_eval = surfaces::bsdf_microfacet_ggx_eval(
+        const auto ggx_eval = bsdf::bsdf_microfacet_ggx_eval(
             kernel_globals, ggx, incoming, direct);
         output.write(3u, make_float4(ggx_eval.value, ggx_eval.pdf));
 
@@ -122,11 +122,11 @@ public:
                           shaders::MicrofacetFresnel::none),
                       .T = basis.tangent},
             .generalized_schlick = empty_fresnel()};
-        const auto beckmann_sample = surfaces::bsdf_microfacet_beckmann_sample(
+        const auto beckmann_sample = bsdf::bsdf_microfacet_beckmann_sample(
             kernel_globals, beckmann, geometric_normal, incoming,
             make_float3(0.37f, 0.73f, 0.42f));
         record_sample(4u, 1u, beckmann_sample);
-        const auto beckmann_eval = surfaces::bsdf_microfacet_beckmann_eval(
+        const auto beckmann_eval = bsdf::bsdf_microfacet_beckmann_eval(
             kernel_globals, beckmann, incoming, direct);
         output.write(7u,
                      make_float4(beckmann_eval.value, beckmann_eval.pdf));
@@ -144,15 +144,15 @@ public:
                           shaders::MicrofacetFresnel::dielectric),
                       .T = make_float3(0.0f)},
             .generalized_schlick = empty_fresnel()};
-        const auto glass_reflection = surfaces::bsdf_microfacet_ggx_sample(
+        const auto glass_reflection = bsdf::bsdf_microfacet_ggx_sample(
             kernel_globals, glass, geometric_normal, incoming,
             make_float3(0.37f, 0.73f, 0.01f));
         record_sample(8u, 2u, glass_reflection);
-        const auto glass_refraction = surfaces::bsdf_microfacet_ggx_sample(
+        const auto glass_refraction = bsdf::bsdf_microfacet_ggx_sample(
             kernel_globals, glass, geometric_normal, incoming,
             make_float3(0.37f, 0.73f, 0.90f));
         record_sample(11u, 3u, glass_refraction);
-        const auto glass_eval = surfaces::bsdf_microfacet_ggx_eval(
+        const auto glass_eval = bsdf::bsdf_microfacet_ggx_eval(
             kernel_globals, glass, incoming, direct);
         output.write(14u,
                      make_float4(glass_eval.value, glass_eval.pdf));
@@ -173,11 +173,11 @@ public:
                 .thin_film = {.thickness = 0.0f, .ior = 1.4f},
                 .ior = make_float3(0.3f, 0.8f, 1.2f),
                 .extinction = make_float3(3.0f, 2.0f, 1.5f)}};
-        const auto conductor_sample = surfaces::bsdf_microfacet_ggx_sample(
+        const auto conductor_sample = bsdf::bsdf_microfacet_ggx_sample(
             kernel_globals, conductor, geometric_normal, incoming,
             make_float3(0.21f, 0.83f, 0.5f));
         record_sample(15u, 4u, conductor_sample);
-        const auto conductor_eval = surfaces::bsdf_microfacet_ggx_eval(
+        const auto conductor_eval = bsdf::bsdf_microfacet_ggx_eval(
             kernel_globals, conductor, incoming, direct);
         output.write(18u,
                      make_float4(conductor_eval.value, conductor_eval.pdf));
@@ -198,11 +198,11 @@ public:
                 .thin_film = {.thickness = 0.0f, .ior = 1.3f},
                 .f0 = make_float3(0.8f, 0.4f, 0.1f),
                 .b = make_float3(0.12f, -0.08f, 0.04f)}};
-        const auto f82_sample = surfaces::bsdf_microfacet_ggx_sample(
+        const auto f82_sample = bsdf::bsdf_microfacet_ggx_sample(
             kernel_globals, f82, geometric_normal, incoming,
             make_float3(0.67f, 0.19f, 0.5f));
         record_sample(19u, 5u, f82_sample);
-        const auto f82_eval = surfaces::bsdf_microfacet_ggx_eval(
+        const auto f82_eval = bsdf::bsdf_microfacet_ggx_eval(
             kernel_globals, f82, incoming, direct);
         output.write(22u, make_float4(f82_eval.value, f82_eval.pdf));
 
@@ -226,12 +226,12 @@ public:
                 .f90 = make_float3(1.0f),
                 .exponent = -1.5f}};
         const auto generalized_reflection =
-            surfaces::bsdf_microfacet_ggx_sample(
+            bsdf::bsdf_microfacet_ggx_sample(
                 kernel_globals, generalized, geometric_normal, incoming,
                 make_float3(0.41f, 0.62f, 0.01f));
         record_sample(23u, 6u, generalized_reflection);
         const auto generalized_refraction =
-            surfaces::bsdf_microfacet_ggx_sample(
+            bsdf::bsdf_microfacet_ggx_sample(
                 kernel_globals, generalized, geometric_normal, incoming,
                 make_float3(0.41f, 0.62f, 0.90f));
         record_sample(26u, 7u, generalized_refraction);
@@ -250,7 +250,7 @@ public:
                       .T = make_float3(0.0f)},
             .generalized_schlick = empty_fresnel()};
         const auto thin_singular_sample =
-            surfaces::bsdf_thin_glass_transmission_sample(
+            bsdf::bsdf_thin_glass_transmission_sample(
                 kernel_globals, thin_singular, geometric_normal, incoming,
                 make_float3(0.37f, 0.73f, 0.5f));
         output.write(29u, make_float4(thin_singular_sample.wo,
@@ -270,7 +270,7 @@ public:
                       .T = make_float3(0.0f)},
             .generalized_schlick = empty_fresnel()};
         const auto thin_rough_sample =
-            surfaces::bsdf_thin_glass_transmission_sample(
+            bsdf::bsdf_thin_glass_transmission_sample(
                 kernel_globals, thin_rough, geometric_normal, incoming,
                 make_float3(0.37f, 0.73f, 0.5f));
         output.write(31u,
@@ -293,11 +293,11 @@ public:
         layered.storage = &pool;
         for (auto i = 0u; i < 2u; ++i) {
           const auto random = make_float3(.37f, .73f, i == 0u ? .1f : .9f);
-          const auto sample = surfaces::bsdf_thin_glass_transmission_sample(
+          const auto sample = bsdf::bsdf_thin_glass_transmission_sample(
               kernel_globals, layered, geometric_normal, incoming, random);
-          const auto evaluation = surfaces::bsdf_thin_glass_transmission_eval(
+          const auto evaluation = bsdf::bsdf_thin_glass_transmission_eval(
               kernel_globals, layered, incoming, sample.wo);
-          const auto peak = surfaces::bsdf_thin_glass_transmission_eval(
+          const auto peak = bsdf::bsdf_thin_glass_transmission_eval(
               kernel_globals, thin_rough, incoming, sample.wo);
           const auto cosine = dot(-normal, sample.wo) * psycles::core::inverse_pi;
           const auto expected_dir = i == 0u
@@ -311,19 +311,19 @@ public:
           labels.write(13u + i, sample.label);
         }
 
-        const auto rejected = surfaces::bsdf_microfacet_ggx_sample(
+        const auto rejected = bsdf::bsdf_microfacet_ggx_sample(
             kernel_globals, ggx, geometric_normal, -normal,
             make_float3(0.37f, 0.73f, 0.5f));
         labels.write(10u, rejected.label);
 
         const auto glass_transmission_eval =
-            surfaces::bsdf_microfacet_ggx_eval(
+            bsdf::bsdf_microfacet_ggx_eval(
                 kernel_globals, glass, incoming, glass_refraction.wo);
         output.write(32u,
                      make_float4(glass_transmission_eval.value,
                                  glass_transmission_eval.pdf));
         const auto generalized_transmission_eval =
-            surfaces::bsdf_microfacet_ggx_eval(
+            bsdf::bsdf_microfacet_ggx_eval(
                 kernel_globals, generalized, incoming,
                 generalized_refraction.wo);
         output.write(33u,
@@ -344,12 +344,12 @@ public:
                       .T = basis.tangent},
             .generalized_schlick = empty_fresnel()};
         const auto beckmann_refraction_sample =
-            surfaces::bsdf_microfacet_beckmann_sample(
+            bsdf::bsdf_microfacet_beckmann_sample(
                 kernel_globals, beckmann_refraction, geometric_normal,
                 incoming, make_float3(0.29f, 0.81f, 0.2f));
         record_sample(34u, 11u, beckmann_refraction_sample);
         const auto beckmann_refraction_eval =
-            surfaces::bsdf_microfacet_beckmann_eval(
+            bsdf::bsdf_microfacet_beckmann_eval(
                 kernel_globals, beckmann_refraction, incoming,
                 beckmann_refraction_sample.wo);
         output.write(37u,
@@ -366,11 +366,11 @@ public:
                           shaders::MicrofacetFresnel::none),
                       .T = basis.tangent},
             .generalized_schlick = empty_fresnel()};
-        const auto singular_sample = surfaces::bsdf_microfacet_ggx_sample(
+        const auto singular_sample = bsdf::bsdf_microfacet_ggx_sample(
             kernel_globals, singular, geometric_normal, incoming,
             make_float3(0.37f, 0.73f, 0.42f));
         record_sample(38u, 12u, singular_sample);
-        const auto singular_eval = surfaces::bsdf_microfacet_ggx_eval(
+        const auto singular_eval = bsdf::bsdf_microfacet_ggx_eval(
             kernel_globals, singular, incoming, direct);
         output.write(41u,
                      make_float4(singular_eval.value, singular_eval.pdf));
@@ -394,7 +394,7 @@ public:
                             shaders::MicrofacetFresnel::none),
                         .T = make_float3(1.0f, 0.0f, 0.0f)},
               .generalized_schlick = empty_fresnel()};
-          const auto eval = surfaces::bsdf_microfacet_ggx_eval(
+          const auto eval = bsdf::bsdf_microfacet_ggx_eval(
               kernel_globals, lobe, n, make_float3(1.0f, 0.0f, z));
           output.write(slot, make_float4(eval.value, eval.pdf));
         };
@@ -599,11 +599,11 @@ inline constexpr std::uint32_t bench_label_stride = 2u;
                             is_reference),
                         .T = basis.tangent},
               .generalized_schlick = empty_fresnel()};
-          const auto ggx_sample = surfaces::bsdf_microfacet_ggx_sample(
+          const auto ggx_sample = bsdf::bsdf_microfacet_ggx_sample(
               kernel_globals, ggx, normal, incoming, random);
-          const auto ggx_eval = surfaces::bsdf_microfacet_ggx_eval(
+          const auto ggx_eval = bsdf::bsdf_microfacet_ggx_eval(
               kernel_globals, ggx, incoming, direct);
-          const auto ggx_albedo = surfaces::bsdf_microfacet_estimate_albedo(
+          const auto ggx_albedo = psycles::render::shaders::closure::bsdf_microfacet_estimate_albedo(
               kernel_globals, ggx, incoming, true, false);
 
           const shaders::MicrofacetConductorClosure conductor{
@@ -625,9 +625,9 @@ inline constexpr std::uint32_t bench_label_stride = 2u;
                   .extinction = make_float3(3.0f, 2.0f, 1.5f)}};
           const auto conductor_random =
               select(random, make_float3(0.21f, 0.83f, 0.5f), is_reference);
-          const auto conductor_sample = surfaces::bsdf_microfacet_ggx_sample(
+          const auto conductor_sample = bsdf::bsdf_microfacet_ggx_sample(
               kernel_globals, conductor, normal, incoming, conductor_random);
-          const auto conductor_eval = surfaces::bsdf_microfacet_ggx_eval(
+          const auto conductor_eval = bsdf::bsdf_microfacet_ggx_eval(
               kernel_globals, conductor, incoming, direct);
 
           // Coalesced SoA output: consecutive lanes write consecutive float4

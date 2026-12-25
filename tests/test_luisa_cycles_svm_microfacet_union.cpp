@@ -2,7 +2,7 @@
 #include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/surfaces/microfacet_scattering.h"
+#include "../src/render/integrators/transport/bsdf/microfacet_scattering.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <algorithm>
@@ -15,7 +15,7 @@
 namespace {
 using namespace luisa::compute;
 namespace shaders = psycles::render::shaders;
-namespace surfaces = psycles::render::surfaces;
+namespace bsdf = psycles::render::bsdf;
 namespace closure = psycles::render::shaders::closure;
 namespace mapping = psycles::core::sampling;
 
@@ -91,8 +91,8 @@ constexpr std::array expected{
         const auto view = pool.microfacet(allocation.index);
         const auto random = select(make_float3(0.21f, 0.83f, 0.5f),
                                    make_float3(0.67f, 0.19f, 0.5f), f82);
-        const auto record = [&](const surfaces::BsdfSample &sample,
-                                const surfaces::BsdfEvaluation &eval) noexcept {
+        const auto record = [&](const bsdf::BsdfSample &sample,
+                                const bsdf::BsdfEvaluation &eval) noexcept {
           output.write(lane * 4u, make_float4(sample.wo, sample.pdf));
           output.write(lane * 4u + 1u, make_float4(sample.value, 0.0f));
           output.write(lane * 4u + 2u,
@@ -101,14 +101,14 @@ constexpr std::array expected{
           labels.write(lane, sample.label);
         };
         $if(ggx) {
-          record(surfaces::bsdf_microfacet_ggx_sample(
+          record(bsdf::bsdf_microfacet_ggx_sample(
                      globals, view, normal, incoming, random),
-                 surfaces::bsdf_microfacet_ggx_eval(globals, view, incoming, direct));
+                 bsdf::bsdf_microfacet_ggx_eval(globals, view, incoming, direct));
         }
         $else {
-          record(surfaces::bsdf_microfacet_beckmann_sample(
+          record(bsdf::bsdf_microfacet_beckmann_sample(
                      globals, view, normal, incoming, random),
-                 surfaces::bsdf_microfacet_beckmann_eval(globals, view, incoming, direct));
+                 bsdf::bsdf_microfacet_beckmann_eval(globals, view, incoming, direct));
         };
       }};
 }

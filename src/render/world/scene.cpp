@@ -32,7 +32,7 @@
 #include <psycles/scene/measured_brdf.h>
 #include <psycles/scene/optical_table.h>
 #include <psycles/scene/beam_diffusion.h>
-#include <psycles/render/surfaces/bsdf_tables.h>
+#include <psycles/render/shaders/closures/bsdf_tables.h>
 #include <psycles/render/spectra/cache.h>
 #include <psycles/render/spectra/spectrum.h>
 
@@ -51,7 +51,7 @@ namespace {
     std::set<std::uint32_t> offsets, optics, beams;
     if (snapshot.measured_brdf_tables) {
         std::span<const float> values{*snapshot.measured_brdf_tables};
-        if (values.size() > UINT32_MAX - surfaces::bsdf_lut::total_size) { return false; }
+        if (values.size() > UINT32_MAX - shaders::closure::bsdf_lut::total_size) { return false; }
         std::uint32_t offset = 0u;
         while (!values.empty()) {
             const auto count = values[table::length];

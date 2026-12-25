@@ -7,7 +7,7 @@
 #include "../surface/triangle_primitive.h"
 
 #include <psycles/render/lights/analytic_light_intersection.h>
-#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/integrators/transport/surface/ray.h>
 
 #include <utility>
 
@@ -77,7 +77,7 @@ class ClosestEventStageImpl final
         Float event_distance =
             bounce.hit->committed_ray_t;
         UInt light_hit_index =
-            surfaces::ray::invalid_primitive;
+            surface_ray::invalid_primitive;
         Float3 light_hit_position =
             make_float3(0.0f);
         Float3 light_hit_normal =

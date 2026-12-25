@@ -4,7 +4,7 @@
 
 #include <psycles/render/lights/light.h>
 
-#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/integrators/transport/surface/ray.h>
 #include <psycles/render/lights/distribution.h>
 
 #include <utility>
@@ -106,13 +106,13 @@ class EnvironmentVolumeLightProvider final
                     _event.bounce.sample.invocation.config.scene
                         ->source_background_object_index;
                 _result.light_primitive =
-                    surfaces::ray::
+                    surface_ray::
                         invalid_primitive;
                 _result.light_instance =
-                    surfaces::ray::
+                    surface_ray::
                         invalid_primitive;
                 _result.light_accel_primitive =
-                    surfaces::ray::
+                    surface_ray::
                         invalid_primitive;
                 _result.use_mis = true;
                 _result.emission_is_constant =

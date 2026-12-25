@@ -6,7 +6,7 @@
 
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/core/device/transform.h>
-#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/integrators/transport/surface/ray.h>
 
 #include <limits>
 
@@ -31,7 +31,7 @@ Float3 integrate_surface_ray_offset(const KernelGlobals &kg, const ShaderData &s
       local_P = core::transform::point(object_inverse_transform, local_P);
       local_D = core::transform::direction(object_inverse_transform, local_D);
     };
-    result = surfaces::ray::origin_with_explicit_self_exclusion(
+    result = surface_ray::origin_with_explicit_self_exclusion(
         P, sd.Ng, local_P, local_D, vertices.v0, vertices.v1, vertices.v2);
   };
   return result;

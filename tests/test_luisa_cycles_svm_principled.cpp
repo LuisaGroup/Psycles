@@ -1,9 +1,9 @@
 #include <psycles/render/shaders/context/shader.h>
 
 #include "../src/render/shaders/context/evaluation.h"
-#include "../src/render/surfaces/microfacet_scattering.h"
+#include "../src/render/integrators/transport/bsdf/microfacet_scattering.h"
 #include "../src/render/shaders/closures/principled.h"
-#include "../src/render/surfaces/diffuse.h"
+#include "../src/render/integrators/transport/bsdf/diffuse.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/world/bsdf_tables.h"
 #include "psycles_kernel_bench_support.h"
@@ -25,7 +25,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
 namespace shaders = psycles::render::shaders;
-namespace surfaces = psycles::render::surfaces;
+namespace bsdf = psycles::render::bsdf;
 
 /* Complete compact surface image from the unmodified Cycles 5.2.1
  * `principled_svm_oracle` default material. Only the global shader jump was
@@ -436,9 +436,9 @@ inline constexpr std::uint32_t bench_specular_ior_level_slot = 14u;
                                        microfacet.param.alpha_y,
                                        microfacet.param.ior,
                                        microfacet.param.energy_scale));
-              const auto ev = surfaces::bsdf_microfacet_ggx_eval(
+              const auto ev = bsdf::bsdf_microfacet_ggx_eval(
                   kernel_globals, microfacet, shader_data.wi, wo);
-              const auto sm = surfaces::bsdf_microfacet_ggx_sample(
+              const auto sm = bsdf::bsdf_microfacet_ggx_sample(
                   kernel_globals, microfacet, shader_data.Ng, shader_data.wi,
                   random);
               eval_value = ev.value;
@@ -457,9 +457,9 @@ inline constexpr std::uint32_t bench_specular_ior_level_slot = 14u;
                          make_float4(closure1.weight, closure1.sample_weight));
             $if((closure1.type == closure_type::type_diffuse) &
                 (sample_label == closure_type::label_none)) {
-              const auto ev = surfaces::bsdf_diffuse_eval(
+              const auto ev = bsdf::bsdf_diffuse_eval(
                   closure1, shader_data.wi, wo);
-              const auto sm = surfaces::bsdf_diffuse_sample(
+              const auto sm = bsdf::bsdf_diffuse_sample(
                   closure1, shader_data.Ng, shader_data.wi, random.xy());
               eval_value = ev.value;
               eval_pdf = ev.pdf;

@@ -16,7 +16,9 @@ HOST = {
     "render/lenses": {"core", "scene"},
     "render/lights": {"core", "scene"},
     "render/samplers": {"core", "scene"},
-    "render/surfaces": {"core", "scene"},
+    "render/integrators/transport/bsdf": {"core", "scene", "render/shaders/closures"},
+    "render/integrators/transport/bssrdf": {"core", "scene"},
+    "render/shaders/closures": {"core", "scene"},
     "render/shaders/nodes": {"core", "scene"},
     "render/spectra": {"core", "scene"},
     "platform": {"core"},
@@ -33,7 +35,7 @@ DEVICE_COMPILER = ("compiler/direct/", "compiler/translator.cpp", "compiler/tran
                    "compiler/osl/device/", "compiler/svm/device/")
 RENDER_OWNERS = {
     "integrators", "lenses", "lights", "samplers",
-    "schedule", "sensors", "shaders", "spectra", "surfaces",
+    "schedule", "sensors", "shaders", "spectra",
     "volumes", "world",
 }
 
@@ -239,7 +241,7 @@ class ModuleBoundaries(unittest.TestCase):
     def test_public_layout(self):
         for root in (SOURCE, PUBLIC):
             for moved in ["sampling", "compiler/graph/builders", "compiler/lowering",
-                          "render/math", "render/passes", "render/film", "render/transport"]:
+                          "render/math", "render/surfaces", "render/passes", "render/film", "render/transport"]:
                 self.assertFalse(any(sources(root / moved)), root / moved)
         for path, data in self.files.items():
             if path.is_relative_to(PUBLIC):
@@ -419,10 +421,12 @@ class ModuleBoundaries(unittest.TestCase):
     def test_scattering_contracts(self):
         """Keep storage writes and graph decoding out of scattering modules."""
         violations = []
-        values = {"render/shaders/closures/closure.h", "render/shaders/closures/parameters.h"}
+        values = {f"render/shaders/closures/{header}.h" for header in (
+            "closure", "parameters", "dispatch", "fresnel", "fresnel_math",
+            "microfacet_fresnel", "microfacet_energy", "oren_nayar")}
         for path, deps in self.graph.items():
             name = relative(path)
-            surface = name.startswith("render/surfaces/")
+            surface = name.startswith("render/integrators/transport/bsdf/")
             volume = name.startswith("render/volumes/")
             if surface or volume:
                 for dep in deps:
@@ -474,8 +478,11 @@ class ModuleBoundaries(unittest.TestCase):
                     errors.append(f"{rel} -> {target}")
                 if rel.startswith("platform/") and not target.startswith(("core/", "platform/")):
                     errors.append(f"{rel} -> {target}")
+                if rel.startswith("render/shaders/") and target.startswith(
+                        ("render/integrators/transport/bsdf/", "render/integrators/transport/bssrdf/")):
+                    errors.append(f"{rel} -> {target}")
                 if rel.startswith("render/samplers/") and target.startswith(
-                        ("render/sensors/", "render/lenses/", "render/surfaces/", "render/integrators/transport/", "render/volumes/")):
+                        ("render/sensors/", "render/lenses/", "render/integrators/transport/", "render/volumes/")):
                     errors.append(f"{rel} -> {target}")
                 if (rel.startswith(("render/sensors/", "render/schedule/", "render/integrators/transport/")) or
                         rel in {"render/samplers/independent.cpp", "render/samplers/pmj02bn.cpp"}) and (

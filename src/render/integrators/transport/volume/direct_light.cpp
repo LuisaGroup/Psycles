@@ -16,7 +16,7 @@
 
 #include <psycles/render/lights/analytic_light_sampling.h>
 #include <psycles/render/integrators/transport/state.h>
-#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/integrators/transport/surface/ray.h>
 #include <psycles/render/volumes/volume_analytic_light_sampling.h>
 #include <psycles/render/volumes/volume_light_interval.h>
 #include <psycles/render/lights/distribution.h>
@@ -1063,8 +1063,8 @@ class PathVolumeDirectLightingComponent final
                         ->emit_trace_shadow_any_blocking(
                             surface_shadow_ray,
                             shadow_visibility,
-                            surfaces::ray::invalid_primitive,
-                            surfaces::ray::invalid_primitive,
+                            surface_ray::invalid_primitive,
+                            surface_ray::invalid_primitive,
                             part_occluded, sample.part_wait_resident, light.light_object);
                 }
                 contribution_out = make_float3(0.0f);
@@ -1073,8 +1073,8 @@ class PathVolumeDirectLightingComponent final
                         surface_shadow_ray,
                         0.0f,
                         0.0f,
-                        surfaces::ray::invalid_primitive,
-                        surfaces::ray::invalid_primitive,
+                        surface_ray::invalid_primitive,
+                        surface_ray::invalid_primitive,
                         light.light_object,
                         light.light_primitive,
                         invocation.parameters.transparent_max_bounces,

@@ -139,8 +139,8 @@ public:
             const auto seed_ray = make_ray(cur_p, seed_dir, kRayEps, tmax);
             const auto h = trace_mnee_surface(
                 scene, seed_ray, skip_inst, skip_prim,
-                surfaces::ray::invalid_primitive, surfaces::ray::invalid_primitive,
-                surfaces::ray::invalid_primitive, task.light_object_index,
+                surface_ray::invalid_primitive, surface_ray::invalid_primitive,
+                surface_ray::invalid_primitive, task.light_object_index,
                 local_ooc_ptr);
             if (local_ooc_ptr != nullptr) {
               $if(local_ooc_miss != ooc_invalid_geometry) {
@@ -193,8 +193,8 @@ public:
           const auto tail_ray = make_ray(cur_p, tail_dir, kRayEps, tmax);
           const auto tail_h = trace_mnee_surface(
               scene, tail_ray, skip_inst, skip_prim,
-              surfaces::ray::invalid_primitive, surfaces::ray::invalid_primitive,
-              surfaces::ray::invalid_primitive, task.light_object_index,
+              surface_ray::invalid_primitive, surface_ray::invalid_primitive,
+              surface_ray::invalid_primitive, task.light_object_index,
               local_ooc_ptr);
           if (local_ooc_ptr != nullptr) {
             $if(local_ooc_miss != ooc_invalid_geometry) { chain_ok = false; };

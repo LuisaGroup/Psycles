@@ -1,15 +1,15 @@
-#include <psycles/render/surfaces/bsdf_tables.h>
+#include <psycles/render/shaders/closures/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/compiler/svm/compiler.h>
 
-#include "../src/render/surfaces/bsdf.h"
+#include "../src/render/integrators/transport/bsdf/bsdf.h"
 #include "../src/render/shaders/closures/prepare.h"
-#include "../src/render/surfaces/microfacet_energy.h"
-#include "../src/render/surfaces/microfacet_scattering.h"
-#include "../src/render/surfaces/principled_hair_chiang.h"
-#include "../src/render/surfaces/ray_portal.h"
-#include "../src/render/surfaces/diffuse.h"
+#include <psycles/render/shaders/closures/microfacet_energy.h>
+#include "../src/render/integrators/transport/bsdf/microfacet_scattering.h"
+#include "../src/render/integrators/transport/bsdf/principled_hair_chiang.h"
+#include "../src/render/integrators/transport/bsdf/ray_portal.h"
+#include "../src/render/integrators/transport/bsdf/diffuse.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <array>
@@ -25,7 +25,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
-namespace surfaces = psycles::render::surfaces;
+namespace bsdf = psycles::render::bsdf;
 namespace shaders = psycles::render::shaders;
 
 inline constexpr std::uint32_t scenario_count = 6u;
@@ -45,20 +45,20 @@ inline constexpr std::uint32_t value_count =
 inline constexpr std::uint32_t meta_count =
     modifier_meta_base + modifier_meta_count;
 inline constexpr auto closure_mask =
-    (surfaces::ClosureTypeMask{1u} << closure::type_diffuse) |
-    (surfaces::ClosureTypeMask{1u} << closure::type_microfacet_beckmann) |
-    (surfaces::ClosureTypeMask{1u} << closure::type_hair_chiang) |
-    (surfaces::ClosureTypeMask{1u} << closure::type_ray_portal) |
-    (surfaces::ClosureTypeMask{1u} << closure::type_microfacet_ggx_glass);
+    (psycles::render::shaders::closure::ClosureTypeMask{1u} << closure::type_diffuse) |
+    (psycles::render::shaders::closure::ClosureTypeMask{1u} << closure::type_microfacet_beckmann) |
+    (psycles::render::shaders::closure::ClosureTypeMask{1u} << closure::type_hair_chiang) |
+    (psycles::render::shaders::closure::ClosureTypeMask{1u} << closure::type_ray_portal) |
+    (psycles::render::shaders::closure::ClosureTypeMask{1u} << closure::type_microfacet_ggx_glass);
 inline constexpr auto modifier_closure_mask =
-    (surfaces::ClosureTypeMask{1u} << closure::type_diffuse) |
-    (surfaces::ClosureTypeMask{1u} << closure::type_rough_translucent);
-inline constexpr auto diffuse_only_mask = surfaces::ClosureTypeMask{1u}
+    (psycles::render::shaders::closure::ClosureTypeMask{1u} << closure::type_diffuse) |
+    (psycles::render::shaders::closure::ClosureTypeMask{1u} << closure::type_rough_translucent);
+inline constexpr auto diffuse_only_mask = psycles::render::shaders::closure::ClosureTypeMask{1u}
                                           << closure::type_diffuse;
 
-constexpr bool closure_enabled(surfaces::ClosureTypeMask mask,
+constexpr bool closure_enabled(psycles::render::shaders::closure::ClosureTypeMask mask,
                                std::uint32_t type) noexcept {
-  return (mask & (surfaces::ClosureTypeMask{1u} << type)) != 0u;
+  return (mask & (psycles::render::shaders::closure::ClosureTypeMask{1u} << type)) != 0u;
 }
 
 constexpr auto no_optional_features_mask =
@@ -122,7 +122,7 @@ public:
     return select(
         0.75f, 0.25f,
         index >=
-            surfaces::bsdf_lut::ggx_gen_schlick_s_offset);
+            psycles::render::shaders::closure::bsdf_lut::ggx_gen_schlick_s_offset);
   }
 };
 
@@ -171,14 +171,14 @@ make_shader_data(shaders::ClosurePool *pool) noexcept {
           pool};
 }
 
-void assign(surfaces::BsdfEvaluation &destination,
-            const surfaces::BsdfEvaluation &source) noexcept {
+void assign(bsdf::BsdfEvaluation &destination,
+            const bsdf::BsdfEvaluation &source) noexcept {
   destination.value = source.value;
   destination.pdf = source.pdf;
 }
 
-void assign(surfaces::BsdfSample &destination,
-            const surfaces::BsdfSample &source) noexcept {
+void assign(bsdf::BsdfSample &destination,
+            const bsdf::BsdfSample &source) noexcept {
   destination.value = source.value;
   destination.wo = source.wo;
   destination.pdf = source.pdf;
@@ -280,104 +280,104 @@ void assign(surfaces::BsdfSample &destination,
     const auto evaluation_direction =
         normalize(make_float3(-0.41f, 0.37f, 0.83f));
     const auto generic_sample =
-        surfaces::bsdf_sample(kernel_globals, generic_shader_data,
+        bsdf::bsdf_sample(kernel_globals, generic_shader_data,
                             allocated.index, random, closure_mask);
     const auto generic_evaluation =
-        surfaces::bsdf_eval(kernel_globals, generic_shader_data, allocated.index,
+        bsdf::bsdf_eval(kernel_globals, generic_shader_data, allocated.index,
                           evaluation_direction, closure_mask);
 
-    surfaces::BsdfSample direct_sample{.value = make_float3(0.0f),
+    bsdf::BsdfSample direct_sample{.value = make_float3(0.0f),
                                      .wo = make_float3(0.0f),
                                      .pdf = 0.0f,
                                      .sampled_roughness = make_float2(0.0f),
                                      .eta = 0.0f,
                                      .label = closure::label_none};
-    surfaces::BsdfEvaluation direct_evaluation{.value = make_float3(0.0f),
+    bsdf::BsdfEvaluation direct_evaluation{.value = make_float3(0.0f),
                                              .pdf = 0.0f};
     $switch(scenario) {
       $case(0u) {
         assign(direct_sample,
-               surfaces::bsdf_diffuse_sample(common, common.N,
+               bsdf::bsdf_diffuse_sample(common, common.N,
                                            direct_shader_data.wi, random.xy()));
         assign(direct_evaluation,
-               surfaces::bsdf_diffuse_eval(common, direct_shader_data.wi,
+               bsdf::bsdf_diffuse_eval(common, direct_shader_data.wi,
                                          evaluation_direction));
       };
       $case(1u) {
         const auto closure_value = pool.microfacet_conductor(allocated.index);
-        assign(direct_sample, surfaces::bsdf_microfacet_beckmann_sample(
+        assign(direct_sample, bsdf::bsdf_microfacet_beckmann_sample(
                                   kernel_globals, closure_value, common.N,
                                   direct_shader_data.wi, random));
         assign(direct_evaluation,
-               surfaces::bsdf_microfacet_beckmann_eval(
+               bsdf::bsdf_microfacet_beckmann_eval(
                    kernel_globals, closure_value, direct_shader_data.wi,
                    evaluation_direction));
       };
       $case(2u) {
         const auto closure_value = pool.microfacet_f82_tint(allocated.index);
-        assign(direct_sample, surfaces::bsdf_microfacet_beckmann_sample(
+        assign(direct_sample, bsdf::bsdf_microfacet_beckmann_sample(
                                   kernel_globals, closure_value, common.N,
                                   direct_shader_data.wi, random));
         assign(direct_evaluation,
-               surfaces::bsdf_microfacet_beckmann_eval(
+               bsdf::bsdf_microfacet_beckmann_eval(
                    kernel_globals, closure_value, direct_shader_data.wi,
                    evaluation_direction));
       };
       $case(3u) {
         const auto closure_value = pool.chiang_hair(allocated.index);
         assign(direct_sample,
-               surfaces::bsdf_hair_chiang_sample(kernel_globals, closure_value,
+               bsdf::bsdf_hair_chiang_sample(kernel_globals, closure_value,
                                                direct_shader_data, random));
         assign(direct_evaluation,
-               surfaces::bsdf_hair_chiang_eval(kernel_globals, closure_value,
+               bsdf::bsdf_hair_chiang_eval(kernel_globals, closure_value,
                                              direct_shader_data,
                                              evaluation_direction));
       };
       $case(4u) {
         assign(direct_evaluation,
-               surfaces::bsdf_ray_portal_eval(pool.ray_portal(allocated.index),
+               bsdf::bsdf_ray_portal_eval(pool.ray_portal(allocated.index),
                                             direct_shader_data.wi,
                                             evaluation_direction));
       };
       $default {
         const auto closure_value = pool.microfacet(allocated.index);
-        assign(direct_sample, surfaces::bsdf_microfacet_ggx_sample(
+        assign(direct_sample, bsdf::bsdf_microfacet_ggx_sample(
                                   kernel_globals, closure_value, common.N,
                                   direct_shader_data.wi, random));
         assign(direct_evaluation,
-               surfaces::bsdf_microfacet_ggx_eval(kernel_globals, closure_value,
+               bsdf::bsdf_microfacet_ggx_eval(kernel_globals, closure_value,
                                                 direct_shader_data.wi,
                                                 evaluation_direction));
       };
     };
 
     const auto generic_albedo =
-        surfaces::bsdf_albedo(kernel_globals, generic_shader_data,
+        bsdf::bsdf_albedo(kernel_globals, generic_shader_data,
                             allocated.index, true, true, closure_mask);
     Float3 direct_albedo = common.weight;
     $if(scenario == 1u) {
-      direct_albedo *= surfaces::bsdf_microfacet_estimate_albedo(
+      direct_albedo *= psycles::render::shaders::closure::bsdf_microfacet_estimate_albedo(
           kernel_globals, pool.microfacet_conductor(allocated.index),
           direct_shader_data.wi, true, true);
     }
     $elif(scenario == 2u) {
-      direct_albedo *= surfaces::bsdf_microfacet_estimate_albedo(
+      direct_albedo *= psycles::render::shaders::closure::bsdf_microfacet_estimate_albedo(
           kernel_globals, pool.microfacet_f82_tint(allocated.index),
           direct_shader_data.wi, true, true);
     }
     $elif(scenario == 3u) {
-      direct_albedo *= surfaces::bsdf_hair_chiang_albedo(
+      direct_albedo *= bsdf::bsdf_hair_chiang_albedo(
           pool.chiang_hair(allocated.index), direct_shader_data);
     }
     $elif(scenario == 5u) {
-      direct_albedo *= surfaces::bsdf_microfacet_estimate_albedo(
+      direct_albedo *= psycles::render::shaders::closure::bsdf_microfacet_estimate_albedo(
           kernel_globals, pool.microfacet(allocated.index),
           direct_shader_data.wi, true, true);
     };
 
-    const auto roughness_eta = surfaces::bsdf_roughness_eta(
+    const auto roughness_eta = bsdf::bsdf_roughness_eta(
         pool, allocated.index, common.N, closure_mask);
-    const auto label = surfaces::bsdf_label(kernel_globals, pool, allocated.index,
+    const auto label = bsdf::bsdf_label(kernel_globals, pool, allocated.index,
                                           common.N, closure_mask);
     shaders::closure::blur(pool, allocated.index, 0.73f, closure_mask);
 
@@ -433,11 +433,11 @@ void assign(surfaces::BsdfSample &destination,
                                   .f0 = make_float3(0.1f, 0.2f, 0.3f),
                                   .f90 = make_float3(0.9f, 0.8f, 0.7f),
                                   .exponent = 2.0f}};
-      const auto positive = surfaces::bsdf_microfacet_estimate_albedo(
+      const auto positive = psycles::render::shaders::closure::bsdf_microfacet_estimate_albedo(
           table_kernel_globals, table_closure, direct_shader_data.wi, true,
           false);
       table_closure.generalized_schlick.exponent = -1.5f;
-      const auto negative = surfaces::bsdf_microfacet_estimate_albedo(
+      const auto negative = psycles::render::shaders::closure::bsdf_microfacet_estimate_albedo(
           table_kernel_globals, table_closure, direct_shader_data.wi, true,
           false);
       values.write(table_probe_base + 0u, make_float4(positive, 0.0f));
@@ -457,10 +457,10 @@ void assign(surfaces::BsdfSample &destination,
       auto rough_shader_data = make_shader_data(&rough_translucent_pool);
       rough_shader_data.N = ordinary_normal;
       rough_shader_data.Ng = ordinary_normal;
-      const auto rough_sample = surfaces::bsdf_sample(
+      const auto rough_sample = bsdf::bsdf_sample(
           modifier_kernel_globals, rough_shader_data, rough_translucent.index,
           random, modifier_closure_mask);
-      const auto rough_label = surfaces::bsdf_label(
+      const auto rough_label = bsdf::bsdf_label(
           modifier_kernel_globals, rough_translucent_pool,
           rough_translucent.index, -ordinary_normal, modifier_closure_mask);
       meta.write(modifier_meta_base + 0u, rough_sample.label);
@@ -475,11 +475,11 @@ void assign(surfaces::BsdfSample &destination,
       bump_shader_data.N = make_float3(0.0f, 0.0f, 1.0f);
       bump_shader_data.Ng = bump_normal;
       const auto bump_direction = make_float3(0.8f, 0.0f, -0.6f);
-      const auto corrected_bump = surfaces::bsdf_eval(
+      const auto corrected_bump = bsdf::bsdf_eval(
           kernel_globals, bump_shader_data, bump_closure.index, bump_direction,
           modifier_closure_mask);
       const auto raw_bump =
-          surfaces::bsdf_diffuse_eval(bump_pool.common(bump_closure.index),
+          bsdf::bsdf_diffuse_eval(bump_pool.common(bump_closure.index),
                                     bump_shader_data.wi, bump_direction);
       values.write(modifier_value_base + 0u,
                    make_float4(corrected_bump.value, corrected_bump.pdf));
@@ -489,10 +489,10 @@ void assign(surfaces::BsdfSample &destination,
       auto sample_shader_data = make_shader_data(&bump_pool);
       sample_shader_data.N = bump_normal;
       sample_shader_data.Ng = bump_normal;
-      const auto neutral_sample = surfaces::bsdf_sample(
+      const auto neutral_sample = bsdf::bsdf_sample(
           kernel_globals, sample_shader_data, bump_closure.index, random,
           modifier_closure_mask);
-      const auto shifted_sample = surfaces::bsdf_sample(
+      const auto shifted_sample = bsdf::bsdf_sample(
           modifier_kernel_globals, sample_shader_data, bump_closure.index,
           random, modifier_closure_mask);
       values.write(modifier_value_base + 2u,
@@ -529,18 +529,18 @@ void assign(surfaces::BsdfSample &destination,
         shader_data.Ng = normal;
         const auto random = make_float3(0.37f, 0.73f, 0.42f);
         const auto sample =
-            surfaces::bsdf_sample(kernel_globals, shader_data, allocated.index,
+            bsdf::bsdf_sample(kernel_globals, shader_data, allocated.index,
                                 random, diffuse_only_mask);
         const auto evaluation =
-            surfaces::bsdf_eval(kernel_globals, shader_data, allocated.index,
+            bsdf::bsdf_eval(kernel_globals, shader_data, allocated.index,
                               sample.wo, diffuse_only_mask);
         const auto albedo =
-            surfaces::bsdf_albedo(kernel_globals, shader_data, allocated.index,
+            bsdf::bsdf_albedo(kernel_globals, shader_data, allocated.index,
                                 true, true, diffuse_only_mask);
-        const auto roughness_eta = surfaces::bsdf_roughness_eta(
+        const auto roughness_eta = bsdf::bsdf_roughness_eta(
             pool, allocated.index, sample.wo, diffuse_only_mask);
         const auto specular_roughness =
-            surfaces::bsdf_get_specular_roughness_squared(pool, allocated.index);
+            bsdf::bsdf_get_specular_roughness_squared(pool, allocated.index);
         shaders::closure::blur(pool, allocated.index, 0.73f, diffuse_only_mask);
 
         values.write(0u, make_float4(sample.value, sample.pdf));
@@ -549,7 +549,7 @@ void assign(surfaces::BsdfSample &destination,
         values.write(3u, make_float4(roughness_eta.roughness, roughness_eta.eta,
                                      specular_roughness));
         meta.write(0u, sample.label);
-        meta.write(1u, surfaces::bsdf_label(kernel_globals, pool, allocated.index,
+        meta.write(1u, bsdf::bsdf_label(kernel_globals, pool, allocated.index,
                                           sample.wo, diffuse_only_mask));
       }};
 }

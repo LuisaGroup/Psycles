@@ -6,14 +6,14 @@
 // so fallback/vk/cuda compile only the active closures per kernel.
 
 #include <psycles/scene/scene.h>
-#include <psycles/render/surfaces/bsdf_tables.h>
+#include <psycles/render/shaders/closures/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/surfaces/bsdf.h"
-#include "../src/render/surfaces/diffuse.h"
-#include "../src/render/surfaces/mixture.h"
+#include "../src/render/integrators/transport/bsdf/bsdf.h"
+#include "../src/render/integrators/transport/bsdf/diffuse.h"
+#include "../src/render/integrators/transport/bsdf/mixture.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/world/bsdf_tables.h"
 
@@ -33,10 +33,10 @@ namespace {
 
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
-namespace surfaces = psycles::render::surfaces;
+namespace bsdf = psycles::render::bsdf;
 namespace mapping = psycles::core::sampling;
 namespace shaders = psycles::render::shaders;
-namespace tables = surfaces::bsdf_lut;
+namespace tables = psycles::render::shaders::closure::bsdf_lut;
 namespace table_detail = psycles::render::detail;
 using Usage = psycles::compiler::svm::ClosureUsage;
 
@@ -150,7 +150,7 @@ inline constexpr std::array<CaseDesc, case_count> kCases{{
     {case_surface_shader_mixture, Family::mixture, "surface_shader_mixture", Domain::upper, false},
 }};
 
-constexpr Usage make_usage(surfaces::ClosureTypeMask mask,
+constexpr Usage make_usage(psycles::render::shaders::closure::ClosureTypeMask mask,
                            std::uint32_t fresnel_mask) noexcept {
   Usage u = Usage::none();
   u.surface_closure_mask = mask;
@@ -158,7 +158,7 @@ constexpr Usage make_usage(surfaces::ClosureTypeMask mask,
   return u;
 }
 
-inline constexpr surfaces::ClosureTypeMask kSimpleMask =
+inline constexpr psycles::render::shaders::closure::ClosureTypeMask kSimpleMask =
     Usage::bit(closure::type_diffuse) |
     Usage::bit(closure::type_translucent) |
     Usage::bit(closure::type_oren_nayar) |
@@ -169,7 +169,7 @@ inline constexpr surfaces::ClosureTypeMask kSimpleMask =
     Usage::bit(closure::type_glossy_toon);
 inline constexpr Usage kSimpleUsage = make_usage(kSimpleMask, 0u);
 
-inline constexpr surfaces::ClosureTypeMask kMicrofacetMask =
+inline constexpr psycles::render::shaders::closure::ClosureTypeMask kMicrofacetMask =
     Usage::bit(closure::type_microfacet_ggx) |
     Usage::bit(closure::type_microfacet_ggx_refraction) |
     Usage::bit(closure::type_microfacet_ggx_glass) |
@@ -181,13 +181,13 @@ inline constexpr Usage kMicrofacetUsage = make_usage(
     kMicrofacetMask, Usage::fresnel_none | Usage::fresnel_dielectric |
                          Usage::fresnel_conductor | Usage::fresnel_anisotropic);
 
-inline constexpr surfaces::ClosureTypeMask kHairMask =
+inline constexpr psycles::render::shaders::closure::ClosureTypeMask kHairMask =
     Usage::bit(closure::type_hair_reflection) |
     Usage::bit(closure::type_hair_transmission) |
     Usage::bit(closure::type_hair_chiang);
 inline constexpr Usage kHairUsage = make_usage(kHairMask, 0u);
 
-inline constexpr surfaces::ClosureTypeMask kMixMask =
+inline constexpr psycles::render::shaders::closure::ClosureTypeMask kMixMask =
     Usage::bit(closure::type_diffuse) |
     Usage::bit(closure::type_microfacet_ggx) |
     Usage::bit(closure::type_sheen);
@@ -511,7 +511,7 @@ inline constexpr std::array<float, 8u> kGLWeights{{
     0.3626837834f, 0.3137066459f, 0.2223810345f, 0.1012285363f}};
 
 template <Family Fam>
-[[nodiscard]] auto make_integrate_kernel(surfaces::ClosureTypeMask mask,
+[[nodiscard]] auto make_integrate_kernel(psycles::render::shaders::closure::ClosureTypeMask mask,
                                          Usage usage) {
   return Kernel1D<Buffer<float>, std::uint32_t, std::uint32_t, std::uint32_t,
                   float, float, Buffer<float>>{
@@ -553,11 +553,11 @@ template <Family Fam>
                 mu * frame_N;
             Float pdf = 0.0f;
             if constexpr (Fam == Family::mixture) {
-              pdf = surfaces::evaluate_mixture(
+              pdf = bsdf::evaluate_mixture(
                         kg, sd, wo, shaders::shader_use_mis, mask)
                         .pdf;
             } else {
-              pdf = surfaces::bsdf_eval(kg, sd, 0u, wo, mask).pdf;
+              pdf = bsdf::bsdf_eval(kg, sd, 0u, wo, mask).pdf;
             }
             sum += w_mu * w_phi * pdf;
           };
@@ -567,7 +567,7 @@ template <Family Fam>
 }
 
 template <Family Fam>
-[[nodiscard]] auto make_sample_kernel(surfaces::ClosureTypeMask mask,
+[[nodiscard]] auto make_sample_kernel(psycles::render::shaders::closure::ClosureTypeMask mask,
                                       Usage usage) {
   return Kernel1D<Buffer<float>, std::uint32_t, std::uint32_t, std::uint32_t,
                   float, float, std::uint32_t, Buffer<std::uint32_t>>{
@@ -592,14 +592,14 @@ template <Family Fam>
         Float pdf = 0.0f;
         UInt label = closure::label_none;
         if constexpr (Fam == Family::mixture) {
-          const auto pick = surfaces::pick_closure(sd, u);
+          const auto pick = bsdf::pick_closure(sd, u);
           const auto s =
-              surfaces::sample_selected_closure(kg, sd, pick, mask);
+              bsdf::sample_selected_closure(kg, sd, pick, mask);
           wo = s.wo;
           pdf = s.evaluation.pdf;
           label = s.label;
         } else {
-          const auto s = surfaces::bsdf_sample(kg, sd, 0u, u, mask);
+          const auto s = bsdf::bsdf_sample(kg, sd, 0u, u, mask);
           wo = s.wo;
           pdf = s.pdf;
           label = s.label;
@@ -689,7 +689,7 @@ template <Family Fam>
                               const Buffer<float> &table_buf,
                               Buffer<float> &probs_buf,
                               Buffer<std::uint32_t> &hist_buf,
-                              surfaces::ClosureTypeMask mask, Usage usage) {
+                              psycles::render::shaders::closure::ClosureTypeMask mask, Usage usage) {
   const auto opt = ShaderOption{.enable_cache = false, .enable_fast_math = true};
   const auto integrate_shader =
       device.compile(make_integrate_kernel<Fam>(mask, usage), opt);

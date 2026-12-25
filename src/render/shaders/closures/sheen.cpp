@@ -7,7 +7,7 @@
 #include "allocation.h"
 
 #include <psycles/core/constants.h>
-#include <psycles/render/surfaces/bsdf_tables.h>
+#include <psycles/render/shaders/closures/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/core/device/directions.h>
 #include <psycles/core/device/vector_math.h>
@@ -41,13 +41,13 @@ sheen_setup_result(const KernelGlobals &kernel_globals,
   const auto cosine = dot(normal, shader_data.wi);
   const auto transform_a = table_detail::sample_lut_2d(
       kernel_globals, cosine, canonical_roughness,
-      UInt{surfaces::bsdf_lut::sheen_ltc_offset}, 32u, 32u);
+      UInt{shaders::closure::bsdf_lut::sheen_ltc_offset}, 32u, 32u);
   const auto transform_b = table_detail::sample_lut_2d(
       kernel_globals, cosine, canonical_roughness,
-      UInt{surfaces::bsdf_lut::sheen_ltc_offset + 32u * 32u}, 32u, 32u);
+      UInt{shaders::closure::bsdf_lut::sheen_ltc_offset + 32u * 32u}, 32u, 32u);
   const auto albedo = table_detail::sample_lut_2d(
       kernel_globals, cosine, canonical_roughness,
-      UInt{surfaces::bsdf_lut::sheen_ltc_offset + 2u * 32u * 32u}, 32u, 32u);
+      UInt{shaders::closure::bsdf_lut::sheen_ltc_offset + 2u * 32u * 32u}, 32u, 32u);
   return {
       .param = {.roughness = canonical_roughness,
                 .transform_a = transform_a,

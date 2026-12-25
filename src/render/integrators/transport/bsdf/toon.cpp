@@ -1,0 +1,137 @@
+/* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+ *
+ * SPDX-License-Identifier: Apache-2.0 */
+
+#include "toon.h"
+
+#include <psycles/core/constants.h>
+#include <psycles/render/shaders/closures/closure.h>
+#include <psycles/core/device/directions.h>
+
+#include <luisa/dsl/sugar.h>
+
+namespace psycles::render::bsdf {
+
+using namespace luisa::compute;
+
+namespace {
+
+[[nodiscard]] Float safe_acos(Expr<float> value) noexcept {
+  return acos(clamp(value, -1.0f, 1.0f));
+}
+
+[[nodiscard]] Float toon_intensity(Expr<float> maximum, Expr<float> smooth,
+                                   Expr<float> angle) noexcept {
+  Float intensity = 0.0f;
+  $if(angle < maximum) { intensity = 1.0f; }
+  $elif((angle < maximum + smooth) & (smooth != 0.0f)) {
+    intensity = 1.0f - (angle - maximum) / smooth;
+  };
+  return intensity;
+}
+
+[[nodiscard]] Float toon_sample_angle(const shaders::ToonClosure &closure) noexcept {
+  return min(closure.param.size + closure.param.smooth, core::half_pi);
+}
+
+} // namespace
+
+BsdfEvaluation bsdf_diffuse_toon_eval(const shaders::ToonClosure &closure,
+                                      Expr<luisa::float3>,
+                                      Expr<luisa::float3> wo) noexcept {
+  Float3 value = make_float3(0.0f);
+  Float pdf = 0.0f;
+  const auto cosine = dot(closure.common.N, wo);
+  $if(cosine >= 0.0f) {
+    const auto angle = safe_acos(max(cosine, 0.0f));
+    const auto sample_angle = toon_sample_angle(closure);
+    $if(angle < sample_angle) {
+      pdf = core::inverse_two_pi /
+            core::sampling::one_minus_cosine_from_angle(sample_angle);
+      value = make_float3(pdf * toon_intensity(closure.param.size,
+                                               closure.param.smooth, angle));
+    };
+  };
+  return {.value = value, .pdf = pdf};
+}
+
+BsdfSample bsdf_diffuse_toon_sample(const shaders::ToonClosure &closure,
+                                    Expr<luisa::float3> Ng, Expr<luisa::float3>,
+                                    Expr<luisa::float2> random) noexcept {
+  const auto sample_angle = toon_sample_angle(closure);
+  const auto cone = core::sampling::sample_uniform_cone(
+      closure.common.N,
+      core::sampling::one_minus_cosine_from_angle(sample_angle), random);
+  Float3 value = make_float3(0.0f);
+  Float pdf = cone.pdf;
+  UInt label = shaders::closure::label_none;
+  $if(dot(Ng, cone.direction) > 0.0f) {
+    const auto angle = acos(cone.cosine);
+    value = make_float3(
+        pdf * toon_intensity(closure.param.size, closure.param.smooth, angle));
+    label = shaders::closure::label_reflect | shaders::closure::label_diffuse;
+  }
+  $else { pdf = 0.0f; };
+  return {.value = value,
+          .wo = cone.direction,
+          .pdf = pdf,
+          .sampled_roughness = make_float2(1.0f),
+          .eta = 1.0f,
+          .label = label};
+}
+
+BsdfEvaluation bsdf_glossy_toon_eval(const shaders::ToonClosure &closure,
+                                     Expr<luisa::float3> wi,
+                                     Expr<luisa::float3> wo) noexcept {
+  Float3 value = make_float3(0.0f);
+  Float pdf = 0.0f;
+  const auto incoming_cosine = dot(closure.common.N, wi);
+  const auto outgoing_cosine = dot(closure.common.N, wo);
+  $if((incoming_cosine > 0.0f) & (outgoing_cosine > 0.0f)) {
+    const auto reflection = (2.0f * incoming_cosine) * closure.common.N - wi;
+    const auto angle = safe_acos(max(dot(reflection, wo), 0.0f));
+    const auto sample_angle = toon_sample_angle(closure);
+    $if(angle < sample_angle) {
+      pdf = core::inverse_two_pi /
+            core::sampling::one_minus_cosine_from_angle(sample_angle);
+      value = make_float3(pdf * toon_intensity(closure.param.size,
+                                               closure.param.smooth, angle));
+    };
+  };
+  return {.value = value, .pdf = pdf};
+}
+
+BsdfSample bsdf_glossy_toon_sample(const shaders::ToonClosure &closure,
+                                   Expr<luisa::float3> Ng,
+                                   Expr<luisa::float3> wi,
+                                   Expr<luisa::float2> random) noexcept {
+  Float3 value = make_float3(0.0f);
+  Float3 wo = make_float3(0.0f);
+  Float pdf = 0.0f;
+  UInt label = shaders::closure::label_none;
+  const auto incoming_cosine = dot(closure.common.N, wi);
+  $if(incoming_cosine > 0.0f) {
+    const auto reflection = (2.0f * incoming_cosine) * closure.common.N - wi;
+    const auto sample_angle = toon_sample_angle(closure);
+    const auto cone = core::sampling::sample_uniform_cone(
+        reflection,
+        core::sampling::one_minus_cosine_from_angle(sample_angle),
+        random);
+    wo = cone.direction;
+    $if((dot(Ng, wo) > 0.0f) & (dot(closure.common.N, wo) > 0.0f)) {
+      pdf = cone.pdf;
+      value = make_float3(pdf * toon_intensity(closure.param.size,
+                                               closure.param.smooth,
+                                               acos(cone.cosine)));
+      label = shaders::closure::label_glossy | shaders::closure::label_reflect;
+    };
+  };
+  return {.value = value,
+          .wo = wo,
+          .pdf = pdf,
+          .sampled_roughness = make_float2(1.0f),
+          .eta = 1.0f,
+          .label = label};
+}
+
+} // namespace psycles::render::bsdf

@@ -2,7 +2,7 @@
 #include "pbrt_layer_events.h"
 #include "pbrt_scalar_ops.h"
 #include "pbrt_layer_directions.h"
-#include <psycles/render/surfaces/layered.h>
+#include <psycles/render/integrators/transport/bsdf/layered.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -17,8 +17,8 @@
 
 namespace {
 using namespace pbrt_oracle;
-using S=psycles::render::surfaces::SurfaceScattering<ScalarOps>;
-using Layer=psycles::render::surfaces::LayeredSurface<ScalarOps>;
+using S=psycles::render::bsdf::SurfaceScattering<ScalarOps>;
+using Layer=psycles::render::bsdf::LayeredSurface<ScalarOps>;
 
 S::Alpha axes(const Fixture &p,bool base) {
     return S::ggx(S::alpha(base?p.base_x:p.x,p.remap),S::alpha(base?p.base_y:p.y,p.remap));

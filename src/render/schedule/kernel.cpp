@@ -5,7 +5,7 @@
 #include "../integrators/transport/photon/memory.h"
 #include "../integrators/transport/photon/map.h"
 #include <psycles/platform/cost_model.h>
-#include "../surfaces/filter_glossy.h"
+#include "../shaders/closures/filter_glossy.h"
 #include "../world/geometry/curve_ribbon_component.h"
 #include "../integrators/transport/integrator_limits.h"
 #include "memory/render_memory.h"

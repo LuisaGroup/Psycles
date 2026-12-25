@@ -2,7 +2,7 @@
 #include <psycles/platform/fast_math.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/surfaces/hair.h"
+#include "../src/render/integrators/transport/bsdf/hair.h"
 
 #include <algorithm>
 #include <array>
@@ -18,7 +18,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace shaders = psycles::render::shaders;
-namespace surfaces = psycles::render::surfaces;
+namespace bsdf = psycles::render::bsdf;
 namespace closure = psycles::render::shaders::closure;
 namespace fast_math = psycles::platform::fast_math;
 
@@ -52,8 +52,8 @@ inline constexpr std::uint32_t meta_count = 2u;
     const auto random = make_float2(0.9398114085197449f, 0.12724359333515167f);
 
     const auto reflection_sample =
-        surfaces::bsdf_hair_reflection_sample(reflection, normal, incoming, random);
-    const auto reflection_sample_eval = surfaces::bsdf_hair_reflection_eval(
+        bsdf::bsdf_hair_reflection_sample(reflection, normal, incoming, random);
+    const auto reflection_sample_eval = bsdf::bsdf_hair_reflection_eval(
         reflection, incoming, reflection_sample.wo);
     output.write(0u, make_float4(reflection_sample.wo, reflection_sample.pdf));
     output.write(1u,
@@ -65,9 +65,9 @@ inline constexpr std::uint32_t meta_count = 2u;
         3u,
         make_float4(reflection_sample.value * reflection.common.weight, 0.0f));
 
-    const auto transmission_sample = surfaces::bsdf_hair_transmission_sample(
+    const auto transmission_sample = bsdf::bsdf_hair_transmission_sample(
         transmission, normal, incoming, random);
-    const auto transmission_sample_eval = surfaces::bsdf_hair_transmission_eval(
+    const auto transmission_sample_eval = bsdf::bsdf_hair_transmission_eval(
         transmission, incoming, transmission_sample.wo);
     output.write(4u,
                  make_float4(transmission_sample.wo, transmission_sample.pdf));
@@ -81,11 +81,11 @@ inline constexpr std::uint32_t meta_count = 2u;
         7u, make_float4(transmission_sample.value * transmission.common.weight,
                         0.0f));
 
-    const auto reflection_wrong_side = surfaces::bsdf_hair_reflection_eval(
+    const auto reflection_wrong_side = bsdf::bsdf_hair_reflection_eval(
         reflection, incoming, make_float3(0.0f, 0.0f, -1.0f));
-    const auto transmission_wrong_side = surfaces::bsdf_hair_transmission_eval(
+    const auto transmission_wrong_side = bsdf::bsdf_hair_transmission_eval(
         transmission, incoming, make_float3(0.0f, 0.0f, 1.0f));
-    const auto reflection_grazing = surfaces::bsdf_hair_reflection_eval(
+    const auto reflection_grazing = bsdf::bsdf_hair_reflection_eval(
         reflection, incoming, reflection.param.T);
     output.write(8u, make_float4(reflection_wrong_side.pdf,
                                  transmission_wrong_side.pdf,
@@ -95,12 +95,12 @@ inline constexpr std::uint32_t meta_count = 2u;
                                  fast_math::arc_tangent2(-0.0f, -0.0f),
                                  fast_math::arc_cosine(2.0f),
                                  fast_math::arc_cosine(-2.0f)));
-    const auto reflection_direct = surfaces::bsdf_hair_reflection_eval(
+    const auto reflection_direct = bsdf::bsdf_hair_reflection_eval(
         reflection, incoming, make_float3(0.0f, 0.0f, 1.0f));
     output.write(10u,
                  make_float4(reflection_direct.value * reflection.common.weight,
                              reflection_direct.pdf));
-    const auto transmission_direct = surfaces::bsdf_hair_transmission_eval(
+    const auto transmission_direct = bsdf::bsdf_hair_transmission_eval(
         transmission, incoming,
         make_float3(0.0f, 8.742277657347586e-08f, -1.0f));
     output.write(

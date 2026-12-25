@@ -5,7 +5,7 @@
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/shaders/closures/basic.h"
 #include "../src/render/shaders/closures/bssrdf.h"
-#include "../src/render/surfaces/mixture.h"
+#include "../src/render/integrators/transport/bsdf/mixture.h"
 
 #include <psycles/render/spectra/cache.h>
 #include <psycles/scene/scene.h>
@@ -23,7 +23,7 @@ using namespace luisa::compute;
 namespace render = psycles::render;
 namespace shaders = render::shaders;
 namespace closure = shaders::closure;
-namespace surfaces = render::surfaces;
+namespace bsdf = render::bsdf;
 namespace eon = psycles::test_support::eon;
 using Usage = psycles::compiler::svm::ClosureUsage;
 
@@ -93,13 +93,13 @@ constexpr float anisotropy = 0.25f;
         };
         const Float3 wo = make_float3(sqrt(1.0f - mu * mu), 0.0f,
                                       select(mu, -mu, transmit));
-        const auto direct = surfaces::evaluate_mixture(kg, sd, wo, shaders::shader_use_mis, mask);
+        const auto direct = bsdf::evaluate_mixture(kg, sd, wo, shaders::shader_use_mis, mask);
         const Float3 u = make_float3(0.1f + 0.8f * mu, 0.31f, select(0.125f, 0.875f, transmit));
-        const auto pick = surfaces::pick_closure(sd, u);
-        const auto sampled = surfaces::sample_selected_closure(kg, sd, pick, mask);
-        const auto replay = surfaces::evaluate_mixture(
+        const auto pick = bsdf::pick_closure(sd, u);
+        const auto sampled = bsdf::sample_selected_closure(kg, sd, pick, mask);
+        const auto replay = bsdf::evaluate_mixture(
             kg, sd, sampled.wo, shaders::shader_use_mis, mask);
-        const auto write_value = [&](unsigned offset, const surfaces::MixtureEvaluation &e) {
+        const auto write_value = [&](unsigned offset, const bsdf::MixtureEvaluation &e) {
           if (spectrum) {
             out.write(base + offset, e.spectral_sum->vec4());
           } else {

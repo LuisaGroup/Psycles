@@ -3,7 +3,7 @@
 #include "../events/emissive_triangle.h"
 #include "../../../shaders/context/shader_identity.h"
 
-#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/integrators/transport/surface/ray.h>
 
 #include <utility>
 
@@ -94,7 +94,7 @@ class EmissiveMeshDirectLightProvider final : public DirectLightProvider {
                     0.0f;
                 const auto same_primitive =
                     (emitter.source_primitive_index !=
-                     surfaces::ray::invalid_primitive) &
+                     surface_ray::invalid_primitive) &
                     (emitter.source_primitive_index ==
                      surface.source_primitive_index) &
                     (emitter.source_object_index ==

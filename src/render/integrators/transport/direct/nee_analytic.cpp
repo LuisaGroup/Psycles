@@ -7,7 +7,7 @@
 #include <psycles/render/lights/analytic_light_intersection.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/lights/light.h>
-#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/integrators/transport/surface/ray.h>
 
 #include <utility>
 

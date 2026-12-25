@@ -2,7 +2,7 @@
 #include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/surfaces/sheen.h"
+#include "../src/render/integrators/transport/bsdf/sheen.h"
 
 #include <algorithm>
 #include <array>
@@ -18,7 +18,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace compiler_svm = psycles::compiler::svm;
-namespace surfaces = psycles::render::surfaces;
+namespace bsdf = psycles::render::bsdf;
 namespace closure = psycles::render::shaders::closure;
 namespace mapping = psycles::core::sampling;
 namespace shaders = psycles::render::shaders;
@@ -55,10 +55,10 @@ static_assert(
                       .transform_b = -0.18f,
                       .T = basis.tangent,
                       .B = basis.bitangent}};
-        const auto sheen_sample = surfaces::bsdf_sheen_sample(
+        const auto sheen_sample = bsdf::bsdf_sheen_sample(
             sheen, geometric_normal, incoming, random);
         const auto sheen_eval =
-            surfaces::bsdf_sheen_eval(sheen, incoming, direct);
+            bsdf::bsdf_sheen_eval(sheen, incoming, direct);
         output.write(0u, make_float4(sheen_sample.wo, sheen_sample.pdf));
         output.write(1u, make_float4(sheen_sample.value, 0.0f));
         output.write(2u, make_float4(sheen_eval.value, sheen_eval.pdf));
@@ -68,7 +68,7 @@ static_assert(
                                  sheen_sample.sampled_roughness.x));
         labels.write(0u, sheen_sample.label);
 
-        const auto rejected_sheen = surfaces::bsdf_sheen_sample(
+        const auto rejected_sheen = bsdf::bsdf_sheen_sample(
             sheen, -geometric_normal, incoming, random);
         output.write(4u,
                      make_float4(rejected_sheen.value, rejected_sheen.pdf));
@@ -76,11 +76,11 @@ static_assert(
         labels.write(1u, rejected_sheen.label);
 
         const auto backside_sheen =
-            surfaces::bsdf_sheen_eval(sheen, incoming, -normal);
+            bsdf::bsdf_sheen_eval(sheen, incoming, -normal);
         output.write(6u,
                      make_float4(backside_sheen.value, backside_sheen.pdf));
         const auto tangent_sheen =
-            surfaces::bsdf_sheen_eval(sheen, incoming, sheen.param.T);
+            bsdf::bsdf_sheen_eval(sheen, incoming, sheen.param.T);
         output.write(7u,
                      make_float4(tangent_sheen.value, tangent_sheen.pdf));
 
@@ -95,9 +95,9 @@ static_assert(
             normalize(0.92f * basis.tangent + 0.39f * normal);
         const auto velvet_direct =
             normalize(0.80f * basis.tangent + 0.60f * normal);
-        const auto velvet_sample = surfaces::bsdf_ashikhmin_velvet_sample(
+        const auto velvet_sample = bsdf::bsdf_ashikhmin_velvet_sample(
             velvet, geometric_normal, velvet_incoming, random);
-        const auto velvet_eval = surfaces::bsdf_ashikhmin_velvet_eval(
+        const auto velvet_eval = bsdf::bsdf_ashikhmin_velvet_eval(
             velvet, velvet_incoming, velvet_direct);
         output.write(8u, make_float4(velvet_sample.wo, velvet_sample.pdf));
         output.write(9u, make_float4(velvet_sample.value, 0.0f));
@@ -108,7 +108,7 @@ static_assert(
                                  velvet_sample.sampled_roughness.y));
         labels.write(2u, velvet_sample.label);
 
-        const auto rejected_velvet = surfaces::bsdf_ashikhmin_velvet_sample(
+        const auto rejected_velvet = bsdf::bsdf_ashikhmin_velvet_sample(
             velvet, -geometric_normal, velvet_incoming, random);
         output.write(12u,
                      make_float4(rejected_velvet.value,
@@ -116,19 +116,19 @@ static_assert(
         output.write(13u, make_float4(rejected_velvet.wo, 0.0f));
         labels.write(3u, rejected_velvet.label);
 
-        const auto backside_velvet = surfaces::bsdf_ashikhmin_velvet_eval(
+        const auto backside_velvet = bsdf::bsdf_ashikhmin_velvet_eval(
             velvet, velvet_incoming, -normal);
         output.write(14u,
                      make_float4(backside_velvet.value,
                                  backside_velvet.pdf));
         const auto singular_velvet =
-            surfaces::bsdf_ashikhmin_velvet_eval(velvet, normal, normal);
+            bsdf::bsdf_ashikhmin_velvet_eval(velvet, normal, normal);
         output.write(15u,
                      make_float4(singular_velvet.value,
                                  singular_velvet.pdf));
 
         const auto rejected_incoming =
-            surfaces::bsdf_ashikhmin_velvet_sample(
+            bsdf::bsdf_ashikhmin_velvet_sample(
                 velvet, geometric_normal, -normal, random);
         output.write(16u,
                      make_float4(rejected_incoming.wo,

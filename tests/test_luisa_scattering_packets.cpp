@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // XYZ3 and four-wavelength material transport through the production SVM dispatcher.
-#include "../src/render/surfaces/bsdf.h"
+#include "../src/render/integrators/transport/bsdf/bsdf.h"
 #include <psycles/render/shaders/context/shader.h>
-#include "../src/render/surfaces/scattering_closure.h"
+#include "../src/render/integrators/transport/bsdf/scattering_closure.h"
 #include "../src/render/shaders/closures/surface_nodes.h"
-#include "../src/render/surfaces/mixture.h"
+#include "../src/render/integrators/transport/bsdf/mixture.h"
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/compiler/svm/node_types.h>
 #include <bit>
@@ -12,16 +12,16 @@
 #include <iomanip>
 #include "../src/render/world/bsdf_tables.h"
 #include <psycles/compiler/svm/scattering_options.h>
-#include <psycles/render/surfaces/layered.h>
+#include <psycles/render/integrators/transport/bsdf/layered.h>
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "reference/pbrt_scalar_ops.h"
 #include "reference/pbrt_layer_directions.h"
 #include <psycles/scene/optical_table.h>
 #include <psycles/scene/measured_brdf.h>
-#include <psycles/render/surfaces/bsdf_tables.h>
+#include <psycles/render/shaders/closures/bsdf_tables.h>
 #include <psycles/render/spectra/cache.h>
 #include <psycles/render/spectra/spectrum.h>
-#include <psycles/render/surfaces/fiber.h>
+#include <psycles/render/integrators/transport/bsdf/fiber.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -34,14 +34,14 @@
 namespace {
 using namespace luisa::compute;
 namespace render = psycles::render;
-namespace surfaces = psycles::render::surfaces;
+namespace bsdf = psycles::render::bsdf;
 namespace shaders = render::shaders;
 namespace shader=shaders::detail;
 namespace tag=render::shaders::closure;
 namespace optical=psycles::scene::optical_table;
-using S=surfaces::SurfaceScattering<pbrt_oracle::ScalarOps>;
-using Fiber=surfaces::FiberScattering<pbrt_oracle::ScalarOps>;
-using Layer=surfaces::LayeredSurface<pbrt_oracle::ScalarOps>;
+using S=bsdf::SurfaceScattering<pbrt_oracle::ScalarOps>;
+using Fiber=bsdf::FiberScattering<pbrt_oracle::ScalarOps>;
+using Layer=bsdf::LayeredSurface<pbrt_oracle::ScalarOps>;
 using V=pbrt_oracle::V;
 constexpr unsigned glass=tag::type_scattering_dielectric;
 constexpr unsigned metal=tag::type_scattering_conductor;
@@ -60,7 +60,7 @@ class Globals final : public psycles::test_support::DefaultKernelGlobals {
 public:
     Globals(const BufferFloat &t,const render::SpectrumInstance &s):tables(t),spec(s) {}
     Float bsdf_lut_data(Expr<unsigned> i) const noexcept override {
-        return tables.read(i-render::surfaces::bsdf_lut::total_size);
+        return tables.read(i-render::shaders::closure::bsdf_lut::total_size);
     }
     const render::SpectrumInstance *spectrum() const noexcept override { return &spec; }
     bool has_dispersive_materials() const noexcept override { return true; }
@@ -150,11 +150,11 @@ bool measured(Device &device,bool xyz) {
         Globals kg(data,*spec);
         const auto wi=make_float3(-.8f,0.f,.6f);
         const auto eval=[&](Float3 direction,render::BsdfTransport mode) {
-            return surfaces::bsdf_eval_spectral(kg,sd,a.index,direction,*spec,swl,measured_mask,mode);
+            return bsdf::bsdf_eval_spectral(kg,sd,a.index,direction,*spec,swl,measured_mask,mode);
         };
         const auto r=eval(wi,render::physical_radiance),t=eval(wi,render::adjoint_importance);
         const auto invalid=eval(normalize(make_float3(1.f,0.f,-.1f)),render::adjoint_importance);
-        const auto drawn=surfaces::bsdf_sample_spectral(kg,sd,a.index,make_float3(.3f,.2f,.1f),*spec,
+        const auto drawn=bsdf::bsdf_sample_spectral(kg,sd,a.index,make_float3(.3f,.2f,.1f),*spec,
                                                        swl,measured_mask,render::physical_radiance);
         const auto e=eval(drawn.wo,render::physical_radiance);
         out.write(6u*i,r.value.chunk_at(0));
@@ -246,9 +246,9 @@ bool run(Device &device,bool radiance,bool xyz) {
                 select(1.5f,1.f,coated),2.f,primary,secondary,
                 make_float3(0.f),.1f,0.f,.1f,.1f,8u,1u,offset,false});
             Globals kg(data,*spec);
-            const auto s=surfaces::bsdf_sample_spectral(kg,sd,a.index,random.xyz(),
+            const auto s=bsdf::bsdf_sample_spectral(kg,sd,a.index,random.xyz(),
                                                        *spec,wavelengths,mask,mode);
-            const auto e=surfaces::bsdf_eval_spectral(kg,sd,a.index,s.wo,*spec,wavelengths,mask,mode);
+            const auto e=bsdf::bsdf_eval_spectral(kg,sd,a.index,s.wo,*spec,wavelengths,mask,mode);
             const auto decoded=spec->decode_scale_invariant_eval(primary,wavelengths);
             const auto r=spec->decode_reflectance_eval(primary,wavelengths);
             const auto t=spec->decode_reflectance_eval(secondary,wavelengths);
@@ -391,7 +391,7 @@ bool frame_diffuse_check(Device &device) {
             0u,0u,0u,0u,0.f,.6f,0u,0.f,1.f,0.f,0.f,0.f,0.f,0.f,0.f,t,b,I,I,0u,&f};
         sd.spectrum=&*spec;
         sd.wavelengths.emplace(w);
-        const auto s=surfaces::bsdf_sample_spectral(kg,sd,0u,q.xyz(),*spec,w,cmask,render::physical_radiance);
+        const auto s=bsdf::bsdf_sample_spectral(kg,sd,0u,q.xyz(),*spec,w,cmask,render::physical_radiance);
         const auto wo=s.wo;
         const auto revng=select(ng,-ng,wo.z<0.f);
         add_pair(r,revng);
@@ -399,16 +399,16 @@ bool frame_diffuse_check(Device &device) {
             0u,0u,0u,0u,0.f,.6f,0u,0.f,1.f,0.f,0.f,0.f,0.f,0.f,0.f,t,b,I,I,0u,&r};
         reverse.spectrum=&*spec;
         reverse.wavelengths.emplace(w);
-        const auto sample_again=surfaces::bsdf_sample_spectral(kg,sd,0u,q.xyz(),*spec,w,cmask,render::adjoint_importance);
-        const auto eval=surfaces::bsdf_eval_spectral(kg,sd,0u,wo,*spec,w,cmask,render::physical_radiance);
-        const auto rev=surfaces::bsdf_eval_spectral(kg,reverse,0u,ng,*spec,w,cmask,render::adjoint_importance);
-        const auto fwd=surfaces::bsdf_eval_spectral(kg,sd,0u,wo,*spec,w,cmask,render::adjoint_importance);
-        const auto back=surfaces::bsdf_eval_spectral(kg,reverse,0u,ng,*spec,w,cmask,render::physical_radiance);
-        const auto invalid=surfaces::bsdf_eval_spectral(kg,sd,0u,-wo,*spec,w,cmask,render::physical_radiance);
-        const auto legacy=surfaces::bsdf_eval_spectral(kg,sd,1u,wo,*spec,w,cmask,render::reduced_radiance);
-        const auto pp=surfaces::mixture_pdf_pair(kg,sd,reverse,cmask);
+        const auto sample_again=bsdf::bsdf_sample_spectral(kg,sd,0u,q.xyz(),*spec,w,cmask,render::adjoint_importance);
+        const auto eval=bsdf::bsdf_eval_spectral(kg,sd,0u,wo,*spec,w,cmask,render::physical_radiance);
+        const auto rev=bsdf::bsdf_eval_spectral(kg,reverse,0u,ng,*spec,w,cmask,render::adjoint_importance);
+        const auto fwd=bsdf::bsdf_eval_spectral(kg,sd,0u,wo,*spec,w,cmask,render::adjoint_importance);
+        const auto back=bsdf::bsdf_eval_spectral(kg,reverse,0u,ng,*spec,w,cmask,render::physical_radiance);
+        const auto invalid=bsdf::bsdf_eval_spectral(kg,sd,0u,-wo,*spec,w,cmask,render::physical_radiance);
+        const auto legacy=bsdf::bsdf_eval_spectral(kg,sd,1u,wo,*spec,w,cmask,render::reduced_radiance);
+        const auto pp=bsdf::mixture_pdf_pair(kg,sd,reverse,cmask);
         UInt sides=0u;
-        const auto nee=surfaces::evaluate_mixture(kg,sd,wo,shaders::shader_use_mis,
+        const auto nee=bsdf::evaluate_mixture(kg,sd,wo,shaders::shader_use_mis,
                                                        cmask,render::physical_radiance,&sides);
         const auto expected_label=tag::label_reflect|tag::label_diffuse;
         out.write(i*rows,make_float4(wo,s.pdf));
@@ -528,9 +528,9 @@ bool regularized_packet(Device &device) {
             constexpr auto models=(1ull<<glass)|(1ull<<metal);
             Globals kg(lut,*spec);
             const auto w=spec->sample_wavelengths(.14f);
-            const auto s=surfaces::bsdf_sample_spectral(kg,sd,0u,make_float3(.31f,.23f,.80f),*spec,w,models,render::physical_radiance);
+            const auto s=bsdf::bsdf_sample_spectral(kg,sd,0u,make_float3(.31f,.23f,.80f),*spec,w,models,render::physical_radiance);
             sample_pdf=s.pdf;
-            eval_pdf=surfaces::bsdf_eval_spectral(kg,sd,0u,s.wo,*spec,w,models,render::physical_radiance).pdf;
+            eval_pdf=bsdf::bsdf_eval_spectral(kg,sd,0u,s.wo,*spec,w,models,render::physical_radiance).pdf;
         };
         out.write(i*2u+1u,make_float4(select(0.f,1.f,eval),sample_pdf,eval_pdf,0.f));
     };
@@ -561,7 +561,7 @@ bool regularized_packet(Device &device) {
 // A real XYZ3 kernel uses one proposal per paired single/multi draw. Check its
 // unmodified PDF and the directional value correction independently on CPU.
 namespace energy_check {
-namespace tables=render::surfaces::bsdf_lut;
+namespace tables=render::shaders::closure::bsdf_lut;
 namespace opt=psycles::compiler::svm::scattering_options;
 
 struct Case {
@@ -684,8 +684,8 @@ bool check(Device &device,bool radiance,unsigned trials) {
             pool.set_sample_weight(a.index,1.f);
             pool.set_scattering(a.index,{tangent,p.x,p.y,p.w,2.f,zero,zero,zero,.1f,0.f,0.f,0.f,8u,flags,offset,false});
             const Lookup kg(lut,*spec);
-            const auto s=surfaces::bsdf_sample_spectral(kg,sd,a.index,r.xyz(),*spec,wavelengths,bare,mode);
-            const auto e=surfaces::bsdf_eval_spectral(kg,sd,a.index,s.wo,*spec,wavelengths,bare,mode);
+            const auto s=bsdf::bsdf_sample_spectral(kg,sd,a.index,r.xyz(),*spec,wavelengths,bare,mode);
+            const auto e=bsdf::bsdf_eval_spectral(kg,sd,a.index,s.wo,*spec,wavelengths,bare,mode);
             output.write(i*fields,s.value.chunk_at(0));
             output.write(i*fields+1u,make_float4(s.wo,s.pdf));
             output.write(i*fields+2u,e.value.chunk_at(0));
@@ -794,7 +794,7 @@ struct TangentAudit : pbrt_oracle::ScalarOps {
         return yes ? a:b;
     }
 };
-using Replay=surfaces::LayeredSurface<TangentAudit>;
+using Replay=bsdf::LayeredSurface<TangentAudit>;
 
 bool run(Device &device,const char *path,float endpoint,bool angular=false,bool tilted=false) {
     constexpr unsigned fields=10,angles=3u;
@@ -884,11 +884,11 @@ bool run(Device &device,const char *path,float endpoint,bool angular=false,bool 
         const auto p=pool.scattering(0u);
         const auto spectral=spec->decode_reflectance_eval(p.primary,wavelengths);
         const Globals kg(lut,*spec);
-        const auto s=surfaces::bsdf_sample_spectral(kg,sd,0u,r.xyz(),*spec,wavelengths,
+        const auto s=bsdf::bsdf_sample_spectral(kg,sd,0u,r.xyz(),*spec,wavelengths,
                                                   model_mask,render::physical_radiance);
         const Float3 d=angular?world(inputs.read(2u*total+i).xyz()):
             make_float3(sqrt(1.f-u.z*u.z)*cos(u.w),sqrt(1.f-u.z*u.z)*sin(u.w),u.z);
-        const auto e=surfaces::bsdf_eval_spectral(kg,sd,0u,d,*spec,wavelengths,model_mask,
+        const auto e=bsdf::bsdf_eval_spectral(kg,sd,0u,d,*spec,wavelengths,model_mask,
                                                 render::physical_radiance);
         out.write(i*fields,s.value.chunk_at(0));
         const Float3 local=tilted ? make_float3(dot(s.wo,tangent),dot(s.wo,binormal),dot(s.wo,normal)):s.wo;
@@ -903,7 +903,7 @@ bool run(Device &device,const char *path,float endpoint,bool angular=false,bool 
         if (angular) {
             Float again=0.f;
             $if(s.pdf>0.f) {
-                const auto replay=surfaces::bsdf_eval_spectral(kg,sd,0u,s.wo,*spec,wavelengths,model_mask,
+                const auto replay=bsdf::bsdf_eval_spectral(kg,sd,0u,s.wo,*spec,wavelengths,model_mask,
                                                                render::physical_radiance);
                 again=replay.pdf;
             };
@@ -994,7 +994,7 @@ bool run(Device &device,const char *path,float endpoint,bool angular=false,bool 
         }
         return pass;
     }
-    using Sweep=surfaces::SurfaceScattering<TangentAudit>;
+    using Sweep=bsdf::SurfaceScattering<TangentAudit>;
     const Replay counterfactual({Sweep::ggx(get(9),get(10)),Sweep::ggx(get(11),get(12)),get(13),coated_metal,
         primary,secondary,{},get(14),get(15),code[17],code[18]},true);
     std::cout<<"angle,accepted,disagree,weight_rel,direction_rms,direction_outliers,pole_switch,device,host,eval,pdf,median,p90\n";

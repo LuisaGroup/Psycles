@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Exercise the production pool layout and BSDF dispatch, independently of
 // camera and lighting. Reference templates also have a pinned PBRT oracle.
-#include "../src/render/surfaces/bsdf.h"
+#include "../src/render/integrators/transport/bsdf/bsdf.h"
 #include <psycles/render/shaders/context/shader.h>
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "reference/pbrt_scalar_ops.h"
-#include <psycles/render/surfaces/fiber.h>
-#include <psycles/render/surfaces/layered.h>
+#include <psycles/render/integrators/transport/bsdf/fiber.h>
+#include <psycles/render/integrators/transport/bsdf/layered.h>
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -16,14 +16,14 @@
 namespace {
 using namespace luisa::compute;
 namespace render = psycles::render;
-namespace surfaces = psycles::render::surfaces;
+namespace bsdf = psycles::render::bsdf;
 namespace shaders = render::shaders;
 namespace tag=render::shaders::closure;
 using Ops=pbrt_oracle::ScalarOps;
 using V=pbrt_oracle::V;
-using S=surfaces::SurfaceScattering<Ops>;
-using Layer=surfaces::LayeredSurface<Ops>;
-using Fiber=surfaces::FiberScattering<Ops>;
+using S=bsdf::SurfaceScattering<Ops>;
+using Layer=bsdf::LayeredSurface<Ops>;
+using Fiber=bsdf::FiberScattering<Ops>;
 constexpr unsigned draws=1024u;
 constexpr unsigned first=tag::type_scattering_dielectric;
 constexpr unsigned last=tag::type_scattering_fresnel_exit;
@@ -118,9 +118,9 @@ bool run(Device &device,bool radiance) {
                 1.5f,2.f,make_float3(.55f,.32f,.19f),make_float3(.36f,.4f,.16f),
                 make_float3(.15f),.25f,.2f,.26f,.31f,8u,2u,0u,convert});
             psycles::test_support::DefaultKernelGlobals kg;
-            const auto sample=surfaces::bsdf_sample(kg,sd,a.index,random.read(i).xyz(),
+            const auto sample=bsdf::bsdf_sample(kg,sd,a.index,random.read(i).xyz(),
                                                    tag::scattering_mask,transport);
-            const auto eval=surfaces::bsdf_eval(kg,sd,a.index,make_float3(-.8f,0.f,.6f),
+            const auto eval=bsdf::bsdf_eval(kg,sd,a.index,make_float3(-.8f,0.f,.6f),
                                                tag::scattering_mask,transport);
             output.write(3u*i,make_float4(sample.value,sample.pdf));
             output.write(3u*i+1u,make_float4(sample.wo,sample.eta));

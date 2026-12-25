@@ -8,18 +8,18 @@
 //   Part C: Monte Carlo directional albedo bounds & Huang Hair MC consistency.
 
 #include <psycles/scene/scene.h>
-#include <psycles/render/surfaces/bsdf_tables.h>
+#include <psycles/render/shaders/closures/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/render/spectra/cache.h>
 #include <psycles/render/spectra/spectrum.h>
 
-#include "../src/render/surfaces/bsdf.h"
-#include "../src/render/surfaces/microfacet_scattering.h"
-#include "../src/render/surfaces/principled_hair_huang.h"
-#include "../src/render/surfaces/diffuse.h"
-#include "../src/render/surfaces/mixture.h"
+#include "../src/render/integrators/transport/bsdf/bsdf.h"
+#include "../src/render/integrators/transport/bsdf/microfacet_scattering.h"
+#include "../src/render/integrators/transport/bsdf/principled_hair_huang.h"
+#include "../src/render/integrators/transport/bsdf/diffuse.h"
+#include "../src/render/integrators/transport/bsdf/mixture.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/world/bsdf_tables.h"
 
@@ -39,12 +39,12 @@ namespace {
 
 using namespace luisa::compute;
 namespace b = psycles::render;
-namespace surfaces = psycles::render::surfaces;
+namespace bsdf = psycles::render::bsdf;
 namespace c = psycles::scene;
 namespace closure = psycles::render::shaders::closure;
 namespace mapping = psycles::core::sampling;
 namespace shaders = psycles::render::shaders;
-namespace tables = surfaces::bsdf_lut;
+namespace tables = psycles::render::shaders::closure::bsdf_lut;
 namespace table_detail = psycles::render::detail;
 using Usage = psycles::compiler::svm::ClosureUsage;
 
@@ -52,7 +52,7 @@ inline constexpr float half_pi = 1.57079632679489661923f;
 inline constexpr float two_pi = 6.28318530717958647692f;
 inline constexpr float pi = 3.14159265358979323846f;
 
-constexpr Usage make_usage(surfaces::ClosureTypeMask mask,
+constexpr Usage make_usage(psycles::render::shaders::closure::ClosureTypeMask mask,
                            std::uint32_t fresnel_mask) noexcept {
   Usage u = Usage::none();
   u.surface_closure_mask = mask;
@@ -506,7 +506,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
 template <RgbFamily Fam>
 [[nodiscard]] bool run_rgb_family(
     Device &device, Stream &stream, const Buffer<float> &table_buf,
-    std::span<const RgbCaseInfo> cases, surfaces::ClosureTypeMask mask,
+    std::span<const RgbCaseInfo> cases, psycles::render::shaders::closure::ClosureTypeMask mask,
     Usage usage, bool thin_film, std::uint32_t seed_salt) {
   constexpr std::uint32_t spc = 512u;
   const std::uint32_t n_cases = static_cast<std::uint32_t>(cases.size());
@@ -550,9 +550,9 @@ template <RgbFamily Fam>
         Float2 s_rough = make_float2(0.0f);
         UInt s_label = closure::label_none;
         if constexpr (Fam == RgbFamily::mixture) {
-          const auto pick = surfaces::pick_closure(sd, u);
+          const auto pick = bsdf::pick_closure(sd, u);
           const auto s =
-              surfaces::sample_selected_closure(kg, sd, pick, mask);
+              bsdf::sample_selected_closure(kg, sd, pick, mask);
           s_val = s.evaluation.sum;
           s_wo = s.wo;
           s_pdf = s.evaluation.pdf;
@@ -560,7 +560,7 @@ template <RgbFamily Fam>
           s_rough = s.sampled_roughness;
           s_label = s.label;
         } else {
-          const auto s = surfaces::bsdf_sample(kg, sd, 0u, u, mask);
+          const auto s = bsdf::bsdf_sample(kg, sd, 0u, u, mask);
           s_val = s.value;
           s_wo = s.wo;
           s_pdf = s.pdf;
@@ -614,12 +614,12 @@ template <RgbFamily Fam>
             Float3 e_val = make_float3(0.0f);
             Float e_pdf = 0.0f;
             if constexpr (Fam == RgbFamily::mixture) {
-              const auto ev = surfaces::evaluate_mixture(
+              const auto ev = bsdf::evaluate_mixture(
                   kg, sd, s_wo, shaders::shader_use_mis, mask);
               e_val = ev.sum;
               e_pdf = ev.pdf;
             } else {
-              const auto ev = surfaces::bsdf_eval(kg, sd, 0u, s_wo, mask);
+              const auto ev = bsdf::bsdf_eval(kg, sd, 0u, s_wo, mask);
               e_val = ev.value;
               e_pdf = ev.pdf;
             }
@@ -657,7 +657,7 @@ template <RgbFamily Fam>
                     make_base_sd(&rpool, base_N, s_wo, T, B);
                 populate_rgb_family<Fam>(cid, kg, rpool, rsd, base_N, T, B,
                                          s_wo, true, crossed);
-                const auto rev = surfaces::bsdf_eval(kg, rsd, 0u, wi, mask);
+                const auto rev = bsdf::bsdf_eval(kg, rsd, 0u, wi, mask);
                 const Float cos_i_abs = abs(cos_i);
                 const Float cos_o_abs = abs(cos_o);
                 Float3 lhs = e_val * cos_i_abs;
@@ -672,9 +672,9 @@ template <RgbFamily Fam>
 
                 if constexpr (Fam == RgbFamily::microfacet_transmit_glass) {
                   $if(is_refractive & (cos_o < 0.0f)) {
-                    const auto phys_fwd = surfaces::bsdf_eval(
+                    const auto phys_fwd = bsdf::bsdf_eval(
                         kg, sd, 0u, s_wo, mask, b::physical_radiance);
-                    const auto adj_rev = surfaces::bsdf_eval(
+                    const auto adj_rev = bsdf::bsdf_eval(
                         kg, rsd, 0u, wi, mask, b::adjoint_importance);
                     const Float pa_err = rel_diff3(phys_fwd.value * cos_i_abs,
                                                    adj_rev.value * cos_o_abs);
@@ -739,7 +739,7 @@ template <RgbFamily Fam>
       {"sheen_microfiber", false}, {"ashikhmin_velvet", true},
       {"diffuse_toon", false}, {"glossy_toon", false},
   }};
-  constexpr surfaces::ClosureTypeMask simple_mask =
+  constexpr psycles::render::shaders::closure::ClosureTypeMask simple_mask =
       Usage::bit(closure::type_diffuse) | Usage::bit(closure::type_translucent) |
       Usage::bit(closure::type_oren_nayar) |
       Usage::bit(closure::type_rough_translucent) |
@@ -758,7 +758,7 @@ template <RgbFamily Fam>
       {"beckmann_refl_aniso", true}, {"ashikhmin_shirley_iso", true},
       {"ashikhmin_shirley_aniso", true},
   }};
-  constexpr surfaces::ClosureTypeMask refl_mask =
+  constexpr psycles::render::shaders::closure::ClosureTypeMask refl_mask =
       Usage::bit(closure::type_microfacet_ggx) |
       Usage::bit(closure::type_microfacet_beckmann) |
       Usage::bit(closure::type_ashikhmin_shirley);
@@ -776,7 +776,7 @@ template <RgbFamily Fam>
       {"ggx_glass_exit", true}, {"beckmann_glass_enter", true},
       {"thin_glass_transmission", true},
   }};
-  constexpr surfaces::ClosureTypeMask trans_mask =
+  constexpr psycles::render::shaders::closure::ClosureTypeMask trans_mask =
       Usage::bit(closure::type_microfacet_ggx_refraction) |
       Usage::bit(closure::type_microfacet_ggx_glass) |
       Usage::bit(closure::type_microfacet_beckmann_glass) |
@@ -792,7 +792,7 @@ template <RgbFamily Fam>
       {"hair_reflection", false}, {"hair_transmission", false},
       {"hair_chiang_nocoat", false}, {"hair_chiang_coat", false},
   }};
-  constexpr surfaces::ClosureTypeMask hair_mask =
+  constexpr psycles::render::shaders::closure::ClosureTypeMask hair_mask =
       Usage::bit(closure::type_hair_reflection) |
       Usage::bit(closure::type_hair_transmission) |
       Usage::bit(closure::type_hair_chiang);
@@ -803,7 +803,7 @@ template <RgbFamily Fam>
   constexpr std::array<RgbCaseInfo, 1u> mix_cases{{
       {"surface_shader_mixture", false},
   }};
-  constexpr surfaces::ClosureTypeMask mix_mask =
+  constexpr psycles::render::shaders::closure::ClosureTypeMask mix_mask =
       Usage::bit(closure::type_diffuse) |
       Usage::bit(closure::type_microfacet_ggx) |
       Usage::bit(closure::type_sheen);
@@ -828,7 +828,7 @@ inline constexpr std::array<const char *, 6u> kSpecNames{{
   const c::ShaderColorSpace cs{};
   b::SpectrumCache spec_cache{device, stream, cs};
   constexpr std::uint32_t samples_per_case = 256u;
-  constexpr surfaces::ClosureTypeMask spec_mask =
+  constexpr psycles::render::shaders::closure::ClosureTypeMask spec_mask =
       Usage::bit(closure::type_microfacet_ggx) |
       Usage::bit(closure::type_microfacet_ggx_glass) |
       Usage::bit(closure::type_microfacet_beckmann_glass) |
@@ -971,7 +971,7 @@ inline constexpr std::array<const char *, 6u> kSpecNames{{
             };
 
             $if((cid == 1u) == dispersive) {
-              const auto s = surfaces::bsdf_sample_spectral(
+              const auto s = bsdf::bsdf_sample_spectral(
                   kg, sd, 0u, u, *spec_inst, swl, spec_mask);
               Bool failed = luisa::compute::dsl::isnan(s.pdf) | luisa::compute::dsl::isinf(s.pdf) | (s.pdf < -1.0e-7f);
               Float err = 0.0f;
@@ -983,7 +983,7 @@ inline constexpr std::array<const char *, 6u> kSpecNames{{
                   ((s.label & closure::label_singular) == 0u) &
                   (abs(dot(N, s.wo)) > 2.0e-3f)) {
                 checked_counts.atomic(cid).fetch_add(1u);
-                const auto ev = surfaces::bsdf_eval_spectral(
+                const auto ev = bsdf::bsdf_eval_spectral(
                     kg, sd, 0u, s.wo, *spec_inst, swl, spec_mask);
                 failed |= luisa::compute::dsl::isnan(ev.pdf) | luisa::compute::dsl::isinf(ev.pdf) | (ev.pdf < -1.0e-7f);
                 err = max(err, rel_diff(s.pdf, ev.pdf));
@@ -1087,7 +1087,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
 [[nodiscard]] bool run_part_c(Device &device, Stream &stream,
                               const Buffer<float> &table_buf,
                               std::string_view backend) {
-  constexpr surfaces::ClosureTypeMask alb_mask =
+  constexpr psycles::render::shaders::closure::ClosureTypeMask alb_mask =
       Usage::bit(closure::type_diffuse) | Usage::bit(closure::type_translucent) |
       Usage::bit(closure::type_oren_nayar) |
       Usage::bit(closure::type_rough_translucent) |
@@ -1224,7 +1224,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
                 .extra = {.R = 1.0f, .TT = 1.0f, .TRT = 1.0f, .Y = hy, .Z = hz,
                           .wi = make_float3(0.0f, dot(wi, hy), dot(wi, hz)),
                           .radius = 0.5f, .e2 = 0.0f, .pixel_coverage = 1.0f}};
-            const auto s = surfaces::bsdf_hair_huang_sample(kg, hc, sd, u);
+            const auto s = bsdf::bsdf_hair_huang_sample(kg, hc, sd, u);
             $if((s.label != closure::label_none) & (s.pdf > 0.0f)) {
               contrib = s.value / s.pdf;
             };
@@ -1304,7 +1304,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
         };
 
         $if(!is_huang) {
-          const auto s = surfaces::bsdf_sample(kg, sd, 0u, u, alb_mask);
+          const auto s = bsdf::bsdf_sample(kg, sd, 0u, u, alb_mask);
           $if((s.label != closure::label_none) & (s.pdf > 0.0f)) {
             contrib = weight * (s.value / s.pdf);
           };
@@ -1393,7 +1393,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
                       .wi = make_float3(0.0f, dot(wi, Y), dot(wi, Z)),
                       .radius = 0.5f, .e2 = 0.0f, .pixel_coverage = 1.0f}};
 
-        const auto s = surfaces::bsdf_hair_huang_sample(kg, hc, sd_s, u);
+        const auto s = bsdf::bsdf_hair_huang_sample(kg, hc, sd_s, u);
         Float3 sv = make_float3(0.0f);
         $if((s.label != closure::label_none) & (s.pdf > 0.0f)) {
           sv = s.value / s.pdf;
@@ -1403,7 +1403,7 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
         const Float phi = two_pi * u2.y;
         const Float3 wo_unif = make_float3(r * cos(phi), r * sin(phi), z);
         const Float3 ev_c =
-            surfaces::bsdf_hair_huang_eval(kg, hc, sd_e, wo_unif).value *
+            bsdf::bsdf_hair_huang_eval(kg, hc, sd_e, wo_unif).value *
             (4.0f * pi);
         hsums.atomic(0u).fetch_add(sv.x);
         hsums.atomic(1u).fetch_add(sv.y);

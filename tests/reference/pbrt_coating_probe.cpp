@@ -4,7 +4,7 @@
 // k/eta, whereas the same bare substrate sees n,k in air.
 #include "pbrt_layer_events.h"
 #include "pbrt_layer_directions.h"
-#include <psycles/render/surfaces/layered.h>
+#include <psycles/render/integrators/transport/bsdf/layered.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -16,8 +16,8 @@
 
 namespace {
 using namespace pbrt_oracle;
-using S=psycles::render::surfaces::SurfaceScattering<ScalarOps>;
-using Layer=psycles::render::surfaces::LayeredSurface<ScalarOps>;
+using S=psycles::render::bsdf::SurfaceScattering<ScalarOps>;
+using Layer=psycles::render::bsdf::LayeredSurface<ScalarOps>;
 
 S::Alpha axes(const Fixture &p,float x,float y) {
     return S::ggx(S::alpha(x,p.remap),S::alpha(y,p.remap));

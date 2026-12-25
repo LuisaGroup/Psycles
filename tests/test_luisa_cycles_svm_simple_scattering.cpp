@@ -3,7 +3,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/surfaces/diffuse.h"
+#include "../src/render/integrators/transport/bsdf/diffuse.h"
 
 #include <algorithm>
 #include <array>
@@ -19,7 +19,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
-namespace surfaces = psycles::render::surfaces;
+namespace bsdf = psycles::render::bsdf;
 namespace shaders = psycles::render::shaders;
 
 inline constexpr std::uint32_t output_count = 20u;
@@ -39,10 +39,10 @@ inline constexpr std::uint32_t label_count = 6u;
             .type = closure::type_diffuse,
             .sample_weight = 1.0f,
             .N = normal};
-        const auto diffuse_sample = surfaces::bsdf_diffuse_sample(
+        const auto diffuse_sample = bsdf::bsdf_diffuse_sample(
             diffuse, geometric_normal, incoming, random);
         const auto diffuse_eval =
-            surfaces::bsdf_diffuse_eval(diffuse, incoming, direct);
+            bsdf::bsdf_diffuse_eval(diffuse, incoming, direct);
         output.write(0u, make_float4(diffuse_sample.wo, diffuse_sample.pdf));
         output.write(1u, make_float4(diffuse_sample.value, 0.0f));
         output.write(2u, make_float4(diffuse_eval.value, diffuse_eval.pdf));
@@ -53,10 +53,10 @@ inline constexpr std::uint32_t label_count = 6u;
             .type = closure::type_translucent,
             .sample_weight = 1.0f,
             .N = normal};
-        const auto translucent_sample = surfaces::bsdf_translucent_sample(
+        const auto translucent_sample = bsdf::bsdf_translucent_sample(
             translucent, geometric_normal, incoming, random);
         const auto translucent_eval =
-            surfaces::bsdf_translucent_eval(translucent, incoming, -direct);
+            bsdf::bsdf_translucent_eval(translucent, incoming, -direct);
         output.write(
             3u, make_float4(translucent_sample.wo, translucent_sample.pdf));
         output.write(4u, make_float4(translucent_sample.value, 0.0f));
@@ -72,10 +72,10 @@ inline constexpr std::uint32_t label_count = 6u;
                        .sample_weight = 1.0f,
                        .N = normal},
             .param = oren_param};
-        const auto oren_sample = surfaces::bsdf_oren_nayar_sample(
+        const auto oren_sample = bsdf::bsdf_oren_nayar_sample(
             oren, geometric_normal, incoming, random);
         const auto oren_eval =
-            surfaces::bsdf_oren_nayar_eval(oren, incoming, direct);
+            bsdf::bsdf_oren_nayar_eval(oren, incoming, direct);
         output.write(6u, make_float4(oren_sample.wo, oren_sample.pdf));
         output.write(7u, make_float4(oren_sample.value, oren_sample.eta));
         output.write(8u, make_float4(oren_sample.sampled_roughness.x,
@@ -91,9 +91,9 @@ inline constexpr std::uint32_t label_count = 6u;
                        .N = -normal},
             .param = oren_param};
         const auto rough_translucent_sample =
-            surfaces::bsdf_rough_translucent_sample(
+            bsdf::bsdf_rough_translucent_sample(
                 rough_translucent, geometric_normal, incoming, random);
-        const auto rough_translucent_eval = surfaces::bsdf_rough_translucent_eval(
+        const auto rough_translucent_eval = bsdf::bsdf_rough_translucent_eval(
             rough_translucent, incoming, -direct);
         output.write(10u, make_float4(rough_translucent_sample.wo,
                                       rough_translucent_sample.pdf));
@@ -108,10 +108,10 @@ inline constexpr std::uint32_t label_count = 6u;
             .type = closure::type_transparent,
             .sample_weight = 1.0f,
             .N = normal};
-        const auto transparent_sample = surfaces::bsdf_transparent_sample(
+        const auto transparent_sample = bsdf::bsdf_transparent_sample(
             transparent, geometric_normal, incoming);
         const auto transparent_eval =
-            surfaces::bsdf_transparent_eval(transparent, incoming, direct);
+            bsdf::bsdf_transparent_eval(transparent, incoming, direct);
         output.write(
             13u, make_float4(transparent_sample.wo, transparent_sample.pdf));
         output.write(14u, make_float4(transparent_sample.value, 0.0f));
@@ -119,10 +119,10 @@ inline constexpr std::uint32_t label_count = 6u;
                      make_float4(transparent_eval.value, transparent_eval.pdf));
         labels.write(4u, transparent_sample.label);
 
-        const auto rejected_diffuse = surfaces::bsdf_diffuse_sample(
+        const auto rejected_diffuse = bsdf::bsdf_diffuse_sample(
             diffuse, -geometric_normal, incoming, random);
         const auto rejected_oren =
-            surfaces::bsdf_oren_nayar_eval(oren, incoming, -direct);
+            bsdf::bsdf_oren_nayar_eval(oren, incoming, -direct);
         output.write(16u,
                      make_float4(rejected_diffuse.value, rejected_diffuse.pdf));
         output.write(17u, make_float4(rejected_oren.value, rejected_oren.pdf));
@@ -132,7 +132,7 @@ inline constexpr std::uint32_t label_count = 6u;
             .param = shaders::closure::oren_nayar_param(make_float3(0.72f, 0.31f, 0.08f),
                                               dot(normal, incoming), 0.0f)};
         const auto diffuse_limit =
-            surfaces::bsdf_oren_nayar_eval(zero_roughness, incoming, direct);
+            bsdf::bsdf_oren_nayar_eval(zero_roughness, incoming, direct);
         output.write(18u, make_float4(diffuse_limit.value, diffuse_limit.pdf));
 
         const shaders::OrenNayarClosure tangent_boundary{
@@ -141,7 +141,7 @@ inline constexpr std::uint32_t label_count = 6u;
                        .sample_weight = 1.0f,
                        .N = make_float3(0.0f, 0.0f, 1.0f)},
             .param = oren_param};
-        const auto tangent_eval = surfaces::bsdf_oren_nayar_eval(
+        const auto tangent_eval = bsdf::bsdf_oren_nayar_eval(
             tangent_boundary, incoming, make_float3(1.0f, 0.0f, 0.0f));
         output.write(19u, make_float4(tangent_eval.value, tangent_eval.pdf));
         labels.write(5u, rejected_diffuse.label);

@@ -1,19 +1,19 @@
 #include "bsdf_tables.h"
 
-#include <psycles/render/surfaces/bsdf_tables.h>
+#include <psycles/render/shaders/closures/bsdf_tables.h>
 
 #include <iterator>
 
 #include <luisa/core/logging.h>
 
-#include "../surfaces/shader_tables_4_5_10.inl"
-#include "../surfaces/thin_film_table_5_2_1.h"
+#include "shader_tables_4_5_10.inl"
+#include "thin_film_table_5_2_1.h"
 
 namespace psycles::render::detail {
 
 luisa::vector<float> make_bsdf_lut(
     const scene::ShaderColorSpace &color_space) {
-    using namespace surfaces::bsdf_lut;
+    using namespace shaders::closure::bsdf_lut;
     static_assert(std::size(table_ggx_E) == ggx_e_size);
     static_assert(std::size(table_ggx_Eavg) == ggx_eavg_size);
     static_assert(std::size(table_ggx_glass_E) == ggx_glass_e_size);
@@ -28,7 +28,7 @@ luisa::vector<float> make_bsdf_lut(
     static_assert(
         std::size(table_ggx_gen_schlick_s) == ggx_gen_schlick_s_size);
     static_assert(
-        std::size(surfaces::thin_film_lut::table_thin_film_cmf) ==
+        std::size(world::thin_film_lut::table_thin_film_cmf) ==
         thin_film_table_size);
 
     luisa::vector<float> values;
@@ -55,7 +55,7 @@ luisa::vector<float> make_bsdf_lut(
             dot_row(color_space.xyz_to_g),
             dot_row(color_space.xyz_to_b)};
     };
-    const auto &cmf = surfaces::thin_film_lut::table_thin_film_cmf;
+    const auto &cmf = world::thin_film_lut::table_thin_film_cmf;
     const auto dc = transform(cmf[0]);
     const Vec3f normalization{
         1.0f / dc.x,

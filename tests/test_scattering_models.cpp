@@ -3,9 +3,9 @@
 #include "reference/pbrt_scalar_ops.h"
 #include "reference/pbrt_fiber_precision.h"
 #include <psycles/scene/optical_table.h>
-#include <psycles/render/surfaces/beam_diffusion.h>
-#include <psycles/render/surfaces/fiber.h>
-#include <psycles/render/surfaces/layered.h>
+#include <psycles/render/integrators/transport/bssrdf/beam_diffusion.h>
+#include <psycles/render/integrators/transport/bsdf/fiber.h>
+#include <psycles/render/integrators/transport/bsdf/layered.h>
 #include <iostream>
 #include <limits>
 #include <random>
@@ -13,9 +13,9 @@
 
 namespace {
 using namespace pbrt_oracle;
-using Surface=psycles::render::surfaces::SurfaceScattering<ScalarOps>;
-using Layer=psycles::render::surfaces::LayeredSurface<ScalarOps>;
-using Fiber=psycles::render::surfaces::FiberScattering<ScalarOps>;
+using Surface=psycles::render::bsdf::SurfaceScattering<ScalarOps>;
+using Layer=psycles::render::bsdf::LayeredSurface<ScalarOps>;
+using Fiber=psycles::render::bsdf::FiberScattering<ScalarOps>;
 namespace beam=psycles::scene::beam_diffusion;
 struct Reader : psycles::scene::optical_table::HostTable {
     using Bool=bool;
@@ -122,7 +122,7 @@ void sample_eval() {
 void diffusion() {
     auto data=beam::make_table(1.33f,0,true);
     check(beam::valid_table(data),"invalid generated beam profile");
-    const psycles::render::surfaces::BeamDiffusion<Reader> model{Reader{{data}}};
+    const psycles::render::bssrdf::BeamDiffusion<Reader> model{Reader{{data}}};
     const float rho=model.albedo(.4f);
     check(rho>0 && rho<=1,"diffuse albedo inversion");
     const float radius=model.sample(rho,3.f,.55f);

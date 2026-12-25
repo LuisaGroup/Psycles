@@ -8,13 +8,13 @@
 #include "../src/render/integrators/transport/surface/curve_primitive.h"
 #include "../src/render/integrators/transport/traversal/scene.h"
 #include "../src/render/schedule/queues/shadow_storage.h"
-#include "../src/render/integrators/transport/surface/subsurface_intersection.h"
+#include "../src/render/integrators/transport/bssrdf/intersection.h"
 #include "../src/render/world/curve.h"
 #include "../src/render/integrators/transport/surface/geometry.h"
 #include "../src/render/world/geometry.h"
 #include "../src/render/world/upload.h"
 
-#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/integrators/transport/surface/ray.h>
 
 #include <algorithm>
 #include <array>

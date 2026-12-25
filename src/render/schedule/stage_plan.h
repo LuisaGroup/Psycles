@@ -24,7 +24,7 @@
 #include <psycles/render/integrators/integrator.h>
 #include <psycles/render/samplers/sampler.h>
 #include <psycles/render/spectra/spectrum.h>
-#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/integrators/transport/surface/ray.h>
 #include <psycles/render/volumes/volume_guiding.h>
 #include <psycles/render/lights/distribution.h>
 

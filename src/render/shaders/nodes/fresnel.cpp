@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "../context/evaluation.h"
-#include "../../surfaces/fresnel.h"
+#include <psycles/render/shaders/closures/fresnel.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -24,7 +24,7 @@ void node_fresnel(Cursor &cursor, Stack &stack,
   eta = max(eta, 1.0e-5f);
   eta = select(eta, 1.0f / eta,
                (shader_data.flag & shader_data_backfacing) != 0u);
-  const auto factor = surfaces::dielectric_reflectance(
+  const auto factor = shaders::closure::dielectric_reflectance(
       dot(shader_data.wi, normal), eta);
   stack_store_float(stack, output_offset, factor);
 }
@@ -44,7 +44,7 @@ void node_layer_weight(Cursor &cursor, Stack &stack,
     Float eta = max(1.0f - blend, 1.0e-5f);
     eta = select(1.0f / eta, eta,
                  (shader_data.flag & shader_data_backfacing) != 0u);
-    factor = surfaces::dielectric_reflectance(
+    factor = shaders::closure::dielectric_reflectance(
         dot(shader_data.wi, normal), eta);
   }
   $else {

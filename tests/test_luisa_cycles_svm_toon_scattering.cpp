@@ -1,7 +1,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/surfaces/toon.h"
+#include "../src/render/integrators/transport/bsdf/toon.h"
 
 #include <algorithm>
 #include <array>
@@ -17,7 +17,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace compiler_svm = psycles::compiler::svm;
-namespace surfaces = psycles::render::surfaces;
+namespace bsdf = psycles::render::bsdf;
 namespace closure = psycles::render::shaders::closure;
 namespace shaders = psycles::render::shaders;
 
@@ -50,10 +50,10 @@ static_assert(
                        .sample_weight = 1.0f,
                        .N = normal},
             .param = {.size = 0.37f * half_pi, .smooth = 0.21f * half_pi}};
-        const auto diffuse_sample = surfaces::bsdf_diffuse_toon_sample(
+        const auto diffuse_sample = bsdf::bsdf_diffuse_toon_sample(
             diffuse, geometric_normal, incoming, random);
         const auto diffuse_eval =
-            surfaces::bsdf_diffuse_toon_eval(diffuse, incoming, direct);
+            bsdf::bsdf_diffuse_toon_eval(diffuse, incoming, direct);
         output.write(0u, make_float4(diffuse_sample.wo, diffuse_sample.pdf));
         output.write(1u, make_float4(diffuse_sample.value, 0.0f));
         output.write(2u, make_float4(diffuse_eval.value, diffuse_eval.pdf));
@@ -68,10 +68,10 @@ static_assert(
                        .sample_weight = 1.0f,
                        .N = normal},
             .param = {.size = 0.63f * half_pi, .smooth = 0.14f * half_pi}};
-        const auto glossy_sample = surfaces::bsdf_glossy_toon_sample(
+        const auto glossy_sample = bsdf::bsdf_glossy_toon_sample(
             glossy, geometric_normal, incoming, random);
         const auto glossy_eval =
-            surfaces::bsdf_glossy_toon_eval(glossy, incoming, direct);
+            bsdf::bsdf_glossy_toon_eval(glossy, incoming, direct);
         output.write(4u, make_float4(glossy_sample.wo, glossy_sample.pdf));
         output.write(5u, make_float4(glossy_sample.value, 0.0f));
         output.write(6u, make_float4(glossy_eval.value, glossy_eval.pdf));
@@ -80,20 +80,20 @@ static_assert(
                                      glossy_sample.sampled_roughness.y));
         labels.write(1u, glossy_sample.label);
 
-        const auto rejected_diffuse = surfaces::bsdf_diffuse_toon_sample(
+        const auto rejected_diffuse = bsdf::bsdf_diffuse_toon_sample(
             diffuse, -geometric_normal, incoming, random);
         output.write(8u,
                      make_float4(rejected_diffuse.value, rejected_diffuse.pdf));
         labels.write(2u, rejected_diffuse.label);
 
-        const auto rejected_glossy = surfaces::bsdf_glossy_toon_sample(
+        const auto rejected_glossy = bsdf::bsdf_glossy_toon_sample(
             glossy, geometric_normal, -normal, random);
         output.write(9u, make_float4(rejected_glossy.wo, rejected_glossy.pdf));
         output.write(10u, make_float4(rejected_glossy.value, 0.0f));
         labels.write(3u, rejected_glossy.label);
 
         const auto rejected_glossy_eval =
-            surfaces::bsdf_glossy_toon_eval(glossy, incoming, -normal);
+            bsdf::bsdf_glossy_toon_eval(glossy, incoming, -normal);
         output.write(11u, make_float4(rejected_glossy_eval.value,
                                       rejected_glossy_eval.pdf));
 
@@ -107,7 +107,7 @@ static_assert(
             shoulder.param.size + shoulder.param.smooth * 0.25f;
         const auto shoulder_direction =
             make_float3(sin(shoulder_angle), 0.0f, cos(shoulder_angle));
-        const auto shoulder_eval = surfaces::bsdf_diffuse_toon_eval(
+        const auto shoulder_eval = bsdf::bsdf_diffuse_toon_eval(
             shoulder, incoming, shoulder_direction);
         output.write(12u, make_float4(shoulder_eval.value, shoulder_eval.pdf));
 
@@ -117,7 +117,7 @@ static_assert(
                        .sample_weight = 1.0f,
                        .N = make_float3(0.0f, 0.0f, 1.0f)},
             .param = {.size = half_pi, .smooth = half_pi}};
-        const auto tangent_eval = surfaces::bsdf_diffuse_toon_eval(
+        const auto tangent_eval = bsdf::bsdf_diffuse_toon_eval(
             tangent, incoming, make_float3(1.0f, 0.0f, 0.0f));
         output.write(13u, make_float4(tangent_eval.value, tangent_eval.pdf));
 
@@ -127,7 +127,7 @@ static_assert(
                        .sample_weight = 1.0f,
                        .N = make_float3(0.0f, 0.0f, 1.0f)},
             .param = {.size = 1.0e-5f * half_pi, .smooth = 0.0f}};
-        const auto tiny_sample = surfaces::bsdf_diffuse_toon_sample(
+        const auto tiny_sample = bsdf::bsdf_diffuse_toon_sample(
             tiny, tiny.common.N, incoming, random);
         output.write(14u, make_float4(tiny_sample.wo, tiny_sample.pdf));
         output.write(15u, make_float4(tiny_sample.value, tiny.param.size));

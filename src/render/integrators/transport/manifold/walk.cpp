@@ -4,8 +4,8 @@
 #include <psycles/core/device/vector_math.h>
 #include "../../../schedule/svm_compilation_policy.h"
 
-#include "../../../surfaces/microfacet_fresnel.h"
-#include "../../../surfaces/mixture.h"
+#include <psycles/render/shaders/closures/microfacet_fresnel.h>
+#include "../bsdf/mixture.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
 #include "../../../lights/area_light.h"
 #include "../../../schedule/builder.h"
@@ -624,11 +624,11 @@ MnTraceHit trace_mnee_surface(
                  static_cast<unsigned>(abi::SD_OBJECT_CAUSTICS_RECEIVER)) != 0u;
     }
     $else {
-      $if(target_object_index != surfaces::ray::invalid_primitive) {
+      $if(target_object_index != surface_ray::invalid_primitive) {
         accept &= (cobj == target_object_index);
       };
     };
-    $if(ignore_light_object != surfaces::ray::invalid_primitive) {
+    $if(ignore_light_object != surface_ray::invalid_primitive) {
       accept &= (cobj != ignore_light_object);
     };
     return accept;
@@ -764,7 +764,7 @@ SampledSpectrum eval_caster_transmission(
           kg.has_dispersive_materials()
               ? spectrum->lane_iors(adjusted_ior, abbe, swl->lambdas)
               : spectrum->constant(adjusted_ior);
-      const auto fresnel_res = surfaces::microfacet_fresnel_spectral(
+      const auto fresnel_res = shaders::closure::microfacet_fresnel_spectral(
           kg, microfacet, cos_i, eta_spec, *spectrum, *swl, is_disp, true);
       transmittance = fresnel_res.transmittance;
     };
@@ -774,7 +774,7 @@ SampledSpectrum eval_caster_transmission(
   Float3 transmittance = make_float3(1.0f);
   $if(is_fresnel_glass) {
     const auto fresnel_res =
-        surfaces::microfacet_fresnel(kg, microfacet, cos_i, true);
+        shaders::closure::microfacet_fresnel(kg, microfacet, cos_i, true);
     transmittance = fresnel_res.transmittance;
   };
   return SampledSpectrum::from_vec3(common.weight * transmittance);
@@ -844,7 +844,7 @@ SmsClosureSelection select_sms_closures(
       $if(is_refl_cl & rough_ok & (common.sample_weight > best_refl_w)) {
         Float fresnel_approx = 1.0f;
         $if(is_glass_cl) {
-          const auto fr = surfaces::microfacet_fresnel(
+          const auto fr = shaders::closure::microfacet_fresnel(
               kg, m, max(cos_wi_macro, 1.0e-4f), true);
           const auto r_l = (fr.reflectance.x + fr.reflectance.y + fr.reflectance.z) *
                            (1.0f / 3.0f);
@@ -965,7 +965,7 @@ SampledSpectrum eval_sms_caster_weight(
           kg.has_dispersive_materials()
               ? spectrum->lane_iors(adjusted_ior, abbe, swl->lambdas)
               : spectrum->constant(adjusted_ior);
-      const auto fresnel_res = surfaces::microfacet_fresnel_spectral(
+      const auto fresnel_res = shaders::closure::microfacet_fresnel_spectral(
           kg, microfacet, max(cos_ih, 0.0f), eta_spec, *spectrum, *swl,
           is_disp, true);
       fresnel_val = spec_select(fresnel_res.transmittance,
@@ -976,7 +976,7 @@ SampledSpectrum eval_sms_caster_weight(
 
   Float3 fresnel_val = make_float3(1.0f);
   $if(is_fresnel) {
-    const auto fresnel_res = surfaces::microfacet_fresnel(
+    const auto fresnel_res = shaders::closure::microfacet_fresnel(
         kg, microfacet, max(cos_ih, 0.0f), true);
     fresnel_val = select(fresnel_res.transmittance, fresnel_res.reflectance,
                          is_reflection);
@@ -1181,9 +1181,9 @@ Bool run_newton_walk(
                       : vi.shader_object;
               const auto h = trace_mnee_surface(
                   scene, proj_ray, skip_inst, skip_prim,
-                  surfaces::ray::invalid_primitive,
-                  surfaces::ray::invalid_primitive, proj_target_cobj,
-                  surfaces::ray::invalid_primitive, ooc_miss_geom);
+                  surface_ray::invalid_primitive,
+                  surface_ray::invalid_primitive, proj_target_cobj,
+                  surface_ray::invalid_primitive, ooc_miss_geom);
               $if(!h.hit) { step_accepted = false; }
               $else {
                 CasterVertexVar proj_v{};
@@ -1244,7 +1244,7 @@ Bool check_chain_visibility(
           prev_p, seg / seg_len, kRayEps, max(seg_len - kRayEps, kRayEps));
       const auto blk = trace_mnee_surface(
           scene, seg_ray, p_inst, p_prim, vi.inst, vi.prim,
-          surfaces::ray::invalid_primitive, task.light_object_index,
+          surface_ray::invalid_primitive, task.light_object_index,
           ooc_miss_geom);
       $if(blk.hit) { vis_ok = false; };
     };
@@ -1266,8 +1266,8 @@ Bool check_chain_visibility(
       const auto l_ray = make_ray(last_v.p, to_light_dir, kRayEps, tmax);
       const auto blk = trace_mnee_surface(
           scene, l_ray, last_v.inst, last_v.prim,
-          surfaces::ray::invalid_primitive, surfaces::ray::invalid_primitive,
-          surfaces::ray::invalid_primitive, task.light_object_index,
+          surface_ray::invalid_primitive, surface_ray::invalid_primitive,
+          surface_ray::invalid_primitive, task.light_object_index,
           ooc_miss_geom);
       $if(blk.hit) { vis_ok = false; };
     };
@@ -1491,7 +1491,7 @@ Bool evaluate_receiver_radiance(
         task.portal_depth};
     evaluate_masked_svm(eval.scene, kg_recv, recv_setup.transforms, sd_recv,
                         recv_state, eval.scene->caustics_receiver_shader_mask);
-    const auto bsdf_eval = surfaces::evaluate_mixture(
+    const auto bsdf_eval = bsdf::evaluate_mixture(
         kg_recv, sd_recv, wo_receiver, task.light_shader_flags,
         ctx.caster_closure_types);
 

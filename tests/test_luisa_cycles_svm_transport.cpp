@@ -3,8 +3,8 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/surfaces/mixture.h"
-#include "../src/render/surfaces/diffuse.h"
+#include "../src/render/integrators/transport/bsdf/mixture.h"
+#include "../src/render/integrators/transport/bsdf/diffuse.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <array>
@@ -21,7 +21,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
-namespace surfaces = psycles::render::surfaces;
+namespace bsdf = psycles::render::bsdf;
 namespace shaders = psycles::render::shaders;
 namespace render = psycles::render;
 using Usage = psycles::compiler::svm::ClosureUsage;
@@ -118,14 +118,14 @@ auto transport_kernel() {
     const Float3 rnd = make_float3((cast<float>(id % 8u) + 0.31f) / 8.0f,
                                    (cast<float>((id / 8u) % 8u) + 0.49f) / 8.0f, z);
     const auto domain = render::ClosureDomain::SpecularInterfaces;
-    const auto pick = surfaces::pick_closure(sd, rnd, domain);
+    const auto pick = bsdf::pick_closure(sd, rnd, domain);
     auto rad = render::physical_radiance;
     rad.domain = domain;
     auto reduced = render::reduced_radiance;
     reduced.domain = domain;
-    const auto l = surfaces::sample_selected_closure(kg, sd, pick, mask, rad);
-    const auto a = surfaces::sample_selected_closure(kg, sd, pick, mask, render::photon_importance);
-    const auto c = surfaces::sample_selected_closure(kg, sd, pick, mask, reduced);
+    const auto l = bsdf::sample_selected_closure(kg, sd, pick, mask, rad);
+    const auto a = bsdf::sample_selected_closure(kg, sd, pick, mask, render::photon_importance);
+    const auto c = bsdf::sample_selected_closure(kg, sd, pick, mask, reduced);
     const auto wo = l.wo;
     const auto through = dot(wo, normal) < 0.0f;
     const auto flip = select(1.0f, -1.0f, through);
@@ -133,10 +133,10 @@ auto transport_kernel() {
     auto rev = make_shader_data(&back);
     rev.wi = wo;
     rev.N = rev.Ng = normal * flip;
-    const auto f = surfaces::evaluate_mixture(kg, sd, wo, shaders::shader_use_mis, mask, rad);
-    const auto b = surfaces::evaluate_mixture(kg, rev, wi, shaders::shader_use_mis, mask, render::photon_importance);
-    const auto p = surfaces::mixture_pdf_pair(kg, sd, rev, mask, domain);
-    const auto masses = surfaces::mixture_atom_pair(
+    const auto f = bsdf::evaluate_mixture(kg, sd, wo, shaders::shader_use_mis, mask, rad);
+    const auto b = bsdf::evaluate_mixture(kg, rev, wi, shaders::shader_use_mis, mask, render::photon_importance);
+    const auto p = bsdf::mixture_pdf_pair(kg, sd, rev, mask, domain);
+    const auto masses = bsdf::mixture_atom_pair(
         kg, sd, rev, pick.index, pick.index, mask, domain);
     const UInt base = id * stride;
     out.write(base + 6u, make_float4(masses.forward, masses.reverse, 0.f, 0.f));

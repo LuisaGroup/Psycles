@@ -5,7 +5,7 @@
 #include <psycles/render/spectra/spectrum.h>
 
 #include <psycles/render/integrators/transport/state.h>
-#include "../surfaces/thin_film_fresnel.h"
+#include "../shaders/closures/thin_film_fresnel.h"
 
 namespace psycles::render {
 

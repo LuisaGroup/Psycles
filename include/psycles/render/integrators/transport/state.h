@@ -11,7 +11,7 @@
 #include <psycles/scene/scene.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/spectra/spectrum.h>
-#include <psycles/render/surfaces/surface.h>
+#include <psycles/render/integrators/transport/surface/surface.h>
 
 #include <luisa/dsl/sugar.h>
 

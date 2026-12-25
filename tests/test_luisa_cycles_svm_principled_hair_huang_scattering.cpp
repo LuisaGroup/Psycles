@@ -1,9 +1,9 @@
 #include "../src/render/shaders/closures/prepare.h"
-#include <psycles/render/surfaces/bsdf_tables.h>
+#include <psycles/render/shaders/closures/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/surfaces/principled_hair_huang.h"
+#include "../src/render/integrators/transport/bsdf/principled_hair_huang.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <algorithm>
@@ -22,9 +22,9 @@ namespace {
 
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
-namespace surfaces = psycles::render::surfaces;
+namespace bsdf = psycles::render::bsdf;
 namespace shaders = psycles::render::shaders;
-namespace tables = surfaces::bsdf_lut;
+namespace tables = psycles::render::shaders::closure::bsdf_lut;
 
 inline constexpr std::uint32_t scenario_count = 8u;
 inline constexpr std::uint32_t values_per_scenario = 5u;
@@ -170,12 +170,12 @@ make_closure(Float pixel_coverage) noexcept {
         closure_value.extra.R = R;
         closure_value.extra.TT = TT;
         closure_value.extra.TRT = TRT;
-        const auto sample = surfaces::bsdf_hair_huang_sample(
+        const auto sample = bsdf::bsdf_hair_huang_sample(
             kernel_globals, closure_value, shader_data, random);
-        const auto albedo = surfaces::bsdf_hair_huang_albedo(closure_value);
+        const auto albedo = bsdf::bsdf_hair_huang_albedo(closure_value);
         auto eval_shader_data = make_shader_data(seed ^ 0xa5a5a5a5u);
         const auto eval_wo = normalize(make_float3(-0.41f, 0.37f, 0.83f));
-        const auto evaluation = surfaces::bsdf_hair_huang_eval(
+        const auto evaluation = bsdf::bsdf_hair_huang_eval(
             kernel_globals, closure_value, eval_shader_data, eval_wo);
         shaders::closure::blur(closure_value, 0.73f);
 

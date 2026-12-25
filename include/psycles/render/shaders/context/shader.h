@@ -14,7 +14,7 @@
 #include <psycles/compiler/svm/noise_usage.h>
 #include <psycles/compiler/osl/binding.h>
 #include <psycles/render/shaders/closures/pool.h>
-#include <psycles/render/surfaces/bsdf_tables.h>
+#include <psycles/render/shaders/closures/bsdf_tables.h>
 #include <psycles/render/spectra/spectrum.h>
 
 #include <array>

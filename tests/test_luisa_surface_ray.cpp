@@ -1,4 +1,4 @@
-#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/integrators/transport/surface/ray.h>
 #include <psycles/render/volumes/volume_shadow_interval.h>
 
 #include <algorithm>
@@ -16,7 +16,7 @@
 namespace {
 
 using namespace luisa::compute;
-namespace rays = psycles::render::surfaces::ray;
+namespace rays = psycles::render::surface_ray;
 
 [[nodiscard]] bool equal_bits(float actual, float expected) noexcept {
     return std::bit_cast<std::uint32_t>(actual) ==

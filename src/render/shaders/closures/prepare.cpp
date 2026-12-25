@@ -9,8 +9,6 @@
 namespace psycles::render::shaders::closure {
 
 using namespace luisa::compute;
-using surfaces::closure_cases;
-using surfaces::closure_enabled;
 
 void blur(ChiangHairClosure &closure,
           Expr<float> roughness) noexcept {
@@ -25,7 +23,7 @@ void blur(HuangHairClosure &closure,
 }
 
 void blur(ClosurePool &pool, Expr<std::uint32_t> closure_index,
-          Expr<float> roughness, surfaces::ClosureTypeMask closure_types) noexcept {
+          Expr<float> roughness, ClosureTypeMask closure_types) noexcept {
   const auto common = pool.common(closure_index);
   $switch(common.type) {
     closure_cases(closure_types,
@@ -75,7 +73,7 @@ void initialize(
 
 void prepare(
     ShaderData &shader_data, Expr<float> blur_roughness,
-    surfaces::ClosureTypeMask closure_types) noexcept {
+    ClosureTypeMask closure_types) noexcept {
   $if(blur_roughness > 0.0f) {
     auto &pool = *shader_data.closure;
     if (pool.capacity() <= 1u) {

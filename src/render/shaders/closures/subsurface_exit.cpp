@@ -7,7 +7,7 @@
 
 #include <psycles/core/device/directions.h>
 #include <psycles/scene/beam_diffusion.h>
-#include <psycles/render/surfaces/bsdf_tables.h>
+#include <psycles/render/shaders/closures/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
 
 namespace psycles::render::shaders::detail {
@@ -24,7 +24,7 @@ void setup_diffusion_exit(ShaderData &sd,const KernelGlobals &kg,Expr<unsigned> 
     const auto a=bsdf_allocate(sd,make_float3(1.f));
     const Bool valid=pool.allocate_extra(a,1u);
     $if(valid) {
-        const UInt offset=surfaces::bsdf_lut::total_size+table-1u;
+        const UInt offset=shaders::closure::bsdf_lut::total_size+table-1u;
         const Float eta=kg.bsdf_lut_data(offset+unsigned(beam::ior));
         const Float norm=kg.bsdf_lut_data(offset+unsigned(beam::exit_normalization));
         const auto t=core::sampling::make_orthonormals(normal).tangent;

@@ -1,4 +1,4 @@
-#include "../src/render/surfaces/filter_glossy.h"
+#include "../src/render/shaders/closures/filter_glossy.h"
 
 #include <cstdlib>
 #include <iostream>

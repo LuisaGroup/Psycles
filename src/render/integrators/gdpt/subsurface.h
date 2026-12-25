@@ -7,15 +7,15 @@
 #include "types.h"
 
 #include "../transport/surface/partitioned_bsdf.h"
-#include "../transport/surface/subsurface_intersection.h"
+#include "../transport/bssrdf/intersection.h"
 #include "../../shaders/context/shadow.h"
-#include "../transport/surface/subsurface_random_walk_component.h"
+#include "../transport/bssrdf/random_walk.h"
 
 #include <psycles/core/constants.h>
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/core/device/directions.h>
-#include <psycles/render/surfaces/visible_normal.h>
+#include <psycles/render/integrators/transport/bsdf/visible_normal.h>
 #include <psycles/render/volumes/volume_phase.h>
 
 namespace psycles::render::detail::gdpt {
@@ -179,7 +179,7 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
   const Float cosine = dot(bssrdf_normal, wi);
   const Float inv_ior = 1.0f / max(bssrdf_ior, 1.0e-4f);
   if (!may_have_skin) {
-    const Float3 half = psycles::render::surfaces::sample_ggx_visible_normal(
+    const Float3 half = psycles::render::bsdf::sample_ggx_visible_normal(
         bssrdf_normal, wi, bssrdf_roughness, random);
     const Float cos_hi = dot(half, wi);
     const Float arg = 1.0f - inv_ior * inv_ior * (1.0f - cos_hi * cos_hi);
@@ -198,7 +198,7 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
   const Float3 diff_d = core::sampling::sample_cosine_hemisphere(
                             -bssrdf_normal, diff_r)
                             .direction;
-  const Float3 half = psycles::render::surfaces::sample_ggx_visible_normal(
+  const Float3 half = psycles::render::bsdf::sample_ggx_visible_normal(
       bssrdf_normal, wi, bssrdf_roughness, refr_r);
   const Float cos_hi = dot(half, wi);
   const Float arg = 1.0f - inv_ior * inv_ior * (1.0f - cos_hi * cos_hi);

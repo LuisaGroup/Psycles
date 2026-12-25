@@ -1,6 +1,6 @@
 #include "primary_closest.h"
 
-#include "../../../shaders/context/surface.h"
+#include "../surface/population.h"
 #include "../traversal/scene.h"
 
 #include <utility>

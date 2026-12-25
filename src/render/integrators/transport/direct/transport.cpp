@@ -9,7 +9,7 @@
 #include "../volume/shadow.h"
 
 #include <psycles/render/integrators/transport/ray_differential.h>
-#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/integrators/transport/surface/ray.h>
 
 #include <utility>
 
@@ -32,9 +32,9 @@ DirectLightSampleState DirectLightSampleState::empty(
         .distance = ray_maximum,
         .emitter_kind = static_cast<std::uint32_t>(
             lights::LightDistributionEmitterKind::sentinel),
-        .emitter_index = surfaces::ray::invalid_primitive,
-        .light_object = surfaces::ray::invalid_primitive,
-        .light_primitive = surfaces::ray::invalid_primitive,
+        .emitter_index = surface_ray::invalid_primitive,
+        .light_object = surface_ray::invalid_primitive,
+        .light_primitive = surface_ray::invalid_primitive,
         .shader_flags = 0u,
         .apply_mis = false,
         .constant_light_shader = false,
@@ -92,8 +92,8 @@ DirectLightTransportState DirectLightTransportState::empty(
         .bsdf = make_float3(0.0f),
         .diffuse_bsdf = make_float3(0.0f),
         .glossy_bsdf = make_float3(0.0f),
-        .light_object = surfaces::ray::invalid_primitive,
-        .light_primitive = surfaces::ray::invalid_primitive,
+        .light_object = surface_ray::invalid_primitive,
+        .light_primitive = surface_ray::invalid_primitive,
         .shader_flags = 0u,
         .average_roughness_squared = 0.0f,
         .light_terminate_sample = 0.0f,
@@ -333,7 +333,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                 $if(!transport.distant) {
                     const auto shadow_offset =
                         transport.target_position - shadow.position;
-                    shadow_direction = surfaces::ray::safe_normalize_length(
+                    shadow_direction = surface_ray::safe_normalize_length(
                         shadow_offset, shadow_maximum);
                 };
                 // Cycles' integrate_surface_ray_offset runs after finite
@@ -342,10 +342,10 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                 shadow.position = surface.apply_shadow_certificate(
                     shadow.position, shadow_direction, shadow.skip_self);
                 const auto source_object =
-                    select(surfaces::ray::invalid_primitive,
+                    select(surface_ray::invalid_primitive,
                            surface.traversal_source_object(), shadow.skip_self);
                 const auto source_primitive =
-                    select(surfaces::ray::invalid_primitive,
+                    select(surface_ray::invalid_primitive,
                            surface.source_primitive_index, shadow.skip_self);
                 const auto shadow_differential =
                     integrators::transport::differentials::for_surface_shadow(
@@ -647,7 +647,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                              .source_primitive = task.source_primitive,
                              .skip_self =
                                  task.source_object !=
-                                 surfaces::ray::invalid_primitive,
+                                 surface_ray::invalid_primitive,
                              .light_object = task.light_object,
                              .light_primitive = task.light_primitive,
                              .first_hit = shadow_result->first_hit != 0u,

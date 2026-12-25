@@ -13,7 +13,7 @@
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/samplers/address.h>
 #include <psycles/render/volumes/homogeneous_volume_segment.h>
-#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/integrators/transport/surface/ray.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -266,13 +266,13 @@ class PathVolumeSegmentStageImpl final
             .maximum_distance =
                 ray_maximum,
             .light_object =
-                surfaces::ray::invalid_primitive,
+                surface_ray::invalid_primitive,
             .light_primitive =
-                surfaces::ray::invalid_primitive,
+                surface_ray::invalid_primitive,
             .light_instance =
-                surfaces::ray::invalid_primitive,
+                surface_ray::invalid_primitive,
             .light_accel_primitive =
-                surfaces::ray::invalid_primitive,
+                surface_ray::invalid_primitive,
             .emission_is_constant = false,
             .use_mis = false,
             .valid = false};
@@ -804,9 +804,9 @@ class PathVolumeSegmentStageImpl final
                 sample.light_receiver_object = stack.entry(0u).object;
             }
             ray_source_object =
-                surfaces::ray::invalid_primitive;
+                surface_ray::invalid_primitive;
             ray_source_primitive =
-                surfaces::ray::invalid_primitive;
+                surface_ray::invalid_primitive;
             previous_bsdf_pdf =
                 result_phase.pdf;
             previous_mis_origin_normal =

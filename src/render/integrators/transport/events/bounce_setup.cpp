@@ -1,7 +1,7 @@
 #include "../../../schedule/builder.h"
 #include "../traversal/scene.h"
 
-#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/integrators/transport/surface/ray.h>
 
 #include <utility>
 
@@ -101,7 +101,7 @@ class PathBounceSetupStageImpl final
                 parameters.ambient_occlusion_distance;
             const auto has_object_distance =
                 (parameters.ambient_occlusion_object_distance_count != 0u) &
-                (ray_source_object != surfaces::ray::invalid_primitive) &
+                (ray_source_object != surface_ray::invalid_primitive) &
                 (ray_source_object <
                  parameters.ambient_occlusion_object_distance_count);
             $if(ambient_occlusion_bounce & has_object_distance) {

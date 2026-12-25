@@ -2,7 +2,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/surfaces/principled_hair_chiang.h"
+#include "../src/render/integrators/transport/bsdf/principled_hair_chiang.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <array>
@@ -18,7 +18,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
-namespace surfaces = psycles::render::surfaces;
+namespace bsdf = psycles::render::bsdf;
 namespace shaders = psycles::render::shaders;
 
 inline constexpr std::uint32_t scenario_count = 4u;
@@ -86,12 +86,12 @@ inline constexpr std::uint32_t values_per_scenario = 5u;
         psycles::test_support::DefaultKernelGlobals kernel_globals;
         const auto shader_data = make_shader_data();
         auto closure_value = make_closure();
-        const auto sample = surfaces::bsdf_hair_chiang_sample(
+        const auto sample = bsdf::bsdf_hair_chiang_sample(
             kernel_globals, closure_value, shader_data, random);
         const auto albedo =
-            surfaces::bsdf_hair_chiang_albedo(closure_value, shader_data);
+            bsdf::bsdf_hair_chiang_albedo(closure_value, shader_data);
         const auto eval_wo = normalize(make_float3(-0.41f, 0.37f, 0.83f));
-        const auto evaluation = surfaces::bsdf_hair_chiang_eval(
+        const auto evaluation = bsdf::bsdf_hair_chiang_eval(
             kernel_globals, closure_value, shader_data, eval_wo);
         shaders::closure::blur(closure_value, 0.73f);
 

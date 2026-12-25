@@ -12,15 +12,15 @@
 #include "../../../schedule/queues/shadow_storage.h"
 #include "../../../schedule/transitions.h"
 
-#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/integrators/transport/surface/ray.h>
 #include <luisa/dsl/coro_func.h>
 
 namespace psycles::render::detail::traversal {
 
 inline void initialize_shadow_intersection(Var<ShadowIntersectionCall> &hit,
                                     Expr<float> miss_distance) noexcept {
-  hit->instance = surfaces::ray::invalid_primitive;
-  hit->primitive = surfaces::ray::invalid_primitive;
+  hit->instance = surface_ray::invalid_primitive;
+  hit->primitive = surface_ray::invalid_primitive;
   hit->hit_type = static_cast<std::uint32_t>(luisa::compute::HitType::Miss);
   hit->distance = miss_distance;
   hit->barycentric = make_float2(0.0f);

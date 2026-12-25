@@ -588,8 +588,8 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
         trace_write_global(trace_schema::GlobalSlot::ray_range,
                            make_float3(ray->t_min(), ray->t_max(), 0.5f));
     }
-    UInt ray_source_object = surfaces::ray::invalid_primitive;
-    UInt ray_source_primitive = surfaces::ray::invalid_primitive;
+    UInt ray_source_object = surface_ray::invalid_primitive;
+    UInt ray_source_primitive = surface_ray::invalid_primitive;
 
     Float3 radiance = make_float3(0.0f);
     Float3 sample_normal = make_float3(0.0f);
@@ -650,8 +650,8 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
     Float optical_depth = 0.0f;
     Bool pending_subsurface_exit = false;
     PendingSubsurfaceHit pending_subsurface_hit{
-        .instance = surfaces::ray::invalid_primitive,
-        .primitive = surfaces::ray::invalid_primitive,
+        .instance = surface_ray::invalid_primitive,
+        .primitive = surface_ray::invalid_primitive,
         .barycentric = make_float2(0.0f),
         .committed_ray_t = 0.0f};
     return {invocation,
@@ -666,7 +666,7 @@ PathSampleContext begin_path_sample(PathKernelInvocation &invocation,
             std::move(ray_dD),
             std::move(ray_source_object),
             std::move(ray_source_primitive),
-            UInt{surfaces::ray::invalid_primitive},
+            UInt{surface_ray::invalid_primitive},
             std::move(radiance),
             std::move(throughput),
             std::move(spectrum_state),
@@ -785,9 +785,9 @@ void reset_path_sample(PathSampleContext &sample,
                            make_float3(sample.ray->t_min(),
                                        sample.ray->t_max(), 0.5f));
     }
-    sample.ray_source_object = surfaces::ray::invalid_primitive;
-    sample.ray_source_primitive = surfaces::ray::invalid_primitive;
-    sample.light_receiver_object = surfaces::ray::invalid_primitive;
+    sample.ray_source_object = surface_ray::invalid_primitive;
+    sample.ray_source_primitive = surface_ray::invalid_primitive;
+    sample.light_receiver_object = surface_ray::invalid_primitive;
     sample.radiance = make_float3(0.0f);
     sample.sample_normal = make_float3(0.0f);
     sample.sample_albedo = make_float3(0.0f);
@@ -837,8 +837,8 @@ void reset_path_sample(PathSampleContext &sample,
     sample.volume_bounds_bounce = 0u;
     sample.optical_depth = 0.0f;
     sample.pending_subsurface_exit = false;
-    sample.pending_subsurface_hit.instance = surfaces::ray::invalid_primitive;
-    sample.pending_subsurface_hit.primitive = surfaces::ray::invalid_primitive;
+    sample.pending_subsurface_hit.instance = surface_ray::invalid_primitive;
+    sample.pending_subsurface_hit.primitive = surface_ray::invalid_primitive;
     sample.pending_subsurface_hit.barycentric = make_float2(0.0f);
     sample.pending_subsurface_hit.committed_ray_t = 0.0f;
 }

@@ -3,15 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "microfacet.h"
-#include "../../surfaces/fresnel.h"
+#include <psycles/render/shaders/closures/fresnel.h>
 #include "allocation.h"
 #include "basic.h"
-#include "../../surfaces/microfacet_energy.h"
-#include "../../surfaces/microfacet_fresnel.h"
-#include "../../surfaces/thin_film_fresnel.h"
+#include <psycles/render/shaders/closures/microfacet_energy.h>
+#include <psycles/render/shaders/closures/microfacet_fresnel.h>
+#include "thin_film_fresnel.h"
 
 #include <psycles/core/device/recording.h>
-#include <psycles/render/surfaces/bsdf_tables.h>
+#include <psycles/render/shaders/closures/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/core/device/vector_math.h>
 
@@ -25,7 +25,7 @@ namespace table_detail = ::psycles::render::detail;
 using core::vector_math::average;
 using core::vector_math::safe_sqrt;
 using core::vector_math::square;
-using namespace surfaces::microfacet_energy;
+using namespace shaders::closure::microfacet_energy;
 
 namespace {
 
@@ -163,7 +163,7 @@ void preview_specular_setup(
                 const auto mu = clamp(dot(shader_data.wi, normal), 0.0f, 1.0f);
                 const auto energy = table_detail::sample_lut_2d(
                     kernel_globals, sqrt(alpha), mu,
-                    UInt{surfaces::bsdf_lut::ggx_e_offset}, 32u, 32u);
+                    UInt{shaders::closure::bsdf_lut::ggx_e_offset}, 32u, 32u);
                 const MicrofacetParam param{
                     .alpha_x = alpha, .alpha_y = alpha, .ior = 1.0f,
                     .energy_scale = select(1.0f, 1.0f / clamp(energy, 0.01f, 1.0f),
@@ -244,7 +244,7 @@ Float3 principled_specular_setup(
                     allocated.index, sample_weight, normal);
                 Float3 effective_weight = clamped_weight;
                 const auto run_dielectric_preserve = [&] {
-                    const auto real_f0 = surfaces::f0_from_ior(eta);
+                    const auto real_f0 = shaders::closure::f0_from_ior(eta);
                     const auto real_fss = fresnel_dielectric_fss(eta);
                     const auto interpolation =
                         clamp((real_fss - real_f0) / (1.0f - real_f0), 0.0f, 1.0f);
@@ -308,7 +308,7 @@ Float3 principled_specular_setup(
                     allocated.index, sample_weight, normal);
                 Float3 effective_weight = clamped_weight;
                 const auto run_preserve = [&] {
-                    const auto real_f0 = surfaces::f0_from_ior(eta);
+                    const auto real_f0 = shaders::closure::f0_from_ior(eta);
                     const auto real_fss = fresnel_dielectric_fss(eta);
                     Float interpolation =
                         clamp((real_fss - real_f0) / (1.0f - real_f0), 0.0f, 1.0f);
@@ -585,7 +585,7 @@ void principled_transmission_setup(
             .transmission_tint =
                 select(make_float3(0.0f), transmission_tint,
                        refractive_caustics),
-            .f0 = make_float3(surfaces::f0_from_ior(ior)) * specular_tint,
+            .f0 = make_float3(shaders::closure::f0_from_ior(ior)) * specular_tint,
             .f90 = make_float3(1.0f),
             .exponent = -ior};
 

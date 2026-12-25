@@ -18,7 +18,7 @@
 #include "../../../schedule/queues/surface_buckets.h"
 #include "../../../schedule/queues/surface_queue.h"
 #include "../../../schedule/transitions.h"
-#include "../../../shaders/context/surface.h"
+#include "../surface/population.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
 #include "../../../schedule/memory/ooc/instance_partition_cache.h"
 #include "../../../schedule/memory/vt/cache.h"

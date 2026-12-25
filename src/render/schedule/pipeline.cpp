@@ -17,7 +17,7 @@
 #include "queues/surface_buckets.h"
 #include "queues/surface_queue.h"
 #include "transitions.h"
-#include "../shaders/context/surface.h"
+#include "../integrators/transport/surface/population.h"
 #include "memory/ooc/accel_cache.h"
 #include "memory/ooc/instance_partition_cache.h"
 #include "memory/vt/cache.h"
@@ -261,7 +261,7 @@ void PathKernelPipeline::emit(
           .o2w_r1 = make_float4(0.0f, 1.0f, 0.0f, 0.0f),
           .o2w_r2 = make_float4(0.0f, 0.0f, 1.0f, 0.0f)};
     }
-    UInt previous_analytic_light = surfaces::ray::invalid_primitive;
+    UInt previous_analytic_light = surface_ray::invalid_primitive;
     Bool search_events = true;
     Bool path_terminated = false;
     Bool volume_scattered = false;

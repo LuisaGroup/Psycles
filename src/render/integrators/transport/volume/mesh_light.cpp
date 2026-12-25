@@ -3,7 +3,7 @@
 #include "../events/emissive_triangle.h"
 #include "../../../shaders/context/shader_identity.h"
 
-#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/integrators/transport/surface/ray.h>
 #include <psycles/render/volumes/volume_light_interval.h>
 
 #include <optional>

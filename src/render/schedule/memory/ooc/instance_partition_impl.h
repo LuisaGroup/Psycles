@@ -20,7 +20,7 @@
 #include "../../../world/scene_data.h"
 
 #include <psycles/platform/cost_model.h>
-#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/integrators/transport/surface/ray.h>
 
 #include <luisa/core/logging.h>
 #include <luisa/coro/coro_frame_storage.h>

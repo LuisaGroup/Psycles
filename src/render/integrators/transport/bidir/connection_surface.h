@@ -2,7 +2,7 @@
 #pragma once
 
 #include "surface.h"
-#include <psycles/render/surfaces/transport.h>
+#include <psycles/render/integrators/transport/bsdf/transport.h>
 
 namespace psycles::render::detail::bidir {
 

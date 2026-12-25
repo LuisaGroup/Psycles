@@ -3,7 +3,7 @@
 #include "../../../schedule/coro/coro_transitions.h"
 #include "../../../schedule/stages.h"
 
-#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/integrators/transport/surface/ray.h>
 
 namespace psycles::render::detail {
 
@@ -34,7 +34,7 @@ public:
       suspend_before_closest_intersection(
           policy, /*has_subsurface=*/false, sample.pending_subsurface_exit);
       auto bounce = _setup->emit(sample, path_step);
-      auto event = _closest->emit(bounce, UInt{surfaces::ray::invalid_primitive});
+      auto event = _closest->emit(bounce, UInt{surface_ray::invalid_primitive});
       record(event);
     };
     if (complete) {

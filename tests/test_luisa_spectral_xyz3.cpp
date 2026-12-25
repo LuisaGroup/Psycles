@@ -13,7 +13,7 @@
 #include <psycles/render/spectra/spectrum.h>
 
 #include "../src/render/shaders/context/evaluation.h"
-#include "../src/render/surfaces/microfacet_scattering.h"
+#include "../src/render/integrators/transport/bsdf/microfacet_scattering.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <algorithm>
@@ -37,7 +37,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace c = psycles::scene;
-namespace surfaces = psycles::render::surfaces;
+namespace bsdf = psycles::render::bsdf;
 namespace b = psycles::render;
 namespace shaders = psycles::render::shaders;
 namespace spec = psycles::render::spectra;
@@ -514,14 +514,14 @@ struct Stats {
       cl.storage = &pool;
     }
     const auto samp = sheet
-        ? surfaces::bsdf_thin_glass_transmission_sample_spectral(
+        ? bsdf::bsdf_thin_glass_transmission_sample_spectral(
               kg, cl, Ng, wi, make_float3(u0, u1, u_lambda), *xyz3_spec, swl, 15.0f)
-        : surfaces::bsdf_microfacet_ggx_sample_spectral(
+        : bsdf::bsdf_microfacet_ggx_sample_spectral(
               kg, cl, Ng, wi, rnd, *xyz3_spec, swl, 15.0f);
     const auto eval = sheet
-        ? surfaces::bsdf_thin_glass_transmission_eval_spectral(
+        ? bsdf::bsdf_thin_glass_transmission_eval_spectral(
               kg, cl, wi, samp.wo, *xyz3_spec, swl, 15.0f)
-        : surfaces::bsdf_microfacet_ggx_eval_spectral(
+        : bsdf::bsdf_microfacet_ggx_eval_spectral(
               kg, cl, wi, samp.wo, *xyz3_spec, swl, 15.0f);
 
     s_val.write(idx, samp.value.chunk_at(0u));

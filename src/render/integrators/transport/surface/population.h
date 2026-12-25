@@ -1,0 +1,29 @@
+#pragma once
+
+#include "surfaces.h"
+
+#include <psycles/compiler/svm/compiler.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <vector>
+
+namespace psycles::render::detail {
+
+struct SurfaceBucketSpecialization {
+  std::vector<std::uint8_t> active_shader_mask;
+  std::optional<compiler::svm::ShaderEntryUsage> entry_usage;
+  std::size_t max_surface_closures{0u};
+};
+
+// Constructs the production surface component backed by the uploaded Cycles
+// 5.2.1 DeviceScene image. The component evaluates one native SVM word stream
+// into one retained ShaderData closure pool per path hit.
+[[nodiscard]] std::shared_ptr<const SurfacePopulationComponent>
+make_surface_population_component(
+    const std::shared_ptr<SceneData> &scene,
+    SurfaceBucketSpecialization bucket = {}) noexcept;
+
+} // namespace psycles::render::detail

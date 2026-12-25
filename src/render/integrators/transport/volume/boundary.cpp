@@ -3,7 +3,7 @@
 #include "../../../shaders/context/shader_identity.h"
 #include "../../../schedule/contexts.h"
 
-#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/integrators/transport/surface/ray.h>
 
 #include <algorithm>
 #include <limits>
@@ -114,7 +114,7 @@ void visit_volume_instances(const std::shared_ptr<SceneData> &scene,
                               ((seen & (UInt{1u} << (index & 31u))) == 0u);
                 if (at) {
                     const auto t = h->committed_ray_t;
-                    accept &= (t >= *at) & (t <= surfaces::ray::intersection_t_offset(*at));
+                    accept &= (t >= *at) & (t <= surface_ray::intersection_t_offset(*at));
                 }
                 if (skip || !scene->all_volume_boundary_primitives_have_volume) {
                     const auto primary = accel->instance_user_id(index);
@@ -227,9 +227,9 @@ class CameraVolumeStackComponentImpl final
             stack};
         UInt intersection_count = 0u;
         UInt source_instance =
-            surfaces::ray::invalid_primitive;
+            surface_ray::invalid_primitive;
         UInt source_primitive =
-            surfaces::ray::invalid_primitive;
+            surface_ray::invalid_primitive;
         Bool active = true;
         Var<luisa::compute::Ray> probe =
             make_ray(
@@ -264,7 +264,7 @@ class CameraVolumeStackComponentImpl final
                             const auto candidate_hit =
                                 candidate.hit();
                             const auto distinct =
-                                !surfaces::ray::
+                                !surface_ray::
                                     same_primitive(
                                         candidate_hit
                                             ->inst,
@@ -313,7 +313,7 @@ class CameraVolumeStackComponentImpl final
                 probe = make_ray(
                     probe->origin(),
                     probe->direction(),
-                    surfaces::ray::
+                    surface_ray::
                         intersection_t_offset(
                             max(probe->t_min(),
                                 hit->committed_ray_t)),

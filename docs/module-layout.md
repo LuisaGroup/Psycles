@@ -51,10 +51,11 @@ directory shared by both trees unless the public column says otherwise.
 | `integrators/transport/ris` | Private | Reservoir sampling, ReSTIR path records, shifts, replay and reuse |
 | `shaders/context` | Shading data and service interfaces | Stack, cursor, attributes, scene lookups and invocation state |
 | `shaders/nodes` | Reusable node functions | Evaluate graph operations |
-| `shaders/closures` | Closure parameters, tags and storage | Allocate, populate and prepare closures, project volume phases |
+| `shaders/closures` | Closure parameters, tags and storage | Allocate and prepare closures, share interface optics and energy compensation, project volume phases |
 | `shaders/svm` | Private | Execute compiled bytecode using the common shader operations |
 | `shaders/osl` | Private | Script invocation, attribute lookup and closure conversion |
-| `surfaces` | Scattering models and transport conventions | BSDF and mixture sampling, directional PDFs, Fresnel and energy compensation |
+| `integrators/transport/bsdf` | Scattering models and transport conventions | Lobe evaluation, mixture sampling and directional PDFs |
+| `integrators/transport/bssrdf` | Beam diffusion | Subsurface walks, intersections and path state |
 | `volumes` | Medium and phase functions | Phase mixtures, majorants, medium tracking and transmittance |
 | `lights` | Sampling and light parameters | Equal-area environment maps, spherical geometry, emitters, distributions and light trees |
 | `sensors` | Raster conventions, shutter and detector response | Pixel filter, time and pupil dimensions, ray assembly and reverse importance |
@@ -99,7 +100,7 @@ optimization and lowering to an executable shader belong to the compiler.
   implementation. A surface header can use the typed parameters and forward
   declarations without including the full shader context.
 * Implement surface evaluation, sampling and PDFs in
-  [surfaces](../src/render/surfaces). A lobe returns its unweighted response.
+  [transport/bsdf](../src/render/integrators/transport/bsdf). A lobe returns its unweighted response.
   The mixture applies each retained weight once. GGX compensation returns
   scale and darkening to the closure builder, which updates both the color
   and sampling weight. Preserve discrete mass and solid-angle densities as
@@ -167,7 +168,7 @@ importer, then test a packaged extension against the native engine.
 ## Naming and compatibility
 
 * Use the shortest unambiguous name within a category. For example,
-  `render/surfaces/microfacet_energy.cpp`, `render/sensors/camera.cpp` and
+  `render/shaders/closures/microfacet_energy.cpp`, `render/sensors/camera.cpp` and
   `render/integrators/transport/nrc/kernels.h`. Retain algorithm and format names where
   they distinguish two implementations. Preserve third-party attribution.
 * Public includes start with `psycles/` and follow the module map. Old

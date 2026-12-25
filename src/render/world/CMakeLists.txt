@@ -9,6 +9,7 @@ psycles_engine_component(world
     analytic_light.cpp
     bindings.cpp
     bsdf_tables.cpp
+    thin_film_table_5_2_1.cpp
     caustics_upload.cpp
     curve.cpp
     delta_sync.cpp

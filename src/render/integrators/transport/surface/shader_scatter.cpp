@@ -7,8 +7,8 @@
 #include "../manifold/task.h"
 #include "../volume/boundary.h"
 #include "ray_portal.h"
-#include "../../../surfaces/mixture.h"
-#include "../../../surfaces/scattering_closure.h"
+#include "../bsdf/mixture.h"
+#include "../bsdf/scattering_closure.h"
 
 #include <cstdlib>
 #include <string_view>
@@ -54,10 +54,10 @@ namespace path = integrators::transport::state;
 
 namespace {
 constexpr auto classic_bssrdf_mask =
-    (surfaces::ClosureTypeMask{1u} << closure::type_bssrdf_burley) |
-    (surfaces::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk) |
-    (surfaces::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk_legacy) |
-    (surfaces::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk_skin);
+    (shaders::closure::ClosureTypeMask{1u} << closure::type_bssrdf_burley) |
+    (shaders::closure::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk) |
+    (shaders::closure::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk_legacy) |
+    (shaders::closure::ClosureTypeMask{1u} << closure::type_bssrdf_random_walk_skin);
 
 struct SubsurfacePick {
   Bool selected = false;
@@ -68,16 +68,16 @@ struct SubsurfacePick {
 // Reflection falls through to the ordinary BSDF. Transmission enters the
 // spatial BSSRDF and carries the sampled dielectric f*cos/pdf factor once.
 [[nodiscard]] SubsurfacePick select_subsurface(
-    SurfaceSample &out,const shaders::ShaderData &sd,const surfaces::ClosurePick &pick,
-    surfaces::ClosureTypeMask types) noexcept {
+    SurfaceSample &out,const shaders::ShaderData &sd,const bsdf::ClosurePick &pick,
+    shaders::closure::ClosureTypeMask types) noexcept {
   const auto &pool=*sd.closure;
   const auto sc=pool.common(pick.index);
   SubsurfacePick result;
-  constexpr auto beam=surfaces::ClosureTypeMask{1u}<<closure::type_scattering_subsurface;
+  constexpr auto beam=shaders::closure::ClosureTypeMask{1u}<<closure::type_scattering_subsurface;
   if ((types&beam)!=0u) {
     $if(sc.type==closure::type_scattering_subsurface) {
       const auto params=pool.scattering(pick.index);
-      const auto entry=surfaces::scattering_sample(sd,sc,params,pick.random,beam,physical_radiance);
+      const auto entry=bsdf::scattering_sample(sd,sc,params,pick.random,beam,physical_radiance);
       result.selected=(entry.pdf>0.f)&((entry.label&closure::label_transmit)!=0u);
       result.entry_weight=entry.value.x/max(entry.pdf,1.e-30f);
       out.bssrdf_method=static_cast<unsigned>(SurfaceBssrdfMethod::beam_diffusion);
@@ -276,13 +276,13 @@ PreparedSurfaceScatter sample_surface_continuation(
                      : unsigned(abi::SD_BSDF);
   $if((sd.flag & scatter_mask) != 0u) {
     const auto random = sample.surface_bsdf_sample();
-    const auto pick = surfaces::pick_closure(sd, random);
+    const auto pick = bsdf::pick_closure(sd, random);
     const auto sc = pool.common(pick.index);
 
     const bool outline_bsdf = should_outline_simd_bsdf(config);
     const auto sample_ordinary_bsdf = [&] noexcept {
       $outline_when_with_name(outline_bsdf, "simd_svm_bsdf_sample") {
-        const auto bsdf = surfaces::sample_selected_closure(
+        const auto bsdf = bsdf::sample_selected_closure(
             kg, sd, pick, population.closure_types);
         const auto non_zero_eval =
             spectral ? any_nonzero(*bsdf.evaluation.spectral_sum)
@@ -380,12 +380,12 @@ PreparedSurfaceScatter sample_surface_continuation(
       $if(choice.selected) {
         if (spectral) {
           out.throughput_weight = sample.spectrum_from_eval(
-              surfaces::bssrdf_sample_weight_spectral(
+              bsdf::bssrdf_sample_weight_spectral(
                   sd, pick.index, sample.spectrum(),
                   sample.effective_wavelengths()));
         } else {
           const auto bssrdf_w =
-              surfaces::bssrdf_sample_weight(sd, pick.index);
+              bsdf::bssrdf_sample_weight(sd, pick.index);
           out.throughput_weight = SampledSpectrum::from_vec3(bssrdf_w);
         }
         out.throughput_weight *= choice.entry_weight;
@@ -442,7 +442,7 @@ SurfaceScatterStage::Result commit_surface_continuation(
   const auto commit_bsdf = [&] noexcept {
     const auto transparent = (prepared.label & closure::label_transparent) != 0u;
     $if(transparent) {
-      sample.ray->set_t_min(surfaces::ray::intersection_t_offset(
+      sample.ray->set_t_min(surface_ray::intersection_t_offset(
           max(sample.ray->t_min(), prepared.ray_length)));
     }
     $else {
@@ -589,7 +589,7 @@ SurfaceScatterStage::Result emit_surface_scatter(
   $if((sd.flag & unsigned(abi::SD_BSDF | abi::SD_BSSRDF)) != 0u) {
     const auto random = config.path_trace_enabled
         ? context.shading.bsdf_sample : sample.surface_bsdf_sample();
-    const auto pick = surfaces::pick_closure(sd, random);
+    const auto pick = bsdf::pick_closure(sd, random);
     const auto sc = pool.common(pick.index);
     if (config.path_trace_enabled) {
       trace(trace_schema::EventSlot::closure_pick,
@@ -630,7 +630,7 @@ SurfaceScatterStage::Result emit_surface_scatter(
       Float bsdf_eta = 0.0f;
       UInt bsdf_label = closure::label_none;
       $outline_when_with_name(outline_bsdf, "simd_svm_bsdf_sample") {
-        const auto bsdf = surfaces::sample_selected_closure(
+        const auto bsdf = bsdf::sample_selected_closure(
             kg, sd, pick, population.closure_types);
         bsdf_wo = bsdf.wo;
         bsdf_sum = bsdf.evaluation.sum;
@@ -677,7 +677,7 @@ SurfaceScatterStage::Result emit_surface_scatter(
         $if(transparent) {
           // No direction normalization, geometry fetch/offset or differential
           // widening occurs on this edge of the original integrator.
-          sample.ray->set_t_min(surfaces::ray::intersection_t_offset(
+          sample.ray->set_t_min(surface_ray::intersection_t_offset(
               max(sample.ray->t_min(), sd.ray_length)));
         }
         $else {
@@ -816,7 +816,7 @@ SurfaceScatterStage::Result emit_surface_scatter(
       }
     };
     constexpr auto bssrdf_mask = classic_bssrdf_mask |
-        (surfaces::ClosureTypeMask{1u} << closure::type_scattering_subsurface);
+        (shaders::closure::ClosureTypeMask{1u} << closure::type_scattering_subsurface);
     const bool has_subsurface =
         ((features & shaders::kernel_feature_subsurface) != 0u) &&
         ((population.closure_types & bssrdf_mask) != 0ull);
@@ -825,12 +825,12 @@ SurfaceScatterStage::Result emit_surface_scatter(
       $if(choice.selected) {
         if (spectral) {
           sample.throughput *= sample.spectrum_from_eval(
-              surfaces::bssrdf_sample_weight_spectral(
+              bsdf::bssrdf_sample_weight_spectral(
                   sd, pick.index, sample.spectrum(),
                   sample.effective_wavelengths()));
         } else {
           const auto bssrdf_w =
-              surfaces::bssrdf_sample_weight(sd, pick.index);
+              bsdf::bssrdf_sample_weight(sd, pick.index);
           sample.throughput *= SampledSpectrum::from_vec3(bssrdf_w);
         }
         sample.throughput *= choice.entry_weight;

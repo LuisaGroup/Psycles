@@ -63,42 +63,43 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/render/integrators/transport/trace_comparison.h
     include/psycles/render/integrators/transport/trace_schema.h
     include/psycles/render/lenses/calibration.h
-    include/psycles/render/lenses/compound.h
     include/psycles/render/lenses/compile.h
+    include/psycles/render/lenses/compound.h
     include/psycles/render/lenses/fit.h
     include/psycles/render/lenses/paths.h
     include/psycles/render/lenses/prescription.h
+    include/psycles/render/lenses/table.h
     include/psycles/render/lenses/trace.h
     include/psycles/render/lenses/transfer.h
     include/psycles/render/lenses/zernike.h
-    include/psycles/render/lenses/table.h
     include/psycles/render/lights/background_distribution.h
     include/psycles/render/lights/distribution.h
     include/psycles/render/lights/portal.h
     include/psycles/render/lights/tree.h
     include/psycles/render/samplers/sobol_table.h
     include/psycles/platform/device_options.h
-    include/psycles/render/schedule/recording_options.h
+    include/psycles/render/integrators/transport/bsdf/fiber.h
+    include/psycles/render/integrators/transport/bsdf/layered.h
+    include/psycles/render/integrators/transport/bsdf/measured.h
+    include/psycles/render/integrators/transport/bsdf/microfacet.h
+    include/psycles/render/integrators/transport/bsdf/scattering.h
+    include/psycles/render/integrators/transport/bsdf/transport.h
+    include/psycles/render/integrators/transport/bssrdf/beam_diffusion.h
     include/psycles/render/schedule/diagnostics.h
     include/psycles/render/schedule/engine_config.h
-    include/psycles/render/schedule/tuning.h
-    include/psycles/render/schedule/path_scheduler.h
     include/psycles/render/schedule/memory/options.h
     include/psycles/render/schedule/memory/render_memory.h
+    include/psycles/render/schedule/path_scheduler.h
+    include/psycles/render/schedule/recording_options.h
+    include/psycles/render/schedule/tuning.h
     include/psycles/render/sensors/dimensions.h
     include/psycles/render/sensors/pixel_filter.h
     include/psycles/render/sensors/projection.h
     include/psycles/render/sensors/response.h
     include/psycles/render/sensors/viewplane.h
+    include/psycles/render/shaders/closures/fresnel_math.h
     include/psycles/render/shaders/nodes/cloud.h
     include/psycles/render/spectra/thermal.h
-    include/psycles/render/surfaces/beam_diffusion.h
-    include/psycles/render/surfaces/fiber.h
-    include/psycles/render/surfaces/layered.h
-    include/psycles/render/surfaces/measured.h
-    include/psycles/render/surfaces/microfacet.h
-    include/psycles/render/surfaces/scattering.h
-    include/psycles/render/surfaces/transport.h
     include/psycles/scene/abi.h
     include/psycles/scene/beam_diffusion.h
     include/psycles/scene/camera.h
@@ -129,6 +130,7 @@ if(TARGET psycles_dsl_config)
         include/psycles/core/device/lookup3.h
         include/psycles/core/device/pack.h
         include/psycles/core/device/recording.h
+        include/psycles/core/device/scalar_math.h
         include/psycles/core/device/transform.h
         include/psycles/core/device/types.h
         include/psycles/core/device/vector_math.h
@@ -139,8 +141,12 @@ if(TARGET psycles_dsl_config)
         include/psycles/platform/dstorage_support.h
         include/psycles/platform/fast_math.h
         include/psycles/render/integrators/integrator.h
+        include/psycles/render/integrators/transport/bsdf/microfacet_math.h
+        include/psycles/render/integrators/transport/bsdf/visible_normal.h
         include/psycles/render/integrators/transport/ray_differential.h
         include/psycles/render/integrators/transport/state.h
+        include/psycles/render/integrators/transport/surface/ray.h
+        include/psycles/render/integrators/transport/surface/surface.h
         include/psycles/render/lenses/aperture.h
         include/psycles/render/lenses/lens.h
         include/psycles/render/lenses/ray.h
@@ -163,7 +169,12 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/sensors/film/raster.h
         include/psycles/render/sensors/filter_sampling.h
         include/psycles/render/sensors/sensor.h
+        include/psycles/render/shaders/closures/bsdf_tables.h
         include/psycles/render/shaders/closures/closure.h
+        include/psycles/render/shaders/closures/dispatch.h
+        include/psycles/render/shaders/closures/fresnel.h
+        include/psycles/render/shaders/closures/microfacet_energy.h
+        include/psycles/render/shaders/closures/microfacet_fresnel.h
         include/psycles/render/shaders/closures/oren_nayar.h
         include/psycles/render/shaders/closures/parameters.h
         include/psycles/render/shaders/closures/pool.h
@@ -181,13 +192,8 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/spectra/illuminant_atlas.h
         include/psycles/render/spectra/lut.h
         include/psycles/render/spectra/sample.h
-        include/psycles/render/spectra/value.h
         include/psycles/render/spectra/spectrum.h
-        include/psycles/render/surfaces/bsdf_tables.h
-        include/psycles/render/surfaces/microfacet_math.h
-        include/psycles/render/surfaces/surface.h
-        include/psycles/render/surfaces/surface_ray.h
-        include/psycles/render/surfaces/visible_normal.h
+        include/psycles/render/spectra/value.h
         include/psycles/render/volumes/coefficients.h
         include/psycles/render/volumes/heterogeneous_volume_candidate.h
         include/psycles/render/volumes/heterogeneous_volume_collision.h

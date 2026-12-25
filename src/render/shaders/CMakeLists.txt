@@ -1,19 +1,25 @@
 psycles_device_component(closures
     closures/allocation.cpp
     closures/basic.cpp
+    closures/bsdf_tables.cpp
     closures/bssrdf.cpp
     closures/closure.cpp
     closures/closure_dispatch.cpp
+    closures/fresnel.cpp
     closures/microfacet.cpp
+    closures/microfacet_albedo.cpp
+    closures/microfacet_energy.cpp
+    closures/microfacet_fresnel.cpp
     closures/microfacet_nodes.cpp
     closures/oren_nayar.cpp
     closures/prepare.cpp
+    closures/principled.cpp
+    closures/principled_hair.cpp
     closures/scattering.cpp
     closures/sheen.cpp
     closures/subsurface_exit.cpp
     closures/surface_nodes.cpp
-    closures/principled.cpp
-    closures/principled_hair.cpp
+    closures/thin_film_fresnel.cpp
     closures/volume.cpp)
 
 psycles_device_component(nodes
@@ -82,5 +88,4 @@ psycles_engine_component(shader_services
     context/object.cpp
     context/shader_data.cpp
     context/shadow.cpp
-    context/surface.cpp
     context/volume.cpp)

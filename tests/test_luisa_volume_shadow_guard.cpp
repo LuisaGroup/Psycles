@@ -2,7 +2,7 @@
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
 #include <psycles/render/schedule/renderer.h>
-#include <psycles/render/surfaces/surface_ray.h>
+#include <psycles/render/integrators/transport/surface/ray.h>
 #include <psycles/render/volumes/volume_shadow_interval.h>
 
 #include "../src/render/world/compiled_scene.h"
@@ -389,11 +389,11 @@ struct RenderedResult {
             prev_tmin = next_tmin;
         }
         flag_buf->write(
-            0u, select(0u, 1u, surfaces::ray::same_primitive(10u, 3u, 10u, 3u)));
+            0u, select(0u, 1u, surface_ray::same_primitive(10u, 3u, 10u, 3u)));
         flag_buf->write(
-            1u, select(0u, 1u, surfaces::ray::same_primitive(10u, 3u, 11u, 3u)));
+            1u, select(0u, 1u, surface_ray::same_primitive(10u, 3u, 11u, 3u)));
         flag_buf->write(
-            2u, select(0u, 1u, surfaces::ray::same_primitive(10u, 3u, 10u, 4u)));
+            2u, select(0u, 1u, surface_ray::same_primitive(10u, 3u, 10u, 4u)));
         flag_buf->write(
             3u, select(0u, 1u, prev_tmin > 0.5f));
     };
