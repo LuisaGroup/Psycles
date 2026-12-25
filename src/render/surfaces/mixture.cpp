@@ -89,21 +89,21 @@ void bsdf_eval_accum(MixtureEvaluation &result,
 excluded_by_light(Expr<std::uint32_t> type,
                        Expr<std::uint32_t> light_shader_flags) noexcept {
   Bool result = false;
-  $if((light_shader_flags & shader_exclude_any) != 0u) {
-    $if(((light_shader_flags & shader_exclude_diffuse) != 0u) &
+  $if((light_shader_flags & shaders::shader_exclude_any) != 0u) {
+    $if(((light_shader_flags & shaders::shader_exclude_diffuse) != 0u) &
         closure::is_bsdf_diffuse(type)) {
       result = true;
     };
-    $if(((light_shader_flags & shader_exclude_glossy) != 0u) &
+    $if(((light_shader_flags & shaders::shader_exclude_glossy) != 0u) &
         closure::is_bsdf_glossy(type)) {
       result = true;
     };
-    $if(((light_shader_flags & shader_exclude_transmit) != 0u) &
+    $if(((light_shader_flags & shaders::shader_exclude_transmit) != 0u) &
         closure::is_bsdf_transmission(type)) {
       result = true;
     };
     constexpr auto exclude_glass =
-        shader_exclude_transmit | shader_exclude_glossy;
+        shaders::shader_exclude_transmit | shaders::shader_exclude_glossy;
     $if(((light_shader_flags & exclude_glass) == exclude_glass) &
         (closure::is_glass(type) | closure::is_scattering_glass(type))) {
       result = true;
@@ -249,12 +249,12 @@ evaluate_mixture(const shaders::KernelGlobals &kernel_globals,
       zero_evaluation(spectral_dim, spectral, lane_pdf), 0.0f, 0.0f, 0.0f,
       closure_types, transport, false, std::nullopt, contributing_sides);
   result.pdf =
-      select(0.0f, result.pdf, (light_shader_flags & shader_use_mis) != 0u);
+      select(0.0f, result.pdf, (light_shader_flags & shaders::shader_use_mis) != 0u);
   if (result.spectral_lane_pdf.has_value()) {
     *result.spectral_lane_pdf =
         spec_select(SampledSpectrum::zero(spectral_dim),
                     *result.spectral_lane_pdf,
-                    (light_shader_flags & shader_use_mis) != 0u);
+                    (light_shader_flags & shaders::shader_use_mis) != 0u);
   }
   return result;
 }
@@ -498,9 +498,9 @@ BsdfPdfPair mixture_pdf_pair(const shaders::KernelGlobals &kg,
   auto rev = adjoint_importance;
   fwd.domain = rev.domain = domain;
   const auto p = evaluate_mixture(kg, forward, reverse.wi,
-                                          shader_use_mis, types, fwd);
+                                          shaders::shader_use_mis, types, fwd);
   const auto q = evaluate_mixture(kg, reverse, forward.wi,
-                                          shader_use_mis, types, rev);
+                                          shaders::shader_use_mis, types, rev);
   return {.forward = p.pdf, .reverse = q.pdf};
 }
 

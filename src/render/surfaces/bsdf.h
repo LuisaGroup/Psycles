@@ -14,6 +14,10 @@
 #include <cstdint>
 #include <optional>
 
+namespace psycles::render {
+class SpectrumInstance;
+} // namespace psycles::render
+
 namespace psycles::render::shaders {
 class KernelGlobals;
 struct ShaderData;
