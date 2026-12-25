@@ -116,7 +116,15 @@ end
     graph.set_root(domain, std::nullopt);
     graph.set_root(other, scene::OutputRef{node, "Result"});
     const compiler::ShaderCompiler frontend{compiler::make_core_node_registry()};
-    require(!frontend.compile(graph).ok(), "surface and volume roots were interchanged");
+    const auto rerouted = frontend.compile(graph);
+    if (type == SocketType::volume_closure) {
+        require(!rerouted.ok() && !rerouted.diagnostics.empty() &&
+                    rerouted.diagnostics.front().code == scene::GraphDiagnosticCode::invalid_root_type,
+                "a volume-only output was accepted as a surface");
+    } else {
+        // Generic Shader sockets can carry emission on either material root.
+        require(rerouted.ok(), "emission lost its legal volume destination");
+    }
 }
 
 } // namespace
