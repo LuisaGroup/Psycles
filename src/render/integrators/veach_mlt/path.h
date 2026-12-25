@@ -260,11 +260,8 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
 }
 
 [[nodiscard]] inline Var<VeachMutProbs> veach_mutation_probs(
-    const BufferVar<VeachVertexGpu> &verts,
-    UInt base,
-    UInt len,
+    const Var<VeachPerturbAnalysis> &pa,
     const scene::IntegratorConfig &cfg) noexcept {
-  const auto pa = veach_analyze_path(verts, base, len);
   const Float w0 = std::max(0.0f, cfg.veach_bidir_prob);
   const Float w1 = select(0.0f, std::max(0.0f, cfg.veach_lens_prob), pa.lens_a >= 0);
   const Float w2 = select(0.0f, std::max(0.0f, cfg.veach_caustic_prob), pa.caustic_a >= 0);
@@ -284,6 +281,14 @@ inline void veach_copy_path(const BufferVar<VeachVertexGpu> &dst, UInt dst_base,
     out.p4 = w4 * inv;
   };
   return out;
+}
+
+[[nodiscard]] inline Var<VeachMutProbs> veach_mutation_probs(
+    const BufferVar<VeachVertexGpu> &verts,
+    UInt base,
+    UInt len,
+    const scene::IntegratorConfig &cfg) noexcept {
+  return veach_mutation_probs(veach_analyze_path(verts, base, len), cfg);
 }
 
 // Compute path-space measurement contribution factor for unchanged prefix/suffix, normalized by max_component.

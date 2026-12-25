@@ -19,8 +19,6 @@ namespace psycles::render::detail {
 namespace {
 
 using namespace bidir;
-using luisa::compute::isinf;
-using luisa::compute::isnan;
 
 using veach_mlt::kVeachIndirectMinLen;
 
@@ -397,11 +395,9 @@ private:
                 prop_hdr.radiance = make_float3(0.0f);
                 Float acc = 0.0f;
 
-                const auto probs = veach_mutation_probs(chain_verts, cur_base, cur_hdr.len, cfg);
-                const auto pa = veach_analyze_path(chain_verts, cur_base, cur_hdr.len);
-                const Float u_mut = rng.next_float();
+                const auto choice = veach_mlt::choose_mutation(chain_verts, cur_base, cur_hdr.len, cfg, rng);
 
-                $if(u_mut < probs.p0) {
+                $if(choice.x == 0) {
                   Float norm_est = 0.0f;
                   acc = veach_mutate_bidir_full(
                       scene, surf_ctx, light_meta, params, cam, cfg,
@@ -413,54 +409,37 @@ private:
                   veach_mlt::kahan_add_dsl(norm_acc, norm_est);
                   norm_cnt += 1u;
                 }
-                $elif((u_mut < probs.p0 + probs.p1) & (pa.lens_a >= 0)) {
+                $elif(choice.x == 1) {
                   acc = veach_mutate_lens(
                       scene, surf_ctx, light_meta, params, cam, cfg,
                       chain_verts, cur_base, cur_hdr,
                       chain_verts, prop_base, prop_hdr,
-                      pa.lens_a, rng);
+                      choice.y, rng);
                 }
-                $elif((u_mut < probs.p0 + probs.p1 + probs.p2) & (pa.caustic_a >= 0)) {
+                $elif(choice.x == 2) {
                   acc = veach_mutate_caustic(
                       scene, surf_ctx, light_meta, params, cam, cfg,
                       chain_verts, cur_base, cur_hdr,
                       chain_verts, prop_base, prop_hdr,
-                      pa.caustic_a, rng);
+                      choice.y, rng);
                 }
-                $elif((u_mut < probs.p0 + probs.p1 + probs.p2 + probs.p3) & (pa.mc_b >= 0)) {
+                $elif(choice.x == 3) {
                   acc = veach_mutate_multichain(
                       scene, surf_ctx, light_meta, params, cam, cfg,
                       chain_verts, cur_base, cur_hdr,
                       chain_verts, prop_base, prop_hdr,
-                      pa.mc_b, rng);
+                      choice.y, rng);
                 }
-                $elif((pa.mf_c >= 0) & (pa.mf_b >= 2)) {
+                $elif(choice.x == 4) {
                   acc = veach_mutate_manifold(
                       scene, surf_ctx, light_meta, params, cam, cfg,
                       chain_verts, cur_base, cur_hdr,
                       chain_verts, prop_base, prop_hdr,
-                      work_verts, wbase, pa.mf_c, pa.mf_b, rng);
+                      work_verts, wbase, choice.y, choice.z, rng);
                 };
 
-                acc = select(0.0f, clamp(acc, 0.0f, 1.0f), !isnan(acc) & !isinf(acc));
-                // Unit-luminance splat; global fp64 b_final is applied once in splat_scale.
-                $if((prop_hdr.lum > 0.0f) & (acc > 0.0f)) {
-                  const UInt ppx = min(cast<luisa::uint>(max(prop_hdr.pixel.x, 0.0f)), cam.window_w - 1u);
-                  const UInt ppy = min(cast<luisa::uint>(max(prop_hdr.pixel.y, 0.0f)), cam.window_h - 1u);
-                  atomic_splat_rgb(splat_rgb, ppx, ppy, cam.window_w, cam.window_h,
-                                   prop_hdr.radiance * (acc / prop_hdr.lum));
-                };
-                $if((cur_hdr.lum > 0.0f) & (acc < 1.0f)) {
-                  const UInt cpx = min(cast<luisa::uint>(max(cur_hdr.pixel.x, 0.0f)), cam.window_w - 1u);
-                  const UInt cpy = min(cast<luisa::uint>(max(cur_hdr.pixel.y, 0.0f)), cam.window_h - 1u);
-                  atomic_splat_rgb(splat_rgb, cpx, cpy, cam.window_w, cam.window_h,
-                                   cur_hdr.radiance * ((1.0f - acc) / cur_hdr.lum));
-                };
-
-                $if(rng.next_float() < acc) {
-                  cur_hdr = prop_hdr;
-                  veach_copy_path(chain_verts, cur_base, chain_verts, prop_base, prop_hdr.len);
-                };
+                veach_mlt::accept_proposal(splat_rgb, cam, chain_verts, cur_base, prop_base,
+                                           cur_hdr, prop_hdr, acc, rng);
 
                 m += 1u;
               };
@@ -512,60 +491,21 @@ private:
           prop_hdrs.write(c, ph);
           prop_acc.write(c, 0.0f);
 
-          Int kind = -1;
-          Int arg0 = -1;
-          Int arg1 = -1;
+          Int4 choice = make_int4(-1, -1, -1, 0);
           const auto cur_hdr = cur_hdrs.read(c);
           $if(cur_hdr.len >= kVeachIndirectMinLen) {
             samplers::pcg::Stream rng{};
             rng.state = rng_state.read(c);
             rng.inc = ((c + 1u) << 1u) | 1u;
             const UInt cur_base = c * kVeachMaxVerts;
-            const auto probs = veach_mutation_probs(chain_verts, cur_base, cur_hdr.len, cfg);
-            const auto pa = veach_analyze_path(chain_verts, cur_base, cur_hdr.len);
-            const Float u_mut = rng.next_float();
-            $if(u_mut < probs.p0) {
-              kind = 0;
-            }
-            $elif((u_mut < probs.p0 + probs.p1) & (pa.lens_a >= 0)) {
-              kind = 1;
-              arg0 = pa.lens_a;
-            }
-            $elif((u_mut < probs.p0 + probs.p1 + probs.p2) & (pa.caustic_a >= 0)) {
-              kind = 2;
-              arg0 = pa.caustic_a;
-            }
-            $elif((u_mut < probs.p0 + probs.p1 + probs.p2 + probs.p3) & (pa.mc_b >= 0)) {
-              kind = 3;
-              arg0 = pa.mc_b;
-            }
-            $elif((pa.mf_c >= 0) & (pa.mf_b >= 2)) {
-              kind = 4;
-              arg0 = pa.mf_c;
-              arg1 = pa.mf_b;
-            };
+            choice = veach_mlt::choose_mutation(chain_verts, cur_base, cur_hdr.len, cfg, rng);
             rng_state.write(c, rng.state);
           };
-          mut_info.write(c, make_int4(kind, arg0, arg1, 0));
-          $if(kind == 0) {
-            const UInt slot = mut_counts.atomic(0u).fetch_add(1u);
-            mut_queues.write(slot, c);
-          }
-          $elif(kind == 1) {
-            const UInt slot = mut_counts.atomic(1u).fetch_add(1u);
-            mut_queues.write(chains + slot, c);
-          }
-          $elif(kind == 2) {
-            const UInt slot = mut_counts.atomic(2u).fetch_add(1u);
-            mut_queues.write(chains * 2u + slot, c);
-          }
-          $elif(kind == 3) {
-            const UInt slot = mut_counts.atomic(3u).fetch_add(1u);
-            mut_queues.write(chains * 3u + slot, c);
-          }
-          $elif(kind == 4) {
-            const UInt slot = mut_counts.atomic(4u).fetch_add(1u);
-            mut_queues.write(chains * 4u + slot, c);
+          mut_info.write(c, choice);
+          $if(choice.x >= 0) {
+            const auto kind = cast<luisa::uint>(choice.x);
+            const UInt slot = mut_counts.atomic(kind).fetch_add(1u);
+            mut_queues.write(kind * chains + slot, c);
           };
         };
       };
@@ -777,32 +717,12 @@ private:
           Var<VeachPathHeaderGpu> cur_hdr = cur_hdrs.read(c);
           $if(cur_hdr.len >= kVeachIndirectMinLen) {
             const auto prop_hdr = prop_hdrs.read(c);
-            Float acc = prop_acc.read(c);
-            acc = select(0.0f, clamp(acc, 0.0f, 1.0f), !isnan(acc) & !isinf(acc));
-
-            // Unit-luminance splat; global fp64 b_final is applied once in splat_scale.
-            $if((prop_hdr.lum > 0.0f) & (acc > 0.0f)) {
-              const UInt ppx = min(cast<luisa::uint>(max(prop_hdr.pixel.x, 0.0f)), cam.window_w - 1u);
-              const UInt ppy = min(cast<luisa::uint>(max(prop_hdr.pixel.y, 0.0f)), cam.window_h - 1u);
-              atomic_splat_rgb(splat_rgb, ppx, ppy, cam.window_w, cam.window_h,
-                               prop_hdr.radiance * (acc / prop_hdr.lum));
-            };
-            $if((cur_hdr.lum > 0.0f) & (acc < 1.0f)) {
-              const UInt cpx = min(cast<luisa::uint>(max(cur_hdr.pixel.x, 0.0f)), cam.window_w - 1u);
-              const UInt cpy = min(cast<luisa::uint>(max(cur_hdr.pixel.y, 0.0f)), cam.window_h - 1u);
-              atomic_splat_rgb(splat_rgb, cpx, cpy, cam.window_w, cam.window_h,
-                               cur_hdr.radiance * ((1.0f - acc) / cur_hdr.lum));
-            };
-
             samplers::pcg::Stream rng{};
             rng.state = rng_state.read(c);
             rng.inc = ((c + 1u) << 1u) | 1u;
-            const Bool accepted = rng.next_float() < acc;
-            $if(accepted) {
-              cur_hdr = prop_hdr;
-              veach_copy_path(chain_verts, c * kVeachMaxVerts,
-                              chain_verts, (chains + c) * kVeachMaxVerts, prop_hdr.len);
-            };
+            veach_mlt::accept_proposal(
+                splat_rgb, cam, chain_verts, c * kVeachMaxVerts,
+                (chains + c) * kVeachMaxVerts, cur_hdr, prop_hdr, prop_acc.read(c), rng);
             rng_state.write(c, rng.state);
             cur_hdrs.write(c, cur_hdr);
           };

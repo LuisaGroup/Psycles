@@ -3,6 +3,7 @@
 
 #include "../../samplers/pcg.h"
 #include "buffers.h"
+#include "full_path.h"
 #include "mutations.h"
 
 namespace psycles::render::detail::veach_mlt {
@@ -12,6 +13,68 @@ inline void kahan_add_dsl(Float2 &acc, Float val) noexcept {
   const Float t = acc.x + y;
   acc.y = (t - acc.x) - y;
   acc.x = t;
+}
+
+// The queued reference stores the choice in an int4. Serial and staged
+// walkers carry it locally. Analyze the current path once per selection.
+[[nodiscard]] inline Int4 choose_mutation(
+    const BufferVar<VeachVertexGpu> &verts, UInt base, UInt len,
+    const scene::IntegratorConfig &cfg, samplers::pcg::Stream &rng) noexcept {
+  Int kind = -1;
+  Int arg0 = -1;
+  Int arg1 = -1;
+  const auto pa = veach_analyze_path(verts, base, len);
+  const auto probs = veach_mutation_probs(pa, cfg);
+  const Float u_mut = rng.next_float();
+  $if(u_mut < probs.p0) {
+    kind = 0;
+  }
+  $elif((u_mut < probs.p0 + probs.p1) & (pa.lens_a >= 0)) {
+    kind = 1;
+    arg0 = pa.lens_a;
+  }
+  $elif((u_mut < probs.p0 + probs.p1 + probs.p2) & (pa.caustic_a >= 0)) {
+    kind = 2;
+    arg0 = pa.caustic_a;
+  }
+  $elif((u_mut < probs.p0 + probs.p1 + probs.p2 + probs.p3) & (pa.mc_b >= 0)) {
+    kind = 3;
+    arg0 = pa.mc_b;
+  }
+  $elif((pa.mf_c >= 0) & (pa.mf_b >= 2)) {
+    kind = 4;
+    arg0 = pa.mf_c;
+    arg1 = pa.mf_b;
+  };
+  return make_int4(kind, arg0, arg1, 0);
+}
+
+inline void accept_proposal(
+    const BufferFloat &splat_rgb, const Var<BidirCameraParams> &cam,
+    const BufferVar<VeachVertexGpu> &chain_verts, UInt cur_base, UInt prop_base,
+    Var<VeachPathHeaderGpu> &cur_hdr, const Var<VeachPathHeaderGpu> &prop_hdr,
+    Float acc, samplers::pcg::Stream &rng) noexcept {
+  using luisa::compute::isnan;
+  using luisa::compute::isinf;
+  acc = select(0.0f, clamp(acc, 0.0f, 1.0f), !isnan(acc) & !isinf(acc));
+  // Unit-luminance splat. The global fp64 b_final is applied once in splat_scale.
+  $if((prop_hdr.lum > 0.0f) & (acc > 0.0f)) {
+    const UInt ppx = min(cast<luisa::uint>(max(prop_hdr.pixel.x, 0.0f)), cam.window_w - 1u);
+    const UInt ppy = min(cast<luisa::uint>(max(prop_hdr.pixel.y, 0.0f)), cam.window_h - 1u);
+    atomic_splat_rgb(splat_rgb, ppx, ppy, cam.window_w, cam.window_h,
+                     prop_hdr.radiance * (acc / prop_hdr.lum));
+  };
+  $if((cur_hdr.lum > 0.0f) & (acc < 1.0f)) {
+    const UInt cpx = min(cast<luisa::uint>(max(cur_hdr.pixel.x, 0.0f)), cam.window_w - 1u);
+    const UInt cpy = min(cast<luisa::uint>(max(cur_hdr.pixel.y, 0.0f)), cam.window_h - 1u);
+    atomic_splat_rgb(splat_rgb, cpx, cpy, cam.window_w, cam.window_h,
+                     cur_hdr.radiance * ((1.0f - acc) / cur_hdr.lum));
+  };
+
+  $if(rng.next_float() < acc) {
+    cur_hdr = prop_hdr;
+    veach_copy_path(chain_verts, cur_base, chain_verts, prop_base, prop_hdr.len);
+  };
 }
 
 // A dispatch lane owns one selected chain. Selection and acceptance remain
