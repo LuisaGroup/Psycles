@@ -38,6 +38,7 @@ struct SubpathEdge {
     v.p = hit.hit_p;
     v.ng = hit.ng;
     v.ns = hit.ng;
+    v.emission = hit.Le;
     v.wo = -direction;
     v.beta = beta;
     v.pdf_fwd = forward_density(v);
@@ -50,9 +51,11 @@ struct SubpathEdge {
     return v;
   }
 
-  [[nodiscard]] Var<BidirVertexGpu> environment(float radius) const noexcept {
+  [[nodiscard]] Var<BidirVertexGpu> environment(const std::shared_ptr<SceneData> &scene,
+                                                const BidirLightMeta &meta) const noexcept {
     Var<BidirVertexGpu> v{};
-    v.p = origin + direction * (radius * 2.0f);
+    v.p = origin + direction * (meta.scene_radius * 2.0f);
+    v.emission = bidir_eval_env_radiance(scene, meta, direction);
     v.ng = -direction;
     v.ns = -direction;
     v.wo = -direction;
@@ -114,6 +117,9 @@ struct SurfaceStep {
             const Float3 emission = bidir_shader_emission_radiance(sd);
             $if(!is_black(emission)) {
               flags |= kFlagEmissive | kFlagTwoSidedLight;
+              // The graph may depend on UVs, ray direction or backfacing.
+              // A shader index alone cannot reproduce this camera hit.
+              vertex.emission = emission;
               vertex.light_dist_idx = sd.shader;
             };
             $if(!connectable & is_black(emission)) { flags |= kFlagDelta; };

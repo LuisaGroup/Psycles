@@ -49,9 +49,7 @@ inline void bidir_connect_wf_enqueue(
       const auto pt = cam_verts.read(cam_base + (t - 1u) * vert_stride);
       Float3 L_raw = make_float3(0.0f);
       $if(has_flag(pt, kFlagEmissive)) {
-        L_raw = bidir_eval_vertex_emission(
-                    scene, light_meta, pt.prim_id, pt.light_dist_idx, pt.ng, pt.wo,
-                    has_flag(pt, kFlagInfiniteLight), has_flag(pt, kFlagTwoSidedLight)) * pt.beta;
+        L_raw = pt.emission * pt.beta;
       };
       L_raw = sanitize_radiance(L_raw);
       $if(!is_black(L_raw)) {

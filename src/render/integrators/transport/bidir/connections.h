@@ -28,10 +28,7 @@ struct ConnectionRecorder {
 
   template<typename Emit>
   void emission(const Var<BidirVertexGpu> &pt, const UInt &t, Emit emit) const noexcept {
-    const Float3 L_raw = sanitize_radiance(
-        bidir_eval_vertex_emission(
-            scene, light_meta, pt.prim_id, pt.light_dist_idx, pt.ng, pt.wo,
-            has_flag(pt, kFlagInfiniteLight), has_flag(pt, kFlagTwoSidedLight)) * pt.beta);
+    const Float3 L_raw = sanitize_radiance(pt.emission * pt.beta);
     $if(!is_black(L_raw)) {
       Float mis_w = 1.0f;
       if (apply_mis) {

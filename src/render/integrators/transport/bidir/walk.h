@@ -62,7 +62,7 @@ struct SubpathRecorder {
         };
         $if(!!hit->miss()) {
           if (light_meta.has_background) {
-            const auto venv = edge.environment(light_meta.scene_radius);
+            const auto venv = edge.environment(scene, light_meta);
             cam_verts.write(cur_idx, venv);
             cam_cnt = cur_idx + 1u;
           }

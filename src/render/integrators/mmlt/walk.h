@@ -230,7 +230,7 @@ struct Walk {
       $if(!handled) {
         $if(hit.hit == 0u) {
           if (is_cam && light_meta.has_background) {
-            const auto venv = edge.environment(light_meta.scene_radius);
+            const auto venv = edge.environment(scene, light_meta);
             verts.write(cur_idx * num_lanes + lane, venv);
             counts.write(lane, cur_idx + 1u);
           }

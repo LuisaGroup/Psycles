@@ -45,18 +45,21 @@ inline constexpr float kInv4Pi = 0.07957747154594766788f;
 inline constexpr float kRayEps = 1.0e-4f;
 inline constexpr float kInfDist = 1.0e30f;
 
+// Group the aligned vectors so retaining the evaluated endpoint radiance
+// costs less space than the old interleaved scalar/vector layout.
 struct BidirVertexGpu {
   luisa::float3 p{};
-  float pdf_fwd{};
   luisa::float3 ng{};
-  float pdf_rev{};
   luisa::float3 ns{};
-  float spec_eta{1.0f};
   luisa::float3 wo{};
-  luisa::uint inst_id{kInvalidId};
   luisa::float3 beta{};
-  luisa::uint prim_id{kInvalidId};
+  luisa::float3 emission{};
   luisa::float2 bary{};
+  float pdf_fwd{};
+  float pdf_rev{};
+  float spec_eta{1.0f};
+  luisa::uint inst_id{kInvalidId};
+  luisa::uint prim_id{kInvalidId};
   luisa::uint light_dist_idx{kInvalidId};
   luisa::uint packed_type_flags{};
 };
@@ -64,8 +67,8 @@ struct BidirVertexGpu {
 } // namespace psycles::render::detail::bidir
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirVertexGpu,
-             p, pdf_fwd, ng, pdf_rev, ns, spec_eta, wo, inst_id,
-             beta, prim_id, bary, light_dist_idx, packed_type_flags){};
+             p, ng, ns, wo, beta, emission, bary, pdf_fwd, pdf_rev,
+             spec_eta, inst_id, prim_id, light_dist_idx, packed_type_flags){};
 
 namespace psycles::render::detail::bidir {
 

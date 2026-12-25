@@ -27,6 +27,7 @@ inline void set_light_endpoint(Var<BidirVertexGpu> &v, const LightSample &sample
   v.p = p;
   v.ng = ng;
   v.ns = ng;
+  v.emission = sample.Le;
   v.pdf_fwd = select(sample.pdf_pos, sample.pdf_dir, sample.is_infinite);
   v.inst_id = kInvalidId;
   v.prim_id = sample.light_prim;
