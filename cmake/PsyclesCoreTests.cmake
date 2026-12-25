@@ -1026,6 +1026,13 @@ if(PSYCLES_BUILD_TESTS)
                 "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_shader_probe_runner.py"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tools/probes/run_cycles_shader_probes.py")
+        if(PSYCLES_ENABLE_LUISA AND EXISTS "${_psycles_luisa_source_dir}/scripts/profiling/lc_prof_common.py")
+            add_test(
+                NAME psycles.kernel_profile_contract
+                COMMAND "${Python3_EXECUTABLE}" -B
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_kernel_profile.py"
+                    "${_psycles_luisa_source_dir}")
+        endif()
         add_test(
             NAME psycles.scene_benchmark_runner_contract
             COMMAND

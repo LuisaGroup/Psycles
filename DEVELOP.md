@@ -151,6 +151,12 @@ the narrowest relevant directory.
 | `tools/diagnostics/` | Profiling, memory reports, pixel inspection and image previews |
 | [tests/reference/cycles](tests/reference/cycles/README.md) | Reproduce original input scenes, native observations and fixture extraction |
 
+Use exact CMake targets or executable paths with
+`tools/diagnostics/profile_psycles_kernels.py bench --tests`. Build the producer
+and collect fresh reports together. Benchmark schema 2 uses a single `kernels`
+list for Luisa and Psycles. Compare equal test binaries, kernel names and shapes.
+A missing, failed or incomplete measurement cannot establish a speedup.
+
 Keep local experiments and job launchers outside the repository. A new
 tool needs a maintained use case, a documented invocation and a check
 using the real entry point. Take input and output paths from the caller.

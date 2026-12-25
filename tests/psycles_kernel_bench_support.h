@@ -264,7 +264,7 @@ auto compile_bench_kernel(luisa::compute::Device &device, std::string_view name,
     return device.compile(std::forward<Kernel>(kernel), psycles::platform::make_cost_model_option(device, name));
 }
 
-// Writes Plan 02 §1.2 JSON (schema_version = 1). Creates parent directories and
+// Writes the per-process benchmark JSON. Creates parent directories and
 // returns false on any I/O failure.
 [[nodiscard]] inline bool write_bench_json(const std::string &path, std::string_view backend, std::string_view device_name,
                                            std::string_view test_binary, const std::vector<BenchCaseResult> &results) noexcept {
@@ -279,7 +279,7 @@ auto compile_bench_kernel(luisa::compute::Device &device, std::string_view name,
     out << std::setprecision(9);
     auto str = [&out](std::string_view s) noexcept -> std::ostream & { detail::write_json_string(out, s); return out; };
     auto num = [&out](double v) noexcept -> std::ostream & { return out << detail::finite_or_zero(v); };
-    out << "{\n  \"schema_version\": 1,\n  \"backend\": ";
+    out << "{\n  \"schema_version\": 2,\n  \"backend\": ";
     str(backend) << ",\n  \"device\": ";
     str(device_name) << ",\n  \"test_binary\": ";
     str(test_binary) << ",\n  \"results\": [";
@@ -290,8 +290,8 @@ auto compile_bench_kernel(luisa::compute::Device &device, std::string_view name,
         str(r.kernel) << ",\n      \"shape\": ";
         str(r.shape) << ",\n      \"block_size\": " << r.block_size
                      << ",\n      \"dispatch_size\": [" << r.dispatch_size.x << ", " << r.dispatch_size.y << ", " << r.dispatch_size.z << "]"
-                     << ",\n      \"ms\": ";
-        num(t.median_ms) << ",\n      \"min_ms\": "; num(t.min_ms) << ",\n      \"median_ms\": ";
+                     << ",\n      \"min_ms\": ";
+        num(t.min_ms) << ",\n      \"median_ms\": ";
         num(t.median_ms) << ",\n      \"p10_ms\": "; num(t.p10_ms) << ",\n      \"p90_ms\": ";
         num(t.p90_ms) << ",\n      \"mean_ms\": "; num(t.mean_ms) << ",\n      \"batch\": ";
         out << t.batch << ",\n      \"samples\": " << t.samples << ",\n      \"iterations\": " << t.iterations << ",\n      \"throughput\": ";
