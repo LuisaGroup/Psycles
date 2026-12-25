@@ -59,6 +59,7 @@ endif()
 if(TARGET Psycles::bridge_usd_import)
     psycles_render_app(psycles_render_usd_scene Psycles::bridge_usd_import
         usd/options.cpp usd/output.cpp usd/ptex.cpp usd/main.cpp)
+    target_link_libraries(psycles_render_usd_scene PRIVATE Psycles::host_sensors)
     if(_psycles_usd_has_bfr)
         target_compile_definitions(psycles_render_usd_scene PRIVATE PSYCLES_USD_WITH_OPENSUBDIV=1)
     endif()
