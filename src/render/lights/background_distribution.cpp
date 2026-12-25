@@ -32,7 +32,7 @@ namespace {
 
 template<typename PixelWeight>
 [[nodiscard]] BackgroundDistribution
-build_cycles_background_map_distribution_impl(std::uint32_t width,
+build_background_map_distribution_impl(std::uint32_t width,
                                               std::uint32_t height,
                                               PixelWeight &&pixel_weight) {
     BackgroundDistribution result{
@@ -137,7 +137,7 @@ build_background_distribution(std::span<const Vec3f> radiance,
         throw std::invalid_argument(
             "background distribution radiance size mismatch");
     }
-    return build_cycles_background_map_distribution_impl(
+    return build_background_map_distribution_impl(
         width, height,
         [&radiance](std::size_t index, float sine_theta) noexcept {
             return average_absolute(radiance[index]) * sine_theta;
@@ -154,7 +154,7 @@ build_background_distribution_from_importance(
         throw std::invalid_argument(
             "background distribution importance size mismatch");
     }
-    return build_cycles_background_map_distribution_impl(
+    return build_background_map_distribution_impl(
         width, height,
         [&weighted_importance](std::size_t index,
                                float /*sine_theta*/) noexcept {

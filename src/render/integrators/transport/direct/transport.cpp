@@ -416,7 +416,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                 task.shadow_mis_weight = transport.shadow_mis_weight;
                 task.sample_index = sample.sample_index;
                 task.rng_hash = sample.rng_hash;
-                task.rng_offset = sample.cycles_rng_offset;
+                task.rng_offset = sample.path_rng_offset;
                 task.source_object = source_object;
                 task.source_primitive = source_primitive;
                 task.light_object = transport.light_object;
@@ -426,7 +426,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                 task.shader_flags = transport.shader_flags;
                 task.pixel = invocation.pixel;
                 task.path_depth = sample.path_depth;
-                task.path_visibility = sample.cycles_path_visibility;
+                task.path_visibility = sample.path_visibility;
                 task.diffuse_depth = min(sample.diffuse_depth, 0xffffu).cast<std::uint16_t>();
                 task.glossy_depth = min(sample.glossy_depth, 0xffffu).cast<std::uint16_t>();
                 task.transparent_depth = sample.transparent_depth.cast<std::uint16_t>();

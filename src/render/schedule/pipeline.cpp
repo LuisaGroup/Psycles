@@ -375,7 +375,7 @@ void PathKernelPipeline::emit(
           using W = OffCameraPartitionWitness;
           const auto &witness = *pipeline_config.off_camera_partition_witness;
           $if(event.surface & bounce.partition_hit->is_partitioned() & (sample.path_depth > 0u) &
-              ((sample.cycles_path_visibility & integrators::transport::state::visibility_camera) == 0u)) {
+              ((sample.path_visibility & integrators::transport::state::visibility_camera) == 0u)) {
             const auto p = sample.ray->origin() + sample.ray->direction() * bounce.hit->committed_ray_t;
             const auto clip = sample.invocation.parameters.camera_world_to_ndc * make_float4(p, 1.0f);
             // The final-render projection maps the frame to [0,1]^2. A one
@@ -481,12 +481,12 @@ void PathKernelPipeline::emit(
              static_cast<unsigned>(abi::SD_HAS_ONLY_VOLUME)) != 0u) {
           const auto next = volumes::boundary::advance(
               sample.throughput, sample.volume_bounds_bounce,
-              sample.cycles_rng_offset, sample.ray->t_min(),
+              sample.path_rng_offset, sample.ray->t_min(),
               max(sample.ray->t_min(), bounce.hit->committed_ray_t),
               sample.continuation_probability, sample.path_flags);
           sample.throughput = next.throughput;
           sample.volume_bounds_bounce = next.bounds_bounce;
-          sample.cycles_rng_offset = next.rng_offset;
+          sample.path_rng_offset = next.rng_offset;
           const auto commit_volume_continue = [&]() noexcept {
             cross_coincident_volume_boundaries(
                 scene, *sample.volume.stack, sample.ray,

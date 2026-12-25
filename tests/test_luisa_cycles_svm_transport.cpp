@@ -121,7 +121,7 @@ auto transport_kernel() {
     const auto pick = surfaces::pick_closure(sd, rnd, domain);
     auto rad = render::physical_radiance;
     rad.domain = domain;
-    auto reduced = render::cycles_radiance;
+    auto reduced = render::reduced_radiance;
     reduced.domain = domain;
     const auto l = surfaces::sample_selected_closure(kg, sd, pick, mask, rad);
     const auto a = surfaces::sample_selected_closure(kg, sd, pick, mask, render::photon_importance);

@@ -46,7 +46,7 @@ bool read_oracle(Oracle &oracle) {
     }
     if (row.x != i || row.z >= oracle.shaders || row.y >= 1048576u ||
         oracle.partition_size !=
-            cycles_surface_sort_partition_size(1048576u, oracle.shaders) ||
+            surface_sort_partition_size(1048576u, oracle.shaders) ||
         row.w != row.z + oracle.shaders * (row.y / oracle.partition_size)) {
       return false;
     }
@@ -70,7 +70,7 @@ bool check_partition_policy() {
                              luisa::uint3{1048576u, 300u, 1048576u},
                              luisa::uint3{1048576u, 301u, 1048576u}};
   for (const auto c : cases) {
-    if (cycles_surface_sort_partition_size(c.x, c.y) != c.z) {
+    if (surface_sort_partition_size(c.x, c.y) != c.z) {
       std::cerr << "Cycles surface partition divisor mismatch\n";
       return false;
     }
@@ -81,7 +81,7 @@ bool check_partition_policy() {
 bool check_scheduler(Device &device, Stream &stream, const Oracle &oracle,
                      unsigned capacity, bool annotations) {
   using namespace luisa::compute::coro;
-  const auto divisor = cycles_surface_sort_partition_size(capacity, oracle.shaders);
+  const auto divisor = surface_sort_partition_size(capacity, oracle.shaders);
   auto records = device.create_buffer<luisa::uint4>(oracle.rows.size());
   auto order = device.create_buffer<unsigned>(capacity);
   std::vector<unsigned> actual(capacity, ~0u);
@@ -673,7 +673,7 @@ struct SortHandlerFixture {
     return false;
   }
   const auto capacity = std::max(count, scan_count);
-  const auto partition = cycles_surface_sort_partition_size(capacity, shader_count);
+  const auto partition = surface_sort_partition_size(capacity, shader_count);
   auto frames = device.create_byte_buffer(fixture.layout.size_bytes);
   auto indices = device.create_buffer<unsigned>(capacity);
   const auto layout = fixture.layout;

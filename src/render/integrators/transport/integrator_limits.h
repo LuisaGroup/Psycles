@@ -14,13 +14,13 @@ namespace psycles::render::detail {
 // constrains these settings to small values. This maps scene sockets only;
 // path lifetime is owned by Cycles' independent device-state transitions.
 [[nodiscard]] constexpr std::uint32_t
-cycles_synced_bounce_limit(std::uint32_t scene_limit) noexcept {
+synced_bounce_limit(std::uint32_t scene_limit) noexcept {
   return scene_limit == std::numeric_limits<std::uint32_t>::max()
              ? scene_limit
              : scene_limit + 1u;
 }
 
-struct CyclesSceneBounceLimits {
+struct SceneBounceLimits {
   std::uint32_t maximum{};
   std::uint32_t minimum{};
   std::uint32_t maximum_diffuse{};
@@ -31,7 +31,7 @@ struct CyclesSceneBounceLimits {
   std::uint32_t transparent_maximum{};
 };
 
-struct CyclesKernelBounceLimits {
+struct KernelBounceLimits {
   std::uint32_t maximum{};
   std::uint32_t minimum{};
   std::uint32_t maximum_diffuse{};
@@ -42,20 +42,20 @@ struct CyclesKernelBounceLimits {
   std::uint32_t transparent_maximum{};
 };
 
-[[nodiscard]] constexpr CyclesKernelBounceLimits
-cycles_kernel_bounce_limits(CyclesSceneBounceLimits scene,
+[[nodiscard]] constexpr KernelBounceLimits
+kernel_bounce_limits(SceneBounceLimits scene,
                             bool maxima_include_direct = false) noexcept {
   const auto maximum = [maxima_include_direct](std::uint32_t limit) {
-    return maxima_include_direct ? limit : cycles_synced_bounce_limit(limit);
+    return maxima_include_direct ? limit : synced_bounce_limit(limit);
   };
   return {.maximum = maximum(scene.maximum),
-          .minimum = cycles_synced_bounce_limit(scene.minimum),
+          .minimum = synced_bounce_limit(scene.minimum),
           .maximum_diffuse = maximum(scene.maximum_diffuse),
           .maximum_glossy = maximum(scene.maximum_glossy),
           .maximum_transmission = maximum(scene.maximum_transmission),
           .maximum_volume = maximum(scene.maximum_volume),
           .transparent_minimum =
-              cycles_synced_bounce_limit(scene.transparent_minimum),
+              synced_bounce_limit(scene.transparent_minimum),
           // Cycles deliberately does not add one to the transparent maximum.
           .transparent_maximum = scene.transparent_maximum};
 }

@@ -834,7 +834,7 @@ void analytic_parameters(
 
 }// namespace
 
-Float3 cycles_light_tree_volume_projection_direction(
+Float3 light_tree_volume_projection_direction(
     Float3 centroid,
     Float3 point,
     Float3 direction,

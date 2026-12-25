@@ -299,7 +299,7 @@ DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
     const auto render_window = _window;
     const auto count = std::max<std::size_t>(pixel_count(), 1u);
     const auto integrator = settings.integrator;
-    const auto bounce_limits = cycles_kernel_bounce_limits(
+    const auto bounce_limits = kernel_bounce_limits(
         {.maximum = integrator.max_bounces,
          .minimum = integrator.min_bounces,
          .maximum_diffuse = integrator.diffuse_bounces,
@@ -328,7 +328,7 @@ DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
             ? integrator.sample_clamp_indirect * 3.0f
             : 0.0f;
     const auto filter_glossy =
-        cycles_filter_glossy_device_scale(integrator.filter_glossy);
+        filter_glossy_device_scale(integrator.filter_glossy);
     const auto light_inv_rr_threshold =
         !integrator.use_light_tree && integrator.light_sampling_threshold > 0.0f
             ? integrator.film_exposure / integrator.light_sampling_threshold

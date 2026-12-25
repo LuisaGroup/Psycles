@@ -25,7 +25,7 @@ void emit_surface_emission(
   auto &previous_bsdf_pdf = sample.previous_bsdf_pdf;
   auto &previous_mis_origin_normal = sample.previous_mis_origin_normal;
   auto &previous_light_tree_dt = sample.previous_light_tree_dt;
-  auto &cycles_path_visibility = sample.cycles_path_visibility;
+  auto &path_visibility = sample.path_visibility;
   auto &path_flags = sample.path_flags;
   const auto &forward_light_weight =
       config.light_transport.forward_light_weight;
@@ -106,7 +106,7 @@ void emit_surface_emission(
                 source_object_index, source_primitive_index);
             forward_selection_pdf = config.light_tree.forward_pdf(
                 emitter_id, ray->origin(), previous_mis_origin_normal,
-                previous_light_tree_dt, cycles_path_visibility, path_flags);
+                previous_light_tree_dt, path_visibility, path_flags);
           }
           const auto light_pdf = emissive_triangle.from_intersection(
               forward_selection_pdf, surface.emission_sampling, ray->origin(),

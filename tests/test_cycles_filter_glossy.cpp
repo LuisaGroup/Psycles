@@ -7,7 +7,7 @@
 
 namespace {
 
-using psycles::render::detail::cycles_filter_glossy_device_scale;
+using psycles::render::detail::filter_glossy_device_scale;
 
 void require(bool condition, std::string_view message) {
   if (!condition) {
@@ -17,18 +17,18 @@ void require(bool condition, std::string_view message) {
 }
 
 void test_scene_to_device_mapping() {
-  require(cycles_filter_glossy_device_scale(0.0f) ==
+  require(filter_glossy_device_scale(0.0f) ==
               std::numeric_limits<float>::max(),
           "zero scene filter did not map to Cycles' disabled sentinel");
-  require(cycles_filter_glossy_device_scale(-1.0f) ==
+  require(filter_glossy_device_scale(-1.0f) ==
               std::numeric_limits<float>::max(),
           "negative scene filter did not map to the disabled sentinel");
-  require(cycles_filter_glossy_device_scale(0.5f) == 2.0f,
+  require(filter_glossy_device_scale(0.5f) == 2.0f,
           "scene filter reciprocal changed");
-  require(cycles_filter_glossy_device_scale(2.0f) == 0.5f,
+  require(filter_glossy_device_scale(2.0f) == 0.5f,
           "scene filter reciprocal changed");
-  require(cycles_filter_glossy_device_scale(0.25f) >
-              cycles_filter_glossy_device_scale(0.5f),
+  require(filter_glossy_device_scale(0.25f) >
+              filter_glossy_device_scale(0.5f),
           "device threshold did not decrease as scene filtering increased");
 }
 

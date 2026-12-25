@@ -106,7 +106,7 @@ struct PendingSubsurfaceHit {
 struct PathSampleContext {
     PathKernelInvocation &invocation;
     UInt sample_index;
-    UInt cycles_y;
+    UInt film_y;
     UInt rng_hash;
     Float2 filter_sample;
     Float3 lens_time_sample;
@@ -163,8 +163,8 @@ struct PathSampleContext {
     UInt portal_depth;
     UInt path_depth;
     UInt path_flags;
-    UInt cycles_path_visibility;
-    UInt cycles_rng_offset;
+    UInt path_visibility;
+    UInt path_rng_offset;
     PathVolumeState volume;
     UInt volume_bounce;
     UInt volume_bounds_bounce;

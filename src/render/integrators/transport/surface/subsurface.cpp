@@ -230,7 +230,7 @@ struct BeamIntersection {
     const auto &material=entry.primitive.material_binding;
     BeamIntersection out;
     UInt state=core::device::lookup3::hash(path.rng_hash ^ local_intersection_scramble,
-                                       path.cycles_rng_offset,path.sample_index);
+                                       path.path_rng_offset,path.sample_index);
     const auto consider=[&](UInt instance,UInt triangle,Float distance,Float2 uv) {
         const auto point=triangles.emit(scene,instance,triangle);
         const auto &candidate=point.primitive.material_binding;
@@ -300,7 +300,7 @@ struct BeamIntersection {
         sigma.set_lane(i,total);
     }
     const auto u=path.invocation.config.sampler->sample_2d(path.sample_index,path.rng_hash,
-        samplers::path_state_dimension(path.cycles_rng_offset,0u));
+        samplers::path_state_dimension(path.path_rng_offset,0u));
     // Hero-wavelength sampling for spectral paths. In RGB mode the channel
     // is a uniform 3-way mixture and all three proposal PDFs contribute.
     Float albedo=rho.hero(),extinction=sigma.hero(),radial_quantile=u.x;
@@ -367,7 +367,7 @@ struct BeamIntersection {
                 path.pending_subsurface_exit=true;
                 path.ray=make_ray(point+2.f*normal,-normal,0.f,1.f);
                 path.ray_dD=0.f;
-                path.cycles_rng_offset+=integrators::transport::state::bounce_dimension_count;
+                path.path_rng_offset+=integrators::transport::state::bounce_dimension_count;
                 success=true;
             };
         };
@@ -459,7 +459,7 @@ public:
                 path.sample_index,
                 path.rng_hash,
                 samplers::path_state_dimension(
-                    path.cycles_rng_offset,
+                    path.path_rng_offset,
                     psycles::render::integrators::transport::subsurface_bsdf_dimension));
             const auto entry = _random_walk.sample_entry(
                 surface.point, closure_sample, entry_random, may_have_skin);
@@ -472,7 +472,7 @@ public:
                     path.sample_index,
                     path.rng_hash,
                     samplers::path_state_dimension(
-                        path.cycles_rng_offset,
+                        path.path_rng_offset,
                         psycles::render::integrators::transport::subsurface_bsdf_dimension));
                 const auto entry = _random_walk.sample_entry(
                     surface.point, closure_sample, entry_random, may_have_skin);
@@ -533,7 +533,7 @@ public:
               const SubsurfaceTransportState &state) const noexcept override {
         const auto &scene=path.invocation.config.scene;
         if (!scene->subsurface_accel) { return false; }
-        if (!beam_enabled(*scene)) { return emit_cycles(path,state); }
+        if (!beam_enabled(*scene)) { return emit_subsurface_walk(path,state); }
         const auto mask=scene->shader_runtime->compilation.surface_closure_usage.surface_closure_mask;
         constexpr auto methods=compiler::svm::ClosureUsage::bit(shaders::closure::type_bssrdf_burley) |
             compiler::svm::ClosureUsage::bit(shaders::closure::type_bssrdf_random_walk) |
@@ -543,17 +543,17 @@ public:
         $if(path.pending_subsurface_hit.diffusion_table!=0u) {
             success=transport_beam(path,state,*_triangle_geometry);
         } $else {
-            if ((mask&methods)!=0ull) { success=emit_cycles(path,state); }
+            if ((mask&methods)!=0ull) { success=emit_subsurface_walk(path,state); }
         };
         return success;
     }
 
 private:
-    Bool emit_cycles(PathSampleContext &path,const SubsurfaceTransportState &state) const noexcept {
+    Bool emit_subsurface_walk(PathSampleContext &path,const SubsurfaceTransportState &state) const noexcept {
         auto &invocation = path.invocation;
         const auto &scene = invocation.config.scene;
         const auto &parameters = invocation.parameters;
-        auto &rng_offset = path.cycles_rng_offset;
+        auto &rng_offset = path.path_rng_offset;
         auto &ray = path.ray;
         auto &ray_dD = path.ray_dD;
         auto &throughput = path.throughput;

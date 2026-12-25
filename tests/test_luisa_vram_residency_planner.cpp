@@ -552,7 +552,7 @@ void test_vt_budget_overrides() {
 
 void test_pass_budget() {
   using Scheduler = b::PathScheduler;
-  constexpr b::IntegratorCapabilities resident{.uses_cycles_stage_partition = false};
+  constexpr b::IntegratorCapabilities resident{.uses_path_stage_partition = false};
   static_assert(bd::supports_geometry_replay(Scheduler::wavefront, {}));
   static_assert(bd::supports_geometry_replay(Scheduler::wavefront_staged, {}));
   static_assert(!bd::supports_geometry_replay(Scheduler::wavefront_graph, {}));

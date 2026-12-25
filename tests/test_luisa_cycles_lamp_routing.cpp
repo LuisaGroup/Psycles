@@ -182,12 +182,12 @@ bool run(const char *program, const char *backend) {
     sample.ray_source_object = f::initial_object;
     sample.ray_source_primitive = f::initial_primitive;
     sample.path_flags = path::flag_mis_skip | path::flag_reflect;
-    sample.cycles_path_visibility =
+    sample.path_visibility =
         select(path::visibility_diffuse, path::visibility_camera, mode == 0);
-    sample.cycles_rng_offset = f::rng_offset;
+    sample.path_rng_offset = f::rng_offset;
     pipeline.emit(sample, policy);
     out.write(dispatch_x(),
-              make_uint4(sample.transparent_depth, sample.cycles_rng_offset,
+              make_uint4(sample.transparent_depth, sample.path_rng_offset,
                          sample.ray_source_object,
                          sample.ray_source_primitive));
     floats.write(dispatch_x(),

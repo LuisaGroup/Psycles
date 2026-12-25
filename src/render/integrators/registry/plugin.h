@@ -43,7 +43,7 @@ public:
           .supports_caustics_queue = false,
           .supports_surface_sorting = false,
           .supports_volume_guiding = false,
-          .uses_cycles_stage_partition = false};
+          .uses_path_stage_partition = false};
 }
 
 } // namespace psycles::render::detail

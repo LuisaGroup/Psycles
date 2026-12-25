@@ -60,7 +60,7 @@ namespace psycles::render::detail::nrc {
   }
   const auto li = bidir_light_sample_li(scene, light_meta, params, hit_p, light.choice, light.uv);
   $if(li.valid & (li.pdf_solid > 0.0f)) {
-    const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, li.wi, cycles_radiance);
+    const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, li.wi, reduced_radiance);
     $if(!is_black(ev.f_cos)) {
       const Bool vis = bidir_test_visibility(
           scene, hit_p, hit_ng, hit_inst, hit_prim,

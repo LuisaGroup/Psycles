@@ -684,32 +684,32 @@ from_contract_shader_visibility(
 
 [[nodiscard]] inline luisa::compute::UInt
 to_contract_shader_visibility(
-    luisa::compute::UInt cycles_visibility) noexcept {
+    luisa::compute::UInt shader_visibility) noexcept {
     // Either Cycles shadow bit folds onto the one contract shadow bit; OR
     // keeps the result idempotent when both are present.
     return
-        (cycles_visibility & visibility_camera) |
-        ((cycles_visibility & visibility_transmit) << 2u) |
-        ((cycles_visibility & visibility_diffuse) >> 1u) |
-        ((cycles_visibility & visibility_glossy) >> 1u) |
-        ((cycles_visibility & visibility_volume_scatter) << 1u) |
-        ((cycles_visibility & visibility_shadow_opaque) >> 1u) |
-        ((cycles_visibility & visibility_shadow_transparent) >> 2u);
+        (shader_visibility & visibility_camera) |
+        ((shader_visibility & visibility_transmit) << 2u) |
+        ((shader_visibility & visibility_diffuse) >> 1u) |
+        ((shader_visibility & visibility_glossy) >> 1u) |
+        ((shader_visibility & visibility_volume_scatter) << 1u) |
+        ((shader_visibility & visibility_shadow_opaque) >> 1u) |
+        ((shader_visibility & visibility_shadow_transparent) >> 2u);
 }
 
 [[nodiscard]] inline luisa::compute::UInt
 to_contract_traversal_visibility(
-    luisa::compute::UInt cycles_visibility) noexcept {
+    luisa::compute::UInt shader_visibility) noexcept {
     using namespace luisa::compute;
     // Cycles uses diffuse/glossy object visibility for reflection only.
     // A transmissive lobe retains those classifications in path state for
     // Light Path and pass accounting, while path_state_ray_visibility()
     // removes them only from the BVH/object-visibility projection.
     const auto traversal_visibility = select(
-        cycles_visibility,
-        cycles_visibility &
+        shader_visibility,
+        shader_visibility &
             ~(visibility_diffuse | visibility_glossy),
-        (cycles_visibility & visibility_transmit) != 0u);
+        (shader_visibility & visibility_transmit) != 0u);
     return to_contract_shader_visibility(traversal_visibility);
 }
 

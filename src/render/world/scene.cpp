@@ -499,7 +499,7 @@ CompiledSceneDataResult compile_scene_data(
         data->device, initial_render.integrator.integrator_config,
         static_cast<std::uint32_t>(film_pixels), options.scheduler,
         options.batch_film.samples,
-        cycles_kernel_bounce_limits(
+        kernel_bounce_limits(
             {.maximum = initial_render.integrator.max_bounces},
             initial_render.integrator.maximum_bounces_include_direct).maximum,
         data->has_subsurface, data->kernel_shader_count()});

@@ -105,7 +105,7 @@ class BackgroundEventStageImpl final
                             ray->origin(),
                             previous_mis_origin_normal,
                             previous_light_tree_dt,
-                            sample.cycles_path_visibility,
+                            sample.path_visibility,
                             path_flags);
                     }
                     Float environment_pdf =
@@ -134,7 +134,7 @@ class BackgroundEventStageImpl final
             if (scene->light_contributions) {
                 environment_weight *= forward_light_contribution(
                     *scene, scene->source_background_object_index,
-                    sample.cycles_path_visibility, path_flags);
+                    sample.path_visibility, path_flags);
             }
             if (spectral) {
                 *environment_radiance_spec = sample.spectrum_from_eval(

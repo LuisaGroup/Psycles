@@ -483,7 +483,7 @@ public:
       Stream &, luisa::compute::CommandList &commands) noexcept override {
     const auto live = host_count();
     const auto extent = _host_counts[3];
-    const auto plan = cycles_shadow_compaction(extent, live);
+    const auto plan = shadow_compaction(extent, live);
     // Cycles decides whether relocation is worthwhile before testing append
     // admission. Unreclaimed holes are not available producer slots; when
     // the tail is insufficient, the generic scheduler drains this side pool.

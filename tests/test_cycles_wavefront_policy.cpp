@@ -7,7 +7,7 @@
 #include <string>
 
 int main() {
-  using psycles::render::detail::cycles_shadow_compaction;
+  using psycles::render::detail::shadow_compaction;
   std::ifstream oracle{PSYCLES_WAVEFRONT_POLICY_ORACLE};
   std::string tag, revision, digest;
   if (!(oracle >> tag >> revision >> digest) || tag != "source" ||
@@ -39,7 +39,7 @@ int main() {
         return 1;
       }
       const auto actual =
-          cycles_shadow_compaction(extent, static_cast<std::uint32_t>(live));
+          shadow_compaction(extent, static_cast<std::uint32_t>(live));
       if (actual.extent != next || actual.compact != (compact != 0u) ||
           actual.upload_extent != (upload != 0u)) {
         std::cerr << "Cycles shadow compaction mismatch at extent=" << extent

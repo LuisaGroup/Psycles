@@ -419,24 +419,24 @@ SurfaceScatterStage::Result commit_surface_continuation(
       .surface_reflection_limit = config.surface_reflection_limit};
   const auto path_state = [&] noexcept -> path::State {
     return {.flag = sample.path_flags,
-            .visibility = sample.cycles_path_visibility,
+            .visibility = sample.path_visibility,
             .bounce = sample.path_depth,
             .diffuse_bounce = sample.diffuse_depth,
             .glossy_bounce = sample.glossy_depth,
             .transmission_bounce = sample.transmission_depth,
             .transparent_bounce = sample.transparent_depth,
-            .rng_offset = sample.cycles_rng_offset,
+            .rng_offset = sample.path_rng_offset,
             .portal_bounce = UInt{0u}};
   };
   const auto store_path = [&](const path::State &next) noexcept {
     sample.path_flags = next.flag;
-    sample.cycles_path_visibility = next.visibility;
+    sample.path_visibility = next.visibility;
     sample.path_depth = next.bounce;
     sample.diffuse_depth = next.diffuse_bounce;
     sample.glossy_depth = next.glossy_bounce;
     sample.transmission_depth = next.transmission_bounce;
     sample.transparent_depth = next.transparent_bounce;
-    sample.cycles_rng_offset = next.rng_offset;
+    sample.path_rng_offset = next.rng_offset;
   };
 
   const auto commit_bsdf = [&] noexcept {
@@ -523,8 +523,8 @@ SurfaceScatterStage::Result commit_surface_continuation(
     if (bssrdf_enabled) {
       $if(prepared.subsurface) {
         sample.throughput *= prepared.throughput_weight;
-        sample.cycles_rng_offset += path::bounce_dimension_count;
-        sample.cycles_path_visibility &= ~path::visibility_camera;
+        sample.path_rng_offset += path::bounce_dimension_count;
+        sample.path_visibility &= ~path::visibility_camera;
         sample.ray_dP = prepared.dP;
       }
       $else { commit_bsdf(); };
@@ -564,23 +564,23 @@ SurfaceScatterStage::Result emit_surface_scatter(
     sample.trace_write_event(context.bounce.path_step, slot, value);
   };
   const auto path_state = [&] noexcept -> path::State {
-    return {.flag = sample.path_flags, .visibility = sample.cycles_path_visibility,
+    return {.flag = sample.path_flags, .visibility = sample.path_visibility,
             .bounce = sample.path_depth, .diffuse_bounce = sample.diffuse_depth,
             .glossy_bounce = sample.glossy_depth,
             .transmission_bounce = sample.transmission_depth,
             .transparent_bounce = sample.transparent_depth,
-            .rng_offset = sample.cycles_rng_offset,
+            .rng_offset = sample.path_rng_offset,
             .portal_bounce = has_portal ? sample.portal_depth : UInt{0u}};
   };
   const auto store_path = [&](const path::State &next) noexcept {
     sample.path_flags = next.flag;
-    sample.cycles_path_visibility = next.visibility;
+    sample.path_visibility = next.visibility;
     sample.path_depth = next.bounce;
     sample.diffuse_depth = next.diffuse_bounce;
     sample.glossy_depth = next.glossy_bounce;
     sample.transmission_depth = next.transmission_bounce;
     sample.transparent_depth = next.transparent_bounce;
-    sample.cycles_rng_offset = next.rng_offset;
+    sample.path_rng_offset = next.rng_offset;
     if (has_portal) sample.portal_depth = next.portal_bounce;
   };
 
@@ -763,7 +763,7 @@ SurfaceScatterStage::Result emit_surface_scatter(
         if (config.path_trace_enabled) {
           trace(trace_schema::EventSlot::post_depth,
                 make_float3(sample.path_depth.cast<float>(), sample.transparent_depth.cast<float>(),
-                            sample.cycles_rng_offset.cast<float>()));
+                            sample.path_rng_offset.cast<float>()));
           trace(trace_schema::EventSlot::post_throughput,
                 spectral ? sample.reflectance_to_rgb(sample.throughput)
                          : sample.throughput.vec3());
@@ -772,7 +772,7 @@ SurfaceScatterStage::Result emit_surface_scatter(
           trace(trace_schema::EventSlot::post_flags, sample.trace_uint32(sample.path_flags));
           trace(trace_schema::EventSlot::post_mis,
                 make_float3(sample.previous_bsdf_pdf, sample.minimum_bsdf_pdf, sample.continuation_probability));
-          trace(trace_schema::EventSlot::post_visibility, sample.trace_uint32(sample.cycles_path_visibility));
+          trace(trace_schema::EventSlot::post_visibility, sample.trace_uint32(sample.path_visibility));
         }
       };
     };
@@ -834,8 +834,8 @@ SurfaceScatterStage::Result emit_surface_scatter(
           sample.throughput *= SampledSpectrum::from_vec3(bssrdf_w);
         }
         sample.throughput *= choice.entry_weight;
-        sample.cycles_rng_offset += path::bounce_dimension_count;
-        sample.cycles_path_visibility &= ~path::visibility_camera;
+        sample.path_rng_offset += path::bounce_dimension_count;
+        sample.path_visibility &= ~path::visibility_camera;
         sample.ray_dP = sd.dP;
         subsurface = true;
         valid = true;

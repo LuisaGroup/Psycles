@@ -8,9 +8,9 @@
 
 namespace {
 
-using psycles::render::detail::cycles_kernel_bounce_limits;
-using psycles::render::detail::cycles_synced_bounce_limit;
-using psycles::render::detail::CyclesSceneBounceLimits;
+using psycles::render::detail::kernel_bounce_limits;
+using psycles::render::detail::synced_bounce_limit;
+using psycles::render::detail::SceneBounceLimits;
 
 void require(bool condition, std::string_view message) {
   if (!condition) {
@@ -21,7 +21,7 @@ void require(bool condition, std::string_view message) {
 
 void test_scene_to_kernel_limit_mapping() {
   for (auto scene_limit = 0u; scene_limit <= 1024u; ++scene_limit) {
-    const auto kernel_limit = cycles_synced_bounce_limit(scene_limit);
+    const auto kernel_limit = synced_bounce_limit(scene_limit);
     require(kernel_limit == scene_limit + 1u,
             "representable scene limit did not gain the "
             "direct-light bounce");
@@ -35,12 +35,12 @@ void test_scene_to_kernel_limit_mapping() {
   }
 
   constexpr auto maximum = std::numeric_limits<std::uint32_t>::max();
-  require(cycles_synced_bounce_limit(maximum) == maximum,
+  require(synced_bounce_limit(maximum) == maximum,
           "unrepresentable plus-one limit did not saturate");
 }
 
 void test_structural_mapping() {
-  constexpr CyclesSceneBounceLimits scene{.maximum = 8u,
+  constexpr SceneBounceLimits scene{.maximum = 8u,
                                           .minimum = 0u,
                                           .maximum_diffuse = 2u,
                                           .maximum_glossy = 3u,
@@ -48,7 +48,7 @@ void test_structural_mapping() {
                                           .maximum_volume = 6u,
                                           .transparent_minimum = 5u,
                                           .transparent_maximum = 9u};
-  constexpr auto kernel = cycles_kernel_bounce_limits(scene);
+  constexpr auto kernel = kernel_bounce_limits(scene);
   static_assert(kernel.maximum == 9u);
   static_assert(kernel.minimum == 1u);
   static_assert(kernel.maximum_diffuse == 3u);
@@ -58,7 +58,7 @@ void test_structural_mapping() {
   static_assert(kernel.transparent_minimum == 6u);
   static_assert(kernel.transparent_maximum == 9u);
 
-  constexpr auto counted = cycles_kernel_bounce_limits(scene, true);
+  constexpr auto counted = kernel_bounce_limits(scene, true);
   static_assert(counted.maximum == 8u);
   static_assert(counted.minimum == kernel.minimum);
   static_assert(counted.maximum_diffuse == 2u);
@@ -67,8 +67,8 @@ void test_structural_mapping() {
   static_assert(counted.maximum_volume == 6u);
   static_assert(counted.transparent_minimum == kernel.transparent_minimum);
   static_assert(counted.transparent_maximum == kernel.transparent_maximum);
-  static_assert(cycles_kernel_bounce_limits({}, true).maximum == 0u);
-  static_assert(cycles_kernel_bounce_limits({}).maximum == 1u);
+  static_assert(kernel_bounce_limits({}, true).maximum == 0u);
+  static_assert(kernel_bounce_limits({}).maximum == 1u);
 }
 
 } // namespace

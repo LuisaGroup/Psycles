@@ -161,7 +161,7 @@ geometry_has_volume(const scene::SceneSnapshot &snapshot,
 }
 
 [[nodiscard]] std::optional<std::uint32_t>
-cycles_visibility(std::uint32_t visibility) noexcept {
+shader_visibility(std::uint32_t visibility) noexcept {
   if (visibility == std::numeric_limits<std::uint32_t>::max()) {
     visibility = scene::all_ray_visibility;
   }
@@ -509,7 +509,7 @@ ObjectSceneImage build_object_scene_image(
     if (!resolved_particle) {
       return reject("Cycles particle table omits an instance object");
     }
-    const auto visibility = cycles_visibility(scene::instance_ray_visibility(instance.visibility_mask));
+    const auto visibility = shader_visibility(scene::instance_ray_visibility(instance.visibility_mask));
     if (!visibility) {
       return reject("Cycles instance visibility leaves the contract domain");
     }
@@ -600,7 +600,7 @@ ObjectSceneImage build_object_scene_image(
     const auto resolved_particle = particle_index(particles, identity->second);
     const auto attributes =
         finalized_attributes(geometry_image, image_index->second);
-    const auto visibility = cycles_visibility(light.visibility_mask);
+    const auto visibility = shader_visibility(light.visibility_mask);
     if (!resolved_particle || !attributes || !visibility) {
       return reject("Cycles analytic-light object has unresolved native state");
     }

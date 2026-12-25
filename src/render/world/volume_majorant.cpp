@@ -202,7 +202,7 @@ object_bounds(
             {maximum.x, maximum.y, maximum.z}};
 }
 
-[[nodiscard]] float cycles_volume_scale(
+[[nodiscard]] float object_volume_scale(
     const Mat4f &transform) noexcept {
     constexpr auto inverse_sqrt_three =
         0.57735026918962576451f;
@@ -656,7 +656,7 @@ VolumeMajorantSceneComponent::plan(
                 bounds_for(instance.geometry, geometry->second);
             if (bounds) {
                 const auto volume_scale =
-                    cycles_volume_scale(
+                    object_volume_scale(
                         instance.transform);
                 if (!finite(*bounds) ||
                     !finite(instance.transform) ||

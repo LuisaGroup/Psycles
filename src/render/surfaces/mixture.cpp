@@ -411,7 +411,7 @@ sample_selected_closure(const shaders::KernelGlobals &kernel_globals,
               shader_data.wavelengths->secondary_terminated;
           shader_data.wavelengths->secondary_terminated =
               saved_terminated | sampled.terminated_secondary;
-          const Bool is_atom = transport.legacy() ? Bool{closure::is_scattering(common.type) &
+          const Bool is_atom = transport.uses_reduced_radiance() ? Bool{closure::is_scattering(common.type) &
             ((sampled.label & closure::label_singular) != 0u)} :
               Bool{(sampled.label & (closure::label_singular | closure::label_transparent)) != 0u};
           const auto weighted_pdf = sampled.pdf * common.sample_weight;
@@ -471,7 +471,7 @@ sample_selected_closure(const shaders::KernelGlobals &kernel_globals,
       result.evaluation.average_roughness_squared = roughness_squared;
     } else {
       $if(pool.count() > 1u) {
-        const Bool is_atom = transport.legacy() ? Bool{closure::is_scattering(common.type) &
+        const Bool is_atom = transport.uses_reduced_radiance() ? Bool{closure::is_scattering(common.type) &
             ((sampled.label & closure::label_singular) != 0u)} :
             Bool{(sampled.label & (closure::label_singular | closure::label_transparent)) != 0u};
         const auto weighted_pdf = sampled.pdf * common.sample_weight;

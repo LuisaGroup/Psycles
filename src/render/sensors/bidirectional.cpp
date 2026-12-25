@@ -72,9 +72,9 @@ Var<BidirCameraRay> bidir_camera_generate_ray(
   const UInt full_x = cam.window_x + px;
   const UInt full_y = cam.window_y + py;
   // Psycles film rows are top-to-bottom; Cycles raster rows are bottom-to-top.
-  const Float cycles_y = cast<float>(cam.full_height - 1u - full_y);
+  const Float film_y = cast<float>(cam.full_height - 1u - full_y);
   const Float raster_x = cast<float>(full_x) + sub_u.x;
-  const Float raster_y = cycles_y + (1.0f - sub_u.y);
+  const Float raster_y = film_y + (1.0f - sub_u.y);
   const Float3 p_cam = core::transform::perspective(
       cam.raster_to_cam, make_float3(raster_x, raster_y, 0.0f));
   $if(cam.is_ortho != 0u) {
@@ -139,8 +139,8 @@ Var<BidirCameraWiSample> bidir_camera_sample_wi(
           $if((rx >= 0.0f) & (rx < cast<float>(cam.full_width)) &
               (ry >= 0.0f) & (ry < cast<float>(cam.full_height))) {
             const Int full_x = clamp(cast<int>(rx), 0, cast<int>(cam.full_width) - 1);
-            const Int cycles_y = clamp(cast<int>(ry), 0, cast<int>(cam.full_height) - 1);
-            const Int full_y = cast<int>(cam.full_height) - 1 - cycles_y;
+            const Int film_y = clamp(cast<int>(ry), 0, cast<int>(cam.full_height) - 1);
+            const Int full_y = cast<int>(cam.full_height) - 1 - film_y;
             $if((full_x >= cast<int>(cam.window_x)) &
                 (full_x < cast<int>(cam.window_x + cam.window_w)) &
                 (full_y >= cast<int>(cam.window_y)) &

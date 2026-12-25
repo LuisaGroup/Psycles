@@ -797,7 +797,7 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
         }
         const auto evaluation = surfaces::evaluate_mixture(
             _kernel_globals, *_shader_data, outgoing, query.shader_flags,
-            _closure_types, cycles_radiance, sides ? &*sides : nullptr);
+            _closure_types, reduced_radiance, sides ? &*sides : nullptr);
         eval_sum = evaluation.sum;
         eval_diffuse = evaluation.diffuse;
         eval_glossy = evaluation.glossy;

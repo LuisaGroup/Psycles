@@ -95,7 +95,7 @@ public:
 
     UInt path_lobe_mask = surface_query.lobe_mask;
     const Bool previous_ray_was_diffuse =
-        (sample.cycles_path_visibility & integrators::transport::state::visibility_diffuse) != 0u;
+        (sample.path_visibility & integrators::transport::state::visibility_diffuse) != 0u;
     const auto path_reflective_caustics =
         Bool{reflective_caustics} | !previous_ray_was_diffuse;
     const auto path_refractive_caustics =
@@ -275,15 +275,15 @@ Float3 SurfaceGeometryContext::make_ray_origin(Float3 direction) const noexcept 
     const auto &scene = *bounce.sample.invocation.config.scene;
     const auto [v0, v1, v2] = fetch_triangle_vertices(
         scene, source_object_index, source_primitive_index);
-    Float3 cycles_origin = hit_position;
-    Float3 cycles_direction = direction;
+    Float3 object_origin = hit_position;
+    Float3 object_direction = direction;
     $if(!static_transform_applied) {
       const auto w2o = fetch_world_to_object();
-      cycles_origin = core::transform::point(w2o, hit_position);
-      cycles_direction = core::transform::direction(w2o, direction);
+      object_origin = core::transform::point(w2o, hit_position);
+      object_direction = core::transform::direction(w2o, direction);
     };
     origin = surfaces::ray::origin_with_explicit_self_exclusion(
-        hit_position, geometric_normal, cycles_origin, cycles_direction,
+        hit_position, geometric_normal, object_origin, object_direction,
         v0, v1, v2);
   };
   if (primitive_plan.triangles) {

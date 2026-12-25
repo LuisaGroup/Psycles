@@ -405,7 +405,7 @@ bool frame_diffuse_check(Device &device) {
         const auto fwd=surfaces::bsdf_eval_spectral(kg,sd,0u,wo,*spec,w,cmask,render::adjoint_importance);
         const auto back=surfaces::bsdf_eval_spectral(kg,reverse,0u,ng,*spec,w,cmask,render::physical_radiance);
         const auto invalid=surfaces::bsdf_eval_spectral(kg,sd,0u,-wo,*spec,w,cmask,render::physical_radiance);
-        const auto legacy=surfaces::bsdf_eval_spectral(kg,sd,1u,wo,*spec,w,cmask,render::cycles_radiance);
+        const auto legacy=surfaces::bsdf_eval_spectral(kg,sd,1u,wo,*spec,w,cmask,render::reduced_radiance);
         const auto pp=surfaces::mixture_pdf_pair(kg,sd,reverse,cmask);
         UInt sides=0u;
         const auto nee=surfaces::evaluate_mixture(kg,sd,wo,shaders::shader_use_mis,

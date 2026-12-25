@@ -80,7 +80,7 @@ public:
               $for(k, ao_samples) {
                 const auto dim =
                     samplers::path_state_dimension(
-                        sample.cycles_rng_offset,
+                        sample.path_rng_offset,
                         psycles::render::integrators::transport::surface_ao_dimension) +
                     k * 2u;
                 const auto u2 = config.sampler->sample_2d(

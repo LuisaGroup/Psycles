@@ -16,7 +16,7 @@ struct SensorAddress {
 };
 
 struct CameraDimensionSample {
-    luisa::compute::UInt cycles_y;
+    luisa::compute::UInt film_y;
     luisa::compute::UInt rng_hash;
     luisa::compute::Float2 filter_sample;
     luisa::compute::Float3 lens_time_sample;

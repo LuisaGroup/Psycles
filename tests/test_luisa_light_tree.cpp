@@ -955,14 +955,14 @@ int main(int argc, char **argv) {
             // centroid makes the old min(t, ray_infinity) implementation
             // produce a macroscopically different direction at 1e30.
             const auto finite =
-                cycles_light_tree_volume_projection_direction(
+                light_tree_volume_projection_direction(
                     make_float3(1.0e15f, 0.0f, 0.0f),
                     make_float3(0.0f),
                     make_float3(0.0f, 0.0f, 1.0f),
                     make_float3(0.0f, 0.0f, 1.0f),
                     1.0e12f);
             const auto unbounded =
-                cycles_light_tree_volume_projection_direction(
+                light_tree_volume_projection_direction(
                     make_float3(1.0e15f, 0.0f, 0.0f),
                     make_float3(0.0f),
                     make_float3(0.0f, 0.0f, 1.0f),
@@ -978,7 +978,7 @@ int main(int argc, char **argv) {
             Float3 point = expected_point;
             Float3 direction = expected_direction;
             Float distance = expected_distance;
-            cycles_light_tree_to_mesh_local_space(
+            light_tree_to_mesh_local_space(
                 scene, 3u, point, direction, distance, true);
             output.write(
                 index,

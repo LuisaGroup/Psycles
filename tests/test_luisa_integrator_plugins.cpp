@@ -52,7 +52,7 @@ public:
         .supports_caustics_queue = false,
         .supports_surface_sorting = false,
         .supports_volume_guiding = false,
-        .uses_cycles_stage_partition = false};
+        .uses_path_stage_partition = false};
   }
 
   void emit_sample(
@@ -345,7 +345,7 @@ public:
       return false;
     }
     const auto caps = instance->capabilities();
-    if (caps.uses_cycles_stage_partition != path || caps.supports_volume_guiding != path ||
+    if (caps.uses_path_stage_partition != path || caps.supports_volume_guiding != path ||
         caps.supports_surface_sorting != path || caps.supports_caustics_queue != path ||
         caps.supports_direct_light_queue != (path || expected == "direct_lighting")) {
       std::cerr << "Unexpected queue capabilities for '" << expected << "'\n";

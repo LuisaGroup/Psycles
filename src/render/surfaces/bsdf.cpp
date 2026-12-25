@@ -121,7 +121,7 @@ void transport_value(BsdfTransport transport, const shaders::KernelGlobals &kg,
                      const shaders::ShaderClosureCommon &common, Expr<luisa::float3> wo,
                      Result &result, const SpectrumInstance *spec = nullptr,
                      const SampledWavelengths *swl = nullptr) noexcept {
-  if (transport.legacy()) { return; }
+  if (transport.uses_reduced_radiance()) { return; }
 
   const auto wi_ns = dot(sd.wi, common.N);
   const auto wo_ns = dot(wo, common.N);
@@ -801,7 +801,7 @@ BsdfEvaluation bsdf_eval(const shaders::KernelGlobals &kernel_globals,
   BsdfEvaluation result{.value = make_float3(0.0f), .pdf = 0.0f};
   Float bump =
       bump_shadowing_term(kernel_globals, shader_data, common, wo, true, closure_types);
-  if (!transport.legacy()) {
+  if (!transport.uses_reduced_radiance()) {
     // The reflection terminator must not reject a transmitted direction.
     $if(dielectric_interface(common.type) & (dot(wo, common.N) < 0.0f)) {
       bump = 1.0f;
@@ -1189,7 +1189,7 @@ BsdfSpectralEvaluation bsdf_eval_spectral(
   }
   Float bump =
       bump_shadowing_term(kernel_globals, shader_data, common, wo, true, closure_types);
-  if (!transport.legacy()) {
+  if (!transport.uses_reduced_radiance()) {
     // The reflection terminator must not reject a transmitted direction.
     $if(dielectric_interface(common.type) & (dot(wo, common.N) < 0.0f)) {
       bump = 1.0f;

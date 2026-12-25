@@ -314,7 +314,7 @@ DirectLightTransportState emit_direct_light_nee(
               caustic_task.pixel = sample.invocation.pixel;
               caustic_task.path_depth = sample.path_depth;
               caustic_task.path_flags = sample.path_flags;
-              caustic_task.path_visibility = sample.cycles_path_visibility;
+              caustic_task.path_visibility = sample.path_visibility;
               caustic_task.diffuse_depth = sample.diffuse_depth;
               caustic_task.glossy_depth = sample.glossy_depth;
               caustic_task.transmission_depth = sample.transmission_depth;
@@ -322,7 +322,7 @@ DirectLightTransportState emit_direct_light_nee(
               caustic_task.portal_depth = sample.portal_depth;
               caustic_task.sample_index = sample.sample_index;
               caustic_task.rng_hash = sample.rng_hash;
-              caustic_task.rng_offset = sample.cycles_rng_offset;
+              caustic_task.rng_offset = sample.path_rng_offset;
               caustic_task.u_lambda =
                   (config.is_spectral() &&
                    sample.spectrum_state.u_lambda.has_value())
@@ -386,7 +386,7 @@ DirectLightTransportState emit_direct_light_nee(
               const UInt visibility = path::visibility_glossy |
                   select(0u, path::visibility_transmit, transmits);
               const UInt flags = select(path::flag_reflect, 0u, transmits);
-              $if(cycles_light_shader_visible(direct_light.shader_flags, visibility, flags)) {
+              $if(light_shader_visible(direct_light.shader_flags, visibility, flags)) {
                 evaluation = picked;
               };
             }
@@ -421,12 +421,12 @@ DirectLightTransportState emit_direct_light_nee(
                   (lamp_pdf + random.selected_light.selection_pdf * bsdf_pdf);
             };
           }
-          const auto cycles_mis_weight =
+          const auto sampled_mis_weight =
               config.light_transport.nee_light_weight(
                   direct_light.pdf,
                   sample.mis_pdf(evaluation.pdf,
                                  evaluation.spectral_lane_pdf));
-          Float mis_weight = select(1.0f, cycles_mis_weight, direct_light.apply_mis);
+          Float mis_weight = select(1.0f, sampled_mis_weight, direct_light.apply_mis);
           if (direct_light_trace != nullptr) {
             direct_light_trace->record_evaluation(
                 bounce, {.distance = direct_light.distance,
@@ -662,7 +662,7 @@ DirectLightTransportState emit_direct_light_nee(
               const auto u_raw = base_light_sample.z +
                                  ris_i.cast<float>() * inv_m;
               const auto uz = min(u_raw - floor(u_raw), 0.99999994f);
-              const UInt ris_key = sample.cycles_rng_offset * 977u + ris_i * 2u;
+              const UInt ris_key = sample.path_rng_offset * 977u + ris_i * 2u;
               const auto hx = core::device::lookup3::hash(
                   sample.rng_hash, sample.sample_index, ris_key);
               const auto hy = core::device::lookup3::hash(
@@ -682,7 +682,7 @@ DirectLightTransportState emit_direct_light_nee(
             }
             Float3 xi_linked = make_float3(0.0f);
             if (config.scene->has_shadow_links) {
-              const UInt lkey = sample.cycles_rng_offset * 977u + 300u + ris_i * 3u;
+              const UInt lkey = sample.path_rng_offset * 977u + 300u + ris_i * 3u;
               const auto lx = (core::device::lookup3::hash(sample.rng_hash, sample.sample_index, lkey) >> 8u).cast<float>() * 0x1p-24f;
               const auto ly = (core::device::lookup3::hash(sample.rng_hash, sample.sample_index, lkey + 1u) >> 8u).cast<float>() * 0x1p-24f;
               const auto lz = (core::device::lookup3::hash(sample.rng_hash, sample.sample_index, lkey + 2u) >> 8u).cast<float>() * 0x1p-24f;
@@ -695,7 +695,7 @@ DirectLightTransportState emit_direct_light_nee(
 
             const auto h_coin = core::device::lookup3::hash(
                 sample.rng_hash, sample.sample_index,
-                sample.cycles_rng_offset * 977u + 900u + ris_i);
+                sample.path_rng_offset * 977u + 900u + ris_i);
             const auto u_coin = (h_coin >> 8u).cast<float>() * 0x1p-24f;
             y_sum += cand_y;
             $if(cand_y > 0.0f) {

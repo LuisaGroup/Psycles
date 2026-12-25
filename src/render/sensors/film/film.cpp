@@ -346,7 +346,7 @@ void PathSampleContext::accumulate_diagnostic_aovs(
 void PathSampleContext::accumulate_radiance(
     Float3 contribution, Bool primary_volume_scatter_override) noexcept {
     accumulate_radiance_at_state(std::move(contribution), path_flags,
-                                 cycles_path_visibility, path_depth,
+                                 path_visibility, path_depth,
                                  std::move(primary_volume_scatter_override));
 }
 

@@ -1349,7 +1349,7 @@ make_surface_sort_handler_with_cache(
                "Invalid Psycles surface-sort typed binding or attributes.");
   auto shader_count = static_cast<unsigned>(range);
   auto partition =
-      native ? cycles_surface_sort_partition_size(context.frame_capacity, shader_count)
+      native ? surface_sort_partition_size(context.frame_capacity, shader_count)
              : 0u;
   auto partitions = partition == 0u
                         ? 1u
@@ -1415,12 +1415,12 @@ make_main_ray_sort_handler(
 
 luisa::compute::CoroSuspendExtensionPtr
 make_surface_sort_annotation(
-    UInt shader, std::uint32_t shader_count, bool native_cycles,
+    UInt shader, std::uint32_t shader_count, bool native_path,
     std::optional<std::uint32_t> min_sort_frames) noexcept {
   auto annotation = luisa::compute::coro_annotation(surface_sort_schema, 1u);
   annotation.read("shader", shader)
       .attribute("shader_count", shader_count)
-      .attribute("native_cycles", native_cycles);
+      .attribute("native_cycles", native_path);
   if (min_sort_frames.has_value()) {
     annotation.attribute("min_sort_frames",
                          static_cast<std::uint64_t>(*min_sort_frames));

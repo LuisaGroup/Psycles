@@ -9,7 +9,7 @@ namespace psycles::render::detail {
 // agree. A staged dispatch by itself does not provide miss handling.
 [[nodiscard]] constexpr bool supports_geometry_replay(
     PathScheduler scheduler, const IntegratorCapabilities &caps) noexcept {
-  return caps.uses_cycles_stage_partition &&
+  return caps.uses_path_stage_partition &&
          (scheduler == PathScheduler::wavefront ||
           scheduler == PathScheduler::wavefront_staged);
 }

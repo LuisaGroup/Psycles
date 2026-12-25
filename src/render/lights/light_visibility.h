@@ -10,7 +10,7 @@ namespace psycles::render::detail {
 // visibility is not BVH visibility: diffuse transmission still observes
 // EXCLUDE_DIFFUSE; EXCLUDE_GLOSSY applies to reflection only.
 [[nodiscard]] inline luisa::compute::Bool
-cycles_light_shader_visible(luisa::compute::UInt shader,
+light_shader_visible(luisa::compute::UInt shader,
                             luisa::compute::UInt visibility,
                             luisa::compute::UInt flag) noexcept {
   namespace s = shaders::identity;

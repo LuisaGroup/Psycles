@@ -7,7 +7,7 @@ namespace psycles::render::detail {
 // Cycles' volume-segment projection from light/tree.h, exposed at the host
 // tracing boundary so its finite 1e12 segment cap has a permanent device
 // regression. The ray-infinity sentinel is deliberately a separate concept.
-[[nodiscard]] Float3 cycles_light_tree_volume_projection_direction(
+[[nodiscard]] Float3 light_tree_volume_projection_direction(
     Float3 centroid,
     Float3 point,
     Float3 direction,

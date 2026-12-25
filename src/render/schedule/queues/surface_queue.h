@@ -33,7 +33,7 @@ make_surface_queue_key_stage(ScenePrimitiveStagePlan plan);
 
 [[nodiscard]] luisa::compute::CoroSuspendExtensionPtr
 make_surface_sort_annotation(
-    UInt shader, std::uint32_t shader_count, bool native_cycles,
+    UInt shader, std::uint32_t shader_count, bool native_path,
     std::optional<std::uint32_t> min_sort_frames = std::nullopt) noexcept;
 
 [[nodiscard]] bool supports_main_ray_sort(const luisa::compute::Device &device) noexcept;

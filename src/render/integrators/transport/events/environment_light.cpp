@@ -249,13 +249,13 @@ class PathEnvironmentLightComponent final
         BackgroundEvaluation evaluation) const noexcept override {
         const auto forward = evaluation == BackgroundEvaluation::forward;
         const shaders::PathState state{
-            forward ? sample.cycles_path_visibility : UInt{0u},
+            forward ? sample.path_visibility : UInt{0u},
             forward ? sample.path_flags | shaders::path_ray_emission
                     : UInt{shaders::path_ray_emission},
             sample.path_depth, sample.transparent_depth, sample.diffuse_depth,
             sample.glossy_depth, sample.transmission_depth, sample.portal_depth};
         const auto lcg_state = core::device::lookup3::hash(
-            sample.rng_hash ^ 0xb4bc3953u, sample.cycles_rng_offset, sample.sample_index);
+            sample.rng_hash ^ 0xb4bc3953u, sample.path_rng_offset, sample.sample_index);
         // The admitted scene domain is static: camera_sample uses time 0.5
         // when shuttertime == -1. Do not substitute a lens RNG dimension.
         return evaluate_environment_emission(
@@ -270,13 +270,13 @@ class PathEnvironmentLightComponent final
         BackgroundEvaluation evaluation) const noexcept override {
         const auto forward = evaluation == BackgroundEvaluation::forward;
         const shaders::PathState state{
-            forward ? sample.cycles_path_visibility : UInt{0u},
+            forward ? sample.path_visibility : UInt{0u},
             forward ? sample.path_flags | shaders::path_ray_emission
                     : UInt{shaders::path_ray_emission},
             sample.path_depth, sample.transparent_depth, sample.diffuse_depth,
             sample.glossy_depth, sample.transmission_depth, sample.portal_depth};
         const auto lcg_state = core::device::lookup3::hash(
-            sample.rng_hash ^ 0xb4bc3953u, sample.cycles_rng_offset, sample.sample_index);
+            sample.rng_hash ^ 0xb4bc3953u, sample.path_rng_offset, sample.sample_index);
         return evaluate_environment_emission_spectral(
             sample.invocation.config.scene, sample.invocation.parameters,
             origin, direction, differential, 0.5f, state, lcg_state, evaluation,

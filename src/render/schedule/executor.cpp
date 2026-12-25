@@ -321,12 +321,12 @@ template<typename SchedulerConfig>
     validate_surface_queue_hint_abi(coroutine);
     scheduler_config.hint_range = surface_count;
     scheduler_config.hint_fields = {path_transition::shade_surface};
-    scheduler_config.hint_partition_size = cycles_surface_sort_partition_size(
+    scheduler_config.hint_partition_size = surface_sort_partition_size(
         scheduler_config.thread_count, surface_count);
     return true;
 }
 
-void validate_cycles_stage_partition_abi(
+void validate_path_stage_partition(
     const RenderCoroutine &coroutine,
     const PathKernelSceneStagePlan &plan,
     const PathSurfaceBucketPlan &surface_buckets,
@@ -381,7 +381,7 @@ void validate_cycles_stage_partition_abi(
         "Cycles-stage graph must not retain legacy compact transitions.");
 }
 
-[[nodiscard]] RenderCoroutine build_cycles_stage_coroutine(
+[[nodiscard]] RenderCoroutine build_stage_coroutine(
     const PathKernelConfig &path,
     PathScheduler scheduler, WavefrontPixelOrder order = {}) {
     LUISA_ASSERT(
@@ -395,8 +395,8 @@ void validate_cycles_stage_partition_abi(
         path, PathCoroutineCutPolicy::staged, order);
     const auto caps =
         path.integrator ? path.integrator->capabilities() : IntegratorCapabilities{};
-    if (caps.uses_cycles_stage_partition) {
-      validate_cycles_stage_partition_abi(
+    if (caps.uses_path_stage_partition) {
+      validate_path_stage_partition(
           coroutine, stage_plan, surface_buckets, path.volume_state != nullptr,
           path.has_subsurface,
           (!path.path_trace_enabled || path.is_spectral() || path.photon_map) &&
@@ -956,7 +956,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
     shadow_path.enable_ooc_instance_partition = ooc_part_active;
     const auto pso_t0 = VtProfileRecorder::steady_ns();
     auto coroutine =
-        build_cycles_stage_coroutine(shadow_path, config.scheduler, order);
+        build_stage_coroutine(shadow_path, config.scheduler, order);
     if (vt_active) {
         validate_vt_extension_abi(coroutine);
     }
@@ -1014,7 +1014,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
             LUISA_ASSERT(config.wavefront_frame_capacity != 0u,
                          "Graph-wavefront frame capacity must be positive.");
             auto shadow_path = make_local_shadow_path(path);
-            auto coroutine = build_cycles_stage_coroutine(
+            auto coroutine = build_stage_coroutine(
                 shadow_path, config.scheduler);
             log_coroutine_frame_if_requested(coroutine, config.tuning.dump_coroutine_frame);
             luisa::compute::coro::GraphWavefrontCoroSchedulerConfig
@@ -1119,7 +1119,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
       staged_path.caustics_task_sink = caustics_queue.sink;
     }
             auto coroutine =
-                build_cycles_stage_coroutine(staged_path, config.scheduler, order);
+                build_stage_coroutine(staged_path, config.scheduler, order);
             if (vt_active) {
               validate_vt_extension_abi(coroutine);
             }
@@ -1273,7 +1273,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
                 "Persistent fetch size must be positive.");
     auto shadow_path = make_local_shadow_path(path);
     auto coroutine =
-        build_cycles_stage_coroutine(shadow_path, config.scheduler);
+        build_stage_coroutine(shadow_path, config.scheduler);
     log_coroutine_frame_if_requested(coroutine, config.tuning.dump_coroutine_frame);
     luisa::compute::coro::PersistentThreadsCoroSchedulerConfig scheduler_config;
     scheduler_config.thread_count = config.persistent_worker_count;

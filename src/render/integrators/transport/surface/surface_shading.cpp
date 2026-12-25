@@ -57,8 +57,8 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
         auto &ray_events = sample.ray_events;
         auto &transparent_depth = sample.transparent_depth;
         auto &continuation_probability = sample.continuation_probability;
-        auto &cycles_rng_offset = sample.cycles_rng_offset;
-        auto &cycles_path_visibility = sample.cycles_path_visibility;
+        auto &path_rng_offset = sample.path_rng_offset;
+        auto &path_visibility = sample.path_visibility;
         auto &path_flags = sample.path_flags;
         auto &diffuse_depth = sample.diffuse_depth;
         auto &glossy_depth = sample.glossy_depth;
@@ -115,7 +115,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                 .sampler = config.sampler.get(),
                 .sample_index = sample.sample_index,
                 .rng_hash = sample.rng_hash,
-                .rng_offset = sample.cycles_rng_offset,
+                .rng_offset = sample.path_rng_offset,
                 .minimum_bsdf_pdf = sample.minimum_bsdf_pdf,
                 .ooc_miss_geometry = sample.ooc_miss_geometry};
             populated_surface = population_component->populate(
@@ -134,7 +134,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                  .diffusion_table = sample.pending_subsurface_hit.diffusion_table,
                  .sample_index = sample.sample_index,
                  .rng_hash = sample.rng_hash,
-                 .rng_offset = sample.cycles_rng_offset,
+                 .rng_offset = sample.path_rng_offset,
                  .parameters = kernel_parameters,
                  .camera_projection = config.camera.projection,
                  .ambient_occlusion =
@@ -406,11 +406,11 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
             const auto light_sample = config.sampler->sample_3d(
                 sample.sample_index, sample.rng_hash,
                 samplers::path_state_dimension(
-                    cycles_rng_offset, psycles::render::integrators::transport::light_dimension));
+                    path_rng_offset, psycles::render::integrators::transport::light_dimension));
             const auto light_terminate_sample = config.sampler->sample_1d(
                 sample.sample_index, sample.rng_hash,
                 samplers::path_state_dimension(
-                    cycles_rng_offset, psycles::render::integrators::transport::light_terminate_dimension));
+                    path_rng_offset, psycles::render::integrators::transport::light_terminate_dimension));
             const auto terminate_sample =
                 sample.continuation_terminate_sample();
             const auto closure_summary = populated_surface->closure_trace(
@@ -418,7 +418,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
             trace_write_event(path_step,
                               trace_schema::EventSlot::state_depth,
                               make_float3(cast<float>(path_step),
-                                          cast<float>(cycles_rng_offset),
+                                          cast<float>(path_rng_offset),
                                           cast<float>(path_depth)));
             trace_write_event(path_step,
                               trace_schema::EventSlot::state_lobes,
@@ -429,7 +429,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                 path_step,
                 trace_schema::EventSlot::state_visibility,
                 make_float3(cast<float>(transmission_depth),
-                            trace_uint32(cycles_path_visibility).xy()));
+                            trace_uint32(path_visibility).xy()));
             trace_write_event(path_step,
                               trace_schema::EventSlot::state_flags,
                               make_float3(trace_uint32(path_flags).xy(),

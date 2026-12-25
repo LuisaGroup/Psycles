@@ -43,7 +43,7 @@ CameraRaySample construct_camera_ray(
     // for a crop and select the convention on the host before JIT recording.
     const Float y = camera.optics.top_left_raster
                         ? cast<float>(full_y) + sensors::film::output_filter_y(jitter.y)
-                        : cast<float>(sample.cycles_y) + jitter.y;
+                        : cast<float>(sample.film_y) + jitter.y;
     const Float2 raster = make_float2(cast<float>(full_x) + jitter.x, y);
     const LensParameters parameters{
         p.full_width, p.full_height, p.camera_transform, p.camera_raster_to_camera,

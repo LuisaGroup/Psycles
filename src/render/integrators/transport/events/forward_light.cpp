@@ -34,8 +34,8 @@ public:
         config.light_transport.forward_light_weight;
 
     Var<LightGpu> light = scene->light_buffer->read(event.light_index);
-    const auto visible = cycles_light_shader_visible(
-        light.source_shader_flags, sample.cycles_path_visibility, path_flags);
+    const auto visible = light_shader_visible(
+        light.source_shader_flags, sample.path_visibility, path_flags);
     auto evaluate_emission = (event.light_evaluation_factor != 0.0f) & visible;
     if (scene->has_receiver_links) {
       evaluate_emission &= !excludes_light_path(*scene, light.source_object_index,
@@ -111,7 +111,7 @@ public:
                 scene->emissive_triangle_count + event.light_index;
             selection_pdf = config.light_tree.forward_pdf(
                 emitter_id, ray->origin(), previous_mis_origin_normal,
-                previous_light_tree_dt, sample.cycles_path_visibility,
+                previous_light_tree_dt, sample.path_visibility,
                 path_flags);
           }
           const auto light_pdf = event.light_pdf * selection_pdf;
@@ -125,7 +125,7 @@ public:
         };
         if (scene->light_contributions) {
           mis_weight *= forward_light_contribution(
-              *scene, light.source_object_index, sample.cycles_path_visibility, path_flags);
+              *scene, light.source_object_index, sample.path_visibility, path_flags);
         }
         const auto contrib_rgb =
             spectral

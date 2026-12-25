@@ -30,7 +30,7 @@ struct LightTreeCallables {
 // Maps a world-space query into the coordinate space of a mesh-light subtree.
 // A Cycles transform-applied subtree already lives in world space and is the
 // identity branch of this relation.
-void cycles_light_tree_to_mesh_local_space(
+void light_tree_to_mesh_local_space(
     const std::shared_ptr<SceneData> &scene,
     UInt instance_index,
     Float3 &point,

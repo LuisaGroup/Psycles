@@ -428,7 +428,7 @@ template<typename ScenePtr, typename AccelT>
     const auto &scene = invocation.config.scene;
     const auto &parameters = invocation.parameters;
     auto &throughput = path.throughput;
-    auto &outer_rng_offset = path.cycles_rng_offset;
+    auto &outer_rng_offset = path.path_rng_offset;
     const auto &subsurface_accel = *scene->subsurface_accel;
 
     const bool may_have_legacy_or_skin =
@@ -906,7 +906,7 @@ Bool SubsurfaceRandomWalkComponent::transport(
     const auto &scene = invocation.config.scene;
     const auto &parameters = invocation.parameters;
     auto &throughput = path.throughput;
-    auto &outer_rng_offset = path.cycles_rng_offset;
+    auto &outer_rng_offset = path.path_rng_offset;
 
     if (!scene->subsurface_accel) {
         return false;

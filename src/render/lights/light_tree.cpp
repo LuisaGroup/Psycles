@@ -32,7 +32,7 @@ constexpr auto safe_distance = 1.0e-20f;
 
 }// namespace
 
-void cycles_light_tree_to_mesh_local_space(
+void light_tree_to_mesh_local_space(
     const std::shared_ptr<SceneData> &scene,
     UInt instance_index,
     Float3 &point,
@@ -322,7 +322,7 @@ void initialize_invalid_light_selection(
                         $if (emitter_kind(emitter) ==
                              static_cast<std::uint32_t>(
                                  LightTreeEmitterKind::mesh_instance)) {
-                            cycles_light_tree_to_mesh_local_space(
+                            light_tree_to_mesh_local_space(
                                 scene,
                                 emitter.identity.x,
                                 point,
@@ -565,7 +565,7 @@ void initialize_invalid_light_selection(
                         query_target = local.x;
                         query_leaf = local.y;
                         query_root = proxy.identity.z;
-                        cycles_light_tree_to_mesh_local_space(
+                        light_tree_to_mesh_local_space(
                             scene,
                             proxy.identity.x,
                             query_point,

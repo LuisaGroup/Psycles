@@ -50,7 +50,7 @@ class NullDirectLightTraceRecorder final
         Float3) const noexcept override {}
 };
 
-class CyclesDirectLightTraceRecorder final
+class DirectLightEventRecorder final
     : public DirectLightTraceRecorder {
 
   public:
@@ -253,7 +253,7 @@ std::shared_ptr<const DirectLightTraceRecorder>
 make_direct_light_trace_recorder(bool enabled) {
     if (enabled) {
         return std::make_shared<
-            CyclesDirectLightTraceRecorder>();
+            DirectLightEventRecorder>();
     }
     return std::make_shared<
         NullDirectLightTraceRecorder>();

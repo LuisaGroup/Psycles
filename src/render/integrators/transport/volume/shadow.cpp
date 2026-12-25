@@ -122,7 +122,7 @@ class VolumeShadowComponentImpl final
                 dot(source->geometric_normal, ray_direction) < 0.0f);
         }
         VolumeShadowIntervalCursor interval{shadow_ray->t_min()};
-        UInt shadow_rng_offset = sample.cycles_rng_offset;
+        UInt shadow_rng_offset = sample.path_rng_offset;
         ColorT transmittance = make_color(1.0f);
         Bool active = true;
         VolumeShadowHitHistory history;
@@ -432,7 +432,7 @@ SampledSpectrum photon_volume_transmittance(
     struct ShadowInput {
         Invocation invocation;
         UInt path_depth, transparent_depth, diffuse_depth, glossy_depth, transmission_depth, portal_depth;
-        UInt rng_hash, cycles_rng_offset, sample_index;
+        UInt rng_hash, path_rng_offset, sample_index;
         Float u_lambda;
         UInt path_flags;
         const SpectrumInstance &spectrum() const { return *invocation.config.spectrum; }

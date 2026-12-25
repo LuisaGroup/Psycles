@@ -53,7 +53,7 @@ struct MixtureSample {
     luisa::compute::Expr<luisa::float3> wo,
     luisa::compute::Expr<std::uint32_t> light_shader_flags,
     ClosureTypeMask closure_types = all_closure_types,
-    BsdfTransport transport = cycles_radiance,
+    BsdfTransport transport = reduced_radiance,
     luisa::compute::UInt *contributing_sides = nullptr) noexcept;
 
 [[nodiscard]] ClosurePick pick_closure(
@@ -75,7 +75,7 @@ struct MixtureSample {
     const shaders::KernelGlobals &kernel_globals, shaders::ShaderData &shader_data,
     const ClosurePick &pick,
     ClosureTypeMask closure_types = all_closure_types,
-    BsdfTransport transport = cycles_radiance) noexcept;
+    BsdfTransport transport = reduced_radiance) noexcept;
 
 // Evaluate both shader data sets at the same vertex, from opposite ends
 // of the path (including the IOR flip when crossing an interface). This
