@@ -124,6 +124,8 @@ end
     } else {
         // Generic Shader sockets can carry emission on either material root.
         require(rerouted.ok(), "emission lost its legal volume destination");
+        require(compile(graph).table.osl_scripts.size() == 1u,
+                "generic emission vanished during volume optimization");
     }
 }
 

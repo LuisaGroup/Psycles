@@ -362,6 +362,12 @@ public:
            scan.needs_uv;
   }
 
+  [[nodiscard]] bool has_volume_support() const noexcept override {
+    // Volume-only sockets and generic emission both reach the Volume root.
+    // Preserve the script for binding instead of dropping its entire subtree.
+    return boolean_property(this, "HasClosureOutput");
+  }
+
   [[nodiscard]] bool has_surface_transparent() const noexcept override {
     if (!boolean_property(this, "HasClosureOutput")) {
       return false;
