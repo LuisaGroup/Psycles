@@ -17,7 +17,9 @@ public:
   static constexpr auto key = Runner::key;
 
   [[nodiscard]] IntegratorCapabilities capabilities() const noexcept override {
-    return independent_stages();
+    auto stages = independent_stages();
+    stages.requires_projective_sensor = true;
+    return stages;
   }
 
   [[nodiscard]] std::shared_ptr<CustomIntegratorRunner>

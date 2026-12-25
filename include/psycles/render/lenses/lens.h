@@ -32,6 +32,15 @@ struct LensParameters {
     const luisa::compute::Float2 &camera_film;
 };
 
+// Optional immutable recording data, owned by a resolved camera program.
+// Compare structure by value so reloading the same lens or changing only
+// table values can reuse its recording.
+class LensBinding {
+public:
+    virtual ~LensBinding() noexcept = default;
+    [[nodiscard]] virtual bool equivalent(const LensBinding &) const noexcept = 0;
+};
+
 struct LensSample {
     LensTable calibration;
     LensParameters parameters;
@@ -46,6 +55,8 @@ struct LensSample {
     const luisa::compute::UInt &rng_hash, &sample_index;
     // Null for a reference-wavelength probe or an achromatic model.
     const SampledSpectrum *wavelengths_nm;
+    const LensBinding *binding{};
+    bool geometry_probe{};
 };
 
 // Mutually exclusive. The lens includes its pupil and path probability in
@@ -70,7 +81,15 @@ struct LensSupport {
     // and coefficient tables remain data supplied at dispatch.
     std::uint64_t specialization{};
 
-    [[nodiscard]] bool operator==(const LensSupport &) const noexcept = default;
+    std::shared_ptr<const LensBinding> binding{};
+
+    [[nodiscard]] bool operator==(const LensSupport &other) const noexcept {
+        return ideal_projection == other.ideal_projection &&
+               geometric_dispersion == other.geometric_dispersion &&
+               spectral_transmission == other.spectral_transmission &&
+               top_left_raster == other.top_left_raster && specialization == other.specialization &&
+               (binding == other.binding || (binding && other.binding && binding->equivalent(*other.binding)));
+    }
 };
 
 class LensPlugin {
@@ -78,6 +97,11 @@ public:
     virtual ~LensPlugin() noexcept = default;
     [[nodiscard]] virtual std::string_view name() const noexcept = 0;
     [[nodiscard]] virtual LensSupport support(const scene::CameraDesc &) const = 0;
+    // The full raster (independent of cropping and tiling) may affect unrolling.
+    [[nodiscard]] virtual LensSupport bind(const scene::CameraDesc &camera,
+                                           std::uint32_t /*full_width*/, std::uint32_t /*full_height*/) const {
+        return support(camera);
+    }
     [[nodiscard]] virtual CameraRaySample project(const LensSample &) const noexcept = 0;
 };
 

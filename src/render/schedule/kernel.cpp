@@ -40,6 +40,7 @@
 #include <charconv>
 #include <chrono>
 #include <cstdlib>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -129,6 +130,22 @@ void DeviceSession::clear_film_buffers(std::size_t count) {
     _nee_ris_probe_spp = 0u;
     _kernel_parameters.nee_ris_probe_active = 0u;
     _stream << synchronize();
+}
+
+void DeviceSession::validate_camera_support(const SessionKernelSignature &signature) const {
+    if (_integrator && _integrator->capabilities().requires_projective_sensor &&
+        !signature.camera.optics.ideal_projection) {
+        throw std::invalid_argument(
+            "Integrator '" + std::string{_integrator->name()} + "' uses a projective sensor. Lens '" +
+            std::string{signature.camera.lens->name()} + "' requires a matching camera path and PDF.");
+    }
+    if (signature.camera.optics.spectral_transmission && !_spectrum->has_wavelength_state()) {
+        throw std::invalid_argument("Spectral lens transmission requires a wavelength-sampling spectrum.");
+    }
+    if (signature.camera.optics.geometric_dispersion &&
+        (!_spectrum->has_wavelength_state() || !_spectrum->supports_dispersion())) {
+        throw std::invalid_argument("A dispersive lens requires a wavelength-sampling spectrum.");
+    }
 }
 
 void DeviceSession::prepare_camera_sample_table(const RenderSettings &settings) {
@@ -394,7 +411,8 @@ DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
     const auto camera_transform = to_luisa(_camera.transform);
     const auto camera_projection = _camera.projection;
     const auto camera = bind_camera(_camera,
-        settings.pixel_filter == scene::PixelFilter::edge_subtracted_gaussian);
+        settings.pixel_filter == scene::PixelFilter::edge_subtracted_gaussian,
+        settings.full_extent.width, settings.full_extent.height);
     const auto &calibration = _camera.model.classic_3de;
     const auto camera_setup = sensors::make_projection(
         _camera, settings.full_extent.width, settings.full_extent.height);
@@ -892,13 +910,7 @@ void DeviceSession::initialize(const RenderSettings &settings,
         _spectrum = _scene->spectrum_cache->get_or_create(
             signature.spectrum, &_stream);
     }
-    if (signature.camera.optics.spectral_transmission && !_spectrum->has_wavelength_state()) {
-        throw std::invalid_argument("Spectral lens transmission requires a wavelength-sampling spectrum.");
-    }
-    if (signature.camera.optics.geometric_dispersion &&
-        (!_spectrum->has_wavelength_state() || !_spectrum->supports_dispersion())) {
-        throw std::invalid_argument("A dispersive lens requires a wavelength-sampling spectrum.");
-    }
+    validate_camera_support(signature);
     if (_spectrum->is_spectral() && _scene->shader_runtime &&
         !_scene->shader_runtime->compilation.illuminants.empty()) {
         _scene->spectrum_cache->ensure_illuminants(

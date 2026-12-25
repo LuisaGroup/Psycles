@@ -1,4 +1,8 @@
 #include "projection.h"
+#include "optics/device/program.h"
+
+#include <cmath>
+#include <psycles/render/lenses/fit.h>
 
 #include <luisa/dsl/rtx/ray.h>
 #include <luisa/dsl/syntax.h>
@@ -11,16 +15,6 @@
 
 namespace psycles::render::detail::optics {
 using namespace luisa::compute;
-namespace lens=lenses;
-
-struct Dsl {
-    using Float=luisa::compute::Float;
-    using Bool=luisa::compute::Bool;
-    static Float choose(Float f,Float t,Bool b) noexcept { return select(f,t,b); }
-    static Float root(Float x) noexcept { return sqrt(x); }
-    static Float nonnegative(Float x) noexcept { return max(x,0.f); }
-    static Float absolute(Float x) noexcept { return abs(x); }
-};
 
 struct CameraSample {
     Var<luisa::compute::Ray> ray;
@@ -97,21 +91,56 @@ struct CameraSample {
 namespace psycles::render::detail {
 namespace {
 
+// One immutable host value per resolved program. It contains no calibration
+// words, scene ownership or recorded Luisa expressions.
+struct CompoundBinding final : LensBinding {
+    scene::optics::Specialization key;
+
+    CompoundBinding(const scene::optics::Specialization &layout, std::uint32_t width,
+                    std::uint32_t height) : key{layout} {
+        if (key.model == scene::optics::Model::fitted) {
+            key.shared_fit_fields = lenses::optics::fitted::share_fit_fields(
+                std::hypot(double(width), double(height)));
+        }
+    }
+
+    [[nodiscard]] bool equivalent(const LensBinding &other) const noexcept override {
+        const auto *that = dynamic_cast<const CompoundBinding *>(&other);
+        return that && key == that->key;
+    }
+};
+
 class CompoundProjection final : public LensPlugin {
 public:
     [[nodiscard]] std::string_view name() const noexcept override { return "compound_lens"; }
 
     [[nodiscard]] LensSupport support(const scene::CameraDesc &camera) const override {
+        return bind(camera, 0, 0);
+    }
+
+    [[nodiscard]] LensSupport bind(const scene::CameraDesc &camera, std::uint32_t width,
+                                   std::uint32_t height) const override {
         const auto &lens = camera.model.compound_lens;
         if (camera.projection != scene::CameraProjection::perspective ||
             camera.model.kind != scene::CameraModelKind::compound_lens || !lens || !lens->valid()) {
             throw std::invalid_argument{"A compound lens needs a calibrated perspective camera."};
+        }
+        if (lens->program) {
+            const auto &key = lens->program->key;
+            return {.geometric_dispersion = key.wavelength && !key.packet_attenuation,
+                    .spectral_transmission = key.packet_attenuation,
+                    .specialization = key.version,
+                    .binding = std::make_shared<const CompoundBinding>(key, width, height)};
         }
         return {.geometric_dispersion = !lens->dispersion.empty()};
     }
 
     [[nodiscard]] CameraRaySample project(const LensSample &sample) const noexcept override {
         using namespace luisa::compute;
+        if (sample.binding) {
+            const auto &bound = static_cast<const CompoundBinding &>(*sample.binding);
+            return optics::project_program(bound.key, sample);
+        }
         std::optional<Float> wavelength;
         if (sample.wavelengths_nm) wavelength.emplace(sample.wavelengths_nm->hero());
         auto hit = optics::project(sample.calibration, sample.parameters, sample.raster,

@@ -47,6 +47,9 @@ struct IntegratorCapabilities {
   bool supports_surface_sorting{true};
   bool supports_volume_guiding{true};
   bool uses_cycles_stage_partition{true};
+  // This runner generates its own camera paths with the projective sensor.
+  // It cannot replace a lens that requires another projection or weighting.
+  bool requires_projective_sensor{false};
 };
 
 struct SampleDispatchMilestone {

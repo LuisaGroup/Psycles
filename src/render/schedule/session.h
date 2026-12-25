@@ -136,6 +136,7 @@ private:
     void refresh_environment_and_volume_runtime();
     [[nodiscard]] std::size_t pixel_count() const noexcept;
     void prepare_pass_staging();
+    void validate_camera_support(const SessionKernelSignature &signature) const;
     void prepare_camera_sample_table(const RenderSettings &settings);
     void prepare_film_buffers(std::size_t count, const RenderSettings &settings,
                               bool clear_now = true);

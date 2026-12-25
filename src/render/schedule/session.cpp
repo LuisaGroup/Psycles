@@ -896,9 +896,11 @@ bool DeviceSession::render_samples(const SampleRange &samples,
   }
   if (_scene && _scene->revision != _synced_scene_revision) {
     _camera = _scene->camera;
-    prepare_camera_sample_table(_settings);
-    _synced_scene_revision = _scene->revision;
     const auto sig = update_kernel_parameters(_settings);
+    // Scene deltas can replace the projection or its wavelength requirements.
+    // Reject unsupported bindings before publishing the new revision.
+    validate_camera_support(sig);
+    prepare_camera_sample_table(_settings);
     if (_built_structural_generation != _scene->structural_generation ||
         !(sig == _kernel_signature)) {
       refresh_environment_and_volume_runtime();
@@ -906,6 +908,7 @@ bool DeviceSession::render_samples(const SampleRange &samples,
                           /*clear_film_on_build=*/false);
       _kernel_signature = sig;
     }
+    _synced_scene_revision = _scene->revision;
   }
   if (_sampler &&
       _sampler->prepare_for_total_samples(_scene->device, _stream,
