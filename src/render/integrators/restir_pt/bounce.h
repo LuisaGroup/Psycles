@@ -2,6 +2,7 @@
 
 #include "../../samplers/pcg.h"
 #include "../transport/lighting/tree.h"
+#include "../transport/ris/candidate.h"
 #include "../transport/ris/shift.h"
 #include "../transport/shift/visibility.h"
 
@@ -572,9 +573,7 @@ struct IndirectBounce {
 
                   $if(alive) {
                     const Float3 no = offset_ray_origin_dir(sp, dg.ng, bs.wo);
-                    ws.ray_o_pdf = make_float4(no, bs.pdf_w);
-                    ws.ray_d_skip_inst = make_float4(bs.wo, as<float>(hit.inst));
-                    ws.beta_skip_prim = make_float4(nb, as<float>(hit.prim));
+                    store_continuation(ws, no, bs, nb, hit);
                     ws.beta_after_rc_seed = make_float4(nb_after, ws.beta_after_rc_seed.w);
                     ws.rc_p_q0 = make_float4(next_rc_p, next_rc_q0p);
                     ws.rc_ng_inst = make_float4(next_rc_ng, as<float>(next_rc_inst));

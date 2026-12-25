@@ -1,6 +1,7 @@
 #include "../src/render/integrators/gdpt/buffers.h"
 #include "../src/render/integrators/restir_pt/buffers.h"
 #include "../src/render/integrators/transport/photon/buffers.h"
+#include "../src/render/integrators/transport/ris/candidate.h"
 #include "../src/render/schedule/executor.h"
 #include "../src/render/schedule/memory/render_memory.h"
 #include "../src/render/schedule/queues/buffer_clear.h"
@@ -139,6 +140,56 @@ void check_gdpt(Device &device) {
           "unknown sample count or depth must cover a complete wave");
   std::cout << "GDPT cold=" << cold.peak() << " growth peak=" << grow.peak()
             << " retained=" << shrink.retained << '\n';
+}
+
+void check_restir_ray(Device &device) {
+  using namespace luisa::compute;
+  using Walk = impl::ris::RestirInitWalkGpu;
+  using Ray = impl::bidir::WfTraceRayGpu;
+  // Small IDs look like subnormal floats. The invalid ID looks like a NaN.
+  // Cross an actual buffer boundary to catch numeric conversion or flushing.
+  constexpr std::array ids{luisa::uint2{0u, 1u}, luisa::uint2{37u, 19u},
+                           luisa::uint2{0x01020304u, 0xffffffffu}};
+  Kernel1D pack = [](BufferUInt2 input, BufferVar<Walk> walks) noexcept {
+    const auto lane = dispatch_x();
+    const auto id = input.read(lane);
+    Var<impl::bidir::WfTraceHitGpu> hit{};
+    hit.inst = id.x;
+    hit.prim = id.y;
+    Var<impl::partitioned_bsdf::Sample> bs{};
+    bs.wo = make_float3(0.0f, -1.0f, 0.0f);
+    bs.pdf_w = 0.25f;
+    Var<Walk> walk{};
+    impl::ris::store_continuation(walk, make_float3(1.0f, 2.0f, 3.0f), bs,
+                                  make_float3(0.5f, 0.25f, 0.125f), hit);
+    walks.write(lane, walk);
+  };
+  Kernel1D unpack = [](BufferVar<Walk> walks, BufferVar<Ray> rays) noexcept {
+    const auto lane = dispatch_x();
+    rays.write(lane, impl::ris::continuation_ray(walks.read(lane)));
+  };
+  auto input = device.create_buffer<luisa::uint2>(ids.size());
+  auto walks = device.create_buffer<Walk>(ids.size());
+  auto rays = device.create_buffer<Ray>(ids.size());
+  const auto encode = device.compile(pack);
+  const auto decode = device.compile(unpack);
+  auto stream = device.create_stream();
+  std::array<Ray, ids.size()> result{};
+  std::array<Walk, ids.size()> packed{};
+  stream << input.copy_from(ids.data())
+         << encode(input, walks).dispatch(ids.size())
+         << decode(walks, rays).dispatch(ids.size())
+         << walks.copy_to(packed.data()) << rays.copy_to(result.data()) << synchronize();
+  for (std::size_t i = 0u; i < ids.size(); ++i) {
+    const auto &ray = result[i];
+    const auto &beta = packed[i].beta_skip_prim;
+    require(ray.skip_inst == ids[i].x && ray.skip_prim == ids[i].y &&
+                ray.origin.x == 1.0f && ray.origin.y == 2.0f && ray.origin.z == 3.0f &&
+                ray.dir.x == 0.0f && ray.dir.y == -1.0f && ray.dir.z == 0.0f &&
+                ray.t_max == impl::bidir::kInfDist && packed[i].ray_o_pdf.w == 0.25f &&
+                beta.x == 0.5f && beta.y == 0.25f && beta.z == 0.125f,
+            "ReSTIR PT continuation changed the ray, skip IDs, PDF or throughput");
+  }
 }
 
 void check_restir(Device &device) {
@@ -409,6 +460,7 @@ int main(int argc, char **argv) try {
   check_dispatch_bindings(device);
   check_gdpt(device);
   check_restir(device);
+  check_restir_ray(device);
   check_direct_light(device);
   check_sppm(device);
   return 0;

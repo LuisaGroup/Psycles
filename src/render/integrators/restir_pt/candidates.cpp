@@ -356,9 +356,7 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
                     $if(!is_black(nb)) {
                       const Float3 no = offset_ray_origin_dir(sp, dg.ng, bs.wo);
                       Var<RestirInitWalkGpu> ws{};
-                      ws.ray_o_pdf = make_float4(no, bs.pdf_w);
-                      ws.ray_d_skip_inst = make_float4(bs.wo, as<float>(hit.inst));
-                      ws.beta_skip_prim = make_float4(nb, as<float>(hit.prim));
+                      store_continuation(ws, no, bs, nb, hit);
                       ws.beta_after_rc_seed = make_float4(make_float3(1.0f), as<float>(path_seed));
                       ws.rc_p_q0 = make_float4(0.0f); // rc_p = 0, rc_q0_times_pgen = 0
                       ws.rc_ng_inst = make_float4(make_float3(0.0f), as<float>(kInvalidId));
