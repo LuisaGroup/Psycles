@@ -107,6 +107,7 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/graph/surfaces/dielectric.cpp
     src/compiler/graph/surfaces/diffuse.cpp
     src/compiler/graph/surfaces/interfaces.cpp
+    src/compiler/graph/surfaces/layered_dielectric.cpp
     src/compiler/graph/surfaces/layers.cpp
     src/compiler/graph/surfaces/normal.cpp
     src/compiler/graph/surfaces/principled.cpp

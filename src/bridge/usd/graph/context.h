@@ -776,12 +776,6 @@ public:
     [[nodiscard]] std::optional<OutputRef> lower_pxr_disney_bsdf(
         const Node &node);
 
-    // PxrSurface gains are lobe multipliers. Scale the color after any
-    // texture or color correction, including connected parameter values.
-    void bind_pxr_lobe(const Node &node, std::string_view color,
-                       std::string_view gain, NodeId target,
-                       std::string_view socket, Vec3f base, float scale);
-
     [[nodiscard]] std::optional<OutputRef> lower_pxr_surface(
         const Node &node);
 
