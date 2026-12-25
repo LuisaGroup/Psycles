@@ -6,6 +6,7 @@
 #include <psycles/io/image.h>
 #include <psycles/io/optical_prescription.h>
 #include <psycles/platform/device_execution.h>
+#include <psycles/render/integrators/integrator.h>
 #include <psycles/render/lenses/compile.h>
 #include <psycles/render/lenses/fit.h>
 #include <psycles/render/schedule/renderer.h>
@@ -38,6 +39,25 @@ void set_lens(scene::CameraDesc &cam, const optics::Prescription &p) {
     cam.model.compound_lens = lens;
     cam.focal_distance = float(.001 * p.focus);
     cam.aperture_radius = lens->aperture_extent();
+}
+
+void check_integrator_bindings() {
+    auto &registry = render::IntegratorRegistry::instance();
+    auto projective = [&](const scene::IntegratorConfig &config) {
+        const auto instance = registry.create(config);
+        require(instance != nullptr, "missing built-in integrator");
+        return instance->capabilities().requires_projective_sensor;
+    };
+    // PT and SPPM both use the registered camera path. Only an active
+    // surface cache adds a second projection requirement to ordinary PT.
+    scene::IntegratorConfig path{.plugin_name = "path"};
+    require(!projective(path), "ordinary PT lost the optical camera");
+    require(!projective({.plugin_name = "sppm"}), "SPPM lost the optical camera");
+    require(projective({.plugin_name = "gdpt"}), "GDPT lost its projective sensor requirement");
+    path.use_nrc = true;
+    require(projective(path), "cached PT accepted a non-projective sensor");
+    path.nrc_mode = 2; // path_only
+    require(!projective(path), "disabled cache still changed the camera requirements");
 }
 
 void check_layout(scene::CameraDesc cam) {
@@ -83,6 +103,7 @@ double mean_green(scene::RenderSession &session) {
 void check_session(luisa::compute::Device &device) {
     auto source = psycles::test_support::cornell::make_cornell_box(false, false);
     auto &cam = source.cameras.at(*source.active_camera);
+    check_integrator_bindings();
     check_layout(cam);
     // Keep a real acceleration structure, but place all geometry beyond the
     // far clip. Equal-energy illumination isolates the lens response.
