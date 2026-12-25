@@ -1,5 +1,5 @@
 #include "../../world/geometry/indexed_quad_access.h"
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 #include "../nodes/gradient_cloud.h"
 #include "../../world/geometry/packed_geometry_access.h"
 #include "kernel_globals.h"
@@ -12,7 +12,7 @@
 
 #include <psycles/render/shaders/nodes/noise.h>
 #include <psycles/render/integrators/transport/ray_differential.h>
-#include <psycles/platform/transform.h>
+#include <psycles/core/transform_device.h>
 
 #include <algorithm>
 #include <atomic>
@@ -87,7 +87,7 @@ Float4 SceneKernelGlobals::kernel_image_interp_with_udim(
     shaders::ShaderData &sd, Expr<std::int32_t> image_texture_id,
     const shaders::Dual2 &uv) const noexcept {
   const auto &runtime = *_scene->shader_runtime;
-  const auto cid = platform::try_const_int(image_texture_id);
+  const auto cid = core::device::try_const_int(image_texture_id);
   if (!runtime.udim_lookup || (cid && !runtime.udim.needs_lookup(*cid))) {
     return kernel_image_interp_resolved(sd, image_texture_id, uv);
   }
@@ -123,7 +123,7 @@ void SceneKernelGlobals::project_surface_footprint(
   // (preserving primary perspective/orthographic pixel footprints and
   // secondary/DOF elliptical ray-cone projections) instead of compact
   // isotropic sphere-radius tangent derivatives.
-  const Float3 D = platform::vector_math::normalize_with_length_floor(-sd.wi);
+  const Float3 D = core::vector_math::normalize_with_length_floor(-sd.wi);
   const Float cos_theta = dot(D, sd.Ng);
   const Float safe_cos = select(
       select(-1.0f / 32.0f, 1.0f / 32.0f, cos_theta >= 0.0f),
@@ -140,8 +140,8 @@ void SceneKernelGlobals::project_surface_footprint(
       rectilinear_proj
         ? (_is_primary_camera_ray & !has_dof & (_parameters.camera_film.x == 0.0f))
           : Bool(false);
-  const Float3 P_cam = platform::transform::point(_world_to_camera, sd.P);
-  const Float3 plane_cam = platform::transform::perspective(
+  const Float3 P_cam = core::transform::point(_world_to_camera, sd.P);
+  const Float3 plane_cam = core::transform::perspective(
       _parameters.camera_raster_to_camera, make_float3(0.0f, 0.0f, 0.0f));
   // `_world_to_camera` uses Blender -Z while `camera_raster_to_camera`
   // uses Cycles +Z (`near_clip`).
@@ -173,7 +173,7 @@ void SceneKernelGlobals::project_surface_footprint(
       make_float3(0.0f, 1.0f, 0.0f),
       abs(D.x) > 0.9f);
   const Float3 fallback_b1 =
-      platform::vector_math::normalize_with_length_floor(cross(ortho_ref, D));
+      core::vector_math::normalize_with_length_floor(cross(ortho_ref, D));
   const Float3 inc_b1 =
       n_cross_d * rsqrt(max(n_cross_d_len2, 1.0e-12f));
   const Float3 b1 = select(fallback_b1, inc_b1, has_inc_plane);
@@ -317,7 +317,7 @@ Float4 SceneKernelGlobals::kernel_image_interp_resolved(
     };
   };
 
-  if (const auto cid = platform::try_const_int(image_texture_id)) {
+  if (const auto cid = core::device::try_const_int(image_texture_id)) {
     constexpr auto magenta = luisa::make_float4(1.0f, 0.0f, 1.0f, 1.0f);
     if (*cid < 0 ||
         static_cast<std::size_t>(*cid) >=
@@ -425,7 +425,7 @@ Float4 SceneKernelGlobals::kernel_image_interp_resolved(
       texture_mip_mode_uses_mipmaps(_scene->direct_texture_mip_mode) ||
       vt_isotropic;
 
-  if (const auto cid = platform::try_const_int(image_texture_id)) {
+  if (const auto cid = core::device::try_const_int(image_texture_id)) {
     constexpr auto magenta = luisa::make_float4(1.0f, 0.0f, 1.0f, 1.0f);
     if (*cid < 0 ||
         static_cast<std::size_t>(*cid) >=

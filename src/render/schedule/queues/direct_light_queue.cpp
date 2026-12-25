@@ -16,7 +16,7 @@ make_direct_light_task_queue_impl(
     std::optional<std::uint32_t> shadow_chain_max_rounds = std::nullopt,
     std::shared_ptr<OocAccelCache> ooc_accel_cache = {},
     std::shared_ptr<OocInstancePartitionCache> ooc_instance_partition_cache = {},
-    const platform::DeviceFeatureSet &device_features = {}) noexcept {
+    const core::device::FeatureSet &device_features = {}) noexcept {
   LUISA_ASSERT(capacity != 0u, "Direct-light task queue capacity must be positive.");
   auto queue = std::make_shared<direct_light_queue::DirectLightTaskQueue>(
       device, std::move(evaluator), capacity, execution_block_size,

@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include "../context/evaluation.h"
 #include "../../world/geometry/curve_ribbon_component.h"
 #include "../../world/geometry/packed_geometry_access.h"
@@ -62,7 +62,7 @@ using namespace luisa::compute;
 using namespace compiler::svm;
 
 Float3 decode_packed_normal(Var<packed_normal> packed) noexcept {
-  const auto callable = platform::record_once([]() noexcept {
+  const auto callable = core::device::record_once([]() noexcept {
     Callable result{[](Var<packed_normal> p) noexcept {
       constexpr auto mu = (1u << 16u) - 1u;
       constexpr auto inv_hmu = 2.0f / static_cast<float>(mu);
@@ -204,7 +204,7 @@ packed_float3_value(Var<compiler::svm::packed_float3> value) noexcept {
 
 [[nodiscard]] Float4 decode_byte_rgba_linear_rec709(
     Var<compiler::svm::uchar4> packed) noexcept {
-  const auto callable = platform::record_once([]() noexcept {
+  const auto callable = core::device::record_once([]() noexcept {
     Callable result{[](Var<compiler::svm::uchar4> p) noexcept {
       const Float4 encoded =
           make_float4(p.x.cast<float>(), p.y.cast<float>(),
@@ -1006,7 +1006,7 @@ has_required_surface_attr_buffers(const SurfaceAttributeBuffers &bufs,
 
 template <typename T, bool derivatives>
 [[nodiscard]] auto surface_attr_callable(const SurfaceAttrSpec &spec) noexcept {
-  return platform::record_variant(spec.key(), [&] {
+  return core::device::record_variant(spec.key(), [&] {
     return std::shared_ptr<const CachedSurfaceAttrCallable<T, derivatives>>{
         build_cached_surface_attr_callable<T, derivatives>(spec)};
   });
@@ -1067,7 +1067,7 @@ AttributeDescriptor find_attribute_from_base_offset(
     Expr<std::uint32_t> base_attr_offset, Expr<luisa::ulong> id) noexcept {
   if (auto bufs = kernel_globals.surface_attribute_buffers();
       bufs && bufs->attribute_map_buffer && *bufs->attribute_map_buffer) {
-    const auto callable = platform::record_once([]() noexcept {
+    const auto callable = core::device::record_once([]() noexcept {
       Callable result{[](BufferVar<AttributeMap> attr_maps, UInt base_offset,
                          UInt prim, ULong target_id) noexcept {
         return emit_find_attr_from_base_packed(attr_maps, base_offset, prim,
@@ -1321,7 +1321,7 @@ AttributeDescriptor find_attribute(const KernelGlobals &kernel_globals,
                 .offset = packed.z.bitcast<std::int32_t>()};
       }
     }
-    const auto callable = platform::record_once([]() noexcept {
+    const auto callable = core::device::record_once([]() noexcept {
       Callable result{[](BufferVar<KernelObject> objects,
                          BufferVar<AttributeMap> attr_maps, UInt object,
                          UInt prim, ULong target_id) noexcept {

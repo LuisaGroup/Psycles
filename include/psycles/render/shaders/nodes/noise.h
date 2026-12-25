@@ -4,20 +4,20 @@
 #error "Include <psycles/render/shaders/nodes/noise.h> through the Psycles::luisa target."
 #endif
 
-#include <psycles/platform/recording.h>
-#include <psycles/platform/device_types.h>
+#include <psycles/core/device/recording.h>
+#include <psycles/core/device/types.h>
 #include <cstdint>
 #include <type_traits>
 #include <utility>
 
-#include <psycles/platform/lookup3.h>
+#include <psycles/core/lookup3_device.h>
 
 #include <luisa/dsl/func.h>
 #include <luisa/dsl/sugar.h>
 
 namespace psycles::render::shaders::noise {
 
-using namespace platform::device_types;
+using namespace core::device::types;
 
 // This is a Luisa DSL lowering of Blender 5.2.1 Cycles' SVM Noise
 // Texture. The hash, Perlin gradients, output scales, fractal recurrence,
@@ -39,25 +39,25 @@ struct Result {
 };
 
 [[nodiscard]] inline Float hash_float2(Float2 value) noexcept {
-    return platform::lookup3::uint_to_float_inclusive(platform::lookup3::hash(
+    return core::device::lookup3::uint_to_float_inclusive(core::device::lookup3::hash(
         as<luisa::uint>(value.x),
         as<luisa::uint>(value.y)));
 }
 
 [[nodiscard]] inline Float hash_float(Float value) noexcept {
-    return platform::lookup3::uint_to_float_inclusive(
-        platform::lookup3::hash(as<luisa::uint>(value)));
+    return core::device::lookup3::uint_to_float_inclusive(
+        core::device::lookup3::hash(as<luisa::uint>(value)));
 }
 
 [[nodiscard]] inline Float hash_float3(Float3 value) noexcept {
-    return platform::lookup3::uint_to_float_inclusive(platform::lookup3::hash(
+    return core::device::lookup3::uint_to_float_inclusive(core::device::lookup3::hash(
         as<luisa::uint>(value.x),
         as<luisa::uint>(value.y),
         as<luisa::uint>(value.z)));
 }
 
 [[nodiscard]] inline Float hash_float4(Float4 value) noexcept {
-    return platform::lookup3::uint_to_float_inclusive(platform::lookup3::hash(
+    return core::device::lookup3::uint_to_float_inclusive(core::device::lookup3::hash(
         as<luisa::uint>(value.x),
         as<luisa::uint>(value.y),
         as<luisa::uint>(value.z),
@@ -146,8 +146,8 @@ struct Result {
 
 [[nodiscard]] inline Float random_offset(Float seed) noexcept {
     return 100.0f +
-           platform::lookup3::uint_to_float_inclusive(
-               platform::lookup3::hash(as<luisa::uint>(seed))) *
+           core::device::lookup3::uint_to_float_inclusive(
+               core::device::lookup3::hash(as<luisa::uint>(seed))) *
                100.0f;
 }
 
@@ -278,9 +278,9 @@ struct Result {
     auto fx = p - floored;
     auto u = fade(fx);
     return lerp(
-        gradient1(platform::lookup3::hash(cast<luisa::uint>(x)), fx),
+        gradient1(core::device::lookup3::hash(cast<luisa::uint>(x)), fx),
         gradient1(
-            platform::lookup3::hash(cast<luisa::uint>(x + 1)),
+            core::device::lookup3::hash(cast<luisa::uint>(x + 1)),
             fx - 1.0f),
         u);
 }
@@ -299,11 +299,11 @@ struct Result {
     auto y0 = cast<luisa::uint>(y);
     auto y1 = cast<luisa::uint>(y + 1);
     return bilinear(
-        gradient2(platform::lookup3::hash(x0, y0), fx, fy),
-        gradient2(platform::lookup3::hash(x1, y0), fx - 1.0f, fy),
-        gradient2(platform::lookup3::hash(x0, y1), fx, fy - 1.0f),
+        gradient2(core::device::lookup3::hash(x0, y0), fx, fy),
+        gradient2(core::device::lookup3::hash(x1, y0), fx - 1.0f, fy),
+        gradient2(core::device::lookup3::hash(x0, y1), fx, fy - 1.0f),
         gradient2(
-            platform::lookup3::hash(x1, y1),
+            core::device::lookup3::hash(x1, y1),
             fx - 1.0f,
             fy - 1.0f),
         u,
@@ -330,39 +330,39 @@ struct Result {
     auto z0 = cast<luisa::uint>(z);
     auto z1 = cast<luisa::uint>(z + 1);
     return trilinear(
-        gradient3(platform::lookup3::hash(x0, y0, z0), fx, fy, fz),
+        gradient3(core::device::lookup3::hash(x0, y0, z0), fx, fy, fz),
         gradient3(
-            platform::lookup3::hash(x1, y0, z0),
+            core::device::lookup3::hash(x1, y0, z0),
             fx - 1.0f,
             fy,
             fz),
         gradient3(
-            platform::lookup3::hash(x0, y1, z0),
+            core::device::lookup3::hash(x0, y1, z0),
             fx,
             fy - 1.0f,
             fz),
         gradient3(
-            platform::lookup3::hash(x1, y1, z0),
+            core::device::lookup3::hash(x1, y1, z0),
             fx - 1.0f,
             fy - 1.0f,
             fz),
         gradient3(
-            platform::lookup3::hash(x0, y0, z1),
+            core::device::lookup3::hash(x0, y0, z1),
             fx,
             fy,
             fz - 1.0f),
         gradient3(
-            platform::lookup3::hash(x1, y0, z1),
+            core::device::lookup3::hash(x1, y0, z1),
             fx - 1.0f,
             fy,
             fz - 1.0f),
         gradient3(
-            platform::lookup3::hash(x0, y1, z1),
+            core::device::lookup3::hash(x0, y1, z1),
             fx,
             fy - 1.0f,
             fz - 1.0f),
         gradient3(
-            platform::lookup3::hash(x1, y1, z1),
+            core::device::lookup3::hash(x1, y1, z1),
             fx - 1.0f,
             fy - 1.0f,
             fz - 1.0f),
@@ -405,7 +405,7 @@ struct Result {
                       Float dz,
                       Float dw) noexcept {
         return gradient4(
-            platform::lookup3::hash(sx, sy, sz, sw),
+            core::device::lookup3::hash(sx, sy, sz, sw),
             dx,
             dy,
             dz,
@@ -580,7 +580,7 @@ struct Result {
 // time; no device opcode or weak register protocol is introduced here.
 [[nodiscard]] inline auto
 signed_noise_1d_callable() noexcept {
-    return platform::record_once([]() noexcept {
+    return core::device::record_once([]() noexcept {
         luisa::compute::Callable result{
             [](Float p) noexcept {
                 return signed_noise_inline(p);
@@ -592,7 +592,7 @@ signed_noise_1d_callable() noexcept {
 
 [[nodiscard]] inline auto
 signed_noise_2d_callable() noexcept {
-    return platform::record_once([]() noexcept {
+    return core::device::record_once([]() noexcept {
         luisa::compute::Callable result{
             [](Float2 p) noexcept {
                 return signed_noise_inline(p);
@@ -604,7 +604,7 @@ signed_noise_2d_callable() noexcept {
 
 [[nodiscard]] inline auto
 signed_noise_3d_callable() noexcept {
-    return platform::record_once([]() noexcept {
+    return core::device::record_once([]() noexcept {
         luisa::compute::Callable result{
             [](Float3 p) noexcept {
                 return signed_noise_inline(p);
@@ -616,7 +616,7 @@ signed_noise_3d_callable() noexcept {
 
 [[nodiscard]] inline auto
 signed_noise_4d_callable() noexcept {
-    return platform::record_once([]() noexcept {
+    return core::device::record_once([]() noexcept {
         luisa::compute::Callable result{
             [](Float4 p) noexcept {
                 return signed_noise_inline(p);
@@ -1046,7 +1046,7 @@ template<std::uint32_t Dimensions,
          bool Normalize,
          bool ColorNeeded>
 [[nodiscard]] inline auto texture_callable() noexcept {
-    return platform::record_once([] {
+    return core::device::record_once([] {
         return luisa::compute::Callable{
             [](Float3 vector,
                Float w,
@@ -1083,7 +1083,7 @@ template<std::uint32_t Dimensions,
          bool ColorNeeded>
 [[nodiscard]] inline auto
 texture_runtime_normalize_callable() noexcept {
-    return platform::record_once([] {
+    return core::device::record_once([] {
         return luisa::compute::Callable{
             [](Bool normalize,
                Float3 vector,
@@ -1359,7 +1359,7 @@ template<typename Normalize, typename... Args>
 template<std::uint32_t Dimensions, bool ColorNeeded>
 [[nodiscard]] inline auto
 white_texture_callable() noexcept {
-    return platform::record_once([] {
+    return core::device::record_once([] {
         return luisa::compute::Callable{
             [](Float3 vector, Float w) noexcept {
                 const auto result = evaluate_white(

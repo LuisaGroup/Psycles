@@ -1,12 +1,12 @@
 #pragma once
 
 #if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/platform/device_types.h> through the Psycles::luisa target."
+#error "Include <psycles/core/device/types.h> through the Psycles::luisa target."
 #endif
 
 #include <luisa/dsl/syntax.h>
 
-namespace psycles::platform::device_types {
+namespace psycles::core::device::types {
 
 using luisa::compute::Bool;
 using luisa::compute::Expr;
@@ -20,4 +20,4 @@ using luisa::compute::make_float2;
 using luisa::compute::make_float3;
 using luisa::compute::make_float4;
 
-} // namespace psycles::platform::device_types
+} // namespace psycles::core::device::types

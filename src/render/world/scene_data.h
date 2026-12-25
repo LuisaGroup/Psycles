@@ -42,7 +42,7 @@ struct SceneData {
     luisa::compute::Device device;
     RenderTuningConfig tuning{};
     // Resolved once at scene compile; every host/JIT branch reads this object.
-    platform::DeviceFeatureSet device_features{};
+    core::device::FeatureSet device_features{};
     // Shared lazy DirectStorage transport runtime (no streams created when Off).
     std::shared_ptr<platform::DStorageRuntime> dstorage_runtime;
     std::uint64_t ooc_post_geometry_reserve{0ull};

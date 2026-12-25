@@ -50,8 +50,8 @@ int main() {
     // Column-major non-uniform scale, reflection, quarter turn and translation.
     const Mat4f transform{{0, 2, 0, 0, -4, 0, 0, 0, 0, 0, -8, 0, 12, 6, 16, 1}};
     const Mat4f expected{{0, -0.25f, 0, 0, 0.5f, 0, 0, 0, 0, 0, -0.125f, 0, -3, 3, 2, 1}};
-    if (core::inverse_affine_transform(transform) != expected ||
-        core::inverse_affine_transform(expected) != transform) {
+    if (core::transform::inverse_affine(transform) != expected ||
+        core::transform::inverse_affine(expected) != transform) {
         std::cerr << "affine inverse mismatch\n";
         return 3;
     }

@@ -2,11 +2,11 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include "../context/evaluation.h"
 
-#include <psycles/platform/transform.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/transform_device.h>
+#include <psycles/core/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -25,13 +25,13 @@ void object_position_transform(Float3 &value,
                                bool object_motion_enabled) noexcept {
   if (object_motion_enabled) {
     $if (object_has_motion(shader_data)) {
-      value = platform::transform::point(shader_data.ob_tfm_motion, value);
+      value = core::transform::point(shader_data.ob_tfm_motion, value);
     }
     $else {
-      value = platform::transform::point(transform_state.fetch_object_to_world(), value);
+      value = core::transform::point(transform_state.fetch_object_to_world(), value);
     };
   } else {
-    value = platform::transform::point(transform_state.fetch_object_to_world(), value);
+    value = core::transform::point(transform_state.fetch_object_to_world(), value);
   }
 }
 
@@ -57,13 +57,13 @@ void object_inverse_position_transform(Float3 &value,
                                        bool object_motion_enabled) noexcept {
   if (object_motion_enabled) {
     $if (object_has_motion(shader_data)) {
-      value = platform::transform::point(shader_data.ob_itfm_motion, value);
+      value = core::transform::point(shader_data.ob_itfm_motion, value);
     }
     $else {
-      value = platform::transform::point(transform_state.fetch_world_to_object(), value);
+      value = core::transform::point(transform_state.fetch_world_to_object(), value);
     };
   } else {
-    value = platform::transform::point(transform_state.fetch_world_to_object(), value);
+    value = core::transform::point(transform_state.fetch_world_to_object(), value);
   }
 }
 
@@ -74,16 +74,16 @@ void object_normal_transform(Float3 &value,
   const Bool is_object = shader_data.object != object_none;
   if (object_motion_enabled) {
     $if (object_has_motion(shader_data)) {
-      value = platform::vector_math::normalize_unchecked(platform::transform::direction_transposed(
+      value = core::vector_math::normalize_unchecked(core::transform::direction_transposed(
           shader_data.ob_itfm_motion, value));
     }
     $elif(is_object) {
-      value = platform::vector_math::normalize_unchecked(platform::transform::direction_transposed(
+      value = core::vector_math::normalize_unchecked(core::transform::direction_transposed(
           transform_state.fetch_world_to_object(), value));
     };
   } else {
     $if(is_object) {
-      value = platform::vector_math::normalize_unchecked(platform::transform::direction_transposed(
+      value = core::vector_math::normalize_unchecked(core::transform::direction_transposed(
           transform_state.fetch_world_to_object(), value));
     };
   }
@@ -96,9 +96,9 @@ void object_normal_transform(Dual3 &value,
   const auto transform = [](Expr<luisa::float4x4> matrix,
                             const Dual3 &input) noexcept {
     return Dual3{
-        .val = platform::transform::direction_transposed(matrix, input.val),
-        .dx = platform::transform::direction_transposed(matrix, input.dx),
-        .dy = platform::transform::direction_transposed(matrix, input.dy)};
+        .val = core::transform::direction_transposed(matrix, input.val),
+        .dx = core::transform::direction_transposed(matrix, input.dx),
+        .dy = core::transform::direction_transposed(matrix, input.dy)};
   };
   const Bool is_object = shader_data.object != object_none;
   if (object_motion_enabled) {
@@ -124,7 +124,7 @@ void object_inverse_normal_transform(Float3 &value,
                                      bool object_motion_enabled) noexcept {
   if (!object_motion_enabled && transform_state.lazy_object_buffer &&
       *transform_state.lazy_object_buffer) {
-    const auto callable = platform::record_once([]() noexcept {
+    const auto callable = core::device::record_once([]() noexcept {
       Callable result{[](BufferVar<KernelObject> objects, UInt object,
                          Float3 n) noexcept {
         Float3 out = n;
@@ -133,7 +133,7 @@ void object_inverse_normal_transform(Float3 &value,
           const Float3 r0 = make_float3(t.x.x, t.x.y, t.x.z);
           const Float3 r1 = make_float3(t.y.x, t.y.y, t.y.z);
           const Float3 r2 = make_float3(t.z.x, t.z.y, t.z.z);
-          out = platform::vector_math::normalize_with_length_floor(r0 * n.x + r1 * n.y + r2 * n.z);
+          out = core::vector_math::normalize_with_length_floor(r0 * n.x + r1 * n.y + r2 * n.z);
         };
         return out;
       }};
@@ -148,17 +148,17 @@ void object_inverse_normal_transform(Float3 &value,
   if (object_motion_enabled) {
     $if (object_has_motion(shader_data)) {
       $if(is_object) {
-        value = platform::vector_math::normalize_with_length_floor(platform::transform::direction_transposed(
+        value = core::vector_math::normalize_with_length_floor(core::transform::direction_transposed(
             shader_data.ob_tfm_motion, value));
       };
     }
     $elif(is_object) {
-      value = platform::vector_math::normalize_with_length_floor(platform::transform::direction_transposed(
+      value = core::vector_math::normalize_with_length_floor(core::transform::direction_transposed(
           transform_state.fetch_object_to_world(), value));
     };
   } else {
     $if(is_object) {
-      value = platform::vector_math::normalize_with_length_floor(platform::transform::direction_transposed(
+      value = core::vector_math::normalize_with_length_floor(core::transform::direction_transposed(
           transform_state.fetch_object_to_world(), value));
     };
   }
@@ -170,14 +170,14 @@ void object_dir_transform(Float3 &value,
                           bool object_motion_enabled) noexcept {
   if (object_motion_enabled) {
     $if (object_has_motion(shader_data)) {
-      value = platform::transform::direction(shader_data.ob_tfm_motion, value);
+      value = core::transform::direction(shader_data.ob_tfm_motion, value);
     }
     $else {
       value =
-          platform::transform::direction(transform_state.fetch_object_to_world(), value);
+          core::transform::direction(transform_state.fetch_object_to_world(), value);
     };
   } else {
-    value = platform::transform::direction(transform_state.fetch_object_to_world(), value);
+    value = core::transform::direction(transform_state.fetch_object_to_world(), value);
   }
 }
 
@@ -187,14 +187,14 @@ void object_inverse_dir_transform(Float3 &value,
                                   bool object_motion_enabled) noexcept {
   if (object_motion_enabled) {
     $if (object_has_motion(shader_data)) {
-      value = platform::transform::direction(shader_data.ob_itfm_motion, value);
+      value = core::transform::direction(shader_data.ob_itfm_motion, value);
     }
     $else {
       value =
-          platform::transform::direction(transform_state.fetch_world_to_object(), value);
+          core::transform::direction(transform_state.fetch_world_to_object(), value);
     };
   } else {
-    value = platform::transform::direction(transform_state.fetch_world_to_object(), value);
+    value = core::transform::direction(transform_state.fetch_world_to_object(), value);
   }
 }
 
@@ -225,17 +225,17 @@ void node_vector_transform(Cursor &cursor, Stack &stack,
     $if (convert_to == static_cast<std::uint32_t>(
                           NODE_VECTOR_TRANSFORM_CONVERT_SPACE_CAMERA)) {
       $if (is_normal) {
-        value = platform::vector_math::normalize_unchecked(platform::transform::direction_transposed(
+        value = core::vector_math::normalize_unchecked(core::transform::direction_transposed(
             transform_state.camera_to_world, value));
       }
       $else {
         $if (is_direction) {
-          value = platform::transform::direction(transform_state.world_to_camera,
+          value = core::transform::direction(transform_state.world_to_camera,
                                               value);
         }
         $else {
           value =
-              platform::transform::point(transform_state.world_to_camera, value);
+              core::transform::point(transform_state.world_to_camera, value);
         };
       };
     }
@@ -269,17 +269,17 @@ void node_vector_transform(Cursor &cursor, Stack &stack,
         (convert_to == static_cast<std::uint32_t>(
                            NODE_VECTOR_TRANSFORM_CONVERT_SPACE_OBJECT))) {
       $if (is_normal) {
-        value = platform::vector_math::normalize_unchecked(platform::transform::direction_transposed(
+        value = core::vector_math::normalize_unchecked(core::transform::direction_transposed(
             transform_state.world_to_camera, value));
       }
       $else {
         $if (is_direction) {
-          value = platform::transform::direction(transform_state.camera_to_world,
+          value = core::transform::direction(transform_state.camera_to_world,
                                               value);
         }
         $else {
           value =
-              platform::transform::point(transform_state.camera_to_world, value);
+              core::transform::point(transform_state.camera_to_world, value);
         };
       };
     };
@@ -329,17 +329,17 @@ void node_vector_transform(Cursor &cursor, Stack &stack,
     $if (convert_to == static_cast<std::uint32_t>(
                           NODE_VECTOR_TRANSFORM_CONVERT_SPACE_CAMERA)) {
       $if (is_normal) {
-        value = platform::vector_math::normalize_unchecked(platform::transform::direction_transposed(
+        value = core::vector_math::normalize_unchecked(core::transform::direction_transposed(
             transform_state.camera_to_world, value));
       }
       $else {
         $if (is_direction) {
-          value = platform::transform::direction(transform_state.world_to_camera,
+          value = core::transform::direction(transform_state.world_to_camera,
                                               value);
         }
         $else {
           value =
-              platform::transform::point(transform_state.world_to_camera, value);
+              core::transform::point(transform_state.world_to_camera, value);
         };
       };
     };

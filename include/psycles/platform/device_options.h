@@ -25,7 +25,7 @@ struct DeviceFeatureOverrides {
   FeatureToggle cluster_launch{FeatureToggle::Off};
   FeatureToggle cuda_tile{FeatureToggle::Off};
   FeatureToggle green_context{FeatureToggle::Off};
-  // Diagnostics: log the resolved DeviceFeatureSet at scene/session init.
+  // Diagnostics: log the resolved core::device::FeatureSet at scene/session init.
   bool print_device_features:1{false};
 };
 

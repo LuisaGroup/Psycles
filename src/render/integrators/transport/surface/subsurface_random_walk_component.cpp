@@ -8,7 +8,7 @@
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/integrators/transport/state.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 #include <psycles/render/surfaces/visible_normal.h>
 #include <psycles/render/samplers/address.h>
 #include <psycles/render/volumes/volume_phase.h>
@@ -871,7 +871,7 @@ SubsurfaceRandomWalkComponent::sample_entry(
             skin),
         random.y);
     const auto diffuse_direction =
-        platform::sampling::sample_cosine_hemisphere(
+        core::sampling::sample_cosine_hemisphere(
             -closure.bssrdf_normal, diffuse_random)
             .direction;
 

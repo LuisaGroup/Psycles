@@ -19,7 +19,7 @@ stack_offset_add(luisa::compute::Expr<std::uint32_t> base,
   if (delta == 0u) {
     return base;
   }
-  if (const auto cb = platform::try_const_uint(base)) {
+  if (const auto cb = core::device::try_const_uint(base)) {
     return luisa::compute::Expr<std::uint32_t>{*cb + delta};
   }
   return base + delta;
@@ -28,8 +28,8 @@ stack_offset_add(luisa::compute::Expr<std::uint32_t> base,
 luisa::compute::Expr<std::uint32_t>
 stack_offset_add(luisa::compute::Expr<std::uint32_t> base,
                  luisa::compute::Expr<std::uint32_t> delta) noexcept {
-  const auto cb = platform::try_const_uint(base);
-  const auto cd = platform::try_const_uint(delta);
+  const auto cb = core::device::try_const_uint(base);
+  const auto cd = core::device::try_const_uint(delta);
   if (cb && cd) {
     return luisa::compute::Expr<std::uint32_t>{*cb + *cd};
   }
@@ -229,7 +229,7 @@ void Stack::store_const(std::uint32_t offset,
   }
   auto &slot = _slots[offset];
   if (at_root_scope()) {
-    if (const auto lit = platform::try_const_float(value)) {
+    if (const auto lit = core::device::try_const_float(value)) {
       slot.literal = *lit;
       slot.ssa_expr = nullptr;
       slot.use_var = false;
@@ -352,7 +352,7 @@ luisa::compute::Expr<std::uint32_t> Cursor::word() noexcept {
 luisa::compute::Expr<std::uint32_t> Cursor::word_at(
     luisa::compute::Expr<std::uint32_t> relative_word) const noexcept {
   if (_static_words != nullptr) {
-    if (const auto rel = platform::try_const_uint(relative_word)) {
+    if (const auto rel = core::device::try_const_uint(relative_word)) {
       const auto idx = _static_index + static_cast<std::size_t>(*rel);
       LUISA_ASSERT(idx < _static_count,
                    "Static SVM Cursor word_at({}) out of bounds ({} >= {}).",
@@ -409,7 +409,7 @@ luisa::compute::Expr<float> Cursor::floating() noexcept {
 luisa::compute::Expr<float> Cursor::floating_at(
     luisa::compute::Expr<std::uint32_t> relative_word) const noexcept {
   if (_static_words != nullptr) {
-    if (const auto rel = platform::try_const_uint(relative_word)) {
+    if (const auto rel = core::device::try_const_uint(relative_word)) {
       const auto idx = _static_index + static_cast<std::size_t>(*rel);
       LUISA_ASSERT(
           idx < _static_count,
@@ -438,7 +438,7 @@ luisa::compute::Expr<float> Cursor::floating_at(
 void Cursor::advance(
     luisa::compute::Expr<std::uint32_t> word_count) noexcept {
   if (_static_words != nullptr) {
-    if (const auto count = platform::try_const_uint(word_count)) {
+    if (const auto count = core::device::try_const_uint(word_count)) {
       _static_index += static_cast<std::size_t>(*count);
       LUISA_ASSERT(_static_index <= _static_count,
                    "Static SVM Cursor advance({}) out of bounds ({} > {}).",
@@ -456,7 +456,7 @@ void Cursor::advance(
 luisa::compute::Expr<std::uint32_t> Cursor::byte(
     luisa::compute::Expr<std::uint32_t> word_value,
     std::uint32_t byte_index) const noexcept {
-  if (const auto w = platform::try_const_uint(word_value)) {
+  if (const auto w = core::device::try_const_uint(word_value)) {
     return luisa::compute::Expr<std::uint32_t>{(*w >> (byte_index * 8u)) &
                                                0xffu};
   }
@@ -465,7 +465,7 @@ luisa::compute::Expr<std::uint32_t> Cursor::byte(
 
 luisa::compute::Float stack_load_float(
     Stack &stack, luisa::compute::Expr<std::uint32_t> offset) noexcept {
-  if (const auto c = platform::try_const_uint(offset)) {
+  if (const auto c = core::device::try_const_uint(offset)) {
     return stack.load_const(*c);
   }
   return stack.load_dynamic(offset);
@@ -476,7 +476,7 @@ luisa::compute::Float stack_load_float_default(
     luisa::compute::Expr<std::uint32_t> offset,
     luisa::compute::Expr<float> value) noexcept {
   using namespace luisa::compute;
-  if (const auto c = platform::try_const_uint(offset)) {
+  if (const auto c = core::device::try_const_uint(offset)) {
     if (*c == static_cast<std::uint32_t>(
                   compiler::svm::SVM_STACK_INVALID)) {
       return value;
@@ -494,7 +494,7 @@ luisa::compute::Float stack_load_float_default(
 luisa::compute::Float3 stack_load_float3(
     Stack &stack, luisa::compute::Expr<std::uint32_t> offset) noexcept {
   using namespace luisa::compute;
-  if (const auto c = platform::try_const_uint(offset)) {
+  if (const auto c = core::device::try_const_uint(offset)) {
     return make_float3(stack.load_const_expr(*c),
                        stack.load_const_expr(*c + 1u),
                        stack.load_const_expr(*c + 2u));
@@ -509,7 +509,7 @@ luisa::compute::Float3 stack_load_float3_default(
     luisa::compute::Expr<std::uint32_t> offset,
     luisa::compute::Expr<luisa::float3> value) noexcept {
   using namespace luisa::compute;
-  if (const auto c = platform::try_const_uint(offset)) {
+  if (const auto c = core::device::try_const_uint(offset)) {
     if (*c == static_cast<std::uint32_t>(
                   compiler::svm::SVM_STACK_INVALID)) {
       return value;
@@ -528,7 +528,7 @@ luisa::compute::Float3 stack_load_float3_default(
 
 luisa::compute::Int stack_load_int(
     Stack &stack, luisa::compute::Expr<std::uint32_t> offset) noexcept {
-  if (const auto c = platform::try_const_uint(offset)) {
+  if (const auto c = core::device::try_const_uint(offset)) {
     return stack.load_const_expr(*c).bitcast<std::int32_t>();
   }
   return stack.load_dynamic(offset).bitcast<std::int32_t>();
@@ -537,7 +537,7 @@ luisa::compute::Int stack_load_int(
 luisa::compute::Float stack_load_input_float(
     Stack &stack, luisa::compute::Expr<std::uint32_t> bits) noexcept {
   using namespace luisa::compute;
-  if (const auto b = platform::try_const_uint(bits)) {
+  if (const auto b = core::device::try_const_uint(bits)) {
     if ((*b >> 8u) == (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) {
       return stack.load_const(*b & 0xffu);
     }
@@ -562,9 +562,9 @@ luisa::compute::Float3 stack_load_input_float3(
     luisa::compute::Expr<std::uint32_t> y_bits,
     luisa::compute::Expr<std::uint32_t> z_bits) noexcept {
   using namespace luisa::compute;
-  const auto cx = platform::try_const_uint(x_bits);
-  const auto cy = platform::try_const_uint(y_bits);
-  const auto cz = platform::try_const_uint(z_bits);
+  const auto cx = core::device::try_const_uint(x_bits);
+  const auto cy = core::device::try_const_uint(y_bits);
+  const auto cz = core::device::try_const_uint(z_bits);
   if (cx && (*cx >> 8u) == (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) {
     const auto off = *cx & 0xffu;
     return make_float3(stack.load_const_expr(off),
@@ -598,7 +598,7 @@ luisa::compute::Float3 stack_load_input_float3(
 Dual1 stack_load_input_dual_float(
     Stack &stack, luisa::compute::Expr<std::uint32_t> bits) noexcept {
   using namespace luisa::compute;
-  if (const auto b = platform::try_const_uint(bits)) {
+  if (const auto b = core::device::try_const_uint(bits)) {
     if ((*b >> 8u) == (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) {
       const auto off = *b & 0xffu;
       return {.val = stack.load_const(off),
@@ -625,9 +625,9 @@ Dual3 stack_load_input_dual_float3(
     luisa::compute::Expr<std::uint32_t> y_bits,
     luisa::compute::Expr<std::uint32_t> z_bits) noexcept {
   using namespace luisa::compute;
-  const auto cx = platform::try_const_uint(x_bits);
-  const auto cy = platform::try_const_uint(y_bits);
-  const auto cz = platform::try_const_uint(z_bits);
+  const auto cx = core::device::try_const_uint(x_bits);
+  const auto cy = core::device::try_const_uint(y_bits);
+  const auto cz = core::device::try_const_uint(z_bits);
   if (cx && (*cx >> 8u) == (SVM_INPUT_STACK_OFFSET_MASK >> 8u)) {
     const auto off = *cx & 0xffu;
     return {.val = make_float3(stack.load_const_expr(off),
@@ -675,7 +675,7 @@ Dual3 stack_load_input_dual_float3(
 void stack_store_float(Stack &stack,
                        luisa::compute::Expr<std::uint32_t> offset,
                        luisa::compute::Expr<float> value) noexcept {
-  if (const auto c = platform::try_const_uint(offset)) {
+  if (const auto c = core::device::try_const_uint(offset)) {
     stack.store_const(*c, value);
     return;
   }
@@ -686,7 +686,7 @@ void stack_store_float_if_valid(
     Stack &stack, luisa::compute::Expr<std::uint32_t> offset,
     luisa::compute::Expr<float> value) noexcept {
   using namespace luisa::compute;
-  if (const auto c = platform::try_const_uint(offset)) {
+  if (const auto c = core::device::try_const_uint(offset)) {
     if (*c != static_cast<std::uint32_t>(
                   compiler::svm::SVM_STACK_INVALID)) {
       stack.store_const(*c, value);
@@ -704,7 +704,7 @@ void stack_store_float3(Stack &stack,
                         luisa::compute::Expr<luisa::float3> value) noexcept {
   using namespace luisa::compute;
   const auto *raw = value.expression();
-  if (const auto c = platform::try_const_uint(offset)) {
+  if (const auto c = core::device::try_const_uint(offset)) {
     if (raw != nullptr && raw->tag() == Expression::Tag::LITERAL) {
       const auto &lv = static_cast<const LiteralExpr *>(raw)->value();
       if (const auto *v3 = luisa::get_if<luisa::float3>(&lv)) {
@@ -736,7 +736,7 @@ void stack_store_float3_if_valid(
     Stack &stack, luisa::compute::Expr<std::uint32_t> offset,
     luisa::compute::Expr<luisa::float3> value) noexcept {
   using namespace luisa::compute;
-  if (const auto c = platform::try_const_uint(offset)) {
+  if (const auto c = core::device::try_const_uint(offset)) {
     if (*c != static_cast<std::uint32_t>(
                   compiler::svm::SVM_STACK_INVALID)) {
       stack_store_float3(stack, *c, value);
@@ -752,7 +752,7 @@ void stack_store_float3_if_valid(
 void stack_store_dual1(Stack &stack,
                        luisa::compute::Expr<std::uint32_t> offset,
                        const Dual1 &value) noexcept {
-  if (const auto c = platform::try_const_uint(offset)) {
+  if (const auto c = core::device::try_const_uint(offset)) {
     stack.store_const(*c, value.val);
     stack.store_const(*c + 1u, value.dx);
     stack.store_const(*c + 2u, value.dy);
@@ -767,7 +767,7 @@ void stack_store_dual1_if_valid(Stack &stack,
                                 luisa::compute::Expr<std::uint32_t> offset,
                                 const Dual1 &value) noexcept {
   using namespace luisa::compute;
-  if (const auto c = platform::try_const_uint(offset)) {
+  if (const auto c = core::device::try_const_uint(offset)) {
     if (*c != static_cast<std::uint32_t>(
                   compiler::svm::SVM_STACK_INVALID)) {
       stack_store_dual1(stack, *c, value);
@@ -783,7 +783,7 @@ void stack_store_dual1_if_valid(Stack &stack,
 void stack_store_dual3(Stack &stack,
                        luisa::compute::Expr<std::uint32_t> offset,
                        const Dual3 &value) noexcept {
-  if (const auto c = platform::try_const_uint(offset)) {
+  if (const auto c = core::device::try_const_uint(offset)) {
     stack_store_float3(stack, *c, value.val);
     stack_store_float3(stack, *c + 3u, value.dx);
     stack_store_float3(stack, *c + 6u, value.dy);
@@ -798,7 +798,7 @@ void stack_store_dual3_if_valid(Stack &stack,
                                 luisa::compute::Expr<std::uint32_t> offset,
                                 const Dual3 &value) noexcept {
   using namespace luisa::compute;
-  if (const auto c = platform::try_const_uint(offset)) {
+  if (const auto c = core::device::try_const_uint(offset)) {
     if (*c != static_cast<std::uint32_t>(
                   compiler::svm::SVM_STACK_INVALID)) {
       stack_store_dual3(stack, *c, value);
@@ -814,7 +814,7 @@ void stack_store_dual3_if_valid(Stack &stack,
 void stack_store_int(Stack &stack,
                      luisa::compute::Expr<std::uint32_t> offset,
                      luisa::compute::Expr<std::int32_t> value) noexcept {
-  if (const auto c = platform::try_const_uint(offset)) {
+  if (const auto c = core::device::try_const_uint(offset)) {
     stack.store_const(*c, value.bitcast<float>());
     return;
   }

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "../context/evaluation.h"
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -17,7 +17,7 @@ namespace {
   return index.cast<std::int32_t>();
 }
 
-using platform::vector_math::is_zero;
+using core::vector_math::is_zero;
 
 } // namespace
 
@@ -90,7 +90,7 @@ Float3 triangle_smooth_normal_unnormalized_object_space(
                                     object_motion_enabled);
   };
   const auto interpolated =
-      platform::vector_math::normalize_with_length_floor((1.0f - shader_data.u - shader_data.v) * normals.n0 +
+      core::vector_math::normalize_with_length_floor((1.0f - shader_data.u - shader_data.v) * normals.n0 +
                             shader_data.u * normals.n1 +
                             shader_data.v * normals.n2);
   return select(interpolated, shader_data.Ng, is_zero(interpolated));

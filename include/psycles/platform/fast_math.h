@@ -10,7 +10,8 @@
 
 #include <luisa/dsl/sugar.h>
 
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
+#include <psycles/platform/device_features.h>
 
 namespace psycles::platform::fast_math {
 
@@ -42,7 +43,7 @@ round_to_int(luisa::compute::Float value) noexcept {
 [[nodiscard]] inline luisa::compute::Float
 sine(luisa::compute::Float value) noexcept {
     using namespace luisa::compute;
-    if (RecordingScope::native_sfu()) {
+    if (core::device::RecordingScope::native_sfu()) {
         return clamp(sin(value), -1.0f, 1.0f);
     }
     const auto quadrant =
@@ -85,7 +86,7 @@ sine(luisa::compute::Float value) noexcept {
 [[nodiscard]] inline luisa::compute::Float
 cosine(luisa::compute::Float value) noexcept {
     using namespace luisa::compute;
-    if (RecordingScope::native_sfu()) {
+    if (core::device::RecordingScope::native_sfu()) {
         return clamp(cos(value), -1.0f, 1.0f);
     }
     const auto quadrant =
@@ -127,7 +128,7 @@ cosine(luisa::compute::Float value) noexcept {
 [[nodiscard]] inline SineCosine
 sine_cosine(luisa::compute::Float value) noexcept {
     using namespace luisa::compute;
-    if (RecordingScope::native_sfu()) {
+    if (core::device::RecordingScope::native_sfu()) {
         return {.sine = clamp(sin(value), -1.0f, 1.0f),
                 .cosine = clamp(cos(value), -1.0f, 1.0f)};
     }
@@ -193,7 +194,7 @@ sine_cosine(luisa::compute::Float value) noexcept {
 
 // Cyclic trig helpers: arguments are turn counts (`1.0` == one full turn).
 // Recording-time host branch: the CUDA 13.5 `sin_2pi`/`cos_2pi`/`sincos_2pi`
-// intrinsics are recorded only when the active `DeviceFeatureSet` enables
+// intrinsics are recorded only when the active `core::device::FeatureSet` enables
 // `shader_sin_2pi` and native SFU fast math is on. Everywhere else (and by
 // default, since the toggle is opt-in) the portable `sin(2*pi*x)` form is
 // recorded through the existing `sine`/`cosine`/`sine_cosine` contract.
@@ -201,10 +202,10 @@ sine_cosine(luisa::compute::Float value) noexcept {
 [[nodiscard]] inline luisa::compute::Float
 sine_turns(luisa::compute::Float turns) noexcept {
     using namespace luisa::compute;
-    if (RecordingScope::native_sfu() &&
-        active_device_features().shader_sin_2pi) {
+    if (core::device::RecordingScope::native_sfu() &&
+        core::device::active_features().shader_sin_2pi) {
         assert_cuda_only_feature_allowed(
-            active_device_features().probed_shader_sin_2pi, "sin_2pi");
+            core::device::active_features().probed_shader_sin_2pi, "sin_2pi");
         return clamp(sin_2pi(turns), -1.0f, 1.0f);
     }
     return sine(turns * (2.0f * pi));
@@ -213,10 +214,10 @@ sine_turns(luisa::compute::Float turns) noexcept {
 [[nodiscard]] inline luisa::compute::Float
 cosine_turns(luisa::compute::Float turns) noexcept {
     using namespace luisa::compute;
-    if (RecordingScope::native_sfu() &&
-        active_device_features().shader_sin_2pi) {
+    if (core::device::RecordingScope::native_sfu() &&
+        core::device::active_features().shader_sin_2pi) {
         assert_cuda_only_feature_allowed(
-            active_device_features().probed_shader_sin_2pi, "cos_2pi");
+            core::device::active_features().probed_shader_sin_2pi, "cos_2pi");
         return clamp(cos_2pi(turns), -1.0f, 1.0f);
     }
     return cosine(turns * (2.0f * pi));
@@ -225,10 +226,10 @@ cosine_turns(luisa::compute::Float turns) noexcept {
 [[nodiscard]] inline SineCosine
 sine_cosine_turns(luisa::compute::Float turns) noexcept {
     using namespace luisa::compute;
-    if (RecordingScope::native_sfu() &&
-        active_device_features().shader_sin_2pi) {
+    if (core::device::RecordingScope::native_sfu() &&
+        core::device::active_features().shader_sin_2pi) {
         assert_cuda_only_feature_allowed(
-            active_device_features().probed_shader_sin_2pi, "sincos_2pi");
+            core::device::active_features().probed_shader_sin_2pi, "sincos_2pi");
         const auto sc = sincos_2pi(turns);
         return {.sine = clamp(sc.x, -1.0f, 1.0f),
                 .cosine = clamp(sc.y, -1.0f, 1.0f)};
@@ -360,7 +361,7 @@ log2(luisa::compute::Float value) noexcept {
         value,
         std::numeric_limits<float>::min(),
         std::numeric_limits<float>::max());
-    if (RecordingScope::native_sfu()) {
+    if (core::device::RecordingScope::native_sfu()) {
         return luisa::compute::log2(value);
     }
     const auto bits = as<uint>(value);
@@ -397,7 +398,7 @@ log(luisa::compute::Float value) noexcept {
 exp2(luisa::compute::Float value) noexcept {
     using namespace luisa::compute;
     value = clamp(value, -126.0f, 126.0f);
-    if (RecordingScope::native_sfu()) {
+    if (core::device::RecordingScope::native_sfu()) {
         return luisa::compute::exp2(value);
     }
     const auto exponent = cast<int>(value);

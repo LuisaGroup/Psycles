@@ -2,19 +2,19 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 
-namespace psycles::platform {
+namespace psycles::core::device {
 namespace {
 
 // Luisa records on the calling thread. Keep only the binding thread-local,
 // in one translation unit shared by DSL users and the rendering library.
 thread_local const RecordingScope *current_recording = nullptr;
-constexpr DeviceFeatureSet conservative{};
+constexpr FeatureSet conservative{};
 
 } // namespace
 
-RecordingScope::RecordingScope(const DeviceFeatureSet &features, bool native_sfu,
+RecordingScope::RecordingScope(const FeatureSet &features, bool native_sfu,
                                std::any policy) noexcept
     : _previous{current_recording}, _features{features}, _native_sfu{native_sfu},
       _policy{std::move(policy)} {
@@ -37,8 +37,8 @@ bool RecordingScope::native_sfu() noexcept {
   return !current_recording || current_recording->_native_sfu;
 }
 
-const DeviceFeatureSet &active_device_features() noexcept {
+const FeatureSet &active_features() noexcept {
   return current_recording ? current_recording->_features : conservative;
 }
 
-} // namespace psycles::platform
+} // namespace psycles::core::device

@@ -10,7 +10,7 @@
 #include "../../../schedule/memory/vt/cache.h"
 
 #include <psycles/render/samplers/address.h>
-#include <psycles/platform/transform.h>
+#include <psycles/core/transform_device.h>
 #include <psycles/render/shaders/context/shader.h>
 
 #include <utility>
@@ -359,7 +359,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                             // and the offset aperture of a thin lens.
                             const Float depth = config.camera.projection == CameraProjection::panorama
                                 ? length(point.position - kernel_parameters.camera_transform[3u].xyz())
-                                : -platform::transform::point(kernel_parameters.camera_inverse_transform,
+                                : -core::transform::point(kernel_parameters.camera_inverse_transform,
                                                            point.position).z;
                             if (invocation.film_accumulation == PathFilmAccumulation::atomic) {
                                 if (config.diagnostic_aovs_enabled) {

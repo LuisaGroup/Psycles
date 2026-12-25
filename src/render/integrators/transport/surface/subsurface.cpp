@@ -9,9 +9,9 @@
 #include "subsurface_random_walk_component.h"
 
 #include <psycles/compiler/svm/closure_usage.h>
-#include <psycles/platform/lookup3.h>
+#include <psycles/core/lookup3_device.h>
 #include <psycles/render/integrators/transport/state.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/render/surfaces/beam_diffusion.h>
 #include <psycles/render/surfaces/bsdf_tables.h>
@@ -229,7 +229,7 @@ struct BeamIntersection {
     const auto entry=triangles.emit(scene,pending.instance,pending.primitive);
     const auto &material=entry.primitive.material_binding;
     BeamIntersection out;
-    UInt state=platform::lookup3::hash(path.rng_hash ^ local_intersection_scramble,
+    UInt state=core::device::lookup3::hash(path.rng_hash ^ local_intersection_scramble,
                                        path.cycles_rng_offset,path.sample_index);
     const auto consider=[&](UInt instance,UInt triangle,Float distance,Float2 uv) {
         const auto point=triangles.emit(scene,instance,triangle);
@@ -587,7 +587,7 @@ private:
                 samplers::path_state_dimension(rng_offset, 0u));
             auto disk_random_y = random_disk.y;
 
-            const auto basis = platform::sampling::make_orthonormals(
+            const auto basis = core::sampling::make_orthonormals(
                 state.normal);
             Float3 disk_normal = state.normal;
             Float3 disk_tangent = basis.tangent;
@@ -676,7 +676,7 @@ private:
             }
 
             UInt hit_count = 0u;
-            UInt lcg_state = platform::lookup3::hash(
+            UInt lcg_state = core::device::lookup3::hash(
                 path.rng_hash ^ local_intersection_scramble,
                 rng_offset,
                 path.sample_index);

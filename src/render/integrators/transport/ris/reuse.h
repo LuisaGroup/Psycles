@@ -235,7 +235,7 @@ inline void restir_compile_reuse_kernels(
       UInt tid = dispatch_x();
       $while(tid < n) {
         const UInt pix = nonlamb_queue.read(tid);
-        const UInt py = psycles::platform::fast_div_u32(pix, w_mul, w_shift);
+        const UInt py = psycles::core::device::fast_div_u32(pix, w_mul, w_shift);
         const UInt px = pix - py * w;
         const Float4 ng_d_dst = prim_ng_depth.read(pix);
         const UInt fb_dst = prim_fb.read(pix);
@@ -344,7 +344,7 @@ inline void restir_compile_reuse_kernels(
           m_pair_out.write(pix, mp_q);
         }
         $else {
-          const UInt py = platform::fast_div_u32(
+          const UInt py = core::device::fast_div_u32(
               pix, layout.window_width_div_mul, layout.window_width_div_shift);
           const UInt px = pix - py * w;
           const UInt raster = sensors::full_raster_pixel(layout, px, py);

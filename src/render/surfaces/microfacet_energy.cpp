@@ -13,7 +13,7 @@
 
 #include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -26,9 +26,9 @@ namespace closure_type = ::psycles::render::shaders::closure;
 
 namespace microfacet_energy {
 
-using platform::vector_math::average;
-using platform::vector_math::square;
-using platform::vector_math::safe_sqrt;
+using core::vector_math::average;
+using core::vector_math::square;
+using core::vector_math::safe_sqrt;
 
 [[nodiscard]] Float3 color_power(Expr<luisa::float3> value,
                                  Expr<float> exponent) noexcept {
@@ -36,7 +36,7 @@ using platform::vector_math::safe_sqrt;
                        pow(value.z, exponent));
 }
 
-using platform::vector_math::safe_divide;
+using core::vector_math::safe_divide;
 
 struct GeneralizedSchlickEvaluation {
     Float3 reflectance;

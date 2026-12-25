@@ -1,7 +1,7 @@
 #include "triangle_surface_component.h"
 
-#include <psycles/platform/vector_math.h>
-#include <psycles/platform/transform.h>
+#include <psycles/core/vector_math.h>
+#include <psycles/core/transform_device.h>
 
 namespace psycles::render::detail {
 namespace {
@@ -12,17 +12,17 @@ class FinalSupportTriangleSurfaceComponent final
 public:
   CyclesTriangleSurface
   resolve(const CyclesTriangleSurfaceInput &input) const noexcept override {
-    using platform::vector_math::normalize_or_z;
+    using core::vector_math::normalize_or_z;
     const auto p0 = select(input.p0, input.final_p0, input.transform_applied);
     const auto p1 = select(input.p1, input.final_p1, input.transform_applied);
     const auto p2 = select(input.p2, input.final_p2, input.transform_applied);
 
     const auto transformed_p0 =
-        platform::transform::point(input.object_to_world, input.p0);
+        core::transform::point(input.object_to_world, input.p0);
     const auto transformed_p1 =
-        platform::transform::point(input.object_to_world, input.p1);
+        core::transform::point(input.object_to_world, input.p1);
     const auto transformed_p2 =
-        platform::transform::point(input.object_to_world, input.p2);
+        core::transform::point(input.object_to_world, input.p2);
     const auto world_p0 = select(transformed_p0, p0, input.transform_applied);
     const auto world_p1 = select(transformed_p1, p1, input.transform_applied);
     const auto world_p2 = select(transformed_p2, p2, input.transform_applied);
@@ -31,7 +31,7 @@ public:
         normalize_or_z(cross(input.p1 - input.p0, input.p2 - input.p0),
                        make_float3(0.0f, 0.0f, 1.0f));
     const auto transformed_geometric_normal = normalize_or_z(
-        platform::transform::direction(input.normal_to_world,
+        core::transform::direction(input.normal_to_world,
                                     object_geometric_normal),
         -input.ray_direction);
     auto support_geometric_normal =
@@ -44,13 +44,13 @@ public:
                input.transform_applied);
 
     const auto world_n0 = normalize_or_z(
-        platform::transform::direction(input.normal_to_world, input.n0),
+        core::transform::direction(input.normal_to_world, input.n0),
         geometric_normal);
     const auto world_n1 = normalize_or_z(
-        platform::transform::direction(input.normal_to_world, input.n1),
+        core::transform::direction(input.normal_to_world, input.n1),
         geometric_normal);
     const auto world_n2 = normalize_or_z(
-        platform::transform::direction(input.normal_to_world, input.n2),
+        core::transform::direction(input.normal_to_world, input.n2),
         geometric_normal);
     const auto n0 = select(input.n0, world_n0, input.transform_applied);
     const auto n1 = select(input.n1, world_n1, input.transform_applied);
@@ -61,7 +61,7 @@ public:
         triangle_interpolate(input.barycentric, input.n0, input.n1, input.n2),
         input.smooth);
     const auto transformed_shading_normal = normalize_or_z(
-        platform::transform::direction(input.normal_to_world,
+        core::transform::direction(input.normal_to_world,
                                     object_shading_normal),
         geometric_normal);
     const auto support_shading_normal = normalize_or_z(
@@ -83,7 +83,7 @@ public:
                                  input.barycentric.x * (input.p1 - input.p0) +
                                  input.barycentric.y * (input.p2 - input.p0);
     const auto transformed_position =
-        platform::transform::point(input.object_to_world, object_position);
+        core::transform::point(input.object_to_world, object_position);
     const auto support_position =
         p0 + input.barycentric.x * (p1 - p0) + input.barycentric.y * (p2 - p0);
     const auto position =

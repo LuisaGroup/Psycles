@@ -9,10 +9,10 @@
 #include "microfacet_fresnel.h"
 
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 #include <psycles/render/surfaces/visible_normal.h>
 #include <psycles/render/surfaces/microfacet_math.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -24,7 +24,7 @@ using namespace luisa::compute;
 using surfaces::DeviceMicrofacet;
 namespace closure_type = ::psycles::render::shaders::closure;
 namespace sample_mapping =
-    ::psycles::platform::sampling;
+    ::psycles::core::sampling;
 
 namespace {
 
@@ -33,9 +33,9 @@ enum class MicrofacetDistribution : std::uint32_t {
   ggx,
 };
 
-using platform::vector_math::square;
-using platform::vector_math::average;
-using platform::vector_math::safe_divide;
+using core::vector_math::square;
+using core::vector_math::average;
+using core::vector_math::safe_divide;
 
 // Native rsqrt counterpart of safe_divide(1.0f, sqrt(value)): returns 0 for
 // an exact zero length-squared and keeps rsqrt off the zero domain.

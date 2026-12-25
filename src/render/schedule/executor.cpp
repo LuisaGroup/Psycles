@@ -1,4 +1,4 @@
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include "../sensors/film/light_pass.h"
 #include "executor.h"
 
@@ -880,7 +880,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
     const bool same_pixel_adjacent =
         order.mode == WavefrontPixelOrder::tile_spp ||
         order.mode == WavefrontPixelOrder::drain_spp;
-    const platform::RecordingScope recording{
+    const core::device::RecordingScope recording{
         path.device_features, config.tuning.native_sfu_fast_math,
         config.tuning.recording.for_pixel_order(same_pixel_adjacent)};
     const bool vt_active =

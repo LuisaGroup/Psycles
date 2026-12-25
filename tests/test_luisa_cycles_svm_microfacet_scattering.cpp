@@ -1,6 +1,6 @@
 #include <psycles/core/constants.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 
 #include "../src/render/surfaces/microfacet_energy.h"
@@ -25,7 +25,7 @@ namespace {
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
 namespace surfaces = psycles::render::surfaces;
-namespace mapping = psycles::platform::sampling;
+namespace mapping = psycles::core::sampling;
 namespace shaders = psycles::render::shaders;
 
 inline constexpr std::uint32_t output_count = 48u;
@@ -532,7 +532,7 @@ public:
   return valid;
 }
 
-namespace mapping_bench = psycles::platform::sampling;
+namespace mapping_bench = psycles::core::sampling;
 
 inline constexpr std::uint32_t bench_block_size = 256u;
 inline constexpr std::uint32_t bench_default_scale = 1048576u;

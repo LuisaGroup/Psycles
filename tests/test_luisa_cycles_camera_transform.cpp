@@ -93,7 +93,7 @@ bool run(const char *program, const char *backend) {
     RenderKernelParameters parameters{};
     parameters.camera_transform = to_luisa(input.camera_to_world);
     parameters.camera_inverse_transform = to_luisa(
-        psycles::core::inverse_affine_transform(input.camera_to_world));
+        psycles::core::transform::inverse_affine(input.camera_to_world));
     parameters.full_width = parameters.full_height = 1u;
     parameters.camera_ortho_vertical_span = 2.0f;
     // The oracle supplies a unit-aspect orthographic worldtondc. Production

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/platform/transform.h>
+#include <psycles/core/transform_device.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -21,8 +21,8 @@ struct CameraToWorldRay {
     luisa::compute::Float3 origin,
     luisa::compute::Float3 direction) noexcept {
     return {
-        .origin = platform::transform::point(transform, origin),
-        .direction = platform::transform::direction(transform, direction)};
+        .origin = core::transform::point(transform, origin),
+        .direction = core::transform::direction(transform, direction)};
 }
 
 // Cycles stores camera rays with the origin already advanced to the near

@@ -1,4 +1,4 @@
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include <psycles/render/spectra/conversion.h>
 
 #include <algorithm>
@@ -108,7 +108,7 @@ namespace {
 
 [[nodiscard]] Callable<luisa::float4(Buffer<luisa::float4>, luisa::float4)>
 sample_illuminant_4_callable() noexcept {
-  return platform::record_once([]() noexcept {
+  return core::device::record_once([]() noexcept {
     Callable result{[](BufferVar<luisa::float4> cie_buf, Float4 lambdas) noexcept {
       return sample_illuminant_4_impl(cie_buf, lambdas);
     }};
@@ -120,7 +120,7 @@ sample_illuminant_4_callable() noexcept {
 [[nodiscard]] Callable<luisa::float4(
     Buffer<luisa::float4>, luisa::float3, luisa::float4)>
 rgb_to_spectrum_reflectance_callable() noexcept {
-  return platform::record_once([]() noexcept {
+  return core::device::record_once([]() noexcept {
     Callable result{[](BufferVar<luisa::float4> rgb2spec_buf, Float3 rgb,
                        Float4 lambdas) noexcept {
       const auto clamped = luisa::compute::max(rgb, make_float3(0.0f));
@@ -151,7 +151,7 @@ rgb_to_spectrum_reflectance_callable() noexcept {
     Buffer<luisa::float4>, luisa::float4, luisa::float4, luisa::float4, bool,
     luisa::float3, luisa::float3, luisa::float3)>
 spectrum_to_rgb_callable() noexcept {
-  return platform::record_once([]() noexcept {
+  return core::device::record_once([]() noexcept {
     Callable result{[](BufferVar<luisa::float4> cie_buf, Float4 radiance,
                        Float4 lambdas, Float4 pdfs, Bool secondary_terminated,
                        Float3 spec_xyz_to_r, Float3 spec_xyz_to_g,
@@ -187,7 +187,7 @@ spectrum_to_rgb_callable() noexcept {
 [[nodiscard]] Callable<float(
     Buffer<luisa::float4>, luisa::float4, luisa::float4, luisa::float4, bool)>
 spectrum_luminance_callable() noexcept {
-  return platform::record_once([]() noexcept {
+  return core::device::record_once([]() noexcept {
     Callable result{[](BufferVar<luisa::float4> cie_buf, Float4 reflectance,
                        Float4 lambdas, Float4 pdfs,
                        Bool secondary_terminated) noexcept {
@@ -219,7 +219,7 @@ spectrum_luminance_callable() noexcept {
 
 [[nodiscard]] Callable<luisa::float4(Buffer<float>, float, luisa::float4)>
 blackbody_spd_callable() noexcept {
-  return platform::record_once([]() noexcept {
+  return core::device::record_once([]() noexcept {
     Callable result{[](BufferVar<float> norm_buf, Float temperature_kelvin,
                        Float4 lambdas) noexcept {
       const auto temp = clamp(temperature_kelvin, blackbody_temp_min,
@@ -264,7 +264,7 @@ blackbody_spd_callable() noexcept {
 
 [[nodiscard]] Callable<luisa::float4(float, float, luisa::float4)>
 cauchy_ior_callable() noexcept {
-  return platform::record_once([]() noexcept {
+  return core::device::record_once([]() noexcept {
     Callable result{[](Float ior_d, Float abbe_v, Float4 lambdas) noexcept {
       Float4 out = make_float4(ior_d);
       $if(abbe_v > 0.0f) {
@@ -292,7 +292,7 @@ cauchy_ior_callable() noexcept {
 [[nodiscard]] Callable<luisa::float3(
     luisa::float3, luisa::float3, luisa::float3, luisa::float3)>
 xyz3_to_rgb_callable() noexcept {
-  return platform::record_once([]() noexcept {
+  return core::device::record_once([]() noexcept {
     Callable result{[](Float3 raw, Float3 xyz3_to_r, Float3 xyz3_to_g,
                        Float3 xyz3_to_b) noexcept {
       const Float3 rgb = make_float3(dot(xyz3_to_r, raw),
@@ -311,7 +311,7 @@ xyz3_to_rgb_callable() noexcept {
     Buffer<luisa::float4>, luisa::float3, luisa::float3,
     luisa::float3, luisa::float3, luisa::float3)>
 xyz3_reflectance_to_rgb_callable() noexcept {
-  return platform::record_once([]() noexcept {
+  return core::device::record_once([]() noexcept {
     Callable result{[](BufferVar<luisa::float4> cie_buf, Float3 reflectance,
                        Float3 lambdas_xyz, Float3 xyz3_to_r, Float3 xyz3_to_g,
                        Float3 xyz3_to_b) noexcept {
@@ -335,7 +335,7 @@ xyz3_reflectance_to_rgb_callable() noexcept {
 [[nodiscard]] Callable<float(
     Buffer<luisa::float4>, luisa::float3, luisa::float3)>
 xyz3_luminance_callable() noexcept {
-  return platform::record_once([]() noexcept {
+  return core::device::record_once([]() noexcept {
     Callable result{[](BufferVar<luisa::float4> cie_buf, Float3 reflectance,
                        Float3 lambdas_xyz) noexcept {
       // Channel Y directly importance-samples y_bar(lambda) / I_Y, so

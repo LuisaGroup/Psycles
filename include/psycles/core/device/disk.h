@@ -3,7 +3,7 @@
 #include <psycles/core/constants.h>
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::platform::sampling {
+namespace psycles::core::sampling {
 
 // This is the Cycles square-to-disk measure-preserving map. The branch
 // at |a| == |b| and the center case are part of the mapping definition:
@@ -26,4 +26,4 @@ namespace psycles::platform::sampling {
     return select(mapped, make_float2(0.0f), (a == 0.0f) & (b == 0.0f));
 }
 
-} // namespace psycles::platform::sampling
+} // namespace psycles::core::sampling

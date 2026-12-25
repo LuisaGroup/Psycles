@@ -4,14 +4,14 @@
 
 #include <psycles/core/constants.h>
 #include <psycles/render/shaders/context/shader.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 #include "principled_hair_chiang.h"
 
 #include "principled_hair_math.h"
 #include "fresnel.h"
 
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -20,7 +20,7 @@ namespace psycles::render::surfaces {
 using namespace luisa::compute;
 namespace closure_type = ::psycles::render::shaders::closure;
 namespace hair_math = principled_hair_math;
-namespace sample_mapping = ::psycles::platform::sampling;
+namespace sample_mapping = ::psycles::core::sampling;
 
 namespace {
 
@@ -32,7 +32,7 @@ inline constexpr std::uint32_t explicit_lobe_count = 3u;
 inline constexpr std::uint32_t lobe_count = 4u;
 inline constexpr std::uint32_t alpha_angle_count = 6u;
 
-using platform::vector_math::square;
+using core::vector_math::square;
 
 [[nodiscard]] Float cos_from_sin(Expr<float> sine) noexcept {
   return sqrt(max(1.0f - square(sine), 0.0f));
@@ -46,7 +46,7 @@ using platform::vector_math::square;
   return asin(clamp(value, -1.0f, 1.0f));
 }
 
-using platform::vector_math::safe_divide;
+using core::vector_math::safe_divide;
 
 [[nodiscard]] Float3 to_local(Expr<luisa::float3> value, Expr<luisa::float3> X,
                               Expr<luisa::float3> Y,
@@ -205,8 +205,8 @@ struct HairGeometry {
 hair_geometry(const shaders::ChiangHairClosure &closure,
               const shaders::ShaderData &shader_data) noexcept {
   const auto Y = closure.common.N;
-  const auto X = platform::vector_math::normalize_with_length_floor(shader_data.dPdu);
-  const auto Z = platform::vector_math::normalize_with_length_floor(cross(X, Y));
+  const auto X = core::vector_math::normalize_with_length_floor(shader_data.dPdu);
+  const auto Z = core::vector_math::normalize_with_length_floor(cross(X, Y));
   const auto local_O = to_local(shader_data.wi, X, Y, Z);
   const auto sin_theta_o = local_O.x;
   const auto cos_theta_o = cos_from_sin(sin_theta_o);
@@ -371,7 +371,7 @@ void bsdf_hair_chiang_blur(shaders::ChiangHairClosure &closure,
 Float3 bsdf_hair_chiang_albedo(const shaders::ChiangHairClosure &closure,
                                const shaders::ShaderData &shader_data) noexcept {
   const auto cos_theta_o = cos_from_sin(
-      dot(shader_data.wi, platform::vector_math::normalize_with_length_floor(shader_data.dPdu)));
+      dot(shader_data.wi, core::vector_math::normalize_with_length_floor(shader_data.dPdu)));
   const auto cos_gamma_o = cos_from_sin(closure.param.h);
   const auto fresnel = dielectric_reflectance(
       cos_theta_o * cos_gamma_o, closure.param.eta);

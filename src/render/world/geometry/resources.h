@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../types.h"
-#include "../../../platform/device_bindings.h"
+#include "../../../core/device/bindings.h"
 
 #include <cstdint>
 #include <optional>
@@ -9,7 +9,7 @@
 
 namespace psycles::render::detail {
 
-using namespace platform::bindings;
+using namespace core::device::bindings;
 
 [[nodiscard]] inline constexpr luisa::compute::AccelOption
 static_scene_accel_option() noexcept {

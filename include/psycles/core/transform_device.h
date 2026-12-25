@@ -1,12 +1,12 @@
 #pragma once
 
 #if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/platform/transform.h> through the Psycles::luisa target."
+#error "Include <psycles/core/transform_device.h> through the Psycles::luisa target."
 #endif
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::platform::transform {
+namespace psycles::core::transform {
 
 // Native float projective transform with Cycles' zero-homogeneous-coordinate
 // branch. No software rounding, precision annotation or device inversion.
@@ -29,4 +29,4 @@ namespace psycles::platform::transform {
 direction_transposed(luisa::compute::Expr<luisa::float4x4> transform,
                      luisa::compute::Expr<luisa::float3> value) noexcept;
 
-} // namespace psycles::platform::transform
+} // namespace psycles::core::transform

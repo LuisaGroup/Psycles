@@ -9,8 +9,8 @@
 #include <psycles/core/constants.h>
 #include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/directions.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/device/directions.h>
+#include <psycles/core/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -22,7 +22,7 @@ namespace table_detail = ::psycles::render::detail;
 
 namespace {
 
-using platform::vector_math::average;
+using core::vector_math::average;
 
 struct SheenSetupResult {
   SheenParam param;
@@ -36,7 +36,7 @@ sheen_setup_result(const KernelGlobals &kernel_globals,
                    Expr<luisa::float3> normal,
                    Expr<float> roughness) noexcept {
   const auto canonical_roughness = clamp(roughness, 1.0e-3f, 1.0f);
-  const auto basis = platform::sampling::make_orthonormals_safe_tangent(
+  const auto basis = core::sampling::make_orthonormals_safe_tangent(
       normal, shader_data.wi);
   const auto cosine = dot(normal, shader_data.wi);
   const auto transform_a = table_detail::cycles_table_2d(

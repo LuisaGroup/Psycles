@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "../context/evaluation.h"
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -171,7 +171,7 @@ void node_ies(Cursor &cursor, Stack &stack,
 
   auto vector = stack_load_float3(stack, vector_offset);
   const auto strength = stack_load_input_float(stack, strength_input);
-  vector = platform::vector_math::normalize_unchecked(vector);
+  vector = core::vector_math::normalize_unchecked(vector);
   constexpr auto pi = 3.14159265358979323846f;
   const auto vertical_angle = acos(clamp(-vector.z, -1.0f, 1.0f));
   const auto horizontal_angle = atan2(vector.x, vector.y) + pi;

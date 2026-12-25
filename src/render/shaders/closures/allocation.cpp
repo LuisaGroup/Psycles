@@ -4,7 +4,7 @@
 
 #include "allocation.h"
 
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -12,7 +12,7 @@ namespace psycles::render::shaders::detail {
 
 using namespace luisa::compute;
 using namespace compiler::svm;
-using platform::vector_math::average;
+using core::vector_math::average;
 
 ClosurePool::Allocation
 bsdf_allocate(ShaderData &shader_data,

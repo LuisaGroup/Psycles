@@ -4,7 +4,7 @@
 
 #include "principled_hair_huang.h"
 #include <psycles/render/shaders/context/shader.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
 #include "microfacet_fresnel.h"
 #include "principled_hair_math.h"
@@ -12,7 +12,7 @@
 #include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/platform/fast_math.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 #include <psycles/render/surfaces/visible_normal.h>
 
 #include <luisa/dsl/sugar.h>
@@ -23,13 +23,13 @@ using namespace luisa::compute;
 namespace closure_type = ::psycles::render::shaders::closure;
 namespace fast_math = ::psycles::platform::fast_math;
 namespace hair_math = principled_hair_math;
-namespace sample_mapping = ::psycles::platform::sampling;
+namespace sample_mapping = ::psycles::core::sampling;
 namespace table_detail = ::psycles::render::detail;
 
 namespace {
 
-using platform::vector_math::square;
-using platform::vector_math::average;
+using core::vector_math::square;
+using core::vector_math::average;
 
 [[nodiscard]] Float cos_from_sin(Expr<float> sine) noexcept {
   return sqrt(max(1.0f - square(sine), 0.0f));
@@ -100,7 +100,7 @@ using platform::vector_math::average;
   return result;
 }
 
-using platform::vector_math::safe_divide;
+using core::vector_math::safe_divide;
 
 [[nodiscard]] Float d_gamma_d_h(Expr<luisa::float2> phi_i, Expr<float> gamma,
                                 Expr<float> aspect_ratio) noexcept {

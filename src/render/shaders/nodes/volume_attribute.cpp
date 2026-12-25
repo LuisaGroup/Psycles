@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include <psycles/render/shaders/context/shader.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
 #include <type_traits>
 
@@ -19,7 +19,7 @@ using namespace compiler::svm;
  * boundary below is kernel_image_interp_3d, matching Cycles' device image
  * resource boundary; attribute conversion remains in this SVM implementation. */
 
-using platform::vector_math::average;
+using core::vector_math::average;
 
 template<typename T>
 [[nodiscard]] Var<T> zero_value() noexcept {

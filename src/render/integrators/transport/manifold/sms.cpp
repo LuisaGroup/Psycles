@@ -5,7 +5,7 @@
 #include "../../../samplers/pcg.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
 
-#include <psycles/platform/lookup3.h>
+#include <psycles/core/lookup3_device.h>
 #include <psycles/render/shaders/context/shader.h>
 
 #include <algorithm>
@@ -48,7 +48,7 @@ public:
 
     $outline_with_name(outline_name) {
       // Per-task 32-bit PCG PRNG.
-      UInt rng_state = platform::lookup3::hash(
+      UInt rng_state = core::device::lookup3::hash(
           task.rng_hash ^ (task.pixel * 0x9e3779b1u + 0x517cc1b7u),
           task.rng_offset ^ (task.path_depth * 0x85ebca6bu),
           task.sample_index ^ 0x27d4eb2fu) | 1u;
@@ -277,9 +277,9 @@ public:
                  static_cast<unsigned>(abi::SD_OBJECT_TRANSFORM_APPLIED)) != 0u;
             $if(!tfm_applied) {
               const auto o2w = shaders::detail::unpack_transform(obj.tfm);
-              p0 = platform::transform::point(o2w, p0);
-              p1 = platform::transform::point(o2w, p1);
-              p2 = platform::transform::point(o2w, p2);
+              p0 = core::transform::point(o2w, p0);
+              p1 = core::transform::point(o2w, p1);
+              p2 = core::transform::point(o2w, p2);
             };
             const auto s_b = sqrt(ub0);
             const auto b0 = 1.0f - s_b;

@@ -33,9 +33,13 @@ Here the engine assembles category object targets. Factories and virtual
 calls stay on the host during DSL recording. The recorded device program
 contains only selected operations and has no plugin loader or vtable.
 
-`Psycles::platform` owns the active recording and profiling contexts. It
-links Luisa DSL and portable headers directly. Its library type follows
-the engine's. When the engine is shared, the application and the engine
+`core/device` owns expression folding and the thread-local recording scope.
+Host inversion and device transforms share `core::transform`, with separate
+`core/transform.h` and `core/transform_device.h` entry points. Device math
+is compiled with the recording helpers. The object target depends only on Luisa DSL and portable
+headers. The plain `FeatureSet` describes the capabilities resolved by
+`platform`. Only `Psycles::platform` links the device core objects, alongside
+profiling and hardware probes. Its library type follows the engine's. When the engine is shared, the application and the engine
 must use the same platform library. Embedding the context in their common
 static archive would give each module a different thread-local binding.
 Run `psycles.link_graph` and `psycles.luisa_cycles_film_routing_fallback`

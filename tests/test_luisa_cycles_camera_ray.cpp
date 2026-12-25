@@ -163,7 +163,7 @@ bool run(const char *program, const char *backend_name) {
     p.camera_aperture_ratio = c.aperture_ratio;
     p.camera_transform = to_luisa(c.transform);
     p.camera_inverse_transform = to_luisa(
-        psycles::core::inverse_affine_transform(c.transform));
+        psycles::core::transform::inverse_affine(c.transform));
     Kernel1D<RenderKernelParameters, luisa::float2, Buffer<float>, Buffer<luisa::float4>>
         kernel = [c, scene](Var<RenderKernelParameters> parameters, Float2 raster,
                             BufferFloat filter_table, BufferFloat4 out) {

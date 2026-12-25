@@ -9,7 +9,7 @@
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
 #include <psycles/platform/device_execution.h>
-#include <psycles/platform/lookup3.h>
+#include <psycles/core/lookup3_device.h>
 #include <psycles/render/schedule/renderer.h>
 
 #include "../src/render/schedule/memory/ooc/partition_heat.h"
@@ -60,10 +60,10 @@ void test_partition_random(Device &device) {
   Kernel1D probe = [](BufferUInt out, UInt index, UInt id) noexcept {
     out.write(index, as<unsigned>(b::detail::partition_object_random(id)));
     $if(index == 1u) {
-      out.write(4u, psycles::platform::lookup3::hash(id));
-      out.write(5u, psycles::platform::lookup3::hash(id, 0x80000001u));
-      out.write(6u, psycles::platform::lookup3::hash(id, 0x80000001u, 17u));
-      out.write(7u, psycles::platform::lookup3::hash(id, 0x80000001u, 17u, 0xfffffffeu));
+      out.write(4u, psycles::core::device::lookup3::hash(id));
+      out.write(5u, psycles::core::device::lookup3::hash(id, 0x80000001u));
+      out.write(6u, psycles::core::device::lookup3::hash(id, 0x80000001u, 17u));
+      out.write(7u, psycles::core::device::lookup3::hash(id, 0x80000001u, 17u, 0xfffffffeu));
     };
   };
   auto shader = device.compile(probe);

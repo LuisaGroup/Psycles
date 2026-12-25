@@ -5,7 +5,7 @@
 #include "../../../shaders/context/kernel_globals.h"
 #include "../../../shaders/context/shadow.h"
 
-#include <psycles/platform/transform.h>
+#include <psycles/core/transform_device.h>
 
 namespace psycles::render::detail {
 namespace {
@@ -132,17 +132,17 @@ public:
         const auto w2o = transforms.fetch_world_to_object();
         const auto o2w = transforms.fetch_object_to_world();
         const auto object_P =
-            platform::transform::point(w2o, sd.P);
+            core::transform::point(w2o, sd.P);
         const auto dP = shaders::detail::differential_from_compact(sd.Ng, sd.dP);
         point.object_position = object_P;
-        point.object_location = platform::transform::point(
+        point.object_location = core::transform::point(
             o2w, make_float3(0.0f));
         point.dPdx = dP.dx;
         point.dPdy = dP.dy;
         point.object_dPdx =
-            platform::transform::direction(w2o, dP.dx);
+            core::transform::direction(w2o, dP.dx);
         point.object_dPdy =
-            platform::transform::direction(w2o, dP.dy);
+            core::transform::direction(w2o, dP.dy);
       };
     }
     point.geometric_normal = sd.Ng;

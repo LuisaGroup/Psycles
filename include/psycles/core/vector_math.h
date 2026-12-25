@@ -1,12 +1,12 @@
 #pragma once
 
 #if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/platform/vector_math.h> through the Psycles::luisa target."
+#error "Include <psycles/core/vector_math.h> through the Psycles::luisa target."
 #endif
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::platform::vector_math {
+namespace psycles::core::vector_math {
 
 // Use the same expression order for shader nodes and closure evaluation.
 // In particular, average scales the sum by the rounded FP32 reciprocal.
@@ -138,4 +138,4 @@ namespace detail {
     luisa::compute::Expr<luisa::float3> value,
     luisa::compute::Expr<luisa::float3> fallback) noexcept;
 
-} // namespace psycles::platform::vector_math
+} // namespace psycles::core::vector_math

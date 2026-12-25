@@ -23,9 +23,9 @@
 
 #include <psycles/render/lights/analytic_light_sampling.h>
 #include <psycles/render/lights/light.h>
-#include <psycles/platform/lookup3.h>
+#include <psycles/core/lookup3_device.h>
 #include <psycles/render/integrators/transport/state.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 
 namespace psycles::render::detail {
@@ -41,7 +41,7 @@ struct PhotonSampler {
     UInt dimension{0u};
 
     [[nodiscard]] UInt bits() noexcept {
-        UInt value = platform::lookup3::hash(key, dimension, 0x5ce85b11u);
+        UInt value = core::device::lookup3::hash(key, dimension, 0x5ce85b11u);
         dimension += 1u;
         return value;
     }
@@ -75,9 +75,9 @@ struct PhotonSampler {
         const auto buf_m = shaders::detail::unpack_transform(obj.tfm);
         const auto m = partition_select_float4x4(
             buf_m, partition_o2w_from_rows(r0, r1, r2), is_part);
-        v.v0 = platform::transform::point(m, v.v0);
-        v.v1 = platform::transform::point(m, v.v1);
-        v.v2 = platform::transform::point(m, v.v2);
+        v.v0 = core::transform::point(m, v.v0);
+        v.v1 = core::transform::point(m, v.v1);
+        v.v2 = core::transform::point(m, v.v2);
     };
     return v;
 }
@@ -96,9 +96,9 @@ struct PhotonSampler {
         indexed::position(scene, base + indices.z)};
     $if((hit.object_flags & unsigned(abi::SD_OBJECT_TRANSFORM_APPLIED)) == 0u) {
         const auto m = shaders::detail::unpack_transform(obj.tfm);
-        v.v0 = platform::transform::point(m, v.v0);
-        v.v1 = platform::transform::point(m, v.v1);
-        v.v2 = platform::transform::point(m, v.v2);
+        v.v0 = core::transform::point(m, v.v0);
+        v.v1 = core::transform::point(m, v.v1);
+        v.v2 = core::transform::point(m, v.v2);
     };
     return v;
 }
@@ -118,9 +118,9 @@ struct PhotonSampler {
         indexed::position(scene, base + indices.z)};
     $if((object_flags & unsigned(abi::SD_OBJECT_TRANSFORM_APPLIED)) == 0u) {
         const auto m = shaders::detail::unpack_transform(obj.tfm);
-        v.v0 = platform::transform::point(m, v.v0);
-        v.v1 = platform::transform::point(m, v.v1);
-        v.v2 = platform::transform::point(m, v.v2);
+        v.v0 = core::transform::point(m, v.v0);
+        v.v1 = core::transform::point(m, v.v1);
+        v.v2 = core::transform::point(m, v.v2);
     };
     return v;
 }
@@ -1059,7 +1059,7 @@ void CausticPhotonMap::compile_emitter(
                             UInt id, UInt domain, UInt ris_candidates) noexcept {
         const auto volume = _buffers.volume_records ? (domain != 0u) : def(false);
         const auto salt = select(0x79c58a1bu, 0x36bd712fu, volume);
-        PhotonSampler random{platform::lookup3::hash(id, iteration, parameters.seed ^ salt)};
+        PhotonSampler random{core::device::lookup3::hash(id, iteration, parameters.seed ^ salt)};
         Var<CausticTaskCall> task{};
         task.rng_hash = random.key;
         task.sample_index = iteration;
@@ -1160,7 +1160,7 @@ void CausticPhotonMap::compile_emitter(
             };
 
             $for(cand, n_cand) {
-                PhotonSampler cand_rng{platform::lookup3::hash(random.key, cand, 0x9e3779b9u)};
+                PhotonSampler cand_rng{core::device::lookup3::hash(random.key, cand, 0x9e3779b9u)};
                 const auto light_slot = cand_rng.index(light_count);
                 const auto cand_light_idx = lights.read(light_slot);
                 const auto l_c = _scene->light_buffer->read(cand_light_idx);

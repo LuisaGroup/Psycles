@@ -1,4 +1,4 @@
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include <psycles/core/constants.h>
 #include "environment.h"
 #include "../schedule/memory/ooc/accel_cache.h"
@@ -503,7 +503,7 @@ build_background_sampling_distribution(
             data->device.create_buffer<luisa::float2>(
                 static_cast<std::size_t>(height) + 1u);
 
-        const platform::RecordingScope recording{
+        const core::device::RecordingScope recording{
             data->device_features, data->tuning.native_sfu_fast_math,
             data->tuning.recording};
         auto evaluate_importance =
@@ -621,7 +621,7 @@ build_background_sampling_distribution(
                 pixel_count);
         luisa::vector<float> readback(pixel_count);
 
-        const platform::RecordingScope recording{
+        const core::device::RecordingScope recording{
             data->device_features, data->tuning.native_sfu_fast_math,
             data->tuning.recording};
         auto evaluate_importance =

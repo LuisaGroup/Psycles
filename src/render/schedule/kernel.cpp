@@ -1,5 +1,5 @@
 #include <psycles/render/spectra/cache.h>
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include <psycles/platform/device_execution.h>
 #include "../integrators/transport/photon/memory.h"
 #include "../integrators/transport/photon/map.h"
@@ -490,7 +490,7 @@ DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
         .background_guided_sun_axis = scene->background_guided_sun_axis,
         .camera_transform = camera_transform,
         .camera_inverse_transform = to_luisa(
-            core::inverse_affine_transform(_camera.transform)),
+            core::transform::inverse_affine(_camera.transform)),
         .camera_raster_to_camera = to_luisa(camera_setup.raster_to_camera),
         .camera_world_to_ndc = to_luisa(camera_setup.world_to_ndc),
         .camera_dx = to_luisa(camera_setup.dx),
@@ -599,8 +599,8 @@ void DeviceSession::initialize_executor(
         _scene && _scene->device &&
         platform::execution_policy(_scene->device).properties.timeline_active;
     const auto session_device_features =
-        _scene ? _scene->device_features : platform::DeviceFeatureSet{};
-    const platform::RecordingScope recording{
+        _scene ? _scene->device_features : core::device::FeatureSet{};
+    const core::device::RecordingScope recording{
         session_device_features, _options.tuning.native_sfu_fast_math,
         _options.tuning.recording};
     auto light_transport = make_light_transport_callables(

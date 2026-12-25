@@ -94,8 +94,8 @@ bool check_pixel_pass_storage(Device &device, Stream &stream) {
   const auto accessor = [&] {
     auto other = options;
     other.optional_light_passes = !options.optional_light_passes;
-    const psycles::platform::DeviceFeatureSet features{};
-    const psycles::platform::RecordingScope nested{features, true, other};
+    const psycles::core::device::FeatureSet features{};
+    const psycles::core::device::RecordingScope nested{features, true, other};
     return cache.get();
   }();
   if (!accessor || cache.get() != accessor) { return false; }
@@ -254,8 +254,8 @@ bool check_pixel_pass_storage(Device &device, Stream &stream) {
 }
 
 bool run(Device &device, const char *backend, psycles::render::RecordingOptions options) {
-  const psycles::platform::DeviceFeatureSet features{};
-  const psycles::platform::RecordingScope recording{features, true, options};
+  const psycles::core::device::FeatureSet features{};
+  const psycles::core::device::RecordingScope recording{features, true, options};
   if (d::optional_light_passes() != options.optional_light_passes) { return false; }
   std::array<Oracle, f::cases> oracle{};
   std::ifstream input{PSYCLES_FILM_ROUTING_ORACLE};
@@ -373,8 +373,8 @@ int main(int argc, char **argv) {
   luisa::compute::Context context{argv[0]};
   auto &options = config.tuning.recording;
   if (argc > 2 && std::string_view{argv[2]} == "--atomic-order") {
-    const psycles::platform::DeviceFeatureSet features{};
-    const psycles::platform::RecordingScope recording{features, true, options};
+    const psycles::core::device::FeatureSet features{};
+    const psycles::core::device::RecordingScope recording{features, true, options};
     return psycles::test_support::run_film_atomic_order(context, argv[1], argc, argv);
   }
   const auto *backend = argc > 1 ? argv[1] : "hip";

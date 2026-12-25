@@ -13,7 +13,7 @@
 
 #include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
 #include <algorithm>
 #include <bit>
@@ -37,8 +37,8 @@ using namespace luisa::compute;
 using namespace compiler::svm;
 namespace table_detail = ::psycles::render::detail;
 
-using platform::vector_math::average;
-using platform::vector_math::square;
+using core::vector_math::average;
+using core::vector_math::square;
 
 [[nodiscard]] Var<compiler::osl::AttrInput>
 fetch_osl_attribute(const KernelGlobals &kernel_globals,
@@ -268,7 +268,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
     const Float3 raw_w = max(entry.weight * mix_weight, make_float3(0.0f));
     const Float3 N =
         need_norm_N
-            ? platform::vector_math::safe_normalize_nonzero_or(entry.N, shader_data.N)
+            ? core::vector_math::safe_normalize_nonzero_or(entry.N, shader_data.N)
             : shader_data.N;
     const Float3 spec_N =
         need_spec_N ? maybe_ensure_valid_specular_reflection(shader_data, N)
@@ -1025,7 +1025,7 @@ void eval_one_osl_script(const compiler::osl::ScriptBinding &script, Stack &stac
 
   if (compiled.writes_N) {
     $if(mut_state.wrote_N != 0u) {
-      shader_data.N = platform::vector_math::normalize_with_length_floor(mut_state.N);
+      shader_data.N = core::vector_math::normalize_with_length_floor(mut_state.N);
     };
   }
 
@@ -1105,7 +1105,7 @@ void node_osl_script(Cursor &cursor, Stack &stack,
                         node_feature_mask, mix_weight, transition);
   };
 
-  if (const auto const_id = platform::try_const_uint(script_id)) {
+  if (const auto const_id = core::device::try_const_uint(script_id)) {
     if (*const_id >= scripts.size()) {
       transition.unsupported();
       return;

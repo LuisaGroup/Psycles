@@ -8,7 +8,7 @@
 #include "basic.h"
 #include "../../surfaces/diffuse.h"
 
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -22,7 +22,7 @@ namespace {
 inline constexpr float inverse_pi = 0.31830988618379067154f;
 inline constexpr float minimum_radius = 1.0e-8f;
 
-using platform::vector_math::average;
+using core::vector_math::average;
 
 [[nodiscard]] Float dipole_rd(Expr<float> alpha_prime,
                               Expr<float> fourthird_a) noexcept {

@@ -1,6 +1,6 @@
 #include "thin_film_fresnel.h"
 #include "fresnel.h"
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
 #include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/platform/fast_math.h>
@@ -42,7 +42,7 @@ struct PolarizedConductorFresnel {
   return {.real = value.real * scale, .imaginary = value.imaginary * scale};
 }
 
-using platform::vector_math::square;
+using core::vector_math::square;
 
 [[nodiscard]] Float fresnel_f82_scalar(Float cosine, Float f0,
                                        Float b) noexcept {

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "../context/evaluation.h"
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -14,7 +14,7 @@ using namespace compiler::svm;
 
 namespace {
 
-using platform::vector_math::is_zero;
+using core::vector_math::is_zero;
 
 [[nodiscard]] Bool is_finite(Expr<luisa::float3> value) noexcept {
   return !any(dsl::isnan(value)) & !any(dsl::isinf(value));
@@ -135,7 +135,7 @@ void evaluate_tangent_plain(Stack &stack,
     object_normal_transform(tangent, transform_state, shader_data,
                             object_motion_enabled);
     tangent = cross(shader_data.N,
-                    platform::vector_math::normalize_unchecked(cross(tangent, shader_data.N)));
+                    core::vector_math::normalize_unchecked(cross(tangent, shader_data.N)));
   };
   stack_store_float3(stack, tangent_offset, tangent);
 }
@@ -213,11 +213,11 @@ void node_normal(Cursor &cursor, Stack &stack) noexcept {
   const auto direction_y = cursor.floating();
   const auto direction_z = cursor.floating();
   Float3 direction = make_float3(direction_x, direction_y, direction_z);
-  direction = platform::vector_math::normalize_unchecked(direction);
+  direction = core::vector_math::normalize_unchecked(direction);
 
   stack_store_float3_if_valid(stack, normal_output, direction);
   stack_store_float_if_valid(stack, dot_output,
-                             dot(direction, platform::vector_math::normalize_unchecked(normal)));
+                             dot(direction, core::vector_math::normalize_unchecked(normal)));
 }
 
 void node_normal_map(Cursor &cursor, Stack &stack,
@@ -322,7 +322,7 @@ void node_normal_map(Cursor &cursor, Stack &stack,
                     (color.z - 1.0f) * clamp(strength, 0.0f, 1.0f);
         };
         const auto bitangent = sign * cross(base_normal, tangent);
-        normal = platform::vector_math::normalize_with_length_floor(color.x * tangent +
+        normal = core::vector_math::normalize_with_length_floor(color.x * tangent +
                                        color.y * bitangent +
                                        color.z * base_normal);
         object_normal_transform(normal, transform_state, shader_data,
@@ -345,7 +345,7 @@ void node_normal_map(Cursor &cursor, Stack &stack,
       object_normal_transform(normal, transform_state, shader_data,
                               object_motion_enabled);
     }
-    $else { normal = platform::vector_math::normalize_with_length_floor(normal); };
+    $else { normal = core::vector_math::normalize_with_length_floor(normal); };
     $if(is_backfacing) { normal = -normal; };
   };
 
@@ -363,7 +363,7 @@ void node_normal_map(Cursor &cursor, Stack &stack,
   $if(active) {
     $if(linear_interpolate_strength & (strength != 1.0f)) {
       strength = max(strength, 0.0f);
-      normal = platform::vector_math::normalize_with_length_floor(shader_data.N +
+      normal = core::vector_math::normalize_with_length_floor(shader_data.N +
                                      (normal - shader_data.N) * strength);
     };
     $if(is_zero(normal) | !is_finite(normal)) { normal = shader_data.N; };

@@ -332,7 +332,7 @@ PendingKernelObject prepare_kernel_object(KernelObjectSource source) {
   result.source = std::move(source);
   result.tfm = pack_transform(result.source.transform);
   result.itfm = pack_transform(
-      ::psycles::core::inverse_affine_transform(
+      ::psycles::core::transform::inverse_affine(
           result.source.transform));
   result.cryptomatte_object = cycles_cryptomatte_hash(result.source.name);
   result.cryptomatte_asset = cycles_cryptomatte_hash(result.source.asset_name);

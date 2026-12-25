@@ -6,11 +6,11 @@
 
 #include <cstdint>
 
-#include <psycles/platform/device_types.h>
+#include <psycles/core/device/types.h>
 
 namespace psycles::render::shaders::magic {
 
-using namespace platform::device_types;
+using namespace core::device::types;
 
 inline constexpr std::uint32_t maximum_depth = 10u;
 

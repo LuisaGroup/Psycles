@@ -4,7 +4,7 @@
 #include "scattering_ops.h"
 #include <psycles/scene/optical_table.h>
 #include <psycles/compiler/graph/scattering_options.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 #include <psycles/render/surfaces/scattering.h>
 #include <psycles/render/surfaces/layered.h>
 #include <psycles/render/surfaces/fiber.h>

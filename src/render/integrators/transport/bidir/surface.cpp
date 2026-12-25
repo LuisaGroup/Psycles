@@ -11,7 +11,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/nodes/noise.h>
 #include <psycles/compiler/lowering/translator.h>
-#include <psycles/platform/transform.h>
+#include <psycles/core/transform_device.h>
 
 #include <algorithm>
 
@@ -472,8 +472,8 @@ Var<BidirDiffGeom> bidir_build_diff_geom(
     Float3 dp_du = vertices.v1 - vertices.v0;
     Float3 dp_dv = vertices.v2 - vertices.v0;
     $if(!transform_applied) {
-      dp_du = platform::transform::direction(o2w, dp_du);
-      dp_dv = platform::transform::direction(o2w, dp_dv);
+      dp_du = core::transform::direction(o2w, dp_du);
+      dp_dv = core::transform::direction(o2w, dp_dv);
     };
 
     const Float L_u = max(length(dp_du), 1.0e-8f);
@@ -499,9 +499,9 @@ Var<BidirDiffGeom> bidir_build_diff_geom(
       Float3 wn1 = normals.n1;
       Float3 wn2 = normals.n2;
       $if(!transform_applied) {
-        wn0 = platform::transform::direction_transposed(w2o, wn0);
-        wn1 = platform::transform::direction_transposed(w2o, wn1);
-        wn2 = platform::transform::direction_transposed(w2o, wn2);
+        wn0 = core::transform::direction_transposed(w2o, wn0);
+        wn1 = core::transform::direction_transposed(w2o, wn1);
+        wn2 = core::transform::direction_transposed(w2o, wn2);
       };
       const Float3 N_unnorm = (1.0f - sd.u - sd.v) * wn0 + sd.u * wn1 + sd.v * wn2;
       const Float n_mag = length(N_unnorm);

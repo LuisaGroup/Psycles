@@ -45,7 +45,7 @@ VolumeAnalyticLightSampling::
             make_float3(
                 0.0f, 0.0f, -1.0f));
     const auto sphere_cap =
-        platform::sampling::
+        core::sampling::
             sin_squared_to_one_minus_cosine(
                 radius_squared /
                 max(

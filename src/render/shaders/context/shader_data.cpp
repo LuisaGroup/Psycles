@@ -1,12 +1,12 @@
 #include "shader_data.h"
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
 #include "evaluation.h"
 #include "transform.h"
 #include "../../schedule/memory/ooc/instance_partition_cache.h"
 #include "../../world/scene_data.h"
 
-#include <psycles/platform/transform.h>
+#include <psycles/core/transform_device.h>
 
 namespace psycles::render::detail {
 using namespace luisa::compute;
@@ -90,13 +90,13 @@ void setup_triangle_shader_data(const shaders::KernelGlobals &kg,
   sd.dPdv = vertices.v2 - vertices.v0;
   sd.P = vertices.v0 + sd.u * sd.dPdu + sd.v * sd.dPdv;
   $if(!transform_applied) {
-    sd.P = platform::transform::point(transforms.fetch_object_to_world(), sd.P);
+    sd.P = core::transform::point(transforms.fetch_object_to_world(), sd.P);
   };
   const auto negative_scale_applied =
       transform_applied &
       ((sd.object_flag &
         static_cast<unsigned>(abi::SD_OBJECT_NEGATIVE_SCALE)) != 0u);
-  sd.Ng = platform::vector_math::normalize_unchecked(select(cross(sd.dPdu, sd.dPdv),
+  sd.Ng = core::vector_math::normalize_unchecked(select(cross(sd.dPdu, sd.dPdv),
                                              cross(sd.dPdv, sd.dPdu),
                                              negative_scale_applied));
   sd.N = sd.Ng;
@@ -106,7 +106,7 @@ void setup_triangle_shader_data(const shaders::KernelGlobals &kg,
       *out_normals = normals;
     }
     const auto smooth =
-        platform::vector_math::normalize_with_length_floor((1.0f - sd.u - sd.v) * normals.n0 +
+        core::vector_math::normalize_with_length_floor((1.0f - sd.u - sd.v) * normals.n0 +
                                          sd.u * normals.n1 + sd.v * normals.n2);
     sd.N = select(smooth, sd.Ng, all(smooth == 0.0f));
   };

@@ -10,7 +10,7 @@
 #include <array>
 #include <cstdint>
 
-namespace psycles::platform::lookup3 {
+namespace psycles::core::device::lookup3 {
 
 using luisa::compute::Float;
 using luisa::compute::UInt;
@@ -35,4 +35,4 @@ template<typename... Values>
            (1.0f / static_cast<float>(0xffffffffu));
 }
 
-} // namespace psycles::platform::lookup3
+} // namespace psycles::core::device::lookup3

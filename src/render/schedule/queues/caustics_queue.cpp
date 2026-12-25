@@ -141,7 +141,7 @@ private:
   std::shared_ptr<VirtualTextureCache> _vt_cache;
   std::shared_ptr<OocAccelCache> _ooc_cache;
   std::shared_ptr<OocInstancePartitionCache> _partition_cache;
-  platform::DeviceFeatureSet _device_features{};
+  core::device::FeatureSet _device_features{};
   std::uint32_t _capacity{};
   luisa::uint _warp_size{};
   std::uint32_t _spectral_columns{};
@@ -188,7 +188,7 @@ public:
                     std::uint32_t capacity, std::uint32_t execution_block_size,
                     const ShaderOption &shader_option,
                     std::span<const std::string_view> producer_continuations,
-                    const platform::DeviceFeatureSet &device_features) noexcept
+                    const core::device::FeatureSet &device_features) noexcept
       : _evaluator{std::move(evaluator)},
         _vt_cache{std::move(vt_cache)},
         _ooc_cache{std::move(ooc_cache)},

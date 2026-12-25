@@ -5,7 +5,7 @@
 #include "microfacet_fresnel.h"
 #include "fresnel.h"
 #include <psycles/render/shaders/context/shader.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
 #include "thin_film_fresnel.h"
 
@@ -25,7 +25,7 @@ namespace thin_film = ::psycles::render::detail;
 
 namespace {
 
-using platform::vector_math::square;
+using core::vector_math::square;
 
 [[nodiscard]] Bool has_reflection(Expr<std::uint32_t> type) noexcept {
   return !closure_type::is_refraction_microfacet(type);

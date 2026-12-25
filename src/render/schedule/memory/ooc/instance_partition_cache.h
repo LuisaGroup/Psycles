@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/platform/lookup3.h>
+#include <psycles/core/lookup3_device.h>
 #include "../../queues/ray_spatial_order.h"
 
 #include <psycles/scene/scene.h>
@@ -142,7 +142,7 @@ struct PartitionInverseTransform {
   UInt a = core::lookup3::seed(1u);
   UInt b = a;
   UInt c = a + global_part_id;
-  platform::lookup3::operations.finalize(a, b, c);
+  core::device::lookup3::operations.finalize(a, b, c);
   return c.cast<float>() * (1.0f / 4294967296.0f);
 }
 

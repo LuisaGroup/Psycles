@@ -5,7 +5,7 @@
 #include <optional>
 #include <stdexcept>
 #include <utility>
-#include <psycles/platform/transform.h>
+#include <psycles/core/transform_device.h>
 #include <psycles/render/lenses/compound.h>
 #include <psycles/render/lenses/table.h>
 
@@ -77,14 +77,14 @@ struct CameraSample {
     const auto t=parameters.camera_transform;
     const auto frame=make_float4x4(t[0u],t[1u],-t[2u],t[3u]);
     const auto direction=[&](const lens::Ray<Dsl> &p) noexcept {
-        return normalize(platform::transform::direction(frame,make_float3(p.dx,p.dy,p.dz)));
+        return normalize(core::transform::direction(frame,make_float3(p.dx,p.dy,p.dz)));
     };
     const auto offset=[&](const lens::Ray<Dsl> &p) noexcept {
         const Float3 delta=make_float3(p.x-center.x,p.y-center.y,p.z-center.z);
-        return length(platform::transform::direction(frame,delta));
+        return length(core::transform::direction(frame,delta));
     };
     const Float3 d=direction(center);
-    const Float3 o=platform::transform::point(frame,make_float3(center.x,center.y,center.z));
+    const Float3 o=core::transform::point(frame,make_float3(center.x,center.y,center.z));
     const Float norm=1.f/max(cast<float>(dx.valid)+cast<float>(dy.valid),1.f);
     const Float dP=norm*(select(0.f,offset(dx),dx.valid)+select(0.f,offset(dy),dy.valid));
     const Float dD=norm*(select(0.f,length(d-direction(dx)),dx.valid)+select(0.f,length(d-direction(dy)),dy.valid));

@@ -1,4 +1,4 @@
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include <psycles/render/shaders/nodes/wave.h>
 
 #include <psycles/render/shaders/nodes/noise.h>
@@ -14,7 +14,7 @@ using DistortionNoiseCallable =
 
 [[nodiscard]] DistortionNoiseCallable
 distortion_noise_callable() noexcept {
-    return platform::record_once([] {
+    return core::device::record_once([] {
         return DistortionNoiseCallable{
             [](Float3 point,
                Float detail,

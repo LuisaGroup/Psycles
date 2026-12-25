@@ -139,7 +139,7 @@ RasterProjection make_projection(
   Mat4f translation;
   translation.elements[12] = -left; translation.elements[13] = -bottom;
   const auto screentondc = multiply(scale(1.0f / (right - left), 1.0f / (top - bottom), 1), translation);
-  const auto rastertoscreen = core::inverse_affine_transform(
+  const auto rastertoscreen = core::transform::inverse_affine(
       multiply(scale(float(width), float(height), 1), screentondc));
   const float n = camera.near_clip, f = camera.far_clip;
   Mat4f projection;
@@ -155,7 +155,7 @@ RasterProjection make_projection(
   auto camera_to_world = camera.transform;
   for (unsigned r = 0u; r < 3u; ++r) { camera_to_world.elements[8u + r] *= -1.0f; }
   result.world_to_ndc = multiply(screentondc, multiply(
-      projection, core::inverse_affine_transform(camera_to_world)));
+      projection, core::transform::inverse_affine(camera_to_world)));
   const auto &m = result.raster_to_camera;
   Vec3f dx{m.elements[0], m.elements[1], m.elements[2]};
   Vec3f dy{m.elements[4], m.elements[5], m.elements[6]};

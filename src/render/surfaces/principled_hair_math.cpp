@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "principled_hair_math.h"
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -13,7 +13,7 @@ using namespace luisa::compute;
 
 namespace {
 
-using platform::vector_math::square;
+using core::vector_math::square;
 
 } // namespace
 

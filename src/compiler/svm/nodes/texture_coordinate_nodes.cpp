@@ -103,7 +103,7 @@ public:
                         .out_offset = compiler.output("Mask"),
                         .bump_filter_width = bump_filter_width},
         need_derivatives);
-    compiler.add_node_data(make_transform(core::inverse_affine_transform(*t)));
+    compiler.add_node_data(make_transform(core::transform::inverse_affine(*t)));
   }
 };
 
@@ -230,7 +230,7 @@ public:
                      bump_offset);
       if (*use_transform) {
         compiler.add_node_data(
-            make_transform(core::inverse_affine_transform(*object_transform)));
+            make_transform(core::transform::inverse_affine(*object_transform)));
       }
     }
 

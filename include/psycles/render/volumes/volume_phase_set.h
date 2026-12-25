@@ -10,7 +10,7 @@
 #include <optional>
 
 #include <psycles/render/volumes/volume_phase.h>
-#include <psycles/platform/device_types.h>
+#include <psycles/core/device/types.h>
 
 #include <luisa/core/stl/vector.h>
 #include <luisa/dsl/local.h>
@@ -18,7 +18,7 @@
 
 namespace psycles::render {
 
-using namespace platform::device_types;
+using namespace core::device::types;
 
 inline constexpr std::uint32_t
     maximum_volume_phase_closures = 8u;

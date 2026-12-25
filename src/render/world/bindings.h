@@ -1,7 +1,7 @@
 #pragma once
 
 #include "types.h"
-#include "../../platform/device_bindings.h"
+#include "../../core/device/bindings.h"
 
 #include <psycles/scene/render.h>
 #include <psycles/render/integrators/transport/state.h>
@@ -14,7 +14,7 @@
 
 namespace psycles::render::detail {
 
-using namespace platform::bindings;
+using namespace core::device::bindings;
 
 using scene::CameraDesc;
 using scene::CameraProjection;

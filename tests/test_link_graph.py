@@ -97,8 +97,10 @@ def check(build, config, engine, headless, osl=True):
                    usd | {"psycles_bridge_hydra"})
     if engine:
         # Both consumers of the DSL archive must share one recording owner.
-        platform = {"psycles_platform"}
-        verify("psycles_platform", set(), set(), True)
+        device_core = {"psycles_device_core_objects"}
+        verify("psycles_device_core_objects", set(), set(), True)
+        platform = {"psycles_platform"} | device_core
+        verify("psycles_platform", device_core, device_core, True)
 
         def library_type(name):
             return json.loads((reply / by_name[name]["jsonFile"]).read_text())["type"]
@@ -173,7 +175,7 @@ def check(build, config, engine, headless, osl=True):
         if headless:
             compat = {"psycles_engine"} | graph
             verify("psycles_runtime_link_tests", compat, runtime | compat, True)
-    elif {"psycles_platform", "psycles_luisa", "psycles_engine", "psycles_capi"} & by_name.keys():
+    elif {"psycles_platform", "psycles_device_core_objects", "psycles_luisa", "psycles_engine", "psycles_capi"} & by_name.keys():
         raise ValueError("Device targets in a host-only configuration")
     if headless:
         unexpected = {"psycles_frontend_blender", "psycles_frontend_usd", "psycles_blender",

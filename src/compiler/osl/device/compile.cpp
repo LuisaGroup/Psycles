@@ -1,6 +1,6 @@
 #include "compile.h"
 #include <psycles/core/lookup3.h>
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 
 #include <psycles/scene/abi.h>
 
@@ -1835,7 +1835,7 @@ protected:
 } // namespace
 
 CompiledScript compile_callable(const ScriptBinding &script) {
-  return platform::record_variant(script_cache_key(script), [&] { return compile_script(script); });
+  return core::device::record_variant(script_cache_key(script), [&] { return compile_script(script); });
 }
 
 } // namespace psycles::compiler::osl

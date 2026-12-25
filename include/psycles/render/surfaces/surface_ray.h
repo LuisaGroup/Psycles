@@ -12,7 +12,7 @@
 #include <luisa/dsl/rtx/ray.h>
 #include <luisa/dsl/sugar.h>
 
-#include <psycles/platform/transform.h>
+#include <psycles/core/transform_device.h>
 
 namespace psycles::render::surfaces::ray {
 
@@ -146,7 +146,7 @@ smooth_surface_offset(
     const auto object_normal =
         n0 * u + n1 * v + n2 * w;
     const auto transformed_normal =
-        platform::transform::direction(object_to_world, object_normal);
+        core::transform::direction(object_to_world, object_normal);
     const auto world_normal = luisa::compute::select(
         transformed_normal, object_normal, transform_applied);
 
@@ -321,9 +321,9 @@ shadow_terminator_origin(
         n1,
         n2);
     const auto transformed_origin =
-        platform::transform::point(world_to_object, origin.position);
+        core::transform::point(world_to_object, origin.position);
     const auto transformed_direction =
-        platform::transform::direction(world_to_object, light_direction);
+        core::transform::direction(world_to_object, light_direction);
     const auto object_origin = luisa::compute::select(
         transformed_origin, origin.position, transform_applied);
     const auto object_direction = luisa::compute::select(
@@ -396,9 +396,9 @@ surface_shadow_certificate(
     auto result = world_position;
     $if(skip_self) {
         const auto transformed_origin =
-            platform::transform::point(world_to_object, world_position);
+            core::transform::point(world_to_object, world_position);
         const auto transformed_direction =
-            platform::transform::direction(world_to_object, light_direction);
+            core::transform::direction(world_to_object, light_direction);
         const auto object_origin = luisa::compute::select(
             transformed_origin, world_position, transform_applied);
         const auto object_direction = luisa::compute::select(

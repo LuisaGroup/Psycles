@@ -1,7 +1,7 @@
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include "walk.h"
 #include "../../../shaders/closures/prepare.h"
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 #include "../../../schedule/svm_compilation_policy.h"
 
 #include "../../../surfaces/microfacet_fresnel.h"
@@ -13,10 +13,10 @@
 #include "../../../shaders/context/shadow.h"
 
 #include <psycles/render/lights/analytic_light_sampling.h>
-#include <psycles/platform/lookup3.h>
+#include <psycles/core/lookup3_device.h>
 #include <psycles/render/integrators/transport/state.h>
-#include <psycles/platform/directions.h>
-#include <psycles/platform/transform.h>
+#include <psycles/core/device/directions.h>
+#include <psycles/core/transform_device.h>
 
 #include <algorithm>
 #include <utility>
@@ -113,7 +113,7 @@ CausticsSpectralContext::CausticsSpectralContext(
           2u, shaders::maximum_closure_capacity)} {}
 
 Callable<MnInv2x2(luisa::float4)> invert_2x2_callable() noexcept {
-  return platform::record_once([]() noexcept {
+  return core::device::record_once([]() noexcept {
     // 2x2 matrix stored row-major as (m00, m01, m10, m11).
     Callable result{[](Float4 m) noexcept {
       Var<MnInv2x2> out{};
@@ -132,7 +132,7 @@ Callable<MnInv2x2(luisa::float4)> invert_2x2_callable() noexcept {
 
 Callable<luisa::float4(luisa::float4, luisa::float4)>
 mul_2x2_callable() noexcept {
-  return platform::record_once([]() noexcept {
+  return core::device::record_once([]() noexcept {
     Callable result{[](Float4 a, Float4 b) noexcept {
       return make_float4(
           a.x * b.x + a.y * b.z,
@@ -151,7 +151,7 @@ Callable<ConstraintVertexEval(
     luisa::float3, luisa::float3, luisa::float3, bool, bool, bool,
     luisa::float3, luisa::float3)>
 eval_mnee_constraint_vertex_callable() noexcept {
-  return platform::record_once([]() noexcept {
+  return core::device::record_once([]() noexcept {
     Callable result{[](Float3 p_prev, Float3 p, Float3 p_next, Float3 n,
                        Float3 T1, Float3 T2, Float3 dn_dx, Float3 dn_dy,
                        Float eta, Float3 T1_prev, Float3 T2_prev,
@@ -250,7 +250,7 @@ eval_mnee_constraint_vertex_callable() noexcept {
 
 Callable<ConstraintVertexEval(SmsConstraintInput)>
 eval_sms_constraint_vertex_callable() noexcept {
-  return platform::record_once([]() noexcept {
+  return core::device::record_once([]() noexcept {
     Callable result{[](Var<SmsConstraintInput> in) noexcept {
       Var<ConstraintVertexEval> out{};
       const auto d_in = in.p_prev - in.p;
@@ -485,7 +485,7 @@ void evaluate_caster_surface_svm(
   shaders::TriangleVertices vertices{};
   shaders::TriangleNormals normals{};
   Var<InstanceGpu> inst_gpu{};
-  const auto lcg = platform::lookup3::hash(
+  const auto lcg = core::device::lookup3::hash(
       task.rng_hash ^ 0x6c8e9cf5u, task.rng_offset, task.sample_index);
   auto setup = setup_ray_shader_data(
       eval.scene, ctx.kg_caster, ray, hit.inst, hit.prim, hit.bary, hit.t,
@@ -527,8 +527,8 @@ void build_caster_geometry_frame(
   Float3 dp_du = vertices.v1 - vertices.v0;
   Float3 dp_dv = vertices.v2 - vertices.v0;
   $if(!transform_applied) {
-    dp_du = platform::transform::direction(o2w, dp_du);
-    dp_dv = platform::transform::direction(o2w, dp_dv);
+    dp_du = core::transform::direction(o2w, dp_du);
+    dp_dv = core::transform::direction(o2w, dp_dv);
   };
 
   const auto L_u = max(length(dp_du), 1.0e-8f);
@@ -540,7 +540,7 @@ void build_caster_geometry_frame(
 
   const auto negative_scale_applied =
       (sd.object_flag & static_cast<unsigned>(abi::SD_OBJECT_NEGATIVE_SCALE)) != 0u;
-  const auto ng_raw = platform::vector_math::normalize_with_length_floor(
+  const auto ng_raw = core::vector_math::normalize_with_length_floor(
       select(cross(dp_du, dp_dv), cross(dp_dv, dp_du), negative_scale_applied));
   const auto side_sign = select(1.0f, -1.0f, backfacing);
   v.ng = side_sign * ng_raw;
@@ -555,9 +555,9 @@ void build_caster_geometry_frame(
     auto wn1 = normals.n1;
     auto wn2 = normals.n2;
     $if(!transform_applied) {
-      wn0 = platform::transform::direction_transposed(w2o, wn0);
-      wn1 = platform::transform::direction_transposed(w2o, wn1);
-      wn2 = platform::transform::direction_transposed(w2o, wn2);
+      wn0 = core::transform::direction_transposed(w2o, wn0);
+      wn1 = core::transform::direction_transposed(w2o, wn1);
+      wn2 = core::transform::direction_transposed(w2o, wn2);
     };
     const auto N_unnorm =
         (1.0f - sd.u - sd.v) * wn0 + sd.u * wn1 + sd.v * wn2;
@@ -1296,14 +1296,14 @@ LightTangentBasis compute_light_tangent_basis(
     light_e2 = light_gpu_axis_y(light);
   }
   $elif(is_distant) {
-    const auto basis = platform::sampling::make_orthonormals(last_wo);
+    const auto basis = core::sampling::make_orthonormals(last_wo);
     light_e1 = basis.tangent;
     light_e2 = basis.bitangent;
   }
   $else {
     const auto basis_ref =
         select(last_wo, task.light_normal, light_gpu_radius(light) > 0.0f);
-    const auto basis = platform::sampling::make_orthonormals(basis_ref);
+    const auto basis = core::sampling::make_orthonormals(basis_ref);
     light_e1 = basis.tangent;
     light_e2 = basis.bitangent;
   };
@@ -1468,7 +1468,7 @@ Bool evaluate_receiver_radiance(
     shaders::ClosurePool recv_closures{ctx.closure_cap, recv_pool_opts};
     const auto recv_cam_ray =
         make_ray(task.receiver_p + task.receiver_wi, -task.receiver_wi, 0.0f, 2.0f);
-    const auto recv_lcg = platform::lookup3::hash(
+    const auto recv_lcg = core::device::lookup3::hash(
         task.rng_hash ^ 0x9e3779b9u, task.rng_offset, task.sample_index);
     auto recv_setup = setup_ray_shader_data(
         eval.scene, kg_recv, recv_cam_ray, task.receiver_inst,

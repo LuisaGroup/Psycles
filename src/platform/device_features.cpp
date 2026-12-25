@@ -38,10 +38,10 @@ alignment_u32(std::size_t value) noexcept {
 
 } // namespace
 
-DeviceFeatureSet
+core::device::FeatureSet
 resolve_device_features(const DeviceFeatureProbeInputs &inputs,
                         const DeviceFeatureOverrides &overrides) noexcept {
-  DeviceFeatureSet out{};
+  core::device::FeatureSet out{};
   const luisa::compute::CudaCapabilities no_cuda{};
   const auto has_cuda = inputs.cuda_caps.has_value();
   const auto &caps = has_cuda ? *inputs.cuda_caps : no_cuda;
@@ -151,7 +151,7 @@ resolve_device_features(const DeviceFeatureProbeInputs &inputs,
 }
 
 std::string
-format_device_features(const DeviceFeatureSet &features,
+format_device_features(const core::device::FeatureSet &features,
                        std::string_view backend_label) {
   std::string out;
   out.reserve(1024u);
@@ -258,7 +258,7 @@ format_device_features(const DeviceFeatureSet &features,
   return out;
 }
 
-DeviceFeatureSet
+core::device::FeatureSet
 query_device_features(luisa::compute::Device &device,
                       const DeviceFeatureOverrides &overrides) noexcept {
   DeviceFeatureProbeInputs inputs{};
@@ -301,7 +301,7 @@ void assert_cuda_only_feature_allowed(
 
 bool try_append_cuda_write_u32_slots(
     luisa::compute::CommandList &cmdlist,
-    const DeviceFeatureSet &features,
+    const core::device::FeatureSet &features,
     luisa::span<const CounterWriteSlot> slots) noexcept {
   if (!features.stream_mem_op || !features.stream_mem_op_atomic ||
       slots.empty()) {
@@ -327,7 +327,7 @@ bool try_append_cuda_write_u32_slots(
 
 bool try_append_cuda_write_u32_slot(
     luisa::compute::CommandList &cmdlist,
-    const DeviceFeatureSet &features,
+    const core::device::FeatureSet &features,
     std::uint64_t buffer_handle,
     std::size_t byte_offset,
     std::uint32_t value) noexcept {
@@ -338,7 +338,7 @@ bool try_append_cuda_write_u32_slot(
 
 bool try_append_cuda_atomic_add_u32(
     luisa::compute::CommandList &cmdlist,
-    const DeviceFeatureSet &features,
+    const core::device::FeatureSet &features,
     luisa::span<const CounterWriteSlot> additions) noexcept {
   if (!features.stream_mem_op || !features.stream_mem_op_atomic ||
       additions.empty()) {
@@ -365,7 +365,7 @@ bool try_append_cuda_atomic_add_u32(
 
 bool try_append_cuda_atomic_add_u32(
     luisa::compute::CommandList &cmdlist,
-    const DeviceFeatureSet &features,
+    const core::device::FeatureSet &features,
     std::uint64_t buffer_handle,
     std::size_t byte_offset,
     std::uint32_t value) noexcept {

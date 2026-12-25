@@ -1,8 +1,8 @@
 #pragma once
 
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
-namespace psycles::platform::sampling {
+namespace psycles::core::sampling {
 
 struct OrthonormalBasis {
     luisa::compute::Float3 tangent;
@@ -39,7 +39,7 @@ struct OrthonormalBasis {
     const auto unnormalized_bitangent =
         cross(normal, candidate_tangent);
     const auto bitangent =
-        platform::vector_math::safe_normalize_nonzero(
+        core::vector_math::safe_normalize_nonzero(
             unnormalized_bitangent);
     const auto candidate = OrthonormalBasis{
         .tangent = cross(bitangent, normal),
@@ -60,11 +60,11 @@ struct OrthonormalBasis {
     luisa::compute::Float3 normal,
     luisa::compute::Float3 tangent) noexcept {
     using namespace luisa::compute;
-    const auto bitangent = platform::vector_math::normalize_unchecked(
+    const auto bitangent = core::vector_math::normalize_unchecked(
         cross(normal, tangent));
     return {
         .tangent = cross(bitangent, normal),
         .bitangent = bitangent};
 }
 
-} // namespace psycles::platform::sampling
+} // namespace psycles::core::sampling

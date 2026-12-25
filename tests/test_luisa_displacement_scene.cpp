@@ -496,7 +496,7 @@ public:
 
   const auto camera_transform = to_luisa(scene->camera.transform);
   const auto camera_inverse_transform = to_luisa(
-      psycles::core::inverse_affine_transform(scene->camera.transform));
+      psycles::core::transform::inverse_affine(scene->camera.transform));
   const auto camera_world_to_ndc = to_luisa(
       psycles::render::sensors::make_projection(scene->camera, 1u, 1u)
           .world_to_ndc);

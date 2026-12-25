@@ -1,5 +1,5 @@
 #include <psycles/core/constants.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 #include <psycles/render/surfaces/visible_normal.h>
 
 #include <algorithm>
@@ -15,7 +15,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace sample_mapping =
-    psycles::platform::sampling;
+    psycles::core::sampling;
 
 struct SampleCase {
     luisa::float3 normal;

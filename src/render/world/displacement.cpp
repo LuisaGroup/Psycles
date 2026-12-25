@@ -1,4 +1,4 @@
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include "displacement.h"
 #include "../schedule/svm_compilation_policy.h"
 
@@ -353,7 +353,7 @@ MeshDisplacementSceneComponent::build(
             scene->shader_runtime->compilation.table.shader_count);
         const auto camera_transform = to_luisa(scene->camera.transform);
         const auto camera_inverse_transform = to_luisa(
-            core::inverse_affine_transform(scene->camera.transform));
+            core::transform::inverse_affine(scene->camera.transform));
         const auto camera_setup = sensors::make_projection(
             scene->camera, 1u, 1u);
         const auto camera_world_to_ndc = to_luisa(camera_setup.world_to_ndc);
@@ -491,7 +491,7 @@ MeshDisplacementSceneComponent::build(
 
             auto shader_iter = shader_cache.find(active_shader_mask);
             if (shader_iter == shader_cache.end()) {
-                const platform::RecordingScope recording{
+                const core::device::RecordingScope recording{
                     scene->device_features, scene->tuning.native_sfu_fast_math,
                     scene->tuning.recording};
                 Kernel1D evaluate =

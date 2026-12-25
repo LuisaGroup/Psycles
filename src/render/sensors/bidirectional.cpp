@@ -3,7 +3,7 @@
 #include "../integrators/transport/bidir/normalize.h"
 #include "../world/types.h"
 
-#include <psycles/platform/transform.h>
+#include <psycles/core/transform_device.h>
 #include <luisa/core/mathematics.h>
 #include <algorithm>
 #include <cmath>
@@ -75,16 +75,16 @@ Var<BidirCameraRay> bidir_camera_generate_ray(
   const Float cycles_y = cast<float>(cam.full_height - 1u - full_y);
   const Float raster_x = cast<float>(full_x) + sub_u.x;
   const Float raster_y = cycles_y + (1.0f - sub_u.y);
-  const Float3 p_cam = platform::transform::perspective(
+  const Float3 p_cam = core::transform::perspective(
       cam.raster_to_cam, make_float3(raster_x, raster_y, 0.0f));
   $if(cam.is_ortho != 0u) {
-    out.origin = platform::transform::point(cam.cam_to_world, p_cam + make_float3(0.0f, 0.0f, cam.near_clip));
+    out.origin = core::transform::point(cam.cam_to_world, p_cam + make_float3(0.0f, 0.0f, cam.near_clip));
     out.dir = normalize(cam.cam_forward);
     out.pdf_we_dir = 1.0f;
     out.valid = true;
   }
   $else {
-    const Float3 d_world = safe_normalize(platform::transform::direction(cam.cam_to_world, p_cam), cam.cam_forward);
+    const Float3 d_world = safe_normalize(core::transform::direction(cam.cam_to_world, p_cam), cam.cam_forward);
     const Float z_inv = 1.0f / max(abs(normalize(p_cam).z), 1.0e-6f);
     out.origin = cam.cam_pos + d_world * (cam.near_clip * z_inv);
     out.dir = d_world;
@@ -102,9 +102,9 @@ Float bidir_camera_pdf_we_dir(
   $if(cam.is_ortho == 0u) {
     const Float cos_t = dot(dir_world, cam.cam_forward);
     $if(cos_t > 1.0e-6f) {
-      const Float3 d_cam = platform::transform::direction(cam.world_to_cam, dir_world);
+      const Float3 d_cam = core::transform::direction(cam.world_to_cam, dir_world);
       $if(d_cam.z > 1.0e-6f) {
-        const Float3 r = platform::transform::perspective(cam.cam_to_raster, d_cam);
+        const Float3 r = core::transform::perspective(cam.cam_to_raster, d_cam);
         const Float fx = r.x;
         const Float fy = r.y;
         $if((fx >= 0.0f) & (fx < cast<float>(cam.full_width)) &
@@ -131,9 +131,9 @@ Var<BidirCameraWiSample> bidir_camera_sample_wi(
       const Float3 wi = d / dist;
       const Float cos_t = dot(wi, cam.cam_forward);
       $if(cos_t > 1.0e-6f) {
-        const Float3 p_cam = platform::transform::point(cam.world_to_cam, ref_p);
+        const Float3 p_cam = core::transform::point(cam.world_to_cam, ref_p);
         $if(p_cam.z > 1.0e-6f) {
-          const Float3 r = platform::transform::perspective(cam.cam_to_raster, p_cam);
+          const Float3 r = core::transform::perspective(cam.cam_to_raster, p_cam);
           const Float rx = r.x;
           const Float ry = r.y;
           $if((rx >= 0.0f) & (rx < cast<float>(cam.full_width)) &

@@ -6,7 +6,7 @@
 
 #include <psycles/core/constants.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -47,7 +47,7 @@ BsdfEvaluation bsdf_diffuse_toon_eval(const shaders::ToonClosure &closure,
     const auto sample_angle = toon_sample_angle(closure);
     $if(angle < sample_angle) {
       pdf = core::inverse_two_pi /
-            platform::sampling::one_minus_cosine_from_angle(sample_angle);
+            core::sampling::one_minus_cosine_from_angle(sample_angle);
       value = make_float3(pdf * toon_intensity(closure.param.size,
                                                closure.param.smooth, angle));
     };
@@ -59,9 +59,9 @@ BsdfSample bsdf_diffuse_toon_sample(const shaders::ToonClosure &closure,
                                     Expr<luisa::float3> Ng, Expr<luisa::float3>,
                                     Expr<luisa::float2> random) noexcept {
   const auto sample_angle = toon_sample_angle(closure);
-  const auto cone = platform::sampling::sample_uniform_cone(
+  const auto cone = core::sampling::sample_uniform_cone(
       closure.common.N,
-      platform::sampling::one_minus_cosine_from_angle(sample_angle), random);
+      core::sampling::one_minus_cosine_from_angle(sample_angle), random);
   Float3 value = make_float3(0.0f);
   Float pdf = cone.pdf;
   UInt label = shaders::closure::label_none;
@@ -93,7 +93,7 @@ BsdfEvaluation bsdf_glossy_toon_eval(const shaders::ToonClosure &closure,
     const auto sample_angle = toon_sample_angle(closure);
     $if(angle < sample_angle) {
       pdf = core::inverse_two_pi /
-            platform::sampling::one_minus_cosine_from_angle(sample_angle);
+            core::sampling::one_minus_cosine_from_angle(sample_angle);
       value = make_float3(pdf * toon_intensity(closure.param.size,
                                                closure.param.smooth, angle));
     };
@@ -113,9 +113,9 @@ BsdfSample bsdf_glossy_toon_sample(const shaders::ToonClosure &closure,
   $if(incoming_cosine > 0.0f) {
     const auto reflection = (2.0f * incoming_cosine) * closure.common.N - wi;
     const auto sample_angle = toon_sample_angle(closure);
-    const auto cone = platform::sampling::sample_uniform_cone(
+    const auto cone = core::sampling::sample_uniform_cone(
         reflection,
-        platform::sampling::one_minus_cosine_from_angle(sample_angle),
+        core::sampling::one_minus_cosine_from_angle(sample_angle),
         random);
     wo = cone.direction;
     $if((dot(Ng, wo) > 0.0f) & (dot(closure.common.N, wo) > 0.0f)) {

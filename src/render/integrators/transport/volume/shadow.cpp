@@ -6,7 +6,7 @@
 #include "random.h"
 #include "../../../shaders/context/volume.h"
 
-#include <psycles/platform/lookup3.h>
+#include <psycles/core/lookup3_device.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/samplers/address.h>
 #include <psycles/render/volumes/heterogeneous_volume_collision.h>
@@ -192,7 +192,7 @@ class VolumeShadowComponentImpl final
                 const PathVolumeShader volume_shader{
                     _scene, sample.invocation.parameters, ray_origin, ray_direction,
                     interval.minimum(), 0.5f, shadow_stack.entry(0u).object, shader_state,
-                    platform::lookup3::hash(sample.rng_hash ^ 0xd9111870u,
+                    core::device::lookup3::hash(sample.rng_hash ^ 0xd9111870u,
                                              shadow_rng_offset, sample.sample_index),
                     true, false,
                     Spectral ? &sample.spectrum() : nullptr,
@@ -413,8 +413,8 @@ UInt2 photon_medium_key(const SceneData &scene, const VolumeStack &stack) noexce
         } else {
             // No limit on the number of volumes. Use both words of an
             // order-independent fingerprint, including per-instance identity.
-            key += make_uint2(platform::lookup3::hash(entry.object, entry.shader, entry.instance_id),
-                              platform::lookup3::hash(entry.instance_id, entry.object, entry.shader ^ 0x36c1839du));
+            key += make_uint2(core::device::lookup3::hash(entry.object, entry.shader, entry.instance_id),
+                              core::device::lookup3::hash(entry.instance_id, entry.object, entry.shader ^ 0x36c1839du));
         }
     };
     return select(key, make_uint2(1u, 0u), !stack.empty() & all(key == make_uint2(0u)));
@@ -446,7 +446,7 @@ SampledSpectrum photon_volume_transmittance(
     };
     ShadowInput input{{config, parameters}, task.path_depth, task.transparent_depth,
                       task.diffuse_depth, task.glossy_depth, task.transmission_depth,
-                      task.portal_depth, platform::lookup3::hash(
+                      task.portal_depth, core::device::lookup3::hash(
                           task.rng_hash, segment, 0x809140c7u),
                       task.rng_offset, task.sample_index, task.u_lambda, task.path_flags};
     const VolumeShadowComponentImpl traversal{config};

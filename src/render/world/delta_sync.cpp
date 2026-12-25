@@ -191,7 +191,7 @@ void update_kernel_object_transform(
     auto &obj = objects.image.objects[cycles_object_index];
     obj.tfm = pack_kernel_transform(transform);
     obj.itfm = pack_kernel_transform(
-        core::inverse_affine_transform(transform));
+        core::transform::inverse_affine(transform));
     auto &flags = objects.image.object_flags[cycles_object_index];
     if (transform_has_negative_scale(transform)) {
         flags |= compiler::svm::SD_OBJECT_NEGATIVE_SCALE;

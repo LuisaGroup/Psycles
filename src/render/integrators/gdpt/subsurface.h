@@ -14,7 +14,7 @@
 #include <psycles/core/constants.h>
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 #include <psycles/render/surfaces/visible_normal.h>
 #include <psycles/render/volumes/volume_phase.h>
 
@@ -195,7 +195,7 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
   const Float2 diff_r = make_float2(random.x * 2.0f, random.y);
   const Float2 refr_r = make_float2(select(random.x, 2.0f * (random.x - 0.5f), is_skin),
                                     random.y);
-  const Float3 diff_d = platform::sampling::sample_cosine_hemisphere(
+  const Float3 diff_d = core::sampling::sample_cosine_hemisphere(
                             -bssrdf_normal, diff_r)
                             .direction;
   const Float3 half = psycles::render::surfaces::sample_ggx_visible_normal(

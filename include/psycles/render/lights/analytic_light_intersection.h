@@ -75,7 +75,7 @@ intersect_point_geometry(
                 const auto center_distance_squared =
                     dot(center_offset, center_offset);
                 const auto sphere_cap =
-                    platform::sampling::
+                    core::sampling::
                         sin_squared_to_one_minus_cosine(
                             radius_squared /
                             max(

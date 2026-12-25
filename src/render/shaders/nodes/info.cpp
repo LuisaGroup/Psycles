@@ -3,11 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "../context/evaluation.h"
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
 #include <psycles/core/constants.h>
-#include <psycles/platform/lookup3.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/lookup3_device.h>
+#include <psycles/core/device/directions.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -57,7 +57,7 @@ void node_object_info(Cursor &cursor, Stack &stack,
         break;
     }
   };
-  if (const auto ct = platform::try_const_uint(info_type)) {
+  if (const auto ct = core::device::try_const_uint(info_type)) {
     emit_one(*ct);
     return;
   }
@@ -93,8 +93,8 @@ void node_particle_info(Cursor &cursor, Stack &stack,
         const auto index = services.particle_index(particle);
         stack_store_float(
             stack, output_offset,
-            platform::lookup3::uint_to_float_inclusive(
-                platform::lookup3::hash(index, 0u)));
+            core::device::lookup3::uint_to_float_inclusive(
+                core::device::lookup3::hash(index, 0u)));
         break;
       }
       case NODE_INFO_PAR_AGE: {
@@ -138,7 +138,7 @@ void node_particle_info(Cursor &cursor, Stack &stack,
         break;
     }
   };
-  if (const auto ct = platform::try_const_uint(info_type)) {
+  if (const auto ct = core::device::try_const_uint(info_type)) {
     emit_one(*ct);
     return;
   }
@@ -199,7 +199,7 @@ void node_hair_info(Cursor &cursor, Stack &stack,
               -(incoming - shader_data.dPdu *
                                (dot(shader_data.dPdu, incoming) /
                                 dot(shader_data.dPdu, shader_data.dPdu)));
-          tangent_normal = platform::vector_math::normalize_unchecked(tangent_normal);
+          tangent_normal = core::vector_math::normalize_unchecked(tangent_normal);
         };
         stack_store_float3(stack, output_offset, tangent_normal);
         break;
@@ -208,7 +208,7 @@ void node_hair_info(Cursor &cursor, Stack &stack,
         break;
     }
   };
-  if (const auto ct = platform::try_const_uint(info_type)) {
+  if (const auto ct = core::device::try_const_uint(info_type)) {
     emit_one(*ct);
     return;
   }
@@ -251,7 +251,7 @@ void node_point_info(Cursor &cursor, Stack &stack,
         break;
     }
   };
-  if (const auto ct = platform::try_const_uint(info_type)) {
+  if (const auto ct = core::device::try_const_uint(info_type)) {
     emit_one(*ct);
     return;
   }
@@ -312,7 +312,7 @@ void node_ambient_occlusion(Cursor &cursor, Stack &stack,
       const auto u = lcg_step_float(shader_data.lcg_state);
       const auto v = lcg_step_float(shader_data.lcg_state);
       const auto randu = (sample.cast<float>() + u) * inv_samples;
-      const auto dir = platform::sampling::sample_cosine_hemisphere(
+      const auto dir = core::sampling::sample_cosine_hemisphere(
                            normal, make_float2(randu, v))
                            .direction;
       const auto ray = make_ray(shader_data.P, dir, 0.0f, max_dist);
@@ -325,7 +325,7 @@ void node_ambient_occlusion(Cursor &cursor, Stack &stack,
   };
 
   stack_store_float_if_valid(stack, out_ao_offset, ao);
-  if (const auto out_color = platform::try_const_uint(out_color_offset);
+  if (const auto out_color = core::device::try_const_uint(out_color_offset);
       !out_color.has_value() || *out_color != SVM_STACK_INVALID) {
     $if(out_color_offset != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
       const auto color =
@@ -404,7 +404,7 @@ void node_bevel(Cursor &cursor, Stack &stack,
       const auto rand_disk = services.bevel_sample_disk(sample, num_samples);
 
       Float3 disk_N = shader_data.Ng;
-      const auto basis = platform::sampling::make_orthonormals(disk_N);
+      const auto basis = core::sampling::make_orthonormals(disk_N);
       Float3 disk_T = basis.tangent;
       Float3 disk_B = basis.bitangent;
       Float pick_pdf_N = 0.5f;
@@ -480,7 +480,7 @@ void node_bevel(Cursor &cursor, Stack &stack,
         const auto dPdu = hit_verts.v1 - hit_verts.v0;
         const auto dPdv = hit_verts.v2 - hit_verts.v0;
         Float3 hit_P = hit_verts.v0 + hit_u * dPdu + hit_v * dPdv;
-        Float3 hit_Ng = platform::vector_math::normalize_unchecked(
+        Float3 hit_Ng = core::vector_math::normalize_unchecked(
             select(cross(dPdu, dPdv), cross(dPdv, dPdu), negative_scale_applied));
 
         Float3 N = hit_Ng;
@@ -492,7 +492,7 @@ void node_bevel(Cursor &cursor, Stack &stack,
           hit_sd.v = hit_v;
           hit_sd.shader = hit_shader;
           const auto normals = triangle_normals(kernel_globals, hit_sd);
-          const auto smooth = platform::vector_math::normalize_with_length_floor(
+          const auto smooth = core::vector_math::normalize_with_length_floor(
               (1.0f - hit_u - hit_v) * normals.n0 + hit_u * normals.n1 +
               hit_v * normals.n2);
           N = select(smooth, hit_Ng, all(smooth == 0.0f));
@@ -522,7 +522,7 @@ void node_bevel(Cursor &cursor, Stack &stack,
       sample += 1u;
     };
 
-    const auto norm_sum = platform::vector_math::normalize_with_length_floor(sum_N);
+    const auto norm_sum = core::vector_math::normalize_with_length_floor(sum_N);
     const auto has_bevel = any(norm_sum != 0.0f);
     const auto oriented =
         select(norm_sum, -norm_sum,
@@ -530,12 +530,12 @@ void node_bevel(Cursor &cursor, Stack &stack,
     bevel_N = select(shader_data.N, oriented, has_bevel);
   };
 
-  if (const auto normal_slot = platform::try_const_uint(normal_offset);
+  if (const auto normal_slot = core::device::try_const_uint(normal_offset);
       !normal_slot.has_value() || *normal_slot != SVM_STACK_INVALID) {
     $if(normal_offset != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
       const auto ref_N = stack_load_float3(stack, normal_offset);
       const auto shifted =
-          platform::vector_math::normalize_with_length_floor(ref_N + (bevel_N - shader_data.N));
+          core::vector_math::normalize_with_length_floor(ref_N + (bevel_N - shader_data.N));
       bevel_N = select(shifted, shader_data.N, all(shifted == 0.0f));
     };
   }

@@ -19,7 +19,9 @@ A private integrator needs no installed headers.
 | Host data, snapshots, deltas and validation | `scene` |
 | Image and lens files, color management | `io` |
 | Shader graphs, bytecode, direct lowering, OSL translation | `compiler` |
-| Device capabilities, math intrinsics, storage and recording support | `platform` |
+| Device expressions, recording, sampling and bindings | `core/device` |
+| Affine inverse, device transforms and vectors | `core/transform`, `core/transform_device`, `core/vector_math` |
+| Capability probing, native intrinsics, storage and OS support | `platform` |
 | Geometry, bindings, acceleration and device scene updates | `render/world` |
 | Kernel execution, Coro, queues, tiling, OOC and VT budgets | `render/schedule` |
 | Estimator math and global algorithm phases | `render/integrators/<name>` |
@@ -100,8 +102,8 @@ register-backed representations.
 Keep per-engine options in `EngineConfig`. Read environment overrides at
 the application boundary via `apply_psycles_env_overrides`. Never capture the
 first device, scene or environment in a function-local static. Use
-`platform::record_once` for a stateless recording and
-`platform::record_variant` for an explicit structural key. Keep immutable
+`core::device::record_once` for a stateless recording and
+`core::device::record_variant` for an explicit structural key. Keep immutable
 LUTs and compiled resources at the narrowest owner that supports reuse.
 Cache data by all inputs that can change its meaning. Include content edits
 and removal in reload tests. Invalidate a compiled program only when its

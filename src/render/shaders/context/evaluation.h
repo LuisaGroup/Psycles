@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include "../../../platform/expression.h"
+#include "../../../core/device/expression.h"
 
 #include <psycles/render/shaders/nodes/color_nodes.h>
 #include <psycles/render/shaders/context/shader.h>

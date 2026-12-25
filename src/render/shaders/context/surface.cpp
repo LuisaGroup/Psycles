@@ -1,6 +1,6 @@
 #include "surface.h"
 #include "../closures/prepare.h"
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 #include "../../schedule/svm_compilation_policy.h"
 
 #include "kernel_globals.h"
@@ -12,7 +12,7 @@
 #include "../closures/subsurface_exit.h"
 
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/lookup3.h>
+#include <psycles/core/lookup3_device.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/compiler/lowering/translator.h>
 
@@ -280,7 +280,7 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
         };
         const auto normal = select(
             _shader_data->N,
-            platform::vector_math::normalize_with_length_floor(average_normal),
+            core::vector_math::normalize_with_length_floor(average_normal),
             nonzero(average_normal));
         result.aov.albedo = diffuse;
         result.aov.glossy_albedo = glossy;
@@ -540,7 +540,7 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
               ? UInt{*context.cycles_object_flags}
               : _scene->shader_runtime->objects->object_flag_buffer->read(
                     context.cycles_object_index);
-      const auto lcg_state = platform::lookup3::hash(
+      const auto lcg_state = core::device::lookup3::hash(
           context.rng_hash ^ 0xb4bc3953u,
           context.rng_offset,
           context.sample_index);

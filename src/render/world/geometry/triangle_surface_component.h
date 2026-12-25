@@ -1,12 +1,12 @@
 #pragma once
 
-#include <psycles/platform/device_types.h>
+#include <psycles/core/device/types.h>
 
 #include <memory>
 
 namespace psycles::render::detail {
 
-using namespace platform::device_types;
+using namespace core::device::types;
 
 struct CyclesTriangleSurfaceInput {
   luisa::compute::Float4x4 object_to_world;

@@ -5,7 +5,7 @@
 #include "../context/evaluation.h"
 #include "../context/transform.h"
 
-#include <psycles/platform/transform.h>
+#include <psycles/core/transform_device.h>
 
 namespace psycles::render::shaders::detail {
 
@@ -22,9 +22,9 @@ Float4x4 packed_transform(Cursor &cursor) noexcept {
 
 Dual3 transform_point(Expr<luisa::float4x4> transform,
                       const Dual3 &value) noexcept {
-  return {.val = platform::transform::point(transform, value.val),
-          .dx = platform::transform::direction(transform, value.dx),
-          .dy = platform::transform::direction(transform, value.dy)};
+  return {.val = core::transform::point(transform, value.val),
+          .dx = core::transform::direction(transform, value.dx),
+          .dy = core::transform::direction(transform, value.dy)};
 }
 
 } // namespace psycles::render::shaders::detail

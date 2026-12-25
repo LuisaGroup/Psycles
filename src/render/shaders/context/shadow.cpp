@@ -8,7 +8,7 @@
 #include "../../schedule/memory/vt/cache.h"
 #include "shader_data.h"
 
-#include <psycles/platform/lookup3.h>
+#include <psycles/core/lookup3_device.h>
 #include <psycles/compiler/lowering/translator.h>
 
 #include <algorithm>
@@ -128,7 +128,7 @@ ShadowShaderData setup_shadow_shader_data(
       scene, kg, ray, intersection.instance, intersection.primitive,
       intersection.barycentric, intersection.distance, ray_dP, ray_dD,
       context.ray_time,
-      platform::lookup3::hash(context.rng_hash ^ 0xb4bc3953u,
+      core::device::lookup3::hash(context.rng_hash ^ 0xb4bc3953u,
                                context.rng_offset, context.sample_index),
       parameters);
 }

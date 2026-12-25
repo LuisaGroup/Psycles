@@ -10,10 +10,10 @@
 #include "../../surfaces/microfacet_fresnel.h"
 #include "../../surfaces/thin_film_fresnel.h"
 
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -22,9 +22,9 @@ namespace psycles::render::shaders::detail {
 using namespace luisa::compute;
 using namespace compiler::svm;
 namespace table_detail = ::psycles::render::detail;
-using platform::vector_math::average;
-using platform::vector_math::safe_sqrt;
-using platform::vector_math::square;
+using core::vector_math::average;
+using core::vector_math::safe_sqrt;
+using core::vector_math::square;
 using namespace surfaces::microfacet_energy;
 
 namespace {
@@ -52,14 +52,14 @@ void apply_multi_ggx_energy(ClosurePool &pool,
 ensure_valid_specular_reflection(Expr<luisa::float3> geometric_normal,
                                  Expr<luisa::float3> incident,
                                  Expr<luisa::float3> normal) noexcept {
-    const auto callable = platform::record_once([]() noexcept {
+    const auto callable = core::device::record_once([]() noexcept {
         Callable fn{[](Float3 ng, Float3 wi, Float3 n) noexcept {
             Float3 result = n;
             const auto reflection = 2.0f * dot(n, wi) * n - wi;
             const auto incident_z = dot(wi, ng);
             const auto threshold = min(0.9f * incident_z, 0.01f);
             $if (dot(ng, reflection) < threshold) {
-                const auto x_axis = platform::vector_math::safe_normalize_nonzero_or(
+                const auto x_axis = core::vector_math::safe_normalize_nonzero_or(
                     n - dot(n, ng) * ng, n);
                 const auto incident_x = dot(wi, x_axis);
                 const auto a = square(incident_x) + square(incident_z);

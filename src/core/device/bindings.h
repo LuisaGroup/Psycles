@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/platform/device_types.h>
+#include <psycles/core/device/types.h>
 
 #include <luisa/core/basic_types.h>
 #include <luisa/core/stl/vector.h>
@@ -21,9 +21,9 @@
 #include <luisa/runtime/shader.h>
 #include <luisa/runtime/stream.h>
 
-namespace psycles::platform::bindings {
+namespace psycles::core::device::bindings {
 
-using namespace device_types;
+using namespace types;
 
 using luisa::compute::Accel;
 using luisa::compute::AccelVar;
@@ -69,4 +69,4 @@ using luisa::compute::triangle_interpolate;
 using luisa::compute::UInt2;
 using luisa::compute::Var;
 
-}// namespace psycles::platform::bindings
+}// namespace psycles::core::device::bindings

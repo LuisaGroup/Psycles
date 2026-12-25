@@ -7,7 +7,7 @@
 #include "../../surfaces/diffuse.h"
 
 #include <psycles/core/constants.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -16,7 +16,7 @@ namespace psycles::render::shaders::detail {
 using namespace luisa::compute;
 using namespace compiler::svm;
 
-using platform::vector_math::average;
+using core::vector_math::average;
 
 void diffuse_setup(ShaderData &shader_data, Expr<luisa::float3> normal,
                    Expr<luisa::float3> weight) noexcept {

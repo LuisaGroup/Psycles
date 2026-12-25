@@ -65,7 +65,7 @@ private:
   std::shared_ptr<VirtualTextureCache> _vt_cache;
   std::shared_ptr<OocAccelCache> _ooc_accel_cache;
   std::shared_ptr<OocInstancePartitionCache> _ooc_instance_partition_cache;
-  platform::DeviceFeatureSet _device_features{};
+  core::device::FeatureSet _device_features{};
   std::uint32_t _capacity{};
   std::uint32_t _execution_block_size{};
   std::uint32_t _warp_size{};
@@ -242,7 +242,7 @@ public:
       std::optional<std::uint32_t> shadow_chain_max_rounds = std::nullopt,
       std::shared_ptr<OocAccelCache> ooc_accel_cache = {},
       std::shared_ptr<OocInstancePartitionCache> ooc_instance_partition_cache = {},
-      const platform::DeviceFeatureSet &device_features = {}) noexcept;
+      const core::device::FeatureSet &device_features = {}) noexcept;
 
   [[nodiscard]] luisa::string_view name() const noexcept override {
     return "direct_light_shadow";

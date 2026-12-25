@@ -1,11 +1,11 @@
 #pragma once
 
 #include <psycles/core/constants.h>
-#include <psycles/platform/disk.h>
-#include <psycles/platform/frame.h>
+#include <psycles/core/device/disk.h>
+#include <psycles/core/device/frame.h>
 #include <cmath>
 
-namespace psycles::platform::sampling {
+namespace psycles::core::sampling {
 
 struct CosineHemisphereSample {
     luisa::compute::Float3 direction;
@@ -143,4 +143,4 @@ sin_squared_to_one_minus_cosine(
         sine * cos(azimuth), sine * sin(azimuth), cosine);
 }
 
-} // namespace psycles::platform::sampling
+} // namespace psycles::core::sampling

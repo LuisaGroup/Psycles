@@ -60,9 +60,15 @@ HOST_RENDER_SOURCES = set(re.findall(
     (ROOT / "cmake/PsyclesHost.cmake").read_text(encoding="utf-8")))
 
 
+DEVICE_CORE = (
+    "core/device/", "core/transform_device.", "core/vector_math.",
+    "core/fast_div_device.h", "core/lookup3_device.h",
+)
+
+
 def host_module(path):
     name = relative(path)
-    if name.startswith(DEVICE_COMPILER):
+    if name.startswith((*DEVICE_CORE, *DEVICE_COMPILER)):
         return None
     if name.startswith("platform/"):
         return "platform" if name == "platform/device_options.h" else None
@@ -229,7 +235,7 @@ class ModuleBoundaries(unittest.TestCase):
         frozen_env = re.compile(
             r"\bstatic\s+[^;(){}=]+=\s*(?:\[\s*\][^{;]*\{)?[^;}]*\b(?:getenv|_dupenv_s)\(")
         for path, data in self.files.items():
-            if relative(path).startswith(("render/", "compiler/", "platform/")):
+            if relative(path).startswith(("render/", "compiler/", "platform/", *DEVICE_CORE)):
                 self.assertNotRegex(data, cached, str(path))
                 self.assertNotRegex(data, frozen_env, str(path))
 
@@ -354,6 +360,23 @@ class ModuleBoundaries(unittest.TestCase):
                     errors.append(f"{rel} -> {target}")
         self.assertFalse(errors, "\n".join(errors))
 
+    def test_device_core(self):
+        # Optional Luisa math and recording are leaves. They consume the
+        # resolved data alone. Keep probes, OS calls and scene state outside.
+        for path, deps in self.graph.items():
+            if relative(path).startswith(DEVICE_CORE):
+                for dep in deps:
+                    self.assertTrue(relative(dep).startswith("core/"), (path, dep))
+        for subpath in ("recording.h", "features.h"):
+            header = PUBLIC / "core/device" / subpath
+            self.assertNotRegex(self.files[header], r"#\s*include\s*[<\"]luisa/")
+        for subpath in ("device/expression.cpp", "device/recording.cpp", "device/bindings.h",
+                        "transform_device.cpp", "vector_math.cpp"):
+            self.assertIn(SOURCE / "core" / subpath, self.files)
+        for name in ("transform_device", "vector_math"):
+            self.assertIn(PUBLIC / f"core/{name}.h", self.graph[SOURCE / f"core/{name}.cpp"])
+        self.assertIn(PUBLIC / "core/transform.h", self.graph[SOURCE / "core/transform.cpp"])
+
     def test_session_ownership(self):
         render = SOURCE / "render"
         session = render / "schedule/session.h"
@@ -442,7 +465,7 @@ class ModuleBoundaries(unittest.TestCase):
                     errors.append(f"{rel} -> {target}")
                 if not rel.startswith("bridge/") and target.startswith("bridge/"):
                     errors.append(f"{rel} -> {target}")
-                if (reader and target.startswith(("render/", "platform/", *DEVICE_COMPILER))
+                if (reader and target.startswith(("render/", "platform/", *DEVICE_CORE, *DEVICE_COMPILER))
                         and not (rel.startswith("bridge/pbrt/") and target == "render/sensors/pixel_filter.h")):
                     errors.append(f"{rel} -> {target}")
                 if rel.startswith("platform/") and not target.startswith(("core/", "platform/")):

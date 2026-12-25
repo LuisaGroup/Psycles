@@ -6,8 +6,8 @@
 #include "ashikhmin_shirley.h"
 
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/directions.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/device/directions.h>
+#include <psycles/core/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -16,11 +16,11 @@ namespace psycles::render::surfaces {
 using namespace luisa::compute;
 namespace closure_type = ::psycles::render::shaders::closure;
 namespace sample_mapping =
-    ::psycles::platform::sampling;
+    ::psycles::core::sampling;
 
 namespace {
 
-using platform::vector_math::square;
+using core::vector_math::square;
 
 [[nodiscard]] Float roughness_to_exponent(Expr<float> roughness) noexcept {
   return 2.0f / square(roughness) - 2.0f;
@@ -63,7 +63,7 @@ BsdfEvaluation bsdf_ashikhmin_shirley_eval(
     cosine_incoming = max(cosine_incoming, 1.0e-6f);
     cosine_outgoing = max(cosine_outgoing, 1.0e-6f);
     const auto half_vector =
-        platform::vector_math::normalize_unchecked(wi + wo);
+        core::vector_math::normalize_unchecked(wi + wo);
     const auto cosine_half_incoming =
         max(abs(dot(half_vector, wi)), 1.0e-6f);
     const auto cosine_half_normal =

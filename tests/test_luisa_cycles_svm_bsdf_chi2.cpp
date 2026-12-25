@@ -7,7 +7,7 @@
 #include <psycles/scene/scene.h>
 #include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 
 #include "../src/render/surfaces/bsdf.h"
@@ -33,7 +33,7 @@ namespace {
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
 namespace surfaces = psycles::render::surfaces;
-namespace mapping = psycles::platform::sampling;
+namespace mapping = psycles::core::sampling;
 namespace shaders = psycles::render::shaders;
 namespace tables = surfaces::bsdf_lut;
 namespace table_detail = psycles::render::detail;

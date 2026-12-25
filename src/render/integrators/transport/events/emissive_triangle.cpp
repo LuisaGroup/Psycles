@@ -4,7 +4,7 @@
 
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/platform/device_feature_dsl.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
 #include <utility>
 
@@ -14,7 +14,7 @@ namespace {
 [[nodiscard]] Float3 normalize_or(
     Float3 value,
     Float3 fallback) noexcept {
-    return platform::vector_math::normalize_above_or(
+    return core::vector_math::normalize_above_or(
         value, fallback, 1.0e-20f);
 }
 

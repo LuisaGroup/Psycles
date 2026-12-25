@@ -6,8 +6,8 @@
 
 #include <psycles/core/constants.h>
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/directions.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/device/directions.h>
+#include <psycles/core/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 
@@ -17,7 +17,7 @@ using namespace luisa::compute;
 
 namespace {
 
-using platform::vector_math::square;
+using core::vector_math::square;
 
 [[nodiscard]] Float sheen_density(const shaders::SheenClosure &closure,
                                   Expr<luisa::float3> local_outgoing,
@@ -47,11 +47,11 @@ BsdfEvaluation bsdf_sheen_eval(const shaders::SheenClosure &closure,
 BsdfSample bsdf_sheen_sample(const shaders::SheenClosure &closure,
                              Expr<luisa::float3> Ng, Expr<luisa::float3>,
                              Expr<luisa::float2> random) noexcept {
-  const auto disk = platform::sampling::sample_uniform_disk(random);
+  const auto disk = core::sampling::sample_uniform_disk(random);
   const auto disk_z = sqrt(max(1.0f - dot(disk, disk), 0.0f));
   const auto a = closure.param.transform_a;
   const auto b = closure.param.transform_b;
-  const auto local_outgoing = platform::vector_math::normalize_unchecked(
+  const auto local_outgoing = core::vector_math::normalize_unchecked(
       make_float3(disk.x - disk_z * b, disk.y, disk_z * a));
   const auto wo = local_outgoing.x * closure.param.T +
                   local_outgoing.y * closure.param.B +
@@ -84,7 +84,7 @@ BsdfEvaluation bsdf_ashikhmin_velvet_eval(const shaders::VelvetClosure &closure,
   const auto cos_no = dot(closure.common.N, wo);
   $if((cos_ni > 0.0f) & (cos_no > 0.0f)) {
     const auto half_vector =
-        platform::vector_math::normalize_unchecked(wi + wo);
+        core::vector_math::normalize_unchecked(wi + wo);
     const auto cos_nh = dot(closure.common.N, half_vector);
     const auto cos_hi = abs(dot(wi, half_vector));
     $if((abs(cos_nh) < 1.0f - 1.0e-5f) & (cos_hi > 1.0e-5f)) {
@@ -112,7 +112,7 @@ BsdfEvaluation bsdf_ashikhmin_velvet_eval(const shaders::VelvetClosure &closure,
 BsdfSample bsdf_ashikhmin_velvet_sample(
     const shaders::VelvetClosure &closure, Expr<luisa::float3> Ng,
     Expr<luisa::float3> wi, Expr<luisa::float2> random) noexcept {
-  const auto hemisphere = platform::sampling::sample_uniform_hemisphere(
+  const auto hemisphere = core::sampling::sample_uniform_hemisphere(
       closure.common.N, random);
   BsdfSample result{.value = make_float3(0.0f),
                     .wo = hemisphere.direction,
@@ -122,7 +122,7 @@ BsdfSample bsdf_ashikhmin_velvet_sample(
                     .label = shaders::closure::label_none};
   $if(dot(Ng, result.wo) > 0.0f) {
     const auto half_vector =
-        platform::vector_math::normalize_unchecked(wi + result.wo);
+        core::vector_math::normalize_unchecked(wi + result.wo);
     const auto cos_ni = dot(closure.common.N, wi);
     const auto cos_no = dot(closure.common.N, result.wo);
     const auto cos_hi = abs(dot(wi, half_vector));

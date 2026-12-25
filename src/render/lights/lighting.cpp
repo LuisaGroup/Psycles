@@ -1,6 +1,6 @@
 #include "lighting.h"
 
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 #include <psycles/render/sensors/film/light.h>
 
 #include <utility>
@@ -61,7 +61,7 @@ make_light_transport_callables(scene::DirectLightSampling mode) noexcept {
   LightComponentRatioCallable light_component_ratio =
       [](Float3 numerator, Float3 denominator) noexcept {
         // A small but nonzero BSDF still owns its full lobe proportion.
-        return platform::vector_math::safe_divide(numerator, denominator);
+        return core::vector_math::safe_divide(numerator, denominator);
       };
   return {std::move(forward_light_weight),
           std::move(nee_light_weight),

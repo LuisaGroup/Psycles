@@ -4,10 +4,10 @@
 
 #include "diffuse.h"
 #include <psycles/core/constants.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 
 #include <limits>
 
@@ -19,8 +19,8 @@ using namespace luisa::compute;
 
 namespace {
 
-using platform::vector_math::square;
-using platform::vector_math::safe_sqrt;
+using core::vector_math::square;
+using core::vector_math::safe_sqrt;
 
 [[nodiscard]] Float oren_nayar_g(Expr<float> cos_theta) noexcept {
   Float result;
@@ -91,7 +91,7 @@ BsdfSample bsdf_diffuse_sample(const shaders::ShaderClosureCommon &closure,
                                Expr<luisa::float3> Ng, Expr<luisa::float3>,
                                Expr<luisa::float2> random) noexcept {
   const auto hemisphere =
-      platform::sampling::sample_cosine_hemisphere(closure.N, random);
+      core::sampling::sample_cosine_hemisphere(closure.N, random);
   Float pdf = hemisphere.pdf;
   Float3 value = make_float3(0.0f);
   $if(dot(Ng, hemisphere.direction) > 0.0f) { value = make_float3(pdf); }
@@ -116,7 +116,7 @@ BsdfSample bsdf_translucent_sample(const shaders::ShaderClosureCommon &closure,
                                    Expr<luisa::float3> Ng, Expr<luisa::float3>,
                                    Expr<luisa::float2> random) noexcept {
   const auto hemisphere =
-      platform::sampling::sample_cosine_hemisphere(-closure.N, random);
+      core::sampling::sample_cosine_hemisphere(-closure.N, random);
   Float pdf = hemisphere.pdf;
   Float3 value = make_float3(0.0f);
   $if(dot(Ng, hemisphere.direction) < 0.0f) { value = make_float3(pdf); }
@@ -147,7 +147,7 @@ BsdfSample bsdf_oren_nayar_sample(const shaders::OrenNayarClosure &closure,
                                   Expr<luisa::float3> wi,
                                   Expr<luisa::float2> random) noexcept {
   const auto hemisphere =
-      platform::sampling::sample_cosine_hemisphere(closure.common.N, random);
+      core::sampling::sample_cosine_hemisphere(closure.common.N, random);
   Float pdf = hemisphere.pdf;
   Float3 value = make_float3(0.0f);
   $if(dot(Ng, hemisphere.direction) > 0.0f) {

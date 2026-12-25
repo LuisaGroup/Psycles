@@ -1,4 +1,4 @@
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include <psycles/render/shaders/nodes/magic.h>
 
 #include <luisa/dsl/func.h>
@@ -13,7 +13,7 @@ using MagicCallable = luisa::compute::Callable<
     luisa::float3(luisa::uint, luisa::float3, float, float)>;
 
 [[nodiscard]] MagicCallable magic_callable() noexcept {
-    return platform::record_once([] {
+    return core::device::record_once([] {
         return MagicCallable{
             [](UInt requested_depth,
                Float3 point,

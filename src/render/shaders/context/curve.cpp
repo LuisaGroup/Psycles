@@ -7,7 +7,7 @@
 #include "../../integrators/transport/surface/curve_primitive.h"
 #include "evaluation.h"
 
-#include <psycles/platform/transform.h>
+#include <psycles/core/transform_device.h>
 
 namespace psycles::render::detail {
 namespace abi = compiler::svm;
@@ -39,8 +39,8 @@ void setup_curve_shader_data(
   Float3 P = ray->origin(), D = ray->direction();
   $if(!applied) {
     const auto w2o = transforms.fetch_world_to_object();
-    P = platform::transform::point(w2o, P);
-    D = platform::transform::direction(w2o, D);
+    P = core::transform::point(w2o, P);
+    D = core::transform::direction(w2o, D);
   };
   const auto ribbon = make_curve_ribbon_component();
   // A procedural CommittedHit has no u/v payload. Reconstruct the same
@@ -55,7 +55,7 @@ void setup_curve_shader_data(
   // whereas the procedural intersection above permits a non-unit direction.
   Float t = sd.ray_length;
   $if(!applied) {
-    D = platform::transform::direction(transforms.fetch_world_to_object(), ray->direction() * t);
+    D = core::transform::direction(transforms.fetch_world_to_object(), ray->direction() * t);
     t = length(D);
     D = select(D, D / t, t != 0.0f);
   };
@@ -65,7 +65,7 @@ void setup_curve_shader_data(
   sd.dPdu = frame.dpdu;
   sd.N = frame.normal;
   $if(!applied) {
-    P = platform::transform::point(transforms.fetch_object_to_world(), P);
+    P = core::transform::point(transforms.fetch_object_to_world(), P);
     shaders::detail::object_normal_transform(sd.N, transforms, sd, false);
     shaders::detail::object_dir_transform(sd.dPdu, transforms, sd, false);
   };

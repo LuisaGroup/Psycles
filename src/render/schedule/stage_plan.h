@@ -165,7 +165,7 @@ struct PathKernelConfig {
     bool transparent_background{true};
     // Resolved device capabilities for this recording. Host/JIT branches read
     // only these booleans; kernel code never re-probes.
-    platform::DeviceFeatureSet device_features{};
+    core::device::FeatureSet device_features{};
 
     [[nodiscard]] bool is_spectral() const noexcept {
         return spectrum && spectrum->is_spectral();

@@ -4,7 +4,7 @@
 
 #include "bsdf.h"
 #include <psycles/render/shaders/context/shader.h>
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
 #include <psycles/render/shaders/closures/closure.h>
@@ -103,7 +103,7 @@ inline constexpr auto spectral_microfacet_type_mask =
   return (shader_data.type & primitive_curve) != 0u;
 }
 
-using platform::vector_math::square;
+using core::vector_math::square;
 
 // wi points back to the previous vertex, wo towards the newly sampled
 // vertex. The value already includes abs(wo.Ns). The refractive half-vector

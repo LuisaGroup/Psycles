@@ -1,6 +1,6 @@
 #include "../src/render/world/geometry/triangle_surface_component.h"
 
-#include <psycles/platform/vector_math.h>
+#include <psycles/core/vector_math.h>
 
 #include <array>
 #include <cmath>
@@ -34,7 +34,7 @@ int main(int argc, char **argv) {
   const auto component = make_cycles_triangle_surface_component();
   Kernel1D evaluate = [component](BufferUInt4 bits,
                                   BufferFloat4 values) noexcept {
-    using psycles::platform::vector_math::normalize_or_z;
+    using psycles::core::vector_math::normalize_or_z;
     const auto zero = make_float3(0.0f);
     const auto fallback = make_float3(0.0f, -2.0f, 0.0f);
     // In FP32 this dot product rounds to 1e-20 with or without contraction.

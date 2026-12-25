@@ -1030,7 +1030,7 @@ void test_preflight_transparent_mirror_mix_and_runtime_bounces(Device &device) {
       .pass_alpha_threshold = 0.5f,
       .camera_transform = to_luisa(camera.transform),
       .camera_inverse_transform =
-          to_luisa(core::inverse_affine_transform(camera.transform)),
+          to_luisa(core::transform::inverse_affine(camera.transform)),
       .camera_raster_to_camera = to_luisa(cam_setup.raster_to_camera),
       .camera_world_to_ndc = to_luisa(cam_setup.world_to_ndc),
       .camera_dx = to_luisa(cam_setup.dx),

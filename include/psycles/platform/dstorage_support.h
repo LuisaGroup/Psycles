@@ -61,13 +61,13 @@ struct DStorageFileSliceRequest {
 class DStorageRuntime final {
 public:
   DStorageRuntime(luisa::compute::Device &device,
-                  const DeviceFeatureSet &features) noexcept;
+                  const core::device::FeatureSet &features) noexcept;
   ~DStorageRuntime() noexcept;
 
   DStorageRuntime(const DStorageRuntime &) = delete;
   DStorageRuntime &operator=(const DStorageRuntime &) = delete;
 
-  [[nodiscard]] const DeviceFeatureSet &features() const noexcept {
+  [[nodiscard]] const core::device::FeatureSet &features() const noexcept {
     return _features;
   }
 
@@ -161,7 +161,7 @@ private:
   };
 
   luisa::compute::Device _device;
-  DeviceFeatureSet _features{};
+  core::device::FeatureSet _features{};
 
   mutable std::mutex _mutex;
   luisa::compute::DStorageStream _file_upload_stream;

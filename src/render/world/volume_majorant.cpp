@@ -1,4 +1,4 @@
-#include <psycles/platform/recording.h>
+#include <psycles/core/device/recording.h>
 #include "../shaders/context/transform.h"
 #include "volume_majorant.h"
 #include "../volumes/volume_density_bounds.h"
@@ -13,7 +13,7 @@
 #include <luisa/runtime/command_list.h>
 #include <psycles/platform/cost_model.h>
 #include <psycles/platform/fast_math.h>
-#include <psycles/platform/lookup3.h>
+#include <psycles/core/lookup3_device.h>
 #include <psycles/render/samplers/sobol_burley.h>
 #include <psycles/compiler/lowering/translator.h>
 #include <psycles/platform/device_features.h>
@@ -482,7 +482,7 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
     auto sd = setup_volume_shader_data(
         sample_minimum, make_float3(0.0f), 0.0f, 0.5f, entry.object, &closures);
     sd.flag = shaders::shader_data_is_volume_shader_eval;
-    sd.lcg_state = platform::lookup3::hash(cell_index ^ 0x15b4f88du, 0u, 0u);
+    sd.lcg_state = core::device::lookup3::hash(cell_index ^ 0x15b4f88du, 0u, 0u);
 
     Float minimum = std::numeric_limits<float>::max();
     Float maximum = -std::numeric_limits<float>::max();
@@ -962,7 +962,7 @@ VolumeMajorantSceneComponent::build(
     const auto extrema_count =
         VolumeMajorantHierarchyBuilder::
             required_extrema_count();
-    const platform::RecordingScope recording{
+    const core::device::RecordingScope recording{
         scene->device_features, scene->tuning.native_sfu_fast_math,
         scene->tuning.recording};
     luisa::compute::Kernel3D evaluate = [scene](

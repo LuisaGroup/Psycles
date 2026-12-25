@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include <psycles/platform/device_features.h>
+#include <psycles/core/device/features.h>
 
 #include <any>
 #include <map>
@@ -12,14 +12,19 @@
 #include <unordered_map>
 #include <utility>
 
-namespace psycles::platform {
+namespace psycles::core::device {
+
+// Thread-local active feature set installed while recording a kernel. Before
+// any guard is entered, the conservative default (every optional feature off)
+// is returned.
+[[nodiscard]] const FeatureSet &active_features() noexcept;
 
 // Host-only. Bind one immutable feature set and its ASTs while recording.
 // Nested recordings never share specializations. Kernel builders keep shared
 // ownership of callees, so clearing the lookup table cannot invalidate a kernel.
 class RecordingScope final {
   const RecordingScope *_previous;
-  const DeviceFeatureSet &_features;
+  const FeatureSet &_features;
   const bool _native_sfu;
   const std::any _policy;
   mutable std::unordered_map<const void *, std::any> _records;
@@ -32,21 +37,21 @@ class RecordingScope final {
   friend auto record_variant(const Key &, Factory) noexcept;
 
 public:
-  explicit RecordingScope(const DeviceFeatureSet &features, bool native_sfu = true,
+  explicit RecordingScope(const FeatureSet &features, bool native_sfu = true,
                           std::any policy = {}) noexcept;
-  RecordingScope(const DeviceFeatureSet &&, bool = true, std::any = {}) = delete;
+  RecordingScope(const FeatureSet &&, bool = true, std::any = {}) = delete;
   ~RecordingScope() noexcept;
   RecordingScope(const RecordingScope &) = delete;
   RecordingScope &operator=(const RecordingScope &) = delete;
 
-  // The renderer owns the policy type. Platform code knows only its lifetime.
+  // The renderer owns the policy type. The recording only owns its lifetime.
   template<typename Policy>
   [[nodiscard]] static const Policy *policy() noexcept {
     return std::any_cast<Policy>(active_policy());
   }
 
   [[nodiscard]] static bool native_sfu() noexcept;
-  friend const DeviceFeatureSet &active_device_features() noexcept;
+  friend const FeatureSet &active_features() noexcept;
 };
 
 namespace detail {
@@ -85,4 +90,4 @@ template<typename Key, typename Factory>
   return it->second;
 }
 
-} // namespace psycles::platform
+} // namespace psycles::core::device

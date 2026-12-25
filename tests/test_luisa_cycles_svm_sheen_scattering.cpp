@@ -1,5 +1,5 @@
 #include <psycles/render/shaders/closures/closure.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 
 #include "../src/render/surfaces/sheen.h"
@@ -20,7 +20,7 @@ using namespace luisa::compute;
 namespace compiler_svm = psycles::compiler::svm;
 namespace surfaces = psycles::render::surfaces;
 namespace closure = psycles::render::shaders::closure;
-namespace mapping = psycles::platform::sampling;
+namespace mapping = psycles::core::sampling;
 namespace shaders = psycles::render::shaders;
 
 inline constexpr std::uint32_t output_count = 18u;

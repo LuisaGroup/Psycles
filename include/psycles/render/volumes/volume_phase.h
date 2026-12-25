@@ -5,7 +5,7 @@
 #endif
 
 #include <psycles/platform/fast_math.h>
-#include <psycles/platform/directions.h>
+#include <psycles/core/device/directions.h>
 #include <psycles/compiler/svm/types.h>
 
 #include <luisa/dsl/sugar.h>
@@ -285,7 +285,7 @@ sample_direction(
         sine * sin(phi),
         cosine);
     const auto basis =
-        platform::sampling::make_orthonormals(axis);
+        core::sampling::make_orthonormals(axis);
     return local.x * basis.tangent +
            local.y * basis.bitangent +
            local.z * axis;
