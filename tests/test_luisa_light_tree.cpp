@@ -1,7 +1,7 @@
 #include "../src/render/world/lights/analytic.h"
 #include <psycles/core/device/pack.h>
 #include <psycles/core/transform.h>
-#include "../src/render/world/shader_scene.h"
+#include "../src/render/world/shaders/scene.h"
 #include "../src/render/integrators/transport/lighting/tree.h"
 #include "../src/render/integrators/transport/lighting/importance.h"
 #include "../src/render/world/lights/tree_upload.h"

@@ -15,7 +15,7 @@
 #include "geometry/indexed_quads.h"
 #include "../schedule/memory/ooc/instance_partition_cache.h"
 #include "bsdf_tables.h"
-#include "shader_scene.h"
+#include "shaders/scene.h"
 #include "compiled_scene.h"
 #include "../sensors/film/light_pass.h"
 #include "../sensors/film/layout.h"

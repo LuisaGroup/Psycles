@@ -1,6 +1,6 @@
 #include "../src/render/world/compiled_scene.h"
 #include "../src/render/shaders/nodes/image_sampling.h"
-#include "../src/render/world/shader_scene.h"
+#include "../src/render/world/shaders/scene.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/render/schedule/renderer.h>

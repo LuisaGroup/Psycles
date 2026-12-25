@@ -114,7 +114,7 @@ none of these adapters. The two configurations in
 | Host contracts, portable renderer components, IO, compiler | `cmake/PsyclesHost.cmake` declares independent host libraries |
 | Compiler | `src/compiler/CMakeLists.txt` declares VM, direct JIT, OSL and translator targets |
 | Shader implementations | `render/shaders` owns contexts, nodes, closure construction and OSL services |
-| Scene preparation | `render/world` owns bindings, geometry, acceleration, compiled data and deltas |
+| Scene preparation | `render/world` owns bindings, geometry, acceleration and deltas. `world/shaders` compiles, finalizes and uploads the scene tables |
 | Resources and dispatch | `render/schedule` owns kernels, sessions, queues, Coro and memory including OOC and VT |
 | Film | `render/sensors/film` owns layout, sample counts, accumulation, readback and pass access |
 | Camera | `render/sensors` handles raster and reverse PDF, `render/lenses` maps pupil and projection |

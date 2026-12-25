@@ -2,7 +2,7 @@
 
 #include "tree_upload.h"
 #include "mesh.h"
-#include "../shader_scene.h"
+#include "../shaders/scene.h"
 
 #include <psycles/render/world/lights/distribution.h>
 

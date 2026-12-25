@@ -1,7 +1,7 @@
 #include "../src/render/schedule/svm_compilation_policy.h"
 #include <psycles/core/device/pack.h>
 #include "../src/render/shaders/context/kernel_globals.h"
-#include "../src/render/world/shader_scene.h"
+#include "../src/render/world/shaders/scene.h"
 #include "../src/render/shaders/context/shader_data.h"
 #include "../src/render/world/displacement.h"
 #include "../src/render/world/tangent_space.h"

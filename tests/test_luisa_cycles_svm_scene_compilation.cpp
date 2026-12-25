@@ -1,5 +1,5 @@
 #include "blender_bundle.h"
-#include "../src/render/world/shader_scene.h"
+#include "../src/render/world/shaders/scene.h"
 
 #include <psycles/bridge/blender/import/scene.h>
 #include <psycles/compiler/graph/core_nodes.h>

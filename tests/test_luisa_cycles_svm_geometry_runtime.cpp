@@ -1,7 +1,7 @@
 #include "../src/render/shaders/context/shader_identity.h"
 #include "../src/render/world/geometry/indexed_quad_traversal.h"
 #include "../src/render/schedule/memory/geometry_residency_plan.h"
-#include "../src/render/world/shader_scene.h"
+#include "../src/render/world/shaders/scene.h"
 #include "../src/render/world/geometry.h"
 
 #include <psycles/compiler/graph/core_nodes.h>

@@ -1,8 +1,8 @@
 #include "../src/render/shaders/context/shader_identity.h"
 #include <psycles/core/transform.h>
 #include "../src/render/world/curve.h"
-#include "../src/render/shaders/context/geometry_services.h"
-#include "../src/render/shaders/context/object.h"
+#include "../src/render/world/shaders/geometry.h"
+#include "../src/render/world/shaders/objects.h"
 #include "../src/render/world/scene_data.h"
 #include "../src/render/world/geometry.h"
 

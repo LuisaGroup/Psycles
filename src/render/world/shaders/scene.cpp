@@ -1,16 +1,16 @@
-#include "shader_scene.h"
+#include "scene.h"
 
-#include "../shaders/context/scene_image.h"
-#include "geometry/attribute_packing.h"
-#include "../schedule/memory/geometry_residency_plan.h"
-#include "../schedule/memory/persistent_mesh_budget.h"
-#include "geometry/indexed_quads.h"
-#include "geometry/triangle_packing.h"
-#include "../schedule/memory/vram_residency_planner.h"
-#include "../schedule/memory/ooc/accel_cache.h"
-#include "../shaders/context/geometry_services.h"
-#include "../shaders/context/object.h"
+#include "../../shaders/context/scene_image.h"
+#include "../geometry/attribute_packing.h"
+#include "../../schedule/memory/geometry_residency_plan.h"
+#include "../../schedule/memory/persistent_mesh_budget.h"
+#include "../geometry/indexed_quads.h"
+#include "../geometry/triangle_packing.h"
+#include "../../schedule/memory/vram_residency_planner.h"
+#include "../../schedule/memory/ooc/accel_cache.h"
 #include "geometry.h"
+#include "objects.h"
+#include "../geometry.h"
 
 #include <psycles/compiler/graph/shader_program.h>
 #include <psycles/compiler/translator.h>

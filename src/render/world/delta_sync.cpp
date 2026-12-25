@@ -9,7 +9,7 @@
 #include "../shaders/context/shader_identity.h"
 #include "../schedule/memory/ooc/instance_partition_cache.h"
 #include "lights/analytic.h"
-#include "shader_scene.h"
+#include "shaders/scene.h"
 #include "lights/environment.h"
 #include "lights/sampling.h"
 #include "upload.h"

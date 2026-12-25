@@ -36,6 +36,7 @@ directory shared by both trees unless the public column says otherwise.
 | Directory under `render/` | Public surface | Implementation ownership |
 |---|---|---|
 | `world` | Private | Prepare and update geometry, instances, resources and acceleration structures |
+| `world/shaders` | Private | Compile scene shader tables, pack object and geometry attributes after displacement, and upload runtime data |
 | `schedule` | Engine, recording options, diagnostics and scheduler policies | Select an execution mode and manage submission, tiles and retries |
 | `schedule/coro`, `schedule/queues` | Private | Frames, continuations, compaction, ordering, storage and dispatch |
 | `schedule/memory` | Portable OOC and VT options and the memory provider | Plan capacity and lifetimes. Private `ooc` and `vt` service misses |

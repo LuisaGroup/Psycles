@@ -3,7 +3,7 @@
 #include <psycles/core/transform.h>
 
 #include "../geometry.h"
-#include "../shader_scene.h"
+#include "../shaders/scene.h"
 
 
 #include <algorithm>

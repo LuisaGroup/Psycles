@@ -5,7 +5,7 @@
 
 #include "../shaders/context/evaluation.h"
 #include "../shaders/context/kernel_globals.h"
-#include "shader_scene.h"
+#include "shaders/scene.h"
 #include "../shaders/context/shader_data.h"
 #include "tangent_space.h"
 #include "../schedule/memory/ooc/accel_cache.h"

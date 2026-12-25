@@ -1,6 +1,6 @@
 #include "../src/render/world/compiled_scene.h"
 #include "../src/render/world/geometry/triangle_self_map.h"
-#include "../src/render/world/shader_scene.h"
+#include "../src/render/world/shaders/scene.h"
 #include "../src/render/integrators/transport/surface/context.h"
 
 #include <psycles/compiler/graph/core_nodes.h>

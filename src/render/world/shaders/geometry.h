@@ -1,6 +1,6 @@
 #pragma once
 
-#include "scene_image.h"
+#include "../../shaders/context/scene_image.h"
 
 #include <psycles/compiler/svm/geometry_scene.h>
 #include <psycles/compiler/svm/object_scene.h>

@@ -3,6 +3,11 @@ psycles_device_component(geometry
     geometry/curve_ribbon_component.cpp
     geometry/triangle_surface_component.cpp)
 
+psycles_engine_component(world_shaders
+    shaders/geometry.cpp
+    shaders/objects.cpp
+    shaders/scene.cpp)
+
 psycles_engine_component(world
     accel.cpp
     ambient_occlusion.cpp
@@ -28,7 +33,6 @@ psycles_engine_component(world
     lights/tree_upload.cpp
     lights/upload.cpp
     scene.cpp
-    shader_scene.cpp
     subsurface.cpp
     tangent_space.cpp
     upload.cpp

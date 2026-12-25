@@ -1,5 +1,5 @@
 #include "../src/render/world/lights/analytic.h"
-#include "../src/render/world/shader_scene.h"
+#include "../src/render/world/shaders/scene.h"
 #include "../src/render/world/lights/sampling.h"
 #include "../src/render/world/lights/mesh.h"
 

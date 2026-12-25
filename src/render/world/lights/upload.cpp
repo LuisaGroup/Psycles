@@ -3,7 +3,7 @@
 #include <psycles/scene/abi.h>
 
 #include "analytic.h"
-#include "../shader_scene.h"
+#include "../shaders/scene.h"
 #include "environment.h"
 #include "sampling.h"
 #include "../upload.h"

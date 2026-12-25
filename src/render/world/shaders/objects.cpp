@@ -1,9 +1,9 @@
-#include "object.h"
+#include "objects.h"
 #include <psycles/core/transform.h>
 
-#include "../../world/curve.h"
-#include "../../world/scene_data.h"
-#include "../../world/geometry.h"
+#include "../curve.h"
+#include "../scene_data.h"
+#include "../geometry.h"
 
 #include <luisa/core/logging.h>
 #include <psycles/core/parallel.h>

@@ -12,6 +12,7 @@ def check(build, config, engine, headless, osl=True):
     models = [o for o in json.loads(index.read_text())["objects"]
               if o["kind"] == "codemodel" and o["version"]["major"] == 2]
     model = json.loads((reply / models[-1]["jsonFile"]).read_text())
+    source_root = Path(model["paths"]["source"])
     configurations = {c["name"]: c for c in model["configurations"]}
     targets = configurations[config]["targets"]
     by_id = {t["id"]: t for t in targets}
@@ -182,9 +183,17 @@ def check(build, config, engine, headless, osl=True):
             "volume_transport",
             "vt",
             "world",
+            "world_shaders",
         )}
         for name in sorted(categories):
             verify(name, {"psycles_luisa"} | pch, dsl, True)
+        for name, directory in (("psycles_world_shaders_objects", "src/render/world/shaders"),
+                                ("psycles_shader_services_objects", "src/render/shaders/context")):
+            target = json.loads((reply / by_name[name]["jsonFile"]).read_text())
+            members = [source_root / s["path"] for s in target["sources"]
+                       if not s.get("isGenerated") and s["path"].endswith(".cpp")]
+            if not members or any(not p.is_relative_to(source_root / directory) for p in members):
+                raise ValueError(f"{name} expected sources in {directory}, found {members}")
         portable = sensors | {"psycles_host_lenses", "psycles_host_lights", "psycles_host_samplers"}
         runtime = dsl | categories | portable
         verify("psycles_engine", categories | portable | compiler | {"psycles_luisa"}, runtime, True)

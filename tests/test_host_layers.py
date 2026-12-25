@@ -547,6 +547,9 @@ class ModuleBoundaries(unittest.TestCase):
                 if (rel.startswith("render/world/") and
                         target.startswith("render/integrators/transport/lighting/")):
                     errors.append(f"{rel} -> {target}")
+                if (target.startswith("render/world/shaders/") and
+                        not rel.startswith("render/world/")):
+                    errors.append(f"{rel} -> {target} (scene preparation belongs to world)")
                 if rel.startswith("render/shaders/") and (
                         surface_scattering(target) or target.startswith((
                             "render/integrators/transport/subsurface/", "render/integrators/transport/volume/",

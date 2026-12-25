@@ -1,12 +1,12 @@
-#include "geometry_services.h"
+#include "geometry.h"
 #include <psycles/core/transform.h>
 
-#include "../../world/scene_data.h"
-#include "../../world/geometry.h"
+#include "../scene_data.h"
+#include "../geometry.h"
 
-#include "shader_identity.h"
-#include "../../world/geometry/curve_bezier_controls.h"
-#include "../../world/generated_coordinates.h"
+#include "../../shaders/context/shader_identity.h"
+#include "../geometry/curve_bezier_controls.h"
+#include "../generated_coordinates.h"
 #include "../../schedule/memory/vt/cache.h"
 
 #include <luisa/core/logging.h>

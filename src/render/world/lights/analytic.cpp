@@ -5,7 +5,7 @@
 #include "cylinder.h"
 #include "../../shaders/context/shader_identity.h"
 #include <stdexcept>
-#include "../shader_scene.h"
+#include "../shaders/scene.h"
 
 #include <cmath>
 #include <exception>
