@@ -1730,7 +1730,7 @@ void CausticPhotonMap::compile_emitter(
                 _buffers.counters, static_cast<std::uint32_t>(retry),
                 _scene->device.compute_warp_size());
             out.write(index, id);
-        }
+        };
     };
     _emit = _scene->device.compile(emitter, options.shader_option);
 }
