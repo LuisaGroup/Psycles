@@ -13,7 +13,7 @@ import gpu
 from gpu_extras.batch import batch_for_shader
 import numpy as np
 
-from . import bridge, scene_cache, scene_sync
+from . import bridge, denoise, scene_cache, scene_sync
 from ._export import hashing
 from .properties import get_preferences
 
@@ -680,6 +680,9 @@ class PsyclesRenderEngine(bpy.types.RenderEngine):
                 scene, renderlayer, name, channels, chan_ids, chan_type
             )
 
+        if not self.is_preview and denoise.settings(scene, renderlayer) is not None:
+            self.register_pass(scene, renderlayer, "Noisy Image", 4, "RGBA", "COLOR")
+
     def render(self, depsgraph: Any) -> None:
         scene = depsgraph.scene
         view_layer = depsgraph.view_layer
@@ -711,6 +714,8 @@ class PsyclesRenderEngine(bpy.types.RenderEngine):
 
         passes_meta = _collect_passes(view_layer, is_preview=bool(self.is_preview))
         pass_descs = [(kind, ch, name, "") for kind, ch, name, _cid, _ct in passes_meta]
+        denoising = None if self.is_preview else denoise.settings(scene, view_layer)
+        guides = denoise.request_guides(denoising, pass_descs) if denoising else {}
 
         self.update_stats("", "Psycles: Syncing scene")
         engine_cfg = _engine_settings_from_scene(scene)
@@ -811,11 +816,23 @@ class PsyclesRenderEngine(bpy.types.RenderEngine):
                     break
                 rendered += batch
 
-                for pass_idx, (_kind, ch, name, _cid, _ct) in enumerate(passes_meta):
+                for pass_idx, (kind, ch, name, _cid, _ct) in enumerate(passes_meta):
                     rpass = render_layer.passes.get(name)
                     if rpass is None:
                         continue
                     arr = session.get_pass_array(pass_idx)
+                    if kind == bridge.PASS_KIND_COMBINED and denoising:
+                        noisy = render_layer.passes.get("Noisy Image")
+                        if noisy is not None:
+                            noisy.rect.foreach_set(arr.ravel())
+                        if rendered == total_samples and not self.test_break():
+                            self.update_stats("", "Psycles: Denoising")
+                            try:
+                                arr = denoise.denoise(denoising, arr, {
+                                    key: session.get_pass_array(index) for key, index in guides.items()
+                                })
+                            except (AttributeError, OSError, RuntimeError, ValueError) as err:
+                                self.report({"WARNING"}, f"{err}. Using the raw Combined pass.")
                     flat = np.ascontiguousarray(arr, dtype=np.float32).ravel()
                     expected = bw * bh * ch
                     if flat.size == expected:

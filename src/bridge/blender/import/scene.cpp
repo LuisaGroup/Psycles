@@ -886,9 +886,8 @@ void read_placement_chunks(
         }
         if (result.denoising) {
             warning(
-                "Cycles denoising is enabled in the source scene; Psycles "
-                "outputs un-denoised linear passes. Official differential "
-                "goldens must disable denoising.");
+                "Native linear passes are raw. The Blender extension applies "
+                "final denoising before compositing. Disable it for raw comparisons.");
         }
         result.transparent_background =
             boolean(member(render, "transparent"));
