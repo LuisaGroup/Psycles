@@ -1,4 +1,6 @@
 #include "traversal_xir_shape.h"
+#include <cmath>
+#include <psycles/core/device/pack.h>
 #include <psycles/core/transform.h>
 
 namespace {
@@ -8,6 +10,23 @@ using namespace psycles::render::detail;
 using psycles::render::surfaces::ray::invalid_primitive;
 
 inline constexpr std::size_t record_count = 23u;
+
+[[nodiscard]] bool check_device_packing() {
+  constexpr psycles::Mat4f matrix{{1, 2, 3, 4, 5, 6, 7, 8,
+                                   9, 10, 11, 12, 13, 14, 15, 16}};
+  static_assert(psycles::core::transform::axis(matrix, 1u) == psycles::Vec3f{5, 6, 7});
+  static_assert(psycles::core::transform::translation(matrix) == psycles::Vec3f{13, 14, 15});
+  const auto packed = psycles::core::device::pack(matrix);
+  for (auto i = 0u; i != 4u; ++i) {
+    for (auto j = 0u; j != 4u; ++j) {
+      if (packed[i][j] != matrix.elements[i * 4u + j]) { return false; }
+    }
+  }
+  const auto uv = psycles::core::device::pack(psycles::Vec2f{-0.f, 0.5f});
+  const psycles::Vec3f v{-.125f, -0.f, 9.f};
+  const auto roundtrip = psycles::core::device::unpack(psycles::core::device::pack(v));
+  return roundtrip == v && std::signbit(roundtrip.y) && std::signbit(uv.x) && uv.y == .5f;
+}
 
 [[nodiscard]] bool check_triangle_self_aliases() {
   const std::array<luisa::float3, 10> points{{
@@ -422,6 +441,10 @@ using traversal_xir_test::TraversalXirShape;
 } // namespace
 
 int main(int argc, char **argv) {
+  if (!check_device_packing()) {
+    std::cerr << "Incorrect device vector or matrix layout.\n";
+    return EXIT_FAILURE;
+  }
   if (!check_triangle_self_aliases()) {
     std::cerr << "Incorrect exact triangle self-alias mapping.\n";
     return EXIT_FAILURE;
@@ -456,9 +479,9 @@ int main(int argc, char **argv) {
   psycles::Mat4f coincident_transform_source;
   coincident_transform_source.elements[12u] = 5.0f;
   const auto bottle_world_to_object =
-      to_luisa(psycles::core::transform::inverse_affine_by_division(bottle_transform));
+      psycles::core::device::pack(psycles::core::transform::inverse_affine_by_division(bottle_transform));
   const auto coincident_world_to_object =
-      to_luisa(psycles::core::transform::inverse_affine_by_division(coincident_transform_source));
+      psycles::core::device::pack(psycles::core::transform::inverse_affine_by_division(coincident_transform_source));
   psycles::Mat4f overlap_a_transform;
   overlap_a_transform.elements = {-4.013790899648484e-8f,
                                   -0.9182483553886414f,
@@ -494,9 +517,9 @@ int main(int argc, char **argv) {
                                   -0.0029841959476470947f,
                                   1.0f};
   const auto overlap_a_world_to_object =
-      to_luisa(psycles::core::transform::inverse_affine_by_division(overlap_a_transform));
+      psycles::core::device::pack(psycles::core::transform::inverse_affine_by_division(overlap_a_transform));
   const auto overlap_b_world_to_object =
-      to_luisa(psycles::core::transform::inverse_affine_by_division(overlap_b_transform));
+      psycles::core::device::pack(psycles::core::transform::inverse_affine_by_division(overlap_b_transform));
 
   constexpr auto curve_bindless_base = geometry_bindless_stride;
   const std::array geometries{
@@ -823,14 +846,14 @@ int main(int argc, char **argv) {
   const auto coincident_transform = translation(make_float3(5.0f, 0.0f, 0.0f));
   scene->accel.emplace_back(mesh, coincident_transform, 0xffu, false, 2u);
   scene->accel.emplace_back(mesh, coincident_transform, 0xffu, false, 3u);
-  const auto bottle_luisa_transform = to_luisa(bottle_transform);
+  const auto bottle_luisa_transform = psycles::core::device::pack(bottle_transform);
   scene->accel.emplace_back(bottle_mesh, bottle_luisa_transform, 0xffu, false,
                             4u);
   scene->accel.emplace_back(bottle_mesh, bottle_luisa_transform, 0xffu, false,
                             5u);
-  scene->accel.emplace_back(overlap_mesh, to_luisa(overlap_a_transform), 0xffu,
+  scene->accel.emplace_back(overlap_mesh, psycles::core::device::pack(overlap_a_transform), 0xffu,
                             false, 6u);
-  scene->accel.emplace_back(overlap_mesh, to_luisa(overlap_b_transform), 0xffu,
+  scene->accel.emplace_back(overlap_mesh, psycles::core::device::pack(overlap_b_transform), 0xffu,
                             false, 7u);
   for (auto layer = std::uint32_t{0u}; layer < 6u; ++layer) {
     const auto distance = 6.0f - static_cast<float>(layer);

@@ -1,4 +1,5 @@
 #include <psycles/render/spectra/cache.h>
+#include <psycles/core/device/pack.h>
 #include <psycles/core/device/recording.h>
 #include <psycles/platform/device_execution.h>
 #include "../integrators/transport/photon/memory.h"
@@ -380,7 +381,7 @@ DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
         nee_ris_bands.any() &&
         (!integrator.nee_ris_adaptive || nee_emitter_count > 1u ||
          nee_has_textured_env);
-    const auto camera_transform = to_luisa(_camera.transform);
+    const auto camera_transform = core::device::pack(_camera.transform);
     const auto camera_projection = _camera.projection;
     const auto camera = bind_camera(_camera,
         settings.pixel_filter == scene::PixelFilter::edge_subtracted_gaussian);
@@ -489,12 +490,12 @@ DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
         .background = background,
         .background_guided_sun_axis = scene->background_guided_sun_axis,
         .camera_transform = camera_transform,
-        .camera_inverse_transform = to_luisa(
+        .camera_inverse_transform = core::device::pack(
             core::transform::inverse_affine(_camera.transform)),
-        .camera_raster_to_camera = to_luisa(camera_setup.raster_to_camera),
-        .camera_world_to_ndc = to_luisa(camera_setup.world_to_ndc),
-        .camera_dx = to_luisa(camera_setup.dx),
-        .camera_dy = to_luisa(camera_setup.dy),
+        .camera_raster_to_camera = core::device::pack(camera_setup.raster_to_camera),
+        .camera_world_to_ndc = core::device::pack(camera_setup.world_to_ndc),
+        .camera_dx = core::device::pack(camera_setup.dx),
+        .camera_dy = core::device::pack(camera_setup.dy),
         .camera_inv_aperture_ratio = 1.0f / camera_aperture_ratio,
         .camera_distortion = {calibration.distortion, calibration.quartic,
                               calibration.curvature_x, calibration.curvature_y},

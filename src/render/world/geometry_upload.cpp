@@ -1,4 +1,5 @@
 #include "geometry_upload.h"
+#include <psycles/core/device/pack.h>
 #include <psycles/core/transform.h>
 #include "geometry/indexed_quads.h"
 #include "../schedule/memory/persistent_mesh_budget.h"
@@ -122,9 +123,9 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         const auto generated_mapping =
             make_generated_coordinate_mapping(geometry);
         upload.generated_transform =
-            to_luisa(generated_mapping.object_to_generated);
+            core::device::pack(generated_mapping.object_to_generated);
         for (const auto position : geometry.positions) {
-            upload.positions.emplace_back(to_luisa(position));
+            upload.positions.emplace_back(core::device::pack(position));
         }
         if (const auto transform_iter =
                 state.static_transform_by_geometry.find(geometry_id);
@@ -134,7 +135,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
                 geometry.positions.size());
             for (const auto position : geometry.positions) {
                 upload.intersection_positions.emplace_back(
-                    to_luisa(core::transform::point(
+                    core::device::pack(core::transform::point(
                         transform_iter->second, position)));
             }
         }
@@ -194,7 +195,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         } else {
             upload.normals.reserve(geometry.normals.values.size());
             for (const auto value : geometry.normals.values) {
-                upload.normals.emplace_back(to_luisa(value));
+                upload.normals.emplace_back(core::device::pack(value));
             }
         }
         if (geometry.uv.values.empty()) {
@@ -203,7 +204,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
         } else {
             upload.uv.reserve(geometry.uv.values.size());
             for (const auto value : geometry.uv.values) {
-                upload.uv.emplace_back(to_luisa(value));
+                upload.uv.emplace_back(core::device::pack(value));
             }
         }
         // The shared Mikk generator overwrites the complete default corner
@@ -214,12 +215,12 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
                 upload.generated.reserve(geometry.positions.size());
                 for (const auto position : geometry.positions) {
                     upload.generated.emplace_back(
-                        to_luisa(generated_mapping.apply(position)));
+                        core::device::pack(generated_mapping.apply(position)));
                 }
             } else {
                 upload.generated.reserve(geometry.generated.values.size());
                 for (const auto value : geometry.generated.values) {
-                    upload.generated.emplace_back(to_luisa(value));
+                    upload.generated.emplace_back(core::device::pack(value));
                 }
             }
         }
@@ -548,7 +549,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
                 data->material_bindings.find(material_id);
             state.geometry_materials.emplace_back(
                 material_iter != data->material_bindings.end()
-                    ? to_luisa(material_iter->second)
+                    ? pack_material_binding(material_iter->second)
                     : inert_material_binding());
         }
         if (geometry.material_slots.empty()) {

@@ -1,4 +1,5 @@
 #include "instances_upload.h"
+#include <psycles/core/device/pack.h>
 #include "geometry/indexed_quads.h"
 
 #include "caustics_upload.h"
@@ -151,7 +152,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             const auto material_iter = data->material_bindings.find(material_id);
             state.override_materials.emplace_back(
                 material_iter != data->material_bindings.end()
-                    ? to_luisa(material_iter->second)
+                    ? pack_material_binding(material_iter->second)
                     : inert_material_binding());
         }
         const auto instance_index =
@@ -188,7 +189,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             .static_transform_applied =
                 intersection_plan.transform_applied ? 1u : 0u,
             .world_to_object =
-                to_luisa(intersection_plan.world_to_object)});
+                core::device::pack(intersection_plan.world_to_object)});
 
         if (const auto curve_resource =
                 state.curve_upload.resource_indices.find(instance.geometry);
@@ -196,7 +197,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             const auto accel_index = data->accel.size();
             data->accel.emplace_back(
                 data->curve_geometries[curve_resource->second].primitive,
-                to_luisa(instance.transform),
+                core::device::pack(instance.transform),
                 static_cast<std::uint8_t>(normalized_visibility),
                 instance_index);
             state.delta_state->instances.emplace_back(
@@ -260,10 +261,10 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                 upload.intersection_positions.empty()
                     ? upload.positions
                     : upload.intersection_positions;
-            const luisa::float4x4 o2w = to_luisa(instance.transform);
+            const luisa::float4x4 o2w = core::device::pack(instance.transform);
             const luisa::float4x4 normal_to_world =
                 transform_applied
-                    ? luisa::transpose(to_luisa(intersection_plan.world_to_object))
+                    ? luisa::transpose(core::device::pack(intersection_plan.world_to_object))
                     : luisa::transpose(luisa::inverse(o2w));
             for (std::size_t primitive_index = 0u;
                  primitive_index < geometry.triangles.size();
@@ -411,9 +412,9 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                             triangle_source_index)});
                 state.emissive_triangle_areas.emplace_back(world_triangle_area(
                     instance.transform,
-                    from_luisa(lp0),
-                    from_luisa(lp1),
-                    from_luisa(lp2)));
+                    core::device::unpack(lp0),
+                    core::device::unpack(lp1),
+                    core::device::unpack(lp2)));
                 has_emissive = true;
             }
         }
@@ -449,7 +450,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             }
             data->accel.emplace_back(
                 data->indexed_quads->primitives.at(geometry_iter->second),
-                to_luisa(accel_transform), visibility, instance_index);
+                core::device::pack(accel_transform), visibility, instance_index);
         } else if (data->ooc_accel_cache) {
             const auto geom_idx = geometry_iter->second;
             data->ooc_accel_cache->register_tlas_instance(
@@ -457,21 +458,21 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             if (data->ooc_accel_cache->is_geometry_resident_host(geom_idx)) {
                 data->accel.emplace_back(
                     data->geometries[geom_idx].mesh,
-                    to_luisa(accel_transform),
+                    core::device::pack(accel_transform),
                     visibility,
                     false,
                     instance_index);
             } else {
                 data->accel.emplace_back(
                     data->ooc_accel_cache->proxy_primitive(geom_idx),
-                    to_luisa(accel_transform),
+                    core::device::pack(accel_transform),
                     visibility,
                     instance_index);
             }
         } else {
             data->accel.emplace_back(
                 data->geometries[geometry_iter->second].mesh,
-                to_luisa(accel_transform),
+                core::device::pack(accel_transform),
                 visibility,
                 false,
                 instance_index);
@@ -517,7 +518,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                 data->primary_to_volume_local_host[instance_index] = local_vol_inst;
                 data->volume_boundary_accel->emplace_back(
                     data->geometries[geometry_iter->second].mesh,
-                    to_luisa(accel_transform),
+                    core::device::pack(accel_transform),
                     visibility,
                     false,
                     instance_index);
@@ -665,7 +666,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                       << dummy.mesh.build();
         data->accel.emplace_back(
             dummy.mesh,
-            to_luisa(Mat4f{}),
+            core::device::pack(Mat4f{}),
             std::uint8_t{0u},
             false,
             0u);

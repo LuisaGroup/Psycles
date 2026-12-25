@@ -461,7 +461,7 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
       const auto material = data->material_bindings.find(material_id);
       geometry_materials.emplace_back(
           material != data->material_bindings.end()
-              ? to_luisa(material->second)
+              ? pack_material_binding(material->second)
               : inert_material_binding());
     }
     if (geometry.material_slots.empty()) {

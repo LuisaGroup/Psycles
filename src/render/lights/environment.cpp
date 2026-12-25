@@ -1,4 +1,5 @@
 #include <psycles/core/device/recording.h>
+#include <psycles/core/device/pack.h>
 #include <psycles/core/constants.h>
 #include "environment.h"
 #include "../schedule/memory/ooc/accel_cache.h"
@@ -202,9 +203,9 @@ Float3 evaluate_environment_emission(
     Float3 emission = parameters.background;
     const auto xyz_to_rgb = [&](Float3 xyz) {
         const auto &c = scene->shader_color_space;
-        return make_float3(dot(xyz, to_luisa(c.xyz_to_r)),
-                           dot(xyz, to_luisa(c.xyz_to_g)),
-                           dot(xyz, to_luisa(c.xyz_to_b)));
+        return make_float3(dot(xyz, core::device::pack(c.xyz_to_r)),
+                           dot(xyz, core::device::pack(c.xyz_to_g)),
+                           dot(xyz, core::device::pack(c.xyz_to_b)));
     };
     if (scene->environment_texture_slot) {
         if (scene->nishita_environment) {
@@ -226,10 +227,10 @@ Float3 evaluate_environment_emission(
     if (include_suns) {
         for (const auto &sun : scene->environment_suns) {
             const auto axis = normalized_or_z(sun.direction);
-            const auto cosine = clamp(dot(direction, to_luisa(axis)), -1.0f, 1.0f);
+            const auto cosine = clamp(dot(direction, core::device::pack(axis)), -1.0f, 1.0f);
             const auto radial_distance = acos(cosine) / std::max(sun.angular_radius, 1.0e-7f);
             const auto limb = 0.4f + 0.6f * sqrt(max(1.0f - radial_distance * radial_distance, 0.0f));
-            emission += select(make_float3(0.0f), to_luisa(sun.radiance) * (limb / 0.8f),
+            emission += select(make_float3(0.0f), core::device::pack(sun.radiance) * (limb / 0.8f),
                                cosine >= std::cos(sun.angular_radius));
         }
         if (scene->nishita_environment && scene->nishita_environment->angular_radius > 0.0f) {

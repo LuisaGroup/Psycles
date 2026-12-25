@@ -1,4 +1,5 @@
 #include "mesh_light.h"
+#include <psycles/core/device/pack.h>
 #include <psycles/core/transform.h>
 
 #include "geometry.h"
@@ -19,10 +20,6 @@
 namespace psycles::render::detail {
 namespace {
 
-[[nodiscard]] Vec3f from_luisa(luisa::float3 value) noexcept {
-    return {value.x, value.y, value.z};
-}
-
 [[nodiscard]] Vec3f add(Vec3f a, Vec3f b) noexcept {
     return {a.x + b.x, a.y + b.y, a.z + b.z};
 }
@@ -39,9 +36,9 @@ namespace {
     const Mat4f &transform,
     Vec3f direction) noexcept {
     return add(
-        add(multiply(matrix_axis(transform, 0u), direction.x),
-            multiply(matrix_axis(transform, 1u), direction.y)),
-        multiply(matrix_axis(transform, 2u), direction.z));
+        add(multiply(core::transform::axis(transform, 0u), direction.x),
+            multiply(core::transform::axis(transform, 1u), direction.y)),
+        multiply(core::transform::axis(transform, 2u), direction.z));
 }
 
 [[nodiscard]] bool uniform_scale_squared(
@@ -53,9 +50,9 @@ namespace {
         Vec3f{e[1u], e[5u], e[9u]},
         Vec3f{e[2u], e[6u], e[10u]}};
     const std::array columns{
-        matrix_axis(transform, 0u),
-        matrix_axis(transform, 1u),
-        matrix_axis(transform, 2u)};
+        core::transform::axis(transform, 0u),
+        core::transform::axis(transform, 1u),
+        core::transform::axis(transform, 2u)};
     const auto reference = length_squared(rows[0u]);
     constexpr auto epsilon = 1.0e-6f;
     const auto equal = [reference](Vec3f value) noexcept {
@@ -176,7 +173,7 @@ struct InstanceTriangle {
     const Mat4f &transform) noexcept {
     lights::LightTreeBounds bounds;
     for (const auto position : geometry.positions) {
-        const auto point = core::transform::point(transform, from_luisa(position));
+        const auto point = core::transform::point(transform, core::device::unpack(position));
         if (bounds.empty) {
             bounds.minimum = point;
             bounds.maximum = point;
@@ -193,7 +190,7 @@ struct InstanceTriangle {
         }
     }
     return bounds.empty
-               ? matrix_translation(transform)
+               ? core::transform::translation(transform)
                : multiply(add(bounds.minimum, bounds.maximum), 0.5f);
 }
 
@@ -317,9 +314,9 @@ MeshLightTreeScene MeshLightTreeSceneComponent::build(
                 local_emitters.emplace_back(make_triangle_light_tree_emitter(
                     static_cast<std::uint32_t>(local),
                     transform_applied ? instance.transform : Mat4f{},
-                    from_luisa(light_positions[indices[0u]]),
-                    from_luisa(light_positions[indices[1u]]),
-                    from_luisa(light_positions[indices[2u]]),
+                    core::device::unpack(light_positions[indices[0u]]),
+                    core::device::unpack(light_positions[indices[1u]]),
+                    core::device::unpack(light_positions[indices[2u]]),
                     entry.emission,
                     static_cast<scene::EmissionSampling>(
                         entry.triangle->emission_sampling),
@@ -367,9 +364,9 @@ MeshLightTreeScene MeshLightTreeSceneComponent::build(
                         const auto world = make_triangle_light_tree_emitter(
                             static_cast<std::uint32_t>(local),
                             instance.transform,
-                            from_luisa(upload.positions[indices[0u]]),
-                            from_luisa(upload.positions[indices[1u]]),
-                            from_luisa(upload.positions[indices[2u]]),
+                            core::device::unpack(upload.positions[indices[0u]]),
+                            core::device::unpack(upload.positions[indices[1u]]),
+                            core::device::unpack(upload.positions[indices[2u]]),
                             entry.emission,
                             static_cast<scene::EmissionSampling>(
                                 entry.triangle->emission_sampling));

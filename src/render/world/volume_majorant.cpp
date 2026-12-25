@@ -1,4 +1,5 @@
 #include <psycles/core/device/recording.h>
+#include <psycles/core/device/pack.h>
 #include "../shaders/context/transform.h"
 #include "volume_majorant.h"
 #include "../volumes/volume_density_bounds.h"
@@ -611,7 +612,7 @@ VolumeMajorantSceneComponent::plan(
                     .instance_id = instance_id,
                     .bounds = bounds,
                     .object_to_world =
-                        to_luisa(object_to_world),
+                        core::device::pack(object_to_world),
                     .volume_scale = volume_scale,
                     .heterogeneous =
                         material->second

@@ -1,4 +1,5 @@
 #include <psycles/platform/cost_model.h>
+#include <psycles/core/device/pack.h>
 #include "compiled_scene.h"
 #include "upload_internal.h"
 #include "light_links.h"
@@ -395,7 +396,7 @@ scene::SceneUpdateResult DeviceScene::apply_delta(
                 auto &rec = *upd.record;
                 const auto &tfm = upd.desc->transform;
                 _data->accel.set_transform_on_update(
-                    rec.accel_index, to_luisa(tfm));
+                    rec.accel_index, core::device::pack(tfm));
                 if (_data->shader_runtime && _data->shader_runtime->objects) {
                     update_kernel_object_transform(
                         *_data->shader_runtime->objects,
@@ -406,7 +407,7 @@ scene::SceneUpdateResult DeviceScene::apply_delta(
                 if (rec.instance_index < _delta_state->instance_gpu.size()) {
                     _delta_state->instance_gpu[rec.instance_index]
                         .world_to_object =
-                        to_luisa(core::transform::inverse_affine_by_division(tfm));
+                        core::device::pack(core::transform::inverse_affine_by_division(tfm));
                     updated_instances = true;
                 }
                 rec.transform = tfm;
@@ -521,7 +522,7 @@ scene::SceneUpdateResult DeviceScene::apply_delta(
         const auto old_intersectable_bvh_max_depth =
             _data->intersectable_light_bvh_max_depth;
 
-        _data->background = to_luisa(analytic_lights.background);
+        _data->background = core::device::pack(analytic_lights.background);
         if (_data->background_shader_id != ~0u && _data->shader_runtime) {
             if (_data->environment_emission_is_constant) {
                 const auto &shader = _data->shader_runtime->compilation.kernel_shaders.at(

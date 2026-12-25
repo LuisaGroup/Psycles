@@ -1,4 +1,5 @@
 #include <psycles/core/device/recording.h>
+#include <psycles/core/device/pack.h>
 #include "displacement.h"
 #include "../schedule/svm_compilation_policy.h"
 
@@ -351,12 +352,12 @@ MeshDisplacementSceneComponent::build(
 
         const auto shader_count = static_cast<std::size_t>(
             scene->shader_runtime->compilation.table.shader_count);
-        const auto camera_transform = to_luisa(scene->camera.transform);
-        const auto camera_inverse_transform = to_luisa(
+        const auto camera_transform = core::device::pack(scene->camera.transform);
+        const auto camera_inverse_transform = core::device::pack(
             core::transform::inverse_affine(scene->camera.transform));
         const auto camera_setup = sensors::make_projection(
             scene->camera, 1u, 1u);
-        const auto camera_world_to_ndc = to_luisa(camera_setup.world_to_ndc);
+        const auto camera_world_to_ndc = core::device::pack(camera_setup.world_to_ndc);
         const auto strategy = svm_compilation_policy(scene->device).strategy;
 
         std::vector<std::uint32_t> displacement_shader_indices;
@@ -682,7 +683,7 @@ MeshDisplacementSceneComponent::build(
             job.shader = shader_iter->second;
             job.source_object_index = work.source_object_index;
             job.primitive_offset = work.primitive_offset;
-            job.object_to_world = to_luisa(work.object.instance->transform);
+            job.object_to_world = core::device::pack(work.object.instance->transform);
             job.world_to_object = luisa::inverse(job.object_to_world);
             job.dispatch_lanes = static_cast<std::uint32_t>(
                 std::min<std::size_t>(job.evaluations.size(), k_max_dispatch_lanes));

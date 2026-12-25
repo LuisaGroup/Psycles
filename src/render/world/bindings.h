@@ -120,19 +120,11 @@ struct MaterialBinding {
             multiple_importance};
 };
 
-[[nodiscard]] MaterialBindingGpu to_luisa(
+[[nodiscard]] MaterialBindingGpu pack_material_binding(
     MaterialBinding binding) noexcept;
 [[nodiscard]] Var<ShaderEvaluationStateCall>
 pack_shader_evaluation_state(
     const integrators::transport::state::ShaderEvaluationState &state) noexcept;
-[[nodiscard]] luisa::float3 to_luisa(Vec3f value) noexcept;
-[[nodiscard]] luisa::float2 to_luisa(Vec2f value) noexcept;
-[[nodiscard]] luisa::float4x4 to_luisa(Mat4f value) noexcept;
-[[nodiscard]] Vec3f matrix_axis(
-    const Mat4f &matrix,
-    std::size_t column) noexcept;
-[[nodiscard]] Vec3f matrix_translation(
-    const Mat4f &matrix) noexcept;
 [[nodiscard]] float scalar_parameter_value(
     const scene::SocketValue &value) noexcept;
 [[nodiscard]] luisa::float3 vector_parameter_value(

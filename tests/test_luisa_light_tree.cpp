@@ -1,4 +1,5 @@
 #include "../src/render/world/analytic_light.h"
+#include <psycles/core/device/pack.h>
 #include <psycles/core/transform.h>
 #include "../src/render/world/shader_scene.h"
 #include "../src/render/lights/light_tree.h"
@@ -535,7 +536,7 @@ constexpr std::uint32_t sample_count = 8192u;
     }
     std::array<GeometryUpload, 1u> uploads;
     for (const auto position : mesh.positions) {
-        uploads.front().positions.emplace_back(to_luisa(position));
+        uploads.front().positions.emplace_back(psycles::core::device::pack(position));
     }
     std::array<EmissiveTriangleGpu, 4u> triangles;
     for (std::uint32_t primitive = 0u; primitive < triangles.size(); ++primitive) {
@@ -602,9 +603,9 @@ constexpr std::uint32_t sample_count = 8192u;
             applied_transform, mesh.positions[indices[1u]]);
         const auto p2 = psycles::core::transform::point(
             applied_transform, mesh.positions[indices[2u]]);
-        uploads.front().intersection_positions.emplace_back(to_luisa(p0));
-        uploads.front().intersection_positions.emplace_back(to_luisa(p1));
-        uploads.front().intersection_positions.emplace_back(to_luisa(p2));
+        uploads.front().intersection_positions.emplace_back(psycles::core::device::pack(p0));
+        uploads.front().intersection_positions.emplace_back(psycles::core::device::pack(p1));
+        uploads.front().intersection_positions.emplace_back(psycles::core::device::pack(p2));
         expected_applied_emitters.emplace_back(
             make_triangle_light_tree_emitter(
                 primitive,
@@ -773,7 +774,7 @@ int main(int argc, char **argv) {
     std::array<InstanceGpu, 4u> instances;
     for (std::size_t index = 0u; index < transforms.size(); ++index) {
         instances[index].world_to_object =
-            to_luisa(psycles::core::transform::inverse_affine_by_division(transforms[index]));
+            psycles::core::device::pack(psycles::core::transform::inverse_affine_by_division(transforms[index]));
     }
     Mat4f applied_probe_transform;
     applied_probe_transform.elements[0u] = 2.0f;
@@ -781,7 +782,7 @@ int main(int argc, char **argv) {
     applied_probe_transform.elements[10u] = 4.0f;
     applied_probe_transform.elements[12u] = 5.0f;
     instances[3u].world_to_object =
-        to_luisa(psycles::core::transform::inverse_affine_by_division(applied_probe_transform));
+        psycles::core::device::pack(psycles::core::transform::inverse_affine_by_division(applied_probe_transform));
     instances[3u].static_transform_applied = 1u;
     scene->instance_buffer =
         device.create_buffer<InstanceGpu>(instances.size());
@@ -800,7 +801,7 @@ int main(int argc, char **argv) {
     for (std::size_t index = 0u; index < transforms.size(); ++index) {
         scene->accel.emplace_back(
             accel_mesh,
-            to_luisa(transforms[index]),
+            psycles::core::device::pack(transforms[index]),
             0xffu,
             false,
             static_cast<std::uint32_t>(index));

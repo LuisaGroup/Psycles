@@ -1,4 +1,5 @@
 #include "light_tree.h"
+#include <psycles/core/device/pack.h>
 #include <psycles/core/transform.h>
 
 #include "../lights/cylinder_light_geometry.h"
@@ -19,10 +20,6 @@ constexpr auto light_tree_half_pi = 0.5f * light_tree_pi;
 
 [[nodiscard]] Vec3f add(Vec3f a, Vec3f b) noexcept {
     return {a.x + b.x, a.y + b.y, a.z + b.z};
-}
-
-[[nodiscard]] Vec3f from_luisa_host(luisa::float3 value) noexcept {
-    return {value.x, value.y, value.z};
 }
 
 [[nodiscard]] Vec3f subtract(Vec3f a, Vec3f b) noexcept {
@@ -85,8 +82,8 @@ constexpr auto light_tree_half_pi = 0.5f * light_tree_pi;
 
 [[nodiscard]] float transform_determinant(const Mat4f &transform) noexcept {
     return dot_product(
-        matrix_axis(transform, 0u),
-        cross_product(matrix_axis(transform, 1u), matrix_axis(transform, 2u)));
+        core::transform::axis(transform, 0u),
+        cross_product(core::transform::axis(transform, 1u), core::transform::axis(transform, 2u)));
 }
 
 [[nodiscard]] std::uint32_t measure_flags(
@@ -279,12 +276,12 @@ lights::LightTreeEmitter make_analytic_light_tree_emitter(
     const scene::LightDesc &source,
     Vec3f shader_emission_estimate) noexcept {
     const auto type = static_cast<scene::LightType>(light.type);
-    const auto position = from_luisa_host(light_gpu_position(light));
-    const auto axis_x = from_luisa_host(light_gpu_axis_x(light));
-    const auto axis_y = from_luisa_host(light_gpu_axis_y(light));
-    const auto axis_z = from_luisa_host(light_gpu_axis_z(light));
+    const auto position = core::device::unpack(light_gpu_position(light));
+    const auto axis_x = core::device::unpack(light_gpu_axis_x(light));
+    const auto axis_y = core::device::unpack(light_gpu_axis_y(light));
+    const auto axis_z = core::device::unpack(light_gpu_axis_z(light));
     auto strength = multiply(
-        multiply(from_luisa_host(light_gpu_color(light)), light_gpu_power(light)),
+        multiply(core::device::unpack(light_gpu_color(light)), light_gpu_power(light)),
         shader_emission_estimate);
     const auto normalize = (light.flags & light_flag_normalize) != 0u;
     if (!normalize) {

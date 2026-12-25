@@ -1,4 +1,5 @@
 #include "../src/render/schedule/svm_compilation_policy.h"
+#include <psycles/core/device/pack.h>
 #include "../src/render/shaders/context/kernel_globals.h"
 #include "../src/render/world/shader_scene.h"
 #include "../src/render/shaders/context/shader_data.h"
@@ -405,10 +406,10 @@ public:
   upload.positions.reserve(mesh.positions.size());
   upload.normals.reserve(mesh.normals.values.size());
   for (const auto &p : mesh.positions) {
-    upload.positions.emplace_back(to_luisa(p));
+    upload.positions.emplace_back(psycles::core::device::pack(p));
   }
   for (const auto &n : mesh.normals.values) {
-    upload.normals.emplace_back(to_luisa(n));
+    upload.normals.emplace_back(psycles::core::device::pack(n));
   }
   upload.uv.assign(mesh.positions.size(), make_float2(0.0f));
   upload.uv_tangents.assign(mesh.positions.size(), make_float4(0.0f));
@@ -494,10 +495,10 @@ public:
         make_uint4(e.vertex_index, e.primitive_index, e.corner_index, shader_index));
   }
 
-  const auto camera_transform = to_luisa(scene->camera.transform);
-  const auto camera_inverse_transform = to_luisa(
+  const auto camera_transform = psycles::core::device::pack(scene->camera.transform);
+  const auto camera_inverse_transform = psycles::core::device::pack(
       psycles::core::transform::inverse_affine(scene->camera.transform));
-  const auto camera_world_to_ndc = to_luisa(
+  const auto camera_world_to_ndc = psycles::core::device::pack(
       psycles::render::sensors::make_projection(scene->camera, 1u, 1u)
           .world_to_ndc);
   const auto strategy = svm_compilation_policy(scene->device).strategy;

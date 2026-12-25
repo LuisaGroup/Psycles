@@ -114,6 +114,7 @@ if(TARGET psycles_dsl_config)
         include/psycles/core/device/features.h
         include/psycles/core/device/frame.h
         include/psycles/core/device/lookup3.h
+        include/psycles/core/device/pack.h
         include/psycles/core/device/recording.h
         include/psycles/core/device/transform.h
         include/psycles/core/device/types.h

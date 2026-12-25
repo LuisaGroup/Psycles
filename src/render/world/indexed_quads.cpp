@@ -1,4 +1,5 @@
 #include "upload_internal.h"
+#include <psycles/core/device/pack.h>
 #include "generated_coordinates.h"
 #include <psycles/platform/device_execution.h>
 #include "../schedule/memory/geometry_residency_plan.h"
@@ -641,7 +642,7 @@ void upload_indexed_quads(SceneUploadBuildState &state, const scene::SceneSnapsh
         }
         if (!mesh.generated_transform) {
             const auto mapping = make_generated_coordinate_mapping(refined.positions);
-            state.geometry_gpu[index].generated_transform = to_luisa(mapping.object_to_generated);
+            state.geometry_gpu[index].generated_transform = core::device::pack(mapping.object_to_generated);
             state.uploads[index].generated_transform = state.geometry_gpu[index].generated_transform;
         }
         const auto start = static_cast<std::uint32_t>(positions.size);

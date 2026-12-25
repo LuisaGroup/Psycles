@@ -1,4 +1,6 @@
 #include "analytic_light.h"
+#include <psycles/core/transform.h>
+#include <psycles/core/device/pack.h>
 
 #include "../lights/cylinder_light_geometry.h"
 #include "../shaders/context/shader_identity.h"
@@ -34,11 +36,11 @@ namespace {
                                          const scene::LightDesc &light,
                                          const SceneData &scene) {
   const auto [axis_x, axis_x_length] =
-      normalized_axis(matrix_axis(light.transform, 0u));
+      normalized_axis(core::transform::axis(light.transform, 0u));
   const auto [axis_y, axis_y_length] =
-      normalized_axis(matrix_axis(light.transform, 1u));
+      normalized_axis(core::transform::axis(light.transform, 1u));
   auto [axis_z, axis_z_length] =
-      normalized_axis(matrix_axis(light.transform, 2u));
+      normalized_axis(core::transform::axis(light.transform, 2u));
   if (axis_z == Vec3f{}) {
     axis_z = {0.0f, 0.0f, 1.0f};
   }
@@ -102,8 +104,8 @@ namespace {
   flags |= light.is_caustics_light ? light_flag_caustics : 0u;
   flags |= light.opaque_to_camera ? light_flag_opaque_to_camera : 0u;
 
-  const auto position = to_luisa(matrix_translation(light.transform));
-  const auto color = to_luisa(light.color);
+  const auto position = core::device::pack(core::transform::translation(light.transform));
+  const auto color = core::device::pack(light.color);
   const auto size_v =
       (light.size_y > 0.0f ? light.size_y : light.size) * axis_y_length;
   LightGpu result{
@@ -126,9 +128,9 @@ namespace {
       .spot = light.type == scene::LightType::spot
                   ? make_spot_light_parameters(light.spot_angle,
                         light.spot_smooth, light.size,
-                        matrix_axis(light.transform, 0u),
-                        matrix_axis(light.transform, 1u),
-                        matrix_axis(light.transform, 2u),
+                        core::transform::axis(light.transform, 0u),
+                        core::transform::axis(light.transform, 1u),
+                        core::transform::axis(light.transform, 2u),
                         light.angular_cone)
                   : SpotLightParameters{},
       .type = static_cast<std::uint32_t>(light.type),
@@ -177,8 +179,8 @@ classify_analytic_light(const scene::LightDesc &light,
     return AnalyticLightRole::disabled;
   }
   if (light.type == scene::LightType::area) {
-    const auto axis_x = matrix_axis(light.transform, 0u);
-    const auto axis_y = matrix_axis(light.transform, 1u);
+    const auto axis_x = core::transform::axis(light.transform, 0u);
+    const auto axis_y = core::transform::axis(light.transform, 1u);
     const auto size_y = light.size_y > 0.0f ? light.size_y : light.size;
     if (light.size * size_y == 0.0f || axis_x == Vec3f{} || axis_y == Vec3f{}) {
       return AnalyticLightRole::disabled;

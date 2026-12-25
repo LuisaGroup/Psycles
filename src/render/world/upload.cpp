@@ -407,10 +407,6 @@ std::uint32_t encode_attribute_domain(
     return attribute_domain_point;
 }
 
-Vec3f from_luisa(luisa::float3 value) noexcept {
-    return {value.x, value.y, value.z};
-}
-
 namespace {
 
 template<typename T>

@@ -1,4 +1,5 @@
 #include "caustics_upload.h"
+#include <psycles/core/device/pack.h>
 #include <psycles/core/transform.h>
 
 #include "../shaders/context/shader_identity.h"
@@ -88,7 +89,7 @@ void accumulate_caustics_caster_instance(
         if (!vert_transformed[v_idx]) {
             const Vec3f wp = core::transform::point(
                 instance.transform,
-                from_luisa(caster_positions[v_idx]));
+                core::device::unpack(caster_positions[v_idx]));
             world_verts[v_idx] = wp;
             vert_transformed[v_idx] = true;
             min_p.x = std::min(min_p.x, wp.x);

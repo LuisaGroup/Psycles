@@ -1,4 +1,5 @@
 #include "lights_upload.h"
+#include <psycles/core/device/pack.h>
 
 #include "analytic_light.h"
 #include "shader_scene.h"
@@ -25,7 +26,7 @@ bool upload_scene_lights(SceneUploadBuildState &state,
         return false;
     }
     mark_caustics_shadow_lights(analytic_lights, *data);
-    data->background = to_luisa(analytic_lights.background);
+    data->background = core::device::pack(analytic_lights.background);
     data->light_count = analytic_lights.regular_count;
     {
         std::uint32_t light_type_mask = 0u;
