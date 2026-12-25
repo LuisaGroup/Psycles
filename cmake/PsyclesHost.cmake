@@ -53,6 +53,7 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/svm/nodes/convert_nodes.cpp
     src/compiler/svm/blender_values.cpp
     src/compiler/graph/constant_fold.cpp
+    src/compiler/graph/fold_color.cpp
     src/compiler/svm/compiler.cpp
     src/compiler/svm/ir.cpp
     src/compiler/svm/scene.cpp
@@ -157,6 +158,10 @@ if(PSYCLES_BUILD_TESTS)
     add_executable(psycles_core_math_tests tests/test_core_math.cpp)
     target_link_libraries(psycles_core_math_tests PRIVATE Psycles::host_core)
     add_test(NAME psycles.core_math COMMAND psycles_core_math_tests)
+
+    add_executable(psycles_fold_math_tests tests/test_fold_math.cpp)
+    target_link_libraries(psycles_fold_math_tests PRIVATE Psycles::compiler)
+    add_test(NAME psycles.fold_math COMMAND psycles_fold_math_tests)
 
     add_executable(psycles_scene_link_tests tests/test_scene_link.cpp)
     target_link_libraries(psycles_scene_link_tests PRIVATE Psycles::scene)

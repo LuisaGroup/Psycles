@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "constant_fold.h"
+#include "fold_math.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -97,27 +98,14 @@ void set_constant(GraphInput *input, std::int32_t value) {
   return b != 0.0f ? a / b : 0.0f;
 }
 
-[[nodiscard]] float cycles_max(float a, float b) noexcept {
-  return a > b ? a : b;
-}
-
-[[nodiscard]] float cycles_min(float a, float b) noexcept {
-  return a < b ? a : b;
-}
-
-[[nodiscard]] float cycles_clamp(float value, float minimum,
-                                 float maximum) noexcept {
-  return cycles_min(cycles_max(value, minimum), maximum);
-}
-
-[[nodiscard]] int cycles_float_to_int(float value) noexcept {
+[[nodiscard]] int float_to_int(float value) noexcept {
   // Direct host spelling of Cycles util/math_base.h::float_to_int. Math-node
   // defaults originate from the same finite Blender float socket domain.
   return static_cast<int>(value);
 }
 
 [[nodiscard]] float safe_pow(float a, float b) noexcept {
-  if (a < 0.0f && b != static_cast<float>(cycles_float_to_int(b))) {
+  if (a < 0.0f && b != static_cast<float>(float_to_int(b))) {
     return 0.0f;
   }
   if (b == 0.0f) {
@@ -235,14 +223,14 @@ void ConstantFolder::make_constant(std::int32_t value) const {
 }
 
 void ConstantFolder::make_constant_clamp(float value, bool clamp) const {
-  make_constant(clamp ? cycles_clamp(value, 0.0f, 1.0f) : value);
+  make_constant(clamp ? fold::clamp(value, 0.0f, 1.0f) : value);
 }
 
 void ConstantFolder::make_constant_clamp(Vec3f value, bool clamp) const {
   if (clamp) {
-    value.x = cycles_clamp(value.x, 0.0f, 1.0f);
-    value.y = cycles_clamp(value.y, 0.0f, 1.0f);
-    value.z = cycles_clamp(value.z, 0.0f, 1.0f);
+    value.x = fold::clamp(value.x, 0.0f, 1.0f);
+    value.y = fold::clamp(value.y, 0.0f, 1.0f);
+    value.z = fold::clamp(value.z, 0.0f, 1.0f);
   }
   make_constant(value);
 }
@@ -362,7 +350,7 @@ void ConstantFolder::fold_mix(NodeMix type, bool clamp) const {
     return;
   }
 
-  const auto fac = cycles_clamp(*factor_value, 0.0f, 1.0f);
+  const auto fac = fold::clamp(*factor_value, 0.0f, 1.0f);
   const auto fac_is_zero = factor->link == nullptr && fac == 0.0f;
   const auto fac_is_one = factor->link == nullptr && fac == 1.0f;
 
@@ -457,7 +445,7 @@ void ConstantFolder::fold_mix_color(NodeMix type, bool clamp_factor,
   }
 
   const auto fac = clamp_factor
-                       ? cycles_clamp(*factor_value, 0.0f, 1.0f)
+                       ? fold::clamp(*factor_value, 0.0f, 1.0f)
                        : *factor_value;
   const auto fac_is_zero = factor->link == nullptr && fac == 0.0f;
   const auto fac_is_one = factor->link == nullptr && fac == 1.0f;
@@ -538,7 +526,7 @@ void ConstantFolder::fold_mix_float(bool clamp_factor, bool clamp) const {
   }
 
   const auto fac = clamp_factor
-                       ? cycles_clamp(*factor_value, 0.0f, 1.0f)
+                       ? fold::clamp(*factor_value, 0.0f, 1.0f)
                        : *factor_value;
   const auto fac_is_zero = factor->link == nullptr && fac == 0.0f;
   const auto fac_is_one = factor->link == nullptr && fac == 1.0f;
@@ -673,9 +661,9 @@ float svm_math(NodeMathType type, float a, float b, float c) noexcept {
     case NODE_MATH_TANH:
       return std::tanh(a);
     case NODE_MATH_ARCSINE:
-      return std::asin(cycles_clamp(a, -1.0f, 1.0f));
+      return std::asin(fold::clamp(a, -1.0f, 1.0f));
     case NODE_MATH_ARCCOSINE:
-      return std::acos(cycles_clamp(a, -1.0f, 1.0f));
+      return std::acos(fold::clamp(a, -1.0f, 1.0f));
     case NODE_MATH_ARCTANGENT:
       return std::atan(a);
     case NODE_MATH_ARCTAN2:
