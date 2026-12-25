@@ -28,6 +28,8 @@ struct EmissiveTriGeom {
   Float area;
   UInt obj_id;
   UInt prim_id;
+  UInt instance;
+  UInt local_primitive;
   UInt shader_id;
   UInt emission_sampling;
   Bool two_sided;
@@ -40,6 +42,8 @@ struct EmissiveTriGeom {
   const auto emitter = scene->emissive_triangle_buffer->read(tri_idx);
   g.obj_id = emitter.cycles_object_index;
   g.prim_id = emitter.cycles_primitive_index;
+  g.instance = emitter.instance_index;
+  g.local_primitive = emitter.primitive_index;
   g.shader_id = emitter.cycles_shader_id;
   g.emission_sampling = emitter.emission_sampling;
   g.two_sided =
@@ -398,6 +402,8 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
   out.light_dist_idx = kInvalidId;
   out.light_obj = kInvalidId;
   out.light_prim = kInvalidId;
+  out.shadow_inst = kInvalidId;
+  out.shadow_prim = kInvalidId;
   unif_pdf_solid = 0.0f;
   if (scene->light_distribution_count == 0u) {
     return out;
@@ -449,6 +455,8 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
               out.shader_id = g.shader_id;
               out.light_obj = g.obj_id;
               out.light_prim = g.prim_id;
+              out.shadow_inst = g.instance;
+              out.shadow_prim = g.local_primitive;
               out.is_delta = false;
               out.is_infinite = false;
               out.two_sided = g.two_sided;

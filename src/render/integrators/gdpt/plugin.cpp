@@ -526,7 +526,6 @@ private:
 
                             const Float3 o = offset_ray_origin_dir(hit_p, dg.ng, li.wi);
                             const Float tmax = select(max(li.dist - 2.0f * kRayEps, 0.0f), kInfDist, li.is_infinite);
-                            const UInt prim1 = select(li.light_prim, UInt{kInvalidId}, (li.light_prim & kAnalyticLightTag) != 0u);
                             const UInt slot = counters.atomic(2u).fetch_add(1u);
                             $if(slot < shadow_cap) {
                               Var<GdptBaseShadowItemGpu> si{};
@@ -535,8 +534,8 @@ private:
                               si.dir = li.wi;
                               si.skip_inst0 = hit.inst;
                               si.skip_prim0 = hit.prim;
-                              si.skip_inst1 = kInvalidId;
-                              si.skip_prim1 = prim1;
+                              si.skip_inst1 = li.shadow_inst;
+                              si.skip_prim1 = li.shadow_prim;
                               si.contrib_primal = contrib_p;
                               si.contrib_sub = make_float3(0.0f);
                               si.base_lane = b;
@@ -593,7 +592,6 @@ private:
                           $if(!is_black(contrib_p)) {
                             const Float3 o = offset_ray_origin_dir(hit_p, dg.ng, li.wi);
                             const Float tmax = select(max(li.dist - 2.0f * kRayEps, 0.0f), kInfDist, li.is_infinite);
-                            const UInt prim1 = select(li.light_prim, UInt{kInvalidId}, (li.light_prim & kAnalyticLightTag) != 0u);
                             const UInt slot = counters.atomic(2u).fetch_add(1u);
                             $if(slot < shadow_cap) {
                               Var<GdptBaseShadowItemGpu> si{};
@@ -602,8 +600,8 @@ private:
                               si.dir = li.wi;
                               si.skip_inst0 = hit.inst;
                               si.skip_prim0 = hit.prim;
-                              si.skip_inst1 = kInvalidId;
-                              si.skip_prim1 = prim1;
+                              si.skip_inst1 = li.shadow_inst;
+                              si.skip_prim1 = li.shadow_prim;
                               si.contrib_primal = contrib_p;
                               si.contrib_sub = select(make_float3(0.0f), sanitize_radiance(beta_sub * unit_nee), rc_state >= 2u);
                               si.base_lane = b;
@@ -1026,7 +1024,6 @@ private:
                             $if(!is_black(C_nee_y)) {
                               const Float3 o = offset_ray_origin_dir(y_p, dg.ng, li.wi);
                               const Float tmax = select(max(li.dist - 2.0f * kRayEps, 0.0f), kInfDist, li.is_infinite);
-                              const UInt prim1 = select(li.light_prim, UInt{kInvalidId}, (li.light_prim & kAnalyticLightTag) != 0u);
                               const UInt slot = counters.atomic(2u).fetch_add(1u);
                               $if(slot < grad_shadow_cap) {
                                 Var<GdptGradShadowItemGpu> gi{};
@@ -1035,8 +1032,8 @@ private:
                                 gi.dir = li.wi;
                                 gi.skip_inst0 = hit.inst;
                                 gi.skip_prim0 = hit.prim;
-                                gi.skip_inst1 = kInvalidId;
-                                gi.skip_prim1 = prim1;
+                                gi.skip_inst1 = li.shadow_inst;
+                                gi.skip_prim1 = li.shadow_prim;
                                 gi.C_base = C_nee_x;
                                 gi.C_off = C_nee_y;
                                 gi.grad_idx = sw.grad_idx;

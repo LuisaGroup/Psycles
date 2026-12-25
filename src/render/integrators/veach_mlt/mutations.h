@@ -1636,10 +1636,9 @@ inline Float veach_mutate_bidir_full(
             ok = false;
           }
           $else {
-            const UInt prim1 = select(li.light_prim, UInt{kInvalidId}, (li.light_prim & kAnalyticLightTag) != 0u);
             const Bool vis = bidir_test_visibility(
                 scene, v1_p.p, v1_p.ng, v1_p.inst_id, v1_p.prim_id,
-                li.light_p, li.light_ng, kInvalidId, prim1, li.is_infinite);
+                li.light_p, li.light_ng, li.shadow_inst, li.shadow_prim, li.is_infinite);
             $if(!vis) { ok = false; }
             $else {
               UInt lflags = kFlagEmissive;

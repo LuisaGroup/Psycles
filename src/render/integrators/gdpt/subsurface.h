@@ -83,10 +83,8 @@ struct ExitLighting {
 
   template<typename Item>
   void set_ray(Item &item) const noexcept {
-    const UInt prim = select(light.light_prim, UInt{kInvalidId},
-                             (light.light_prim & bidir::kAnalyticLightTag) != 0u);
     bidir::set_shadow_ray(item, exit.exit_p, exit.exit_ng, exit.exit_inst, exit.exit_prim,
-                          light.wi, light.dist, kInvalidId, prim, light.is_infinite);
+                          light.wi, light.dist, light.shadow_inst, light.shadow_prim, light.is_infinite);
   }
 
   [[nodiscard]] Bool visible(const std::shared_ptr<SceneData> &scene) const noexcept {

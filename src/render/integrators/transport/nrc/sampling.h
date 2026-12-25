@@ -62,12 +62,9 @@ namespace psycles::render::detail::nrc {
   $if(li.valid & (li.pdf_solid > 0.0f)) {
     const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, li.wi, cycles_radiance);
     $if(!is_black(ev.f_cos)) {
-      const Bool is_analytic = (li.light_prim & kAnalyticLightTag) != 0u;
-      const UInt skip_obj1 = select(li.light_obj, UInt{kInvalidId}, is_analytic);
-      const UInt skip_prim1 = select(li.light_prim, UInt{kInvalidId}, is_analytic);
       const Bool vis = bidir_test_visibility(
           scene, hit_p, hit_ng, hit_inst, hit_prim,
-          li.light_p, li.light_ng, skip_obj1, skip_prim1, li.is_infinite);
+          li.light_p, li.light_ng, li.shadow_inst, li.shadow_prim, li.is_infinite);
       $if(vis) {
         const Float mis_w = select(nrc_mis_weight(li.pdf_solid, ev.pdf_w), 1.0f, li.is_delta);
         L_nee = sanitize_radiance(ev.f_cos * (li.Le / li.pdf_solid) * mis_w);

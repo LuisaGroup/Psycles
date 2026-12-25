@@ -108,6 +108,11 @@ def make_scene(directory, fixture):
         text += (quad("Glow", "Panel", 2, -.6, .6, .85, 2, flip=True)
                  + material("Diffuse", (0, 0, 0), .75)
                  + quad("Receiver", "Diffuse", 0, -4, 4, -4, 4))
+    if fixture == "blocked":
+        # Separate meshes reuse local triangle indices 0 and 1. The blocker
+        # spans every light-to-receiver segment while staying outside the gate.
+        text += material("Mask", (0, 0, 0))
+        text += quad("Occluder", "Mask", 1.85, -1, 1, .62, 2.2)
     usd = directory / "scene.usda"
     usd.write_text(text, encoding="utf-8")
     return usd
@@ -163,11 +168,14 @@ def run(args):
     args.renderer = args.renderer.resolve(strict=True)
     out = (args.out or Path(tempfile.mkdtemp(prefix="psycles-bidir-"))).resolve()
     print(out, flush=True)
-    for fixture in ("visible-uv", "visible-constant", "indirect-constant", "indirect-tex", "indirect-half"):
+    for fixture in ("visible-uv", "visible-constant", "indirect-constant", "indirect-tex", "indirect-half", "blocked"):
         usd = make_scene(out / fixture, fixture)
         for kind in ("path", "bdpt", "pssmlt", "mmlt"):
             label = f"{fixture} {kind}"
-            if fixture.startswith("visible"):
+            if fixture == "blocked":
+                image = render(args, usd, kind, 42, 96)
+                np.testing.assert_allclose(image, 0., rtol=0, atol=1.e-7, err_msg=label)
+            elif fixture.startswith("visible"):
                 # Sample the two interiors, far from the bilinear texture seam.
                 image = render(args, usd, kind, 42, 96)
                 check(image[6:26, 6:23].mean((0, 1)), BLUE, label + " left")

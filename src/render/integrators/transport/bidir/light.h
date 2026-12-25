@@ -44,6 +44,10 @@ struct BidirLightLiSample {
   float pdf_solid{};
   float pdf_pos{};
   float pdf_dir{};
+  // Traversal uses the hardware instance and its local primitive.
+  // light_obj/light_prim below index the shader tables and light PDF.
+  luisa::uint shadow_inst{kInvalidId};
+  luisa::uint shadow_prim{kInvalidId};
   luisa::uint light_dist_idx{kInvalidId};
   luisa::uint shader_id{kInvalidId};
   luisa::uint light_obj{kInvalidId};
@@ -78,7 +82,7 @@ LUISA_STRUCT(psycles::render::detail::bidir::BidirLightLeSample,
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirLightLiSample,
              wi, light_p, light_ng, Le, dist, pdf_solid, pdf_pos, pdf_dir,
-             light_dist_idx, shader_id, light_obj, light_prim, is_delta, is_infinite,
+             shadow_inst, shadow_prim, light_dist_idx, shader_id, light_obj, light_prim, is_delta, is_infinite,
              two_sided, valid){};
 
 LUISA_STRUCT(psycles::render::detail::bidir::BidirLightPdfPair,

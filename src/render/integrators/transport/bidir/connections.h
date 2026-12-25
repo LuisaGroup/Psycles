@@ -114,8 +114,7 @@ struct ConnectionRecorder {
       $if(!is_black(at_pt.f_cos)) {
         const Float3 L_raw = sanitize_radiance(pt.beta * at_pt.f_cos * li.Le / li.pdf_solid);
         $if(!is_black(L_raw)) {
-          const UInt prim1 = select(li.light_prim, UInt{kInvalidId}, (li.light_prim & kAnalyticLightTag) != 0u);
-          submit({pt, li.light_p, kInvalidId, prim1, li.is_infinite}, [&] {
+          submit({pt, li.light_p, li.shadow_inst, li.shadow_prim, li.is_infinite}, [&] {
             Float mis_w = 1.0f;
             if (apply_mis) {
               const Float pt_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, sampled_end, pt);

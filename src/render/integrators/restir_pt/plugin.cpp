@@ -665,7 +665,7 @@ private:
               Var<RestirShadowRayGpu> sr{};
               sr.origin_tmax = make_float4(base_ro, base_tmax);
               sr.dir_pix = make_float4(base_rd, as<float>(pix));
-              sr.skip = make_uint4(hit_inst, hit_prim, best_li.light_obj, best_li.light_prim);
+              sr.skip = make_uint4(hit_inst, hit_prim, best_li.shadow_inst, best_li.shadow_prim);
               di_rays.write(nslot, sr);
               di_fw_pl.write(nslot, make_float4(F_s, -1.0f));
             };
@@ -685,7 +685,7 @@ private:
               Var<RestirShadowRayGpu> sr{};
               sr.origin_tmax = make_float4(base_ro, base_tmax);
               sr.dir_pix = make_float4(base_rd, as<float>(pix));
-              sr.skip = make_uint4(hit_inst, hit_prim, best_li.light_obj, best_li.light_prim);
+              sr.skip = make_uint4(hit_inst, hit_prim, best_li.shadow_inst, best_li.shadow_prim);
               di_rays.write(nslot, sr);
               di_fw_pl.write(nslot, make_float4(F_r, W_di));
 
@@ -716,8 +716,8 @@ private:
               };
               Var<RestirDiGeomGpu> dg_pl{};
               dg_pl.rc_p_pdf = make_float4(pl_rc_p, pl_rc_pdf);
-              dg_pl.rc_ng_inst = make_float4(best_li.light_ng, as<float>(best_li.light_obj));
-              dg_pl.L_tail_prim = make_float4(pl_l_tail, as<float>(best_li.light_prim));
+              dg_pl.rc_ng_inst = make_float4(best_li.light_ng, as<float>(best_li.shadow_inst));
+              dg_pl.L_tail_prim = make_float4(pl_l_tail, as<float>(best_li.shadow_prim));
               dg_pl.flags_pad = make_uint4(
                   kRcFlagIsNee | select(0u, kRcFlagIsInfinite, best_li.is_infinite) |
                       select(0u, kRcFlagIsDeltaLight, best_li.is_delta) |
@@ -1292,7 +1292,7 @@ private:
                             Var<RestirShadowRayGpu> sr{};
                             sr.origin_tmax = make_float4(sr_ro, sr_tmax);
                             sr.dir_pix = make_float4(sr_rd, as<float>(pix));
-                            sr.skip = make_uint4(hit.inst, hit.prim, best_li.light_obj, best_li.light_prim);
+                            sr.skip = make_uint4(hit.inst, hit.prim, best_li.shadow_inst, best_li.shadow_prim);
 
                             $if(ws.bounce_flags_pad.x > 0u) {
                               Var<RestirDeepNeePayloadGpu> pl{};

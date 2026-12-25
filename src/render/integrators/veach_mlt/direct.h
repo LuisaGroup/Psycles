@@ -84,10 +84,9 @@ inline Float3 veach_trace_direct_sample(
                   $if(li.valid & (li.pdf_solid > 0.0f)) {
                     const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, li.wi, physical_radiance);
                     $if(!is_black(ev.f_cos)) {
-                      const UInt prim1 = select(li.light_prim, UInt{kInvalidId}, (li.light_prim & kAnalyticLightTag) != 0u);
                       const Bool vis = bidir_test_visibility(
                           scene, hit_p0, dg.ng, inst0, prim0,
-                          li.light_p, li.light_ng, kInvalidId, prim1, li.is_infinite);
+                          li.light_p, li.light_ng, li.shadow_inst, li.shadow_prim, li.is_infinite);
                       $if(vis) {
                         const Float mis_w = select(
                             li.pdf_solid / max(li.pdf_solid + ev.pdf_w, 1.0e-12f),

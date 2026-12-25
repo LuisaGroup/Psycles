@@ -196,11 +196,10 @@ struct Walk {
                       li.pdf_solid / max(li.pdf_solid + ev.pdf_w, 1.0e-12f),
                       1.0f, li.is_delta);
                   const Float3 contrib = sanitize_radiance(beta * ev.f_cos * li.Le * (mis_w / li.pdf_solid));
-                  const UInt prim1 = select(li.light_prim, UInt{kInvalidId}, (li.light_prim & kAnalyticLightTag) != 0u);
                   record_shadow_direction(
                       emit_shadow,
                       hit_p, dg.ng, hit.inst, hit.prim,
-                      li.wi, li.dist, kInvalidId, prim1, li.is_infinite,
+                      li.wi, li.dist, li.shadow_inst, li.shadow_prim, li.is_infinite,
                       lane, Bool{false}, contrib);
                 };
               };

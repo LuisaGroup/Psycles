@@ -283,10 +283,9 @@ using GdptCpuMegaShader = Shader1D<
 
                               const Float3 o = bidir::offset_ray_origin_dir(hit_p, dg.ng, li.wi);
                               const Float tmax = select(max(li.dist - 2.0f * kRayEps, 0.0f), kInfDist, li.is_infinite);
-                              const UInt prim1 = select(li.light_prim, UInt{kInvalidId}, (li.light_prim & bidir::kAnalyticLightTag) != 0u);
                               const Bool missed = bidir::segment_visible(
                                   scene, make_ray(o, li.wi, 0.0f, tmax),
-                                  hit_inst, hit_prim, UInt{kInvalidId}, prim1);
+                                  hit_inst, hit_prim, li.shadow_inst, li.shadow_prim);
                               $if(missed) {
                                 acc_p += contrib_p;
                                 base_rc_nee_vis = true;
@@ -339,10 +338,9 @@ using GdptCpuMegaShader = Shader1D<
                           $if(!bidir::is_black(contrib_p)) {
                             const Float3 o = bidir::offset_ray_origin_dir(hit_p, dg.ng, li.wi);
                             const Float tmax = select(max(li.dist - 2.0f * kRayEps, 0.0f), kInfDist, li.is_infinite);
-                            const UInt prim1 = select(li.light_prim, UInt{kInvalidId}, (li.light_prim & bidir::kAnalyticLightTag) != 0u);
                             const Bool missed = bidir::segment_visible(
                                 scene, make_ray(o, li.wi, 0.0f, tmax),
-                                hit_inst, hit_prim, UInt{kInvalidId}, prim1);
+                                hit_inst, hit_prim, li.shadow_inst, li.shadow_prim);
                             $if(missed) {
                               acc_p += contrib_p;
                               $if(rc_state == 0u) {
@@ -700,10 +698,9 @@ using GdptCpuMegaShader = Shader1D<
                                   $if(!bidir::is_black(C_nee_y)) {
                                     const Float3 o = bidir::offset_ray_origin_dir(y_p, dg.ng, li.wi);
                                     const Float tmax = select(max(li.dist - 2.0f * kRayEps, 0.0f), kInfDist, li.is_infinite);
-                                    const UInt prim1 = select(li.light_prim, UInt{kInvalidId}, (li.light_prim & bidir::kAnalyticLightTag) != 0u);
                                     const Bool missed = bidir::segment_visible(
                                         scene, make_ray(o, li.wi, 0.0f, tmax),
-                                        hit_inst, hit_prim, UInt{kInvalidId}, prim1);
+                                        hit_inst, hit_prim, li.shadow_inst, li.shadow_prim);
                                     g_delta += select(-C_nee_x, 0.5f * (C_nee_y - C_nee_x), missed);
                                     handled = true;
                                   };

@@ -11,8 +11,7 @@ template<typename Hit>
 [[nodiscard]] Bool accept_segment_hit(const Hit &hit, UInt inst0, UInt prim0,
                                       UInt inst1, UInt prim1) noexcept {
   const Bool source = (hit->inst == inst0) & (hit->prim == prim0);
-  const Bool target = (prim1 != kInvalidId) & (hit->prim == prim1) &
-                      ((inst1 == kInvalidId) | (hit->inst == inst1));
+  const Bool target = (hit->inst == inst1) & (hit->prim == prim1);
   return !source & !target;
 }
 
