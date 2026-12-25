@@ -4,7 +4,7 @@
 #include "shader_scatter.h"
 #include <psycles/render/integrators/transport/trace_schema.h>
 #include <psycles/platform/device_execution.h>
-#include "../caustics/manifold.h"
+#include "../manifold/task.h"
 #include "../volume/boundary.h"
 #include "ray_portal.h"
 #include "../../../surfaces/mixture.h"

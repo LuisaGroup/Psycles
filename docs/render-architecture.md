@@ -137,7 +137,7 @@ also checks private headers, public ownership and application include paths.
    Register a built-in in [integrators](../src/render/integrators/registry/registry.cpp),
    [samplers](../src/render/samplers/registry.cpp), [spectra](../src/render/spectra/registry.cpp),
    [lenses](../src/render/lenses/lens.cpp), [sensors](../src/render/sensors/sensor.cpp)
-   or [caustics](../src/render/integrators/transport/caustics/registry.cpp).
+   or [manifold solvers](../src/render/integrators/transport/manifold/registry.cpp).
    External host code calls the corresponding
    registry’s `register_plugin` before creating a session. For an integrator,
    set `IntegratorConfig::plugin_name` to its unique factory name. The default

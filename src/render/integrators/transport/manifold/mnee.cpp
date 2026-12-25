@@ -1,4 +1,4 @@
-#include "manifold_walk_core.h"
+#include "walk.h"
 
 #include "../../../schedule/memory/ooc/accel_cache.h"
 

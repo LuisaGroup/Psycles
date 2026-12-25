@@ -1,6 +1,6 @@
 #include "surface.h"
 
-#include "../caustics/manifold_walk_core.h"
+#include "../manifold/walk.h"
 #include "../../../world/geometry/curve_intersection.h"
 #include "../../../world/geometry/curve_ribbon_component.h"
 #include "../../../world/geometry/indexed_quad_access.h"

@@ -43,7 +43,7 @@ directory shared by both trees unless the public column says otherwise.
 | `integrators/transport/traversal`, `integrators/transport/events` | Private | Scene queries, camera hits, background and emissive events |
 | `integrators/transport/surface`, `integrators/transport/volume`, `integrators/transport/direct` | Private | Shared shading, medium and direct-light continuations |
 | `integrators/transport` | Path state and shared transport rules | Camera/light continuation, visibility, MIS, PDF and medium updates |
-| `integrators/transport/caustics` | Private | MNEE and SMS solvers and shared manifold walk |
+| `integrators/transport/manifold` | Private | MNEE and SMS solvers and shared manifold walk |
 | `integrators/transport/nrc` | Internal pass contract | Prefix queries, training targets, optimization, EMA, model lifetime and inference |
 | `integrators/transport/sppm` | Private | Photon emission, persistent photon maps and gathers |
 | `shaders/context` | Shading data and service interfaces | Stack, cursor, attributes, scene lookups and invocation state |

@@ -1,5 +1,5 @@
 #include <psycles/platform/recording.h>
-#include "manifold_walk_core.h"
+#include "walk.h"
 #include <psycles/platform/vector_math.h>
 #include "../../../schedule/svm_compilation_policy.h"
 

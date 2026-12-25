@@ -128,7 +128,7 @@ def check(build, config, engine, headless, osl=True):
         dsl = shared | device | platform | {"psycles_luisa"}
         verify("psycles_luisa", device | platform, dsl, True)
         categories = {f"psycles_{category}_objects" for category in (
-            "caustics",
+            "manifold",
             "direct_lighting",
             "film",
             "integrator",

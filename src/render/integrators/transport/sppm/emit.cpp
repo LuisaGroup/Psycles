@@ -3,7 +3,7 @@
 #include "../../../schedule/coro/residency.h"
 #include "../../../shaders/context/transform.h"
 #include "../../../schedule/queues/warp_append_task_queue.h"
-#include "../caustics/manifold_walk_core.h"
+#include "../manifold/walk.h"
 #include "../../../surfaces/mixture.h"
 
 #include "../../../world/geometry/indexed_quad_access.h"

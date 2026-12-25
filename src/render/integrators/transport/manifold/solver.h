@@ -1,6 +1,6 @@
 #pragma once
 
-#include "manifold.h"
+#include "task.h"
 #include "plugin.h"
 
 #include <psycles/scene/render.h>

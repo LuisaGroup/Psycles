@@ -5,7 +5,7 @@
 #include "builder.h"
 #include "../integrators/transport/volume/boundary.h"
 #include "../integrators/transport/sppm/pass.h"
-#include "../integrators/transport/caustics/manifold.h"
+#include "../integrators/transport/manifold/task.h"
 #include "coro/coro_transitions.h"
 #include "coro/residency.h"
 #include "../integrators/transport/surface/cache.h"

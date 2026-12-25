@@ -2,7 +2,7 @@
 #include <psycles/render/schedule/renderer.h>
 #include "session.h"
 #include "../integrators/transport/nrc/support.h"
-#include "../integrators/transport/caustics/plugin.h"
+#include "../integrators/transport/manifold/plugin.h"
 
 #include <luisa/core/logging.h>
 #include "../world/compiled_scene.h"

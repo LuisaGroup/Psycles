@@ -2,7 +2,7 @@
 
 #include <psycles/scene/render.h>
 #include "../sensors/program.h"
-#include "../integrators/transport/caustics/plugin.h"
+#include "../integrators/transport/manifold/plugin.h"
 
 #include <cstdint>
 

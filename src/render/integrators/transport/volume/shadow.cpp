@@ -1,7 +1,7 @@
 #include "shadow.h"
 
 #include "boundary.h"
-#include "../caustics/manifold_walk_core.h"
+#include "../manifold/walk.h"
 #include "majorant_provider.h"
 #include "random.h"
 #include "../../../shaders/context/volume.h"

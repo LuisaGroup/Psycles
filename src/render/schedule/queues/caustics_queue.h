@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../integrators/transport/caustics/manifold.h"
+#include "../../integrators/transport/manifold/task.h"
 #include "direct_light_queue.h"
 
 #include <memory>

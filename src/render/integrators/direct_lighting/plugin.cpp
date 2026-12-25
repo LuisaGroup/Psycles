@@ -1,7 +1,7 @@
 #include "../registry/plugin.h"
 
 #include "../../schedule/builder.h"
-#include "../transport/caustics/manifold.h"
+#include "../transport/manifold/task.h"
 #include "../transport/direct/task.h"
 #include "../transport/direct/trace.h"
 #include "../transport/events/primary_closest.h"

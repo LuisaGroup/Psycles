@@ -8,12 +8,12 @@ psycles_engine_component(bidir
     bidir/traversal.cpp
     bidir/wavefront.cpp)
 
-psycles_engine_component(caustics
-    caustics/manifold.cpp
-    caustics/manifold_walk_core.cpp
-    caustics/registry.cpp
-    caustics/mnee.cpp
-    caustics/sms.cpp)
+psycles_engine_component(manifold
+    manifold/mnee.cpp
+    manifold/registry.cpp
+    manifold/sms.cpp
+    manifold/task.cpp
+    manifold/walk.cpp)
 
 psycles_engine_component(direct_lighting
     direct/consumer.cpp

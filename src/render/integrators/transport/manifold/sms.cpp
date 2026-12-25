@@ -1,4 +1,4 @@
-#include "manifold_walk_core.h"
+#include "walk.h"
 #include "../../../shaders/context/transform.h"
 
 #include "../../../samplers/dimensions.h"

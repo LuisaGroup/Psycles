@@ -2,7 +2,7 @@
 
 #include "light_pass.h"
 #include "../../schedule/builder.h"
-#include "../../integrators/transport/caustics/manifold.h"
+#include "../../integrators/transport/manifold/task.h"
 #include "../../schedule/coro/coro_transitions.h"
 #include "../../integrators/transport/direct/task.h"
 #include "film.h"

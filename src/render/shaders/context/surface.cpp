@@ -4,7 +4,7 @@
 
 #include "kernel_globals.h"
 #include "shader_data.h"
-#include "../../integrators/transport/caustics/manifold.h"
+#include "../../integrators/transport/manifold/task.h"
 #include "../../surfaces/bsdf.h"
 #include "evaluation.h"
 #include "../../surfaces/mixture.h"
