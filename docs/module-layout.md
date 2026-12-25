@@ -95,16 +95,23 @@ Use `compiler/graph/osl` to describe script sockets and inspect compiled .oso
 code. Each lowered node owns its analysis. The attribute requests, closure
 capacity and feature mask use the same results as
 [the SVM binding](../src/compiler/svm/nodes/osl.cpp), which assigns stack
-locations and emits an instruction. `compiler/osl/translator.cpp` lowers the
-script to a callable. `render/shaders/osl` invokes it and consumes its outputs.
+locations and emits an instruction. [The OSL translator](../src/compiler/osl/translator.cpp)
+lowers a script to a Luisa XIR callable for both direct JIT and bytecode VM.
+[The runtime](../src/render/shaders/osl/script.cpp) passes shader globals,
+writes numeric results and sends closure entries to a surface or volume consumer.
+
+The [graph budget](../src/compiler/graph/closure_budget.cpp) counts each
+finalized node once. `total` includes worst-case volume stack use and
+`surface` bounds surface storage independently. A script's absorption and
+emission entries contribute coefficients without reserving phase slots.
 
 ## Shading and scattering
 
 * SVM and OSL share the host-side recording operations in
   [shaders/closures](../src/render/shaders/closures). Decode node inputs in
   the language adapter. Construct the same typed closure for either language.
-  Closure preparation owns the storage budget, glossy filtering, holdout and
-  replacement of a subsurface exit. Keep these mutations out of BSDF evaluation.
+  Closure preparation enforces available storage and handles glossy filtering,
+  holdout and replacement of a subsurface exit. Keep these mutations out of BSDF evaluation.
 * Add physical parameters to
   [parameters.h](../include/psycles/render/shaders/closures/parameters.h).
   Keep slot layout and lazy loads in
@@ -121,13 +128,35 @@ script to a callable. `render/shaders/osl` invokes it and consumes its outputs.
   scale and darkening to the closure builder, which updates both the color
   and sampling weight. Preserve discrete mass and solid-angle densities as
   different quantities when computing forward and reverse probabilities.
-* Decode volume closure tags in the shader. Copy the merged phase prefix
-  and its sample weights into the bounded phase set. The volume integrator
-  can sample it without reading shader storage. The volume stack oracle checks
+* Use the [medium setup functions](../src/render/shaders/closures/medium.h)
+  for native nodes and [OSL entries](../src/render/shaders/osl/volume.cpp).
+  Accumulate extinction even when the phase pool is full. Store scattering
+  and its spectral weight only after successfully allocating a phase.
+  Copy the merged phase prefix and its sample weights into the bounded phase
+  set. The volume integrator can sample it without reading shader storage.
+  The volume stack oracle checks
   phase count, parameters and weights against the captured reference.
 * Test a new model in isolation and through both the shader and integrator
   entry points. Include mixed closures, zero capacity and transport in both
   directions. Check the shared path tracer before changing a numeric convention.
+
+### Adding an OSL volume closure
+
+Declare the name and argument count in [the tag table](../src/compiler/osl/closures.h).
+The translator preserves OSL argument order. Supported inputs include
+`absorption()`, `henyey_greenstein(g)`, `rayleigh()`, `draine(g, alpha)`,
+`fournier_forand(backscatter, ior)`, `anisotropic_vdf(albedo, extinction, g)`
+and `emission()`. The weight of `absorption()` gives the absorption coefficient.
+The VDF multiplies extinction by albedo to obtain its scattering coefficient.
+OSL expression weights, graph Mix factors and object density each apply once.
+The compiler diagnoses unsupported volume closures such as `medium_vdf`.
+
+Use the homogeneous sampler for proven constant scripts. A global read, linked
+input or unrecognized operation keeps spatial tracking active. Cover both
+strategies with `psycles.osl_graph` and `psycles.luisa_cycles_svm_osl_fallback`.
+With Blender, OSL and the CPU backend enabled, `psycles.blender_osl_volume`
+compiles a real script, exports its graph and compares linear render results
+against native volume nodes and a clear scene.
 
 ## Blender export and import
 

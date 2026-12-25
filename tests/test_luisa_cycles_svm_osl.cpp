@@ -474,8 +474,19 @@ VolumeSamples evaluate_volume(Device &device, Stream &stream,
     Float4 tags = make_float4(0.0f);
     $if(pool.count() > 0u) {
       const auto phase = pool.volume_common(0u);
-      first = make_float4(phase.weight, pool.volume_henyey_greenstein_g(0u));
+      first = make_float4(phase.weight, 0.0f);
       tags.x = phase.type.cast<float>();
+      $if(phase.type == static_cast<unsigned>(compiler_svm::CLOSURE_VOLUME_HENYEY_GREENSTEIN_ID)) {
+        first.w = pool.volume_henyey_greenstein_g(0u);
+      }
+      $elif(phase.type == static_cast<unsigned>(compiler_svm::CLOSURE_VOLUME_DRAINE_ID)) {
+        const auto p = pool.volume_draine_parameters(0u);
+        tags.y = p.x;
+        tags.z = p.y;
+      }
+      $elif(phase.type == static_cast<unsigned>(compiler_svm::CLOSURE_VOLUME_FOURNIER_FORAND_ID)) {
+        tags = make_float4(phase.type.cast<float>(), pool.volume_fournier_forand_coefficients(0u));
+      };
     };
     out.write(offset + 2u, first);
     out.write(offset + 3u, tags);
@@ -488,6 +499,98 @@ VolumeSamples evaluate_volume(Device &device, Stream &stream,
   return result;
 }
 
+void compare_medium(const VolumeSamples &actual, const VolumeSamples &reference,
+                    std::string_view label) {
+  for (std::size_t i = 0; i < actual.size(); ++i) {
+    for (std::size_t c = 0; c < 4; ++c) {
+      if (!near_f(actual[i][c], reference[i][c], 2.0e-6f)) {
+        throw std::runtime_error{std::string{label} + " OSL volume differs from native row " + std::to_string(i) +
+            " channel " + std::to_string(c) + ": " + std::to_string(actual[i][c]) +
+            " vs " + std::to_string(reference[i][c])};
+      }
+    }
+  }
+}
+
+struct PhaseCase {
+  std::string name;
+  std::string args;
+  std::string native;
+  compiler_svm::ClosureType type;
+};
+
+scene::ShaderGraph phase_graph(const PhaseCase &phase, bool scripted) {
+  using scene::SocketValue;
+  scene::ShaderGraph graph;
+  const bool vdf = phase.name == "anisotropic_vdf";
+  if (scripted) {
+    const compiler::osl::ScriptNode script{
+        .name = "phase",
+        .bytecode = "OpenShadingLanguage 1.00\nshader phase\n"
+                    "oparam\tclosure color\tVolume\n"
+                    "local\tclosure color\ts\n"
+                    "const\tstring\ttag\t\"" + phase.name + "\"\n"
+                    "const\tfloat\tg\t-0.375\n"
+                    "const\tfloat\talpha\t2.25\n"
+                    "const\tfloat\tbackscatter\t0.125\n"
+                    "const\tfloat\tior\t1.375\n"
+                    "const\tcolor\talbedo\t0.25 0.5 0.75\n"
+                    "const\tcolor\textinction\t0.5 0.5 0.5\n"
+                    "const\tcolor\tweight\t0.25 0.125 0.5\n"
+                    "code ___main___\n"
+                    "\tclosure\t\ts tag" + phase.args + "\n"
+                    "\tmul\t\tVolume s weight\nend\n",
+        .inputs = {},
+        .outputs = {{"Volume", scene::SocketType::volume_closure}},
+        .strings = {}};
+    graph.set_root(scene::ShaderDomain::volume, scene::OutputRef{script.add_to(graph, "OSL phase"), "Volume"});
+  } else {
+    const auto node = graph.add_node(compiler::node_type::volume_coefficients, "Native phase");
+    // A VDF's weight scales extinction. Albedo splits it into scattering
+    // and absorption, unlike the unit-albedo phase closures.
+    const auto scatter = vdf ? SocketValue::vector({0.03125f, 0.03125f, 0.1875f})
+                             : SocketValue::vector({0.25f, 0.125f, 0.5f});
+    const auto absorb = vdf ? SocketValue::vector({0.09375f, 0.03125f, 0.0625f})
+                            : SocketValue::vector({0.0f, 0.0f, 0.0f});
+    require(graph.set_property(node, "Phase", SocketValue::string(phase.native)) &&
+                graph.set_input(node, "ScatterCoefficients", scatter) &&
+                graph.set_input(node, "AbsorptionCoefficients", absorb) &&
+                graph.set_input(node, "Anisotropy", SocketValue::floating(-0.375f)) &&
+                graph.set_input(node, "Alpha", SocketValue::floating(2.25f)) &&
+                graph.set_input(node, "Backscatter", SocketValue::floating(0.125f)) &&
+                graph.set_input(node, "IOR", SocketValue::floating(1.375f)),
+            "failed to configure native phase");
+    graph.set_root(scene::ShaderDomain::volume, scene::OutputRef{node, "Volume"});
+  }
+  return graph;
+}
+
+void test_phase_closures(Device &device, Stream &stream, compiler::SvmBackendStrategy strategy) {
+  using namespace compiler_svm;
+  const PhaseCase cases[]{
+      {"rayleigh", "", "RAYLEIGH", CLOSURE_VOLUME_RAYLEIGH_ID},
+      {"draine", " g alpha", "DRAINE", CLOSURE_VOLUME_DRAINE_ID},
+      {"fournier_forand", " backscatter ior", "FOURNIER_FORAND", CLOSURE_VOLUME_FOURNIER_FORAND_ID},
+      {"anisotropic_vdf", " albedo extinction g", "HENYEY_GREENSTEIN", CLOSURE_VOLUME_HENYEY_GREENSTEIN_ID}};
+  for (const auto &item : cases) {
+    const auto actual = evaluate_volume(device, stream, strategy, phase_graph(item, true), nullptr);
+    const auto reference = evaluate_volume(device, stream, strategy, phase_graph(item, false), nullptr);
+    compare_medium(actual, reference, item.name);
+    require(actual[0].w == 1.0f && actual[3].x == static_cast<float>(item.type),
+            "incorrect phase type or count");
+    if (item.type == CLOSURE_VOLUME_DRAINE_ID) {
+      require(actual[3].y == -0.375f && actual[3].z == 2.25f, "incorrect Draine g or alpha");
+    } else if (item.type == CLOSURE_VOLUME_FOURNIER_FORAND_ID) {
+      require(actual[3].y == 1.375f && actual[3].z < 0.0f, "incorrect Fournier-Forand parameters");
+    } else if (item.type == CLOSURE_VOLUME_HENYEY_GREENSTEIN_ID) {
+      require(actual[2].w == -0.375f &&
+                  near_f3(actual[0].xyz(), {0.125f, 0.0625f, 0.25f}, 2.0e-6f) &&
+                  near_f3(actual[2].xyz(), {0.03125f, 0.03125f, 0.1875f}, 2.0e-6f),
+              "VDF extinction, albedo or anisotropy mismatch");
+    }
+  }
+}
+
 void test_volume_closures(Device &device, Stream &stream, compiler::SvmBackendStrategy strategy) {
   const scene::ShaderColorSpace cs{};
   render::SpectrumCache cache{device, stream, cs};
@@ -496,15 +599,7 @@ void test_volume_closures(Device &device, Stream &stream, compiler::SvmBackendSt
     const auto *spec = spectral ? hero.get() : nullptr;
     const auto actual = evaluate_volume(device, stream, strategy, volume_graph(true), spec);
     const auto reference = evaluate_volume(device, stream, strategy, volume_graph(false), spec);
-    for (std::size_t i = 0; i < actual.size(); ++i) {
-      for (std::size_t c = 0; c < 4; ++c) {
-        if (!near_f(actual[i][c], reference[i][c], 2.0e-6f)) {
-          throw std::runtime_error{"OSL volume differs from native row " + std::to_string(i) +
-              " channel " + std::to_string(c) + ": " + std::to_string(actual[i][c]) +
-              " vs " + std::to_string(reference[i][c])};
-        }
-      }
-    }
+    compare_medium(actual, reference, "mixed HG");
     for (unsigned lane = 0; lane < 4u; ++lane) {
       const auto *v = actual.data() + lane * 7u;
       const auto density = lane == 0u ? 1.0f : 2.0f;
@@ -1198,6 +1293,7 @@ int main(int argc, char **argv) {
       std::cout << "[" << backend << "/" << sname
                 << "] closures_and_mix_weight passed\n";
       test_volume_closures(device, stream, strategy);
+      test_phase_closures(device, stream, strategy);
       std::cout << "[" << backend << "/" << sname
                 << "] volume_closures RGB and hero_4 passed\n";
       test_transform_backfacing_raytype(device, stream, strategy);
