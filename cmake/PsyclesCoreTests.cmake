@@ -1057,6 +1057,13 @@ if(PSYCLES_BUILD_TESTS)
             ARGUMENTS "${CMAKE_CURRENT_SOURCE_DIR}/src/bridge/blender/addon")
         set(blender_exporter
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/export_psycles_scene.py")
+        if(PSYCLES_ENABLE_OSL AND TARGET psycles_render_blender_scene
+                AND TARGET luisa-compute-backend-fallback)
+            psycles_add_blender_test(
+                NAME psycles.blender_osl_volume
+                SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_blender_osl_volume.py"
+                ARGUMENTS "${blender_exporter}" "$<TARGET_FILE:psycles_render_blender_scene>")
+        endif()
         set(blender_import_check "$<TARGET_FILE:psycles_blender_attribute_import_tests>")
         psycles_add_blender_test(
             NAME psycles.blender_export_geometry_cache
