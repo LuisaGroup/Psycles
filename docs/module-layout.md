@@ -215,9 +215,10 @@ UVs and vertex colors while Blender owns the evaluated mesh. Inline
 instances use v2 and binary instance records use v3. Both exporters write
 the active UV and its named layer to one span. Rebase both references on
 a cache hit. An absent UV is null in the bundle and empty in the mesh.
-An authored all-zero map remains a real layer. Indexed refinement defers
-its UVs until evaluation. Device upload supplies zero coordinates for
-meshes with no UVs and keeps the availability bit clear.
+An authored all-zero map remains a real layer. Indexed meshes keep the
+control cage UVs and generate the refined layer during evaluation. Device
+upload supplies zero coordinates for meshes with no UVs and keeps the
+availability bit clear.
 
 The optional [Blender USD hook](../src/bridge/blender/addon/psycles/usd_curves.py)
 uses the open stage and the Blender IDs provided by the importer. It fills

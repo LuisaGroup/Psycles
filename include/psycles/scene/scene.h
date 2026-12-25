@@ -277,7 +277,7 @@ struct TriangleMeshDesc {
     std::string name;
     std::vector<Vec3f> positions;
     MeshAttribute<Vec3f> normals;
-    // Empty until supplied by the adapter or evaluated quad refinement.
+    // Empty when the source mesh has no default UV layer.
     // A full layer of (0,0) coordinates is a real layer.
     MeshAttribute<Vec2f> uv;
     // Serialized Blender MikkTSpace tangent input. The Luisa scene stage
@@ -352,8 +352,7 @@ struct TriangleMeshDesc {
     bool authoritative_vertex_normals{};
 
     [[nodiscard]] bool has_default_uv() const noexcept {
-        // Indexed refinement supplies a UV for every evaluated vertex.
-        return refinement || !uv.values.empty();
+        return !uv.values.empty();
     }
 };
 
