@@ -254,14 +254,14 @@ bind_path_program(Program &program,
     tiled.light_passes = base.light_passes.subview(light_off, light_cnt);
   }
   tiled.sample_count = base.sample_count.subview(px_off, px_cnt);
-  const auto vg_raw_off = px_off * volumes::guiding::raw_pixel_stride;
-  const auto vg_raw_cnt = px_cnt * volumes::guiding::raw_pixel_stride;
+  const auto vg_raw_off = px_off * volume::guiding::raw_pixel_stride;
+  const auto vg_raw_cnt = px_cnt * volume::guiding::raw_pixel_stride;
   if (base.volume_guiding_raw.size() >= vg_raw_off + vg_raw_cnt) {
     tiled.volume_guiding_raw =
         base.volume_guiding_raw.subview(vg_raw_off, vg_raw_cnt);
   }
-  const auto vg_den_off = px_off * volumes::guiding::denoised_pixel_stride;
-  const auto vg_den_cnt = px_cnt * volumes::guiding::denoised_pixel_stride;
+  const auto vg_den_off = px_off * volume::guiding::denoised_pixel_stride;
+  const auto vg_den_cnt = px_cnt * volume::guiding::denoised_pixel_stride;
   if (base.volume_guiding_denoised.size() >= vg_den_off + vg_den_cnt) {
     tiled.volume_guiding_denoised =
         base.volume_guiding_denoised.subview(vg_den_off, vg_den_cnt);

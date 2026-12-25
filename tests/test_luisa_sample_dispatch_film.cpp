@@ -10,7 +10,7 @@
 #include <psycles/io/image.h>
 #include <psycles/render/integrators/transport/trace_schema.h>
 #include <psycles/render/schedule/renderer.h>
-#include <psycles/render/volumes/volume_guiding.h>
+#include <psycles/render/integrators/transport/volume/guiding.h>
 
 #include <algorithm>
 #include <array>
@@ -998,12 +998,12 @@ void init_film_buffers(Device &device, Stream &stream,
         .normal = device.create_buffer<luisa::float4>(pixels),
         .albedo = device.create_buffer<luisa::float4>(pixels),
         .light_passes = device.create_buffer<luisa::float4>(pixels * d::light_pass_buffer_count),
-        .vol_raw = device.create_buffer<luisa::float4>(pixels * psycles::render::volumes::guiding::raw_pixel_stride),
+        .vol_raw = device.create_buffer<luisa::float4>(pixels * psycles::render::volume::guiding::raw_pixel_stride),
         .path_trace = device.create_buffer<luisa::float4>(1u),
         .diag = device.create_buffer<luisa::float4>(1u),
         .sample_count = device.create_buffer<luisa::uint>(pixels),
-        .vol_denoised = device.create_buffer<luisa::uint>(pixels * psycles::render::volumes::guiding::denoised_pixel_stride),
-        .vol_inter = device.create_buffer<luisa::uint>(pixels * psycles::render::volumes::guiding::denoised_pixel_stride),
+        .vol_denoised = device.create_buffer<luisa::uint>(pixels * psycles::render::volume::guiding::denoised_pixel_stride),
+        .vol_inter = device.create_buffer<luisa::uint>(pixels * psycles::render::volume::guiding::denoised_pixel_stride),
         .mismatch = device.create_buffer<luisa::uint>(1u),
         .resolved = device.create_buffer<float>(static_cast<std::size_t>(pixels) * 4u)};
 

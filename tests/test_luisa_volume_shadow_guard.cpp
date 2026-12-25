@@ -3,7 +3,7 @@
 #include <psycles/io/image.h>
 #include <psycles/render/schedule/renderer.h>
 #include <psycles/render/integrators/transport/surface/ray.h>
-#include <psycles/render/volumes/volume_shadow_interval.h>
+#include <psycles/render/integrators/transport/volume/shadow_interval.h>
 
 #include "../src/render/world/compiled_scene.h"
 

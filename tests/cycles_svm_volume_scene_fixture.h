@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../src/render/shaders/context/volume.h"
+#include "../src/render/integrators/transport/volume/path_shader.h"
 #include <array>
 #include <stdexcept>
 

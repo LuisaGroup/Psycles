@@ -1,5 +1,5 @@
-#include <psycles/render/volumes/volume_majorant_hierarchy.h>
-#include <psycles/render/volumes/volume_majorant_traversal.h>
+#include <psycles/render/integrators/transport/volume/majorant/hierarchy.h>
+#include <psycles/render/integrators/transport/volume/majorant/traversal.h>
 
 #include <algorithm>
 #include <array>

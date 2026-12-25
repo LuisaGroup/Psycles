@@ -1,4 +1,4 @@
-#include <psycles/render/volumes/volume_phase.h>
+#include <psycles/render/integrators/transport/phase/distribution.h>
 
 #include <algorithm>
 #include <array>
@@ -13,7 +13,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace phase =
-    psycles::render::volumes::phase;
+    psycles::render::phase;
 
 constexpr std::array cosines{
     -0.8f,

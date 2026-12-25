@@ -1,4 +1,4 @@
-#include <psycles/render/volumes/heterogeneous_volume_transmittance.h>
+#include <psycles/render/integrators/transport/volume/heterogeneous/transmittance.h>
 
 #include <algorithm>
 #include <array>

@@ -1,6 +1,6 @@
 #include "cycles_volume_boundary_fixture.h"
 
-#include <psycles/render/volumes/volume_boundary.h>
+#include <psycles/render/integrators/transport/volume/boundary.h>
 #include <luisa/luisa-compute.h>
 
 #include <bit>
@@ -10,7 +10,7 @@
 
 using namespace luisa::compute;
 using namespace psycles::test_support;
-namespace boundary = psycles::render::volumes::boundary;
+namespace boundary = psycles::render::volume::boundary;
 namespace closure = psycles::render::shaders::closure;
 
 int main(int argc, char **argv) {

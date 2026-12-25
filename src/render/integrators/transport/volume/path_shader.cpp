@@ -1,0 +1,297 @@
+/* SPDX-FileCopyrightText: 2011-2024 Blender Foundation
+ * SPDX-License-Identifier: Apache-2.0 */
+
+#include "path_shader.h"
+#include "../phase/projection.h"
+#include "../../../shaders/context/transform.h"
+#include "../../../schedule/svm_compilation_policy.h"
+#include "../../../shaders/context/kernel_globals.h"
+#include "../../../shaders/context/evaluation.h"
+
+#include <psycles/compiler/translator.h>
+
+#include <algorithm>
+
+namespace psycles::render::detail {
+namespace abi = compiler::svm;
+
+shaders::ShaderData setup_volume_shader_data(
+    Float3 origin, Float3 direction, Float minimum, Float time, UInt object,
+    shaders::ClosurePool *closures) noexcept {
+  const auto identity = make_float4x4(1.0f);
+  const auto zero = make_float3(0.0f);
+  shaders::ShaderData sd{
+      origin + direction * minimum, -direction, -direction, -direction,
+      static_cast<unsigned>(abi::PRIMITIVE_VOLUME), ~0u, 0u, 0u,
+      shaders::primitive_none, 0.0f, 0.0f, object, time, 0.0f, 0.0f, 0.0f,
+      0.0f, 0.0f, 0.0f, 0.0f, zero, zero, identity, identity, 0u, closures};
+  sd.ray_P = origin;
+  return sd;
+}
+
+Bool evaluate_volume_entry(
+    const std::shared_ptr<SceneData> &scene,
+    const Var<RenderKernelParameters> &parameters,
+    const VolumeStackEntry &entry, shaders::ShaderData &sd,
+    const shaders::PathState &state, bool shadow, std::uint32_t node_feature_mask) noexcept {
+  const auto valid = entry.shader != ~0u;
+  $if(valid) {
+    sd.object = entry.object;
+    sd.shader = entry.shader;
+    sd.flag &= ~static_cast<unsigned>(abi::SD_SHADER_FLAGS);
+    sd.flag |= (*scene->shader_runtime->kernel_shader_buffer)
+                   ->read(sd.shader & shaders::shader_mask).flags.cast<unsigned>();
+    sd.object_flag &= ~static_cast<unsigned>(abi::SD_OBJECT_FLAGS);
+    Bool visible = true;
+    $if(sd.object != shaders::object_none) {
+      sd.object_flag |= scene->shader_runtime->objects->object_flag_buffer->read(sd.object);
+      if (shadow) {
+        const auto object = scene->shader_runtime->objects->read_object(sd.object);
+        visible = (object.visibility & state.visibility) != 0u;
+      }
+    };
+    $if(visible) {
+      const auto identity = make_float4x4(1.0f);
+      luisa::compute::Float4x4 object_to_world = identity, world_to_object = identity;
+      $if(sd.object != shaders::object_none) {
+        const auto object = scene->shader_runtime->objects->read_object(sd.object);
+        // Static admitted object image; invisible shadow entries return
+        // before transform setup, exactly as volume_shader_eval_entry.
+        object_to_world = shaders::detail::unpack_transform(object.tfm);
+        world_to_object = shaders::detail::unpack_transform(object.itfm);
+      };
+      const SceneKernelGlobals kg{
+          scene,
+          parameters,
+          scene->camera.projection,
+          true,
+          true,
+          PathShaderDomain::all_shaders,
+          {},
+          false,
+          nullptr,
+          nullptr,
+          sd.spectral_active() ? sd.spectrum : nullptr};
+      const shaders::TransformState transforms{
+          parameters.camera_transform, parameters.camera_inverse_transform,
+          object_to_world, world_to_object};
+      const auto usage = scene->shader_runtime->compilation.table.usage_for(
+          abi::SHADER_TYPE_VOLUME);
+      const auto strategy = svm_compilation_policy(scene->device).strategy;
+      compiler::translate_svm_nodes_assume_valid(
+          with_shader_tuning(
+              *scene,
+              compiler::SvmTranslationRequest{
+                  .kernel_globals = kg,
+                  .table = scene->shader_runtime->compilation.table,
+                  .words = *scene->shader_runtime->word_buffer,
+                  .shader_type = abi::SHADER_TYPE_VOLUME,
+                  .kernel_features = scene->shader_runtime->kernel_features,
+                  .node_feature_mask = node_feature_mask,
+                  .node_types_used = usage.node_types_used,
+                  .transform_state = transforms,
+                  .shader_data = sd,
+                  .path_state = state,
+                  .stack_size = std::max<std::size_t>(1u, usage.peak_stack_usage),
+                  .noise_usage = usage.noise_usage,
+                  .max_groups_per_outlined_chunk = std::size_t{0u}}),
+          strategy);
+    };
+  };
+  return valid;
+}
+
+void evaluate_volume_stack(
+    const std::shared_ptr<SceneData> &scene,
+    const Var<RenderKernelParameters> &parameters, const VolumeStack &stack,
+    shaders::ShaderData &sd, const shaders::PathState &state, bool shadow) noexcept {
+  if (sd.closure != nullptr) {
+    sd.closure->reset();
+    $if(((state.visibility & shaders::path_ray_visibility_shadow) != 0u) |
+        ((state.flag & (shaders::path_ray_terminate | shaders::path_ray_emission)) != 0u)) {
+      sd.closure->set_left(0u);
+    };
+  }
+  sd.flag = shaders::shader_data_is_volume_shader_eval |
+            (sd.flag & static_cast<unsigned>(abi::SD_CACHE_MISS));
+  sd.object_flag = 0u;
+  if (sd.spectral_active()) {
+    const auto zero_s = sd.spectrum->zero();
+    if (sd.spectral_extinction.has_value()) {
+      *sd.spectral_extinction = zero_s;
+    }
+    if (sd.spectral_scatter.has_value()) {
+      *sd.spectral_scatter = zero_s;
+    }
+    if (sd.spectral_emission_background.has_value()) {
+      *sd.spectral_emission_background = zero_s;
+    }
+  }
+  UInt i = 0u;
+  $loop {
+    const auto entry = stack.entry(i);
+    $if(!evaluate_volume_entry(scene, parameters, entry, sd, state, shadow)) {
+      $break;
+    };
+    if (!shadow && sd.closure != nullptr) {
+      $if(i > 0u) { sd.closure->merge_volume_closures(); };
+    }
+    i += 1u;
+  };
+}
+
+VolumeCoefficients extract_volume_coefficients(const shaders::ShaderData &sd) noexcept {
+  const bool spectral =
+      sd.spectral_active() && sd.spectral_extinction.has_value() &&
+      sd.spectral_scatter.has_value() &&
+      sd.spectral_emission_background.has_value();
+  auto result = VolumeCoefficients::zero(spectral ? sd.spectrum : nullptr);
+  result.has_extinction = (sd.flag & shaders::shader_data_extinction) != 0u;
+  result.has_emission = (sd.flag & shaders::shader_data_emission) != 0u;
+  result.has_scatter = (sd.flag & shaders::shader_data_scatter) != 0u;
+  $if(result.has_extinction) {
+    result.sigma_t = sd.closure_transparent_extinction;
+    if (spectral) {
+      *result.spectral_sigma_t = clamp_nonnegative(*sd.spectral_extinction);
+    }
+  };
+  $if(result.has_emission) {
+    result.emission = sd.closure_emission_background;
+    if (spectral) {
+      *result.spectral_emission =
+          clamp_nonnegative(*sd.spectral_emission_background);
+    }
+  };
+  if (sd.closure != nullptr) {
+    $if(result.has_scatter) {
+      UInt i = 0u;
+      $while(i < sd.closure->count()) {
+        const auto phase = sd.closure->volume_common(i);
+        $if((phase.type >= static_cast<unsigned>(abi::CLOSURE_VOLUME_ID)) &
+            (phase.type <= static_cast<unsigned>(abi::CLOSURE_VOLUME_DRAINE_ID))) {
+          result.sigma_s += phase.weight;
+        };
+        i += 1u;
+      };
+      if (spectral) {
+        *result.spectral_sigma_s = clamp_nonnegative(*sd.spectral_scatter);
+      }
+    };
+  }
+  if (spectral) {
+    $if(result.has_scatter) {
+      *result.spectral_sigma_t =
+          spec_max(*result.spectral_sigma_t, *result.spectral_sigma_s);
+    };
+  }
+  return result;
+}
+Bool volume_is_homogeneous(
+    const std::shared_ptr<SceneData> &scene, const VolumeStackEntry &entry) noexcept {
+  const auto flags = (*scene->shader_runtime->kernel_shader_buffer)
+      ->read(entry.shader & shaders::shader_mask).flags.cast<unsigned>();
+  Bool homogeneous = (flags & static_cast<unsigned>(abi::SD_HETEROGENEOUS_VOLUME)) == 0u;
+  $if(homogeneous & ((flags & static_cast<unsigned>(abi::SD_NEED_VOLUME_ATTRIBUTES)) != 0u) &
+      (entry.object != shaders::object_none)) {
+    homogeneous = (scene->shader_runtime->objects->object_flag_buffer->read(entry.object) &
+                   static_cast<unsigned>(abi::SD_OBJECT_HAS_VOLUME_ATTRIBUTES)) == 0u;
+  };
+  return homogeneous;
+}
+
+PathVolumeShader::PathVolumeShader(
+    std::shared_ptr<SceneData> scene,
+    const Var<RenderKernelParameters> &parameters,
+    Float3 origin, Float3 direction, Float minimum, Float time, UInt object,
+    const shaders::PathState &state, UInt lcg_state, bool shadow,
+    bool coefficients_only,
+    const SpectrumInstance *spectrum,
+    std::optional<SampledWavelengths> wavelengths,
+    std::uint32_t closure_capacity) noexcept
+    : _scene{std::move(scene)}, _parameters{parameters},
+      _closures{shadow || coefficients_only ? 0u :
+                    std::min(closure_capacity, _scene->shader_runtime->compilation.max_closures)},
+      _sd{setup_volume_shader_data(
+          origin, direction, minimum, time, object, &_closures)},
+      _state{state}, _shadow{shadow} {
+  _sd.flag = shaders::shader_data_is_volume_shader_eval;
+  _sd.lcg_state = lcg_state;
+  _sd.spectrum = spectrum;
+  _sd.wavelengths = std::move(wavelengths);
+  if (_sd.spectral_active()) {
+    const auto zero_s = spectrum->zero();
+    _sd.spectral_extinction.emplace(zero_s);
+    _sd.spectral_scatter.emplace(zero_s);
+    _sd.spectral_emission_background.emplace(zero_s);
+  }
+}
+
+VolumeCoefficients PathVolumeShader::evaluate(
+    const VolumeStack &stack, Float3 position, VolumePhaseSet *phases) const noexcept {
+  _sd.P = position;
+  evaluate_volume_stack(_scene, _parameters, stack, _sd, _state, _shadow);
+  if (phases != nullptr) { phase::project(*phases, _closures); }
+  return extract_volume_coefficients(_sd);
+}
+
+VolumeCoefficients PathVolumeShader::evaluate_entry(
+    const VolumeStackEntry &entry, Float3 position, std::uint32_t mask) const noexcept {
+  _sd.P = position;
+  _sd.closure->set_left(0u);
+  _sd.closure_transparent_extinction = make_float3(0.0f);
+  _sd.closure_emission_background = make_float3(0.0f);
+  const bool spectral =
+      _sd.spectral_active() && _sd.spectral_extinction.has_value() &&
+      _sd.spectral_emission_background.has_value();
+  if (spectral) {
+    const auto zero_s = _sd.spectrum->zero();
+    *_sd.spectral_extinction = zero_s;
+    *_sd.spectral_emission_background = zero_s;
+    if (_sd.spectral_scatter.has_value()) {
+      *_sd.spectral_scatter = zero_s;
+    }
+  }
+  static_cast<void>(evaluate_volume_entry(
+      _scene, _parameters, entry, _sd, _state, _shadow, mask));
+  auto result = VolumeCoefficients::zero(spectral ? _sd.spectrum : nullptr);
+  result.sigma_t = _sd.closure_transparent_extinction;
+  result.emission = _sd.closure_emission_background;
+  if (spectral) {
+    *result.spectral_sigma_t = clamp_nonnegative(*_sd.spectral_extinction);
+    *result.spectral_emission = clamp_nonnegative(*_sd.spectral_emission_background);
+  }
+  return result;
+}
+
+UInt PathVolumeShader::shader_flags(const VolumeStackEntry &entry) const noexcept {
+  return (*_scene->shader_runtime->kernel_shader_buffer)->read(entry.shader & shaders::shader_mask)
+      .flags.cast<unsigned>();
+}
+
+Float PathVolumeShader::object_density(const VolumeStackEntry &entry) const noexcept {
+  Float density = 1.0f;
+  $if(entry.object != shaders::object_none) {
+    density = _scene->shader_runtime->objects->read_object(entry.object).volume_density;
+  };
+  return density;
+}
+
+luisa::compute::Float4x4 PathVolumeShader::object_transform(
+    const VolumeStackEntry &entry, bool inverse) const noexcept {
+  luisa::compute::Float4x4 result = make_float4x4(1.0f);
+  $if(entry.object != shaders::object_none) {
+    const auto object = _scene->shader_runtime->objects->read_object(entry.object);
+    const auto t = inverse ? object.itfm : object.tfm;
+    result = shaders::detail::unpack_transform(t);
+  };
+  return result;
+}
+
+Bool PathVolumeShader::camera_ray() const noexcept {
+  return (_state.visibility & static_cast<unsigned>(abi::PATH_RAY_VISIBILITY_CAMERA)) != 0u;
+}
+
+Bool PathVolumeShader::homogeneous(const VolumeStackEntry &entry) const noexcept {
+  return volume_is_homogeneous(_scene, entry);
+}
+} // namespace psycles::render::detail

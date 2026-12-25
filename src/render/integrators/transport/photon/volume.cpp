@@ -5,7 +5,7 @@
 #include "../direct/task.h"
 #include "../volume/shadow.h"
 
-#include <psycles/render/volumes/volume_phase_set.h>
+#include <psycles/render/integrators/transport/phase/mixture.h>
 
 namespace psycles::render::detail {
 

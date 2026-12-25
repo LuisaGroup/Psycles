@@ -16,7 +16,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/core/device/directions.h>
 #include <psycles/render/integrators/transport/surface/lobes/visible_normal.h>
-#include <psycles/render/volumes/volume_phase.h>
+#include <psycles/render/integrators/transport/phase/distribution.h>
 
 namespace psycles::render::detail::gdpt {
 
@@ -336,17 +336,17 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
         const Float2 sc_u = make_float2(
             samplers::pcg::sample(step_seed, 4u),
             samplers::pcg::sample(step_seed, 5u));
-        const Float hg_cos = volumes::phase::sample_henyey_greenstein_cosine(
+        const Float hg_cos = phase::sample_henyey_greenstein_cosine(
             anisotropy, sc_u.x);
-        const Float3 hg_dir = volumes::phase::sample_direction(
+        const Float3 hg_dir = phase::sample_direction(
             walk_dir, hg_cos, sc_u.y);
         Float g_cos = detail_sss::sample_dwivedi(guide_len, phase_log, sc_u.x);
         g_cos = select(g_cos, -g_cos, guide_bwd);
-        const Float3 g_dir = volumes::phase::sample_direction(
+        const Float3 g_dir = phase::sample_direction(
             guide_normal, g_cos, sc_u.y);
         const Float3 next_dir = select(hg_dir, g_dir, guided);
         const Float cos_gn = select(dot(next_dir, guide_normal), g_cos, guided);
-        const Float hg_pdf = max(volumes::phase::henyey_greenstein_pdf(
+        const Float hg_pdf = max(phase::henyey_greenstein_pdf(
                                      dot(walk_dir, next_dir), anisotropy),
                                  1.0e-12f);
         walk_dir = next_dir;

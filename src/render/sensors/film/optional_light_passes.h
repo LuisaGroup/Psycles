@@ -4,7 +4,7 @@
 #include "../../schedule/recording.h"
 #include <luisa/dsl/sugar.h>
 #include <psycles/scene/render.h>
-#include <psycles/render/volumes/volume_guiding.h>
+#include <psycles/render/integrators/transport/volume/guiding.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -86,8 +86,8 @@ struct FilmStoragePlan {
   return {.pixels = pixels,
           .attributes = normal_albedo_slots(pixels, optional_staged, passes),
           .lights = omit_light ? 1u : pixels * light_buffers,
-          .raw_guiding = omit_guiding ? 1u : pixels * volumes::guiding::raw_pixel_stride,
-          .filtered_guiding = omit_guiding ? 1u : pixels * volumes::guiding::denoised_pixel_stride,
+          .raw_guiding = omit_guiding ? 1u : pixels * volume::guiding::raw_pixel_stride,
+          .filtered_guiding = omit_guiding ? 1u : pixels * volume::guiding::denoised_pixel_stride,
           .diagnostics = diagnostic_pass_storage(optional_staged, passes)};
 }
 

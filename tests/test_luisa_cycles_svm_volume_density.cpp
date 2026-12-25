@@ -1,5 +1,6 @@
 #include "cycles_svm_volume_density_fixture.h"
 #include "cycles_svm_volume_scene_fixture.h"
+#include "../src/render/world/volume_majorant_prepass.h"
 #include <cmath>
 #include <fstream>
 #include <iostream>

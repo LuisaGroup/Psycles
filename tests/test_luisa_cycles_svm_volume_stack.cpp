@@ -1,6 +1,6 @@
 #include "cycles_svm_volume_stack_fixture.h"
-#include "../src/render/shaders/context/volume.h"
-#include "../src/render/shaders/closures/phase_set.h"
+#include "../src/render/integrators/transport/volume/path_shader.h"
+#include "../src/render/integrators/transport/phase/projection.h"
 
 #include <array>
 #include <cmath>
@@ -170,7 +170,7 @@ bool run(const char *program, const char *backend) {
       const auto coefficients = extract_volume_coefficients(sd);
       put3(32, coefficients.sigma_t); put3(35, coefficients.sigma_s); put3(38, coefficients.emission);
       VolumePhaseSet phases{8u};
-      shaders::copy_phases(phases, closures);
+      phase::project(phases, closures);
       meta.write(i * 8u, sd.flag); meta.write(i * 8u + 1u, sd.object_flag);
       meta.write(i * 8u + 2u, sd.type); meta.write(i * 8u + 3u, sd.object);
       meta.write(i * 8u + 4u, sd.shader); meta.write(i * 8u + 5u, closures.count());

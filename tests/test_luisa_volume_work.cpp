@@ -1,4 +1,4 @@
-#include <psycles/render/volumes/homogeneous_volume_segment.h>
+#include <psycles/render/integrators/transport/volume/homogeneous/segment.h>
 
 #include <luisa/luisa-compute.h>
 
@@ -28,7 +28,7 @@ public:
     const auto has_scatter = (_flags & scattering) != 0u;
     if (phases != nullptr) {
       $if(has_scatter) {
-        phases->add(psycles::render::volumes::phase::henyey_greenstein(0.25f),
+        phases->add(psycles::render::phase::henyey_greenstein(0.25f),
                     make_float3(0.5f));
       };
     }

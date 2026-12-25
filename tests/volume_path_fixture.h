@@ -4,7 +4,7 @@
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
 #include <psycles/render/schedule/renderer.h>
-#include <psycles/render/volumes/volume_guiding.h>
+#include <psycles/render/integrators/transport/volume/guiding.h>
 
 namespace volume_path_fixture {
 

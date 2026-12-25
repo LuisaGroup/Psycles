@@ -4,7 +4,7 @@
 #include "../../../shaders/context/shader_identity.h"
 
 #include <psycles/render/integrators/transport/surface/ray.h>
-#include <psycles/render/volumes/volume_light_interval.h>
+#include <psycles/render/integrators/transport/volume/light_interval.h>
 
 #include <optional>
 #include <utility>

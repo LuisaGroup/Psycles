@@ -1,5 +1,5 @@
 #include <psycles/render/samplers/address.h>
-#include <psycles/render/volumes/heterogeneous_volume_candidate.h>
+#include <psycles/render/integrators/transport/volume/heterogeneous/candidate.h>
 
 #include <algorithm>
 #include <array>

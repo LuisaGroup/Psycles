@@ -1,0 +1,38 @@
+psycles_device_component(volume
+    analytic_light_sampling.cpp
+    coefficients.cpp
+    direct_sampling.cpp
+    guiding.cpp
+    heterogeneous/candidate.cpp
+    heterogeneous/collision.cpp
+    heterogeneous/guiding.cpp
+    heterogeneous/reservoir.cpp
+    heterogeneous/segment.cpp
+    heterogeneous/shadow.cpp
+    heterogeneous/tracking.cpp
+    heterogeneous/transmittance.cpp
+    homogeneous/segment.cpp
+    homogeneous/transport.cpp
+    light_interval.cpp
+    majorant/hierarchy.cpp
+    majorant/overlap.cpp
+    majorant/traversal.cpp
+    scatter_probability.cpp
+    shadow_interval.cpp
+    stack.cpp)
+
+psycles_engine_component(volume_filter
+    guiding_filter.cpp)
+
+psycles_engine_component(volume_transport
+    boundary.cpp
+    direct_light.cpp
+    environment_light.cpp
+    heterogeneous/transport.cpp
+    majorant/provider.cpp
+    mesh_light.cpp
+    path_shader.cpp
+    random.cpp
+    segment.cpp
+    shadow.cpp
+    state.cpp)

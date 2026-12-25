@@ -87,5 +87,4 @@ psycles_engine_component(shader_services
     context/light.cpp
     context/object.cpp
     context/shader_data.cpp
-    context/shadow.cpp
-    context/volume.cpp)
+    context/shadow.cpp)

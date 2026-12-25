@@ -2,7 +2,6 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "volume.h"
-#include "phase_set.h"
 #include "closure_layout.h"
 #include "allocation.h"
 #include <psycles/core/device/scalar_math.h>
@@ -11,8 +10,7 @@
 #include <psycles/render/spectra/thermal.h>
 
 #include <psycles/render/shaders/nodes/color_nodes.h>
-#include <psycles/render/volumes/volume_phase.h>
-#include <psycles/render/volumes/volume_phase_set.h>
+#include <psycles/render/shaders/closures/phase.h>
 
 #include <cstddef>
 
@@ -60,21 +58,8 @@ Float3 ClosurePool::volume_fournier_forand_coefficients(
                      load_float(index, vl::fournier_forand_c3));
 }
 
-void copy_phases(VolumePhaseSet &phases, const ClosurePool &closures) noexcept {
-  phases.assign(closures.count(), [&](const UInt &i, auto append) {
-    const auto from = closures.volume_common(i);
-    const auto scatter =
-        (from.type >= static_cast<unsigned>(CLOSURE_VOLUME_HENYEY_GREENSTEIN_ID)) &
-        (from.type <= static_cast<unsigned>(CLOSURE_VOLUME_DRAINE_ID));
-    $if(scatter) {
-      append(from.type, closures.volume_phase_parameters(i), from.weight, from.sample_weight);
-    };
-  });
-}
-
 namespace detail {
 namespace {
-namespace phase = volumes::phase;
 
 Bool is_attribute_found(const AttributeDescriptor &descriptor) noexcept {
   return descriptor.offset != static_cast<int>(ATTR_STD_NOT_FOUND);
@@ -215,11 +200,6 @@ void draine_setup(ShaderData &sd, Expr<luisa::float3> weight, G &&load_g,
   };
 }
 
-Bool is_volume_scatter(Expr<std::uint32_t> type) noexcept {
-  return (type >= static_cast<unsigned>(CLOSURE_VOLUME_HENYEY_GREENSTEIN_ID)) &
-         (type <= static_cast<unsigned>(CLOSURE_VOLUME_DRAINE_ID));
-}
-
 void allocate_volume_scatter(ShaderData &sd, Stack &stack,
                              Expr<luisa::float3> weight,
                              Expr<std::uint32_t> type,
@@ -328,7 +308,7 @@ void node_closure_volume(const KernelGlobals &kg, Cursor &cursor, Stack &stack,
               spec_w = clamp_nonnegative(spec.one() - spec_w);
             };
             spec_w *= density;
-            $if(is_volume_scatter(type)) {
+            $if(phase::is_scatter(type)) {
               allocate_volume_scatter(sd, stack, weight, type,
                                       node.word(offsetof(Node, param1)),
                                       node.word(offsetof(Node, param_extra)),
@@ -336,7 +316,7 @@ void node_closure_volume(const KernelGlobals &kg, Cursor &cursor, Stack &stack,
             };
             extinction_setup(sd, weight, &spec_w);
           } else {
-            $if(is_volume_scatter(type)) {
+            $if(phase::is_scatter(type)) {
               allocate_volume_scatter(sd, stack, weight, type,
                                       node.word(offsetof(Node, param1)),
                                       node.word(offsetof(Node, param_extra)));
@@ -375,7 +355,7 @@ void node_volume_coefficients(const KernelGlobals &kg, Cursor &cursor,
                     sd, scatter_coeffs, spectral_weight)) *
                 weight;
             $if(any(scatter_coeffs != make_float3(0.0f)) &
-                is_volume_scatter(type)) {
+                phase::is_scatter(type)) {
               allocate_volume_scatter(sd, stack, weight * scatter_coeffs, type,
                                       node.word(offsetof(Node, param1)),
                                       node.word(offsetof(Node, param_extra)),
@@ -388,7 +368,7 @@ void node_volume_coefficients(const KernelGlobals &kg, Cursor &cursor,
                              &ext_spec);
           } else {
             $if(any(scatter_coeffs != make_float3(0.0f)) &
-                is_volume_scatter(type)) {
+                phase::is_scatter(type)) {
               allocate_volume_scatter(sd, stack, weight * scatter_coeffs, type,
                                       node.word(offsetof(Node, param1)),
                                       node.word(offsetof(Node, param_extra)));

@@ -1,8 +1,8 @@
 #include "cycles_svm_volume_scene_fixture.h"
 #include <psycles/render/integrators/transport/dimensions.h>
 #include "../src/render/shaders/context/shader_identity.h"
-#include "../src/render/integrators/transport/volume/heterogeneous_volume.h"
-#include "../src/render/integrators/transport/volume/majorant_provider.h"
+#include "../src/render/integrators/transport/volume/heterogeneous/transport.h"
+#include "../src/render/integrators/transport/volume/majorant/provider.h"
 #include "../src/render/world/generated_coordinates.h"
 #include "../src/render/world/volume_majorant.h"
 #include "psycles_kernel_bench_support.h"

@@ -2,13 +2,14 @@
 #include <psycles/core/device/pack.h>
 #include "../shaders/context/transform.h"
 #include "volume_majorant.h"
-#include "../volumes/volume_density_bounds.h"
+#include "volume_density_bounds.h"
 
 #include "../shaders/context/shader_identity.h"
 #include "../shaders/context/evaluation.h"
 #include "../schedule/svm_compilation_policy.h"
 #include "../shaders/context/kernel_globals.h"
-#include "../shaders/context/volume.h"
+#include "volume_majorant_prepass.h"
+#include "../integrators/transport/volume/path_shader.h"
 
 #include <luisa/core/logging.h>
 #include <luisa/runtime/command_list.h>
@@ -18,7 +19,7 @@
 #include <psycles/render/samplers/sobol_burley.h>
 #include <psycles/compiler/translator.h>
 #include <psycles/platform/device_features.h>
-#include <psycles/render/volumes/volume_majorant_prepass.h>
+#include <psycles/render/world/volume_majorant_prepass.h>
 
 #include <algorithm>
 #include <chrono>

@@ -5,7 +5,7 @@
 
 #include <psycles/core/parallel.h>
 #include <psycles/platform/cost_model.h>
-#include <psycles/render/volumes/volume_guiding.h>
+#include <psycles/render/integrators/transport/volume/guiding.h>
 #include <psycles/scene/render.h>
 
 #include <algorithm>
@@ -444,17 +444,17 @@ compile_film_pass_accessor(luisa::compute::Device &device,
         with_optional_storage(volume_guiding_raw, [&] {
           clear_linear_buffer(
               volume_guiding_raw,
-              luisa::compute::min(pixel_count * volumes::guiding::raw_pixel_stride,
+              luisa::compute::min(pixel_count * volume::guiding::raw_pixel_stride,
                                   volume_guiding_raw.size()),
               i, stride, zero4);
           clear_linear_buffer(
               volume_guiding_denoised,
-              luisa::compute::min(pixel_count * volumes::guiding::denoised_pixel_stride,
+              luisa::compute::min(pixel_count * volume::guiding::denoised_pixel_stride,
                                   volume_guiding_denoised.size()),
               i, stride, 0u);
           clear_linear_buffer(
               volume_guiding_intermediate,
-              luisa::compute::min(pixel_count * volumes::guiding::denoised_pixel_stride,
+              luisa::compute::min(pixel_count * volume::guiding::denoised_pixel_stride,
                                   volume_guiding_intermediate.size()),
               i, stride, 0u);
         });

@@ -141,13 +141,13 @@ void atomic_accumulate_radiance(
   $if(primary_transmit) {
     atomic_accumulate_float3(volume_guiding_raw,
                              volume_guiding_raw_base +
-                                 volumes::guiding::raw_transmit_slot,
+                                 volume::guiding::raw_transmit_slot,
                              contribution);
   };
   $if(volume_scatter) {
     atomic_accumulate_float3(volume_guiding_raw,
                              volume_guiding_raw_base +
-                                 volumes::guiding::raw_scatter_slot,
+                                 volume::guiding::raw_scatter_slot,
                              contribution);
   };
 }
@@ -222,17 +222,17 @@ void emit_path_sample_film_contributions(PathSampleContext &sample,
            invocation.volume_guiding_raw_base + slot, value);
             };
     emit_volume_guiding(invocation.volume_guiding_scatter_sum,
-            volumes::guiding::raw_scatter_slot,
+            volume::guiding::raw_scatter_slot,
                         make_float4(sample.volume_guiding_scatter, 0.0f));
     emit_volume_guiding(invocation.volume_guiding_transmit_sum,
-            volumes::guiding::raw_transmit_slot,
+            volume::guiding::raw_transmit_slot,
                         make_float4(sample.volume_guiding_transmit, 0.0f));
         const auto primary_volume_transmit =
         (sample.path_flags & integrators::transport::state::flag_volume_primary_transmit) !=
         0u;
         emit_volume_guiding(
             invocation.volume_guiding_optical_depth_sum,
-            volumes::guiding::optical_depth_slot,
+            volume::guiding::optical_depth_slot,
         select(make_float4(0.0f),
                make_float4(sample.optical_depth, 1.0f, 0.0f, 0.0f),
                 primary_volume_transmit));
@@ -440,7 +440,7 @@ void PathSampleContext::accumulate_transparency(Float transparency) noexcept {
         $if(primary_transmit) {
       atomic_accumulate_float3(invocation.volume_guiding_raw,
                 invocation.volume_guiding_raw_base +
-                    volumes::guiding::raw_transmit_slot,
+                    volume::guiding::raw_transmit_slot,
                 make_float3(transparency));
         };
     } else {
@@ -464,7 +464,7 @@ void accumulate_path_sample(PathSampleContext &sample) noexcept {
         atomic_accumulate_float4(
                     invocation.volume_guiding_raw,
                     invocation.volume_guiding_raw_base +
-                        volumes::guiding::optical_depth_slot,
+                        volume::guiding::optical_depth_slot,
             make_float4(sample.optical_depth, 1.0f, 0.0f, 0.0f));
             };
         }
@@ -619,15 +619,15 @@ void PathKernelInvocation::write_film() noexcept {
             if (config.volume_state) {
                 add_float4(volume_guiding_raw,
                            volume_guiding_raw_base +
-                               volumes::guiding::raw_scatter_slot,
+                               volume::guiding::raw_scatter_slot,
                            r_vg_scatter);
                 add_float4(volume_guiding_raw,
                            volume_guiding_raw_base +
-                               volumes::guiding::raw_transmit_slot,
+                               volume::guiding::raw_transmit_slot,
                            r_vg_transmit);
                 add_float4(volume_guiding_raw,
                            volume_guiding_raw_base +
-                               volumes::guiding::optical_depth_slot,
+                               volume::guiding::optical_depth_slot,
                            r_vg_optical);
             }
             sample_count.write(pixel, sample_count.read(pixel) + r_completed);
@@ -701,13 +701,13 @@ void PathKernelInvocation::write_film() noexcept {
 
     if (config.volume_state) {
     write_float4(volume_guiding_raw,
-                 volume_guiding_raw_base + volumes::guiding::raw_scatter_slot,
+                 volume_guiding_raw_base + volume::guiding::raw_scatter_slot,
             volume_guiding_scatter_sum);
     write_float4(volume_guiding_raw,
-                 volume_guiding_raw_base + volumes::guiding::raw_transmit_slot,
+                 volume_guiding_raw_base + volume::guiding::raw_transmit_slot,
             volume_guiding_transmit_sum);
     write_float4(volume_guiding_raw,
-                 volume_guiding_raw_base + volumes::guiding::optical_depth_slot,
+                 volume_guiding_raw_base + volume::guiding::optical_depth_slot,
             volume_guiding_optical_depth_sum);
     }
     sample_count.write(pixel, completed);

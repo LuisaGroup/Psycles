@@ -1,4 +1,4 @@
-#include <psycles/render/volumes/volume_majorant_overlap.h>
+#include <psycles/render/integrators/transport/volume/majorant/overlap.h>
 
 #include <array>
 #include <cmath>

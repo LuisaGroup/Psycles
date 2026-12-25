@@ -3,7 +3,8 @@
 #include <psycles/scene/scene.h>
 #include <psycles/render/samplers/sobol_burley.h>
 #include "cycles_svm_volume_scene_fixture.h"
-#include <psycles/render/volumes/volume_majorant_prepass.h>
+#include "../src/render/world/volume_majorant_prepass.h"
+#include <psycles/render/world/volume_majorant_prepass.h>
 
 #include <array>
 #include <bit>

@@ -1,7 +1,7 @@
-#include "../src/render/volumes/volume_guiding_filter.h"
+#include "../src/render/integrators/transport/volume/guiding_filter.h"
 #include "psycles_kernel_bench_support.h"
 
-#include <psycles/render/volumes/volume_guiding.h>
+#include <psycles/render/integrators/transport/volume/guiding.h>
 
 #include <algorithm>
 #include <array>
@@ -20,7 +20,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace guiding =
-    psycles::render::volumes::guiding;
+    psycles::render::volume::guiding;
 using psycles::render::detail::
     VolumeGuidingFilter;
 
@@ -91,7 +91,7 @@ static_assert(bench_y_tile_texels <= 4u * bench_y_block_threads);
     return as<Float3>(bits);
 }
 
-// Standalone pass kernels matching src/render/volumes/volume_guiding_filter.cpp.
+// Standalone pass kernels matching src/render/integrators/transport/volume/guiding_filter.cpp.
 // VolumeGuidingFilter::dispatch() submits X+Y together without exposing
 // individual pass handles, so per-pass GPU timings use identical standalone
 // kernels while VolumeGuidingFilter itself emits the canonical cost models.

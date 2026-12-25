@@ -1,4 +1,4 @@
-#include <psycles/render/volumes/volume_stack.h>
+#include <psycles/render/integrators/transport/volume/stack.h>
 
 #include <algorithm>
 #include <array>
