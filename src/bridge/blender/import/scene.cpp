@@ -350,10 +350,10 @@ void read_placement_chunks(
         scene.revision = 1u;
         auto *scene_sync_metadata = member(root, "cycles_sync");
         if (scene_sync_metadata != nullptr && !yyjson_is_null(scene_sync_metadata)) {
-            auto &compat = scene::ensure_source_metadata(scene);
-            compat.object_count = optional_unsigned_number(
+            auto &metadata = scene::ensure_source_metadata(scene);
+            metadata.object_count = optional_unsigned_number(
                 member(scene_sync_metadata, "object_count"));
-            compat.uses_light_linking = boolean(
+            metadata.uses_light_linking = boolean(
                 member(scene_sync_metadata, "uses_light_linking"), false);
         }
 
@@ -856,9 +856,8 @@ void read_placement_chunks(
             pixel_filter_type == "BOX") {
             result.pixel_filter =
                 scene::PixelFilter::box;
-            // Cycles defines BOX as one complete pixel regardless of the
-            // dormant Blender filter_width property. Normalize legacy or
-            // third-party bundles here as well as in the exporter.
+            // Cycles BOX always spans one pixel. Blender retains filter_width
+            // when the user switches filters, so the value here can be stale.
             result.filter_width = 1.0f;
         } else if (pixel_filter_type == "GAUSSIAN") {
             result.pixel_filter =
@@ -1400,11 +1399,11 @@ void read_placement_chunks(
                                 member(world_sync_metadata, "pass_id"), 0))}});
             scene.world_shader = world_id;
             {
-                auto &compat = scene::ensure_source_metadata(scene);
-                compat.background_asset_name = text(member(world, "name"));
-                compat.background_object_index = optional_unsigned_number(
+                auto &metadata = scene::ensure_source_metadata(scene);
+                metadata.background_asset_name = text(member(world, "name"));
+                metadata.background_object_index = optional_unsigned_number(
                     member(world_sync_metadata, "object_index"));
-                compat.background_light_group = static_cast<std::int32_t>(
+                metadata.background_light_group = static_cast<std::int32_t>(
                     signed_number(
                         member(world_sync_metadata, "light_group"), -1));
             }
