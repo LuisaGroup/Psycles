@@ -142,6 +142,10 @@ emission entries contribute coefficients without reserving phase slots.
   scale and darkening to the closure builder, which updates both the color
   and sampling weight. Preserve discrete mass and solid-angle densities as
   different quantities when computing forward and reverse probabilities.
+* Use [emission_setup](../src/render/shaders/closures/basic.h) for surface
+  emitters and backgrounds. It decodes the mixed RGB weight when a spectral
+  destination is active. When the source provides physical samples, pass the
+  scaled samples alongside the RGB proxy to preserve their spectrum.
 * Use the [medium setup functions](../src/render/shaders/closures/medium.h)
   for native nodes and [OSL entries](../src/render/shaders/osl/volume.cpp).
   Accumulate extinction even when the phase pool is full. Store scattering

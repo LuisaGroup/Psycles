@@ -8,9 +8,14 @@
 
 namespace psycles::render::shaders::detail {
 
+// Color-only sources use the active illuminant decoder. A sampled source
+// already includes strength and mixing, so never decode its RGB proxy.
 void emission_setup(ShaderData &shader_data,
                     luisa::compute::Expr<luisa::float3> weight,
                     const SampledSpectrum *spec_weight = nullptr) noexcept;
+
+void holdout_setup(ShaderData &shader_data,
+                   luisa::compute::Expr<luisa::float3> weight) noexcept;
 
 void diffuse_setup(ShaderData &shader_data,
                    luisa::compute::Expr<luisa::float3> normal,

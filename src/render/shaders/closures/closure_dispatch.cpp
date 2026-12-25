@@ -85,24 +85,51 @@ void node_emission_weight(Cursor &cursor, Stack &stack, Float3 &closure_weight,
   }
 }
 
-[[nodiscard]] SampledSpectrum resolve_spectral_emission_weight(
-    const ShaderData &shader_data, Expr<luisa::float3> weight,
-    Expr<float> weight_scale,
-    const SpectralClosureWeight *spectral_weight) noexcept {
-  const auto &spec = *shader_data.spectrum;
-  const auto &swl = *shader_data.wavelengths;
-  if (spectral_weight == nullptr) {
-    return spec.decode_illuminant_eval(weight, swl);
+namespace {
+
+void apply_closure_mix(Cursor &cursor, Stack &stack, Float3 &weight,
+                       Bool &active, Float *scale = nullptr) noexcept {
+  const auto offset = cursor.byte(cursor.word(), 0u);
+  const auto apply = [&](Expr<std::uint32_t> slot) {
+    const auto factor = stack_load_float(stack, slot);
+    $if(factor == 0.0f) { active = false; }
+    $else {
+      weight *= factor;
+      if (scale != nullptr) {
+        *scale *= factor;
+      }
+    };
+  };
+  if (const auto slot = core::device::try_const_uint(offset)) {
+    if (*slot != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
+      apply(*slot);
+    }
+  } else {
+    $if(offset != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
+      apply(offset);
+    };
   }
-  auto w_spec = spec.zero();
-  $if(spectral_weight->valid != 0u) {
-    w_spec = spectral_weight->spd * weight_scale;
+}
+
+void emit_weighted_color(ShaderData &sd, Expr<luisa::float3> weight,
+                         Expr<float> scale,
+                         const SpectralClosureWeight *spectral) noexcept {
+  if (spectral == nullptr || !sd.spectral_active() ||
+      !sd.spectral_emission_background) {
+    emission_setup(sd, weight);
+    return;
+  }
+  auto samples = sd.spectrum->zero();
+  $if(spectral->valid != 0u) {
+    samples = spectral->spd * scale;
   }
   $else {
-    w_spec = spec.decode_illuminant_eval(weight, swl);
+    samples = sd.spectrum->decode_illuminant_eval(weight, *sd.wavelengths);
   };
-  return w_spec;
+  emission_setup(sd, weight, &samples);
 }
+
+} // namespace
 
 void node_mix_closure(Cursor &cursor, Stack &stack) noexcept {
   const auto factor = cursor.word();
@@ -139,32 +166,10 @@ void node_closure_emission(
     Expr<luisa::float3> closure_weight, ShaderData &shader_data,
     const EvaluationTransition &transition,
     const SpectralClosureWeight *spectral_weight) noexcept {
-  const auto packed = cursor.word();
-  const auto mix_weight_offset = cursor.byte(packed, 0u);
   Float3 weight = closure_weight;
   Float weight_scale = 1.0f;
   Bool active = true;
-
-  if (const auto mwo = core::device::try_const_uint(mix_weight_offset)) {
-    if (*mwo != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
-      const auto mix_weight = stack_load_float(stack, *mwo);
-      $if(mix_weight == 0.0f) { active = false; }
-      $else {
-        weight *= mix_weight;
-        weight_scale *= mix_weight;
-      };
-    }
-  } else {
-    $if(mix_weight_offset != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
-      const auto mix_weight = stack_load_float(stack, mix_weight_offset);
-      $if(mix_weight == 0.0f) { active = false; }
-      $else {
-        weight *= mix_weight;
-        weight_scale *= mix_weight;
-      };
-    };
-  }
-
+  apply_closure_mix(cursor, stack, weight, active, &weight_scale);
   $if(active) {
     $if((shader_data.flag & shader_data_is_volume_shader_eval) != 0u) {
       if (const auto density =
@@ -179,15 +184,7 @@ void node_closure_emission(
       }
     };
     $if(active) {
-      const bool has_spectral =
-          shader_data.spectral_active() &&
-          shader_data.spectral_emission_background.has_value();
-      std::optional<SampledSpectrum> w_spec;
-      if (has_spectral) {
-        w_spec.emplace(resolve_spectral_emission_weight(
-            shader_data, weight, weight_scale, spectral_weight));
-      }
-      emission_setup(shader_data, weight, w_spec ? &*w_spec : nullptr);
+      emit_weighted_color(shader_data, weight, weight_scale, spectral_weight);
     };
   };
 }
@@ -195,85 +192,22 @@ void node_closure_emission(
 void node_closure_holdout(Cursor &cursor, Stack &stack,
                          Expr<luisa::float3> closure_weight,
                          ShaderData &shader_data) noexcept {
-  const auto mix_weight_offset = cursor.byte(cursor.word(), 0u);
   Float3 weight = closure_weight;
   Bool active = true;
-  if (const auto mwo = core::device::try_const_uint(mix_weight_offset)) {
-    if (*mwo != static_cast<unsigned>(SVM_STACK_INVALID)) {
-      const auto mix_weight = stack_load_float(stack, *mwo);
-      $if(mix_weight == 0.0f) { active = false; }
-      $else { weight *= mix_weight; };
-    }
-  } else {
-    $if(mix_weight_offset != static_cast<unsigned>(SVM_STACK_INVALID)) {
-      const auto mix_weight = stack_load_float(stack, mix_weight_offset);
-      $if(mix_weight == 0.0f) { active = false; }
-      $else { weight *= mix_weight; };
-    };
-  }
-  $if(active) {
-    if (shader_data.closure != nullptr) {
-      static_cast<void>(shader_data.closure->allocate(
-          static_cast<unsigned>(CLOSURE_HOLDOUT_ID), weight));
-    }
-    // Native closure_alloc failure does not suppress this flag; only the
-    // exactly-zero linked mix weight exits before it.
-    shader_data.flag |= static_cast<unsigned>(SD_HOLDOUT);
-  };
+  apply_closure_mix(cursor, stack, weight, active);
+  $if(active) { holdout_setup(shader_data, weight); };
 }
 
 void node_closure_background(
     Cursor &cursor, Stack &stack, Expr<luisa::float3> closure_weight,
     ShaderData &shader_data,
     const SpectralClosureWeight *spectral_weight) noexcept {
-  const auto packed = cursor.word();
-  const auto mix_weight_offset = cursor.byte(packed, 0u);
   Float3 weight = closure_weight;
   Float weight_scale = 1.0f;
   Bool active = true;
-
-  if (const auto mwo = core::device::try_const_uint(mix_weight_offset)) {
-    if (*mwo != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
-      const auto mix_weight = stack_load_float(stack, *mwo);
-      $if(mix_weight == 0.0f) { active = false; }
-      $else {
-        weight *= mix_weight;
-        weight_scale *= mix_weight;
-      };
-    }
-  } else {
-    $if(mix_weight_offset != static_cast<std::uint32_t>(SVM_STACK_INVALID)) {
-      const auto mix_weight = stack_load_float(stack, mix_weight_offset);
-      $if(mix_weight == 0.0f) { active = false; }
-      $else {
-        weight *= mix_weight;
-        weight_scale *= mix_weight;
-      };
-    };
-  }
-
+  apply_closure_mix(cursor, stack, weight, active, &weight_scale);
   $if(active) {
-    const bool has_spectral =
-        shader_data.spectral_active() &&
-        shader_data.spectral_emission_background.has_value();
-    std::optional<SampledSpectrum> w_spec;
-    if (has_spectral) {
-      w_spec.emplace(resolve_spectral_emission_weight(
-          shader_data, weight, weight_scale, spectral_weight));
-    }
-    $if((shader_data.flag & shader_data_emission) != 0u) {
-      shader_data.closure_emission_background += weight;
-      if (w_spec.has_value()) {
-        *shader_data.spectral_emission_background += *w_spec;
-      }
-    }
-    $else {
-      shader_data.flag |= shader_data_emission;
-      shader_data.closure_emission_background = weight;
-      if (w_spec.has_value()) {
-        *shader_data.spectral_emission_background = *w_spec;
-      }
-    };
+    emit_weighted_color(shader_data, weight, weight_scale, spectral_weight);
   };
 }
 

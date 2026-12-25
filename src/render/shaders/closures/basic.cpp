@@ -9,6 +9,8 @@
 #include <psycles/core/constants.h>
 #include <psycles/core/device/vector_math.h>
 
+#include <optional>
+
 #include <luisa/dsl/sugar.h>
 
 namespace psycles::render::shaders::detail {
@@ -20,6 +22,12 @@ using core::vector_math::average;
 
 void emission_setup(ShaderData &sd, Expr<luisa::float3> weight,
                     const SampledSpectrum *spec_weight) noexcept {
+  std::optional<SampledSpectrum> decoded;
+  if (spec_weight == nullptr && sd.spectral_emission_background &&
+      sd.spectral_active()) {
+    decoded.emplace(sd.spectrum->decode_illuminant_eval(weight, *sd.wavelengths));
+    spec_weight = &*decoded;
+  }
   const bool write_spec =
       spec_weight != nullptr && sd.spectral_emission_background.has_value();
   $if((sd.flag & shader_data_emission) != 0u) {
@@ -35,6 +43,15 @@ void emission_setup(ShaderData &sd, Expr<luisa::float3> weight,
       *sd.spectral_emission_background = *spec_weight;
     }
   };
+}
+
+void holdout_setup(ShaderData &sd, Expr<luisa::float3> weight) noexcept {
+  if (sd.closure != nullptr) {
+    static_cast<void>(sd.closure->allocate(
+        static_cast<unsigned>(CLOSURE_HOLDOUT_ID), weight));
+  }
+  // Allocation failure does not suppress the holdout flag.
+  sd.flag |= static_cast<unsigned>(SD_HOLDOUT);
 }
 
 void diffuse_setup(ShaderData &shader_data, Expr<luisa::float3> normal,

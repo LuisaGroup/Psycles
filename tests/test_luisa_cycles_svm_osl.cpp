@@ -52,7 +52,7 @@ void require(bool condition, std::string_view message) {
 }
 
 [[nodiscard]] compiler_svm::CompiledShaderTable compile_graph(
-    const scene::ShaderGraph &graph, bool enable_derivatives = false) {
+    const scene::ShaderGraph &graph, bool enable_derivatives = false, bool background = false) {
   const compiler::ShaderCompiler frontend{
       compiler::make_core_node_registry()};
   const auto compiled = frontend.compile(graph);
@@ -69,7 +69,7 @@ void require(bool condition, std::string_view message) {
           .shader_index = 0u,
           .shader = compiled.program.get(),
           .context =
-              {.background = false,
+              {.background = background,
                .displacement_method = scene::DisplacementMethod::bump,
                .enable_texture_derivatives = enable_derivatives},
           .kernel = {.name = "osl_unit_shader"},
@@ -210,6 +210,76 @@ public:
   }
 };
 
+namespace render = psycles::render;
+
+class ClosureGlobals final : public psycles::test_support::DefaultKernelGlobals {
+  const render::SpectrumInstance *_spectrum;
+
+public:
+  explicit ClosureGlobals(const render::SpectrumInstance *spectrum) noexcept
+      : _spectrum{spectrum} {}
+
+  const render::SpectrumInstance *spectrum() const noexcept override {
+    return _spectrum;
+  }
+  std::optional<Float> object_volume_density(Expr<unsigned> object) const noexcept override {
+    return select(2.0f, 1.0f, object == shaders::object_none);
+  }
+};
+
+std::array<luisa::float4, 2> evaluate_emission(
+    Device &device, Stream &stream, compiler::SvmBackendStrategy strategy,
+    const scene::ShaderGraph &graph, const render::SpectrumInstance *spectrum = nullptr,
+    bool background = false) {
+  const auto compiled = compile_graph(graph, false, background);
+  const auto usage = compiled.table.usage_for(compiler_svm::SHADER_TYPE_SURFACE);
+  auto words_buf = device.create_buffer<std::uint32_t>(compiled.table.words.size());
+  auto out_buf = device.create_buffer<luisa::float4>(2u);
+  stream << words_buf.copy_from(compiled.table.words.data());
+
+  const auto kernel = device.compile<1u>(
+      [&](BufferUInt words, BufferFloat4 out) noexcept {
+        const ClosureGlobals kg{spectrum};
+        const auto id = make_float4x4(1.0f);
+        const shaders::TransformState transforms{id, id, id, id};
+        shaders::ClosurePool pool{4u, {.spectral_dim = spectrum ? spectrum->dimension() : 0u}};
+        auto sd = make_test_shader_data(
+            make_float3(1.25f, -0.5f, 2.0f), make_float3(0.0f, 0.0f, 1.0f),
+            make_float3(0.0f, 0.0f, 1.0f), 0u, shaders::object_none, 0.0f,
+            0.0f, 0.0f, 0.0f, 0.0f, 0.0f, make_float3(1.0f, 0.0f, 0.0f),
+            make_float3(0.0f, 1.0f, 0.0f), &pool);
+        if (spectrum) {
+          sd.spectrum = spectrum;
+          sd.wavelengths = spectrum->sample_wavelengths(0.375f);
+          sd.spectral_emission_background.emplace(spectrum->zero());
+        }
+        const shaders::PathState path{shaders::path_ray_visibility_camera,
+                                         0u};
+        const psycles::compiler::SvmTranslationRequest req{
+            .kernel_globals = kg,
+            .table = compiled.table,
+            .words = words,
+            .shader_type = compiler_svm::SHADER_TYPE_SURFACE,
+            .kernel_features = compiled.kernel_features,
+            .node_feature_mask = shaders::kernel_feature_node_mask_surface,
+            .node_types_used = usage.node_types_used,
+            .transform_state = transforms,
+            .shader_data = sd,
+            .path_state = path,
+            .stack_size = std::max(1u, usage.peak_stack_usage),
+            .noise_usage = usage.noise_usage};
+        psycles::compiler::translate_svm_nodes_assume_valid(req, strategy);
+        out.write(0u, make_float4(sd.closure_emission_background,
+                                  pool.count().cast<float>()));
+        out.write(1u, spectrum ? sd.spectral_emission_background->vec4() : make_float4(0.0f));
+      });
+
+  std::array<luisa::float4, 2> result{};
+  stream << kernel(words_buf, out_buf).dispatch(1u)
+         << out_buf.copy_to(result.data()) << synchronize();
+  return result;
+}
+
 void test_dynamic_inputs_init_and_isconnected(
     Device &device, Stream &stream, psycles::compiler::SvmBackendStrategy strategy) {
   static constexpr std::string_view oso = R"oso(
@@ -284,66 +354,73 @@ end
   graph.set_root(scene::ShaderDomain::surface,
                  scene::OutputRef{emit, "Closure"});
 
-  const auto compiled = compile_graph(graph);
-  const auto usage = compiled.table.usage_for(compiler_svm::SHADER_TYPE_SURFACE);
-  auto words_buf = device.create_buffer<std::uint32_t>(compiled.table.words.size());
-  auto out_buf = device.create_buffer<luisa::float4>(1u);
-  stream << words_buf.copy_from(compiled.table.words.data());
-
-  const auto kernel = device.compile<1u>(
-      [&](BufferUInt words, BufferFloat4 out) noexcept {
-        const psycles::test_support::DefaultKernelGlobals kg;
-        const auto id = make_float4x4(1.0f);
-        const shaders::TransformState transforms{id, id, id, id};
-        shaders::ClosurePool pool{4u};
-        auto sd = make_test_shader_data(
-            make_float3(1.25f, -0.5f, 2.0f), make_float3(0.0f, 0.0f, 1.0f),
-            make_float3(0.0f, 0.0f, 1.0f), 0u, shaders::object_none, 0.0f,
-            0.0f, 0.0f, 0.0f, 0.0f, 0.0f, make_float3(1.0f, 0.0f, 0.0f),
-            make_float3(0.0f, 1.0f, 0.0f), &pool);
-        const shaders::PathState path{shaders::path_ray_visibility_camera,
-                                         0u};
-        const psycles::compiler::SvmTranslationRequest req{
-            .kernel_globals = kg,
-            .table = compiled.table,
-            .words = words,
-            .shader_type = compiler_svm::SHADER_TYPE_SURFACE,
-            .kernel_features = compiled.kernel_features,
-            .node_feature_mask = shaders::kernel_feature_node_mask_surface,
-            .node_types_used = usage.node_types_used,
-            .transform_state = transforms,
-            .shader_data = sd,
-            .path_state = path,
-            .stack_size = std::max(1u, usage.peak_stack_usage),
-            .noise_usage = usage.noise_usage};
-        psycles::compiler::translate_svm_nodes_assume_valid(req, strategy);
-        out.write(0u, make_float4(sd.closure_emission_background,
-                                  pool.count().cast<float>()));
-      });
-
-  luisa::float4 host_out{};
-  stream << kernel(words_buf, out_buf).dispatch(1u)
-         << out_buf.copy_to(&host_out) << synchronize();
+  const auto host_out = evaluate_emission(device, stream, strategy, graph)[0];
   require(near_f3(host_out.xyz(), luisa::make_float3(17.5f, 1.45f, 2.0f)),
           "dynamic inputs / initexpr / isconnected mismatch");
 }
 
-namespace render = psycles::render;
-
-class VolumeGlobals final : public psycles::test_support::DefaultKernelGlobals {
-  const render::SpectrumInstance *_spectrum;
-
-public:
-  explicit VolumeGlobals(const render::SpectrumInstance *spectrum) noexcept
-      : _spectrum{spectrum} {}
-
-  const render::SpectrumInstance *spectrum() const noexcept override {
-    return _spectrum;
+scene::ShaderGraph emission_graph(bool scripted, bool background) {
+  scene::ShaderGraph graph;
+  const auto native = [&](psycles::Vec3f color) {
+    const auto id = graph.add_node(background ? compiler::node_type::background
+                                               : compiler::node_type::emission, "Light");
+    require(graph.set_input(id, "Color", scene::SocketValue::color(color)) &&
+                graph.set_input(id, "Strength", scene::SocketValue::floating(1.f)),
+            "failed to set emission coefficients");
+    return scene::OutputRef{id, "Closure"};
+  };
+  scene::OutputRef a;
+  if (scripted) {
+    const auto name = background ? "background" : "emission";
+    const compiler::osl::ScriptNode script{
+        .name = "lit",
+        .bytecode = std::string{"OpenShadingLanguage 1.00\nshader lit\n"
+                    "oparam\tclosure color\tLight\n"
+                    "const\tstring\tkind\t\""} + name + "\"\n"
+                    "const\tcolor\tvalue\t0.125 0.5 0.75\n"
+                    "code ___main___\n"
+                    "\tclosure\t\tLight kind\n"
+                    "\tmul\t\tLight Light value\nend\n",
+        .inputs = {},
+        .outputs = {{"Light", scene::SocketType::closure}},
+        .strings = {}};
+    a = {script.add_to(graph, "OSL light"), "Light"};
+  } else {
+    a = native({0.125f, 0.5f, 0.75f});
   }
-  std::optional<Float> object_volume_density(Expr<unsigned> object) const noexcept override {
-    return select(2.0f, 1.0f, object == shaders::object_none);
+  const auto b = native({0.25f, 0.125f, 0.0625f});
+  const auto mix = graph.add_node(compiler::node_type::mix_closure, "Light Mix");
+  require(graph.set_input(mix, "Factor", scene::SocketValue::floating(.25f)) &&
+              graph.connect(a, mix, "A") && graph.connect(b, mix, "B"),
+          "cannot connect light Mix");
+  graph.set_root(scene::ShaderDomain::surface, scene::OutputRef{mix, "Closure"});
+  return graph;
+}
+
+void test_emission(Device &device, Stream &stream, compiler::SvmBackendStrategy strategy) {
+  const scene::ShaderColorSpace cs{};
+  render::SpectrumCache cache{device, stream, cs};
+  const auto hero = render::SpectrumRegistry::instance().create(cache, {.plugin_name = "hero_4"});
+  for (const bool background : {false, true}) {
+    for (const bool spectral : {false, true}) {
+      const auto *spectrum = spectral ? hero.get() : nullptr;
+      const auto native = evaluate_emission(device, stream, strategy, emission_graph(false, background),
+                                            spectrum, background);
+      const auto actual = evaluate_emission(device, stream, strategy, emission_graph(true, background),
+                                            spectrum, background);
+      const auto label = std::string{background ? "background" : "emission"};
+      require(near_f3(native[0].xyz(), {0.15625f, 0.40625f, 0.578125f}, 2.e-6f) &&
+                  near_f3(actual[0].xyz(), native[0].xyz(), 2.e-6f) && actual[0].w == 0.f,
+              label + " RGB or closure count mismatch");
+      for (unsigned i = 0u; i < 4u; ++i) {
+        if ((spectral && !(native[1][i] > 0.f)) || !near_f(actual[1][i], native[1][i], 2.e-6f)) {
+          throw std::runtime_error{label + " spectral lane " + std::to_string(i) + " OSL " +
+                                   std::to_string(actual[1][i]) + " native " + std::to_string(native[1][i])};
+        }
+      }
+    }
   }
-};
+}
 
 // Both graphs have the same medium. Keep the outer Mix non-trivial to catch
 // missing weights and applying the OSL expression's multiplier twice.
@@ -427,7 +504,7 @@ VolumeSamples evaluate_volume(Device &device, Stream &stream,
     const UInt lane = dispatch_x();
     const auto normal = make_float3(0.0f, 0.0f, 1.0f);
     const auto id = make_float4x4(1.0f);
-    const VolumeGlobals kg{spectrum};
+    const ClosureGlobals kg{spectrum};
     shaders::ClosurePool pool{8u, {.spectral_dim = spectrum ? spectrum->dimension() : 0u}};
     $if(lane == 2u) { pool.set_left(0u); };
     auto sd = make_test_shader_data(
@@ -1357,6 +1434,7 @@ int main(int argc, char **argv) {
       test_closures_and_mix_weight(device, stream, strategy, true);
       std::cout << "[" << backend << "/" << sname
                 << "] closures_and_mix_weight passed\n";
+      test_emission(device, stream, strategy);
       test_volume_closures(device, stream, strategy);
       test_phase_closures(device, stream, strategy);
       test_named_volume_outputs(device, stream, strategy);

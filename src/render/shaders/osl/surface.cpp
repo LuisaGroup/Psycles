@@ -127,35 +127,16 @@ void emit_osl_surface(const KernelGlobals &kernel_globals,
           compiler::osl::ClosureTag::transparent);
       add_cases(
           [&]() noexcept {
-            $if(emission_allowed) {
-              Float3 ew = raw_w;
-              $if((shader_data.flag & shader_data_is_volume_shader_eval) != 0u) {
-                if (const auto density =
-                        kernel_globals.object_volume_density(shader_data.object)) {
-                  ew *= *density;
-                }
-              };
-              $if(any(ew > 0.0f)) {
-                emission_setup(shader_data, ew);
-              };
-            };
-          },
-          compiler::osl::ClosureTag::emission);
-      add_cases(
-          [&]() noexcept {
             $if(emission_allowed & any(raw_w > 0.0f)) {
               emission_setup(shader_data, raw_w);
             };
           },
+          compiler::osl::ClosureTag::emission,
           compiler::osl::ClosureTag::background);
       add_cases(
           [&]() noexcept {
             $if(bsdf_allowed & any(raw_w > 0.0f)) {
-              if (shader_data.closure != nullptr) {
-                static_cast<void>(shader_data.closure->allocate(
-                    static_cast<std::uint32_t>(CLOSURE_HOLDOUT_ID), raw_w));
-              }
-              shader_data.flag |= static_cast<std::uint32_t>(SD_HOLDOUT);
+              holdout_setup(shader_data, raw_w);
             };
           },
           compiler::osl::ClosureTag::holdout);
