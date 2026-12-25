@@ -1292,7 +1292,10 @@ bool GraphNode::has_attribute_dependency() const noexcept { return false; }
 
 bool GraphNode::is_linear_operation() const noexcept { return false; }
 
-std::unique_ptr<GraphNode> make_graph_node(std::string_view type) {
+namespace {
+
+std::unique_ptr<GraphNode> create_node(std::string_view type,
+                                       const GraphProperties &properties) {
   if (type == lowered_node::output) {
     return std::make_unique<OutputNode>();
   }
@@ -1416,8 +1419,8 @@ std::unique_ptr<GraphNode> make_graph_node(std::string_view type) {
   if (auto node = make_volume_graph_node(type)) {
     return node;
   }
-  if (auto node = compiler::osl::make_graph_node(type)) {
-    return node;
+  if (type == node_type::osl_script) {
+    return std::make_unique<compiler::osl::ScriptGraphNode>(properties);
   }
   if (type == node_type::null_closure || type == node_type::null_volume) {
     return std::make_unique<NullNode>();
@@ -1429,6 +1432,14 @@ std::unique_ptr<GraphNode> make_graph_node(std::string_view type) {
     return std::make_unique<MixClosureNode>();
   }
   return std::make_unique<UnsupportedNode>();
+}
+
+} // namespace
+
+std::unique_ptr<GraphNode> make_graph_node(std::string_view type, GraphProperties properties) {
+  auto node = create_node(type, properties);
+  node->properties = std::move(properties);
+  return node;
 }
 
 } // namespace psycles::compiler::svm

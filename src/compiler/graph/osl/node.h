@@ -1,8 +1,9 @@
 #pragma once
 
 #include "../graph.h"
+#include "analysis.h"
 
-#include <memory>
+#include <cstdint>
 #include <string_view>
 #include <vector>
 
@@ -12,7 +13,28 @@ void project_sockets(const scene::ShaderNode &source,
                      std::vector<svm::GraphInput> &inputs,
                      std::vector<svm::GraphOutput> &outputs);
 
-[[nodiscard]] std::unique_ptr<svm::GraphNode>
-make_graph_node(std::string_view type);
+class ScriptGraphNode final : public svm::GraphNode {
+  // Graph feature discovery precedes expansion. Analyze the original bytecode
+  // at construction so attributes, slot planning and SVM emission agree.
+  const ScriptAnalysis _analysis;
+  const bool _has_closure_output;
+
+public:
+  explicit ScriptGraphNode(const svm::GraphProperties &properties);
+
+  [[nodiscard]] svm::ShaderNodeType shader_node_type() const noexcept override;
+  [[nodiscard]] bool has_spatial_varying() const noexcept override;
+  [[nodiscard]] bool has_attribute_dependency() const noexcept override;
+  [[nodiscard]] bool has_volume_support() const noexcept override;
+  [[nodiscard]] bool has_surface_transparent() const noexcept override;
+  [[nodiscard]] bool has_surface_emission() const noexcept override;
+  [[nodiscard]] std::uint32_t get_surface_closure_slots() const noexcept override;
+  [[nodiscard]] svm::ClosureUsage get_surface_closure_usage() const noexcept override;
+  [[nodiscard]] std::uint32_t get_feature() const noexcept override;
+  [[nodiscard]] std::uint32_t closure_features(svm::ShaderType entry) const noexcept override;
+  void attributes(const svm::GraphAttributeContext &context,
+                  svm::AttributeRequestSet &requests) const override;
+  void compile(svm::SVMCompiler &compiler) override;
+};
 
 } // namespace psycles::compiler::osl

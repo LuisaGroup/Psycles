@@ -81,7 +81,9 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/svm/nodes/mapping_nodes.cpp
     src/compiler/svm/nodes/noise_nodes.cpp
     src/compiler/svm/nodes/normal_nodes.cpp
+    src/compiler/svm/nodes/osl.cpp
     src/compiler/svm/nodes.cpp
+    src/compiler/graph/osl/analysis.cpp
     src/compiler/graph/osl/node.cpp
     src/compiler/graph/osl/script.cpp
     src/compiler/svm/object_scene.cpp

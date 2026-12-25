@@ -88,6 +88,13 @@ normalizes node trees and the Cycles adapter reads normalized closure trees.
 Both produce the same graph representation as the typed builder. Validation,
 optimization and lowering to an executable shader belong to the compiler.
 
+Use `compiler/graph/osl` to describe script sockets and inspect compiled .oso
+code. Each lowered node owns its analysis. The attribute requests, closure
+capacity and feature mask use the same results as
+[the SVM binding](../src/compiler/svm/nodes/osl.cpp), which assigns stack
+locations and emits an instruction. `compiler/osl/translator.cpp` lowers the
+script to a callable. `render/shaders/osl` invokes it and consumes its outputs.
+
 ## Shading and scattering
 
 * SVM and OSL share the host-side recording operations in

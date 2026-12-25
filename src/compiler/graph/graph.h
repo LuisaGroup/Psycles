@@ -202,7 +202,7 @@ struct GraphNode {
 };
 
 [[nodiscard]] std::unique_ptr<GraphNode>
-make_graph_node(std::string_view type);
+make_graph_node(std::string_view type, GraphProperties properties = {});
 
 struct GraphNodeIdComparator {
   [[nodiscard]] bool operator()(const GraphNode *lhs,

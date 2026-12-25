@@ -440,6 +440,14 @@ class ModuleBoundaries(unittest.TestCase):
                     self.assertFalse(dep.is_relative_to(SOURCE / "compiler"),
                                      (relative(path), relative(dep)))
 
+    def test_script_graph_stays_independent_of_emission(self):
+        for source in sources(SOURCE / "compiler/graph/osl"):
+            for dep in self.graph[source]:
+                self.assertFalse(dep.is_relative_to(SOURCE / "compiler/svm"),
+                                 (relative(source), relative(dep)))
+            self.assertNotRegex(self.files[source], r"\b(?:compiler\.add_node|SVMNodeOslScript)\b",
+                                relative(source))
+
     def test_scattering_contracts(self):
         """Keep storage writes and graph decoding out of scattering modules."""
         violations = []
