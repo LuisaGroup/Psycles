@@ -72,13 +72,6 @@ def object_ao_distance(object_instance: Any) -> float:
     return max(result, 0.0)
 
 
-def particle_parent_index(object_instance: Any) -> int:
-    """Return the legacy parent index, before Cycles device-table packing."""
-
-    source = particle_source(object_instance, None, None)
-    return 0 if source is None else int(source["source_index"])
-
-
 def _shadow_terminator_value(
     obj: Any,
     name: str,
@@ -154,44 +147,6 @@ def object_properties(object_instance: Any, view_layer: Any) -> dict[str, Any]:
     }
 
 
-def particle_source(
-    object_instance: Any,
-    scene: Any | None,
-    system_id: int | None,
-) -> dict[str, Any] | None:
-    """Capture one parent-particle record before global table packing.
-
-    Child particle persistent IDs are outside ParticleSystem.totpart and are
-    rejected by BlenderSync::sync_dupli_particle. ``scene`` and ``system_id``
-    may be omitted only by the legacy parent-index compatibility helper.
-    """
-
-    particle_system = object_instance.particle_system
-    if particle_system is None:
-        return None
-    persistent_index = int(object_instance.persistent_id[0])
-    parent_count = len(particle_system.particles)
-    if persistent_index < 0 or persistent_index >= parent_count:
-        return None
-    if scene is None or system_id is None:
-        return {"source_index": persistent_index}
-
-    particle = particle_system.particles[persistent_index]
-    return {
-        "system": system_id,
-        "source_index": persistent_index,
-        "age": float(scene.frame_current_final) - float(particle.birth_time),
-        "lifetime": float(particle.lifetime),
-        "location": [float(value) for value in particle.location],
-        "rotation": [float(value) for value in particle.rotation],
-        "size": float(particle.size),
-        "velocity": [float(value) for value in particle.velocity],
-        "angular_velocity": [
-            float(value) for value in particle.angular_velocity
-        ],
-    }
-
-
 class ParticleSourceRegistry:
     """Assign equality-only IDs to Cycles ParticleSystemKey groups.
 
@@ -210,6 +165,7 @@ class ParticleSourceRegistry:
         if particle_system is None:
             return None
         persistent = tuple(int(value) for value in object_instance.persistent_id)
+        # Only parent particles have entries in the source table.
         if persistent[0] < 0 or persistent[0] >= len(
             particle_system.particles
         ):
@@ -221,4 +177,17 @@ class ParticleSourceRegistry:
             )
         key = (int(parent.as_pointer()), persistent[1:])
         system_id = self._systems.setdefault(key, len(self._systems))
-        return particle_source(object_instance, self._scene, system_id)
+        particle = particle_system.particles[persistent[0]]
+        return {
+            "system": system_id,
+            "source_index": persistent[0],
+            "age": float(self._scene.frame_current_final) - float(particle.birth_time),
+            "lifetime": float(particle.lifetime),
+            "location": [float(value) for value in particle.location],
+            "rotation": [float(value) for value in particle.rotation],
+            "size": float(particle.size),
+            "velocity": [float(value) for value in particle.velocity],
+            "angular_velocity": [
+                float(value) for value in particle.angular_velocity
+            ],
+        }

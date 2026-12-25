@@ -107,7 +107,7 @@ def extract_light(
         "is_shadow_catcher": objects.shadow_catcher(object_instance),
         **objects.object_properties(object_instance, view_layer),
         "random_id": _random_id(object_instance),
-        "particle_index": objects.particle_parent_index(object_instance),
+        "particle_index": 0 if particle_source is None else particle_source["source_index"],
         "cycles_particle_source": particle_source,
         "cycles_sync": {
             "object_index": cycles_object_index,
@@ -140,7 +140,7 @@ def extract_geometry_instance(
         "transform": column_major(object_instance.matrix_world),
         "persistent_id": list(object_instance.persistent_id),
         "is_instance": bool(object_instance.is_instance),
-        "particle_index": objects.particle_parent_index(object_instance),
+        "particle_index": 0 if particle_source is None else particle_source["source_index"],
         "cycles_particle_source": particle_source,
         "random_id": _random_id(object_instance),
         **objects.object_properties(object_instance, view_layer),
