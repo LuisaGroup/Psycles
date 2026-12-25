@@ -13,7 +13,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::surfaces {
 
 using namespace luisa::compute;
 
@@ -35,7 +35,7 @@ using platform::vector_math::safe_sqrt;
   return result;
 }
 
-[[nodiscard]] Float3 oren_nayar_intensity(const OrenNayarClosure &closure,
+[[nodiscard]] Float3 oren_nayar_intensity(const shaders::OrenNayarClosure &closure,
                                           Expr<luisa::float3> normal,
                                           Expr<luisa::float3> view,
                                           Expr<luisa::float3> light) noexcept {
@@ -60,7 +60,7 @@ using platform::vector_math::safe_sqrt;
 
 } // namespace
 
-OrenNayarParam oren_nayar_param(Expr<luisa::float3> color,
+shaders::OrenNayarParam oren_nayar_param(Expr<luisa::float3> color,
                                 Expr<float> normal_view,
                                 Expr<float> roughness) noexcept {
   const auto sigma = clamp(roughness, 0.0f, 1.0f);
@@ -80,14 +80,14 @@ OrenNayarParam oren_nayar_param(Expr<luisa::float3> color,
           .multiscatter_term = multiple_scatter * (1.0f - view_energy)};
 }
 
-BsdfEvaluation bsdf_diffuse_eval(const ShaderClosureCommon &closure,
+BsdfEvaluation bsdf_diffuse_eval(const shaders::ShaderClosureCommon &closure,
                                  Expr<luisa::float3>,
                                  Expr<luisa::float3> wo) noexcept {
   const auto cosine = max(dot(closure.N, wo), 0.0f) * core::inverse_pi;
   return {.value = make_float3(cosine), .pdf = cosine};
 }
 
-BsdfSample bsdf_diffuse_sample(const ShaderClosureCommon &closure,
+BsdfSample bsdf_diffuse_sample(const shaders::ShaderClosureCommon &closure,
                                Expr<luisa::float3> Ng, Expr<luisa::float3>,
                                Expr<luisa::float2> random) noexcept {
   const auto hemisphere =
@@ -105,14 +105,14 @@ BsdfSample bsdf_diffuse_sample(const ShaderClosureCommon &closure,
               shaders::closure::label_reflect | shaders::closure::label_diffuse};
 }
 
-BsdfEvaluation bsdf_translucent_eval(const ShaderClosureCommon &closure,
+BsdfEvaluation bsdf_translucent_eval(const shaders::ShaderClosureCommon &closure,
                                      Expr<luisa::float3>,
                                      Expr<luisa::float3> wo) noexcept {
   const auto cosine = max(-dot(closure.N, wo), 0.0f) * core::inverse_pi;
   return {.value = make_float3(cosine), .pdf = cosine};
 }
 
-BsdfSample bsdf_translucent_sample(const ShaderClosureCommon &closure,
+BsdfSample bsdf_translucent_sample(const shaders::ShaderClosureCommon &closure,
                                    Expr<luisa::float3> Ng, Expr<luisa::float3>,
                                    Expr<luisa::float2> random) noexcept {
   const auto hemisphere =
@@ -130,7 +130,7 @@ BsdfSample bsdf_translucent_sample(const ShaderClosureCommon &closure,
               shaders::closure::label_transmit | shaders::closure::label_diffuse};
 }
 
-BsdfEvaluation bsdf_oren_nayar_eval(const OrenNayarClosure &closure,
+BsdfEvaluation bsdf_oren_nayar_eval(const shaders::OrenNayarClosure &closure,
                                     Expr<luisa::float3> wi,
                                     Expr<luisa::float3> wo) noexcept {
   BsdfEvaluation result{.value = make_float3(0.0f), .pdf = 0.0f};
@@ -142,7 +142,7 @@ BsdfEvaluation bsdf_oren_nayar_eval(const OrenNayarClosure &closure,
   return result;
 }
 
-BsdfSample bsdf_oren_nayar_sample(const OrenNayarClosure &closure,
+BsdfSample bsdf_oren_nayar_sample(const shaders::OrenNayarClosure &closure,
                                   Expr<luisa::float3> Ng,
                                   Expr<luisa::float3> wi,
                                   Expr<luisa::float2> random) noexcept {
@@ -164,13 +164,13 @@ BsdfSample bsdf_oren_nayar_sample(const OrenNayarClosure &closure,
               shaders::closure::label_reflect | shaders::closure::label_diffuse};
 }
 
-BsdfEvaluation bsdf_rough_translucent_eval(const OrenNayarClosure &closure,
+BsdfEvaluation bsdf_rough_translucent_eval(const shaders::OrenNayarClosure &closure,
                                            Expr<luisa::float3> wi,
                                            Expr<luisa::float3> wo) noexcept {
   return bsdf_oren_nayar_eval(closure, reflect(wi, closure.common.N), wo);
 }
 
-BsdfSample bsdf_rough_translucent_sample(const OrenNayarClosure &closure,
+BsdfSample bsdf_rough_translucent_sample(const shaders::OrenNayarClosure &closure,
                                          Expr<luisa::float3> Ng,
                                          Expr<luisa::float3> wi,
                                          Expr<luisa::float2> random) noexcept {
@@ -180,13 +180,13 @@ BsdfSample bsdf_rough_translucent_sample(const OrenNayarClosure &closure,
   return result;
 }
 
-BsdfEvaluation bsdf_transparent_eval(const ShaderClosureCommon &,
+BsdfEvaluation bsdf_transparent_eval(const shaders::ShaderClosureCommon &,
                                      Expr<luisa::float3>,
                                      Expr<luisa::float3>) noexcept {
   return {.value = make_float3(0.0f), .pdf = 0.0f};
 }
 
-BsdfSample bsdf_transparent_sample(const ShaderClosureCommon &,
+BsdfSample bsdf_transparent_sample(const shaders::ShaderClosureCommon &,
                                    Expr<luisa::float3>,
                                    Expr<luisa::float3> wi) noexcept {
   return {.value = make_float3(1.0e6f),
@@ -198,4 +198,4 @@ BsdfSample bsdf_transparent_sample(const ShaderClosureCommon &,
                    shaders::closure::label_transparent};
 }
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::surfaces

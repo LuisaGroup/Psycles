@@ -182,7 +182,7 @@ void thin_subsurface_setup(ShaderData &shader_data, Expr<luisa::float3> normal,
     }
     $else {
       const auto param =
-          oren_nayar_param(color, dot(normal, shader_data.wi), roughness);
+          surfaces::oren_nayar_param(color, dot(normal, shader_data.wi), roughness);
       auto &pool = *shader_data.closure;
       const auto reflection = bsdf_allocate(shader_data, reflection_weight);
       $if(reflection.valid) {

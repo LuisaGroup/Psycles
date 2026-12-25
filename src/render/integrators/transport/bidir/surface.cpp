@@ -214,10 +214,10 @@ Var<BidirBsdfSample> bidir_bsdf_sample(
   out.valid = false;
   out.eta = 1.0f;
   $if(pool.count() > 0u) {
-    const auto pick = shaders::detail::surface_shader_bsdf_bssrdf_pick(sd, u3, transport.domain);
+    const auto pick = surfaces::pick_closure(sd, u3, transport.domain);
     const auto type = pool.closure_type(pick.index);
     $if(cc::is_bsdf(type) & (pool.closure_sample_weight(pick.index) > 0.0f)) {
-      const auto s = shaders::detail::surface_shader_bsdf_sample_closure(
+      const auto s = surfaces::sample_selected_closure(
           ctx.kg, sd, pick,
           ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask,
           transport);
@@ -250,7 +250,7 @@ Var<BidirBsdfEval> bidir_bsdf_eval(
   out.f_cos = make_float3(0.0f);
   out.pdf_w = 0.0f;
   $if(pool.count() > 0u) {
-    const auto ev = shaders::detail::surface_shader_bsdf_eval(
+    const auto ev = surfaces::evaluate_mixture(
         ctx.kg, sd, safe_normalize(wo), shaders::shader_use_mis,
         ctx.closure_types & ctx.kg.closure_usage().surface_closure_mask,
         transport);
@@ -285,7 +285,7 @@ Var<BidirBsdfSample> bidir_bsdf_eval_specular_existing(
         (c.type == cc::type_thin_glass_transmission) |
         (c.type == cc::type_transparent);
     $if(is_spec_type & (c.sample_weight > 0.0f) & !out.valid) {
-      const auto s = shaders::detail::surface_shader_bsdf_sample_closure(
+      const auto s = surfaces::sample_selected_closure(
           ctx.kg, sd, {.index = idx, .random = make_float3(0.5f, 0.5f, branch)},
           mask, transport);
       const Bool delta = (s.label & (cc::label_singular | cc::label_transparent)) != 0u;
@@ -331,7 +331,7 @@ Var<BidirBsdfSample> bidir_bsdf_sample_specular_branch(
         (c.type == cc::type_thin_glass_transmission) |
         (c.type == cc::type_transparent);
     $if(is_spec_type & (c.sample_weight > 0.0f) & !out.valid) {
-      const auto s = shaders::detail::surface_shader_bsdf_sample_closure(
+      const auto s = surfaces::sample_selected_closure(
           ctx.kg, sd, {.index = idx, .random = make_float3(0.5f, 0.5f, branch)},
           mask, transport);
       const Bool delta = (s.label & (cc::label_singular | cc::label_transparent)) != 0u;

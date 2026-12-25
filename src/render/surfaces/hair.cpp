@@ -11,12 +11,12 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::surfaces {
 
 using namespace luisa::compute;
 namespace fast_math = psycles::platform::fast_math;
 
-BsdfEvaluation bsdf_hair_reflection_eval(const HairClosure &closure,
+BsdfEvaluation bsdf_hair_reflection_eval(const shaders::HairClosure &closure,
                                          Expr<luisa::float3> wi,
                                          Expr<luisa::float3> wo) noexcept {
   BsdfEvaluation result{.value = make_float3(0.0f), .pdf = 0.0f};
@@ -71,7 +71,7 @@ BsdfEvaluation bsdf_hair_reflection_eval(const HairClosure &closure,
   return result;
 }
 
-BsdfEvaluation bsdf_hair_transmission_eval(const HairClosure &closure,
+BsdfEvaluation bsdf_hair_transmission_eval(const shaders::HairClosure &closure,
                                            Expr<luisa::float3> wi,
                                            Expr<luisa::float3> wo) noexcept {
   BsdfEvaluation result{.value = make_float3(0.0f), .pdf = 0.0f};
@@ -128,7 +128,7 @@ BsdfEvaluation bsdf_hair_transmission_eval(const HairClosure &closure,
   return result;
 }
 
-BsdfSample bsdf_hair_reflection_sample(const HairClosure &closure,
+BsdfSample bsdf_hair_reflection_sample(const shaders::HairClosure &closure,
                                        Expr<luisa::float3>,
                                        Expr<luisa::float3> wi,
                                        Expr<luisa::float2> random) noexcept {
@@ -174,7 +174,7 @@ BsdfSample bsdf_hair_reflection_sample(const HairClosure &closure,
               shaders::closure::label_reflect | shaders::closure::label_glossy};
 }
 
-BsdfSample bsdf_hair_transmission_sample(const HairClosure &closure,
+BsdfSample bsdf_hair_transmission_sample(const shaders::HairClosure &closure,
                                          Expr<luisa::float3>,
                                          Expr<luisa::float3> wi,
                                          Expr<luisa::float2> random) noexcept {
@@ -224,4 +224,4 @@ BsdfSample bsdf_hair_transmission_sample(const HairClosure &closure,
               shaders::closure::label_transmit | shaders::closure::label_glossy};
 }
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::surfaces

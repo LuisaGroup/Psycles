@@ -6,11 +6,11 @@
 
 #include "bsdf.h"
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::surfaces {
 
 [[nodiscard]] BsdfEvaluation
-bsdf_ray_portal_eval(const RayPortalClosure &closure,
+bsdf_ray_portal_eval(const shaders::RayPortalClosure &closure,
                      luisa::compute::Expr<luisa::float3> wi,
                      luisa::compute::Expr<luisa::float3> wo) noexcept;
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::surfaces

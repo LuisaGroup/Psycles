@@ -19,6 +19,7 @@ namespace {
 using namespace luisa::compute;
 using namespace psycles::compiler::svm;
 namespace shaders = psycles::render::shaders;
+namespace surfaces = psycles::render::surfaces;
 
 /* These tails are copied word-for-word from the final global SVM buffers of
  * unmodified Cycles 5.2.1 probe scenes. Only the four-word shader jump is
@@ -989,11 +990,11 @@ make_shader_data(Expr<luisa::float3> normal,
         output.write(9u, make_float4(transmission_tint, 0.0f));
         output.write(10u, make_float4(f0, 0.0f));
         output.write(11u, make_float4(f90, 0.0f));
-        const auto direct = shaders::detail::bsdf_eval(
+        const auto direct = surfaces::bsdf_eval(
             kernel_globals, shader_data, 0u,
             make_float3(0.7956017255783081f, 0.0f,
                         0.6058201789855957f),
-            psycles::render::surfaces::all_closure_types);
+            surfaces::all_closure_types);
         output.write(12u, make_float4(direct.value, direct.pdf));
         meta.write(0u, type);
         meta.write(1u, closures.count());

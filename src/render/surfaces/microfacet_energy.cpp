@@ -16,7 +16,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::surfaces {
 
 using namespace luisa::compute;
 using namespace compiler::svm;
@@ -45,7 +45,7 @@ struct GeneralizedSchlickEvaluation {
 
 [[nodiscard]] GeneralizedSchlickEvaluation
 principled_generalized_schlick_fresnel(
-    const KernelGlobals &kernel_globals, Expr<float> endpoint_ior,
+    const shaders::KernelGlobals &kernel_globals, Expr<float> endpoint_ior,
     Expr<float> evaluation_ior, Expr<float> cosine_incoming,
     Expr<bool> reflective_caustics, Expr<bool> refractive_caustics,
     Expr<luisa::float3> reflection_tint,
@@ -89,7 +89,7 @@ principled_generalized_schlick_fresnel(
 }
 
 [[nodiscard]] ThinGlassFresnel principled_thin_glass_fresnel(
-    const KernelGlobals &kernel_globals, Expr<float> cosine_incoming,
+    const shaders::KernelGlobals &kernel_globals, Expr<float> cosine_incoming,
     Expr<float> ior, Expr<bool> reflective_caustics,
     Expr<bool> refractive_caustics,
     Expr<luisa::float3> reflection_tint,
@@ -194,9 +194,9 @@ principled_generalized_schlick_fresnel(
 }
 
 [[nodiscard]] Float3 generalized_schlick_albedo(
-    const KernelGlobals &kernel_globals, Expr<luisa::float3> incoming,
-    Expr<luisa::float3> normal, const MicrofacetParam &microfacet,
-    const FresnelGeneralizedSchlick &fresnel, Expr<bool> eval_reflection,
+    const shaders::KernelGlobals &kernel_globals, Expr<luisa::float3> incoming,
+    Expr<luisa::float3> normal, const shaders::MicrofacetParam &microfacet,
+    const shaders::FresnelGeneralizedSchlick &fresnel, Expr<bool> eval_reflection,
     Expr<bool> eval_transmission) noexcept {
     return table_detail::microfacet_generalized_schlick_albedo(
         kernel_globals,
@@ -239,7 +239,7 @@ principled_generalized_schlick_fresnel(
 }
 
 [[nodiscard]] MultiGgxEnergyAdjustment reflection_energy_at(
-    const KernelGlobals &kernel_globals, Expr<float> mu, Expr<float> table_roughness,
+    const shaders::KernelGlobals &kernel_globals, Expr<float> mu, Expr<float> table_roughness,
     Expr<luisa::float3> average_fresnel) noexcept {
     const auto energy = table_detail::cycles_table_2d(
         kernel_globals, table_roughness, mu,
@@ -252,8 +252,8 @@ principled_generalized_schlick_fresnel(
 }
 
 [[nodiscard]] MultiGgxEnergyAdjustment multi_ggx_reflection_energy(
-    const KernelGlobals &kernel_globals, Expr<luisa::float3> incoming,
-    Expr<luisa::float3> normal, const MicrofacetParam &microfacet,
+    const shaders::KernelGlobals &kernel_globals, Expr<luisa::float3> incoming,
+    Expr<luisa::float3> normal, const shaders::MicrofacetParam &microfacet,
     Expr<luisa::float3> average_fresnel) noexcept {
     const auto mu = dot(incoming, normal);
     const auto table_roughness =
@@ -267,7 +267,7 @@ struct GlassDirectionalEnergy {
 };
 
 [[nodiscard]] GlassDirectionalEnergy glass_directional_energy(
-    const KernelGlobals &kernel_globals, Expr<float> mu, Expr<float> table_roughness,
+    const shaders::KernelGlobals &kernel_globals, Expr<float> mu, Expr<float> table_roughness,
     Expr<float> ior) noexcept {
     Float lookup_ior = ior;
     UInt energy_offset = surfaces::bsdf_lut::ggx_glass_e_offset;
@@ -284,9 +284,9 @@ struct GlassDirectionalEnergy {
 }
 
 [[nodiscard]] MultiGgxEnergyAdjustment multi_ggx_glass_energy(
-    const KernelGlobals &kernel_globals, Expr<luisa::float3> incoming,
-    Expr<luisa::float3> normal, const MicrofacetParam &microfacet,
-    const FresnelGeneralizedSchlick &fresnel) noexcept {
+    const shaders::KernelGlobals &kernel_globals, Expr<luisa::float3> incoming,
+    Expr<luisa::float3> normal, const shaders::MicrofacetParam &microfacet,
+    const shaders::FresnelGeneralizedSchlick &fresnel) noexcept {
     const auto mu = dot(incoming, normal);
     const auto table_roughness =
         sqrt(sqrt(microfacet.alpha_x * microfacet.alpha_y));
@@ -317,7 +317,7 @@ struct GlassDirectionalEnergy {
 }
 
 [[nodiscard]] WindowEnergy thin_glass_energy(
-    const KernelGlobals &kernel_globals, Expr<float> mu, Expr<float> ior,
+    const shaders::KernelGlobals &kernel_globals, Expr<float> mu, Expr<float> ior,
     Expr<float> alpha_x, Expr<float> alpha_y) noexcept {
     const auto roughness = sqrt(sqrt(0.5f * (square(alpha_x) + square(alpha_y))));
     const auto z = sqrt(abs((ior - 1.0f) / (ior + 1.0f)));
@@ -332,8 +332,8 @@ struct GlassDirectionalEnergy {
 }
 
 [[nodiscard]] Float dielectric_reflection_albedo(
-    const KernelGlobals &kernel_globals, Expr<luisa::float3> incoming,
-    Expr<luisa::float3> normal, const MicrofacetParam &microfacet) noexcept {
+    const shaders::KernelGlobals &kernel_globals, Expr<luisa::float3> incoming,
+    Expr<luisa::float3> normal, const shaders::MicrofacetParam &microfacet) noexcept {
     return table_detail::microfacet_dielectric_reflection_albedo(
         kernel_globals,
         Float3{incoming},
@@ -344,9 +344,9 @@ struct GlassDirectionalEnergy {
 }
 
 [[nodiscard]] Float3 f82_tint_albedo(
-    const KernelGlobals &kernel_globals, Expr<luisa::float3> incoming,
-    Expr<luisa::float3> normal, const MicrofacetParam &microfacet,
-    const FresnelF82Tint &fresnel) noexcept {
+    const shaders::KernelGlobals &kernel_globals, Expr<luisa::float3> incoming,
+    Expr<luisa::float3> normal, const shaders::MicrofacetParam &microfacet,
+    const shaders::FresnelF82Tint &fresnel) noexcept {
     return table_detail::microfacet_f82_tint_albedo(
         kernel_globals,
         Float3{incoming},
@@ -361,8 +361,8 @@ struct GlassDirectionalEnergy {
 }
 
 [[nodiscard]] Float3 conductor_albedo(
-    const KernelGlobals &kernel_globals, Expr<luisa::float3> incoming,
-    Expr<luisa::float3> normal, const FresnelConductor &fresnel) noexcept {
+    const shaders::KernelGlobals &kernel_globals, Expr<luisa::float3> incoming,
+    Expr<luisa::float3> normal, const shaders::FresnelConductor &fresnel) noexcept {
     return table_detail::microfacet_conductor_albedo(
         kernel_globals,
         Float3{incoming},
@@ -378,14 +378,14 @@ struct GlassDirectionalEnergy {
 
 using namespace microfacet_energy;
 
-Float scattering_glass_energy_scale(const KernelGlobals &kg, Float mu, Float roughness,
+Float scattering_glass_energy_scale(const shaders::KernelGlobals &kg, Float mu, Float roughness,
                                     Float eta) noexcept {
     // A bare dielectric has unit transmission tint, hence Fms = 1.
     const auto energy = glass_directional_energy(kg, mu, roughness, eta).energy;
     return 1.f + (1.f - energy) / energy;
 }
 
-Float3 scattering_conductor_energy_scale(const KernelGlobals &kg, Float mu, Float roughness,
+Float3 scattering_conductor_energy_scale(const shaders::KernelGlobals &kg, Float mu, Float roughness,
                                          Float3 n, Float3 k) noexcept {
     const auto adjustment = reflection_energy_at(kg, mu, roughness, fresnel_conductor_fss(n, k));
     // Cycles applies the two factors to the closure and BSDF separately.
@@ -394,7 +394,7 @@ Float3 scattering_conductor_energy_scale(const KernelGlobals &kg, Float mu, Floa
 }
 
 Float3 bsdf_microfacet_estimate_albedo(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    const shaders::KernelGlobals &kernel_globals, const shaders::MicrofacetClosure &closure,
     Expr<luisa::float3> wi, Expr<bool> reflection,
     Expr<bool> transmission) noexcept {
     using Usage = compiler::svm::ClosureUsage;
@@ -438,7 +438,7 @@ Float3 bsdf_microfacet_estimate_albedo(
     $switch (closure.param.fresnel_type) {
         if (usage.has_fresnel(Usage::fresnel_generalized_schlick)) {
             $case(static_cast<std::uint32_t>(
-                MicrofacetFresnel::generalized_schlick)) {
+                shaders::MicrofacetFresnel::generalized_schlick)) {
                 const auto fresnel = closure.load_generalized_schlick();
                 result = generalized_schlick_albedo(
                     kernel_globals, wi, closure.common.N, closure.param,
@@ -447,7 +447,7 @@ Float3 bsdf_microfacet_estimate_albedo(
         }
         if (usage.has_fresnel(Usage::fresnel_turquin_schlick)) {
             $case(static_cast<std::uint32_t>(
-                MicrofacetFresnel::turquin_schlick)) {
+                shaders::MicrofacetFresnel::turquin_schlick)) {
                 const auto fresnel = closure.load_generalized_schlick();
                 result = generalized_schlick_albedo(
                     kernel_globals, wi, closure.common.N, closure.param,
@@ -455,7 +455,7 @@ Float3 bsdf_microfacet_estimate_albedo(
             };
         }
         if (usage.has_fresnel(Usage::fresnel_dielectric)) {
-            $case(static_cast<std::uint32_t>(MicrofacetFresnel::dielectric)) {
+            $case(static_cast<std::uint32_t>(shaders::MicrofacetFresnel::dielectric)) {
                 $if (closure.param.ior > 1.0f) {
                     const auto fresnel = dielectric_reflection_albedo(
                         kernel_globals, wi, closure.common.N, closure.param);
@@ -475,8 +475,8 @@ Float3 bsdf_microfacet_estimate_albedo(
 }
 
 Float3 bsdf_microfacet_estimate_albedo(
-    const KernelGlobals &kernel_globals,
-    const MicrofacetConductorClosure &closure, Expr<luisa::float3> wi,
+    const shaders::KernelGlobals &kernel_globals,
+    const shaders::MicrofacetConductorClosure &closure, Expr<luisa::float3> wi,
     Expr<bool> reflection, Expr<bool> transmission) noexcept {
     const auto fresnel = microfacet_fresnel(
         kernel_globals, closure, dot(wi, closure.common.N));
@@ -485,8 +485,8 @@ Float3 bsdf_microfacet_estimate_albedo(
 }
 
 Float3 bsdf_microfacet_estimate_albedo(
-    const KernelGlobals &kernel_globals,
-    const MicrofacetF82TintClosure &closure, Expr<luisa::float3> wi,
+    const shaders::KernelGlobals &kernel_globals,
+    const shaders::MicrofacetF82TintClosure &closure, Expr<luisa::float3> wi,
     Expr<bool> reflection, Expr<bool>) noexcept {
     return f82_tint_albedo(kernel_globals, wi, closure.common.N,
                            closure.param, closure.f82_tint) *
@@ -496,13 +496,13 @@ Float3 bsdf_microfacet_estimate_albedo(
 // Compute the dielectric part of the original layer attenuation without
 // allocating a second reflection closure for the same mixed interface.
 Float3 dielectric_interface_albedo(
-    const KernelGlobals &kernel_globals, Expr<luisa::float3> incoming,
+    const shaders::KernelGlobals &kernel_globals, Expr<luisa::float3> incoming,
     Expr<luisa::float3> normal, Expr<float> eta, Expr<float> roughness,
     Expr<bool> preserve_energy) noexcept {
-    const MicrofacetParam param{
+    const shaders::MicrofacetParam param{
         .alpha_x = square(roughness), .alpha_y = square(roughness),
         .ior = eta, .energy_scale = 1.0f,
-        .fresnel_type = static_cast<std::uint32_t>(MicrofacetFresnel::dielectric),
+        .fresnel_type = static_cast<std::uint32_t>(shaders::MicrofacetFresnel::dielectric),
         .T = make_float3(0.0f)};
     Float3 result = make_float3(dielectric_reflection_albedo(
         kernel_globals, incoming, normal, param));
@@ -515,4 +515,4 @@ Float3 dielectric_interface_albedo(
     return result;
 }
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::surfaces

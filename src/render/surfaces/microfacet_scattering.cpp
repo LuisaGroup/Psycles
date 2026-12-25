@@ -18,7 +18,7 @@
 
 #include <limits>
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::surfaces {
 
 using namespace luisa::compute;
 using surfaces::DeviceMicrofacet;
@@ -45,7 +45,7 @@ using platform::vector_math::safe_divide;
 }
 
 [[nodiscard]] Bool roughness_is_almost_specular(
-    const MicrofacetParam &microfacet) noexcept {
+    const shaders::MicrofacetParam &microfacet) noexcept {
   return microfacet.alpha_x * microfacet.alpha_y <=
          closure_type::microfacet_singular_alpha_product;
 }
@@ -91,7 +91,7 @@ template<MicrofacetDistribution Distribution>
 
 template<MicrofacetDistribution Distribution, typename Closure>
 [[nodiscard]] Float microfacet_distribution(
-    const KernelGlobals &kernel_globals, const Closure &closure,
+    const shaders::KernelGlobals &kernel_globals, const Closure &closure,
     Expr<float> alpha_squared, Expr<float> cosine_half,
     Expr<luisa::float3> half_vector, bool local_frame = false) noexcept {
   const auto cosine_half_squared = min(square(cosine_half), 1.0f);
@@ -111,7 +111,7 @@ template<MicrofacetDistribution Distribution, typename Closure>
       };
       sine_half_squared = select(sine_half_squared, stable_sine_squared(),
           closure.param.fresnel_type ==
-              static_cast<std::uint32_t>(MicrofacetFresnel::turquin_schlick));
+              static_cast<std::uint32_t>(shaders::MicrofacetFresnel::turquin_schlick));
     }
   }
   if constexpr (Distribution == MicrofacetDistribution::beckmann) {
@@ -147,7 +147,7 @@ template<MicrofacetDistribution Distribution>
 
 template<MicrofacetDistribution Distribution, typename Closure>
 [[nodiscard]] BsdfEvaluation microfacet_eval(
-    const KernelGlobals &kernel_globals, const Closure &closure,
+    const shaders::KernelGlobals &kernel_globals, const Closure &closure,
     Expr<luisa::float3> wi, Expr<luisa::float3> wo,
     bool allow_transmission = true) noexcept {
   using Usage = compiler::svm::ClosureUsage;
@@ -331,7 +331,7 @@ template<MicrofacetDistribution Distribution, typename Closure>
 
 template<MicrofacetDistribution Distribution, typename Closure>
 [[nodiscard]] BsdfSample microfacet_sample(
-    const KernelGlobals &kernel_globals, const Closure &closure,
+    const shaders::KernelGlobals &kernel_globals, const Closure &closure,
     Expr<luisa::float3> geometric_normal, Expr<luisa::float3> wi,
     Expr<luisa::float3> random,
     bool allow_transmission = true) noexcept {
@@ -563,7 +563,7 @@ template<MicrofacetDistribution Distribution, typename Closure>
 
 template<typename Closure>
 [[nodiscard]] BsdfEvaluation ggx_eval(
-    const KernelGlobals &kernel_globals, const Closure &closure,
+    const shaders::KernelGlobals &kernel_globals, const Closure &closure,
     Expr<luisa::float3> wi, Expr<luisa::float3> wo,
     bool allow_transmission = true) noexcept {
   auto result = microfacet_eval<MicrofacetDistribution::ggx>(
@@ -574,7 +574,7 @@ template<typename Closure>
 
 template<typename Closure>
 [[nodiscard]] BsdfSample ggx_sample(
-    const KernelGlobals &kernel_globals, const Closure &closure,
+    const shaders::KernelGlobals &kernel_globals, const Closure &closure,
     Expr<luisa::float3> geometric_normal, Expr<luisa::float3> wi,
     Expr<luisa::float3> random,
     bool allow_transmission = true) noexcept {
@@ -586,7 +586,7 @@ template<typename Closure>
 }
 
 [[nodiscard]] Float xyz3_lobe_reflection_probability(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    const shaders::KernelGlobals &kernel_globals, const shaders::MicrofacetClosure &closure,
     Expr<float> cosine_incoming, const SampledSpectrum &eta_lambda,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<bool> is_dispersive, Expr<bool> singular) noexcept {
@@ -609,7 +609,7 @@ template<typename Closure>
 
 template<MicrofacetDistribution Distribution>
 [[nodiscard]] BsdfSpectralEvaluation xyz3_rough_dispersive_transmission_eval(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    const shaders::KernelGlobals &kernel_globals, const shaders::MicrofacetClosure &closure,
     Expr<luisa::float3> wi, Expr<luisa::float3> wo,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     const SampledSpectrum &eta_lambda, Expr<float> refl_prob,
@@ -724,7 +724,7 @@ template<MicrofacetDistribution Distribution>
 
 template<MicrofacetDistribution Distribution>
 [[nodiscard]] BsdfSpectralEvaluation microfacet_eval_spectral_impl(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    const shaders::KernelGlobals &kernel_globals, const shaders::MicrofacetClosure &closure,
     Expr<luisa::float3> wi, Expr<luisa::float3> wo,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<float> dispersion_abbe, bool allow_transmission = true) noexcept {
@@ -1066,7 +1066,7 @@ template<MicrofacetDistribution Distribution>
 
 template<MicrofacetDistribution Distribution>
 [[nodiscard]] BsdfSpectralSample microfacet_sample_spectral_impl(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    const shaders::KernelGlobals &kernel_globals, const shaders::MicrofacetClosure &closure,
     Expr<luisa::float3> geometric_normal, Expr<luisa::float3> wi,
     Expr<luisa::float3> random,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
@@ -1475,71 +1475,71 @@ template<MicrofacetDistribution Distribution>
 } // namespace
 
 BsdfEvaluation bsdf_microfacet_ggx_eval(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    const shaders::KernelGlobals &kernel_globals, const shaders::MicrofacetClosure &closure,
     Expr<luisa::float3> wi, Expr<luisa::float3> wo) noexcept {
   return ggx_eval(kernel_globals, closure, wi, wo, true);
 }
 
 BsdfEvaluation bsdf_microfacet_ggx_eval(
-    const KernelGlobals &kernel_globals,
-    const MicrofacetConductorClosure &closure,
+    const shaders::KernelGlobals &kernel_globals,
+    const shaders::MicrofacetConductorClosure &closure,
     Expr<luisa::float3> wi, Expr<luisa::float3> wo) noexcept {
   return ggx_eval(kernel_globals, closure, wi, wo, false);
 }
 
 BsdfEvaluation bsdf_microfacet_ggx_eval(
-    const KernelGlobals &kernel_globals,
-    const MicrofacetF82TintClosure &closure,
+    const shaders::KernelGlobals &kernel_globals,
+    const shaders::MicrofacetF82TintClosure &closure,
     Expr<luisa::float3> wi, Expr<luisa::float3> wo) noexcept {
   return ggx_eval(kernel_globals, closure, wi, wo, false);
 }
 
 BsdfSample bsdf_microfacet_ggx_sample(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    const shaders::KernelGlobals &kernel_globals, const shaders::MicrofacetClosure &closure,
     Expr<luisa::float3> Ng, Expr<luisa::float3> wi,
     Expr<luisa::float3> random) noexcept {
   return ggx_sample(kernel_globals, closure, Ng, wi, random, true);
 }
 
 BsdfSample bsdf_microfacet_ggx_sample(
-    const KernelGlobals &kernel_globals,
-    const MicrofacetConductorClosure &closure, Expr<luisa::float3> Ng,
+    const shaders::KernelGlobals &kernel_globals,
+    const shaders::MicrofacetConductorClosure &closure, Expr<luisa::float3> Ng,
     Expr<luisa::float3> wi, Expr<luisa::float3> random) noexcept {
   return ggx_sample(kernel_globals, closure, Ng, wi, random, false);
 }
 
 BsdfSample bsdf_microfacet_ggx_sample(
-    const KernelGlobals &kernel_globals,
-    const MicrofacetF82TintClosure &closure, Expr<luisa::float3> Ng,
+    const shaders::KernelGlobals &kernel_globals,
+    const shaders::MicrofacetF82TintClosure &closure, Expr<luisa::float3> Ng,
     Expr<luisa::float3> wi, Expr<luisa::float3> random) noexcept {
   return ggx_sample(kernel_globals, closure, Ng, wi, random, false);
 }
 
 BsdfEvaluation bsdf_microfacet_beckmann_eval(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    const shaders::KernelGlobals &kernel_globals, const shaders::MicrofacetClosure &closure,
     Expr<luisa::float3> wi, Expr<luisa::float3> wo) noexcept {
   return microfacet_eval<MicrofacetDistribution::beckmann>(
       kernel_globals, closure, wi, wo);
 }
 
 BsdfEvaluation bsdf_microfacet_beckmann_eval(
-    const KernelGlobals &kernel_globals,
-    const MicrofacetConductorClosure &closure,
+    const shaders::KernelGlobals &kernel_globals,
+    const shaders::MicrofacetConductorClosure &closure,
     Expr<luisa::float3> wi, Expr<luisa::float3> wo) noexcept {
   return microfacet_eval<MicrofacetDistribution::beckmann>(
       kernel_globals, closure, wi, wo);
 }
 
 BsdfEvaluation bsdf_microfacet_beckmann_eval(
-    const KernelGlobals &kernel_globals,
-    const MicrofacetF82TintClosure &closure,
+    const shaders::KernelGlobals &kernel_globals,
+    const shaders::MicrofacetF82TintClosure &closure,
     Expr<luisa::float3> wi, Expr<luisa::float3> wo) noexcept {
   return microfacet_eval<MicrofacetDistribution::beckmann>(
       kernel_globals, closure, wi, wo);
 }
 
 BsdfSample bsdf_microfacet_beckmann_sample(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    const shaders::KernelGlobals &kernel_globals, const shaders::MicrofacetClosure &closure,
     Expr<luisa::float3> Ng, Expr<luisa::float3> wi,
     Expr<luisa::float3> random) noexcept {
   return microfacet_sample<MicrofacetDistribution::beckmann>(
@@ -1547,16 +1547,16 @@ BsdfSample bsdf_microfacet_beckmann_sample(
 }
 
 BsdfSample bsdf_microfacet_beckmann_sample(
-    const KernelGlobals &kernel_globals,
-    const MicrofacetConductorClosure &closure, Expr<luisa::float3> Ng,
+    const shaders::KernelGlobals &kernel_globals,
+    const shaders::MicrofacetConductorClosure &closure, Expr<luisa::float3> Ng,
     Expr<luisa::float3> wi, Expr<luisa::float3> random) noexcept {
   return microfacet_sample<MicrofacetDistribution::beckmann>(
       kernel_globals, closure, Ng, wi, random);
 }
 
 BsdfSample bsdf_microfacet_beckmann_sample(
-    const KernelGlobals &kernel_globals,
-    const MicrofacetF82TintClosure &closure, Expr<luisa::float3> Ng,
+    const shaders::KernelGlobals &kernel_globals,
+    const shaders::MicrofacetF82TintClosure &closure, Expr<luisa::float3> Ng,
     Expr<luisa::float3> wi, Expr<luisa::float3> random) noexcept {
   return microfacet_sample<MicrofacetDistribution::beckmann>(
       kernel_globals, closure, Ng, wi, random);
@@ -1566,8 +1566,8 @@ namespace {
 
 // Thin glass has a unit-index, untinted flipped GGX kernel. Spectral and
 // RGB branch weights (including absorption) live on the closure itself.
-[[nodiscard]] bool has_sheet_scatter(const KernelGlobals &kg,
-                                     const MicrofacetClosure &closure) noexcept {
+[[nodiscard]] bool has_sheet_scatter(const shaders::KernelGlobals &kg,
+                                     const shaders::MicrofacetClosure &closure) noexcept {
   using Usage = compiler::svm::ClosureUsage;
   return closure.storage != nullptr &&
          kg.closure_usage().has_principled(Usage::principled_sheet_multi);
@@ -1586,7 +1586,7 @@ void combine_sheet_scatter(Result &result, Expr<float> scatter,
 } // namespace
 
 BsdfEvaluation bsdf_thin_glass_transmission_eval(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    const shaders::KernelGlobals &kernel_globals, const shaders::MicrofacetClosure &closure,
     Expr<luisa::float3> wi, Expr<luisa::float3> wo) noexcept {
   const auto N = closure.common.N;
   auto result = bsdf_microfacet_ggx_eval(kernel_globals, closure, reflect(wi, N), wo);
@@ -1600,7 +1600,7 @@ BsdfEvaluation bsdf_thin_glass_transmission_eval(
 }
 
 BsdfSample bsdf_thin_glass_transmission_sample(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    const shaders::KernelGlobals &kernel_globals, const shaders::MicrofacetClosure &closure,
     Expr<luisa::float3> Ng, Expr<luisa::float3> wi,
     Expr<luisa::float3> random) noexcept {
   BsdfSample result{.value = make_float3(0.0f),
@@ -1656,7 +1656,7 @@ BsdfSample bsdf_thin_glass_transmission_sample(
 }
 
 BsdfSpectralEvaluation bsdf_microfacet_ggx_eval_spectral(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    const shaders::KernelGlobals &kernel_globals, const shaders::MicrofacetClosure &closure,
     Expr<luisa::float3> wi, Expr<luisa::float3> wo,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<float> dispersion_abbe) noexcept {
@@ -1667,7 +1667,7 @@ BsdfSpectralEvaluation bsdf_microfacet_ggx_eval_spectral(
 }
 
 BsdfSpectralSample bsdf_microfacet_ggx_sample_spectral(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    const shaders::KernelGlobals &kernel_globals, const shaders::MicrofacetClosure &closure,
     Expr<luisa::float3> Ng, Expr<luisa::float3> wi, Expr<luisa::float3> random,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<float> dispersion_abbe) noexcept {
@@ -1679,7 +1679,7 @@ BsdfSpectralSample bsdf_microfacet_ggx_sample_spectral(
 }
 
 BsdfSpectralEvaluation bsdf_microfacet_beckmann_eval_spectral(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    const shaders::KernelGlobals &kernel_globals, const shaders::MicrofacetClosure &closure,
     Expr<luisa::float3> wi, Expr<luisa::float3> wo,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<float> dispersion_abbe) noexcept {
@@ -1688,7 +1688,7 @@ BsdfSpectralEvaluation bsdf_microfacet_beckmann_eval_spectral(
 }
 
 BsdfSpectralSample bsdf_microfacet_beckmann_sample_spectral(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    const shaders::KernelGlobals &kernel_globals, const shaders::MicrofacetClosure &closure,
     Expr<luisa::float3> Ng, Expr<luisa::float3> wi, Expr<luisa::float3> random,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<float> dispersion_abbe) noexcept {
@@ -1698,7 +1698,7 @@ BsdfSpectralSample bsdf_microfacet_beckmann_sample_spectral(
 }
 
 BsdfSpectralEvaluation bsdf_thin_glass_transmission_eval_spectral(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    const shaders::KernelGlobals &kernel_globals, const shaders::MicrofacetClosure &closure,
     Expr<luisa::float3> wi, Expr<luisa::float3> wo,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<float> dispersion_abbe) noexcept {
@@ -1716,7 +1716,7 @@ BsdfSpectralEvaluation bsdf_thin_glass_transmission_eval_spectral(
 }
 
 BsdfSpectralSample bsdf_thin_glass_transmission_sample_spectral(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    const shaders::KernelGlobals &kernel_globals, const shaders::MicrofacetClosure &closure,
     Expr<luisa::float3> Ng, Expr<luisa::float3> wi, Expr<luisa::float3> random,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<float> dispersion_abbe) noexcept {
@@ -1780,4 +1780,4 @@ BsdfSpectralSample bsdf_thin_glass_transmission_sample_spectral(
   return result;
 }
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::surfaces

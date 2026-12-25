@@ -15,12 +15,13 @@
 namespace {
 using namespace luisa::compute;
 namespace f = psycles::test_support::shading_terminator;
+namespace surfaces = psycles::render::surfaces;
 namespace shaders = psycles::render::shaders;
 namespace closure = psycles::render::shaders::closure;
 constexpr unsigned count = unsigned(f::inputs.size()), input_rows = 6u;
 constexpr unsigned observed_rows = f::bump_terms;
-constexpr auto closure_mask = (psycles::render::surfaces::ClosureTypeMask{1u} << closure::type_diffuse) |
-                              (psycles::render::surfaces::ClosureTypeMask{1u} << closure::type_translucent);
+constexpr auto closure_mask = (surfaces::ClosureTypeMask{1u} << closure::type_diffuse) |
+                              (surfaces::ClosureTypeMask{1u} << closure::type_translucent);
 static_assert(shaders::shader_data_use_bump_map_correction == f::bump_map_correction);
 
 struct Oracle {
@@ -130,10 +131,10 @@ unsigned run(Device &device, Stream &stream, const Oracle &oracle, bool enabled)
     values.write(out + unsigned(f::closure_normal_sample_weight),
                  make_float4(pool.common(0u).N, pool.common(0u).sample_weight));
     ObjectGlobals kg{data, enabled};
-    const auto sampled = shaders::detail::bsdf_sample(
+    const auto sampled = surfaces::bsdf_sample(
         kg, sd, 0u, data.read(i * input_rows + 5u).xyz(), closure_mask);
     const auto wo = normalize(data.read(i * input_rows + 4u).xyz());
-    const auto evaluated = shaders::detail::bsdf_eval(kg, sd, 0u, wo, closure_mask);
+    const auto evaluated = surfaces::bsdf_eval(kg, sd, 0u, wo, closure_mask);
     values.write(out + unsigned(f::sampled_value_pdf), make_float4(sampled.value, sampled.pdf));
     values.write(out + unsigned(f::sampled_direction_eta), make_float4(sampled.wo, sampled.eta));
     values.write(out + unsigned(f::sampled_roughness), make_float4(sampled.sampled_roughness, 0.0f, 0.0f));

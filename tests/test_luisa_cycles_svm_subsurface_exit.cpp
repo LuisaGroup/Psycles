@@ -15,6 +15,7 @@
 namespace {
 using namespace luisa::compute;
 namespace shaders = psycles::render::shaders;
+namespace surfaces = psycles::render::surfaces;
 namespace detail = shaders::detail;
 namespace abi = psycles::compiler::svm;
 namespace closure = psycles::render::shaders::closure;
@@ -79,13 +80,13 @@ bool run(const char *program, const char *backend) {
     };
     pool.set_left(0u);
     detail::subsurface_shader_data_setup(sd);
-    const auto pick = detail::surface_shader_bsdf_bssrdf_pick(
+    const auto pick = surfaces::pick_closure(
         sd, randoms.read(i).xyz());
     psycles::test_support::DefaultKernelGlobals kg;
-    constexpr auto mask = psycles::render::surfaces::ClosureTypeMask{1u} << closure::type_diffuse;
-    const auto sampled = detail::surface_shader_bsdf_sample_closure(
+    constexpr auto mask = surfaces::ClosureTypeMask{1u} << closure::type_diffuse;
+    const auto sampled = surfaces::sample_selected_closure(
         kg, sd, pick, mask);
-    const auto evaluated = detail::surface_shader_bsdf_eval(
+    const auto evaluated = surfaces::evaluate_mixture(
         kg, sd, sampled.wo, input.z, mask);
     const auto common = pool.common(0u);
     out.write(i * 7u, make_float4(sd.N, common.sample_weight));

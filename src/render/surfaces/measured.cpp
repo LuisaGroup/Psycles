@@ -8,7 +8,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::surfaces {
 using namespace luisa::compute;
 
 namespace {
@@ -18,7 +18,7 @@ struct DeviceTable {
     using Float=luisa::compute::Float;
     using UInt=luisa::compute::UInt;
 
-    const KernelGlobals &globals;
+    const shaders::KernelGlobals &globals;
     UInt base;
 
     [[nodiscard]] Float load(UInt index) const noexcept {
@@ -85,7 +85,7 @@ struct Frame {
 }
 } // namespace
 
-BsdfEvaluation bsdf_measured_eval(const KernelGlobals &globals, const MeasuredClosure &closure,
+BsdfEvaluation bsdf_measured_eval(const shaders::KernelGlobals &globals, const shaders::MeasuredClosure &closure,
                                   Expr<luisa::float3> wi, Expr<luisa::float3> wo,Expr<bool> back,
                                   const MeasuredSpectralOutput *output) noexcept {
     Float3 value=make_float3(0.f);
@@ -114,7 +114,7 @@ BsdfEvaluation bsdf_measured_eval(const KernelGlobals &globals, const MeasuredCl
     return {.value=value,.pdf=pdf};
 }
 
-BsdfSample bsdf_measured_sample(const KernelGlobals &globals,const MeasuredClosure &closure,
+BsdfSample bsdf_measured_sample(const shaders::KernelGlobals &globals,const shaders::MeasuredClosure &closure,
                                 Expr<luisa::float3> ng,Expr<luisa::float3> wi,
                                 Expr<luisa::float2> random,Expr<bool> back,
                                 const MeasuredSpectralOutput *output) noexcept {
@@ -146,4 +146,4 @@ BsdfSample bsdf_measured_sample(const KernelGlobals &globals,const MeasuredClosu
     return {.value=value,.wo=wo,.pdf=pdf,.sampled_roughness=make_float2(1.f),.eta=1.f,.label=label};
 }
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::surfaces

@@ -10,7 +10,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::surfaces {
 
 using namespace luisa::compute;
 
@@ -30,13 +30,13 @@ namespace {
   return intensity;
 }
 
-[[nodiscard]] Float toon_sample_angle(const ToonClosure &closure) noexcept {
+[[nodiscard]] Float toon_sample_angle(const shaders::ToonClosure &closure) noexcept {
   return min(closure.param.size + closure.param.smooth, core::half_pi);
 }
 
 } // namespace
 
-BsdfEvaluation bsdf_diffuse_toon_eval(const ToonClosure &closure,
+BsdfEvaluation bsdf_diffuse_toon_eval(const shaders::ToonClosure &closure,
                                       Expr<luisa::float3>,
                                       Expr<luisa::float3> wo) noexcept {
   Float3 value = make_float3(0.0f);
@@ -55,7 +55,7 @@ BsdfEvaluation bsdf_diffuse_toon_eval(const ToonClosure &closure,
   return {.value = value, .pdf = pdf};
 }
 
-BsdfSample bsdf_diffuse_toon_sample(const ToonClosure &closure,
+BsdfSample bsdf_diffuse_toon_sample(const shaders::ToonClosure &closure,
                                     Expr<luisa::float3> Ng, Expr<luisa::float3>,
                                     Expr<luisa::float2> random) noexcept {
   const auto sample_angle = toon_sample_angle(closure);
@@ -80,7 +80,7 @@ BsdfSample bsdf_diffuse_toon_sample(const ToonClosure &closure,
           .label = label};
 }
 
-BsdfEvaluation bsdf_glossy_toon_eval(const ToonClosure &closure,
+BsdfEvaluation bsdf_glossy_toon_eval(const shaders::ToonClosure &closure,
                                      Expr<luisa::float3> wi,
                                      Expr<luisa::float3> wo) noexcept {
   Float3 value = make_float3(0.0f);
@@ -101,7 +101,7 @@ BsdfEvaluation bsdf_glossy_toon_eval(const ToonClosure &closure,
   return {.value = value, .pdf = pdf};
 }
 
-BsdfSample bsdf_glossy_toon_sample(const ToonClosure &closure,
+BsdfSample bsdf_glossy_toon_sample(const shaders::ToonClosure &closure,
                                    Expr<luisa::float3> Ng,
                                    Expr<luisa::float3> wi,
                                    Expr<luisa::float2> random) noexcept {
@@ -134,4 +134,4 @@ BsdfSample bsdf_glossy_toon_sample(const ToonClosure &closure,
           .label = label};
 }
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::surfaces

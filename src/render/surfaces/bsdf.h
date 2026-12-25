@@ -19,7 +19,7 @@ class KernelGlobals;
 struct ShaderData;
 } // namespace psycles::render::shaders
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::surfaces {
 
 /* Direct Luisa projections of the output arguments of Cycles 5.2.1
  * bsdf_eval() and bsdf_sample(). Values remain unweighted here: the surface
@@ -62,63 +62,63 @@ struct BsdfRoughnessEta {
 
 
 [[nodiscard]] luisa::compute::Float bsdf_get_specular_roughness_squared(
-    const ClosurePool &pool,
+    const shaders::ClosurePool &pool,
     luisa::compute::Expr<std::uint32_t> closure_index) noexcept;
 
 // Cycles' Roughness data pass intentionally differs from transport
 // roughness: diffuse closures without an authored roughness are excluded,
 // while Oren-Nayar and Rough Translucent expose their node parameter.
 [[nodiscard]] luisa::compute::Float bsdf_get_roughness_pass_squared(
-    const ClosurePool &pool,
+    const shaders::ClosurePool &pool,
     luisa::compute::Expr<std::uint32_t> closure_index) noexcept;
 
 [[nodiscard]] BsdfSample bsdf_sample(
-    const KernelGlobals &kernel_globals, ShaderData &shader_data,
+    const shaders::KernelGlobals &kernel_globals, shaders::ShaderData &shader_data,
     luisa::compute::Expr<std::uint32_t> closure_index,
     luisa::compute::Expr<luisa::float3> random,
-    surfaces::ClosureTypeMask closure_types = surfaces::all_closure_types,
+    ClosureTypeMask closure_types = all_closure_types,
     BsdfTransport transport = cycles_radiance) noexcept;
 
 [[nodiscard]] BsdfRoughnessEta bsdf_roughness_eta(
-    const ClosurePool &pool,
+    const shaders::ClosurePool &pool,
     luisa::compute::Expr<std::uint32_t> closure_index,
     luisa::compute::Expr<luisa::float3> wo,
-    surfaces::ClosureTypeMask closure_types = surfaces::all_closure_types) noexcept;
+    ClosureTypeMask closure_types = all_closure_types) noexcept;
 
 [[nodiscard]] luisa::compute::UInt bsdf_label(
-    const KernelGlobals &kernel_globals, const ClosurePool &pool,
+    const shaders::KernelGlobals &kernel_globals, const shaders::ClosurePool &pool,
     luisa::compute::Expr<std::uint32_t> closure_index,
     luisa::compute::Expr<luisa::float3> wo,
-    surfaces::ClosureTypeMask closure_types = surfaces::all_closure_types) noexcept;
+    ClosureTypeMask closure_types = all_closure_types) noexcept;
 
 [[nodiscard]] BsdfEvaluation bsdf_eval(
-    const KernelGlobals &kernel_globals, ShaderData &shader_data,
+    const shaders::KernelGlobals &kernel_globals, shaders::ShaderData &shader_data,
     luisa::compute::Expr<std::uint32_t> closure_index,
     luisa::compute::Expr<luisa::float3> wo,
-    surfaces::ClosureTypeMask closure_types = surfaces::all_closure_types,
+    ClosureTypeMask closure_types = all_closure_types,
     BsdfTransport transport = cycles_radiance) noexcept;
 
 [[nodiscard]] luisa::compute::Float3 bsdf_albedo(
-    const KernelGlobals &kernel_globals, const ShaderData &shader_data,
+    const shaders::KernelGlobals &kernel_globals, const shaders::ShaderData &shader_data,
     luisa::compute::Expr<std::uint32_t> closure_index,
     luisa::compute::Expr<bool> reflection,
     luisa::compute::Expr<bool> transmission,
-    surfaces::ClosureTypeMask closure_types = surfaces::all_closure_types) noexcept;
+    ClosureTypeMask closure_types = all_closure_types) noexcept;
 
 [[nodiscard]] BsdfSpectralSample bsdf_sample_spectral(
-    const KernelGlobals &kernel_globals, ShaderData &shader_data,
+    const shaders::KernelGlobals &kernel_globals, shaders::ShaderData &shader_data,
     luisa::compute::Expr<std::uint32_t> closure_index,
     luisa::compute::Expr<luisa::float3> random,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
-    surfaces::ClosureTypeMask closure_types = surfaces::all_closure_types,
+    ClosureTypeMask closure_types = all_closure_types,
     BsdfTransport transport = cycles_radiance) noexcept;
 
 [[nodiscard]] BsdfSpectralEvaluation bsdf_eval_spectral(
-    const KernelGlobals &kernel_globals, ShaderData &shader_data,
+    const shaders::KernelGlobals &kernel_globals, shaders::ShaderData &shader_data,
     luisa::compute::Expr<std::uint32_t> closure_index,
     luisa::compute::Expr<luisa::float3> wo,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
-    surfaces::ClosureTypeMask closure_types = surfaces::all_closure_types,
+    ClosureTypeMask closure_types = all_closure_types,
     BsdfTransport transport = cycles_radiance) noexcept;
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::surfaces

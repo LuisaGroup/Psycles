@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "closure_layout.h"
+#include <psycles/render/shaders/closures/closure.h>
 #include "surface_nodes.h"
 #include "allocation.h"
 #include "microfacet.h"

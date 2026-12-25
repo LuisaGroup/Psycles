@@ -15,7 +15,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::surfaces {
 
 using namespace luisa::compute;
 using surfaces::DeviceMicrofacet;
@@ -44,7 +44,7 @@ void apply_lobe_mask(Expr<std::uint32_t> type,
 }
 
 [[nodiscard]] MicrofacetFresnelEvaluation generalized_schlick_fresnel(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    const shaders::KernelGlobals &kernel_globals, const shaders::MicrofacetClosure &closure,
     Expr<float> cosine_incoming, bool may_transmit) noexcept {
   const auto fresnel = closure.load_generalized_schlick();
   MicrofacetFresnelEvaluation result{
@@ -124,7 +124,7 @@ void apply_lobe_mask(Expr<std::uint32_t> type,
 }
 
 [[nodiscard]] MicrofacetFresnelEvaluation conductor_fresnel(
-    const KernelGlobals &kernel_globals, const FresnelConductor &fresnel,
+    const shaders::KernelGlobals &kernel_globals, const shaders::FresnelConductor &fresnel,
     Expr<float> cosine_incoming) noexcept {
   MicrofacetFresnelEvaluation result{
       .reflectance = make_float3(0.0f),
@@ -149,7 +149,7 @@ void apply_lobe_mask(Expr<std::uint32_t> type,
 }
 
 [[nodiscard]] MicrofacetFresnelEvaluation f82_tint_fresnel(
-    const KernelGlobals &kernel_globals, const FresnelF82Tint &fresnel,
+    const shaders::KernelGlobals &kernel_globals, const shaders::FresnelF82Tint &fresnel,
     Expr<float> cosine_incoming) noexcept {
   MicrofacetFresnelEvaluation result{
       .reflectance = make_float3(0.0f),
@@ -311,7 +311,7 @@ template <typename Vec>
 
 [[nodiscard]] MicrofacetFresnelSpectralEvaluation
 generalized_schlick_fresnel_spectral(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    const shaders::KernelGlobals &kernel_globals, const shaders::MicrofacetClosure &closure,
     Expr<float> cosine_incoming, const SampledSpectrum &eta_lambda,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<bool> is_dispersive, bool may_transmit) noexcept {
@@ -462,7 +462,7 @@ generalized_schlick_fresnel_spectral(
 }
 
 [[nodiscard]] MicrofacetFresnelSpectralEvaluation conductor_fresnel_spectral(
-    const KernelGlobals &kernel_globals, const FresnelConductor &fresnel,
+    const shaders::KernelGlobals &kernel_globals, const shaders::FresnelConductor &fresnel,
     Expr<float> cosine_incoming, const SpectrumInstance &spectrum,
     const SampledWavelengths &swl) noexcept {
   MicrofacetFresnelSpectralEvaluation result{
@@ -493,7 +493,7 @@ generalized_schlick_fresnel_spectral(
 }
 
 [[nodiscard]] MicrofacetFresnelSpectralEvaluation f82_tint_fresnel_spectral(
-    const KernelGlobals &kernel_globals, const FresnelF82Tint &fresnel,
+    const shaders::KernelGlobals &kernel_globals, const shaders::FresnelF82Tint &fresnel,
     Expr<float> cosine_incoming, const SpectrumInstance &spectrum,
     const SampledWavelengths &swl) noexcept {
   MicrofacetFresnelSpectralEvaluation result{
@@ -573,7 +573,7 @@ Float3 fresnel_f82(Expr<float> cosine_incoming,
 }
 
 MicrofacetFresnelEvaluation microfacet_fresnel(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    const shaders::KernelGlobals &kernel_globals, const shaders::MicrofacetClosure &closure,
     Expr<float> cosine_incoming, bool may_transmit) noexcept {
   using Usage = compiler::svm::ClosureUsage;
   const auto usage = kernel_globals.closure_usage();
@@ -657,33 +657,33 @@ MicrofacetFresnelEvaluation microfacet_fresnel(
   } else {
     $switch(closure.param.fresnel_type) {
       if (usage.has_fresnel(Usage::fresnel_dielectric)) {
-        $case(static_cast<std::uint32_t>(MicrofacetFresnel::dielectric)) {
+        $case(static_cast<std::uint32_t>(shaders::MicrofacetFresnel::dielectric)) {
           eval_dielectric();
         };
       }
       if (usage.has_fresnel(Usage::fresnel_conductor)) {
-        $case(static_cast<std::uint32_t>(MicrofacetFresnel::conductor)) {
+        $case(static_cast<std::uint32_t>(shaders::MicrofacetFresnel::conductor)) {
           eval_conductor();
         };
       }
       if (usage.has_fresnel(Usage::fresnel_f82_tint)) {
-        $case(static_cast<std::uint32_t>(MicrofacetFresnel::f82_tint)) {
+        $case(static_cast<std::uint32_t>(shaders::MicrofacetFresnel::f82_tint)) {
           eval_f82();
         };
       }
       if (usage.has_fresnel(Usage::fresnel_generalized_schlick)) {
         $case(static_cast<std::uint32_t>(
-            MicrofacetFresnel::generalized_schlick)) {
+            shaders::MicrofacetFresnel::generalized_schlick)) {
           eval_gs();
         };
       }
       if (usage.has_fresnel(Usage::fresnel_turquin_schlick)) {
-        $case(static_cast<std::uint32_t>(MicrofacetFresnel::turquin_schlick)) {
+        $case(static_cast<std::uint32_t>(shaders::MicrofacetFresnel::turquin_schlick)) {
           eval_turquin();
         };
       }
       if (usage.has_fresnel(Usage::fresnel_none)) {
-        $case(static_cast<std::uint32_t>(MicrofacetFresnel::none)) {
+        $case(static_cast<std::uint32_t>(shaders::MicrofacetFresnel::none)) {
           eval_none();
         };
       }
@@ -697,8 +697,8 @@ MicrofacetFresnelEvaluation microfacet_fresnel(
 }
 
 MicrofacetFresnelEvaluation microfacet_fresnel(
-    const KernelGlobals &kernel_globals,
-    const MicrofacetConductorClosure &closure,
+    const shaders::KernelGlobals &kernel_globals,
+    const shaders::MicrofacetConductorClosure &closure,
     Expr<float> cosine_incoming, bool may_transmit) noexcept {
   auto result = conductor_fresnel(kernel_globals, closure.conductor, cosine_incoming);
   if (may_transmit) {
@@ -708,8 +708,8 @@ MicrofacetFresnelEvaluation microfacet_fresnel(
 }
 
 MicrofacetFresnelEvaluation microfacet_fresnel(
-    const KernelGlobals &kernel_globals,
-    const MicrofacetF82TintClosure &closure,
+    const shaders::KernelGlobals &kernel_globals,
+    const shaders::MicrofacetF82TintClosure &closure,
     Expr<float> cosine_incoming, bool may_transmit) noexcept {
   auto result = f82_tint_fresnel(kernel_globals, closure.f82_tint, cosine_incoming);
   if (may_transmit) {
@@ -719,7 +719,7 @@ MicrofacetFresnelEvaluation microfacet_fresnel(
 }
 
 MicrofacetFresnelSpectralEvaluation microfacet_fresnel_spectral(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    const shaders::KernelGlobals &kernel_globals, const shaders::MicrofacetClosure &closure,
     Expr<float> cosine_incoming, const SampledSpectrum &eta_lambda,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
     Expr<bool> is_dispersive, bool may_transmit) noexcept {
@@ -808,33 +808,33 @@ MicrofacetFresnelSpectralEvaluation microfacet_fresnel_spectral(
   } else {
     $switch(closure.param.fresnel_type) {
       if (usage.has_fresnel(Usage::fresnel_dielectric)) {
-        $case(static_cast<std::uint32_t>(MicrofacetFresnel::dielectric)) {
+        $case(static_cast<std::uint32_t>(shaders::MicrofacetFresnel::dielectric)) {
           eval_dielectric();
         };
       }
       if (usage.has_fresnel(Usage::fresnel_conductor)) {
-        $case(static_cast<std::uint32_t>(MicrofacetFresnel::conductor)) {
+        $case(static_cast<std::uint32_t>(shaders::MicrofacetFresnel::conductor)) {
           eval_conductor();
         };
       }
       if (usage.has_fresnel(Usage::fresnel_f82_tint)) {
-        $case(static_cast<std::uint32_t>(MicrofacetFresnel::f82_tint)) {
+        $case(static_cast<std::uint32_t>(shaders::MicrofacetFresnel::f82_tint)) {
           eval_f82();
         };
       }
       if (usage.has_fresnel(Usage::fresnel_generalized_schlick)) {
         $case(static_cast<std::uint32_t>(
-            MicrofacetFresnel::generalized_schlick)) {
+            shaders::MicrofacetFresnel::generalized_schlick)) {
           eval_gs();
         };
       }
       if (usage.has_fresnel(Usage::fresnel_turquin_schlick)) {
-        $case(static_cast<std::uint32_t>(MicrofacetFresnel::turquin_schlick)) {
+        $case(static_cast<std::uint32_t>(shaders::MicrofacetFresnel::turquin_schlick)) {
           eval_turquin();
         };
       }
       if (usage.has_fresnel(Usage::fresnel_none)) {
-        $case(static_cast<std::uint32_t>(MicrofacetFresnel::none)) {
+        $case(static_cast<std::uint32_t>(shaders::MicrofacetFresnel::none)) {
           eval_none();
         };
       }
@@ -847,4 +847,4 @@ MicrofacetFresnelSpectralEvaluation microfacet_fresnel_spectral(
   return result;
 }
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::surfaces

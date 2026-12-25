@@ -37,9 +37,9 @@ namespace {
 
 using namespace luisa::compute;
 namespace c = psycles::scene;
+namespace surfaces = psycles::render::surfaces;
 namespace b = psycles::render;
 namespace shaders = psycles::render::shaders;
-namespace shader_detail = psycles::render::shaders::detail;
 namespace spec = psycles::render::spectra;
 namespace closure = psycles::render::shaders::closure;
 
@@ -514,14 +514,14 @@ struct Stats {
       cl.storage = &pool;
     }
     const auto samp = sheet
-        ? shader_detail::bsdf_thin_glass_transmission_sample_spectral(
+        ? surfaces::bsdf_thin_glass_transmission_sample_spectral(
               kg, cl, Ng, wi, make_float3(u0, u1, u_lambda), *xyz3_spec, swl, 15.0f)
-        : shader_detail::bsdf_microfacet_ggx_sample_spectral(
+        : surfaces::bsdf_microfacet_ggx_sample_spectral(
               kg, cl, Ng, wi, rnd, *xyz3_spec, swl, 15.0f);
     const auto eval = sheet
-        ? shader_detail::bsdf_thin_glass_transmission_eval_spectral(
+        ? surfaces::bsdf_thin_glass_transmission_eval_spectral(
               kg, cl, wi, samp.wo, *xyz3_spec, swl, 15.0f)
-        : shader_detail::bsdf_microfacet_ggx_eval_spectral(
+        : surfaces::bsdf_microfacet_ggx_eval_spectral(
               kg, cl, wi, samp.wo, *xyz3_spec, swl, 15.0f);
 
     s_val.write(idx, samp.value.chunk_at(0u));

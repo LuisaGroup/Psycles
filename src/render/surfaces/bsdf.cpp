@@ -24,18 +24,16 @@
 #include "measured_closure.h"
 #include "scattering_closure.h"
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::surfaces {
 
 using namespace luisa::compute;
 namespace closure_type = ::psycles::render::shaders::closure;
 
-using surfaces::closure_cases;
-using surfaces::closure_enabled;
 
 namespace {
 
 template<typename Body>
-void scattering_cases(surfaces::ClosureTypeMask mask,Body &&body) noexcept {
+void scattering_cases(ClosureTypeMask mask,Body &&body) noexcept {
   closure_cases(mask, {closure_type::type_scattering_dielectric,
                        closure_type::type_scattering_thin_dielectric,
                        closure_type::type_scattering_conductor,
@@ -48,9 +46,9 @@ void scattering_cases(surfaces::ClosureTypeMask mask,Body &&body) noexcept {
                 std::forward<Body>(body));
 }
 
-[[nodiscard]] constexpr surfaces::ClosureTypeMask
+[[nodiscard]] constexpr ClosureTypeMask
 closure_bit(std::uint32_t type) noexcept {
-  return surfaces::ClosureTypeMask{1u} << type;
+  return ClosureTypeMask{1u} << type;
 }
 
 /* Exact CLOSURE_IS_BSDF_MICROFACET interval members, including the two
@@ -97,8 +95,8 @@ inline constexpr auto spectral_microfacet_type_mask =
           (type <= closure_type::type_microfacet_multi_ggx_glass));
 }
 
-[[nodiscard]] Bool is_curve(const KernelGlobals &kernel_globals,
-                            const ShaderData &shader_data) noexcept {
+[[nodiscard]] Bool is_curve(const shaders::KernelGlobals &kernel_globals,
+                            const shaders::ShaderData &shader_data) noexcept {
   if (!kernel_globals.has_curves()) {
     return false;
   }
@@ -117,9 +115,9 @@ using platform::vector_math::square;
 }
 
 template<bool spectral, bool sampling, typename Result>
-void transport_value(BsdfTransport transport, const KernelGlobals &kg,
-                     const ShaderData &sd, Expr<unsigned> index,
-                     const ShaderClosureCommon &common, Expr<luisa::float3> wo,
+void transport_value(BsdfTransport transport, const shaders::KernelGlobals &kg,
+                     const shaders::ShaderData &sd, Expr<unsigned> index,
+                     const shaders::ShaderClosureCommon &common, Expr<luisa::float3> wo,
                      Result &result, const SpectrumInstance *spec = nullptr,
                      const SampledWavelengths *swl = nullptr) noexcept {
   if (transport.legacy()) { return; }
@@ -201,11 +199,11 @@ void transport_value(BsdfTransport transport, const KernelGlobals &kg,
   return 1.0f / (1.0f + lambda);
 }
 
-[[nodiscard]] Float bump_shadowing_term(const KernelGlobals &kernel_globals,
-                                        const ShaderData &shader_data,
-                                        const ShaderClosureCommon &closure,
+[[nodiscard]] Float bump_shadowing_term(const shaders::KernelGlobals &kernel_globals,
+                                        const shaders::ShaderData &shader_data,
+                                        const shaders::ShaderClosureCommon &closure,
                                         Expr<luisa::float3> direction,
-                                        Expr<bool> is_eval, surfaces::ClosureTypeMask types) noexcept {
+                                        Expr<bool> is_eval, ClosureTypeMask types) noexcept {
   Float result = 1.0f;
   Bool adjust = !all(closure.N == shader_data.N) & !is_curve(kernel_globals, shader_data);
   if (closure_enabled(types, closure_type::type_frame_diffuse)) {
@@ -222,7 +220,7 @@ void transport_value(BsdfTransport transport, const KernelGlobals &kg,
                                         0.0f;
     $if(crosses_smooth_surface & (is_eval | diffuse)) { result = 0.0f; }
     $elif(diffuse &
-          ((shader_data.flag & shader_data_use_bump_map_correction) != 0u)) {
+          ((shader_data.flag & shaders::shader_data_use_bump_map_correction) != 0u)) {
       const auto cosine_i = abs(cosine_smooth_direction);
       const auto cosine_d = abs(cosine_smooth_closure);
       $if((cosine_d >= 1.0f) | (cosine_i >= 1.0f)) { result = 1.0f; }
@@ -292,7 +290,7 @@ void assign(BsdfSpectralSample &destination,
 }
 
 [[nodiscard]] BsdfEvaluation
-microfacet_eval(const KernelGlobals &kernel_globals, const ClosurePool &pool,
+microfacet_eval(const shaders::KernelGlobals &kernel_globals, const shaders::ClosurePool &pool,
                 Expr<std::uint32_t> index, Expr<luisa::float3> wi,
                 Expr<luisa::float3> wo, bool ggx) noexcept {
   // Cycles dispatches the Fresnel tag inside microfacet_fresnel(), after the
@@ -306,7 +304,7 @@ microfacet_eval(const KernelGlobals &kernel_globals, const ClosurePool &pool,
 }
 
 [[nodiscard]] BsdfSample
-microfacet_sample(const KernelGlobals &kernel_globals, const ClosurePool &pool,
+microfacet_sample(const shaders::KernelGlobals &kernel_globals, const shaders::ClosurePool &pool,
                   Expr<std::uint32_t> index,
                   Expr<luisa::float3> geometric_normal, Expr<luisa::float3> wi,
                   Expr<luisa::float3> random, bool ggx) noexcept {
@@ -320,7 +318,7 @@ microfacet_sample(const KernelGlobals &kernel_globals, const ClosurePool &pool,
 }
 
 void set_microfacet_roughness_eta(BsdfRoughnessEta &result,
-                                  const ClosurePool &pool,
+                                  const shaders::ClosurePool &pool,
                                   Expr<std::uint32_t> index,
                                   Expr<luisa::float3> wo) noexcept {
   const auto common = pool.common(index);
@@ -332,7 +330,7 @@ void set_microfacet_roughness_eta(BsdfRoughnessEta &result,
 } // namespace
 
 Float bsdf_get_specular_roughness_squared(
-    const ClosurePool &pool, Expr<std::uint32_t> closure_index) noexcept {
+    const shaders::ClosurePool &pool, Expr<std::uint32_t> closure_index) noexcept {
   const auto common = pool.common(closure_index);
   Float result = 1.0f;
   $if(is_singular(common.type)) { result = 0.0f; }
@@ -348,7 +346,7 @@ Float bsdf_get_specular_roughness_squared(
 }
 
 Float bsdf_get_roughness_pass_squared(
-    const ClosurePool &pool, Expr<std::uint32_t> closure_index) noexcept {
+    const shaders::ClosurePool &pool, Expr<std::uint32_t> closure_index) noexcept {
   const auto common = pool.common(closure_index);
   Float result = bsdf_get_specular_roughness_squared(pool, closure_index);
   $if((common.type == closure_type::type_oren_nayar) |
@@ -361,11 +359,11 @@ Float bsdf_get_roughness_pass_squared(
   return result;
 }
 
-BsdfSample bsdf_sample(const KernelGlobals &kernel_globals,
-                       ShaderData &shader_data,
+BsdfSample bsdf_sample(const shaders::KernelGlobals &kernel_globals,
+                       shaders::ShaderData &shader_data,
                        Expr<std::uint32_t> closure_index,
                        Expr<luisa::float3> random,
-                       surfaces::ClosureTypeMask closure_types,
+                       ClosureTypeMask closure_types,
     BsdfTransport transport) noexcept {
   auto &pool = *shader_data.closure;
   const auto common = pool.common(closure_index);
@@ -485,7 +483,7 @@ BsdfSample bsdf_sample(const KernelGlobals &kernel_globals,
       $case(closure_type::type_measured) {
         assign(result, bsdf_measured_sample(kernel_globals, pool.measured(closure_index),
                                             geometric_normal, shader_data.wi, random.xy(),
-                                            (shader_data.flag&shader_data_backfacing)!=0u));
+                                            (shader_data.flag&shaders::shader_data_backfacing)!=0u));
       };
     }
     if (closure_enabled(closure_types, closure_type::type_glossy_toon)) {
@@ -560,10 +558,10 @@ BsdfSample bsdf_sample(const KernelGlobals &kernel_globals,
   return result;
 }
 
-BsdfRoughnessEta bsdf_roughness_eta(const ClosurePool &pool,
+BsdfRoughnessEta bsdf_roughness_eta(const shaders::ClosurePool &pool,
                                     Expr<std::uint32_t> closure_index,
                                     Expr<luisa::float3> wo,
-                                    surfaces::ClosureTypeMask closure_types) noexcept {
+                                    ClosureTypeMask closure_types) noexcept {
   const auto common = pool.common(closure_index);
   BsdfRoughnessEta result{.roughness = make_float2(1.0f), .eta = 1.0f};
   $switch(common.type) {
@@ -635,9 +633,9 @@ BsdfRoughnessEta bsdf_roughness_eta(const ClosurePool &pool,
   return result;
 }
 
-UInt bsdf_label(const KernelGlobals &kernel_globals, const ClosurePool &pool,
+UInt bsdf_label(const shaders::KernelGlobals &kernel_globals, const shaders::ClosurePool &pool,
                 Expr<std::uint32_t> closure_index, Expr<luisa::float3> wo,
-                surfaces::ClosureTypeMask closure_types) noexcept {
+                ClosureTypeMask closure_types) noexcept {
   const auto common = pool.common(closure_index);
   UInt result = closure_type::label_none;
   $switch(common.type) {
@@ -791,11 +789,11 @@ UInt bsdf_label(const KernelGlobals &kernel_globals, const ClosurePool &pool,
   return result;
 }
 
-BsdfEvaluation bsdf_eval(const KernelGlobals &kernel_globals,
-                         ShaderData &shader_data,
+BsdfEvaluation bsdf_eval(const shaders::KernelGlobals &kernel_globals,
+                         shaders::ShaderData &shader_data,
                          Expr<std::uint32_t> closure_index,
                          Expr<luisa::float3> wo,
-                         surfaces::ClosureTypeMask closure_types,
+                         ClosureTypeMask closure_types,
     BsdfTransport transport) noexcept {
   auto &pool = *shader_data.closure;
   const auto common = pool.common(closure_index);
@@ -899,7 +897,7 @@ BsdfEvaluation bsdf_eval(const KernelGlobals &kernel_globals,
         $case(closure_type::type_measured) {
           assign(result, bsdf_measured_eval(kernel_globals, pool.measured(closure_index),
                                             shader_data.wi, wo,
-                                            (shader_data.flag&shader_data_backfacing)!=0u));
+                                            (shader_data.flag&shaders::shader_data_backfacing)!=0u));
         };
       }
       if (closure_enabled(closure_types, closure_type::type_glossy_toon)) {
@@ -960,11 +958,11 @@ BsdfEvaluation bsdf_eval(const KernelGlobals &kernel_globals,
   return result;
 }
 
-Float3 bsdf_albedo(const KernelGlobals &kernel_globals,
-                   const ShaderData &shader_data,
+Float3 bsdf_albedo(const shaders::KernelGlobals &kernel_globals,
+                   const shaders::ShaderData &shader_data,
                    Expr<std::uint32_t> closure_index, Expr<bool> reflection,
                    Expr<bool> transmission,
-                   surfaces::ClosureTypeMask closure_types) noexcept {
+                   ClosureTypeMask closure_types) noexcept {
   const auto &pool = *shader_data.closure;
   const auto common = pool.common(closure_index);
   Float3 result = common.weight;
@@ -983,7 +981,7 @@ Float3 bsdf_albedo(const KernelGlobals &kernel_globals,
         const auto param = pool.microfacet_param(closure_index);
         if (has_conductor && !has_f82) {
           $if(param.fresnel_type ==
-              static_cast<std::uint32_t>(MicrofacetFresnel::conductor)) {
+              static_cast<std::uint32_t>(shaders::MicrofacetFresnel::conductor)) {
             factor = bsdf_microfacet_estimate_albedo(
                 kernel_globals, pool.microfacet_conductor(closure_index),
                 shader_data.wi, reflection, transmission);
@@ -995,7 +993,7 @@ Float3 bsdf_albedo(const KernelGlobals &kernel_globals,
           };
         } else if (!has_conductor && has_f82) {
           $if(param.fresnel_type ==
-              static_cast<std::uint32_t>(MicrofacetFresnel::f82_tint)) {
+              static_cast<std::uint32_t>(shaders::MicrofacetFresnel::f82_tint)) {
             factor = bsdf_microfacet_estimate_albedo(
                 kernel_globals, pool.microfacet_f82_tint(closure_index),
                 shader_data.wi, reflection, transmission);
@@ -1007,13 +1005,13 @@ Float3 bsdf_albedo(const KernelGlobals &kernel_globals,
           };
         } else {
           $if(param.fresnel_type ==
-              static_cast<std::uint32_t>(MicrofacetFresnel::conductor)) {
+              static_cast<std::uint32_t>(shaders::MicrofacetFresnel::conductor)) {
             factor = bsdf_microfacet_estimate_albedo(
                 kernel_globals, pool.microfacet_conductor(closure_index),
                 shader_data.wi, reflection, transmission);
           }
           $elif(param.fresnel_type ==
-                static_cast<std::uint32_t>(MicrofacetFresnel::f82_tint)) {
+                static_cast<std::uint32_t>(shaders::MicrofacetFresnel::f82_tint)) {
             factor = bsdf_microfacet_estimate_albedo(
                 kernel_globals, pool.microfacet_f82_tint(closure_index),
                 shader_data.wi, reflection, transmission);
@@ -1043,10 +1041,10 @@ Float3 bsdf_albedo(const KernelGlobals &kernel_globals,
 }
 
 BsdfSpectralSample bsdf_sample_spectral(
-    const KernelGlobals &kernel_globals, ShaderData &shader_data,
+    const shaders::KernelGlobals &kernel_globals, shaders::ShaderData &shader_data,
     Expr<std::uint32_t> closure_index, Expr<luisa::float3> random,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
-    surfaces::ClosureTypeMask closure_types,
+    ClosureTypeMask closure_types,
     BsdfTransport transport) noexcept {
   auto &pool = *shader_data.closure;
   const auto common = pool.common(closure_index);
@@ -1125,7 +1123,7 @@ BsdfSpectralSample bsdf_sample_spectral(
         const MeasuredSpectralOutput target{result.value,spectrum,swl};
         const auto s=bsdf_measured_sample(kernel_globals,pool.measured(closure_index),
                                            geometric_normal,shader_data.wi,random.xy(),
-                                           (shader_data.flag&shader_data_backfacing)!=0u,&target);
+                                           (shader_data.flag&shaders::shader_data_backfacing)!=0u,&target);
         result.wo=s.wo;
         result.pdf=s.pdf;
         result.sampled_roughness=s.sampled_roughness;
@@ -1177,10 +1175,10 @@ BsdfSpectralSample bsdf_sample_spectral(
 }
 
 BsdfSpectralEvaluation bsdf_eval_spectral(
-    const KernelGlobals &kernel_globals, ShaderData &shader_data,
+    const shaders::KernelGlobals &kernel_globals, shaders::ShaderData &shader_data,
     Expr<std::uint32_t> closure_index, Expr<luisa::float3> wo,
     const SpectrumInstance &spectrum, const SampledWavelengths &swl,
-    surfaces::ClosureTypeMask closure_types,
+    ClosureTypeMask closure_types,
     BsdfTransport transport) noexcept {
   auto &pool = *shader_data.closure;
   const auto common = pool.common(closure_index);
@@ -1244,7 +1242,7 @@ BsdfSpectralEvaluation bsdf_eval_spectral(
           const MeasuredSpectralOutput target{result.value,spectrum,swl};
           const auto e=bsdf_measured_eval(kernel_globals,pool.measured(closure_index),
                                            shader_data.wi,wo,
-                                           (shader_data.flag&shader_data_backfacing)!=0u,&target);
+                                           (shader_data.flag&shaders::shader_data_backfacing)!=0u,&target);
           result.pdf=e.pdf;
           if (result.lane_pdf) { *result.lane_pdf=spectrum.constant(e.pdf); }
         };
@@ -1284,4 +1282,4 @@ BsdfSpectralEvaluation bsdf_eval_spectral(
   return result;
 }
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::surfaces

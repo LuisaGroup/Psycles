@@ -16,14 +16,14 @@
 namespace {
 using namespace luisa::compute;
 namespace render = psycles::render;
+namespace surfaces = psycles::render::surfaces;
 namespace shaders = render::shaders;
-namespace shader=shaders::detail;
 namespace tag=render::shaders::closure;
 using Ops=pbrt_oracle::ScalarOps;
 using V=pbrt_oracle::V;
-using S=psycles::render::surfaces::SurfaceScattering<Ops>;
-using Layer=psycles::render::surfaces::LayeredSurface<Ops>;
-using Fiber=psycles::render::surfaces::FiberScattering<Ops>;
+using S=surfaces::SurfaceScattering<Ops>;
+using Layer=surfaces::LayeredSurface<Ops>;
+using Fiber=surfaces::FiberScattering<Ops>;
 constexpr unsigned draws=1024u;
 constexpr unsigned first=tag::type_scattering_dielectric;
 constexpr unsigned last=tag::type_scattering_fresnel_exit;
@@ -118,9 +118,9 @@ bool run(Device &device,bool radiance) {
                 1.5f,2.f,make_float3(.55f,.32f,.19f),make_float3(.36f,.4f,.16f),
                 make_float3(.15f),.25f,.2f,.26f,.31f,8u,2u,0u,convert});
             psycles::test_support::DefaultKernelGlobals kg;
-            const auto sample=shader::bsdf_sample(kg,sd,a.index,random.read(i).xyz(),
+            const auto sample=surfaces::bsdf_sample(kg,sd,a.index,random.read(i).xyz(),
                                                    tag::scattering_mask,transport);
-            const auto eval=shader::bsdf_eval(kg,sd,a.index,make_float3(-.8f,0.f,.6f),
+            const auto eval=surfaces::bsdf_eval(kg,sd,a.index,make_float3(-.8f,0.f,.6f),
                                                tag::scattering_mask,transport);
             output.write(3u*i,make_float4(sample.value,sample.pdf));
             output.write(3u*i+1u,make_float4(sample.wo,sample.eta));

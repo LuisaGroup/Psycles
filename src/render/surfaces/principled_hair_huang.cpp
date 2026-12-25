@@ -17,7 +17,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::surfaces {
 
 using namespace luisa::compute;
 namespace closure_type = ::psycles::render::shaders::closure;
@@ -144,7 +144,7 @@ using platform::vector_math::safe_divide;
                 eccentricity_squared == 0.0f);
 }
 
-[[nodiscard]] Bool is_nearfield(const HuangHairClosure &closure) noexcept {
+[[nodiscard]] Bool is_nearfield(const shaders::HuangHairClosure &closure) noexcept {
   return closure.extra.radius > closure.extra.pixel_coverage;
 }
 
@@ -256,7 +256,7 @@ microfacet_visible(Expr<luisa::float3> wi, Expr<luisa::float3> wo,
   return to_global(local_wh, basis.tangent, basis.bitangent, mesonormal);
 }
 
-[[nodiscard]] Float hair_huang_energy_scale(const KernelGlobals &kernel_globals,
+[[nodiscard]] Float hair_huang_energy_scale(const shaders::KernelGlobals &kernel_globals,
                                             Expr<float> cosine,
                                             Expr<float> square_root_roughness,
                                             Expr<float> eta) noexcept {
@@ -288,8 +288,8 @@ struct FloatInterval {
   return !(interval.minimum < interval.maximum);
 }
 
-[[nodiscard]] Float3 eval_huang_r(const KernelGlobals &kernel_globals,
-                                  const HuangHairClosure &closure,
+[[nodiscard]] Float3 eval_huang_r(const shaders::KernelGlobals &kernel_globals,
+                                  const shaders::HuangHairClosure &closure,
                                   Expr<luisa::float3> wi,
                                   Expr<luisa::float3> wo,
                                   const FloatInterval &h) noexcept {
@@ -349,8 +349,8 @@ struct FloatInterval {
          (make_float3(1.0f) - attenuation * (1.0f - average_transmission));
 }
 
-[[nodiscard]] Float3 eval_huang_residual(const KernelGlobals &kernel_globals,
-                                         const HuangHairClosure &closure,
+[[nodiscard]] Float3 eval_huang_residual(const shaders::KernelGlobals &kernel_globals,
+                                         const shaders::HuangHairClosure &closure,
                                          Expr<luisa::float3> wi,
                                          Expr<luisa::float3> wo,
                                          const FloatInterval &h,
@@ -560,9 +560,9 @@ struct FloatInterval {
 
 } // namespace
 
-BsdfSample bsdf_hair_huang_sample(const KernelGlobals &kernel_globals,
-                                  const HuangHairClosure &closure,
-                                  ShaderData &shader_data,
+BsdfSample bsdf_hair_huang_sample(const shaders::KernelGlobals &kernel_globals,
+                                  const shaders::HuangHairClosure &closure,
+                                  shaders::ShaderData &shader_data,
                                   Expr<luisa::float3> random) noexcept {
   const auto roughness = closure.param.roughness;
   BsdfSample result{.value = make_float3(0.0f),
@@ -778,9 +778,9 @@ BsdfSample bsdf_hair_huang_sample(const KernelGlobals &kernel_globals,
   return result;
 }
 
-BsdfEvaluation bsdf_hair_huang_eval(const KernelGlobals &kernel_globals,
-                                    const HuangHairClosure &closure,
-                                    ShaderData &shader_data,
+BsdfEvaluation bsdf_hair_huang_eval(const shaders::KernelGlobals &kernel_globals,
+                                    const shaders::HuangHairClosure &closure,
+                                    shaders::ShaderData &shader_data,
                                     Expr<luisa::float3> wo) noexcept {
   BsdfEvaluation result{.value = make_float3(0.0f), .pdf = 1.0f};
 
@@ -829,12 +829,12 @@ BsdfEvaluation bsdf_hair_huang_eval(const KernelGlobals &kernel_globals,
   return result;
 }
 
-void bsdf_hair_huang_blur(HuangHairClosure &closure,
+void bsdf_hair_huang_blur(shaders::HuangHairClosure &closure,
                           Expr<float> roughness) noexcept {
   closure.param.roughness = max(roughness, closure.param.roughness);
 }
 
-Float3 bsdf_hair_huang_albedo(const HuangHairClosure &closure) noexcept {
+Float3 bsdf_hair_huang_albedo(const shaders::HuangHairClosure &closure) noexcept {
   const auto mesonormal =
       make_float3(closure.param.h, 0.0f, cos_from_sin(closure.param.h));
   const auto fresnel =
@@ -850,4 +850,4 @@ Float3 bsdf_hair_huang_albedo(const HuangHairClosure &closure) noexcept {
                      make_float3(1.0f) - fresnel.reflectance * attenuation);
 }
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::surfaces

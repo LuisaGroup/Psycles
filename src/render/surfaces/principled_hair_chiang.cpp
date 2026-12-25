@@ -15,7 +15,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::surfaces {
 
 using namespace luisa::compute;
 namespace closure_type = ::psycles::render::shaders::closure;
@@ -110,7 +110,7 @@ using platform::vector_math::safe_divide;
                           scale);
 }
 
-void hair_attenuation(const KernelGlobals &kernel_globals, Expr<float> fresnel,
+void hair_attenuation(const shaders::KernelGlobals &kernel_globals, Expr<float> fresnel,
                       Expr<luisa::float3> transmittance,
                       ArrayFloat3<lobe_count> &attenuation,
                       ArrayFloat<lobe_count> &energy) noexcept {
@@ -144,7 +144,7 @@ void hair_attenuation(const KernelGlobals &kernel_globals, Expr<float> fresnel,
 // Tint the scattering response after computing the untinted sampling PDF.
 // Reflection, transmission and secondary reflection are independent.
 // The multiple-scattering remainder shares the transmission filter.
-void apply_lobe_tints(const ChiangHairClosure &closure,
+void apply_lobe_tints(const shaders::ChiangHairClosure &closure,
                       ArrayFloat3<lobe_count> &attenuation) noexcept {
   if (!closure.tints) { return; }
   attenuation[primary_reflection_lobe] *= closure.tints->reflection;
@@ -171,7 +171,7 @@ void hair_alpha_angles(Expr<float> sin_theta_o, Expr<float> cos_theta_o,
   angles[5u] = abs(cos_theta_o * cos_4alpha - sin_theta_o * sin_4alpha);
 }
 
-[[nodiscard]] Float lobe_variance(const ChiangHairClosure &closure,
+[[nodiscard]] Float lobe_variance(const shaders::ChiangHairClosure &closure,
                                   Expr<std::uint32_t> lobe) noexcept {
   Float variance = 4.0f * closure.param.v;
   $if(lobe == primary_reflection_lobe) {
@@ -181,7 +181,7 @@ void hair_alpha_angles(Expr<float> sin_theta_o, Expr<float> cos_theta_o,
   return variance;
 }
 
-[[nodiscard]] Float sampling_variance(const ChiangHairClosure &closure,
+[[nodiscard]] Float sampling_variance(const shaders::ChiangHairClosure &closure,
                                       Expr<std::uint32_t> lobe) noexcept {
   Float variance = closure.param.v;
   $if(lobe == transmission_lobe) { variance *= 0.25f; };
@@ -203,8 +203,8 @@ struct HairGeometry {
 };
 
 [[nodiscard]] HairGeometry
-hair_geometry(const ChiangHairClosure &closure,
-              const ShaderData &shader_data) noexcept {
+hair_geometry(const shaders::ChiangHairClosure &closure,
+              const shaders::ShaderData &shader_data) noexcept {
   const auto Y = closure.common.N;
   const auto X = platform::vector_math::normalize_with_length_floor(shader_data.dPdu);
   const auto Z = platform::vector_math::normalize_with_length_floor(cross(X, Y));
@@ -235,7 +235,7 @@ hair_geometry(const ChiangHairClosure &closure,
           .transmittance = transmittance};
 }
 
-void evaluate_scattering(const ChiangHairClosure &closure,
+void evaluate_scattering(const shaders::ChiangHairClosure &closure,
                          const HairGeometry &geometry,
                          const ArrayFloat3<lobe_count> &attenuation,
                          const ArrayFloat<lobe_count> &energy,
@@ -265,9 +265,9 @@ void evaluate_scattering(const ChiangHairClosure &closure,
 
 } // namespace
 
-BsdfEvaluation bsdf_hair_chiang_eval(const KernelGlobals &kernel_globals,
-                                     const ChiangHairClosure &closure,
-                                     const ShaderData &shader_data,
+BsdfEvaluation bsdf_hair_chiang_eval(const shaders::KernelGlobals &kernel_globals,
+                                     const shaders::ChiangHairClosure &closure,
+                                     const shaders::ShaderData &shader_data,
                                      Expr<luisa::float3> wo) noexcept {
   const auto geometry = hair_geometry(closure, shader_data);
   const auto fresnel = surface_detail::fresnel_dielectric_cos(
@@ -293,9 +293,9 @@ BsdfEvaluation bsdf_hair_chiang_eval(const KernelGlobals &kernel_globals,
   return result;
 }
 
-BsdfSample bsdf_hair_chiang_sample(const KernelGlobals &kernel_globals,
-                                   const ChiangHairClosure &closure,
-                                   const ShaderData &shader_data,
+BsdfSample bsdf_hair_chiang_sample(const shaders::KernelGlobals &kernel_globals,
+                                   const shaders::ChiangHairClosure &closure,
+                                   const shaders::ShaderData &shader_data,
                                    Expr<luisa::float3> input_random) noexcept {
   BsdfSample result{.value = make_float3(0.0f),
                     .wo = make_float3(0.0f),
@@ -362,15 +362,15 @@ BsdfSample bsdf_hair_chiang_sample(const KernelGlobals &kernel_globals,
   return result;
 }
 
-void bsdf_hair_chiang_blur(ChiangHairClosure &closure,
+void bsdf_hair_chiang_blur(shaders::ChiangHairClosure &closure,
                            Expr<float> roughness) noexcept {
   closure.param.v = max(roughness, closure.param.v);
   closure.param.s = max(roughness, closure.param.s);
   closure.param.m0_roughness = max(roughness, closure.param.m0_roughness);
 }
 
-Float3 bsdf_hair_chiang_albedo(const ChiangHairClosure &closure,
-                               const ShaderData &shader_data) noexcept {
+Float3 bsdf_hair_chiang_albedo(const shaders::ChiangHairClosure &closure,
+                               const shaders::ShaderData &shader_data) noexcept {
   const auto cos_theta_o = cos_from_sin(
       dot(shader_data.wi, platform::vector_math::normalize_with_length_floor(shader_data.dPdu)));
   const auto cos_gamma_o = cos_from_sin(closure.param.h);
@@ -395,4 +395,4 @@ Float3 bsdf_hair_chiang_albedo(const ChiangHairClosure &closure,
   return result;
 }
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::surfaces

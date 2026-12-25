@@ -1107,7 +1107,7 @@ void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
               $if (reflective_caustics & (ior != 1.0f)) {
                 const auto back = (shader_data.flag & shader_data_backfacing) != 0u;
                 const auto eta = select(ior, 1.0f / ior, back);
-                const auto albedo = dielectric_interface_albedo(
+                const auto albedo = surfaces::dielectric_interface_albedo(
                     kernel_globals, shader_data.wi, valid_reflection_normal, eta,
                     clamp(data.roughness(stack), 0.0f, 1.0f), preserve_energy);
                 remaining = closure_layering_weight(substrate * albedo, substrate);

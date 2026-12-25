@@ -16,9 +16,9 @@
 namespace {
 using namespace luisa::compute;
 namespace shaders = psycles::render::shaders;
-namespace bsdf = shaders::detail;
+namespace surfaces = psycles::render::surfaces;
 namespace closure = psycles::render::shaders::closure;
-using Mask = psycles::render::surfaces::ClosureTypeMask;
+using Mask = surfaces::ClosureTypeMask;
 constexpr Mask bit(unsigned tag) { return Mask{1u} << tag; }
 constexpr std::array<unsigned, 3u> ggx{closure::type_microfacet_ggx,
                                        closure::type_microfacet_ggx_refraction,
@@ -65,17 +65,17 @@ bool check(unsigned mode, Mask mask) {
     psycles::test_support::DefaultKernelGlobals kg;
     switch (mode) {
       case 0:
-        output.write(0u, bsdf::bsdf_sample(kg, sd, index, wo, mask).pdf);
+        output.write(0u, surfaces::bsdf_sample(kg, sd, index, wo, mask).pdf);
         break;
       case 1:
-        output.write(0u, bsdf::bsdf_eval(kg, sd, index, wo, mask).pdf);
+        output.write(0u, surfaces::bsdf_eval(kg, sd, index, wo, mask).pdf);
         break;
       case 2:
-        output.write(0u, bsdf::bsdf_roughness_eta(pool, index, wo, mask).eta);
+        output.write(0u, surfaces::bsdf_roughness_eta(pool, index, wo, mask).eta);
         break;
       case 3:
         output.write(0u,
-                     bsdf::bsdf_label(kg, pool, index, wo, mask).cast<float>());
+                     surfaces::bsdf_label(kg, pool, index, wo, mask).cast<float>());
         break;
       case 4:
         shaders::closure::blur(pool, index, 0.7f, mask);

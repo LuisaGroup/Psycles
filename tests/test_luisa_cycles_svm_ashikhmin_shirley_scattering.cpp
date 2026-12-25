@@ -18,7 +18,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace closure = psycles::render::shaders::closure;
-namespace detail = psycles::render::shaders::detail;
+namespace surfaces = psycles::render::surfaces;
 namespace mapping = psycles::platform::sampling;
 namespace shaders = psycles::render::shaders;
 
@@ -48,7 +48,7 @@ empty_fresnel() noexcept {
 
         const auto record_sample = [&](std::uint32_t value_index,
                                        std::uint32_t label_index,
-                                       const detail::BsdfSample &sample) {
+                                       const surfaces::BsdfSample &sample) {
           output.write(value_index, make_float4(sample.wo, sample.pdf));
           output.write(value_index + 1u, make_float4(sample.value, 0.0f));
           output.write(value_index + 2u,
@@ -72,11 +72,11 @@ empty_fresnel() noexcept {
                       .T = basis.tangent},
             .generalized_schlick = empty_fresnel()};
         const auto isotropic_sample =
-            detail::bsdf_ashikhmin_shirley_sample(
+            surfaces::bsdf_ashikhmin_shirley_sample(
                 isotropic, geometric_normal, incoming,
                 make_float2(0.37f, 0.73f));
         record_sample(0u, 0u, isotropic_sample);
-        const auto isotropic_eval = detail::bsdf_ashikhmin_shirley_eval(
+        const auto isotropic_eval = surfaces::bsdf_ashikhmin_shirley_eval(
             isotropic, incoming, direct);
         output.write(3u,
                      make_float4(isotropic_eval.value, isotropic_eval.pdf));
@@ -91,21 +91,21 @@ empty_fresnel() noexcept {
                           closure::MicrofacetFresnel::none),
                       .T = basis.tangent},
             .generalized_schlick = empty_fresnel()};
-        const auto anisotropic_eval = detail::bsdf_ashikhmin_shirley_eval(
+        const auto anisotropic_eval = surfaces::bsdf_ashikhmin_shirley_eval(
             anisotropic, incoming, direct);
         output.write(4u, make_float4(anisotropic_eval.value,
                                      anisotropic_eval.pdf));
 
-        const auto quadrant_0 = detail::bsdf_ashikhmin_shirley_sample(
+        const auto quadrant_0 = surfaces::bsdf_ashikhmin_shirley_sample(
             anisotropic, geometric_normal, incoming,
             make_float2(0.13f, 0.73f));
-        const auto quadrant_1 = detail::bsdf_ashikhmin_shirley_sample(
+        const auto quadrant_1 = surfaces::bsdf_ashikhmin_shirley_sample(
             anisotropic, geometric_normal, incoming,
             make_float2(0.37f, 0.41f));
-        const auto quadrant_2 = detail::bsdf_ashikhmin_shirley_sample(
+        const auto quadrant_2 = surfaces::bsdf_ashikhmin_shirley_sample(
             anisotropic, geometric_normal, incoming,
             make_float2(0.62f, 0.82f));
-        const auto quadrant_3 = detail::bsdf_ashikhmin_shirley_sample(
+        const auto quadrant_3 = surfaces::bsdf_ashikhmin_shirley_sample(
             anisotropic, geometric_normal, incoming,
             make_float2(0.88f, 0.57f));
         record_sample(5u, 1u, quadrant_0);
@@ -114,13 +114,13 @@ empty_fresnel() noexcept {
         record_sample(14u, 4u, quadrant_3);
 
         const auto rejected_incoming =
-            detail::bsdf_ashikhmin_shirley_sample(
+            surfaces::bsdf_ashikhmin_shirley_sample(
                 anisotropic, geometric_normal, -normal,
                 make_float2(0.37f, 0.73f));
         record_sample(17u, 5u, rejected_incoming);
 
         const auto rejected_geometric =
-            detail::bsdf_ashikhmin_shirley_sample(
+            surfaces::bsdf_ashikhmin_shirley_sample(
                 anisotropic, -geometric_normal, incoming,
                 make_float2(0.37f, 0.73f));
         record_sample(20u, 6u, rejected_geometric);
@@ -135,11 +135,11 @@ empty_fresnel() noexcept {
                           closure::MicrofacetFresnel::none),
                       .T = basis.tangent},
             .generalized_schlick = empty_fresnel()};
-        const auto singular_sample = detail::bsdf_ashikhmin_shirley_sample(
+        const auto singular_sample = surfaces::bsdf_ashikhmin_shirley_sample(
             singular, geometric_normal, incoming,
             make_float2(0.37f, 0.73f));
         record_sample(23u, 7u, singular_sample);
-        const auto singular_eval = detail::bsdf_ashikhmin_shirley_eval(
+        const auto singular_eval = surfaces::bsdf_ashikhmin_shirley_eval(
             singular, incoming, direct);
         output.write(26u,
                      make_float4(singular_eval.value, singular_eval.pdf));

@@ -407,7 +407,6 @@ struct CasterChoice {
         [&](shaders::ShaderData &sd, const shaders::ClosurePool &pool,
             const shaders::TransformState &, const shaders::TriangleVertices &,
             const shaders::TriangleNormals &) noexcept {
-            namespace bsdf = shaders::detail;
             namespace cc = shaders::closure;
             using Usage = compiler::svm::ClosureUsage;
             constexpr auto types =
@@ -423,7 +422,7 @@ struct CasterChoice {
                 Usage::bit(cc::type_scattering_conductor) |
                 Usage::bit(cc::type_transparent);
             $if(pool.count() > 0u) {
-                const auto pick = bsdf::surface_shader_bsdf_bssrdf_pick(
+                const auto pick = surfaces::pick_closure(
                     sd, xi, photon_importance.domain);
                 const auto type = pool.closure_type(pick.index);
                 const auto eligible = cc::is_glass_microfacet(type) |
@@ -433,7 +432,7 @@ struct CasterChoice {
                     (type == cc::type_scattering_conductor) |
                     (type == cc::type_thin_glass_transmission) | (type == cc::type_transparent);
                 $if(eligible & (pool.closure_sample_weight(pick.index) > 0.f)) {
-                    const auto sample = bsdf::surface_shader_bsdf_sample_closure(
+                    const auto sample = surfaces::sample_selected_closure(
                         ctx.kg_caster, sd, pick,
                         types & ctx.kg_caster.closure_usage().surface_closure_mask,
                         photon_importance);

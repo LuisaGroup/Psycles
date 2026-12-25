@@ -12,8 +12,9 @@
 namespace {
 using namespace luisa::compute;
 namespace shaders = psycles::render::shaders;
+namespace surfaces = psycles::render::surfaces;
 namespace closure = psycles::render::shaders::closure;
-constexpr auto diffuse_mask = psycles::render::surfaces::ClosureTypeMask{1u} << closure::type_diffuse;
+constexpr auto diffuse_mask = surfaces::ClosureTypeMask{1u} << closure::type_diffuse;
 
 // This is a recording-time counter, not device instrumentation. The returned
 // frequency remains a dynamic object-buffer read, so constant folding cannot
@@ -77,11 +78,11 @@ Recording record(bool sample, bool explicit_capability, bool enabled,
         identity, identity, 0u, &pool};
     shaders::detail::diffuse_setup(sd, sd.N, make_float3(1.0f));
     if (sample) {
-      const auto value = shaders::detail::bsdf_sample(
+      const auto value = surfaces::bsdf_sample(
           kg, sd, 0u, make_float3(0.125f, 0.5f, 0.75f), diffuse_mask);
       output.write(dispatch_x(), make_float4(value.value, value.pdf));
     } else {
-      const auto value = shaders::detail::bsdf_eval(
+      const auto value = surfaces::bsdf_eval(
           kg, sd, 0u, make_float3(0.6f, 0.0f, 0.8f), diffuse_mask);
       output.write(dispatch_x(), make_float4(value.value, value.pdf));
     }

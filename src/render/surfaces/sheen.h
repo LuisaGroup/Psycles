@@ -6,28 +6,28 @@
 
 #include "bsdf.h"
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::surfaces {
 
 [[nodiscard]] BsdfEvaluation
-bsdf_sheen_eval(const SheenClosure &closure,
+bsdf_sheen_eval(const shaders::SheenClosure &closure,
                 luisa::compute::Expr<luisa::float3> wi,
                 luisa::compute::Expr<luisa::float3> wo) noexcept;
 
 [[nodiscard]] BsdfSample
-bsdf_sheen_sample(const SheenClosure &closure,
+bsdf_sheen_sample(const shaders::SheenClosure &closure,
                   luisa::compute::Expr<luisa::float3> Ng,
                   luisa::compute::Expr<luisa::float3> wi,
                   luisa::compute::Expr<luisa::float2> random) noexcept;
 
 [[nodiscard]] BsdfEvaluation
-bsdf_ashikhmin_velvet_eval(const VelvetClosure &closure,
+bsdf_ashikhmin_velvet_eval(const shaders::VelvetClosure &closure,
                            luisa::compute::Expr<luisa::float3> wi,
                            luisa::compute::Expr<luisa::float3> wo) noexcept;
 
 [[nodiscard]] BsdfSample
 bsdf_ashikhmin_velvet_sample(
-    const VelvetClosure &closure, luisa::compute::Expr<luisa::float3> Ng,
+    const shaders::VelvetClosure &closure, luisa::compute::Expr<luisa::float3> Ng,
     luisa::compute::Expr<luisa::float3> wi,
     luisa::compute::Expr<luisa::float2> random) noexcept;
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::surfaces

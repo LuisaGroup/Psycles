@@ -11,7 +11,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::surfaces {
 
 using namespace luisa::compute;
 
@@ -19,7 +19,7 @@ namespace {
 
 using platform::vector_math::square;
 
-[[nodiscard]] Float sheen_density(const SheenClosure &closure,
+[[nodiscard]] Float sheen_density(const shaders::SheenClosure &closure,
                                   Expr<luisa::float3> local_outgoing,
                                   Expr<float> cosine) noexcept {
   const auto a = closure.param.transform_a;
@@ -33,7 +33,7 @@ using platform::vector_math::square;
 
 } // namespace
 
-BsdfEvaluation bsdf_sheen_eval(const SheenClosure &closure,
+BsdfEvaluation bsdf_sheen_eval(const shaders::SheenClosure &closure,
                                Expr<luisa::float3>,
                                Expr<luisa::float3> wo) noexcept {
   const auto local_outgoing = make_float3(dot(wo, closure.param.T),
@@ -44,7 +44,7 @@ BsdfEvaluation bsdf_sheen_eval(const SheenClosure &closure,
   return {.value = make_float3(value), .pdf = value};
 }
 
-BsdfSample bsdf_sheen_sample(const SheenClosure &closure,
+BsdfSample bsdf_sheen_sample(const shaders::SheenClosure &closure,
                              Expr<luisa::float3> Ng, Expr<luisa::float3>,
                              Expr<luisa::float2> random) noexcept {
   const auto disk = platform::sampling::sample_uniform_disk(random);
@@ -76,7 +76,7 @@ BsdfSample bsdf_sheen_sample(const SheenClosure &closure,
                    shaders::closure::label_diffuse};
 }
 
-BsdfEvaluation bsdf_ashikhmin_velvet_eval(const VelvetClosure &closure,
+BsdfEvaluation bsdf_ashikhmin_velvet_eval(const shaders::VelvetClosure &closure,
                                           Expr<luisa::float3> wi,
                                           Expr<luisa::float3> wo) noexcept {
   BsdfEvaluation result{.value = make_float3(0.0f), .pdf = 0.0f};
@@ -110,7 +110,7 @@ BsdfEvaluation bsdf_ashikhmin_velvet_eval(const VelvetClosure &closure,
 }
 
 BsdfSample bsdf_ashikhmin_velvet_sample(
-    const VelvetClosure &closure, Expr<luisa::float3> Ng,
+    const shaders::VelvetClosure &closure, Expr<luisa::float3> Ng,
     Expr<luisa::float3> wi, Expr<luisa::float2> random) noexcept {
   const auto hemisphere = platform::sampling::sample_uniform_hemisphere(
       closure.common.N, random);
@@ -152,4 +152,4 @@ BsdfSample bsdf_ashikhmin_velvet_sample(
   return result;
 }
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::surfaces

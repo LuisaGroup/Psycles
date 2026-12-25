@@ -38,14 +38,14 @@ void blur(ClosurePool &pool, Expr<std::uint32_t> closure_index,
     if (closure_enabled(closure_types, type_hair_chiang)) {
       $case(type_hair_chiang) {
         auto closure = pool.chiang_hair(closure_index);
-        shaders::detail::bsdf_hair_chiang_blur(closure, roughness);
+        surfaces::bsdf_hair_chiang_blur(closure, roughness);
         pool.set_chiang_hair_param(closure_index, closure.param);
       };
     }
     if (closure_enabled(closure_types, type_hair_huang)) {
       $case(type_hair_huang) {
         auto closure = pool.huang_hair(closure_index);
-        shaders::detail::bsdf_hair_huang_blur(closure, roughness);
+        surfaces::bsdf_hair_huang_blur(closure, roughness);
         pool.set_huang_hair(closure_index, closure.param, closure.extra);
       };
     }

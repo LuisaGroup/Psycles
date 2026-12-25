@@ -102,7 +102,7 @@ namespace abi = ::psycles::compiler::svm;
 }
 
 [[nodiscard]] UInt evaluation_events(
-    const shaders::detail::SurfaceShaderBsdfEval &evaluation,
+    const surfaces::MixtureEvaluation &evaluation,
     const shaders::ShaderData &shader_data,
     Expr<luisa::float3> outgoing, const UInt *sides) noexcept {
   const auto has_diffuse = evaluation.spectral_diffuse
@@ -226,7 +226,7 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
           if (active_glossy_mask != 0u) {
             $if(closure::is_bsdf_glossy(common.type) |
                 closure::is_glass(common.type) | closure::is_scattering_glass(common.type)) {
-              glossy += shaders::detail::bsdf_albedo(
+              glossy += surfaces::bsdf_albedo(
                   _kernel_globals, *_shader_data, index, true, false,
                   active_glossy_mask);
             };
@@ -234,7 +234,7 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
           if (active_transmission_mask != 0u) {
             $if(closure::is_bsdf_transmission(common.type) |
                 closure::is_glass(common.type) | closure::is_scattering_glass(common.type)) {
-              transmission += shaders::detail::bsdf_albedo(
+              transmission += surfaces::bsdf_albedo(
                   _kernel_globals, *_shader_data, index, false, true,
                   active_transmission_mask);
             };
@@ -247,7 +247,7 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
           };
           if (_include_aov_roughness) {
             $if(closure::is_bsdf(common.type)) {
-              const auto value = shaders::detail::bsdf_get_roughness_pass_squared(
+              const auto value = surfaces::bsdf_get_roughness_pass_squared(
                   *_closures, index);
               $if(value >= 0.0f) {
                 const auto weight = abs((common.weight.x + common.weight.y +
@@ -299,7 +299,7 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
     [[nodiscard]] SurfaceSampleTrace sample_nonempty_impl(
         Expr<float> u_lobe,
         Expr<luisa::float2> u_direction) const noexcept {
-      const auto pick = shaders::detail::surface_shader_bsdf_bssrdf_pick(
+      const auto pick = surfaces::pick_closure(
           *_shader_data, make_float3(u_direction, u_lobe));
       // Cycles returns &sd->closure[sampled] directly. The caller has already
       // rejected ShaderData without SD_BSDF/SD_BSSRDF, and the picker only
@@ -330,7 +330,7 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
       result.runtime_flags = runtime_flags(_shader_data->flag);
 
       const auto sample_bsdf = [&] noexcept {
-        const auto sampled = shaders::detail::surface_shader_bsdf_sample_closure(
+        const auto sampled = surfaces::sample_selected_closure(
             _kernel_globals, *_shader_data, pick, _closure_types);
         const auto sampled_valid =
             selected & (sampled.label != closure::label_none) &
@@ -391,7 +391,7 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
         $if(selected_bssrdf) {
           const auto bssrdf = _closures->bssrdf(closure_index);
           const auto bssrdf_weight =
-              shaders::detail::surface_shader_bssrdf_sample_weight(
+              surfaces::bssrdf_sample_weight(
                   *_shader_data, closure_index);
           result.evaluation.f = bssrdf_weight;
           if (_spectral && _shader_data->spectral_active()) {
@@ -795,7 +795,7 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
         if ((_closure_types & abi::ClosureUsage::bit(closure::type_frame_diffuse)) != 0u) {
           sides.emplace(0u);
         }
-        const auto evaluation = shaders::detail::surface_shader_bsdf_eval(
+        const auto evaluation = surfaces::evaluate_mixture(
             _kernel_globals, *_shader_data, outgoing, query.shader_flags,
             _closure_types, cycles_radiance, sides ? &*sides : nullptr);
         eval_sum = evaluation.sum;

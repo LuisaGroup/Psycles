@@ -764,7 +764,7 @@ SampledSpectrum eval_caster_transmission(
           kg.has_dispersive_materials()
               ? spectrum->lane_iors(adjusted_ior, abbe, swl->lambdas)
               : spectrum->constant(adjusted_ior);
-      const auto fresnel_res = shaders::detail::microfacet_fresnel_spectral(
+      const auto fresnel_res = surfaces::microfacet_fresnel_spectral(
           kg, microfacet, cos_i, eta_spec, *spectrum, *swl, is_disp, true);
       transmittance = fresnel_res.transmittance;
     };
@@ -774,7 +774,7 @@ SampledSpectrum eval_caster_transmission(
   Float3 transmittance = make_float3(1.0f);
   $if(is_fresnel_glass) {
     const auto fresnel_res =
-        shaders::detail::microfacet_fresnel(kg, microfacet, cos_i, true);
+        surfaces::microfacet_fresnel(kg, microfacet, cos_i, true);
     transmittance = fresnel_res.transmittance;
   };
   return SampledSpectrum::from_vec3(common.weight * transmittance);
@@ -844,7 +844,7 @@ SmsClosureSelection select_sms_closures(
       $if(is_refl_cl & rough_ok & (common.sample_weight > best_refl_w)) {
         Float fresnel_approx = 1.0f;
         $if(is_glass_cl) {
-          const auto fr = shaders::detail::microfacet_fresnel(
+          const auto fr = surfaces::microfacet_fresnel(
               kg, m, max(cos_wi_macro, 1.0e-4f), true);
           const auto r_l = (fr.reflectance.x + fr.reflectance.y + fr.reflectance.z) *
                            (1.0f / 3.0f);
@@ -965,7 +965,7 @@ SampledSpectrum eval_sms_caster_weight(
           kg.has_dispersive_materials()
               ? spectrum->lane_iors(adjusted_ior, abbe, swl->lambdas)
               : spectrum->constant(adjusted_ior);
-      const auto fresnel_res = shaders::detail::microfacet_fresnel_spectral(
+      const auto fresnel_res = surfaces::microfacet_fresnel_spectral(
           kg, microfacet, max(cos_ih, 0.0f), eta_spec, *spectrum, *swl,
           is_disp, true);
       fresnel_val = spec_select(fresnel_res.transmittance,
@@ -976,7 +976,7 @@ SampledSpectrum eval_sms_caster_weight(
 
   Float3 fresnel_val = make_float3(1.0f);
   $if(is_fresnel) {
-    const auto fresnel_res = shaders::detail::microfacet_fresnel(
+    const auto fresnel_res = surfaces::microfacet_fresnel(
         kg, microfacet, max(cos_ih, 0.0f), true);
     fresnel_val = select(fresnel_res.transmittance, fresnel_res.reflectance,
                          is_reflection);
@@ -1491,7 +1491,7 @@ Bool evaluate_receiver_radiance(
         task.portal_depth};
     evaluate_masked_svm(eval.scene, kg_recv, recv_setup.transforms, sd_recv,
                         recv_state, eval.scene->caustics_receiver_shader_mask);
-    const auto bsdf_eval = shaders::detail::surface_shader_bsdf_eval(
+    const auto bsdf_eval = surfaces::evaluate_mixture(
         kg_recv, sd_recv, wo_receiver, task.light_shader_flags,
         ctx.caster_closure_types);
 

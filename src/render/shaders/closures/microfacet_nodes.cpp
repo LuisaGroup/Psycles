@@ -23,7 +23,7 @@ using namespace luisa::compute;
 using namespace compiler::svm;
 using platform::vector_math::average;
 using platform::vector_math::square;
-using namespace microfacet_energy;
+using namespace surfaces::microfacet_energy;
 
 void node_glass_bsdf(const KernelGlobals& kernel_globals, Cursor& cursor,
                      Stack& stack, Expr<std::uint32_t> input_type,
@@ -110,7 +110,7 @@ void node_glass_bsdf(const KernelGlobals& kernel_globals, Cursor& cursor,
             .transmission_tint =
                 select(make_float3(0.0f), max(transmit, make_float3(0.0f)),
                        refractive_caustics),
-            .f0 = clamp(make_float3(f0_from_ior(original_ior)), make_float3(0.0f),
+            .f0 = clamp(make_float3(surfaces::f0_from_ior(original_ior)), make_float3(0.0f),
                         make_float3(1.0f)),
             .f90 = make_float3(1.0f),
             .exponent = -original_ior};

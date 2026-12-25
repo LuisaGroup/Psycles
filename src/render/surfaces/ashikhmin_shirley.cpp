@@ -11,7 +11,7 @@
 
 #include <luisa/dsl/sugar.h>
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::surfaces {
 
 using namespace luisa::compute;
 namespace closure_type = ::psycles::render::shaders::closure;
@@ -49,7 +49,7 @@ struct FirstQuadrantSample {
 } // namespace
 
 BsdfEvaluation bsdf_ashikhmin_shirley_eval(
-    const MicrofacetClosure &closure, Expr<luisa::float3> wi,
+    const shaders::MicrofacetClosure &closure, Expr<luisa::float3> wi,
     Expr<luisa::float3> wo) noexcept {
   BsdfEvaluation result{.value = make_float3(0.0f), .pdf = 0.0f};
   const auto normal = closure.common.N;
@@ -109,7 +109,7 @@ BsdfEvaluation bsdf_ashikhmin_shirley_eval(
 }
 
 BsdfSample bsdf_ashikhmin_shirley_sample(
-    const MicrofacetClosure &closure, Expr<luisa::float3> Ng,
+    const shaders::MicrofacetClosure &closure, Expr<luisa::float3> Ng,
     Expr<luisa::float3> wi, Expr<luisa::float2> input_random) noexcept {
   BsdfSample result{.value = make_float3(0.0f),
                     .wo = make_float3(0.0f),
@@ -211,4 +211,4 @@ BsdfSample bsdf_ashikhmin_shirley_sample(
   return result;
 }
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::surfaces

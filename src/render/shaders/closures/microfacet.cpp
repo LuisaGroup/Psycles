@@ -22,8 +22,9 @@ using namespace luisa::compute;
 using namespace compiler::svm;
 namespace table_detail = ::psycles::render::detail;
 using platform::vector_math::average;
+using platform::vector_math::safe_sqrt;
 using platform::vector_math::square;
-using namespace microfacet_energy;
+using namespace surfaces::microfacet_energy;
 
 namespace {
 
@@ -242,7 +243,7 @@ Float3 principled_specular_setup(
                     allocated.index, sample_weight, normal);
                 Float3 effective_weight = clamped_weight;
                 const auto run_dielectric_preserve = [&] {
-                    const auto real_f0 = f0_from_ior(eta);
+                    const auto real_f0 = surfaces::f0_from_ior(eta);
                     const auto real_fss = fresnel_dielectric_fss(eta);
                     const auto interpolation =
                         clamp((real_fss - real_f0) / (1.0f - real_f0), 0.0f, 1.0f);
@@ -306,7 +307,7 @@ Float3 principled_specular_setup(
                     allocated.index, sample_weight, normal);
                 Float3 effective_weight = clamped_weight;
                 const auto run_preserve = [&] {
-                    const auto real_f0 = f0_from_ior(eta);
+                    const auto real_f0 = surfaces::f0_from_ior(eta);
                     const auto real_fss = fresnel_dielectric_fss(eta);
                     Float interpolation =
                         clamp((real_fss - real_f0) / (1.0f - real_f0), 0.0f, 1.0f);
@@ -583,7 +584,7 @@ void principled_transmission_setup(
             .transmission_tint =
                 select(make_float3(0.0f), transmission_tint,
                        refractive_caustics),
-            .f0 = make_float3(f0_from_ior(ior)) * specular_tint,
+            .f0 = make_float3(surfaces::f0_from_ior(ior)) * specular_tint,
             .f90 = make_float3(1.0f),
             .exponent = -ior};
 
