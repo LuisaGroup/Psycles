@@ -1,3 +1,4 @@
+#include "eon_reference.h"
 #include <psycles/render/shaders/context/shader.h>
 
 #include "../src/render/surfaces/bsdf.h"
@@ -1282,12 +1283,13 @@ template <std::size_t word_count>
                                             shaders::EvaluationStatus::ended) &&
                           actual_meta[5] == expected.final_offset);
   if (expected.oren_nayar) {
+    const auto compensation = psycles::test_support::eon::Model{0.43}.coefficient(
+        {0.68f, 0.24f, 0.09f}, sphere_normal.z);
     valid &= is_near(actual[1].w, 0.43f) &&
              is_near(actual[2].x, 0.28325653076171875f) &&
              is_near(actual[2].y, 0.12180031090974808f) &&
-             is_near(actual[2].zw(),
-                  luisa::float2{0.19124409556388855f, 0.022941801697015762f}) &&
-             is_near(actual[3].x, 0.0031860244926065207f);
+             is_near(actual[2].zw(), compensation.xy()) &&
+             is_near(actual[3].x, compensation.z);
   }
   if (expected.microfacet) {
     valid &= is_near(actual[5], expected.alpha_ior_energy) &&
