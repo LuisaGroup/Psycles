@@ -1293,10 +1293,10 @@ bool GraphNode::has_attribute_dependency() const noexcept { return false; }
 bool GraphNode::is_linear_operation() const noexcept { return false; }
 
 std::unique_ptr<GraphNode> make_graph_node(std::string_view type) {
-  if (type == "cycles.synthetic.output") {
+  if (type == lowered_node::output) {
     return std::make_unique<OutputNode>();
   }
-  if (type == synthetic_mix_closure_weight) {
+  if (type == lowered_node::mix_weights) {
     return std::make_unique<MixClosureWeightNode>();
   }
   if (type == node_type::displacement) {
@@ -1308,7 +1308,7 @@ std::unique_ptr<GraphNode> make_graph_node(std::string_view type) {
   if (auto node = make_convert_graph_node(type)) {
     return node;
   }
-  if (type == synthetic_math || type == node_type::math) {
+  if (type == lowered_node::weight_add || type == node_type::math) {
     return std::make_unique<MathNode>();
   }
   if (type == node_type::invert_color) {

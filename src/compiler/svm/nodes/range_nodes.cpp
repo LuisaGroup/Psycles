@@ -174,7 +174,7 @@ std::unique_ptr<GraphNode> make_range_graph_node(std::string_view type) {
   if (type == node_type::map_range) {
     return std::make_unique<MapRangeNode>();
   }
-  if (type == synthetic_vector_map_range) {
+  if (type == lowered_node::vector_map_range) {
     return std::make_unique<VectorMapRangeNode>();
   }
   return nullptr;

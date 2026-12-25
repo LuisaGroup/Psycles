@@ -276,6 +276,13 @@ void test_schema_and_external_records() {
   const auto immediate_program = make_program(type_c, false);
   const auto projected = LoweredGraph::project(immediate_program);
   require(projected.valid(), "unlinked IES graph projection failed");
+  const auto *output = find_node(projected, lowered_node::output);
+  require(output && output->special_type == GraphNodeSpecialType::output,
+          "projection must create an internal output node");
+  for (const auto &source : immediate_program.graph().nodes()) {
+    require(registry.find(source.type) != nullptr,
+            "lowering changed the source graph's node types");
+  }
   const auto *projected_ies = find_node(projected, node_type::ies_light);
   const auto *vector = projected_ies == nullptr
                            ? nullptr
@@ -288,7 +295,7 @@ void test_schema_and_external_records() {
               vector->value &&
               vector->value->type == SocketType::point &&
               autoconvert != nullptr &&
-              autoconvert->type == synthetic_float3_autoconvert &&
+              autoconvert->type == lowered_node::auto_convert &&
               autoconvert->special_type ==
                   GraphNodeSpecialType::autoconvert &&
               autoconvert->shader_node_type() == NODE_CONVERT &&
@@ -322,7 +329,7 @@ void test_schema_and_external_records() {
               find_node(point_projected, node_type::point_to_vector) ==
                   nullptr &&
               find_node(point_projected,
-                        synthetic_float3_autoconvert) == nullptr,
+                        lowered_node::auto_convert) == nullptr,
           "inverse POINT/VECTOR conversions were not removed like Cycles");
 
   const auto normal_program = make_normal_link_program(type_c);
@@ -336,7 +343,7 @@ void test_schema_and_external_records() {
           : nullptr;
   require(normal_projected.valid() && normal_convert != nullptr &&
               normal_convert->type ==
-                  synthetic_float3_autoconvert &&
+                  lowered_node::auto_convert &&
               normal_convert->inputs.size() == 1u &&
               normal_convert->inputs[0u].type == GraphSocketType::normal &&
               normal_convert->inputs[0u].link != nullptr &&

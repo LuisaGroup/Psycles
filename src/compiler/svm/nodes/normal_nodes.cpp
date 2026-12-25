@@ -264,7 +264,7 @@ public:
 } // namespace
 
 std::unique_ptr<GraphNode> make_normal_graph_node(std::string_view type) {
-  if (type == synthetic_set_normal) {
+  if (type == lowered_node::set_normal) {
     return std::make_unique<SetNormalNode>();
   }
   if (type == node_type::normal) {

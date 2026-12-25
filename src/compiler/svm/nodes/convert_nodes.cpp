@@ -232,7 +232,7 @@ public:
 } // namespace
 
 std::unique_ptr<GraphNode> make_convert_graph_node(std::string_view type) {
-  if (type == synthetic_float3_autoconvert ||
+  if (type == lowered_node::auto_convert ||
       type == node_type::vector_to_color ||
       type == node_type::color_to_vector ||
       type == node_type::point_to_vector ||

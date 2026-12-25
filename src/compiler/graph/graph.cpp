@@ -541,7 +541,7 @@ bool LoweredGraph::connect_with_autoconvert(GraphOutput *output,
   const auto from_name = conversion_socket_name(output->type);
   const auto to_name = conversion_socket_name(input->type);
   auto *convert = add_node(
-      synthetic_float3_autoconvert,
+      lowered_node::auto_convert,
       "Convert " + std::string{from_name} + " to " + std::string{to_name},
       {{.name = "value_" + std::string{from_name},
         .type = output->type,
@@ -647,7 +647,7 @@ LoweredGraph LoweredGraph::project(
   std::unordered_map<std::uint32_t, GraphNode *> nodes;
 
   // ShaderGraph constructs OutputNode first, before every authored node.
-  auto *output_node = graph.add_node("cycles.synthetic.output", "Output",
+  auto *output_node = graph.add_node(lowered_node::output, "Output",
                                      output_inputs(), {},
                                      GraphNodeSpecialType::output);
 
@@ -669,10 +669,10 @@ LoweredGraph LoweredGraph::project(
       if (!type || (*type != "FLOAT" && *type != "FLOAT_VECTOR")) {
         graph.reject("Cycles Map Range data type is invalid"); return graph;
       }
-      if (*type == "FLOAT_VECTOR") { target_type = synthetic_vector_map_range; }
+      if (*type == "FLOAT_VECTOR") { target_type = lowered_node::vector_map_range; }
     }
     const auto map_range = source.type == node_type::map_range;
-    const auto vector_range = target_type == synthetic_vector_map_range;
+    const auto vector_range = target_type == lowered_node::vector_map_range;
 
     std::vector<GraphInput> inputs;
     std::vector<GraphOutput> outputs;
@@ -984,7 +984,7 @@ LoweredGraph LoweredGraph::project(
       // writes ShaderData::N before the BUMP stream falls through to SURFACE;
       // OutputNode itself never performs that transition.
       auto *set_normal = graph.add_node(
-          synthetic_set_normal, "Set Normal",
+          lowered_node::set_normal, "Set Normal",
           {{.name = "Direction",
             .type = GraphSocketType::vector,
             .value = scene::SocketValue::vector({0.0f, 0.0f, 0.0f})}},
@@ -1484,7 +1484,7 @@ void LoweredGraph::default_inputs() {
                           graph_socket_link_texture_uv)) != 0u) {
         if (texture_coordinate == nullptr) {
           texture_coordinate = add_node(
-              synthetic_texture_coordinate, "Texture Coordinate",
+              lowered_node::default_coordinates, "Texture Coordinate",
               texture_coordinate_inputs(), texture_coordinate_outputs(),
               GraphNodeSpecialType::none,
               texture_coordinate_properties());
@@ -1797,7 +1797,7 @@ void LoweredGraph::transform_multi_closure(GraphNode *node,
     GraphOutput *weight1 = weight_output;
     GraphOutput *weight2 = weight_output;
     if (factor != nullptr) {
-      auto *mix = add_node(synthetic_mix_closure_weight,
+      auto *mix = add_node(lowered_node::mix_weights,
                            "Mix Closure Weight", mix_weight_inputs(),
                            mix_weight_outputs());
       if (factor->link != nullptr) {
@@ -1838,7 +1838,7 @@ void LoweredGraph::transform_multi_closure(GraphNode *node,
     // incoming closure edge. Its default MathNode is NODE_MATH_ADD; branch
     // attenuation was already applied by MixClosureWeightNode above.
     auto *add = add_node(
-        synthetic_math, "Closure Weight Add", closure_weight_add_inputs(),
+        lowered_node::weight_add, "Closure Weight Add", closure_weight_add_inputs(),
         closure_weight_add_outputs(), GraphNodeSpecialType::none,
         {{"Operation", scene::SocketValue::string("ADD")}});
     if (weight->link != nullptr) {

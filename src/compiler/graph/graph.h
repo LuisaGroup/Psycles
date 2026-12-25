@@ -26,23 +26,21 @@ class ConstantFolder;
 class LoweredGraph;
 class TextureMapping;
 
-inline constexpr auto synthetic_texture_coordinate =
-    "cycles.synthetic.texture_coordinate";
-inline constexpr auto synthetic_mix_closure_weight =
-    "cycles.synthetic.mix_closure_weight";
-inline constexpr auto synthetic_math = "cycles.synthetic.math";
-inline constexpr auto synthetic_float3_autoconvert =
-    "cycles.synthetic.float3_autoconvert";
-inline constexpr auto synthetic_set_normal =
-    "cycles.synthetic.set_normal";
-inline constexpr auto synthetic_vector_map_range =
-    "cycles.synthetic.vector_map_range";
+// These private tags identify nodes created during lowering. Equality and
+// deduplication distinguish default coordinates and weight additions from
+// authored nodes even when they use the same implementation.
+namespace lowered_node {
+inline constexpr auto output = "output";
+inline constexpr auto default_coordinates = "default_coordinates";
+inline constexpr auto mix_weights = "mix_weights";
+inline constexpr auto weight_add = "weight_add";
+inline constexpr auto auto_convert = "auto_convert";
+inline constexpr auto set_normal = "set_normal";
+inline constexpr auto vector_map_range = "vector_map_range";
+} // namespace lowered_node
 
-// This is the host graph consumed by the Cycles 5.2 SVM compiler. Its
-// topology and mutable compiler fields correspond to ShaderInput,
-// ShaderOutput, ShaderNode, and ShaderGraph in scene/shader_graph.h. The
-// contract graph remains the serialization boundary; no Psycles execution IR
-// is introduced between it and this Cycles graph.
+// The mutable graph follows the Cycles 5.2 ShaderGraph topology. Only the
+// source graph in ShaderProgram crosses the scene serialization boundary.
 
 enum class GraphSocketType : std::uint8_t {
   floating,
