@@ -914,8 +914,13 @@ if(PSYCLES_BUILD_TESTS)
                             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_usd_sppm_replay.py"
                             "$<TARGET_FILE:psycles_render_usd_scene>" --backend vk)
                 set_tests_properties(psycles.sppm_replay_vk PROPERTIES RUN_SERIAL TRUE TIMEOUT 900)
+                add_test(NAME psycles.bidir_emission_vk
+                    COMMAND "${Python3_EXECUTABLE}" -B
+                            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_usd_bidir_emission.py"
+                            "$<TARGET_FILE:psycles_render_usd_scene>" --backend vk)
+                set_tests_properties(psycles.bidir_emission_vk PROPERTIES RUN_SERIAL TRUE TIMEOUT 900)
             else()
-                message(STATUS "SPPM EXR replay test requires Python NumPy and OpenImageIO")
+                message(STATUS "SPPM and bidirectional EXR tests require Python NumPy and OpenImageIO")
             endif()
         endif()
         add_test(
