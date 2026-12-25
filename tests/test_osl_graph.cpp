@@ -1,0 +1,136 @@
+#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/graph/osl/script.h>
+#include <psycles/compiler/graph/shader_program.h>
+#include <psycles/compiler/svm/scene.h>
+
+#include <array>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace {
+
+namespace scene = psycles::scene;
+namespace compiler = psycles::compiler;
+namespace osl = compiler::osl;
+using scene::SocketType;
+
+void require(bool condition, std::string_view message) {
+    if (!condition) throw std::runtime_error{std::string{message}};
+}
+
+void check_sockets() {
+    constexpr std::string_view spec =
+        "f=float;i=int;b=bool;u=uint;pair=float2;triple=float3;tint=color;s=spectrum;"
+        "v=vector;p=point;n=normal;m=transform;name=string;first=closure;second=volume_closure";
+    const auto sockets = scene::parse_dynamic_sockets(spec);
+    require(sockets.size() == 15 && scene::encode_dynamic_sockets(sockets) == spec,
+            "serialized socket types changed");
+    for (const auto &socket : sockets) {
+        require(scene::dynamic_socket_type(spec, socket.name) == socket.type,
+                "validation disagrees with projection");
+    }
+    require(sockets[13].type == SocketType::closure &&
+            sockets[14].type == SocketType::volume_closure, "closure domain lost");
+    require(!scene::dynamic_socket_type("unknown=not_a_type", "unknown") &&
+            !scene::dynamic_socket_type("input=float;output=color", "out"),
+            "unknown socket accepted");
+}
+
+compiler::svm::CompiledShaderTable compile(const scene::ShaderGraph &graph) {
+    const compiler::ShaderCompiler frontend{compiler::make_core_node_registry()};
+    const auto compiled = frontend.compile(graph);
+    require(compiled.ok(), "OSL graph validation failed");
+    const std::array units{compiler::svm::ShaderTableCompileUnit{
+        .shader_index = 0u, .shader = compiled.program.get(),
+        .context = {}, .kernel = {.name = "script_node"}}};
+    auto result = compiler::svm::compile_shader_table(units);
+    require(result.table.valid, result.table.diagnostic);
+    return result;
+}
+
+void check_numeric_script() {
+    scene::ShaderGraph graph;
+    const osl::ScriptNode script{
+        .name = "typed",
+        .bytecode = R"oso(OpenShadingLanguage 1.00
+shader typed
+param color Tint 0.125 0.25 0.5
+param point Pos 0 0 0 %initexpr
+param string Label ""
+oparam color Out 0 0 0
+code ___main___
+    assign Out Tint
+end
+)oso",
+        .inputs = {{"Tint", SocketType::color}, {"Pos", SocketType::point}},
+        .outputs = {{"Out", SocketType::color}},
+        .strings = {{"Label", "a=b\nrow\\two\r"}}};
+    const auto node = script.add_to(graph, "Value");
+    const auto emit = graph.add_node(compiler::node_type::emission, "Emit");
+    require(graph.set_input(node, "Tint", scene::SocketValue::color({0.125f, 0.25f, 0.5f})) &&
+            graph.connect({node, "Out"}, emit, "Color"), "numeric script connection failed");
+    graph.set_root(scene::ShaderDomain::surface, scene::OutputRef{emit, "Closure"});
+    const auto compiled = compile(graph);
+    const auto &scripts = compiled.table.osl_scripts;
+    require(scripts.size() == 1u && !scripts[0].has_closure_output &&
+            scripts[0].script_name == script.name && scripts[0].oso_bytecode == script.bytecode,
+            "numeric script binding changed");
+    const auto &params = scripts[0].params;
+    require(params.size() == 4u, "lost a numeric or string parameter");
+    require(params[0].kind == osl::ParamKind::color && !params[0].is_linked &&
+            params[0].default_float3 == std::array{0.125f, 0.25f, 0.5f},
+            "literal color changed");
+    require(params[1].kind == osl::ParamKind::point && params[1].use_oso_init,
+            "default expression lost");
+    require(params[2].kind == osl::ParamKind::string &&
+            params[2].default_string == script.strings.front().second, "string escape mismatch");
+    require(params[3].name == "Out" && params[3].is_output && params[3].is_linked &&
+            params[3].stack_offset != compiler::svm::SVM_STACK_INVALID, "output binding lost");
+}
+
+void check_closure_domain(scene::ShaderDomain domain, SocketType type) {
+    scene::ShaderGraph graph;
+    const osl::ScriptNode script{
+        .name = "light",
+        .bytecode = R"oso(OpenShadingLanguage 1.00
+shader light
+oparam closure color Result
+const string name "emission"
+code ___main___
+    closure Result name
+end
+)oso",
+        .inputs = {},
+        .outputs = {{"Result", type}},
+        .strings = {}};
+    const auto node = script.add_to(graph, "Script");
+    graph.set_root(domain, scene::OutputRef{node, "Result"});
+    const auto compiled = compile(graph);
+    const auto &scripts = compiled.table.osl_scripts;
+    require(scripts.size() == 1u && scripts.front().has_closure_output,
+            "missing closure binding");
+    const auto other = domain == scene::ShaderDomain::surface
+                         ? scene::ShaderDomain::volume : scene::ShaderDomain::surface;
+    graph.set_root(domain, std::nullopt);
+    graph.set_root(other, scene::OutputRef{node, "Result"});
+    const compiler::ShaderCompiler frontend{compiler::make_core_node_registry()};
+    require(!frontend.compile(graph).ok(), "surface and volume roots were interchanged");
+}
+
+} // namespace
+
+int main() {
+    try {
+        check_sockets();
+        check_numeric_script();
+        check_closure_domain(scene::ShaderDomain::surface, SocketType::closure);
+        check_closure_domain(scene::ShaderDomain::volume, SocketType::volume_closure);
+        std::cout << "OSL graph sockets, defaults, strings and closure domains passed\n";
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

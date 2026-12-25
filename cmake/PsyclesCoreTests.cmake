@@ -49,6 +49,10 @@ if(PSYCLES_BUILD_TESTS)
             RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME psycles.film_post_processor COMMAND psycles_film_post_processor_tests)
 
+    add_executable(psycles_osl_graph_tests tests/test_osl_graph.cpp)
+    target_link_libraries(psycles_osl_graph_tests PRIVATE Psycles::compiler)
+    add_test(NAME psycles.osl_graph COMMAND psycles_osl_graph_tests)
+
     add_executable(psycles_shader_frontends_tests tests/test_shader_frontends.cpp)
     target_link_libraries(psycles_shader_frontends_tests
         PRIVATE

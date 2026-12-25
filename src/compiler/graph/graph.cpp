@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "graph.h"
+#include "osl/node.h"
 #include "../svm/projected_names.h"
 #include "../svm/blender_values.h"
 #include "constant_fold.h"
@@ -676,111 +677,8 @@ LoweredGraph LoweredGraph::project(
 
     std::vector<GraphInput> inputs;
     std::vector<GraphOutput> outputs;
-    const auto parse_type_spec =
-        [](const scene::ShaderNode &src, std::string_view prop_name,
-           std::vector<std::pair<std::string, scene::SocketType>> &out) {
-          const auto it = src.properties.find(prop_name);
-          if (it == src.properties.end() ||
-              it->second.type != scene::SocketType::string) {
-            return;
-          }
-          const auto *spec = std::get_if<std::string>(&it->second.value);
-          if (spec == nullptr) {
-            return;
-          }
-          std::size_t pos = 0u;
-          while (pos < spec->size()) {
-            const auto next = spec->find(';', pos);
-            const auto entry = std::string_view{*spec}.substr(
-                pos, next == std::string_view::npos ? spec->size() - pos
-                                                    : next - pos);
-            const auto eq = entry.find('=');
-            if (eq != std::string_view::npos) {
-              const auto sock_name = entry.substr(0u, eq);
-              const auto tok = entry.substr(eq + 1u);
-              std::optional<scene::SocketType> st;
-              if (tok == "float") { st = scene::SocketType::floating; }
-              else if (tok == "int") { st = scene::SocketType::integer; }
-              else if (tok == "bool") { st = scene::SocketType::boolean; }
-              else if (tok == "uint") { st = scene::SocketType::unsigned_integer; }
-              else if (tok == "float2") { st = scene::SocketType::float2; }
-              else if (tok == "float3") { st = scene::SocketType::float3; }
-              else if (tok == "color") { st = scene::SocketType::color; }
-              else if (tok == "spectrum") { st = scene::SocketType::spectrum; }
-              else if (tok == "vector") { st = scene::SocketType::vector; }
-              else if (tok == "point") { st = scene::SocketType::point; }
-              else if (tok == "normal") { st = scene::SocketType::normal; }
-              else if (tok == "transform") { st = scene::SocketType::transform; }
-              else if (tok == "string") { st = scene::SocketType::string; }
-              else if (tok == "closure") { st = scene::SocketType::closure; }
-              else if (tok == "volume_closure") { st = scene::SocketType::volume_closure; }
-              if (st) {
-                out.emplace_back(std::string{sock_name}, *st);
-              }
-            }
-            if (next == std::string_view::npos) {
-              break;
-            }
-            pos = next + 1u;
-          }
-        };
-
     if (source.type == node_type::osl_script) {
-      std::vector<std::pair<std::string, scene::SocketType>> dyn_inputs;
-      parse_type_spec(source, "InputTypes", dyn_inputs);
-      inputs.reserve(dyn_inputs.size() + 2u);
-      for (const auto &[sock_name, sock_type] : dyn_inputs) {
-        const auto gtype = graph_socket_type(sock_type);
-        if (!gtype) {
-          continue;
-        }
-        const auto binding = source.inputs.find(sock_name);
-        auto value = binding == source.inputs.end() ? std::nullopt
-                                                    : binding->second.value;
-        inputs.emplace_back(GraphInput{
-            .name = sock_name,
-            .type = *gtype,
-            .flags = graph_socket_none,
-            .value = std::move(value),
-        });
-      }
-      bool has_closure_out = false;
-      if (const auto it = source.properties.find("HasClosureOutput");
-          it != source.properties.end() &&
-          it->second.type == scene::SocketType::boolean) {
-        if (const auto *b = std::get_if<bool>(&it->second.value)) {
-          has_closure_out = *b;
-        }
-      }
-      std::vector<std::pair<std::string, scene::SocketType>> dyn_outputs;
-      parse_type_spec(source, "OutputTypes", dyn_outputs);
-      outputs.reserve(dyn_outputs.size());
-      for (const auto &[sock_name, sock_type] : dyn_outputs) {
-        const auto gtype = graph_socket_type(sock_type);
-        if (!gtype) {
-          continue;
-        }
-        if (*gtype == GraphSocketType::closure) {
-          has_closure_out = true;
-        }
-        outputs.emplace_back(GraphOutput{
-            .name = sock_name,
-            .type = *gtype,
-            .links = {},
-        });
-      }
-      if (has_closure_out) {
-        inputs.emplace_back(GraphInput{
-            .name = "SurfaceMixWeight",
-            .type = GraphSocketType::floating,
-            .value = scene::SocketValue::floating(0.0f),
-        });
-        inputs.emplace_back(GraphInput{
-            .name = "VolumeMixWeight",
-            .type = GraphSocketType::floating,
-            .value = scene::SocketValue::floating(0.0f),
-        });
-      }
+      osl::project_sockets(source, inputs, outputs);
     } else {
       inputs.reserve(schema->inputs.size() + 2u);
       for (const auto &socket : schema->inputs) {

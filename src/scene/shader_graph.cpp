@@ -1,5 +1,7 @@
 #include <psycles/scene/shader_graph.h>
 
+#include <psycles/scene/dynamic_sockets.h>
+
 #include <algorithm>
 #include <bit>
 #include <functional>
@@ -323,26 +325,6 @@ bool GraphValidation::ok() const noexcept {
 
 namespace {
 
-[[nodiscard]] std::optional<SocketType>
-parse_dynamic_socket_type_token(std::string_view token) noexcept {
-    if (token == "float") { return SocketType::floating; }
-    if (token == "int") { return SocketType::integer; }
-    if (token == "bool") { return SocketType::boolean; }
-    if (token == "uint") { return SocketType::unsigned_integer; }
-    if (token == "float2") { return SocketType::float2; }
-    if (token == "float3") { return SocketType::float3; }
-    if (token == "color") { return SocketType::color; }
-    if (token == "spectrum") { return SocketType::spectrum; }
-    if (token == "vector") { return SocketType::vector; }
-    if (token == "point") { return SocketType::point; }
-    if (token == "normal") { return SocketType::normal; }
-    if (token == "transform") { return SocketType::transform; }
-    if (token == "string") { return SocketType::string; }
-    if (token == "closure") { return SocketType::closure; }
-    if (token == "volume_closure") { return SocketType::volume_closure; }
-    return std::nullopt;
-}
-
 [[nodiscard]] std::optional<SocketType> find_dynamic_socket_type(
     const ShaderNode &node,
     std::string_view property_name,
@@ -352,24 +334,7 @@ parse_dynamic_socket_type_token(std::string_view token) noexcept {
         return std::nullopt;
     }
     const auto *spec = std::get_if<std::string>(&it->second.value);
-    if (spec == nullptr) {
-        return std::nullopt;
-    }
-    std::size_t pos = 0u;
-    while (pos < spec->size()) {
-        const auto next = spec->find(';', pos);
-        const auto entry = std::string_view{*spec}.substr(
-            pos, next == std::string_view::npos ? spec->size() - pos : next - pos);
-        const auto eq = entry.find('=');
-        if (eq != std::string_view::npos && entry.substr(0u, eq) == socket_name) {
-            return parse_dynamic_socket_type_token(entry.substr(eq + 1u));
-        }
-        if (next == std::string_view::npos) {
-            break;
-        }
-        pos = next + 1u;
-    }
-    return std::nullopt;
+    return spec ? dynamic_socket_type(*spec, socket_name) : std::nullopt;
 }
 
 } // namespace

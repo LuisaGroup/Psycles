@@ -5,6 +5,7 @@ add_library(psycles_usd_graph STATIC
     src/bridge/usd/graph/mdl.cpp
     src/bridge/usd/graph/network.cpp
     src/bridge/usd/graph/openpbr.cpp
+    src/bridge/usd/graph/osl.cpp
     src/bridge/usd/graph/preview.cpp
     src/bridge/usd/graph/pxr.cpp
     src/bridge/usd/graph/values.cpp)

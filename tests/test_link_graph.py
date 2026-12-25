@@ -53,6 +53,7 @@ def check(build, config, engine, headless, osl=True):
     utility = {"psycles_windows_runtime"} & by_name.keys()
     verify("psycles_scene_link_tests", scene, scene)
     verify("psycles_cycles_svm_compiler_color_tests", compiler, compiler | utility)
+    verify("psycles_osl_graph_tests", compiler, compiler | utility)
     shared = (compiler - {"psycles_compiler", "psycles_scene", "psycles_host_core"}) | {
         "psycles_host_lenses", "psycles_lens_io", "psycles_host_sensors",
         "psycles_host_lights", "psycles_host_samplers", "psycles_contract"} | utility

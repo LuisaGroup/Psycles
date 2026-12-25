@@ -20,7 +20,7 @@
 #include "nodes/mapping_nodes.h"
 #include "nodes/noise_nodes.h"
 #include "nodes/normal_nodes.h"
-#include "../osl/nodes.h"
+#include "../graph/osl/node.h"
 #include "nodes/procedural_texture_nodes.h"
 #include "nodes/ramp_nodes.h"
 #include "nodes/sky_nodes.h"

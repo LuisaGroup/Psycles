@@ -1,8 +1,9 @@
-#include "nodes.h"
+#include "node.h"
 
-#include "../svm/compiler_internal.h"
+#include "../../svm/compiler_internal.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/graph/osl/script.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -44,44 +45,6 @@ string_property(const GraphNode *node, std::string_view name) noexcept {
     return *value;
   }
   return fallback;
-}
-
-[[nodiscard]] std::vector<std::pair<std::string, std::string>>
-parse_escaped_param_lines(std::string_view encoded) {
-  std::vector<std::pair<std::string, std::string>> entries;
-  std::size_t pos = 0u;
-  while (pos < encoded.size()) {
-    const auto nl = encoded.find('\n', pos);
-    const auto line = encoded.substr(
-        pos, nl == std::string_view::npos ? encoded.size() - pos : nl - pos);
-    std::string key;
-    std::string val;
-    bool in_val = false;
-    bool escaped = false;
-    for (const char ch : line) {
-      if (escaped) {
-        char decoded = ch;
-        if (ch == 'n') { decoded = '\n'; }
-        else if (ch == 'r') { decoded = '\r'; }
-        (in_val ? val : key).push_back(decoded);
-        escaped = false;
-      } else if (ch == '\\') {
-        escaped = true;
-      } else if (ch == '=' && !in_val) {
-        in_val = true;
-      } else {
-        (in_val ? val : key).push_back(ch);
-      }
-    }
-    if (in_val && !key.empty()) {
-      entries.emplace_back(std::move(key), std::move(val));
-    }
-    if (nl == std::string_view::npos) {
-      break;
-    }
-    pos = nl + 1u;
-  }
-  return entries;
 }
 
 [[nodiscard]] ParamKind kind_from_graph_socket(
@@ -544,7 +507,7 @@ public:
     }
 
     if (const auto str_params = string_property(this, "StringParams")) {
-      for (auto &[key, val] : parse_escaped_param_lines(*str_params)) {
+      for (auto &[key, val] : parse_string_parameters(*str_params)) {
         ParamBinding param;
         param.name = std::move(key);
         param.kind = ParamKind::string;
@@ -610,6 +573,73 @@ public:
 };
 
 } // namespace
+
+void project_sockets(const scene::ShaderNode &source,
+                     std::vector<GraphInput> &inputs,
+                     std::vector<GraphOutput> &outputs) {
+  const auto sockets = [&](std::string_view name) {
+    const auto it = source.properties.find(name);
+    if (it != source.properties.end() && it->second.type == scene::SocketType::string) {
+      if (const auto *spec = std::get_if<std::string>(&it->second.value)) {
+        return scene::parse_dynamic_sockets(*spec);
+      }
+    }
+    return std::vector<scene::DynamicSocket>{};
+  };
+  const auto dyn_inputs = sockets("InputTypes");
+  inputs.reserve(dyn_inputs.size() + 2u);
+  for (const auto &[sock_name, sock_type] : dyn_inputs) {
+    const auto gtype = graph_socket_type(sock_type);
+    if (!gtype) {
+      continue;
+    }
+    const auto binding = source.inputs.find(sock_name);
+    auto value = binding == source.inputs.end() ? std::nullopt
+                                                : binding->second.value;
+    inputs.emplace_back(GraphInput{
+        .name = sock_name,
+        .type = *gtype,
+        .flags = graph_socket_none,
+        .value = std::move(value),
+    });
+  }
+  bool has_closure_out = false;
+  if (const auto it = source.properties.find("HasClosureOutput");
+      it != source.properties.end() &&
+      it->second.type == scene::SocketType::boolean) {
+    if (const auto *b = std::get_if<bool>(&it->second.value)) {
+      has_closure_out = *b;
+    }
+  }
+  const auto dyn_outputs = sockets("OutputTypes");
+  outputs.reserve(dyn_outputs.size());
+  for (const auto &[sock_name, sock_type] : dyn_outputs) {
+    const auto gtype = graph_socket_type(sock_type);
+    if (!gtype) {
+      continue;
+    }
+    if (*gtype == GraphSocketType::closure) {
+      has_closure_out = true;
+    }
+    outputs.emplace_back(GraphOutput{
+        .name = sock_name,
+        .type = *gtype,
+        .links = {},
+    });
+  }
+  if (has_closure_out) {
+    inputs.emplace_back(GraphInput{
+        .name = "SurfaceMixWeight",
+        .type = GraphSocketType::floating,
+        .value = scene::SocketValue::floating(0.0f),
+    });
+    inputs.emplace_back(GraphInput{
+        .name = "VolumeMixWeight",
+        .type = GraphSocketType::floating,
+        .value = scene::SocketValue::floating(0.0f),
+    });
+  }
+}
 
 std::unique_ptr<GraphNode> make_graph_node(std::string_view type) {
   if (type == node_type::osl_script) {

@@ -20,6 +20,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/compiler/graph/direct_builder.h
     include/psycles/compiler/graph/emitter_builder.h
     include/psycles/compiler/graph/hash.h
+    include/psycles/compiler/graph/osl/script.h
     include/psycles/compiler/graph/shader_frontend.h
     include/psycles/compiler/graph/shader_program.h
     include/psycles/compiler/graph/surface_builder.h
@@ -111,6 +112,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/scene/quad_refinement.h
     include/psycles/scene/render.h
     include/psycles/scene/scene.h
+    include/psycles/scene/dynamic_sockets.h
     include/psycles/scene/shader_graph.h
     include/psycles/scene/surface.h
     include/psycles/scene/transform.h)

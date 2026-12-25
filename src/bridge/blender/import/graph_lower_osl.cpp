@@ -1,20 +1,16 @@
 #include "graph_lowering_component.h"
 
-#include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/graph/osl/script.h>
 
-#include <algorithm>
 #include <optional>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 namespace psycles::adapter::blender::detail {
 namespace {
 
 using scene::SocketType;
-using scene::SocketValue;
 
 [[nodiscard]] std::optional<SocketType> osl_blender_socket_type(
     std::string_view raw_type,
@@ -48,66 +44,6 @@ using scene::SocketValue;
   return std::nullopt;
 }
 
-[[nodiscard]] std::string_view contract_socket_token(SocketType type) noexcept {
-  switch (type) {
-    case SocketType::floating:
-      return "float";
-    case SocketType::integer:
-      return "int";
-    case SocketType::boolean:
-      return "bool";
-    case SocketType::unsigned_integer:
-      return "uint";
-    case SocketType::float2:
-      return "float2";
-    case SocketType::float3:
-      return "float3";
-    case SocketType::color:
-      return "color";
-    case SocketType::spectrum:
-      return "spectrum";
-    case SocketType::vector:
-      return "vector";
-    case SocketType::point:
-      return "point";
-    case SocketType::normal:
-      return "normal";
-    case SocketType::transform:
-      return "transform";
-    case SocketType::string:
-      return "string";
-    case SocketType::closure:
-      return "closure";
-    case SocketType::volume_closure:
-      return "volume_closure";
-  }
-  return "float";
-}
-
-void append_escaped_param_line(std::string &dst,
-                               std::string_view key,
-                               std::string_view value) {
-  auto escape = [&](std::string_view src) {
-    for (const char ch : src) {
-      if (ch == '\\') {
-        dst += "\\\\";
-      } else if (ch == '\n') {
-        dst += "\\n";
-      } else if (ch == '\r') {
-        dst += "\\r";
-      } else if (ch == '=') {
-        dst += "\\=";
-      } else {
-        dst.push_back(ch);
-      }
-    }
-  };
-  escape(key);
-  dst.push_back('=');
-  escape(value);
-  dst.push_back('\n');
-}
-
 class OslNodeLoweringComponent final : public BlenderNodeLoweringComponent {
 public:
   [[nodiscard]] std::optional<TypedOutput> lower(
@@ -139,15 +75,7 @@ public:
             ? SocketType::volume_closure
             : SocketType::closure;
 
-    struct DynamicSocketInfo {
-      std::string id;
-      SocketType type;
-      std::string string_default;
-    };
-
-    std::vector<DynamicSocketInfo> inputs;
-    std::string input_types;
-    std::string string_params;
+    compiler::osl::ScriptNode script{.name = script_name, .bytecode = oso_text};
     if (auto *raw_inputs = member(request.node, "inputs");
         raw_inputs != nullptr && yyjson_is_arr(raw_inputs)) {
       yyjson_arr_iter iter = yyjson_arr_iter_with(raw_inputs);
@@ -159,23 +87,13 @@ public:
           continue;
         }
         if (*mapped == SocketType::string) {
-          append_escaped_param_line(
-              string_params, id, text(member(sock, "default")));
+          script.strings.emplace_back(id, text(member(sock, "default")));
           continue;
         }
-        if (!input_types.empty()) {
-          input_types.push_back(';');
-        }
-        input_types += id;
-        input_types.push_back('=');
-        input_types += contract_socket_token(*mapped);
-        inputs.push_back(DynamicSocketInfo{.id = id, .type = *mapped});
+        script.inputs.push_back({.name = id, .type = *mapped});
       }
     }
 
-    std::vector<DynamicSocketInfo> outputs;
-    std::string output_types;
-    bool has_closure_output = false;
     if (auto *raw_outputs = member(request.node, "outputs");
         raw_outputs != nullptr && yyjson_is_arr(raw_outputs)) {
       yyjson_arr_iter iter = yyjson_arr_iter_with(raw_outputs);
@@ -186,49 +104,25 @@ public:
         if (!mapped || id.empty() || *mapped == SocketType::string) {
           continue;
         }
-        if (*mapped == SocketType::closure ||
-            *mapped == SocketType::volume_closure) {
-          has_closure_output = true;
-        }
-        if (!output_types.empty()) {
-          output_types.push_back(';');
-        }
-        output_types += id;
-        output_types.push_back('=');
-        output_types += contract_socket_token(*mapped);
-        outputs.push_back(DynamicSocketInfo{.id = id, .type = *mapped});
+        script.outputs.push_back({.name = id, .type = *mapped});
       }
     }
 
-    const auto node_id =
-        context.graph().add_node(compiler::node_type::osl_script, request.node_name);
-    static_cast<void>(context.graph().set_property(
-        node_id, "Bytecode", SocketValue::string(oso_text)));
-    static_cast<void>(context.graph().set_property(
-        node_id, "ScriptName", SocketValue::string(script_name)));
-    static_cast<void>(context.graph().set_property(
-        node_id, "InputTypes", SocketValue::string(input_types)));
-    static_cast<void>(context.graph().set_property(
-        node_id, "OutputTypes", SocketValue::string(output_types)));
-    static_cast<void>(context.graph().set_property(
-        node_id, "StringParams", SocketValue::string(string_params)));
-    static_cast<void>(context.graph().set_property(
-        node_id, "HasClosureOutput", SocketValue::boolean(has_closure_output)));
-
-    for (const auto &in : inputs) {
+    const auto node_id = script.add_to(context.graph(), request.node_name);
+    for (const auto &in : script.inputs) {
       static_cast<void>(
-          context.bind(node_id, in.id, request.node, in.id, in.type));
+          context.bind(node_id, in.name, request.node, in.name, in.type));
     }
 
     std::optional<TypedOutput> matched;
-    for (const auto &out : outputs) {
+    for (const auto &out : script.outputs) {
       TypedOutput typed{
-          .ref = {.node = node_id, .socket = out.id},
+          .ref = {.node = node_id, .socket = out.name},
           .type = out.type,
       };
       context.remember_shared_output(
-          request.node_name, "osl:" + out.id, typed);
-      if (out.id == request.socket) {
+          request.node_name, "osl:" + out.name, typed);
+      if (out.name == request.socket) {
         matched = typed;
       }
     }

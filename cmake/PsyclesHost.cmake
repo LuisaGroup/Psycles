@@ -9,6 +9,7 @@ target_compile_features(psycles_host_headers INTERFACE cxx_std_20)
 add_subdirectory(src/core)
 
 add_library(psycles_contract_objects OBJECT
+    src/scene/dynamic_sockets.cpp
     src/scene/pointiness.cpp
     src/scene/scene.cpp
     src/scene/shader_graph.cpp)
@@ -81,7 +82,8 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/svm/nodes/noise_nodes.cpp
     src/compiler/svm/nodes/normal_nodes.cpp
     src/compiler/svm/nodes.cpp
-    src/compiler/osl/nodes.cpp
+    src/compiler/graph/osl/script.cpp
+    src/compiler/graph/osl/node.cpp
     src/compiler/svm/object_scene.cpp
     src/compiler/svm/nodes/procedural_texture_nodes.cpp
     src/compiler/svm/nodes/ramp_nodes.cpp
