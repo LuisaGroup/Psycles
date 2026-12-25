@@ -10,17 +10,18 @@
 
 #include <limits>
 
-namespace psycles::render::shaders::detail {
+namespace psycles::render::integrators::transport::surface {
 using namespace luisa::compute;
 namespace abi = compiler::svm;
 
-Float3 integrate_surface_ray_offset(const KernelGlobals &kg, const ShaderData &sd,
-                                   Expr<luisa::float4x4> object_inverse_transform,
-                                   Expr<luisa::float3> P,
-                                   Expr<luisa::float3> D) noexcept {
+namespace {
+
+Float3 portal_origin(const shaders::KernelGlobals &kg, const shaders::ShaderData &sd,
+                     Expr<luisa::float4x4> object_inverse_transform,
+                     Expr<luisa::float3> P, Expr<luisa::float3> D) noexcept {
   Float3 result = P;
   $if((sd.type & unsigned(abi::PRIMITIVE_TRIANGLE)) != 0u) {
-    TriangleVertices vertices{};
+    shaders::TriangleVertices vertices{};
     $if(sd.type == unsigned(abi::PRIMITIVE_TRIANGLE)) {
       vertices = kg.triangle_vertices(sd.object, sd.prim);
     }
@@ -37,11 +38,13 @@ Float3 integrate_surface_ray_offset(const KernelGlobals &kg, const ShaderData &s
   return result;
 }
 
-UInt integrate_surface_ray_portal(const KernelGlobals &kg, const ShaderData &sd,
-                                 Expr<std::uint32_t> closure_index,
-                                 Expr<luisa::float4x4> object_inverse_transform,
-                                 RayPortalState &state,
-                                 const integrators::transport::state::Limits &limits) noexcept {
+} // namespace
+
+UInt continue_ray_portal(
+    const shaders::KernelGlobals &kg, const shaders::ShaderData &sd,
+    Expr<std::uint32_t> closure_index,
+    Expr<luisa::float4x4> object_inverse_transform,
+    RayPortalState &portal, const state::Limits &limits) noexcept {
   UInt label = shaders::closure::label_none;
   const auto &pool = *sd.closure;
   const auto pc = pool.ray_portal(closure_index);
@@ -58,26 +61,26 @@ UInt integrate_surface_ray_portal(const KernelGlobals &kg, const ShaderData &sd,
   // weight guard or an epsilon test on the selected portal's signed weight.
   $if(!(sum_sample_weight <= 0.0f)) {
     $if(dot(sd.P - pc.param.P, sd.P - pc.param.P) > 1e-9f) {
-      state.isect_object = ~0u;
-      state.P = pc.param.P;
+      portal.isect_object = ~0u;
+      portal.P = pc.param.P;
     }
     $else {
-      state.P = integrate_surface_ray_offset(
+      portal.P = portal_origin(
           kg, sd, object_inverse_transform, pc.param.P, pc.param.D);
     };
-    state.D = pc.param.D;
-    state.tmin = 0.0f;
-    state.tmax = std::numeric_limits<float>::max();
-    state.dP = sd.dP;
+    portal.D = pc.param.D;
+    portal.tmin = 0.0f;
+    portal.tmax = std::numeric_limits<float>::max();
+    portal.dP = sd.dP;
     const auto pick_pdf = pc.common.sample_weight / sum_sample_weight;
-    state.throughput *= pc.common.weight / pick_pdf;
+    portal.throughput *= pc.common.weight / pick_pdf;
     label = shaders::closure::label_transmit | shaders::closure::label_ray_portal;
-    state.path = integrators::transport::state::next_surface(
-        state.path, label,
+    portal.path = state::next_surface(
+        portal.path, label,
         (sd.flag & unsigned(abi::SD_BSDF_HAS_TRANSMISSION)) != 0u,
         (sd.flag & unsigned(abi::SD_RAY_PORTAL)) != 0u, limits);
   };
   return label;
 }
 
-} // namespace psycles::render::shaders::detail
+} // namespace psycles::render::integrators::transport::surface

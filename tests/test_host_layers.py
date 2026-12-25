@@ -463,6 +463,10 @@ class ModuleBoundaries(unittest.TestCase):
         volume_sources = {volume_dir / name for name in volume_device[1].split()}
         for path, deps in self.graph.items():
             name = relative(path)
+            if (name.startswith("render/integrators/transport/") and
+                    re.search(r"(?m)^\s*namespace\s+psycles::render::shaders::detail\b",
+                              self.files[path])):
+                violations.append(f"{name} declares shader implementation details")
             surface = surface_scattering(name)
             phase = name.startswith("render/integrators/transport/phase/")
             volume = path in volume_sources or (
@@ -482,8 +486,7 @@ class ModuleBoundaries(unittest.TestCase):
                             (path.suffix != ".cpp" and target not in values)):
                         violations.append(f"{name} -> {target}")
                 code = re.sub(r"//[^\n]*|/\*[\s\S]*?\*/", "", self.files[path])
-                if re.search(r"\bnamespace\s+psycles::render::shaders::detail\b"
-                             r"|\bClosurePool::|\bbsdf_allocate(?:_typed)?\s*\("
+                if re.search(r"\bClosurePool::|\bbsdf_allocate(?:_typed)?\s*\("
                              r"|\b(?:pool|closure)\s*(?:\.|->)\s*"
                              r"(?:set_\w+|add_weight|add_sample_weight|allocate|reset)\s*\(", code):
                     violations.append(f"{name} owns shader state or closure writes")

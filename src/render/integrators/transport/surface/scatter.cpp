@@ -47,7 +47,7 @@ namespace {
 
 } // namespace
 
-namespace native = shaders::detail;
+namespace surface_transport = integrators::transport::surface;
 namespace closure = shaders::closure;
 namespace abi = compiler::svm;
 namespace path = integrators::transport::state;
@@ -781,7 +781,7 @@ SurfaceScatterStage::Result emit_surface_scatter(
       // its counter writes; non-portal scenes retain no live portal counter.
       if (has_portal) {
         $if(sc.type == closure::type_ray_portal) {
-          native::RayPortalState state{
+          surface_transport::RayPortalState state{
               .P = sample.ray->origin(), .D = sample.ray->direction(),
               .tmin = sample.ray->t_min(), .tmax = sample.ray->t_max(),
               .dP = sample.ray_dP,
@@ -789,7 +789,7 @@ SurfaceScatterStage::Result emit_surface_scatter(
                   spectral ? make_float3(1.0f) : sample.throughput.vec3(),
               .isect_object = context.surface.source_object_index,
               .path = path_state()};
-          label = native::integrate_surface_ray_portal(
+          label = surface_transport::continue_ray_portal(
               kg, sd, pick.index, context.surface.fetch_world_to_object(), state, limits);
           $if(label != closure::label_none) {
             sample.ray = make_ray(state.P, state.D, state.tmin, state.tmax);

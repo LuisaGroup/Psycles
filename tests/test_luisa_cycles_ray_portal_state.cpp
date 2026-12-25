@@ -18,7 +18,7 @@ using namespace luisa::compute;
 namespace f = psycles::test_support::ray_portal;
 namespace bsdf = psycles::render::bsdf;
 namespace shaders = psycles::render::shaders;
-namespace native = shaders::detail;
+namespace surface_transport = psycles::render::integrators::transport::surface;
 namespace path = psycles::render::integrators::transport::state;
 namespace closure = psycles::render::shaders::closure;
 namespace abi = psycles::compiler::svm;
@@ -80,7 +80,7 @@ public:
         0u, 0.0f, 0.0f, 0u, 0.0f, 1.0f, 0.375f, 0.0f,
         0.0f, 0.0f, 0.0f, 0.0f, make_float3(1.0f, 0.0f, 0.0f),
         make_float3(0.0f, 1.0f, 0.0f), identity, identity, 0u, &pool};
-    native::RayPortalState state{
+    surface_transport::RayPortalState state{
         .P = make_float3(7.0f, 8.0f, 9.0f), .D = make_float3(0.0f, 0.0f, 1.0f),
         .tmin = 0.125f, .tmax = 10.0f, .dP = 0.25f,
         .throughput = make_float3(0.2f, 0.4f, 0.8f), .isect_object = 0u,
@@ -110,7 +110,7 @@ public:
           make_float4(0.0f, 2.0f / 3.0f, 0.0f, 0.0f),
           make_float4(0.0f, 0.0f, 1.0f, 0.0f),
           make_float4(-0.125f, 1.0f / 3.0f, -2.0f, 1.0f));
-      label = native::integrate_surface_ray_portal(kg, sd, pick.index, inverse, state, limits);
+      label = surface_transport::continue_ray_portal(kg, sd, pick.index, inverse, state, limits);
     };
     const auto base = id * f::float_rows;
     output.write(base, make_float4(state.P, state.tmin));
