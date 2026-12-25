@@ -9,7 +9,7 @@ function(psycles_add_luisa_backend_test)
         PARSE_ARGV 0
         PSYCLES_TEST
         ""
-        "TARGET;TEST_STEM"
+        "TARGET;TEST_STEM;TIMEOUT"
         "SOURCE;LIBRARIES;VARIANTS")
 
     foreach(_required IN ITEMS TARGET SOURCE TEST_STEM)
@@ -34,24 +34,24 @@ function(psycles_add_luisa_backend_test)
             RUNTIME_OUTPUT_DIRECTORY
                 "${CMAKE_BINARY_DIR}/bin")
 
-    foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-        set(_backend_target
-            "luisa-compute-backend-${_backend}")
-        if(TARGET ${_backend_target})
-            add_dependencies(
-                ${PSYCLES_TEST_TARGET}
-                ${_backend_target})
-            if(PSYCLES_TEST_VARIANTS)
-                foreach(_variant IN LISTS PSYCLES_TEST_VARIANTS)
-                    add_test(
-                        NAME "psycles.${PSYCLES_TEST_TEST_STEM}_${_variant}_${_backend}"
-                        COMMAND ${PSYCLES_TEST_TARGET} ${_backend} ${_variant})
-                endforeach()
-            else()
-                add_test(
-                    NAME "psycles.${PSYCLES_TEST_TEST_STEM}_${_backend}"
-                    COMMAND ${PSYCLES_TEST_TARGET} ${_backend})
-            endif()
+    if(_psycles_backend_targets)
+        add_dependencies(${PSYCLES_TEST_TARGET} ${_psycles_backend_targets})
+    endif()
+    set(registered)
+    foreach(_backend IN LISTS _psycles_backends)
+        if(PSYCLES_TEST_VARIANTS)
+            foreach(_variant IN LISTS PSYCLES_TEST_VARIANTS)
+                set(name "psycles.${PSYCLES_TEST_TEST_STEM}_${_variant}_${_backend}")
+                add_test(NAME "${name}" COMMAND ${PSYCLES_TEST_TARGET} ${_backend} ${_variant})
+                list(APPEND registered "${name}")
+            endforeach()
+        else()
+            set(name "psycles.${PSYCLES_TEST_TEST_STEM}_${_backend}")
+            add_test(NAME "${name}" COMMAND ${PSYCLES_TEST_TARGET} ${_backend})
+            list(APPEND registered "${name}")
         endif()
     endforeach()
+    if(registered AND PSYCLES_TEST_TIMEOUT)
+        set_tests_properties(${registered} PROPERTIES TIMEOUT ${PSYCLES_TEST_TIMEOUT})
+    endif()
 endfunction()

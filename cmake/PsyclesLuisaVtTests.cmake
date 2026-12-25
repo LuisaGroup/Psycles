@@ -3,6 +3,7 @@ function(_psycles_add_vt_test target source stem)
         TARGET ${target}
         SOURCE ${source}
         TEST_STEM ${stem}
+        TIMEOUT 300
         LIBRARIES Psycles::luisa_runtime)
     if(ARGN)
         target_sources(${target} PRIVATE ${ARGN})
@@ -10,11 +11,6 @@ function(_psycles_add_vt_test target source stem)
     if(PSYCLES_ENABLE_OPENIMAGEIO)
         target_link_libraries(${target} PRIVATE OpenImageIO::OpenImageIO)
     endif()
-    foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-        if(TEST "psycles.${stem}_${_backend}")
-            set_tests_properties("psycles.${stem}_${_backend}" PROPERTIES TIMEOUT 300)
-        endif()
-    endforeach()
 endfunction()
 
 _psycles_add_vt_test(

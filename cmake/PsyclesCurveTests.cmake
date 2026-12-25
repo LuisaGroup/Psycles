@@ -39,12 +39,10 @@ psycles_add_luisa_backend_test(
 
 # Run the same traversal and reordered coroutine-edge assertions with local
 # hit storage as well as the invocation-indexed SoA used by the default case.
-foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-    if(TARGET luisa-compute-backend-${_backend})
-        add_test(
-            NAME psycles.luisa_scene_traversal_local_${_backend}
-            COMMAND psycles_luisa_scene_traversal_tests ${_backend} local)
-    endif()
+foreach(_backend IN LISTS _psycles_backends)
+    add_test(
+        NAME psycles.luisa_scene_traversal_local_${_backend}
+        COMMAND psycles_luisa_scene_traversal_tests ${_backend} local)
 endforeach()
 
 psycles_add_luisa_backend_test(

@@ -28,14 +28,8 @@ psycles_add_luisa_backend_test(
         tests/test_luisa_surface_nee_normal.cpp
     TEST_STEM
         luisa_surface_nee_normal
+    TIMEOUT 180
     LIBRARIES Psycles::luisa_runtime)
-foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-    if(TEST psycles.luisa_surface_nee_normal_${_backend})
-        set_tests_properties(
-            psycles.luisa_surface_nee_normal_${_backend}
-            PROPERTIES TIMEOUT 180)
-    endif()
-endforeach()
 
 psycles_add_luisa_backend_test(
     TARGET
@@ -58,14 +52,8 @@ if(PSYCLES_ENABLE_OSL)
             tests/test_luisa_cycles_svm_osl.cpp
         TEST_STEM
             luisa_cycles_svm_osl
+        TIMEOUT 180
         LIBRARIES Psycles::luisa_runtime)
-    foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-        if(TEST psycles.luisa_cycles_svm_osl_${_backend})
-            set_tests_properties(
-                psycles.luisa_cycles_svm_osl_${_backend}
-                PROPERTIES TIMEOUT 180)
-        endif()
-    endforeach()
 endif()
 
 # Keep paired scheduler/energy assertions in one process.
@@ -85,7 +73,7 @@ foreach(_method IN ITEMS mnee sms)
         TEST_STEM ${_stem}
         VARIANTS ${_groups}
         LIBRARIES Psycles::luisa_runtime)
-    foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
+    foreach(_backend IN LISTS _psycles_backends)
         if(_backend STREQUAL "dx" OR
            (_backend STREQUAL "simd" AND _method STREQUAL "sms"))
             set(_timeout 900)
@@ -115,18 +103,12 @@ psycles_add_luisa_backend_test(
         tests/test_luisa_spectral_volume_sss.cpp
     TEST_STEM
         luisa_spectral_volume_sss
+    TIMEOUT 240
     LIBRARIES Psycles::luisa_runtime)
 target_include_directories(
     psycles_luisa_spectral_volume_sss_tests
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-    if(TEST psycles.luisa_spectral_volume_sss_${_backend})
-        set_tests_properties(
-            psycles.luisa_spectral_volume_sss_${_backend}
-            PROPERTIES TIMEOUT 240)
-    endif()
-endforeach()
 if(TEST psycles.luisa_spectral_volume_sss_simd)
     set_tests_properties(
         psycles.luisa_spectral_volume_sss_simd
@@ -158,7 +140,7 @@ target_include_directories(
     psycles_luisa_spectral_caustics_kitchen_sink_tests
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
+foreach(_backend IN LISTS _psycles_backends)
     foreach(_pair IN LISTS _spectral_pairs)
         set(_case "psycles.luisa_spectral_caustics_kitchen_sink_${_pair}_${_backend}")
         if(TEST "${_case}")
@@ -180,6 +162,7 @@ psycles_add_luisa_backend_test(
         tests/test_luisa_spectral_xyz3.cpp
     TEST_STEM
         luisa_spectral_xyz3
+    TIMEOUT 240
     LIBRARIES Psycles::luisa_runtime)
 if(TEST psycles.luisa_spectral_xyz3_fallback)
     add_test(NAME psycles.xyz3_detectors_fallback
@@ -189,13 +172,6 @@ target_include_directories(
     psycles_luisa_spectral_xyz3_tests
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-    if(TEST psycles.luisa_spectral_xyz3_${_backend})
-        set_tests_properties(
-            psycles.luisa_spectral_xyz3_${_backend}
-            PROPERTIES TIMEOUT 240)
-    endif()
-endforeach()
 if(TEST psycles.luisa_spectral_xyz3_dx)
     set_tests_properties(
         psycles.luisa_spectral_xyz3_dx
@@ -215,18 +191,12 @@ psycles_add_luisa_backend_test(
         tests/test_luisa_spectrum_plugins.cpp
     TEST_STEM
         luisa_spectrum_plugins
+    TIMEOUT 240
     LIBRARIES Psycles::luisa_runtime)
 target_include_directories(
     psycles_luisa_spectrum_plugins_tests
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-    if(TEST psycles.luisa_spectrum_plugins_${_backend})
-        set_tests_properties(
-            psycles.luisa_spectrum_plugins_${_backend}
-            PROPERTIES TIMEOUT 240)
-    endif()
-endforeach()
 if(TEST psycles.luisa_spectrum_plugins_dx)
     set_tests_properties(
         psycles.luisa_spectrum_plugins_dx
@@ -246,18 +216,12 @@ psycles_add_luisa_backend_test(
         tests/test_luisa_sampler_plugins.cpp
     TEST_STEM
         luisa_sampler_plugins
+    TIMEOUT 240
     LIBRARIES Psycles::luisa_runtime)
 target_include_directories(
     psycles_luisa_sampler_plugins_tests
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-    if(TEST psycles.luisa_sampler_plugins_${_backend})
-        set_tests_properties(
-            psycles.luisa_sampler_plugins_${_backend}
-            PROPERTIES TIMEOUT 240)
-    endif()
-endforeach()
 if(TEST psycles.luisa_sampler_plugins_dx)
     set_tests_properties(
         psycles.luisa_sampler_plugins_dx
@@ -277,18 +241,12 @@ psycles_add_luisa_backend_test(
         tests/test_luisa_integrator_plugins.cpp
     TEST_STEM
         luisa_integrator_plugins
+    TIMEOUT 240
     LIBRARIES Psycles::luisa_runtime)
 target_include_directories(
     psycles_luisa_integrator_plugins_tests
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-    if(TEST psycles.luisa_integrator_plugins_${_backend})
-        set_tests_properties(
-            psycles.luisa_integrator_plugins_${_backend}
-            PROPERTIES TIMEOUT 240)
-    endif()
-endforeach()
 
 psycles_add_luisa_backend_test(
     TARGET
@@ -302,7 +260,7 @@ target_include_directories(
     psycles_luisa_bidir_mlt_tests
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
+foreach(_backend IN LISTS _psycles_backends)
     if(TEST psycles.luisa_bidir_mlt_${_backend})
         add_test(NAME psycles.mlt_stream_dimensions_${_backend}
             COMMAND psycles_luisa_bidir_mlt_tests ${_backend} --stream-dimensions)
@@ -344,7 +302,7 @@ target_include_directories(
     psycles_luisa_gdpt_tests
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
+foreach(_backend IN LISTS _psycles_backends)
     if(TEST psycles.luisa_gdpt_${_backend})
         add_test(NAME psycles.gdpt_samples_${_backend}
             COMMAND psycles_luisa_gdpt_tests ${_backend} --independent-samples)
@@ -367,7 +325,7 @@ target_include_directories(
     psycles_luisa_restir_pt_tests
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
+foreach(_backend IN LISTS _psycles_backends)
     if(TEST psycles.luisa_restir_pt_${_backend})
         add_test(NAME psycles.restir_samples_${_backend}
             COMMAND psycles_luisa_restir_pt_tests ${_backend} --independent-samples)
@@ -402,7 +360,7 @@ target_include_directories(
     psycles_luisa_nrc_tests
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
+foreach(_backend IN LISTS _psycles_backends)
     if(TEST psycles.luisa_nrc_${_backend})
         add_test(NAME psycles.nrc_transport_${_backend}
             COMMAND psycles_luisa_nrc_tests ${_backend} --transport)
@@ -439,18 +397,12 @@ psycles_add_luisa_backend_test(
         tests/test_luisa_scheduler_tiling.cpp
     TEST_STEM
         luisa_scheduler_tiling
+    TIMEOUT 240
     LIBRARIES Psycles::luisa_runtime)
 target_include_directories(
     psycles_luisa_scheduler_tiling_tests
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-    if(TEST psycles.luisa_scheduler_tiling_${_backend})
-        set_tests_properties(
-            psycles.luisa_scheduler_tiling_${_backend}
-            PROPERTIES TIMEOUT 240)
-    endif()
-endforeach()
 foreach(_slow IN ITEMS dx simd)
     if(TEST psycles.luisa_scheduler_tiling_${_slow})
         set_tests_properties(
@@ -474,18 +426,12 @@ psycles_add_luisa_backend_test(
         tests/test_luisa_ooc_accel_cache.cpp
     TEST_STEM
         luisa_ooc_accel_cache
+    TIMEOUT 300
     LIBRARIES Psycles::luisa_runtime)
 target_include_directories(
     psycles_luisa_ooc_accel_cache_tests
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-    if(TEST psycles.luisa_ooc_accel_cache_${_backend})
-        set_tests_properties(
-            psycles.luisa_ooc_accel_cache_${_backend}
-            PROPERTIES TIMEOUT 300)
-    endif()
-endforeach()
 foreach(_slow IN ITEMS dx simd)
     if(TEST psycles.luisa_ooc_accel_cache_${_slow})
         set_tests_properties(

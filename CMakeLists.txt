@@ -139,6 +139,8 @@ target_link_libraries(psycles_core
         Psycles::contract
         Psycles::bridge_cycles)
 
+set(_psycles_backends)
+set(_psycles_backend_targets)
 if(PSYCLES_ENABLE_LUISA)
     # Psycles uses the platform C++20 library throughout its host-side graph
     # compiler. Keep the Luisa public ABI on the same STL implementation and
@@ -333,6 +335,14 @@ if(PSYCLES_ENABLE_LUISA)
     endif()
 
     if(TARGET luisa::compute)
+        # Keep the names used by CTest and the dynamically loaded targets
+        # in the same order for applications, plugins and packaging.
+        foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
+            if(TARGET luisa-compute-backend-${_backend})
+                list(APPEND _psycles_backends ${_backend})
+                list(APPEND _psycles_backend_targets luisa-compute-backend-${_backend})
+            endif()
+        endforeach()
         if(TARGET psycles_frontend_blender)
             target_link_libraries(psycles_frontend_blender PRIVATE luisa-compute-core)
         endif()
@@ -362,15 +372,9 @@ if(PSYCLES_ENABLE_LUISA)
                 COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_capi_exports.py"
                         "$<TARGET_FILE:psycles_capi>")
         endif()
-        set(_capi_test_backends)
-        foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-            if(TARGET luisa-compute-backend-${_backend})
-                list(APPEND _capi_test_backends ${_backend})
-                add_dependencies(
-                    psycles_capi
-                    luisa-compute-backend-${_backend})
-            endif()
-        endforeach()
+        if(_psycles_backend_targets)
+            add_dependencies(psycles_capi ${_psycles_backend_targets})
+        endif()
 
         if(PSYCLES_BUILD_TESTS)
             add_executable(psycles_indexed_quad_packing_tests tests/test_indexed_quad_packing.cpp)
@@ -518,14 +522,14 @@ if(PSYCLES_ENABLE_LUISA)
                 add_test(NAME psycles.capi COMMAND psycles_capi_tests)
 
                 find_package(Python3 COMPONENTS Interpreter QUIET)
-                if(Python3_Interpreter_FOUND AND _capi_test_backends)
+                if(Python3_Interpreter_FOUND AND _psycles_backends)
                     add_test(
                         NAME psycles.python_direct_material_builder
                         COMMAND
                             "${Python3_EXECUTABLE}"
                             -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_python_direct_material_builder.py"
                             "$<TARGET_FILE_DIR:psycles_capi>"
-                            ${_capi_test_backends})
+                            ${_psycles_backends})
                 endif()
             endif()
 
@@ -618,13 +622,9 @@ if(PSYCLES_ENABLE_LUISA)
                 target_compile_options(psycles_blender PRIVATE
                     -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
             endif()
-            foreach(_backend IN ITEMS fallback simd metal metal4 hip vk dx cuda)
-                if(TARGET luisa-compute-backend-${_backend})
-                    add_dependencies(
-                        psycles_blender
-                        luisa-compute-backend-${_backend})
-                endif()
-            endforeach()
+            if(_psycles_backend_targets)
+                add_dependencies(psycles_blender ${_psycles_backend_targets})
+            endif()
 
             if(PSYCLES_BUILD_TESTS)
                 add_executable(psycles_blender_capi_tests
