@@ -15,18 +15,18 @@ namespace psycles::compiler::surfaces {
 struct WeightedTint {
     using Bind = std::function<void(scene::NodeId, std::string_view)>;
 
-    std::string label;
+    std::string label{};
     std::optional<Vec3f> color{Vec3f{1.f, 1.f, 1.f}};
     std::optional<float> gain{1.f};
     // Bindings override literals on graph edges. When a literal is unknown
     // provide the corresponding binder and, for a varying gain, scalar_gain.
-    Bind bind_color;
-    Bind bind_gain;
-    std::function<graph::ScalarSocket()> scalar_gain;
+    Bind bind_color{};
+    Bind bind_gain{};
+    std::function<graph::ScalarSocket()> scalar_gain{};
 };
 
 struct LayeredDielectric {
-    std::string label;
+    std::string label{};
     std::optional<scene::OutputRef> normal;
     bool reflection{};
     bool refraction{};

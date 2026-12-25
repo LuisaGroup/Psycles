@@ -7,6 +7,7 @@
 #include <psycles/compiler/graph/direct_builder.h>
 #include <psycles/compiler/graph/surfaces/diffuse.h>
 #include <psycles/compiler/graph/surfaces/interfaces.h>
+#include <psycles/compiler/graph/surfaces/layered_dielectric.h>
 #include <psycles/compiler/graph/surfaces/layers.h>
 #include <psycles/compiler/graph/surfaces/principled.h>
 #include <psycles/compiler/graph/shader_frontend.h>
@@ -20,6 +21,8 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <variant>
 
 namespace usd_graph = psycles::adapter::usd::graph;
 
@@ -85,6 +88,84 @@ void check_world_branch(const psycles::scene::ShaderGraph &dual,
     expect(mix->inputs.at("Factor").source.value().socket == "IsCameraRay", "camera selection");
 }
 
+void check_layered_dielectric() {
+    using namespace psycles::compiler;
+    using namespace psycles::scene;
+    using psycles::Vec3f;
+
+    // Literal weights fold into the glass tint. The base still needs the
+    // angular factor, and a thin shadow uses the original refraction tint.
+    MaterialDesc direct;
+    direct.name = "Layered";
+    graph::ValueBuilder ops{direct.shader};
+    surfaces::LayeredDielectric layers{};
+    layers.label = direct.name;
+    layers.reflection = layers.refraction = layers.thin_shadow = true;
+    layers.transmission.color = Vec3f{0.75f, 0.5f, 0.25f};
+    layers.transmission.gain = 1.f;
+    layers.translucent.emplace().gain = 0.5f;
+    const auto result = surfaces::layered_dielectric(ops, layers);
+    direct.shader.set_root(ShaderDomain::surface, result);
+    const auto &shadow_mix = *direct.shader.find(result.node);
+    expect(shadow_mix.type == node_type::mix_closure &&
+               shadow_mix.inputs.at("Factor").source.value().socket == "IsShadowRay",
+           "thin shadow switch");
+    const auto branch = [&](const ShaderNode &node, const std::string &socket) -> const ShaderNode & {
+        return *direct.shader.find(node.inputs.at(socket).source.value().node);
+    };
+    const auto &glass = branch(branch(shadow_mix, "A"), "A");
+    const auto &shadow = branch(shadow_mix, "B");
+    expect(glass.type == node_type::glass_bsdf && shadow.type == node_type::transparent_bsdf,
+           "layered interface closure types");
+    expect(glass.inputs.at("TransmissionTint").value ==
+               SocketValue::color({0.5f, 1.f / 3.f, 1.f / 6.f}),
+           "glass must only receive its normalized tint");
+    expect(shadow.inputs.at("Color").value == SocketValue::color(*layers.transmission.color),
+           "shadow inherited the camera path partition");
+    compile_to_svm(direct);
+
+    // Three channels of one texture drive three distinct gains. Only one
+    // inverse and one Fresnel gate may appear in the generated graph.
+    usd_graph::Network net;
+    net.material_name = "Textured layers";
+    auto &tex = net.add_node("Gains", "UsdUVTexture");
+    tex.inputs["file"].value = usd_graph::Asset{"gains.exr"};
+    auto &surface = net.add_node("Interface", "PxrSurface");
+    surface.inputs["refractionGain"].connection = usd_graph::Connection{"Gains", "g"};
+    surface.inputs["diffuseGain"].connection = usd_graph::Connection{"Gains", "r"};
+    surface.inputs["diffuseDoubleSided"].value = 1.f;
+    surface.inputs["diffuseTransmitGain"].connection = usd_graph::Connection{"Gains", "b"};
+    surface.inputs["glassIor"].connection = usd_graph::Connection{"Gains", "a"};
+    surface.inputs["normal"].connection = usd_graph::Connection{"Gains", "rgb"};
+    net.surface_output = usd_graph::Connection{"Interface", "bxdf_out"};
+    const auto material = usd_graph::MaterialBuilder{}.build(
+        net, [](std::string_view, ImageColorSpace) { return ImageId{1u}; });
+    expect(material.ok(), "textured dielectric did not build");
+    const ShaderNode *interface_node = nullptr;
+    const ShaderNode *gate = nullptr;
+    unsigned gates = 0u, divides = 0u, maxima = 0u;
+    for (const auto &node : material.material->shader.nodes()) {
+        if (node.type == node_type::glass_bsdf) interface_node = &node;
+        if (node.type == node_type::fresnel) {
+            gate = &node;
+            ++gates;
+        }
+        if (node.type == node_type::math) {
+            const auto &op = std::get<std::string>(node.properties.at("Operation").value);
+            divides += op == "DIVIDE";
+            maxima += op == "MAXIMUM";
+        }
+    }
+    expect(interface_node && gate && gates == 1u && divides == 1u && maxima == 4u,
+           "expected three nonnegative gains and one shared energy partition");
+    for (const auto *socket : {"IOR", "Normal"}) {
+        const auto &source = interface_node->inputs.at(socket).source;
+        expect(source && gate->inputs.at(socket).source == source,
+               "glass and base must use the same normal and IOR");
+    }
+    compile_to_svm(*material.material);
+}
+
 }// namespace
 
 int main() {
@@ -92,6 +173,8 @@ int main() {
     using namespace psycles::scene;
     using psycles::Vec2f;
     using psycles::Vec3f;
+
+    check_layered_dielectric();
 
     // 1. Default registry includes DirectMaterialBuilder and usd_graph::MaterialBuilder,
     //    and accepts CyclesShaderFrontend registration without coupling contract/.

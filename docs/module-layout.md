@@ -85,6 +85,13 @@ The [bridge registry](../include/psycles/bridge/registry.h) creates a fresh set
 of direct and USD builders for each caller. Link `Psycles::bridge_registry`
 only for discovery. A compiler-only target links neither adapter.
 
+For an interface above a diffuse or translucent substrate, pass literal or
+linked gains to [layered_dielectric](../include/psycles/compiler/graph/surfaces/layered_dielectric.h).
+The adapter resolves authored values and the compiler shares one partition
+across the layers. A linked gain can supply a color for the tint and a scalar
+for normalization. Keep both reads lazy so an unused lobe loads no textures.
+The glass and its Fresnel gate must use the same normal and IOR.
+
 An adapter with a complete graph can submit it directly. Keep source-specific
 names, socket coercion and unit conversions in the adapter. The Blender importer
 normalizes node trees and the Cycles adapter reads normalized closure trees.
