@@ -4,6 +4,7 @@
 
 #include "bsdf.h"
 #include <psycles/render/shaders/context/shader.h>
+#include <psycles/render/spectra/spectrum.h>
 #include <psycles/platform/vector_math.h>
 
 #include <luisa/dsl/sugar.h>
@@ -100,7 +101,7 @@ inline constexpr auto spectral_microfacet_type_mask =
   if (!kernel_globals.has_curves()) {
     return false;
   }
-  return (shader_data.type & primitive_curve) != 0u;
+  return (shader_data.type & shaders::primitive_curve) != 0u;
 }
 
 using platform::vector_math::square;

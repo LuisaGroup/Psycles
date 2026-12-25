@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "scattering_closure.h"
 #include <psycles/render/shaders/context/shader.h>
+#include <psycles/render/spectra/spectrum.h>
 #include "scattering_ops.h"
 #include <psycles/scene/optical_table.h>
 #include <psycles/compiler/graph/scattering_options.h>
@@ -29,8 +30,8 @@ Fiber make_fiber(const shaders::ShaderData &sd,Float3 view,const shaders::Scatte
     // Ribbons store 2*v-1. A round primitive has no intersection
     // v, so recover the same signed offset from its radial frame.
     const Float h=select(2.f*sd.v-1.f,
-        select(sd.v,Fiber::circular_offset(view),(sd.type&primitive_curve_thick)!=0u),
-        (sd.type&primitive_curve)!=0u);
+        select(sd.v,Fiber::circular_offset(view),(sd.type&shaders::primitive_curve_thick)!=0u),
+        (sd.type&shaders::primitive_curve)!=0u);
     Float3 sigma=max(p.primary,make_float3(0.f));
     $if(p.from_reflectance) { sigma=Fiber::absorption(p.primary,p.alpha_v); };
     return Fiber(view,h,p.ior,sigma,p.alpha_u,p.alpha_v,p.tilt);

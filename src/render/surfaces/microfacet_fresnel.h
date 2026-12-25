@@ -7,6 +7,10 @@
 #include <psycles/render/shaders/closures/parameters.h>
 #include <psycles/render/spectra/value.h>
 
+namespace psycles::render {
+class SpectrumInstance;
+} // namespace psycles::render
+
 namespace psycles::render::shaders {
 class KernelGlobals;
 } // namespace psycles::render::shaders
