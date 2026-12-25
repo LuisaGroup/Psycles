@@ -1,11 +1,10 @@
-#include "../../schedule/queues/buffer_clear.h"
-#include "../../schedule/coro/wavefront_step.h"
-#include "candidates.h"
-#include "../../schedule/queues/command_batch.h"
 #include "buffers.h"
+#include "candidates.h"
+#include "walk.h"
+
+#include "../../schedule/queues/buffer_clear.h"
 #include "../../sensors/raster_layout.h"
 #include "../transport/ris/init.h"
-#include <psycles/platform/device_execution.h>
 #include "../transport/ris/replay.h"
 #include "../transport/ris/reuse.h"
 
@@ -14,17 +13,16 @@
 #include "../../schedule/host_profiler_hook.h"
 
 #include <psycles/core/fast_div.h>
+#include <psycles/platform/device_execution.h>
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include "../registry/runner.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <utility>
-#include <vector>
 
 namespace psycles::render::detail {
 namespace {
@@ -153,7 +151,6 @@ public:
     const std::uint32_t pixel_count = std::max(dispatch.pixel_count, 1u);
     const auto shape = restir_pt::Shape::for_render(
         _int_cfg, pixel_count, dispatch.parameters.max_bounces);
-    const auto max_depth = shape.depth;
     const std::uint32_t total_samples = std::max(dispatch.samples, 1u);
     const bool is_cpu = platform::execution_policy(_scene->device).is_scalar_cpu();
 
@@ -166,10 +163,12 @@ public:
     const float d_min = std::max(_int_cfg.restir_min_distance, 0.0f);
 
     auto &b = _buffers;
+    auto &sample = b.sample;
+    auto &primary = sample.primary;
+    auto &current = sample.current;
     const auto growth = b.reserve(_scene->device, shape);
     if (growth.film) { _accum_passes = 0u; }
     if (growth.film || growth.history) { _has_prev_pass = false; }
-    const auto deep_cap = static_cast<std::uint32_t>(shape.deep());
 
     if (is_first_batch || _accum_passes == 0u) {
       _clear_values(stream, b.accum_rgb, pixel_count * 3u);
@@ -180,22 +179,30 @@ public:
     const auto cam_params = build_bidir_camera_params(
         dispatch.parameters, _camera_projection, {dispatch.width, dispatch.height});
     const auto vis_cap = static_cast<std::uint32_t>(shape.visibility());
-    const std::uint32_t init_gs = is_cpu ? pixel_count : std::min(pixel_count, 65536u);
-    const std::uint32_t deep_disp = is_cpu ? deep_cap : std::min(deep_cap, 131072u);
-    const auto di_cap = static_cast<std::uint32_t>(shape.direct());
-    const std::uint32_t di_disp = is_cpu ? di_cap : std::min(di_cap, 131072u);
+    const std::uint32_t pixel_gs = is_cpu ? pixel_count : std::min(pixel_count, 65536u);
     const std::uint32_t vis_gs = is_cpu ? vis_cap : std::min(vis_cap, 131072u);
     const std::uint32_t x2_gs = is_cpu ? vis_cap : std::min(vis_cap, 65536u);
     constexpr std::uint32_t kTemporalEpoch = 8u;
 
-    double prof_init_ms = 0.0, prof_cam_ms = 0.0, prof_tr1_ms = 0.0, prof_pr1_ms = 0.0;
-    double prof_vis1_ms = 0.0, prof_trd_ms = 0.0, prof_indd_ms = 0.0, prof_visd_ms = 0.0;
-    double prof_fin_ms = 0.0, prof_acc_ms = 0.0;
+    double prof_acc_ms = 0.0;
     double prof_sp_lam_ms = 0.0, prof_sp_nl_ms = 0.0, prof_sp_vis_ms = 0.0;
     double prof_sp_x2_ms = 0.0, prof_sp_res_ms = 0.0;
     const auto layout = sensors::RasterLayout::from(dispatch.parameters);
-    const auto cam_wdiv = core::make_fast_div_u32(cam_params.window_w);
     const auto spatial_wdiv = core::make_fast_div_u32(width);
+    restir_pt::CandidateWalk candidates{
+        .shading = _candidates,
+        .aux = _aux_kernels,
+        .clear_counts = _clear_counts,
+        .parameters = dispatch.parameters,
+        .filter_table = dispatch.filter_table,
+        .has_filter = dispatch.has_pixel_filter(),
+        .shape = shape,
+        .cam_params = cam_params,
+        .layout = layout,
+        .tau_r = tau_r,
+        .d_min = d_min,
+        .is_cpu = is_cpu,
+        .has_non_lambertian = _has_non_lambertian};
 
     for (std::uint32_t s = 0u; s < total_samples; ++s) {
       const std::uint32_t pass_id = dispatch.sample_first + s;
@@ -203,206 +210,70 @@ public:
           use_temporal && _has_prev_pass && ((_accum_passes % kTemporalEpoch) != 0u);
       // An empty queue for one sample says nothing about later paths.
       // Only the compiled closure set can eliminate a phase for all samples.
-      scheduler::CommandBatch batch{stream, luisa::compute::CommandList{}, !_profile};
-      auto prof_stamp = [&]() -> double {
-        batch.flush();
-        stream << synchronize();
-        return std::chrono::duration<double, std::milli>(
-                   std::chrono::steady_clock::now().time_since_epoch())
-            .count();
-      };
+      restir_pt::SampleCommands commands{stream, _profile};
+      auto &batch = commands.batch;
+      candidates.generate(commands, sample, pass_id);
 
-      const double t0 = _profile ? prof_stamp() : 0.0;
-
-      {
-      [[maybe_unused]] auto _hp_init = detail::host_profile_zone("psycles.restir_pt.init");
-      // ------------------------------------------------------------------
-      // Phase 1: Ultra-Lean Coalesced SoA Initial Candidate Generation
-      // ------------------------------------------------------------------
-      batch.push((*_aux_kernels.init_cam_k)(b.closest.active_a, b.closest.trace_rays,
-                                           b.current.di_fw, b.di_em_fw, b.current.gi_fw, b.current.m_pair, b.primary.fb,
-                                           b.gi_init_wsum, b.gi_init_rng, b.rc_meta_valid, b.rc_sum_F, b.rc_sum_Ltail,
-                                           b.current.x2_nee, b.direct_emit, b.counters,
-                                           dispatch.filter_table, dispatch.has_pixel_filter() ? 1u : 0u,
-                                           dispatch.parameters, cam_params, pixel_count, pass_id,
-                                           cam_wdiv.mul, cam_wdiv.shift)
-                    .dispatch(pixel_count));
-      const double t_cam = _profile ? prof_stamp() : 0.0;
-      if (_profile) prof_cam_ms += t_cam - t0;
-
-      // Primary trace, then the initial direct-light reservoir.
-      batch.push((*_aux_kernels.trace_closest_gs_k)(
-                     b.closest.trace_rays, b.closest.trace_hits, b.counters, 0u, kInvalidId, pixel_count)
-                     .dispatch(pixel_count));
-      const double t_tr1 = _profile ? prof_stamp() : 0.0;
-      if (_profile) prof_tr1_ms += t_tr1 - t_cam;
-
-      batch.push((*_candidates.primary)(b.closest.trace_rays, b.closest.trace_hits, b.init_walks,
-                                    b.primary.ng_depth, b.primary.p_flags, b.primary.ns_scale,
-                                    b.primary.alb, b.primary.beta, b.primary.wi_bu, b.primary.ip_bv,
-                                    b.primary.fb, b.current.m_pair, b.direct_emit, b.closest.active_b, b.trace_rays_b,
-                                    b.init_di_rays, b.init_di_fw_pl, b.init_di_geom_pl,
-                                    b.counters, pixel_count,
-                                    dispatch.parameters, max_depth, pass_id, tau_r)
-                     .dispatch(pixel_count));
-      std::swap(b.closest.trace_rays, b.trace_rays_b);
-      const double t_pr1 = _profile ? prof_stamp() : 0.0;
-      if (_profile) prof_pr1_ms += t_pr1 - t_tr1;
-
-      batch.push((*_aux_kernels.init_di_vis_k)(b.init_di_rays, b.init_di_fw_pl, b.init_di_geom_pl,
-                                              b.counters, 2u, di_cap,
-                                              b.direct_emit, b.current.di_fw, b.current.di_geom)
-                     .dispatch(di_disp));
-      batch.flush(); // end of init primary+vis batch
-      if (_profile) prof_vis1_ms += prof_stamp() - t_pr1;
-
-      // The primary shader wrote B. Indirect candidates resume there and
-      // trace_closest clears the opposite counter in the same dispatch.
-      const scheduler::WavefrontRange indirect{
-          .first_depth = 2u, .end_depth = max_depth + 2u, .completed = 1u};
-      scheduler::record_wavefront_steps(b.closest.active_a, b.closest.active_b, indirect,
-                                         [&](std::uint32_t d, auto queues) {
-        auto [in_act, out_act, in_off, out_off] = queues;
-        const double td0 = _profile ? prof_stamp() : 0.0;
-        batch.push((*_aux_kernels.trace_closest_gs_k)(
-                       b.closest.trace_rays, b.closest.trace_hits, b.counters, in_off, out_off, pixel_count)
-                       .dispatch(init_gs));
-        const double td1 = _profile ? prof_stamp() : 0.0;
-        if (_profile) prof_trd_ms += td1 - td0;
-
-        const bool run_smooth_vis = d <= max_depth;
-        if (run_smooth_vis) {
-          batch.flush(); // order counter[2] clear after prior dispatches
-          _clear_counts(stream, b.counters.view(2u, 1u), 1u);
-        }
-
-        batch.push((*_candidates.indirect)(b.init_walks, in_act, b.closest.trace_hits,
-                                      b.primary.ng_depth, b.primary.p_flags, b.primary.ns_scale,
-                                      b.primary.alb, b.primary.beta, b.primary.wi_bu, b.primary.ip_bv,
-                                      b.primary.fb, b.current.m_pair, b.direct_emit, b.di_em_fw, b.di_em_geom,
-                                      b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng,
-                                      b.rc_meta, b.rc_meta_valid, b.rc_sum_F, b.rc_sum_Ltail,
-                                      out_act, b.closest.trace_rays,
-                                      b.init_deep_rays, b.init_deep_payloads,
-                                      b.init_smooth_rays, b.init_smooth_payloads,
-                                      b.init_delayed_di_rays, b.init_delayed_di_fw_pl, b.init_delayed_di_geom_pl,
-                                      b.counters,
-                                      in_off, out_off, pixel_count, deep_cap, di_cap,
-                                      dispatch.parameters, d, max_depth, pass_id, tau_r, d_min)
-                       .dispatch(init_gs));
-        const double td2 = _profile ? prof_stamp() : 0.0;
-        if (_profile) prof_indd_ms += td2 - td1;
-
-        if (run_smooth_vis) {
-          batch.push((*_aux_kernels.init_deep_vis_k)(b.init_smooth_rays, b.init_smooth_payloads,
-                                                     b.counters, 2u, pixel_count,
-                                                     b.direct_emit, b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng,
-                                                     b.rc_sum_F, b.rc_sum_Ltail, b.current.x2_nee)
-                         .dispatch(init_gs));
-          batch.flush(); // one submit per indirect bounce
-          if (_profile) prof_visd_ms += prof_stamp() - td2;
-        } else {
-          batch.flush();
-        }
-      });
-
-      // Drain reconnected and delayed direct visibility after all bounces.
-      const double tvd0 = _profile ? prof_stamp() : 0.0;
-      if (max_depth >= 2u) {
-        batch.push((*_aux_kernels.init_deep_vis_k)(b.init_deep_rays, b.init_deep_payloads,
-                                                  b.counters, 3u, deep_cap,
-                                                  b.direct_emit, b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng,
-                                                  b.rc_sum_F, b.rc_sum_Ltail, b.current.x2_nee)
-                       .dispatch(deep_disp));
-        if (_has_non_lambertian) {
-          batch.push((*_aux_kernels.init_di_vis_k)(b.init_delayed_di_rays, b.init_delayed_di_fw_pl, b.init_delayed_di_geom_pl,
-                                                  b.counters, 4u, di_cap,
-                                                  b.direct_emit, b.current.di_fw, b.current.di_geom)
-                         .dispatch(di_disp));
-        }
-      }
-      batch.flush();
-      const double tvd1 = _profile ? prof_stamp() : 0.0;
-      if (_profile) prof_visd_ms += tvd1 - tvd0;
-
-      const double tf0 = _profile ? prof_stamp() : 0.0;
-      batch.push((*_aux_kernels.init_finalize_k)(b.current.di_fw, b.current.di_geom, b.di_em_fw, b.di_em_geom,
-                                                b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng, b.current.m_pair,
-                                                b.rc_meta, b.rc_meta_valid, b.rc_sum_F, b.rc_sum_Ltail,
-                                                b.current.x2_nee, pixel_count, pass_id, layout)
-                     .dispatch(pixel_count));
-      batch.flush();
-      const double tf1 = _profile ? prof_stamp() : 0.0;
-      if (_profile) {
-        prof_fin_ms += tf1 - tf0;
-        prof_init_ms += tf1 - t0;
-      }
-      } // psycles.restir_pt.init
-
-      // ------------------------------------------------------------------
-      // Phase 2: Optional Offline Pass-to-Pass Temporal Reuse (DI + GI)
-      // ------------------------------------------------------------------
+      // Reuse the previous pass before spatial resampling.
       if (do_temporal && _reuse_kernels.temporal_prep_k && _reuse_kernels.temporal_merge_k) {
         [[maybe_unused]] auto _hp_temporal = detail::host_profile_zone("psycles.restir_pt.temporal");
         batch.flush();
-        _clear_counts(stream, b.counters, 3u);
+        _clear_counts(stream, sample.counters, 3u);
         batch.push((*_reuse_kernels.temporal_prep_k)(
-                       b.primary.ng_depth, b.primary.p_flags, b.primary.ns_scale,
-                       b.primary.alb, b.primary.beta, b.primary.wi_bu, b.primary.ip_bv,
-                       b.previous.ng_depth, b.primary.fb, b.previous.fb,
+                       primary.ng_depth, primary.p_flags, primary.ns_scale,
+                       primary.alb, primary.beta, primary.wi_bu, primary.ip_bv,
+                       b.previous.ng_depth, primary.fb, b.previous.fb,
                        b.history.di_fw, b.history.di_geom, b.history.gi_fw, b.history.gi_geom,
-                       b.shift_di, b.shift_gi, b.rc_vis_items, b.counters,
+                       b.shift_di, b.shift_gi, b.rc_vis_items, sample.counters,
                        vis_cap, pixel_count, 0u, dispatch.parameters, tau_r, d_min)
                        .dispatch(pixel_count));
         batch.push((*_shift_kernels.trace_rc_vis_k)(
-                       b.rc_vis_items, b.counters, 0u, 1u, vis_cap, b.x2_svm_queue,
+                       b.rc_vis_items, sample.counters, 0u, 1u, vis_cap, b.x2_svm_queue,
                        b.history.di_geom, b.history.gi_geom, b.shift_di, b.shift_gi)
                        .dispatch(vis_gs));
         if (_has_non_lambertian) {
           batch.push((*_shift_kernels.eval_x2_svm_k)(
-                         b.rc_vis_items, b.x2_svm_queue, b.counters, 1u, vis_cap,
+                         b.rc_vis_items, b.x2_svm_queue, sample.counters, 1u, vis_cap,
                          b.history.gi_geom, b.history.x2_nee, b.shift_gi, dispatch.parameters, tau_r)
                          .dispatch(x2_gs));
         }
         batch.flush(); // order counter clear after first temporal direction
-        _clear_counts(stream, b.counters, 3u);
+        _clear_counts(stream, sample.counters, 3u);
         batch.push((*_reuse_kernels.temporal_prep_k)(
                        b.previous.ng_depth, b.previous.p_flags, b.previous.ns_scale,
                        b.previous.alb, b.previous.beta, b.previous.wi_bu, b.previous.ip_bv,
-                       b.primary.ng_depth, b.previous.fb, b.primary.fb,
-                       b.current.di_fw, b.current.di_geom, b.current.gi_fw, b.current.gi_geom,
-                       b.shift_di, b.shift_gi, b.rc_vis_items, b.counters,
+                       primary.ng_depth, b.previous.fb, primary.fb,
+                       current.di_fw, current.di_geom, current.gi_fw, current.gi_geom,
+                       b.shift_di, b.shift_gi, b.rc_vis_items, sample.counters,
                        vis_cap, pixel_count, 1u, dispatch.parameters, tau_r, d_min)
                        .dispatch(pixel_count));
         batch.push((*_shift_kernels.trace_rc_vis_k)(
-                       b.rc_vis_items, b.counters, 0u, 1u, vis_cap, b.x2_svm_queue,
-                       b.current.di_geom, b.current.gi_geom, b.shift_di, b.shift_gi)
+                       b.rc_vis_items, sample.counters, 0u, 1u, vis_cap, b.x2_svm_queue,
+                       current.di_geom, current.gi_geom, b.shift_di, b.shift_gi)
                        .dispatch(vis_gs));
         if (_has_non_lambertian) {
           batch.push((*_shift_kernels.eval_x2_svm_k)(
-                         b.rc_vis_items, b.x2_svm_queue, b.counters, 1u, vis_cap,
-                         b.current.gi_geom, b.current.x2_nee, b.shift_gi, dispatch.parameters, tau_r)
+                         b.rc_vis_items, b.x2_svm_queue, sample.counters, 1u, vis_cap,
+                         current.gi_geom, current.x2_nee, b.shift_gi, dispatch.parameters, tau_r)
                          .dispatch(x2_gs));
         }
 
         const std::uint32_t t_seed = host_hash32(dispatch.parameters.seed ^ (pass_id * 0x85ebca6bu + 17u));
         batch.push((*_reuse_kernels.temporal_merge_k)(
-                       b.primary.ng_depth, b.previous.ng_depth,
-                       b.current.di_fw, b.current.di_geom, b.history.di_fw, b.history.di_geom,
-                       b.current.gi_fw, b.current.gi_geom, b.history.gi_fw, b.history.gi_geom,
-                       b.current.x2_nee, b.history.x2_nee, b.current.m_pair, b.history.m_pair,
-                       b.primary.fb, b.previous.fb,
+                       primary.ng_depth, b.previous.ng_depth,
+                       current.di_fw, current.di_geom, b.history.di_fw, b.history.di_geom,
+                       current.gi_fw, current.gi_geom, b.history.gi_fw, b.history.gi_geom,
+                       current.x2_nee, b.history.x2_nee, current.m_pair, b.history.m_pair,
+                       primary.fb, b.previous.fb,
                        b.shift_di, b.shift_gi,
                        b.next.di_fw, b.next.di_geom, b.next.gi_fw, b.next.gi_geom, b.next.x2_nee, b.next.m_pair,
                        pixel_count, std::min(m_cap, 12.0f), t_seed, layout)
                        .dispatch(pixel_count));
-        std::swap(b.current, b.next);
+        std::swap(current, b.next);
         batch.flush();
       }
 
-      // ------------------------------------------------------------------
-      // Phase 3: Fused Lambertian Hardware-RT + Compacted Non-Lambertian Spatial Reuse
-      // ------------------------------------------------------------------
+      // Spatial reuse compacts the non-Lambertian work separately.
       const std::uint32_t eff_rounds =
           (do_temporal && spatial_rounds > 1u) ? 1u : spatial_rounds;
 
@@ -414,96 +285,95 @@ public:
             dispatch.parameters.seed ^ (pass_id * 0x9e3779b9u) ^ (r * 0x7f4a7c15u + 31u));
         const auto off = make_spatial_xor_offsets(r_seed, spatial_k, rad_r);
 
-        const double tl0 = _profile ? prof_stamp() : 0.0;
+        const double tl0 = _profile ? commands.stamp() : 0.0;
         batch.flush();
-        _clear_counts(stream, b.counters, 3u);
+        _clear_counts(stream, sample.counters, 3u);
         batch.push((*_shift_kernels.spatial_shift_lambert_k)(
-                       b.primary.ng_depth, b.primary.p_flags, b.primary.ns_scale,
-                       b.primary.alb, b.primary.beta, b.primary.ip_bv,
-                       b.current.di_fw, b.current.di_geom, b.current.gi_fw, b.current.gi_geom, b.current.m_pair, b.primary.fb,
+                       primary.ng_depth, primary.p_flags, primary.ns_scale,
+                       primary.alb, primary.beta, primary.ip_bv,
+                       current.di_fw, current.di_geom, current.gi_fw, current.gi_geom, current.m_pair, primary.fb,
                        b.shift_di, b.shift_gi, b.rc_vis_items, b.x2_svm_queue,
-                       b.nonlamb_queue, b.counters, vis_cap, width, height, off, d_min,
+                       b.nonlamb_queue, sample.counters, vis_cap, width, height, off, d_min,
                        spatial_wdiv.mul, spatial_wdiv.shift)
                        .dispatch(pixel_count));
         batch.flush();
-        if (_profile) prof_sp_lam_ms += prof_stamp() - tl0;
+        if (_profile) prof_sp_lam_ms += commands.stamp() - tl0;
 
         if (_has_non_lambertian) {
-          const double tn0 = _profile ? prof_stamp() : 0.0;
+          const double tn0 = _profile ? commands.stamp() : 0.0;
           batch.push((*_reuse_kernels.spatial_prep_nonlamb_k)(
-                         b.nonlamb_queue, b.primary.ng_depth, b.primary.p_flags,
-                         b.primary.beta, b.primary.wi_bu, b.primary.ip_bv,
-                         b.current.di_fw, b.current.di_geom, b.current.gi_fw, b.current.gi_geom, b.primary.fb,
-                         b.rc_vis_items, b.counters, vis_cap, dispatch.parameters,
+                         b.nonlamb_queue, primary.ng_depth, primary.p_flags,
+                         primary.beta, primary.wi_bu, primary.ip_bv,
+                         current.di_fw, current.di_geom, current.gi_fw, current.gi_geom, primary.fb,
+                         b.rc_vis_items, sample.counters, vis_cap, dispatch.parameters,
                          width, height, off, tau_r, d_min,
                          spatial_wdiv.mul, spatial_wdiv.shift)
-                         .dispatch(init_gs));
-          const double tn1 = _profile ? prof_stamp() : 0.0;
+                         .dispatch(pixel_gs));
+          const double tn1 = _profile ? commands.stamp() : 0.0;
           if (_profile) prof_sp_nl_ms += tn1 - tn0;
 
           batch.push((*_shift_kernels.trace_rc_vis_k)(
-                         b.rc_vis_items, b.counters, 0u, 1u, vis_cap, b.x2_svm_queue,
-                         b.current.di_geom, b.current.gi_geom, b.shift_di, b.shift_gi)
+                         b.rc_vis_items, sample.counters, 0u, 1u, vis_cap, b.x2_svm_queue,
+                         current.di_geom, current.gi_geom, b.shift_di, b.shift_gi)
                          .dispatch(vis_gs));
           batch.flush();
-          if (_profile) prof_sp_vis_ms += prof_stamp() - tn1;
+          if (_profile) prof_sp_vis_ms += commands.stamp() - tn1;
 
-          const double tx0 = _profile ? prof_stamp() : 0.0;
+          const double tx0 = _profile ? commands.stamp() : 0.0;
           batch.push((*_shift_kernels.eval_x2_svm_k)(
-                         b.rc_vis_items, b.x2_svm_queue, b.counters, 1u, vis_cap,
-                         b.current.gi_geom, b.current.x2_nee, b.shift_gi, dispatch.parameters, tau_r)
+                         b.rc_vis_items, b.x2_svm_queue, sample.counters, 1u, vis_cap,
+                         current.gi_geom, current.x2_nee, b.shift_gi, dispatch.parameters, tau_r)
                          .dispatch(x2_gs));
           batch.flush();
-          if (_profile) prof_sp_x2_ms += prof_stamp() - tx0;
+          if (_profile) prof_sp_x2_ms += commands.stamp() - tx0;
         }
 
-        const double tr0 = _profile ? prof_stamp() : 0.0;
+        const double tr0 = _profile ? commands.stamp() : 0.0;
         const std::uint32_t copy_geom = ((r + 1u < eff_rounds) || use_temporal) ? 1u : 0u;
         batch.push((*_reuse_kernels.spatial_resample_k)(
-                       b.primary.ng_depth, b.current.di_fw, b.current.di_geom,
-                       b.current.gi_fw, b.current.gi_geom, b.current.x2_nee, b.current.m_pair, b.primary.fb,
+                       primary.ng_depth, current.di_fw, current.di_geom,
+                       current.gi_fw, current.gi_geom, current.x2_nee, current.m_pair, primary.fb,
                        b.shift_di, b.shift_gi,
                        b.next.di_fw, b.next.di_geom, b.next.gi_fw, b.next.gi_geom, b.next.x2_nee, b.next.m_pair,
                        width, height, off, m_cap, r_seed ^ 0x517cc1b7u, copy_geom, layout)
                        .dispatch(pixel_count));
-        std::swap(b.current, b.next);
+        std::swap(current, b.next);
         batch.flush();
-        if (_profile) prof_sp_res_ms += prof_stamp() - tr0;
+        if (_profile) prof_sp_res_ms += commands.stamp() - tr0;
       }
       } // psycles.restir_pt.spatial
 
-      // ------------------------------------------------------------------
-      // Phase 4: Accumulate Pass Estimate (direct_emit + DI + GI)
-      // ------------------------------------------------------------------
+      // Accumulate once after both reuse stages.
       _accum_passes += 1u;
-      const double ta0 = _profile ? prof_stamp() : 0.0;
-      batch.push((*_aux_kernels.accum_k)(b.direct_emit, b.current.di_fw, b.current.gi_fw, b.accum_rgb,
+      const double ta0 = _profile ? commands.stamp() : 0.0;
+      batch.push((*_aux_kernels.accum_k)(sample.direct_emit, current.di_fw, current.gi_fw, b.accum_rgb,
                                         dispatch.combined, dispatch.sample_count,
                                         pixel_count, _accum_passes)
                      .dispatch(pixel_count));
       batch.flush();
-      if (_profile) prof_acc_ms += prof_stamp() - ta0;
+      if (_profile) prof_acc_ms += commands.stamp() - ta0;
 
       if (use_temporal) {
-        std::swap(b.history, b.current);
-        std::swap(b.previous, b.primary);
+        std::swap(b.history, current);
+        std::swap(b.previous, primary);
         _has_prev_pass = true;
       }
     }
 
     if (_profile) {
+      const auto &timings = candidates.timings;
       const double inv = 1.0 / static_cast<double>(total_samples);
       std::cout << "[ReSTIR Profile v5] passes=" << total_samples
                 << " non_lambertian=" << _has_non_lambertian
-                << " | init=" << prof_init_ms * inv
-                << "ms (cam=" << prof_cam_ms * inv
-                << " tr1=" << prof_tr1_ms * inv
-                << " pr1=" << prof_pr1_ms * inv
-                << " vis1=" << prof_vis1_ms * inv
-                << " trd=" << prof_trd_ms * inv
-                << " indd=" << prof_indd_ms * inv
-                << " visd=" << prof_visd_ms * inv
-                << " fin=" << prof_fin_ms * inv
+                << " | init=" << timings.total * inv
+                << "ms (cam=" << timings.camera * inv
+                << " tr1=" << timings.primary_trace * inv
+                << " pr1=" << timings.primary_shade * inv
+                << " vis1=" << timings.primary_visibility * inv
+                << " trd=" << timings.indirect_trace * inv
+                << " indd=" << timings.indirect_shade * inv
+                << " visd=" << timings.indirect_visibility * inv
+                << " fin=" << timings.finalize * inv
                 << ") acc=" << prof_acc_ms * inv
                 << "ms | sp_lam=" << prof_sp_lam_ms * inv
                 << "ms sp_nl=" << prof_sp_nl_ms * inv

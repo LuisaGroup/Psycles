@@ -64,11 +64,21 @@ shares the main camera path.
 | NRC | Serial or staged camera prefix, model inference and delayed resolve | Suffix targets, optimization and EMA publication |
 | SPPM | Photon segments and the shared camera path, with staged fault replay | Build photon maps, gather and update radii |
 
-GDPT reserves shared frames only for staged walks. ReSTIR PT currently
-reserves its own queues and no Coro frames. For either layout the same
-typed visitor measures and allocates private buffers. SPPM uses the camera
-pipeline with a photon phase. Each estimator declares its own support for
-materials, sensors and traversal.
+GDPT reserves shared frames only for staged walks. ReSTIR PT reserves
+private queues and no Coro frames. The same typed visitor measures and
+allocates the private buffers for either layout.
+
+ReSTIR PT prepares its [candidate shaders](../src/render/integrators/restir_pt/candidates.cpp)
+during executor construction. The [candidate walk](../src/render/integrators/restir_pt/walk.cpp)
+borrows the current sample, filter and camera inputs. It resolves smooth
+visibility before the next bounce can read the GI reservoir. It drains
+deep and delayed direct visibility after the last bounce, then finalizes
+both reservoirs. The [integrator](../src/render/integrators/restir_pt/plugin.cpp)
+owns temporal and spatial reuse, the film write and the history swap.
+The candidate buffers have no access to history or film.
+
+SPPM uses the camera pipeline with a photon phase. Each estimator declares
+its own support for materials, sensors and traversal.
 
 ## Transport invariants
 

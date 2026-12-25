@@ -304,6 +304,13 @@ class ModuleBoundaries(unittest.TestCase):
             plugin = (root / family / "plugin.cpp").read_text(encoding="utf-8")
             body = plugin.split("  void render(", 1)[1].split("\n  }", 1)[0]
             self.assertNotRegex(body, r"\b(?:compile\w*|ensure_\w*kernel\w*|initialize)\s*\(", family)
+        walk = root / "restir_pt/walk.cpp"
+        self.assertNotRegex(walk.read_text(encoding="utf-8"), r"\b(?:compile\w*|initialize)\s*\(")
+        for name in ("candidates.cpp", "candidates.h", "walk.cpp", "walk.h"):
+            stage = root / "restir_pt" / name
+            for dep in self.graph[stage]:
+                self.assertNotIn(dep, {root / "transport/ris/replay.h", root / "transport/ris/reuse.h"},
+                                 f"ReSTIR candidate generation depends on reuse in {relative(stage)}")
         for family in ("transport/mlt", "veach_mlt"):
             buffers = (root / family / "buffers.h").read_text(encoding="utf-8")
             self.assertNotRegex(buffers, r"\b(?:compile|initialize)\s*\(", family)

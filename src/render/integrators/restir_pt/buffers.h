@@ -63,11 +63,13 @@ struct Reservoirs {
   Buffer<luisa::float2> m_pair;
 };
 
-struct Buffers {
+// The candidate walk can mutate active rays and the current sample. It has
+// no binding for history, the spatial destination or the accumulation film.
+struct CandidateBuffers {
   Buffer<luisa::uint> counters;
-  Buffer<float> accum_rgb, direct_emit;
-  Primary primary, previous;
-  Reservoirs current, next, history;
+  Buffer<float> direct_emit;
+  Primary primary;
+  Reservoirs current;
   Buffer<luisa::float4> di_em_fw;
   Buffer<ris::RestirDiGeomGpu> di_em_geom;
   Buffer<float> gi_init_wsum;
@@ -83,11 +85,18 @@ struct Buffers {
   Buffer<ris::RestirShadowRayGpu> init_deep_rays, init_smooth_rays;
   Buffer<ris::RestirDeepNeePayloadGpu> init_deep_payloads, init_smooth_payloads;
 
+  scheduler::SubpathQueues<bidir::WfTraceRayGpu, bidir::WfTraceHitGpu> closest;
+  Buffer<bidir::WfTraceRayGpu> trace_rays_b;
+};
+
+struct Buffers {
+  CandidateBuffers sample;
+  Buffer<float> accum_rgb;
+  Primary previous;
+  Reservoirs next, history;
   Buffer<luisa::float4> shift_di, shift_gi;
   Buffer<ris::RestirRcVisItemGpu> rc_vis_items;
   Buffer<luisa::uint> x2_svm_queue, nonlamb_queue;
-  scheduler::SubpathQueues<bidir::WfTraceRayGpu, bidir::WfTraceHitGpu> closest;
-  Buffer<bidir::WfTraceRayGpu> trace_rays_b;
 
   [[nodiscard]] static core::RenderMemoryPlan cold_plan(const RenderMemoryRequest &r) noexcept {
     return Buffers{}.plan(Shape::for_render(r));
@@ -138,38 +147,39 @@ private:
       request(r.x2_nee, count);
       request(r.m_pair, count);
     };
+    auto &sample = s.sample;
     // Two active queues, direct or smooth visibility, deep visibility, delayed direct.
-    request(s.counters, 5u);
+    request(sample.counters, 5u);
     request(s.accum_rgb, n * 3u);
-    request(s.direct_emit, n * 3u);
-    primary_buffers(s.primary, n);
-    reservoirs(s.current, n);
+    request(sample.direct_emit, n * 3u);
+    primary_buffers(sample.primary, n);
+    reservoirs(sample.current, n);
     reservoirs(s.next, n);
     primary_buffers(s.previous, shape.temporal ? n : 0u);
     reservoirs(s.history, shape.temporal ? n : 0u);
-    request(s.di_em_fw, n);
-    request(s.di_em_geom, n);
-    request(s.gi_init_wsum, n);
-    request(s.gi_init_rng, n);
-    request(s.rc_meta, n);
-    request(s.rc_meta_valid, n);
-    request(s.rc_sum_F, n * 3u);
-    request(s.rc_sum_Ltail, n * 3u);
-    request(s.init_walks, n);
+    request(sample.di_em_fw, n);
+    request(sample.di_em_geom, n);
+    request(sample.gi_init_wsum, n);
+    request(sample.gi_init_rng, n);
+    request(sample.rc_meta, n);
+    request(sample.rc_meta_valid, n);
+    request(sample.rc_sum_F, n * 3u);
+    request(sample.rc_sum_Ltail, n * 3u);
+    request(sample.init_walks, n);
     const auto direct = shape.direct();
-    request(s.init_di_rays, direct);
-    request(s.init_di_fw_pl, direct);
-    request(s.init_di_geom_pl, direct);
-    request(s.init_delayed_di_rays, direct);
-    request(s.init_delayed_di_fw_pl, direct);
-    request(s.init_delayed_di_geom_pl, direct);
-    request(s.init_smooth_rays, n);
-    request(s.init_smooth_payloads, n);
+    request(sample.init_di_rays, direct);
+    request(sample.init_di_fw_pl, direct);
+    request(sample.init_di_geom_pl, direct);
+    request(sample.init_delayed_di_rays, direct);
+    request(sample.init_delayed_di_fw_pl, direct);
+    request(sample.init_delayed_di_geom_pl, direct);
+    request(sample.init_smooth_rays, n);
+    request(sample.init_smooth_payloads, n);
     request(s.nonlamb_queue, n);
-    scheduler::visit_subpath_queues(s.closest, shape.pixels, request);
-    request(s.trace_rays_b, n);
-    request(s.init_deep_rays, shape.deep());
-    request(s.init_deep_payloads, shape.deep());
+    scheduler::visit_subpath_queues(sample.closest, shape.pixels, request);
+    request(sample.trace_rays_b, n);
+    request(sample.init_deep_rays, shape.deep());
+    request(sample.init_deep_payloads, shape.deep());
     request(s.shift_di, shape.shifts());
     request(s.shift_gi, shape.shifts());
     request(s.rc_vis_items, shape.visibility());

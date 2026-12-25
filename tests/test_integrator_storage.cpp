@@ -156,6 +156,7 @@ void check_restir(Device &device) {
               first.shifts() == 26u && first.visibility() == 52u,
           "ReSTIR PT initial budget and minimum queue limits");
   pt::Buffers storage;
+  auto &sample = storage.sample;
   const auto initial = storage.reserve(device, first);
   const auto warm = storage.plan(first);
   auto more_shaders = a;
@@ -165,9 +166,11 @@ void check_restir(Device &device) {
   require(initial.film && !initial.history &&
               warm.current == cold.peak() && !warm.additional &&
               !storage.previous.ng_depth && !storage.history.di_fw &&
-              storage.closest.trace_rays.size() == 13u && storage.trace_rays_b.size() == 13u &&
-              storage.counters.size() == 5u &&
-              storage.init_deep_payloads.size() == 52u && storage.x2_svm_queue.size() == 52u,
+              sample.closest.trace_rays.size() == 13u && sample.trace_rays_b.size() == 13u &&
+              sample.counters.size() == 5u && sample.init_walks.size() == 13u &&
+              sample.init_di_rays.size() == 26u && sample.init_delayed_di_rays.size() == 26u &&
+              sample.init_smooth_rays.size() == 13u && sample.init_deep_rays.size() == 52u &&
+              sample.init_deep_payloads.size() == 52u && storage.x2_svm_queue.size() == 52u,
           "ReSTIR PT cold plan disagrees with allocations");
 
   cfg.restir_temporal_reuse = true;
@@ -182,9 +185,9 @@ void check_restir(Device &device) {
           "ReSTIR PT temporal delta");
   const auto history = storage.reserve(device, temporal);
   require(!history.film && history.history, "ReSTIR PT history growth");
-  std::swap(storage.current, storage.next);
-  std::swap(storage.current, storage.history);
-  std::swap(storage.primary, storage.previous);
+  std::swap(sample.current, storage.next);
+  std::swap(sample.current, storage.history);
+  std::swap(sample.primary, storage.previous);
   require(!storage.plan(temporal).additional && !storage.plan(first).additional &&
               storage.plan(first).current == with_history.retained, "ReSTIR PT history swaps");
 
@@ -198,7 +201,7 @@ void check_restir(Device &device) {
   const auto replacement = storage.reserve(device, large);
   require(replacement.film && replacement.history &&
               storage.rc_vis_items.size() == 29u * impl::ris::kRestirMaxNeighbors * 2u &&
-              storage.init_deep_rays.size() == 29u * impl::ris::kRestirMaxDepth &&
+              sample.init_deep_rays.size() == 29u * impl::ris::kRestirMaxDepth &&
               storage.history.x2_nee.size() == 29u,
           "ReSTIR PT growing allocations");
   const auto shrink = storage.plan(first);
