@@ -16,11 +16,11 @@
 #include <psycles/platform/cost_model.h>
 #include "scheduler_tiling.h"
 #include "wavefront_config.h"
+#include "coro/residency.h"
 #include "memory/ooc/accel_cache.h"
 #include "memory/geometry_replay.h"
 #include "memory/ooc/instance_partition_cache.h"
 #include "memory/vt/cache.h"
-#include "memory/vt/cache_profile.h"
 #include "memory/vt/cache_profile.h"
 
 #include <psycles/platform/fast_math.h>
@@ -821,16 +821,10 @@ void PathKernelExecutor::dispatch(
 
 namespace {
 
-struct ReplaySupport {
-  bool textures{};
-  bool geometry{};
-  bool partitions{};
-};
-
 void prepare_path_inputs(luisa::compute::Device &device,
                          const PathKernelConfig &path,
                          const PathKernelExecutorConfig &config,
-                         ReplaySupport replay) {
+                         scheduler::ReplayStages replay) {
   if (!replay.textures && path.scene &&
       path.scene->virtual_texture_cache &&
       path.scene->virtual_texture_cache->has_virtual_images()) {
@@ -901,6 +895,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
     const bool ooc_part_active =
         ooc_supported_scheduler && path.enable_ooc_instance_partition &&
         path.scene && path.scene->ooc_instance_partition_cache != nullptr;
+    const scheduler::ReplayStages extensions{vt_active, ooc_active, ooc_part_active};
     prepare_path_inputs(device, path, config, {.textures = vt_supported_scheduler,
                                                .geometry = ooc_active,
                                                .partitions = ooc_part_active});
@@ -999,24 +994,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
     if (vt_active || ooc_active || ooc_part_active) {
         const auto ext_t0 = VtProfileRecorder::steady_ns();
         auto preparation_stream = device.create_stream();
-        if (vt_active) {
-            scheduler->register_extension_handler(
-                preparation_stream,
-                shadow_path.scene->virtual_texture_cache
-                    ->make_wavefront_extension_handler());
-        }
-        if (ooc_active) {
-            scheduler->register_extension_handler(
-                preparation_stream,
-                shadow_path.scene->ooc_accel_cache
-                    ->make_wavefront_extension_handler());
-        }
-        if (ooc_part_active) {
-            scheduler->register_extension_handler(
-                preparation_stream,
-                shadow_path.scene->ooc_instance_partition_cache
-                    ->make_wavefront_extension_handler());
-        }
+        extensions.bind(*scheduler, preparation_stream, *shadow_path.scene);
         preparation_stream << luisa::compute::synchronize();
         const auto ext_t1 = VtProfileRecorder::steady_ns();
         if (vt_active) {
@@ -1248,24 +1226,7 @@ build_path_kernel_executor(luisa::compute::Device &device,
         scheduler->register_extension_handler(
             *preparation_stream, make_surface_sort_handler_factory());
       }
-      if (vt_active) {
-        scheduler->register_extension_handler(
-            *preparation_stream,
-            staged_path.scene->virtual_texture_cache
-                ->make_wavefront_extension_handler());
-      }
-      if (ooc_active) {
-        scheduler->register_extension_handler(
-            *preparation_stream,
-            staged_path.scene->ooc_accel_cache
-                ->make_wavefront_extension_handler());
-      }
-      if (ooc_part_active) {
-        scheduler->register_extension_handler(
-            *preparation_stream,
-            staged_path.scene->ooc_instance_partition_cache
-                ->make_wavefront_extension_handler());
-      }
+      extensions.bind(*scheduler, *preparation_stream, *staged_path.scene);
       *preparation_stream << luisa::compute::synchronize();
     }
     const auto ext_t1 = VtProfileRecorder::steady_ns();

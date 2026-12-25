@@ -7,6 +7,7 @@
 #include "../integrators/transport/sppm/pass.h"
 #include "../integrators/transport/caustics/manifold.h"
 #include "coro/coro_transitions.h"
+#include "coro/residency.h"
 #include "../integrators/transport/surface/cache.h"
 #include "../integrators/transport/surface/shader_scatter.h"
 #include "../integrators/transport/direct/task.h"
@@ -207,13 +208,7 @@ void PathKernelPipeline::emit(
   if (pipeline_vt) {
     // The faulting operation rechecks residency on replay and publishes its
     // result only on success. Suspend once on this attempt's actual miss.
-    sample.vt_wait_resident = [](Expr<luisa::uint> page_id) noexcept {
-      $suspend(path_transition::texture_cache,
-               luisa::compute::coro_stage(luisa::string{vt_extension_schema})
-                   .read(luisa::string{vt_extension_binding}, page_id)
-                   .blocking_async()
-                   .async_domain(luisa::string{vt_extension_schema}));
-    };
+    sample.vt_wait_resident = scheduler::wait_texture;
   }
   const auto pipeline_ooc =
       (is_coro && pipeline_config.enable_ooc_accel_cache &&
@@ -222,11 +217,7 @@ void PathKernelPipeline::emit(
           ? pipeline_config.scene->ooc_accel_cache
           : std::shared_ptr<OocAccelCache>{};
   if (pipeline_ooc) {
-    sample.ooc_wait_resident = [](Expr<luisa::uint> geometry_index) noexcept {
-      $suspend(path_transition::accel_cache,
-               luisa::compute::coro_stage(luisa::string{ooc_accel_extension_schema})
-                   .read(luisa::string{ooc_accel_extension_binding}, geometry_index));
-    };
+    sample.ooc_wait_resident = scheduler::wait_geometry;
   }
   const auto pipeline_ooc_part =
       (is_coro && pipeline_config.enable_ooc_instance_partition &&
@@ -237,13 +228,7 @@ void PathKernelPipeline::emit(
   if (pipeline_ooc_part) {
     sample.part_wait_resident =
         [pipeline_ooc_part](Expr<luisa::uint> cell_index) noexcept {
-      UInt missed_cell = cell_index;
-      pipeline_ooc_part->record_main_wait(missed_cell, true);
-      $suspend(
-          path_transition::accel_part_cache,
-          luisa::compute::coro_stage(luisa::string{ooc_part_extension_schema})
-              .read(luisa::string{ooc_part_extension_binding}, missed_cell));
-      pipeline_ooc_part->record_main_wait(missed_cell, false);
+      scheduler::wait_partition(*pipeline_ooc_part, cell_index);
     };
   }
 

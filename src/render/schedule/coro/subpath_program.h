@@ -23,7 +23,8 @@ namespace psycles::render::detail::scheduler {
 
 // A logical lane runs the same recorder in both modes. The caller decides
 // phase boundaries and retains all payload buffers until this stream drains.
-// This program has no residency extensions. Only use it with resident inputs.
+// Bind any recorded residency extensions before dispatch. A program without
+// replay stages requires resident inputs.
 template<typename... Args>
 class SubpathProgram {
   using Scalar = luisa::compute::Shader1D<Args...>;
@@ -68,6 +69,15 @@ public:
     LUISA_INFO("Psycles subpath '{}': subroutines={} frame_bytes={} capacity={} compact={}.",
                label, _subroutines, _frame_bytes, _capacity, config.frame_buffer_compaction);
     _staged = std::make_unique<Staged>(device, program, config);
+  }
+
+  template<typename Stages, typename Scene>
+  void bind_residency(const Stages &stages, Scene &scene) {
+    if (!stages.active()) { return; }
+    LUISA_ASSERT(_staged, "Residency extensions require staged traversal.");
+    auto stream = scene.device.create_stream();
+    stages.bind(*_staged, stream, scene);
+    stream << luisa::compute::synchronize();
   }
 
   template<typename... Bound>
