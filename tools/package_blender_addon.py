@@ -9,7 +9,6 @@ import filecmp
 import os
 import pathlib
 import platform
-import re
 import shutil
 import subprocess
 import sys
@@ -21,7 +20,6 @@ _REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 _ADDON_SOURCE = _REPO_ROOT / "src/bridge/blender/addon" / "psycles"
 
 _EXCLUDE_DIR_NAMES = {"__pycache__", ".git", ".cache", ".data", "tests"}
-_EXCLUDE_FILE_SUFFIXES = {".pyc", ".pyo", ".pdb", ".lib", ".exp", ".ilk", ".exe", ".a"}
 
 
 def _bridge_filename() -> str:
@@ -37,18 +35,6 @@ def detect_platform_tag() -> str:
     if sys.platform == "darwin":
         return "macos-arm64" if "arm" in machine or "aarch64" in machine else "macos-x64"
     return "linux-arm64" if "arm" in machine or "aarch64" in machine else "linux-x64"
-
-
-def _is_runtime_payload(path: pathlib.Path) -> bool:
-    if not path.is_file():
-        return False
-    if path.suffix.lower() in _EXCLUDE_FILE_SUFFIXES:
-        return False
-    if sys.platform == "win32":
-        return path.suffix.lower() in {".dll", ".bc", ".hipfb"}
-    if sys.platform == "darwin":
-        return path.suffix.lower() in {".dylib", ".so", ".metallib"}
-    return bool(re.search(r"\.so(?:\.\d+)*$", path.name)) or path.suffix.lower() in {".bc", ".hipfb"}
 
 
 def _runtime_key(name: str) -> str:
@@ -70,12 +56,12 @@ def _copy_addon_tree(src: pathlib.Path, dst: pathlib.Path) -> None:
     shutil.copytree(src, dst, ignore=_ignore, dirs_exist_ok=True)
 
 
-def _stage_runtime_component(
-    build_dir: pathlib.Path, dst_bin: pathlib.Path, config: str | None
-) -> bool:
+def _install_runtime(
+    build_dir: pathlib.Path, dst_bin: pathlib.Path, config: str | None = None
+) -> int:
     cache = build_dir / "CMakeCache.txt"
     if not cache.is_file():
-        return False
+        raise FileNotFoundError(f"Expected a configured CMake build directory: {build_dir}")
     settings = {}
     for line in cache.read_text(encoding="utf-8", errors="replace").splitlines():
         if line.startswith(("CMAKE_COMMAND:", "CMAKE_BUILD_TYPE:", "CMAKE_CONFIGURATION_TYPES:")):
@@ -85,19 +71,22 @@ def _stage_runtime_component(
     if config is None:
         config = "Release" if settings.get("CMAKE_CONFIGURATION_TYPES") else settings.get("CMAKE_BUILD_TYPE", "")
     script = build_dir / f"PsyclesBlenderRuntime-{config}.cmake"
-    if not script.exists():
-        if (build_dir / f"PsyclesRuntime-{config}.cmake").exists():
-            raise FileNotFoundError("Blender bridge not configured. Enable PSYCLES_BUILD_BLENDER_PLUGIN.")
-        if any(p.name.startswith("PsyclesBlenderRuntime-") for p in build_dir.iterdir()):
+    if not script.is_file():
+        if any(build_dir.glob("PsyclesBlenderRuntime-*.cmake")):
             raise FileNotFoundError(f"Blender runtime unavailable for configuration {config!r}")
-        return False
+        raise FileNotFoundError("Blender bridge not configured. Enable PSYCLES_BUILD_BLENDER_PLUGIN.")
+    if dst_bin.exists() and any(dst_bin.iterdir()):
+        raise FileExistsError(f"Runtime staging directory is not empty: {dst_bin}")
     command = settings.get("CMAKE_COMMAND") or "cmake"
     args = [command, "--install", str(build_dir), "--prefix", str(dst_bin.parent),
             "--component", "PsyclesBlenderRuntime"]
     if config:
         args += ["--config", config]
     subprocess.run(args, check=True)
-    return True
+    required = _bridge_filename()
+    if not (dst_bin / required).is_file():
+        raise FileNotFoundError(f"CMake did not install {required}")
+    return sum(p.is_file() for p in dst_bin.rglob("*"))
 
 
 def _check_runtime_archive(
@@ -116,9 +105,20 @@ def _check_runtime_archive(
         ]
         if len(versions) != 1 or type(versions[0]) is not int:
             raise ValueError("Missing or ambiguous PSYCLES_CAPI_VERSION in bridge.py")
+        expected = {p.relative_to(source_bin).as_posix()
+                    for p in source_bin.rglob("*") if p.is_file()}
+        seen: set[str] = set()
         for item in zf.infolist():
-            if item.filename.startswith("bin/") and not item.is_dir():
-                zf.extract(item, scratch)
+            if not item.filename.startswith("bin/") or item.is_dir():
+                continue
+            name = item.filename.removeprefix("bin/")
+            key = _runtime_key(name)
+            if key in seen:
+                raise ValueError(f"Duplicate runtime member: {name}")
+            seen.add(key)
+            if name not in expected:
+                raise ValueError(f"Unexpected runtime member: {name}")
+            zf.extract(item, scratch)
     folder = scratch / "bin"
     bridge = _bridge_filename()
     if not (folder / bridge).is_file():
@@ -160,43 +160,6 @@ for binary in sorted(root.iterdir()):
                    cwd=folder, env=env, check=True)
 
 
-def _copy_runtime_binaries(
-    build_dir: pathlib.Path, dst_bin: pathlib.Path, config: str | None = None
-) -> int:
-    dst_bin.mkdir(parents=True, exist_ok=True)
-    required = _bridge_filename()
-    if _stage_runtime_component(build_dir, dst_bin, config):
-        if not (dst_bin / required).is_file():
-            raise FileNotFoundError(f"CMake did not install {required}")
-        return sum(p.is_file() for p in dst_bin.iterdir())
-    # Legacy flat builds may already contain deployed libraries.
-    search_dirs = [build_dir / "bin", build_dir]
-    sources: dict[str, pathlib.Path] = {}
-    for directory in search_dirs:
-        if not directory.is_dir():
-            continue
-        for entry in sorted(directory.iterdir()):
-            if not _is_runtime_payload(entry):
-                continue
-            key = _runtime_key(entry.name)
-            previous = sources.get(key)
-            if previous is not None:
-                if not filecmp.cmp(previous, entry, shallow=False):
-                    raise ValueError(f"Conflicting runtime libraries: {previous} and {entry}")
-                continue
-            sources[key] = entry
-    if _runtime_key(required) not in sources:
-        raise FileNotFoundError(
-            f"Required bridge library {required!r} not found under {build_dir}"
-        )
-    for source in sources.values():
-        target = dst_bin / source.name
-        if target.exists():
-            raise FileExistsError(f"Staging filesystem cannot preserve library name {source.name}")
-        shutil.copy2(source, target)
-    return len(sources)
-
-
 def _inject_manifest_platform(manifest_path: pathlib.Path, platform_tag: str) -> None:
     text = manifest_path.read_text(encoding="utf-8")
     if "platforms =" in text:
@@ -227,7 +190,7 @@ def parse_args() -> argparse.Namespace:
         "--build-dir",
         type=pathlib.Path,
         required=True,
-        help="CMake build directory containing bin/psycles_blender and Luisa backends",
+        help="Configured CMake build directory with the PsyclesBlenderRuntime component",
     )
     parser.add_argument("--config", help="CMake configuration, e.g. Release or Debug")
     parser.add_argument(
@@ -273,9 +236,9 @@ def main() -> int:
         pending = pathlib.Path(tmp_dir) / output_zip.name
         staging = pathlib.Path(tmp_dir) / "psycles"
         _copy_addon_tree(_ADDON_SOURCE, staging)
-        binary_count = _copy_runtime_binaries(build_dir, staging / "bin", args.config)
+        binary_count = _install_runtime(build_dir, staging / "bin", args.config)
         _inject_manifest_platform(staging / "blender_manifest.toml", args.platform)
-        print(f"Staged extension at {staging} ({binary_count} runtime binaries)")
+        print(f"Staged extension at {staging} ({binary_count} runtime files)")
 
         if args.blender is not None:
             blender = str(args.blender.resolve())

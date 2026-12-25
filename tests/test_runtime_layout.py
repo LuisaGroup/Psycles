@@ -1,8 +1,9 @@
-"""Check native library naming in the flat-build Blender package path."""
+"""Package exactly the runtime installed by the selected CMake configuration."""
 
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -18,57 +19,89 @@ class RuntimeLayout(unittest.TestCase):
         self.bin = self.build / "bin"
         self.bin.mkdir(parents=True)
         self.stage = Path(folder.name) / "stage/bin"
+        self.cache = self.build / "CMakeCache.txt"
+        self.archive = Path(folder.name) / "package.zip"
+        self.scratch = Path(folder.name) / "verify"
 
-    def copy(self):
-        return package._copy_runtime_binaries(self.build, self.stage)
+    def configure(self, config="Release", multi=False):
+        self.cache.write_text("CMAKE_COMMAND:INTERNAL=cmake-test\n" + (
+            "CMAKE_CONFIGURATION_TYPES:STRING=Release;Debug\n" if multi
+            else f"CMAKE_BUILD_TYPE:STRING={config}\n"))
+        (self.build / f"PsyclesBlenderRuntime-{config}.cmake").touch()
 
-    def test_duplicate_provider(self):
+    def install(self, files, config=None, expected="Release"):
+        def run(args, check):
+            self.assertTrue(check)
+            self.assertEqual(args, [
+                "cmake-test", "--install", str(self.build), "--prefix", str(self.stage.parent),
+                "--component", "PsyclesBlenderRuntime",
+            ] + (["--config", expected] if expected else []))
+            for name in files:
+                dst = self.stage / name
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(b"installed")
+
+        with patch.object(package.subprocess, "run", side_effect=run) as command:
+            self.assertEqual(package._install_runtime(self.build, self.stage, config), len(files))
+            command.assert_called_once()
+        self.assertEqual({p.relative_to(self.stage).as_posix()
+                          for p in self.stage.rglob("*") if p.is_file()}, files)
+
+    def test_stale_files_never_provide_a_runtime(self):
         bridge = package._bridge_filename()
-        (self.bin / bridge).write_bytes(b"stable")
-        (self.build / bridge).write_bytes(b"stable")
-        self.assertEqual(self.copy(), 1)
-        self.assertEqual((self.stage / bridge).read_bytes(), b"stable")
+        for directory in (self.build, self.bin):
+            (directory / bridge).write_bytes(b"stale")
+        with self.assertRaisesRegex(FileNotFoundError, "configured CMake"):
+            package._install_runtime(self.build, self.stage)
+        self.cache.write_text("CMAKE_BUILD_TYPE:STRING=Release")
+        (self.build / "PsyclesRuntime-Release.cmake").touch()
+        with self.assertRaisesRegex(FileNotFoundError, "Blender bridge not configured"):
+            package._install_runtime(self.build, self.stage)
+        self.configure()
+        self.install({bridge})
+        self.assertEqual((self.stage / bridge).read_bytes(), b"installed")
 
-    def test_conflict_before_copy(self):
-        bridge = package._bridge_filename()
-        (self.bin / bridge).write_bytes(b"active")
-        (self.build / bridge).write_bytes(b"legacy")
-        with self.assertRaisesRegex(ValueError, "Conflicting runtime libraries"):
-            self.copy()
-        self.assertEqual(list(self.stage.iterdir()), [])
+    def test_configuration_and_incomplete_install(self):
+        self.configure(multi=True)
+        with self.assertRaisesRegex(FileNotFoundError, "configuration 'Debug'"):
+            package._install_runtime(self.build, self.stage, "Debug")
+        with patch.object(package.subprocess, "run"), self.assertRaisesRegex(
+                FileNotFoundError, "CMake did not install"):
+            package._install_runtime(self.build, self.stage)
+        self.install({package._bridge_filename()})
+        with self.assertRaisesRegex(FileExistsError, "not empty"):
+            package._install_runtime(self.build, self.stage)
 
-    @patch.object(sys, "platform", "win32")
-    def test_dll_import_case(self):
-        (self.bin / package._bridge_filename()).touch()
-        (self.bin / "ZLIB1.DLL").write_bytes(b"active")
-        (self.build / "zlib1.dll").write_bytes(b"legacy")
-        with self.assertRaisesRegex(ValueError, "Conflicting runtime libraries"):
-            self.copy()
+    def test_explicit_configuration(self):
+        self.configure("Debug", multi=True)
+        self.install({package._bridge_filename()}, "Debug", "Debug")
 
     @patch.object(sys, "platform", "linux")
     def test_versioned_sonames(self):
-        names = {package._bridge_filename(), "libz.so", "libz.so.1", "libOpenImageIO.so.3.1.0"}
-        for name in names | {"libz.so.debug", "libz.so.txt", "libz.so.1.bak"}:
-            (self.bin / name).write_bytes(b"same content")
+        self.configure("")
+        (self.bin / "libz.so.1.bak").touch()
         self.assertNotEqual(package._runtime_key("A.so"), package._runtime_key("a.so"))
-        self.assertEqual(self.copy(), len(names))
-        self.assertEqual({p.name for p in self.stage.iterdir()}, names)
+        self.install({"libpsycles_blender.so", "libz.so", "libz.so.1",
+                      "libOpenImageIO.so.3.1.0"}, expected="")
 
     @patch.object(sys, "platform", "darwin")
     def test_macho_names_and_metal(self):
-        names = {package._bridge_filename(), "libz.1.dylib", "backend.so", "kernels.metallib"}
-        for name in names | {"libz.a", "old.dll"}:
-            (self.bin / name).touch()
+        self.configure()
+        (self.bin / "old.dll").touch()
         self.assertNotEqual(package._runtime_key("A.dylib"), package._runtime_key("a.dylib"))
-        self.assertEqual(self.copy(), len(names))
-        self.assertEqual({p.name for p in self.stage.iterdir()}, names)
+        self.install({"libpsycles_blender.dylib", "libz.1.dylib", "backend.so", "gpu/kernels.metallib"})
 
-    def test_missing_configured_component_does_not_use_stale_libs(self):
-        (self.build / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Release")
-        (self.build / "PsyclesRuntime-Release.cmake").touch()
-        (self.bin / package._bridge_filename()).touch()
-        with self.assertRaisesRegex(FileNotFoundError, "Blender bridge not configured"):
-            self.copy()
+    @patch.object(sys, "platform", "win32")
+    def test_duplicate_and_unexpected_zip_members(self):
+        self.configure()
+        self.install({"psycles_blender.dll", "ZLIB1.DLL"})
+        for extra, reason in (("zlib1.dll", "Duplicate"), ("stale.dll", "Unexpected")):
+            with zipfile.ZipFile(self.archive, "w") as zf:
+                zf.writestr("bridge.py", "PSYCLES_CAPI_VERSION = 1\n")
+                for name in ("psycles_blender.dll", "ZLIB1.DLL", extra):
+                    zf.writestr("bin/" + name, b"installed")
+            with self.assertRaisesRegex(ValueError, reason):
+                package._check_runtime_archive(self.archive, self.scratch, self.stage)
 
 
 if __name__ == "__main__":

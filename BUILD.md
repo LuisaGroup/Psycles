@@ -221,7 +221,7 @@ for each package. Missing imports or conflicting providers fail the install.
    cmake --build build --config Release --target psycles_blender_bundle
    ```
 
-2. Validate and package `src/bridge/blender/addon/psycles/` + native runtime libraries into a `.zip` archive (pass `--install` to install into Blender's `user_default` extension repository and enable it automatically):
+2. Package the add-on with the CMake `PsyclesBlenderRuntime` component from that build. Pass the configured build root to `--build-dir` and use `--config Release` for a multi-configuration generator. The packager checks the archive against a fresh install and loads its native bridge before publishing the ZIP. Use `--install` to install it into Blender's `user_default` extension repository and enable it.
 
    ```bash
    python tools/package_blender_addon.py \
