@@ -33,8 +33,8 @@ inline constexpr std::uint32_t max_table_size = 1u << 24u;
         if (get(k)<2u) { return false; }
     }
     const auto n=get(angle_count);
-    // Original single-azimuth records omit the redundant phi dimension.
-    // New directional records append increasing phi knots after theta.
+    // Single-azimuth records omit the redundant phi dimension.
+    // Directional records append increasing phi knots after theta.
     const auto azimuths=header_size+n;
     if (get(ndf)<azimuths || get(ndf)>data.size()) { return false; }
     const auto phi_count=get(ndf)-azimuths;
@@ -57,18 +57,16 @@ inline constexpr std::uint32_t max_table_size = 1u << 24u;
     if (!append_distribution(visible_width,visible_height) || get(luminance)!=end ||
         !append_distribution(luminance_width,luminance_height) || get(colors)!=end) { return false; }
     end+=3u*slices*get(luminance_width)*get(luminance_height);
-    // Version-one RGB records end here. A spectral tail stores the original
-    // wavelengths followed by [phi][theta][wavelength][row][column].
-    if (end>data.size()) { return false; }
-    if (end<data.size()) {
-        const float count=data[end++];
-        if (!(count>=2.f && count<=float(max_table_size)) || count!=std::floor(count)) { return false; }
-        const auto waves=static_cast<std::uint64_t>(count);
-        const auto stride=1u+slices*get(luminance_width)*get(luminance_height);
-        if (end+waves*stride!=data.size()) { return false; }
-        for (std::uint64_t i=1u;i<waves;++i) {
-            if (!(data[end+i]>data[end+i-1])) { return false; }
-        }
+    // The compact RGB lookup is followed by the measured wavelengths
+    // and [phi][theta][wavelength][row][column] samples in every record.
+    if (end>=data.size()) { return false; }
+    const float count=data[end++];
+    if (!(count>=2.f && count<=float(max_table_size)) || count!=std::floor(count)) { return false; }
+    const auto waves=static_cast<std::uint64_t>(count);
+    const auto stride=1u+slices*get(luminance_width)*get(luminance_height);
+    if (end+waves*stride!=data.size()) { return false; }
+    for (std::uint64_t i=1u;i<waves;++i) {
+        if (!(data[end+i]>data[end+i-1])) { return false; }
     }
     for (std::uint64_t i=1;i<n;++i) {
         if (!(data[header_size+i]>data[header_size+i-1u])) { return false; }

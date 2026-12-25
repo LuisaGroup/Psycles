@@ -48,17 +48,10 @@ using Table=psycles::render::bsdf::MeasuredBrdf<DeviceTable>;
 void store_spectral(const Table &model,const Table::Response &response,
                     const MeasuredSpectralOutput *output) {
     if (!output) { return; }
-    $if(model.has_spectrum()) {
-        for (unsigned i=0;i<output->value.dim();++i) {
-            const auto f=model.spectral(response,output->swl.lambdas.lane(i));
-            output->value.set_lane(i,f);
-        }
+    for (unsigned i=0;i<output->value.dim();++i) {
+        const auto f=model.spectral(response,output->swl.lambdas.lane(i));
+        output->value.set_lane(i,f);
     }
-    $else {
-        // Keep compatibility with pre-existing RGB-only records.
-        const auto rgb=make_float3(response.r,response.g,response.b);
-        output->value=output->spectrum.decode_reflectance_eval(rgb,output->swl);
-    };
 }
 
 // A single-azimuth tensor needs only the azimuth relative to the incident

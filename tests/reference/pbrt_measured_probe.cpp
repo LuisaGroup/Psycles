@@ -29,7 +29,6 @@ pbrt_oracle::V dir(float angle,float phi) {
 void check_layout(std::vector<float> table) {
     if (!meas::valid_table(table)) { throw std::runtime_error("invalid imported record"); }
     const Table m({table},0);
-    if (!m.has_spectrum()) { throw std::runtime_error("missing spectral tail"); }
     auto offset=m.spectrum_offset();
     auto wave=table[offset+2];
     table[offset+2]=table[offset+1];
@@ -39,10 +38,7 @@ void check_layout(std::vector<float> table) {
     if (meas::valid_table(table)) { throw std::runtime_error("accepted wrong channel count"); }
     table.resize(offset);
     table[0]=float(offset);
-    const Table legacy({table},0);
-    if (!meas::valid_table(table) || legacy.has_spectrum()) {
-        throw std::runtime_error("invalid legacy RGB record");
-    }
+    if (meas::valid_table(table)) { throw std::runtime_error("accepted missing spectral data"); }
 }
 } // namespace
 

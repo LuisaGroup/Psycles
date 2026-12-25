@@ -150,10 +150,8 @@ public:
                index(measured_layout::luminance_width)*index(measured_layout::luminance_height);
     }
 
-    [[nodiscard]] auto has_spectrum() const { return spectrum_offset()<index(measured_layout::length); }
-
-    // Only call for a validated record with a spectral tail. RGB and spectral
-    // sampling share one importance warp, Jacobian and directional density.
+    // RGB and spectral sampling share one importance warp, Jacobian
+    // and directional density.
     [[nodiscard]] F spectral(const Response &r,F wavelength) const {
         const U first=spectrum_offset(), count=io.index(io.load(first)), waves=first+1u;
         const U width=index(measured_layout::luminance_width);

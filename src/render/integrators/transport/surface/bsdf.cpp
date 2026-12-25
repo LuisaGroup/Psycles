@@ -1121,7 +1121,7 @@ BsdfSpectralSample bsdf_sample_spectral(
     });
     if (shaders::closure::closure_enabled(closure_types, closure_type::type_measured)) {
       $case(closure_type::type_measured) {
-        const MeasuredSpectralOutput target{result.value,spectrum,swl};
+        const MeasuredSpectralOutput target{result.value,swl};
         const auto s=bsdf_measured_sample(kernel_globals,pool.measured(closure_index),
                                            geometric_normal,shader_data.wi,random.xy(),
                                            (shader_data.flag&shaders::shader_data_backfacing)!=0u,&target);
@@ -1240,7 +1240,7 @@ BsdfSpectralEvaluation bsdf_eval_spectral(
       });
       if (shaders::closure::closure_enabled(closure_types, closure_type::type_measured)) {
         $case(closure_type::type_measured) {
-          const MeasuredSpectralOutput target{result.value,spectrum,swl};
+          const MeasuredSpectralOutput target{result.value,swl};
           const auto e=bsdf_measured_eval(kernel_globals,pool.measured(closure_index),
                                            shader_data.wi,wo,
                                            (shader_data.flag&shaders::shader_data_backfacing)!=0u,&target);

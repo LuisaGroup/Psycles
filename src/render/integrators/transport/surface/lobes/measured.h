@@ -6,7 +6,6 @@ namespace psycles::render::bsdf {
 
 struct MeasuredSpectralOutput {
     SampledSpectrum &value;
-    const SpectrumInstance &spectrum;
     const SampledWavelengths &swl;
 };
 

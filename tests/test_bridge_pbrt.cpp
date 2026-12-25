@@ -979,6 +979,11 @@ void measured() {
     expect(session.snapshot().measured_brdf_tables && *session.snapshot().measured_brdf_tables==data,
            "measured graph binds complete tensor");
     psycles::test_support::ScalarMeasured model({data},.4f);
+    // A self-consistent RGB prefix still lacks the samples needed by spectral paths.
+    auto incomplete=data;
+    incomplete.resize(model.spectrum_offset());
+    incomplete[measured_brdf::length]=float(incomplete.size());
+    expect(!measured_brdf::valid_table(incomplete),"reject RGB-only measured records before upload");
     auto near=[](float a,float b){return std::abs(a-b)<1.e-5f;};
     for (int i=1;i<=64;++i) {
         const float x=float(i)/65.f;

@@ -86,7 +86,9 @@ The following differences must be considered when evaluating an image.
 
 * RGB mode samples complex indices and measured data at 610, 550 and 460 nm
   and a dispersive dielectric at the Fraunhofer d line. Spectral paths retain
-  the original optical and measured knots. General RGB texture upsampling,
+  the original optical and measured knots. Each measured record must contain
+  its wavelength grid and samples, even for RGB rendering. The scene validator
+  rejects incomplete records before upload. General RGB texture upsampling,
   pigments, illuminants, and the sensor follow the Psycles spectrum plugin.
 * The layer model reproduces PBRT's proportional-density approach. The path
   estimator uses the sampled walk weight. MIS uses a separate directional
