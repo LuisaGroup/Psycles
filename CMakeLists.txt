@@ -130,6 +130,10 @@ elseif(TARGET Ptex::Ptex_static)
     set(_psycles_ptex_target Ptex::Ptex_static)
 endif()
 
+include(cmake/PsyclesJson.cmake)
+if(NOT PSYCLES_ENABLE_LUISA)
+    psycles_select_yyjson()
+endif()
 include(cmake/PsyclesBridges.cmake)
 
 add_library(psycles_core INTERFACE)
@@ -343,12 +347,6 @@ if(PSYCLES_ENABLE_LUISA)
                 list(APPEND _psycles_backend_targets luisa-compute-backend-${_backend})
             endif()
         endforeach()
-        if(TARGET psycles_frontend_blender)
-            target_link_libraries(psycles_frontend_blender PRIVATE luisa-compute-core)
-        endif()
-        # Both importers use the JSON reader exported by the Luisa core.
-        target_link_libraries(psycles_frontend_sms PRIVATE luisa-compute-core)
-        target_compile_definitions(psycles_frontend_sms PRIVATE PSYCLES_SMS_HAS_YYJSON=1)
         include(cmake/PsyclesRenderTargets.cmake)
 
         add_library(psycles_luisa_runtime INTERFACE)
@@ -650,6 +648,12 @@ if(PSYCLES_ENABLE_LUISA)
             "building contract core only")
     endif()
 endif()
+
+# Device builds may obtain the C sources from the selected FetchContent tree.
+if(PSYCLES_ENABLE_LUISA)
+    psycles_select_yyjson()
+endif()
+psycles_link_json_readers()
 
 if(PSYCLES_BUILD_APPS)
     add_subdirectory(apps)
