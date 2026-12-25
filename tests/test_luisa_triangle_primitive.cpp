@@ -1,5 +1,5 @@
 #include "../src/render/shaders/context/shader_identity.h"
-#include "../src/render/integrators/transport/surface/triangle_primitive.h"
+#include "../src/render/integrators/transport/surface/geometry/triangle_primitive.h"
 
 #include <array>
 #include <cstdlib>

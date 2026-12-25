@@ -6,7 +6,7 @@
 #include "../../../world/geometry/curve_ribbon_component.h"
 #include "../../../world/geometry/indexed_quad_access.h"
 #include "../../../schedule/svm_compilation_policy.h"
-#include "../surface/curve_primitive.h"
+#include "../surface/geometry/curve_primitive.h"
 
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/nodes/noise.h>

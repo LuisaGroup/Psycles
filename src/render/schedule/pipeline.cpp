@@ -9,7 +9,7 @@
 #include "coro/coro_transitions.h"
 #include "coro/residency.h"
 #include "../integrators/transport/surface/cache.h"
-#include "../integrators/transport/surface/shader_scatter.h"
+#include "../integrators/transport/surface/scatter.h"
 #include "../integrators/transport/direct/task.h"
 #include "../integrators/transport/direct/trace.h"
 #include "../sensors/film/accumulator.h"

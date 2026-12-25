@@ -3,7 +3,7 @@
 #include "pbrt_surface_reference.h"
 #include "pbrt_scalar_ops.h"
 #include <psycles/scene/optical_table.h>
-#include <psycles/render/integrators/transport/bsdf/scattering.h>
+#include <psycles/render/integrators/transport/surface/lobes/scattering.h>
 #include <array>
 #include <cmath>
 #include <iomanip>

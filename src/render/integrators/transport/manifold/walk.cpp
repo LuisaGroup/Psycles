@@ -5,7 +5,7 @@
 #include "../../../schedule/svm_compilation_policy.h"
 
 #include <psycles/render/shaders/closures/microfacet_fresnel.h>
-#include "../bsdf/mixture.h"
+#include "../surface/mixture.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
 #include "../../../lights/area_light.h"
 #include "../../../schedule/builder.h"

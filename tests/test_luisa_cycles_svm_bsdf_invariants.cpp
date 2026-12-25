@@ -15,11 +15,11 @@
 #include <psycles/render/spectra/cache.h>
 #include <psycles/render/spectra/spectrum.h>
 
-#include "../src/render/integrators/transport/bsdf/bsdf.h"
-#include "../src/render/integrators/transport/bsdf/microfacet_scattering.h"
-#include "../src/render/integrators/transport/bsdf/principled_hair_huang.h"
-#include "../src/render/integrators/transport/bsdf/diffuse.h"
-#include "../src/render/integrators/transport/bsdf/mixture.h"
+#include "../src/render/integrators/transport/surface/bsdf.h"
+#include "../src/render/integrators/transport/surface/lobes/microfacet.h"
+#include "../src/render/integrators/transport/surface/lobes/hair_huang.h"
+#include "../src/render/integrators/transport/surface/lobes/diffuse.h"
+#include "../src/render/integrators/transport/surface/mixture.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/world/bsdf_tables.h"
 

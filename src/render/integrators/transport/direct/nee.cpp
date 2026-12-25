@@ -10,7 +10,7 @@
 #include "../manifold/task.h"
 #include "../ris/reservoir.h"
 #include "../../../schedule/coro/coro_transitions.h"
-#include "../surface/shader_scatter.h"
+#include "../surface/scatter.h"
 #include "task.h"
 #include "trace.h"
 #include "../../../sensors/film/accumulator.h"

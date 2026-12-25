@@ -9,7 +9,7 @@
 #include <map>
 #include <set>
 
-#include "../src/render/integrators/transport/bsdf/bsdf.h"
+#include "../src/render/integrators/transport/surface/bsdf.h"
 #include "../src/render/shaders/closures/prepare.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 

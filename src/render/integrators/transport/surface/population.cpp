@@ -6,9 +6,9 @@
 #include "../../../shaders/context/kernel_globals.h"
 #include "../../../shaders/context/shader_data.h"
 #include "../manifold/task.h"
-#include "../bsdf/bsdf.h"
+#include "bsdf.h"
 #include "../../../shaders/context/evaluation.h"
-#include "../bsdf/mixture.h"
+#include "mixture.h"
 #include "../../../shaders/closures/subsurface_exit.h"
 
 #include <psycles/render/shaders/closures/closure.h>

@@ -1,0 +1,504 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "scattering.h"
+#include <psycles/render/shaders/closures/microfacet_energy.h>
+#include <psycles/render/shaders/context/shader.h>
+#include <psycles/render/spectra/spectrum.h>
+#include "scattering_ops.h"
+#include <psycles/scene/optical_table.h>
+#include <psycles/compiler/svm/scattering_options.h>
+#include <psycles/core/device/directions.h>
+#include <psycles/render/integrators/transport/surface/lobes/scattering.h>
+#include <psycles/render/integrators/transport/surface/lobes/layered.h>
+#include <psycles/render/integrators/transport/surface/lobes/fiber.h>
+#include <vector>
+
+namespace psycles::render::bsdf {
+using namespace luisa::compute;
+namespace tag=shaders::closure;
+
+using namespace compiler::svm;
+
+namespace {
+using S=psycles::render::bsdf::SurfaceScattering<DeviceScatteringOps>;
+struct Frame {
+    Float3 t,b,n;
+    Frame(Float3 normal,Float3 tangent):t(tangent),b(cross(normal,tangent)),n(normal) {}
+    Float3 local(Float3 v) const { return make_float3(dot(v,t),dot(v,b),dot(v,n)); }
+    Float3 world(Float3 v) const { return v.x*t+v.y*b+v.z*n; }
+};
+using Fiber=psycles::render::bsdf::FiberScattering<DeviceScatteringOps>;
+Fiber make_fiber(const shaders::ShaderData &sd,Float3 view,const shaders::ScatteringParam &p) {
+    // Ribbons store 2*v-1. A round primitive has no intersection
+    // v, so recover the same signed offset from its radial frame.
+    const Float h=select(2.f*sd.v-1.f,
+        select(sd.v,Fiber::circular_offset(view),(sd.type&shaders::primitive_curve_thick)!=0u),
+        (sd.type&shaders::primitive_curve)!=0u);
+    Float3 sigma=max(p.primary,make_float3(0.f));
+    $if(p.from_reflectance) { sigma=Fiber::absorption(p.primary,p.alpha_v); };
+    return Fiber(view,h,p.ior,sigma,p.alpha_u,p.alpha_v,p.tilt);
+}
+
+// This is a directional *value* correction. Keep the sampled direction,
+// event mass, density, eta, and random dimensions of the original proposal.
+// Importance transport uses the direction from which the adjoint radiance
+// path would have arrived. For transmission this reverses the IOR as well.
+void compensate_glass(S::Sample &s,const shaders::KernelGlobals &kg,const shaders::ScatteringParam &p,
+                      const S::Alpha &a,Float3 view,Float eta,bool radiance) {
+    const Bool enabled=(p.samples&scattering_options::multi_ggx)!=0u;
+    $if(enabled & !a.smooth & (eta!=1.f) & (s.pdf>0.f)) {
+        const Float z=radiance ? view.z:s.next.z;
+        s.value*=shaders::closure::scattering_glass_energy_scale(kg,abs(z),sqrt(sqrt(a.x*a.y)),S::facing_eta(z,eta));
+    };
+}
+
+template<bool Sample>
+S::Sample scatter(const shaders::ShaderData &sd,const shaders::ShaderClosureCommon &common,const shaders::ScatteringParam &p,
+                  Float3 input,shaders::closure::ClosureTypeMask types,BsdfTransport transport,const shaders::KernelGlobals *kg) {
+    const bool radiance=transport.mode==TransportMode::radiance;
+    const Frame frame(common.N,p.tangent);
+    const auto view=frame.local(sd.wi);
+    const auto a=S::ggx(p.alpha_u,p.alpha_v);
+    const S::Random r{input.z,input.x,input.y};
+    const auto d=Sample ? make_float3(0.f) : frame.local(input);
+    Float3 primary=p.primary,secondary=p.secondary;
+    if (shaders::closure::closure_enabled(types,tag::type_scattering_conductor) ||
+        shaders::closure::closure_enabled(types,tag::type_scattering_coated_conductor)) {
+        $if(p.from_reflectance & ((common.type==tag::type_scattering_conductor) |
+                                 (common.type==tag::type_scattering_coated_conductor))) {
+            secondary=S::metal_k_from_reflectance(p.primary);
+            primary=make_float3(1.f);
+        };
+    }
+    S::Sample s;
+    $switch(common.type) {
+        if (shaders::closure::closure_enabled(types,tag::type_scattering_dielectric) || shaders::closure::closure_enabled(types,tag::type_scattering_subsurface)) {
+            const std::uint32_t models[]{tag::type_scattering_dielectric,tag::type_scattering_subsurface};
+            luisa::compute::detail::SwitchCaseStmtBuilder{luisa::span<const std::uint32_t>{models}} % [&] {
+                if constexpr (Sample) { s=S::glass_sample(view,a,p.ior,r,radiance); }
+                else { s=S::glass_eval(view,d,a,p.ior,radiance); }
+                if (kg && shaders::closure::closure_enabled(types,tag::type_scattering_dielectric)) {
+                    $if(common.type==tag::type_scattering_dielectric) {
+                        compensate_glass(s,*kg,p,a,view,p.ior,radiance);
+                    };
+                }
+            };
+        }
+        if (shaders::closure::closure_enabled(types,tag::type_scattering_fresnel_exit)) {
+            $case(tag::type_scattering_fresnel_exit) {
+                const Float3 one=make_float3(1.f),zero=make_float3(0.f);
+                if constexpr (Sample) { s=S::diffuse_sample(view,one,zero,r); }
+                else { s=S::diffuse_eval(view,d,one,zero); }
+                s.value*=S::pi*S::fresnel_exit(s.next.z,p.ior,p.thickness,radiance);
+            };
+        }
+        if (shaders::closure::closure_enabled(types,tag::type_scattering_thin_dielectric)) {
+            $case(tag::type_scattering_thin_dielectric) {
+                if constexpr (Sample) { s=S::thin_sample(view,p.ior,r); }
+            };
+        }
+        if (shaders::closure::closure_enabled(types,tag::type_scattering_conductor)) {
+            $case(tag::type_scattering_conductor) {
+                if constexpr (Sample) { s=S::metal_sample(view,a,primary,secondary,r); }
+                else { s=S::metal_eval(view,d,a,primary,secondary); }
+                if (kg) {
+                    $if(((p.samples&scattering_options::multi_ggx)!=0u) & !a.smooth & (s.pdf>0.f)) {
+                        const Float z=radiance ? view.z:s.next.z;
+                        s.value*=shaders::closure::scattering_conductor_energy_scale(*kg,abs(z),sqrt(sqrt(a.x*a.y)),
+                                                                   primary,secondary);
+                    };
+                }
+            };
+        }
+        if (shaders::closure::closure_enabled(types,tag::type_scattering_diffuse_transmission)) {
+            $case(tag::type_scattering_diffuse_transmission) {
+                const auto ref=S::sat3(p.primary),trans=S::sat3(p.secondary);
+                if constexpr (Sample) { s=S::diffuse_sample(view,ref,trans,r); }
+                else { s=S::diffuse_eval(view,d,ref,trans); }
+            };
+        }
+        if (shaders::closure::closure_enabled(types,tag::type_scattering_coated_diffuse) ||
+            shaders::closure::closure_enabled(types,tag::type_scattering_coated_conductor)) {
+            const std::uint32_t models[]{tag::type_scattering_coated_diffuse,tag::type_scattering_coated_conductor};
+            luisa::compute::detail::SwitchCaseStmtBuilder{luisa::span<const std::uint32_t>{models}} % [&] {
+                using Layer=psycles::render::bsdf::LayeredSurface<DeviceScatteringOps>;
+                const Bool metal=common.type==tag::type_scattering_coated_conductor;
+                const Layer layer({a,S::ggx(p.base_u,p.base_v),p.ior,metal,primary,secondary,
+                                   p.albedo,p.thickness,p.phase_g,p.depth,p.samples&scattering_options::sample_count},radiance);
+                if constexpr (Sample) { s=layer.sample(view,r); }
+                else { s=layer.eval(view,d); }
+            };
+        }
+        if (shaders::closure::closure_enabled(types,tag::type_scattering_fiber)) {
+            $case(tag::type_scattering_fiber) {
+                const auto fiber=make_fiber(sd,view,p);
+                if constexpr (Sample) { s=fiber.sample(r); }
+                else { s=fiber.eval(d); }
+            };
+        }
+        $default {};
+    };
+    s.next=frame.world(s.next);
+    return s;
+}
+} // namespace
+
+BsdfSample scattering_sample(const shaders::ShaderData &sd,const shaders::ShaderClosureCommon &common,const shaders::ScatteringParam &p,
+                             Expr<luisa::float3> random,shaders::closure::ClosureTypeMask types,BsdfTransport transport,
+                             const shaders::KernelGlobals *kg) noexcept {
+    const auto s=scatter<true>(sd,common,p,random,types,transport,kg);
+    const Bool diffuse=tag::is_bsdf_diffuse(common.type);
+    const UInt kind=select(select(tag::label_glossy,tag::label_singular,s.delta),tag::label_diffuse,diffuse);
+    const UInt side=select(tag::label_reflect,tag::label_transmit,dot(common.N,s.next)<0.f);
+    const Float2 roughness=select(make_float2(p.alpha_u,p.alpha_v),make_float2(1.f),diffuse);
+    return {.value=s.value,.wo=s.next,.pdf=s.pdf,.sampled_roughness=roughness,.eta=s.eta,
+            .label=select(tag::label_none,kind|side,s.pdf>0.f)};
+}
+BsdfEvaluation scattering_eval(const shaders::ShaderData &sd,const shaders::ShaderClosureCommon &common,const shaders::ScatteringParam &p,
+                               Expr<luisa::float3> next,shaders::closure::ClosureTypeMask types,BsdfTransport transport,
+                               const shaders::KernelGlobals &kg) noexcept {
+    const auto s=scatter<false>(sd,common,p,next,types,transport,&kg);
+    return {.value=s.value,.pdf=s.pdf};
+}
+// SPDX-License-Identifier: Apache-2.0
+namespace {
+namespace table=scene::optical_table;
+
+struct OpticalReader {
+    using Float=luisa::compute::Float;
+    using UInt=luisa::compute::UInt;
+    const shaders::KernelGlobals &kg;
+    UInt base;
+    Float load(UInt i) const { return kg.bsdf_lut_data(base+i); }
+    static UInt index(Float v) { return cast<unsigned>(v); }
+    static UInt min(UInt a,UInt b) { return luisa::compute::min(a,b); }
+    static Float max(Float a,Float b) { return luisa::compute::max(a,b); }
+    static Float pick(Bool c,Float a,Float b) { return select(b,a,c); }
+    template<class Fetch>
+    static UInt interval(UInt n,Float target,Fetch f) {
+        UInt a=0u,b=n-1u;
+        $while(b-a>1u) {
+            const UInt mid=(a+b)/2u;
+            $if(target<f(mid)) { b=mid; }
+            $else { a=mid; };
+        };
+        return a;
+    }
+};
+
+struct SpectralInputs {
+    SampledSpectrum primary,secondary,albedo,ior;
+    Bool dispersive=false;
+
+    SpectralInputs(const shaders::KernelGlobals &kg,const shaders::ShaderData &sd,const shaders::ShaderClosureCommon &common,
+                   const shaders::ScatteringParam &p,const SpectrumInstance &spec,const SampledWavelengths &w,
+                   shaders::closure::ClosureTypeMask mask)
+        :primary(spec.zero()),secondary(spec.zero()),albedo(spec.zero()),ior(spec.constant(p.ior)) {
+        const bool coat=shaders::closure::closure_enabled(mask,tag::type_scattering_coated_conductor) ||
+                        shaders::closure::closure_enabled(mask,tag::type_scattering_coated_diffuse);
+        const bool metal=shaders::closure::closure_enabled(mask,tag::type_scattering_conductor) ||
+                         shaders::closure::closure_enabled(mask,tag::type_scattering_coated_conductor);
+        const bool dye=shaders::closure::closure_enabled(mask,tag::type_scattering_fiber) ||
+                       shaders::closure::closure_enabled(mask,tag::type_scattering_diffuse_transmission);
+        // Reflectance and transmittance are bounded spectra. Complex
+        // index and absorption inputs are unbounded. Convert R to k or
+        // fiber attenuation only after active-wavelength evaluation.
+        if (coat || metal || dye) {
+            const Bool diffuse=common.type==tag::type_scattering_diffuse_transmission;
+            $if(p.from_reflectance | diffuse | (common.type==tag::type_scattering_coated_diffuse)) {
+                primary=spec.decode_reflectance_eval(p.primary,w);
+            } $else {
+                primary=spec.decode_scale_invariant_eval(p.primary,w);
+            };
+        }
+        // Only conductor-family closures and diffuse transmission consume
+        // secondary; fiber and coated diffuse ignore its value.
+        if (metal || shaders::closure::closure_enabled(mask,tag::type_scattering_diffuse_transmission)) {
+            const Bool diffuse=common.type==tag::type_scattering_diffuse_transmission;
+            $if(diffuse) {
+                secondary=spec.decode_reflectance_eval(p.secondary,w);
+            } $else {
+                secondary=spec.decode_scale_invariant_eval(p.secondary,w);
+            };
+        }
+        if (coat) {
+            $if((common.type==tag::type_scattering_coated_diffuse) |
+                (common.type==tag::type_scattering_coated_conductor)) {
+                albedo=spec.decode_reflectance_eval(p.albedo,w);
+            };
+        }
+        if (!metal && !coat && !shaders::closure::closure_enabled(mask,tag::type_scattering_dielectric) &&
+            !shaders::closure::closure_enabled(mask,tag::type_scattering_thin_dielectric)) { return; }
+        $if((p.optical_table!=0u)&(common.type!=tag::type_scattering_subsurface)) {
+            const OpticalReader r{kg,shaders::closure::bsdf_lut::total_size+p.optical_table-1u};
+            const auto lookup=[&](table::Header channel,SampledSpectrum &dst) {
+                const UInt offset=r.index(r.load(static_cast<unsigned>(channel)));
+                $if(offset!=0u) {
+                    for (unsigned i=0;i<dst.dim();++i) {
+                        const Float v=table::sample(r,offset,w.lambdas.lane(i));
+                        dst.set_lane(i,v);
+                    }
+                };
+                return offset!=0u;
+            };
+            if (metal) {
+                lookup(table::conductor_eta,primary);
+                lookup(table::conductor_k,secondary);
+            }
+            dispersive=lookup(table::eta,ior);
+            $if(dispersive) {
+                const Bool inside=((sd.flag&shaders::shader_data_backfacing)!=0u)&
+                                  (common.type==tag::type_scattering_dielectric);
+                const Bool flip=inside!=(r.load(static_cast<unsigned>(table::reciprocal))!=0.f);
+                for (unsigned i=0;i<ior.dim();++i) {
+                    const Float value=ior.lane(i);
+                    const Float eta=select(1.f,value,value>0.f);
+                    ior.set_lane(i,select(eta,1.f/eta,flip));
+                }
+            };
+        };
+    }
+    // Group spectral channels in threes for the shared vector algebra.
+    // Pad short groups by repeating the first channel in the group.
+    static Float3 pack(const SampledSpectrum &v,unsigned first) {
+        return make_float3(v.lane(first),v.lane(first+1u<v.dim() ? first+1u:first),
+                           v.lane(first+2u<v.dim() ? first+2u:first));
+    }
+    void batch(shaders::ScatteringParam &p,unsigned first) const {
+        p.primary=pack(primary,first);
+        p.secondary=pack(secondary,first);
+        p.albedo=pack(albedo,first);
+        p.ior=ior.hero();
+    }
+};
+
+void put_group(SampledSpectrum &dst,unsigned start,Float3 v) {
+    dst.set_lane(start,v.x);
+    if (start+1u<dst.dim()) { dst.set_lane(start+1u,v.y); }
+    if (start+2u<dst.dim()) { dst.set_lane(start+2u,v.z); }
+}
+
+// An achromatic interface refracts all wavelengths along the same ray.
+// Only storage and color arithmetic depend on the selected spectrum.
+struct LayerPacket {
+    using Color=SampledSpectrum;
+    struct Sample {
+        Float3 next;
+        Color value;
+        Float pdf,eta;
+        Bool delta;
+    };
+    static Color black(const Color &ref) { return Color::zero(ref.dim()); }
+    static Color saturate(const Color &v) { return spec_clamp(v,0.f,1.f); }
+    static Float peak(const Color &v) { return max_component(v); }
+    static Sample grey(const S::Sample &s,const Color &ref) {
+        return {s.next, Color::constant(ref.dim(),s.value.x), s.pdf,s.eta,s.delta};
+    }
+    // All groups receive the same VNDF sample. The metal sampling density
+    // depends only on the microfacet axes and direction, never on eta or k.
+    template<class Draw>
+    static Sample metal(const Color &n,const Color &k,Draw &&draw) {
+        const auto base=draw(SpectralInputs::pack(n,0u),SpectralInputs::pack(k,0u));
+        auto result=grey(base,n);
+        put_group(result.value,0u,base.value);
+        for (unsigned i=3u;i<n.dim();i+=3u) {
+            const auto s=draw(SpectralInputs::pack(n,i),SpectralInputs::pack(k,i));
+            put_group(result.value,i,s.value);
+        }
+        return result;
+    }
+};
+
+constexpr auto layer_types=(shaders::closure::ClosureTypeMask{1u}<<tag::type_scattering_coated_diffuse) |
+                           (shaders::closure::ClosureTypeMask{1u}<<tag::type_scattering_coated_conductor);
+
+// Each batch stores up to three wavelength values, but it is not an
+// independent path. The whole packet drives the shared directional proposal.
+constexpr auto packet_types=layer_types | (shaders::closure::ClosureTypeMask{1u}<<tag::type_scattering_fiber) |
+                            (shaders::closure::ClosureTypeMask{1u}<<tag::type_scattering_diffuse_transmission);
+
+template<bool Sample,class Result>
+void packet_response(Result &result,const shaders::ShaderData &sd,const shaders::ShaderClosureCommon &common,
+    shaders::ScatteringParam p,const SpectralInputs &inputs,Float3 x,shaders::closure::ClosureTypeMask mask,BsdfTransport transport) {
+    const Frame frame(common.N,p.tangent);
+    const auto view=frame.local(sd.wi);
+    const auto d=Sample ? make_float3(0.f):frame.local(x);
+    const S::Random r{x.z,x.x,x.y};
+    S::Sample s{};
+    if (shaders::closure::closure_enabled(mask,tag::type_scattering_diffuse_transmission)) {
+        $if(common.type==tag::type_scattering_diffuse_transmission) {
+            const auto refl=spec_clamp(inputs.primary,0.f,1.f);
+            const auto trans=spec_clamp(inputs.secondary,0.f,1.f);
+            // DiffuseTransmissionBxDF selects with the maximum component,
+            // including any channel beyond the first batch of three.
+            const auto a=make_float3(max_component(refl)),b=make_float3(max_component(trans));
+            if constexpr (Sample) { s=S::diffuse_sample(view,a,b,r); }
+            else { s=S::diffuse_eval(view,d,a,b); }
+            result.value=spec_select(trans,refl,s.next.z*view.z>0.f)*(abs(s.next.z)*S::inv_pi);
+        };
+    }
+    if (shaders::closure::closure_enabled(mask,tag::type_scattering_fiber)) {
+        $if(common.type==tag::type_scattering_fiber) {
+            const auto n=result.value.dim();
+            Fiber::LobeWeights sum{0.f,0.f,0.f,0.f};
+            // All kinematics (h, eta, tilt, view, sigma-independent lobes)
+            // are shared across wavelength groups. Host/JIT temporaries only;
+            // no device-side allocation or extra path draws.
+            inputs.batch(p,0u);
+            Fiber base=make_fiber(sd,view,p);
+            base.accumulate_lobes(sum,n);
+            std::vector<Fiber::Attenuations> extra_att;
+            extra_att.reserve((n+2u)/3u);
+            for (unsigned i=3u;i<n;i+=3u) {
+                inputs.batch(p,i);
+                Float3 sigma=max(p.primary,make_float3(0.f));
+                $if(p.from_reflectance) { sigma=Fiber::absorption(p.primary,p.alpha_v); };
+                auto att=base.attenuations_for_sigma(sigma);
+                Fiber::accumulate_attenuations(sum,att,n-i);
+                extra_att.push_back(att);
+            }
+            base.set_lobe_weights(sum);
+            // Longitudinal and azimuthal densities are wavelength-independent
+            // and are evaluated once for the common sampled/evaluated direction.
+            if constexpr (Sample) {
+                Fiber::Densities densities;
+                s=base.sample_with_densities(r,densities);
+                put_group(result.value,0u,s.value);
+                for (unsigned i=3u;i<n;i+=3u) {
+                    put_group(result.value,i,base.value_with_densities(extra_att[(i-3u)/3u],densities));
+                }
+            } else {
+                const auto densities=base.eval_densities(d);
+                s=base.eval_with_densities(d,densities);
+                put_group(result.value,0u,s.value);
+                for (unsigned i=3u;i<n;i+=3u) {
+                    put_group(result.value,i,base.value_with_densities(extra_att[(i-3u)/3u],densities));
+                }
+            }
+        };
+    }
+    if (mask&layer_types) {
+        $if((common.type==tag::type_scattering_coated_diffuse) |
+            (common.type==tag::type_scattering_coated_conductor)) {
+            auto n=inputs.primary,k=inputs.secondary;
+            const Bool metal=common.type==tag::type_scattering_coated_conductor;
+            $if(metal & p.from_reflectance) {
+                for (unsigned i=0;i<n.dim();i+=3u) {
+                    put_group(k,i,S::metal_k_from_reflectance(SpectralInputs::pack(n,i)));
+                }
+                n=SampledSpectrum::one(n.dim());
+            };
+            using Layer=psycles::render::bsdf::LayeredSurface<DeviceScatteringOps,LayerPacket>;
+            const Layer layer({S::ggx(p.alpha_u,p.alpha_v),S::ggx(p.base_u,p.base_v),
+                               inputs.ior.hero(),metal,n,k,inputs.albedo,p.thickness,p.phase_g,
+                               p.depth,p.samples&scattering_options::sample_count},transport.mode==TransportMode::radiance);
+            const auto response=[&] {
+                if constexpr (Sample) { return layer.sample(view,r); }
+                else { return layer.eval(view,d); }
+            }();
+            s.next=response.next;
+            s.pdf=response.pdf;
+            s.delta=response.delta;
+            result.value=response.value;
+        };
+    }
+    result.pdf=s.pdf;
+    if (result.lane_pdf) { *result.lane_pdf=SampledSpectrum::constant(result.value.dim(),s.pdf); }
+    if constexpr (Sample) {
+        result.terminated_secondary=inputs.dispersive;
+        result.wo=frame.world(s.next);
+        result.eta=1.f;
+        const Bool diffuse=common.type==tag::type_scattering_diffuse_transmission;
+        result.sampled_roughness=select(make_float2(p.alpha_u,p.alpha_v),make_float2(1.f),diffuse);
+        const auto kind=select(select(tag::label_glossy,tag::label_singular,s.delta),tag::label_diffuse,diffuse);
+        const auto side=select(tag::label_reflect,tag::label_transmit,s.next.z<0.f);
+        result.label=select(tag::label_none,kind|side,s.pdf>0.f);
+    }
+}
+
+template<bool Sample,class Result,class Body>
+void dispatch_packet(Result &result,const shaders::ShaderData &sd,const shaders::ShaderClosureCommon &common,
+    const shaders::ScatteringParam &p,const SpectralInputs &inputs,Float3 x,shaders::closure::ClosureTypeMask types,BsdfTransport transport,Body ordinary) {
+    if (result.value.dim()==3u || !(types&packet_types)) { ordinary(types); return; }
+    const shaders::closure::ClosureTypeMask rest=types&~packet_types;
+    if (!rest) {
+        packet_response<Sample>(result,sd,common,p,inputs,x,types,transport);
+    } else {
+        $if((common.type==tag::type_scattering_fiber) |
+            (common.type==tag::type_scattering_diffuse_transmission) |
+            (common.type==tag::type_scattering_coated_diffuse) |
+            (common.type==tag::type_scattering_coated_conductor)) {
+            packet_response<Sample>(result,sd,common,p,inputs,x,types,transport);
+        }
+        $else { ordinary(rest); };
+    }
+}
+} // namespace
+
+void scattering_sample_spectral(BsdfSpectralSample &result,const shaders::KernelGlobals &kg,
+    const shaders::ShaderData &sd,const shaders::ShaderClosureCommon &common,shaders::ScatteringParam p,
+    Expr<luisa::float3> random,const SpectrumInstance &spectrum,
+    const SampledWavelengths &swl,shaders::closure::ClosureTypeMask types,BsdfTransport transport) noexcept {
+    const SpectralInputs inputs(kg,sd,common,p,spectrum,swl,types);
+    dispatch_packet<true>(result,sd,common,p,inputs,random,types,transport,[&](shaders::closure::ClosureTypeMask mask) {
+        inputs.batch(p,0u);
+        const auto s=scattering_sample(sd,common,p,random,mask,transport,&kg);
+        result.wo=s.wo;
+        result.pdf=s.pdf;
+        result.label=s.label;
+        result.sampled_roughness=s.sampled_roughness;
+        result.eta=s.eta;
+        result.terminated_secondary=inputs.dispersive;
+        if (result.lane_pdf) { *result.lane_pdf=spectrum.constant(s.pdf); }
+        result.value=spectrum.constant(s.value.x);
+        put_group(result.value,0u,s.value);
+        if (result.value.dim()>3u) {
+            const Bool metal=common.type==tag::type_scattering_conductor;
+            if (shaders::closure::closure_enabled(mask,tag::type_scattering_conductor)) {
+                $if(metal) {
+                    for (unsigned i=3u;i<result.value.dim();i+=3u) {
+                        inputs.batch(p,i);
+                        constexpr auto bare=shaders::closure::ClosureTypeMask{1u}<<tag::type_scattering_conductor;
+                        const auto v=scattering_sample(sd,common,p,random,bare,transport,&kg);
+                        put_group(result.value,i,v.value);
+                    }
+                };
+            }
+        }
+    });
+}
+
+void scattering_eval_spectral(BsdfSpectralEvaluation &result,const shaders::KernelGlobals &kg,
+    const shaders::ShaderData &sd,const shaders::ShaderClosureCommon &common,shaders::ScatteringParam p,
+    Expr<luisa::float3> next,const SpectrumInstance &spectrum,
+    const SampledWavelengths &swl,shaders::closure::ClosureTypeMask types,BsdfTransport transport) noexcept {
+    const SpectralInputs inputs(kg,sd,common,p,spectrum,swl,types);
+    dispatch_packet<false>(result,sd,common,p,inputs,next,types,transport,[&](shaders::closure::ClosureTypeMask mask) {
+        for (unsigned i=0u;i<result.value.dim();i+=3u) {
+            inputs.batch(p,i);
+            const auto a=scattering_eval(sd,common,p,next,mask,transport,kg);
+            put_group(result.value,i,a.value);
+            if (!i) {
+                result.pdf=a.pdf;
+                if (result.lane_pdf) { *result.lane_pdf=spectrum.constant(a.pdf); }
+            }
+        }
+        if (shaders::closure::closure_enabled(mask,tag::type_scattering_dielectric)) {
+            // Direct light can still have a full packet at a dispersive surface.
+            // Evaluate the transmission Jacobian at every wavelength.
+            $if(inputs.dispersive & (common.type==tag::type_scattering_dielectric)) {
+                const Frame frame(common.N,p.tangent);
+                const auto view=frame.local(sd.wi),d=frame.local(next);
+                const auto a=S::ggx(p.alpha_u,p.alpha_v);
+                for (unsigned i=1u;i<result.value.dim();++i) {
+                    const auto eta=inputs.ior.lane(i);
+                    const bool radiance=transport.mode==TransportMode::radiance;
+                    auto v=S::glass_eval(view,d,a,eta,radiance);
+                    compensate_glass(v,kg,p,a,view,eta,radiance);
+                    result.value.set_lane(i,v.value.x);
+                    if (result.lane_pdf) { result.lane_pdf->set_lane(i,v.pdf); }
+                }
+            };
+        }
+    });
+}
+} // namespace psycles::render::bsdf

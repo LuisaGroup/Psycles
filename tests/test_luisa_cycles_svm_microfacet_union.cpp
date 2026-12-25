@@ -2,7 +2,7 @@
 #include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/integrators/transport/bsdf/microfacet_scattering.h"
+#include "../src/render/integrators/transport/surface/lobes/microfacet.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <algorithm>

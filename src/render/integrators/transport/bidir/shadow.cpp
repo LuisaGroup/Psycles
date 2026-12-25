@@ -2,7 +2,7 @@
 #include "shadow.h"
 #include "../shift/visibility.h"
 #include "traversal.h"
-#include "../surface/geometry.h"
+#include "../traversal/shadow_intersection.h"
 #include "../../../world/bindings.h"
 
 namespace psycles::render::detail::bidir {

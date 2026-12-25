@@ -88,13 +88,13 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/render/lights/tree.h
     include/psycles/render/samplers/sobol_table.h
     include/psycles/platform/device_options.h
-    include/psycles/render/integrators/transport/bsdf/fiber.h
-    include/psycles/render/integrators/transport/bsdf/layered.h
-    include/psycles/render/integrators/transport/bsdf/measured.h
-    include/psycles/render/integrators/transport/bsdf/microfacet.h
-    include/psycles/render/integrators/transport/bsdf/scattering.h
-    include/psycles/render/integrators/transport/bsdf/transport.h
     include/psycles/render/integrators/transport/bssrdf/beam_diffusion.h
+    include/psycles/render/integrators/transport/surface/conventions.h
+    include/psycles/render/integrators/transport/surface/lobes/fiber.h
+    include/psycles/render/integrators/transport/surface/lobes/layered.h
+    include/psycles/render/integrators/transport/surface/lobes/measured.h
+    include/psycles/render/integrators/transport/surface/lobes/microfacet.h
+    include/psycles/render/integrators/transport/surface/lobes/scattering.h
     include/psycles/render/schedule/diagnostics.h
     include/psycles/render/schedule/engine_config.h
     include/psycles/render/schedule/memory/options.h
@@ -151,12 +151,12 @@ if(TARGET psycles_dsl_config)
         include/psycles/platform/dstorage_support.h
         include/psycles/platform/fast_math.h
         include/psycles/render/integrators/integrator.h
-        include/psycles/render/integrators/transport/bsdf/microfacet_math.h
-        include/psycles/render/integrators/transport/bsdf/visible_normal.h
         include/psycles/render/integrators/transport/ray_differential.h
         include/psycles/render/integrators/transport/state.h
+        include/psycles/render/integrators/transport/surface/interaction.h
+        include/psycles/render/integrators/transport/surface/lobes/microfacet_math.h
+        include/psycles/render/integrators/transport/surface/lobes/visible_normal.h
         include/psycles/render/integrators/transport/surface/ray.h
-        include/psycles/render/integrators/transport/surface/surface.h
         include/psycles/render/lenses/aperture.h
         include/psycles/render/lenses/lens.h
         include/psycles/render/lenses/ray.h

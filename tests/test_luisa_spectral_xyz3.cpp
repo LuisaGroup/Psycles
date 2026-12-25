@@ -13,7 +13,7 @@
 #include <psycles/render/spectra/spectrum.h>
 
 #include "../src/render/shaders/context/evaluation.h"
-#include "../src/render/integrators/transport/bsdf/microfacet_scattering.h"
+#include "../src/render/integrators/transport/surface/lobes/microfacet.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <algorithm>

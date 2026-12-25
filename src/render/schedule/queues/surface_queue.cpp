@@ -3,7 +3,7 @@
 
 #include "../../shaders/context/shader_identity.h"
 #include "surface_sort.h"
-#include "../../integrators/transport/surface/primitive_material.h"
+#include "../../integrators/transport/surface/geometry/material.h"
 #include "warp_append_task_queue.h"
 
 #include <psycles/core/parallel.h>

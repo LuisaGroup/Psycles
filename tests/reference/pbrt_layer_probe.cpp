@@ -3,8 +3,8 @@
 #include "pbrt_scalar_ops.h"
 #include "pbrt_fiber_precision.h"
 #include "pbrt_surface_reference.h"
-#include <psycles/render/integrators/transport/bsdf/layered.h>
-#include <psycles/render/integrators/transport/bsdf/fiber.h>
+#include <psycles/render/integrators/transport/surface/lobes/layered.h>
+#include <psycles/render/integrators/transport/surface/lobes/fiber.h>
 #include <algorithm>
 #include <array>
 #include <cmath>

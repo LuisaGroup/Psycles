@@ -1,7 +1,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/integrators/transport/bsdf/toon.h"
+#include "../src/render/integrators/transport/surface/lobes/toon.h"
 
 #include <algorithm>
 #include <array>

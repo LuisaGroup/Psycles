@@ -4,8 +4,8 @@
 #include "reference/pbrt_fiber_precision.h"
 #include <psycles/scene/optical_table.h>
 #include <psycles/render/integrators/transport/bssrdf/beam_diffusion.h>
-#include <psycles/render/integrators/transport/bsdf/fiber.h>
-#include <psycles/render/integrators/transport/bsdf/layered.h>
+#include <psycles/render/integrators/transport/surface/lobes/fiber.h>
+#include <psycles/render/integrators/transport/surface/lobes/layered.h>
 #include <iostream>
 #include <limits>
 #include <random>

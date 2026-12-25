@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../surface/triangle_primitive.h"
+#include "../surface/geometry/triangle_primitive.h"
 
 #include <memory>
 

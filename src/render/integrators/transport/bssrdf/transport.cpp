@@ -5,7 +5,7 @@
 #include "../../../world/geometry/indexed_quad_subsurface.h"
 #include "../../../schedule/builder.h"
 #include "intersection.h"
-#include "../surface/triangle_geometry.h"
+#include "../surface/geometry/triangle.h"
 #include "random_walk.h"
 
 #include <psycles/compiler/svm/closure_usage.h>

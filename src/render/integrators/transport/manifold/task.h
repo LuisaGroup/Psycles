@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../surface/geometry.h"
+#include "../traversal/shadow_intersection.h"
 #include "../../../lights/lighting.h"
 #include "../direct/task.h"
 

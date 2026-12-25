@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/render/integrators/transport/bsdf/measured.h>
+#include <psycles/render/integrators/transport/surface/lobes/measured.h>
 
 #include <algorithm>
 #include <cmath>

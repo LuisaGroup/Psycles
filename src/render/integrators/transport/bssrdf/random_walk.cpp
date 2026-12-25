@@ -9,7 +9,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/core/device/directions.h>
-#include <psycles/render/integrators/transport/bsdf/visible_normal.h>
+#include <psycles/render/integrators/transport/surface/lobes/visible_normal.h>
 #include <psycles/render/samplers/address.h>
 #include <psycles/render/volumes/volume_phase.h>
 #include <psycles/render/integrators/transport/surface/ray.h>

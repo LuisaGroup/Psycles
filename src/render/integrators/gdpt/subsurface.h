@@ -6,7 +6,7 @@
 #include "../transport/bidir/wavefront.h"
 #include "types.h"
 
-#include "../transport/surface/partitioned_bsdf.h"
+#include "../transport/surface/partition.h"
 #include "../transport/bssrdf/intersection.h"
 #include "../../shaders/context/shadow.h"
 #include "../transport/bssrdf/random_walk.h"
@@ -15,7 +15,7 @@
 #include <psycles/compiler/svm/closure_usage.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/core/device/directions.h>
-#include <psycles/render/integrators/transport/bsdf/visible_normal.h>
+#include <psycles/render/integrators/transport/surface/lobes/visible_normal.h>
 #include <psycles/render/volumes/volume_phase.h>
 
 namespace psycles::render::detail::gdpt {

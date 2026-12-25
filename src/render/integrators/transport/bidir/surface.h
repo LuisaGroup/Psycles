@@ -2,7 +2,7 @@
 
 #include "common.h"
 #include "history.h"
-#include "../bsdf/mixture.h"
+#include "../surface/mixture.h"
 #include "../../../shaders/context/kernel_globals.h"
 #include "../../../shaders/context/shadow.h"
 

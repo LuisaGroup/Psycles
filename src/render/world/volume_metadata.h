@@ -1,7 +1,7 @@
 #pragma once
 
 #include <psycles/scene/scene.h>
-#include <psycles/render/integrators/transport/surface/surface.h>
+#include <psycles/render/integrators/transport/surface/interaction.h>
 #include <psycles/render/volumes/volume_stack.h>
 
 #include <cstdint>

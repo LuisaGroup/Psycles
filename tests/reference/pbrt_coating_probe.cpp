@@ -4,7 +4,7 @@
 // k/eta, whereas the same bare substrate sees n,k in air.
 #include "pbrt_layer_events.h"
 #include "pbrt_layer_directions.h"
-#include <psycles/render/integrators/transport/bsdf/layered.h>
+#include <psycles/render/integrators/transport/surface/lobes/layered.h>
 #include <algorithm>
 #include <array>
 #include <cmath>

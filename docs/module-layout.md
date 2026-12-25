@@ -43,7 +43,7 @@ directory shared by both trees unless the public column says otherwise.
 | `integrators/registry` | Private | Built-in factories, runner adapters and registration |
 | `integrators/transport/bidir`, `integrators/transport/mlt` | Private | Shared subpaths, endpoint visibility, primary sample storage and batches |
 | `integrators/transport/traversal`, `integrators/transport/events` | Private | Scene queries, camera hits, background and emissive events |
-| `integrators/transport/surface`, `integrators/transport/volume`, `integrators/transport/direct` | Private | Shared shading, medium and direct-light continuations |
+| `integrators/transport/volume`, `integrators/transport/direct` | Private | Medium and direct-light continuations |
 | `integrators/transport` | Path state and shared transport rules | Camera/light continuation, visibility, MIS, PDF and medium updates |
 | `integrators/transport/manifold` | Private | MNEE and SMS solvers and shared manifold walk |
 | `integrators/transport/nrc` | Internal pass contract | Prefix queries, training targets, optimization, EMA, model lifetime and inference |
@@ -55,7 +55,8 @@ directory shared by both trees unless the public column says otherwise.
 | `shaders/closures` | Closure parameters, tags and storage | Allocate and prepare closures, share interface optics and energy compensation, project volume phases |
 | `shaders/svm` | Private | Execute compiled bytecode using the common shader operations |
 | `shaders/osl` | Private | Script invocation, attribute lookup and closure conversion |
-| `integrators/transport/bsdf` | Scattering models and transport conventions | Lobe evaluation, mixture sampling and directional PDFs |
+| `integrators/transport/surface` | Surface interaction, ray and transport conventions | Build the hit in `geometry`, shade it and sample the weighted BSDF mixture |
+| `integrators/transport/surface/lobes` | Scattering models | Evaluate and sample each lobe with its matching directional PDFs |
 | `integrators/transport/bssrdf` | Beam diffusion | Subsurface walks, intersections and path state |
 | `volumes` | Medium and phase functions | Phase mixtures, majorants, medium tracking and transmittance |
 | `lights` | Sampling and light parameters | Equal-area environment maps, spherical geometry, emitters, distributions and light trees |
@@ -101,7 +102,11 @@ optimization and lowering to an executable shader belong to the compiler.
   implementation. A surface header can use the typed parameters and forward
   declarations without including the full shader context.
 * Implement surface evaluation, sampling and PDFs in
-  [transport/bsdf](../src/render/integrators/transport/bsdf). A lobe returns its unweighted response.
+  [surface/lobes](../src/render/integrators/transport/surface/lobes). A lobe
+  describes one scattering distribution. Construct material graphs under
+  `compiler/graph/surfaces` and prepare their closures in `shaders/closures`.
+  The BSDF target can run without the engine's hit and continuation stages.
+  A lobe returns its unweighted response.
   The mixture applies each retained weight once. GGX compensation returns
   scale and darkening to the closure builder, which updates both the color
   and sampling weight. Preserve discrete mass and solid-angle densities as

@@ -2,7 +2,7 @@
 #include <psycles/platform/fast_math.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/integrators/transport/bsdf/hair.h"
+#include "../src/render/integrators/transport/surface/lobes/hair.h"
 
 #include <algorithm>
 #include <array>

@@ -1,4 +1,4 @@
-add_subdirectory(bsdf)
+add_subdirectory(surface)
 
 psycles_engine_component(bidir
     bidir/common.cpp
@@ -59,24 +59,9 @@ psycles_engine_component(photon
     photon/map.cpp
     photon/volume.cpp)
 
-psycles_engine_component(surface_transport
-    surface/curve_geometry.cpp
-    surface/curve_primitive.cpp
-    surface/geometry.cpp
-    surface/partitioned_bsdf.cpp
-    surface/population.cpp
-    surface/primitive_material.cpp
-    surface/ray_portal.cpp
-    surface/shader_geometry.cpp
-    surface/shader_scatter.cpp
-    surface/surface_emission.cpp
-    surface/surface_geometry.cpp
-    surface/surface_shading.cpp
-    surface/triangle_geometry.cpp
-    surface/triangle_primitive.cpp)
-
 psycles_engine_component(traversal
-    traversal/scene.cpp)
+    traversal/scene.cpp
+    traversal/shadow_intersection.cpp)
 
 psycles_engine_component(volume_transport
     volume/boundary.cpp

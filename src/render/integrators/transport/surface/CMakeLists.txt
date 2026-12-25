@@ -1,0 +1,30 @@
+psycles_device_component(bsdf
+    bsdf.cpp
+    lobes/ashikhmin_shirley.cpp
+    lobes/diffuse.cpp
+    lobes/hair.cpp
+    lobes/hair_chiang.cpp
+    lobes/hair_huang.cpp
+    lobes/hair_math.cpp
+    lobes/measured.cpp
+    lobes/microfacet.cpp
+    lobes/ray_portal.cpp
+    lobes/scattering.cpp
+    lobes/sheen.cpp
+    lobes/toon.cpp
+    mixture.cpp)
+
+psycles_engine_component(surface_transport
+    emission.cpp
+    geometry/curve.cpp
+    geometry/curve_primitive.cpp
+    geometry/material.cpp
+    geometry/primitive.cpp
+    geometry/stage.cpp
+    geometry/triangle.cpp
+    geometry/triangle_primitive.cpp
+    partition.cpp
+    population.cpp
+    ray_portal.cpp
+    scatter.cpp
+    shading.cpp)

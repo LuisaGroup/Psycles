@@ -1,5 +1,5 @@
 #include "cycles_svm_curve_setup_fixture.h"
-#include "../src/render/integrators/transport/surface/surface_primitive.h"
+#include "../src/render/integrators/transport/surface/geometry/primitive.h"
 #include "../src/render/shaders/context/kernel_globals.h"
 #include "../src/render/shaders/context/shadow.h"
 

@@ -1,6 +1,6 @@
 #include <psycles/core/constants.h>
 #include <psycles/core/device/directions.h>
-#include <psycles/render/integrators/transport/bsdf/visible_normal.h>
+#include <psycles/render/integrators/transport/surface/lobes/visible_normal.h>
 
 #include <algorithm>
 #include <array>

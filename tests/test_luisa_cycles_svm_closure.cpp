@@ -1,7 +1,7 @@
 #include "eon_reference.h"
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/integrators/transport/bsdf/bsdf.h"
+#include "../src/render/integrators/transport/surface/bsdf.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/world/bsdf_tables.h"
 

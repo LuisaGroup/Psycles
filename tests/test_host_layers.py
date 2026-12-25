@@ -16,7 +16,8 @@ HOST = {
     "render/lenses": {"core", "scene"},
     "render/lights": {"core", "scene"},
     "render/samplers": {"core", "scene"},
-    "render/integrators/transport/bsdf": {"core", "scene", "render/shaders/closures"},
+    "render/integrators/transport/surface": {"core", "scene"},
+    "render/integrators/transport/surface/lobes": {"core", "scene", "render/shaders/closures"},
     "render/integrators/transport/bssrdf": {"core", "scene"},
     "render/shaders/closures": {"core", "scene"},
     "render/shaders/nodes": {"core", "scene"},
@@ -62,6 +63,13 @@ HOST_RENDER = set(re.findall(r"include/psycles/(render/[a-z0-9_./]+\.h)", host_m
 HOST_RENDER_SOURCES = set(re.findall(
     r"src/(render/[a-z0-9_./]+\.cpp)",
     (ROOT / "cmake/PsyclesHost.cmake").read_text(encoding="utf-8")))
+
+
+def surface_scattering(name):
+    owner = "render/integrators/transport/surface/"
+    return name.startswith(owner) and (
+        name.startswith(owner + "lobes/") or
+        name[len(owner):] in {"bsdf.cpp", "bsdf.h", "mixture.cpp", "mixture.h", "conventions.h"})
 
 
 def host_module(path):
@@ -243,6 +251,7 @@ class ModuleBoundaries(unittest.TestCase):
         for root in (SOURCE, PUBLIC):
             for moved in ["sampling", "compiler/graph/builders", "compiler/lowering",
                           "compiler/osl/device", "compiler/svm/device",
+                          "render/integrators/transport/bsdf",
                           "render/math", "render/surfaces", "render/passes", "render/film", "render/transport"]:
                 self.assertFalse(any(sources(root / moved)), root / moved)
         for path, data in self.files.items():
@@ -439,7 +448,7 @@ class ModuleBoundaries(unittest.TestCase):
             "microfacet_fresnel", "microfacet_energy", "oren_nayar")}
         for path, deps in self.graph.items():
             name = relative(path)
-            surface = name.startswith("render/integrators/transport/bsdf/")
+            surface = surface_scattering(name)
             volume = name.startswith("render/volumes/")
             if surface or volume:
                 for dep in deps:
@@ -491,8 +500,8 @@ class ModuleBoundaries(unittest.TestCase):
                     errors.append(f"{rel} -> {target}")
                 if rel.startswith("platform/") and not target.startswith(("core/", "platform/")):
                     errors.append(f"{rel} -> {target}")
-                if rel.startswith("render/shaders/") and target.startswith(
-                        ("render/integrators/transport/bsdf/", "render/integrators/transport/bssrdf/")):
+                if rel.startswith("render/shaders/") and (
+                        surface_scattering(target) or target.startswith("render/integrators/transport/bssrdf/")):
                     errors.append(f"{rel} -> {target}")
                 if rel.startswith("render/samplers/") and target.startswith(
                         ("render/sensors/", "render/lenses/", "render/integrators/transport/", "render/volumes/")):

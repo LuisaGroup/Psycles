@@ -1,9 +1,9 @@
 #include <psycles/render/shaders/context/shader.h>
 
 #include "../src/render/shaders/context/evaluation.h"
-#include "../src/render/integrators/transport/bsdf/microfacet_scattering.h"
+#include "../src/render/integrators/transport/surface/lobes/microfacet.h"
 #include "../src/render/shaders/closures/principled.h"
-#include "../src/render/integrators/transport/bsdf/diffuse.h"
+#include "../src/render/integrators/transport/surface/lobes/diffuse.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/world/bsdf_tables.h"
 #include "psycles_kernel_bench_support.h"

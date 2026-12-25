@@ -5,7 +5,7 @@
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "../src/render/shaders/closures/basic.h"
 #include "../src/render/shaders/closures/bssrdf.h"
-#include "../src/render/integrators/transport/bsdf/mixture.h"
+#include "../src/render/integrators/transport/surface/mixture.h"
 
 #include <psycles/render/spectra/cache.h>
 #include <psycles/scene/scene.h>

@@ -1,7 +1,7 @@
 #include "cycles_ray_portal_fixture.h"
 #include <psycles/render/shaders/context/shader.h>
 #include "../src/render/integrators/transport/surface/ray_portal.h"
-#include "../src/render/integrators/transport/bsdf/mixture.h"
+#include "../src/render/integrators/transport/surface/mixture.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <psycles/render/shaders/closures/closure.h>

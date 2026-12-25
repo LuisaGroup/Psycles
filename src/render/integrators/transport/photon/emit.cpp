@@ -5,7 +5,7 @@
 #include "../../../schedule/queues/warp_append_task_queue.h"
 #include "../manifold/walk.h"
 #include "../ris/reservoir.h"
-#include "../bsdf/mixture.h"
+#include "../surface/mixture.h"
 
 #include "../../../world/geometry/indexed_quad_access.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
@@ -17,7 +17,7 @@
 #include "../volume/boundary.h"
 #include "../volume/shadow.h"
 #include "../../../lights/light_links.h"
-#include "../surface/geometry.h"
+#include "../traversal/shadow_intersection.h"
 #include "../../../shaders/context/emission.h"
 #include "../../../schedule/memory/vt/cache.h"
 

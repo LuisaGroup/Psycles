@@ -3,8 +3,8 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/integrators/transport/bsdf/mixture.h"
-#include "../src/render/integrators/transport/bsdf/diffuse.h"
+#include "../src/render/integrators/transport/surface/mixture.h"
+#include "../src/render/integrators/transport/surface/lobes/diffuse.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 
 #include <array>

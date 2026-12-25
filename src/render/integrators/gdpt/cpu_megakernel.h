@@ -4,7 +4,7 @@
 #include "../../sensors/pixel_index.h"
 #include "../transport/bidir/light.h"
 #include "../transport/bidir/surface.h"
-#include "../transport/surface/partitioned_bsdf.h"
+#include "../transport/surface/partition.h"
 #include "subsurface.h"
 #include "types.h"
 

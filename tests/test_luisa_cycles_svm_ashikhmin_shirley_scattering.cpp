@@ -2,7 +2,7 @@
 #include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/integrators/transport/bsdf/ashikhmin_shirley.h"
+#include "../src/render/integrators/transport/surface/lobes/ashikhmin_shirley.h"
 
 #include <algorithm>
 #include <array>

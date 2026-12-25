@@ -4,7 +4,7 @@
 #include "../shift/visibility.h"
 #include "../bidir/light.h"
 #include "../bidir/surface.h"
-#include "../surface/partitioned_bsdf.h"
+#include "../surface/partition.h"
 #include "types.h"
 
 #include <psycles/platform/device_execution.h>

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pbrt_surface_reference.h"
 #include "pbrt_scalar_ops.h"
-#include <psycles/render/integrators/transport/bsdf/scattering.h>
+#include <psycles/render/integrators/transport/surface/lobes/scattering.h>
 #include <array>
 #include <cmath>
 #include <complex>

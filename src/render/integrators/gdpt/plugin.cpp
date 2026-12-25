@@ -4,7 +4,7 @@
 #include "../../schedule/coro/wavefront_step.h"
 #include "../transport/bidir/light.h"
 #include "../transport/bidir/wavefront.h"
-#include "../transport/surface/partitioned_bsdf.h"
+#include "../transport/surface/partition.h"
 #include "cpu_megakernel.h"
 #include "base.h"
 #include "shift.h"

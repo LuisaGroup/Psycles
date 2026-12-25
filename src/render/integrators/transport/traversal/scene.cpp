@@ -6,7 +6,7 @@
 #include "../../../world/geometry/indexed_quad_traversal.h"
 #include "../../../world/geometry/triangle_self_map.h"
 #include "../../../schedule/memory/ooc/accel_cache.h"
-#include "../surface/curve_primitive.h"
+#include "../surface/geometry/curve_primitive.h"
 #include "../../../schedule/queues/shadow_storage.h"
 #include "../../../schedule/transitions.h"
 

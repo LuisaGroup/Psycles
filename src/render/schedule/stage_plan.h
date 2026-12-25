@@ -14,11 +14,11 @@
 #include "../integrators/transport/volume/state.h"
 #include "../sensors/camera.h"
 #include "../lights/environment.h"
-#include "../integrators/transport/surface/geometry.h"
+#include "../integrators/transport/traversal/shadow_intersection.h"
 #include "../lights/light_distribution.h"
 #include "../lights/light_tree.h"
 #include "../lights/lighting.h"
-#include "../integrators/transport/surface/surfaces.h"
+#include "../integrators/transport/surface/context.h"
 #include "queues/ray_spatial_order.h"
 
 #include <psycles/render/integrators/integrator.h>
