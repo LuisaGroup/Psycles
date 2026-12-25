@@ -92,6 +92,10 @@ def make_scene(directory, fixture):
         data = np.full((16, 32, 3), BLUE, np.float32)
         if fixture == "visible-uv":
             data[:, 16:] = RED
+        if fixture == "indirect-half":
+            # Half of the emission samples are black. Rejecting one of them
+            # must not cull the separately sampled direct light strategy.
+            data[:, 16:] = 0
         file = str(directory / "panel.exr")
         tex = oiio.ImageOutput.create(file)
         assert tex.open(file, oiio.ImageSpec(32, 16, 3, oiio.FLOAT))
@@ -159,7 +163,7 @@ def run(args):
     args.renderer = args.renderer.resolve(strict=True)
     out = (args.out or Path(tempfile.mkdtemp(prefix="psycles-bidir-"))).resolve()
     print(out, flush=True)
-    for fixture in ("visible-uv", "visible-constant", "indirect-constant", "indirect-tex"):
+    for fixture in ("visible-uv", "visible-constant", "indirect-constant", "indirect-tex", "indirect-half"):
         usd = make_scene(out / fixture, fixture)
         for kind in ("path", "bdpt", "pssmlt", "mmlt"):
             label = f"{fixture} {kind}"
@@ -171,7 +175,9 @@ def run(args):
                       RED if fixture == "visible-uv" else BLUE, label + " right")
             else:
                 samples = [render(args, usd, kind, seed, 192) for seed in (42, 137)]
-                check(np.mean(samples, axis=(0, 1, 2)), reflected_rgb(), label)
+                # Symmetry about x=0 divides the receiver integral equally.
+                scale = .5 if fixture == "indirect-half" else 1.
+                check(np.mean(samples, axis=(0, 1, 2)), reflected_rgb() * scale, label)
 
 
 if __name__ == "__main__":

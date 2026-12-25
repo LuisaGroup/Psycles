@@ -373,7 +373,7 @@ private:
           BidirSurfaceContext surf_ctx{scene, params, proj};
 
           UInt s = s_beg;
-          const UInt s_lim = min(s_end, n_light);
+          const UInt s_lim = min(s_end, connection_limit(light_meta, n_light));
           $while(s <= s_lim) {
             Bool ok = (s + t >= 2u) & (s + t <= max_depth + 2u) & !((s == 1u) & (t == 1u));
             if (dbg_s >= 0) {
@@ -483,7 +483,7 @@ private:
                 const auto pt = cam_verts[t - 1u];
                 const Bool pt_connectable =
                     (unpack_type(pt.packed_type_flags) == kVertSurface) & !has_flag(pt, kFlagDelta);
-                const UInt s_lim = min(light_cnt, max_depth + 2u - t);
+                const UInt s_lim = min(connection_limit(light_meta, light_cnt), max_depth + 2u - t);
 
                 // s == 0 (camera hit emitter or environment)
                 $if(t >= 2u) {

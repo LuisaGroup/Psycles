@@ -384,7 +384,7 @@ private:
           const UInt n_strat = mlt_mmlt_num_strategies(d);
           const UInt s = min(cast<luisa::uint>(u_strat * cast<float>(n_strat)), n_strat - 1u);
           const UInt t = d + 2u - s;
-          $if((t <= cam_counts.read(lane)) & (s <= light_counts.read(lane))) {
+          $if((t <= cam_counts.read(lane)) & (s <= connection_limit(light_meta, light_counts.read(lane)))) {
             MltReplayStreamAdapter s3{rseed, 3u, kMMLTStreams, 0u};
             BidirSurfaceContext surf_ctx{scene, params, proj};
             UInt spx = 0u, spy = 0u;
@@ -424,7 +424,7 @@ private:
           auto ch = chains.read(c);
           const UInt s = ch.strat_s;
           const UInt t = ch.strat_t;
-          $if((t <= cam_counts.read(c)) & (s <= light_counts.read(c))) {
+          $if((t <= cam_counts.read(c)) & (s <= connection_limit(light_meta, light_counts.read(c)))) {
             samplers::pcg::Stream rng{};
             rng.state = ch.rng_state;
             rng.inc = ((c + 1u) << 1u) | 1u;

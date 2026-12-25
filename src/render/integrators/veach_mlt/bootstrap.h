@@ -104,7 +104,7 @@ inline void veach_sample_bdpt_path(
     const auto pt = cam_verts[t - 1u];
     const Bool pt_connectable =
         (unpack_type(pt.packed_type_flags) == kVertSurface) & !has_flag(pt, kFlagDelta);
-    const UInt s_lim = min(light_cnt, max_total - t);
+    const UInt s_lim = min(connection_limit(light_meta, light_cnt), max_total - t);
     Var<BidirVertexGpu> dummy_v0{};
 
     // s == 0

@@ -6,6 +6,13 @@
 
 namespace psycles::render::detail::bidir {
 
+// s == 1 draws its own light from the receiver. A rejected emission
+// sample on the independent light walk cannot remove that strategy.
+[[nodiscard]] inline UInt connection_limit(const BidirLightMeta &lights, const UInt &walk_length) noexcept {
+  if (lights.light_dist_count == 0u) { return walk_length; }
+  return max(walk_length, 1u);
+}
+
 inline void set_camera_endpoint(Var<BidirVertexGpu> &v, const Var<BidirCameraParams> &cam,
                                 const Float3 &p) noexcept {
   v.p = p;
