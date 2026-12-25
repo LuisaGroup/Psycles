@@ -133,6 +133,8 @@ struct GraphOutput {
   GraphOutput *blender_source{};
 };
 
+using GraphProperties = decltype(scene::ShaderNode::properties);
+
 struct GraphNode {
   virtual ~GraphNode() noexcept = default;
 
@@ -141,7 +143,7 @@ struct GraphNode {
   std::string label;
   std::vector<GraphInput> inputs;
   std::vector<GraphOutput> outputs;
-  std::map<std::string, scene::SocketValue, std::less<>> properties;
+  GraphProperties properties;
   GraphNodeSpecialType special_type{GraphNodeSpecialType::none};
   ShaderBump bump{SHADER_BUMP_NONE};
   float bump_filter_width{};
@@ -200,7 +202,7 @@ struct GraphNode {
 };
 
 [[nodiscard]] std::unique_ptr<GraphNode>
-make_graph_node(std::string_view type);
+make_graph_node(std::string_view type, GraphProperties properties = {});
 
 struct GraphNodeIdComparator {
   [[nodiscard]] bool operator()(const GraphNode *lhs,
@@ -259,7 +261,7 @@ public:
       std::vector<GraphInput> inputs,
       std::vector<GraphOutput> outputs,
       GraphNodeSpecialType special_type = GraphNodeSpecialType::none,
-      std::map<std::string, scene::SocketValue, std::less<>> properties = {});
+      GraphProperties properties = {});
   [[nodiscard]] bool connect(GraphOutput *output, GraphInput *input) noexcept;
   void disconnect(GraphInput *input) noexcept;
   void disconnect(GraphOutput *output) noexcept;

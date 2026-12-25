@@ -4,6 +4,7 @@
 
 #include "image_nodes.h"
 
+#include "../../graph/properties.h"
 #include "../compiler_internal.h"
 #include "mapping_nodes.h"
 
@@ -17,58 +18,6 @@
 
 namespace psycles::compiler::svm {
 namespace {
-
-[[nodiscard]] std::optional<std::string_view>
-string_property(const GraphNode *node, std::string_view name) noexcept {
-  const auto iter = node->properties.find(name);
-  if (iter == node->properties.end() ||
-      iter->second.type != scene::SocketType::string) {
-    return std::nullopt;
-  }
-  if (const auto *value = std::get_if<std::string>(&iter->second.value)) {
-    return *value;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] std::optional<bool>
-boolean_property(const GraphNode *node, std::string_view name) noexcept {
-  const auto iter = node->properties.find(name);
-  if (iter == node->properties.end() ||
-      iter->second.type != scene::SocketType::boolean) {
-    return std::nullopt;
-  }
-  if (const auto *value = std::get_if<bool>(&iter->second.value)) {
-    return *value;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] std::optional<float>
-float_property(const GraphNode *node, std::string_view name) noexcept {
-  const auto iter = node->properties.find(name);
-  if (iter == node->properties.end() ||
-      iter->second.type != scene::SocketType::floating) {
-    return std::nullopt;
-  }
-  if (const auto *value = std::get_if<float>(&iter->second.value)) {
-    return *value;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] std::optional<std::uint64_t>
-unsigned_property(const GraphNode *node, std::string_view name) noexcept {
-  const auto iter = node->properties.find(name);
-  if (iter == node->properties.end() ||
-      iter->second.type != scene::SocketType::unsigned_integer) {
-    return std::nullopt;
-  }
-  if (const auto *value = std::get_if<std::uint64_t>(&iter->second.value)) {
-    return *value;
-  }
-  return std::nullopt;
-}
 
 [[nodiscard]] std::optional<ImageInterpolation>
 image_interpolation(std::string_view name) noexcept {
@@ -184,7 +133,7 @@ public:
     const auto interpolation_name = string_property(this, "Interpolation");
     const auto extension_name = string_property(this, "Extension");
     const auto projection_name = string_property(this, "Projection");
-    const auto projection_blend = float_property(this, "ProjectionBlend");
+    const auto projection_blend = floating_property(this, "ProjectionBlend");
     const auto flags = image_flags(this, true);
     const bool sobel = boolean_property(this, "HeightToNormal").value_or(false);
     if (sobel && projection_name != "FLAT") {
@@ -235,7 +184,7 @@ public:
       if (sobel) {
         sample.flags |= NODE_IMAGE_HEIGHT_TO_NORMAL;
         sample.height_scale = std::max(
-            1.0e-8f, float_property(this, "HeightScale").value_or(1.0f));
+            1.0e-8f, floating_property(this, "HeightScale").value_or(1.0f));
       }
       // UV-producing nodes offset ordinary texture samples. Ptex uses
       // implicit coordinates, so carry the probe on the image node itself.

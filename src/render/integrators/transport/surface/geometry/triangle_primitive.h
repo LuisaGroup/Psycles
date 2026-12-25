@@ -2,7 +2,7 @@
 
 #include "../../../../world/scene_data.h"
 
-#include <psycles/render/volumes/volume_stack.h>
+#include <psycles/render/integrators/transport/volume/stack.h>
 
 #include <memory>
 

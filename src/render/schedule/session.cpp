@@ -21,7 +21,7 @@
 #include <psycles/core/parallel.h>
 #include <psycles/render/sensors/response.h>
 #include <psycles/platform/cost_model.h>
-#include <psycles/render/volumes/volume_guiding.h>
+#include <psycles/render/integrators/transport/volume/guiding.h>
 
 #include <algorithm>
 #include <array>

@@ -1,4 +1,4 @@
-#include <psycles/render/volumes/heterogeneous_volume_shadow.h>
+#include <psycles/render/integrators/transport/volume/heterogeneous/shadow.h>
 
 #include <algorithm>
 #include <array>

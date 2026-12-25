@@ -1,4 +1,4 @@
-#include <psycles/render/volumes/volume_phase_set.h>
+#include <psycles/render/integrators/transport/phase/mixture.h>
 
 #include <array>
 #include <cmath>
@@ -12,7 +12,7 @@ namespace {
 
 using namespace luisa::compute;
 using psycles::render::VolumePhaseSet;
-namespace phase = psycles::render::volumes::phase;
+namespace phase = psycles::render::phase;
 
 struct Case {
     unsigned count;

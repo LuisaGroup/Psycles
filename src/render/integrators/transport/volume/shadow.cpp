@@ -2,18 +2,18 @@
 
 #include "boundary.h"
 #include "../manifold/walk.h"
-#include "majorant_provider.h"
+#include "majorant/provider.h"
 #include "random.h"
-#include "../../../shaders/context/volume.h"
+#include "path_shader.h"
 
 #include <psycles/core/device/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/samplers/address.h>
-#include <psycles/render/volumes/heterogeneous_volume_collision.h>
-#include <psycles/render/volumes/heterogeneous_volume_shadow.h>
+#include <psycles/render/integrators/transport/volume/heterogeneous/collision.h>
+#include <psycles/render/integrators/transport/volume/heterogeneous/shadow.h>
 #include <psycles/render/integrators/transport/surface/ray.h>
-#include <psycles/render/volumes/volume_majorant_overlap.h>
-#include <psycles/render/volumes/volume_shadow_interval.h>
+#include <psycles/render/integrators/transport/volume/majorant/overlap.h>
+#include <psycles/render/integrators/transport/volume/shadow_interval.h>
 
 #include <algorithm>
 #include <cstdlib>

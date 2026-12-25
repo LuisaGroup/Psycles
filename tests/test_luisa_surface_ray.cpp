@@ -1,5 +1,5 @@
 #include <psycles/render/integrators/transport/surface/ray.h>
-#include <psycles/render/volumes/volume_shadow_interval.h>
+#include <psycles/render/integrators/transport/volume/shadow_interval.h>
 
 #include <algorithm>
 #include <array>

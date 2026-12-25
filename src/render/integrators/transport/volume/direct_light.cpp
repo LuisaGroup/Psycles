@@ -17,8 +17,8 @@
 #include <psycles/render/lights/analytic_light_sampling.h>
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/integrators/transport/surface/ray.h>
-#include <psycles/render/volumes/volume_analytic_light_sampling.h>
-#include <psycles/render/volumes/volume_light_interval.h>
+#include <psycles/render/integrators/transport/volume/analytic_light_sampling.h>
+#include <psycles/render/integrators/transport/volume/light_interval.h>
 #include <psycles/render/lights/distribution.h>
 
 #include <utility>

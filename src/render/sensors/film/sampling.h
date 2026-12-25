@@ -7,7 +7,7 @@
 #include "../../lights/nee_ris_tile_table.h"
 #include <psycles/scene/render.h>
 #include <psycles/render/spectra/spectrum.h>
-#include <psycles/render/volumes/volume_guiding.h>
+#include <psycles/render/integrators/transport/volume/guiding.h>
 #include <bit>
 #include <cstdint>
 
@@ -29,7 +29,7 @@ struct FilmSamplingSupport {
   // spectral segments use independent proposals. Keep the conservative
   // radius for plugins whose actual fixed-channel behavior is not known.
   if (has_volumes && support.volume_history) {
-    result.halo = volumes::guiding::filter_radius * std::bit_width(samples - 1u);
+    result.halo = volume::guiding::filter_radius * std::bit_width(samples - 1u);
   }
   // Probe statistics cover one absolute screen cell. A probe can itself
   // read filtered history, so the two support radii add.

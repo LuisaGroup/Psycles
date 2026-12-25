@@ -10,7 +10,7 @@
 #include "../schedule/memory/geometry_residency_plan.h"
 #include "../schedule/memory/vram_residency_planner.h"
 #include "../shaders/context/program_data.h"
-#include "../volumes/majorant_resources.h"
+#include "volume_majorant_resources.h"
 
 #include <psycles/render/schedule/engine_config.h>
 #include <luisa/runtime/device.h>

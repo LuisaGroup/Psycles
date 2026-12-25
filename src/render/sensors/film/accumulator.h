@@ -8,7 +8,7 @@
 #include "film.h"
 
 #include <psycles/render/integrators/transport/state.h>
-#include <psycles/render/volumes/volume_guiding.h>
+#include <psycles/render/integrators/transport/volume/guiding.h>
 
 #include <luisa/dsl/coro_func.h>
 #include <luisa/dsl/sugar.h>
@@ -104,7 +104,7 @@ public:
     const luisa::compute::UInt px{pixel};
     atomic_accumulate_radiance(
         _film.combined, _film.volume_guiding_raw, px,
-        px * volumes::guiding::raw_pixel_stride, _volume_guiding,
+        px * volume::guiding::raw_pixel_stride, _volume_guiding,
         luisa::compute::UInt{path_flags},
         luisa::compute::UInt{path_visibility},
         luisa::compute::UInt{path_depth},

@@ -491,14 +491,13 @@ GraphOutput *LoweredGraph::root(GraphDomain domain) const noexcept {
 GraphNode *LoweredGraph::add_node(
     std::string type, std::string label, std::vector<GraphInput> inputs,
     std::vector<GraphOutput> outputs, GraphNodeSpecialType node_special_type,
-    std::map<std::string, scene::SocketValue, std::less<>> properties) {
-  auto node = make_graph_node(type);
+    GraphProperties properties) {
+  auto node = make_graph_node(type, std::move(properties));
   node->id = _next_node_id++;
   node->type = std::move(type);
   node->label = std::move(label);
   node->inputs = std::move(inputs);
   node->outputs = std::move(outputs);
-  node->properties = std::move(properties);
   node->special_type = node_special_type;
   auto *result = node.get();
   for (auto &input : result->inputs) {

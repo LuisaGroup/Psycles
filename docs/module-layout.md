@@ -43,7 +43,7 @@ directory shared by both trees unless the public column says otherwise.
 | `integrators/registry` | Private | Built-in factories, runner adapters and registration |
 | `integrators/transport/bidir`, `integrators/transport/mlt` | Private | Shared subpaths, endpoint visibility, primary sample storage and batches |
 | `integrators/transport/traversal`, `integrators/transport/events` | Private | Scene queries, camera hits, background and emissive events |
-| `integrators/transport/volume`, `integrators/transport/direct` | Private | Medium and direct-light continuations |
+| `integrators/transport/direct` | Private | Direct-light continuations |
 | `integrators/transport` | Path state and shared transport rules | Camera/light continuation, visibility, MIS, PDF and medium updates |
 | `integrators/transport/manifold` | Private | MNEE and SMS solvers and shared manifold walk |
 | `integrators/transport/nrc` | Internal pass contract | Prefix queries, training targets, optimization, EMA, model lifetime and inference |
@@ -52,13 +52,14 @@ directory shared by both trees unless the public column says otherwise.
 | `integrators/transport/ris` | Private | Reservoir sampling, ReSTIR path records, shifts, replay and reuse |
 | `shaders/context` | Shading data and service interfaces | Stack, cursor, attributes, scene lookups and invocation state |
 | `shaders/nodes` | Reusable node functions | Evaluate graph operations |
-| `shaders/closures` | Closure parameters, tags and storage | Allocate and prepare closures, share interface optics and energy compensation, project volume phases |
+| `shaders/closures` | Closure parameters, tags and storage | Allocate closures and prepare surface and phase parameters, interface optics and energy compensation |
 | `shaders/svm` | Private | Execute compiled bytecode using the common shader operations |
 | `shaders/osl` | Private | Script invocation, attribute lookup and closure conversion |
 | `integrators/transport/surface` | Surface interaction, ray and transport conventions | Build the hit in `geometry`, shade it and sample the weighted BSDF mixture |
 | `integrators/transport/surface/lobes` | Scattering models | Evaluate and sample each lobe with its matching directional PDFs |
 | `integrators/transport/bssrdf` | Beam diffusion | Subsurface walks, intersections and path state |
-| `volumes` | Medium and phase functions | Phase mixtures, majorants, medium tracking and transmittance |
+| `integrators/transport/phase` | Phase distributions and mixtures | Read the phase prefix, merge equal entries and evaluate, sample and compute PDFs |
+| `integrators/transport/volume` | Medium coefficients, stack and traversal | Path shader, homogeneous and heterogeneous segments, majorant traversal and transmittance |
 | `lights` | Sampling and light parameters | Equal-area environment maps, spherical geometry, emitters, distributions and light trees |
 | `sensors` | Raster conventions, shutter and detector response | Pixel filter, time and pupil dimensions, ray assembly and reverse importance |
 | `lenses` | Aperture sampling, prescription calibration and tables | Projection, distortion, pupil acceptance, dispersion, ray differentials and weights |
@@ -87,6 +88,13 @@ names, socket coercion and unit conversions in the adapter. The Blender importer
 normalizes node trees and the Cycles adapter reads normalized closure trees.
 Both produce the same graph representation as the typed builder. Validation,
 optimization and lowering to an executable shader belong to the compiler.
+
+Use `compiler/graph/osl` to describe script sockets and inspect compiled .oso
+code. Each lowered node owns its analysis. The attribute requests, closure
+capacity and feature mask use the same results as
+[the SVM binding](../src/compiler/svm/nodes/osl.cpp), which assigns stack
+locations and emits an instruction. `compiler/osl/translator.cpp` lowers the
+script to a callable. `render/shaders/osl` invokes it and consumes its outputs.
 
 ## Shading and scattering
 

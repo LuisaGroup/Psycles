@@ -90,6 +90,38 @@ end
             params[3].stack_offset != compiler::svm::SVM_STACK_INVALID, "output binding lost");
 }
 
+void check_script_analysis_lifetime() {
+    // The same asset name can be recompiled with an edited body. Only the
+    // attribute of this particular graph node belongs to the emitted binding.
+    for (const auto *attr : {"Dye", "Mottle", "Dye"}) {
+        scene::ShaderGraph graph;
+        const osl::ScriptNode script{
+            .name = "attribute",
+            .bytecode = std::string{R"oso(OpenShadingLanguage 1.00
+shader attribute
+oparam color Out 0 0 0
+temp int found
+const string key ")oso"} + attr + R"oso("
+code ___main___
+    getattribute found key Out
+    getattribute found key Out
+end
+)oso",
+            .inputs = {},
+            .outputs = {{"Out", SocketType::color}},
+            .strings = {}};
+        const auto script_id = script.add_to(graph, "Value");
+        const auto emit = graph.add_node(compiler::node_type::emission, "Emit");
+        require(graph.connect({script_id, "Out"}, emit, "Color"), "attribute link failed");
+        graph.set_root(scene::ShaderDomain::surface, scene::OutputRef{emit, "Closure"});
+        const auto compiled = compile(graph);
+        const auto &bindings = compiled.table.osl_scripts;
+        require(bindings.size() == 1u && bindings[0].attributes.size() == 1u &&
+                    bindings[0].attributes[0].name == attr,
+                "script metadata was duplicated or retained across bytecode edits");
+    }
+}
+
 void check_closure_domain(scene::ShaderDomain domain, SocketType type) {
     scene::ShaderGraph graph;
     const osl::ScriptNode script{
@@ -145,6 +177,7 @@ int main() {
     try {
         check_sockets();
         check_numeric_script();
+        check_script_analysis_lifetime();
         check_closure_domain(scene::ShaderDomain::surface, SocketType::closure);
         check_closure_domain(scene::ShaderDomain::volume, SocketType::volume_closure);
         std::cout << "OSL graph sockets, defaults, strings and closure domains passed\n";

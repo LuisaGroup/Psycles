@@ -24,7 +24,7 @@
 
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
-#include <psycles/render/volumes/volume_boundary.h>
+#include <psycles/render/integrators/transport/volume/boundary.h>
 #include <psycles/render/lights/distribution.h>
 #include <algorithm>
 #include <charconv>
@@ -479,7 +479,7 @@ void PathKernelPipeline::emit(
                       .flags.cast<unsigned>();
         $if((shader_flags &
              static_cast<unsigned>(abi::SD_HAS_ONLY_VOLUME)) != 0u) {
-          const auto next = volumes::boundary::advance(
+          const auto next = volume::boundary::advance(
               sample.throughput, sample.volume_bounds_bounce,
               sample.path_rng_offset, sample.ray->t_min(),
               max(sample.ray->t_min(), bounce.hit->committed_ray_t),

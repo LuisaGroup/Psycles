@@ -1,8 +1,8 @@
 #include "cycles_light_parameters_fixture.h"
 #include "../src/render/world/analytic_light.h"
 #include <psycles/render/lights/area_light_sampling.h>
-#include <psycles/render/volumes/volume_analytic_light_sampling.h>
-#include <psycles/render/volumes/volume_light_interval.h>
+#include <psycles/render/integrators/transport/volume/analytic_light_sampling.h>
+#include <psycles/render/integrators/transport/volume/light_interval.h>
 #include <luisa/luisa-compute.h>
 
 #include <algorithm>

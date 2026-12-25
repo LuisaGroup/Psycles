@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: 2011-2024 Blender Foundation
  * SPDX-License-Identifier: Apache-2.0 */
-#include "../shaders/context/volume.h"
+#include "volume_majorant_prepass.h"
+#include "../integrators/transport/volume/path_shader.h"
 
 #include <psycles/core/device/lookup3.h>
 #include <psycles/render/samplers/sobol_burley.h>

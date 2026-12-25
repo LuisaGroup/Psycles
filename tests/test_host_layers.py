@@ -38,7 +38,7 @@ DEVICE_COMPILER = ("compiler/direct/", "compiler/translator.cpp", "compiler/tran
 RENDER_OWNERS = {
     "integrators", "lenses", "lights", "samplers",
     "schedule", "sensors", "shaders", "spectra",
-    "volumes", "world",
+    "world",
 }
 
 
@@ -251,7 +251,7 @@ class ModuleBoundaries(unittest.TestCase):
         for root in (SOURCE, PUBLIC):
             for moved in ["sampling", "compiler/graph/builders", "compiler/lowering",
                           "compiler/osl/device", "compiler/svm/device",
-                          "render/integrators/transport/bsdf",
+                          "render/integrators/transport/bsdf", "render/volumes",
                           "render/math", "render/surfaces", "render/passes", "render/film", "render/transport"]:
                 self.assertFalse(any(sources(root / moved)), root / moved)
         for path, data in self.files.items():
@@ -440,20 +440,42 @@ class ModuleBoundaries(unittest.TestCase):
                     self.assertFalse(dep.is_relative_to(SOURCE / "compiler"),
                                      (relative(path), relative(dep)))
 
+    def test_script_graph_stays_independent_of_emission(self):
+        for source in sources(SOURCE / "compiler/graph/osl"):
+            for dep in self.graph[source]:
+                self.assertFalse(dep.is_relative_to(SOURCE / "compiler/svm"),
+                                 (relative(source), relative(dep)))
+            self.assertNotRegex(self.files[source], r"\b(?:compiler\.add_node|SVMNodeOslScript)\b",
+                                relative(source))
+
     def test_scattering_contracts(self):
         """Keep storage writes and graph decoding out of scattering modules."""
         violations = []
         values = {f"render/shaders/closures/{header}.h" for header in (
             "closure", "parameters", "dispatch", "fresnel", "fresnel_math",
-            "microfacet_fresnel", "microfacet_energy", "oren_nayar")}
+            "microfacet_fresnel", "microfacet_energy", "oren_nayar", "phase")}
+        volume_dir = SOURCE / "render/integrators/transport/volume"
+        manifest = (volume_dir / "CMakeLists.txt").read_text(encoding="utf-8")
+        volume_device = re.search(r"psycles_device_component\(volume\s+([^)]+)\)", manifest)
+        self.assertIsNotNone(volume_device)
+        volume_sources = {volume_dir / name for name in volume_device[1].split()}
         for path, deps in self.graph.items():
             name = relative(path)
             surface = surface_scattering(name)
-            volume = name.startswith("render/volumes/")
-            if surface or volume:
+            phase = name.startswith("render/integrators/transport/phase/")
+            volume = path in volume_sources or (
+                name.startswith("render/integrators/transport/volume/") and
+                (path.is_relative_to(PUBLIC) or path.with_suffix(".cpp") in volume_sources))
+            if surface or volume or phase:
                 for dep in deps:
                     target = relative(dep)
-                    if target.startswith("render/shaders/") and (
+                    if phase and target.startswith("render/shaders/"):
+                        allowed = {"render/shaders/closures/phase.h"}
+                        if name == "render/integrators/transport/phase/projection.cpp":
+                            allowed.add("render/shaders/closures/pool.h")
+                        if target not in allowed:
+                            violations.append(f"{name} -> {target}")
+                    elif target.startswith("render/shaders/") and (
                             volume or dep.is_relative_to(SOURCE) or
                             (path.suffix != ".cpp" and target not in values)):
                         violations.append(f"{name} -> {target}")
@@ -501,10 +523,12 @@ class ModuleBoundaries(unittest.TestCase):
                 if rel.startswith("platform/") and not target.startswith(("core/", "platform/")):
                     errors.append(f"{rel} -> {target}")
                 if rel.startswith("render/shaders/") and (
-                        surface_scattering(target) or target.startswith("render/integrators/transport/bssrdf/")):
+                        surface_scattering(target) or target.startswith((
+                            "render/integrators/transport/bssrdf/", "render/integrators/transport/volume/",
+                            "render/integrators/transport/phase/"))):
                     errors.append(f"{rel} -> {target}")
                 if rel.startswith("render/samplers/") and target.startswith(
-                        ("render/sensors/", "render/lenses/", "render/integrators/transport/", "render/volumes/")):
+                        ("render/sensors/", "render/lenses/", "render/integrators/transport/")):
                     errors.append(f"{rel} -> {target}")
                 if (rel.startswith(("render/sensors/", "render/schedule/", "render/integrators/transport/")) or
                         rel in {"render/samplers/independent.cpp", "render/samplers/pmj02bn.cpp"}) and (

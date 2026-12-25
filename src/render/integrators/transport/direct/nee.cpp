@@ -25,7 +25,7 @@
 
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
-#include <psycles/render/volumes/volume_boundary.h>
+#include <psycles/render/integrators/transport/volume/boundary.h>
 #include <psycles/render/lights/distribution.h>
 #include <psycles/core/device/fast_div.h>
 #include <algorithm>

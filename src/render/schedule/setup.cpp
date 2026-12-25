@@ -3,7 +3,7 @@
 #include <psycles/render/integrators/transport/dimensions.h>
 #include "builder.h"
 #include "../shaders/context/emission.h"
-#include "../volumes/volume_guiding_filter.h"
+#include "../integrators/transport/volume/guiding_filter.h"
 
 #include <psycles/render/lights/analytic_light_sampling.h>
 #include <psycles/render/integrators/transport/state.h>
@@ -109,37 +109,37 @@ begin_path_kernel(const PathKernelConfig &config,
     if (config.volume_state) {
         volume_guiding_raw_base =
             pixel *
-            volumes::guiding::raw_pixel_stride;
+            volume::guiding::raw_pixel_stride;
         volume_guiding_scatter_sum =
             film_value(volume_guiding_raw,
                 volume_guiding_raw_base +
-                volumes::guiding::
+                volume::guiding::
                     raw_scatter_slot);
         volume_guiding_transmit_sum =
             film_value(volume_guiding_raw,
                 volume_guiding_raw_base +
-                volumes::guiding::
+                volume::guiding::
                     raw_transmit_slot);
         volume_guiding_optical_depth_sum =
             film_value(volume_guiding_raw,
                 volume_guiding_raw_base +
-                volumes::guiding::
+                volume::guiding::
                     optical_depth_slot);
         const auto denoised_base =
             pixel *
-            volumes::guiding::
+            volume::guiding::
                 denoised_pixel_stride;
         volume_guiding_scattered_radiance =
-            volumes::guiding::decode_rgbe(
+            volume::guiding::decode_rgbe(
                 volume_guiding_denoised.read(
                     denoised_base +
-                    volumes::guiding::
+                    volume::guiding::
                         denoised_scatter_slot));
         volume_guiding_transmitted_radiance =
-            volumes::guiding::decode_rgbe(
+            volume::guiding::decode_rgbe(
                 volume_guiding_denoised.read(
                     denoised_base +
-                    volumes::guiding::
+                    volume::guiding::
                         denoised_transmit_slot));
     }
     SurfaceQuery surface_query{
@@ -243,7 +243,7 @@ volume_guiding_majorant_optical_depth()
     if (film_accumulation == PathFilmAccumulation::atomic) {
         history = volume_guiding_raw.read(
             volume_guiding_raw_base +
-            volumes::guiding::optical_depth_slot);
+            volume::guiding::optical_depth_slot);
         if (use_epoch_optical_depth_diagnostic()) {
             history = make_float4(history.z, history.w, 0.0f, 0.0f);
         }

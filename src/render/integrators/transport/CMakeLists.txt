@@ -1,4 +1,9 @@
 add_subdirectory(surface)
+add_subdirectory(volume)
+
+psycles_device_component(phase
+    phase/mixture.cpp
+    phase/projection.cpp)
 
 psycles_engine_component(bidir
     bidir/common.cpp
@@ -62,15 +67,3 @@ psycles_engine_component(photon
 psycles_engine_component(traversal
     traversal/scene.cpp
     traversal/shadow_intersection.cpp)
-
-psycles_engine_component(volume_transport
-    volume/boundary.cpp
-    volume/direct_light.cpp
-    volume/environment_light.cpp
-    volume/heterogeneous_volume.cpp
-    volume/majorant_provider.cpp
-    volume/mesh_light.cpp
-    volume/random.cpp
-    volume/segment.cpp
-    volume/shadow.cpp
-    volume/state.cpp)

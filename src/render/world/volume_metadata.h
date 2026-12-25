@@ -2,7 +2,7 @@
 
 #include <psycles/scene/scene.h>
 #include <psycles/render/integrators/transport/surface/interaction.h>
-#include <psycles/render/volumes/volume_stack.h>
+#include <psycles/render/integrators/transport/volume/stack.h>
 
 #include <cstdint>
 #include <set>

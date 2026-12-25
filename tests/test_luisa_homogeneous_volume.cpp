@@ -1,8 +1,8 @@
-#include <psycles/render/volumes/homogeneous_volume_transport.h>
-#include <psycles/render/volumes/volume_analytic_light_sampling.h>
-#include <psycles/render/volumes/volume_direct_sampling.h>
-#include <psycles/render/volumes/volume_light_interval.h>
-#include <psycles/render/volumes/volume_scatter_probability.h>
+#include <psycles/render/integrators/transport/volume/homogeneous/transport.h>
+#include <psycles/render/integrators/transport/volume/analytic_light_sampling.h>
+#include <psycles/render/integrators/transport/volume/direct_sampling.h>
+#include <psycles/render/integrators/transport/volume/light_interval.h>
+#include <psycles/render/integrators/transport/volume/scatter_probability.h>
 #include "luisa_light_parameter_constants.h"
 
 #include <algorithm>

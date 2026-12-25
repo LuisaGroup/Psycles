@@ -1,6 +1,6 @@
 #include <psycles/render/samplers/address.h>
-#include <psycles/render/volumes/volume_phase.h>
-#include <psycles/render/volumes/heterogeneous_volume_segment.h>
+#include <psycles/render/integrators/transport/phase/distribution.h>
+#include <psycles/render/integrators/transport/volume/heterogeneous/segment.h>
 
 #include <algorithm>
 #include <array>
@@ -181,7 +181,7 @@ class FixtureCollisionProvider final
                 scattering);
         if (phases != nullptr) {
             phases->add(
-                psycles::render::volumes::phase::
+                psycles::render::phase::
                     henyey_greenstein(
                         0.42f),
                 sigma_s);

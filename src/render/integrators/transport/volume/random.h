@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include <psycles/render/volumes/heterogeneous_volume_candidate.h>
+#include <psycles/render/integrators/transport/volume/heterogeneous/candidate.h>
 #include <psycles/render/samplers/sampler.h>
 
 namespace psycles::render::detail {

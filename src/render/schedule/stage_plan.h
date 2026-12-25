@@ -5,7 +5,7 @@
 #include "../sensors/film/auxiliary.h"
 
 #include "../sensors/film/light_pass.h"
-#include "../volumes/majorant_resources.h"
+#include "../world/volume_majorant_resources.h"
 #include <psycles/platform/device_execution.h>
 #include "../integrators/transport/direct/task.h"
 #include "../lights/nee_ris_tile_table.h"
@@ -25,7 +25,7 @@
 #include <psycles/render/samplers/sampler.h>
 #include <psycles/render/spectra/spectrum.h>
 #include <psycles/render/integrators/transport/surface/ray.h>
-#include <psycles/render/volumes/volume_guiding.h>
+#include <psycles/render/integrators/transport/volume/guiding.h>
 #include <psycles/render/lights/distribution.h>
 
 #include <cstddef>

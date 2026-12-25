@@ -151,12 +151,36 @@ if(TARGET psycles_dsl_config)
         include/psycles/platform/dstorage_support.h
         include/psycles/platform/fast_math.h
         include/psycles/render/integrators/integrator.h
+        include/psycles/render/integrators/transport/phase/distribution.h
+        include/psycles/render/integrators/transport/phase/mixture.h
         include/psycles/render/integrators/transport/ray_differential.h
         include/psycles/render/integrators/transport/state.h
         include/psycles/render/integrators/transport/surface/interaction.h
         include/psycles/render/integrators/transport/surface/lobes/microfacet_math.h
         include/psycles/render/integrators/transport/surface/lobes/visible_normal.h
         include/psycles/render/integrators/transport/surface/ray.h
+        include/psycles/render/integrators/transport/volume/analytic_light_sampling.h
+        include/psycles/render/integrators/transport/volume/boundary.h
+        include/psycles/render/integrators/transport/volume/coefficients.h
+        include/psycles/render/integrators/transport/volume/direct_sampling.h
+        include/psycles/render/integrators/transport/volume/evaluator.h
+        include/psycles/render/integrators/transport/volume/guiding.h
+        include/psycles/render/integrators/transport/volume/heterogeneous/candidate.h
+        include/psycles/render/integrators/transport/volume/heterogeneous/collision.h
+        include/psycles/render/integrators/transport/volume/heterogeneous/guiding.h
+        include/psycles/render/integrators/transport/volume/heterogeneous/segment.h
+        include/psycles/render/integrators/transport/volume/heterogeneous/shadow.h
+        include/psycles/render/integrators/transport/volume/heterogeneous/tracking.h
+        include/psycles/render/integrators/transport/volume/heterogeneous/transmittance.h
+        include/psycles/render/integrators/transport/volume/homogeneous/segment.h
+        include/psycles/render/integrators/transport/volume/homogeneous/transport.h
+        include/psycles/render/integrators/transport/volume/light_interval.h
+        include/psycles/render/integrators/transport/volume/majorant/hierarchy.h
+        include/psycles/render/integrators/transport/volume/majorant/overlap.h
+        include/psycles/render/integrators/transport/volume/majorant/traversal.h
+        include/psycles/render/integrators/transport/volume/scatter_probability.h
+        include/psycles/render/integrators/transport/volume/shadow_interval.h
+        include/psycles/render/integrators/transport/volume/stack.h
         include/psycles/render/lenses/aperture.h
         include/psycles/render/lenses/lens.h
         include/psycles/render/lenses/ray.h
@@ -187,6 +211,7 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/shaders/closures/microfacet_fresnel.h
         include/psycles/render/shaders/closures/oren_nayar.h
         include/psycles/render/shaders/closures/parameters.h
+        include/psycles/render/shaders/closures/phase.h
         include/psycles/render/shaders/closures/pool.h
         include/psycles/render/shaders/context/shader.h
         include/psycles/render/shaders/nodes/checker.h
@@ -204,30 +229,6 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/spectra/sample.h
         include/psycles/render/spectra/spectrum.h
         include/psycles/render/spectra/value.h
-        include/psycles/render/volumes/coefficients.h
-        include/psycles/render/volumes/heterogeneous_volume_candidate.h
-        include/psycles/render/volumes/heterogeneous_volume_collision.h
-        include/psycles/render/volumes/heterogeneous_volume_guiding.h
-        include/psycles/render/volumes/heterogeneous_volume_segment.h
-        include/psycles/render/volumes/heterogeneous_volume_shadow.h
-        include/psycles/render/volumes/heterogeneous_volume_tracking.h
-        include/psycles/render/volumes/heterogeneous_volume_transmittance.h
-        include/psycles/render/volumes/homogeneous_volume_segment.h
-        include/psycles/render/volumes/homogeneous_volume_transport.h
-        include/psycles/render/volumes/volume_analytic_light_sampling.h
-        include/psycles/render/volumes/volume_boundary.h
-        include/psycles/render/volumes/volume_direct_sampling.h
-        include/psycles/render/volumes/volume_guiding.h
-        include/psycles/render/volumes/volume_light_interval.h
-        include/psycles/render/volumes/volume_majorant_hierarchy.h
-        include/psycles/render/volumes/volume_majorant_overlap.h
-        include/psycles/render/volumes/volume_majorant_prepass.h
-        include/psycles/render/volumes/volume_majorant_traversal.h
-        include/psycles/render/volumes/volume_phase.h
-        include/psycles/render/volumes/volume_phase_set.h
-        include/psycles/render/volumes/volume_scatter_probability.h
-        include/psycles/render/volumes/volume_shader.h
-        include/psycles/render/volumes/volume_shadow_interval.h
-        include/psycles/render/volumes/volume_stack.h)
+        include/psycles/render/world/volume_majorant_prepass.h)
     set_property(TARGET psycles_dsl_config PROPERTY VERIFY_INTERFACE_HEADER_SETS ON)
 endif()

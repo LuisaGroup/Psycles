@@ -4,15 +4,15 @@
 #include "../../../schedule/builder.h"
 #include <psycles/platform/device_execution.h>
 #include "../photon/map.h"
-#include "heterogeneous_volume.h"
+#include "heterogeneous/transport.h"
 #include "direct_light.h"
-#include "../../../shaders/context/volume.h"
+#include "path_shader.h"
 
 #include <psycles/core/device/lookup3.h>
 
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/render/samplers/address.h>
-#include <psycles/render/volumes/homogeneous_volume_segment.h>
+#include <psycles/render/integrators/transport/volume/homogeneous/segment.h>
 #include <psycles/render/integrators/transport/surface/ray.h>
 
 #include <algorithm>

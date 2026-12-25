@@ -7,7 +7,7 @@
 #include <psycles/io/image.h>
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/compiler/translator.h>
-#include <psycles/render/volumes/heterogeneous_volume_tracking.h>
+#include <psycles/render/integrators/transport/volume/heterogeneous/tracking.h>
 #include <psycles/render/schedule/renderer.h>
 #include <psycles/render/spectra/cache.h>
 #include <psycles/render/spectra/conversion.h>
