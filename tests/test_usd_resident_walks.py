@@ -1,4 +1,4 @@
-"""Independent walks require resident image bindings and geometry before recording."""
+"""Check resident and paged inputs on the same textured plate and audit staged path frames."""
 
 import argparse
 import json
@@ -18,6 +18,33 @@ def stats(log, key):
     entries = re.findall(key + r"=(\{.*\})", log)
     assert entries, key
     return json.loads(entries[-1])
+
+
+def check_path_frame(log):
+    # A slot can pass through one or more continuations without a store.
+    # On this plate the path has no external payload producer. A slot read
+    # without a writer anywhere in the graph is redundant or uninitialized.
+    plans = [part for part in log.split("Psycles Coro plan ") if part.startswith("'path_staged'")]
+    assert plans, "missing staged camera frame plan"
+    for plan in plans:
+        shape = re.match(r"'path_staged' fields=(\d+) struct_bytes=(\d+) nodes=(\d+) edges=(\d+)", plan)
+        assert shape, plan[:160]
+        fields, stride, node_count, edge_count = map(int, shape.groups())
+        nodes = re.findall(r"Coro node 'path_staged' index=(\d+) name='([^']+)' read=(\d+) \[([0-9,]*)\]", plan)
+        edges = re.findall(r"Coro edge 'path_staged' from=\d+ to=\d+ write=(\d+) \[([0-9,]*)\]", plan)
+        assert len(nodes) == node_count and len(edges) == edge_count, shape.group()
+        assert any(name == "intersect_closest" for _, name, _, _ in nodes)
+
+        def slots(size, values):
+            indices = {int(value) for value in values.split(",") if value}
+            assert 0 <= int(size) <= stride and all(i < fields for i in indices)
+            assert bool(int(size)) == bool(indices)
+            return indices
+
+        written = set().union(*(slots(size, values) for size, values in edges))
+        for index, name, size, values in nodes:
+            missing = slots(size, values) - written
+            assert not missing, (index, name, "frame fields read but never written", sorted(missing))
 
 
 def run(renderer, backend, root, kinds):
@@ -41,12 +68,15 @@ def run(renderer, backend, root, kinds):
                "--material-purpose", "full", "--texture-limit", "0", "--mip-mode", "mip0",
                "--vt-compression", "off", "--wavefront-frame-capacity", "4096",
                "--out-exr", output, *flags]
-        result = subprocess.run(cmd, cwd=dst, env=env, stdout=subprocess.PIPE,
+        run_env = dict(env, PSYCLES_DUMP_COROUTINE_FRAME="1") if kind == "path" else env
+        result = subprocess.run(cmd, cwd=dst, env=run_env, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, timeout=300)
         (dst / "render.log").write_bytes(result.stdout)
         log = result.stdout.decode(errors="replace")
         assert result.returncode == 0, (cmd, log[-1800:])
         assert "expected=3 pixels=1536 mismatched=0 missing=0 extra=0" in log, log[-1800:]
+        if kind == "path":
+            check_path_frame(log)
         rgb = read_rgb(output, (32, 48))
         if "--vt-budget-mb" in flags:
             info = stats(log, "PSYCLES_VT_CACHE_STATS_JSON")

@@ -944,7 +944,12 @@ if(PSYCLES_BUILD_TESTS)
                             COMMAND "${Python3_EXECUTABLE}" -B
                                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_usd_resident_walks.py"
                                     "$<TARGET_FILE:psycles_render_usd_scene>" --backend ${_backend})
-                        set_tests_properties(psycles.resident_walks_${_backend}
+                        add_test(NAME psycles.path_frame_${_backend}
+                            COMMAND "${Python3_EXECUTABLE}" -B
+                                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_usd_resident_walks.py"
+                                    "$<TARGET_FILE:psycles_render_usd_scene>" --backend ${_backend}
+                                    --integrators path)
+                        set_tests_properties(psycles.resident_walks_${_backend} psycles.path_frame_${_backend}
                             PROPERTIES RUN_SERIAL TRUE TIMEOUT 900)
                     endif()
                 endforeach()

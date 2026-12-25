@@ -243,6 +243,12 @@ misses in either mode. The `psycles.sppm_replay_fallback` and
 `psycles.sppm_replay_vk` tests compare the combined, surface and volume
 layers, photon counts and cache activity against resident rendering.
 
+The `psycles.path_frame_fallback` and `psycles.path_frame_vk` tests run the
+same PT plate with resident inputs, VT, OOC and both caches. Each test checks
+the linear image and rejects a frame field read by a continuation but never
+written by any transition. This check is specific to a path with no external
+payload producer. A single edge may legitimately omit pass-through fields.
+
 Run `psycles.resident_walks_fallback` and `psycles.resident_walks_vk` to
 compare ReSTIR PT and BDPT with VT, OOC and both enabled against fully
 resident inputs. The USD fixture starts with no resident acceleration
