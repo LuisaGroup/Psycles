@@ -36,51 +36,19 @@ namespace psycles::render::detail::bidir {
   return result;
 }
 
-// Compute solid-angle PDF at vertex `v` with explicit incoming direction `wi_dir`
-// scattering toward `target` (using SVM evaluation).
-[[nodiscard]] inline Float bidir_eval_vertex_pdf_area(
-    const std::shared_ptr<SceneData> &scene,
-    const BidirSurfaceContext &surf_ctx,
-    const Var<RenderKernelParameters> &params,
-    const Var<BidirCameraParams> &cam,
-    const Var<BidirVertexGpu> &v,
-    Float3 wi_dir,
-    const Var<BidirVertexGpu> &target,
-    BsdfTransport transport) noexcept {
-  Float pdf_area = 0.0f;
-  const UInt vtype = unpack_type(v.packed_type_flags);
-  $if(vtype == kVertCamera) {
-    const Float3 d = target.p - v.p;
-    const Float d2 = dot(d, d);
-    $if(d2 > 1.0e-12f) {
-      const Float3 dir = d * rsqrt(d2);
-      const Float pdf_w = bidir_camera_pdf_we_dir(cam, dir);
-      pdf_area = bidir_convert_pdf(pdf_w, v, target);
-    };
-  }
-  $elif(vtype == kVertSurface) {
-    $if(!has_flag(v, kFlagDelta)) {
-      const Float3 d = target.p - v.p;
-      const Float d2 = dot(d, d);
-      $if(d2 > 1.0e-12f) {
-        const Float3 wo_target = d * rsqrt(d2);
-        Float pdf_w = 0.0f;
-        bidir_with_surface_svm(
-            scene, surf_ctx, params, v.inst_id, v.prim_id, v.bary, wi_dir,
-            [&](shaders::ShaderData &sd,
-                const shaders::ClosurePool &pool,
-                const shaders::TransformState &,
-                const shaders::TriangleVertices &,
-                const shaders::TriangleNormals &,
-                Bool) noexcept {
-              const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, wo_target, transport);
-              pdf_w = ev.pdf_w;
-            });
-        pdf_area = bidir_convert_pdf(pdf_w, v, target);
-      };
-    };
+// At the camera endpoint the sensor owns the directional density. Do not
+// record an unused SVM branch just to dispatch on a known vertex type.
+[[nodiscard]] inline Float camera_pdf_area(
+    const Var<BidirCameraParams> &cam, const Var<BidirVertexGpu> &sensor,
+    const Var<BidirVertexGpu> &target) noexcept {
+  Float area = 0.0f;
+  const Float3 d = target.p - sensor.p;
+  const Float d2 = dot(d, d);
+  $if(d2 > 1.0e-12f) {
+    const Float pdf_w = bidir_camera_pdf_we_dir(cam, d * rsqrt(d2));
+    area = bidir_convert_pdf(pdf_w, sensor, target);
   };
-  return pdf_area;
+  return area;
 }
 
 // Compute reverse area PDF at `target` for light origin/direction densities.

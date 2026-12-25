@@ -10,11 +10,18 @@
 
 namespace psycles::render::detail::bidir {
 
-// Evaluate one visible connection at a time. BDPT chooses the debug
-// strategies and accumulates the result. Veach bootstrap instead samples
-// the strategy reservoir as candidates arrive, sharing its RNG with NEE.
-// Keep both reductions outside the material callbacks.
-template<typename Vertices>
+struct ConnectionSegment {
+  const Var<BidirVertexGpu> &source;
+  Float3 end;
+  UInt instance;
+  UInt primitive;
+  Bool infinite;
+};
+
+// One definition of the four strategies, their sampling order and MIS.
+// Inline walks trace before computing weights. A wavefront caller instead
+// enqueues the weighted candidate for its visibility pass. No device tag.
+template<typename Vertices, bool deferred = false>
 struct ConnectionRecorder {
   const std::shared_ptr<SceneData> &scene;
   const BidirSurfaceContext &surf_ctx;
@@ -24,7 +31,20 @@ struct ConnectionRecorder {
   const Vertices &cam_verts;
   const Vertices &light_verts;
   bool apply_mis;
-  ConnectionSurface surface{scene, surf_ctx, params, /*use_recorded_position=*/true};
+  ConnectionSurface surface{scene, surf_ctx, params, /*use_recorded_position=*/!deferred};
+
+  template<typename Weight, typename Emit, typename... Args>
+  void submit(const ConnectionSegment &edge, Weight weighted, Emit emit, const Args &...args) const noexcept {
+    if constexpr (deferred) {
+      emit(edge, sanitize_radiance(weighted()), args...);
+    } else {
+      const auto &v = edge.source;
+      const Bool clear = bidir_test_visibility(
+          scene, v.p, v.ng, v.inst_id, v.prim_id, edge.end, make_float3(0.0f),
+          edge.instance, edge.primitive, edge.infinite);
+      $if(clear) { emit(weighted(), args...); };
+    }
+  }
 
   template<typename Emit>
   void emission(const Var<BidirVertexGpu> &pt, const UInt &t, Emit emit) const noexcept {
@@ -60,32 +80,28 @@ struct ConnectionRecorder {
           const Float d2 = cw.dist * cw.dist;
           const Float3 L_raw = sanitize_radiance(qs.beta * at_qs.f_cos * (cw.we_splat / d2));
           $if(!is_black(L_raw)) {
-            const Bool vis = bidir_test_visibility(
-                scene, qs.p, qs.ng, qs.inst_id, qs.prim_id,
-                cw.cam_pos, cam.cam_forward, kInvalidId, kInvalidId, Bool{false});
-            $if(vis) {
+            submit({qs, cw.cam_pos, kInvalidId, kInvalidId, Bool{false}}, [&] {
               Float mis_w = 1.0f;
               if (apply_mis) {
                 Var<BidirVertexGpu> sampled_end{};
                 set_camera_endpoint(sampled_end, cam, cw.cam_pos);
-                const Float qs_rev = bidir_eval_vertex_pdf_area(
-                    scene, surf_ctx, params, cam, sampled_end, make_float3(0.0f), qs, physical_radiance);
+                const Float qs_rev = camera_pdf_area(cam, sampled_end, qs);
                 mis_w = connection_weight(
                     light_meta, light_verts, cam_verts, sampled_end, s, 1u,
                     0.0f, 0.0f, qs_rev, at_qs.previous_pdf,
                     Bool{false}, Bool{false});
               }
-              emit(L_raw * mis_w, cw);
-            };
+              return L_raw * mis_w;
+            }, emit, cw);
           };
         };
       };
     };
   }
 
-  template<typename Emit>
+  template<typename Sampler, typename Emit>
   void light(const Var<BidirVertexGpu> &pt, const Var<BidirVertexGpu> &pt_minus,
-             const Float3 &dir_to_ptm, const UInt &t, samplers::pcg::Stream &rng, Emit emit) const noexcept {
+             const Float3 &dir_to_ptm, const UInt &t, Sampler &rng, Emit emit) const noexcept {
     const Float u_light = rng.next_float();
     const Float2 u_2d = rng.next_float2();
     const auto li = bidir_light_sample_li(scene, light_meta, params, pt.p, u_light, u_2d);
@@ -99,10 +115,7 @@ struct ConnectionRecorder {
         const Float3 L_raw = sanitize_radiance(pt.beta * at_pt.f_cos * li.Le / li.pdf_solid);
         $if(!is_black(L_raw)) {
           const UInt prim1 = select(li.light_prim, UInt{kInvalidId}, (li.light_prim & kAnalyticLightTag) != 0u);
-          const Bool vis = bidir_test_visibility(
-              scene, pt.p, pt.ng, pt.inst_id, pt.prim_id,
-              li.light_p, li.light_ng, kInvalidId, prim1, li.is_infinite);
-          $if(vis) {
+          submit({pt, li.light_p, kInvalidId, prim1, li.is_infinite}, [&] {
             Float mis_w = 1.0f;
             if (apply_mis) {
               const Float pt_rev = bidir_eval_light_pdf_dir_area(scene, light_meta, sampled_end, pt);
@@ -111,8 +124,8 @@ struct ConnectionRecorder {
                   pt_rev, at_pt.previous_pdf, at_pt.target_pdf, 0.0f,
                   Bool{false}, has_flag(sampled_end, kFlagDelta));
             }
-            emit(L_raw * mis_w, sampled_end);
-          };
+            return L_raw * mis_w;
+          }, emit, sampled_end);
         };
       };
     };
@@ -141,10 +154,7 @@ struct ConnectionRecorder {
           $if(!is_black(at_qs.f_cos)) {
             const Float3 L_raw = sanitize_radiance(pt.beta * at_pt.f_cos * at_qs.f_cos * qs.beta / d2);
             $if(!is_black(L_raw)) {
-              const Bool vis = bidir_test_visibility(
-                  scene, pt.p, pt.ng, pt.inst_id, pt.prim_id,
-                  qs.p, qs.ng, qs.inst_id, qs.prim_id, Bool{false});
-              $if(vis) {
+              submit({pt, qs.p, qs.inst_id, qs.prim_id, Bool{false}}, [&] {
                 Float mis_w = 1.0f;
                 if (apply_mis) {
                   Var<BidirVertexGpu> dummy_end{};
@@ -153,8 +163,8 @@ struct ConnectionRecorder {
                       at_qs.target_pdf, at_pt.previous_pdf, at_pt.target_pdf, at_qs.previous_pdf,
                       Bool{false}, Bool{false});
                 }
-                emit(L_raw * mis_w);
-              };
+                return L_raw * mis_w;
+              }, emit);
             };
           };
         };

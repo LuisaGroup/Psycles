@@ -385,7 +385,7 @@ private:
               bidir_connect_wf_enqueue(
                   scene, surf_ctx, light_meta, params, cam,
                   light_verts, lane, cam_verts, lane, num_lanes,
-                  s, t, Bool{debug_mode}, Bool{true}, pix,
+                  s, t, debug_mode, true, pix,
                   cam_rgb, shadow_items, counters, 2u, shadow_cap,
                   rng, spx, spy, is_sp);
             };

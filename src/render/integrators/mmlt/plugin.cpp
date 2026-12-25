@@ -392,7 +392,7 @@ private:
             bidir_connect_wf_enqueue(
                 scene, surf_ctx, light_meta, params, cam,
                 light_verts, lane, cam_verts, lane, boot_cnt,
-                s, t, Bool{false}, Bool{false}, lane * num_depths + d,
+                s, t, false, false, lane * num_depths + d,
                 boot_L, shadow_items, counters, 2u, shadow_cap,
                 s3, spx, spy, is_sp);
           };
@@ -438,7 +438,7 @@ private:
             bidir_connect_wf_enqueue(
                 scene, surf_ctx, light_meta, params, cam,
                 light_verts, c, cam_verts, c, num_chains,
-                s, t, Bool{false}, Bool{false}, c,
+                s, t, false, false, c,
                 prop_L, shadow_items, counters, 2u, shadow_cap,
                 s3, spx, spy, is_sp);
             $if(is_sp) {
