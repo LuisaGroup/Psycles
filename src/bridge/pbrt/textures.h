@@ -10,7 +10,7 @@ struct Textures : Graph {
     std::optional<Signal> uv,position_override;
     Signal world_position() {
         if (position_override) { return *position_override; }
-        return cast(nt::point_to_vector,"Point",{g.add_node(nt::geometry),"Position"},"Vector");
+        return cast(nt::point_to_vector,"Point",{graph.add_node(nt::geometry),"Position"},"Vector");
     }
 
     Textures(Import &job,ShaderGraph &graph) : Graph{job,graph} {}
@@ -28,7 +28,7 @@ struct Textures : Graph {
                  bool illuminant=false);
     Signal mapped_uv(const Params &p={});
     Signal scaled(Signal a,Signal b,bool spectrum=true) {
-        if (b.constant(1.f)) { return a; }
+        if (b.number() == 1.f) { return a; }
         if (spectrum) { return blend("MULTIPLY",a,as_color(b)); }
         if (a.number() && b.number()) { return *a.number() * *b.number(); }
         return math("MULTIPLY",a,b);

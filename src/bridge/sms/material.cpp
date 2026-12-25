@@ -2,6 +2,7 @@
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/compiler/graph/emitter_builder.h>
+#include <psycles/compiler/graph/values.h>
 
 #include <algorithm>
 #include <numbers>
@@ -36,22 +37,14 @@ Vec3f dome_rotation(Import &job, const Import::Dome &dome) {
     return {std::atan2(z.y, z.z), ry, std::atan2(y.x, x.x)};
 }
 
-struct Value {
+struct Value : compiler::graph::Signal {
     Type type;
-    std::variant<Literal, OutputRef> data;
 
-    Value(Literal v) : type{v.type}, data{std::move(v)} {}
-    Value(float v) : Value{Literal::floating(v)} {}
-    Value(Vec3f v) : Value{Literal::color(v)} {}
-    Value(Type t, NodeId id, std::string output) : type{t}, data{OutputRef{id, std::move(output)}} {}
-
-    [[nodiscard]] bool is(float x) const {
-        const auto *literal = std::get_if<Literal>(&data);
-        if (!literal) { return false; }
-        if (const auto *f = std::get_if<float>(&literal->value)) { return *f == x; }
-        if (const auto *v = std::get_if<Vec3f>(&literal->value)) { return *v == Vec3f{x,x,x}; }
-        return false;
-    }
+    Value(Literal v) : Signal{v}, type{v.type} {}
+    Value(float v) : Signal{v}, type{Type::floating} {}
+    Value(Vec3f v) : Signal{v}, type{Type::color} {}
+    Value(Type t, NodeId id, std::string socket) : Signal{id, std::move(socket)}, type{t} {}
+    Value(Type t, Signal value) : Signal{std::move(value)}, type{t} {}
 };
 
 template<typename T>
@@ -69,13 +62,13 @@ struct Translator {
     const std::string &material;
     const Graph &source;
     ShaderGraph &shader;
+    compiler::graph::ValueBuilder ops{shader};
     std::map<std::string, Value, std::less<>> cache;
     std::set<std::string, std::less<>> visiting;
     std::optional<OutputRef> uv;
 
     void set(NodeId id, std::string key, Value value) {
-        const auto *v = std::get_if<Literal>(&value.data);
-        if (!(v ? shader.set_input(id, key, *v) : shader.connect(std::get<OutputRef>(value.data), id, key))) {
+        if (!value.bind(shader, id, key)) {
             job.r.fail("cannot bind " + material + "." + key);
         }
     }
@@ -86,7 +79,7 @@ struct Translator {
 
     Value cast(Value value, Type type) {
         if (value.type == type) { return value; }
-        if (const auto *p = std::get_if<Literal>(&value.data)) {
+        if (const auto *p = value.literal()) {
             if (const auto *col = std::get_if<Vec3f>(&p->value)) {
                 if (type == Type::floating) { return (col->x + col->y + col->z) / 3.f; }
                 if (type == Type::vector) { return Literal::vector(*col); }
@@ -146,7 +139,7 @@ struct Translator {
 
     Value scale(Value a, float x) {
         if (x == 1.f) { return a; }
-        if (const auto *v = std::get_if<Literal>(&a.data)) {
+        if (const auto *v = a.literal()) {
             if (const auto *b = std::get_if<float>(&v->value)) { return *b * x; }
             if (const auto *b = std::get_if<Vec3f>(&v->value)) { return Vec3f{b->x*x,b->y*x,b->z*x}; }
         }
@@ -162,14 +155,7 @@ struct Translator {
         if (mode == "MIX" && factor.is(1.f)) { return b; }
         if ((mode == "ADD" || mode == "SUBTRACT") && b.is(0.f)) { return a; }
         if (mode == "MULTIPLY" && b.is(1.f)) { return a; }
-        const auto id = shader.add_node(nt::mix_color);
-        set(id, "Factor", factor);
-        set(id, "A", a);
-        set(id, "B", b);
-        property(id, "BlendMode", Literal::string(mode));
-        property(id, "ClampFactor", Literal::boolean(false));
-        property(id, "ClampResult", Literal::boolean(false));
-        return {Type::color, id, "Color"};
+        return {Type::color, ops.blend(mode, a, b, factor, false)};
     }
 
     Value image(const Node &n, const std::string &name) {
@@ -260,11 +246,7 @@ struct Translator {
     }
 
     Value math(const char *op, Value x, Value y) {
-        auto id = shader.add_node(nt::math);
-        property(id, "Operation", Literal::string(op));
-        set(id, "A", x);
-        set(id, "B", y);
-        return {Type::floating, id, "Value"};
+        return {Type::floating, ops.math(op, x, y)};
     }
 
     Value bias(Value x, float b) {
@@ -349,7 +331,7 @@ struct Translator {
     }
 
     Value unit_weight(Value v) {
-        if (const auto *lit = std::get_if<Literal>(&v.data)) {
+        if (const auto *lit = v.literal()) {
             return std::clamp(std::get<float>(lit->value), 0.f, 1.f);
         }
         return math("MINIMUM", 1.f, math("MAXIMUM", 0.f, v));
@@ -366,7 +348,7 @@ struct Translator {
             job.warn("transmission depth or extra roughness unsupported", material);
         }
         if (medium || param(n, "thin_walled", 0)) { return color; }
-        if (const auto *lit = std::get_if<Literal>(&color.data)) {
+        if (const auto *lit = color.literal()) {
             const auto c = std::get<Vec3f>(lit->value);
             const auto sq = [](float x) { x = std::clamp(x, 0.f, 1.f); return x * x; };
             return Vec3f{sq(c.x), sq(c.y), sq(c.z)};
@@ -577,7 +559,7 @@ struct Translator {
             int index = param(n, "index", 0);
             if (auto it = n.inputs.find("index"); it != n.inputs.end()) {
                 auto choice = cast(translate(it->second.node), Type::floating);
-                if (auto v = std::get_if<Literal>(&choice.data)) {
+                if (auto v = choice.literal()) {
                     const float f = std::get<float>(v->value);
                     if (!(f >= 0.f && f < 65536.f)) { job.r.fail("switch index out of range"); }
                     index = static_cast<int>(f);
@@ -666,7 +648,7 @@ struct Translator {
     void build() {
         auto value = translate(source.root);
         if (value.type != Type::closure) { job.r.fail("material root is not a surface " + material); }
-        shader.set_root(ShaderDomain::surface, std::get<OutputRef>(value.data));
+        shader.set_root(ShaderDomain::surface, value.output());
     }
 };
 

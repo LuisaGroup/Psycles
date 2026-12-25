@@ -18,7 +18,7 @@ Signal Textures::parameter(const Params &params,const std::string &key,Signal fa
 Signal Textures::mapped_uv(const Params &p) {
     if (p.text("mapping","uv")!="uv") { job.fail("unsupported PBRT 2D mapping "+p.text("mapping")); }
     if (!uv) {
-        const auto id=g.add_node(nt::uv_map);
+        const auto id=graph.add_node(nt::uv_map);
         uv=cast(nt::point_to_vector,"Point",{id,"UV"},"Vector");
     }
     // Both frontends use bottom-up UV. Image sampling flips V once in the kernel.
@@ -63,7 +63,7 @@ Signal Textures::image(const std::string &file,Signal coords,ImageColorSpace spa
     const bool scalar_color=alpha && space==ImageColorSpace::srgb_linear_filter;
     const auto image=job.image(file,space,scalar_color ? ImageAlphaType::alpha_as_color:
                                                         ImageAlphaType::channel_packed);
-    const auto id=g.add_node(nt::image_texture,file);
+    const auto id=graph.add_node(nt::image_texture,file);
     property(id,"Image",Literal::unsigned_integer(image.value));
     // The sampler already returns linear texels, including sRGB imagemaps.
     property(id,"ColorSpace",Literal::string("Linear"));
@@ -117,14 +117,14 @@ Signal Textures::evaluate(const Entity &e,bool spectral) {
         }
         if (map!="cylindrical" && map!="spherical") { job.fail("unknown texture mapping "+map); }
         if (map=="spherical") {
-            const auto norm=g.add_node(nt::vector_math);
+            const auto norm=graph.add_node(nt::vector_math);
             property(norm,"Operation",Literal::string("NORMALIZE"));
             input(norm,"A",pos);
             pos={norm,"Vector"};
         }
-        const auto xyz=g.add_node(nt::separate_xyz);
+        const auto xyz=graph.add_node(nt::separate_xyz);
         input(xyz,"Vector",cast(nt::vector_to_color,"Vector",pos,"Color"));
-        const auto v=g.add_node(nt::combine_xyz);
+        const auto v=graph.add_node(nt::combine_xyz);
         auto phi=scaled(math("ARCTAN2",{xyz,"Y"},{xyz,"X"}),.5f/pi,false);
         if (map=="cylindrical") {
             input(v,"X",math("ADD",.5f,phi));
@@ -143,7 +143,7 @@ Signal Textures::evaluate(const Entity &e,bool spectral) {
             Signal sum=0.f;
             float weight=1.f;
             for (int n=0;n<count;++n) {
-                const auto id=g.add_node(nt::noise_texture);
+                const auto id=graph.add_node(nt::noise_texture);
                 property(id,"Dimensions",Literal::unsigned_integer(3u));
                 property(id,"Normalize",Literal::boolean(false));
                 input(id,"Vector",position);
@@ -164,8 +164,8 @@ Signal Textures::evaluate(const Entity &e,bool spectral) {
         return series(1.f,p.number("roughness",.5f),int(p.number("octaves",8)),e.type=="wrinkled");
     }
     if (e.type=="directionmix") {
-        const auto n=cast(nt::normal_to_vector,"Normal",{g.add_node(nt::geometry),"GeometricNormal"},"Vector");
-        const auto dp=g.add_node(nt::vector_math);
+        const auto n=cast(nt::normal_to_vector,"Normal",{graph.add_node(nt::geometry),"GeometricNormal"},"Vector");
+        const auto dp=graph.add_node(nt::vector_math);
         property(dp,"Operation",Literal::string("DOT_PRODUCT"));
         input(dp,"A",n);
         input(dp,"B",Literal::vector(unit(vector(e.transform.start,p.vec("dir",{0,1,0})))));
@@ -175,7 +175,7 @@ Signal Textures::evaluate(const Entity &e,bool spectral) {
     if (e.type=="scale") { return scaled(get("tex",1),scalar(p,"scale",1),spectral); }
     if (e.type=="mix") { return interpolate(get("tex1",0),get("tex2",1),scalar(p,"amount",.5f)); }
     if (e.type=="bilerp") {
-        const auto sep=g.add_node(nt::separate_xyz);
+        const auto sep=graph.add_node(nt::separate_xyz);
         input(sep,"Vector",cast(nt::vector_to_color,"Vector",coordinates(),"Color"));
         const auto u=Signal{sep,"X"},v=Signal{sep,"Y"};
         return interpolate(interpolate(get("v00",0),get("v10",0),u),interpolate(get("v01",1),get("v11",1),u),v);
@@ -187,7 +187,7 @@ Signal Textures::evaluate(const Entity &e,bool spectral) {
             if (dim==2) { return coordinates(); }
             return transformed(world_position(),inverse(e.transform.start));
         }();
-        const auto xyz=g.add_node(nt::separate_xyz);
+        const auto xyz=graph.add_node(nt::separate_xyz);
         input(xyz,"Vector",cast(nt::vector_to_color,"Vector",coords,"Color"));
         auto sum=math("ADD",math("FLOOR",{xyz,"X"}),math("FLOOR",{xyz,"Y"}));
         if (dim==3) { sum=math("ADD",sum,math("FLOOR",{xyz,"Z"})); }

@@ -45,14 +45,14 @@ float map_illuminance(Import &job, const ImageDesc &image, Vec3f luma) {
 #endif
 }
 
-OutputRef infinite(Import &job, Graph &graph, const Entity &e) {
+OutputRef infinite(Import &job, Graph &builder, const Entity &e) {
     const auto &p=e.params;
     const auto *L=p.get("L");
     const auto file=p.text("filename");
     float scale=p.number("scale",1.f);
     const auto lux=p.number("illuminance",-1.f);
     if (!file.empty() && L) { job.fail("an infinite light may not have both L and filename"); }
-    auto &g=graph.g;
+    auto &g=builder.graph;
     const auto *portal=p.get("portal");
     Signal radiance = gray(1.f);
     std::optional<io::LinearLightSpace> source_space;
@@ -67,13 +67,13 @@ OutputRef infinite(Import &job, Graph &graph, const Entity &e) {
         auto from_world=inverse(e.transform.start);
         from_world.elements[12]=from_world.elements[13]=from_world.elements[14]=0.f;
         const auto tc=g.add_node(nt::texture_coordinate,"Environment direction");
-        const auto v=graph.cast(nt::point_to_vector,"Point",{tc,"Generated"},"Vector");
+        const auto v=builder.cast(nt::point_to_vector,"Point",{tc,"Generated"},"Vector");
         const auto env=g.add_node(nt::environment_texture,file);
-        graph.property(env,"Image",Literal::unsigned_integer(image.value));
-        graph.property(env,"Projection",Literal::string("EQUAL_AREA"));
-        graph.property(env,"Interpolation",Literal::string("Closest"));
-        graph.property(env,"ColorSpace",Literal::string("Linear"));
-        graph.input(env,"Vector",graph.transformed(v,from_world));
+        builder.property(env,"Image",Literal::unsigned_integer(image.value));
+        builder.property(env,"Projection",Literal::string("EQUAL_AREA"));
+        builder.property(env,"Interpolation",Literal::string("Closest"));
+        builder.property(env,"ColorSpace",Literal::string("Linear"));
+        builder.input(env,"Vector",builder.transformed(v,from_world));
         source_space=job.light_space(image);
         radiance={env,"Color"};
         job.scene.world_sample_map_resolution = desc.width;
@@ -89,7 +89,7 @@ OutputRef infinite(Import &job, Graph &graph, const Entity &e) {
         }
         radiance=Vec3f{std::max(0.f,constant.x),std::max(0.f,constant.y),std::max(0.f,constant.z)};
     } else {
-        if (L) { radiance=graph.emission_color(*L); }
+        if (L) { radiance=builder.emission_color(*L); }
         if (lux>0.f) { scale*=lux/pi; }
     }
     if (portal) {
@@ -112,16 +112,16 @@ OutputRef infinite(Import &job, Graph &graph, const Entity &e) {
         l.is_portal=true;
         job.scene.lights.emplace(LightId{job.scene.lights.size()+1u},l);
         const auto mask=g.add_node(nt::environment_portal);
-        graph.property(mask,"PortalToWorld",Literal::transform(frame(x*.5f,y*.5f,n,center)));
-        radiance=graph.blend("MULTIPLY",radiance,{mask,"Mask"});
+        builder.property(mask,"PortalToWorld",Literal::transform(frame(x*.5f,y*.5f,n,center)));
+        radiance=builder.blend("MULTIPLY",radiance,{mask,"Mask"});
         if (!file.empty()) {
             job.approximate("portal evaluates equal-area source texels directly without PBRT rectification resampling");
         }
     }
-    if (source_space) { radiance=graph.light_color(*source_space,radiance); }
+    if (source_space) { radiance=builder.light_color(*source_space,radiance); }
     const auto id=g.add_node(nt::background);
-    graph.input(id,"Color",radiance);
-    graph.input(id,"Strength",scale);
+    builder.input(id,"Color",radiance);
+    builder.input(id,"Strength",scale);
     return {id,"Closure"};
 }
 } // namespace

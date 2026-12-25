@@ -23,6 +23,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/compiler/graph/osl/script.h
     include/psycles/compiler/graph/shader_frontend.h
     include/psycles/compiler/graph/shader_program.h
+    include/psycles/compiler/graph/signal.h
     include/psycles/compiler/graph/surface_builder.h
     include/psycles/compiler/graph/surfaces/diffuse.h
     include/psycles/compiler/graph/surfaces/interfaces.h

@@ -3,6 +3,7 @@
 #include <psycles/compiler/graph/core_nodes.h>
 
 #include <cmath>
+#include <utility>
 
 namespace psycles::compiler::graph {
 
@@ -104,6 +105,62 @@ TypedOutput convert_output(
         }
     }
     return src;
+}
+
+Signal ValueBuilder::cast(const char *type, std::string input, const Signal &value,
+                          std::string output) {
+    const auto id = graph.add_node(type);
+    static_cast<void>(value.bind(graph, id, std::move(input)));
+    return {id, std::move(output)};
+}
+
+Signal ValueBuilder::as_color(const Signal &value) {
+    if (const auto x = value.number()) { return Vec3f{*x, *x, *x}; }
+    return cast(node_type::scalar_to_color, "Value", value, "Color");
+}
+
+Signal ValueBuilder::as_vector(const Signal &value) {
+    if (const auto *v = value.literal()) { return SocketValue::vector(std::get<Vec3f>(v->value)); }
+    return cast(node_type::color_to_vector, "Color", value, "Vector");
+}
+
+Signal ValueBuilder::math(std::string op, const Signal &a, const Signal &b) {
+    const auto id = graph.add_node(node_type::math);
+    static_cast<void>(graph.set_property(id, "Operation", SocketValue::string(std::move(op))));
+    static_cast<void>(a.bind(graph, id, "A"));
+    static_cast<void>(b.bind(graph, id, "B"));
+    return {id, "Value"};
+}
+
+Signal ValueBuilder::blend(std::string op, const Signal &a, const Signal &b,
+                           const Signal &factor, std::optional<bool> clamp) {
+    const auto id = graph.add_node(node_type::mix_color);
+    static_cast<void>(graph.set_property(id, "BlendMode", SocketValue::string(std::move(op))));
+    static_cast<void>(graph.set_property(id, "ClampFactor", SocketValue::boolean(false)));
+    if (clamp) {
+        static_cast<void>(graph.set_property(id, "ClampResult", SocketValue::boolean(*clamp)));
+    }
+    static_cast<void>(a.bind(graph, id, "A"));
+    static_cast<void>(b.bind(graph, id, "B"));
+    static_cast<void>(factor.bind(graph, id, "Factor"));
+    return {id, "Color"};
+}
+
+Signal ValueBuilder::transformed(const Signal &direction, const Mat4f &matrix) {
+    if (matrix == Mat4f{}) { return direction; }
+    const auto combined = graph.add_node(node_type::combine_xyz);
+    const auto &e = matrix.elements;
+    for (unsigned i = 0; i < 3; ++i) {
+        const auto dot = graph.add_node(node_type::vector_math);
+        static_cast<void>(graph.set_property(dot, "Operation", SocketValue::string("DOT_PRODUCT")));
+        static_cast<void>(direction.bind(graph, dot, "A"));
+        static_cast<void>(graph.set_input(
+            dot, "B", SocketValue::vector({e[i], e[4u + i], e[8u + i]})));
+        Signal component{dot, "Value"};
+        if (e[12u + i] != 0.f) { component = math("ADD", component, e[12u + i]); }
+        static_cast<void>(component.bind(graph, combined, std::string(1, static_cast<char>('X' + i))));
+    }
+    return {combined, "Vector"};
 }
 
 std::string ValueBuilder::unique_name(std::string_view base) {

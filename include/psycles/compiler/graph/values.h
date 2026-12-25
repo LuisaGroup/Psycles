@@ -1,5 +1,6 @@
 #pragma once
 
+#include <psycles/compiler/graph/signal.h>
 #include <psycles/scene/shader_graph.h>
 
 #include <cstdint>
@@ -37,6 +38,15 @@ public:
     explicit ValueBuilder(scene::ShaderGraph &destination) noexcept : graph{destination} {}
     ValueBuilder(const ValueBuilder &) = delete;
     ValueBuilder &operator=(const ValueBuilder &) = delete;
+
+    [[nodiscard]] Signal cast(const char *type, std::string input, const Signal &value,
+                              std::string output);
+    [[nodiscard]] Signal as_color(const Signal &value);
+    [[nodiscard]] Signal as_vector(const Signal &value);
+    [[nodiscard]] Signal math(std::string op, const Signal &a, const Signal &b = 0.f);
+    [[nodiscard]] Signal blend(std::string op, const Signal &a, const Signal &b,
+                               const Signal &factor = 1.f, std::optional<bool> clamp = {});
+    [[nodiscard]] Signal transformed(const Signal &direction, const Mat4f &matrix);
 
     [[nodiscard]] std::string unique_name(std::string_view base);
     void bind_scalar(scene::NodeId id, std::string_view socket, const ScalarSocket &value);

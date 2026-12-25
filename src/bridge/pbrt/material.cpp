@@ -24,7 +24,7 @@ class MaterialBuilder final : public Textures {
     Signal parameter_tangent() {
         if (tangent) { return *tangent; }
         const auto attr=[&](const char *name) {
-            const auto value=g.add_node(nt::attribute);
+            const auto value=graph.add_node(nt::attribute);
             property(value,"Attribute",Literal::string(name));
             property(value,"Stochastic",Literal::boolean(false));
             return Signal(value,"Vector");
@@ -32,13 +32,13 @@ class MaterialBuilder final : public Textures {
         auto axis=attr("surface_dpdu");
         if (fallback_tangent) {
             // PBRT uses S only when its interpolant has nonzero length.
-            const auto squared=g.add_node(nt::vector_math);
+            const auto squared=graph.add_node(nt::vector_math);
             property(squared,"Operation",Literal::string("DOT_PRODUCT"));
             input(squared,"A",axis); input(squared,"B",axis);
             const auto zero=math("SUBTRACT",1,math("GREATER_THAN",{squared,"Value"},0));
             axis=vector_op("ADD",axis,vector_op("SCALE",attr("surface_dpdu_fallback"),zero));
         }
-        const auto transform=g.add_node(nt::vector_transform);
+        const auto transform=graph.add_node(nt::vector_transform);
         property(transform,"Type",Literal::string("VECTOR"));
         property(transform,"Convert From",Literal::string("OBJECT"));
         property(transform,"Convert To",Literal::string("WORLD"));
@@ -47,16 +47,16 @@ class MaterialBuilder final : public Textures {
         return *tangent;
     }
     Signal albedo(Signal x) {
-        if (const auto *v=std::get_if<Literal>(&x.source)) {
+        if (const auto *v=x.literal()) {
             const auto rgb=std::get<Vec3f>(v->value);
             return Vec3f{std::clamp(rgb.x,0.f,1.f),std::clamp(rgb.y,0.f,1.f),std::clamp(rgb.z,0.f,1.f)};
         }
         const auto s=blend("MIX",gray(0.f),x);
-        property(std::get<OutputRef>(s.source).node,"ClampResult",Literal::boolean(true));
+        property(s.output().node,"ClampResult",Literal::boolean(true));
         return s;
     }
     NodeId physical(const char *model,const Params *layer=nullptr) {
-        const auto id=g.add_node(nt::scattering_bsdf);
+        const auto id=graph.add_node(nt::scattering_bsdf);
         property(id,"Model",Literal::string(model));
         // These material interfaces contain Trowbridge-Reitz distributions.
         // The per-hit test is deferred until the path history is available.
@@ -134,7 +134,7 @@ class MaterialBuilder final : public Textures {
             it->second=static_cast<std::uint32_t>(tables.size());
             tables.insert(tables.end(),data.begin(),data.end());
         }
-        const auto id=g.add_node(nt::measured_bsdf);
+        const auto id=graph.add_node(nt::measured_bsdf);
         property(id,"TableOffset",Literal::unsigned_integer(it->second));
         namespace layout=scene::measured_brdf;
         const auto record=std::span<const float>(*job.measured_tables).subspan(it->second);
@@ -244,7 +244,7 @@ class MaterialBuilder final : public Textures {
         return {id,"Closure"};
     }
     Signal vector_op(const char *op,Signal a,std::optional<Signal> b={}) {
-        const auto id=g.add_node(nt::vector_math);
+        const auto id=graph.add_node(nt::vector_math);
         property(id,"Operation",Literal::string(op));
         input(id,"A",a);
         if (b) { input(id,std::string_view(op)=="SCALE" ? "Scale":"B",*b); }
@@ -254,7 +254,7 @@ class MaterialBuilder final : public Textures {
         // PBRT normal maps use a right-handed frame built from N and the
         // parameter derivative. On a back hit the common geometry node has
         // already flipped N (and hence B), but not T.
-        const auto xyz=g.add_node(nt::separate_xyz),geometry=g.add_node(nt::geometry);
+        const auto xyz=graph.add_node(nt::separate_xyz),geometry=graph.add_node(nt::geometry);
         input(xyz,"Vector",image(file,mapped_uv(),ImageColorSpace::data,true));
         const auto channel=[&](const char *axis) {
             return math("SUBTRACT",math("MULTIPLY",2,{xyz,axis}),1);
@@ -270,8 +270,8 @@ class MaterialBuilder final : public Textures {
         return cast(nt::vector_to_normal,"Vector",n,"Normal");
     }
     Signal bump_normal(const Params &p) {
-        const auto geom=g.add_node(nt::geometry),layer=g.add_node(nt::uv_map);
-        const auto components=g.add_node(nt::separate_xyz);
+        const auto geom=graph.add_node(nt::geometry),layer=graph.add_node(nt::uv_map);
+        const auto components=graph.add_node(nt::separate_xyz);
         input(components,"Vector",cast(nt::vector_to_color,"Vector",{layer,"Footprint"},"Color"));
         const auto scale=std::max(.125f,1.f/std::sqrt(static_cast<float>(std::max(
             1u,job.options.bump_samples ? job.options.bump_samples:job.result.settings.samples))));
@@ -289,7 +289,7 @@ class MaterialBuilder final : public Textures {
         const auto plus=[&](Signal a,Signal b) { return vector_op("ADD",a,b); };
         const auto cross=[&](Signal a,Signal b) { return vector_op("CROSS_PRODUCT",a,b); };
         const auto dp=[&](Signal a,Signal b) {
-            const auto id=g.add_node(nt::vector_math);
+            const auto id=graph.add_node(nt::vector_math);
             property(id,"Operation",Literal::string("DOT_PRODUCT"));
             input(id,"A",a); input(id,"B",b);
             return Signal(id,"Value");
@@ -306,8 +306,8 @@ class MaterialBuilder final : public Textures {
         }
         const auto height=scalar(p,"displacement");
         const auto offset=[&](const char *axis,Signal delta,Signal deriv,const char *dn) {
-            Textures shifted{job,g};
-            const auto uv_step=g.add_node(nt::combine_xyz);
+            Textures shifted{job,graph};
+            const auto uv_step=graph.add_node(nt::combine_xyz);
             input(uv_step,axis,delta);
             shifted.uv=plus(mapped_uv(),{uv_step,"Vector"});
             shifted.position_override=plus(world_position(),times(deriv,delta));
@@ -332,7 +332,7 @@ class MaterialBuilder final : public Textures {
         } else if (p.get("displacement") && surface_frame!=Frame::other) {
             input(id,"Normal",bump_normal(p));
         } else if (p.get("displacement")) {
-            const auto n=g.add_node(nt::bump);
+            const auto n=graph.add_node(nt::bump);
             input(n,"Height",scalar(p,"displacement"));
             input(n,"Distance",1.f);
             input(n,"Strength",1.f);
@@ -350,12 +350,12 @@ class MaterialBuilder final : public Textures {
             salt*=16777619u;
         }
         const auto noise=[&](Signal xyz,Signal w) {
-            const auto id=g.add_node(nt::white_noise_texture);
+            const auto id=graph.add_node(nt::white_noise_texture);
             property(id,"Dimensions",Literal::unsigned_integer(4u));
             input(id,"Vector",xyz); input(id,"W",w);
             return Signal(id,"Value");
         };
-        const auto geo=g.add_node(nt::geometry);
+        const auto geo=graph.add_node(nt::geometry);
         auto seed=noise({geo,"Incoming"},static_cast<float>(salt>>8u));
         const auto u=noise(cast(nt::point_to_vector,"Point",{geo,"Position"},"Vector"),seed);
         // Avoid selecting material 1 for amount==0 including the u==0 endpoint.
@@ -366,7 +366,7 @@ class MaterialBuilder final : public Textures {
         return type.empty() || type=="interface" || type=="none";
     }
     OutputRef simple(const char *type,Signal color) {
-        const auto id=g.add_node(type);
+        const auto id=graph.add_node(type);
         input(id,"Color",color);
         return {id,"Closure"};
     }
@@ -438,7 +438,7 @@ class MaterialBuilder final : public Textures {
         const auto &p=e.params;
         auto prev=std::exchange(job.location,e.origin);
         if (e.type!="diffuse") { job.fail("unsupported area light "+e.type); }
-        const auto id=g.add_node(nt::emission);
+        const auto id=graph.add_node(nt::emission);
         const bool both=p.flag("twosided",false);
         const auto *l=p.get("L");
         const auto *filename=p.get("filename");
@@ -448,8 +448,8 @@ class MaterialBuilder final : public Textures {
         input(id,"Color",radiance);
         const auto scale=p.number("scale",1);
         Signal weight=scale;
-        if (!both) { weight=scaled(exterior ? Signal{g.add_node(nt::geometry),"Backfacing"}:
-                                 math("SUBTRACT",1,{g.add_node(nt::geometry),"Backfacing"}),scale,false); }
+        if (!both) { weight=scaled(exterior ? Signal{graph.add_node(nt::geometry),"Backfacing"}:
+                                 math("SUBTRACT",1,{graph.add_node(nt::geometry),"Backfacing"}),scale,false); }
         input(id,"Strength",weight);
         material.emission_sampling=both ? EmissionSampling::front_back:
                                    exterior ? EmissionSampling::back:EmissionSampling::front;
@@ -458,7 +458,7 @@ class MaterialBuilder final : public Textures {
         return {id,"Closure"};
     }
     Signal voxel(const std::string &name) {
-        const auto attr=g.add_node(nt::attribute);
+        const auto attr=graph.add_node(nt::attribute);
         property(attr,"Attribute",Literal::string(name));
         property(attr,"Stochastic",Literal::boolean(false));
         return {attr,"Fac"};
@@ -467,7 +467,7 @@ class MaterialBuilder final : public Textures {
         const auto &e=job.media.at(name);
         auto prev=std::exchange(job.location,e.origin);
         const auto &p=e.params;
-        auto id=g.add_node(nt::volume_coefficients);
+        auto id=graph.add_node(nt::volume_coefficients);
         auto density=e.type=="homogeneous" ? Signal(1.f):voxel("density");
         density=scaled(density,p.number("scale",1),false);
         auto absorption=scaled(spectrum(p,"sigma_a"),density);
@@ -494,7 +494,7 @@ class MaterialBuilder final : public Textures {
         } else if (const auto *v=p.get("Le")) {
             input(id,"EmissionCoefficients",as_vector(scaled(blend("MULTIPLY",absorption,job.color(*v,true)),le)));
         }
-        g.set_root(ShaderDomain::volume,OutputRef{id,"Volume"});
+        graph.set_root(ShaderDomain::volume,OutputRef{id,"Volume"});
         job.check(p,"Medium "+e.type);
         job.location=std::move(prev);
     }
@@ -535,7 +535,7 @@ public:
             if (!sampled_only_emission && (b.opacity<1.f || !b.alpha.empty())) {
                 s=mix(simple(nt::transparent_bsdf,gray(1)),s,b.alpha.empty() ? Signal(b.opacity):lookup(b.alpha,false));
             }
-            g.set_root(ShaderDomain::surface,s);
+            graph.set_root(ShaderDomain::surface,s);
         }
     }
     bool has_surface_frame() const { return tangent.has_value(); }

@@ -98,6 +98,7 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/graph/emitter_builder.cpp
     src/compiler/graph/shader_frontend.cpp
     src/compiler/graph/shader_program.cpp
+    src/compiler/graph/signal.cpp
     src/compiler/graph/surface_builder.cpp
     src/compiler/graph/surfaces/diffuse.cpp
     src/compiler/graph/surfaces/interfaces.cpp
