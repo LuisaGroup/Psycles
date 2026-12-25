@@ -591,7 +591,7 @@ constexpr std::uint32_t sample_count = 8192u;
     applied_transform.elements[13u] = 7.0f;
     applied_transform.elements[14u] = 11.0f;
     snapshot.instances.at(InstanceId{3u}).transform = applied_transform;
-    uploads.front().cycles_intersection_positions.clear();
+    uploads.front().intersection_positions.clear();
     std::vector<LightTreeEmitter> expected_applied_emitters;
     expected_applied_emitters.reserve(mesh.triangles.size());
     for (std::uint32_t primitive = 0u; primitive < mesh.triangles.size(); ++primitive) {
@@ -602,9 +602,9 @@ constexpr std::uint32_t sample_count = 8192u;
             applied_transform, mesh.positions[indices[1u]]);
         const auto p2 = psycles::core::transform::point(
             applied_transform, mesh.positions[indices[2u]]);
-        uploads.front().cycles_intersection_positions.emplace_back(to_luisa(p0));
-        uploads.front().cycles_intersection_positions.emplace_back(to_luisa(p1));
-        uploads.front().cycles_intersection_positions.emplace_back(to_luisa(p2));
+        uploads.front().intersection_positions.emplace_back(to_luisa(p0));
+        uploads.front().intersection_positions.emplace_back(to_luisa(p1));
+        uploads.front().intersection_positions.emplace_back(to_luisa(p2));
         expected_applied_emitters.emplace_back(
             make_triangle_light_tree_emitter(
                 primitive,
@@ -772,7 +772,7 @@ int main(int argc, char **argv) {
     transforms[2u].elements[12u] = 1.5f;
     std::array<InstanceGpu, 4u> instances;
     for (std::size_t index = 0u; index < transforms.size(); ++index) {
-        instances[index].cycles_world_to_object =
+        instances[index].world_to_object =
             to_luisa(psycles::core::transform::inverse_affine_by_division(transforms[index]));
     }
     Mat4f applied_probe_transform;
@@ -780,9 +780,9 @@ int main(int argc, char **argv) {
     applied_probe_transform.elements[5u] = 3.0f;
     applied_probe_transform.elements[10u] = 4.0f;
     applied_probe_transform.elements[12u] = 5.0f;
-    instances[3u].cycles_world_to_object =
+    instances[3u].world_to_object =
         to_luisa(psycles::core::transform::inverse_affine_by_division(applied_probe_transform));
-    instances[3u].cycles_transform_applied = 1u;
+    instances[3u].static_transform_applied = 1u;
     scene->instance_buffer =
         device.create_buffer<InstanceGpu>(instances.size());
     constexpr std::array accel_vertices{

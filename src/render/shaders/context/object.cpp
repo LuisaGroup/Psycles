@@ -102,7 +102,7 @@ void grow(ObjectBounds &bounds, Vec3f value) noexcept {
   if (transform_applied) {
     // The geometry transaction has already proved that this is the exact
     // world-space vertex image used by the accelerator and Cycles tri_verts.
-    for (const auto position : upload.cycles_intersection_positions) {
+    for (const auto position : upload.intersection_positions) {
       grow(bounds, {position.x, position.y, position.z});
     }
     return bounds;

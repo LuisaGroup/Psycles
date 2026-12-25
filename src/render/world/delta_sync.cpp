@@ -405,7 +405,7 @@ scene::SceneUpdateResult DeviceScene::apply_delta(
                 }
                 if (rec.instance_index < _delta_state->instance_gpu.size()) {
                     _delta_state->instance_gpu[rec.instance_index]
-                        .cycles_world_to_object =
+                        .world_to_object =
                         to_luisa(core::transform::inverse_affine_by_division(tfm));
                     updated_instances = true;
                 }

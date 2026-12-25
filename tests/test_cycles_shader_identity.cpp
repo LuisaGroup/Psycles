@@ -27,9 +27,9 @@ using psycles::render::detail::
 using psycles::render::detail::
     world_triangle_area;
 using psycles::render::detail::
-    build_cycles_instance_intersection_plan;
+    build_instance_intersection_plan;
 using psycles::render::detail::
-    make_cycles_mesh_displacement_plan;
+    make_mesh_displacement_plan;
 
 void require(bool condition, std::string_view message) {
     if (!condition) {
@@ -314,7 +314,7 @@ void test_cycles_intersection_representation_plan() {
             .geometry = GeometryId{5u},
             .transform = adaptive_transform});
 
-    const auto plan = build_cycles_instance_intersection_plan(
+    const auto plan = build_instance_intersection_plan(
         scene, std::set<MaterialId>{bssrdf_material});
     require(
         plan.size() == 6u,
@@ -421,7 +421,7 @@ void test_cycles_displacement_vertex_ownership() {
         // The last out-of-range slot must clamp to the last material exactly
         // like the render-time triangle-material lookup.
         .triangle_material_slots = {0u, 1u, 2u, 99u}};
-    const auto plan = make_cycles_mesh_displacement_plan(
+    const auto plan = make_mesh_displacement_plan(
         geometry, materials);
     require(
         plan.evaluations.size() == 4u,
@@ -446,7 +446,7 @@ void test_cycles_displacement_vertex_ownership() {
         "BOTH incorrectly requested post-displacement vertex normals");
 
     const std::array overrides{MaterialId{3u}};
-    const auto overridden = make_cycles_mesh_displacement_plan(
+    const auto overridden = make_mesh_displacement_plan(
         geometry, materials, overrides);
     require(
         overridden.evaluations.size() == 5u &&

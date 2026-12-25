@@ -10,15 +10,15 @@
 
 namespace psycles::render::detail {
 
-struct CyclesDisplacementVertexEvaluation {
+struct DisplacementVertexEvaluation {
     std::uint32_t vertex_index{};
     std::uint32_t primitive_index{};
     std::uint32_t corner_index{};
     scene::MaterialId material{};
 };
 
-struct CyclesMeshDisplacementPlan {
-    std::vector<CyclesDisplacementVertexEvaluation> evaluations;
+struct MeshDisplacementPlan {
+    std::vector<DisplacementVertexEvaluation> evaluations;
     // Cycles recomputes vertex normals only for DISPLACEMENT triangles;
     // BOTH intentionally preserves undisplaced normals for automatic bump.
     std::vector<bool> true_displacement_triangles;
@@ -32,8 +32,8 @@ struct CyclesMeshDisplacementPlan {
 // triangles and their corners are visited in source order, bump-only
 // materials are skipped, and the first eligible corner owns each shared
 // vertex's one displacement evaluation.
-[[nodiscard]] CyclesMeshDisplacementPlan
-make_cycles_mesh_displacement_plan(
+[[nodiscard]] MeshDisplacementPlan
+make_mesh_displacement_plan(
     const scene::TriangleMeshDesc &geometry,
     const std::map<scene::MaterialId,
                    scene::MaterialDesc> &materials,

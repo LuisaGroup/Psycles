@@ -884,8 +884,8 @@ bool finalize_shader_scene(
       charge(resource.triangles);
       charge(resource.triangle_material_slots);
       charge(resource.triangle_smooth);
-      if (resource.cycles_intersection_positions) {
-        charge(*resource.cycles_intersection_positions);
+      if (resource.intersection_positions) {
+        charge(*resource.intersection_positions);
       }
     }
     const auto retained = budget->used();

@@ -630,7 +630,7 @@ template <typename Geometry>
   }
 
   if (static_transform != nullptr) {
-    if (upload.cycles_intersection_positions.size() !=
+    if (upload.intersection_positions.size() !=
         upload.positions.size()) {
       diagnostic = "Cycles statically transformed mesh '" + geometry.name +
                    "' has no complete world-space intersection image";
@@ -648,13 +648,13 @@ template <typename Geometry>
           static_transform->instance->transform,
           Vec3f{upload.positions[i].x, upload.positions[i].y,
                 upload.positions[i].z});
-      if (!same_position(upload.cycles_intersection_positions[i], expected)) {
+      if (!same_position(upload.intersection_positions[i], expected)) {
         diagnostic = "Cycles statically transformed mesh '" + geometry.name +
                      "' disagrees with its accelerator position image";
         return {};
       }
     }
-  } else if (!upload.cycles_intersection_positions.empty()) {
+  } else if (!upload.intersection_positions.empty()) {
     diagnostic = "Cycles object-space mesh '" + geometry.name +
                  "' unexpectedly carries a transformed intersection image";
     return {};

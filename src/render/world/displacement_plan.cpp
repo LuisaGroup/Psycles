@@ -27,12 +27,12 @@ triangle_material(
 
 }// namespace
 
-CyclesMeshDisplacementPlan make_cycles_mesh_displacement_plan(
+MeshDisplacementPlan make_mesh_displacement_plan(
     const scene::TriangleMeshDesc &geometry,
     const std::map<scene::MaterialId,
                    scene::MaterialDesc> &materials,
     std::span<const scene::MaterialId> material_overrides) {
-    CyclesMeshDisplacementPlan result;
+    MeshDisplacementPlan result;
     result.true_displacement_triangles.resize(
         geometry.triangles.size(), false);
     std::vector<bool> done(geometry.positions.size(), false);
@@ -65,7 +65,7 @@ CyclesMeshDisplacementPlan make_cycles_mesh_displacement_plan(
             }
             done[vertex] = true;
             result.evaluations.emplace_back(
-                CyclesDisplacementVertexEvaluation{
+                DisplacementVertexEvaluation{
                     .vertex_index = vertex,
                     .primitive_index =
                         static_cast<std::uint32_t>(primitive_index),

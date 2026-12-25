@@ -102,7 +102,7 @@ struct DisplacementObjectContext {
 }
 
 [[nodiscard]] std::vector<luisa::float3>
-compute_cycles_vertex_normals(
+compute_vertex_normals(
     const GeometryUpload &upload,
     const std::vector<bool> &triangles) {
     std::vector<luisa::float3> normals(
@@ -122,9 +122,9 @@ compute_cycles_vertex_normals(
     return normals;
 }
 
-void recompute_cycles_displaced_normals(
+void recompute_displaced_normals(
     GeometryUpload &upload,
-    const CyclesMeshDisplacementPlan &plan,
+    const MeshDisplacementPlan &plan,
     const std::vector<luisa::float3> &pre_displacement_vertex_normals) {
     const auto corner_normals =
         (upload.attribute_domains & geometry_normal_corner) != 0u;
@@ -136,7 +136,7 @@ void recompute_cycles_displaced_normals(
                      [](bool value) noexcept { return value; })) {
         return;
     }
-    const auto post = compute_cycles_vertex_normals(upload, recompute);
+    const auto post = compute_vertex_normals(upload, recompute);
     if (!corner_normals) {
         std::vector<bool> done(upload.positions.size(), false);
         for (std::size_t primitive = 0u;
@@ -257,7 +257,7 @@ MeshDisplacementSceneComponent::build(
         std::uint32_t geometry_index{};
         std::uint32_t primitive_offset{};
         std::uint32_t source_object_index{};
-        CyclesMeshDisplacementPlan plan;
+        MeshDisplacementPlan plan;
         std::vector<luisa::float3> pre_displacement_vertex_normals;
     };
 
@@ -271,7 +271,7 @@ MeshDisplacementSceneComponent::build(
                 ? std::span<const scene::MaterialId>{
                       object_iter->second.instance->material_overrides}
                 : std::span<const scene::MaterialId>{};
-        auto plan = make_cycles_mesh_displacement_plan(
+        auto plan = make_mesh_displacement_plan(
             geometry, snapshot.materials, overrides);
         if (plan.empty()) {
             continue;
@@ -317,7 +317,7 @@ MeshDisplacementSceneComponent::build(
 
         std::vector<luisa::float3> pre_displacement_vertex_normals;
         if ((upload.attribute_domains & geometry_normal_corner) != 0u) {
-            pre_displacement_vertex_normals = compute_cycles_vertex_normals(
+            pre_displacement_vertex_normals = compute_vertex_normals(
                 upload, std::vector<bool>(upload.triangles.size(), true));
         }
 
@@ -449,12 +449,12 @@ MeshDisplacementSceneComponent::build(
                       upload.positions[vertex] = host_add(
                           upload.positions[vertex], offset);
                   }
-                recompute_cycles_displaced_normals(
+                recompute_displaced_normals(
                     upload, work.plan, work.pre_displacement_vertex_normals);
                 // Cycles regenerates current MikkTSpace after positions and any
                 // affected normals change. ORIGINAL-base bindings remain on the
                 // immutable pre-displacement frames captured above.
-                recompute_cycles_tangent_space(upload, !upload.uv_tangents.empty());
+                recompute_tangent_space(upload, !upload.uv_tangents.empty());
                 result.displaced_geometry_indices.emplace_back(work.geometry_index);
             }
             batch.clear();

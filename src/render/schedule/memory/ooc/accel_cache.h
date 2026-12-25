@@ -41,7 +41,7 @@ struct OocAccelGeometryInit {
   luisa::float3 bounds_min{};
   luisa::float3 bounds_max{};
   luisa::Hash128 geometry_content_hash{};
-  bool use_cycles_intersection_positions{false};
+  bool use_intersection_positions{false};
   const luisa::float3 *host_positions{nullptr};
   const luisa::compute::Triangle *host_triangles{nullptr};
   // Resource index belongs to an independently managed procedural BLAS.

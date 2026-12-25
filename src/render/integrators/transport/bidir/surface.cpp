@@ -58,7 +58,7 @@ Float3 bidir_triangle_world_pos(
           scene, geom_gpu.bindless_base, inst.source_object_index,
           geom_gpu.curve_subdivision_level, seg);
       Float3 p = lerp(keys.begin.xyz(), keys.end.xyz(), clamp(bary.x, 0.0f, 1.0f));
-      $if(inst.cycles_transform_applied == 0u) {
+      $if(inst.static_transform_applied == 0u) {
         const auto o2w = scene->accel->instance_transform(inst_id);
         p = (o2w * make_float4(p, 1.0f)).xyz();
       };
@@ -72,7 +72,7 @@ Float3 bidir_triangle_world_pos(
     Float3 p0 = pos.read(tri.i0);
     Float3 p1 = pos.read(tri.i1);
     Float3 p2 = pos.read(tri.i2);
-    $if(inst.cycles_transform_applied == 0u) {
+    $if(inst.static_transform_applied == 0u) {
       const auto o2w = scene->accel->instance_transform(inst_id);
       p0 = (o2w * make_float4(p0, 1.0f)).xyz();
       p1 = (o2w * make_float4(p1, 1.0f)).xyz();

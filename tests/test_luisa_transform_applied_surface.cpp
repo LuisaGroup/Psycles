@@ -31,7 +31,7 @@ int main(int argc, char **argv) {
   auto output_bits = device.create_buffer<luisa::uint4>(3u);
   auto output_values = device.create_buffer<luisa::float4>(10u);
 
-  const auto component = make_cycles_triangle_surface_component();
+  const auto component = make_triangle_surface_component();
   Kernel1D evaluate = [component](BufferUInt4 bits,
                                   BufferFloat4 values) noexcept {
     using psycles::core::vector_math::normalize_or_z;
@@ -68,7 +68,7 @@ int main(int argc, char **argv) {
     const auto final_p2 = make_float3(0.6452279686927795f, 4.068269729614258f,
                                       0.9833250641822815f);
     const auto object_ng = normalize(cross(p1 - p0, p2 - p0));
-    const CyclesTriangleSurfaceInput input{
+    const TriangleSurfaceInput input{
         .object_to_world = object_to_world,
         .normal_to_world = transpose(inverse(object_to_world)),
         .transform_applied = true,
@@ -87,7 +87,7 @@ int main(int argc, char **argv) {
         .n2 = object_ng};
     const auto applied = component->resolve(input);
     const auto applied_derivatives =
-        cycles_triangle_surface_derivatives(applied);
+        triangle_surface_derivatives(applied);
     bits.write(0u, make_uint4(as<uint>(applied.position.x),
                               as<uint>(applied.position.y),
                               as<uint>(applied.position.z),
@@ -101,7 +101,7 @@ int main(int argc, char **argv) {
     back_input.ray_direction = -input.ray_direction;
     const auto back = component->resolve(back_input);
     const auto back_derivatives =
-        cycles_triangle_surface_derivatives(back);
+        triangle_surface_derivatives(back);
     values.write(5u, make_float4(back_derivatives.dpdu, 0.0f));
     values.write(6u, make_float4(back_derivatives.dpdv, 0.0f));
 

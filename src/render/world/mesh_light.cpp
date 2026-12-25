@@ -251,9 +251,9 @@ MeshLightTreeScene MeshLightTreeSceneComponent::build(
             }
             const auto &upload = geometry_uploads[geometry_index];
             const auto transform_applied =
-                !upload.cycles_intersection_positions.empty();
+                !upload.intersection_positions.empty();
             if (transform_applied &&
-                upload.cycles_intersection_positions.size() !=
+                upload.intersection_positions.size() !=
                     upload.positions.size()) {
                 result.diagnostic =
                     "transform-applied light support has inconsistent cardinality";
@@ -261,7 +261,7 @@ MeshLightTreeScene MeshLightTreeSceneComponent::build(
             }
             const auto &light_positions =
                 transform_applied
-                    ? upload.cycles_intersection_positions
+                    ? upload.intersection_positions
                     : upload.positions;
             std::sort(
                 emitter_ids.begin(), emitter_ids.end(),

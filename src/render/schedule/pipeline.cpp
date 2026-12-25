@@ -822,7 +822,7 @@ void PathKernelPipeline::emit(
           merged_object_index = surface.source_object_index;
           merged_primitive_index = surface.source_primitive_index;
           merged_is_curve = surface.is_curve;
-          merged_transform_applied = surface.cycles_transform_applied;
+          merged_transform_applied = surface.static_transform_applied;
           merged_triangle_smooth = surface.triangle_smooth;
           merged_back_facing = surface.point.back_facing;
           if (config.volume_state) {
@@ -880,7 +880,7 @@ void PathKernelPipeline::emit(
             .hit_position = merged_hit_position,
             .differential_radius = merged_differential_radius,
             .is_curve = merged_is_curve,
-            .cycles_transform_applied = merged_transform_applied,
+            .static_transform_applied = merged_transform_applied,
             .triangle_smooth = merged_triangle_smooth,
             .shadow_shading_normal = merged_shadow_shading_normal,
             .source_object_index = merged_object_index,

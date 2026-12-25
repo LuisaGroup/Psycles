@@ -85,8 +85,8 @@ struct SceneUploadBuildState {
     SubsurfaceScenePlan subsurface_scene_plan{};
     std::optional<AmbientOcclusionSceneComponent> ambient_occlusion_scene;
     std::vector<std::uint8_t> ao_local_pin_instance_mask;
-    std::vector<InstanceIntersectionPlan> cycles_instance_intersection_plan;
-    std::map<scene::GeometryId, Mat4f> cycles_static_transform_by_geometry;
+    std::vector<InstanceIntersectionPlan> instance_intersection_plan;
+    std::map<scene::GeometryId, Mat4f> static_transform_by_geometry;
     std::set<scene::InstanceId> volume_object_instances;
     SceneAttributeResidencyPlan attribute_residency{};
     std::uint32_t next_attribute_slot{0u};

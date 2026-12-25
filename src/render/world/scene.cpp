@@ -272,14 +272,14 @@ CompiledSceneDataResult compile_scene_data(
         }
     }
 
-    state.cycles_instance_intersection_plan =
-        build_cycles_instance_intersection_plan(
+    state.instance_intersection_plan =
+        build_instance_intersection_plan(
             snapshot, state.surface_bssrdf_materials);
     if (!data->has_source_metadata) {
         // Non-Cycles scenes keep meshes in local object space so TLAS
         // instance transforms can be updated incrementally without invalidating
         // SD_OBJECT_TRANSFORM_APPLIED vertex/attribute state.
-        for (auto &plan : state.cycles_instance_intersection_plan) {
+        for (auto &plan : state.instance_intersection_plan) {
             plan.transform_applied = false;
         }
     }
@@ -288,10 +288,10 @@ CompiledSceneDataResult compile_scene_data(
         for (const auto &[instance_id, instance] : snapshot.instances) {
             static_cast<void>(instance_id);
             const auto &plan =
-                state.cycles_instance_intersection_plan[source_instance_index++];
+                state.instance_intersection_plan[source_instance_index++];
             if (plan.transform_applied &&
                 snapshot.geometries.contains(instance.geometry)) {
-                state.cycles_static_transform_by_geometry.emplace(
+                state.static_transform_by_geometry.emplace(
                     instance.geometry, instance.transform);
             }
         }

@@ -91,7 +91,7 @@ class PathEmissiveTriangleComponent final
                 emitter.instance_index,
                 emitter.primitive_index);
         const auto transform_applied =
-            triangle.primitive.instance.cycles_transform_applied != 0u;
+            triangle.primitive.instance.static_transform_applied != 0u;
         const auto normal_to_world = instance_normal_to_world(
             scene,
             emitter.instance_index,
@@ -102,9 +102,9 @@ class PathEmissiveTriangleComponent final
             triangle.p1;
         const auto local_p2 =
             triangle.p2;
-        Float3 p0 = triangle.cycles_intersection_p0;
-        Float3 p1 = triangle.cycles_intersection_p1;
-        Float3 p2 = triangle.cycles_intersection_p2;
+        Float3 p0 = triangle.intersection_p0;
+        Float3 p1 = triangle.intersection_p1;
+        Float3 p2 = triangle.intersection_p2;
         $if(!transform_applied) {
             const auto object_to_world =
                 scene->accel->instance_transform(

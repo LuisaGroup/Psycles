@@ -40,8 +40,8 @@ void cycles_light_tree_to_mesh_local_space(
     Float &distance,
     bool in_volume) noexcept {
     const auto instance = scene->instance_buffer->read(instance_index);
-    $if (instance.cycles_transform_applied == 0u) {
-        const auto world_to_object = instance.cycles_world_to_object;
+    $if (instance.static_transform_applied == 0u) {
+        const auto world_to_object = instance.world_to_object;
         point = (world_to_object * make_float4(point, 1.0f)).xyz();
         if (in_volume) {
             const auto local_direction =

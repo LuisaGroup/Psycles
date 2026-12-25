@@ -218,7 +218,7 @@ struct OocAccelCache::Impl {
     std::uint32_t geometry_index{0u};
     std::size_t vertex_count{0u};
     std::size_t triangle_count{0u};
-    bool use_cycles_intersection_positions{false};
+    bool use_intersection_positions{false};
     luisa::float3 bounds_min{};
     luisa::float3 bounds_max{};
     luisa::Hash128 geometry_content_hash{};
@@ -639,11 +639,11 @@ struct OocAccelCache::Impl {
 
   [[nodiscard]] static bool has_geometry_source_buffers(
       const GeometryEntry &entry, const GeometryResource &res) noexcept {
-    const bool use_cycles_pos =
-        entry.use_cycles_intersection_positions &&
-        static_cast<bool>(res.cycles_intersection_positions);
+    const bool use_intersection_vertices =
+        entry.use_intersection_positions &&
+        static_cast<bool>(res.intersection_positions);
     const auto &pos_buf =
-        use_cycles_pos ? *res.cycles_intersection_positions : res.positions;
+        use_intersection_vertices ? *res.intersection_positions : res.positions;
     return static_cast<bool>(pos_buf) && static_cast<bool>(res.triangles);
   }
 
@@ -652,9 +652,9 @@ struct OocAccelCache::Impl {
       const luisa::compute::AccelOption &accel_opt) noexcept {
     if (has_geometry_source_buffers(entry, res)) {
       const auto &pos_buf =
-          (entry.use_cycles_intersection_positions &&
-           res.cycles_intersection_positions)
-              ? *res.cycles_intersection_positions
+          (entry.use_intersection_positions &&
+           res.intersection_positions)
+              ? *res.intersection_positions
               : res.positions;
       res.mesh = device.create_mesh(pos_buf, res.triangles, accel_opt);
       return true;

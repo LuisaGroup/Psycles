@@ -97,7 +97,7 @@ struct QuadIntersection {
     Float v;
 };
 
-class CyclesCurveRibbonComponent final : public CurveRibbonComponent {
+class CurveRibbon final : public CurveRibbonComponent {
 
 private:
     [[nodiscard]] QuadIntersection intersect_quad(
@@ -408,7 +408,7 @@ public:
 
 std::shared_ptr<const CurveRibbonComponent>
 make_curve_ribbon_component() {
-    return std::make_shared<CyclesCurveRibbonComponent>();
+    return std::make_shared<CurveRibbon>();
 }
 
 }// namespace psycles::render::detail

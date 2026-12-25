@@ -8,14 +8,14 @@
 namespace psycles::render::detail {
 namespace {
 
-class CyclesCurveGeometryComponent final : public CurveGeometryComponent {
+class CurveGeometry final : public CurveGeometryComponent {
 
 private:
   std::shared_ptr<const CurvePrimitiveComponent> _primitive;
   std::shared_ptr<const CurveRibbonComponent> _ribbon;
 
 public:
-  CyclesCurveGeometryComponent()
+  CurveGeometry()
       : _primitive{make_curve_primitive_component()},
         _ribbon{make_curve_ribbon_component()} {}
 
@@ -27,7 +27,7 @@ public:
     auto primitive = _primitive->emit(scene, instance_id, segment_id);
     const auto object_to_world = scene->accel->instance_transform(instance_id);
     const auto world_to_object =
-        primitive.curve.metadata.instance.cycles_world_to_object;
+        primitive.curve.metadata.instance.world_to_object;
     const auto normal_to_world = transpose(world_to_object);
     const auto object_origin =
         (world_to_object * make_float4(world_ray->origin(), 1.0f)).xyz();
@@ -133,7 +133,7 @@ public:
 } // namespace
 
 std::shared_ptr<const CurveGeometryComponent> make_curve_geometry_component() {
-  return std::make_shared<CyclesCurveGeometryComponent>();
+  return std::make_shared<CurveGeometry>();
 }
 
 } // namespace psycles::render::detail

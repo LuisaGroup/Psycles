@@ -213,8 +213,8 @@ bool upload_scene_lights(SceneUploadBuildState &state,
                     state.uploads[g_idx].positions;
                 delta.light_tree_uploads[g_idx].triangles =
                     state.uploads[g_idx].triangles;
-                delta.light_tree_uploads[g_idx].cycles_intersection_positions =
-                    state.uploads[g_idx].cycles_intersection_positions;
+                delta.light_tree_uploads[g_idx].intersection_positions =
+                    state.uploads[g_idx].intersection_positions;
             }
         }
     }

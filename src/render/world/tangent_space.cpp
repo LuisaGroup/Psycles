@@ -111,7 +111,7 @@ struct UvView {
     return luisa::make_float2(u, v);
 }
 
-class CyclesMikkMesh {
+class MikkMesh {
 
 private:
     const GeometryUpload &_upload;
@@ -141,7 +141,7 @@ private:
     }
 
 public:
-    CyclesMikkMesh(
+    MikkMesh(
         const GeometryUpload &upload,
         UvView uv,
         luisa::vector<luisa::float4> &tangents) noexcept
@@ -238,13 +238,13 @@ void compute_tangents(
     const GeometryUpload &upload,
     UvView uv,
     luisa::vector<luisa::float4> &output) {
-    CyclesMikkMesh mesh{upload, uv, output};
+    MikkMesh mesh{upload, uv, output};
     mikk::Mikktspace{mesh}.genTangSpace();
 }
 
 }// namespace
 
-void append_cycles_named_uv_layers(
+void append_named_uv_layers(
     GeometryUpload &upload,
     const scene::TriangleMeshDesc &geometry,
     const GeometryAttributeResidency &residency,
@@ -306,7 +306,7 @@ void append_cycles_named_uv_layers(
     }
 }
 
-void recompute_cycles_tangent_space(
+void recompute_tangent_space(
     GeometryUpload &upload, bool default_tangents_needed) {
     if (default_tangents_needed) {
         compute_tangents(
@@ -350,7 +350,7 @@ void recompute_cycles_tangent_space(
     }
 }
 
-void initialize_cycles_undisplaced_tangent_space(
+void initialize_undisplaced_tangent_space(
     GeometryUpload &upload) {
     for (const auto &layer : upload.uv_tangent_layers) {
         if (!layer.undisplaced_tangent_attribute_index ||

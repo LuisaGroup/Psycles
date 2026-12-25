@@ -85,14 +85,14 @@ struct InstanceGpu {
     luisa::uint source_primitive_offset{};
     std::int32_t source_light_group{};
     luisa::uint is_shadow_catcher{};
-    luisa::uint cycles_transform_applied{};
-    luisa::float4x4 cycles_world_to_object{};
+    luisa::uint static_transform_applied{};
+    luisa::float4x4 world_to_object{};
 };
 
 static_assert(sizeof(InstanceGpu) == 112u);
 static_assert(offsetof(InstanceGpu, source_object_index) == 28u);
 static_assert(offsetof(InstanceGpu, source_primitive_offset) == 32u);
-static_assert(offsetof(InstanceGpu, cycles_world_to_object) == 48u);
+static_assert(offsetof(InstanceGpu, world_to_object) == 48u);
 
 // Immutable quotient of InstanceGpu + GeometryGpu for traversal callbacks.
 // The callback observes only identity, primitive addressing, the material
@@ -659,8 +659,8 @@ LUISA_STRUCT(
     source_primitive_offset,
     source_light_group,
     is_shadow_catcher,
-    cycles_transform_applied,
-    cycles_world_to_object) {};
+    static_transform_applied,
+    world_to_object) {};
 LUISA_STRUCT(
     psycles::render::detail::SceneTraversalInstanceGpu,
     bindless_base,

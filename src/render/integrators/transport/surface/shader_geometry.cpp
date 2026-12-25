@@ -177,7 +177,7 @@ public:
         .differential_radius = sd.dP,
         .is_curve = is_curve,
         .shader_primitive_type = sd.type,
-        .cycles_transform_applied = applied,
+        .static_transform_applied = applied,
         .triangle_smooth = smooth,
         .emission_sampling = triangle_emission_sampling,
         .surface_tag = surface_tag,

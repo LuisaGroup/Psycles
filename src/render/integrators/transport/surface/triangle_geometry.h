@@ -13,9 +13,9 @@ struct TriangleGeometryContext {
     Float3 p2;
     // Final support used by Cycles traversal. For transform-applied meshes
     // these vertices are already in world space; otherwise they alias p0-p2.
-    Float3 cycles_intersection_p0;
-    Float3 cycles_intersection_p1;
-    Float3 cycles_intersection_p2;
+    Float3 intersection_p0;
+    Float3 intersection_p1;
+    Float3 intersection_p2;
 };
 
 class TriangleGeometryComponent {

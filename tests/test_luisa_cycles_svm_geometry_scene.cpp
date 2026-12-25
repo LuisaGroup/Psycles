@@ -79,7 +79,7 @@ struct Fixture {
 
   [[nodiscard]] std::vector<InstanceIntersectionPlan>
   intersection_plans() const {
-    return build_cycles_instance_intersection_plan(snapshot, {});
+    return build_instance_intersection_plan(snapshot, {});
   }
 
   [[nodiscard]] GeometrySceneImage build(
@@ -205,7 +205,7 @@ struct Fixture {
   upload.default_uv_available = true;
   upload.positions = {
       {10.0f, 11.0f, 12.0f}, {13.0f, 14.0f, 15.0f}, {16.0f, 17.0f, 18.0f}};
-  upload.cycles_intersection_positions = upload.positions;
+  upload.intersection_positions = upload.positions;
   upload.normals = {{0.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}};
   upload.uv = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}};
   upload.uv_tangents = {{1.0f, 0.0f, 0.0f, -1.0f},
@@ -374,7 +374,7 @@ void test_triangle_shader_image_matches_cycles_pack_shaders() {
     // A shared mesh is object-space in Cycles; remove the single-user static
     // transform image so this case reaches the independent shader-array
     // consistency proof.
-    fixture.uploads.front().cycles_intersection_positions.clear();
+    fixture.uploads.front().intersection_positions.clear();
     const auto image = fixture.build();
     require(!image.valid &&
                 image.diagnostic.find("distinct used-shader arrays") !=
@@ -396,11 +396,11 @@ void test_static_transform_applies_to_cycles_typed_geometry() {
   fixture.snapshot.instances.at(mesh_instance_id).transform = transform;
   auto &upload = fixture.uploads.front();
   upload.normals.front() = {0.6f, 0.8f, 0.0f};
-  upload.cycles_intersection_positions.clear();
+  upload.intersection_positions.clear();
   for (const auto position : upload.positions) {
     const auto transformed = psycles::core::transform::point(
         transform, Vec3f{position.x, position.y, position.z});
-    upload.cycles_intersection_positions.emplace_back(
+    upload.intersection_positions.emplace_back(
         luisa::make_float3(transformed.x, transformed.y, transformed.z));
   }
 
@@ -457,7 +457,7 @@ void test_dense_object_image_uses_exact_post_geometry_state() {
   upload.positions = {{-0.060f, -0.0005f, 0.0f},
                       {-0.040f, -0.0005f, 0.0f},
                       {-0.050f, 0.0005f, 0.0f}};
-  upload.cycles_intersection_positions = upload.positions;
+  upload.intersection_positions = upload.positions;
 
   const auto curve_interval = build_curve_geometry_bounds(curve);
   require(curve_interval.valid && curve_interval.minimum.x < -0.060f,
@@ -576,7 +576,7 @@ void test_object_image_rejects_unpreserved_relations() {
 void test_invalid_relations_reject_the_whole_transaction() {
   {
     auto fixture = make_fixture();
-    fixture.uploads[0u].cycles_intersection_positions.clear();
+    fixture.uploads[0u].intersection_positions.clear();
     const auto image = fixture.build();
     require(!image.valid &&
                 image.diagnostic.find("world-space intersection image") !=

@@ -420,8 +420,8 @@ public:
   upload.triangle_material_slots.assign(mesh.triangles.size(), 0u);
   upload.triangle_smooth.assign(mesh.triangles.size(), 1u);
   upload.triangle_random_per_island.assign(mesh.triangles.size(), 0.0f);
-  recompute_cycles_tangent_space(upload);
-  initialize_cycles_undisplaced_tangent_space(upload);
+  recompute_tangent_space(upload);
+  initialize_undisplaced_tangent_space(upload);
   const auto original_positions = upload.positions;
   const auto original_normals = upload.normals;
 
@@ -441,7 +441,7 @@ public:
          << resource.triangle_smooth.copy_from(luisa::span{upload.triangle_smooth})
          << synchronize();
 
-  const auto plans = build_cycles_instance_intersection_plan(snapshot, {});
+  const auto plans = build_instance_intersection_plan(snapshot, {});
   const std::map<GeometryId, std::uint32_t> geometry_indices{{geometry_id, 0u}};
   const std::map<GeometryId, std::uint32_t> triangle_offsets{{geometry_id, 0u}};
 
@@ -482,7 +482,7 @@ public:
   upload_shader_scene(stream, *scene->shader_runtime);
   stream << synchronize();
 
-  const auto plan = make_cycles_mesh_displacement_plan(mesh, snapshot.materials);
+  const auto plan = make_mesh_displacement_plan(mesh, snapshot.materials);
   luisa::vector<luisa::uint4> evaluations;
   evaluations.reserve(plan.evaluations.size());
   std::vector<std::uint8_t> active_shader_mask(

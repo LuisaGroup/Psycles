@@ -362,7 +362,7 @@ struct SurfaceGeometryContext {
     Float differential_radius;
     Bool is_curve;
     UInt shader_primitive_type;
-    Bool cycles_transform_applied;
+    Bool static_transform_applied;
     Bool triangle_smooth;
     Float3 shadow_shading_normal;
     UInt surface_tag;

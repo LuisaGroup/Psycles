@@ -528,7 +528,7 @@ void test_segmented_object_storage(Device &device) {
   GeometryUpload upload;
   upload.positions = {
       {1.0f, 2.0f, 3.0f}, {4.0f, 5.0f, 6.0f}, {7.0f, 8.0f, 9.0f}};
-  upload.cycles_intersection_positions = upload.positions;
+  upload.intersection_positions = upload.positions;
   upload.normals = {{0.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}};
   upload.triangles = {{0u, 2u, 1u}};
   upload.triangle_material_slots = {0u};
@@ -733,7 +733,7 @@ void test_runtime(Device &device) {
       {geometry_id, 3u}};
   const std::map<GeometryId, std::uint32_t> no_curve_offsets;
   const auto intersection_plans =
-      build_cycles_instance_intersection_plan(snapshot, {});
+      build_instance_intersection_plan(snapshot, {});
 
   const std::map<GeometryId, std::uint32_t> missing_offsets;
   require(!finalize_shader_scene(
@@ -906,7 +906,7 @@ void test_geometry_feature_projection(Device &device) {
       const std::map<GeometryId, std::uint32_t> triangle_offsets{
           {GeometryId{2u}, 3u}};
       const std::map<GeometryId, std::uint32_t> curve_offsets{{curve_id, 0u}};
-      const auto plans = build_cycles_instance_intersection_plan(snapshot, {});
+      const auto plans = build_instance_intersection_plan(snapshot, {});
       require(finalize_shader_scene(
                   scene, snapshot, plans, uploads, resources,
                   triangle_offsets, curve_offsets, diagnostic),

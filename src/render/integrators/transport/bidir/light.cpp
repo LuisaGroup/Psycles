@@ -68,7 +68,7 @@ struct EmissiveTriGeom {
     Float3 lp0 = pos.read(tri.i0);
     Float3 lp1 = pos.read(tri.i1);
     Float3 lp2 = pos.read(tri.i2);
-    $if(inst.cycles_transform_applied == 0u) {
+    $if(inst.static_transform_applied == 0u) {
       const auto o2w = scene->accel->instance_transform(emitter.instance_index);
       lp0 = (o2w * make_float4(lp0, 1.0f)).xyz();
       lp1 = (o2w * make_float4(lp1, 1.0f)).xyz();

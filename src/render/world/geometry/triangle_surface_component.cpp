@@ -7,11 +7,11 @@ namespace psycles::render::detail {
 namespace {
 
 class FinalSupportTriangleSurfaceComponent final
-    : public CyclesTriangleSurfaceComponent {
+    : public TriangleSurfaceComponent {
 
 public:
-  CyclesTriangleSurface
-  resolve(const CyclesTriangleSurfaceInput &input) const noexcept override {
+  TriangleSurface
+  resolve(const TriangleSurfaceInput &input) const noexcept override {
     using core::vector_math::normalize_or_z;
     const auto p0 = select(input.p0, input.final_p0, input.transform_applied);
     const auto p1 = select(input.p1, input.final_p1, input.transform_applied);
@@ -110,16 +110,16 @@ public:
 
 } // namespace
 
-CyclesTriangleSurfaceDerivatives cycles_triangle_surface_derivatives(
-    const CyclesTriangleSurface &surface) noexcept {
+TriangleSurfaceDerivatives triangle_surface_derivatives(
+    const TriangleSurface &surface) noexcept {
   const auto facing_sign = select(1.0f, -1.0f, surface.back_facing);
   return {
       .dpdu = (surface.world_p1 - surface.world_p0) * facing_sign,
       .dpdv = (surface.world_p2 - surface.world_p0) * facing_sign};
 }
 
-std::shared_ptr<const CyclesTriangleSurfaceComponent>
-make_cycles_triangle_surface_component() {
+std::shared_ptr<const TriangleSurfaceComponent>
+make_triangle_surface_component() {
   return std::make_shared<FinalSupportTriangleSurfaceComponent>();
 }
 

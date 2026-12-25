@@ -16,7 +16,7 @@ using psycles::scene::LightId;
 using psycles::scene::MaterialId;
 using psycles::scene::SceneSnapshot;
 using psycles::scene::TriangleMeshDesc;
-using psycles::render::detail::build_cycles_instance_intersection_plan;
+using psycles::render::detail::build_instance_intersection_plan;
 using psycles::render::detail::build_scene_material_reachability;
 using psycles::render::detail::collect_shader_materials;
 using psycles::render::detail::collect_reachable_surface_materials;

@@ -112,7 +112,7 @@ struct InstanceIntersectionPlan {
 };
 
 [[nodiscard]] std::vector<InstanceIntersectionPlan>
-build_cycles_instance_intersection_plan(
+build_instance_intersection_plan(
     const scene::SceneSnapshot &scene,
     const std::set<scene::MaterialId> &surface_bssrdf_materials);
 

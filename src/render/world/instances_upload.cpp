@@ -135,7 +135,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
     std::size_t source_instance_index = 0u;
     for (const auto &[instance_id, instance] : snapshot.instances) {
         const auto &intersection_plan =
-            state.cycles_instance_intersection_plan[source_instance_index++];
+            state.instance_intersection_plan[source_instance_index++];
         const auto geometry_iter =
             state.geometry_indices.find(instance.geometry);
         if (geometry_iter == state.geometry_indices.end()) {
@@ -185,9 +185,9 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                     .source_primitive_offset,
             .source_light_group = scene::source_light_group_of(instance),
             .is_shadow_catcher = instance.is_shadow_catcher ? 1u : 0u,
-            .cycles_transform_applied =
+            .static_transform_applied =
                 intersection_plan.transform_applied ? 1u : 0u,
-            .cycles_world_to_object =
+            .world_to_object =
                 to_luisa(intersection_plan.world_to_object)});
 
         if (const auto curve_resource =
@@ -257,9 +257,9 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             const auto &upload = state.uploads[geometry_iter->second];
             const bool transform_applied = intersection_plan.transform_applied;
             const auto &isect_positions =
-                upload.cycles_intersection_positions.empty()
+                upload.intersection_positions.empty()
                     ? upload.positions
-                    : upload.cycles_intersection_positions;
+                    : upload.intersection_positions;
             const luisa::float4x4 o2w = to_luisa(instance.transform);
             const luisa::float4x4 normal_to_world =
                 transform_applied
@@ -556,8 +556,8 @@ bool upload_scene_instances(SceneUploadBuildState &state,
     // Geometry upload has completed and all inverse transforms have been
     // copied into the shading records. Release the per-instance plans before
     // allocating the traversal tables and TLAS build scratch.
-    decltype(state.cycles_instance_intersection_plan){}.swap(
-        state.cycles_instance_intersection_plan);
+    decltype(state.instance_intersection_plan){}.swap(
+        state.instance_intersection_plan);
     decltype(state.ao_local_pin_instance_mask){}.swap(state.ao_local_pin_instance_mask);
     const auto instances_done = Clock::now();
     if (profile && !snapshot.partitioned_instances) {

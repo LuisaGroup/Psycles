@@ -14,8 +14,8 @@ using psycles::render::detail::GeometryUpload;
 using psycles::render::detail::UvTangentLayerUpload;
 using psycles::render::detail::attribute_domain_corner;
 using psycles::render::detail::geometry_uv_corner;
-using psycles::render::detail::initialize_cycles_undisplaced_tangent_space;
-using psycles::render::detail::recompute_cycles_tangent_space;
+using psycles::render::detail::initialize_undisplaced_tangent_space;
+using psycles::render::detail::recompute_tangent_space;
 
 void require(bool condition, std::string_view message) {
     if (!condition) {
@@ -80,8 +80,8 @@ void require_unit_sign(float value, std::string_view message) {
 
 void test_current_and_original_frames_are_distinct() {
     auto upload = make_triangle();
-    recompute_cycles_tangent_space(upload);
-    initialize_cycles_undisplaced_tangent_space(upload);
+    recompute_tangent_space(upload);
+    initialize_undisplaced_tangent_space(upload);
     upload.undisplaced_uv_tangents = upload.uv_tangents;
 
     require(upload.uv_tangents.size() == 3u,
@@ -109,7 +109,7 @@ void test_current_and_original_frames_are_distinct() {
     // current Mikk frame from the deformed mesh while ORIGINAL remains an
     // immutable attribute of the pre-displacement mesh.
     upload.positions[1u].z = 1.0f;
-    recompute_cycles_tangent_space(upload);
+    recompute_tangent_space(upload);
 
     for (std::size_t corner = 0u; corner < 3u; ++corner) {
         const auto current = upload.uv_tangents[corner];
@@ -176,7 +176,7 @@ void test_uv_only_named_tangent_upload() {
         upload.uv_tangent_layers.clear();
         upload.attributes.clear();
         std::vector<std::string> diagnostics;
-        append_cycles_named_uv_layers(upload, mesh, residency, diagnostics);
+        append_named_uv_layers(upload, mesh, residency, diagnostics);
         require(diagnostics.empty() && upload.uv_tangent_layers.size() == 1u &&
                     upload.attributes.size() == 2u + outputs,
                 "UV-only upload did not retain exactly the requested frame");
@@ -186,17 +186,17 @@ void test_uv_only_named_tangent_upload() {
                     layer.tangent_attribute_index.has_value() == current_requested,
                 "tangent bindings selected a different UV or displacement basis");
 
-        recompute_cycles_tangent_space(upload, residency.default_tangents_needed);
+        recompute_tangent_space(upload, residency.default_tangents_needed);
         require(!residency.default_tangents_needed && upload.uv_tangents.empty() &&
                     upload.uv.size() == 3u,
                 "named frame unexpectedly allocated the primary frame or lost UVs");
-        initialize_cycles_undisplaced_tangent_space(upload);
+        initialize_undisplaced_tangent_space(upload);
         const auto &original = upload.attributes.at(*layer.undisplaced_tangent_attribute_index);
         require(original.id == uv_undisplaced_tangent_attribute_id("normalUV") &&
                     original.domain == attribute_domain_corner && original.values.size() == 3u,
                 "original tangent has the wrong name, domain or size");
         upload.positions[1u].z = 1.f;
-        recompute_cycles_tangent_space(upload, residency.default_tangents_needed);
+        recompute_tangent_space(upload, residency.default_tangents_needed);
         for (std::size_t i = 0; i < 3u; ++i) {
             const auto before = original.values[i];
             require(near_equal(before.x, -1.f) && near_equal(before.y, 0.f) &&
@@ -224,7 +224,7 @@ void test_original_only_named_tangent_has_no_current_dependency() {
     // An ORIGINAL-only material must not force a redundant current tangent
     // allocation. Its immutable frame is constructed directly from the named
     // UV layer while the mesh is still undisplaced.
-    initialize_cycles_undisplaced_tangent_space(upload);
+    initialize_undisplaced_tangent_space(upload);
     const auto &original = upload.attributes[1u];
     require(original.values.size() == 3u,
             "ORIGINAL-only named tangent was not generated");
