@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../../schedule/builder.h"
+#include "../../../shaders/context/background.h"
 
 #include <memory>
 
