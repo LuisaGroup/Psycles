@@ -1,6 +1,7 @@
 #pragma once
 
 #include "plugin.h"
+#include "../../schedule/executor.h"
 
 #include <psycles/render/schedule/memory/render_memory.h>
 
@@ -25,6 +26,9 @@ public:
   [[nodiscard]] std::shared_ptr<CustomIntegratorRunner>
   create_custom_runner(const PathKernelConfig &path,
                        const PathKernelExecutorConfig &executor) const override {
+    // Independent walkers have no page-fault stages. Finish preflight and
+    // bind all textures and geometry before even the first kernel is recorded.
+    prepare_resident_subpath(path, executor);
     return std::make_shared<Runner>(path, executor, _config);
   }
 

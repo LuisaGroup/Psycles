@@ -40,7 +40,6 @@ public:
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(*config.scene)} {
-    prepare_resident_subpath(config, exec_cfg);
     if ((_int_cfg.nrc_mode & 0xffu) != 2u) {
       _pass = std::make_unique<OnlineCache>(_scene, _camera_projection, _light_meta,
                                             _int_cfg, _enable_cache);

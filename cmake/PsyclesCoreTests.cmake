@@ -934,22 +934,34 @@ if(PSYCLES_BUILD_TESTS)
                         "$<TARGET_FILE:psycles_render_usd_scene>")
         endif()
         if(TARGET psycles_render_usd_scene AND TARGET OpenImageIO::OpenImageIO
-                AND TEST psycles.integrator_storage_vk)
+                AND (TEST psycles.integrator_storage_vk OR TEST psycles.integrator_storage_fallback))
             execute_process(COMMAND "${Python3_EXECUTABLE}" -B -c "import numpy, OpenImageIO"
                 RESULT_VARIABLE _psycles_exr_python ERROR_QUIET)
             if(_psycles_exr_python EQUAL 0)
-                add_test(NAME psycles.sppm_replay_vk
-                    COMMAND "${Python3_EXECUTABLE}" -B
-                            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_usd_sppm_replay.py"
-                            "$<TARGET_FILE:psycles_render_usd_scene>" --backend vk)
-                set_tests_properties(psycles.sppm_replay_vk PROPERTIES RUN_SERIAL TRUE TIMEOUT 900)
-                add_test(NAME psycles.bidir_emission_vk
-                    COMMAND "${Python3_EXECUTABLE}" -B
-                            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_usd_bidir_emission.py"
-                            "$<TARGET_FILE:psycles_render_usd_scene>" --backend vk)
-                set_tests_properties(psycles.bidir_emission_vk PROPERTIES RUN_SERIAL TRUE TIMEOUT 900)
+                foreach(_backend IN ITEMS fallback vk)
+                    if(TEST psycles.integrator_storage_${_backend})
+                        add_test(NAME psycles.resident_walks_${_backend}
+                            COMMAND "${Python3_EXECUTABLE}" -B
+                                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_usd_resident_walks.py"
+                                    "$<TARGET_FILE:psycles_render_usd_scene>" --backend ${_backend})
+                        set_tests_properties(psycles.resident_walks_${_backend}
+                            PROPERTIES RUN_SERIAL TRUE TIMEOUT 900)
+                    endif()
+                endforeach()
+                if(TEST psycles.integrator_storage_vk)
+                    add_test(NAME psycles.sppm_replay_vk
+                        COMMAND "${Python3_EXECUTABLE}" -B
+                                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_usd_sppm_replay.py"
+                                "$<TARGET_FILE:psycles_render_usd_scene>" --backend vk)
+                    set_tests_properties(psycles.sppm_replay_vk PROPERTIES RUN_SERIAL TRUE TIMEOUT 900)
+                    add_test(NAME psycles.bidir_emission_vk
+                        COMMAND "${Python3_EXECUTABLE}" -B
+                                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_usd_bidir_emission.py"
+                                "$<TARGET_FILE:psycles_render_usd_scene>" --backend vk)
+                    set_tests_properties(psycles.bidir_emission_vk PROPERTIES RUN_SERIAL TRUE TIMEOUT 900)
+                endif()
             else()
-                message(STATUS "SPPM and bidirectional EXR tests require Python NumPy and OpenImageIO")
+                message(STATUS "USD transport EXR tests require Python NumPy and OpenImageIO")
             endif()
         endif()
         add_test(

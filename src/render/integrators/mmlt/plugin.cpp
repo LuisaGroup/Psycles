@@ -36,7 +36,6 @@ public:
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(*config.scene)} {
-    prepare_resident_subpath(config, exec_cfg);
     _buffers.splat.compile(_scene->device, _enable_cache);
     if (scheduler::select_subpath_mode(_scene->device, exec_cfg.scheduler) !=
         scheduler::SubpathMode::queued) {

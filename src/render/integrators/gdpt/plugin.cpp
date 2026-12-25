@@ -41,7 +41,6 @@ public:
         _enable_cache{exec_cfg.shader_option.enable_cache},
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(*config.scene)} {
-    prepare_resident_subpath(config, exec_cfg);
     const bool scalar = platform::execution_policy(_scene->device).is_scalar_cpu();
     const bool staged = !scalar && scheduler::uses_staged_subpath(_scheduler);
     const bool has_sss = _scene->subsurface_accel.has_value();

@@ -56,7 +56,6 @@ public:
         _int_cfg{std::move(int_cfg)},
         _light_meta{build_bidir_light_meta(*config.scene)},
         _execution{select_execution(_scene->device, exec_cfg.scheduler)} {
-    prepare_resident_subpath(config, exec_cfg);
     if (_execution == bdpt::Execution::staged) {
       _walk_program.emplace();
       bdpt::compile_walks(*_walk_program, exec_cfg, _scene, _camera_projection, _light_meta);
