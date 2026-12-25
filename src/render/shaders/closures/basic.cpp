@@ -18,6 +18,25 @@ using namespace compiler::svm;
 
 using core::vector_math::average;
 
+void emission_setup(ShaderData &sd, Expr<luisa::float3> weight,
+                    const SampledSpectrum *spec_weight) noexcept {
+  const bool write_spec =
+      spec_weight != nullptr && sd.spectral_emission_background.has_value();
+  $if((sd.flag & shader_data_emission) != 0u) {
+    sd.closure_emission_background += weight;
+    if (write_spec) {
+      *sd.spectral_emission_background += *spec_weight;
+    }
+  }
+  $else {
+    sd.flag |= shader_data_emission;
+    sd.closure_emission_background = weight;
+    if (write_spec) {
+      *sd.spectral_emission_background = *spec_weight;
+    }
+  };
+}
+
 void diffuse_setup(ShaderData &shader_data, Expr<luisa::float3> normal,
                    Expr<luisa::float3> weight) noexcept {
   if (shader_data.closure == nullptr) {

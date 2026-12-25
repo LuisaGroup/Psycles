@@ -331,13 +331,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
                 }
               };
               $if(any(ew > 0.0f)) {
-                $if((shader_data.flag & shader_data_emission) != 0u) {
-                  shader_data.closure_emission_background += ew;
-                }
-                $else {
-                  shader_data.flag |= shader_data_emission;
-                  shader_data.closure_emission_background = ew;
-                };
+                emission_setup(shader_data, ew);
               };
             };
           },
@@ -345,13 +339,7 @@ void emit_osl_closures(const KernelGlobals &kernel_globals,
       add_cases(
           [&]() noexcept {
             $if(emission_allowed & any(raw_w > 0.0f)) {
-              $if((shader_data.flag & shader_data_emission) != 0u) {
-                shader_data.closure_emission_background += raw_w;
-              }
-              $else {
-                shader_data.flag |= shader_data_emission;
-                shader_data.closure_emission_background = raw_w;
-              };
+              emission_setup(shader_data, raw_w);
             };
           },
           compiler::osl::ClosureTag::background);

@@ -6,6 +6,7 @@ psycles_device_component(closures
     closures/closure.cpp
     closures/closure_dispatch.cpp
     closures/fresnel.cpp
+    closures/medium.cpp
     closures/microfacet.cpp
     closures/microfacet_albedo.cpp
     closures/microfacet_energy.cpp

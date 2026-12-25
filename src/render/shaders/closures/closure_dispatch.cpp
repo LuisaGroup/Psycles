@@ -187,19 +187,7 @@ void node_closure_emission(
         w_spec.emplace(resolve_spectral_emission_weight(
             shader_data, weight, weight_scale, spectral_weight));
       }
-      $if((shader_data.flag & shader_data_emission) != 0u) {
-        shader_data.closure_emission_background += weight;
-        if (w_spec.has_value()) {
-          *shader_data.spectral_emission_background += *w_spec;
-        }
-      }
-      $else {
-        shader_data.flag |= shader_data_emission;
-        shader_data.closure_emission_background = weight;
-        if (w_spec.has_value()) {
-          *shader_data.spectral_emission_background = *w_spec;
-        }
-      };
+      emission_setup(shader_data, weight, w_spec ? &*w_spec : nullptr);
     };
   };
 }

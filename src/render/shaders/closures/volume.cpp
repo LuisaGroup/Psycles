@@ -3,7 +3,8 @@
 
 #include "volume.h"
 #include "closure_layout.h"
-#include "allocation.h"
+#include "basic.h"
+#include "medium.h"
 #include <psycles/core/device/scalar_math.h>
 
 #include <psycles/compiler/svm/volume_emission.h>
@@ -92,20 +93,6 @@ public:
   }
 };
 
-template <typename F>
-void with_object_density(const KernelGlobals &kg, ShaderData &sd,
-                         const EvaluationTransition &transition,
-                         F &&evaluate) noexcept {
-  if (const auto density = kg.object_volume_density(sd.object)) {
-    evaluate(*density);
-  } else {
-    // A missing recording service is not permission to assume unit density
-    // for an object. World evaluation needs no object table in Cycles.
-    $if(sd.object == object_none) { evaluate(Float{1.0f}); }
-    $else { transition.unsupported(); };
-  }
-}
-
 [[nodiscard]] SampledSpectrum resolve_volume_spectral_reflectance(
     const ShaderData &sd, Expr<luisa::float3> rgb,
     const SpectralClosureWeight *spectral_weight) noexcept {
@@ -118,86 +105,6 @@ void with_object_density(const KernelGlobals &kg, ShaderData &sd,
   const auto illum = spec_max(spec.illuminant_spd_eval(swl), 0.1f);
   const auto slot_refl = clamp_nonnegative(spectral_weight->spd / illum);
   return spec_select(fb, slot_refl, spectral_weight->valid != 0u);
-}
-
-void extinction_setup(ShaderData &sd, Expr<luisa::float3> weight,
-                      const SampledSpectrum *spec_weight = nullptr) noexcept {
-  const bool write_spec =
-      spec_weight != nullptr && sd.spectral_extinction.has_value();
-  $if((sd.flag & shader_data_extinction) != 0u) {
-    sd.closure_transparent_extinction += weight;
-    if (write_spec) {
-      *sd.spectral_extinction += *spec_weight;
-    }
-  }
-  $else {
-    sd.flag |= shader_data_extinction;
-    sd.closure_transparent_extinction = weight;
-    if (write_spec) {
-      *sd.spectral_extinction = *spec_weight;
-    }
-  };
-}
-
-void volume_emission_setup(ShaderData &sd,
-                           Expr<luisa::float3> weight,
-                           const SampledSpectrum *spec_weight = nullptr) noexcept {
-  const bool write_spec =
-      spec_weight != nullptr && sd.spectral_emission_background.has_value();
-  $if((sd.flag & shader_data_emission) != 0u) {
-    sd.closure_emission_background += weight;
-    if (write_spec) {
-      *sd.spectral_emission_background += *spec_weight;
-    }
-  }
-  $else {
-    sd.flag |= shader_data_emission;
-    sd.closure_emission_background = weight;
-    if (write_spec) {
-      *sd.spectral_emission_background = *spec_weight;
-    }
-  };
-}
-
-template <typename G>
-void henyey_greenstein_setup(ShaderData &sd, Expr<luisa::float3> weight,
-                             G &&load_g,
-                             const SampledSpectrum *spec_weight = nullptr) noexcept {
-  if (sd.closure == nullptr) {
-    return;
-  }
-  const auto allocation = bsdf_allocate(sd, weight);
-  $if(allocation.valid) {
-    sd.closure->set_type(
-        allocation.index,
-        static_cast<unsigned>(CLOSURE_VOLUME_HENYEY_GREENSTEIN_ID));
-    sd.closure->set_volume_henyey_greenstein(allocation.index,
-                                             phase::clamp_anisotropy(load_g()));
-    sd.flag |= shader_data_scatter;
-    if (spec_weight != nullptr && sd.spectral_scatter.has_value()) {
-      *sd.spectral_scatter += clamp_nonnegative(*spec_weight);
-    }
-  };
-}
-
-template <typename G, typename A>
-void draine_setup(ShaderData &sd, Expr<luisa::float3> weight, G &&load_g,
-                  A &&load_alpha,
-                  const SampledSpectrum *spec_weight = nullptr) noexcept {
-  if (sd.closure == nullptr) {
-    return;
-  }
-  const auto allocation = bsdf_allocate(sd, weight);
-  $if(allocation.valid) {
-    sd.closure->set_type(allocation.index,
-                         static_cast<unsigned>(CLOSURE_VOLUME_DRAINE_ID));
-    sd.closure->set_volume_draine(
-        allocation.index, phase::clamp_anisotropy(load_g()), load_alpha());
-    sd.flag |= shader_data_scatter;
-    if (spec_weight != nullptr && sd.spectral_scatter.has_value()) {
-      *sd.spectral_scatter += clamp_nonnegative(*spec_weight);
-    }
-  };
 }
 
 void allocate_volume_scatter(ShaderData &sd, Stack &stack,
@@ -213,64 +120,42 @@ void allocate_volume_scatter(ShaderData &sd, Stack &stack,
       spec_weight != nullptr && sd.spectral_scatter.has_value();
   $switch(type) {
     $case(static_cast<unsigned>(CLOSURE_VOLUME_HENYEY_GREENSTEIN_ID)) {
-      henyey_greenstein_setup(
-          sd, weight, [&] { return stack_load_input_float(stack, param1); },
-          spec_weight);
+      phase_setup(sd, weight, [&] {
+        return phase::henyey_greenstein(stack_load_input_float(stack, param1));
+      }, spec_weight);
     };
     $case(static_cast<unsigned>(CLOSURE_VOLUME_FOURNIER_FORAND_ID)) {
-      const auto allocation = bsdf_allocate(sd, weight);
-      $if(allocation.valid) {
+      phase_setup(sd, weight, [&] {
         const auto ior = stack_load_input_float(stack, param1);
         const auto backscatter = stack_load_input_float(stack, param_extra);
-        sd.closure->set_type(
-            allocation.index,
-            static_cast<unsigned>(CLOSURE_VOLUME_FOURNIER_FORAND_ID));
-        sd.closure->set_volume_fournier_forand(
-            allocation.index,
-            phase::fournier_forand_coefficients(backscatter, ior));
-        sd.flag |= shader_data_scatter;
-        if (write_spec) {
-          *sd.spectral_scatter += clamp_nonnegative(*spec_weight);
-        }
-      };
+        return phase::fournier_forand(backscatter, ior);
+      }, spec_weight);
     };
     $case(static_cast<unsigned>(CLOSURE_VOLUME_RAYLEIGH_ID)) {
-      const auto allocation = bsdf_allocate(sd, weight);
-      $if(allocation.valid) {
-        sd.closure->set_type(allocation.index,
-                             static_cast<unsigned>(CLOSURE_VOLUME_RAYLEIGH_ID));
-        sd.flag |= shader_data_scatter;
-        if (write_spec) {
-          *sd.spectral_scatter += clamp_nonnegative(*spec_weight);
-        }
-      };
+      phase_setup(sd, weight, phase::rayleigh, spec_weight);
     };
     $case(static_cast<unsigned>(CLOSURE_VOLUME_DRAINE_ID)) {
-      draine_setup(
-          sd, weight, [&] { return stack_load_input_float(stack, param1); },
-          [&] { return stack_load_input_float(stack, param_extra); },
-          spec_weight);
+      phase_setup(sd, weight, [&] {
+        const auto g = stack_load_input_float(stack, param1);
+        const auto alpha = stack_load_input_float(stack, param_extra);
+        return phase::draine(g, alpha);
+      }, spec_weight);
     };
     $case(static_cast<unsigned>(CLOSURE_VOLUME_MIE_ID)) {
       const auto p =
           phase::mie_parameters(stack_load_input_float(stack, param1));
       // Ordered independent allocations, not an atomic two-slot reservation:
       // capacity one retains HG while Draine fails, exactly as Cycles does.
+      const auto hg = [&] { return phase::henyey_greenstein(p.henyey_greenstein_g); };
+      const auto draine = [&] { return phase::draine(p.draine_g, p.draine_alpha); };
       if (write_spec) {
         const auto hg_spec = (*spec_weight) * (1.0f - p.draine_weight);
         const auto draine_spec = (*spec_weight) * p.draine_weight;
-        henyey_greenstein_setup(sd, weight * (1.0f - p.draine_weight),
-                                [&] { return p.henyey_greenstein_g; },
-                                &hg_spec);
-        draine_setup(
-            sd, weight * p.draine_weight, [&] { return p.draine_g; },
-            [&] { return p.draine_alpha; }, &draine_spec);
+        phase_setup(sd, weight * (1.0f - p.draine_weight), hg, &hg_spec);
+        phase_setup(sd, weight * p.draine_weight, draine, &draine_spec);
       } else {
-        henyey_greenstein_setup(sd, weight * (1.0f - p.draine_weight),
-                                [&] { return p.henyey_greenstein_g; });
-        draine_setup(
-            sd, weight * p.draine_weight, [&] { return p.draine_g; },
-            [&] { return p.draine_alpha; });
+        phase_setup(sd, weight * (1.0f - p.draine_weight), hg);
+        phase_setup(sd, weight * p.draine_weight, draine);
       }
     };
   };
@@ -401,9 +286,9 @@ void node_volume_coefficients(const KernelGlobals &kg, Cursor &cursor,
                     }
                   }
                   const auto em_spec = clamp_nonnegative(em_spd) * weight;
-                  volume_emission_setup(sd, weight * emission, &em_spec);
+                  emission_setup(sd, weight * emission, &em_spec);
                 } else {
-                  volume_emission_setup(sd, weight * emission);
+                  emission_setup(sd, weight * emission);
                 }
               };
             };
@@ -427,9 +312,9 @@ void node_volume_coefficients(const KernelGlobals &kg, Cursor &cursor,
                     emitted.set_lane(i, absorption_spec->lane(i) * scale *
                                            radiance(swl.lambdas.lane(i)));
                   }
-                  volume_emission_setup(sd, proxy, &emitted);
+                  emission_setup(sd, proxy, &emitted);
                 } else {
-                  volume_emission_setup(sd, proxy);
+                  emission_setup(sd, proxy);
                 }
               };
             };
@@ -512,10 +397,9 @@ void node_principled_volume(const KernelGlobals &kg, Cursor &cursor,
                     spec.decode_reflectance_eval(attr_color, swl));
               };
               const auto scatter_spec = color_spec * density;
-              henyey_greenstein_setup(
-                  sd, color * density,
-                  [&] { return node.scalar(offsetof(Node, anisotropy)); },
-                  &scatter_spec);
+              phase_setup(sd, color * density, [&] {
+                return phase::henyey_greenstein(node.scalar(offsetof(Node, anisotropy)));
+              }, &scatter_spec);
               const auto abs_color_spec = clamp_nonnegative(
                   spec.decode_reflectance_eval(absorption_color, swl));
               const auto abs_spec =
@@ -524,8 +408,8 @@ void node_principled_volume(const KernelGlobals &kg, Cursor &cursor,
               const auto ext_spec = (color_spec + abs_spec) * density;
               extinction_setup(sd, (color + absorption) * density, &ext_spec);
             } else {
-              henyey_greenstein_setup(sd, color * density, [&] {
-                return node.scalar(offsetof(Node, anisotropy));
+              phase_setup(sd, color * density, [&] {
+                return phase::henyey_greenstein(node.scalar(offsetof(Node, anisotropy)));
               });
               extinction_setup(sd, (color + absorption) * density);
             }
@@ -559,10 +443,10 @@ void node_principled_volume(const KernelGlobals &kg, Cursor &cursor,
                 }
                 const auto em_spec =
                     clamp_nonnegative(em_spd) * (emission * weight);
-                volume_emission_setup(sd, emission * emission_color * weight,
+                emission_setup(sd, emission * emission_color * weight,
                                       &em_spec);
               } else {
-                volume_emission_setup(sd, emission * emission_color * weight);
+                emission_setup(sd, emission * emission_color * weight);
               }
             };
             $if(blackbody > 0.0f) {
@@ -596,9 +480,9 @@ void node_principled_volume(const KernelGlobals &kg, Cursor &cursor,
                       intensity *
                       spec.blackbody_eval(temperature, swl) *
                       weight;
-                  volume_emission_setup(sd, bb * weight, &bb_spec);
+                  emission_setup(sd, bb * weight, &bb_spec);
                 } else {
-                  volume_emission_setup(sd, bb * weight);
+                  emission_setup(sd, bb * weight);
                 }
               };
             };

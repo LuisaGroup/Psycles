@@ -8,6 +8,10 @@
 
 namespace psycles::render::shaders::detail {
 
+void emission_setup(ShaderData &shader_data,
+                    luisa::compute::Expr<luisa::float3> weight,
+                    const SampledSpectrum *spec_weight = nullptr) noexcept;
+
 void diffuse_setup(ShaderData &shader_data,
                    luisa::compute::Expr<luisa::float3> normal,
                    luisa::compute::Expr<luisa::float3> weight) noexcept;
