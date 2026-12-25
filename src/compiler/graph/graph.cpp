@@ -815,14 +815,6 @@ LoweredGraph LoweredGraph::project(
           {"Mode", scene::SocketValue::string("MINMAX")},
       };
     }
-    // NormalLinked belongs to the legacy surface-program representation.
-    // Cycles encodes this fact solely as the ShaderInput edge itself.
-    properties.erase("NormalLinked");
-    // Likewise, NeedsColor is a legacy per-output evaluation hint, not a
-    // Cycles node property. Keeping it would prevent ShaderNode::equals from
-    // merging the Color and Factor projections of one procedural texture.
-    // The original SVM compiler determines live outputs from their links.
-    properties.erase("NeedsColor");
     auto *node = graph.add_node(std::string{target_type}, source.label,
                                 std::move(inputs), std::move(outputs),
                                 special_type(target_type),

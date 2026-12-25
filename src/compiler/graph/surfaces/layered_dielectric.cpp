@@ -74,7 +74,6 @@ Partition partition(ValueBuilder &ops, const LayeredDielectric &p) {
     if (p.bind_ior) p.bind_ior(fresnel, "IOR");
     if (p.normal) {
         static_cast<void>(g.connect(*p.normal, fresnel, "Normal"));
-        static_cast<void>(g.set_property(fresnel, "NormalLinked", SocketValue::boolean(true)));
     }
     auto base = ops.math(p.label + "_omf", "SUBTRACT", {}, 1.f, OutputRef{fresnel, "Factor"}, 0.f, true);
     if (inverse || std::abs(result.scale - 1.f) > 1.e-6f) {

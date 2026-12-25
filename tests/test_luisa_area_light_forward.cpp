@@ -154,11 +154,6 @@ constexpr std::string_view zero_emission_attribute{
         [&](NodeId node, std::string_view name) {
             static_cast<void>(graph.set_property(
                 node, "Attribute", SocketValue::string(std::string{name})));
-            static_cast<void>(graph.set_property(
-                node,
-                "AttributeId",
-                SocketValue::unsigned_integer(
-                    attribute_id(name))));
         };
     bind_attribute(oracle_color, oracle_color_attribute);
     bind_attribute(point_identity, point_identity_attribute);
@@ -271,11 +266,6 @@ constexpr std::string_view zero_emission_attribute{
         zero,
         "Attribute",
         SocketValue::string(std::string{zero_emission_attribute})));
-    static_cast<void>(graph.set_property(
-        zero,
-        "AttributeId",
-        SocketValue::unsigned_integer(
-            attribute_id(zero_emission_attribute))));
     static_cast<void>(graph.set_input(
         emission,
         "Strength",

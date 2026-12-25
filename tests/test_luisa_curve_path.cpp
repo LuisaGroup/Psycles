@@ -45,10 +45,6 @@ inline constexpr std::string_view curve_uv_name = "RootUV";
     static_cast<void>(graph.set_property(
         coordinates, "Attribute",
         SocketValue::string(std::string{curve_uv_name})));
-    static_cast<void>(graph.set_property(
-        coordinates,
-        "AttributeId",
-        SocketValue::unsigned_integer(uv_attribute_id(curve_uv_name))));
     static_cast<void>(graph.connect(
         {.node = coordinates, .socket = "UV"}, point_to_vector, "Point"));
     static_cast<void>(graph.connect(

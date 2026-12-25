@@ -184,10 +184,6 @@ public:
         const auto uv_map = context.node_property_text(node, "uv_map");
         static_cast<void>(context.graph().set_property(
             id, "Attribute", SocketValue::string(uv_map)));
-        static_cast<void>(context.graph().set_property(
-            id, "AttributeId",
-            SocketValue::unsigned_integer(
-                uv_map.empty() ? 0u : scene::uv_attribute_id(uv_map))));
       }
       const auto output_socket = type == "UVMAP" ? std::string{"UV"} : socket;
       const auto output_type =
@@ -335,10 +331,6 @@ public:
       if (!output) {
         const auto id = context.graph().add_node(
             compiler::node_type::layer_weight, node_name);
-        static_cast<void>(context.graph().set_property(
-            id, "NormalLinked",
-            SocketValue::boolean(
-                context.input_source(node, "Normal").has_value())));
         static_cast<void>(context.bind(id, "Blend", node, "Blend",
                                        SocketType::floating));
         static_cast<void>(context.bind(id, "Normal", node, "Normal",
@@ -357,10 +349,6 @@ public:
     if (type == "FRESNEL") {
       const auto id =
           context.graph().add_node(compiler::node_type::fresnel, node_name);
-      static_cast<void>(context.graph().set_property(
-          id, "NormalLinked",
-          SocketValue::boolean(
-              context.input_source(node, "Normal").has_value())));
       static_cast<void>(
           context.bind(id, "IOR", node, "IOR", SocketType::floating));
       static_cast<void>(
@@ -374,8 +362,6 @@ public:
       if (!bevel) {
         const auto id =
             context.graph().add_node(compiler::node_type::bevel, node_name);
-        const auto normal_linked =
-            context.input_source(node, "Normal").has_value();
         const auto raw_samples = static_cast<std::int64_t>(
             context.node_property_number(node, "samples", 4.0f));
         const auto samples = static_cast<std::uint8_t>(
@@ -386,8 +372,6 @@ public:
             id, "Normal", node, "Normal", SocketType::normal));
         static_cast<void>(context.graph().set_property(
             id, "Samples", SocketValue::unsigned_integer(samples)));
-        static_cast<void>(context.graph().set_property(
-            id, "NormalLinked", SocketValue::boolean(normal_linked)));
         bevel = TypedOutput{
             .ref = {.node = id, .socket = "Normal"},
             .type = SocketType::normal};
@@ -404,8 +388,6 @@ public:
       if (!ao) {
         const auto id = context.graph().add_node(
             compiler::node_type::ambient_occlusion, node_name);
-        const auto normal_linked =
-            context.input_source(node, "Normal").has_value();
         const auto distance_linked =
             context.input_source(node, "Distance").has_value();
         auto *distance_socket = context.raw_input(node, "Distance");
@@ -421,8 +403,6 @@ public:
             SocketValue::unsigned_integer(static_cast<std::uint8_t>(
                 static_cast<std::int64_t>(context.node_property_number(
                     node, "samples", 16.0f))))));
-        static_cast<void>(context.graph().set_property(
-            id, "NormalLinked", SocketValue::boolean(normal_linked)));
         static_cast<void>(context.graph().set_property(
             id, "Inside",
             SocketValue::boolean(

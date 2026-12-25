@@ -262,7 +262,6 @@ namespace psycles::adapter::usd::graph::detail {
         static_cast<void>(graph.set_input(
             bump, "Distance", SocketValue::floating(mpu)));
     }
-    bool normal_linked = false;
     if (has_resolvable_connection(node, {"inputN"})) {
         const auto *nin = find_any_input(node, {"inputN"});
         if (const auto out =
@@ -270,11 +269,8 @@ namespace psycles::adapter::usd::graph::detail {
             const auto nrm = convert_output(
                 graph, *out, SocketType::normal, node.name + "_nrm");
             static_cast<void>(graph.connect(nrm.ref, bump, "Normal"));
-            normal_linked = true;
         }
     }
-    static_cast<void>(graph.set_property(
-        bump, "NormalLinked", SocketValue::boolean(normal_linked)));
     return TypedOutput{
         OutputRef{.node = bump, .socket = "Normal"},
         SocketType::normal};

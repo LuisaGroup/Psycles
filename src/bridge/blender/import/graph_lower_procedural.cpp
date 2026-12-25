@@ -80,10 +80,6 @@ public:
                 "NoiseType",
                 SocketValue::string(context.node_property_text(
                     node, "noise_type", "FBM"))));
-            static_cast<void>(context.graph().set_property(
-                id,
-                "NeedsColor",
-                SocketValue::boolean(socket == "Color")));
             return finish({
                 .ref = {
                     .node = id,
@@ -122,10 +118,6 @@ public:
                         : dimensions == "2D"
                               ? 2u
                               : dimensions == "4D" ? 4u : 3u)));
-            static_cast<void>(context.graph().set_property(
-                id,
-                "NeedsColor",
-                SocketValue::boolean(socket == "Color")));
             return finish({
                 .ref = {
                     .node = id,
@@ -284,10 +276,6 @@ public:
                 SocketValue::unsigned_integer(depth)));
             const auto factor =
                 socket == "Fac" || socket == "Factor";
-            static_cast<void>(context.graph().set_property(
-                id,
-                "NeedsColor",
-                SocketValue::boolean(!factor)));
             return finish({
                 .ref = {
                     .node = id,
@@ -550,10 +538,6 @@ public:
                         node, source, fallback))));
             }
             const auto factor = socket == "Fac" || socket == "Factor";
-            static_cast<void>(context.graph().set_property(
-                id,
-                "NeedsColor",
-                SocketValue::boolean(!factor)));
             return finish({
                 .ref = {
                     .node = id,
@@ -572,11 +556,6 @@ public:
                 id,
                 "Layer Name",
                 SocketValue::string(layer_name)));
-            static_cast<void>(context.graph().set_property(
-                id,
-                "AttributeId",
-                SocketValue::unsigned_integer(
-                    scene::attribute_id(layer_name))));
             return finish({
                 .ref = {
                     .node = id,
@@ -603,11 +582,6 @@ public:
                     id,
                     "Attribute",
                     SocketValue::string(name)));
-                static_cast<void>(context.graph().set_property(
-                    id,
-                    "AttributeId",
-                    SocketValue::unsigned_integer(
-                        scene::attribute_id(name))));
                 return finish({
                     .ref = {
                         .node = id,

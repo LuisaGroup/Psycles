@@ -390,7 +390,6 @@ namespace psycles::adapter::usd::graph::detail {
             return TypedOutput{OutputRef{.node = cid, .socket = "Color"}, SocketType::color};
         }
         const auto bump = graph.add_node(node_type::bump, ops.unique_name(node.name + "_bump"));
-        static_cast<void>(graph.set_property(bump, "NormalLinked", SocketValue::boolean(false)));
         bind_float_input(node, {"in"}, bump, "Height", 0.0f);
         static_cast<void>(graph.set_input(bump, "Strength", SocketValue::floating(1.0f)));
         const float mpu = options.meters_per_unit > 0.0f ? options.meters_per_unit : 1.0f;

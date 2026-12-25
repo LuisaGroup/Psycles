@@ -146,12 +146,7 @@ NodeRegistry make_core_node_registry() {
       .properties = {property("FromDupli", SocketType::boolean,
                               SocketValue::boolean(false)),
                      property("Attribute", SocketType::string,
-                              SocketValue::string("")),
-                     // Compatibility binding for the retiring surface-value
-                     // program. The Cycles SVM compiler consumes Attribute.
-                     runtime_property("AttributeId",
-                                      SocketType::unsigned_integer,
-                                      SocketValue::unsigned_integer(0u))},
+                              SocketValue::string(""))},
       .required_features = feature_bit(ShaderFeature::surface) |
                            feature_bit(ShaderFeature::attributes)}));
 
@@ -250,8 +245,6 @@ NodeRegistry make_core_node_registry() {
                                   SocketValue::normal({0.0f, 0.0f, 0.0f}))},
                  .outputs = {output("Fresnel", SocketType::floating),
                              output("Facing", SocketType::floating)},
-                 .properties = {property("NormalLinked", SocketType::boolean,
-                                         SocketValue::boolean(false))},
                  .required_features = feature_bit(ShaderFeature::surface) |
                                       feature_bit(ShaderFeature::ray_state)}));
 
@@ -262,8 +255,6 @@ NodeRegistry make_core_node_registry() {
                             input("Normal", SocketType::normal,
                                   SocketValue::normal({0.0f, 0.0f, 0.0f}))},
                  .outputs = {output("Factor", SocketType::floating)},
-                 .properties = {property("NormalLinked", SocketType::boolean,
-                                         SocketValue::boolean(false))},
                  .required_features = feature_bit(ShaderFeature::surface) |
                                       feature_bit(ShaderFeature::ray_state)}));
 
@@ -279,8 +270,6 @@ NodeRegistry make_core_node_registry() {
       .properties = {
           runtime_property("Samples", SocketType::unsigned_integer,
                            SocketValue::unsigned_integer(16u)),
-          property("NormalLinked", SocketType::boolean,
-                   SocketValue::boolean(false)),
           property("Inside", SocketType::boolean,
                    SocketValue::boolean(false)),
           property("OnlyLocal", SocketType::boolean,
@@ -301,9 +290,7 @@ NodeRegistry make_core_node_registry() {
       // Samples is material data, clamped in Blender import/SVM to [1, 128].
       .properties = {
           runtime_property("Samples", SocketType::unsigned_integer,
-                           SocketValue::unsigned_integer(4u)),
-          property("NormalLinked", SocketType::boolean,
-                   SocketValue::boolean(false))},
+                           SocketValue::unsigned_integer(4u))},
       .required_features = feature_bit(ShaderFeature::surface) |
                            feature_bit(ShaderFeature::ray_state) |
                            feature_bit(ShaderFeature::ambient_occlusion)}));
@@ -404,9 +391,7 @@ NodeRegistry make_core_node_registry() {
                      property("Normalize", SocketType::boolean,
                               SocketValue::boolean(true)),
                      property("NoiseType", SocketType::string,
-                              SocketValue::string("FBM")),
-                     property("NeedsColor", SocketType::boolean,
-                              SocketValue::boolean(false))},
+                              SocketValue::string("FBM"))},
       .required_features = feature_bit(ShaderFeature::surface)}));
 
   static_cast<void>(registry.register_schema(NodeSchema{
@@ -417,9 +402,7 @@ NodeRegistry make_core_node_registry() {
       .outputs = {output("Value", SocketType::floating),
                   output("Color", SocketType::color)},
       .properties = {property("Dimensions", SocketType::unsigned_integer,
-                              SocketValue::unsigned_integer(3u)),
-                     property("NeedsColor", SocketType::boolean,
-                              SocketValue::boolean(false))},
+                              SocketValue::unsigned_integer(3u))},
       .required_features = feature_bit(ShaderFeature::surface)}));
 
   static_cast<void>(registry.register_schema(
@@ -486,9 +469,7 @@ NodeRegistry make_core_node_registry() {
                              output("Factor", SocketType::floating)},
                  .properties = {runtime_property(
                                     "Depth", SocketType::unsigned_integer,
-                                    SocketValue::unsigned_integer(2u)),
-                                property("NeedsColor", SocketType::boolean,
-                                         SocketValue::boolean(false))},
+                                    SocketValue::unsigned_integer(2u))},
                  .required_features = feature_bit(ShaderFeature::surface)}));
 
   static_cast<void>(registry.register_schema(
@@ -516,9 +497,7 @@ NodeRegistry make_core_node_registry() {
                                 property("RingsDirection", SocketType::string,
                                          SocketValue::string("X")),
                                 property("Profile", SocketType::string,
-                                         SocketValue::string("SIN")),
-                                property("NeedsColor", SocketType::boolean,
-                                         SocketValue::boolean(false))},
+                                         SocketValue::string("SIN"))},
                  .required_features = feature_bit(ShaderFeature::surface)}));
 
   static_cast<void>(registry.register_schema(NodeSchema{
@@ -1278,8 +1257,6 @@ NodeRegistry make_core_node_registry() {
       .outputs = {output("Normal", SocketType::normal)},
       .properties = {property("Invert", SocketType::boolean,
                               SocketValue::boolean(false)),
-                     property("NormalLinked", SocketType::boolean,
-                              SocketValue::boolean(false)),
                      // Cycles enables this only for the automatic bump
                      // stage of a BOTH displacement material. It changes
                      // the differential frame in which the surface
@@ -1303,9 +1280,7 @@ NodeRegistry make_core_node_registry() {
       .outputs = {output("Displacement", SocketType::vector)},
       .properties =
           {property("Space", SocketType::string,
-                    SocketValue::string("OBJECT")),
-           property("NormalLinked", SocketType::boolean,
-                    SocketValue::boolean(false))},
+                    SocketValue::string("OBJECT"))},
       .required_features = feature_bit(ShaderFeature::surface)}));
 
   static_cast<void>(registry.register_schema(NodeSchema{
@@ -1326,11 +1301,7 @@ NodeRegistry make_core_node_registry() {
            // Blender's Cycles adapter currently supplies the empty UV name,
            // while the Cycles node itself retains the named-attribute path.
            property("Attribute", SocketType::string,
-                    SocketValue::string("")),
-           property("AttributeNamed", SocketType::boolean,
-                    SocketValue::boolean(false)),
-           runtime_property("AttributeId", SocketType::unsigned_integer,
-                            SocketValue::unsigned_integer(0u))},
+                    SocketValue::string(""))},
       .required_features = feature_bit(ShaderFeature::surface) |
                            feature_bit(ShaderFeature::attributes)}));
 
@@ -1341,9 +1312,7 @@ NodeRegistry make_core_node_registry() {
                   output("Alpha", SocketType::floating)},
       .properties = {
           property("Layer Name", SocketType::string,
-                   SocketValue::string("")),
-          runtime_property("AttributeId", SocketType::unsigned_integer,
-                           SocketValue::unsigned_integer(0u))},
+                   SocketValue::string(""))},
       .required_features = feature_bit(ShaderFeature::surface) |
                            feature_bit(ShaderFeature::attributes)}));
 
@@ -1358,9 +1327,7 @@ NodeRegistry make_core_node_registry() {
           property("Attribute", SocketType::string,
                    SocketValue::string("")),
           property("Stochastic", SocketType::boolean,
-                   SocketValue::boolean(true)),
-          runtime_property("AttributeId", SocketType::unsigned_integer,
-                           SocketValue::unsigned_integer(0u))},
+                   SocketValue::boolean(true))},
       .required_features = feature_bit(ShaderFeature::attributes)}));
 
   static_cast<void>(registry.register_schema(

@@ -1480,9 +1480,6 @@ void test_principled_linked_ior_fresnel_usage() {
   const auto bsdf = graph.add_node(node_type::principled_bsdf, "Principled");
   const auto source = graph.add_node(node_type::attribute, "Varying IOR");
   require(graph.set_property(source, "Attribute", SocketValue::string("ior")) &&
-              graph.set_property(
-                  source, "AttributeId",
-                  SocketValue::unsigned_integer(attribute_id("ior"))) &&
               graph.connect({source, "Fac"}, bsdf, "IOR"),
           "failed to connect a varying Principled IOR");
   graph.set_root(ShaderDomain::surface,
@@ -1558,9 +1555,6 @@ void test_thin_film_metadata_binding_proof() {
       const auto attribute = graph.add_node(node_type::attribute, "Film input");
       require(graph.set_property(attribute, "Attribute",
                                  SocketValue::string("film")) &&
-                  graph.set_property(
-                      attribute, "AttributeId",
-                      SocketValue::unsigned_integer(attribute_id("film"))) &&
                   graph.connect({attribute, "Fac"}, closure,
                                 "ThinFilmThickness"),
               "failed to link thin-film metadata input");

@@ -475,9 +475,6 @@ void test_segmented_object_storage(Device &device) {
   const auto emission = graph.add_node(node_type::emission, "Emission");
   require(graph.set_property(attribute, "Attribute",
                              SocketValue::string(std::string{name})) &&
-              graph.set_property(
-                  attribute, "AttributeId",
-                  SocketValue::unsigned_integer(attribute_id(name))) &&
               graph.connect({.node = attribute, .socket = "Color"}, emission,
                             "Color"),
           "could not build named-attribute material");

@@ -386,9 +386,6 @@ void test_kernel_shader_volume_and_light_path_flags() {
       volume_graph.add_node(node_type::volume_absorption, "Volume");
   require(volume_graph.set_property(attribute, "Attribute",
                                     SocketValue::string("density")) &&
-              volume_graph.set_property(
-                  attribute, "AttributeId",
-                  SocketValue::unsigned_integer(attribute_id("density"))) &&
               volume_graph.connect({attribute, "Fac"}, volume, "Density"),
           "failed to configure KernelShader volume probe");
   volume_graph.set_root(ShaderDomain::volume,

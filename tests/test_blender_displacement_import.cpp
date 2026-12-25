@@ -158,10 +158,10 @@ void test_object_displacement_import() {
           "scalar Displacement was not preserved as one semantic node");
   require(ad_hoc_algebra_count == 0u,
           "scalar Displacement was decomposed into ad hoc graph algebra");
+  const auto normal = displacement->inputs.find("Normal");
   require(std::get<std::string>(
               displacement->properties.at("Space").value) == "OBJECT" &&
-              !std::get<bool>(
-                  displacement->properties.at("NormalLinked").value),
+              (normal == displacement->inputs.end() || !normal->second.source),
           "OBJECT space or unlinked-normal semantics were erased");
 
   psycles::compiler::ShaderCompiler compiler{

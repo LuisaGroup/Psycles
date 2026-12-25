@@ -1126,8 +1126,6 @@ private:
             static_cast<void>(bind(
                 displacement, "Scale", node, "Scale",
                 SocketType::floating));
-            const auto normal_linked =
-                input_source(node, "Normal").has_value();
             static_cast<void>(bind(
                 displacement, "Normal", node, "Normal",
                 SocketType::normal));
@@ -1136,10 +1134,6 @@ private:
                 "Space",
                 SocketValue::string(
                     node_property_text(node, "space", "OBJECT"))));
-            static_cast<void>(_graph.set_property(
-                displacement,
-                "NormalLinked",
-                SocketValue::boolean(normal_linked)));
             return {
                 .ref = {
                     .node = displacement,
@@ -1170,14 +1164,6 @@ private:
                 displacement,
                 "Attribute",
                 SocketValue::string("")));
-            static_cast<void>(_graph.set_property(
-                displacement,
-                "AttributeNamed",
-                SocketValue::boolean(false)));
-            static_cast<void>(_graph.set_property(
-                displacement,
-                "AttributeId",
-                SocketValue::unsigned_integer(0u)));
             return {
                 .ref = {
                     .node = displacement,
@@ -1188,11 +1174,6 @@ private:
             const auto id = _graph.add_node(
                 compiler::node_type::bump,
                 node_name);
-            static_cast<void>(_graph.set_property(
-                id,
-                "NormalLinked",
-                SocketValue::boolean(
-                    input_source(node, "Normal").has_value())));
             static_cast<void>(bind(
                 id,
                 "Height",
@@ -1410,10 +1391,6 @@ private:
             bump,
             "Invert",
             SocketValue::boolean(false)));
-        static_cast<void>(_graph.set_property(
-            bump,
-            "NormalLinked",
-            SocketValue::boolean(true)));
         static_cast<void>(_graph.set_property(
             bump,
             "UseObjectSpace",

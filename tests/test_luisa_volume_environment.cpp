@@ -224,14 +224,6 @@ bump_feature_mask_environment_shader() {
             displacement,
             "Space",
             SocketValue::string("WORLD")) &&
-        graph.set_property(
-            displacement,
-            "AttributeNamed",
-            SocketValue::boolean(false)) &&
-        graph.set_property(
-            displacement,
-            "AttributeId",
-            SocketValue::unsigned_integer(0u)) &&
         graph.connect(
             {.node = displacement,
              .socket = "Displacement"},
