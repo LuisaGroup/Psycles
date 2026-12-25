@@ -124,7 +124,7 @@ public:
       walk_pair(cnt, 0u, off);
 
       for (std::uint32_t d = 0u; d < num_depths; ++d) {
-        traversal.shadows(_buffers.shadow_items, 2u, boot_shadow_cap, paths.boot_L, [&] {
+        traversal.shadows(_buffers.shadow_items, 2u, boot_shadow_cap, paths.boot_L, dispatch.parameters, [&] {
           stream << (*_connect_boot_k)(paths.cam_verts, paths.cam_counts, paths.light_verts, paths.light_counts,
                                        paths.boot_L, _buffers.shadow_items, _buffers.counters, boot_shadow_cap,
                                        dispatch.parameters, cam_params, off, cnt, batch_seed, d)
@@ -201,7 +201,7 @@ public:
     stream << _buffers.chain_seeds.view(0u, num_chains).copy_from(init_seeds.data())
            << paths.chain_depths.view(0u, num_chains).copy_from(init_depths.data());
     walk_pair(num_chains, 1u, 0u);
-    traversal.shadows(_buffers.shadow_items, 2u, boot_shadow_cap, _buffers.prop_L, [&] {
+    traversal.shadows(_buffers.shadow_items, 2u, boot_shadow_cap, _buffers.prop_L, dispatch.parameters, [&] {
       stream << (*_connect_chain_k)(_buffers.pss_buffer, _buffers.chain_states, paths.cam_verts, paths.cam_counts,
                                     paths.light_verts, paths.light_counts, _buffers.prop_L,
                                     _buffers.shadow_items, _buffers.counters, boot_shadow_cap,
@@ -214,7 +214,7 @@ public:
     for (std::uint64_t m = 0u; m < n_mut_per_chain; ++m) {
       _tracer.clear_f32(stream, _buffers.prop_L, num_chains * 3u);
       walk_pair(num_chains, 2u, 0u);
-      traversal.shadows(_buffers.shadow_items, 2u, boot_shadow_cap, _buffers.prop_L, [&] {
+      traversal.shadows(_buffers.shadow_items, 2u, boot_shadow_cap, _buffers.prop_L, dispatch.parameters, [&] {
         stream << (*_connect_chain_k)(_buffers.pss_buffer, _buffers.chain_states, paths.cam_verts, paths.cam_counts,
                                       paths.light_verts, paths.light_counts, _buffers.prop_L,
                                       _buffers.shadow_items, _buffers.counters, boot_shadow_cap,

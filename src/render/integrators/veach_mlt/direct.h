@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../samplers/pcg.h"
+#include "../transport/bidir/shadow.h"
 #include "../transport/bidir/traversal.h"
 #include "path.h"
 #include "../../schedule/coro/subpath_walk.h"
@@ -84,14 +85,14 @@ inline Float3 veach_trace_direct_sample(
                   $if(li.valid & (li.pdf_solid > 0.0f)) {
                     const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, li.wi, physical_radiance);
                     $if(!is_black(ev.f_cos)) {
-                      const Bool vis = bidir_test_visibility(
-                          scene, hit_p0, dg.ng, inst0, prim0,
-                          li.light_p, li.light_ng, li.shadow_inst, li.shadow_prim, li.is_infinite);
-                      $if(vis) {
+                      const auto weight = connection_transmittance(
+                          scene, params, hit_p0, dg.ng, inst0, prim0, li.light_p,
+                          li.shadow_inst, li.shadow_prim, li.is_infinite, camera_history);
+                      $if(!is_black(weight)) {
                         const Float mis_w = select(
                             li.pdf_solid / max(li.pdf_solid + ev.pdf_w, 1.0e-12f),
                             1.0f, li.is_delta);
-                        L += sanitize_radiance(ev.f_cos * li.Le * (mis_w / li.pdf_solid));
+                        L += sanitize_radiance(ev.f_cos * li.Le * (mis_w / li.pdf_solid) * weight);
                       };
                     };
                   };

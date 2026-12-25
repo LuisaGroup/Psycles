@@ -165,7 +165,8 @@ public:
                               dispatch.parameters, cam_params,
                               p_off, p_cnt, num_lanes, t, s_beg, s_end)
                     .dispatch(num_lanes));
-            _tracer.trace_shadow(stream, _buffers.shadow_items, _buffers.counters, 2u, shadow_cap, _buffers.cam_rgb, _buffers.splat_rgb);
+            _tracer.trace_shadow(stream, _buffers.shadow_items, _buffers.counters, 2u,
+                                 shadow_cap, _buffers.cam_rgb, _buffers.splat_rgb, dispatch.parameters);
           }
         }
     });

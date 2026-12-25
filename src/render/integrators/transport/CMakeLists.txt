@@ -3,6 +3,7 @@ psycles_engine_component(bidir
     bidir/history.cpp
     bidir/connection_surface.cpp
     bidir/light.cpp
+    bidir/shadow.cpp
     bidir/surface.cpp
     bidir/traversal.cpp
     bidir/wavefront.cpp)

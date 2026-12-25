@@ -38,7 +38,7 @@ def DomeLight "Black" {
 '''
 
 
-def material(name, emit, albedo=0):
+def material(name, emit, albedo=0, opacity=None):
     texture = '''
     def Shader "Coord" {
         uniform token info:id = "UsdPrimvarReader_float2"
@@ -54,6 +54,8 @@ def material(name, emit, albedo=0):
     }''' if emit == 'tex' else ''
     glow = ("color3f inputs:emissiveColor.connect = </Panel/Texture.outputs:rgb>" if texture
             else f"color3f inputs:emissiveColor = {emit}")
+    if opacity is not None:
+        glow += f"\n        float inputs:opacity = {opacity}"
     return f'''def Material "{name}" {{
     token outputs:surface.connect = </{name}/S.outputs:surface>
     {texture}
@@ -108,11 +110,14 @@ def make_scene(directory, fixture):
         text += (quad("Glow", "Panel", 2, -.6, .6, .85, 2, flip=True)
                  + material("Diffuse", (0, 0, 0), .75)
                  + quad("Receiver", "Diffuse", 0, -4, 4, -4, 4))
-    if fixture == "blocked":
+    if fixture in ("blocked", "translucent", "two-layers"):
         # Separate meshes reuse local triangle indices 0 and 1. The blocker
         # spans every light-to-receiver segment while staying outside the gate.
-        text += material("Mask", (0, 0, 0))
+        opacity = 1. if fixture == "blocked" else .5
+        text += material("Mask", (0, 0, 0), opacity=opacity)
         text += quad("Occluder", "Mask", 1.85, -1, 1, .62, 2.2)
+        if fixture == "two-layers":
+            text += quad("Layer2", "Mask", 1.8, -1, 1, .62, 2.2)
     usd = directory / "scene.usda"
     usd.write_text(text, encoding="utf-8")
     return usd
@@ -168,7 +173,8 @@ def run(args):
     args.renderer = args.renderer.resolve(strict=True)
     out = (args.out or Path(tempfile.mkdtemp(prefix="psycles-bidir-"))).resolve()
     print(out, flush=True)
-    for fixture in ("visible-uv", "visible-constant", "indirect-constant", "indirect-tex", "indirect-half", "blocked"):
+    for fixture in ("visible-uv", "visible-constant", "indirect-constant", "indirect-tex",
+                    "indirect-half", "blocked", "translucent", "two-layers"):
         usd = make_scene(out / fixture, fixture)
         for kind in ("path", "bdpt", "pssmlt", "mmlt"):
             label = f"{fixture} {kind}"
@@ -184,7 +190,8 @@ def run(args):
             else:
                 samples = [render(args, usd, kind, seed, 192) for seed in (42, 137)]
                 # Symmetry about x=0 divides the receiver integral equally.
-                scale = .5 if fixture == "indirect-half" else 1.
+                # Each separate 50% visibility layer multiplies throughput once.
+                scale = {"indirect-half": .5, "translucent": .5, "two-layers": .25}.get(fixture, 1.)
                 check(np.mean(samples, axis=(0, 1, 2)), reflected_rgb() * scale, label)
 
 

@@ -200,7 +200,7 @@ struct Walk {
                       emit_shadow,
                       hit_p, dg.ng, hit.inst, hit.prim,
                       li.wi, li.dist, li.shadow_inst, li.shadow_prim, li.is_infinite,
-                      lane, Bool{false}, contrib);
+                      lane, Bool{false}, contrib, history.bits);
                 };
               };
             };

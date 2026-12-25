@@ -87,7 +87,7 @@ public:
                             storage.counters, cam_params, lanes, phase, offset, batch_seed)
                     .dispatch(lanes);
       traversal.walk(0u, max_depth + 1u, lanes, [&](std::uint32_t d, auto step) {
-        traversal.shadows(storage.shadow_items, 2u, lanes, storage.prop_L, [&] {
+        traversal.shadows(storage.shadow_items, 2u, lanes, storage.prop_L, dispatch.parameters, [&] {
           auto [in_idx, out_idx, in_off, out_off] = step;
           stream << (*_bounce_k)(storage.pss_buffer, storage.chain_states,
                                  storage.walk_states, storage.prop_L, in_idx, queue.trace_hits,

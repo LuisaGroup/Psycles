@@ -74,12 +74,12 @@ struct ImmediateWavefront {
 
   // Drain each producer's shadows to its own destination before the next
   // producer can reuse the same counter and records on this stream.
-  template<typename Items, typename Target, typename Emit>
+  template<typename Items, typename Target, typename Parameters, typename Emit>
   void shadows(Items &items, std::uint32_t slot, std::uint32_t capacity,
-               Target &target, Emit &&emit) const {
+               Target &target, const Parameters &parameters, Emit &&emit) const {
     tracer.clear_u32(stream, counts.view(slot, 1u), 1u);
     emit();
-    tracer.trace_shadow_single(stream, items, counts, slot, capacity, target);
+    tracer.trace_shadow_single(stream, items, counts, slot, capacity, target, parameters);
   }
 };
 

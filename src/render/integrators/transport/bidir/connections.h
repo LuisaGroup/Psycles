@@ -6,7 +6,7 @@
 #include "connection_surface.h"
 #include "endpoints.h"
 #include "pdf.h"
-#include "traversal.h"
+#include "shadow.h"
 
 namespace psycles::render::detail::bidir {
 
@@ -39,10 +39,10 @@ struct ConnectionRecorder {
       emit(edge, sanitize_radiance(weighted()), args...);
     } else {
       const auto &v = edge.source;
-      const Bool clear = bidir_test_visibility(
-          scene, v.p, v.ng, v.inst_id, v.prim_id, edge.end, make_float3(0.0f),
-          edge.instance, edge.primitive, edge.infinite);
-      $if(clear) { emit(weighted(), args...); };
+      const auto weight = connection_transmittance(
+          scene, params, v.p, v.ng, v.inst_id, v.prim_id, edge.end, edge.instance,
+          edge.primitive, edge.infinite, SurfaceHistory{v.incident_history});
+      $if(!is_black(weight)) { emit(weighted() * weight, args...); };
     }
   }
 

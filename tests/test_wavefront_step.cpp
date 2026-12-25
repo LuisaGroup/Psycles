@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <utility>
 #include <vector>
@@ -117,7 +118,8 @@ struct TraceRecorder {
     }
   }
   void trace_shadow_single(Commands &log, int &, Counts &active, unsigned slot,
-                           unsigned lanes, unsigned &target) {
+                           unsigned lanes, unsigned &target, unsigned parameters) {
+    if (parameters != 17u) { std::abort(); }
     log.push_back({Op::shadow, slot, lanes, target});
     target += active.slots[slot];
   }
@@ -139,7 +141,7 @@ bool check_walks(unsigned depth, unsigned lanes) {
 
   // PSSMLT emits and drains NEE shadows at each depth, including depth zero.
   traversal.walk(0u, depth + 1u, lanes, [&](unsigned d, auto step) {
-    traversal.shadows(items, 2u, lanes, proposal, [&] {
+    traversal.shadows(items, 2u, lanes, proposal, 17u, [&] {
       actual.push_back({Op::bounce, step.input_count, step.output_count, d});
       ++counts.slots[2];
     });
@@ -166,7 +168,7 @@ bool check_walks(unsigned depth, unsigned lanes) {
       expected.push_back({op, src, 1 - src, d});
     }
   }
-  traversal.shadows(items, 2u, 2 * lanes, bootstrap, [&] {
+  traversal.shadows(items, 2u, 2 * lanes, bootstrap, 17u, [&] {
     actual.push_back({Op::connect, 2, lanes});
     counts.slots[2] += 2;
   });

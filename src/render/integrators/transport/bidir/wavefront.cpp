@@ -1,6 +1,6 @@
 #include "traversal.h"
 #include "wavefront.h"
-#include "surface.h"
+#include "shadow.h"
 
 #include <psycles/platform/device_execution.h>
 
@@ -28,14 +28,16 @@ Var<WfTraceHitGpu> intersect_closest_task(
   return out;
 }
 
-Bool shadow_task_visible(const std::shared_ptr<SceneData> &sc,
-                         const Var<WfShadowItemGpu> &it) noexcept {
-  Bool vis = true;
-  $if(it.t_max > 0.0f) {
-    const auto ray = make_ray(it.origin, it.dir, 0.0f, it.t_max);
-    vis = segment_visible(sc, ray, it.skip_inst0, it.skip_prim0, it.skip_inst1, it.skip_prim1);
+Bool resolve_shadow_task(
+    const std::shared_ptr<SceneData> &scene, const Var<RenderKernelParameters> &params,
+    Var<WfShadowItemGpu> &item) noexcept {
+  $if(item.t_max > 0.0f) {
+    const auto ray = make_ray(item.origin, item.dir, 0.0f, item.t_max);
+    item.contrib *= connection_transmittance(
+        scene, params, ray, item.skip_inst0, item.skip_prim0, item.skip_inst1,
+        item.skip_prim1, SurfaceHistory{item.history});
   };
-  return vis;
+  return !is_black(item.contrib);
 }
 
 void BidirWavefrontTracer::initialize(std::shared_ptr<SceneData> scene,
@@ -75,13 +77,13 @@ void BidirWavefrontTracer::initialize(std::shared_ptr<SceneData> scene,
                      UInt count_offset,
                      UInt max_dispatch,
                      BufferFloat cam_rgb,
-                     BufferFloat splat_rgb) noexcept {
+                     BufferFloat splat_rgb, Var<RenderKernelParameters> params) noexcept {
       set_block_size(block_sz);
       const UInt tid = dispatch_x();
       const UInt n = min(count_buf.read(count_offset), max_dispatch);
       $if(tid < n) {
-        const auto it = items.read(tid);
-        $if(shadow_task_visible(sc, it)) {
+        auto it = items.read(tid);
+        $if(resolve_shadow_task(sc, params, it)) {
           const UInt target = it.target_and_flag & kWfTargetMask;
           const Bool is_splat = (it.target_and_flag & kWfSplatFlag) != 0u;
           $if(is_splat) {
@@ -157,11 +159,12 @@ void BidirWavefrontTracer::trace_shadow(Stream &stream,
                                         std::uint32_t count_offset,
                                         std::uint32_t max_dispatch,
                                         Buffer<float> &cam_rgb,
-                                        Buffer<float> &splat_rgb) {
+                                        Buffer<float> &splat_rgb,
+                                        const RenderKernelParameters &params) {
   if (max_dispatch == 0u) {
     return;
   }
-  stream << (*_trace_shadow_kernel)(items, count_buf, count_offset, max_dispatch, cam_rgb, splat_rgb)
+  stream << (*_trace_shadow_kernel)(items, count_buf, count_offset, max_dispatch, cam_rgb, splat_rgb, params)
                 .dispatch(max_dispatch);
 }
 

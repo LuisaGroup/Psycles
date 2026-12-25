@@ -51,7 +51,7 @@ Bool segment_visible(
     UInt skip_inst0,
     UInt skip_prim0,
     UInt skip_inst1,
-    UInt skip_prim1) noexcept {
+    UInt skip_prim1, std::uint32_t visibility) noexcept {
   const auto on_surface = [&](auto &candidate) noexcept {
     const auto h = candidate.hit();
     $if(accept_segment_hit(h, skip_inst0, skip_prim0, skip_inst1, skip_prim1)) {
@@ -60,7 +60,7 @@ Bool segment_visible(
   };
   if (!scene->curve_geometries.empty()) {
     const auto ribbon = make_curve_ribbon_component();
-    return scene->accel->traverse_any(ray, {.visibility_mask = 0xffu})
+    return scene->accel->traverse_any(ray, {.visibility_mask = visibility})
         .on_surface_candidate(on_surface)
         .on_procedural_candidate([&](auto &candidate) noexcept {
           handle_curve_candidate(
@@ -70,7 +70,7 @@ Bool segment_visible(
         .trace()
         ->miss();
   }
-  return scene->accel->traverse_any(ray, {.visibility_mask = 0xffu})
+  return scene->accel->traverse_any(ray, {.visibility_mask = visibility})
       .on_surface_candidate(on_surface)
       .trace()
       ->miss();

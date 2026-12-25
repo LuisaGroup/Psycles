@@ -45,7 +45,7 @@ inline void compile_walk(WalkProgram &program, PathKernelExecutorConfig executio
                   path.shade(scene, proj, lights, params, depth, max_depth, phase != 2u,
                              phase != 0u, hit, emit, shadow);
                 },
-                [&](const auto &item) noexcept { return shadow_task_visible(scene, item); },
+                [&](auto &item) noexcept { return resolve_shadow_task(scene, params, item); },
                 [&](const auto &item) noexcept {
                   wf_atomic_add_rgb3(radiance, item.target_and_flag & kWfTargetMask, item.contrib);
                 });

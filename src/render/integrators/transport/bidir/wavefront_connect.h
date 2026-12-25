@@ -41,7 +41,7 @@ inline void bidir_connect_wf_enqueue(
     const auto &v = edge.source;
     wf_enqueue_shadow(shadow_items, shadow_count, shadow_count_off, shadow_cap,
                       v.p, v.ng, v.inst_id, v.prim_id, edge.end, edge.instance,
-                      edge.primitive, edge.infinite, target, Bool{splat}, value);
+                      edge.primitive, edge.infinite, target, Bool{splat}, value, v.incident_history);
   };
   out_is_splat = false;
   $if((t == 1u) & (s >= 2u)) {
