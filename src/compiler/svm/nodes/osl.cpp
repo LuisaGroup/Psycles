@@ -49,6 +49,14 @@ void ScriptGraphNode::compile(SVMCompiler &compiler) {
       std::string{string_property(this, "ScriptName").value_or("osl_script")};
   binding.oso_bytecode = std::string{*oso};
   if (_has_closure_output) {
+    const bool volume = compiler.output_type() == SHADER_TYPE_VOLUME;
+    const auto &invalid = volume ? _analysis.invalid_volume_closure
+                                 : _analysis.invalid_surface_closure;
+    if (!invalid.empty()) {
+      compiler.fail(binding.script_name + ": unsupported OSL " +
+                    (volume ? "volume" : "surface") + " closure '" + invalid + "'");
+      return;
+    }
     binding.closure_output = compiler.output_type();
   }
   binding.outputs_have_derivatives =

@@ -38,14 +38,18 @@ void check_sockets() {
             "unknown socket accepted");
 }
 
-compiler::svm::CompiledShaderTable compile(const scene::ShaderGraph &graph) {
+compiler::svm::CompiledShaderTable lower(const scene::ShaderGraph &graph) {
     const compiler::ShaderCompiler frontend{compiler::make_core_node_registry()};
     const auto compiled = frontend.compile(graph);
     require(compiled.ok(), "OSL graph validation failed");
     const std::array units{compiler::svm::ShaderTableCompileUnit{
         .shader_index = 0u, .shader = compiled.program.get(),
         .context = {}, .kernel = {.name = "script_node"}}};
-    auto result = compiler::svm::compile_shader_table(units);
+    return compiler::svm::compile_shader_table(units);
+}
+
+compiler::svm::CompiledShaderTable compile(const scene::ShaderGraph &graph) {
+    auto result = lower(graph);
     require(result.table.valid, result.table.diagnostic);
     return result;
 }
@@ -122,6 +126,46 @@ end
     }
 }
 
+void check_closure_builtins() {
+    const auto lower_closure = [](std::string_view builtin, scene::ShaderDomain domain) {
+        scene::ShaderGraph graph;
+        const osl::ScriptNode script{
+            .name = "domain_test",
+            .bytecode = std::string{R"oso(OpenShadingLanguage 1.00
+shader domain_test
+oparam closure color Result
+const string name ")oso"} + std::string{builtin} + R"oso("
+code ___main___
+    closure Result name
+end
+)oso",
+            .inputs = {},
+            .outputs = {{"Result", SocketType::closure}},
+            .strings = {}};
+        const auto node = script.add_to(graph, "Script");
+        graph.set_root(domain, scene::OutputRef{node, "Result"});
+        return lower(graph);
+    };
+    for (const auto *name : {"absorption", "rayleigh"}) {
+        const auto volume = lower_closure(name, scene::ShaderDomain::volume);
+        require(volume.table.valid && volume.table.osl_scripts.size() == 1u &&
+                    volume.table.osl_scripts.front().closure_output == compiler::svm::SHADER_TYPE_VOLUME,
+                "volume script did not reach the volume entry");
+        const auto surface = lower_closure(name, scene::ShaderDomain::surface);
+        require(!surface.table.valid &&
+                    surface.table.diagnostic.find("unsupported OSL surface closure") != std::string::npos &&
+                    surface.table.diagnostic.find(name) != std::string::npos,
+                "volume-only OSL constructor accepted at a surface root");
+    }
+    for (const auto *name : {"transparent", "background", "medium_vdf", "unknown_vdf"}) {
+        const auto volume = lower_closure(name, scene::ShaderDomain::volume);
+        require(!volume.table.valid &&
+                    volume.table.diagnostic.find("unsupported OSL volume closure") != std::string::npos &&
+                    volume.table.diagnostic.find(name) != std::string::npos,
+                "unsupported OSL volume constructor failed without a diagnostic");
+    }
+}
+
 void check_closure_domain(scene::ShaderDomain domain, SocketType type) {
     scene::ShaderGraph graph;
     const osl::ScriptNode script{
@@ -178,6 +222,7 @@ int main() {
         check_sockets();
         check_numeric_script();
         check_script_analysis_lifetime();
+        check_closure_builtins();
         check_closure_domain(scene::ShaderDomain::surface, SocketType::closure);
         check_closure_domain(scene::ShaderDomain::volume, SocketType::volume_closure);
         std::cout << "OSL graph sockets, defaults, strings and closure domains passed\n";

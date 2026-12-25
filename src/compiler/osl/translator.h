@@ -5,7 +5,7 @@
 
 namespace psycles::compiler::osl {
 
-static_assert(static_cast<std::uint32_t>(ClosureTag::generalized_schlick_bsdf) < 64u);
+static_assert(static_cast<std::uint32_t>(ClosureTag::anisotropic_vdf) < 64u);
 
 [[nodiscard]] constexpr std::uint64_t closure_tag_bit(ClosureTag tag) noexcept {
   return std::uint64_t{1ull} << static_cast<std::uint32_t>(tag);

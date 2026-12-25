@@ -1013,6 +1013,9 @@ protected:
              static_cast<const lc_osl::SimpleType *>(arg_types[idx])
                      ->primitive() == lc_osl::SimpleType::Primitive::STRING;
     };
+    if (const auto medium = volume_closure(name)) {
+      return std::min(n, medium->arity);
+    }
     if (name == "dielectric_bsdf") {
       return std::min<std::size_t>(n, 8u);
     }
@@ -1140,6 +1143,24 @@ protected:
       return fallback;
     };
 
+    if (const auto medium = volume_closure(name)) {
+      if (args.size() != medium->arity) {
+        report_error(luisa::format("OSL volume closure '{}' expects {} arguments.",
+                                   name, medium->arity));
+        return {};
+      }
+      // Preserve OSL argument order. FF receives backscatter before IOR.
+      if (medium->tag == ClosureTag::anisotropic_vdf) {
+        return {.value = make_single_closure_list(
+                    medium->tag, nullptr, nullptr, arg_triple(0u), arg_triple(1u),
+                    arg_float(2u), nullptr, nullptr, nullptr, nullptr)};
+      }
+      return {.value = make_single_closure_list(
+                  medium->tag, nullptr, nullptr, nullptr, nullptr,
+                  medium->arity > 0u ? arg_float(0u) : nullptr,
+                  medium->arity > 1u ? arg_float(1u) : nullptr,
+                  nullptr, nullptr, nullptr)};
+    }
     if (name == "diffuse") {
       return {.value = make_single_closure_list(
                   ClosureTag::diffuse, arg_triple(0u), nullptr, nullptr,

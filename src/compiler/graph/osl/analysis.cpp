@@ -1,4 +1,5 @@
 #include "analysis.h"
+#include "../../osl/closures.h"
 
 #include <algorithm>
 #include <optional>
@@ -209,20 +210,18 @@ ScriptAnalysis analyze_script(std::string_view oso) {
           resolved_name = it->second;
         }
       }
-      scan.closure_slots += oso_closure_slot_cost(resolved_name);
-      for (std::size_t i = head_idx + 1u; i < tokens.size(); ++i) {
-        std::string resolved;
-        if (tokens[i].starts_with('"')) {
-          resolved = unquote_oso_string(tokens[i]);
-        } else if (const auto it = string_consts.find(std::string{tokens[i]});
-                   it != string_consts.end()) {
-          resolved = it->second;
-        }
-        if (resolved == "transparent") {
-          scan.has_transparent = true;
-        } else if (resolved == "emission" || resolved == "background") {
-          scan.has_emission = true;
-        }
+      const auto medium = volume_closure(resolved_name);
+      scan.closure_slots += medium ? 1u : oso_closure_slot_cost(resolved_name);
+      if (resolved_name == "transparent" || resolved_name == "transparent_bsdf") {
+        scan.has_transparent = true;
+      } else if (resolved_name == "emission" || resolved_name == "background") {
+        scan.has_emission = true;
+      }
+      if ((medium || resolved_name == "medium_vdf") && scan.invalid_surface_closure.empty()) {
+        scan.invalid_surface_closure = resolved_name;
+      }
+      if (!medium && resolved_name != "emission" && scan.invalid_volume_closure.empty()) {
+        scan.invalid_volume_closure = resolved_name.empty() ? "<dynamic>" : resolved_name;
       }
     } else if (head == "trace") {
       scan.has_trace = true;

@@ -19,6 +19,9 @@ struct OsoParamDecl {
 struct ScriptAnalysis {
   std::unordered_map<std::string, OsoParamDecl> params;
   std::vector<std::string> attribute_names;
+  // The enclosing graph chooses the root after the script has been scanned.
+  std::string invalid_surface_closure;
+  std::string invalid_volume_closure;
   std::uint32_t closure_calls{};
   std::uint32_t closure_slots{};
   bool has_bytecode{};

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "closures.h"
 #include <psycles/compiler/osl/binding.h>
 
 #include <array>
@@ -10,35 +11,6 @@
 namespace psycles::compiler::osl {
 
 inline constexpr std::uint32_t max_closures = 8u;
-
-enum class ClosureTag : std::uint32_t {
-  none = 0u,
-  diffuse = 1u,
-  oren_nayar = 2u,
-  translucent = 3u,
-  transparent = 4u,
-  emission = 5u,
-  background = 6u,
-  holdout = 7u,
-  microfacet_ggx = 8u,
-  microfacet_beckmann = 9u,
-  microfacet_ggx_refraction = 10u,
-  microfacet_beckmann_refraction = 11u,
-  microfacet_ggx_glass = 12u,
-  microfacet_beckmann_glass = 13u,
-  microfacet_multi_ggx = 14u,
-  microfacet_multi_ggx_glass = 15u,
-  ashikhmin_shirley = 16u,
-  ashikhmin_velvet = 17u,
-  sheen = 18u,
-  diffuse_toon = 19u,
-  glossy_toon = 20u,
-  reflection = 21u,
-  refraction = 22u,
-  dielectric_bsdf = 23u,
-  conductor_bsdf = 24u,
-  generalized_schlick_bsdf = 25u,
-};
 
 struct EvalGlobals {
   luisa::float3 P{};
