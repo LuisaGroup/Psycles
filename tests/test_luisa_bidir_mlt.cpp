@@ -347,6 +347,59 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
   return true;
 }
 
+// The only contributing path hits (2, 4, 6) after zero, one or two perfect
+// reflections. Its absolute RGB sum is twelve. A per-channel limit of one
+// leaves (.5, 1, 1.5), and .25 scales the same chromaticity by another 1/4.
+[[nodiscard]] bool check_sample_limits(Device &device, b::Engine &engine,
+                                       b::PathScheduler scheduler) {
+  constexpr psycles::test_support::SampleLimits limits{.direct = 1.f, .indirect = .25f};
+  for (unsigned reflections = 0; reflections != 3u; ++reflections) {
+    auto scene = make_cornell_box(false);
+    scene.geometries.clear();
+    scene.instances.clear();
+    auto &camera = scene.cameras.at(c::CameraId{1u});
+    camera.field_of_view = camera.horizontal_field_of_view = .05f;
+    scene.materials.at(c::MaterialId{1u}).shader =
+        psycles::test_support::cornell::glossy_graph({1.f, 1.f, 1.f}, 0.f);
+    scene.materials.at(c::MaterialId{4u}).shader = emission_graph({.25f, .5f, .75f}, 8.f);
+    const auto add = [&](unsigned material, std::array<psycles::Vec3f, 4> points) {
+      const auto index = static_cast<std::uint32_t>(scene.instances.size());
+      const c::GeometryId geometry{index + 1u};
+      scene.geometries.emplace(geometry, make_quad(points, c::MaterialId{material}));
+      scene.instances.emplace(c::InstanceId{index + 1u}, c::InstanceDesc{
+          .geometry = geometry, .cycles_compat = c::CyclesInstanceCompatMeta{.object_index = index}});
+    };
+    if (reflections == 2u) {
+      // Turn the central ray from -Z to +X at the origin, then to +Z at x=4.
+      add(1u, {{{-1,-1,1}, {1,-1,-1}, {1,3,-1}, {-1,3,1}}});
+      add(1u, {{{3,-1,-1}, {5,-1,1}, {5,3,1}, {3,3,-1}}});
+      add(4u, {{{5,-1,5}, {3,-1,5}, {3,3,5}, {5,3,5}}});
+    } else {
+      add(reflections ? 1u : 4u, {{{-1,-1,0}, {1,-1,0}, {1,3,0}, {-1,3,0}}});
+      if (reflections) { add(4u, {{{1,-1,5}, {-1,-1,5}, {-1,3,5}, {1,3,5}}}); }
+    }
+    const auto compiled = engine.compile_scene(scene);
+    if (!compiled.ok()) { return false; }
+    const double scale = reflections > 1u ? limits.indirect : limits.direct;
+    for (const auto *plugin : {"path", "bdpt", "pssmlt", "mmlt"}) {
+      const c::IntegratorConfig cfg{.plugin_name = plugin, .mlt_bootstrap_samples = 16384u,
+                                    .mlt_num_chains = 128u};
+      std::vector<float> rgba;
+      if (!render_with(scheduler, device, *compiled.scene, cfg, 16u, 12u, 64u, 3u, rgba,
+                       0u, 256u, limits)) { return false; }
+      const auto rgb = mean_rgb(rgba);
+      std::cout << plugin << " reflections=" << reflections << " limited="
+                << rgb[0] << "," << rgb[1] << "," << rgb[2] << '\n';
+      // MMLT bootstraps one split per depth. Its normalization is stochastic.
+      const auto tolerance = std::string_view{plugin} == "mmlt" ? .06 : 2.e-4;
+      if (std::abs(rgb[1] / scale - 1.) > tolerance ||
+          std::abs(2. * rgb[0] - rgb[1]) > 1.e-5 ||
+          std::abs(3. * rgb[0] - rgb[2]) > 1.e-5) { return false; }
+    }
+  }
+  return true;
+}
+
 void write_ppm(const std::string &path,
                const std::vector<float> &rgba,
                std::uint32_t width,
@@ -714,7 +767,7 @@ int main(int argc, char **argv) {
         device, make_cornell_box(false), {.plugin_name = "bdpt", .bdpt_debug_s = 1, .bdpt_debug_t = 2}) ? 0 : 40;
   }
 
-  // Test 1: Registry contains all 9 integrators
+  // Shared registry coverage, including the photon integrator.
   const auto names = b::IntegratorRegistry::instance().registered_names();
   for (const std::string_view expected :
        {"path", "direct_lighting", "debug_albedo", "debug_normal", "debug_ao", "sppm",
@@ -738,6 +791,10 @@ int main(int argc, char **argv) {
       {.next_event_estimation = true, .scheduler = b::PathScheduler::megakernel}};
 
   const std::string_view test = argc > 2 ? argv[2] : "";
+  if (test == "sample_limits") {
+    return check_sample_limits(device, compiler_backend,
+        is_cpu ? b::PathScheduler::megakernel : b::PathScheduler::wavefront_staged) ? 0 : 43;
+  }
   if (test == "light_path") {
     return check_light_path(device, compiler_backend,
         is_cpu ? b::PathScheduler::megakernel : b::PathScheduler::wavefront_staged) ? 0 : 42;

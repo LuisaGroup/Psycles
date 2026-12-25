@@ -17,6 +17,7 @@ struct SurfaceHistory {
   [[nodiscard]] static SurfaceHistory camera() noexcept;
   [[nodiscard]] static SurfaceHistory emitter() noexcept;
   [[nodiscard]] shaders::PathState shader_state() const noexcept;
+  [[nodiscard]] UInt bounce() const noexcept;
   [[nodiscard]] UInt traversal_visibility() const noexcept;
   [[nodiscard]] SurfaceHistory scatter(const UInt &label, const UInt &shader_flags) const noexcept;
 };

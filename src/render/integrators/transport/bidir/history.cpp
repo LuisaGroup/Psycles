@@ -48,6 +48,10 @@ shaders::PathState SurfaceHistory::shader_state() const noexcept {
           state.diffuse_bounce, state.glossy_bounce, state.transmission_bounce, state.portal_bounce};
 }
 
+UInt SurfaceHistory::bounce() const noexcept {
+  return decode(bits).bounce;
+}
+
 UInt SurfaceHistory::traversal_visibility() const noexcept {
   // A light's initial emission has no scattering class. Unclassified rays
   // use the full mask. A transmission retains a lobe in the shader state
