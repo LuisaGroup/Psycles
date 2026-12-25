@@ -278,8 +278,8 @@ make_dedup_shader_data(shaders::ClosurePool *closures,
          approx_eq(a.z, b.z, eps) && approx_eq(a.w, b.w, eps);
 }
 
-// Slot zero is a valid linked tangent. An unconnected input uses the same
-// invalid slot as Normal, including when both graphs share a shader table.
+// A linked tangent reads the exact slot written by the vector node. An
+// unconnected input uses the standard invalid slot in the same shader table.
 bool run_measured_frame_test(Device &device, Stream &stream) {
   const compiler::ShaderCompiler frontend{compiler::make_core_node_registry()};
   ShaderBatchCompiler batch;
@@ -314,7 +314,16 @@ bool run_measured_frame_test(Device &device, Stream &stream) {
     if (op == ops.end() || op->instruction.payload_word_count != 4u) { return false; }
     const auto frame = image.words.at(op->instruction.payload_offset + 3u);
     const auto tangent = (frame >> 8u) & 255u;
-    if (tangent != (i == 0u ? SVM_STACK_INVALID : 0u)) {
+    const auto producer = std::find_if(ops.begin(), op, [](const auto &entry) {
+      return entry.instruction.opcode == NODE_VALUE_V;
+    });
+    if ((producer != op) != (i == 1u)) {
+      std::cerr << "measured frame: unexpected tangent producer for graph " << i << '\n';
+      return false;
+    }
+    const auto expected = producer == op ? SVM_STACK_INVALID :
+        image.words.at(producer->instruction.payload_offset) & 255u;
+    if (tangent != expected) {
       std::cerr << "measured frame " << i << ": unexpected tangent slot " << tangent << '\n';
       return false;
     }
