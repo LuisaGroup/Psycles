@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/compiler/graph/builders/emission.h>
+#include <psycles/compiler/graph/builders/emitters.h>
 #include <psycles/compiler/graph/builders/surfaces.h>
 #include <psycles/compiler/graph/builders/volumes.h>
 #include <psycles/compiler/graph/shader_frontend.h>

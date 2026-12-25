@@ -64,9 +64,11 @@ directory shared by both trees unless the public column says otherwise.
 ## Building a shader graph
 
 Start with [the typed builder](../include/psycles/compiler/graph/builders/direct.h)
-for a material described by parameters. Its surface, volume and emission
-methods create ordinary scene graphs. Shared texture helpers own UV mapping,
-color spaces and environment coordinates. A dual world builds two background
+for a material described by parameters. The [surfaces](../src/compiler/graph/builders/surfaces.cpp),
+[volumes](../src/compiler/graph/builders/volumes.cpp) and
+[emitters](../src/compiler/graph/builders/emitters.cpp) builders create ordinary
+scene graphs. Shared [textures](../src/compiler/graph/builders/textures.cpp)
+helpers own UV mapping, color spaces and environment coordinates. A dual world builds two background
 branches and selects the camera branch using the light path node.
 
 An adapter with a complete graph can submit it directly. Keep source-specific

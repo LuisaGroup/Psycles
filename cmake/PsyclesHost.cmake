@@ -94,7 +94,7 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/svm/nodes/volume_nodes.cpp
     src/compiler/graph/nishita.cpp
     src/compiler/graph/emission_sampling.cpp
-    src/compiler/graph/builders/emission.cpp
+    src/compiler/graph/builders/emitters.cpp
     src/compiler/graph/builders/surfaces.cpp
     src/compiler/graph/builders/textures.cpp
     src/compiler/graph/builders/volumes.cpp
