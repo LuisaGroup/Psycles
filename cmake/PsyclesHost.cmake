@@ -82,8 +82,8 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/svm/nodes/noise_nodes.cpp
     src/compiler/svm/nodes/normal_nodes.cpp
     src/compiler/svm/nodes.cpp
-    src/compiler/graph/osl/script.cpp
     src/compiler/graph/osl/node.cpp
+    src/compiler/graph/osl/script.cpp
     src/compiler/svm/object_scene.cpp
     src/compiler/svm/nodes/procedural_texture_nodes.cpp
     src/compiler/svm/nodes/ramp_nodes.cpp
@@ -96,11 +96,14 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/svm/nodes/volume_nodes.cpp
     src/compiler/svm/nishita.cpp
     src/compiler/graph/emitter_builder.cpp
-    src/compiler/graph/surface_builder.cpp
-    src/compiler/graph/texture_builder.cpp
-    src/compiler/graph/volume_builder.cpp
     src/compiler/graph/shader_frontend.cpp
     src/compiler/graph/shader_program.cpp
+    src/compiler/graph/surface_builder.cpp
+    src/compiler/graph/surfaces/diffuse.cpp
+    src/compiler/graph/surfaces/interfaces.cpp
+    src/compiler/graph/surfaces/principled.cpp
+    src/compiler/graph/texture_builder.cpp
+    src/compiler/graph/volume_builder.cpp
     third_party/sky_hosek/sky_hosek.cpp
     third_party/sky_nishita/sky_single_scattering.cpp
     third_party/sky_nishita/sky_multiple_scattering.cpp)

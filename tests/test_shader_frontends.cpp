@@ -4,6 +4,9 @@
 #include <psycles/compiler/svm/compiler.h>
 #include <psycles/compiler/svm/scene.h>
 #include <psycles/compiler/graph/direct_builder.h>
+#include <psycles/compiler/graph/surfaces/diffuse.h>
+#include <psycles/compiler/graph/surfaces/interfaces.h>
+#include <psycles/compiler/graph/surfaces/principled.h>
 #include <psycles/compiler/graph/shader_frontend.h>
 #include <psycles/compiler/graph/shader_program.h>
 #include <psycles/bridge/usd/graph/builder.h>
@@ -144,6 +147,33 @@ int main() {
         expect(validate_material_graph(mat).ok(), "validate failed: " + mat.name);
         compile_to_svm(mat);
     }
+    // An adapter can add lobes to a graph with both output domains without
+    // replacing either root. Only the material owner chooses the final mix.
+    {
+        auto layered = vol;
+        auto &graph = layered.shader;
+        const auto medium = graph.root(ShaderDomain::volume);
+        const auto under = surfaces::diffuse(graph, {.color = {0.15f, 0.2f, 0.7f}});
+        graph.set_root(ShaderDomain::surface, under);
+        const auto over = surfaces::principled(graph, {.roughness_image = ImageId{2u},
+                                                       .metallic_image = ImageId{3u}});
+        expect(graph.root(ShaderDomain::surface) == under && graph.root(ShaderDomain::volume) == medium,
+               "surface nodes replaced an existing material output");
+        const auto *surface = graph.find(over.node);
+        expect(surface && surface->inputs.at("Roughness").source.value().socket == "R" &&
+                   surface->inputs.at("Metallic").source.value().socket == "R" &&
+                   surface->inputs.at("Roughness").source != surface->inputs.at("Metallic").source,
+               "two scalar textures must retain distinct red-channel connections");
+        const auto mix = graph.add_node(node_type::mix_closure, "Coating");
+        expect(graph.connect(under, mix, "A") && graph.connect(over, mix, "B") &&
+                   graph.set_input(mix, "Factor", SocketValue::floating(0.3f)), "material mix failed");
+        graph.set_root(ShaderDomain::surface, OutputRef{mix, "Closure"});
+        compile_to_svm(layered);
+    }
+    const auto mirrored = dmb.build_thin_film({.metallic_substrate = true,
+                                               .transmissive = true, .dispersion_abbe = 40.0f});
+    expect(mirrored.dispersion_abbe == 0.0f, "conductor inherited dielectric dispersion");
+    compile_to_svm(mirrored);
     expect(validate_material_graph(vol).ok(), "validate failed for volume");
     {
         const ShaderCompiler compiler{make_core_node_registry()};
