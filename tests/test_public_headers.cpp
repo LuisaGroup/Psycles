@@ -1,6 +1,6 @@
 #include <psycles/scene/scene.h>
 #include <psycles/scene/integrator.h>
-#include <psycles/bridge/plugin_names.h>
+#include <psycles/bridge/registry.h>
 #include <psycles/compiler/svm/compiler.h>
 #include <psycles/bridge/blender/cycles/shader_graph.h>
 #include <psycles/bridge/usd/hydra/render_delegate.h>

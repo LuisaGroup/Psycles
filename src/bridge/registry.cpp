@@ -1,4 +1,4 @@
-#include <psycles/bridge/graph.h>
+#include <psycles/bridge/registry.h>
 
 #include <psycles/bridge/usd/graph/builder.h>
 #include <psycles/compiler/graph/direct_builder.h>

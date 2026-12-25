@@ -11,11 +11,11 @@ add_library(psycles_usd_graph STATIC
 add_library(Psycles::usd_graph ALIAS psycles_usd_graph)
 target_link_libraries(psycles_usd_graph PUBLIC Psycles::contract)
 
-add_library(psycles_graph_registry STATIC src/bridge/graph.cpp)
-add_library(Psycles::graph_registry ALIAS psycles_graph_registry)
-target_link_libraries(psycles_graph_registry PUBLIC Psycles::usd_graph)
+add_library(psycles_bridge_registry STATIC src/bridge/registry.cpp)
+add_library(Psycles::bridge_registry ALIAS psycles_bridge_registry)
+target_link_libraries(psycles_bridge_registry PUBLIC Psycles::usd_graph)
 
-foreach(_graph_target IN ITEMS psycles_usd_graph psycles_graph_registry)
+foreach(_graph_target IN ITEMS psycles_usd_graph psycles_bridge_registry)
     set_target_properties(${_graph_target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
     if(MSVC)
         target_compile_options(${_graph_target} PRIVATE /W4 /permissive-)

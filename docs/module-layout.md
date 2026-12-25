@@ -75,8 +75,8 @@ branches and selects the camera branch using the light path node.
 The [USD builder](../include/psycles/bridge/usd/graph/builder.h) resolves
 format-specific sockets, units and image references. Link it with
 `Psycles::usd_graph` to lower an in-memory network independently of stage I/O.
-The [bridge registry](../include/psycles/bridge/graph.h) creates a fresh set
-of direct and USD builders for each caller. Link `Psycles::graph_registry`
+The [bridge registry](../include/psycles/bridge/registry.h) creates a fresh set
+of direct and USD builders for each caller. Link `Psycles::bridge_registry`
 only for discovery. A compiler-only target links neither adapter.
 
 An adapter with a complete graph can submit it directly. Keep source-specific

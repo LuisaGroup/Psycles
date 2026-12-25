@@ -71,9 +71,9 @@ def check(build, config, engine, headless, osl=True):
            compiler | utility | {"psycles_host_lights"})
     graph = {"psycles_cycles_graph", "psycles_cycles_graph_objects"}
     usd_graph = {"psycles_usd_graph"}
-    registry = {"psycles_graph_registry"} | usd_graph
+    registry = {"psycles_bridge_registry"} | usd_graph
     verify("psycles_usd_graph", {"psycles_contract"}, shared)
-    verify("psycles_graph_registry", usd_graph, shared | usd_graph)
+    verify("psycles_bridge_registry", usd_graph, shared | usd_graph)
     verify("psycles_shader_frontends_tests", graph | registry, shared | graph | registry)
     verify("psycles_tests", graph | {"psycles_contract"}, shared | graph)
     # Imported targets are absent from the file API. CMake checks their

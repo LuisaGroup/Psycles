@@ -1,5 +1,6 @@
 #pragma once
 
+#include <psycles/compiler/graph/shader_frontend.h>
 #include <psycles/scene/render.h>
 
 #include <initializer_list>
@@ -61,5 +62,9 @@ namespace psycles::adapter {
     using enum scene::SpectralMode;
     return name == "srgb" ? none : name == "xyz3" ? xyz3 : hero4;
 }
+
+// Each caller owns its registrations. Constructing the compiler alone never
+// loads a format adapter or registers a global plugin.
+[[nodiscard]] compiler::ShaderFrontendRegistry make_graph_registry();
 
 } // namespace psycles::adapter

@@ -1,6 +1,6 @@
 #include "options.h"
 #include "diagnostics.h"
-#include <psycles/bridge/plugin_names.h>
+#include <psycles/bridge/registry.h>
 #include <psycles/bridge/blender/import/scene.h>
 #include <psycles/scene/render.h>
 #include <psycles/io/image.h>

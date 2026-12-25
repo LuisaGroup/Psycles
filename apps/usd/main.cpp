@@ -1,5 +1,5 @@
 #include "options.h"
-#include <psycles/bridge/plugin_names.h>
+#include <psycles/bridge/registry.h>
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/render/sensors/projection.h>

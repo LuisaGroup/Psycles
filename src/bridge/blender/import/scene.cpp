@@ -1,7 +1,7 @@
 #include "scene_geometry.h"
 #include "scene_internal.h"
 
-#include <psycles/bridge/plugin_names.h>
+#include <psycles/bridge/registry.h>
 #include <psycles/core/parallel.h>
 
 #include <algorithm>

@@ -1,5 +1,5 @@
 #include <psycles/compiler/graph/core_nodes.h>
-#include <psycles/bridge/plugin_names.h>
+#include <psycles/bridge/registry.h>
 #include <psycles/compiler/svm/bytecode.h>
 #include <psycles/compiler/svm/scene.h>
 #include <psycles/compiler/graph/shader_program.h>
