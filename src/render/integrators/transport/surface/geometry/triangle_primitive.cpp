@@ -1,8 +1,6 @@
 #include "../../../../world/geometry/indexed_quad_access.h"
 #include "triangle_primitive.h"
 
-#include "../../../../shaders/context/shader_identity.h"
-#include "material.h"
 
 #include <utility>
 
@@ -12,13 +10,7 @@ namespace {
 class BindlessTrianglePrimitiveComponent final
     : public TrianglePrimitiveComponent {
 
-private:
-  std::shared_ptr<const PrimitiveMaterialComponent> _material;
-
 public:
-  BindlessTrianglePrimitiveComponent()
-      : _material{make_primitive_material_component()} {}
-
   TrianglePrimitiveContext
   emit(const std::shared_ptr<SceneData> &scene,
        Expr<std::uint32_t> instance_id,
@@ -34,7 +26,8 @@ public:
     Bool smooth;
     const auto dense = [&] {
       triangle = scene->heap->buffer<Triangle>(geometry.bindless_base).read(resolved_primitive_id);
-      material_slot = _material->triangle_material_slot(scene, geometry, resolved_primitive_id);
+      material_slot =
+          primitive_material_slot(scene, geometry, resolved_primitive_id);
       smooth = scene->heap->buffer<luisa::uint>(geometry.bindless_base + 8u)
                    .read(resolved_primitive_id) != 0u;
     };
@@ -50,8 +43,8 @@ public:
       $else { dense(); };
     } else { dense(); }
 
-    auto material = _material->emit(scene, resolved_instance_id, instance,
-                                    geometry, material_slot, smooth);
+    auto material = bind_primitive(scene, resolved_instance_id, instance,
+                                   geometry, material_slot, smooth);
     UInt source_primitive_index =
         geometry.source_primitive_offset + resolved_primitive_id;
     return {.instance_id = std::move(resolved_instance_id),
@@ -61,34 +54,12 @@ public:
             .triangle = std::move(triangle),
             .material_slot = std::move(material_slot),
             .smooth = std::move(smooth),
-            .material_binding = std::move(material.binding),
-            .packed_surface_shader = std::move(material.packed_surface_shader),
-            .source_object_index = std::move(material.source_object_index),
-            .source_primitive_index = std::move(source_primitive_index),
-            .has_volume = std::move(material.has_volume),
-            .may_emit = std::move(material.may_emit),
-            .has_transparent_shadow =
-                std::move(material.has_transparent_shadow),
-            .triangle_emission_sampling =
-                std::move(material.triangle_emission_sampling)};
+            .material = std::move(material),
+            .source_primitive_index = std::move(source_primitive_index)};
   }
 };
 
 } // namespace
-
-VolumeStackEntry TrianglePrimitiveContext::volume_stack_entry() const noexcept {
-  const auto valid = has_volume & ((material_binding.source_shader_index !=
-                                    shaders::identity::invalid_index) |
-                                   (material_binding.material_identity !=
-                                    shaders::identity::invalid_index));
-  return {.object = source_object_index,
-          .shader = packed_surface_shader,
-          .surface_tag = material_binding.surface_tag,
-          .parameter_block = material_binding.parameter_block,
-          .instance_id = instance_id,
-          .sample_method = material_binding.volume_sampling,
-          .valid = valid};
-}
 
 std::shared_ptr<const TrianglePrimitiveComponent>
 make_triangle_primitive_component() {

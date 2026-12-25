@@ -599,9 +599,9 @@ class ClosestEventStageImpl final
                         bounce.hit->inst,
                         bounce.hit->prim);
                 surface_may_emit =
-                    primitive.may_emit;
+                    primitive.material.may_emit;
                 surface_has_transparent_shadow =
-                    primitive.has_transparent_shadow;
+                    primitive.material.has_transparent_shadow;
             };
             const auto resolve_triangle = [&] {
                 const auto primitive =
@@ -610,9 +610,9 @@ class ClosestEventStageImpl final
                         bounce.hit->inst,
                         bounce.hit->prim);
                 surface_may_emit =
-                    primitive.may_emit;
+                    primitive.material.may_emit;
                 surface_has_transparent_shadow =
-                    primitive.has_transparent_shadow;
+                    primitive.material.has_transparent_shadow;
             };
             $if(surface) {
                 if (_primitive_plan.mixed()) {

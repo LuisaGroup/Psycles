@@ -1,17 +1,12 @@
 #pragma once
 
-#include "../../../../world/scene_data.h"
-
-#include <psycles/render/integrators/transport/volume/stack.h>
+#include "binding.h"
 
 #include <memory>
 
 namespace psycles::render::detail {
 
-// Shared host-stage result for every operation which starts from a committed
-// triangle. Keeping material override selection and Cycles identity assembly
-// here makes ordinary surface shading and volume-only traversal use exactly
-// the same semantic boundary.
+// Triangle and curve hits share the same binding and volume-stack rules.
 struct TrianglePrimitiveContext {
     UInt instance_id;
     UInt primitive_id;
@@ -20,17 +15,12 @@ struct TrianglePrimitiveContext {
     Var<Triangle> triangle;
     UInt material_slot;
     Bool smooth;
-    Var<MaterialBindingGpu> material_binding;
-    UInt packed_surface_shader;
-    UInt source_object_index;
+    PrimitiveBinding material;
     UInt source_primitive_index;
-    Bool has_volume;
-    Bool may_emit;
-    Bool has_transparent_shadow;
-    UInt triangle_emission_sampling;
 
-    [[nodiscard]] VolumeStackEntry
-    volume_stack_entry() const noexcept;
+    [[nodiscard]] VolumeStackEntry volume_stack_entry() const noexcept {
+        return material.volume_stack_entry(instance_id);
+    }
 };
 
 class TrianglePrimitiveComponent {
@@ -51,14 +41,8 @@ class TrianglePrimitiveComponent {
     const std::shared_ptr<SceneData> &scene,
     Expr<std::uint32_t> instance_id,
     const Var<InstanceGpu> &instance) noexcept {
-    // Compiled scenes always populate
-    // InstanceGpu::world_to_object with
-    // core::transform::inverse_affine_by_division(instance.transform) during upload and delta
-    // sync, regardless of static_transform_applied (see
-    // path_tracer_scene_geometry.cpp build_instance_intersection_plan,
-    // scene_instances_upload.cpp and scene_delta_sync.cpp). Non-partitioned
-    // scenes therefore consume the stored inverse directly instead of
-    // re-reading the TLAS transform and evaluating a 4x4 inverse on the GPU.
+    // Upload and delta sync populate InstanceGpu::world_to_object even for
+    // static transforms. Reuse it to avoid a TLAS read and a 4x4 inverse.
     // Partitioned template instances have distinct TLAS transforms, so they
     // keep the TLAS branch below. Hand-authored device fixtures which never
     // attach a Device (for example test_luisa_camera_volume_stack.cpp) may

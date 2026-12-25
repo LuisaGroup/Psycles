@@ -308,12 +308,12 @@ class VolumeShadowComponentImpl final
                 if (_scene->volume_metadata.outgoing_medium) {
                     shadow_stack.assign_medium(
                         boundary.primitive.volume_stack_entry(),
-                        boundary.primitive.has_volume, !boundary.back_facing);
+                        boundary.primitive.material.has_volume, !boundary.back_facing);
                 } else {
                     shadow_stack.cross_boundary(
                         boundary.primitive.volume_stack_entry(),
                         boundary.back_facing,
-                        boundary.primitive.has_volume,
+                        boundary.primitive.material.has_volume,
                         true);
                 }
                 cross_coincident_volume_boundaries(

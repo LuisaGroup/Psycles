@@ -73,7 +73,7 @@ build_scene_material_reachability(
 // primitive can produce. World and analytic-light shaders are intentionally
 // excluded: they cannot enter surface transport. Primitive slot selection,
 // instance overrides, and Cycles' last-slot clamp all mirror the device-side
-// PrimitiveMaterialComponent contract.
+// bind_primitive operation.
 [[nodiscard]] std::set<scene::MaterialId>
 collect_reachable_surface_materials(
     const scene::SceneSnapshot &scene);

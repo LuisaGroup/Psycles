@@ -1,7 +1,7 @@
 #include "primitive.h"
 
 #include "../../../../shaders/context/evaluation.h"
-#include "material.h"
+#include "binding.h"
 #include "../../../../shaders/context/kernel_globals.h"
 #include "../../../../shaders/context/shadow.h"
 
@@ -12,9 +12,6 @@ namespace {
 namespace abi = compiler::svm;
 
 class SurfaceGeometry final : public SurfacePrimitiveGeometryComponent {
-  std::shared_ptr<const PrimitiveMaterialComponent> _material{
-      make_primitive_material_component()};
-
 public:
   SurfacePrimitiveGeometryContext emit(
       const std::shared_ptr<SceneData> &scene,
@@ -99,14 +96,14 @@ public:
         UInt material_slot;
         const auto triangle_geometry = [&] {
           material_slot =
-              _material->triangle_material_slot(scene, geometry, hit->prim);
+              primitive_material_slot(scene, geometry, hit->prim);
         };
         const auto curve_geometry = [&] {
           const auto segment =
               scene->heap->buffer<CurveSegmentGpu>(geometry.bindless_base)
                   .read(hit->prim);
-          material_slot =
-              _material->curve_material_slot(scene, geometry, segment);
+          material_slot = primitive_material_slot(
+              scene, geometry, curve_segment_curve_index(segment));
         };
         if (scene->curve_geometries.empty()) {
           triangle_geometry();
@@ -116,8 +113,8 @@ public:
           $if(is_curve) { curve_geometry(); }
           $else { triangle_geometry(); };
         }
-        auto material = _material->emit(scene, hit->inst, instance, geometry,
-                                        material_slot, smooth);
+        auto material = bind_primitive(scene, hit->inst, instance, geometry,
+                                       material_slot, smooth);
         surface_tag = material.binding.surface_tag;
         parameter_block = material.binding.parameter_block;
         volume_sampling = material.binding.volume_sampling;

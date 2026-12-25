@@ -55,7 +55,7 @@ directory shared by both trees unless the public column says otherwise.
 | `shaders/closures` | Closure parameters, tags and storage | Allocate closures and prepare surface and phase parameters, interface optics and energy compensation |
 | `shaders/svm` | Private | Execute compiled bytecode using the common shader operations |
 | `shaders/osl` | Private | Script invocation, attribute lookup and closure conversion |
-| `integrators/transport/surface` | Surface interaction, ray and transport conventions | Build the hit in `geometry`, shade it and sample the weighted BSDF mixture |
+| `integrators/transport/surface` | Surface interaction, ray and transport conventions | Resolve primitive [bindings](../src/render/integrators/transport/surface/geometry/binding.h), shade the hit and sample the weighted BSDF mixture |
 | `integrators/transport/surface/lobes` | Scattering models | Evaluate and sample each lobe with its matching directional PDFs |
 | `integrators/transport/bssrdf` | Beam diffusion | Subsurface walks, intersections and path state |
 | `integrators/transport/phase` | Phase distributions and mixtures | Read the phase prefix, merge equal entries and evaluate, sample and compute PDFs |

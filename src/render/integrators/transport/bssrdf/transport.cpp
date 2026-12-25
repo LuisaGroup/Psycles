@@ -227,13 +227,13 @@ struct BeamIntersection {
     const auto &scene=path.invocation.config.scene;
     const auto &pending=path.pending_subsurface_hit;
     const auto entry=triangles.emit(scene,pending.instance,pending.primitive);
-    const auto &material=entry.primitive.material_binding;
+    const auto &material=entry.primitive.material.binding;
     BeamIntersection out;
     UInt state=core::device::lookup3::hash(path.rng_hash ^ local_intersection_scramble,
                                        path.path_rng_offset,path.sample_index);
     const auto consider=[&](UInt instance,UInt triangle,Float distance,Float2 uv) {
         const auto point=triangles.emit(scene,instance,triangle);
-        const auto &candidate=point.primitive.material_binding;
+        const auto &candidate=point.primitive.material.binding;
         const auto matches=select(candidate.source_shader_index==material.source_shader_index,
             candidate.material_identity==material.material_identity,material.material_identity!=~0u);
         $if(matches) {

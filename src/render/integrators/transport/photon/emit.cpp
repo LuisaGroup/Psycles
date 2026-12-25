@@ -1453,7 +1453,7 @@ void CausticPhotonMap::compile_emitter(
                         const auto b = make_triangle_volume_boundary_component()->resolve(
                             _scene, caster.inst, caster.prim, wo);
                         forward->stack.assign_medium(b.primitive.volume_stack_entry(),
-                                                     b.primitive.has_volume, !b.back_facing);
+                                                     b.primitive.material.has_volume, !b.back_facing);
                     }
                     incoming = make_ray(origin, wo, 0.f, ray_maximum);
                     const auto target = select(kTargetAnyCausticsCaster, kTargetCausticsVertex, attempt.through);

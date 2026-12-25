@@ -181,36 +181,32 @@ int main(int argc, char **argv) {
                 0u,
                 make_float4(
                     number(
-                        base_0.material_binding
+                        base_0.material.binding
                             .surface_tag),
                     number(
-                        base_0.material_binding
+                        base_0.material.binding
                             .parameter_block),
                     number(
-                        base_0.material_binding
+                        base_0.material.binding
                             .source_shader_index),
                     number(
-                        base_0.material_binding
+                        base_0.material.binding
                             .flags)));
             records.write(
                 1u,
                 make_float4(
                     shader_index(
-                        base_0
-                            .packed_surface_shader),
+                        base_0.material.packed_surface_shader),
                     shader_flag(
-                        base_0
-                            .packed_surface_shader,
+                        base_0.material.packed_surface_shader,
                         psycles::render::shaders::identity::
                             cast_shadow),
                     shader_flag(
-                        base_0
-                            .packed_surface_shader,
+                        base_0.material.packed_surface_shader,
                         psycles::render::shaders::identity::
                             smooth_normal),
                     number(
-                        base_0
-                            .source_object_index)));
+                        base_0.material.source_object_index)));
             records.write(
                 2u,
                 make_float4(
@@ -227,34 +223,30 @@ int main(int argc, char **argv) {
                 3u,
                 make_float4(
                     number(
-                        base_1.material_binding
+                        base_1.material.binding
                             .surface_tag),
                     number(
-                        base_1.material_binding
+                        base_1.material.binding
                             .parameter_block),
                     shader_index(
-                        base_1
-                            .packed_surface_shader),
+                        base_1.material.packed_surface_shader),
                     number(
-                        base_1.material_binding
+                        base_1.material.binding
                             .flags)));
             records.write(
                 4u,
                 make_float4(
                     shader_flag(
-                        base_1
-                            .packed_surface_shader,
+                        base_1.material.packed_surface_shader,
                         psycles::render::shaders::identity::
                             cast_shadow),
                     shader_flag(
-                        base_1
-                            .packed_surface_shader,
+                        base_1.material.packed_surface_shader,
                         psycles::render::shaders::identity::
                             smooth_normal),
                     number(
-                        base_1
-                            .source_object_index),
-                    flag(base_1.has_volume)));
+                        base_1.material.source_object_index),
+                    flag(base_1.material.has_volume)));
             const auto base_entry =
                 base_1.volume_stack_entry();
             records.write(
@@ -273,7 +265,7 @@ int main(int argc, char **argv) {
                         base_entry.instance_id),
                     flag(base_entry.valid),
                     number(
-                        base_1.material_binding
+                        base_1.material.binding
                             .material_identity),
                     number(
                         base_1.material_slot)));
@@ -285,39 +277,31 @@ int main(int argc, char **argv) {
                 7u,
                 make_float4(
                     number(
-                        override_0
-                            .material_binding
+                        override_0.material.binding
                             .surface_tag),
                     number(
-                        override_0
-                            .material_binding
+                        override_0.material.binding
                             .parameter_block),
                     number(
-                        override_0
-                            .material_binding
+                        override_0.material.binding
                             .material_identity),
                     flag(
-                        override_0
-                            .has_volume)));
+                        override_0.material.has_volume)));
             records.write(
                 8u,
                 make_float4(
                     shader_index(
-                        override_0
-                            .packed_surface_shader),
+                        override_0.material.packed_surface_shader),
                     shader_flag(
-                        override_0
-                            .packed_surface_shader,
+                        override_0.material.packed_surface_shader,
                         psycles::render::shaders::identity::
                             cast_shadow),
                     shader_flag(
-                        override_0
-                            .packed_surface_shader,
+                        override_0.material.packed_surface_shader,
                         psycles::render::shaders::identity::
                             smooth_normal),
                     number(
-                        override_0
-                            .source_object_index)));
+                        override_0.material.source_object_index)));
             const auto override_entry =
                 override_0.volume_stack_entry();
             records.write(
@@ -353,35 +337,28 @@ int main(int argc, char **argv) {
                 11u,
                 make_float4(
                     number(
-                        override_1
-                            .material_binding
+                        override_1.material.binding
                             .surface_tag),
                     number(
-                        override_1
-                            .material_binding
+                        override_1.material.binding
                             .parameter_block),
                     shader_index(
-                        override_1
-                            .packed_surface_shader),
+                        override_1.material.packed_surface_shader),
                     flag(
-                        override_1
-                            .has_volume)));
+                        override_1.material.has_volume)));
             records.write(
                 12u,
                 make_float4(
                     shader_flag(
-                        override_1
-                            .packed_surface_shader,
+                        override_1.material.packed_surface_shader,
                         psycles::render::shaders::identity::
                             cast_shadow),
                     shader_flag(
-                        override_1
-                            .packed_surface_shader,
+                        override_1.material.packed_surface_shader,
                         psycles::render::shaders::identity::
                             smooth_normal),
                     number(
-                        override_1
-                            .source_object_index),
+                        override_1.material.source_object_index),
                     number(
                         override_1
                             .material_slot)));
@@ -395,8 +372,7 @@ int main(int argc, char **argv) {
                         non_volume_entry
                             .instance_id),
                     number(
-                        override_1
-                            .material_binding
+                        override_1.material.binding
                             .flags),
                     number(
                         override_1
@@ -404,25 +380,21 @@ int main(int argc, char **argv) {
             records.write(
                 14u,
                 make_float4(
-                    flag(base_0.may_emit),
+                    flag(base_0.material.may_emit),
                     number(
-                        base_0
-                            .triangle_emission_sampling),
-                    flag(base_1.may_emit),
+                        base_0.material.triangle_emission_sampling),
+                    flag(base_1.material.may_emit),
                     number(
-                        base_1
-                            .triangle_emission_sampling)));
+                        base_1.material.triangle_emission_sampling)));
             records.write(
                 15u,
                 make_float4(
-                    flag(override_0.may_emit),
+                    flag(override_0.material.may_emit),
                     number(
-                        override_0
-                            .triangle_emission_sampling),
-                    flag(override_1.may_emit),
+                        override_0.material.triangle_emission_sampling),
+                    flag(override_1.material.may_emit),
                     number(
-                        override_1
-                            .triangle_emission_sampling)));
+                        override_1.material.triangle_emission_sampling)));
         };
     auto shader = device.compile(evaluate);
 

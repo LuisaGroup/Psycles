@@ -1100,10 +1100,10 @@ int main(int argc, char **argv) {
     $if(test == 6u) {
       const auto primitive = curve_primitive->emit(scene, 1u, 0u);
       records.write(
-          test, make_float4(cast<float>(primitive.material_binding.surface_tag),
-                            cast<float>(primitive.source_object_index),
+          test, make_float4(cast<float>(primitive.material.binding.surface_tag),
+                            cast<float>(primitive.material.source_object_index),
                             cast<float>(primitive.source_primitive_index),
-                            cast<float>(primitive.packed_surface_shader &
+                            cast<float>(primitive.material.packed_surface_shader &
                                         psycles::render::shaders::identity::shader_mask)));
     };
     $if(test == 7u) {

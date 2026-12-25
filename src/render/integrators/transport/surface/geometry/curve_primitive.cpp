@@ -1,8 +1,6 @@
 #include "curve_primitive.h"
 
-#include "../../../../shaders/context/shader_identity.h"
 #include "../../../../world/geometry/curve_intersection.h"
-#include "material.h"
 
 #include <psycles/render/shaders/context/shader.h>
 
@@ -13,13 +11,7 @@ namespace {
 
 class BindlessCurvePrimitiveComponent final : public CurvePrimitiveComponent {
 
-private:
-  std::shared_ptr<const PrimitiveMaterialComponent> _material;
-
 public:
-  BindlessCurvePrimitiveComponent()
-      : _material{make_primitive_material_component()} {}
-
   CurveSegmentMetadata
   emit_metadata(const std::shared_ptr<SceneData> &scene,
                 Expr<std::uint32_t> instance_id,
@@ -43,10 +35,8 @@ public:
   CurveControlPoints emit_control_points(
       const std::shared_ptr<SceneData> &scene,
       const CurveSegmentMetadata &metadata) const noexcept override {
-    const auto cobj = select(
-        metadata.instance_id, metadata.instance.source_object_index,
-        metadata.instance.source_object_index !=
-            shaders::identity::invalid_index);
+    const auto cobj =
+        primitive_source_object(metadata.instance_id, metadata.instance);
     return load_curve_control_points(
         scene, metadata.geometry.bindless_base, cobj,
         metadata.geometry.curve_subdivision_level, metadata.segment);
@@ -57,28 +47,20 @@ public:
        Expr<std::uint32_t> instance_id,
        Expr<std::uint32_t> segment_id) const noexcept override {
     auto curve = emit_segment(scene, instance_id, segment_id);
-    UInt material_slot = _material->curve_material_slot(
-        scene, curve.metadata.geometry, curve.metadata.segment);
+    const auto curve_index = curve_segment_curve_index(curve.metadata.segment);
+    UInt material_slot =
+        primitive_material_slot(scene, curve.metadata.geometry, curve_index);
     // Cycles curve shader IDs do not carry SHADER_SMOOTH_NORMAL; ribbon
     // smoothing is reconstructed geometrically from u/v at the hit.
-    auto material = _material->emit(
+    auto material = bind_primitive(
         scene, curve.metadata.instance_id, curve.metadata.instance,
         curve.metadata.geometry, material_slot, false);
     UInt source_primitive_index =
-        curve.metadata.geometry.source_primitive_offset +
-        curve_segment_curve_index(curve.metadata.segment);
+        curve.metadata.geometry.source_primitive_offset + curve_index;
     return {.curve = std::move(curve),
             .material_slot = std::move(material_slot),
-            .material_binding = std::move(material.binding),
-            .packed_surface_shader = std::move(material.packed_surface_shader),
-            .source_object_index = std::move(material.source_object_index),
-            .source_primitive_index = std::move(source_primitive_index),
-            .has_volume = std::move(material.has_volume),
-            .may_emit = std::move(material.may_emit),
-            .has_transparent_shadow =
-                std::move(material.has_transparent_shadow),
-            .triangle_emission_sampling =
-                std::move(material.triangle_emission_sampling)};
+            .material = std::move(material),
+            .source_primitive_index = std::move(source_primitive_index)};
   }
 };
 
@@ -92,20 +74,6 @@ CurveSegmentContext CurvePrimitiveComponent::emit_segment(
   auto control_points = emit_control_points(scene, metadata);
   return {.metadata = std::move(metadata),
           .control_points = std::move(control_points)};
-}
-
-VolumeStackEntry CurvePrimitiveContext::volume_stack_entry() const noexcept {
-  const auto valid = has_volume & ((material_binding.source_shader_index !=
-                                    shaders::identity::invalid_index) |
-                                   (material_binding.material_identity !=
-                                    shaders::identity::invalid_index));
-  return {.object = source_object_index,
-          .shader = packed_surface_shader,
-          .surface_tag = material_binding.surface_tag,
-          .parameter_block = material_binding.parameter_block,
-          .instance_id = curve.metadata.instance_id,
-          .sample_method = material_binding.volume_sampling,
-          .valid = valid};
 }
 
 std::optional<CurveNormalKeys> load_curve_normals(

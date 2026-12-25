@@ -16,9 +16,9 @@ psycles_device_component(bsdf
 
 psycles_engine_component(surface_transport
     emission.cpp
+    geometry/binding.cpp
     geometry/curve.cpp
     geometry/curve_primitive.cpp
-    geometry/material.cpp
     geometry/primitive.cpp
     geometry/stage.cpp
     geometry/triangle.cpp

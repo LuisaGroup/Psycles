@@ -36,7 +36,7 @@ class TriangleVolumeBoundaryComponentImpl final
                 scene,
                 instance_id,
                 primitive_id)
-            .has_volume;
+            .material.has_volume;
     }
 
     TriangleVolumeBoundary resolve(
@@ -244,7 +244,7 @@ class CameraVolumeStackComponentImpl final
                 scene, *_boundary, probe, visibility,
                 [&](const TriangleVolumeBoundary &b) noexcept {
                     initializer.observe(b.primitive.volume_stack_entry(),
-                                        b.back_facing, b.primitive.has_volume);
+                                        b.back_facing, b.primitive.material.has_volume);
                     intersection_count += 1u;
                 });
             return {.intersection_count = std::move(intersection_count),
@@ -304,8 +304,7 @@ class CameraVolumeStackComponentImpl final
                     boundary.primitive
                         .volume_stack_entry(),
                     boundary.back_facing,
-                    boundary.primitive
-                        .has_volume);
+                    boundary.primitive.material.has_volume);
                 source_instance =
                     hit->inst;
                 source_primitive =
@@ -366,7 +365,7 @@ void cross_coincident_volume_boundaries(
         scene, *boundary, ray, visibility,
         [&](const TriangleVolumeBoundary &b) noexcept {
             stack.cross_boundary(b.primitive.volume_stack_entry(), b.back_facing,
-                                 b.primitive.has_volume, true);
+                                 b.primitive.material.has_volume, true);
         }, &distance, &primary);
 }
 

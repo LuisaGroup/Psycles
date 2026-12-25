@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../../../../world/geometry/curve_ribbon_component.h"
-#include "../../../../world/scene_data.h"
+#include "binding.h"
 
 #include <memory>
 
@@ -23,16 +23,12 @@ struct CurveSegmentContext {
 struct CurvePrimitiveContext {
   CurveSegmentContext curve;
   UInt material_slot;
-  Var<MaterialBindingGpu> material_binding;
-  UInt packed_surface_shader;
-  UInt source_object_index;
+  PrimitiveBinding material;
   UInt source_primitive_index;
-  Bool has_volume;
-  Bool may_emit;
-  Bool has_transparent_shadow;
-  UInt triangle_emission_sampling;
 
-  [[nodiscard]] VolumeStackEntry volume_stack_entry() const noexcept;
+  [[nodiscard]] VolumeStackEntry volume_stack_entry() const noexcept {
+    return material.volume_stack_entry(curve.metadata.instance_id);
+  }
 };
 
 // Curves use a segment AABB as the acceleration primitive while Cycles uses
