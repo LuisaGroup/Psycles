@@ -867,12 +867,17 @@ def _scalar_scene() -> None:
         "value", np.array([0.25, 0.75], np.float32))
     data.attributes.new("Dye", "FLOAT", "POINT").data.foreach_set(
         "value", np.array([0.1, 0.1, 0.1, 0.2, 0.5, 0.8], np.float32))
-    for material, name in zip(data.materials, ("Dye", "Mottle")):
+    # Use one identical diagnostic shader on each slot. This isolates
+    # scalar domains from differences in per-strand material assignment.
+    for material in data.materials:
         tree = material.node_tree
-        node = tree.nodes.new("ShaderNodeAttribute")
-        node.attribute_name = name
+        combine = tree.nodes.new("ShaderNodeCombineColor")
+        for channel, name in enumerate(("Dye", "Mottle")):
+            node = tree.nodes.new("ShaderNodeAttribute")
+            node.attribute_name = name
+            tree.links.new(node.outputs[2], combine.inputs[channel])
         emission = next(n for n in tree.nodes if n.type == "EMISSION")
-        tree.links.new(node.outputs[2], emission.inputs["Strength"])
+        tree.links.new(combine.outputs[0], emission.inputs["Color"])
 
     mesh = bpy.data.meshes.new("Panel")
     mesh.from_pydata([(-0.22, -0.3, 0), (0.22, -0.3, 0), (0.22, 0.3, 0), (-0.22, 0.3, 0)],
@@ -900,7 +905,9 @@ def _scalar_scene() -> None:
 def _check_scalar_frame(pixels: np.ndarray, flux: float = 0.75) -> None:
     assert np.isfinite(pixels).all()
     # Strand 0 has constant green strength. Strand 1 interpolates the three red keys.
+    np.testing.assert_allclose(pixels[56:64, 56:58, 0], 0.1, atol=0.002)
     np.testing.assert_allclose(pixels[56:64, 56:58, 1], 0.25, atol=0.002)
+    np.testing.assert_allclose(pixels[56:64, 118:120, 1], 0.75, atol=0.002)
     np.testing.assert_allclose(pixels[56:64, 77:83, :3], 2 * flux, atol=0.002)
     red = pixels[56:64, 118:120, 0]
     assert abs(float(red.mean()) - 0.5) < 0.015, red
