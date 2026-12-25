@@ -11,23 +11,23 @@ void BuildContext::bind_open_pbr_base_attenuation(
     constexpr Vec3f white{1.f, 1.f, 1.f};
     const auto mix = [&](std::optional<OutputRef> a, OutputRef b, ScalarSocket factor) {
         if (factor.is(1.f)) return b;
-        const auto m = graph.add_node(node_type::mix_color, unique_name(name));
+        const auto m = graph.add_node(node_type::mix_color, ops.unique_name(name));
         if (a) static_cast<void>(graph.connect(*a, m, "A"));
         else static_cast<void>(graph.set_input(m, "A", SocketValue::color(white)));
         static_cast<void>(graph.connect(b, m, "B"));
-        bind_scalar(m, "Factor", factor);
+        ops.bind_scalar(m, "Factor", factor);
         return OutputRef{.node = m, .socket = "Color"};
     };
     const auto as_vector = [&](OutputRef ref) {
         return convert_output(graph, {ref, SocketType::color}, SocketType::vector,
-                              unique_name(name)).ref;
+                              ops.unique_name(name)).ref;
     };
     const auto as_color = [&](OutputRef ref) {
         return convert_output(graph, {ref, SocketType::vector}, SocketType::color,
-                              unique_name(name)).ref;
+                              ops.unique_name(name)).ref;
     };
     const auto scale = [&](OutputRef ref, ScalarSocket x) {
-        return add_vec_math_op(name, "SCALE", ref, {}, std::nullopt, {},
+        return ops.vector_math(name, "SCALE", ref, {}, std::nullopt, {},
                                std::nullopt, {}, x.link, x.value);
     };
     const auto base = lower_color_value(node, {"base_color"}, {.8f, .8f, .8f}).ref;
@@ -54,12 +54,12 @@ void BuildContext::bind_open_pbr_base_attenuation(
     }
     // (1-K)/(1-K*E) = 1/(1 + K/(1-K)*(1-E)). Bound the energy estimate
     // to avoid a pole from out-of-gamut inputs, preserving the actual colors.
-    auto loss = add_vec_math_op(name, "SUBTRACT", std::nullopt, white, as_vector(energy), {});
-    loss = add_vec_math_op(name, "MAXIMUM", loss, {}, std::nullopt, {});
-    loss = add_vec_math_op(name, "MINIMUM", loss, {}, std::nullopt, white);
-    const auto denom = add_vec_math_op(name, "ADD", scale(loss, internal_ratio), {},
+    auto loss = ops.vector_math(name, "SUBTRACT", std::nullopt, white, as_vector(energy), {});
+    loss = ops.vector_math(name, "MAXIMUM", loss, {}, std::nullopt, {});
+    loss = ops.vector_math(name, "MINIMUM", loss, {}, std::nullopt, white);
+    const auto denom = ops.vector_math(name, "ADD", scale(loss, internal_ratio), {},
                                        std::nullopt, white);
-    const auto delta = add_vec_math_op(name, "DIVIDE", std::nullopt, white, denom, {});
+    const auto delta = ops.vector_math(name, "DIVIDE", std::nullopt, white, denom, {});
     static_cast<void>(graph.connect(mix(std::nullopt, as_color(delta), amount),
                                     pbr, "CoatBaseAttenuation"));
 }
@@ -68,7 +68,7 @@ void BuildContext::bind_open_pbr_dielectric(const Node &node, NodeId pbr) {
     using S = ScalarSocket;
     const auto op = [&](const char *name, S a, S b, float folded) -> S {
         if (!a.link && !b.link) return {folded};
-        return {0.f, add_math_op(node.name + "_layer", name, a.link, a.value, b.link, b.value)};
+        return {0.f, ops.math(node.name + "_layer", name, a.link, a.value, b.link, b.value)};
     };
     const auto mul = [&](S a, S b) {
         if (a.is(0.f) || b.is(0.f)) return S{};
@@ -93,9 +93,9 @@ void BuildContext::bind_open_pbr_dielectric(const Node &node, NodeId pbr) {
     const S coat = scalar_socket(node, "coat_weight", 0.f);
     const S eta_c = hi(scalar_socket(node, "coat_ior", 1.6f), {1e-5f});
     const S rough_c = scalar_socket(node, "coat_roughness", 0.f);
-    bind_scalar(pbr, "CoatWeight", coat);
-    bind_scalar(pbr, "CoatIOR", eta_c);
-    bind_scalar(pbr, "CoatRoughness", rough_c);
+    ops.bind_scalar(pbr, "CoatWeight", coat);
+    ops.bind_scalar(pbr, "CoatIOR", eta_c);
+    ops.bind_scalar(pbr, "CoatRoughness", rough_c);
     if (!coat.is(0.f)) {
         const auto *sheet = resolve_direct_material_input(
             find_any_input(node, {"geometry_thin_walled", "thin_walled"}));
@@ -141,9 +141,9 @@ void BuildContext::bind_open_pbr_dielectric(const Node &node, NodeId pbr) {
                                            weight, sub(one, f0), metal, sub(one, trans));
         }
     }
-    bind_scalar(pbr, "IOR", eta);
-    bind_scalar(pbr, "SpecularIORLevel", {.5f});
-    bind_scalar(pbr, "Roughness", rough);
+    ops.bind_scalar(pbr, "IOR", eta);
+    ops.bind_scalar(pbr, "SpecularIORLevel", {.5f});
+    ops.bind_scalar(pbr, "Roughness", rough);
 }
 
 [[nodiscard]] bool BuildContext::bind_open_pbr_interior(const Node &node) {
@@ -310,12 +310,12 @@ void BuildContext::bind_open_pbr_dielectric(const Node &node, NodeId pbr) {
         auto level = scalar_socket(
             node, find_input(node, "specular_weight") ? "specular_weight" : "specular", 1.f);
         if (level.link) {
-            level.link = add_math_op(node.name + "_specular_level", "MULTIPLY",
+            level.link = ops.math(node.name + "_specular_level", "MULTIPLY",
                                      level.link, 0.f, std::nullopt, .5f);
         } else {
             level.value *= .5f;
         }
-        bind_scalar(pbr, "SpecularIORLevel", level);
+        ops.bind_scalar(pbr, "SpecularIORLevel", level);
         static_cast<void>(graph.set_property(
             pbr, "ReflectanceModel", SocketValue::string("WEIGHTED_REFLECTION")));
         bind_float_input(node, {"coat_weight", "coat"}, pbr, "CoatWeight", 0.0f);
@@ -342,7 +342,7 @@ void BuildContext::bind_open_pbr_dielectric(const Node &node, NodeId pbr) {
         if (!input) {
             return;
         }
-        const auto name = unique_name(node.name + "_" + socket);
+        const auto name = ops.unique_name(node.name + "_" + socket);
         std::optional<TypedOutput> direction;
         if (input->connection) {
             const auto out = lower_connection(*input->connection, ImageColorSpace::data);
@@ -389,7 +389,7 @@ void BuildContext::bind_open_pbr_dielectric(const Node &node, NodeId pbr) {
             return;
         }
         if (!tworld) {
-            const auto name = unique_name(node.name + "_Tworld");
+            const auto name = ops.unique_name(node.name + "_Tworld");
             // The UV derivative is a direction, so apply the forward object
             // transform. Cycles' Tangent node uses the normal transform.
             const auto uv0 = graph.add_node(node_type::attribute, name + "_uv0");
@@ -457,12 +457,12 @@ void BuildContext::bind_open_pbr_dielectric(const Node &node, NodeId pbr) {
             constexpr float cm_to_m = 0.01f;
             auto radius = scalar_socket(node, "subsurface_radius", 1.f);
             if (radius.link) {
-                radius.link = add_math_op(node.name + "_cm", "MULTIPLY", radius.link, 0.f,
+                radius.link = ops.math(node.name + "_cm", "MULTIPLY", radius.link, 0.f,
                                           std::nullopt, cm_to_m);
             } else {
                 radius.value = std::max(radius.value, 0.f) * cm_to_m;
             }
-            bind_scalar(pbr, "SubsurfaceScale", radius);
+            ops.bind_scalar(pbr, "SubsurfaceScale", radius);
         }
     } else {
         if (const auto *sr_in = find_input(node, "subsurface_radius");
@@ -508,12 +508,12 @@ void BuildContext::bind_open_pbr_dielectric(const Node &node, NodeId pbr) {
         auto luminance = scalar_socket(
             node, find_input(node, "emission_luminance") ? "emission_luminance" : "emission", 0.f);
         if (luminance.link) {
-            luminance.link = add_math_op(node.name + "_luminance", "MAXIMUM",
+            luminance.link = ops.math(node.name + "_luminance", "MAXIMUM",
                                          luminance.link, 0.f, std::nullopt, 0.f);
         } else {
             luminance.value = std::max(0.f, luminance.value);
         }
-        bind_scalar(pbr, "EmissionStrength", luminance);
+        ops.bind_scalar(pbr, "EmissionStrength", luminance);
     } else {
         bind_float_input(node, {"emission_luminance", "emission"},
                          pbr, "EmissionStrength", 0.f);

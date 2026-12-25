@@ -35,7 +35,7 @@ namespace psycles::adapter::usd::graph::detail {
             return std::nullopt;
         }
         const auto cid = graph.add_node(
-            node_type::constant_color, unique_name(node.name + "_ptex_empty"));
+            node_type::constant_color, ops.unique_name(node.name + "_ptex_empty"));
         static_cast<void>(
             graph.set_input(cid, "Color", SocketValue::color(missing)));
         return extract_channel_output(
@@ -88,9 +88,9 @@ namespace psycles::adapter::usd::graph::detail {
         static_cast<void>(graph.set_property(
             tex_id, "UnassociateAlpha", SocketValue::boolean(false)));
         const auto uv = graph.add_node(
-            node_type::uv_map, unique_name(node.name + "_uv"));
+            node_type::uv_map, ops.unique_name(node.name + "_uv"));
         const auto p2v = graph.add_node(
-            node_type::point_to_vector, unique_name(node.name + "_p2v"));
+            node_type::point_to_vector, ops.unique_name(node.name + "_p2v"));
         static_cast<void>(graph.connect(
             OutputRef{.node = uv, .socket = "UV"}, p2v, "Point"));
         static_cast<void>(graph.connect(
@@ -134,7 +134,7 @@ namespace psycles::adapter::usd::graph::detail {
     if (uniform) {
         const float inv_gamma = 1.0f / std::max(gamma_vec.x, 1.0e-5f);
         const auto gnode = graph.add_node(
-            node_type::gamma_color, unique_name(node.name));
+            node_type::gamma_color, ops.unique_name(node.name));
         bind_color_input(node, {"inputRGB", "input"}, gnode, "Color",
                          {0.5f, 0.5f, 0.5f}, ImageColorSpace::data, fallback);
         static_cast<void>(graph.set_input(
@@ -143,11 +143,11 @@ namespace psycles::adapter::usd::graph::detail {
     }
 
     const auto sep = graph.add_node(
-        node_type::separate_color, unique_name(node.name + "_sep"));
+        node_type::separate_color, ops.unique_name(node.name + "_sep"));
     bind_color_input(node, {"inputRGB", "input"}, sep, "Color",
                      {0.5f, 0.5f, 0.5f}, ImageColorSpace::data, fallback);
     const auto comb = graph.add_node(
-        node_type::combine_color, unique_name(node.name + "_comb"));
+        node_type::combine_color, ops.unique_name(node.name + "_comb"));
     const std::array<std::pair<std::string_view, float>, 3u> chans{{
         {"R", gamma_vec.x},
         {"G", gamma_vec.y},
@@ -155,7 +155,7 @@ namespace psycles::adapter::usd::graph::detail {
     }};
     for (const auto &[cname, g] : chans) {
         const auto pw = graph.add_node(
-            node_type::math, unique_name(node.name + "_pw"));
+            node_type::math, ops.unique_name(node.name + "_pw"));
         static_cast<void>(
             graph.set_property(pw, "Operation", SocketValue::string("POWER")));
         static_cast<void>(
@@ -191,7 +191,7 @@ namespace psycles::adapter::usd::graph::detail {
             break;
     }
     const auto mix = graph.add_node(
-        node_type::mix_color, unique_name(node.name));
+        node_type::mix_color, ops.unique_name(node.name));
     static_cast<void>(graph.set_property(
         mix, "BlendMode", SocketValue::string(blend_mode)));
     static_cast<void>(
@@ -210,7 +210,7 @@ namespace psycles::adapter::usd::graph::detail {
     const Node &node,
     std::string_view out_name) {
     const auto comb = graph.add_node(
-        node_type::combine_color, unique_name(node.name));
+        node_type::combine_color, ops.unique_name(node.name));
     bind_float_input(node, {"inputR", "input"}, comb, "R", 0.0f);
     bind_float_input(node, {"inputG", "input"}, comb, "G", 0.0f);
     bind_float_input(node, {"inputB", "input"}, comb, "B", 0.0f);
@@ -220,7 +220,7 @@ namespace psycles::adapter::usd::graph::detail {
 [[nodiscard]] std::optional<TypedOutput> BuildContext::lower_pxr_bump(
     const Node &node) {
     const auto bump = graph.add_node(
-        node_type::bump, unique_name(node.name));
+        node_type::bump, ops.unique_name(node.name));
     static_cast<void>(
         graph.set_property(bump, "Invert", SocketValue::boolean(false)));
     static_cast<void>(
@@ -242,7 +242,7 @@ namespace psycles::adapter::usd::graph::detail {
             const auto flt = convert_output(
                 graph, *out, SocketType::floating, node.name + "_sc");
             const auto mul = graph.add_node(
-                node_type::math, unique_name(node.name + "_mpu"));
+                node_type::math, ops.unique_name(node.name + "_mpu"));
             static_cast<void>(graph.set_property(
                 mul, "Operation", SocketValue::string("MULTIPLY")));
             static_cast<void>(graph.set_property(
@@ -300,7 +300,7 @@ void BuildContext::bind_scalar_tinted_color(
         }
         const auto mix = graph.add_node(
             node_type::mix_color,
-            unique_name(node.name + "_" + std::string{target_socket}));
+            ops.unique_name(node.name + "_" + std::string{target_socket}));
         static_cast<void>(
             graph.set_property(mix, "BlendMode", SocketValue::string("MIX")));
         static_cast<void>(
@@ -329,7 +329,7 @@ void BuildContext::bind_scalar_tinted_color(
                 graph, *out, SocketType::floating, node.name + "_tint");
             const auto mix = graph.add_node(
                 node_type::mix_color,
-                unique_name(node.name + "_" + std::string{target_socket}));
+                ops.unique_name(node.name + "_" + std::string{target_socket}));
             static_cast<void>(
                 graph.set_property(mix, "BlendMode", SocketValue::string("MIX")));
             static_cast<void>(
@@ -355,7 +355,7 @@ void BuildContext::bind_scalar_tinted_color(
     if (options.albedo_only_override || options.raw_ptex_only_override) {
         const auto em =
             graph.add_node(node_type::emission,
-                           unique_name(node.name + "_albedo_only"));
+                           ops.unique_name(node.name + "_albedo_only"));
         bind_color_input(node, {"baseColor"}, em, "Color",
                          {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
         static_cast<void>(
@@ -386,7 +386,7 @@ void BuildContext::bind_scalar_tinted_color(
             const auto flt = convert_output(
                 graph, *out, SocketType::floating, node.name + "_sh");
             const auto mul = graph.add_node(
-                node_type::math, unique_name(node.name + "_shw"));
+                node_type::math, ops.unique_name(node.name + "_shw"));
             static_cast<void>(graph.set_property(
                 mul, "Operation", SocketValue::string("MULTIPLY")));
             static_cast<void>(graph.set_property(
@@ -419,7 +419,7 @@ void BuildContext::bind_scalar_tinted_color(
             const auto flt = convert_output(
                 graph, *out, SocketType::floating, node.name + "_ccg");
             const auto sub = graph.add_node(
-                node_type::math, unique_name(node.name + "_ccr"));
+                node_type::math, ops.unique_name(node.name + "_ccr"));
             static_cast<void>(
                 graph.set_property(sub, "Operation", SocketValue::string("SUBTRACT")));
             static_cast<void>(
@@ -465,7 +465,7 @@ void BuildContext::bind_scalar_tinted_color(
         !dt_const.has_value() && has_resolvable_connection(node, {"diffTrans"});
     if ((dt_const && *dt_const > 1.0e-5f) || dt_dynamic) {
         const auto trans = graph.add_node(
-            node_type::translucent_bsdf, unique_name(node.name + "_trans"));
+            node_type::translucent_bsdf, ops.unique_name(node.name + "_trans"));
         const bool has_tc =
             has_resolvable_connection(node, {"transColor"}) ||
             resolved_constant_vec3(node, {"transColor"}).has_value();
@@ -481,7 +481,7 @@ void BuildContext::bind_scalar_tinted_color(
                 graph.connect(*normal_ref, trans, "Normal"));
         }
         const auto mix = graph.add_node(
-            node_type::mix_closure, unique_name(node.name + "_dtmix"));
+            node_type::mix_closure, ops.unique_name(node.name + "_dtmix"));
         if (dt_const) {
             static_cast<void>(graph.set_input(
                 mix, "Factor",
@@ -493,7 +493,7 @@ void BuildContext::bind_scalar_tinted_color(
                 const auto flt = convert_output(
                     graph, *out, SocketType::floating, node.name + "_dt");
                 const auto mul = graph.add_node(
-                    node_type::math, unique_name(node.name + "_dthalf"));
+                    node_type::math, ops.unique_name(node.name + "_dthalf"));
                 static_cast<void>(graph.set_property(
                     mul, "Operation", SocketValue::string("MULTIPLY")));
                 static_cast<void>(
@@ -528,7 +528,7 @@ void BuildContext::bind_pxr_lobe(const Node &node, std::string_view color,
         return;
     }
     const auto mul = graph.add_node(
-        node_type::multiply_color, unique_name(node.name + "_" + std::string{gain}));
+        node_type::multiply_color, ops.unique_name(node.name + "_" + std::string{gain}));
     bind_color_input(node, {color}, mul, "A", base, ImageColorSpace::data);
     bind_color_input(node, {gain}, mul, "B", {scale, scale, scale}, ImageColorSpace::data);
     static_cast<void>(graph.connect(
@@ -540,7 +540,7 @@ void BuildContext::bind_pxr_lobe(const Node &node, std::string_view color,
     if (options.albedo_only_override || options.raw_ptex_only_override) {
         const auto em =
             graph.add_node(node_type::emission,
-                           unique_name(node.name + "_albedo_only"));
+                           ops.unique_name(node.name + "_albedo_only"));
         bind_color_input(node, {"diffuseColor"}, em, "Color",
                          {0.5f, 0.5f, 0.5f}, ImageColorSpace::data);
         static_cast<void>(
@@ -589,7 +589,7 @@ void BuildContext::bind_pxr_lobe(const Node &node, std::string_view color,
                         const auto flt = convert_output(
                             graph, *out, SocketType::floating, node.name + "_" + std::string{name});
                         const auto pos = graph.add_node(
-                            node_type::math, unique_name(node.name + "_" + std::string{name} + "_pos"));
+                            node_type::math, ops.unique_name(node.name + "_" + std::string{name} + "_pos"));
                         static_cast<void>(graph.set_property(
                             pos, "Operation", SocketValue::string("MAXIMUM")));
                         static_cast<void>(graph.set_property(
@@ -615,7 +615,7 @@ void BuildContext::bind_pxr_lobe(const Node &node, std::string_view color,
             OutputRef sum_ref = dyn_terms[0];
             for (std::size_t i = 1; i < dyn_terms.size(); ++i) {
                 const auto add = graph.add_node(
-                    node_type::math, unique_name(node.name + "_sg_add"));
+                    node_type::math, ops.unique_name(node.name + "_sg_add"));
                 static_cast<void>(graph.set_property(
                     add, "Operation", SocketValue::string("ADD")));
                 static_cast<void>(graph.set_property(
@@ -626,7 +626,7 @@ void BuildContext::bind_pxr_lobe(const Node &node, std::string_view color,
             }
             if (const_sum > 0.0f) {
                 const auto add = graph.add_node(
-                    node_type::math, unique_name(node.name + "_sg_cadd"));
+                    node_type::math, ops.unique_name(node.name + "_sg_cadd"));
                 static_cast<void>(graph.set_property(
                     add, "Operation", SocketValue::string("ADD")));
                 static_cast<void>(graph.set_property(
@@ -637,7 +637,7 @@ void BuildContext::bind_pxr_lobe(const Node &node, std::string_view color,
                 sum_ref = OutputRef{.node = add, .socket = "Value"};
             }
             const auto total = graph.add_node(
-                node_type::math, unique_name(node.name + "_sg_max"));
+                node_type::math, ops.unique_name(node.name + "_sg_max"));
             static_cast<void>(graph.set_property(
                 total, "Operation", SocketValue::string("MAXIMUM")));
             static_cast<void>(graph.set_property(
@@ -646,7 +646,7 @@ void BuildContext::bind_pxr_lobe(const Node &node, std::string_view color,
             static_cast<void>(graph.set_input(
                 total, "B", SocketValue::floating(1.0f)));
             const auto inv = graph.add_node(
-                node_type::math, unique_name(node.name + "_sg_inv"));
+                node_type::math, ops.unique_name(node.name + "_sg_inv"));
             static_cast<void>(graph.set_property(
                 inv, "Operation", SocketValue::string("DIVIDE")));
             static_cast<void>(graph.set_property(
@@ -664,7 +664,7 @@ void BuildContext::bind_pxr_lobe(const Node &node, std::string_view color,
         }
 
         const auto fres = graph.add_node(
-            node_type::fresnel, unique_name(node.name + "_fres"));
+            node_type::fresnel, ops.unique_name(node.name + "_fres"));
         bind_float_input(node, {"glassIor", "ior"}, fres, "IOR", 1.5f);
         if (normal) {
             static_cast<void>(graph.connect(*normal, fres, "Normal"));
@@ -672,7 +672,7 @@ void BuildContext::bind_pxr_lobe(const Node &node, std::string_view color,
                 fres, "NormalLinked", SocketValue::boolean(true)));
         }
         const auto omf = graph.add_node(
-            node_type::math, unique_name(node.name + "_omf"));
+            node_type::math, ops.unique_name(node.name + "_omf"));
         static_cast<void>(graph.set_property(
             omf, "Operation", SocketValue::string("SUBTRACT")));
         static_cast<void>(graph.set_property(
@@ -684,7 +684,7 @@ void BuildContext::bind_pxr_lobe(const Node &node, std::string_view color,
         OutputRef under_f{.node = omf, .socket = "Value"};
         if (inv_s_dyn || std::abs(inv_s_const - 1.0f) > 1.0e-6f) {
             const auto sc = graph.add_node(
-                node_type::math, unique_name(node.name + "_uw_scale"));
+                node_type::math, ops.unique_name(node.name + "_uw_scale"));
             static_cast<void>(graph.set_property(
                 sc, "Operation", SocketValue::string("MULTIPLY")));
             static_cast<void>(graph.set_property(
@@ -731,7 +731,7 @@ void BuildContext::bind_pxr_lobe(const Node &node, std::string_view color,
         }
         const auto mul = graph.add_node(
             node_type::multiply_color,
-            unique_name(node.name + "_" + std::string{gain} + "_part"));
+            ops.unique_name(node.name + "_" + std::string{gain} + "_part"));
         bind_pxr_lobe(node, color, gain, mul, "A", base, scale);
         if (extra_color) {
             static_cast<void>(graph.connect(*extra_color, mul, "B"));
@@ -753,7 +753,7 @@ void BuildContext::bind_pxr_lobe(const Node &node, std::string_view color,
             result = out;
             return;
         }
-        const auto sum = graph.add_node(node_type::add_closure, unique_name(node.name + "_sum"));
+        const auto sum = graph.add_node(node_type::add_closure, ops.unique_name(node.name + "_sum"));
         static_cast<void>(graph.connect(*result, sum, "A"));
         static_cast<void>(graph.connect(out, sum, "B"));
         result = OutputRef{.node = sum, .socket = "Closure"};
@@ -764,7 +764,7 @@ void BuildContext::bind_pxr_lobe(const Node &node, std::string_view color,
     // specular refraction, diffuse, and double-sided diffuse transmission.
     constexpr Vec3f white{1.0f, 1.0f, 1.0f};
     if (has_interface) {
-        const auto glass = graph.add_node(node_type::glass_bsdf, unique_name(node.name + "_glass"));
+        const auto glass = graph.add_node(node_type::glass_bsdf, ops.unique_name(node.name + "_glass"));
         bind_float_input(node, {"glassRoughness", "roughness"}, glass, "Roughness", 0.0f);
         bind_float_input(node, {"glassIor", "ior"}, glass, "IOR", 1.5f);
         bind_color_input(node, {"reflectionGain"}, glass, "ReflectionTint",
@@ -784,14 +784,14 @@ void BuildContext::bind_pxr_lobe(const Node &node, std::string_view color,
     if (diffuse || opaque_specular) {
         const auto id = graph.add_node(
             opaque_specular ? node_type::principled_bsdf : node_type::diffuse_bsdf,
-            unique_name(node.name + "_base"));
+            ops.unique_name(node.name + "_base"));
         const auto socket = opaque_specular ? "BaseColor" : "Color";
         constexpr Vec3f gray{0.5f, 0.5f, 0.5f};
         const bool back_color = two_sided &&
             !enabled("diffuseBackUseDiffuseColor", 1.0f);
         if (diffuse && (!two_sided || back_color)) {
-            const auto geom = graph.add_node(node_type::geometry, unique_name(node.name + "_side"));
-            const auto side = graph.add_node(node_type::mix_color, unique_name(node.name + "_sides"));
+            const auto geom = graph.add_node(node_type::geometry, ops.unique_name(node.name + "_side"));
+            const auto side = graph.add_node(node_type::mix_color, ops.unique_name(node.name + "_sides"));
             static_cast<void>(graph.connect(
                 OutputRef{.node = geom, .socket = "Backfacing"}, side, "Factor"));
             bind_scaled_pxr_lobe("diffuseColor", "diffuseGain", side, "A", gray, 1.0f,
@@ -829,25 +829,25 @@ void BuildContext::bind_pxr_lobe(const Node &node, std::string_view color,
     // interface, scale diffuse and diffuseTransmit by (1 - F) / max(1, sum).
     if (dtrans) {
         const auto trans = graph.add_node(
-            node_type::translucent_bsdf, unique_name(node.name + "_dtrans"));
+            node_type::translucent_bsdf, ops.unique_name(node.name + "_dtrans"));
         bind_scaled_pxr_lobe("diffuseTransmitColor", "diffuseTransmitGain",
                              trans, "Color", white, 0.0f, 1.0f, under_weight_color);
         append(trans);
     }
     if (!result) {
-        const auto black = graph.add_node(node_type::diffuse_bsdf, unique_name(node.name + "_black"));
+        const auto black = graph.add_node(node_type::diffuse_bsdf, ops.unique_name(node.name + "_black"));
         static_cast<void>(graph.set_input(black, "Color", SocketValue::color({0.0f, 0.0f, 0.0f})));
         append(black);
     }
     auto surf_out = *result;
     if (refract && enabled("thinShadow", 1.0f)) {
         const auto lp = graph.add_node(
-            node_type::light_path, unique_name(node.name + "_thin_lp"));
+            node_type::light_path, ops.unique_name(node.name + "_thin_lp"));
         const auto tr = graph.add_node(
-            node_type::transparent_bsdf, unique_name(node.name + "_thin_tr"));
+            node_type::transparent_bsdf, ops.unique_name(node.name + "_thin_tr"));
         bind_pxr_lobe(node, "refractionColor", "refractionGain", tr, "Color", white, 0.0f);
         const auto sh_mix = graph.add_node(
-            node_type::mix_closure, unique_name(node.name + "_thin_sh_mix"));
+            node_type::mix_closure, ops.unique_name(node.name + "_thin_sh_mix"));
         static_cast<void>(graph.connect(
             OutputRef{.node = lp, .socket = "IsShadowRay"}, sh_mix, "Factor"));
         static_cast<void>(graph.connect(surf_out, sh_mix, "A"));
@@ -886,7 +886,7 @@ void BuildContext::bind_pxr_lobe(const Node &node, std::string_view color,
             options.meters_per_unit > 0.0f ? 1.0f / options.meters_per_unit : 1.0f;
         if (scale != 1.0f && has_resolvable_connection(node, {"densityFloat"})) {
             const auto mul = graph.add_node(
-                node_type::math, unique_name(node.name + "_density_per_meter"));
+                node_type::math, ops.unique_name(node.name + "_density_per_meter"));
             static_cast<void>(graph.set_property(
                 mul, "Operation", SocketValue::string("MULTIPLY")));
             static_cast<void>(graph.set_property(

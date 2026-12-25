@@ -3,6 +3,7 @@
 #include <psycles/bridge/usd/graph/builder.h>
 
 #include <psycles/compiler/graph/core_nodes.h>
+#include <psycles/compiler/graph/values.h>
 
 #include <algorithm>
 #include <array>
@@ -18,6 +19,9 @@ namespace psycles::adapter::usd::graph::detail {
 
 namespace node_type = compiler::node_type;
 
+using compiler::graph::ScalarSocket;
+using compiler::graph::TypedOutput;
+using compiler::graph::convert_output;
 using scene::ImageColorSpace;
 using scene::ImageId;
 using scene::NodeId;
@@ -26,11 +30,6 @@ using scene::ShaderDomain;
 using scene::ShaderGraph;
 using scene::SocketType;
 using scene::SocketValue;
-
-struct TypedOutput {
-    OutputRef ref;
-    SocketType type{SocketType::floating};
-};
 
 [[nodiscard]] inline std::string to_lower(std::string_view s) {
     std::string out{s};
@@ -121,106 +120,13 @@ struct TypedOutput {
     return "REPEAT";
 }
 
-[[nodiscard]] inline TypedOutput convert_output(
-    ShaderGraph &graph,
-    TypedOutput src,
-    SocketType target_type,
-    std::string_view tag) {
-    if (src.type == target_type) {
-        return src;
-    }
-    // Convert vector/color/point/normal/floating cleanly via core convert nodes.
-    auto via = [&](std::string_view conv_type,
-                   std::string_view label,
-                   std::string_view in_sock,
-                   std::string_view out_sock,
-                   SocketType new_type) -> TypedOutput {
-        const auto cid = graph.add_node(std::string{conv_type},
-                                        std::string{label});
-        static_cast<void>(graph.connect(src.ref, cid, std::string{in_sock}));
-        src = {OutputRef{.node = cid, .socket = std::string{out_sock}}, new_type};
-        return src;
-    };
-
-    if (target_type == SocketType::vector) {
-        if (src.type == SocketType::point) {
-            return via(node_type::point_to_vector, std::string{tag} + "_p2v",
-                       "Point", "Vector", SocketType::vector);
-        }
-        if (src.type == SocketType::color) {
-            return via(node_type::color_to_vector, std::string{tag} + "_c2v",
-                       "Color", "Vector", SocketType::vector);
-        }
-        if (src.type == SocketType::normal) {
-            return via(node_type::normal_to_vector, std::string{tag} + "_n2v",
-                       "Normal", "Vector", SocketType::vector);
-        }
-        if (src.type == SocketType::float3) {
-            return via(node_type::float3_to_vector, std::string{tag} + "_f3v",
-                       "Value", "Vector", SocketType::vector);
-        }
-        if (src.type == SocketType::floating) {
-            src = via(node_type::scalar_to_color, std::string{tag} + "_s2c",
-                      "Value", "Color", SocketType::color);
-            return via(node_type::color_to_vector, std::string{tag} + "_c2v",
-                       "Color", "Vector", SocketType::vector);
-        }
-    } else if (target_type == SocketType::color) {
-        if (src.type == SocketType::floating) {
-            return via(node_type::scalar_to_color, std::string{tag} + "_s2c",
-                       "Value", "Color", SocketType::color);
-        }
-        if (src.type == SocketType::vector) {
-            return via(node_type::vector_to_color, std::string{tag} + "_v2c",
-                       "Vector", "Color", SocketType::color);
-        }
-        if (src.type == SocketType::point) {
-            src = via(node_type::point_to_vector, std::string{tag} + "_p2v",
-                      "Point", "Vector", SocketType::vector);
-            return via(node_type::vector_to_color, std::string{tag} + "_v2c",
-                       "Vector", "Color", SocketType::color);
-        }
-        if (src.type == SocketType::normal) {
-            src = via(node_type::normal_to_vector, std::string{tag} + "_n2v",
-                      "Normal", "Vector", SocketType::vector);
-            return via(node_type::vector_to_color, std::string{tag} + "_v2c",
-                       "Vector", "Color", SocketType::color);
-        }
-    } else if (target_type == SocketType::floating) {
-        if (src.type == SocketType::color) {
-            return via(node_type::color_to_scalar, std::string{tag} + "_c2s",
-                       "Color", "Value", SocketType::floating);
-        }
-        if (src.type == SocketType::vector) {
-            return via(node_type::vector_to_scalar, std::string{tag} + "_v2s",
-                       "Vector", "Value", SocketType::floating);
-        }
-    } else if (target_type == SocketType::normal) {
-        if (src.type == SocketType::vector) {
-            return via(node_type::vector_to_normal, std::string{tag} + "_v2n",
-                       "Vector", "Normal", SocketType::normal);
-        }
-        if (src.type == SocketType::color) {
-            src = via(node_type::color_to_vector, std::string{tag} + "_c2v",
-                      "Color", "Vector", SocketType::vector);
-            return via(node_type::vector_to_normal, std::string{tag} + "_v2n",
-                       "Vector", "Normal", SocketType::normal);
-        }
-    } else if (target_type == SocketType::point) {
-        if (src.type == SocketType::vector) {
-            return via(node_type::vector_to_point, std::string{tag} + "_v2p",
-                       "Vector", "Point", SocketType::point);
-        }
-    }
-    return src;
-}
-
 class BuildContext {
 public:
     const Network &network;
     const ImageResolver &image_resolver;
     BuildOptions options{};
     ShaderGraph graph;
+    compiler::graph::ValueBuilder ops{graph};
     std::vector<compiler::ShaderFrontendDiagnostic> diagnostics;
     // A shared shader output can feed both albedo and utility inputs. Only a
     // disabled Ptex texture on the albedo path can use the material base color.
@@ -233,7 +139,6 @@ public:
     std::map<std::string, NodeId, std::less<>> sep_nodes;
     std::set<std::string, std::less<>> active_stack;
     std::uint64_t synthetic_image_id{1000000u};
-    std::uint64_t helper_seq{0u};
     float dispersion_abbe{0.0f};
     scene::EmissionSampling emission_sampling{scene::EmissionSampling::automatic};
 
@@ -254,10 +159,6 @@ public:
             })) {
             ptex_base_color = value_as_vec3(*base->value);
         }
-    }
-
-    [[nodiscard]] std::string unique_name(std::string_view base) {
-        return std::string{base} + "_" + std::to_string(helper_seq++);
     }
 
     [[nodiscard]] static std::string_view strip_inputs_prefix(
@@ -323,7 +224,7 @@ public:
             if (const auto *v3 = std::get_if<Vec3f>(&*mat_in->value)) {
                 const auto cid = graph.add_node(
                     node_type::constant_color,
-                    unique_name("mat_" + std::string{param}));
+                    ops.unique_name("mat_" + std::string{param}));
                 static_cast<void>(
                     graph.set_input(cid, "Color", SocketValue::color(*v3)));
                 res = TypedOutput{
@@ -335,7 +236,7 @@ public:
             } else if (const auto f = value_as_float(*mat_in->value)) {
                 const auto fid = graph.add_node(
                     node_type::constant_float,
-                    unique_name("mat_" + std::string{param}));
+                    ops.unique_name("mat_" + std::string{param}));
                 static_cast<void>(
                     graph.set_input(fid, "Value", SocketValue::floating(*f)));
                 res = TypedOutput{
@@ -441,12 +342,12 @@ public:
             if (const auto out =
                     lower_connection(*in->connection, colorspace, ptex_fallback)) {
                 return convert_output(
-                    graph, *out, SocketType::color, unique_name(usd_node.name + "_cv"));
+                    graph, *out, SocketType::color, ops.unique_name(usd_node.name + "_cv"));
             }
         }
         const auto c = resolved_constant_vec3(usd_node, usd_names).value_or(fallback);
         const auto cid = graph.add_node(
-            node_type::constant_color, unique_name(usd_node.name + "_cc"));
+            node_type::constant_color, ops.unique_name(usd_node.name + "_cc"));
         static_cast<void>(graph.set_input(cid, "Color", SocketValue::color(c)));
         return TypedOutput{OutputRef{.node = cid, .socket = "Color"}, SocketType::color};
     }
@@ -541,41 +442,6 @@ public:
         return fallback;
     }
 
-    [[nodiscard]] TypedOutput texture_rgb(
-        TypedOutput src, Vec3f scale, Vec3f bias, bool tangent_normal) {
-        if (tangent_normal) {
-            // USD passes a signed XYZ normal. Cycles' tangent Normal Map
-            // consumes 0..1. Fold the inverse encoding into scale and bias
-            // so the common (2, -1) transform is an exact no-op.
-            scale = {scale.x * .5f, scale.y * .5f, scale.z * .5f};
-            bias = {(bias.x + 1.f) * .5f, (bias.y + 1.f) * .5f, (bias.z + 1.f) * .5f};
-        }
-        if (scale == Vec3f{1.f, 1.f, 1.f} && bias == Vec3f{}) {
-            return convert_output(graph, src, SocketType::color, unique_name("rgb"));
-        }
-        const auto vec = convert_output(graph, src, SocketType::vector, unique_name("tex"));
-        const auto mul = graph.add_node(node_type::vector_math, unique_name("texture_rgb"));
-        static_cast<void>(graph.set_property(
-            mul, "Operation", SocketValue::string("MULTIPLY_ADD")));
-        static_cast<void>(graph.connect(vec.ref, mul, "A"));
-        static_cast<void>(graph.set_input(mul, "B", SocketValue::vector(scale)));
-        static_cast<void>(graph.set_input(mul, "C", SocketValue::vector(bias)));
-        return convert_output(graph, TypedOutput{OutputRef{mul, "Vector"}, SocketType::vector},
-                              SocketType::color, unique_name("rgb"));
-    }
-
-    [[nodiscard]] TypedOutput texture_channel(
-        OutputRef src, float scale, float bias) {
-        if (scale == 1.f && bias == 0.f) return {src, SocketType::floating};
-        const auto mul = graph.add_node(node_type::math, unique_name("texture_channel"));
-        static_cast<void>(graph.set_property(
-            mul, "Operation", SocketValue::string("MULTIPLY_ADD")));
-        static_cast<void>(graph.connect(src, mul, "A"));
-        static_cast<void>(graph.set_input(mul, "B", SocketValue::floating(scale)));
-        static_cast<void>(graph.set_input(mul, "C", SocketValue::floating(bias)));
-        return {OutputRef{mul, "Value"}, SocketType::floating};
-    }
-
     [[nodiscard]] std::optional<TypedOutput> lower_image_texture(
         const Node &node,
         std::string_view out_name,
@@ -642,18 +508,18 @@ public:
                     // A missing file has the same value as a missing UDIM,
                     // before scale, bias and signed-normal conversion.
                     const auto scalar = [&](float value, float gain, float offset) {
-                        const auto id = graph.add_node(node_type::constant_float, unique_name("uv_fallback"));
+                        const auto id = graph.add_node(node_type::constant_float, ops.unique_name("uv_fallback"));
                         static_cast<void>(graph.set_input(id, "Value", SocketValue::floating(value)));
-                        return texture_channel({id, "Value"}, gain, offset);
+                        return ops.texture_channel({id, "Value"}, gain, offset);
                     };
                     if (lo == "r") return scalar(fallback.x, scale.x, bias.x);
                     if (lo == "g") return scalar(fallback.y, scale.y, bias.y);
                     if (lo == "b") return scalar(fallback.z, scale.z, bias.z);
                     if (lo == "a" || lo == "alpha") return scalar(fallback.w, scale.w, bias.w);
-                    const auto id = graph.add_node(node_type::constant_color, unique_name("uv_fallback"));
+                    const auto id = graph.add_node(node_type::constant_color, ops.unique_name("uv_fallback"));
                     static_cast<void>(graph.set_input(
                         id, "Color", SocketValue::color({fallback.x, fallback.y, fallback.z})));
-                    return texture_rgb({OutputRef{id, "Color"}, SocketType::color},
+                    return ops.texture_rgb({OutputRef{id, "Color"}, SocketType::color},
                                        {scale.x, scale.y, scale.z}, {bias.x, bias.y, bias.z},
                                        tangent_normal);
                 }
@@ -716,7 +582,7 @@ public:
         }
 
         if (lo == "a" || lo == "alpha") {
-            return texture_channel({tex_id, "Alpha"}, scale.w, bias.w);
+            return ops.texture_channel({tex_id, "Alpha"}, scale.w, bias.w);
         }
         if (lo == "r" || lo == "g" || lo == "b" ||
             (lo == "out" && node.shader_id == "ND_image_float")) {
@@ -730,87 +596,17 @@ public:
                     OutputRef{.node = tex_id, .socket = "Color"}, sep, "Color"));
                 sep_nodes.emplace(node.name, sep);
             }
-            if (lo == "g") return texture_channel({sep, "G"}, scale.y, bias.y);
-            if (lo == "b") return texture_channel({sep, "B"}, scale.z, bias.z);
-            return texture_channel({sep, "R"}, scale.x, bias.x);
+            if (lo == "g") return ops.texture_channel({sep, "G"}, scale.y, bias.y);
+            if (lo == "b") return ops.texture_channel({sep, "B"}, scale.z, bias.z);
+            return ops.texture_channel({sep, "R"}, scale.x, bias.x);
         }
-        return texture_rgb({OutputRef{tex_id, "Color"}, SocketType::color},
+        return ops.texture_rgb({OutputRef{tex_id, "Color"}, SocketType::color},
                            {scale.x, scale.y, scale.z}, {bias.x, bias.y, bias.z},
                            tangent_normal);
     }
 
-    [[nodiscard]] OutputRef add_math_op(
-        std::string_view tag,
-        std::string_view op,
-        std::optional<OutputRef> a_conn,
-        float a_val,
-        std::optional<OutputRef> b_conn,
-        float b_val,
-        bool clamp_result = false) {
-        const auto m = graph.add_node(node_type::math, unique_name(std::string{tag}));
-        static_cast<void>(graph.set_property(m, "Operation", SocketValue::string(std::string{op})));
-        static_cast<void>(graph.set_property(m, "Clamp", SocketValue::boolean(clamp_result)));
-        if (a_conn) static_cast<void>(graph.connect(*a_conn, m, "A"));
-        else static_cast<void>(graph.set_input(m, "A", SocketValue::floating(a_val)));
-        if (b_conn) static_cast<void>(graph.connect(*b_conn, m, "B"));
-        else static_cast<void>(graph.set_input(m, "B", SocketValue::floating(b_val)));
-        return {.node = m, .socket = "Value"};
-    }
-
-    [[nodiscard]] OutputRef add_vec_math_op(
-        std::string_view tag,
-        std::string_view op,
-        std::optional<OutputRef> a_conn,
-        Vec3f a_val,
-        std::optional<OutputRef> b_conn,
-        Vec3f b_val,
-        std::optional<OutputRef> c_conn = std::nullopt,
-        Vec3f c_val = {},
-        std::optional<OutputRef> scale_conn = std::nullopt,
-        float scale_val = 1.0f) {
-        const auto m = graph.add_node(node_type::vector_math, unique_name(std::string{tag}));
-        static_cast<void>(graph.set_property(m, "Operation", SocketValue::string(std::string{op})));
-        if (a_conn) static_cast<void>(graph.connect(*a_conn, m, "A"));
-        else static_cast<void>(graph.set_input(m, "A", SocketValue::vector(a_val)));
-        if (b_conn) static_cast<void>(graph.connect(*b_conn, m, "B"));
-        else static_cast<void>(graph.set_input(m, "B", SocketValue::vector(b_val)));
-        if (c_conn) static_cast<void>(graph.connect(*c_conn, m, "C"));
-        else static_cast<void>(graph.set_input(m, "C", SocketValue::vector(c_val)));
-        if (scale_conn) static_cast<void>(graph.connect(*scale_conn, m, "Scale"));
-        else static_cast<void>(graph.set_input(m, "Scale", SocketValue::floating(scale_val)));
-        return {.node = m, .socket = "Vector"};
-    }
-
-    [[nodiscard]] OutputRef emit_uv_vector(std::string_view tag, int uv_idx = 0) {
-        const auto uv = graph.add_node(node_type::uv_map, unique_name(std::string{tag} + "_uv"));
-        if (uv_idx > 0) {
-            static_cast<void>(graph.set_property(
-                uv, "Attribute", SocketValue::string("st" + std::to_string(uv_idx))));
-        }
-        const auto p2v = graph.add_node(
-            node_type::point_to_vector, unique_name(std::string{tag} + "_p2v"));
-        static_cast<void>(graph.connect(OutputRef{.node = uv, .socket = "UV"}, p2v, "Point"));
-        return {.node = p2v, .socket = "Vector"};
-    }
-
-    [[nodiscard]] OutputRef apply_2d_uv_transform(
-        std::string_view tag,
-        OutputRef base_uv,
-        Vec2f trans,
-        Vec2f scale,
-        float rot_deg) {
-        if (trans == Vec2f{0.f, 0.f} && scale == Vec2f{1.f, 1.f} &&
-            std::abs(rot_deg) <= 1.0e-6f) {
-            return base_uv;
-        }
-        constexpr float k_deg_to_rad = 3.14159265358979323846f / 180.0f;
-        const auto map = graph.add_node(node_type::mapping, unique_name(std::string{tag} + "_map"));
-        static_cast<void>(graph.set_property(map, "VectorType", SocketValue::string("POINT")));
-        static_cast<void>(graph.set_input(map, "Location", SocketValue::vector({trans.x, trans.y, 0.f})));
-        static_cast<void>(graph.set_input(map, "Rotation", SocketValue::vector({0.f, 0.f, rot_deg * k_deg_to_rad})));
-        static_cast<void>(graph.set_input(map, "Scale", SocketValue::vector({scale.x, scale.y, 1.f})));
-        static_cast<void>(graph.connect(base_uv, map, "Vector"));
-        return {.node = map, .socket = "Vector"};
+    [[nodiscard]] static std::string uv_attribute(int index) {
+        return index > 0 ? "st" + std::to_string(index) : std::string{};
     }
 
     enum class WorldFrame { usd, core };
@@ -914,8 +710,6 @@ public:
     [[nodiscard]] std::optional<OutputRef> lower_preview_surface(
         const Node &node);
 
-    [[nodiscard]] OutputRef reorient_normal(OutputRef base, OutputRef grain);
-
     // OmniPBR and OmniGlass specify a signed tangent convention and
     // scale the two tangential components, leaving Z unchanged. The detail
     // layer samples its own transform of the original UVs.
@@ -943,19 +737,8 @@ public:
         const Node &node,
         bool opacity_variant);
 
-    // Scalar sockets in external materials are commonly a mixture of constants and
-    // maps. Fold constant subexpressions during translation and only emit
-    // arithmetic nodes downstream of a real link.
-    struct ScalarSocket {
-        float value{};
-        std::optional<OutputRef> link{};
-        [[nodiscard]] bool is(float v) const { return !link && value == v; }
-    };
-
     [[nodiscard]] ScalarSocket scalar_socket(
         const Node &node, std::string_view name, float fallback);
-
-    void bind_scalar(NodeId id, std::string_view socket, const ScalarSocket &x);
 
     // OmniImage's alpha_mode is a separate enum from base::mono_mode.
     // A color image's default mono component is its alpha (1 for RGB).

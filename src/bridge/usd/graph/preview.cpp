@@ -1,5 +1,7 @@
 #include "context.h"
 
+#include <psycles/compiler/graph/surfaces/normal.h>
+
 namespace psycles::adapter::usd::graph::detail {
 
 [[nodiscard]] std::optional<OutputRef> BuildContext::lower_preview_surface(
@@ -7,7 +9,7 @@ namespace psycles::adapter::usd::graph::detail {
     if (options.albedo_only_override || options.raw_ptex_only_override) {
         const auto em =
             graph.add_node(node_type::emission,
-                           unique_name(node.name + "_albedo_only"));
+                           ops.unique_name(node.name + "_albedo_only"));
         bind_color_input(
             node, {"diffuseColor"}, em, "Color",
             {0.5f, 0.5f, 0.5f},
@@ -137,29 +139,23 @@ namespace psycles::adapter::usd::graph::detail {
                 normal = lower_image_texture(*source, conn.output, ImageColorSpace::data, true);
             } else if (const auto value = lower_connection(conn, ImageColorSpace::data)) {
                 normal = value->type == SocketType::normal
-                    ? *value : texture_rgb(*value, {1.f, 1.f, 1.f}, {}, true);
+                    ? *value : ops.texture_rgb(*value, {1.f, 1.f, 1.f}, {}, true);
             }
         } else if (input->value) {
             if (const auto n = value_as_vec3(*input->value);
                 n && *n != Vec3f{0.f, 0.f, 1.f}) {
                 const auto color = graph.add_node(node_type::constant_color,
-                                                  unique_name("tangent_normal"));
+                                                  ops.unique_name("tangent_normal"));
                 static_cast<void>(graph.set_input(color, "Color", SocketValue::color({
                     (n->x + 1.f) * .5f, (n->y + 1.f) * .5f, (n->z + 1.f) * .5f})));
                 normal = TypedOutput{OutputRef{color, "Color"}, SocketType::color};
             }
         }
         if (normal && normal->type != SocketType::normal) {
-            const auto nmap = graph.add_node(node_type::normal_map, node.name + "_nmap");
-            bind_tangent_uv(nmap, input);
-            static_cast<void>(graph.set_property(
-                nmap, "Space", SocketValue::string("TANGENT")));
-            static_cast<void>(graph.set_property(
-                nmap, "Convention", SocketValue::string("OPENGL")));
-            static_cast<void>(graph.set_property(
-                nmap, "Base", SocketValue::string("ORIGINAL")));
-            static_cast<void>(graph.connect(normal->ref, nmap, "Color"));
-            normal = TypedOutput{OutputRef{nmap, "Normal"}, SocketType::normal};
+            const auto output = compiler::surfaces::tangent_normal(
+                graph, node.name + "_nmap", normal->ref, false);
+            bind_tangent_uv(output.node, input);
+            normal = TypedOutput{output, SocketType::normal};
         }
         if (normal) {
             static_cast<void>(graph.connect(normal->ref, pbr, "Normal"));
@@ -167,28 +163,6 @@ namespace psycles::adapter::usd::graph::detail {
     }
 
     return OutputRef{.node = pbr, .socket = "Closure"};
-}
-
-[[nodiscard]] OutputRef BuildContext::reorient_normal(OutputRef base, OutputRef grain) {
-    // Reoriented normal mapping. Rotate the detail vector from +Z
-    // onto the primary normal. Multiply through by (1 + base.z)
-    // before normalizing to avoid a division at grazing angles.
-    const auto axis = add_vec_math_op("base_axis", "ADD", base, {},
-                                      std::nullopt, {0.f, 0.f, 1.f});
-    const auto reflected = add_vec_math_op("detail_axis", "MULTIPLY", grain, {},
-                                           std::nullopt, {-1.f, -1.f, 1.f});
-    auto dot = add_vec_math_op("axis_dot", "DOT_PRODUCT", axis, {}, reflected, {});
-    dot.socket = "Value";
-    auto z = add_vec_math_op("axis_z", "DOT_PRODUCT", axis, {},
-                             std::nullopt, {0.f, 0.f, 1.f});
-    z.socket = "Value";
-    const auto a = add_vec_math_op("project", "SCALE", axis, {}, std::nullopt,
-                                   {}, std::nullopt, {}, dot);
-    const auto b = add_vec_math_op("tangent", "SCALE", reflected, {}, std::nullopt,
-                                   {}, std::nullopt, {}, z);
-    const auto rotated = add_vec_math_op("reorient", "SUBTRACT", a, {}, b, {});
-    return add_vec_math_op("combined_normal", "NORMALIZE", rotated, {},
-                                     std::nullopt, {});
 }
 
 } // namespace psycles::adapter::usd::graph::detail

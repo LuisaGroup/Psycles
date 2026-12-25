@@ -9,16 +9,16 @@ namespace psycles::adapter::usd::graph::detail {
     }
     const OutputRef col = convert_output(
         graph, {vector, SocketType::vector},
-        SocketType::color, unique_name(std::string{tag} + "_c")).ref;
-    const auto sep = graph.add_node(node_type::separate_xyz, unique_name(std::string{tag} + "_sep"));
+        SocketType::color, ops.unique_name(std::string{tag} + "_c")).ref;
+    const auto sep = graph.add_node(node_type::separate_xyz, ops.unique_name(std::string{tag} + "_sep"));
     static_cast<void>(graph.connect(col, sep, "Vector"));
     // Y-up USD to Z-up core is (x, -z, y). The inverse is (x, z, -y).
     const bool core = to == WorldFrame::core;
-    const OutputRef neg = add_math_op(
+    const OutputRef neg = ops.math(
         std::string{tag} + (core ? "_negz" : "_negy"), "MULTIPLY",
         OutputRef{sep, core ? "Z" : "Y"}, 0.f, std::nullopt, -1.0f);
     const auto comb = graph.add_node(
-        node_type::combine_xyz, unique_name(std::string{tag} + (core ? "_core" : "_usd")));
+        node_type::combine_xyz, ops.unique_name(std::string{tag} + (core ? "_core" : "_usd")));
     static_cast<void>(graph.connect(OutputRef{sep, "X"}, comb, "X"));
     static_cast<void>(graph.connect(core ? neg : OutputRef{sep, "Z"}, comb, "Y"));
     static_cast<void>(graph.connect(core ? OutputRef{sep, "Y"} : neg, comb, "Z"));
@@ -27,7 +27,7 @@ namespace psycles::adapter::usd::graph::detail {
 
 [[nodiscard]] OutputRef BuildContext::build_mdl_uv(const Node &node, bool detail) {
     const int uv_idx = static_cast<int>(resolved_constant_int(node, {"uv_space_index"}).value_or(0));
-    const OutputRef base_uv = emit_uv_vector(node.name, uv_idx);
+    const OutputRef base_uv = ops.uv_vector(node.name, uv_attribute(uv_idx));
     Vec2f trans{0.f, 0.f};
     Vec2f scale{1.f, 1.f};
     if (const auto *in = resolve_direct_material_input(
@@ -42,7 +42,7 @@ namespace psycles::adapter::usd::graph::detail {
     }
     const float rot_deg = resolved_constant_float(
         node, {detail ? "detail_texture_rotate" : "texture_rotate"}).value_or(0.f);
-    return apply_2d_uv_transform(node.name, base_uv, trans, scale, rot_deg);
+    return ops.transform_uv(node.name, base_uv, trans, scale, rot_deg);
 }
 
 [[nodiscard]] std::optional<NodeId> BuildContext::lower_mdl_texture(
@@ -73,7 +73,7 @@ namespace psycles::adapter::usd::graph::detail {
         path, cs, node.name + "_" + std::string{param}, Vec4f{0.f, 0.f, 0.f, 0.f});
     if (!img_id || !img_id->valid()) return std::nullopt;
     const auto tex = graph.add_node(
-        node_type::image_texture, unique_name(node.name + "_" + std::string{param}));
+        node_type::image_texture, ops.unique_name(node.name + "_" + std::string{param}));
     static_cast<void>(graph.set_property(tex, "Image", SocketValue::unsigned_integer(img_id->value)));
     static_cast<void>(graph.set_property(
         tex, "ColorSpace", SocketValue::string(cs == ImageColorSpace::srgb ? "sRGB" : "Non-Color")));
@@ -99,7 +99,7 @@ namespace psycles::adapter::usd::graph::detail {
     const float sat = resolved_constant_float(node, {"saturation"}).value_or(1.0f);
     if (std::abs(hue) > 1.0e-5f || std::abs(sat - 1.0f) > 1.0e-5f ||
         has_resolvable_connection(node, {"hue", "saturation"})) {
-        const auto hsv = graph.add_node(node_type::hue_saturation, unique_name(node.name + "_hsv"));
+        const auto hsv = graph.add_node(node_type::hue_saturation, ops.unique_name(node.name + "_hsv"));
         const float wrapped_hue = std::fmod(std::fmod(hue, 1.0f) + 1.5f, 1.0f);
         static_cast<void>(graph.set_input(hsv, "Hue", SocketValue::floating(wrapped_hue)));
         bind_float_input(node, {"saturation"}, hsv, "Saturation", sat);
@@ -111,11 +111,11 @@ namespace psycles::adapter::usd::graph::detail {
 
     const float gamma = resolved_constant_float(node, {"gamma"}).value_or(1.0f);
     if (std::abs(gamma - 1.0f) > 1.0e-5f || has_resolvable_connection(node, {"gamma"})) {
-        const auto gn = graph.add_node(node_type::gamma_color, unique_name(node.name + "_gam"));
+        const auto gn = graph.add_node(node_type::gamma_color, ops.unique_name(node.name + "_gam"));
         static_cast<void>(graph.connect(cur.ref, gn, "Color"));
         if (has_resolvable_connection(node, {"gamma"})) {
             if (const auto gout = lower_connection(*find_input(node, "gamma")->connection, ImageColorSpace::data)) {
-                const auto inv = add_math_op(
+                const auto inv = ops.math(
                     node.name + "_invg", "DIVIDE", std::nullopt, 1.0f,
                     convert_output(graph, *gout, SocketType::floating, node.name + "_gf").ref, 1.0f);
                 static_cast<void>(graph.connect(inv, gn, "Gamma"));
@@ -140,18 +140,18 @@ namespace psycles::adapter::usd::graph::detail {
         if (need_lg) {
             const float scale_lg = (1.0f - lift) * gain;
             const float off_lg = lift * gain;
-            vec = add_vec_math_op(node.name + "_lg", "MULTIPLY_ADD", vec, {},
+            vec = ops.vector_math(node.name + "_lg", "MULTIPLY_ADD", vec, {},
                                   std::nullopt, {scale_lg, scale_lg, scale_lg},
                                   std::nullopt, {off_lg, off_lg, off_lg});
         }
         if (need_ct) {
             const float off_ct = pivot * (1.0f - contrast);
-            vec = add_vec_math_op(node.name + "_ct", "MULTIPLY_ADD", vec, {},
+            vec = ops.vector_math(node.name + "_ct", "MULTIPLY_ADD", vec, {},
                                   std::nullopt, {contrast, contrast, contrast},
                                   std::nullopt, {off_ct, off_ct, off_ct});
         }
         if (need_exp) {
-            vec = add_vec_math_op(node.name + "_exp", "SCALE", vec, {},
+            vec = ops.vector_math(node.name + "_exp", "SCALE", vec, {},
                                   std::nullopt, {}, std::nullopt, {},
                                   std::nullopt, std::exp2(exposure));
         }
@@ -178,7 +178,7 @@ namespace psycles::adapter::usd::graph::detail {
         (in_out && in_out->type != SocketType::floating) ||
         is_vec_input("in") || is_vec_input("inlow") || is_vec_input("inhigh") ||
         is_vec_input("outlow") || is_vec_input("outhigh");
-    const auto mr = graph.add_node(node_type::map_range, unique_name(node.name));
+    const auto mr = graph.add_node(node_type::map_range, ops.unique_name(node.name));
     static_cast<void>(graph.set_property(mr, "Interpolation", SocketValue::string("LINEAR")));
     static_cast<void>(graph.set_property(mr, "Clamp", SocketValue::boolean(false)));
     if (!is_vector) {
@@ -223,13 +223,13 @@ namespace psycles::adapter::usd::graph::detail {
         uv_src = lower_connection(*tx->connection, ImageColorSpace::data);
     }
     if (!uv_src) {
-        uv_src = TypedOutput{emit_uv_vector(node.name), SocketType::vector};
+        uv_src = TypedOutput{ops.uv_vector(node.name), SocketType::vector};
     }
     const auto uv_col = convert_output(graph, *uv_src, SocketType::color, node.name + "_uvc");
-    const auto sep = graph.add_node(node_type::separate_xyz, unique_name(node.name + "_sep"));
+    const auto sep = graph.add_node(node_type::separate_xyz, ops.unique_name(node.name + "_sep"));
     static_cast<void>(graph.connect(uv_col.ref, sep, "Vector"));
     auto clamp01 = [&](std::string_view comp) {
-        const auto cl = graph.add_node(node_type::clamp_range, unique_name(node.name + "_cl"));
+        const auto cl = graph.add_node(node_type::clamp_range, ops.unique_name(node.name + "_cl"));
         static_cast<void>(graph.set_property(cl, "Mode", SocketValue::string("MINMAX")));
         static_cast<void>(graph.set_input(cl, "Min", SocketValue::floating(0.0f)));
         static_cast<void>(graph.set_input(cl, "Max", SocketValue::floating(1.0f)));
@@ -249,7 +249,7 @@ namespace psycles::adapter::usd::graph::detail {
         auto mix_f = [&](std::string_view tag, OutputRef fac,
                          std::optional<OutputRef> a, float av,
                          std::optional<OutputRef> b, float bv) -> OutputRef {
-            const auto m = graph.add_node(node_type::mix_float, unique_name(std::string{tag}));
+            const auto m = graph.add_node(node_type::mix_float, ops.unique_name(std::string{tag}));
             static_cast<void>(graph.set_property(m, "ClampFactor", SocketValue::boolean(true)));
             static_cast<void>(graph.connect(fac, m, "Factor"));
             if (a) static_cast<void>(graph.connect(*a, m, "A"));
@@ -258,12 +258,12 @@ namespace psycles::adapter::usd::graph::detail {
             else bind_float_input(node, {}, m, "B", bv);
             return {.node = m, .socket = "Value"};
         };
-        const auto mtop = graph.add_node(node_type::mix_float, unique_name(node.name + "_top"));
+        const auto mtop = graph.add_node(node_type::mix_float, ops.unique_name(node.name + "_top"));
         static_cast<void>(graph.set_property(mtop, "ClampFactor", SocketValue::boolean(true)));
         static_cast<void>(graph.connect(s_ref, mtop, "Factor"));
         bind_float_input(node, {"valuetl"}, mtop, "A", 0.0f);
         bind_float_input(node, {"valuetr"}, mtop, "B", 1.0f);
-        const auto mbot = graph.add_node(node_type::mix_float, unique_name(node.name + "_bot"));
+        const auto mbot = graph.add_node(node_type::mix_float, ops.unique_name(node.name + "_bot"));
         static_cast<void>(graph.set_property(mbot, "ClampFactor", SocketValue::boolean(true)));
         static_cast<void>(graph.connect(s_ref, mbot, "Factor"));
         bind_float_input(node, {"valuebl"}, mbot, "A", 0.0f);
@@ -273,15 +273,15 @@ namespace psycles::adapter::usd::graph::detail {
                                     OutputRef{mbot, "Value"}, 0.0f);
         return {res, SocketType::floating};
     }
-    const auto mtop = graph.add_node(node_type::mix_color, unique_name(node.name + "_top"));
+    const auto mtop = graph.add_node(node_type::mix_color, ops.unique_name(node.name + "_top"));
     static_cast<void>(graph.connect(s_ref, mtop, "Factor"));
     bind_color_input(node, {"valuetl"}, mtop, "A", {0, 0, 0}, ImageColorSpace::srgb);
     bind_color_input(node, {"valuetr"}, mtop, "B", {1, 1, 1}, ImageColorSpace::srgb);
-    const auto mbot = graph.add_node(node_type::mix_color, unique_name(node.name + "_bot"));
+    const auto mbot = graph.add_node(node_type::mix_color, ops.unique_name(node.name + "_bot"));
     static_cast<void>(graph.connect(s_ref, mbot, "Factor"));
     bind_color_input(node, {"valuebl"}, mbot, "A", {0, 0, 0}, ImageColorSpace::srgb);
     bind_color_input(node, {"valuebr"}, mbot, "B", {1, 1, 1}, ImageColorSpace::srgb);
-    const auto mfin = graph.add_node(node_type::mix_color, unique_name(node.name + "_fin"));
+    const auto mfin = graph.add_node(node_type::mix_color, ops.unique_name(node.name + "_fin"));
     static_cast<void>(graph.connect(t_ref, mfin, "Factor"));
     static_cast<void>(graph.connect(OutputRef{mtop, "Color"}, mfin, "A"));
     static_cast<void>(graph.connect(OutputRef{mbot, "Color"}, mfin, "B"));
@@ -385,37 +385,37 @@ namespace psycles::adapter::usd::graph::detail {
             }
         }
         if (!has_resolvable_connection(node, {"in"})) {
-            const auto cid = graph.add_node(node_type::constant_color, unique_name(node.name));
+            const auto cid = graph.add_node(node_type::constant_color, ops.unique_name(node.name));
             static_cast<void>(graph.set_input(cid, "Color", SocketValue::color({0.5f, 0.5f, 1.0f})));
             return TypedOutput{OutputRef{.node = cid, .socket = "Color"}, SocketType::color};
         }
-        const auto bump = graph.add_node(node_type::bump, unique_name(node.name + "_bump"));
+        const auto bump = graph.add_node(node_type::bump, ops.unique_name(node.name + "_bump"));
         static_cast<void>(graph.set_property(bump, "NormalLinked", SocketValue::boolean(false)));
         bind_float_input(node, {"in"}, bump, "Height", 0.0f);
         static_cast<void>(graph.set_input(bump, "Strength", SocketValue::floating(1.0f)));
         const float mpu = options.meters_per_unit > 0.0f ? options.meters_per_unit : 1.0f;
         const float sc = constant_float_or(node, {"scale"}, 1.0f);
         static_cast<void>(graph.set_input(bump, "Distance", SocketValue::floating(sc * 0.01f * mpu)));
-        const auto geom = graph.add_node(node_type::geometry, unique_name(node.name + "_geom"));
+        const auto geom = graph.add_node(node_type::geometry, ops.unique_name(node.name + "_geom"));
         const OutputRef n_world = convert_output(
             graph, {OutputRef{geom, "Normal"}, SocketType::normal},
             SocketType::vector, node.name + "_nw").ref;
         const OutputRef t_world{geom, "Tangent"};
-        const OutputRef b_world = add_vec_math_op(
+        const OutputRef b_world = ops.vector_math(
             node.name + "_b", "CROSS_PRODUCT", n_world, {}, t_world, {});
         const OutputRef nb = convert_output(
             graph, {OutputRef{bump, "Normal"}, SocketType::normal},
             SocketType::vector, node.name + "_nb").ref;
         auto dot_comp = [&](std::string_view tag, OutputRef axis) -> OutputRef {
-            const auto m = graph.add_node(node_type::vector_math, unique_name(std::string{tag}));
+            const auto m = graph.add_node(node_type::vector_math, ops.unique_name(std::string{tag}));
             static_cast<void>(graph.set_property(m, "Operation", SocketValue::string("DOT_PRODUCT")));
             static_cast<void>(graph.connect(nb, m, "A"));
             static_cast<void>(graph.connect(axis, m, "B"));
             return {.node = m, .socket = "Value"};
         };
-        const auto comb = graph.add_node(node_type::combine_color, unique_name(node.name + "_ts"));
+        const auto comb = graph.add_node(node_type::combine_color, ops.unique_name(node.name + "_ts"));
         auto bias_half = [&](std::string_view tag, OutputRef d) {
-            const auto m = graph.add_node(node_type::math, unique_name(std::string{tag}));
+            const auto m = graph.add_node(node_type::math, ops.unique_name(std::string{tag}));
             static_cast<void>(graph.set_property(m, "Operation", SocketValue::string("MULTIPLY_ADD")));
             static_cast<void>(graph.connect(d, m, "A"));
             static_cast<void>(graph.set_input(m, "B", SocketValue::floating(0.5f)));
@@ -429,7 +429,7 @@ namespace psycles::adapter::usd::graph::detail {
     }
     if (sid == "ND_extract" || sid == "extract") {
         const auto idx = resolved_constant_int(node, {"index"}).value_or(0);
-        const auto sep = graph.add_node(node_type::separate_color, unique_name(node.name));
+        const auto sep = graph.add_node(node_type::separate_color, ops.unique_name(node.name));
         bind_color_input(node, {"in"}, sep, "Color", {0.0f, 0.0f, 0.0f}, ImageColorSpace::data);
         const char *sock = (idx <= 0) ? "R" : ((idx == 1) ? "G" : "B");
         return TypedOutput{OutputRef{.node = sep, .socket = sock}, SocketType::floating};
@@ -444,7 +444,7 @@ namespace psycles::adapter::usd::graph::detail {
         const bool amt_is_vec = amt_in != nullptr && amt_in->value &&
                                 std::holds_alternative<Vec3f>(*amt_in->value);
         if (!amt_is_vec && (!in_out || in_out->type == SocketType::floating)) {
-            const auto inv = graph.add_node(node_type::math, unique_name(node.name));
+            const auto inv = graph.add_node(node_type::math, ops.unique_name(node.name));
             static_cast<void>(graph.set_property(inv, "Operation", SocketValue::string("SUBTRACT")));
             static_cast<void>(graph.set_property(inv, "Clamp", SocketValue::boolean(false)));
             bind_float_input(node, {"amount"}, inv, "A", 1.0f);
@@ -456,7 +456,7 @@ namespace psycles::adapter::usd::graph::detail {
             return TypedOutput{OutputRef{.node = inv, .socket = "Value"}, SocketType::floating};
         }
         const Vec3f amt = resolved_constant_vec3(node, {"amount"}).value_or(Vec3f{1.f, 1.f, 1.f});
-        const auto inv = graph.add_node(node_type::vector_math, unique_name(node.name));
+        const auto inv = graph.add_node(node_type::vector_math, ops.unique_name(node.name));
         static_cast<void>(graph.set_property(inv, "Operation", SocketValue::string("SUBTRACT")));
         static_cast<void>(graph.set_input(inv, "A", SocketValue::vector(amt)));
         if (in_out) {
@@ -470,7 +470,7 @@ namespace psycles::adapter::usd::graph::detail {
                               SocketType::color, node.name + "_c");
     }
     if (sid == "ND_combine3" || sid == "combine3") {
-        const auto comb = graph.add_node(node_type::combine_color, unique_name(node.name));
+        const auto comb = graph.add_node(node_type::combine_color, ops.unique_name(node.name));
         bind_float_input(node, {"in1"}, comb, "R", 0.0f);
         bind_float_input(node, {"in2"}, comb, "G", 0.0f);
         bind_float_input(node, {"in3"}, comb, "B", 0.0f);
@@ -489,7 +489,7 @@ namespace psycles::adapter::usd::graph::detail {
         const auto a = scalar_socket(node, "in1", 0.f);
         const auto b = scalar_socket(node, "in2", 1.f);
         return TypedOutput{
-            add_math_op(node.name, "MULTIPLY", a.link, a.value, b.link, b.value),
+            ops.math(node.name, "MULTIPLY", a.link, a.value, b.link, b.value),
             SocketType::floating};
     }
     if (sid == "ND_multiply_color3" || sid == "multiply") {
@@ -556,16 +556,16 @@ namespace psycles::adapter::usd::graph::detail {
         if (const auto *in = find_input(node, "a"); in != nullptr && in->connection) {
             if (const auto out = lower_connection(*in->connection, ImageColorSpace::data, fallback)) {
                 return convert_output(graph, *out, SocketType::floating,
-                                      unique_name(node.name + "_cf"));
+                                      ops.unique_name(node.name + "_cf"));
             }
         }
-        const auto f = graph.add_node(node_type::constant_float, unique_name(node.name + "_cf"));
+        const auto f = graph.add_node(node_type::constant_float, ops.unique_name(node.name + "_cf"));
         static_cast<void>(graph.set_input(f, "Value", SocketValue::floating(constant_float_or(node, {"a"}, 0.0f))));
         return TypedOutput{OutputRef{.node = f, .socket = "Value"}, SocketType::floating};
     }
     if (sid == "x(color)" || sid == "y(color)" || sid == "z(color)" ||
         sid == "x(float3)" || sid == "y(float3)" || sid == "z(float3)") {
-        const auto sep = graph.add_node(node_type::separate_color, unique_name(node.name + "_sc"));
+        const auto sep = graph.add_node(node_type::separate_color, ops.unique_name(node.name + "_sc"));
         bind_color_input(node, {"a"}, sep, "Color", {0.f, 0.f, 0.f}, ImageColorSpace::data, fallback);
         const char *chan = (sid.front() == 'x') ? "R" : ((sid.front() == 'y') ? "G" : "B");
         return TypedOutput{OutputRef{.node = sep, .socket = chan}, SocketType::floating};
@@ -573,7 +573,7 @@ namespace psycles::adapter::usd::graph::detail {
     if (sid == "file_texture" || sid.starts_with("file_texture(")) {
         const int uv_idx = static_cast<int>(
             resolved_constant_int(node, {"texture_space", "uv_space_index"}).value_or(0));
-        OutputRef uv_vec = emit_uv_vector(node.name, uv_idx);
+        OutputRef uv_vec = ops.uv_vector(node.name, uv_attribute(uv_idx));
         Vec2f trans{0.f, 0.f};
         Vec2f scale{1.f, 1.f};
         if (const auto *in = resolve_direct_material_input(find_input(node, "translation"));
@@ -585,7 +585,7 @@ namespace psycles::adapter::usd::graph::detail {
             scale = value_as_vec2(*in->value).value_or(Vec2f{1.f, 1.f});
         }
         const float rot_deg = constant_float_or(node, {"rotation"}, 0.0f);
-        uv_vec = apply_2d_uv_transform(node.name, uv_vec, trans, scale, rot_deg);
+        uv_vec = ops.transform_uv(node.name, uv_vec, trans, scale, rot_deg);
         bool clip = false;
         if (const auto *cin = resolve_direct_material_input(find_input(node, "clip"));
             cin != nullptr && cin->value) {
@@ -594,7 +594,7 @@ namespace psycles::adapter::usd::graph::detail {
         const auto tex = lower_mdl_texture(
             node, "texture", suggested_cs, uv_vec, clip ? "CLIP" : "REPEAT");
         if (!tex) {
-            const auto c = graph.add_node(node_type::constant_color, unique_name(node.name + "_fb"));
+            const auto c = graph.add_node(node_type::constant_color, ops.unique_name(node.name + "_fb"));
             static_cast<void>(graph.set_input(c, "Color", SocketValue::color({1.f, 1.f, 1.f})));
             return TypedOutput{OutputRef{.node = c, .socket = "Color"}, SocketType::color};
         }
@@ -611,28 +611,28 @@ namespace psycles::adapter::usd::graph::detail {
         }
         OutputRef col_v = convert_output(
             graph, {OutputRef{.node = *tex, .socket = "Color"}, SocketType::color},
-            SocketType::vector, unique_name(node.name + "_tv")).ref;
+            SocketType::vector, ops.unique_name(node.name + "_tv")).ref;
         if (std::abs(contrast - 1.0f) > 1.0e-6f) {
-            const auto sub = add_vec_math_op(
+            const auto sub = ops.vector_math(
                 node.name + "_csub", "SUBTRACT", col_v, {}, std::nullopt, Vec3f{0.5f, 0.5f, 0.5f});
-            const auto scaled = add_vec_math_op(
+            const auto scaled = ops.vector_math(
                 node.name + "_csc", "SCALE", sub, {}, std::nullopt, {},
                 std::nullopt, {}, std::nullopt, contrast);
-            col_v = add_vec_math_op(
+            col_v = ops.vector_math(
                 node.name + "_cadd", "ADD", scaled, {}, std::nullopt, Vec3f{0.5f, 0.5f, 0.5f});
         }
         if (std::abs(brightness - 1.0f) > 1.0e-6f) {
-            col_v = add_vec_math_op(
+            col_v = ops.vector_math(
                 node.name + "_bri", "SCALE", col_v, {}, std::nullopt, {},
                 std::nullopt, {}, std::nullopt, brightness);
         }
         if (invert) {
-            col_v = add_vec_math_op(
+            col_v = ops.vector_math(
                 node.name + "_inv", "SUBTRACT", std::nullopt, Vec3f{1.0f, 1.0f, 1.0f}, col_v, {});
         }
         return convert_output(
             graph, {col_v, SocketType::vector}, SocketType::color,
-            unique_name(node.name + "_tc"));
+            ops.unique_name(node.name + "_tc"));
     }
     if (sid == "triplanar_file_texture" || sid.starts_with("triplanar_file_texture(")) {
         bool obj_space = false;
@@ -641,63 +641,63 @@ namespace psycles::adapter::usd::graph::detail {
             obj_space = value_as_bool(*oin->value).value_or(false);
         }
         const float mpu = options.meters_per_unit > 0.0f ? options.meters_per_unit : 1.0f;
-        const auto geom = graph.add_node(node_type::geometry, unique_name(node.name + "_geom"));
+        const auto geom = graph.add_node(node_type::geometry, ops.unique_name(node.name + "_geom"));
         OutputRef p_m{};
         if (obj_space) {
             const auto tc = graph.add_node(
-                node_type::texture_coordinate, unique_name(node.name + "_tc"));
+                node_type::texture_coordinate, ops.unique_name(node.name + "_tc"));
             p_m = convert_output(
                 graph, {OutputRef{.node = tc, .socket = "Object"}, SocketType::point},
-                SocketType::vector, unique_name(node.name + "_obj")).ref;
+                SocketType::vector, ops.unique_name(node.name + "_obj")).ref;
         } else {
             p_m = convert_output(
                 graph, {OutputRef{.node = geom, .socket = "Position"}, SocketType::point},
-                SocketType::vector, unique_name(node.name + "_pos")).ref;
+                SocketType::vector, ops.unique_name(node.name + "_pos")).ref;
         }
-        const OutputRef pos_su = add_vec_math_op(
+        const OutputRef pos_su = ops.vector_math(
             node.name + "_psu", "SCALE", p_m, {},
             std::nullopt, {}, std::nullopt, {}, std::nullopt, 1.0f / mpu);
         const OutputRef pos_usd = convert_world_direction(node.name + "_pu", pos_su, WorldFrame::usd);
         const OutputRef n_su = convert_output(
             graph, {OutputRef{.node = geom, .socket = "Normal"}, SocketType::normal},
-            SocketType::vector, unique_name(node.name + "_nrm")).ref;
+            SocketType::vector, ops.unique_name(node.name + "_nrm")).ref;
         const OutputRef nrm_usd = convert_world_direction(node.name + "_nu", n_su, WorldFrame::usd);
 
         const OutputRef pos_c = convert_output(
             graph, {pos_usd, SocketType::vector},
-            SocketType::color, unique_name(node.name + "_pc")).ref;
+            SocketType::color, ops.unique_name(node.name + "_pc")).ref;
         const auto sep_p = graph.add_node(
-            node_type::separate_xyz, unique_name(node.name + "_psep"));
+            node_type::separate_xyz, ops.unique_name(node.name + "_psep"));
         static_cast<void>(graph.connect(pos_c, sep_p, "Vector"));
 
         const OutputRef nrm_c = convert_output(
             graph, {nrm_usd, SocketType::vector},
-            SocketType::color, unique_name(node.name + "_nc")).ref;
+            SocketType::color, ops.unique_name(node.name + "_nc")).ref;
         const auto sep_n = graph.add_node(
-            node_type::separate_xyz, unique_name(node.name + "_nsep"));
+            node_type::separate_xyz, ops.unique_name(node.name + "_nsep"));
         static_cast<void>(graph.connect(nrm_c, sep_n, "Vector"));
 
         const float blend_range = std::clamp(
             constant_float_or(node, {"blend_range"}, 0.5f), 0.05f, 1.0f);
         const float exp_p = std::clamp(1.0f / blend_range, 1.0f, 16.0f);
         auto axis_pow = [&](const char *chan, std::string_view suffix) -> OutputRef {
-            const OutputRef a = add_math_op(
+            const OutputRef a = ops.math(
                 node.name + "_a" + std::string{suffix}, "ABSOLUTE",
                 OutputRef{.node = sep_n, .socket = chan}, 0.f, std::nullopt, 0.f);
-            return add_math_op(
+            return ops.math(
                 node.name + "_p" + std::string{suffix}, "POWER",
                 a, 0.f, std::nullopt, exp_p);
         };
         const OutputRef wx0 = axis_pow("X", "x");
         const OutputRef wy0 = axis_pow("Y", "y");
         const OutputRef wz0 = axis_pow("Z", "z");
-        const OutputRef wxy = add_math_op(node.name + "_wxy", "ADD", wx0, 0.f, wy0, 0.f);
-        const OutputRef wxyz = add_math_op(node.name + "_wxyz", "ADD", wxy, 0.f, wz0, 0.f);
-        const OutputRef wsum = add_math_op(
+        const OutputRef wxy = ops.math(node.name + "_wxy", "ADD", wx0, 0.f, wy0, 0.f);
+        const OutputRef wxyz = ops.math(node.name + "_wxyz", "ADD", wxy, 0.f, wz0, 0.f);
+        const OutputRef wsum = ops.math(
             node.name + "_wsum", "MAXIMUM", wxyz, 0.f, std::nullopt, 1.0e-5f);
-        const OutputRef wx = add_math_op(node.name + "_wx", "DIVIDE", wx0, 0.f, wsum, 0.f);
-        const OutputRef wy = add_math_op(node.name + "_wy", "DIVIDE", wy0, 0.f, wsum, 0.f);
-        const OutputRef wz = add_math_op(node.name + "_wz", "DIVIDE", wz0, 0.f, wsum, 0.f);
+        const OutputRef wx = ops.math(node.name + "_wx", "DIVIDE", wx0, 0.f, wsum, 0.f);
+        const OutputRef wy = ops.math(node.name + "_wy", "DIVIDE", wy0, 0.f, wsum, 0.f);
+        const OutputRef wz = ops.math(node.name + "_wz", "DIVIDE", wz0, 0.f, wsum, 0.f);
 
         auto pick_param = [&](std::string_view p, std::string_view fb) -> std::string_view {
             const auto *in = resolve_direct_material_input(find_input(node, p));
@@ -734,7 +734,7 @@ namespace psycles::adapter::usd::graph::detail {
             const auto use_tex = pick_tex_param(tparam);
             if (!use_tex) continue;
             const auto uv_c = graph.add_node(
-                node_type::combine_xyz, unique_name(node.name + "_uv" + ax.idx));
+                node_type::combine_xyz, ops.unique_name(node.name + "_uv" + ax.idx));
             static_cast<void>(graph.connect(
                 OutputRef{.node = sep_p, .socket = ax.u_sock}, uv_c, "X"));
             static_cast<void>(graph.connect(
@@ -753,7 +753,7 @@ namespace psycles::adapter::usd::graph::detail {
             }
             const auto rot_name = pick_param(std::string{"rotation_"} + ax.idx, "rotation_1");
             const float rot_deg = constant_float_or(node, {rot_name}, 0.0f);
-            const OutputRef uv_xformed = apply_2d_uv_transform(
+            const OutputRef uv_xformed = ops.transform_uv(
                 node.name + "_" + ax.idx,
                 OutputRef{.node = uv_c, .socket = "Vector"},
                 trans, scale, rot_deg);
@@ -761,23 +761,23 @@ namespace psycles::adapter::usd::graph::detail {
                     node, *use_tex, suggested_cs, uv_xformed, "REPEAT")) {
                 const OutputRef col_v = convert_output(
                     graph, {OutputRef{.node = *tex, .socket = "Color"}, SocketType::color},
-                    SocketType::vector, unique_name(node.name + "_cv" + ax.idx)).ref;
-                const OutputRef weighted = add_vec_math_op(
+                    SocketType::vector, ops.unique_name(node.name + "_cv" + ax.idx)).ref;
+                const OutputRef weighted = ops.vector_math(
                     node.name + "_w" + ax.idx, "SCALE", col_v, {},
                     std::nullopt, {}, std::nullopt, {}, ax.w, 1.0f);
                 tri_sum = tri_sum
-                    ? add_vec_math_op(node.name + "_sum" + ax.idx, "ADD", *tri_sum, {}, weighted, {})
+                    ? ops.vector_math(node.name + "_sum" + ax.idx, "ADD", *tri_sum, {}, weighted, {})
                     : weighted;
             }
         }
         if (!tri_sum) {
-            const auto c = graph.add_node(node_type::constant_color, unique_name(node.name + "_fb"));
+            const auto c = graph.add_node(node_type::constant_color, ops.unique_name(node.name + "_fb"));
             static_cast<void>(graph.set_input(c, "Color", SocketValue::color({1.f, 1.f, 1.f})));
             return TypedOutput{OutputRef{.node = c, .socket = "Color"}, SocketType::color};
         }
         return convert_output(
             graph, {*tri_sum, SocketType::vector}, SocketType::color,
-            unique_name(node.name + "_out"));
+            ops.unique_name(node.name + "_out"));
     }
     if (sid == "blend_colors" || sid.starts_with("blend_colors(")) {
         const int mode = static_cast<int>(
@@ -793,7 +793,7 @@ namespace psycles::adapter::usd::graph::detail {
             case 6: blend_mode = "COLOR"; break;
             default: blend_mode = "MIX"; break;
         }
-        const auto mix = graph.add_node(node_type::mix_color, unique_name(node.name + "_bc"));
+        const auto mix = graph.add_node(node_type::mix_color, ops.unique_name(node.name + "_bc"));
         static_cast<void>(graph.set_property(mix, "BlendMode", SocketValue::string(blend_mode)));
         static_cast<void>(graph.set_property(mix, "ClampFactor", SocketValue::boolean(true)));
         bind_float_input(node, {"weight"}, mix, "Factor", 1.0f);
@@ -943,7 +943,7 @@ void BuildContext::bind_tangent_uv(NodeId nmap, const Input *input) {
             sep = sit->second;
         } else {
             sep = graph.add_node(
-                node_type::separate_color, unique_name("sep_" + sep_key));
+                node_type::separate_color, ops.unique_name("sep_" + sep_key));
             static_cast<void>(graph.connect(
                 OutputRef{.node = src_node, .socket = std::string{src_socket}},
                 sep, "Color"));
