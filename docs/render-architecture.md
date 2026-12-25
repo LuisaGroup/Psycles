@@ -249,8 +249,15 @@ and `psycles.mmlt_subpaths_vk` to exercise the two implementations.
 
 Use [ordered draws](../src/render/samplers/dimensions.h) for stateful
 two- and three-dimensional samples. C++ argument evaluation order cannot
-define the random stream. `psycles.mlt_stream_dimensions_vk` checks the
-primary-sample streams independently of final pixel error.
+define the random stream. An increasing cursor and the component order
+are separate contracts. The reference PCG stream and MMLT endpoint draws
+consume x first. PSSMLT light shapes, MLT scatter, SMS and the initial PMJ
+point consume the last component first. [NRC](../src/render/integrators/transport/nrc/stream.h)
+maps light choice and shape (x, y) to offsets (2, 1, 0), followed by BSDF
+offsets (5, 4, 3) and roulette at 6. Its low 24 bits differ from the high
+24 bits used for primary samples. Use `psycles.mlt_stream_dimensions_vk` and
+`psycles.nrc_frozen_device_vk` to check these mappings against fixed words
+and primary-sample addresses independently of final pixel error.
 
 For Veach MLT the [same subpath recorder](../src/render/integrators/transport/bidir/walk.h)
 supports the scalar BDPT reference, Veach bootstrap and fixed-length

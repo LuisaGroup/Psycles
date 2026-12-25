@@ -110,7 +110,7 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
   constexpr auto lanes = 4u;
   constexpr auto first = 3u;
   constexpr auto draws = 5u;
-  constexpr auto stride = draws + 2u;
+  constexpr auto stride = 2u * draws + 2u;
   auto stream = device.create_stream();
   for (const auto [id, count] : {std::pair{1u, kPSSMLTStreams},
                                 std::pair{1u, kMMLTStreams},
@@ -133,6 +133,20 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
       result.write(base + 4u, xyz.z);
       result.write(base + 5u, cast<float>(cursor));
       result.write(base + 6u, cast<float>(sampler.max_used_dim));
+
+      // Scatter and PSSMLT light samples assign a different component
+      // order to these same primary dimensions. Replay without overwriting
+      // the slots checked on the host.
+      const Bool write = false;
+      UInt replay_cursor = first;
+      const MltWalkStream replay{sampler, write, replay_cursor, id, count};
+      const auto yx = b::samplers::draw_yx(replay);
+      const auto zyx = b::samplers::draw_zyx(replay);
+      result.write(base + 7u, yx.x);
+      result.write(base + 8u, yx.y);
+      result.write(base + 9u, zyx.x);
+      result.write(base + 10u, zyx.y);
+      result.write(base + 11u, zyx.z);
     };
     auto shader = device.compile(sample, ShaderOption{.enable_cache = false, .enable_fast_math = true});
     std::array<PrimarySampleGpu, lanes * kMaxPSSDims> state{};
@@ -152,7 +166,12 @@ constexpr auto kTestScheduler = b::PathScheduler::megakernel;
         const auto &slot = state[dim * lanes + lane];
         const bool read = dim % count == id && dim / count >= first && dim <= last;
         const auto expected = b::samplers::pcg::sample(seed, dim);
-        if (read && result[offset + dim / count - first] != expected) { return false; }
+        if (read) {
+          constexpr std::array<unsigned, draws> component{1u, 0u, 4u, 3u, 2u};
+          const auto draw = dim / count - first;
+          if (result[offset + draw] != expected ||
+              result[offset + 7u + component[draw]] != expected) { return false; }
+        }
         const auto value = read && store ? expected : 0.f;
         const auto iter = read && store ? 7u : 0u;
         if (slot.value != value || slot.backup_value != value ||

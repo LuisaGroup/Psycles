@@ -67,7 +67,7 @@ public:
           make_float3(r_ref * cos(phi_ref), r_ref * sin(phi_ref), z_ref);
       std::array<Float2, kMaxChainLen> u_h;
       for (std::uint32_t k = 0u; k < kMaxChainLen; ++k) {
-        u_h[k] = samplers::draw_2d(next_float);
+        u_h[k] = samplers::draw_yx(next_float);
       }
 
       const CausticsSpectralContext ctx{

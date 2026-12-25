@@ -188,7 +188,7 @@ struct Walk {
 
             $if((depth < max_depth) & bidir_pool_has_connectable_bsdf(pool) & (light_meta.light_dist_count > 0u)) {
               const Float u_l = next_rand();
-              const Float2 u_2d = samplers::draw_2d(next_rand);
+              const Float2 u_2d = samplers::draw_yx(next_rand);
               const auto li = bidir_light_sample_li(scene, light_meta, hit_p, u_l, u_2d);
               $if(li.valid & (li.pdf_solid > 0.0f)) {
                 const auto ev = bidir_bsdf_eval(surf_ctx, sd, pool, li.wi, physical_radiance);
@@ -208,7 +208,7 @@ struct Walk {
             };
 
             $if(depth < max_depth) {
-              const Float3 u3 = samplers::draw_3d(next_rand);
+              const Float3 u3 = samplers::draw_zyx(next_rand);
               const auto bs = bidir_bsdf_sample(surf_ctx, sd, pool, u3, physical_radiance);
               $if(bs.valid & (bs.pdf_w > 0.0f)) {
                 const Float3 cb = beta * bs.weight;

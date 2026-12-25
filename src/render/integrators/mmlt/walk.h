@@ -247,7 +247,7 @@ struct Walk {
           BidirSurfaceContext surf_ctx{scene, params, proj};
           SurfaceStep step;
           step.record(edge, scene, surf_ctx, params, ray, hit, hit.t, ws.max_verts,
-                      [&] { return samplers::draw_3d(next_rand); });
+                      [&] { return samplers::draw_zyx(next_rand); });
 
           if (is_cam) {
             $if(cur_idx >= 2u) {

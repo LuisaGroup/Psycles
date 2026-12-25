@@ -57,8 +57,10 @@ struct SplitMix64 {
     SplitMix64 rng{base_seed + attempt * 0x9e3779b97f4a7c15ull};
     std::vector<luisa::float2> pts;
     pts.reserve(kPmjSamplesPerPattern);
-    const float first_x = rng.next_f32();
+    // The first point fixes the strata for all subsequent points.
+    // Preserve the reference sequence's y-first draw on every compiler.
     const float first_y = rng.next_f32();
+    const float first_x = rng.next_f32();
     pts.push_back(luisa::make_float2(first_x, first_y));
 
     bool failed = false;
