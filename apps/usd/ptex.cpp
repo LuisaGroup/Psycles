@@ -981,7 +981,6 @@ struct ParityBvhNode {
     std::cout << "PTEX PARITY (" << (args.raw_ptex_only ? "RAW_PTEX" : "ALBEDO_GAMMA")
               << ", mip=" << texture_mip_mode_name(args.mip_mode)
               << ", max_aniso=" << args.ptex_max_aniso
-              << (args.legacy_ptex_lod ? ", legacy_lod=1" : "")
               << ") hits=" << hit_total << " pos_matched=" << matched_total
               << " grazing_skipped=" << grazing_mismatches << '\n'
               << "  " << stats_str("vs_mipmatched_all", vs_mip_all) << '\n'
@@ -1050,7 +1049,6 @@ struct ParityBvhNode {
            << "  \"mode\": \"" << (args.raw_ptex_only ? "raw_ptex" : "albedo_gamma") << "\",\n"
            << "  \"mip_mode\": \"" << texture_mip_mode_name(args.mip_mode) << "\",\n"
            << "  \"ptex_max_aniso\": " << args.ptex_max_aniso << ",\n"
-           << "  \"legacy_ptex_lod\": " << (args.legacy_ptex_lod ? "true" : "false") << ",\n"
            << "  \"hits\": " << hit_total << ",\n"
            << "  \"pos_matched\": " << matched_total << ",\n"
            << "  \"grazing_skipped\": " << grazing_mismatches << ",\n";

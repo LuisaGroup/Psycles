@@ -359,7 +359,6 @@ void report_cpu(const char *name, double start_ms, double wall_ms) {
         jf << "{\n"
            << "  \"mip_mode\": \"" << texture_mip_mode_name(args.mip_mode) << "\",\n"
            << "  \"ptex_max_aniso\": " << args.ptex_max_aniso << ",\n"
-           << "  \"legacy_ptex_lod\": " << (args.legacy_ptex_lod ? "true" : "false") << ",\n"
            << "  \"width\": " << lod.width << ",\n"
            << "  \"height\": " << lod.height << ",\n"
            << "  \"primary_hit_count\": " << lod.primary_hit_count << ",\n"
@@ -723,8 +722,6 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
     backend_opts.direct_texture_mip_mode = args.mip_mode;
-    backend_opts.ptex_max_anisotropy = args.ptex_max_aniso;
-    backend_opts.ptex_legacy_compact_derivatives = args.legacy_ptex_lod;
     backend_opts.virtual_texture_cache.mip_mode = args.mip_mode;
     backend_opts.virtual_texture_cache.compression_mode = args.vt_compression;
     backend_opts.virtual_texture_cache.native_page_limit_bytes = args.vt_native_bytes;
@@ -739,7 +736,6 @@ int main(int argc, char **argv) {
     }
     backend_opts.virtual_texture_cache.copy_queue_mode = args.vt_copy_queue;
     backend_opts.virtual_texture_cache.ptex_max_anisotropy = args.ptex_max_aniso;
-    backend_opts.virtual_texture_cache.ptex_legacy_compact_derivatives = args.legacy_ptex_lod;
     backend_opts.virtual_texture_cache.physical_tile_size = args.vt_tile_size;
     backend_opts.virtual_texture_cache.enable_preflight = args.vt_preflight;
     std::optional<TextureLodTelemetry> captured_lod;
@@ -1387,7 +1383,6 @@ int ViewRenderer::render(const CliArgs &args, const CameraDesc &camera, bool las
         }
         std::cout << "LOD TELEMETRY (" << texture_mip_mode_name(args.mip_mode)
                   << ", max_aniso=" << args.ptex_max_aniso
-                  << (args.legacy_ptex_lod ? ", legacy_lod=1" : "")
                   << ") primary_hits=" << captured_lod->primary_hit_count
                   << " primary_cont=" << captured_lod->primary_mean_continuous_lod
                   << " primary_req=" << captured_lod->primary_mean_requested_mip

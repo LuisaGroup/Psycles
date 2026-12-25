@@ -842,7 +842,7 @@ void test_analytic_ptex_lod_and_resolution_doubling(Device &device) {
     io::MemoryOutputSink sink;
     TextureLodTelemetry lod;
   };
-  auto run_arm = [&](TextureMipMode mip_mode, bool use_vt, bool legacy_lod,
+  auto run_arm = [&](TextureMipMode mip_mode, bool use_vt,
                      std::uint32_t max_aniso, std::uint32_t w, std::uint32_t h) -> RunRes {
     RunRes res;
     EngineConfig opts{
@@ -855,11 +855,8 @@ void test_analytic_ptex_lod_and_resolution_doubling(Device &device) {
              .gpu_cache_budget_bytes = 64ull * 1024ull * 1024ull,
              .physical_tile_size = 64u,
              .mip_mode = mip_mode,
-             .ptex_max_anisotropy = max_aniso,
-             .ptex_legacy_compact_derivatives = legacy_lod},
+             .ptex_max_anisotropy = max_aniso},
         .direct_texture_mip_mode = mip_mode,
-        .ptex_max_anisotropy = max_aniso,
-        .ptex_legacy_compact_derivatives = legacy_lod,
         .texture_lod_telemetry = TextureLodTelemetryRequest{
             .capture_per_pixel = true,
             .callback = [&](const TextureLodTelemetry &t) { res.lod = t; }}};
@@ -884,11 +881,10 @@ void test_analytic_ptex_lod_and_resolution_doubling(Device &device) {
 
   constexpr std::uint32_t W = 128u, H = 128u;
   const auto ind_ref = build_independent_ref(W, H);
-  const auto r_legacy = run_arm(TextureMipMode::isotropic, false, true, 1u, W, H);
-  const auto r_iso_dir = run_arm(TextureMipMode::isotropic, false, false, 1u, W, H);
-  const auto r_iso_vt = run_arm(TextureMipMode::isotropic, true, false, 1u, W, H);
-  const auto r_aniso_dir = run_arm(TextureMipMode::anisotropic, false, false, 8u, W, H);
-  const auto r_aniso_vt = run_arm(TextureMipMode::anisotropic, true, false, 8u, W, H);
+  const auto r_iso_dir = run_arm(TextureMipMode::isotropic, false, 1u, W, H);
+  const auto r_iso_vt = run_arm(TextureMipMode::isotropic, true, 1u, W, H);
+  const auto r_aniso_dir = run_arm(TextureMipMode::anisotropic, false, 8u, W, H);
+  const auto r_aniso_vt = run_arm(TextureMipMode::anisotropic, true, 8u, W, H);
 
   auto rmse_vs_ind = [&](const io::MemoryOutputSink &s, int target_face, bool use_gt) -> double {
     const auto *comb = s.find(PassKind::combined);
@@ -909,28 +905,20 @@ void test_analytic_ptex_lod_and_resolution_doubling(Device &device) {
     return cnt > 0u ? std::sqrt(ss / static_cast<double>(cnt)) : 0.0;
   };
 
-  const double rmse_leg_all = rmse_vs_ind(r_legacy.sink, -1, false);
   const double rmse_iso_all = rmse_vs_ind(r_iso_vt.sink, -1, false);
   const double rmse_ani_all = rmse_vs_ind(r_aniso_vt.sink, -1, false);
-  const double rmse_leg_f1 = rmse_vs_ind(r_legacy.sink, 1, false);
   const double rmse_iso_f1 = rmse_vs_ind(r_iso_vt.sink, 1, false);
   const double rmse_ani_f1 = rmse_vs_ind(r_aniso_vt.sink, 1, false);
-  const double gt_leg_all = rmse_vs_ind(r_legacy.sink, -1, true);
   const double gt_iso_all = rmse_vs_ind(r_iso_vt.sink, -1, true);
   const double gt_ani_all = rmse_vs_ind(r_aniso_vt.sink, -1, true);
-  const double gt_leg_f1 = rmse_vs_ind(r_legacy.sink, 1, true);
   const double gt_iso_f1 = rmse_vs_ind(r_iso_vt.sink, 1, true);
   const double gt_ani_f1 = rmse_vs_ind(r_aniso_vt.sink, 1, true);
   const auto vt_vs_dir_iso = compare_combined_pass(r_iso_vt.sink, r_iso_dir.sink);
   const auto vt_vs_dir_ani = compare_combined_pass(r_aniso_vt.sink, r_aniso_dir.sink);
-  std::cout << "  vs OpenPtexFilter(all): legacy=" << rmse_leg_all
-            << " iso_vt=" << rmse_iso_all << " aniso_vt=" << rmse_ani_all << '\n'
-            << "  vs OpenPtexFilter(Face1_grazing): legacy=" << rmse_leg_f1
-            << " iso_vt=" << rmse_iso_f1 << " aniso_vt=" << rmse_ani_f1 << '\n'
-            << "  vs 8x8_GT(all): legacy=" << gt_leg_all
-            << " iso_vt=" << gt_iso_all << " aniso_vt=" << gt_ani_all << '\n'
-            << "  vs 8x8_GT(Face1_grazing): legacy=" << gt_leg_f1
-            << " iso_vt=" << gt_iso_f1 << " aniso_vt=" << gt_ani_f1 << '\n'
+  std::cout << "  vs OpenPtexFilter(all): iso_vt=" << rmse_iso_all << " aniso_vt=" << rmse_ani_all << '\n'
+            << "  vs OpenPtexFilter(Face1_grazing): iso_vt=" << rmse_iso_f1 << " aniso_vt=" << rmse_ani_f1 << '\n'
+            << "  vs 8x8_GT(all): iso_vt=" << gt_iso_all << " aniso_vt=" << gt_ani_all << '\n'
+            << "  vs 8x8_GT(Face1_grazing): iso_vt=" << gt_iso_f1 << " aniso_vt=" << gt_ani_f1 << '\n'
             << "  Direct vs VT: iso(rmse=" << vt_vs_dir_iso.rmse << ",max_abs=" << vt_vs_dir_iso.max_abs
             << ") aniso(rmse=" << vt_vs_dir_ani.rmse << ",max_abs=" << vt_vs_dir_ani.max_abs << ")\n"
             << "  Aniso telemetry: pri_hits=" << r_aniso_vt.lod.primary_hit_count
@@ -940,12 +928,16 @@ void test_analytic_ptex_lod_and_resolution_doubling(Device &device) {
             << " pri_aniso=" << r_aniso_vt.lod.primary_mean_aniso_ratio
             << " pri_taps=" << r_aniso_vt.lod.primary_mean_tap_count << '\n';
 
-  require(rmse_ani_f1 < rmse_iso_f1 && rmse_ani_f1 < rmse_leg_f1 &&
-              gt_ani_f1 < gt_iso_f1 && gt_ani_f1 < gt_leg_f1,
-          "Test 9 grazing Face 1 anisotropic filter should beat isotropic and legacy");
-  require(rmse_ani_all < rmse_iso_all && rmse_ani_all < rmse_leg_all &&
-              gt_ani_all < gt_iso_all && gt_ani_all < gt_leg_all,
-          "Test 9 overall anisotropic filter should beat isotropic and legacy");
+  // Keep both live references and independent ceilings. Before removing
+  // the unprojected footprint, its lowest RMSE on fallback and Vulkan was
+  // 0.04028/0.07728 vs OpenPtex and 0.03216/0.06114 vs 8x8 (all/grazing).
+  // The tighter limits also catch a regression shared by both filters.
+  require(rmse_ani_f1 < rmse_iso_f1 && rmse_ani_f1 < 0.055 &&
+              gt_ani_f1 < gt_iso_f1 && gt_ani_f1 < 0.024,
+          "Test 9 grazing Face 1 anisotropic filtering exceeded the error budget");
+  require(rmse_ani_all < rmse_iso_all && rmse_ani_all < 0.030 &&
+              gt_ani_all < gt_iso_all && gt_ani_all < 0.016,
+          "Test 9 overall anisotropic filtering exceeded the error budget");
   require(vt_vs_dir_iso.rmse < 5.0e-4 && vt_vs_dir_iso.max_abs < 3.5e-3 &&
               vt_vs_dir_ani.rmse < 5.0e-4 && vt_vs_dir_ani.max_abs < 3.5e-3,
           "Test 9 DirectPtexStore vs VT mismatch");
@@ -963,6 +955,16 @@ void test_analytic_ptex_lod_and_resolution_doubling(Device &device) {
   require(r_aniso_vt.lod.primary_mean_aniso_ratio > 1.3 &&
               r_aniso_vt.lod.primary_mean_tap_count > 1.3,
           "Test 9 expected multi-tap anisotropy on grazing/rectangular faces");
+
+  // Use a non-default limit on both stores. The unconstrained footprint
+  // above needs more than two taps on average, so ignoring the limit fails.
+  for (const bool streaming : {false, true}) {
+    const auto limited = run_arm(TextureMipMode::anisotropic, streaming, 2u, W, H).lod;
+    require(limited.primary_hit_count == r_aniso_vt.lod.primary_hit_count &&
+                limited.primary_mean_tap_count > 1.0 && limited.primary_mean_tap_count <= 2.0 &&
+                limited.primary_mean_tap_count < r_aniso_vt.lod.primary_mean_tap_count,
+            "Test 9 Ptex filtering did not honor the shared two-tap limit");
+  }
 
   // Resolution doubling: 64x64 -> 128x128 -> 256x256 should shift continuous LOD by -1.0 each
   // on matched pixels that stay strictly unclamped (requested_mip > 0.05 at the finer resolution).
@@ -990,9 +992,9 @@ void test_analytic_ptex_lod_and_resolution_doubling(Device &device) {
     return matched_out > 0u ? (sum_delta / static_cast<double>(matched_out)) : 0.0;
   };
   for (const auto mode : {TextureMipMode::isotropic, TextureMipMode::anisotropic}) {
-    const auto lod_64 = run_arm(mode, true, false, 8u, 64u, 64u).lod;
-    const auto lod_128 = run_arm(mode, true, false, 8u, 128u, 128u).lod;
-    const auto lod_256 = run_arm(mode, true, false, 8u, 256u, 256u).lod;
+    const auto lod_64 = run_arm(mode, true, 8u, 64u, 64u).lod;
+    const auto lod_128 = run_arm(mode, true, 8u, 128u, 128u).lod;
+    const auto lod_256 = run_arm(mode, true, 8u, 256u, 256u).lod;
     std::size_t n1 = 0u, n2 = 0u;
     const double d1 = unclamped_delta(lod_64, lod_128, n1);
     const double d2 = unclamped_delta(lod_128, lod_256, n2);
@@ -1044,8 +1046,7 @@ void test_vt_forced_miss_parity_and_fatal_errors(Device &device, Stream &stream)
              .enable_preflight = false,
              .mip_mode = mip_mode,
              .ptex_max_anisotropy = 8u},
-        .direct_texture_mip_mode = mip_mode,
-        .ptex_max_anisotropy = 8u};
+        .direct_texture_mip_mode = mip_mode};
     TextureLodTelemetry miss_lod{};
     auto miss_opts = opts;
     miss_opts.texture_lod_telemetry = TextureLodTelemetryRequest{

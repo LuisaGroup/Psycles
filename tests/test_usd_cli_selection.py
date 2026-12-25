@@ -12,6 +12,7 @@ def reject(message, *options):
 
 
 if __name__ == "__main__":
+    reject("Unknown option: --legacy-ptex-lod", "--legacy-ptex-lod")
     reject("Unknown option: --box-filter", "--box-filter")
     reject("Unknown option: --spectral-mode", "--spectral-mode", "hero4")
     for old in ("none", "hero4", "hero8"):

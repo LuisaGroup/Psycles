@@ -413,7 +413,6 @@ struct VtPreflightCacheKey {
   bool enable_driver_optimization{false};
   TextureMipMode mip_mode{TextureMipMode::mip0};
   std::uint32_t ptex_max_anisotropy{8u};
-  bool ptex_legacy_compact_derivatives{false};
 
   [[nodiscard]] bool operator==(const VtPreflightCacheKey &) const noexcept = default;
 };
@@ -782,9 +781,7 @@ PreflightOverlapHandle start_vt_preflight(
       .assume_no_packed_textures = pf_shader_option.assume_no_packed_textures,
       .enable_driver_optimization = pf_shader_option.enable_driver_optimization,
       .mip_mode = scene->virtual_texture_cache->mip_mode(),
-      .ptex_max_anisotropy = scene->ptex_max_anisotropy,
-      .ptex_legacy_compact_derivatives =
-          scene->ptex_legacy_compact_derivatives};
+      .ptex_max_anisotropy = scene->ptex_max_anisotropy};
 
   PreflightShader *shader_ptr = nullptr;
   const auto compile_t0 = VtProfileRecorder::steady_ns();

@@ -179,8 +179,9 @@ struct VirtualTextureCacheOptions {
   std::uint32_t preflight_bounces{1u};
   bool preflight_overlap_pso{true};
   TextureMipMode mip_mode{TextureMipMode::mip0};
+  // Direct and virtual Ptex stores share the same filter, including when
+  // page streaming is disabled. This also controls the preflight program.
   std::uint32_t ptex_max_anisotropy{8u};
-  bool ptex_legacy_compact_derivatives{false};
   VirtualTextureDStorageMode dstorage_mode{
       VirtualTextureDStorageMode::off};
   bool dstorage_bypass_os_cache{false};

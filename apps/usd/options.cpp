@@ -55,7 +55,7 @@ void print_usage(const char *argv0) {
         << "  --load-only  Import and report geometry before device creation\n"
         << "  --reconcile-json <path> --verify-reconcile <path>\n"
         << "  --wavefront-frame-capacity <auto|n>\n"
-        << "  --mip-mode <mip0|isotropic|anisotropic> --ptex-max-aniso <n> --legacy-ptex-lod\n"
+        << "  --mip-mode <mip0|isotropic|anisotropic> --ptex-max-aniso <n>\n"
         << "  --texture-footprint <pixel|sample>  Camera differentials for mip filtering (default: pixel)\n"
         << "  --secondary-footprint <cone|projected>  Texture filtering after scattering (default: cone)\n"
         << "  --film-tile auto|off|WIDTHxHEIGHT\n"
@@ -394,8 +394,6 @@ void print_usage(const char *argv0) {
             const auto v = next_val(a);
             if (!v) return false;
             args.ptex_max_aniso = std::max(1u, static_cast<std::uint32_t>(std::stoul(*v)));
-        } else if (a == "--legacy-ptex-lod") {
-            args.legacy_ptex_lod = true;
         } else if (a == "--dump-lod-dir") {
             const auto v = next_val(a);
             if (!v) return false;

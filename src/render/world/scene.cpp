@@ -172,23 +172,7 @@ CompiledSceneDataResult compile_scene_data(
                  platform::format_device_features(data->device_features,
                                         data->device.backend_name()));
     }
-    const std::uint32_t eff_aniso =
-        (options.virtual_texture_cache.enabled &&
-         options.virtual_texture_cache.ptex_max_anisotropy != 8u)
-            ? options.virtual_texture_cache.ptex_max_anisotropy
-            : options.ptex_max_anisotropy;
-    data->ptex_max_anisotropy = std::max(eff_aniso, 1u);
-    const bool eff_legacy_ptex =
-        options.ptex_legacy_compact_derivatives ||
-        (options.virtual_texture_cache.enabled &&
-         options.virtual_texture_cache.ptex_legacy_compact_derivatives);
-    data->ptex_legacy_compact_derivatives = eff_legacy_ptex;
-    if (options.virtual_texture_cache.enabled) {
-        state.options.virtual_texture_cache.ptex_max_anisotropy =
-            data->ptex_max_anisotropy;
-        state.options.virtual_texture_cache.ptex_legacy_compact_derivatives =
-            eff_legacy_ptex;
-    }
+    data->ptex_max_anisotropy = std::max(options.virtual_texture_cache.ptex_max_anisotropy, 1u);
     data->revision = snapshot.revision;
     data->has_source_metadata = snapshot.source_metadata.has_value();
     data->camera = camera_iter->second;

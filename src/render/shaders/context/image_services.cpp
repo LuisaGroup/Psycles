@@ -239,11 +239,7 @@ Float4 SceneKernelGlobals::kernel_image_interp_resolved(
     const Float raw_face_f =
         shaders::primitive_surface_attribute_float(*this, sd, face_desc);
     shaders::ShaderData ptex_sd = sd;
-    const bool use_projected_derivatives =
-        !(_scene && _scene->ptex_legacy_compact_derivatives);
-    if (use_projected_derivatives) {
-      project_surface_footprint(ptex_sd);
-    }
+    project_surface_footprint(ptex_sd);
     const Bool has_uv = attribute_found(uv_desc);
     UInt face_id = 0u;
     shaders::Dual2 ptex_uv{

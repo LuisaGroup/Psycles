@@ -110,7 +110,6 @@ struct SceneData {
     BindlessArray texture_heap;
     TextureMipMode direct_texture_mip_mode{TextureMipMode::mip0};
     std::uint32_t ptex_max_anisotropy{8u};
-    bool ptex_legacy_compact_derivatives{false};
     Buffer<luisa::uint4> direct_image_mip_descs;
     std::shared_ptr<VirtualTextureCache> virtual_texture_cache;
     std::shared_ptr<DirectPtexStore> direct_ptex_store;

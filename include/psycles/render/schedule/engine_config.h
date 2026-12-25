@@ -91,8 +91,6 @@ struct EngineConfig {
   OocAccelCacheOptions ooc_accel_cache{};
   OocInstancePartitionOptions ooc_instance_partition{};
   TextureMipMode direct_texture_mip_mode{TextureMipMode::mip0};
-  std::uint32_t ptex_max_anisotropy{8u};
-  bool ptex_legacy_compact_derivatives{false};
   std::optional<TextureLodTelemetryRequest> texture_lod_telemetry{};
   bool build_light_tree{true};
   RenderTuningConfig tuning{};

@@ -97,7 +97,6 @@ struct CliArgs {
     bool sample_scaled_differentials{false};
     SecondaryFootprint secondary_footprint{SecondaryFootprint::ray_cone};
     std::uint32_t ptex_max_aniso{8u};
-    bool legacy_ptex_lod{false};
     std::string film_tile{"auto"};
     std::uint32_t vt_tile_size{64u};
     bool vt_preflight{false};
