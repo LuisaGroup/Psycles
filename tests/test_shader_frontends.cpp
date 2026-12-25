@@ -8,6 +8,7 @@
 #include <psycles/compiler/graph/usd_material_frontend.h>
 
 #include <array>
+#include <cstddef>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -22,7 +23,7 @@ void expect(bool cond, const std::string &msg) {
     }
 }
 
-void compile_to_svm(const psycles::scene::MaterialDesc &mat) {
+void compile_to_svm(const psycles::scene::MaterialDesc &mat, bool background = false) {
     const psycles::compiler::ShaderCompiler compiler{
         psycles::compiler::make_core_node_registry()};
     const auto compiled = compiler.compile(mat.shader);
@@ -33,7 +34,7 @@ void compile_to_svm(const psycles::scene::MaterialDesc &mat) {
             .shader_index = 0u,
             .shader = compiled.program.get(),
             .context =
-                {.background = false,
+                {.background = background,
                  .displacement_method = mat.displacement_method,
                  .enable_texture_derivatives = false},
             .kernel = {.name = mat.name}}};
@@ -41,6 +42,38 @@ void compile_to_svm(const psycles::scene::MaterialDesc &mat) {
     expect(table.table.valid,
            "SVM compilation failed for '" + mat.name + "': " +
                table.table.diagnostic);
+}
+
+// One branch of a dual world must preserve the single-world graph, including
+// texture color space, optional mapping, tint and the sockets on every edge.
+void check_world_branch(const psycles::scene::ShaderGraph &dual,
+                        const psycles::scene::ShaderGraph &single,
+                        const std::string &prefix, std::size_t first,
+                        const std::string &mix_input) {
+    using namespace psycles::scene;
+    const auto remap = [first](OutputRef ref) {
+        ref.node.value += static_cast<std::uint32_t>(first);
+        return ref;
+    };
+    for (std::size_t i = 0; i < single.nodes().size(); ++i) {
+        const auto &a = single.nodes()[i];
+        const auto &b = dual.nodes().at(first + i);
+        expect(b.type == a.type && b.label == prefix + a.label, "world node sequence");
+        expect(b.properties == a.properties && b.inputs.size() == a.inputs.size(),
+               "world properties: " + b.label);
+        for (const auto &[key, input] : a.inputs) {
+            const auto &actual = b.inputs.at(key);
+            auto source = input.source;
+            if (source) { source = remap(*source); }
+            expect(actual.value == input.value && actual.source == source,
+                   "world input: " + b.label + "." + key);
+        }
+    }
+    const auto *mix = dual.find(dual.root(ShaderDomain::surface).value().node);
+    expect(mix && mix->type == psycles::compiler::node_type::mix_closure, "dual world output");
+    expect(mix->inputs.at(mix_input).source == remap(single.root(ShaderDomain::surface).value()),
+           "world branch: " + mix_input);
+    expect(mix->inputs.at("Factor").source.value().socket == "IsCameraRay", "camera selection");
 }
 
 }// namespace
@@ -97,7 +130,9 @@ int main() {
         .environment_image = ImageId{4u},
         .environment_rotation_rad = {1.5707963f, 0.0f, 0.0f}});
 
-    for (const auto &mat : {pbr, disp, cond, film, sss}) {
+    const auto diffuse = dmb.build_diffuse({});
+    const auto emissive = dmb.build_emissive({});
+    for (const auto &mat : {pbr, disp, cond, film, sss, diffuse, emissive}) {
         expect(validate_material_graph(mat).ok(), "validate failed: " + mat.name);
         compile_to_svm(mat);
     }
@@ -128,6 +163,21 @@ int main() {
         expect(psycles::compiler::svm::compile_shader_table(units).table.valid,
                "bg SVM compile failed");
     }
+
+    const BackgroundMaterialParams env{
+        .name = "Environment", .color = {0.75f, 0.25f, 0.5f}, .strength = 2.5f,
+        .environment_image = ImageId{4u}, .environment_is_srgb = true,
+        .environment_rotation_rad = {0.0f, 0.0f, 0.125f}};
+    const BackgroundMaterialParams camera{.name = "Camera", .environment_image = ImageId{5u}};
+    const auto light = dmb.build_background(env);
+    const auto view = dmb.build_background(camera);
+    const auto dual = dmb.build_dual_background(env, camera);
+    expect(dual.shader.nodes().size() == light.shader.nodes().size() + view.shader.nodes().size() + 2u,
+           "unexpected extra nodes in the dual world");
+    check_world_branch(dual.shader, light.shader, "Env_", 0u, "A");
+    check_world_branch(dual.shader, view.shader, "Cam_", light.shader.nodes().size(), "B");
+    compile_to_svm(dual, true);
+    compile_to_svm(dmb.build_dual_background({}, {}), true);
 
     // 3. CyclesShaderFrontend round-trips a normalized Cycles graph.
     const psycles::adapter::blender::CyclesShaderFrontend cycles_fe;
