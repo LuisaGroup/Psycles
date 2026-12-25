@@ -28,7 +28,7 @@
 namespace psycles::render::detail {
 namespace {
 
-constexpr auto surface_sort_schema = "org.psycles.cycles.surface_sort";
+constexpr auto surface_sort_schema = "org.psycles.wavefront.surface_sort";
 constexpr auto main_ray_sort_schema = "org.psycles.wavefront.main_ray_sort";
 constexpr unsigned main_ray_sort_min_frames = 1024u;
 
@@ -39,7 +39,7 @@ struct ResumeSortDomain {
   const char *profile;
 };
 constexpr ResumeSortDomain material_sort_domain{
-    surface_sort_schema, "org.psycles.cycles.surface_sort.batch.v1", "shader", "psycles_surface_sort"};
+    surface_sort_schema, "org.psycles.wavefront.surface_sort.batch.v1", "shader", "psycles_surface_sort"};
 constexpr ResumeSortDomain main_ray_sort_domain{
     main_ray_sort_schema, "org.psycles.wavefront.main_ray_sort.batch.v1",
     "spatial_key", "psycles_main_spatial_ray_sort"};
@@ -1333,7 +1333,7 @@ make_surface_sort_handler_with_cache(
     if (attribute.name == "shader_count") {
       range = luisa::get<std::uint64_t>(attribute.value);
     }
-    if (attribute.name == "native_cycles") {
+    if (attribute.name == "native_path") {
       native = luisa::get<bool>(attribute.value);
       has_native = true;
     }
@@ -1420,7 +1420,7 @@ make_surface_sort_annotation(
   auto annotation = luisa::compute::coro_annotation(surface_sort_schema, 1u);
   annotation.read("shader", shader)
       .attribute("shader_count", shader_count)
-      .attribute("native_cycles", native_path);
+      .attribute("native_path", native_path);
   if (min_sort_frames.has_value()) {
     annotation.attribute("min_sort_frames",
                          static_cast<std::uint64_t>(*min_sort_frames));

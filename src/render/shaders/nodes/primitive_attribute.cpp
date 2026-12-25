@@ -75,7 +75,7 @@ Float3 decode_packed_normal(Var<packed_normal> packed) noexcept {
       ny += copysign(t, -ny);
       return normalize(make_float3(nx, ny, nz));
     }};
-    result.set_name("cycles_decode_packed_normal");
+    result.set_name("decode_packed_normal");
     return result;
   });
   return callable(packed);
@@ -214,7 +214,7 @@ packed_float3_value(Var<compiler::svm::packed_float3> value) noexcept {
                          color_srgb_to_linear(encoded.y),
                          color_srgb_to_linear(encoded.z), encoded.w);
     }};
-    result.set_name("cycles_decode_byte_rgba_srgb");
+    result.set_name("decode_byte_rgba_srgb");
     return result;
   });
   return callable(packed);
@@ -801,7 +801,7 @@ struct TypedSurfaceAttrCallable final
       dims = 4;
     }
     char name_buf[64];
-    std::snprintf(name_buf, sizeof(name_buf), "cycles_prim_attr_f%d_d%d_k%03x",
+    std::snprintf(name_buf, sizeof(name_buf), "prim_attr_f%d_d%d_k%03x",
                   dims, derivatives ? 1 : 0, spec.key());
     callable.set_name(name_buf);
   }
@@ -1073,7 +1073,7 @@ AttributeDescriptor find_attribute_from_base_offset(
         return emit_find_attr_from_base_packed(attr_maps, base_offset, prim,
                                                target_id);
       }};
-      result.set_name("cycles_find_attribute_from_base");
+      result.set_name("find_attribute_from_base");
       return result;
     });
     const UInt3 packed = callable(*bufs->attribute_map_buffer, base_attr_offset,
@@ -1337,7 +1337,7 @@ AttributeDescriptor find_attribute(const KernelGlobals &kernel_globals,
         };
         return packed;
       }};
-      result.set_name("cycles_find_attribute");
+      result.set_name("find_attribute");
       return result;
     });
     const UInt3 packed = callable(*bufs->object_buffer,

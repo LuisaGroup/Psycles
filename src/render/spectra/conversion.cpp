@@ -112,7 +112,7 @@ sample_illuminant_4_callable() noexcept {
     Callable result{[](BufferVar<luisa::float4> cie_buf, Float4 lambdas) noexcept {
       return sample_illuminant_4_impl(cie_buf, lambdas);
     }};
-    result.set_name("cycles_sample_illuminant_4");
+    result.set_name("sample_illuminant_4");
     return result;
   });
 }
@@ -142,7 +142,7 @@ rgb_to_spectrum_reflectance_callable() noexcept {
       };
       return out;
     }};
-    result.set_name("cycles_rgb_to_spectrum_reflectance");
+    result.set_name("rgb_to_spectrum_reflectance");
     return result;
   });
 }
@@ -179,7 +179,7 @@ spectrum_to_rgb_callable() noexcept {
                         !luisa::compute::dsl::isinf(rgb);
       return select(make_float3(0.0f), rgb, safe);
     }};
-    result.set_name("cycles_spectrum_to_rgb");
+    result.set_name("spectrum_to_rgb");
     return result;
   });
 }
@@ -212,7 +212,7 @@ spectrum_luminance_callable() noexcept {
                     !luisa::compute::dsl::isnan(lum) &
                         !luisa::compute::dsl::isinf(lum));
     }};
-    result.set_name("cycles_spectrum_luminance");
+    result.set_name("spectrum_luminance");
     return result;
   });
 }
@@ -257,7 +257,7 @@ blackbody_spd_callable() noexcept {
       const auto norm = exp(lerp(log(n0), log(n1), frac));
       return rel * norm;
     }};
-    result.set_name("cycles_blackbody_spd");
+    result.set_name("blackbody_spd");
     return result;
   });
 }
@@ -284,7 +284,7 @@ cauchy_ior_callable() noexcept {
       };
       return out;
     }};
-    result.set_name("cycles_cauchy_ior");
+    result.set_name("cauchy_ior");
     return result;
   });
 }
@@ -302,7 +302,7 @@ xyz3_to_rgb_callable() noexcept {
                         !luisa::compute::dsl::isinf(rgb);
       return select(make_float3(0.0f), rgb, safe);
     }};
-    result.set_name("cycles_xyz3_to_rgb");
+    result.set_name("xyz3_to_rgb");
     return result;
   });
 }
@@ -327,7 +327,7 @@ xyz3_reflectance_to_rgb_callable() noexcept {
                         !luisa::compute::dsl::isinf(rgb);
       return select(make_float3(0.0f), rgb, safe);
     }};
-    result.set_name("cycles_xyz3_reflectance_to_rgb");
+    result.set_name("xyz3_reflectance_to_rgb");
     return result;
   });
 }
@@ -346,7 +346,7 @@ xyz3_luminance_callable() noexcept {
                     !luisa::compute::dsl::isnan(lum) &
                         !luisa::compute::dsl::isinf(lum));
     }};
-    result.set_name("cycles_xyz3_luminance");
+    result.set_name("xyz3_luminance");
     return result;
   });
 }

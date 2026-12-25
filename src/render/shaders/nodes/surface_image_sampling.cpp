@@ -24,7 +24,7 @@ srgb_to_linear_float3_callable() noexcept {
             [](Float3 value) noexcept {
                 return srgb_to_linear_exact(value);
             }};
-        result.set_name("cycles_srgb_to_linear_float3");
+        result.set_name("srgb_to_linear_float3");
         return result;
     });
 }

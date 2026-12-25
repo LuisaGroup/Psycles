@@ -137,7 +137,7 @@ void object_inverse_normal_transform(Float3 &value,
         };
         return out;
       }};
-      result.set_name("cycles_obj_inv_normal_if_obj");
+      result.set_name("obj_inv_normal_if_obj");
       return result;
     });
     value = callable(*transform_state.lazy_object_buffer, shader_data.object,

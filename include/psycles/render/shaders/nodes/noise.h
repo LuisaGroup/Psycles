@@ -585,7 +585,7 @@ signed_noise_1d_callable() noexcept {
             [](Float p) noexcept {
                 return signed_noise_inline(p);
             }};
-        result.set_name("cycles_signed_noise_1d");
+        result.set_name("signed_noise_1d");
         return result;
     });
 }
@@ -597,7 +597,7 @@ signed_noise_2d_callable() noexcept {
             [](Float2 p) noexcept {
                 return signed_noise_inline(p);
             }};
-        result.set_name("cycles_signed_noise_2d");
+        result.set_name("signed_noise_2d");
         return result;
     });
 }
@@ -609,7 +609,7 @@ signed_noise_3d_callable() noexcept {
             [](Float3 p) noexcept {
                 return signed_noise_inline(p);
             }};
-        result.set_name("cycles_signed_noise_3d");
+        result.set_name("signed_noise_3d");
         return result;
     });
 }
@@ -621,7 +621,7 @@ signed_noise_4d_callable() noexcept {
             [](Float4 p) noexcept {
                 return signed_noise_inline(p);
             }};
-        result.set_name("cycles_signed_noise_4d");
+        result.set_name("signed_noise_4d");
         return result;
     });
 }

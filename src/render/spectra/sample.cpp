@@ -44,7 +44,7 @@ visible_wavelength_pdfs_callable() noexcept {
                          (lambdas <= spectral_lambda_max);
       return select(make_float4(0.0f), pdf, valid);
     }};
-    result.set_name("cycles_visible_wavelength_pdfs");
+    result.set_name("visible_wavelength_pdfs");
     return result;
   });
 }
@@ -73,7 +73,7 @@ sample_visible_wavelengths_callable() noexcept {
                 spectral_lambda_min, spectral_lambda_max);
       return make_float4(l0, l1, l2, l3);
     }};
-    result.set_name("cycles_sample_visible_wavelengths");
+    result.set_name("sample_visible_wavelengths");
     return result;
   });
 }
@@ -93,7 +93,7 @@ sample_xyz3_lambdas_callable() noexcept {
                    make_float3(spectral_lambda_min),
                    make_float3(spectral_lambda_max));
     }};
-    result.set_name("cycles_sample_xyz3_lambdas");
+    result.set_name("sample_xyz3_lambdas");
     return result;
   });
 }
@@ -117,7 +117,7 @@ xyz3_collapse_weight_callable() noexcept {
       const auto b = collapse_buf.read(i0 + 1u).xyz();
       return max(lerp(a, b, frac), make_float3(0.0f));
     }};
-    result.set_name("cycles_xyz3_collapse_weight");
+    result.set_name("xyz3_collapse_weight");
     return result;
   });
 }

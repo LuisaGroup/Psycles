@@ -1135,7 +1135,7 @@ SceneKernelGlobals::object_inverse_position_transform_if_object(
       };
       return out;
     }};
-    result.set_name("cycles_obj_inv_pos_if_obj");
+    result.set_name("obj_inv_pos_if_obj");
     return result;
   });
   const auto buf_p = _scene->shader_runtime->objects->with_object(
@@ -1178,7 +1178,7 @@ shaders::Dual3 SceneKernelGlobals::
       };
       return out;
     }};
-    result.set_name("cycles_obj_inv_pos_deriv_if_obj");
+    result.set_name("obj_inv_pos_deriv_if_obj");
     return result;
   });
   const auto res = _scene->shader_runtime->objects->with_object(
@@ -1215,7 +1215,7 @@ Float3 SceneKernelGlobals::object_inverse_position_transform(
           dot(make_float3(t.y.x, t.y.y, t.y.z), p) + t.y.w,
           dot(make_float3(t.z.x, t.z.y, t.z.z), p) + t.z.w);
     }};
-    result.set_name("cycles_obj_inv_pos");
+    result.set_name("obj_inv_pos");
     return result;
   });
   const auto buf_p = _scene->shader_runtime->objects->with_object(

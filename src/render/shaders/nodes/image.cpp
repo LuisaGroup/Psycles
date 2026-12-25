@@ -378,7 +378,7 @@ box_projection_single_axis(Expr<luisa::float3> signed_normal,
       $else { axis = 0u; };
       return axis;
     }};
-    result.set_name("cycles_box_proj_single_axis");
+    result.set_name("box_proj_single_axis");
     return result;
   });
   return callable(signed_normal, blend);
@@ -435,7 +435,7 @@ box_projection_weights(Expr<luisa::float3> signed_normal,
       $else { weight.x = 1.0f; };
       return weight;
     }};
-    result.set_name("cycles_box_proj_weights");
+    result.set_name("box_proj_weights");
     return result;
   });
   return callable(signed_normal, blend);

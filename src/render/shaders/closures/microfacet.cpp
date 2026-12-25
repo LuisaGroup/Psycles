@@ -74,7 +74,7 @@ ensure_valid_specular_reflection(Expr<luisa::float3> geometric_normal,
             };
             return result;
         }};
-        fn.set_name("cycles_ensure_valid_specular_reflection");
+        fn.set_name("ensure_valid_specular_reflection");
         return fn;
     });
     return callable(geometric_normal, incident, normal);

@@ -1782,7 +1782,7 @@ runtime_filtered_callable(RuntimeFilterOptions filter) noexcept {
                     normalize);
             }};
         char name_buf[64];
-        std::snprintf(name_buf, sizeof(name_buf), "cycles_voronoi_d%u_k%08llx",
+        std::snprintf(name_buf, sizeof(name_buf), "voronoi_d%u_k%08llx",
                       DimensionCount, static_cast<unsigned long long>(key));
         fn.set_name(name_buf);
         return fn;
