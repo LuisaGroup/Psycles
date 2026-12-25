@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "volume.h"
+#include "phase_set.h"
 #include "closure_layout.h"
 #include "../../surfaces/microfacet_closure.h"
 #include "../../surfaces/scattering_ops.h"
@@ -11,6 +12,7 @@
 
 #include <psycles/render/shaders/nodes/color_nodes.h>
 #include <psycles/render/volumes/volume_phase.h>
+#include <psycles/render/volumes/volume_phase_set.h>
 
 #include <cstddef>
 
@@ -56,6 +58,18 @@ Float3 ClosurePool::volume_fournier_forand_coefficients(
   return make_float3(load_float(index, vl::fournier_forand_c1),
                      load_float(index, vl::fournier_forand_c2),
                      load_float(index, vl::fournier_forand_c3));
+}
+
+void copy_phases(VolumePhaseSet &phases, const ClosurePool &closures) noexcept {
+  phases.assign(closures.count(), [&](const UInt &i, auto append) {
+    const auto from = closures.volume_common(i);
+    const auto scatter =
+        (from.type >= static_cast<unsigned>(CLOSURE_VOLUME_HENYEY_GREENSTEIN_ID)) &
+        (from.type <= static_cast<unsigned>(CLOSURE_VOLUME_DRAINE_ID));
+    $if(scatter) {
+      append(from.type, closures.volume_phase_parameters(i), from.weight, from.sample_weight);
+    };
+  });
 }
 
 namespace detail {
