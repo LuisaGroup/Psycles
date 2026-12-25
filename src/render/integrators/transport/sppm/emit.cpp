@@ -1370,100 +1370,46 @@ void CausticPhotonMap::compile_emitter(
             UInt track_prim = caster.prim;
             UInt caster_part_gid = ooc_part_invalid_id;
 
-            $for(pass, _buffers.volume_records ? 2u : 1u) {
-                const Bool connection = pass != 0u;
-                if (_buffers.volume_records) {
-                    $if(connection) {
-                        $if(!volume | (track_sum == 0.f) | attempt.missed() |
-                            attempt.unsupported) { $break; };
-                        valid = true;
-                        from = track_point;
-                        hit_p = track_point;
-                        wo = track_direction;
-                        dir = -track_direction;
-                        distance = length(track_origin - track_point);
-                        power = track_power * track_sum;
-                        if (forward) {
-                            forward->stack.copy_from(*saved_medium);
-                            forward->ray = make_ray(track_origin, track_direction, 0.f, distance);
-                        }
-                        caster.inst = track_inst;
-                        caster.prim = track_prim;
-                        caster_part_gid = ooc_part_invalid_id;
-                        task.transmission_depth = track_depth.x;
-                        task.glossy_depth = track_depth.y;
-                        task.path_depth = track_depth.x + track_depth.y;
-                        task.transparent_depth = track_depth.z;
-                    task.path_visibility = track_depth.w;
-                    task.rng_offset = (task.path_depth + task.transparent_depth) *
-                                      integrators::transport::state::bounce_dimension_count;
-                    };
-                }
+            // Receiver hits and the final medium connection have different
+            // live data and write to different photon banks. Keep the bank
+            // statically bound on both sides of each suspension.
+            const auto walk = [&] {
                 $while(valid & !attempt.missed()) {
                     // No ray query is live at this boundary. Each continuation
-                    // advances one surface edge or the volume connection.
+                    // advances exactly one surface edge.
                     maybe_suspend(cuts, path_transition::photon_segment);
                     const auto transfer = visibility_segment(
                         path, shadow, ctx, task, parameters, caster.inst, caster.prim,
-                        caster_part_gid, from, dir, distance, connection, attempt,
+                        caster_part_gid, from, dir, distance, Bool{false}, attempt,
                         forward ? &*forward : nullptr);
                     power *= transfer;
                     $if(attempt.missed() | !any_nonzero(power)) { $break; };
-                    $if(connection | at_receiver) {
+                    $if(at_receiver) {
                         attempt.received = true;
                         // Records carry evaluation order. The gather converts
                         // to the camera's canonical wavelength order once.
                         const auto depth = make_uint4(task.transmission_depth, task.glossy_depth,
                                                       task.transparent_depth, task.light_index);
-                        const auto store_surface = [&]() noexcept {
-                            Var<SppmPhotonCold> photon{};
-                            const auto bucket = hash_cell(cell(hit_p));
-                            _buffers.unsorted_hot->write(
-                                id, make_float4(hit_p, caster.cycles_object.bitcast<float>()));
-                            _buffers.unsorted_cell->write(id, bucket);
-                            warp_atomic_histogram_add(
-                                luisa::compute::Expr<
-                                    luisa::compute::Buffer<luisa::uint>>{
-                                    _buffers.cell_counts},
-                                bucket,
-                                _scene->device.compute_warp_size());
-                            photon.incoming_flags = make_float4(-wo, task.light_shader_flags.bitcast<float>());
-                            photon.normal_pad = make_float4(rnormal, 0.f);
-                            photon.flux = power.chunk_at(0u);
-                            photon.path = depth;
-                            _buffers.records->write(id, photon);
-                            if (_buffers.guiding[0]) { _buffers.guiding[0]->photon_block->write(id, win_block & 0x7fffffffu); }
-                            count_active(deposited, def(true));
-                            count_active(reflected, task.glossy_depth != 0u);
-                            count_active(multi, task.path_depth > 1u);
-                        };
-                        if (_buffers.volume_records) {
-                            $if(connection) {
-                                Var<SppmVolumePhotonCold> photon{};
-                                const auto c = volume_cell(hit_p, volume_radius(iteration));
-                                const auto bucket = hash_cell(c);
-                                _buffers.unsorted_hot->write(
-                                    id, make_float4(hit_p, attempt.medium.x.bitcast<float>()));
-                                _buffers.unsorted_cell->write(id, bucket);
-                                warp_atomic_histogram_add(
-                                    luisa::compute::Expr<
-                                        luisa::compute::Buffer<luisa::uint>>{
-                                        _buffers.cell_counts},
-                                    bucket,
-                                    _scene->device.compute_warp_size());
-                                photon.incoming_pad = make_float4(-wo, 0.f);
-                                photon.flux = power.chunk_at(0u);
-                                photon.path = make_uint4(depth.xyz(), attempt.medium.y);
-                                (*_buffers.volume_records)->write(id, photon);
-                                if (_buffers.guiding[1]) { _buffers.guiding[1]->photon_block->write(id, win_block & 0x7fffffffu); }
-                                count_active(volume_stored, def(true));
-                                count_active(volume_attenuated, attempt.attenuated);
-                                count_active(volume_multi, task.path_depth > 1u);
-                            }
-                            $else { store_surface(); };
-                        } else {
-                            store_surface();
-                        }
+                        Var<SppmPhotonCold> photon{};
+                        const auto bucket = hash_cell(cell(hit_p));
+                        _buffers.unsorted_hot->write(
+                            id, make_float4(hit_p, caster.cycles_object.bitcast<float>()));
+                        _buffers.unsorted_cell->write(id, bucket);
+                        warp_atomic_histogram_add(
+                            luisa::compute::Expr<
+                                luisa::compute::Buffer<luisa::uint>>{
+                                _buffers.cell_counts},
+                            bucket,
+                            _scene->device.compute_warp_size());
+                        photon.incoming_flags = make_float4(-wo, task.light_shader_flags.bitcast<float>());
+                        photon.normal_pad = make_float4(rnormal, 0.f);
+                        photon.flux = power.chunk_at(0u);
+                        photon.path = depth;
+                        _buffers.records->write(id, photon);
+                        if (_buffers.guiding[0]) { _buffers.guiding[0]->photon_block->write(id, win_block & 0x7fffffffu); }
+                        count_active(deposited, def(true));
+                        count_active(reflected, task.glossy_depth != 0u);
+                        count_active(multi, task.path_depth > 1u);
                         $break;
                     };
                     Float3 origin = make_float3(0.f);
@@ -1598,6 +1544,54 @@ void CausticPhotonMap::compile_emitter(
                     dir = delta / distance;
                 };
             };
+            walk();
+
+            if (_buffers.volume_records) {
+                $if(volume & (track_sum > 0.f) & !attempt.missed() & !attempt.unsupported) {
+                    const Float segment_length = length(track_origin - track_point);
+                    if (forward) {
+                        forward->stack.copy_from(*saved_medium);
+                        forward->ray = make_ray(track_origin, track_direction, 0.f, segment_length);
+                    }
+                    task.transmission_depth = track_depth.x;
+                    task.glossy_depth = track_depth.y;
+                    task.path_depth = track_depth.x + track_depth.y;
+                    task.transparent_depth = track_depth.z;
+                    task.path_visibility = track_depth.w;
+                    task.rng_offset = (task.path_depth + task.transparent_depth) *
+                                      integrators::transport::state::bounce_dimension_count;
+                    auto flux = track_power * track_sum;
+                    maybe_suspend(cuts, path_transition::photon_volume_connection);
+                    flux *= visibility_segment(
+                        path, shadow, ctx, task, parameters, track_inst, track_prim,
+                        ooc_part_invalid_id, track_point, -track_direction, segment_length,
+                        Bool{true}, attempt, forward ? &*forward : nullptr);
+                    $if(!attempt.missed() & any_nonzero(flux)) {
+                        const auto depth = make_uint4(task.transmission_depth, task.glossy_depth,
+                                                      task.transparent_depth, task.light_index);
+                        Var<SppmVolumePhotonCold> photon{};
+                        const auto c = volume_cell(track_point, volume_radius(iteration));
+                        const auto bucket = hash_cell(c);
+                        _buffers.unsorted_hot->write(
+                            id, make_float4(track_point, attempt.medium.x.bitcast<float>()));
+                        _buffers.unsorted_cell->write(id, bucket);
+                        warp_atomic_histogram_add(
+                            luisa::compute::Expr<
+                                luisa::compute::Buffer<luisa::uint>>{
+                                _buffers.cell_counts},
+                            bucket,
+                            _scene->device.compute_warp_size());
+                        photon.incoming_pad = make_float4(-track_direction, 0.f);
+                        photon.flux = flux.chunk_at(0u);
+                        photon.path = make_uint4(depth.xyz(), attempt.medium.y);
+                        (*_buffers.volume_records)->write(id, photon);
+                        if (_buffers.guiding[1]) { _buffers.guiding[1]->photon_block->write(id, win_block & 0x7fffffffu); }
+                        count_active(volume_stored, def(true));
+                        count_active(volume_attenuated, attempt.attenuated);
+                        count_active(volume_multi, task.path_depth > 1u);
+                    };
+                };
+            }
         };
         $if(!attempt.missed()) {
             const auto record_emitted = [&](const GuidingDomainBuffers &g) noexcept {

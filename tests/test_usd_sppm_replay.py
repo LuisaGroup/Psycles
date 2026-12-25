@@ -52,6 +52,9 @@ def photon_counts(log):
     rows = re.findall(r"SPPM (volume )?iteration=(\d+) emitted=(\d+) through=(\d+) "
                       r"(?:in_medium|receiver_hits)=(\d+) photons=(\d+)", log)
     assert len(rows) == 12, rows
+    # One bank per domain, one deposit at most per launched photon.
+    for domain, iteration, emitted, through, accepted, stored in rows:
+        assert 0 < int(stored) <= int(accepted) <= int(emitted), (domain, iteration, rows)
     return rows
 
 
@@ -81,6 +84,11 @@ def run(args):
         writes = re.findall(r"Psycles Coro edge 'sppm_photons' from=\d+ "
                             rf"to={segment[1]} write=(\d+)", resident[3])
         assert writes and all(0 < int(size) <= stride for size in writes)
+        connection = re.search(r"Psycles Coro node 'sppm_photons' index=(\d+) "
+                               r"name='photon_volume_connection' read=(\d+)", resident[3])
+        assert connection and segment[1] != connection[1] and 0 < int(connection[2]) <= stride
+        assert re.search(rf"Psycles Coro edge 'sppm_photons' from={segment[1]} "
+                         rf"to={connection[1]} write=[1-9]", resident[3])
     assert min(resident[1].mean(), resident[2].mean()) > .01
     counts = photon_counts(resident[3])
     for name, flags in (("mesh", ooc), ("pages", vt), ("both", ooc + vt)):

@@ -7,6 +7,7 @@ namespace psycles::render::detail::path_transition {
 // emitted by PathKernelPipeline without introducing a device-side enum.
 inline constexpr char path_bounce[] = "path_bounce";
 inline constexpr char photon_segment[] = "photon_segment";
+inline constexpr char photon_volume_connection[] = "photon_volume_connection";
 inline constexpr char intersect_closest[] = "intersect_closest";
 inline constexpr char intersect_camera_subpath[] = "intersect_camera_subpath";
 inline constexpr char intersect_light_subpath[] = "intersect_light_subpath";
