@@ -92,6 +92,7 @@ cmake -S . -B build -G Ninja
 | --- | --- | --- |
 | `PSYCLES_ENABLE_OPENIMAGEIO` | `ON` | Multilayer OpenEXR output support (`ViewLayer.<pass>.<component>`) |
 | `PSYCLES_ENABLE_LUISA` | `ON` | Build the LuisaCompute DSL compiler and runtime renderer (`psycles_luisa`, `psycles_luisa_runtime`) |
+| `PSYCLES_PRECOMPILE_DSL` | `ON` with clang-cl | Share one private Luisa syntax header across renderer object libraries. Host-only targets and standalone header checks stay independent. Set `CMAKE_DISABLE_PRECOMPILE_HEADERS=ON` to disable all PCH use. |
 | `PSYCLES_ENABLE_LUISA_FALLBACK` | `ON` | Build LLVM/Embree scalar CPU backend (`fallback`) |
 | `PSYCLES_ENABLE_LUISA_SIMD` | `OFF` | Build LLVM/Embree W8 packet-vectorized CPU backend (`simd`) |
 | `PSYCLES_ENABLE_LUISA_HIP` | `ON` *(non-Apple)* | Build AMD ROCm HIP/HIPRT backend (`hip`) |

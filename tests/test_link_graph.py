@@ -139,9 +139,12 @@ def check(build, config, engine, headless, osl=True):
             device |= optional
         elif optional & by_name.keys():
             raise ValueError("OSL component built when disabled")
+        pch = {"psycles_dsl_pch"} & by_name.keys()
+        if pch:
+            verify("psycles_dsl_pch", {"psycles_contract"} | platform, shared | platform, True)
         for name in sorted(device):
-            verify(name, {"psycles_contract"} | platform, shared | platform, True)
-        dsl = shared | device | platform | {"psycles_luisa"}
+            verify(name, {"psycles_contract"} | platform | pch, shared | platform | pch, True)
+        dsl = shared | device | platform | pch | {"psycles_luisa"}
         verify("psycles_luisa", device | platform, dsl, True)
         categories = {f"psycles_{category}_objects" for category in (
             "manifold",
@@ -171,7 +174,7 @@ def check(build, config, engine, headless, osl=True):
             "world",
         )}
         for name in sorted(categories):
-            verify(name, {"psycles_luisa"}, dsl, True)
+            verify(name, {"psycles_luisa"} | pch, dsl, True)
         runtime = dsl | categories
         verify("psycles_engine", categories | {"psycles_contract", "psycles_luisa"}, runtime, True)
         verify("psycles_capi", {"psycles_engine"}, runtime | {"psycles_engine"}, True)
@@ -190,7 +193,7 @@ def check(build, config, engine, headless, osl=True):
         if headless:
             compat = {"psycles_engine"} | graph
             verify("psycles_runtime_link_tests", compat, runtime | compat, True)
-    elif {"psycles_platform", "psycles_device_core_objects", "psycles_luisa", "psycles_engine", "psycles_capi"} & by_name.keys():
+    elif {"psycles_dsl_pch", "psycles_platform", "psycles_device_core_objects", "psycles_luisa", "psycles_engine", "psycles_capi"} & by_name.keys():
         raise ValueError("Device targets in a host-only configuration")
     if headless:
         unexpected = {"psycles_frontend_blender", "psycles_frontend_usd", "psycles_blender",

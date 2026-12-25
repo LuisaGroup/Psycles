@@ -35,5 +35,7 @@ psycles_engine_component(world
     volume_majorant_prepass.cpp
     volume_metadata.cpp)
 
-target_include_directories(psycles_world_objects SYSTEM PRIVATE
-    "${PROJECT_SOURCE_DIR}/third_party/mikktspace")
+# Only the tangent generator consumes these non-DSL headers.
+set_source_files_properties(tangent_space.cpp PROPERTIES
+    INCLUDE_DIRECTORIES "${PROJECT_SOURCE_DIR}/third_party/mikktspace"
+    SKIP_PRECOMPILE_HEADERS ON)
