@@ -217,6 +217,7 @@ struct Walk {
           is_cam ? (cam.is_ortho != 0u) : (ws.prev_is_inf != 0u),
           cur_idx, prev, ray_o, ray_d, ws.beta, ws.pdf_fwd};
       const Float tri_t = select(kInfDist, hit.t, hit.hit != 0u);
+      Float distance = select(light_meta.scene_radius * 2.0f, tri_t, hit.hit != 0u);
       Bool handled = false;
       if (is_cam) {
         const auto al_hit = bidir_intersect_analytic_area_light(scene, light_meta, params, ray_o, ray_d, tri_t);
@@ -224,10 +225,15 @@ struct Walk {
           const auto vl = edge.analytic_light(al_hit);
           verts.write(cur_idx * num_lanes + lane, vl);
           counts.write(lane, cur_idx + 1u);
+          distance = al_hit.t;
           handled = true;
         };
       }
 
+      BidirSurfaceContext surf_ctx{scene, params, proj};
+      $if(handled | (hit.hit != 0u) | Bool{is_cam && light_meta.has_background}) {
+        edge.complete(StridedVertices{verts, lane, num_lanes}, {scene, surf_ctx, params}, distance);
+      };
       $if(!handled) {
         $if(hit.hit == 0u) {
           if (is_cam && light_meta.has_background) {
@@ -238,18 +244,10 @@ struct Walk {
         }
         $else {
           const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
-          BidirSurfaceContext surf_ctx{scene, params, proj};
           SurfaceStep step;
           step.record(edge, scene, surf_ctx, params, ray, hit, hit.t, ws.max_verts,
                       [&] { return samplers::draw_zyx(next_rand); });
 
-          if (is_cam) {
-            $if(cur_idx >= 2u) {
-              verts.write((cur_idx - 1u) * num_lanes + lane, prev);
-            };
-          } else {
-            verts.write((cur_idx - 1u) * num_lanes + lane, prev);
-          }
           verts.write(cur_idx * num_lanes + lane, step.vertex);
           counts.write(lane, cur_idx + 1u);
 

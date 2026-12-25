@@ -54,6 +54,11 @@ struct SubpathRecorder {
         const SubpathEdge edge{physical_radiance, cam.is_ortho != 0u,
             cur_idx, prev, ray_o, ray_d, beta, pdf_fwd};
 
+        const Float distance = select(select(light_meta.scene_radius * 2.0f, tri_t, !hit->miss()),
+                                      al_hit.t, al_hit.valid);
+        $if(al_hit.valid | !hit->miss() | Bool{light_meta.has_background}) {
+          edge.complete(cam_verts, {scene, surf_ctx, params}, distance);
+        };
         $if(al_hit.valid) {
           const auto vl = edge.analytic_light(al_hit);
           cam_verts.write(cur_idx, vl);
@@ -74,9 +79,6 @@ struct SubpathRecorder {
         step.record(edge, scene, surf_ctx, params, ray, hit, hit_t, max_verts,
                     [&] { return rng.next_float3(); });
 
-        $if(cur_idx >= 2u) {
-          cam_verts.write(cur_idx - 1u, prev);
-        };
         cam_verts.write(cur_idx, step.vertex);
         cam_cnt = cur_idx + 1u;
 
@@ -133,11 +135,11 @@ struct SubpathRecorder {
           Var<BidirVertexGpu> prev = light_verts[cur_idx - 1u];
           const SubpathEdge edge{adjoint_importance, prev_is_inf,
               cur_idx, prev, ray_o, ray_d, beta, pdf_fwd};
+          edge.complete(light_verts, {scene, surf_ctx, params}, hit_t);
           SurfaceStep step;
           step.record(edge, scene, surf_ctx, params, ray, hit, hit_t, max_verts,
                       [&] { return rng.next_float3(); });
 
-          light_verts.write(cur_idx - 1u, prev);
           light_verts.write(cur_idx, step.vertex);
           light_cnt = cur_idx + 1u;
 

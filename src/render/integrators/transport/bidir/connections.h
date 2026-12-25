@@ -31,7 +31,7 @@ struct ConnectionRecorder {
   const Vertices &cam_verts;
   const Vertices &light_verts;
   bool apply_mis;
-  ConnectionSurface surface{scene, surf_ctx, params};
+  ConnectionSurface surface{scene, surf_ctx, params, apply_mis};
 
   template<typename Weight, typename Emit, typename... Args>
   void submit(const ConnectionSegment &edge, Weight weighted, Emit emit, const Args &...args) const noexcept {
@@ -75,7 +75,7 @@ struct ConnectionRecorder {
         const auto qs_minus = light_verts[s - 2u];
         const Float3 dir_to_qsm = safe_normalize(qs_minus.p - qs.p);
         const auto at_qs = surface.evaluate(
-            adjoint_importance, qs, qs_minus, wi_to_cam, dir_to_qsm);
+            adjoint_importance, qs, qs_minus, wi_to_cam, dir_to_qsm, cw.dist);
         $if(!is_black(at_qs.f_cos)) {
           const Float d2 = cw.dist * cw.dist;
           const Float3 L_raw = sanitize_radiance(qs.beta * at_qs.f_cos * (cw.we_splat / d2));
@@ -109,7 +109,7 @@ struct ConnectionRecorder {
       Var<BidirVertexGpu> sampled_end{};
       set_light_endpoint(sampled_end, li, li.light_p, li.light_ng);
       const auto at_pt = surface.evaluate(
-          physical_radiance, pt, pt_minus, li.wi, dir_to_ptm, &sampled_end);
+          physical_radiance, pt, pt_minus, li.wi, dir_to_ptm, li.dist, &sampled_end);
 
       $if(!is_black(at_pt.f_cos)) {
         const Float3 L_raw = sanitize_radiance(pt.beta * at_pt.f_cos * li.Le / li.pdf_solid);
@@ -139,17 +139,18 @@ struct ConnectionRecorder {
       const Float3 d = qs.p - pt.p;
       const Float d2 = dot(d, d);
       $if(d2 > 1.0e-10f) {
+        const Float distance = sqrt(d2);
         const Float3 w_zy = d * rsqrt(d2);
         const Float3 w_yz = -w_zy;
         const auto qs_minus = light_verts[s - 2u];
         const Float3 dir_to_qsm = safe_normalize(qs_minus.p - qs.p);
 
         const auto at_pt = surface.evaluate(
-            physical_radiance, pt, pt_minus, w_zy, dir_to_ptm, &qs);
+            physical_radiance, pt, pt_minus, w_zy, dir_to_ptm, distance, &qs);
 
         $if(!is_black(at_pt.f_cos)) {
           const auto at_qs = surface.evaluate(
-              adjoint_importance, qs, qs_minus, w_yz, dir_to_qsm, &pt);
+              adjoint_importance, qs, qs_minus, w_yz, dir_to_qsm, distance, &pt);
 
           $if(!is_black(at_qs.f_cos)) {
             const Float3 L_raw = sanitize_radiance(pt.beta * at_pt.f_cos * at_qs.f_cos * qs.beta / d2);

@@ -19,11 +19,21 @@ struct ConnectionSurface {
   const BidirSurfaceContext &context;
   const Var<RenderKernelParameters> &params;
 
+  bool compute_pdfs = true;
+
+  // Re-evaluate the graph from the opposite incident side. Only a
+  // continuous density is converted to area. A delta remains discrete.
+  [[nodiscard]] Float reverse_pdf(
+      BsdfTransport transport, const Var<BidirVertexGpu> &from,
+      const Var<BidirVertexGpu> &previous, const Float3 &outgoing,
+      const Float3 &to_previous, const Float &distance) const noexcept;
+
   // A camera splat obtains the sensor PDF from the camera model separately.
   [[nodiscard]] ConnectionEvaluation evaluate(
       BsdfTransport transport, const Var<BidirVertexGpu> &from,
       const Var<BidirVertexGpu> &previous, const Float3 &outgoing,
-      const Float3 &to_previous, const Var<BidirVertexGpu> *target = nullptr) const noexcept;
+      const Float3 &to_previous, const Float &distance,
+      const Var<BidirVertexGpu> *target = nullptr) const noexcept;
 };
 
 } // namespace psycles::render::detail::bidir

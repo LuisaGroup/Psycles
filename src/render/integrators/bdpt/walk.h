@@ -72,6 +72,12 @@ struct Walk {
     const SubpathEdge edge{physical_radiance, cam.is_ortho != 0u,
         cur_idx, prev, ray_o, ray_d, ws.beta, ws.pdf_fwd};
 
+    BidirSurfaceContext surf_ctx{scene, params, proj};
+    const Float distance = select(select(light_meta.scene_radius * 2.0f, tri_t, hit.hit != 0u),
+                                  al_hit.t, al_hit.valid);
+    $if(al_hit.valid | (hit.hit != 0u) | Bool{light_meta.has_background}) {
+      edge.complete(StridedVertices{vertices, lane, num_lanes}, {scene, surf_ctx, params}, distance);
+    };
     $if(al_hit.valid) {
       const auto vl = edge.analytic_light(al_hit);
       vertices.write(cur_idx * num_lanes + lane, vl);
@@ -86,14 +92,10 @@ struct Walk {
     }
     $else {
       const auto ray = make_ray(ray_o, ray_d, 0.0f, kInfDist);
-      BidirSurfaceContext surf_ctx{scene, params, proj};
       SurfaceStep step;
       step.record(edge, scene, surf_ctx, params, ray, hit, hit.t, max_v,
                   [&] { return rng.next_float3(); });
 
-      $if(cur_idx >= 2u) {
-        vertices.write((cur_idx - 1u) * num_lanes + lane, prev);
-      };
       vertices.write(cur_idx * num_lanes + lane, step.vertex);
       counts.write(lane, cur_idx + 1u);
 
@@ -161,11 +163,11 @@ struct Walk {
       const SubpathEdge edge{adjoint_importance, ws.prev_is_inf != 0u,
           cur_idx, prev, ws.ray_o, ws.ray_d, ws.beta, ws.pdf_fwd};
       BidirSurfaceContext surf_ctx{scene, params, proj};
+      edge.complete(StridedVertices{vertices, lane, num_lanes}, {scene, surf_ctx, params}, hit.t);
       SurfaceStep step;
       step.record(edge, scene, surf_ctx, params, ray, hit, hit.t, max_v,
                   [&] { return rng.next_float3(); });
 
-      vertices.write((cur_idx - 1u) * num_lanes + lane, prev);
       vertices.write(cur_idx * num_lanes + lane, step.vertex);
       counts.write(lane, cur_idx + 1u);
 

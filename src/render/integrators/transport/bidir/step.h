@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include "connection_surface.h"
 #include "pdf.h"
 
 namespace psycles::render::detail::bidir {
@@ -12,7 +13,7 @@ struct SubpathEdge {
   BsdfTransport transport;
   Expr<bool> parallel;
   const UInt &index;
-  Var<BidirVertexGpu> &previous;
+  const Var<BidirVertexGpu> &previous;
   const Float3 &origin;
   const Float3 &direction;
   const Float3 &beta;
@@ -20,6 +21,19 @@ struct SubpathEdge {
 
   [[nodiscard]] bool from_camera() const noexcept {
     return transport.mode == TransportMode::radiance;
+  }
+
+  // At i the actual length of (i-1 -> i) is known for the first time.
+  // A strategy shifting the split past i-1 needs the density at i-2.
+  // Aborted walks and the sensor never need a speculative reverse SVM.
+  template<typename Vertices>
+  void complete(Vertices &&vertices, const ConnectionSurface &surface, const Float &distance) const noexcept {
+    const auto first = from_camera() ? 3u : 2u;
+    $if((index >= first) & !has_flag(previous, kFlagDelta)) {
+      auto prior = vertices[index - 2u];
+      prior.pdf_rev = surface.reverse_pdf(transport, previous, prior, direction, previous.wo, distance);
+      vertices.write(index - 2u, prior);
+    };
   }
 
   [[nodiscard]] Float forward_density(const Var<BidirVertexGpu> &v) const noexcept {
@@ -152,20 +166,6 @@ struct SurfaceStep {
                   const UInt delta = select(kFlagDelta, kFlagDelta | kFlagSpecTransmit, bs.is_transmit);
                   vertex.packed_type_flags = pack_type_flags(kVertSurface, flags | delta);
                   pdf = 0.0f;
-                }
-                $else {
-                  const auto reverse = [&] {
-                    const auto saved_wi = sd.wi;
-                    sd.wi = direction;
-                    const auto ev = bidir_bsdf_eval(surface, sd, pool, incoming, edge.transport);
-                    sd.wi = saved_wi;
-                    edge.previous.pdf_rev = bidir_convert_pdf(ev.pdf_w, vertex, edge.previous);
-                  };
-                  if (edge.from_camera()) {
-                    $if(edge.index >= 2u) { reverse(); };
-                  } else {
-                    reverse();
-                  }
                 };
                 valid = true;
               };
