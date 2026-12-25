@@ -364,26 +364,6 @@ closure_layering_weight(Expr<luisa::float3> layer_albedo,
   return weight * clamp(1.0f - maximum, 0.0f, 1.0f);
 }
 
-void emission_setup(ShaderData &shader_data,
-                    Expr<luisa::float3> weight,
-                    const SampledSpectrum *spectral_weight) noexcept {
-  $if((shader_data.flag & shader_data_emission) != 0u) {
-    shader_data.closure_emission_background += weight;
-    if (spectral_weight != nullptr &&
-        shader_data.spectral_emission_background.has_value()) {
-      *shader_data.spectral_emission_background += *spectral_weight;
-    }
-  }
-  $else {
-    shader_data.flag |= shader_data_emission;
-    shader_data.closure_emission_background = weight;
-    if (spectral_weight != nullptr &&
-        shader_data.spectral_emission_background.has_value()) {
-      *shader_data.spectral_emission_background = *spectral_weight;
-    }
-  };
-}
-
 } // namespace
 
 void node_principled_bsdf(const KernelGlobals &kernel_globals, Cursor &cursor,
