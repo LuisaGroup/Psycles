@@ -5,8 +5,8 @@ psycles_device_component(surfaces
     diffuse.cpp
     hair.cpp
     measured.cpp
-    microfacet.cpp
     microfacet_albedo.cpp
+    microfacet_energy.cpp
     microfacet_fresnel.cpp
     microfacet_scattering.cpp
     mixture.cpp

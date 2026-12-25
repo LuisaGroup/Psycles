@@ -14,7 +14,7 @@
 
 #include "ashikhmin_shirley.h"
 #include "hair.h"
-#include "microfacet_closure.h"
+#include "microfacet_energy.h"
 #include "microfacet_scattering.h"
 #include "principled_hair_chiang.h"
 #include "principled_hair_huang.h"

@@ -6,7 +6,8 @@
 
 #include "bssrdf.h"
 #include "allocation.h"
-#include "../../surfaces/microfacet_closure.h"
+#include "../../surfaces/microfacet_energy.h"
+#include "microfacet.h"
 #include "sheen.h"
 #include "basic.h"
 

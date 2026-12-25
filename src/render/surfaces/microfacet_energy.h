@@ -10,23 +10,66 @@ namespace psycles::render::shaders::detail::microfacet_energy {
 
 // Shared by layered surface setup and standalone microfacet nodes. The
 // functions take resolved physical parameters, never stack or bytecode data.
+struct MultiGgxEnergyAdjustment {
+    luisa::compute::Float energy_scale;
+    luisa::compute::Float3 darkening;
+    luisa::compute::Bool applies_darkening;
+};
+
+[[nodiscard]] MultiGgxEnergyAdjustment multi_ggx_reflection_energy(
+    const KernelGlobals &kernel_globals, luisa::compute::Expr<luisa::float3> incoming,
+    luisa::compute::Expr<luisa::float3> normal, const MicrofacetParam &microfacet,
+    luisa::compute::Expr<luisa::float3> average_fresnel) noexcept;
+
+[[nodiscard]] MultiGgxEnergyAdjustment multi_ggx_glass_energy(
+    const KernelGlobals &kernel_globals, luisa::compute::Expr<luisa::float3> incoming,
+    luisa::compute::Expr<luisa::float3> normal, const MicrofacetParam &microfacet,
+    const FresnelGeneralizedSchlick &fresnel) noexcept;
+
+struct ThinGlassFresnel {
+    luisa::compute::Float3 reflectance;
+    luisa::compute::Float3 transmittance;
+};
+
+[[nodiscard]] ThinGlassFresnel principled_thin_glass_fresnel(
+    const KernelGlobals &kernel_globals, luisa::compute::Expr<float> cosine_incoming,
+    luisa::compute::Expr<float> ior, luisa::compute::Expr<bool> reflective_caustics,
+    luisa::compute::Expr<bool> refractive_caustics,
+    luisa::compute::Expr<luisa::float3> reflection_tint,
+    luisa::compute::Expr<luisa::float3> transmission_tint,
+    luisa::compute::Expr<float> thin_film_thickness,
+    luisa::compute::Expr<float> thin_film_ior) noexcept;
+
+[[nodiscard]] ThinGlassFresnel open_pbr_window_fresnel(
+    luisa::compute::Expr<float> cosine, luisa::compute::Expr<float> interface_ior, luisa::compute::Expr<float> window_ior,
+    luisa::compute::Expr<bool> reflect, luisa::compute::Expr<bool> transmit,
+    luisa::compute::Expr<luisa::float3> specular, luisa::compute::Expr<luisa::float3> dye) noexcept;
+
+// The two lobes sample the same GGX distribution. A sheet only returns
+// the energy lost at a *dielectric* interface, not all of the energy
+// missing from an ideal mirror. Split this return with the same window
+// Fresnel factors as the single scatter. The reflected approximation
+// reuses the GGX peak. The transmission approximation is a cosine lobe.
+struct WindowEnergy {
+    luisa::compute::Float reflected_scale;
+    luisa::compute::Float transmitted_scatter;
+};
+
+[[nodiscard]] WindowEnergy thin_glass_energy(
+    const KernelGlobals &kernel_globals, luisa::compute::Expr<float> mu, luisa::compute::Expr<float> ior,
+    luisa::compute::Expr<float> alpha_x, luisa::compute::Expr<float> alpha_y) noexcept;
+
+[[nodiscard]] luisa::compute::Float fresnel_dielectric_fss(luisa::compute::Expr<float> ior) noexcept;
+
+[[nodiscard]] luisa::compute::Float dielectric_reflection_albedo(
+    const KernelGlobals &kernel_globals, luisa::compute::Expr<luisa::float3> incoming,
+    luisa::compute::Expr<luisa::float3> normal, const MicrofacetParam &microfacet) noexcept;
+
 [[nodiscard]] luisa::compute::Float3 generalized_schlick_albedo(
     const KernelGlobals &kernel_globals, luisa::compute::Expr<luisa::float3> incoming,
     luisa::compute::Expr<luisa::float3> normal, const MicrofacetParam &microfacet,
     const FresnelGeneralizedSchlick &fresnel, luisa::compute::Expr<bool> eval_reflection,
     luisa::compute::Expr<bool> eval_transmission) noexcept;
-
-void preserve_multi_ggx_glass_energy(
-    const KernelGlobals &kernel_globals, ClosurePool &pool,
-    const ClosurePool::Allocation &allocation, luisa::compute::Expr<luisa::float3> incoming,
-    luisa::compute::Expr<luisa::float3> normal, MicrofacetParam &microfacet,
-    const FresnelGeneralizedSchlick &fresnel) noexcept;
-
-void preserve_multi_ggx_reflection_energy(
-    const KernelGlobals &kernel_globals, ClosurePool &pool,
-    const ClosurePool::Allocation &allocation, luisa::compute::Expr<luisa::float3> incoming,
-    luisa::compute::Expr<luisa::float3> normal, MicrofacetParam &microfacet,
-    luisa::compute::Expr<luisa::float3> color) noexcept;
 
 [[nodiscard]] luisa::compute::Float3 f82_tint_albedo(
     const KernelGlobals &kernel_globals, luisa::compute::Expr<luisa::float3> incoming,
@@ -48,3 +91,35 @@ void preserve_multi_ggx_reflection_energy(
     luisa::compute::Expr<luisa::float3> f0, luisa::compute::Expr<luisa::float3> tint) noexcept;
 
 } // namespace psycles::render::shaders::detail::microfacet_energy
+
+namespace psycles::render::shaders::detail {
+
+/* Exact Cycles 5.2.1 bsdf_microfacet_estimate_albedo() projections for the
+ * discriminated ClosurePool payload variants. The returned factor excludes
+ * ShaderClosure::weight. */
+[[nodiscard]] luisa::compute::Float3 bsdf_microfacet_estimate_albedo(
+    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
+    luisa::compute::Expr<luisa::float3> wi,
+    luisa::compute::Expr<bool> reflection,
+    luisa::compute::Expr<bool> transmission) noexcept;
+
+[[nodiscard]] luisa::compute::Float3 bsdf_microfacet_estimate_albedo(
+    const KernelGlobals &kernel_globals,
+    const MicrofacetConductorClosure &closure,
+    luisa::compute::Expr<luisa::float3> wi,
+    luisa::compute::Expr<bool> reflection,
+    luisa::compute::Expr<bool> transmission) noexcept;
+
+[[nodiscard]] luisa::compute::Float3 bsdf_microfacet_estimate_albedo(
+    const KernelGlobals &kernel_globals,
+    const MicrofacetF82TintClosure &closure,
+    luisa::compute::Expr<luisa::float3> wi,
+    luisa::compute::Expr<bool> reflection,
+    luisa::compute::Expr<bool> transmission) noexcept;
+
+[[nodiscard]] luisa::compute::Float3 dielectric_interface_albedo(
+    const KernelGlobals &kernel_globals, luisa::compute::Expr<luisa::float3> incoming,
+    luisa::compute::Expr<luisa::float3> normal, luisa::compute::Expr<float> eta,
+    luisa::compute::Expr<float> roughness, luisa::compute::Expr<bool> preserve_energy) noexcept;
+
+} // namespace psycles::render::shaders::detail

@@ -4,6 +4,7 @@ psycles_device_component(closures
     closures/bssrdf.cpp
     closures/closure.cpp
     closures/closure_dispatch.cpp
+    closures/microfacet.cpp
     closures/microfacet_nodes.cpp
     closures/scattering.cpp
     closures/sheen.cpp

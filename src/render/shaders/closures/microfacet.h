@@ -1,8 +1,24 @@
+/* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+ *
+ * SPDX-License-Identifier: Apache-2.0 */
+
 #pragma once
 
 #include <psycles/render/shaders/context/shader.h>
 
 namespace psycles::render::shaders::detail {
+
+void preserve_multi_ggx_glass_energy(
+    const KernelGlobals &kernel_globals, ClosurePool &pool,
+    const ClosurePool::Allocation &allocation, luisa::compute::Expr<luisa::float3> incoming,
+    luisa::compute::Expr<luisa::float3> normal, MicrofacetParam &microfacet,
+    const FresnelGeneralizedSchlick &fresnel) noexcept;
+
+void preserve_multi_ggx_reflection_energy(
+    const KernelGlobals &kernel_globals, ClosurePool &pool,
+    const ClosurePool::Allocation &allocation, luisa::compute::Expr<luisa::float3> incoming,
+    luisa::compute::Expr<luisa::float3> normal, MicrofacetParam &microfacet,
+    luisa::compute::Expr<luisa::float3> color) noexcept;
 
 [[nodiscard]] luisa::compute::Float3 maybe_ensure_valid_specular_reflection(
     const ShaderData &shader_data,
@@ -12,30 +28,6 @@ namespace psycles::render::shaders::detail {
     luisa::compute::Expr<luisa::float3> point,
     luisa::compute::Expr<luisa::float3> axis,
     luisa::compute::Expr<float> angle) noexcept;
-
-/* Exact Cycles 5.2.1 bsdf_microfacet_estimate_albedo() projections for the
- * discriminated ClosurePool payload variants. The returned factor excludes
- * ShaderClosure::weight. */
-[[nodiscard]] luisa::compute::Float3 bsdf_microfacet_estimate_albedo(
-    const KernelGlobals &kernel_globals, const MicrofacetClosure &closure,
-    luisa::compute::Expr<luisa::float3> wi,
-    luisa::compute::Expr<bool> reflection,
-    luisa::compute::Expr<bool> transmission) noexcept;
-
-[[nodiscard]] luisa::compute::Float3 bsdf_microfacet_estimate_albedo(
-    const KernelGlobals &kernel_globals,
-    const MicrofacetConductorClosure &closure,
-    luisa::compute::Expr<luisa::float3> wi,
-    luisa::compute::Expr<bool> reflection,
-    luisa::compute::Expr<bool> transmission) noexcept;
-
-[[nodiscard]] luisa::compute::Float3 bsdf_microfacet_estimate_albedo(
-    const KernelGlobals &kernel_globals,
-    const MicrofacetF82TintClosure &closure,
-    luisa::compute::Expr<luisa::float3> wi,
-    luisa::compute::Expr<bool> reflection,
-    luisa::compute::Expr<bool> transmission) noexcept;
-
 /* Exact Cycles Principled dielectric layer transition. The returned albedo
  * includes the post-Multi-GGX closure weight and is therefore ready for
  * closure_layering_weight(). A failed allocation returns zero, matching the
@@ -69,20 +61,15 @@ namespace psycles::render::shaders::detail {
     luisa::compute::Expr<float> alpha_x, luisa::compute::Expr<float> alpha_y,
     luisa::compute::Expr<float> ior) noexcept;
 
-/* Exact Cycles Principled Metallic F82-GGX transition. Distribution controls
- * only the Multi-GGX energy-preservation branch; Cycles stores the resulting
- * closure with the ordinary GGX runtime tag. */
-[[nodiscard]] luisa::compute::Float3 dielectric_interface_albedo(
-    const KernelGlobals &kernel_globals, luisa::compute::Expr<luisa::float3> incoming,
-    luisa::compute::Expr<luisa::float3> normal, luisa::compute::Expr<float> eta,
-    luisa::compute::Expr<float> roughness, luisa::compute::Expr<bool> preserve_energy) noexcept;
-
 void preview_specular_setup(
     const KernelGlobals &kernel_globals, ShaderData &shader_data,
     luisa::compute::Expr<luisa::float3> weight, luisa::compute::Expr<luisa::float3> normal,
     luisa::compute::Expr<float> roughness, luisa::compute::Expr<luisa::float3> f0,
     luisa::compute::Expr<luisa::float3> f90) noexcept;
 
+/* Exact Cycles Principled Metallic F82-GGX transition. Distribution controls
+ * only the Multi-GGX energy-preservation branch; Cycles stores the resulting
+ * closure with the ordinary GGX runtime tag. */
 void principled_metallic_setup(
     const KernelGlobals &kernel_globals, ShaderData &shader_data,
     luisa::compute::Expr<luisa::float3> weight,

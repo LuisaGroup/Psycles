@@ -4,7 +4,7 @@
 #include "../../surfaces/bsdf.h"
 #include "../context/evaluation.h"
 #include "../closures/allocation.h"
-#include "../../surfaces/microfacet_closure.h"
+#include "../closures/microfacet.h"
 #include "../../surfaces/microfacet_fresnel.h"
 #include "../closures/sheen.h"
 #include "../closures/basic.h"

@@ -3,7 +3,7 @@
 #include <psycles/platform/directions.h>
 #include <psycles/render/shaders/context/shader.h>
 
-#include "../src/render/surfaces/microfacet_closure.h"
+#include "../src/render/surfaces/microfacet_energy.h"
 #include "../src/render/surfaces/microfacet_scattering.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
 #include "psycles_kernel_bench_support.h"
