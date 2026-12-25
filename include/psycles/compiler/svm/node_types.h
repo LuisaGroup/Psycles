@@ -1043,15 +1043,13 @@ struct SVMNodeScatteringBsdfData {
   SVMInputFloat alpha_u, alpha_v, base_u, base_v, ior, thickness, phase_g, tilt;
   uint max_depth, samples, optical_table;
   SVMStackOffset normal_offset, tangent_offset;
-  uint8_t from_reflectance, regularize; // Former padding, zero in earlier word images.
+  uint8_t from_reflectance, regularize;
 };
 static_assert(sizeof(SVMNodeScatteringBsdfData) == 21u * sizeof(uint));
 
 struct SVMNodeMeasuredBsdfData {
   uint table_offset;
-  SVMStackOffset normal_offset;
-  // Legacy payloads leave all three bytes zero. Offset 255 is invalid.
-  uint8_t tangent_plus_one;
+  SVMStackOffset normal_offset, tangent_offset;
   uint8_t _pad[2];
 };
 static_assert(sizeof(SVMNodeMeasuredBsdfData) == 2u * sizeof(uint));

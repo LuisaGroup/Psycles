@@ -366,7 +366,7 @@ public:
     compile_bsdf(compiler,
                  SVMNodeMeasuredBsdfData{.table_offset = static_cast<uint>(*offset),
                                          .normal_offset = compiler.input_link("Normal"),
-                                         .tangent_plus_one = static_cast<uint8_t>(compiler.input_link("Tangent")+1u),
+                                         .tangent_offset = compiler.input_link("Tangent"),
                                          ._pad = {0u, 0u}});
   }
 };

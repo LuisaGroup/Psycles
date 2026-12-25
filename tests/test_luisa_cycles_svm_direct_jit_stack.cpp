@@ -278,6 +278,88 @@ make_dedup_shader_data(shaders::ClosurePool *closures,
          approx_eq(a.z, b.z, eps) && approx_eq(a.w, b.w, eps);
 }
 
+// Slot zero is a valid linked tangent. An unconnected input uses the same
+// invalid slot as Normal, including when both graphs share a shader table.
+bool run_measured_frame_test(Device &device, Stream &stream) {
+  const compiler::ShaderCompiler frontend{compiler::make_core_node_registry()};
+  ShaderBatchCompiler batch;
+  std::array<ShaderImage, 2u> images;
+  for (auto i = 0u; i < images.size(); ++i) {
+    scene::ShaderGraph graph;
+    const auto bsdf = graph.add_node(compiler::node_type::measured_bsdf, "Measured");
+    if (!graph.set_property(bsdf, "TableOffset", scene::SocketValue::unsigned_integer(37u + i))) {
+      return false;
+    }
+    if (i == 1u) {
+      const auto axis = graph.add_node(compiler::node_type::combine_xyz, "Tangent");
+      if (!graph.set_input(axis, "X", scene::SocketValue::floating(0.6f)) ||
+          !graph.set_input(axis, "Y", scene::SocketValue::floating(-0.8f)) ||
+          !graph.connect({axis, "Vector"}, bsdf, "Tangent")) {
+        return false;
+      }
+    }
+    graph.set_root(scene::ShaderDomain::surface, scene::OutputRef{bsdf, "Closure"});
+    const auto program = frontend.compile(graph);
+    if (!program.ok()) { return false; }
+    auto &image = images[i];
+    image = batch.compile(*program.program, {});
+    if (!image.valid || !image.ir) {
+      std::cerr << "measured frame: " << image.diagnostic << '\n';
+      return false;
+    }
+    const auto &ops = image.ir->routine_for(SHADER_TYPE_SURFACE);
+    const auto op = std::find_if(ops.begin(), ops.end(), [](const auto &entry) {
+      return entry.instruction.opcode == NODE_CLOSURE_BSDF;
+    });
+    if (op == ops.end() || op->instruction.payload_word_count != 4u) { return false; }
+    const auto frame = image.words.at(op->instruction.payload_offset + 3u);
+    const auto tangent = (frame >> 8u) & 255u;
+    if (tangent != (i == 0u ? SVM_STACK_INVALID : 0u)) {
+      std::cerr << "measured frame " << i << ": unexpected tangent slot " << tangent << '\n';
+      return false;
+    }
+  }
+
+  const auto table = link_shader_table(images);
+  if (!table.valid || !table.ir.valid) { return false; }
+  const auto usage = table.usage_for(SHADER_TYPE_SURFACE);
+  auto words = device.create_buffer<std::uint32_t>(table.words.size());
+  auto result = device.create_buffer<luisa::float4>(2u);
+  stream << words.copy_from(table.words.data());
+  for (auto strategy : {compiler::SvmBackendStrategy::direct_jit,
+                        compiler::SvmBackendStrategy::bytecode_vm}) {
+    auto kernel = device.compile<1u>([&](BufferUInt code, BufferFloat4 out) noexcept {
+      const UInt i = dispatch_x();
+      const StructuralDedupKernelGlobals kg{};
+      const auto id = make_float4x4(1.0f);
+      const shaders::TransformState transforms{id, id, id, id};
+      shaders::ClosurePool pool{1u};
+      auto sd = make_dedup_shader_data(&pool, i);
+      const shaders::PathState path{shaders::path_ray_visibility_camera, 0u};
+      const compiler::SvmTranslationRequest request{
+          .kernel_globals = kg, .table = table, .words = code,
+          .shader_type = SHADER_TYPE_SURFACE,
+          .kernel_features = shaders::kernel_feature_node_bsdf,
+          .node_feature_mask = shaders::kernel_feature_node_mask_surface,
+          .node_types_used = usage.node_types_used,
+          .transform_state = transforms, .shader_data = sd, .path_state = path,
+          .stack_size = usage.peak_stack_usage, .noise_usage = usage.noise_usage};
+      compiler::translate_svm_nodes_assume_valid(request, strategy);
+      const auto frame = pool.measured(0u);
+      out.write(i, make_float4(frame.tangent, frame.table_offset.cast<float>()));
+    });
+    std::array<luisa::float4, 2u> host{};
+    stream << kernel(words, result).dispatch(2u) << result.copy_to(host.data()) << synchronize();
+    if (!approx_f4(host[0], luisa::make_float4(0.f, 0.f, 0.f, 37.f)) ||
+        !approx_f4(host[1], luisa::make_float4(0.6f, -0.8f, 0.f, 38.f))) {
+      std::cerr << "measured frame: wrong tangent or table offset in strategy "
+                << static_cast<unsigned>(strategy) << '\n';
+      return false;
+    }
+  }
+  return true;
+}
+
 bool run_principled_structural_dedup_test(Device &device, Stream &stream) {
   static constexpr std::size_t shader_count = 5u;
   static constexpr std::array<float, shader_count> iors{1.45f, 1.55f, 1.80f,
@@ -1057,6 +1139,10 @@ int main(int argc, char **argv) {
       return EXIT_FAILURE;
     }
     if (!run_static_offset_nodes_test(device, stream)) {
+      return EXIT_FAILURE;
+    }
+    if (!run_measured_frame_test(device, stream)) {
+      std::cerr << "Measured tangent slot test failed\n";
       return EXIT_FAILURE;
     }
     if (!run_parameterized_structural_dedup_test(device, stream)) {
