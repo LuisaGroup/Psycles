@@ -948,6 +948,13 @@ if(PSYCLES_BUILD_TESTS)
                             PROPERTIES RUN_SERIAL TRUE TIMEOUT 900)
                     endif()
                 endforeach()
+                if(TEST psycles.integrator_storage_fallback)
+                    add_test(NAME psycles.sppm_replay_fallback
+                        COMMAND "${Python3_EXECUTABLE}" -B
+                                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_usd_sppm_replay.py"
+                                "$<TARGET_FILE:psycles_render_usd_scene>" --backend fallback --scheduler megakernel)
+                    set_tests_properties(psycles.sppm_replay_fallback PROPERTIES RUN_SERIAL TRUE TIMEOUT 900)
+                endif()
                 if(TEST psycles.integrator_storage_vk)
                     add_test(NAME psycles.sppm_replay_vk
                         COMMAND "${Python3_EXECUTABLE}" -B

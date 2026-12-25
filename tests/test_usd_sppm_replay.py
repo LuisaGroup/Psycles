@@ -1,4 +1,4 @@
-"""Force GPU SPPM texture and geometry faults and compare all linear layers."""
+"""Compare SPPM layers and check photon faults against the active scheduler."""
 import argparse
 import json
 import os
@@ -60,7 +60,7 @@ def photon_counts(log):
 
 def run(args):
     args.renderer = args.renderer.resolve(strict=True)
-    args.out = (args.out or Path(tempfile.mkdtemp(prefix="psycles-replay-"))).resolve()
+    args.out = args.out.resolve()
     os.environ.update(PSYCLES_OOC_ACCEL_INITIAL_RESIDENT="0", PSYCLES_OOC_ACCEL_PIN_AUX="0")
     if args.scheduler == "wavefront-staged":
         os.environ["PSYCLES_DUMP_COROUTINE_FRAME"] = "1"
@@ -103,8 +103,19 @@ def run(args):
         log = test[3]
         assert photon_counts(log) == counts, (name, counts, photon_counts(log))
         if name != "pages":
-            assert stats(log, "PSYCLES_OOC_ACCEL_STATS_JSON")["blas_imports"] > 0
-        assert re.search(r"SPPM iteration=.*replays=[1-9]", log)
+            geometry = stats(log, "PSYCLES_OOC_ACCEL_STATS_JSON")
+            assert geometry["blas_imports"] > 0
+            if args.scheduler == "megakernel":
+                # The camera has no geometry replay stage. Its eager setup
+                # must load the remaining BLAS before photon tracing starts.
+                assert geometry["initial_resident_geometries"] < geometry["total_geometries"]
+                assert geometry["blas_imports"] == geometry["total_geometries"]
+                assert geometry["evictions"] == 0
+        if name == "mesh" and args.scheduler == "megakernel":
+            retries = re.findall(r"SPPM (?:volume )?iteration=.*?replays=(\d+)", log)
+            assert retries == ["0"] * len(counts), retries
+        else:
+            assert re.search(r"SPPM iteration=.*replays=[1-9]", log)
         if name != "mesh":
             assert stats(log, "PSYCLES_VT_CACHE_STATS_JSON")["tiles_evicted"] > 0
             assert re.search(r"SPPM volume iteration=.*replays=[1-9]", log)
@@ -117,4 +128,10 @@ if __name__ == "__main__":
     parser.add_argument("--scheduler", default="wavefront-staged")
     parser.add_argument("--device", type=int, default=0)
     parser.add_argument("--out", type=Path)
-    run(parser.parse_args())
+    args = parser.parse_args()
+    if args.out:
+        run(args)
+    else:
+        with tempfile.TemporaryDirectory(prefix="psycles-replay-") as tmp:
+            args.out = Path(tmp)
+            run(args)

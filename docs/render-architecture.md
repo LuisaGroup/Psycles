@@ -237,6 +237,12 @@ textures and geometry. All required partition cells must fit. These walks
 cannot replay page faults. The regular PT and SPPM paths retain their own
 fault handling.
 
+The SPPM megakernel loads all geometry before the first photon launch.
+The staged path can replay geometry faults. Photons can replay texture
+misses in either mode. The `psycles.sppm_replay_fallback` and
+`psycles.sppm_replay_vk` tests compare the combined, surface and volume
+layers, photon counts and cache activity against resident rendering.
+
 Run `psycles.resident_walks_fallback` and `psycles.resident_walks_vk` to
 compare ReSTIR PT and BDPT with VT, OOC and both enabled against fully
 resident inputs. The USD fixture starts with no resident acceleration
