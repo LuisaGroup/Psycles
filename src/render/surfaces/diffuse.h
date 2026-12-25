@@ -4,11 +4,6 @@
 
 namespace psycles::render::surfaces {
 
-[[nodiscard]] shaders::OrenNayarParam
-oren_nayar_param(luisa::compute::Expr<luisa::float3> color,
-                 luisa::compute::Expr<float> normal_view,
-                 luisa::compute::Expr<float> roughness) noexcept;
-
 [[nodiscard]] BsdfEvaluation
 bsdf_diffuse_eval(const shaders::ShaderClosureCommon &closure,
                   luisa::compute::Expr<luisa::float3> wi,

@@ -44,6 +44,13 @@ namespace psycles::render::shaders::closure {
   }
   return result;
 }
+
+void blur(ChiangHairClosure &closure,
+          luisa::compute::Expr<float> roughness) noexcept;
+
+void blur(HuangHairClosure &closure,
+          luisa::compute::Expr<float> roughness) noexcept;
+
 void blur(ClosurePool &pool,
           luisa::compute::Expr<std::uint32_t> closure_index,
           luisa::compute::Expr<float> roughness,

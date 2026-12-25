@@ -1,3 +1,4 @@
+#include <psycles/render/shaders/closures/oren_nayar.h>
 // SPDX-License-Identifier: Apache-2.0
 // Randomized BSDF invariant tests (split into tight per-family kernels with
 // minimal ClosureTypeMask/ClosureUsage for fast fallback/vk/cuda compilation):
@@ -212,7 +213,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
         pool.set_normal(s.index, N);
         pool.set_sample_weight(s.index, 1.0f);
         pool.set_oren_nayar_param(
-            s.index, surfaces::oren_nayar_param(make_float3(0.75f, 0.45f, 0.25f),
+            s.index, shaders::closure::oren_nayar_param(make_float3(0.75f, 0.45f, 0.25f),
                                               dot(N, wi), 0.25f));
       };
       $case(3u) { // oren_nayar_0.85
@@ -220,7 +221,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
         pool.set_normal(s.index, N);
         pool.set_sample_weight(s.index, 1.0f);
         pool.set_oren_nayar_param(
-            s.index, surfaces::oren_nayar_param(make_float3(0.85f, 0.65f, 0.35f),
+            s.index, shaders::closure::oren_nayar_param(make_float3(0.85f, 0.65f, 0.35f),
                                               dot(N, wi), 0.85f));
       };
       $case(4u) { // rough_translucent
@@ -228,7 +229,7 @@ void populate_rgb_family(Expr<std::uint32_t> cid, const TableKernelGlobals &kg,
         pool.set_normal(s.index, -N);
         pool.set_sample_weight(s.index, 1.0f);
         pool.set_oren_nayar_param(
-            s.index, surfaces::oren_nayar_param(make_float3(0.7f, 0.5f, 0.3f),
+            s.index, shaders::closure::oren_nayar_param(make_float3(0.7f, 0.5f, 0.3f),
                                               dot(N, wi), 0.60f));
       };
       $case(5u) { // sheen_microfiber
@@ -1155,14 +1156,14 @@ inline constexpr std::array<float, 3u> kAlbedoCosines{{0.95f, 0.60f, 0.25f}};
             pool.set_normal(s.index, N);
             pool.set_sample_weight(s.index, 1.0f);
             pool.set_oren_nayar_param(
-                s.index, surfaces::oren_nayar_param(make_float3(1.0f), dot(N, wi), 0.70f));
+                s.index, shaders::closure::oren_nayar_param(make_float3(1.0f), dot(N, wi), 0.70f));
           };
           $case(3u) {
             const auto s = pool.allocate(closure::type_rough_translucent, make_float3(1.0f));
             pool.set_normal(s.index, -N);
             pool.set_sample_weight(s.index, 1.0f);
             pool.set_oren_nayar_param(
-                s.index, surfaces::oren_nayar_param(make_float3(1.0f), dot(N, wi), 0.70f));
+                s.index, shaders::closure::oren_nayar_param(make_float3(1.0f), dot(N, wi), 0.70f));
           };
           $case(4u) {
             constexpr float alpha = 0.36f;

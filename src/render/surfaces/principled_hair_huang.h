@@ -21,9 +21,6 @@ bsdf_hair_huang_eval(const shaders::KernelGlobals &kernel_globals,
                      const shaders::HuangHairClosure &closure, shaders::ShaderData &shader_data,
                      luisa::compute::Expr<luisa::float3> wo) noexcept;
 
-void bsdf_hair_huang_blur(shaders::HuangHairClosure &closure,
-                          luisa::compute::Expr<float> roughness) noexcept;
-
 [[nodiscard]] luisa::compute::Float3
 bsdf_hair_huang_albedo(const shaders::HuangHairClosure &closure) noexcept;
 

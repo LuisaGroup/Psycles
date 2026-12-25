@@ -1,3 +1,4 @@
+#include <psycles/render/shaders/closures/oren_nayar.h>
 // SPDX-License-Identifier: Apache-2.0
 // Chi-squared sampling-vs-PDF goodness-of-fit and PDF normalization tests
 // across all continuous Cycles SVM BSDFs and multi-closure mixtures.
@@ -260,7 +261,7 @@ void populate_family(Expr<std::uint32_t> case_id, const TableKernelGlobals &kg,
         pool.set_normal(s.index, base_N);
         pool.set_sample_weight(s.index, 1.0f);
         pool.set_oren_nayar_param(
-            s.index, surfaces::oren_nayar_param(make_float3(0.8f, 0.6f, 0.4f),
+            s.index, shaders::closure::oren_nayar_param(make_float3(0.8f, 0.6f, 0.4f),
                                               dot(base_N, sd.wi), 0.7f));
       };
       $case(static_cast<std::uint32_t>(case_rough_translucent)) {
@@ -268,7 +269,7 @@ void populate_family(Expr<std::uint32_t> case_id, const TableKernelGlobals &kg,
         pool.set_normal(s.index, -base_N);
         pool.set_sample_weight(s.index, 1.0f);
         pool.set_oren_nayar_param(
-            s.index, surfaces::oren_nayar_param(make_float3(0.7f, 0.5f, 0.3f),
+            s.index, shaders::closure::oren_nayar_param(make_float3(0.7f, 0.5f, 0.3f),
                                               dot(base_N, sd.wi), 0.65f));
       };
       $case(static_cast<std::uint32_t>(case_sheen_microfiber)) {

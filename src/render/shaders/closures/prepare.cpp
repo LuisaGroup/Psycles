@@ -3,8 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "prepare.h"
-#include "../../surfaces/principled_hair_chiang.h"
-#include "../../surfaces/principled_hair_huang.h"
 
 #include <luisa/dsl/sugar.h>
 
@@ -13,6 +11,18 @@ namespace psycles::render::shaders::closure {
 using namespace luisa::compute;
 using surfaces::closure_cases;
 using surfaces::closure_enabled;
+
+void blur(ChiangHairClosure &closure,
+          Expr<float> roughness) noexcept {
+  closure.param.v = max(roughness, closure.param.v);
+  closure.param.s = max(roughness, closure.param.s);
+  closure.param.m0_roughness = max(roughness, closure.param.m0_roughness);
+}
+
+void blur(HuangHairClosure &closure,
+          Expr<float> roughness) noexcept {
+  closure.param.roughness = max(roughness, closure.param.roughness);
+}
 
 void blur(ClosurePool &pool, Expr<std::uint32_t> closure_index,
           Expr<float> roughness, surfaces::ClosureTypeMask closure_types) noexcept {
@@ -38,14 +48,14 @@ void blur(ClosurePool &pool, Expr<std::uint32_t> closure_index,
     if (closure_enabled(closure_types, type_hair_chiang)) {
       $case(type_hair_chiang) {
         auto closure = pool.chiang_hair(closure_index);
-        surfaces::bsdf_hair_chiang_blur(closure, roughness);
+        blur(closure, roughness);
         pool.set_chiang_hair_param(closure_index, closure.param);
       };
     }
     if (closure_enabled(closure_types, type_hair_huang)) {
       $case(type_hair_huang) {
         auto closure = pool.huang_hair(closure_index);
-        surfaces::bsdf_hair_huang_blur(closure, roughness);
+        blur(closure, roughness);
         pool.set_huang_hair(closure_index, closure.param, closure.extra);
       };
     }

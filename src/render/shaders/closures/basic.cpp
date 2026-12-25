@@ -4,7 +4,7 @@
 
 #include "basic.h"
 #include "allocation.h"
-#include "../../surfaces/diffuse.h"
+#include <psycles/render/shaders/closures/oren_nayar.h>
 
 #include <psycles/core/constants.h>
 #include <psycles/core/device/vector_math.h>
@@ -44,7 +44,7 @@ void oren_nayar_setup(ShaderData &shader_data, Expr<luisa::float3> normal,
   $if(allocated.valid) {
     pool.set_oren_nayar_param(
         allocated.index,
-        surfaces::oren_nayar_param(color, dot(normal, shader_data.wi), roughness));
+        closure::oren_nayar_param(color, dot(normal, shader_data.wi), roughness));
     shader_data.flag |= shader_data_bsdf | shader_data_bsdf_has_eval;
   };
 }

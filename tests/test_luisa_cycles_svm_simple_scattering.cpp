@@ -1,3 +1,4 @@
+#include <psycles/render/shaders/closures/oren_nayar.h>
 #include "eon_reference.h"
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
@@ -63,7 +64,7 @@ inline constexpr std::uint32_t label_count = 6u;
                      make_float4(translucent_eval.value, translucent_eval.pdf));
         labels.write(1u, translucent_sample.label);
 
-        const auto oren_param = surfaces::oren_nayar_param(
+        const auto oren_param = shaders::closure::oren_nayar_param(
             make_float3(0.72f, 0.31f, 0.08f), dot(normal, incoming), 0.63f);
         const shaders::OrenNayarClosure oren{
             .common = {.weight = make_float3(1.0f),
@@ -128,7 +129,7 @@ inline constexpr std::uint32_t label_count = 6u;
 
         const shaders::OrenNayarClosure zero_roughness{
             .common = oren.common,
-            .param = surfaces::oren_nayar_param(make_float3(0.72f, 0.31f, 0.08f),
+            .param = shaders::closure::oren_nayar_param(make_float3(0.72f, 0.31f, 0.08f),
                                               dot(normal, incoming), 0.0f)};
         const auto diffuse_limit =
             surfaces::bsdf_oren_nayar_eval(zero_roughness, incoming, direct);

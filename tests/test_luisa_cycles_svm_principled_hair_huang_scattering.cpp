@@ -1,3 +1,4 @@
+#include "../src/render/shaders/closures/prepare.h"
 #include <psycles/render/surfaces/bsdf_tables.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
@@ -176,7 +177,7 @@ make_closure(Float pixel_coverage) noexcept {
         const auto eval_wo = normalize(make_float3(-0.41f, 0.37f, 0.83f));
         const auto evaluation = surfaces::bsdf_hair_huang_eval(
             kernel_globals, closure_value, eval_shader_data, eval_wo);
-        surfaces::bsdf_hair_huang_blur(closure_value, 0.73f);
+        shaders::closure::blur(closure_value, 0.73f);
 
         const auto base = scenario * values_per_scenario;
         output.write(base + 0u, make_float4(sample.wo, sample.pdf));

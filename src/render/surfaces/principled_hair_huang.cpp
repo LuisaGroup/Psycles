@@ -829,11 +829,6 @@ BsdfEvaluation bsdf_hair_huang_eval(const shaders::KernelGlobals &kernel_globals
   return result;
 }
 
-void bsdf_hair_huang_blur(shaders::HuangHairClosure &closure,
-                          Expr<float> roughness) noexcept {
-  closure.param.roughness = max(roughness, closure.param.roughness);
-}
-
 Float3 bsdf_hair_huang_albedo(const shaders::HuangHairClosure &closure) noexcept {
   const auto mesonormal =
       make_float3(closure.param.h, 0.0f, cos_from_sin(closure.param.h));

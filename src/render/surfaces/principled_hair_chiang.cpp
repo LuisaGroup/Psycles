@@ -361,13 +361,6 @@ BsdfSample bsdf_hair_chiang_sample(const shaders::KernelGlobals &kernel_globals,
   return result;
 }
 
-void bsdf_hair_chiang_blur(shaders::ChiangHairClosure &closure,
-                           Expr<float> roughness) noexcept {
-  closure.param.v = max(roughness, closure.param.v);
-  closure.param.s = max(roughness, closure.param.s);
-  closure.param.m0_roughness = max(roughness, closure.param.m0_roughness);
-}
-
 Float3 bsdf_hair_chiang_albedo(const shaders::ChiangHairClosure &closure,
                                const shaders::ShaderData &shader_data) noexcept {
   const auto cos_theta_o = cos_from_sin(

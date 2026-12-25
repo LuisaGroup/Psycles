@@ -22,9 +22,6 @@ bsdf_hair_chiang_sample(const shaders::KernelGlobals &kernel_globals,
                         const shaders::ShaderData &shader_data,
                         luisa::compute::Expr<luisa::float3> random) noexcept;
 
-void bsdf_hair_chiang_blur(shaders::ChiangHairClosure &closure,
-                           luisa::compute::Expr<float> roughness) noexcept;
-
 [[nodiscard]] luisa::compute::Float3
 bsdf_hair_chiang_albedo(const shaders::ChiangHairClosure &closure,
                         const shaders::ShaderData &shader_data) noexcept;
