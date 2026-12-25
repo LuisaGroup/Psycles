@@ -157,6 +157,23 @@ int main() {
                 plan.geometry(curve_id).contains(attribute_id("paint")) &&
                 !plan.geometry(curve_id).contains(attribute_id("unused")),
             "native curve attribute projection is wrong");
+    const auto resident_before = plan.resident_device_bytes;
+    const auto source_before = plan.source_device_bytes;
+    table.named_attributes.emplace_back("strand", 106u);
+    table.named_attributes.emplace_back("key", 107u);
+    table.shader_attribute_ids_used[2].push_back(106u);
+    table.shader_attribute_ids_used[4].push_back(107u);
+    curve.float_attributes["strand"].values.resize(2u);
+    curve.float_attributes["key"] = {CurveFloatAttribute::Domain::key, {1, 2, 3, 4, 5}};
+    curve.float_attributes["unreferenced"].values.resize(2u);
+    plan = build_scene_attribute_residency_plan(snapshot, table, shaders);
+    require(plan.geometry(curve_id).contains(attribute_id("strand")) &&
+                plan.geometry(curve_id).contains(attribute_id("key")) &&
+                !plan.geometry(curve_id).contains(attribute_id("unreferenced")),
+            "curve scalars must follow material demand");
+    require(plan.resident_device_bytes == resident_before + 7u * sizeof(float) &&
+                plan.source_device_bytes == source_before + 9u * sizeof(float),
+            "curve scalar storage accounting is wrong");
     std::cout << "Native Cycles attribute residency passed\n";
     return EXIT_SUCCESS;
   } catch (const std::exception &error) {
