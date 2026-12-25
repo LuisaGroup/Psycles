@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -96,6 +97,31 @@ float cycles_eval();
         run = subprocess.run(command + ["--build", "."], cwd=ROOT,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.assertEqual(run.returncode, 2)
+
+    def test_shader_policy_tracks_translators_in_a_clean_tree(self):
+        command = [sys.executable, "-B", str(ROOT / "tests/test_luisa_shader_performance_policy.py")]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for parent in ("src", "include/psycles"):
+                for owner in ("core", "platform", "render", "compiler"):
+                    (root / parent / owner).mkdir(parents=True)
+            math = Path("include/psycles/core/device/vector_math.h")
+            (root / math).parent.mkdir()
+            (root / math).write_bytes((ROOT / math).read_bytes())
+            (root / "include/psycles/compiler/translator.h").touch()
+            compiler = root / "src/compiler"
+            (compiler / "translator.cpp").touch()
+            for backend in ("direct", "svm", "osl"):
+                (compiler / backend).mkdir()
+                (compiler / backend / "translator.cpp").touch()
+            subprocess.run([*command, directory], check=True, capture_output=True)
+            for backend in ("svm", "osl"):
+                path = compiler / backend / "translator.cpp"
+                path.write_text("normalize_exact(value);", encoding="utf-8")
+                result = subprocess.run([*command, directory], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(path.relative_to(root).as_posix(), result.stderr)
+                path.write_text("", encoding="utf-8")
 
     def test_build_must_match_the_checkout(self):
         # The build cache must identify this worktree before CTest can run.

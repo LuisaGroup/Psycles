@@ -68,16 +68,20 @@ def main() -> int:
     source_roots = (
         root / "src" / "core",
         root / "src" / "platform",
-        root / "src" / "compiler" / "direct",
-        root / "src" / "compiler" / "svm" / "device",
-        root / "src" / "compiler" / "osl" / "device",
+        root / "src" / "compiler",
+        root / "include" / "psycles" / "compiler",
         root / "src" / "render",
         root / "include" / "psycles" / "render",
         root / "include" / "psycles" / "core",
         root / "include" / "psycles" / "platform",
     )
+    # Validate concrete entry points so empty directories left by a rename
+    # cannot conceal a missing backend in an incremental checkout.
     translators = (
         root / "src" / "compiler" / "translator.cpp",
+        root / "src" / "compiler" / "direct" / "translator.cpp",
+        root / "src" / "compiler" / "svm" / "translator.cpp",
+        root / "src" / "compiler" / "osl" / "translator.cpp",
         root / "include" / "psycles" / "compiler" / "translator.h",
     )
     for translator in translators:
@@ -99,7 +103,7 @@ def main() -> int:
         for source_root in source_roots
         for path in source_root.rglob("*")
     )
-    for path in (*source_paths, *translators):
+    for path in source_paths:
         if not path.is_file() or path.suffix not in {".cpp", ".h"}:
             continue
         relative = path.relative_to(root).as_posix()
