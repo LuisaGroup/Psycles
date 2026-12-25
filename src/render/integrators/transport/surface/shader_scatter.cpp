@@ -34,7 +34,7 @@ namespace {
     return surface.traversal_source_object();
   }
   return sample.invocation.config.scene->traversal_instance_buffer
-      ->read(surface.point.instance_id).cycles_object_index;
+      ->read(surface.point.instance_id).source_object_index;
 }
 
 [[nodiscard]] bool should_outline_simd_bsdf(const PathKernelConfig &config) noexcept {
@@ -127,10 +127,10 @@ void update_caustic_path_flags(PathSampleContext &sample,
                                Expr<bool> sms_caster_eligible) noexcept {
   $if((label & closure::label_transparent) == 0u) {
     const auto obj_flags =
-        surface.cycles_object_flags
-            ? *surface.cycles_object_flags
+        surface.source_object_flags
+            ? *surface.source_object_flags
             : config.scene->shader_runtime->objects->object_flag_buffer->read(
-                  surface.cycles_object_index);
+                  surface.source_object_index);
     const auto on_receiver =
         (obj_flags &
          static_cast<std::uint32_t>(abi::SD_OBJECT_CAUSTICS_RECEIVER)) != 0u;
@@ -504,11 +504,11 @@ SurfaceScatterStage::Result commit_surface_continuation(
     }
     if (config.scene->has_receiver_links) {
       $if(!transparent) {
-        sample.light_receiver_object = context.surface.cycles_object_index;
+        sample.light_receiver_object = context.surface.source_object_index;
       };
     }
     sample.ray_source_object = continuation_source_object(context.surface);
-    sample.ray_source_primitive = context.surface.cycles_primitive_index;
+    sample.ray_source_primitive = context.surface.source_primitive_index;
     if (config.volume_state && config.scene->volume_metadata.outgoing_medium) {
       assign_outgoing_medium(*sample.volume.stack, context.surface, sample.ray->direction());
     } else if (config.volume_state) {
@@ -755,11 +755,11 @@ SurfaceScatterStage::Result emit_surface_scatter(
         // split source-identity representation commits that same identity here.
         if (config.scene->has_receiver_links) {
           $if(!transparent) {
-            sample.light_receiver_object = context.surface.cycles_object_index;
+            sample.light_receiver_object = context.surface.source_object_index;
           };
         }
         sample.ray_source_object = continuation_source_object(context.surface);
-        sample.ray_source_primitive = context.surface.cycles_primitive_index;
+        sample.ray_source_primitive = context.surface.source_primitive_index;
         if (config.path_trace_enabled) {
           trace(trace_schema::EventSlot::post_depth,
                 make_float3(sample.path_depth.cast<float>(), sample.transparent_depth.cast<float>(),
@@ -787,7 +787,7 @@ SurfaceScatterStage::Result emit_surface_scatter(
               .dP = sample.ray_dP,
               .throughput =
                   spectral ? make_float3(1.0f) : sample.throughput.vec3(),
-              .isect_object = context.surface.cycles_object_index,
+              .isect_object = context.surface.source_object_index,
               .path = path_state()};
           label = native::integrate_surface_ray_portal(
               kg, sd, pick.index, context.surface.fetch_world_to_object(), state, limits);
@@ -806,7 +806,7 @@ SurfaceScatterStage::Result emit_surface_scatter(
                              context.surface.traversal_source_object(),
                              context.surface.bounce.partition_hit->is_partitioned())
                     : state.isect_object;
-            sample.ray_source_primitive = context.surface.cycles_primitive_index;
+            sample.ray_source_primitive = context.surface.source_primitive_index;
             store_path(state.path);
           };
         }

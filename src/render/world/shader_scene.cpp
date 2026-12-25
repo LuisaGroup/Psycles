@@ -330,7 +330,7 @@ MaterialBinding make_material_binding(
   return MaterialBinding{
       .surface_tag = surface_tag,
       .parameter_block = parameter_block,
-      .cycles_shader_index = index,
+      .source_shader_index = index,
       .material_identity = material_identity,
       .flags =
           ((flags & svm::SD_HAS_VOLUME) ? material_flag_has_volume : 0u) |

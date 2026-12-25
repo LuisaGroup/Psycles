@@ -171,7 +171,7 @@ int main(int argc, char **argv) {
     auto resource = std::size_t{0u};
     for (const auto &[id, instance] : authored.instances) {
       static_cast<void>(instance);
-      require(instances[resource++].cycles_object_index ==
+      require(instances[resource++].source_object_index ==
                   assigned_data->shader_runtime->object_identities.instance_indices.at(id),
               "instance resource diverged from native KernelObject identity");
     }

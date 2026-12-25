@@ -164,8 +164,8 @@ constexpr std::uint32_t sample_count = 8192u;
             .primitive_index = 0u,
             .emission_sampling =
                 static_cast<std::uint32_t>(EmissionSampling::front),
-            .cycles_primitive_index = 17u,
-            .cycles_object_index = 9u}};
+            .source_primitive_index = 17u,
+            .source_object_index = 9u}};
     constexpr std::array triangle_areas{2.0f};
     const auto result = build_light_sampling_scene_upload(
         snapshot,
@@ -306,8 +306,8 @@ constexpr std::uint32_t sample_count = 8192u;
     if (!upload.ok() || upload.regular_count != 1u ||
         upload.portal_count != 1u || upload.device_lights.size() != 2u ||
         upload.regular_shader_emission_estimates.size() != 1u ||
-        upload.device_lights[0u].cycles_object_index != 11u ||
-        upload.device_lights[1u].cycles_object_index != 12u ||
+        upload.device_lights[0u].source_object_index != 11u ||
+        upload.device_lights[1u].source_object_index != 12u ||
         upload.background != Vec3f{0.5f, 1.0f, 2.0f}) {
         std::cerr << "analytic-light L/P/B partition failed: "
                   << upload.diagnostic << '\n';
@@ -359,7 +359,7 @@ constexpr std::uint32_t sample_count = 8192u;
     }
     const auto &front = pair.device_lights[0];
     const auto &back = pair.device_lights[1];
-    if (front.cycles_object_index != 11u || back.cycles_object_index != 11u ||
+    if (front.source_object_index != 11u || back.source_object_index != 11u ||
         front.axis_z_radius.z != -back.axis_z_radius.z ||
         front.axis_z_radius.z == 0.f ||
         front.axis_x_size_u.x != back.axis_x_size_u.x ||

@@ -269,7 +269,7 @@ struct PreflightSvmBytecode {
 
   const auto domain_surface_mask = domain_shader_mask(
       scene, PathShaderDomain::surface_only);
-  const auto bg_shader = scene.cycles_background_shader_id;
+  const auto bg_shader = scene.background_shader_id;
   const std::uint32_t bg_idx =
       (bg_shader != ~0u) ? (bg_shader & shaders::shader_mask) : ~0u;
   result.bg_shader_index = bg_idx;

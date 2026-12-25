@@ -349,12 +349,12 @@ class PathEmissiveTriangleComponent final
                 scene->emissive_triangle_geometry_has_packed_meta) {
                 emitter.emission_sampling = emission_sampling;
                 emitter.emission_is_constant = (packed_meta >> 29u) & 1u;
-                emitter.cycles_object_index = geom.p2_object.w;
-                emitter.cycles_primitive_index = geom.normal_primitive.w;
+                emitter.source_object_index = geom.p2_object.w;
+                emitter.source_primitive_index = geom.normal_primitive.w;
                 const auto shader_flags =
                     packed_meta & (~shaders::identity::shader_mask);
-                emitter.cycles_shader_flags = shader_flags;
-                emitter.cycles_shader_id =
+                emitter.source_shader_flags = shader_flags;
+                emitter.packed_shader_id =
                     (packed_meta & emissive_geom_shader_mask) | shader_flags;
             } else {
                 $if(valid) {
@@ -421,7 +421,7 @@ class PathEmissiveTriangleComponent final
         Float3 emission = make_float3(1.0f);
         static_cast<void>(lookup_constant_emission(
             *sample.invocation.config.scene,
-            proposal.geometry.emitter.cycles_shader_id, emission));
+            proposal.geometry.emitter.packed_shader_id, emission));
         return emission;
     }
 

@@ -44,8 +44,8 @@ public:
       const std::shared_ptr<SceneData> &scene,
       const CurveSegmentMetadata &metadata) const noexcept override {
     const auto cobj = select(
-        metadata.instance_id, metadata.instance.cycles_object_index,
-        metadata.instance.cycles_object_index !=
+        metadata.instance_id, metadata.instance.source_object_index,
+        metadata.instance.source_object_index !=
             shaders::identity::invalid_index);
     return load_curve_control_points(
         scene, metadata.geometry.bindless_base, cobj,
@@ -64,15 +64,15 @@ public:
     auto material = _material->emit(
         scene, curve.metadata.instance_id, curve.metadata.instance,
         curve.metadata.geometry, material_slot, false);
-    UInt cycles_primitive_index =
-        curve.metadata.geometry.cycles_primitive_offset +
+    UInt source_primitive_index =
+        curve.metadata.geometry.source_primitive_offset +
         curve_segment_curve_index(curve.metadata.segment);
     return {.curve = std::move(curve),
             .material_slot = std::move(material_slot),
             .material_binding = std::move(material.binding),
-            .cycles_surface_shader = std::move(material.cycles_surface_shader),
-            .cycles_object_index = std::move(material.cycles_object_index),
-            .cycles_primitive_index = std::move(cycles_primitive_index),
+            .packed_surface_shader = std::move(material.packed_surface_shader),
+            .source_object_index = std::move(material.source_object_index),
+            .source_primitive_index = std::move(source_primitive_index),
             .has_volume = std::move(material.has_volume),
             .may_emit = std::move(material.may_emit),
             .has_transparent_shadow =
@@ -95,12 +95,12 @@ CurveSegmentContext CurvePrimitiveComponent::emit_segment(
 }
 
 VolumeStackEntry CurvePrimitiveContext::volume_stack_entry() const noexcept {
-  const auto valid = has_volume & ((material_binding.cycles_shader_index !=
+  const auto valid = has_volume & ((material_binding.source_shader_index !=
                                     shaders::identity::invalid_index) |
                                    (material_binding.material_identity !=
                                     shaders::identity::invalid_index));
-  return {.object = cycles_object_index,
-          .shader = cycles_surface_shader,
+  return {.object = source_object_index,
+          .shader = packed_surface_shader,
           .surface_tag = material_binding.surface_tag,
           .parameter_block = material_binding.parameter_block,
           .instance_id = curve.metadata.instance_id,
@@ -127,7 +127,7 @@ std::optional<CurveNormalKeys> load_curve_normals(
 CurveControlPoints load_curve_control_points(
     const std::shared_ptr<SceneData> &scene,
     Expr<std::uint32_t> bindless_base,
-    Expr<std::uint32_t> cycles_object_index, Expr<std::uint32_t> tag,
+    Expr<std::uint32_t> source_object_index, Expr<std::uint32_t> tag,
     const Var<CurveSegmentGpu> &segment) noexcept {
   const auto key_before = curve_segment_key_before(segment);
   const auto key_end = curve_segment_key_end(segment);
@@ -136,7 +136,7 @@ CurveControlPoints load_curve_control_points(
       scene->shader_runtime->geometry != nullptr &&
       scene->shader_runtime->objects != nullptr) {
     const auto pos_offset =
-        scene->shader_runtime->objects->read_object(cycles_object_index)
+        scene->shader_runtime->objects->read_object(source_object_index)
             .position_offset.cast<luisa::uint>();
     const auto load_key = [&](Expr<luisa::uint> k) noexcept -> Float4 {
       const auto p =

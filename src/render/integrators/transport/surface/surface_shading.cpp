@@ -45,10 +45,10 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
         auto &point = surface.point;
         auto &hit = bounce.hit;
         auto &ray = sample.ray;
-        auto &cycles_surface_shader = surface.cycles_surface_shader;
-        auto &cycles_object_index = surface.cycles_object_index;
-        auto &cycles_primitive_index =
-            surface.cycles_primitive_index;
+        auto &packed_surface_shader = surface.packed_surface_shader;
+        auto &source_object_index = surface.source_object_index;
+        auto &source_primitive_index =
+            surface.source_primitive_index;
         auto &path_step = bounce.path_step;
         auto &throughput = sample.throughput;
         auto &path_depth = sample.path_depth;
@@ -111,7 +111,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
             const PathSurfaceAmbientOcclusionContext ao_ctx{
                 .traversal = _options.traversal,
                 .source = {.object = surface.traversal_source_object(),
-                           .primitive = cycles_primitive_index},
+                           .primitive = source_primitive_index},
                 .sampler = config.sampler.get(),
                 .sample_index = sample.sample_index,
                 .rng_hash = sample.rng_hash,
@@ -122,10 +122,10 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                 {.surface_tag = surface_tag,
                  .point = point,
                  .query = population_query,
-                 .cycles_surface_shader = cycles_surface_shader,
-                 .cycles_object_index = cycles_object_index,
-                 .cycles_primitive_index = cycles_primitive_index,
-                 .primitive_type = surface.cycles_primitive_type,
+                 .packed_surface_shader = packed_surface_shader,
+                 .source_object_index = source_object_index,
+                 .source_primitive_index = source_primitive_index,
+                 .primitive_type = surface.shader_primitive_type,
                  .ray_origin = sample.ray->origin(),
                  .ray_position_differential = surface.differential_radius,
                  .ray_direction_differential = sample.ray_dD,
@@ -139,15 +139,15 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                  .camera_projection = config.camera.projection,
                  .ambient_occlusion =
                      _options.traversal ? &ao_ctx : nullptr,
-                 .cycles_shader_flags =
-                     surface.cycles_shader_flags
+                 .source_shader_flags =
+                     surface.source_shader_flags
                          ? std::optional<Expr<std::uint32_t>>{
-                               *surface.cycles_shader_flags}
+                               *surface.source_shader_flags}
                          : std::nullopt,
-                 .cycles_object_flags =
-                     surface.cycles_object_flags
+                 .source_object_flags =
+                     surface.source_object_flags
                          ? std::optional<Expr<std::uint32_t>>{
-                               *surface.cycles_object_flags}
+                               *surface.source_object_flags}
                          : std::nullopt,
                  .may_filter_glossy = config.has_filter_glossy,
                  .record_sms_eligibility = config.tracks_caustic_receivers(),
@@ -161,7 +161,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
         }
         LUISA_ASSERT(populated_surface != nullptr,
                      "Native surface population returned null.");
-        UInt cycles_surface_runtime_flags = 0u;
+        UInt surface_runtime_flags = 0u;
         Float3 bsdf_sample = make_float3(0.0f);
         Float3 final_shading_normal = point.shading_normal;
         const auto commit_surface_post_populate = [&]() noexcept {
@@ -394,7 +394,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
 
         // Photon-only scenes also evaluate the receiver BSDF without NEE.
         if (next_event_estimation || path_trace_enabled || config.photon_map) {
-            cycles_surface_runtime_flags = preparation.runtime_flags;
+            surface_runtime_flags = preparation.runtime_flags;
         }
         if (path_trace_enabled) {
             bsdf_sample = sample.surface_bsdf_sample();
@@ -453,13 +453,13 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
                                           point.barycentric));
             trace_write_event(path_step,
                               trace_schema::EventSlot::isect_id,
-                              make_float3(cast<float>(cycles_object_index),
-                                          cast<float>(cycles_primitive_index),
+                              make_float3(cast<float>(source_object_index),
+                                          cast<float>(source_primitive_index),
                                           1.0f));
             trace_write_event(
                 path_step,
                 trace_schema::EventSlot::surface_meta,
-                make_float3(trace_uint32(cycles_surface_shader).xy(),
+                make_float3(trace_uint32(packed_surface_shader).xy(),
                             cast<float>(closure_summary.count)));
             trace_write_event(
                 path_step,
@@ -551,7 +551,7 @@ class SurfaceShadingStageImpl final : public SurfaceShadingStage {
             commit_surface_post_populate();
         }
 
-        return {std::move(cycles_surface_runtime_flags),
+        return {std::move(surface_runtime_flags),
                 std::move(bsdf_sample),
                 std::move(final_shading_normal),
                 std::move(populated_surface)};

@@ -360,7 +360,7 @@ void upload_indexed_quads(SceneUploadBuildState &state, const scene::SceneSnapsh
     std::uint64_t total_quads = 0;
     std::uint64_t dense_end = 0;
     for (const auto &[id, mesh] : snapshot.geometries) {
-        const auto end = std::uint64_t{state.cycles_primitive_offsets.at(id)} + mesh.triangles.size();
+        const auto end = std::uint64_t{state.source_primitive_offsets.at(id)} + mesh.triangles.size();
         dense_end = std::max(dense_end, end);
         if (!mesh.refinement) { continue; }
         const auto faces = mesh.refinement->quad_count();
@@ -673,9 +673,9 @@ void upload_indexed_quads(SceneUploadBuildState &state, const scene::SceneSnapsh
                 texcoords.append(uv_pair);
             }
         };
-        const auto shader_index = state.cycles_primitive_offsets.at(id);
+        const auto shader_index = state.source_primitive_offsets.at(id);
         const auto first_quad = static_cast<std::uint32_t>(blocks.size() * Layout::block_size);
-        state.geometry_gpu[index].cycles_primitive_offset = out.primitive_base + first_quad * 2u;
+        state.geometry_gpu[index].source_primitive_offset = out.primitive_base + first_quad * 2u;
         if (compact) {
             quad_packing::Encoder encoder{n, start};
             quad_packing::Block packed;

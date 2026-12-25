@@ -65,12 +65,12 @@ struct SceneData {
     std::map<scene::MaterialId, MaterialBinding>
         material_bindings;
     std::optional<MaterialBinding> world_surface;
-    std::uint32_t cycles_background_object_index{
+    std::uint32_t source_background_object_index{
         ~std::uint32_t{0u}};
-    std::uint32_t cycles_background_shader_id{
+    std::uint32_t background_shader_id{
         ~std::uint32_t{0u}};
-    std::uint32_t cycles_background_shader_flags{};
-    std::int32_t cycles_background_light_group{-1};
+    std::uint32_t background_shader_flags{};
+    std::int32_t source_background_light_group{-1};
     std::uint32_t world_visibility_mask{
         scene::all_ray_visibility};
     std::uint32_t world_max_bounces{1024u};

@@ -108,7 +108,7 @@ void add_instance(
     GeometryId geometry,
     Mat4f matrix,
     std::vector<MaterialId> overrides = {},
-    std::optional<std::uint32_t> cycles_object =
+    std::optional<std::uint32_t> shader_object =
         std::nullopt) {
     scene.instances.emplace(
         InstanceId{id},
@@ -121,7 +121,7 @@ void add_instance(
             .material_overrides =
                 std::move(overrides),
             .source_metadata = ::psycles::scene::InstanceSourceMetadata{.object_index =
-                cycles_object}});
+                shader_object}});
 }
 
 void test_scene_plan() {

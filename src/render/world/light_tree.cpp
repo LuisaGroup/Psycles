@@ -395,8 +395,8 @@ luisa::vector<luisa::uint4> make_light_tree_triangle_lookup(
          emitter_id < triangles.size();
          ++emitter_id) {
         result.emplace_back(
-            triangles[emitter_id].cycles_object_index,
-            triangles[emitter_id].cycles_primitive_index,
+            triangles[emitter_id].source_object_index,
+            triangles[emitter_id].source_primitive_index,
             static_cast<std::uint32_t>(emitter_id),
             0u);
     }

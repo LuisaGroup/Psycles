@@ -28,8 +28,8 @@ bool run(const char *program, const char *backend) {
   scene->shader_runtime = std::make_unique<ShaderRuntime>();
   scene->shader_runtime->geometry = std::make_unique<GeometryRuntime>();
   scene->shader_runtime->objects = std::make_unique<ObjectRuntime>();
-  scene->cycles_background_shader_id = 0u;
-  scene->cycles_background_object_index = 0u;
+  scene->background_shader_id = 0u;
+  scene->source_background_object_index = 0u;
   scene->shader_runtime->kernel_shader_buffer =
       device.create_buffer<abi::KernelShader>(1u);
   // The production setup records both sides of its runtime background branch.

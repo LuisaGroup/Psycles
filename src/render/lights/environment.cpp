@@ -164,9 +164,9 @@ void build_background_cdf_block_256(
 Float3 constant_environment_emission(
     const SceneData &scene, Float3 background) noexcept {
     Float3 emission = make_float3(0.0f);
-    if (scene.cycles_background_shader_id != ~0u) {
+    if (scene.background_shader_id != ~0u) {
         const auto constant = lookup_constant_emission(
-            scene, scene.cycles_background_shader_id, emission);
+            scene, scene.background_shader_id, emission);
         assume(constant);
     }
     return background + emission;
@@ -188,7 +188,7 @@ Float3 evaluate_environment_emission(
     BackgroundEvaluation evaluation,
     UInt *vt_miss_page,
     bool force_direct_textures) noexcept {
-    if (scene->cycles_background_shader_id != ~0u) {
+    if (scene->background_shader_id != ~0u) {
         // The authored world graph is authoritative, including environment
         // textures and Nishita solar discs. Sampling metadata must never
         // replace it or add a second copy of its sun.
@@ -255,7 +255,7 @@ SampledSpectrum evaluate_environment_emission_spectral(
     const SampledWavelengths &swl,
     UInt *vt_miss_page,
     bool force_direct_textures) noexcept {
-    if (scene->cycles_background_shader_id != ~0u) {
+    if (scene->background_shader_id != ~0u) {
         return spectrum.decode_illuminant_eval(parameters.background, swl) +
                evaluate_background_emission_spectral(
                    scene, parameters, origin, direction, differential, time,

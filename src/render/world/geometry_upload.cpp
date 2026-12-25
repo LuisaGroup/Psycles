@@ -52,7 +52,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
     };
     std::vector<MeshPrepEntry> mesh_entries;
     mesh_entries.reserve(snapshot.geometries.size());
-    CyclesPrimitiveIntervalResolver cycles_primitive_intervals;
+    PrimitiveIntervalResolver primitive_intervals;
     for (const auto &[geometry_id, geometry] : snapshot.geometries) {
         if (geometry.refinement && (geometry.material_slots.size() != 1 ||
                                     geometry.uses_adaptive_subdivision || !geometry.volume_grids.empty())) {
@@ -65,11 +65,11 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
                 "Geometry '" + geometry.name + "' has no triangles.");
             continue;
         }
-        const auto cycles_primitive_interval =
-            cycles_primitive_intervals.resolve(
+        const auto primitive_interval =
+            primitive_intervals.resolve(
                 geometry.triangles.size(),
                 scene::source_primitive_offset_of(geometry));
-        if (!cycles_primitive_interval.offset) {
+        if (!primitive_interval.offset) {
             diagnose(
                 state.diagnostics,
                 "Geometry '" + geometry.name +
@@ -77,12 +77,12 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
                     "primitive interval.");
             continue;
         }
-        state.cycles_primitive_offsets.emplace(
-            geometry_id, *cycles_primitive_interval.offset);
+        state.source_primitive_offsets.emplace(
+            geometry_id, *primitive_interval.offset);
         mesh_entries.push_back(MeshPrepEntry{
             .id = geometry_id,
             .geometry = &geometry,
-            .primitive_offset = *cycles_primitive_interval.offset});
+            .primitive_offset = *primitive_interval.offset});
     }
     if (!state.diagnostics.empty()) {
         return false;
@@ -644,8 +644,8 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
             .material_count = static_cast<std::uint32_t>(
                 std::max<std::size_t>(geometry.material_slots.size(), 1u)),
             .attribute_domains = upload.attribute_domains,
-            .cycles_primitive_offset =
-                state.cycles_primitive_offsets.at(geometry_id),
+            .source_primitive_offset =
+                state.source_primitive_offsets.at(geometry_id),
             .generated_transform = upload.generated_transform});
     }
     if (queued_copy_bytes > 0u) {
@@ -836,8 +836,8 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
             snapshot,
             state.cycles_instance_intersection_plan,
             state.geometry_indices,
-            state.cycles_primitive_offsets,
-            state.curve_upload.cycles_curve_offsets,
+            state.source_primitive_offsets,
+            state.curve_upload.source_curve_offsets,
             state.uploads);
         if (!displacement.ok()) {
             diagnose(state.diagnostics, displacement.diagnostic);
@@ -896,8 +896,8 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
             state.cycles_instance_intersection_plan,
             state.uploads,
             state.geometry_indices,
-            state.cycles_primitive_offsets,
-            state.curve_upload.cycles_curve_offsets,
+            state.source_primitive_offsets,
+            state.curve_upload.source_curve_offsets,
             geometry_diagnostic)) {
         diagnose(state.diagnostics, std::move(geometry_diagnostic));
         return false;

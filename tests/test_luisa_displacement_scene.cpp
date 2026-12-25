@@ -274,7 +274,7 @@ public:
        camera_world_to_ndc, strategy](
           luisa::compute::BufferVar<luisa::uint4> records,
           luisa::compute::BufferVar<luisa::float3> output_values,
-          luisa::compute::UInt cycles_object_index,
+          luisa::compute::UInt source_object_index,
           luisa::compute::UInt primitive_offset,
           luisa::compute::Float4x4 object_to_world) noexcept {
         set_block_size(64u, 1u, 1u);
@@ -298,10 +298,10 @@ public:
             camera_transform, camera_inverse_transform, object_to_world,
             world_to_object};
 
-        const UInt cycles_prim = primitive_offset + primitive;
+        const UInt source_prim = primitive_offset + primitive;
         const UInt object_flags =
             scene->shader_runtime->objects->object_flag_buffer->read(
-                cycles_object_index);
+                source_object_index);
         const Expr<Buffer<svm_abi::KernelShader>> kernel_shaders{
             *scene->shader_runtime->kernel_shader_buffer};
         const UInt shader_flags =
@@ -318,12 +318,12 @@ public:
         shaders::ShaderData sd{
             zero, zero, zero, zero, shaders::primitive_triangle,
             shader_index | shaders::shader_smooth_normal, shader_flags,
-            object_flags, cycles_prim, barycentric.x, barycentric.y,
-            cycles_object_index, 0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+            object_flags, source_prim, barycentric.x, barycentric.y,
+            source_object_index, 0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
             1.0f, zero, zero, identity, identity, 0u, nullptr};
 
         setup_triangle_shader_data(
-            kg, transforms, kg.triangle_vertices(cycles_object_index, cycles_prim),
+            kg, transforms, kg.triangle_vertices(source_object_index, source_prim),
             sd);
         sd.wi = sd.N;
         sd.ray_P = sd.P;
@@ -514,10 +514,10 @@ public:
 #endif
   auto shader = psycles_bench::compile_bench_kernel(
       device, "displacement_eval", std::move(bench_kernel));
-  const auto cycles_object_index =
+  const auto source_object_index =
       scene->shader_runtime->object_identities.instance_indices.find(instance_id)->second;
   auto dispatch_once = [&]() noexcept {
-    stream << shader(evaluation_buffer, output_buffer, cycles_object_index, 0u,
+    stream << shader(evaluation_buffer, output_buffer, source_object_index, 0u,
                      make_float4x4(1.0f))
                   .dispatch(static_cast<std::uint32_t>(evaluations.size()));
   };

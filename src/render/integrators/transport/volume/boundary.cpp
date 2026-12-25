@@ -157,13 +157,13 @@ class CameraVolumeStackComponentImpl final
             (binding.flags &
              material_flag_has_volume) != 0u;
         const auto has_object_identity =
-            scene->cycles_background_object_index !=
+            scene->source_background_object_index !=
             shaders::identity::invalid_index;
         const auto base_shader =
-            binding.cycles_shader_index !=
+            binding.source_shader_index !=
                     shaders::identity::
                         invalid_index
-                ? binding.cycles_shader_index
+                ? binding.source_shader_index
                 : binding.material_identity;
         const auto has_shader_identity =
             base_shader !=
@@ -177,7 +177,7 @@ class CameraVolumeStackComponentImpl final
             VolumeStackEntry{
                 .object =
                     scene
-                        ->cycles_background_object_index,
+                        ->source_background_object_index,
                 .shader =
                     shaders::identity::surface(
                         base_shader,

@@ -68,13 +68,13 @@ class EmissiveMeshDirectLightProvider final : public DirectLightProvider {
                      .emitter_id =
                          selected_light.emitter_id,
                      .primitive =
-                         emitter.cycles_primitive_index,
+                         emitter.source_primitive_index,
                      .object =
-                         emitter.cycles_object_index,
+                         emitter.source_object_index,
                      .light_group =
-                         emitter.cycles_light_group,
+                         emitter.source_light_group,
                      .shader =
-                         emitter.cycles_shader_id,
+                         emitter.packed_shader_id,
                      .pdf = light.pdf,
                      .selection_pdf =
                          selected_light.selection_pdf,
@@ -93,12 +93,12 @@ class EmissiveMeshDirectLightProvider final : public DirectLightProvider {
                         _context.shading.shading_normal) <
                     0.0f;
                 const auto same_primitive =
-                    (emitter.cycles_primitive_index !=
+                    (emitter.source_primitive_index !=
                      surfaces::ray::invalid_primitive) &
-                    (emitter.cycles_primitive_index ==
-                     surface.cycles_primitive_index) &
-                    (emitter.cycles_object_index ==
-                     surface.cycles_object_index);
+                    (emitter.source_primitive_index ==
+                     surface.source_primitive_index) &
+                    (emitter.source_object_index ==
+                     surface.source_object_index);
                 const auto oriented_normal =
                     select(
                         surface.point.geometric_normal,
@@ -162,11 +162,11 @@ class EmissiveMeshDirectLightProvider final : public DirectLightProvider {
                              lights::LightDistributionEmitterKind::
                                  emissive_triangle),
                          .emitter_index = selected_light.index,
-                         .light_object = emitter.cycles_object_index,
-                         .light_primitive = emitter.cycles_primitive_index,
-                         .shader_flags = emitter.cycles_shader_flags,
+                         .light_object = emitter.source_object_index,
+                         .light_primitive = emitter.source_primitive_index,
+                         .shader_flags = emitter.source_shader_flags,
                          .apply_mis =
-                             (emitter.cycles_shader_flags & shaders::identity::use_mis) != 0u,
+                             (emitter.source_shader_flags & shaders::identity::use_mis) != 0u,
                          .constant_light_shader = constant_emission,
                          .distant = false,
                          .valid = true,
@@ -184,11 +184,11 @@ class EmissiveMeshDirectLightProvider final : public DirectLightProvider {
                         bounce,
                         {.emitter_id = selected_light.emitter_id,
                          .primitive = cast<int>(
-                             emitter.cycles_primitive_index),
+                             emitter.source_primitive_index),
                          .object = cast<int>(
-                             emitter.cycles_object_index),
+                             emitter.source_object_index),
                          .visibility_flag =
-                             emitter.cycles_shader_flags &
+                             emitter.source_shader_flags &
                              shaders::identity::exclude_any,
                          .selection_pdf = selected_light.selection_pdf});
                 }

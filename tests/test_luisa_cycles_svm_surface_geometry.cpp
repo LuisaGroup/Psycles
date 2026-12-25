@@ -55,13 +55,13 @@ bool run(const char *program, const char *backend) {
     flags[i] = g.object_flags;
     shaders[i] = g.shader;
     shader_records[i].flags = c.shader_flags;
-    instances[count - 1u - i].cycles_object_index = i;
-    instances[count - 1u - i].cycles_primitive_offset = i;
+    instances[count - 1u - i].source_object_index = i;
+    instances[count - 1u - i].source_primitive_offset = i;
     instances[count - 1u - i].geometry_index = i;
-    geometries[i].cycles_primitive_offset = i;
+    geometries[i].source_primitive_offset = i;
     geometries[i].material_count = 1u;
     geometries[i].material_offset = i;
-    materials[i].cycles_shader_index = i;
+    materials[i].source_shader_index = i;
     indices[i] = {0u, 1u, 2u};
     for (auto j = 0u; j < 3u; ++j) {
       vertices[i * 3u + j] = g.vertices[j];
@@ -119,9 +119,9 @@ bool run(const char *program, const char *backend) {
     output.write(i * 7u + 5u, make_float4(point.dpdv, point.barycentric.y));
     output.write(i * 7u + 6u, make_float4(point.barycentric_dx.x, point.barycentric_dy.x,
                                           point.barycentric_dx.y, point.barycentric_dy.y));
-    metadata.write(i, make_uint4(surface.cycles_surface_shader,
-                                 surface.cycles_object_index,
-                                 surface.cycles_primitive_index,
+    metadata.write(i, make_uint4(surface.packed_surface_shader,
+                                 surface.source_object_index,
+                                 surface.source_primitive_index,
                                  point.back_facing.cast<unsigned>()));
   };
   auto shader = device.compile(kernel);

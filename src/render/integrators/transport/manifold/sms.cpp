@@ -116,7 +116,7 @@ public:
                       sd, transforms, vertices, normals, bf, v);
                   v.inst = hit.inst;
                   v.prim = hit.prim;
-                  v.cycles_object = hit.cycles_object;
+                  v.shader_object = hit.shader_object;
 
                   const auto is_refl = want_fixed_refl;
                   Float eta_d = select(sel.refr_eta_d, 1.0f, is_refl);
@@ -256,9 +256,9 @@ public:
               $else { hi = mid; };
             };
             const auto rec = caster_tris->read(lo);
-            out_cobj = rec.cycles_object_index;
+            out_cobj = rec.source_object_index;
             const auto inst = scene->instance_buffer->read(rec.instance_id);
-            const auto cprim = inst.cycles_primitive_offset + rec.primitive_id;
+            const auto cprim = inst.source_primitive_offset + rec.primitive_id;
             const auto indices = ctx.kg_caster.triangle_vertex_indices(cprim);
             const auto obj =
                 scene->shader_runtime->objects->read_object(out_cobj);
@@ -428,7 +428,7 @@ public:
                   scene, seed_ray, skip_inst, skip_prim,
                   surfaces::ray::invalid_primitive,
                   surfaces::ray::invalid_primitive, cur_target_cobj,
-                  task.light_cycles_object, local_ooc_ptr);
+                  task.light_object_index, local_ooc_ptr);
               cur_target_cobj = surfaces::ray::invalid_primitive;
               if (local_ooc_ptr != nullptr) {
                 $if(local_ooc_miss != ooc_invalid_geometry) {
@@ -705,7 +705,7 @@ public:
                                      .prim = vi.prim,
                                      .bary = vi.bary,
                                      .t = seg_d,
-                                     .cycles_object = vi.cycles_object,
+                                     .shader_object = vi.shader_object,
                                      .object_flags = 0u};
                   CasterVertexVar unused_v{};
                   SampledSpectrum vert_w = SampledSpectrum::zero(ctx.spec_dim);

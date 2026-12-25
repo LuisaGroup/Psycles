@@ -12,8 +12,8 @@ namespace psycles::render::detail {
     return {
         .surface_tag = binding.surface_tag,
         .parameter_block = binding.parameter_block,
-        .cycles_shader_index =
-            binding.cycles_shader_index,
+        .source_shader_index =
+            binding.source_shader_index,
         .material_identity =
             binding.material_identity,
         .flags =

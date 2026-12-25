@@ -93,7 +93,7 @@ void verify_lights(const SceneSnapshot &snapshot, const SceneData &scene) {
   const auto lights = AnalyticLightSceneComponent{}.build(snapshot, scene);
   require(lights.ok(), lights.diagnostic);
   require(lights.regular_count == 1u &&
-              lights.device_lights.front().cycles_object_index == 1u,
+              lights.device_lights.front().source_object_index == 1u,
           "native shader contribution was replaced by legacy light metadata");
   require(lights.regular_shader_emission_estimates.front() ==
               Vec3f{1.0f, 2.0f, 4.0f},
@@ -113,8 +113,8 @@ void verify_mesh(const SceneSnapshot &snapshot, const SceneData &scene) {
       .geometry_index = 0u,
       .primitive_index = 0u,
       .emission_sampling = static_cast<std::uint32_t>(EmissionSampling::front),
-      .cycles_primitive_index = 0u,
-      .cycles_object_index = 0u}};
+      .source_primitive_index = 0u,
+      .source_object_index = 0u}};
   const auto tree =
       MeshLightTreeSceneComponent{}.build(snapshot, scene, uploads, triangles);
   require(tree.ok(), tree.diagnostic);
@@ -147,7 +147,7 @@ void verify_metadata(Device &device) {
   const auto &binding = scene->material_bindings.at(emitter);
   require(
       binding.surface_tag == 0u && binding.parameter_block == 13u &&
-          binding.material_identity == 2u && binding.cycles_shader_index == 5u,
+          binding.material_identity == 2u && binding.source_shader_index == 5u,
       "native metadata changed renderer storage addresses or source identity");
   require(binding.emission_sampling == EmissionSampling::front &&
               (binding.flags & material_flag_may_emit) != 0u &&
@@ -273,10 +273,10 @@ int main(int argc, char **argv) {
       require(lights.ok() && lights.regular_count == 1u,
               "authored light did not compile");
       const auto &light = lights.device_lights.front();
-      require(light.cycles_object_index ==
+      require(light.source_object_index ==
                   scene->shader_runtime->object_identities.light_indices.at(LightId{5u}),
               "light resource did not use its assigned native object identity");
-      require((light.cycles_shader_id &
+      require((light.packed_shader_id &
                psycles::render::shaders::shader_mask) ==
                   scene->shader_runtime->material_shader_indices.at(emitter),
               "light resource did not use its assigned native shader identity");

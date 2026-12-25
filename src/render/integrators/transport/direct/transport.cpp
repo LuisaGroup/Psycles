@@ -346,7 +346,7 @@ class CommonDirectLightTransportStage final : public DirectLightTransportStage {
                            surface.traversal_source_object(), shadow.skip_self);
                 const auto source_primitive =
                     select(surfaces::ray::invalid_primitive,
-                           surface.cycles_primitive_index, shadow.skip_self);
+                           surface.source_primitive_index, shadow.skip_self);
                 const auto shadow_differential =
                     integrators::transport::differentials::for_surface_shadow(
                         sample.ray_dD, surface.differential_radius,

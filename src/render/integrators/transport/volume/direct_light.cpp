@@ -133,7 +133,7 @@ class AnalyticVolumeLightProvider final
             valid);
         _result.position = select(_result.position, position, valid);
         _result.light_object = select(
-            _result.light_object, light.cycles_object_index, valid);
+            _result.light_object, light.source_object_index, valid);
         _result.light_primitive = select(
             _result.light_primitive, light_index, valid);
         _result.emission_is_constant = select(

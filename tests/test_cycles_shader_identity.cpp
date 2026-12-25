@@ -21,9 +21,9 @@ using psycles::scene::RayVisibility;
 using psycles::scene::all_ray_visibility;
 using psycles::scene::visibility_bit;
 using psycles::render::detail::
-    CyclesPrimitiveIntervalError;
+    PrimitiveIntervalError;
 using psycles::render::detail::
-    CyclesPrimitiveIntervalResolver;
+    PrimitiveIntervalResolver;
 using psycles::render::detail::
     world_triangle_area;
 using psycles::render::detail::
@@ -161,7 +161,7 @@ void test_light_shader_composition() {
 }
 
 void test_geometry_identity() {
-    CyclesPrimitiveIntervalResolver resolver;
+    PrimitiveIntervalResolver resolver;
     const auto first = resolver.resolve(3u);
     const auto explicit_gap = resolver.resolve(2u, 5u);
     const auto implicit_after_gap = resolver.resolve(4u);
@@ -176,11 +176,11 @@ void test_geometry_identity() {
     require(
         !overlap.offset &&
             overlap.error ==
-                CyclesPrimitiveIntervalError::overlap &&
+                PrimitiveIntervalError::overlap &&
             resolver.end() == 11u,
         "overlapping primitive interval was accepted or mutated state");
 
-    CyclesPrimitiveIntervalResolver boundary;
+    PrimitiveIntervalResolver boundary;
     const auto last = boundary.resolve(
         1u,
         std::numeric_limits<std::uint32_t>::max());
@@ -190,7 +190,7 @@ void test_geometry_identity() {
                 std::numeric_limits<std::uint32_t>::max() &&
             !overflow.offset &&
             overflow.error ==
-                CyclesPrimitiveIntervalError::out_of_range,
+                PrimitiveIntervalError::out_of_range,
         "Cycles primitive address-space boundary changed");
 
     psycles::Mat4f transform;

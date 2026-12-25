@@ -90,8 +90,8 @@ public:
                 const auto ao_ray = make_ray(surface.hit_position,
                                              hemi.direction, 0.0f, ao_distance);
                 const auto occluded = (*ao_query_callable)(
-                    ao_ray, surface.cycles_object_index,
-                    surface.cycles_primitive_index);
+                    ao_ray, surface.source_object_index,
+                    surface.source_primitive_index);
                 visible_sum += select(1.0f, 0.0f, occluded);
               };
               sample.accumulate_radiance(make_float3(

@@ -106,9 +106,9 @@ private:
               const TraversalCurveMetadata curve{
                   .primitive = std::move(metadata), .segment = segments.read(hit->prim)};
               const auto object =
-                  curve.primitive.instance.cycles_object_index;
+                  curve.primitive.instance.source_object_index;
               const auto primitive =
-                  curve.primitive.instance.cycles_primitive_offset +
+                  curve.primitive.instance.source_primitive_offset +
                   curve_segment_curve_index(curve.segment);
               const auto excluded =
                   has_light_exclusion
@@ -150,12 +150,12 @@ private:
       }
       const auto hit = candidate.hit();
       const auto instance = scene->traversal_instance_buffer->read(hit->inst);
-      const auto base = instance.cycles_primitive_offset;
+      const auto base = instance.source_primitive_offset;
       const auto kind = instance.primitive_kind_and_curve_subdivision &
                         scene_traversal_primitive_kind_mask;
       $if((kind != geometry_kind_curve) & indexed::is_primitive(*scene, base)) {
         Bool found = false;
-        const auto object = instance.cycles_object_index;
+        const auto object = instance.source_object_index;
         indexed::visit_block(*scene, candidate.object_ray(), base, hit->prim,
             [&](Expr<luisa::uint> tri, Expr<float> t, Expr<luisa::float2> bary, Bool &) {
               const auto prim = base + tri;
@@ -261,9 +261,9 @@ private:
           $else {
             const auto hit = candidate.hit();
             const auto metadata = emit_primitive_metadata(scene, hit->inst);
-            const auto object = metadata.instance.cycles_object_index;
+            const auto object = metadata.instance.source_object_index;
             const auto primitive =
-                metadata.instance.cycles_primitive_offset + hit->prim;
+                metadata.instance.source_primitive_offset + hit->prim;
             const auto excluded =
                 has_light_exclusion
                     ? (matches_surface(*scene, source, object, primitive) |
@@ -407,9 +407,9 @@ private:
                 fast_dst->matches(hit->inst, hit->prim);
           } else {
             fallback_metadata.emplace(emit_primitive_metadata(scene, hit->inst));
-            const auto object = fallback_metadata->instance.cycles_object_index;
+            const auto object = fallback_metadata->instance.source_object_index;
             const auto primitive =
-                fallback_metadata->instance.cycles_primitive_offset + hit->prim;
+                fallback_metadata->instance.source_primitive_offset + hit->prim;
             excluded = matches_surface(*scene, source, object, primitive) |
                        matches_surface(*scene, light, object, primitive);
           }
@@ -492,9 +492,9 @@ private:
               metadata.instance.bindless_base);
           const TraversalCurveMetadata curve{
               .primitive = std::move(metadata), .segment = segments.read(hit->prim)};
-          const auto object = curve.primitive.instance.cycles_object_index;
+          const auto object = curve.primitive.instance.source_object_index;
           const auto primitive =
-              curve.primitive.instance.cycles_primitive_offset +
+              curve.primitive.instance.source_primitive_offset +
               curve_segment_curve_index(curve.segment);
           const auto excluded = source.matches(object, primitive) |
                                 light.matches(object, primitive);
@@ -543,10 +543,10 @@ private:
       }
       const auto hit = candidate.hit();
       const auto metadata = emit_primitive_metadata(scene, hit->inst);
-      const auto base = metadata.instance.cycles_primitive_offset;
+      const auto base = metadata.instance.source_primitive_offset;
       $if((metadata.primitive_kind != geometry_kind_curve) &
           indexed::is_primitive(*scene, base)) {
-        const auto object = metadata.instance.cycles_object_index;
+        const auto object = metadata.instance.source_object_index;
         const auto flags = resolve_material_flags(scene, metadata, 0u);
         const auto transparent = (flags & material_flag_has_transparent_shadow) != 0u;
         indexed::visit_block(*scene, candidate.object_ray(), base, hit->prim,
@@ -925,9 +925,9 @@ private:
             const auto hit = candidate.hit();
             const auto curve = emit_curve_metadata(scene, hit->inst, hit->prim);
             $if(curve.primitive.primitive_kind == geometry_kind_curve) {
-              const auto object = curve.primitive.instance.cycles_object_index;
+              const auto object = curve.primitive.instance.source_object_index;
               const auto primitive =
-                  curve.primitive.instance.cycles_primitive_offset +
+                  curve.primitive.instance.source_primitive_offset +
                   curve_segment_curve_index(curve.segment);
               const auto excluded = source.matches(object, primitive) |
                                     light.matches(object, primitive);
@@ -1168,9 +1168,9 @@ private:
           } else {
             const auto metadata =
                 emit_primitive_metadata(scene, primary_instance);
-            const auto object = metadata.instance.cycles_object_index;
+            const auto object = metadata.instance.source_object_index;
             const auto primitive =
-                metadata.instance.cycles_primitive_offset + hit->prim;
+                metadata.instance.source_primitive_offset + hit->prim;
             accepted =
                 (!matches_surface(*scene, source, object, primitive)) &
                 ((!restrict_to_source_object) |
@@ -1202,9 +1202,9 @@ private:
             $if((!only_local) &
                 (curve.primitive.primitive_kind == geometry_kind_curve)) {
               const auto object =
-                  curve.primitive.instance.cycles_object_index;
+                  curve.primitive.instance.source_object_index;
               const auto primitive =
-                  curve.primitive.instance.cycles_primitive_offset +
+                  curve.primitive.instance.source_primitive_offset +
                   curve_segment_curve_index(curve.segment);
               const auto excluded = source.matches(object, primitive);
               const auto probe = curve_probe(*scene, CurveRibbonProbe::ao, ray, hit, excluded);
@@ -1257,13 +1257,13 @@ private:
       }
       const auto hit = candidate.hit();
       const auto instance = scene->traversal_instance_buffer->read(hit->inst);
-      const auto base = instance.cycles_primitive_offset;
+      const auto base = instance.source_primitive_offset;
       const auto kind = instance.primitive_kind_and_curve_subdivision &
                         scene_traversal_primitive_kind_mask;
       $if((kind != geometry_kind_curve) & indexed::is_primitive(*scene, base)) {
         indexed::visit_block(*scene, candidate.object_ray(), base, hit->prim,
             [&](Expr<luisa::uint> tri, Expr<float>, Expr<luisa::float2>, Bool &stop) {
-              $if(!source.matches(instance.cycles_object_index, base + tri)) {
+              $if(!source.matches(instance.source_object_index, base + tri)) {
                 occluded = true;
                 stop = true;
                 candidate.terminate();
@@ -1391,25 +1391,25 @@ private:
               (*scene->ambient_occlusion_local_accel)
                   ->instance_user_id(hit->inst);
           Bool matched = false;
-          UInt cycles_prim = 0u;
+          UInt source_prim = 0u;
           if (has_object_table) {
             $if(fast_inst != surfaces::ray::invalid_primitive) {
               matched = primary_instance == fast_inst;
-              cycles_prim = fast_prim_offset + hit->prim;
+              source_prim = fast_prim_offset + hit->prim;
             }
             $else {
               const auto metadata =
                   emit_primitive_metadata(scene, primary_instance);
-              matched = metadata.instance.cycles_object_index == source_object;
-              cycles_prim =
-                  metadata.instance.cycles_primitive_offset + hit->prim;
+              matched = metadata.instance.source_object_index == source_object;
+              source_prim =
+                  metadata.instance.source_primitive_offset + hit->prim;
             };
           } else {
             const auto metadata =
                 emit_primitive_metadata(scene, primary_instance);
-            matched = metadata.instance.cycles_object_index == source_object;
-            cycles_prim =
-                metadata.instance.cycles_primitive_offset + hit->prim;
+            matched = metadata.instance.source_object_index == source_object;
+            source_prim =
+                metadata.instance.source_primitive_offset + hit->prim;
           }
           $if(matched) {
             const auto hit_t = hit->committed_ray_t;
@@ -1427,7 +1427,7 @@ private:
               };
               const auto record_slot = [&](std::uint32_t i) noexcept {
                 $if(slot == i) {
-                  out.prim[i] = cycles_prim;
+                  out.prim[i] = source_prim;
                   out.u[i] = hit->bary.x;
                   out.v[i] = hit->bary.y;
                   distances[i] = hit_t;
@@ -1628,7 +1628,7 @@ public:
           }
           Bool proxy = metadata.primitive_kind != geometry_kind_curve;
           if (scene->indexed_quads) {
-            proxy &= !indexed::is_primitive(*scene, metadata.instance.cycles_primitive_offset);
+            proxy &= !indexed::is_primitive(*scene, metadata.instance.source_primitive_offset);
           }
           $if(proxy) { visit_proxy(); };
         } else {

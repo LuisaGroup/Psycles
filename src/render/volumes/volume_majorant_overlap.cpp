@@ -77,7 +77,7 @@ VolumeMajorantOverlapTraversal::_find_root(
                 range.offset + range.count;
             const auto shader =
                 entry.shader &
-                volume_majorant_cycles_shader_mask;
+                volume_majorant_shader_mask;
             Bool identity_matched = false;
             $while(
                 (cursor > range.offset) &

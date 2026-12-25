@@ -367,11 +367,11 @@ void CausticPhotonMap::gather(DirectLightingContext &lighting) const noexcept {
     sample.path_flags &= ~integrators::transport::state::flag_photon_visible_point;
     const auto &s = lighting.surface;
     const auto &params = sample.invocation.parameters;
-    const auto flags = s.cycles_object_flags
-                           ? *s.cycles_object_flags
-                           : _scene->shader_runtime->objects->object_flag_buffer->read(s.cycles_object_index);
+    const auto flags = s.source_object_flags
+                           ? *s.source_object_flags
+                           : _scene->shader_runtime->objects->object_flag_buffer->read(s.source_object_index);
     const auto receiver = (flags & unsigned(compiler::svm::SD_OBJECT_CAUSTICS_RECEIVER)) != 0u;
-    const auto continuous = (lighting.shading.cycles_surface_runtime_flags &
+    const auto continuous = (lighting.shading.surface_runtime_flags &
                              shaders::closure::runtime_bsdf_has_eval) != 0u;
     const auto pixel = sample.invocation.pixel;
     // A return to a receiver through a later volume or diffuse bounce
@@ -403,7 +403,7 @@ void CausticPhotonMap::gather(DirectLightingContext &lighting) const noexcept {
                 const auto hot = _buffers.sorted_hot->read(idx);
                 const auto hp = hot.xyz();
                 const auto r = p - hp;
-                $if((hot.w.bitcast<unsigned>() != s.cycles_object_index) |
+                $if((hot.w.bitcast<unsigned>() != s.source_object_index) |
                     (dot(r, r) > state.y) |
                     any(cell(hp) != c)) { $continue; };
                 const auto curr_id = _buffers.sorted_id->read(idx);

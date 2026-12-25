@@ -26,9 +26,9 @@ struct SurfacePopulationContext {
     Expr<std::uint32_t> surface_tag;
     const SurfacePoint &point;
     const SurfacePopulationQuery &query;
-    Expr<std::uint32_t> cycles_surface_shader;
-    Expr<std::uint32_t> cycles_object_index;
-    Expr<std::uint32_t> cycles_primitive_index;
+    Expr<std::uint32_t> packed_surface_shader;
+    Expr<std::uint32_t> source_object_index;
+    Expr<std::uint32_t> source_primitive_index;
     Expr<std::uint32_t> primitive_type;
     Expr<luisa::float3> ray_origin;
     Expr<float> ray_position_differential;
@@ -42,8 +42,8 @@ struct SurfacePopulationContext {
     const Var<RenderKernelParameters> &parameters;
     CameraProjection camera_projection;
     const PathSurfaceAmbientOcclusionContext *ambient_occlusion;
-    std::optional<Expr<std::uint32_t>> cycles_shader_flags{};
-    std::optional<Expr<std::uint32_t>> cycles_object_flags{};
+    std::optional<Expr<std::uint32_t>> source_shader_flags{};
+    std::optional<Expr<std::uint32_t>> source_object_flags{};
     bool may_filter_glossy{true};
     bool record_sms_eligibility{false};
     UInt *vt_miss_page{nullptr};

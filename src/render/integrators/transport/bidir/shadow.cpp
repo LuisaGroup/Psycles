@@ -13,7 +13,7 @@ namespace {
   UInt2 id = make_uint2(kInvalidId);
   $if((instance != kInvalidId) & (primitive != kInvalidId)) {
     const auto entry = scene.instance_buffer->read(instance);
-    id = make_uint2(entry.cycles_object_index, entry.cycles_primitive_offset + primitive);
+    id = make_uint2(entry.source_object_index, entry.source_primitive_offset + primitive);
   };
   return id;
 }

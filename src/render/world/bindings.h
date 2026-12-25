@@ -103,7 +103,7 @@ constexpr std::uint32_t light_flag_two_sided = 1u << 10u;
 struct MaterialBinding {
     std::uint32_t surface_tag{};
     std::uint32_t parameter_block{};
-    std::uint32_t cycles_shader_index{
+    std::uint32_t source_shader_index{
         ~std::uint32_t{0u}};
     // Stable path-stack fallback for renderer-neutral scenes which do not
     // carry Blender's exact Cycles shader index.

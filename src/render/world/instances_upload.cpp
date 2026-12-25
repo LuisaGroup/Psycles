@@ -156,14 +156,14 @@ bool upload_scene_instances(SceneUploadBuildState &state,
         }
         const auto instance_index =
             static_cast<std::uint32_t>(state.instances.size());
-        const auto cycles_object_index =
+        const auto source_object_index =
             data->shader_runtime->object_identities.instance_indices.at(instance_id);
         if (state.ambient_occlusion_object_distances.size() <=
-            cycles_object_index) {
+            source_object_index) {
             state.ambient_occlusion_object_distances.resize(
-                static_cast<std::size_t>(cycles_object_index) + 1u, 0.0f);
+                static_cast<std::size_t>(source_object_index) + 1u, 0.0f);
         }
-        state.ambient_occlusion_object_distances[cycles_object_index] =
+        state.ambient_occlusion_object_distances[source_object_index] =
             std::max(instance.ambient_occlusion_distance, 0.0f);
         state.has_ambient_occlusion_object_distance |=
             instance.ambient_occlusion_distance > 0.0f;
@@ -179,11 +179,11 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             .particle_index = instance.particle_index,
             .shadow_terminator_geometry_offset =
                 std::max(instance.shadow_terminator_geometry_offset, 0.0f),
-            .cycles_object_index = cycles_object_index,
-            .cycles_primitive_offset =
+            .source_object_index = source_object_index,
+            .source_primitive_offset =
                 state.geometry_gpu[geometry_iter->second]
-                    .cycles_primitive_offset,
-            .cycles_light_group = scene::source_light_group_of(instance),
+                    .source_primitive_offset,
+            .source_light_group = scene::source_light_group_of(instance),
             .is_shadow_catcher = instance.is_shadow_catcher ? 1u : 0u,
             .cycles_transform_applied =
                 intersection_plan.transform_applied ? 1u : 0u,
@@ -220,7 +220,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                     .in_volume = false,
                     .accel_index = static_cast<std::uint32_t>(accel_index),
                     .instance_index = instance_index,
-                    .cycles_object_index = cycles_object_index});
+                    .source_object_index = source_object_index});
             continue;
         }
 
@@ -239,7 +239,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             geometry,
             instance_index,
             geometry_iter->second,
-            cycles_object_index);
+            source_object_index);
 
         // A sampling-only emitter has no camera or continuation hits, yet
         // diffuse, glossy, transmission and volume paths can sample it.
@@ -305,9 +305,9 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                     primitive_index < geometry.triangle_smooth.size() &&
                     geometry.triangle_smooth[primitive_index] != 0u;
                 const auto base_shader_index =
-                    tag_iter->second.cycles_shader_index !=
+                    tag_iter->second.source_shader_index !=
                             shaders::identity::invalid_index
-                        ? tag_iter->second.cycles_shader_index
+                        ? tag_iter->second.source_shader_index
                         : tag_iter->second.material_identity;
                 const auto tri_emission_sampling =
                     static_cast<std::uint32_t>(
@@ -317,17 +317,17 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                      material_flag_constant_emission) != 0u
                         ? 1u
                         : 0u;
-                const auto tri_cycles_primitive_index =
-                    state.cycles_primitive_offsets.at(instance.geometry) +
+                const auto triangle_source_index =
+                    state.source_primitive_offsets.at(instance.geometry) +
                     static_cast<std::uint32_t>(primitive_index);
-                const auto tri_cycles_shader_id =
+                const auto triangle_shader_id =
                     shaders::identity::emissive_triangle(
                         base_shader_index,
                         smooth,
                         light_visibility,
                         instance.is_shadow_catcher,
                         !sampled_only);
-                const auto tri_cycles_shader_flags =
+                const auto triangle_shader_flags =
                     shaders::identity::emissive_triangle_flags(
                         smooth,
                         light_visibility,
@@ -343,11 +343,11 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                     .emission_sampling = tri_emission_sampling,
                     .emission_is_constant = tri_emission_is_constant,
                     .visibility_mask = light_visibility,
-                    .cycles_primitive_index = tri_cycles_primitive_index,
-                    .cycles_object_index = cycles_object_index,
-                    .cycles_shader_id = tri_cycles_shader_id,
-                    .cycles_shader_flags = tri_cycles_shader_flags,
-                    .cycles_light_group =
+                    .source_primitive_index = triangle_source_index,
+                    .source_object_index = source_object_index,
+                    .packed_shader_id = triangle_shader_id,
+                    .source_shader_flags = triangle_shader_flags,
+                    .source_light_group =
                         scene::source_light_group_of(instance)});
                 const luisa::float3 lp0 = upload.positions[triangle[0u]];
                 const luisa::float3 lp1 = upload.positions[triangle[1u]];
@@ -371,10 +371,10 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                 const bool tri_can_pack_meta =
                     (base_shader_index <= emissive_geom_shader_mask) &&
                     (tri_emission_sampling <= 7u) &&
-                    ((tri_cycles_shader_flags &
+                    ((triangle_shader_flags &
                       shaders::identity::shader_mask) == 0u) &&
-                    (tri_cycles_shader_id ==
-                     (base_shader_index | tri_cycles_shader_flags));
+                    (triangle_shader_id ==
+                     (base_shader_index | triangle_shader_flags));
                 state.emissive_triangle_geometry_has_packed_meta =
                     state.emissive_triangle_geometry_has_packed_meta &&
                     tri_can_pack_meta;
@@ -385,7 +385,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                     (tri_emission_is_constant != 0u
                          ? emissive_geom_constant_bit
                          : 0u) |
-                    (tri_cycles_shader_flags &
+                    (triangle_shader_flags &
                      ~shaders::identity::shader_mask);
                 state.emissive_triangle_geometries.emplace_back(
                     EmissiveTriangleGeometryGpu{
@@ -403,12 +403,12 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                             std::bit_cast<luisa::uint>(wp2.x),
                             std::bit_cast<luisa::uint>(wp2.y),
                             std::bit_cast<luisa::uint>(wp2.z),
-                            cycles_object_index),
+                            source_object_index),
                         .normal_primitive = luisa::make_uint4(
                             std::bit_cast<luisa::uint>(geom_n.x),
                             std::bit_cast<luisa::uint>(geom_n.y),
                             std::bit_cast<luisa::uint>(geom_n.z),
-                            tri_cycles_primitive_index)});
+                            triangle_source_index)});
                 state.emissive_triangle_areas.emplace_back(world_triangle_area(
                     instance.transform,
                     from_luisa(lp0),
@@ -547,7 +547,7 @@ bool upload_scene_instances(SceneUploadBuildState &state,
                 .in_volume = in_volume,
                 .accel_index = static_cast<std::uint32_t>(accel_index),
                 .instance_index = instance_index,
-                .cycles_object_index = cycles_object_index});
+                .source_object_index = source_object_index});
     }
     if (!state.diagnostics.empty()) {
         return false;
@@ -601,8 +601,8 @@ bool upload_scene_instances(SceneUploadBuildState &state,
             part_templates.push_back(OocInstancePartitionTemplateInit{
                 .mesh_handle = data->geometries[geom_it->second].mesh.handle(),
                 .template_object_index = inst_it->second,
-                .cycles_primitive_offset =
-                    state.instances[inst_it->second].cycles_primitive_offset,
+                .source_primitive_offset =
+                    state.instances[inst_it->second].source_primitive_offset,
                 .ray_visibility = static_cast<std::uint8_t>(norm_vis)});
         }
         const auto templates_done = Clock::now();

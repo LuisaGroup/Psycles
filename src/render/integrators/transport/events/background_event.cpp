@@ -69,7 +69,7 @@ class BackgroundEventStageImpl final
             world_visible &= (path_flags & integrators::transport::state::flag_caustic_caster_chain) == 0u;
         }
         if (scene->has_receiver_links) {
-            world_visible &= !excludes_light_path(*scene, scene->cycles_background_object_index,
+            world_visible &= !excludes_light_path(*scene, scene->source_background_object_index,
                                                  sample.light_receiver_object, false);
         }
         const bool spectral = sample.is_spectral();
@@ -89,10 +89,10 @@ class BackgroundEventStageImpl final
                     (!mis_competition_skipped);
                 Bool linked_delta = false;
                 if (config.next_event_estimation && scene->has_shadow_links &&
-                    (scene->cycles_background_shader_flags & shaders::shader_use_mis) != 0u) {
+                    (scene->background_shader_flags & shaders::shader_use_mis) != 0u) {
                     linked_delta = (path_depth > 0u) &
                         ((path_flags & integrators::transport::state::flag_singular) != 0u) &
-                        uses_linked_shadows(*scene, scene->cycles_background_object_index);
+                        uses_linked_shadows(*scene, scene->source_background_object_index);
                 }
                 $if(competing | linked_delta) {
                     Float environment_selection_pdf =
@@ -125,7 +125,7 @@ class BackgroundEventStageImpl final
                             environment_pdf > 0.0f);
                     if (config.next_event_estimation && scene->has_shadow_links) {
                         $if((environment_pdf > 0.f) &
-                            uses_linked_shadows(*scene, scene->cycles_background_object_index)) {
+                            uses_linked_shadows(*scene, scene->source_background_object_index)) {
                             environment_weight = 0.f;
                         };
                     }
@@ -133,7 +133,7 @@ class BackgroundEventStageImpl final
             }
             if (scene->light_contributions) {
                 environment_weight *= forward_light_contribution(
-                    *scene, scene->cycles_background_object_index,
+                    *scene, scene->source_background_object_index,
                     sample.cycles_path_visibility, path_flags);
             }
             if (spectral) {

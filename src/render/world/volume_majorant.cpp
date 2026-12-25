@@ -1227,7 +1227,7 @@ VolumeMajorantScenePlan VolumeMajorantSceneComponent::plan(
     std::map<scene::MaterialId, VolumeMajorantSceneMaterial> materials;
     const auto &kernel_shaders = scene->shader_runtime->compilation.kernel_shaders;
     for (const auto &[id, binding] : scene->material_bindings) {
-        const auto index = binding.cycles_shader_index;
+        const auto index = binding.source_shader_index;
         if (index >= kernel_shaders.size()) {
             result.diagnostic = "volume majorant material has no native shader identity";
             return result;

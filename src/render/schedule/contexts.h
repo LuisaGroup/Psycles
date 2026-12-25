@@ -361,16 +361,16 @@ struct SurfaceGeometryContext {
     Float3 hit_position;
     Float differential_radius;
     Bool is_curve;
-    UInt cycles_primitive_type;
+    UInt shader_primitive_type;
     Bool cycles_transform_applied;
     Bool triangle_smooth;
     Float3 shadow_shading_normal;
     UInt surface_tag;
-    UInt cycles_surface_shader;
-    UInt cycles_object_index;
-    UInt cycles_primitive_index;
-    std::optional<UInt> cycles_shader_flags;
-    std::optional<UInt> cycles_object_flags;
+    UInt packed_surface_shader;
+    UInt source_object_index;
+    UInt source_primitive_index;
+    std::optional<UInt> source_shader_flags;
+    std::optional<UInt> source_object_flags;
     VolumeStackEntry volume_stack_entry;
     Bool surface_has_volume;
     SurfacePoint point;
@@ -389,12 +389,12 @@ struct SurfaceGeometryContext {
     [[nodiscard]] UInt traversal_source_object() const noexcept {
         if (bounce.partition_hit.has_value()) {
             return luisa::compute::select(
-                cycles_object_index,
+                source_object_index,
                 ooc_part_source_object_bit |
                     bounce.partition_hit->global_part_id,
                 bounce.partition_hit->is_partitioned());
         }
-        return cycles_object_index;
+        return source_object_index;
     }
 
     // Retain the one graph evaluation's ShaderData::N-equivalent for the
@@ -410,7 +410,7 @@ struct SurfaceGeometryContext {
 };
 
 struct SurfaceShadingState {
-    UInt cycles_surface_runtime_flags;
+    UInt surface_runtime_flags;
     Float3 bsdf_sample;
     // Final graph-level shading normal. The raw SurfacePoint remains intact
     // for the legacy replay route, so it cannot apply Bump twice.

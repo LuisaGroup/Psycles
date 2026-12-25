@@ -44,9 +44,9 @@ bool upload_scene_lights(SceneUploadBuildState &state,
     data->photon_only_light_count = analytic_lights.photon_only_count;
     data->emissive_triangle_count =
         static_cast<std::uint32_t>(state.emissive_triangles.size());
-    if (data->cycles_background_shader_id != ~0u) {
+    if (data->background_shader_id != ~0u) {
         const auto &shader = data->shader_runtime->compilation.kernel_shaders.at(
-            data->cycles_background_shader_id & shaders::shader_mask);
+            data->background_shader_id & shaders::shader_mask);
         data->environment_emission_is_constant =
             (shader.flags & compiler::svm::SD_HAS_CONSTANT_EMISSION) != 0;
         if (data->environment_emission_is_constant) {
@@ -88,7 +88,7 @@ bool upload_scene_lights(SceneUploadBuildState &state,
            return links && links->exclude_world_shadow;
          }));
     const auto include_environment =
-        data->cycles_background_shader_id != ~0u &&
+        data->background_shader_id != ~0u &&
         (data->portal_count != 0u ||
          (snapshot.world_sampling != scene::WorldSampling::none &&
           (world_is_spatially_varying || linked_world)));

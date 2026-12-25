@@ -55,7 +55,7 @@ Float3 bidir_triangle_world_pos(
       const auto seg =
           scene->heap->buffer<CurveSegmentGpu>(geom_gpu.bindless_base).read(prim_id);
       const auto keys = load_curve_control_points(
-          scene, geom_gpu.bindless_base, inst.cycles_object_index,
+          scene, geom_gpu.bindless_base, inst.source_object_index,
           geom_gpu.curve_subdivision_level, seg);
       Float3 p = lerp(keys.begin.xyz(), keys.end.xyz(), clamp(bary.x, 0.0f, 1.0f));
       $if(inst.cycles_transform_applied == 0u) {

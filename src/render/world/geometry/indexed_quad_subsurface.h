@@ -26,7 +26,7 @@ inline void traverse_subsurface_impl(const SceneData &scene, const Var<luisa::co
         } else {
             const auto id = accel->instance_user_id(instance);
             const auto record = scene.instance_buffer->read(id);
-            const auto obj = select(id, record.cycles_object_index, record.cycles_object_index != ~0u);
+            const auto obj = select(id, record.source_object_index, record.source_object_index != ~0u);
             $if(obj == source_object) { accept(id); };
         }
     };
@@ -58,7 +58,7 @@ inline void visit_subsurface(const SceneData &scene, const Var<luisa::compute::R
     const auto on_procedural = [&](auto &candidate, auto &&match) noexcept {
         const auto hit = candidate.hit();
         match(hit->inst, [&](Expr<luisa::uint> id) {
-            const auto base = scene.instance_buffer->read(id).cycles_primitive_offset;
+            const auto base = scene.instance_buffer->read(id).source_primitive_offset;
             visit_block(scene, candidate.object_ray(), base, hit->prim,
                         [&](Expr<luisa::uint> tri, Expr<float> t, Expr<luisa::float2> bary, Bool &) {
                             visit(id, hit->inst, tri, t, bary);
@@ -96,7 +96,7 @@ inline void trace_closest_subsurface(const SceneData &scene, const Var<luisa::co
     const auto on_procedural = [&](auto &candidate, auto &&match) noexcept {
         const auto hit = candidate.hit();
         match(hit->inst, [&](Expr<luisa::uint> id) {
-            const auto base = scene.instance_buffer->read(id).cycles_primitive_offset;
+            const auto base = scene.instance_buffer->read(id).source_primitive_offset;
             Bool block_found = false;
             visit_block(scene, candidate.object_ray(), base, hit->prim,
                         [&](Expr<luisa::uint> tri, Expr<float> t, Expr<luisa::float2> bary, Bool &) {

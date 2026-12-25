@@ -216,10 +216,10 @@ std::set<scene::ImageId> collect_shader_routine_image_ids(
 
 std::set<scene::ImageId> world_surface_image_ids(const SceneData &scene) {
   if (!scene.world_surface || !scene.shader_runtime ||
-      scene.world_surface->cycles_shader_index == shaders::identity::invalid_index) {
+      scene.world_surface->source_shader_index == shaders::identity::invalid_index) {
     return {};
   }
-  const std::array<std::uint32_t, 1u> shaders{scene.world_surface->cycles_shader_index};
+  const std::array<std::uint32_t, 1u> shaders{scene.world_surface->source_shader_index};
   return collect_shader_routine_image_ids(scene.shader_runtime->compilation, shaders,
                                           compiler::svm::SHADER_TYPE_SURFACE);
 }

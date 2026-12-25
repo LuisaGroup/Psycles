@@ -77,8 +77,8 @@ bool run(const char *program, const char *backend, bool no_cache) {
     shader_records[i].flags = c.shader_flags;
     // Reverse instance IDs and use local primitive zero. Neither index may
     // accidentally be interpreted as Cycles' global object/primitive index.
-    instances[count - 1u - i].cycles_object_index = i;
-    instances[count - 1u - i].cycles_primitive_offset = i;
+    instances[count - 1u - i].source_object_index = i;
+    instances[count - 1u - i].source_primitive_offset = i;
     indices[i] = {0u, 1u, 2u};
     for (auto v = 0u; v < 3u; ++v) {
       vertices[i * 3u + v] = g.vertices[v];

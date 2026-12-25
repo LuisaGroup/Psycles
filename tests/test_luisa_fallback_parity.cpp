@@ -962,8 +962,8 @@ void test_background_importance_uses_device_features(
              on_features.shader_sin_2pi,
          std::string{backend} +
              ": On override must match the probed feature policy");
-  expect(data_off->cycles_background_shader_id != ~std::uint32_t{0u} &&
-             data_on->cycles_background_shader_id != ~std::uint32_t{0u},
+  expect(data_off->background_shader_id != ~std::uint32_t{0u} &&
+             data_on->background_shader_id != ~std::uint32_t{0u},
          std::string{backend} +
              ": world shader must be installed as the background closure");
 

@@ -30,7 +30,7 @@ namespace psycles::render::detail {
 [[nodiscard]] inline Bool excluded_shadow_instance(
     const SceneData &scene, Expr<luisa::uint> emitter,
     Expr<luisa::uint> instance) noexcept {
-    const auto object = scene.traversal_instance_buffer->read(instance).cycles_object_index;
+    const auto object = scene.traversal_instance_buffer->read(instance).source_object_index;
     return excludes_light_path(scene, emitter, object, true);
 }
 

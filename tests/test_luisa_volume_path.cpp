@@ -758,7 +758,7 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
     const auto native_shader = heterogeneous_scene->data()->material_bindings
-        .at(MaterialId{1u}).cycles_shader_index;
+        .at(MaterialId{1u}).source_shader_index;
     const auto &kernel_shaders = heterogeneous_scene->data()->shader_runtime->compilation.kernel_shaders;
     if (native_shader >= kernel_shaders.size() ||
         (kernel_shaders[native_shader].flags & psycles::compiler::svm::SD_HETEROGENEOUS_VOLUME) == 0) {

@@ -594,8 +594,8 @@ MnTraceHit trace_mnee_surface(
     const Var<luisa::compute::Ray> &ray,
     Expr<std::uint32_t> skip_inst0, Expr<std::uint32_t> skip_prim0,
     Expr<std::uint32_t> skip_inst1, Expr<std::uint32_t> skip_prim1,
-    Expr<std::uint32_t> target_cycles_object,
-    Expr<std::uint32_t> ignore_light_cycles_object,
+    Expr<std::uint32_t> target_object_index,
+    Expr<std::uint32_t> ignore_light_object,
     UInt *ooc_miss_geom) noexcept {
   MnTraceHit result{};
   const bool check_ooc =
@@ -605,31 +605,31 @@ MnTraceHit trace_mnee_surface(
   const auto accept_candidate_object =
       [&](Expr<std::uint32_t> cobj) noexcept -> Bool {
     Bool accept = true;
-    $if(target_cycles_object == kTargetAnyCausticsCaster) {
+    $if(target_object_index == kTargetAnyCausticsCaster) {
       const auto obj_flags =
           scene->shader_runtime->objects->object_flag_buffer->read(cobj);
       accept &= (obj_flags &
                  static_cast<unsigned>(abi::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
     }
-        $elif(target_cycles_object == kTargetCausticsVertex) {
+        $elif(target_object_index == kTargetCausticsVertex) {
             const auto flags =
                 scene->shader_runtime->objects->object_flag_buffer->read(cobj);
             accept &= (flags & (unsigned(abi::SD_OBJECT_CAUSTICS_CASTER) |
                                 unsigned(abi::SD_OBJECT_CAUSTICS_RECEIVER))) != 0u;
         }
-    $elif(target_cycles_object == kTargetAnyCausticsReceiver) {
+    $elif(target_object_index == kTargetAnyCausticsReceiver) {
       const auto obj_flags =
           scene->shader_runtime->objects->object_flag_buffer->read(cobj);
       accept &= (obj_flags &
                  static_cast<unsigned>(abi::SD_OBJECT_CAUSTICS_RECEIVER)) != 0u;
     }
     $else {
-      $if(target_cycles_object != surfaces::ray::invalid_primitive) {
-        accept &= (cobj == target_cycles_object);
+      $if(target_object_index != surfaces::ray::invalid_primitive) {
+        accept &= (cobj == target_object_index);
       };
     };
-    $if(ignore_light_cycles_object != surfaces::ray::invalid_primitive) {
-      accept &= (cobj != ignore_light_cycles_object);
+    $if(ignore_light_object != surfaces::ray::invalid_primitive) {
+      accept &= (cobj != ignore_light_object);
     };
     return accept;
   };
@@ -643,7 +643,7 @@ MnTraceHit trace_mnee_surface(
                 (h->inst == skip_inst1) & (h->prim == skip_prim1);
             $if(!skipped0 & !skipped1) {
               const auto instance = scene->instance_buffer->read(h->inst);
-              const auto cobj = instance.cycles_object_index;
+              const auto cobj = instance.source_object_index;
               const Bool accept = accept_candidate_object(cobj);
               $if(accept) {
                 if (check_ooc) {
@@ -666,7 +666,7 @@ MnTraceHit trace_mnee_surface(
                   const auto instance = scene->instance_buffer->read(h->inst);
                   const auto geom_idx = instance.geometry_index;
                   const auto geom = scene->geometry_buffer->read(geom_idx);
-                  const auto cobj = instance.cycles_object_index;
+                  const auto cobj = instance.source_object_index;
                   const Bool accept_proxy =
                       (geom.primitive_kind != geometry_kind_curve) &
                       accept_candidate_object(cobj);
@@ -723,9 +723,9 @@ MnTraceHit trace_mnee_surface(
     result.bary = committed->bary;
     result.t = committed->committed_ray_t;
     const auto instance = scene->instance_buffer->read(result.inst);
-    result.cycles_object = instance.cycles_object_index;
+    result.shader_object = instance.source_object_index;
     result.object_flags =
-        scene->shader_runtime->objects->object_flag_buffer->read(result.cycles_object);
+        scene->shader_runtime->objects->object_flag_buffer->read(result.shader_object);
   };
   return result;
 }
@@ -1178,7 +1178,7 @@ Bool run_newton_walk(
               const auto proj_target_cobj =
                   walk_config.allow_any_caster_projection
                       ? UInt{kTargetAnyCausticsCaster}
-                      : vi.cycles_object;
+                      : vi.shader_object;
               const auto h = trace_mnee_surface(
                   scene, proj_ray, skip_inst, skip_prim,
                   surfaces::ray::invalid_primitive,
@@ -1244,7 +1244,7 @@ Bool check_chain_visibility(
           prev_p, seg / seg_len, kRayEps, max(seg_len - kRayEps, kRayEps));
       const auto blk = trace_mnee_surface(
           scene, seg_ray, p_inst, p_prim, vi.inst, vi.prim,
-          surfaces::ray::invalid_primitive, task.light_cycles_object,
+          surfaces::ray::invalid_primitive, task.light_object_index,
           ooc_miss_geom);
       $if(blk.hit) { vis_ok = false; };
     };
@@ -1267,7 +1267,7 @@ Bool check_chain_visibility(
       const auto blk = trace_mnee_surface(
           scene, l_ray, last_v.inst, last_v.prim,
           surfaces::ray::invalid_primitive, surfaces::ray::invalid_primitive,
-          surfaces::ray::invalid_primitive, task.light_cycles_object,
+          surfaces::ray::invalid_primitive, task.light_object_index,
           ooc_miss_geom);
       $if(blk.hit) { vis_ok = false; };
     };
@@ -1393,7 +1393,7 @@ LightFactorResult evaluate_light_factor(
       dl_task.sample_index = task.sample_index;
       dl_task.rng_hash = task.rng_hash;
       dl_task.rng_offset = task.rng_offset;
-      dl_task.light_object = task.light_cycles_object;
+      dl_task.light_object = task.light_object_index;
       dl_task.light_primitive = task.light_index;
       dl_task.shader_flags = task.light_shader_flags;
       dl_task.path_depth = task.path_depth + chain_len;

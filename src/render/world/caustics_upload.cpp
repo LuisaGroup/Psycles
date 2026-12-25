@@ -39,7 +39,7 @@ void accumulate_caustics_caster_instance(
     const scene::TriangleMeshDesc &geometry,
     std::uint32_t instance_index,
     std::uint32_t geometry_index,
-    std::uint32_t cycles_object_index) {
+    std::uint32_t source_object_index) {
     auto &data = *state.data;
     if (instance.is_caustics_caster || instance.is_caustics_receiver) {
         const auto mark_material_mask = [&](scene::MaterialId mat_id) {
@@ -48,9 +48,9 @@ void accumulate_caustics_caster_instance(
                 return;
             }
             const auto shader_idx =
-                it->second.cycles_shader_index !=
+                it->second.source_shader_index !=
                         shaders::identity::invalid_index
-                    ? it->second.cycles_shader_index
+                    ? it->second.source_shader_index
                     : it->second.material_identity;
             if (instance.is_caustics_caster &&
                 shader_idx < data.caustics_caster_shader_mask.size()) {
@@ -128,7 +128,7 @@ void accumulate_caustics_caster_instance(
             state.caustics_caster_tris.emplace_back(CausticsCasterTriangleGpu{
                 .instance_id = instance_index,
                 .primitive_id = static_cast<luisa::uint>(primitive_index),
-                .cycles_object_index = cycles_object_index,
+                .source_object_index = source_object_index,
                 .cdf = static_cast<float>(obj_area)});
         }
     }
@@ -163,7 +163,7 @@ void accumulate_caustics_caster_instance(
             .tri_offset = obj_tri_offset,
             .tri_count = obj_tri_count,
             .area = static_cast<float>(obj_area),
-            .cycles_object_index = cycles_object_index});
+            .source_object_index = source_object_index});
     }
 }
 

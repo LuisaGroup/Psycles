@@ -79,13 +79,13 @@ class EnvironmentDirectLightProvider final : public DirectLightProvider {
                          config.scene->light_count,
                      .object =
                          config.scene
-                             ->cycles_background_object_index,
+                             ->source_background_object_index,
                      .light_group =
                          config.scene
-                             ->cycles_background_light_group,
+                             ->source_background_light_group,
                      .shader =
                          config.scene
-                             ->cycles_background_shader_id,
+                             ->background_shader_id,
                      .pdf = light.pdf,
                      .selection_pdf =
                          selected_light.selection_pdf,
@@ -143,10 +143,10 @@ class EnvironmentDirectLightProvider final : public DirectLightProvider {
                          lights::LightDistributionEmitterKind::environment),
                      .emitter_index = selected_light.index,
                      .light_object =
-                         UInt{config.scene->cycles_background_object_index},
+                         UInt{config.scene->source_background_object_index},
                      .light_primitive = UInt{config.scene->light_count},
                      .shader_flags =
-                         config.scene->cycles_background_shader_flags,
+                         config.scene->background_shader_flags,
                      .apply_mis = true,
                      .constant_light_shader = Bool{constant_emission},
                      .distant = true,
@@ -161,7 +161,7 @@ class EnvironmentDirectLightProvider final : public DirectLightProvider {
                      .primitive =
                          ~cast<int>(config.scene->light_count),
                      .object = cast<int>(
-                         config.scene->cycles_background_object_index),
+                         config.scene->source_background_object_index),
                      .visibility_flag = 0u,
                      .selection_pdf = selected_light.selection_pdf});
             };

@@ -136,11 +136,11 @@ segment_bounds(const scene::CurveGeometryDesc &geometry,
 
 template<typename F>
 void for_each_curve_segment(const scene::CurveGeometryDesc &geometry,
-                            std::uint32_t cycles_curve_offset,
-                            std::uint32_t cycles_segment_offset,
+                            std::uint32_t source_curve_offset,
+                            std::uint32_t source_segment_offset,
                             F &&callback) {
-  static_cast<void>(cycles_curve_offset);
-  static_cast<void>(cycles_segment_offset);
+  static_cast<void>(source_curve_offset);
+  static_cast<void>(source_segment_offset);
   const bool exterior_controls = scene::curve_uses_four_controls(geometry.basis);
   for (auto curve = std::size_t{};
        curve < geometry.curve_first_key.size(); ++curve) {
@@ -207,8 +207,8 @@ build_curve_geometry_bounds(const scene::CurveGeometryDesc &geometry) {
 
 CurveGeometryUpload
 build_curve_geometry_upload(const scene::CurveGeometryDesc &geometry,
-                            std::uint32_t cycles_curve_offset,
-                            std::uint32_t cycles_segment_offset) {
+                            std::uint32_t source_curve_offset,
+                            std::uint32_t source_segment_offset) {
   CurveGeometryUpload upload;
   upload.orientation.reserve(geometry.orientation_normals.size());
   for (const auto n : geometry.orientation_normals) {
@@ -260,7 +260,7 @@ build_curve_geometry_upload(const scene::CurveGeometryDesc &geometry,
   }
   const auto mode = curve_bounds_mode();
   for_each_curve_segment(
-      geometry, cycles_curve_offset, cycles_segment_offset,
+      geometry, source_curve_offset, source_segment_offset,
       [&](const CurveSegmentGpu &segment) {
         upload.segments.emplace_back(segment);
         upload.bounds.emplace_back(segment_bounds(geometry, segment, mode));
@@ -277,8 +277,8 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
     const SceneAttributeResidencyPlan &attribute_residency,
     std::uint32_t &next_attribute_slot) const {
   CurveSceneUploadResult result;
-  CyclesPrimitiveIntervalResolver curve_intervals;
-  CyclesPrimitiveIntervalResolver segment_intervals;
+  PrimitiveIntervalResolver curve_intervals;
+  PrimitiveIntervalResolver segment_intervals;
   data->curve_geometries.reserve(snapshot.curve_geometries.size());
   if (!snapshot.curve_geometries.empty()) {
     stream << luisa::compute::synchronize();
@@ -544,8 +544,8 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
 
     geometry_indices.emplace(geometry_id, geometry_index);
     result.resource_indices.emplace(geometry_id, resource_index);
-    result.cycles_curve_offsets.emplace(geometry_id, *curve_interval.offset);
-    result.cycles_segment_offsets.emplace(geometry_id,
+    result.source_curve_offsets.emplace(geometry_id, *curve_interval.offset);
+    result.source_segment_offsets.emplace(geometry_id,
                                           *segment_interval.offset);
     geometry_gpu.emplace_back(GeometryGpu{
         .bindless_base = bindless_base,
@@ -555,8 +555,8 @@ CurveSceneUploadResult CurveSceneUploadComponent::upload(
         .attribute_domains = default_uv_available
                                  ? geometry_curve_default_uv
                                  : 0u,
-        .cycles_primitive_offset = *curve_interval.offset,
-        .cycles_segment_offset = *segment_interval.offset,
+        .source_primitive_offset = *curve_interval.offset,
+        .source_segment_offset = *segment_interval.offset,
         .primitive_kind = geometry_kind_curve,
         .curve_shape = static_cast<std::uint32_t>(geometry.shape),
         .curve_subdivision_level =

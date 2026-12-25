@@ -12,28 +12,28 @@
 
 namespace psycles::render::detail {
 
-enum class CyclesPrimitiveIntervalError : std::uint8_t {
+enum class PrimitiveIntervalError : std::uint8_t {
     none,
     overlap,
     out_of_range
 };
 
-struct CyclesPrimitiveInterval {
+struct PrimitiveInterval {
     std::optional<std::uint32_t> offset;
-    CyclesPrimitiveIntervalError error{
-        CyclesPrimitiveIntervalError::none};
+    PrimitiveIntervalError error{
+        PrimitiveIntervalError::none};
 };
 
 // Reconstructs Cycles GeometryManager's flattened primitive address space.
 // Explicit BlenderSync prefixes and deterministic renderer-authored prefixes
 // obey the same monotone, non-overlapping interval invariant.
-class CyclesPrimitiveIntervalResolver {
+class PrimitiveIntervalResolver {
 
   private:
     std::uint64_t _end{};
 
   public:
-    [[nodiscard]] CyclesPrimitiveInterval resolve(
+    [[nodiscard]] PrimitiveInterval resolve(
         std::size_t triangle_count,
         std::optional<std::uint32_t> explicit_offset =
             std::nullopt) noexcept;

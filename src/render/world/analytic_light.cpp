@@ -50,7 +50,7 @@ namespace {
 
   MaterialBinding binding{.surface_tag = ~std::uint32_t{0u},
                           .parameter_block = 0u,
-                          .cycles_shader_index =
+                          .source_shader_index =
                               shaders::identity::invalid_index};
   if (light.shader) {
     if (const auto iter = scene.material_bindings.find(*light.shader);
@@ -76,16 +76,16 @@ namespace {
   // A non-node lamp has unit shader emission, but retains its exported
   // Cycles default-light shader identity for flags, MIS and tracing.
   const auto shader_index = light.shader
-      ? binding.cycles_shader_index
+      ? binding.source_shader_index
       : scene::source_shader_index_of(light).value_or(
             shaders::identity::invalid_index);
-  const auto cycles_shader_id =
+  const auto packed_shader_id =
       shader_index != shaders::identity::invalid_index
           ? shaders::identity::analytic_light(
                 shader_index, light.cast_shadow,
                 light.visibility_mask, light.is_shadow_catcher, effective_mis)
           : shaders::identity::invalid_index;
-  const auto cycles_shader_flags = shaders::identity::analytic_light_flags(
+  const auto source_shader_flags = shaders::identity::analytic_light_flags(
       light.cast_shadow, light.visibility_mask, light.is_shadow_catcher,
       effective_mis);
   flags |= effective_mis ? light_flag_use_mis : 0u;
@@ -135,12 +135,12 @@ namespace {
       .flags = flags,
       .surface_tag = binding.surface_tag,
       .parameter_block = binding.parameter_block,
-      .cycles_object_index =
+      .source_object_index =
           scene.shader_runtime->object_identities.light_indices.at(light_id),
-      .cycles_light_group = scene::source_light_group_of(light),
-      .cycles_shader_id = cycles_shader_id,
-      .cycles_shader_flags = cycles_shader_flags,
-      .cycles_type = shaders::identity::light_type(light.type),
+      .source_light_group = scene::source_light_group_of(light),
+      .packed_shader_id = packed_shader_id,
+      .source_shader_flags = source_shader_flags,
+      .shader_light_type = shaders::identity::light_type(light.type),
       .visibility_mask = light.visibility_mask,
       .max_bounces = light.max_bounces};
   if (light.type == scene::LightType::cylinder) {

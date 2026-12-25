@@ -471,10 +471,10 @@ void PathKernelPipeline::emit(
         }
         namespace abi = compiler::svm;
         const UInt shader_flags =
-            surface.cycles_shader_flags
-                ? *surface.cycles_shader_flags
+            surface.source_shader_flags
+                ? *surface.source_shader_flags
                 : (*scene->shader_runtime->kernel_shader_buffer)
-                      ->read(surface.cycles_surface_shader &
+                      ->read(surface.packed_surface_shader &
                              shaders::shader_mask)
                       .flags.cast<unsigned>();
         $if((shader_flags &
@@ -495,7 +495,7 @@ void PathKernelPipeline::emit(
             sample.ray = make_ray(sample.ray->origin(), sample.ray->direction(),
                                   next.ray_tmin, sample.ray->t_max());
             sample.ray_source_object = surface.traversal_source_object();
-            sample.ray_source_primitive = surface.cycles_primitive_index;
+            sample.ray_source_primitive = surface.source_primitive_index;
             if (scene->volume_metadata.outgoing_medium) {
               assign_outgoing_medium(*sample.volume.stack, surface, sample.ray->direction());
             } else {
@@ -819,8 +819,8 @@ void PathKernelPipeline::emit(
           merged_shadow_terminator_offset =
               surface.shadow_terminator_geometry_offset;
           merged_point_time = surface.point.time;
-          merged_object_index = surface.cycles_object_index;
-          merged_primitive_index = surface.cycles_primitive_index;
+          merged_object_index = surface.source_object_index;
+          merged_primitive_index = surface.source_primitive_index;
           merged_is_curve = surface.is_curve;
           merged_transform_applied = surface.cycles_transform_applied;
           merged_triangle_smooth = surface.triangle_smooth;
@@ -883,15 +883,15 @@ void PathKernelPipeline::emit(
             .cycles_transform_applied = merged_transform_applied,
             .triangle_smooth = merged_triangle_smooth,
             .shadow_shading_normal = merged_shadow_shading_normal,
-            .cycles_object_index = merged_object_index,
-            .cycles_primitive_index = merged_primitive_index,
+            .source_object_index = merged_object_index,
+            .source_primitive_index = merged_primitive_index,
             .volume_stack_entry = merged_volume_entry,
             .surface_has_volume = merged_surface_has_volume,
             .point = std::move(post_point),
             .shadow_terminator_geometry_offset =
                 merged_shadow_terminator_offset};
         SurfaceShadingState post_shading{
-            .cycles_surface_runtime_flags = 0u,
+            .surface_runtime_flags = 0u,
             .bsdf_sample = make_float3(0.0f),
             .shading_normal = merged_shading_normal,
             .populated_surface = nullptr};

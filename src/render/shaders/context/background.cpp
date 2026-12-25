@@ -48,7 +48,7 @@ shaders::ShaderData setup_background_shader_data(
   const auto normal = -direction;
   const auto basis = shaders::detail::differential_from_compact(normal, 1.0f);
   const auto identity = make_float4x4(1.0f);
-  const auto shader = scene.cycles_background_shader_id;
+  const auto shader = scene.background_shader_id;
   shaders::ShaderData sd{
       direction, normal, normal, normal, 0u, shader,
       (*scene.shader_runtime->kernel_shader_buffer)
@@ -87,8 +87,8 @@ Float3 evaluate_background_emission(
   // kernel_background_evaluate deliberately runs the full shader even if its
   // output is constant. Forward and sampled emission use KernelShader's fast path.
   if (evaluation != BackgroundEvaluation::importance_bake) {
-    if (has_domain_meta && scene->cycles_background_shader_id != ~0u) {
-      const auto bg_idx = scene->cycles_background_shader_id & shaders::shader_mask;
+    if (has_domain_meta && scene->background_shader_id != ~0u) {
+      const auto bg_idx = scene->background_shader_id & shaders::shader_mask;
       const auto &compilation = scene->shader_runtime->compilation;
       if (bg_idx < compilation.kernel_shaders.size()) {
         const auto &bg_shader = compilation.kernel_shaders[bg_idx];
@@ -99,11 +99,11 @@ Float3 evaluate_background_emission(
         }
       } else {
         constant = lookup_constant_emission(
-            *scene, scene->cycles_background_shader_id, emission);
+            *scene, scene->background_shader_id, emission);
       }
     } else {
       constant = lookup_constant_emission(
-          *scene, scene->cycles_background_shader_id, emission);
+          *scene, scene->background_shader_id, emission);
     }
   }
   $if(!constant) {
@@ -163,8 +163,8 @@ SampledSpectrum evaluate_background_emission_spectral(
   Bool constant = false;
   const bool has_domain_meta = has_domain_metadata(*scene);
   if (evaluation != BackgroundEvaluation::importance_bake) {
-    if (has_domain_meta && scene->cycles_background_shader_id != ~0u) {
-      const auto bg_idx = scene->cycles_background_shader_id & shaders::shader_mask;
+    if (has_domain_meta && scene->background_shader_id != ~0u) {
+      const auto bg_idx = scene->background_shader_id & shaders::shader_mask;
       const auto &compilation = scene->shader_runtime->compilation;
       if (bg_idx < compilation.kernel_shaders.size()) {
         const auto &bg_shader = compilation.kernel_shaders[bg_idx];
@@ -176,11 +176,11 @@ SampledSpectrum evaluate_background_emission_spectral(
         }
       } else {
         constant = lookup_constant_emission(
-            *scene, scene->cycles_background_shader_id, constant_rgb);
+            *scene, scene->background_shader_id, constant_rgb);
       }
     } else {
       constant = lookup_constant_emission(
-          *scene, scene->cycles_background_shader_id, constant_rgb);
+          *scene, scene->background_shader_id, constant_rgb);
     }
   }
   auto emission = spectrum.zero();

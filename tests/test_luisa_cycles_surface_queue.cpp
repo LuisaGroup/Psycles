@@ -949,21 +949,21 @@ int main(int argc, char **argv) {
   const std::array geometries{GeometryGpu{.bindless_base = 0u, .material_count = 2u},
                               GeometryGpu{.bindless_base = 0u,
                                           .material_count = 2u,
-                                          .cycles_primitive_offset = 2u},
+                                          .source_primitive_offset = 2u},
                               GeometryGpu{.bindless_base = geometry_bindless_stride,
                                           .material_count = 2u,
                                           .primitive_kind = geometry_kind_curve}};
   const std::array instances{InstanceGpu{.geometry_index = 0u},
                              InstanceGpu{.geometry_index = 1u,
                                          .override_count = 2u,
-                                         .cycles_primitive_offset = 2u},
+                                         .source_primitive_offset = 2u},
                              InstanceGpu{.geometry_index = 2u}};
   const std::array materials{
-      MaterialBindingGpu{.surface_tag = 1u, .cycles_shader_index = 12u},
-      MaterialBindingGpu{.surface_tag = 1u, .cycles_shader_index = 19u}};
+      MaterialBindingGpu{.surface_tag = 1u, .source_shader_index = 12u},
+      MaterialBindingGpu{.surface_tag = 1u, .source_shader_index = 19u}};
   const std::array overrides{
-      MaterialBindingGpu{.surface_tag = 7u, .cycles_shader_index = 12u},
-      MaterialBindingGpu{.surface_tag = 9u, .cycles_shader_index = 38u}};
+      MaterialBindingGpu{.surface_tag = 7u, .source_shader_index = 12u},
+      MaterialBindingGpu{.surface_tag = 9u, .source_shader_index = 38u}};
   const std::array material_slots{0u, 1u};
   const std::array segments{
       CurveSegmentGpu{.key_begin = 0u, .curve_index_and_flags = 1u},

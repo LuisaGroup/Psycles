@@ -32,7 +32,7 @@ void handle_curve_candidate(
       const auto seg =
           scene->heap->buffer<CurveSegmentGpu>(geom_gpu.bindless_base).read(h->prim);
       const auto keys = load_curve_control_points(
-          scene, geom_gpu.bindless_base, inst_gpu.cycles_object_index,
+          scene, geom_gpu.bindless_base, inst_gpu.source_object_index,
           geom_gpu.curve_subdivision_level, seg);
       const auto hit_res = intersect_curve(
           ribbon, scene->curve_models, candidate.object_ray(), keys,

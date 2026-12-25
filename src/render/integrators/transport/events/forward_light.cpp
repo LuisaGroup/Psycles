@@ -35,10 +35,10 @@ public:
 
     Var<LightGpu> light = scene->light_buffer->read(event.light_index);
     const auto visible = cycles_light_shader_visible(
-        light.cycles_shader_flags, sample.cycles_path_visibility, path_flags);
+        light.source_shader_flags, sample.cycles_path_visibility, path_flags);
     auto evaluate_emission = (event.light_evaluation_factor != 0.0f) & visible;
     if (scene->has_receiver_links) {
-      evaluate_emission &= !excludes_light_path(*scene, light.cycles_object_index,
+      evaluate_emission &= !excludes_light_path(*scene, light.source_object_index,
                                                sample.light_receiver_object, false);
     }
     if (config.caustics_active() || config.photon_map) {
@@ -79,7 +79,7 @@ public:
       // Cycles' committed intersection becomes the next ray.self identity.
       // Retaining the earlier surface would change self rejection and the
       // object-specific AO traversal limit after this transparent endpoint.
-      sample.ray_source_object = light.cycles_object_index;
+      sample.ray_source_object = light.source_object_index;
       sample.ray_source_primitive = event.light_index;
       // Intersection and emission eligibility are different state-machine
       // edges in Cycles. Advance every geometric lamp hit, including empty
@@ -99,7 +99,7 @@ public:
       linked_delta = (path_depth > 0u) &
                      ((path_flags & integrators::transport::state::flag_singular) != 0u) &
                      ((light.flags & light_flag_use_mis) != 0u) &
-                     uses_linked_shadows(*scene, light.cycles_object_index);
+                     uses_linked_shadows(*scene, light.source_object_index);
       if (config.caustics_active()) {
         linked_delta &= (light.flags & light_flag_caustics) == 0u;
       }
@@ -118,14 +118,14 @@ public:
           mis_weight = forward_light_weight(
               previous_bsdf_pdf, light_pdf, competing, light_pdf > 0.0f);
           if (config.next_event_estimation && scene->has_shadow_links) {
-            $if((light_pdf > 0.f) & uses_linked_shadows(*scene, light.cycles_object_index)) {
+            $if((light_pdf > 0.f) & uses_linked_shadows(*scene, light.source_object_index)) {
               mis_weight = 0.f;
             };
           }
         };
         if (scene->light_contributions) {
           mis_weight *= forward_light_contribution(
-              *scene, light.cycles_object_index, sample.cycles_path_visibility, path_flags);
+              *scene, light.source_object_index, sample.cycles_path_visibility, path_flags);
         }
         const auto contrib_rgb =
             spectral

@@ -115,7 +115,7 @@ void OocInstancePartitionCache::Impl::emit_trace_closest_step_impl(
                     ? _impl->slots[k].host_hits->read(ch->inst * 4u).z
                     : _impl->slots[k].accel->instance_user_id(ch->inst);
                 const auto cobj =
-                    caustics_receiver_scene->instance_buffer->read(tpl).cycles_object_index;
+                    caustics_receiver_scene->instance_buffer->read(tpl).source_object_index;
                 const auto flags =
                     caustics_receiver_scene->shader_runtime->objects->object_flag_buffer->read(cobj);
                 visible &= (flags & static_cast<unsigned>(

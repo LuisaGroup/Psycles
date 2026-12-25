@@ -42,7 +42,7 @@ struct OffCameraPartitionWitness {
 struct OocInstancePartitionTemplateInit {
   std::uint64_t mesh_handle{0ull};
   std::uint32_t template_object_index{0u};
-  std::uint32_t cycles_primitive_offset{0u};
+  std::uint32_t source_primitive_offset{0u};
   std::uint8_t ray_visibility{0xffu};
 };
 

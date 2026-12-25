@@ -45,12 +45,12 @@ public:
     return binding;
   }
 
-  UInt cycles_object_index(
+  UInt source_object_index(
       Expr<std::uint32_t> instance_id,
       const Var<InstanceGpu> &instance) const noexcept override {
     UInt resolved_instance_id = instance_id;
-    return select(resolved_instance_id, instance.cycles_object_index,
-                  instance.cycles_object_index !=
+    return select(resolved_instance_id, instance.source_object_index,
+                  instance.source_object_index !=
                       shaders::identity::invalid_index);
   }
 
@@ -64,15 +64,15 @@ public:
     auto binding = resolve_binding(
         scene, instance, geometry, material_slot);
 
-    const auto has_cycles_shader_identity =
-        binding.cycles_shader_index != shaders::identity::invalid_index;
+    const auto has_source_shader_id =
+        binding.source_shader_index != shaders::identity::invalid_index;
     const auto base_shader_identity =
-        select(binding.material_identity, binding.cycles_shader_index,
-               has_cycles_shader_identity);
-    UInt cycles_surface_shader =
+        select(binding.material_identity, binding.source_shader_index,
+               has_source_shader_id);
+    UInt packed_surface_shader =
         base_shader_identity | shaders::identity::cast_shadow |
         select(0u, shaders::identity::smooth_normal, smooth);
-    UInt object_index = cycles_object_index(resolved_instance_id, instance);
+    UInt object_index = source_object_index(resolved_instance_id, instance);
     Bool has_volume = (binding.flags & material_flag_has_volume) != 0u;
     const Bool may_emit = (binding.flags & material_flag_may_emit) != 0u;
     const Bool has_transparent_shadow =
@@ -92,8 +92,8 @@ public:
         select(static_cast<std::uint32_t>(scene::EmissionSampling::none),
                emission_sampling, participates_in_triangle_sampling);
     return {.binding = std::move(binding),
-            .cycles_surface_shader = std::move(cycles_surface_shader),
-            .cycles_object_index = std::move(object_index),
+            .packed_surface_shader = std::move(packed_surface_shader),
+            .source_object_index = std::move(object_index),
             .has_volume = std::move(has_volume),
             .may_emit = std::move(may_emit),
             .has_transparent_shadow =

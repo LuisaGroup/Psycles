@@ -41,11 +41,11 @@ struct EmissiveTriGeom {
     UInt tri_idx) noexcept {
   EmissiveTriGeom g{};
   const auto emitter = scene->emissive_triangle_buffer->read(tri_idx);
-  g.obj_id = emitter.cycles_object_index;
-  g.prim_id = emitter.cycles_primitive_index;
+  g.obj_id = emitter.source_object_index;
+  g.prim_id = emitter.source_primitive_index;
   g.instance = emitter.instance_index;
   g.local_primitive = emitter.primitive_index;
-  g.shader_id = emitter.cycles_shader_id;
+  g.shader_id = emitter.packed_shader_id;
   g.emission_sampling = emitter.emission_sampling;
   g.two_sided =
       (emitter.emission_sampling ==
@@ -172,8 +172,8 @@ BidirLightMeta build_bidir_light_meta(
   meta.triangle_area_pdf = scene.triangle_area_pdf;
   meta.light_selection_pdf = scene.light_selection_pdf;
   meta.background = scene.background;
-  if (scene.cycles_background_shader_id != ~0u && scene.shader_runtime) {
-    const auto bg_idx = scene.cycles_background_shader_id & shaders::shader_mask;
+  if (scene.background_shader_id != ~0u && scene.shader_runtime) {
+    const auto bg_idx = scene.background_shader_id & shaders::shader_mask;
     const auto &kernel_shaders = scene.shader_runtime->compilation.kernel_shaders;
     if (bg_idx < kernel_shaders.size()) {
       const auto &bg_shader = kernel_shaders[bg_idx];
@@ -300,10 +300,10 @@ Var<BidirLightLeSample> bidir_light_sample_le(
       if (scene->light_count > 0u) {
         const auto light = scene->light_buffer->read(sel.index);
         const Float3 base_em = emission.factor(
-            light.cycles_shader_id, light_gpu_color(light), light_gpu_power(light));
+            light.packed_shader_id, light_gpu_color(light), light_gpu_power(light));
         out.light_dist_idx = sel.emitter_id;
-        out.shader_id = light.cycles_shader_id;
-        out.light_obj = light.cycles_object_index;
+        out.shader_id = light.packed_shader_id;
+        out.light_obj = light.source_object_index;
         out.light_prim = kAnalyticLightTag | sel.index;
         $if(light.type == static_cast<std::uint32_t>(LightType::area)) {
           const Float3 ax = light_gpu_axis_x(light) * light_gpu_size_u(light);
@@ -471,10 +471,10 @@ Var<BidirLightLiSample> bidir_light_sample_li_selected(
       if (scene->light_count > 0u) {
         const auto light = scene->light_buffer->read(sel.index);
         const Float3 base_em = emission.factor(
-            light.cycles_shader_id, light_gpu_color(light), light_gpu_power(light));
+            light.packed_shader_id, light_gpu_color(light), light_gpu_power(light));
         out.light_dist_idx = sel.emitter_id;
-        out.shader_id = light.cycles_shader_id;
-        out.light_obj = light.cycles_object_index;
+        out.shader_id = light.packed_shader_id;
+        out.light_obj = light.source_object_index;
         out.light_prim = kAnalyticLightTag | sel.index;
         $if(light.type == static_cast<std::uint32_t>(LightType::area)) {
           const Float3 ax = light_gpu_axis_x(light) * light_gpu_size_u(light);
@@ -647,14 +647,14 @@ Var<BidirLightPdfPair> bidir_light_pdf_le(
 Float3 bidir_eval_area_emission(
     const std::shared_ptr<SceneData> &scene,
     const BidirLightMeta &,
-    UInt cycles_shader_id,
+    UInt packed_shader_id,
     Float3 ng,
     Float3 dir_out,
     Bool two_sided) noexcept {
   const Bool facing = two_sided | (dot(ng, dir_out) > 0.0f);
   Float3 res = make_float3(0.0f);
   $if(facing) {
-    res = bidir_eval_light_emission(*scene, cycles_shader_id, make_float3(1.0f), 1.0f);
+    res = bidir_eval_light_emission(*scene, packed_shader_id, make_float3(1.0f), 1.0f);
   };
   return res;
 }
@@ -685,7 +685,7 @@ Float3 bidir_eval_vertex_emission(
       const UInt lidx = min(prim_id & 0x7fffffffu, scene->light_count - 1u);
       const auto light = scene->light_buffer->read(lidx);
       const Float3 base_em = bidir_eval_light_emission(
-          *scene, light.cycles_shader_id, light_gpu_color(light), light_gpu_power(light));
+          *scene, light.packed_shader_id, light_gpu_color(light), light_gpu_power(light));
       $if(light.type == static_cast<std::uint32_t>(LightType::area)) {
         $if(dot(ng, dir_out) > 0.0f) {
           const Float3 ax = light_gpu_axis_x(light) * light_gpu_size_u(light);
@@ -755,11 +755,11 @@ Var<BidirAnalyticAreaHit> bidir_intersect_analytic_area_light(
             const Float norm_factor =
                 kInvPi * select(1.0f, 1.0f / area, (light.flags & light_flag_normalize) != 0u);
             SampleEmission emission{scene, meta, params};
-            Float3 Le = emission.factor(light.cycles_shader_id, light_gpu_color(light),
+            Float3 Le = emission.factor(light.packed_shader_id, light_gpu_color(light),
                                         light_gpu_power(light)) * norm_factor;
             if (meta.needs_light_graph) {
               $if(emission.deferred) {
-                Le *= emission.evaluate(light.cycles_object_index, i, ray_o, ray_d, t);
+                Le *= emission.evaluate(light.source_object_index, i, ray_o, ray_d, t);
               };
             }
             $if(!is_black(Le)) {
@@ -770,7 +770,7 @@ Var<BidirAnalyticAreaHit> bidir_intersect_analytic_area_light(
               out.t = t;
               out.pdf_pos = std::max(meta.light_selection_pdf, 0.0f) / area;
               out.light_idx = i;
-              out.shader_id = light.cycles_shader_id;
+              out.shader_id = light.packed_shader_id;
               out.valid = true;
             };
           };

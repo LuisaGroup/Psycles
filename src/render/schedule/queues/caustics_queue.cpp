@@ -350,10 +350,10 @@ public:
             task.light_uv = bary_uv.zw();
             task.receiver_inst = c_receiver_ids.x;
             task.receiver_prim = c_receiver_ids.y;
-            task.receiver_cycles_object = c_receiver_ids.z;
-            task.receiver_cycles_shader = c_receiver_ids.w;
+            task.receiver_object_index = c_receiver_ids.z;
+            task.receiver_shader_id = c_receiver_ids.w;
             task.light_index = c_light_ids.x;
-            task.light_cycles_object = c_light_ids.y;
+            task.light_object_index = c_light_ids.y;
             task.light_shader_flags = c_light_ids.z;
             task.light_constant_shader = c_light_ids.w;
             task.pixel = c_path_meta.x;
@@ -479,9 +479,9 @@ public:
           as<luisa::uint4>(make_float4(task.receiver_bary, task.light_uv));
       const auto c_receiver_ids = make_uint4(
           task.receiver_inst, task.receiver_prim,
-          task.receiver_cycles_object, task.receiver_cycles_shader);
+          task.receiver_object_index, task.receiver_shader_id);
       const auto c_light_ids = make_uint4(
-          task.light_index, task.light_cycles_object,
+          task.light_index, task.light_object_index,
           task.light_shader_flags, task.light_constant_shader);
       const auto c_path_meta = make_uint4(
           task.pixel, task.path_depth, task.path_flags, task.path_visibility);

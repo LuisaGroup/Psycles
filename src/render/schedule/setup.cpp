@@ -1000,7 +1000,7 @@ PathSampleContext::analytic_light_constant_shader(
     Float3 result = make_float3(1.0f);
     $if(light.surface_tag != ~std::uint32_t{0u}) {
         const auto constant = lookup_constant_emission(
-            *invocation.config.scene, light.cycles_shader_id, result);
+            *invocation.config.scene, light.packed_shader_id, result);
         assume(constant);
     };
     return result;
@@ -1021,7 +1021,7 @@ PathSampleContext::analytic_light_shader(Var<LightGpu> light,
             diffuse_depth, glossy_depth, transmission_depth, portal_depth};
         result = evaluate_lamp_emission(
             invocation.config.scene, invocation.parameters,
-            light.cycles_shader_id, light.cycles_object_index, light_index,
+            light.packed_shader_id, light.source_object_index, light_index,
             light_position, light_normal, incoming, light_uv, light_distance,
             0.0f, state, vt_miss_page);
     };
@@ -1039,7 +1039,7 @@ PathSampleContext::analytic_light_constant_shader_spectrum(
     Float3 result = make_float3(1.0f);
     $if(light.surface_tag != ~std::uint32_t{0u}) {
         const auto constant = lookup_constant_emission(
-            *invocation.config.scene, light.cycles_shader_id, result);
+            *invocation.config.scene, light.packed_shader_id, result);
         assume(constant);
     };
     return spectrum().from_eval_order(
@@ -1066,7 +1066,7 @@ PathSampleContext::analytic_light_shader_spectrum(
             diffuse_depth, glossy_depth, transmission_depth, portal_depth};
         result = evaluate_lamp_emission_spectral(
             invocation.config.scene, invocation.parameters,
-            light.cycles_shader_id, light.cycles_object_index, light_index,
+            light.packed_shader_id, light.source_object_index, light_index,
             light_position, light_normal, incoming, light_uv, light_distance,
             0.0f, state, spec, swl, vt_miss_page);
     };

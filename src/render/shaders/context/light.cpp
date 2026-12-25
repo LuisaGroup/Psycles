@@ -81,7 +81,7 @@ void setup_lamp(const SceneData &scene,
                 const Var<DirectLightTaskCall> &task,
                 shaders::ShaderData &sd) noexcept {
   const auto light = scene.light_buffer->read(task.light_primitive);
-  sd.shader = light.cycles_shader_id;
+  sd.shader = light.packed_shader_id;
   sd.P = select(task.ray_origin + task.ray_maximum * task.ray_direction,
                 -task.ray_direction, task.ray_maximum == ray_maximum);
   Float3 normal = -task.ray_direction;
@@ -204,8 +204,8 @@ LightShaderData setup_light_shader_data(
       dsl::unreachable("non-background NEE without a scene emitter");
     }
   };
-  if (scene->cycles_background_shader_id != ~0u) {
-    $if(task.light_object == scene->cycles_background_object_index) {
+  if (scene->background_shader_id != ~0u) {
+    $if(task.light_object == scene->source_background_object_index) {
       background = true;
       const auto lcg_state = sd.lcg_state;
       sd = setup_background_shader_data(

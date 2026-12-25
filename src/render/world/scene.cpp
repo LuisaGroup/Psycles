@@ -195,14 +195,14 @@ CompiledSceneDataResult compile_scene_data(
     data->shader_color_space = snapshot.shader_color_space;
     data->spectrum_cache = std::make_shared<SpectrumCache>(
         data->device, data->shader_color_space);
-    data->cycles_background_object_index =
+    data->source_background_object_index =
         scene::source_background_object_index_of(snapshot).value_or(
             shaders::identity::invalid_index);
-    data->cycles_background_light_group =
+    data->source_background_light_group =
         scene::source_background_light_group_of(snapshot);
     data->world_visibility_mask = snapshot.world_visibility_mask;
     data->world_max_bounces = snapshot.world_max_bounces;
-    data->cycles_background_shader_flags =
+    data->background_shader_flags =
         shaders::identity::background_light_flags(
             snapshot.world_cast_shadow, snapshot.world_visibility_mask);
 
@@ -229,7 +229,7 @@ CompiledSceneDataResult compile_scene_data(
             return result;
         }
     }
-    data->cycles_background_object_index =
+    data->source_background_object_index =
         data->shader_runtime->object_identities.background_index.value_or(
             shaders::identity::invalid_index);
     for (const auto material_id : material_reachability.surface_materials) {
@@ -477,7 +477,7 @@ CompiledSceneDataResult compile_scene_data(
     data->vram_plan.requested_wavefront_frames = frames;
     data->vram_plan.stage_c_inputs = StageCLedgerInputs{
         .tlas_instance_count = expected_tlas_instances,
-        .cycles_object_count = snapshot.instances.size(),
+        .source_object_count = snapshot.instances.size(),
         .light_count = snapshot.lights.size(),
         .emissive_tri_count = estimated_emissive_tris,
         .light_tree_node_count =
@@ -561,11 +561,11 @@ CompiledSceneDataResult compile_scene_data(
         auto iter = data->material_bindings.find(*snapshot.world_shader);
         if (iter != data->material_bindings.end()) {
             data->world_surface = iter->second;
-            if (iter->second.cycles_shader_index !=
+            if (iter->second.source_shader_index !=
                 shaders::identity::invalid_index) {
-                data->cycles_background_shader_id =
+                data->background_shader_id =
                     shaders::identity::background_light(
-                        iter->second.cycles_shader_index,
+                        iter->second.source_shader_index,
                         snapshot.world_cast_shadow,
                         snapshot.world_visibility_mask);
             }

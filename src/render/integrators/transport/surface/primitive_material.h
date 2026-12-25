@@ -8,8 +8,8 @@ namespace psycles::render::detail {
 
 struct PrimitiveMaterialContext {
   Var<MaterialBindingGpu> binding;
-  UInt cycles_surface_shader;
-  UInt cycles_object_index;
+  UInt packed_surface_shader;
+  UInt source_object_index;
   Bool has_volume;
   // These are deliberately distinct. may_emit controls whether a visible
   // closure can contribute at the endpoint; triangle_emission_sampling is
@@ -49,7 +49,7 @@ public:
                   Expr<std::uint32_t> material_slot) const noexcept = 0;
 
   [[nodiscard]] virtual UInt
-  cycles_object_index(Expr<std::uint32_t> instance_id,
+  source_object_index(Expr<std::uint32_t> instance_id,
                       const Var<InstanceGpu> &instance) const noexcept = 0;
 
   [[nodiscard]] virtual PrimitiveMaterialContext

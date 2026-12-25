@@ -22,7 +22,7 @@ namespace psycles::render::detail {
 // indexed by CSR cell order so failed distance/receiver checks never fetch
 // cold payload words.
 struct SurfacePhotonPayload {
-    // The w component stores cycles_shader_flags bit pattern, with no float rounding.
+    // The w component stores source_shader_flags bit pattern, with no float rounding.
     luisa::float4 incoming_flags{};
     luisa::float4 normal_pad{};
     luisa::float4 flux{};

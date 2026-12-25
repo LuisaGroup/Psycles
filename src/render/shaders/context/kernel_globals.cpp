@@ -133,8 +133,8 @@ namespace abi = ::psycles::compiler::svm;
     PathShaderDomain domain) noexcept {
   const auto &compilation = scene.shader_runtime->compilation;
   const auto bg_idx =
-      scene.cycles_background_shader_id != ~0u
-          ? (scene.cycles_background_shader_id & shaders::shader_mask)
+      scene.background_shader_id != ~0u
+          ? (scene.background_shader_id & shaders::shader_mask)
           : ~0u;
   const auto flags =
       static_cast<std::uint32_t>(compilation.kernel_shaders[shader_index].flags);

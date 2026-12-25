@@ -524,22 +524,22 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
                     context.spectrum->is_spectral() &&
                     context.wavelengths.has_value()} {
       UInt flags;
-      if (context.cycles_shader_flags) {
-        flags = *context.cycles_shader_flags;
+      if (context.source_shader_flags) {
+        flags = *context.source_shader_flags;
       } else {
         const Expr<Buffer<abi::KernelShader>> kernel_shaders{
             *_scene->shader_runtime->kernel_shader_buffer};
         const auto shader = kernel_shaders->read(
-            context.cycles_surface_shader & shaders::shader_mask);
+            context.packed_surface_shader & shaders::shader_mask);
         flags = shader.flags.cast<std::uint32_t>() |
                 select(0u, static_cast<std::uint32_t>(abi::SD_BACKFACING),
                        context.point.back_facing);
       }
       const UInt object_flags =
-          context.cycles_object_flags
-              ? UInt{*context.cycles_object_flags}
+          context.source_object_flags
+              ? UInt{*context.source_object_flags}
               : _scene->shader_runtime->objects->object_flag_buffer->read(
-                    context.cycles_object_index);
+                    context.source_object_index);
       const auto lcg_state = core::device::lookup3::hash(
           context.rng_hash ^ 0xb4bc3953u,
           context.rng_offset,
@@ -551,13 +551,13 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
           context.point.geometric_normal,
           context.point.incoming,
           context.primitive_type,
-          context.cycles_surface_shader,
+          context.packed_surface_shader,
           flags,
           object_flags,
-          context.cycles_primitive_index,
+          context.source_primitive_index,
           context.point.barycentric.x,
           context.point.barycentric.y,
-          context.cycles_object_index,
+          context.source_object_index,
           context.point.time,
           context.point.ray_length,
           context.ray_position_differential,
@@ -588,7 +588,7 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
       }
 
       auto transform_state = ray_transforms(
-          _scene, context.cycles_object_index, context.parameters, context.partition_hit);
+          _scene, context.source_object_index, context.parameters, context.partition_hit);
       if (context.partition_hit == nullptr && _scene && _scene->shader_runtime &&
           _scene->shader_runtime->objects) {
         transform_state.lazy_object_buffer =

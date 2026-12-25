@@ -1289,7 +1289,7 @@ public:
     UInt shader = 0u;
     const auto triangle_shader = [&] noexcept {
       shader = indexed::shader(*scene,
-          instance.cycles_primitive_offset + hit->prim);
+          instance.source_primitive_offset + hit->prim);
     };
     const auto curve_shader = [&] noexcept {
       Var<GeometryGpu> geometry =
@@ -1297,7 +1297,7 @@ public:
       const auto segment =
           scene->heap->buffer<CurveSegmentGpu>(geometry.bindless_base).read(hit->prim);
       shader = native.curve_buffer
-                   .read(geometry.cycles_primitive_offset +
+                   .read(geometry.source_primitive_offset +
                          curve_segment_curve_index(segment))
                    .shader_id.cast<std::uint32_t>();
     };

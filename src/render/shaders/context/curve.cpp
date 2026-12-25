@@ -20,7 +20,7 @@ void setup_curve_shader_data(
   const auto geometry = scene->geometry_buffer->read(instance.geometry_index);
   const auto segment = scene->heap->buffer<CurveSegmentGpu>(geometry.bindless_base)
                            .read(segment_id);
-  sd.prim = geometry.cycles_primitive_offset + curve_segment_curve_index(segment);
+  sd.prim = geometry.source_primitive_offset + curve_segment_curve_index(segment);
   const auto curve = kg.curve(sd.prim);
   const auto segment_index = segment.key_begin - curve.first_key.cast<unsigned>();
   sd.type = curve.type.cast<unsigned>() | (segment_index << shaders::primitive_num_bits);

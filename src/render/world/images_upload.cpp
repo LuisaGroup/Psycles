@@ -94,7 +94,7 @@ bool upload_scene_images(SceneUploadBuildState &state,
             data->environment_height = environment.height;
         }
         data->environment_suns = environment.suns;
-        if (data->cycles_background_shader_id == ~0u) {
+        if (data->background_shader_id == ~0u) {
             // Native world nodes own their image/SkyLoader resources.
             // EnvironmentDesc contributes sampling metadata only; do not
             // upload or precompute a second world texture or solar spectrum.

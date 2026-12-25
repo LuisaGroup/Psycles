@@ -273,8 +273,8 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
   }
   const auto entry_obj_inst = scene->instance_buffer->read(entry_primary_inst);
   const UInt entry_obj = select(
-      entry_primary_inst, entry_obj_inst.cycles_object_index,
-      entry_obj_inst.cycles_object_index != kInvalidId);
+      entry_primary_inst, entry_obj_inst.source_object_index,
+      entry_obj_inst.source_object_index != kInvalidId);
 
   const Float3 guide_normal = it.bssrdf_normal;
   const Float3 start_pos = it.entry_p;
@@ -407,8 +407,8 @@ inline void sample_sss_entry(Float3 bssrdf_normal, Float3 entry_ng, Float3 wi,
                          const auto cv = c.hit();
                          const UInt pinst = subsurface_primary_instance(scene, cv->inst);
                          const auto inst = scene->instance_buffer->read(pinst);
-                         const UInt obj = select(pinst, inst.cycles_object_index,
-                                                 inst.cycles_object_index != kInvalidId);
+                         const UInt obj = select(pinst, inst.source_object_index,
+                                                 inst.source_object_index != kInvalidId);
                          const Bool self = (pinst == entry_primary_inst) & (cv->prim == entry_prim);
                          $if((obj == entry_obj) & !(is_first & self)) {
                            c.commit();

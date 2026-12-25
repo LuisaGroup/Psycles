@@ -65,7 +65,7 @@ static void prepare_linked_direction(DirectLightingContext &lighting,
   if (scene.light_count != 0u) {
     $if(selected.kind == static_cast<unsigned>(Emitter::analytic_light)) {
       const Var<LightGpu> light = scene.light_buffer->read(selected.index);
-      const auto separate = uses_linked_shadows(scene, light.cycles_object_index);
+      const auto separate = uses_linked_shadows(scene, light.source_object_index);
       linked.active = separate & ((light.flags & light_flag_use_mis) != 0u);
       if (config.caustics_active()) {
         linked.active &= (light.flags & light_flag_caustics) == 0u;
@@ -73,9 +73,9 @@ static void prepare_linked_direction(DirectLightingContext &lighting,
     };
   }
   if (scene.has_shadow_links && scene.environment_in_light_distribution &&
-      (scene.cycles_background_shader_flags & shaders::shader_use_mis) != 0u) {
+      (scene.background_shader_flags & shaders::shader_use_mis) != 0u) {
     $if(selected.kind == static_cast<unsigned>(Emitter::environment)) {
-      linked.active = uses_linked_shadows(scene, scene.cycles_background_object_index);
+      linked.active = uses_linked_shadows(scene, scene.source_background_object_index);
     };
   }
   $if(linked.active) {
@@ -131,11 +131,11 @@ DirectLightTransportState emit_direct_light_nee(
     prof->enter(MegakernelStageProfileState::stage_nee_light_and_bsdf_eval);
   }
   const auto has_evaluable_bsdf =
-      (lighting.shading.cycles_surface_runtime_flags &
+      (lighting.shading.surface_runtime_flags &
        shaders::closure::runtime_bsdf_has_eval) != 0u;
   Bool sample_lighting = has_evaluable_bsdf;
   if (config.scene->has_shadow_links) {
-    sample_lighting |= (lighting.shading.cycles_surface_runtime_flags &
+    sample_lighting |= (lighting.shading.surface_runtime_flags &
                         shaders::closure::runtime_bsdf) != 0u;
   }
   const bool use_nee_ris = config.nee_ris_table.enabled() &&
@@ -168,7 +168,7 @@ DirectLightTransportState emit_direct_light_nee(
         if (config.scene->has_receiver_links) {
           direct_light.valid &= !excludes_light_path(
               *config.scene, direct_light.light_object,
-              lighting.surface.cycles_object_index, false);
+              lighting.surface.source_object_index, false);
         }
         if (lighting.linked) {
           direct_light.valid &= has_evaluable_bsdf | lighting.linked->use_delta;
@@ -202,10 +202,10 @@ DirectLightTransportState emit_direct_light_nee(
             const auto parent = (sample.path_flags &
                                  (integrators::transport::state::flag_caustic_receiver_parent |
                                   integrators::transport::state::flag_caustic_caster_chain)) != 0u;
-            const auto flags = lighting.surface.cycles_object_flags
-                ? *lighting.surface.cycles_object_flags
+            const auto flags = lighting.surface.source_object_flags
+                ? *lighting.surface.source_object_flags
                 : config.scene->shader_runtime->objects->object_flag_buffer
-                      ->read(lighting.surface.cycles_object_index);
+                      ->read(lighting.surface.source_object_index);
             const auto caster = (flags & unsigned(
                 compiler::svm::SD_OBJECT_CAUSTICS_CASTER)) != 0u;
             // Retain diffuse contributions on mixed materials.
@@ -231,10 +231,10 @@ DirectLightTransportState emit_direct_light_nee(
             const auto is_caustic_light =
                 (caustic_light.flags & light_flag_caustics) != 0u;
             const auto surface_object_flags =
-                lighting.surface.cycles_object_flags
-                    ? *lighting.surface.cycles_object_flags
+                lighting.surface.source_object_flags
+                    ? *lighting.surface.source_object_flags
                     : config.scene->shader_runtime->objects->object_flag_buffer
-                          ->read(lighting.surface.cycles_object_index);
+                          ->read(lighting.surface.source_object_index);
             const auto on_caster =
                 (surface_object_flags &
                  static_cast<std::uint32_t>(
@@ -302,12 +302,12 @@ DirectLightTransportState emit_direct_light_nee(
               caustic_task.light_uv = direct_light.light_uv;
               caustic_task.receiver_inst = lighting.surface.point.instance_id;
               caustic_task.receiver_prim = lighting.surface.point.primitive_id;
-              caustic_task.receiver_cycles_object =
-                  lighting.surface.cycles_object_index;
-              caustic_task.receiver_cycles_shader =
-                  lighting.surface.cycles_surface_shader;
+              caustic_task.receiver_object_index =
+                  lighting.surface.source_object_index;
+              caustic_task.receiver_shader_id =
+                  lighting.surface.packed_surface_shader;
               caustic_task.light_index = direct_light.emitter_index;
-              caustic_task.light_cycles_object = direct_light.light_object;
+              caustic_task.light_object_index = direct_light.light_object;
               caustic_task.light_shader_flags = direct_light.shader_flags;
               caustic_task.light_constant_shader =
                   direct_light.constant_light_shader.cast<luisa::uint>();
@@ -621,7 +621,7 @@ DirectLightTransportState emit_direct_light_nee(
             random.selected_light = config.light_tree.surface_sample(
                 random.light_sample.z, lighting.surface.hit_position,
                 lighting.shading.shading_normal, 0.0f,
-                (lighting.shading.cycles_surface_runtime_flags &
+                (lighting.shading.surface_runtime_flags &
                  shaders::closure::runtime_bsdf_has_transmission) != 0u);
           }
           if (config.scene->has_shadow_links) {
@@ -634,7 +634,7 @@ DirectLightTransportState emit_direct_light_nee(
           const auto base_selected_light = random.selected_light;
           const auto base_terminate = random.light_terminate_sample;
           const auto has_transmissive =
-              (lighting.shading.cycles_surface_runtime_flags &
+              (lighting.shading.surface_runtime_flags &
                shaders::closure::runtime_bsdf_has_transmission) != 0u;
           const UInt m = luisa::compute::clamp(tile_m, 2u, 64u);
           const Float mf = m.cast<float>();

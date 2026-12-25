@@ -39,8 +39,8 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
         auto &selected_light = bounce.random().selected_light;
         auto &light_sample = bounce.random().light_sample;
         auto &hit_position = surface.hit_position;
-        auto &cycles_surface_runtime_flags =
-            _context.shading.cycles_surface_runtime_flags;
+        auto &surface_runtime_flags =
+            _context.shading.surface_runtime_flags;
         auto &path_depth = sample.path_depth;
         $if(selected_light.kind ==
             static_cast<std::uint32_t>(
@@ -120,7 +120,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                     // supplies Cycles' transmission bit for the special case of
                     // a shading point inside spherical emitter geometry.
                     const auto has_transmission =
-                        (cycles_surface_runtime_flags &
+                        (surface_runtime_flags &
                          shaders::closure::runtime_bsdf_has_transmission) != 0u;
                     const auto normalize_power =
                         (light.flags & light_flag_normalize) != 0u;
@@ -248,7 +248,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                     }
                     if (has(LightType::point) || has(LightType::spot)) {
                         const auto sphere = (light.flags & light_flag_sphere) != 0u;
-                        const auto transmission = (cycles_surface_runtime_flags &
+                        const auto transmission = (surface_runtime_flags &
                             shaders::closure::runtime_bsdf_has_transmission) != 0u;
                         if (has(LightType::point)) {
                             $if(light.type == static_cast<unsigned>(LightType::point)) {
@@ -281,12 +281,12 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
             $if(!reached_max_bounces & light_valid & (light_pdf > 0.0f)) {
                 _trace->record_sample(
                     bounce,
-                    {.type = light.cycles_type,
+                    {.type = light.shader_light_type,
                      .emitter_id = selected_light.emitter_id,
                      .primitive = light_index,
-                     .object = light.cycles_object_index,
-                     .light_group = light.cycles_light_group,
-                     .shader = light.cycles_shader_id,
+                     .object = light.source_object_index,
+                     .light_group = light.source_light_group,
+                     .shader = light.packed_shader_id,
                      .pdf = light_pdf,
                      .selection_pdf = selected_light.selection_pdf,
                      .evaluation_factor = light_eval_factor,
@@ -343,9 +343,9 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                      .emitter_kind = static_cast<std::uint32_t>(
                          lights::LightDistributionEmitterKind::analytic_light),
                      .emitter_index = light_index,
-                     .light_object = light.cycles_object_index,
+                     .light_object = light.source_object_index,
                      .light_primitive = light_index,
-                     .shader_flags = light.cycles_shader_flags,
+                     .shader_flags = light.source_shader_flags,
                      .apply_mis = forward_intersectable,
                      .constant_light_shader = constant_emission,
                      .distant =
@@ -360,7 +360,7 @@ class AnalyticDirectLightProvider final : public DirectLightProvider {
                     bounce,
                     {.emitter_id = selected_light.emitter_id,
                      .primitive = ~cast<int>(light_index),
-                     .object = cast<int>(light.cycles_object_index),
+                     .object = cast<int>(light.source_object_index),
                      .visibility_flag = 0u,
                      .selection_pdf = selected_light.selection_pdf});
             };

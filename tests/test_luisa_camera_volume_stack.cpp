@@ -169,46 +169,46 @@ int main(int argc, char **argv) {
         MaterialBindingGpu{
             .surface_tag = 10u,
             .parameter_block = 100u,
-            .cycles_shader_index = 1u,
+            .source_shader_index = 1u,
             .material_identity = 1u,
             .flags = material_flag_has_volume},
         MaterialBindingGpu{
             .surface_tag = 20u,
             .parameter_block = 200u,
-            .cycles_shader_index = 2u,
+            .source_shader_index = 2u,
             .material_identity = 2u,
             .flags = 0u},
         MaterialBindingGpu{
             .surface_tag = 30u,
             .parameter_block = 300u,
-            .cycles_shader_index = 3u,
+            .source_shader_index = 3u,
             .material_identity = 3u,
             .flags = material_flag_has_volume},
         MaterialBindingGpu{
             .surface_tag = 40u,
             .parameter_block = 400u,
-            .cycles_shader_index = 4u,
+            .source_shader_index = 4u,
             .material_identity = 4u,
             .flags = material_flag_has_volume}};
     constexpr std::array instances{
         InstanceGpu{
             .geometry_index = 0u,
-            .cycles_object_index = 101u},
+            .source_object_index = 101u},
         InstanceGpu{
             .geometry_index = 1u,
-            .cycles_object_index = 102u},
+            .source_object_index = 102u},
         InstanceGpu{
             .geometry_index = 2u,
-            .cycles_object_index = 103u},
+            .source_object_index = 103u},
         InstanceGpu{
             .geometry_index = 3u,
-            .cycles_object_index = 104u},
+            .source_object_index = 104u},
         InstanceGpu{
             .geometry_index = 0u,
-            .cycles_object_index = 105u}};
+            .source_object_index = 105u}};
     constexpr std::array inactive_override{
         MaterialBindingGpu{
-            .cycles_shader_index =
+            .source_shader_index =
                 psycles::render::shaders::identity::
                     invalid_index,
             .material_identity =
@@ -316,11 +316,11 @@ int main(int argc, char **argv) {
         MaterialBinding{
             .surface_tag = 50u,
             .parameter_block = 500u,
-            .cycles_shader_index = 5u,
+            .source_shader_index = 5u,
             .material_identity = 5u,
             .flags =
                 material_flag_has_volume};
-    scene->cycles_background_object_index =
+    scene->source_background_object_index =
         900u;
 
     auto output =

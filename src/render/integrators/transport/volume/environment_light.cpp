@@ -104,7 +104,7 @@ class EnvironmentVolumeLightProvider final
                     ray_maximum;
                 _result.light_object =
                     _event.bounce.sample.invocation.config.scene
-                        ->cycles_background_object_index;
+                        ->source_background_object_index;
                 _result.light_primitive =
                     surfaces::ray::
                         invalid_primitive;

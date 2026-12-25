@@ -379,8 +379,8 @@ template<typename ScenePtr, typename AccelT>
                             scene->instance_buffer->read(primary_instance);
                         const auto object = select(
                             primary_instance,
-                            instance.cycles_object_index,
-                            instance.cycles_object_index != ~0u);
+                            instance.source_object_index,
+                            instance.source_object_index != ~0u);
                         const auto self = surfaces::ray::same_primitive(
                             primary_instance,
                             candidate_value->prim,

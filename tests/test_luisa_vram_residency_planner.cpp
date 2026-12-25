@@ -619,7 +619,7 @@ void test_historical_telemetry_replay() {
         1004ull * mib,
         bd::StageCLedgerInputs{
             .tlas_instance_count = 12000ull,
-            .cycles_object_count = 12000ull,
+            .source_object_count = 12000ull,
             .light_count = 128ull,
             .emissive_tri_count = 4096ull,
             .light_tree_node_count = 256ull,
@@ -725,7 +725,7 @@ void test_historical_telemetry_replay() {
         1599ull * mib,
         bd::StageCLedgerInputs{
             .tlas_instance_count = 120000ull,
-            .cycles_object_count = 120000ull,
+            .source_object_count = 120000ull,
             .light_count = 2ull,
             .emissive_tri_count = 16ull,
             .light_tree_node_count = 32ull,
@@ -774,7 +774,7 @@ void test_historical_telemetry_replay() {
         5720ull * mib, 0ull, 3900ull * mib,
         bd::StageCLedgerInputs{
             .tlas_instance_count = 4000ull,
-            .cycles_object_count = 100000ull,
+            .source_object_count = 100000ull,
             .light_count = 20ull,
             .ooc_partition_enabled = true,
             .partition_slot_count = 6u,
@@ -872,7 +872,7 @@ void test_rename_invariance_and_budget_edge_cases() {
   });
   const auto ledger = bd::build_stage_lifetime_ledger(
       128ull * mib, 64ull * mib, 128ull * mib,
-      bd::StageCLedgerInputs{.tlas_instance_count = 4u, .cycles_object_count = 4u},
+      bd::StageCLedgerInputs{.tlas_instance_count = 4u, .source_object_count = 4u},
       bd::StageDLedgerInputs{.film_bytes = 32ull * mib, .wavefront = wf});
   const bd::PlannerBudgetTelemetry live{
       .device_local_total_bytes = 8192ull * mib,

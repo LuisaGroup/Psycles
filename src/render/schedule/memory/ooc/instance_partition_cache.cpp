@@ -43,7 +43,7 @@ OocInstancePartitionCache::OocInstancePartitionCache(
   if (triangle_self_map) {
     const auto &offsets = triangle_self_map->geometry_offsets;
     for (const auto &tpl : _impl->templates) {
-      if (std::find(offsets.begin(), offsets.end(), tpl.cycles_primitive_offset) != offsets.end()) {
+      if (std::find(offsets.begin(), offsets.end(), tpl.source_primitive_offset) != offsets.end()) {
         _triangle_self_map = std::move(triangle_self_map);
         break;
       }

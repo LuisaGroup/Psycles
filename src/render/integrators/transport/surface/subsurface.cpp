@@ -234,7 +234,7 @@ struct BeamIntersection {
     const auto consider=[&](UInt instance,UInt triangle,Float distance,Float2 uv) {
         const auto point=triangles.emit(scene,instance,triangle);
         const auto &candidate=point.primitive.material_binding;
-        const auto matches=select(candidate.cycles_shader_index==material.cycles_shader_index,
+        const auto matches=select(candidate.source_shader_index==material.source_shader_index,
             candidate.material_identity==material.material_identity,material.material_identity!=~0u);
         $if(matches) {
             out.count+=1u;
@@ -255,7 +255,7 @@ struct BeamIntersection {
         const auto procedural=[&](auto &candidate) noexcept {
             const auto hit=candidate.hit();
             const auto instance=subsurface_primary_instance(scene,hit->inst);
-            const auto base=scene->instance_buffer->read(instance).cycles_primitive_offset;
+            const auto base=scene->instance_buffer->read(instance).source_primitive_offset;
             indexed::visit_block(*scene,candidate.object_ray(),base,hit->prim,
                 [&](Expr<luisa::uint> tri,Expr<float> t,Expr<luisa::float2> bary,Bool &) {
                     consider(instance,tri,t,bary);
@@ -487,8 +487,8 @@ public:
                             0.0f,
                             ray_maximum);
         path.ray_dD = 0.0f;
-        path.ray_source_object = surface.cycles_object_index;
-        path.ray_source_primitive = surface.cycles_primitive_index;
+        path.ray_source_object = surface.source_object_index;
+        path.ray_source_primitive = surface.source_primitive_index;
         // The canonical pending-hit storage is also Cycles' intersection
         // state. Before transport it names the entry primitive; successful
         // transport replaces it atomically with the selected exit.
@@ -775,8 +775,8 @@ private:
                                         primary_instance);
                                 const auto object = select(
                                     primary_instance,
-                                    instance.cycles_object_index,
-                                    instance.cycles_object_index !=
+                                    instance.source_object_index,
+                                    instance.source_object_index !=
                                         ~0u);
                                 Bool duplicate = false;
                                 for (auto index = 0u;

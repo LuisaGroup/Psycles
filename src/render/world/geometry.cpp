@@ -10,8 +10,8 @@
 
 namespace psycles::render::detail {
 
-CyclesPrimitiveInterval
-CyclesPrimitiveIntervalResolver::resolve(
+PrimitiveInterval
+PrimitiveIntervalResolver::resolve(
     std::size_t triangle_count,
     std::optional<std::uint32_t> explicit_offset) noexcept {
     constexpr auto address_space_size =
@@ -26,7 +26,7 @@ CyclesPrimitiveIntervalResolver::resolve(
         return {
             .offset = std::nullopt,
             .error =
-                CyclesPrimitiveIntervalError::overlap};
+                PrimitiveIntervalError::overlap};
     }
     const auto count =
         static_cast<std::uint64_t>(triangle_count);
@@ -35,7 +35,7 @@ CyclesPrimitiveIntervalResolver::resolve(
         return {
             .offset = std::nullopt,
             .error =
-                CyclesPrimitiveIntervalError::out_of_range};
+                PrimitiveIntervalError::out_of_range};
     }
     _end = offset + count;
     return {
