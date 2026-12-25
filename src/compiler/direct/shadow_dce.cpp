@@ -7,7 +7,7 @@
 #include <optional>
 #include <span>
 
-namespace psycles::compiler::lowering::direct {
+namespace psycles::compiler::direct {
 
 using namespace compiler::svm;
 
@@ -1565,4 +1565,4 @@ void run_shadow_dce_block(const SvmBlockIr &in_block,
 }
 
 
-} // namespace psycles::compiler::lowering::direct
+} // namespace psycles::compiler::direct

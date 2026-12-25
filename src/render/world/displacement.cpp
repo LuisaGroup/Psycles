@@ -16,7 +16,7 @@
 #include <psycles/platform/cost_model.h>
 #include <psycles/platform/fast_math.h>
 #include <psycles/render/shaders/context/shader.h>
-#include <psycles/compiler/lowering/translator.h>
+#include <psycles/compiler/translator.h>
 #include <psycles/platform/device_features.h>
 
 #include <algorithm>
@@ -603,8 +603,8 @@ MeshDisplacementSceneComponent::build(
                             scene->shader_runtime->compilation.table.usage_for(
                                 abi::SHADER_TYPE_DISPLACEMENT);
                         const shaders::PathState path_state{0u, 0u};
-                        compiler::lowering::translate_svm_nodes_assume_valid(
-                            compiler::lowering::SvmTranslationRequest{
+                        compiler::translate_svm_nodes_assume_valid(
+                            compiler::SvmTranslationRequest{
                                 .kernel_globals = kg,
                                 .table = scene->shader_runtime->compilation.table,
                                 .words = *scene->shader_runtime->word_buffer,

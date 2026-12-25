@@ -7,7 +7,7 @@
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
 #include <psycles/render/shaders/context/shader.h>
-#include <psycles/compiler/lowering/translator.h>
+#include <psycles/compiler/translator.h>
 #include <psycles/render/schedule/renderer.h>
 #include <psycles/render/spectra/cache.h>
 #include <psycles/render/spectra/spectrum.h>
@@ -123,8 +123,8 @@ public:
   const auto surface_usage = table.table.usage_for(abi::SHADER_TYPE_SURFACE);
 
   for (std::size_t s = 0u; s < 2u; ++s) {
-    const auto strategy = s == 0u ? psycles::compiler::lowering::SvmBackendStrategy::bytecode_vm
-                                  : psycles::compiler::lowering::SvmBackendStrategy::direct_jit;
+    const auto strategy = s == 0u ? psycles::compiler::SvmBackendStrategy::bytecode_vm
+                                  : psycles::compiler::SvmBackendStrategy::direct_jit;
     auto out_buf = device.create_buffer<luisa::float4>(kCount);
     Kernel1D<Buffer<std::uint32_t>, Buffer<luisa::float4>> kernel =
         [&spec_inst, &table, surface_usage, strategy](
@@ -150,7 +150,7 @@ public:
               identity, identity, identity, identity};
           const shaders::PathState path{shaders::path_ray_visibility_camera, 0u};
           const SpectralTestKernelGlobals globals{spec_inst.get()};
-          psycles::compiler::lowering::svm_translator_for(strategy).translate(psycles::compiler::lowering::SvmTranslationRequest{
+          psycles::compiler::svm_translator_for(strategy).translate(psycles::compiler::SvmTranslationRequest{
               .kernel_globals = globals,
               .table = table.table,
               .words = word_buf,

@@ -14,7 +14,7 @@
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/core/device/lookup3.h>
 #include <psycles/render/integrators/transport/state.h>
-#include <psycles/compiler/lowering/translator.h>
+#include <psycles/compiler/translator.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -627,10 +627,10 @@ class PopulatedSurface final : public PopulatedSurfaceShader {
             _scene->tuning.simd_svm_chunk_weight);
         shaders::closure::initialize(
             *_closures, path_state.visibility, path_state.flag);
-        compiler::lowering::translate_svm_nodes_assume_valid(
+        compiler::translate_svm_nodes_assume_valid(
             with_shader_tuning(
                 *_scene,
-                compiler::lowering::SvmTranslationRequest{
+                compiler::SvmTranslationRequest{
                     .kernel_globals = _kernel_globals,
                     .table = _scene->shader_runtime->compilation.table,
                     .words = words,

@@ -9,7 +9,7 @@
 
 #include <luisa/core/logging.h>
 
-namespace psycles::compiler::lowering {
+namespace psycles::compiler {
 namespace direct {
 
 using namespace luisa::compute;
@@ -796,4 +796,4 @@ bool can_merge_svm_blocks_structurally(
 }
 
 
-} // namespace psycles::compiler::lowering
+} // namespace psycles::compiler

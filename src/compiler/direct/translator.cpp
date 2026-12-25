@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include <psycles/compiler/lowering/translator.h>
+#include <psycles/compiler/translator.h>
 
 #include "../../render/shaders/nodes/dispatch.h"
 #include "translator_internal.h"
@@ -16,7 +16,7 @@
 #include <luisa/dsl/sugar.h>
 #include <luisa/dsl/syntax.h>
 
-namespace psycles::compiler::lowering {
+namespace psycles::compiler {
 
 using namespace luisa::compute;
 using namespace compiler::svm;
@@ -487,4 +487,4 @@ void DirectJitTranslator::translate(
   };
 }
 
-} // namespace psycles::compiler::lowering
+} // namespace psycles::compiler

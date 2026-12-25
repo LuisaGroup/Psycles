@@ -4,7 +4,7 @@
 #include <psycles/compiler/svm/scene.h>
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/context/shader.h>
-#include <psycles/compiler/lowering/translator.h>
+#include <psycles/compiler/translator.h>
 
 #include "../src/render/shaders/context/evaluation.h"
 #include "luisa_cycles_svm_test_kernel_globals.h"
@@ -388,19 +388,19 @@ bool run_principled_structural_dedup_test(Device &device, Stream &stream) {
   const auto &r2 = table.ir.shaders[2u].routine_for(SHADER_TYPE_SURFACE);
   const auto &r3 = table.ir.shaders[3u].routine_for(SHADER_TYPE_SURFACE);
   const auto &r4 = table.ir.shaders[4u].routine_for(SHADER_TYPE_SURFACE);
-  if (!psycles::compiler::lowering::can_merge_svm_blocks_structurally(table.words, r0, r1, false,
+  if (!psycles::compiler::can_merge_svm_blocks_structurally(table.words, r0, r1, false,
                                                      slot_query) ||
-      !psycles::compiler::lowering::can_merge_svm_blocks_structurally(table.words, r0, r2, false,
+      !psycles::compiler::can_merge_svm_blocks_structurally(table.words, r0, r2, false,
                                                      slot_query)) {
     std::cerr << "structural_dedup: expected shaders 0,1,2 to merge\n";
     return false;
   }
-  if (psycles::compiler::lowering::can_merge_svm_blocks_structurally(table.words, r0, r3, false,
+  if (psycles::compiler::can_merge_svm_blocks_structurally(table.words, r0, r3, false,
                                                     slot_query)) {
     std::cerr << "structural_dedup: IOR <= 1.0 shader 3 unexpectedly merged\n";
     return false;
   }
-  if (psycles::compiler::lowering::can_merge_svm_blocks_structurally(table.words, r0, r4, false,
+  if (psycles::compiler::can_merge_svm_blocks_structurally(table.words, r0, r4, false,
                                                     slot_query)) {
     std::cerr
         << "structural_dedup: channel_mode mismatch shader 4 unexpectedly merged\n";
@@ -414,7 +414,7 @@ bool run_principled_structural_dedup_test(Device &device, Stream &stream) {
   stream << words_buf.copy_from(table.words.data());
 
   const auto run_strategy =
-      [&](psycles::compiler::lowering::SvmBackendStrategy strategy,
+      [&](psycles::compiler::SvmBackendStrategy strategy,
           std::vector<luisa::float4> &out_host,
           std::vector<luisa::uint4> &meta_host) {
         auto out_buf = device.create_buffer<luisa::float4>(shader_count * 4u);
@@ -430,7 +430,7 @@ bool run_principled_structural_dedup_test(Device &device, Stream &stream) {
               auto sd = make_dedup_shader_data(&pool, sid);
               const shaders::PathState path{
                   shaders::path_ray_visibility_camera, 0u};
-              const psycles::compiler::lowering::SvmTranslationRequest req{
+              const psycles::compiler::SvmTranslationRequest req{
                   .kernel_globals = kg,
                   .table = table,
                   .words = words,
@@ -444,7 +444,7 @@ bool run_principled_structural_dedup_test(Device &device, Stream &stream) {
                   .path_state = path,
                   .stack_size = stack_extent,
                   .noise_usage = usage.noise_usage};
-              psycles::compiler::lowering::translate_svm_nodes_assume_valid(req, strategy);
+              psycles::compiler::translate_svm_nodes_assume_valid(req, strategy);
 
               const auto c0 = pool.common(0u);
               const auto c1 = pool.common(1u);
@@ -480,8 +480,8 @@ bool run_principled_structural_dedup_test(Device &device, Stream &stream) {
 
   std::vector<luisa::float4> jit_out, vm_out;
   std::vector<luisa::uint4> jit_meta, vm_meta;
-  run_strategy(psycles::compiler::lowering::SvmBackendStrategy::direct_jit, jit_out, jit_meta);
-  run_strategy(psycles::compiler::lowering::SvmBackendStrategy::bytecode_vm, vm_out, vm_meta);
+  run_strategy(psycles::compiler::SvmBackendStrategy::direct_jit, jit_out, jit_meta);
+  run_strategy(psycles::compiler::SvmBackendStrategy::bytecode_vm, vm_out, vm_meta);
 
   for (std::size_t idx = 0u; idx < shader_count; ++idx) {
     const auto jit_left = jit_meta[idx].y & 0xffffu;
@@ -588,7 +588,7 @@ bool run_value_f_structural_dedup_test(Device &device, Stream &stream) {
               << table.diagnostic << '\n';
     return false;
   }
-  if (!psycles::compiler::lowering::can_merge_svm_blocks_structurally(
+  if (!psycles::compiler::can_merge_svm_blocks_structurally(
           table.words, table.ir.shaders[0u].routine_for(SHADER_TYPE_SURFACE),
           table.ir.shaders[1u].routine_for(SHADER_TYPE_SURFACE), false)) {
     std::cerr << "value_f_dedup: expected NODE_VALUE_F shaders to merge\n";
@@ -599,7 +599,7 @@ bool run_value_f_structural_dedup_test(Device &device, Stream &stream) {
   stream << words_buf.copy_from(table.words.data());
 
   const auto run_strategy =
-      [&](psycles::compiler::lowering::SvmBackendStrategy strategy,
+      [&](psycles::compiler::SvmBackendStrategy strategy,
           std::vector<luisa::float4> &out_host) {
         auto out_buf = device.create_buffer<luisa::float4>(4u);
         auto kernel = device.compile<1u>(
@@ -612,7 +612,7 @@ bool run_value_f_structural_dedup_test(Device &device, Stream &stream) {
               auto sd = make_dedup_shader_data(&pool, sid);
               const shaders::PathState path{
                   shaders::path_ray_visibility_camera, 0u};
-              const psycles::compiler::lowering::SvmTranslationRequest req{
+              const psycles::compiler::SvmTranslationRequest req{
                   .kernel_globals = kg,
                   .table = table,
                   .words = words,
@@ -626,7 +626,7 @@ bool run_value_f_structural_dedup_test(Device &device, Stream &stream) {
                   .path_state = path,
                   .stack_size = 1u,
                   .noise_usage = usage.noise_usage};
-              psycles::compiler::lowering::translate_svm_nodes_assume_valid(req, strategy);
+              psycles::compiler::translate_svm_nodes_assume_valid(req, strategy);
               const auto on = pool.oren_nayar(0u);
               out.write(sid * 2u + 0u,
                         make_float4(on.common.weight, on.common.sample_weight));
@@ -640,8 +640,8 @@ bool run_value_f_structural_dedup_test(Device &device, Stream &stream) {
       };
 
   std::vector<luisa::float4> jit_out, vm_out;
-  run_strategy(psycles::compiler::lowering::SvmBackendStrategy::direct_jit, jit_out);
-  run_strategy(psycles::compiler::lowering::SvmBackendStrategy::bytecode_vm, vm_out);
+  run_strategy(psycles::compiler::SvmBackendStrategy::direct_jit, jit_out);
+  run_strategy(psycles::compiler::SvmBackendStrategy::bytecode_vm, vm_out);
   for (std::size_t i = 0u; i < 4u; ++i) {
     if (!approx_f4(jit_out[i], vm_out[i], 1.0e-5f)) {
       std::cerr << "value_f_dedup parity mismatch slot " << i << ": jit=("
@@ -731,9 +731,9 @@ bool run_microfacet_node_data_view_dedup_test(Device &device, Stream &stream) {
   const auto &r2 = table.ir.shaders[2u].routine_for(SHADER_TYPE_SURFACE);
   const auto &r3 = table.ir.shaders[3u].routine_for(SHADER_TYPE_SURFACE);
   const auto &r4 = table.ir.shaders[4u].routine_for(SHADER_TYPE_SURFACE);
-  if (!psycles::compiler::lowering::can_merge_svm_blocks_structurally(table.words, r0, r1, false) ||
-      !psycles::compiler::lowering::can_merge_svm_blocks_structurally(table.words, r0, r2, false) ||
-      !psycles::compiler::lowering::can_merge_svm_blocks_structurally(table.words, r3, r4, false)) {
+  if (!psycles::compiler::can_merge_svm_blocks_structurally(table.words, r0, r1, false) ||
+      !psycles::compiler::can_merge_svm_blocks_structurally(table.words, r0, r2, false) ||
+      !psycles::compiler::can_merge_svm_blocks_structurally(table.words, r3, r4, false)) {
     std::cerr << "microfacet_dedup: expected Glossy and Glass groups to merge\n";
     return false;
   }
@@ -744,7 +744,7 @@ bool run_microfacet_node_data_view_dedup_test(Device &device, Stream &stream) {
   auto words_buf = device.create_buffer<std::uint32_t>(table.words.size());
   stream << words_buf.copy_from(table.words.data());
 
-  const auto run_strategy = [&](psycles::compiler::lowering::SvmBackendStrategy strategy,
+  const auto run_strategy = [&](psycles::compiler::SvmBackendStrategy strategy,
                                 std::vector<luisa::float4> &out_host,
                                 std::vector<luisa::uint4> &meta_host) {
     auto out_buf = device.create_buffer<luisa::float4>(shader_count * 4u);
@@ -759,7 +759,7 @@ bool run_microfacet_node_data_view_dedup_test(Device &device, Stream &stream) {
           auto sd = make_dedup_shader_data(&pool, sid);
           const shaders::PathState path{
               shaders::path_ray_visibility_camera, 0u};
-          const psycles::compiler::lowering::SvmTranslationRequest req{
+          const psycles::compiler::SvmTranslationRequest req{
               .kernel_globals = kg,
               .table = table,
               .words = words,
@@ -773,7 +773,7 @@ bool run_microfacet_node_data_view_dedup_test(Device &device, Stream &stream) {
               .path_state = path,
               .stack_size = stack_extent,
               .noise_usage = usage.noise_usage};
-          psycles::compiler::lowering::translate_svm_nodes_assume_valid(req, strategy);
+          psycles::compiler::translate_svm_nodes_assume_valid(req, strategy);
 
           const auto c0 = pool.common(0u);
           const auto mf = pool.microfacet(0u);
@@ -802,8 +802,8 @@ bool run_microfacet_node_data_view_dedup_test(Device &device, Stream &stream) {
 
   std::vector<luisa::float4> jit_out, vm_out;
   std::vector<luisa::uint4> jit_meta, vm_meta;
-  run_strategy(psycles::compiler::lowering::SvmBackendStrategy::direct_jit, jit_out, jit_meta);
-  run_strategy(psycles::compiler::lowering::SvmBackendStrategy::bytecode_vm, vm_out, vm_meta);
+  run_strategy(psycles::compiler::SvmBackendStrategy::direct_jit, jit_out, jit_meta);
+  run_strategy(psycles::compiler::SvmBackendStrategy::bytecode_vm, vm_out, vm_meta);
 
   for (std::size_t idx = 0u; idx < shader_count; ++idx) {
     if (jit_meta[idx].x != vm_meta[idx].x ||
@@ -943,7 +943,7 @@ bool run_principled_thin_wall_compact_pool_test(Device &device,
     std::cerr << "thin_wall_compact: link_shader_table failed\n";
     return false;
   }
-  if (!psycles::compiler::lowering::can_merge_svm_blocks_structurally(
+  if (!psycles::compiler::can_merge_svm_blocks_structurally(
           table.words, table.ir.shaders[0u].routine_for(SHADER_TYPE_SURFACE),
           table.ir.shaders[1u].routine_for(SHADER_TYPE_SURFACE), false)) {
     std::cerr << "thin_wall_compact: expected ThinWall shaders to merge\n";
@@ -956,7 +956,7 @@ bool run_principled_thin_wall_compact_pool_test(Device &device,
   auto words_buf = device.create_buffer<std::uint32_t>(table.words.size());
   stream << words_buf.copy_from(table.words.data());
 
-  const auto run_strategy = [&](psycles::compiler::lowering::SvmBackendStrategy strategy,
+  const auto run_strategy = [&](psycles::compiler::SvmBackendStrategy strategy,
                                 std::vector<luisa::float4> &out_host,
                                 std::vector<luisa::uint4> &meta_host) {
     auto out_buf = device.create_buffer<luisa::float4>(shader_count * 4u);
@@ -984,7 +984,7 @@ bool run_principled_thin_wall_compact_pool_test(Device &device,
           auto sd = make_dedup_shader_data(&pool, sid);
           const shaders::PathState path{
               shaders::path_ray_visibility_camera, 0u};
-          const psycles::compiler::lowering::SvmTranslationRequest req{
+          const psycles::compiler::SvmTranslationRequest req{
               .kernel_globals = kg,
               .table = table,
               .words = words,
@@ -998,7 +998,7 @@ bool run_principled_thin_wall_compact_pool_test(Device &device,
               .path_state = path,
               .stack_size = stack_extent,
               .noise_usage = usage.noise_usage};
-          psycles::compiler::lowering::translate_svm_nodes_assume_valid(req, strategy);
+          psycles::compiler::translate_svm_nodes_assume_valid(req, strategy);
 
           const auto c0 = pool.common(0u);
           const auto c1 = pool.common(1u);
@@ -1020,8 +1020,8 @@ bool run_principled_thin_wall_compact_pool_test(Device &device,
 
   std::vector<luisa::float4> jit_out, vm_out;
   std::vector<luisa::uint4> jit_meta, vm_meta;
-  run_strategy(psycles::compiler::lowering::SvmBackendStrategy::direct_jit, jit_out, jit_meta);
-  run_strategy(psycles::compiler::lowering::SvmBackendStrategy::bytecode_vm, vm_out, vm_meta);
+  run_strategy(psycles::compiler::SvmBackendStrategy::direct_jit, jit_out, jit_meta);
+  run_strategy(psycles::compiler::SvmBackendStrategy::bytecode_vm, vm_out, vm_meta);
 
   for (std::size_t idx = 0u; idx < shader_count; ++idx) {
     if (jit_meta[idx].x != vm_meta[idx].x ||

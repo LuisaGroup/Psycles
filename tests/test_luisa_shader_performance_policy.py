@@ -69,15 +69,21 @@ def main() -> int:
         root / "src" / "core",
         root / "src" / "platform",
         root / "src" / "compiler" / "direct",
-        root / "src" / "compiler" / "lowering",
         root / "src" / "compiler" / "svm" / "device",
         root / "src" / "compiler" / "osl" / "device",
         root / "src" / "render",
-        root / "include" / "psycles" / "compiler" / "lowering",
         root / "include" / "psycles" / "render",
         root / "include" / "psycles" / "core",
         root / "include" / "psycles" / "platform",
     )
+    translators = (
+        root / "src" / "compiler" / "translator.cpp",
+        root / "include" / "psycles" / "compiler" / "translator.h",
+    )
+    for translator in translators:
+        if not translator.is_file():
+            print(f"error: missing translator file: {translator}", file=sys.stderr)
+            return 2
     for source_root in source_roots:
         if not source_root.is_dir():
             print(
@@ -93,7 +99,7 @@ def main() -> int:
         for source_root in source_roots
         for path in source_root.rglob("*")
     )
-    for path in source_paths:
+    for path in (*source_paths, *translators):
         if not path.is_file() or path.suffix not in {".cpp", ".h"}:
             continue
         relative = path.relative_to(root).as_posix()

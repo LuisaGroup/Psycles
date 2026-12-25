@@ -10,7 +10,7 @@
 
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/shaders/nodes/noise.h>
-#include <psycles/compiler/lowering/translator.h>
+#include <psycles/compiler/translator.h>
 #include <psycles/core/device/transform.h>
 
 #include <algorithm>
@@ -96,10 +96,10 @@ void eval_surface_svm_nodes(
     shaders::closure::initialize(
         *sd.closure, path_state.visibility, path_state.flag);
   }
-  compiler::lowering::translate_svm_nodes_assume_valid(
+  compiler::translate_svm_nodes_assume_valid(
       with_shader_tuning(
           *scene,
-          compiler::lowering::SvmTranslationRequest{
+          compiler::SvmTranslationRequest{
               .kernel_globals = ctx.kg,
               .table = scene->shader_runtime->compilation.table,
               .words = *scene->shader_runtime->word_buffer,

@@ -26,7 +26,7 @@ directory shared by both trees unless the public column says otherwise.
 | `compiler/graph` | Graph and program construction | Graph normalization, differentiation, constant folding and material lowering |
 | `compiler/svm` | IR and bytecode | Host encoding and validation. The private device translator selects the VM recorder |
 | `compiler/direct` | Private | Static specialization, dead-code elimination, structural sharing and direct JIT |
-| `compiler/lowering` | Translator strategy | Shared translator selection and lowering strategy |
+| `compiler/translator.{h,cpp}` | Shader translation | Select the recording strategy shared by direct JIT and the bytecode VM |
 | `compiler/osl` | Script binding | Host bindings and separate device AST translation |
 | `core/device` | Optional device expressions, recording scope, launch data packing, vector math, transforms and geometric sampling | `psycles_device_core_objects` uses Luisa DSL and core data only |
 | `platform` | Device options, probes, feature selection, numerical intrinsics and storage | `Psycles::platform` packages one instance of the device core for all clients |

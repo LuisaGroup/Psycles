@@ -122,7 +122,7 @@ def check(build, config, engine, headless, osl=True):
             "direct",
             "geometry",
             "light",
-            "lowering",
+            "translator",
             "nodes",
             "shader_context",
             "spectral_math",

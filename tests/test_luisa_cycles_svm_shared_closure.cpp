@@ -4,7 +4,7 @@
 #include "../src/render/shaders/context/kernel_globals.h"
 
 #include <psycles/compiler/svm/scene.h>
-#include <psycles/compiler/lowering/translator.h>
+#include <psycles/compiler/translator.h>
 
 #include <cmath>
 #include <cstdlib>
@@ -69,7 +69,7 @@ void test_auto_direct_jit_weight_fallback() {
   table.shader_count = 3u;
   table.node_types_used[abi::NODE_TEX_VORONOI] = true;
   // Derive Voronoi counts from direct_jit_max_weight() (36 per Voronoi op).
-  const std::size_t half_ops = psycles::compiler::lowering::direct_jit_max_weight() / 72u + 1u;
+  const std::size_t half_ops = psycles::compiler::direct_jit_max_weight() / 72u + 1u;
   table.ir.shaders.push_back(make_heavy_shader(half_ops));
   table.ir.shaders.push_back(make_heavy_shader(half_ops));
   table.ir.shaders.push_back(make_heavy_shader(half_ops + 1u));
@@ -89,7 +89,7 @@ void test_auto_direct_jit_weight_fallback() {
       const shaders::TransformState transforms{identity, identity, identity,
                                            identity};
       const psycles::test_support::DefaultKernelGlobals globals;
-      visit(psycles::compiler::lowering::SvmTranslationRequest{
+      visit(psycles::compiler::SvmTranslationRequest{
               .kernel_globals = globals,
               .table = table,
               .words = words,
@@ -106,10 +106,10 @@ void test_auto_direct_jit_weight_fallback() {
     (void)ast_only;
   };
   const auto check_strategy = [&](std::span<const std::uint8_t> mask,
-                                  psycles::compiler::lowering::SvmBackendStrategy preferred) {
-    auto actual = psycles::compiler::lowering::SvmBackendStrategy::auto_select;
+                                  psycles::compiler::SvmBackendStrategy preferred) {
+    auto actual = psycles::compiler::SvmBackendStrategy::auto_select;
     with_request(mask, [&](const auto &request) {
-      actual = psycles::compiler::lowering::resolve_svm_backend_strategy(request, preferred);
+      actual = psycles::compiler::resolve_svm_backend_strategy(request, preferred);
     });
     return actual;
   };
@@ -117,23 +117,23 @@ void test_auto_direct_jit_weight_fallback() {
   constexpr std::array<std::uint8_t, 3u> identical_pair{1u, 1u, 0u};
   constexpr std::array<std::uint8_t, 3u> distinct_pair{1u, 0u, 1u};
   constexpr std::array<std::uint8_t, 3u> single_heavy{0u, 0u, 1u};
-  require(check_strategy(identical_pair, psycles::compiler::lowering::SvmBackendStrategy::auto_select) ==
-              psycles::compiler::lowering::SvmBackendStrategy::direct_jit,
+  require(check_strategy(identical_pair, psycles::compiler::SvmBackendStrategy::auto_select) ==
+              psycles::compiler::SvmBackendStrategy::direct_jit,
           "auto_select failed to deduplicate identical heavy routines");
-  require(check_strategy(single_heavy, psycles::compiler::lowering::SvmBackendStrategy::auto_select) ==
-              psycles::compiler::lowering::SvmBackendStrategy::direct_jit,
+  require(check_strategy(single_heavy, psycles::compiler::SvmBackendStrategy::auto_select) ==
+              psycles::compiler::SvmBackendStrategy::direct_jit,
           "auto_select rejected single routine under weight limit");
-  require(check_strategy(distinct_pair, psycles::compiler::lowering::SvmBackendStrategy::auto_select) ==
-              psycles::compiler::lowering::SvmBackendStrategy::bytecode_vm,
+  require(check_strategy(distinct_pair, psycles::compiler::SvmBackendStrategy::auto_select) ==
+              psycles::compiler::SvmBackendStrategy::bytecode_vm,
           "auto_select failed to fall back to bytecode_vm above unique weight limit");
-  require(check_strategy(distinct_pair, psycles::compiler::lowering::SvmBackendStrategy::direct_jit) ==
-              psycles::compiler::lowering::SvmBackendStrategy::direct_jit,
+  require(check_strategy(distinct_pair, psycles::compiler::SvmBackendStrategy::direct_jit) ==
+              psycles::compiler::SvmBackendStrategy::direct_jit,
           "explicit direct_jit preference was overridden by auto weight limit");
 
-  with_request(distinct_pair, [&](psycles::compiler::lowering::SvmTranslationRequest request) {
+  with_request(distinct_pair, [&](psycles::compiler::SvmTranslationRequest request) {
     namespace detail = psycles::render::detail;
-    using enum psycles::compiler::lowering::SvmBackendStrategy;
-    const auto strategy = [](const auto &r) { return psycles::compiler::lowering::resolve_svm_backend_strategy(r); };
+    using enum psycles::compiler::SvmBackendStrategy;
+    const auto strategy = [](const auto &r) { return psycles::compiler::resolve_svm_backend_strategy(r); };
     request.max_groups_per_outlined_chunk = 1u;
     require(!request.allow_larger_outlined_programs && strategy(request) == bytecode_vm,
             "untuned requests must preserve the direct JIT limit");
@@ -157,7 +157,7 @@ void test_auto_direct_jit_weight_fallback() {
     blocked.max_groups_per_outlined_chunk = 0u;
     require(strategy(blocked) == bytecode_vm, "disabled chunking raised the budget");
     blocked.max_groups_per_outlined_chunk = 2u;
-    blocked.max_chunk_jit_weight = 2u * psycles::compiler::lowering::direct_jit_max_weight();
+    blocked.max_chunk_jit_weight = 2u * psycles::compiler::direct_jit_max_weight();
     require(strategy(blocked) == bytecode_vm, "single chunk raised the budget");
     blocked.outline_chunk_groups_override = 1u;
     require(strategy(blocked) == bytecode_vm, "explicit chunk override raised the budget");
@@ -175,7 +175,7 @@ void test_auto_direct_jit_weight_fallback() {
     table.ir.shaders.resize(table.shader_count, make_heavy_shader(half_ops));
     require(strategy(outlined) == bytecode_vm, "pre-deduplication weight limit was ignored");
     table.ir.shaders.resize(3u);
-    table.shader_count = static_cast<std::uint32_t>(4u * psycles::compiler::lowering::direct_jit_max_shaders() + 1u);
+    table.shader_count = static_cast<std::uint32_t>(4u * psycles::compiler::direct_jit_max_shaders() + 1u);
     table.ir.shaders.resize(table.shader_count, make_heavy_shader(1u));
     require(strategy(outlined) == bytecode_vm, "pre-deduplication shader limit was ignored");
   });
@@ -335,8 +335,8 @@ int main(int argc, char **argv) {
     // (BytecodeVmTranslator and DirectJitTranslator) against the exact Cycles
     // GPU state oracle, and confirm DirectJitTranslator emits zero PC loops.
     for (const auto strategy :
-         {psycles::compiler::lowering::SvmBackendStrategy::bytecode_vm,
-          psycles::compiler::lowering::SvmBackendStrategy::direct_jit}) {
+         {psycles::compiler::SvmBackendStrategy::bytecode_vm,
+          psycles::compiler::SvmBackendStrategy::direct_jit}) {
       for (const auto capacity : capacities) {
         const auto capacity_index =
             capacity == 0u ? 0u : (capacity == 1u ? 1u : 2u);
@@ -394,8 +394,8 @@ int main(int argc, char **argv) {
               const psycles::test_support::DefaultKernelGlobals
                   globals;
               $if(i < 8u) {
-                psycles::compiler::lowering::svm_translator_for(strategy).translate(
-                    psycles::compiler::lowering::SvmTranslationRequest{
+                psycles::compiler::svm_translator_for(strategy).translate(
+                    psycles::compiler::SvmTranslationRequest{
                         .kernel_globals = globals,
                         .table = table.table,
                         .words = words,
@@ -411,8 +411,8 @@ int main(int argc, char **argv) {
                         .noise_usage = surface.noise_usage});
               }
               $else {
-                psycles::compiler::lowering::svm_translator_for(strategy).translate(
-                    psycles::compiler::lowering::SvmTranslationRequest{
+                psycles::compiler::svm_translator_for(strategy).translate(
+                    psycles::compiler::SvmTranslationRequest{
                         .kernel_globals = globals,
                         .table = table.table,
                         .words = words,
@@ -456,7 +456,7 @@ int main(int argc, char **argv) {
           callable->body()->accept(shape);
           total_pc_switch_returns += shape.primary_switch_returns;
         }
-        if (strategy == psycles::compiler::lowering::SvmBackendStrategy::direct_jit) {
+        if (strategy == psycles::compiler::SvmBackendStrategy::direct_jit) {
           require(total_pc_switch_returns == 0u,
                   "DirectJitTranslator must emit zero PC-loop opcode switches");
         } else {

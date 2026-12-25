@@ -119,7 +119,7 @@ set_property(TARGET psycles_host_headers PROPERTY VERIFY_INTERFACE_HEADER_SETS O
 
 if(TARGET psycles_dsl_config)
     target_sources(psycles_dsl_config INTERFACE FILE_SET HEADERS BASE_DIRS include FILES
-        include/psycles/compiler/lowering/translator.h
+        include/psycles/compiler/translator.h
         include/psycles/core/device/directions.h
         include/psycles/core/device/disk.h
         include/psycles/core/device/fast_div.h

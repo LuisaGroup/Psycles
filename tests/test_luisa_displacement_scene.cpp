@@ -12,7 +12,7 @@
 #include <psycles/core/transform.h>
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
-#include <psycles/compiler/lowering/translator.h>
+#include <psycles/compiler/translator.h>
 #include <psycles/render/schedule/renderer.h>
 
 #include <algorithm>
@@ -266,7 +266,7 @@ public:
     luisa::float4x4 camera_transform,
     luisa::float4x4 camera_inverse_transform,
     luisa::float4x4 camera_world_to_ndc,
-    psycles::compiler::lowering::SvmBackendStrategy strategy) {
+    psycles::compiler::SvmBackendStrategy strategy) {
   namespace shaders = psycles::render::shaders;
   namespace svm_abi = psycles::compiler::svm;
   using namespace psycles::render::detail;
@@ -334,8 +334,8 @@ public:
             scene->shader_runtime->compilation.table.usage_for(
                 svm_abi::SHADER_TYPE_DISPLACEMENT);
         const shaders::PathState path_state{0u, 0u};
-        psycles::compiler::lowering::translate_svm_nodes_assume_valid(
-            psycles::compiler::lowering::SvmTranslationRequest{
+        psycles::compiler::translate_svm_nodes_assume_valid(
+            psycles::compiler::SvmTranslationRequest{
                 .kernel_globals = kg,
                 .table = scene->shader_runtime->compilation.table,
                 .words = *scene->shader_runtime->word_buffer,

@@ -6,7 +6,7 @@
 
 #include <psycles/render/shaders/closures/closure.h>
 #include <psycles/render/lights/light.h>
-#include <psycles/compiler/lowering/translator.h>
+#include <psycles/compiler/translator.h>
 #include <psycles/render/spectra/spectrum.h>
 #include <psycles/render/surfaces/surface_ray.h>
 

@@ -10,7 +10,7 @@
 #include "shader_data.h"
 #include "../../schedule/memory/vt/cache.h"
 
-#include <psycles/compiler/lowering/translator.h>
+#include <psycles/compiler/translator.h>
 
 #include <algorithm>
 #include <type_traits>
@@ -38,10 +38,10 @@ void evaluate_light_shader(const SceneData &scene, const SvmCompilationPolicy &s
       scene, PathShaderDomain::light_emission);
   const auto active_mask = domain_shader_mask(
       scene, PathShaderDomain::light_emission);
-  compiler::lowering::translate_svm_nodes_assume_valid(
+  compiler::translate_svm_nodes_assume_valid(
       with_shader_tuning(
           scene,
-          compiler::lowering::SvmTranslationRequest{
+          compiler::SvmTranslationRequest{
               .kernel_globals = kg,
               .table = scene.shader_runtime->compilation.table,
               .words = *scene.shader_runtime->word_buffer,

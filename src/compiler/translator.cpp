@@ -2,10 +2,10 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#include <psycles/compiler/lowering/translator.h>
+#include <psycles/compiler/translator.h>
 #include <luisa/core/logging.h>
 
-namespace psycles::compiler::lowering {
+namespace psycles::compiler {
 
 const SvmTranslator &svm_translator_for(SvmBackendStrategy strategy) noexcept {
   static const BytecodeVmTranslator vm_translator{};
@@ -30,4 +30,4 @@ void translate_svm_nodes_assume_valid(const SvmTranslationRequest &request,
   svm_translator_for(resolved).translate(request);
 }
 
-} // namespace psycles::compiler::lowering
+} // namespace psycles::compiler

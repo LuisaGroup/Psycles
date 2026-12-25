@@ -5,7 +5,7 @@
 #pragma once
 
 #if !defined(PSYCLES_WITH_LUISA)
-#error "Include <psycles/compiler/lowering/translator.h> through the Psycles::luisa target."
+#error "Include <psycles/compiler/translator.h> through the Psycles::luisa target."
 #endif
 
 #include <psycles/compiler/svm/scene.h>
@@ -19,7 +19,7 @@
 #include <span>
 #include <string_view>
 
-namespace psycles::compiler::lowering {
+namespace psycles::compiler {
 
 // Host-only capability check before recording either lowering strategy.
 [[nodiscard]] inline std::string_view device_shader_error(
@@ -35,7 +35,7 @@ namespace psycles::compiler::lowering {
   return {};
 }
 
-// Pluggable backend lowering strategy for the unified Cycles SVM frontend
+// Pluggable recording strategy for the shared SVM frontend
 // representation (ShaderTableImage = SvmTableIr + linked word payload image).
 enum class SvmBackendStrategy : std::uint8_t {
   auto_select = 0u,
@@ -153,4 +153,4 @@ void translate_svm_nodes_assume_valid(
     const SvmTranslationRequest &request,
     SvmBackendStrategy preferred = SvmBackendStrategy::auto_select) noexcept;
 
-} // namespace psycles::compiler::lowering
+} // namespace psycles::compiler

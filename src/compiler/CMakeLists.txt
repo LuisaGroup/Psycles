@@ -8,8 +8,8 @@ psycles_device_component(direct
     direct/structural_dedup.cpp
     direct/translator.cpp)
 
-psycles_device_component(lowering
-    lowering/translator.cpp)
+psycles_device_component(translator
+    translator.cpp)
 
 if(PSYCLES_ENABLE_OSL)
     psycles_device_component(osl_compiler

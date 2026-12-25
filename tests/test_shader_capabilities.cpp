@@ -1,8 +1,8 @@
-#include <psycles/compiler/lowering/translator.h>
+#include <psycles/compiler/translator.h>
 
 int main() {
     namespace svm = psycles::compiler::svm;
-    using psycles::compiler::lowering::device_shader_error;
+    using psycles::compiler::device_shader_error;
     svm::ShaderTableImage table;
     if (!device_shader_error(table).empty()) { return 1; }
 #if defined(PSYCLES_WITH_LUISA_OSL)

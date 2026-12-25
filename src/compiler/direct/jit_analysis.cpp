@@ -5,7 +5,7 @@
 
 #include <luisa/core/logging.h>
 
-namespace psycles::compiler::lowering {
+namespace psycles::compiler {
 namespace direct {
 
 using namespace compiler::svm;
@@ -274,4 +274,4 @@ SvmBackendStrategy resolve_svm_backend_strategy(
 }
 
 
-} // namespace psycles::compiler::lowering
+} // namespace psycles::compiler

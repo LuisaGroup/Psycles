@@ -1,6 +1,6 @@
 #pragma once
 
-#include <psycles/compiler/lowering/translator.h>
+#include <psycles/compiler/translator.h>
 
 #include "../../render/shaders/context/evaluation.h"
 
@@ -15,7 +15,7 @@
 
 #include <luisa/dsl/syntax.h>
 
-namespace psycles::compiler::lowering::direct {
+namespace psycles::compiler::direct {
 
 inline constexpr std::size_t default_auto_direct_jit_max_shaders = 80u;
 inline constexpr std::size_t default_auto_direct_jit_max_weight = 9000u;
@@ -288,4 +288,4 @@ void flatten_leaf_instructions(
 [[nodiscard]] std::size_t count_active_nonempty_shaders(
     const SvmTranslationRequest &request) noexcept;
 
-} // namespace psycles::compiler::lowering::direct
+} // namespace psycles::compiler::direct

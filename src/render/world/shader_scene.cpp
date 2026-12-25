@@ -13,7 +13,7 @@
 #include "geometry.h"
 
 #include <psycles/compiler/graph/shader_program.h>
-#include <psycles/compiler/lowering/translator.h>
+#include <psycles/compiler/translator.h>
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/render/shaders/context/shader.h>
 #include <psycles/platform/device_execution.h>
@@ -468,7 +468,7 @@ build_shader_runtime(const std::shared_ptr<SceneData> &scene,
     diagnostic = runtime->compilation.table.diagnostic;
     return nullptr;
   }
-  if (const auto error = compiler::lowering::device_shader_error(runtime->compilation.table);
+  if (const auto error = compiler::device_shader_error(runtime->compilation.table);
       !error.empty()) {
     diagnostic = error;
     return nullptr;

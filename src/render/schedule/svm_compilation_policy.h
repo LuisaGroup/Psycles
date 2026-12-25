@@ -2,14 +2,14 @@
 
 #include <psycles/platform/device_execution.h>
 
-#include <psycles/compiler/lowering/translator.h>
+#include <psycles/compiler/translator.h>
 
 #include <cstddef>
 
 namespace psycles::render::detail {
 
 struct SvmCompilationPolicy {
-  compiler::lowering::SvmBackendStrategy strategy;
+  compiler::SvmBackendStrategy strategy;
   bool outline_evaluation;
   std::size_t chunk_groups;
   std::size_t chunk_weight;
@@ -26,7 +26,7 @@ struct SvmCompilationPolicy {
       // Apply the translator's group and instruction budgets even when
       // evaluation is outlined. Chunking limits the size of each function,
       // but cannot bound the cost of generating all material variants.
-      .strategy = compiler::lowering::SvmBackendStrategy::auto_select,
+      .strategy = compiler::SvmBackendStrategy::auto_select,
       .outline_evaluation = wide,
       .chunk_groups = wide ? wide_groups : (execution.is_scalar_cpu() ? 16u : 0u),
       .chunk_weight = wide ? wide_weight : 900u};

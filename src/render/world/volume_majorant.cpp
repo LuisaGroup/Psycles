@@ -16,7 +16,7 @@
 #include <psycles/platform/fast_math.h>
 #include <psycles/core/device/lookup3.h>
 #include <psycles/render/samplers/sobol_burley.h>
-#include <psycles/compiler/lowering/translator.h>
+#include <psycles/compiler/translator.h>
 #include <psycles/platform/device_features.h>
 #include <psycles/render/volumes/volume_majorant_prepass.h>
 
@@ -508,10 +508,10 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
             sd.object_flag =
                 (sd.object_flag & ~static_cast<unsigned>(abi::SD_OBJECT_FLAGS)) |
                 select(0u, object_flags, has_object);
-            compiler::lowering::translate_svm_nodes_assume_valid(
+            compiler::translate_svm_nodes_assume_valid(
                 with_shader_tuning(
                     *scene,
-                    compiler::lowering::SvmTranslationRequest{
+                    compiler::SvmTranslationRequest{
                         .kernel_globals = cached_kg,
                         .table = scene->shader_runtime->compilation.table,
                         .words = *scene->shader_runtime->word_buffer,

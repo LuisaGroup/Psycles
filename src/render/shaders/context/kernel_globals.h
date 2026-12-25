@@ -5,7 +5,7 @@
 
 #include <psycles/compiler/svm/compiler.h>
 #include <psycles/render/shaders/context/shader.h>
-#include <psycles/compiler/lowering/translator.h>
+#include <psycles/compiler/translator.h>
 
 #include <cstdint>
 #include <memory>
@@ -326,27 +326,27 @@ class SceneKernelGlobals final
         UInt &lcg_state) const noexcept override;
 };
 
-[[nodiscard]] inline compiler::lowering::SvmTranslationRequest
+[[nodiscard]] inline compiler::SvmTranslationRequest
 with_shader_tuning(const SceneData &scene,
-                       compiler::lowering::SvmTranslationRequest request) noexcept {
+                       compiler::SvmTranslationRequest request) noexcept {
   const auto &t = scene.tuning;
   request.structural_dedup = t.svm_structural_dedup;
   request.direct_jit_max_shaders = t.svm_jit_max_shaders;
   request.direct_jit_max_weight = t.svm_jit_max_weight;
   request.allow_larger_outlined_programs =
       !t.svm_jit_max_shaders_explicit && !t.svm_jit_max_weight_explicit &&
-      t.svm_jit_max_shaders == compiler::lowering::direct_jit_max_shaders() &&
-      t.svm_jit_max_weight == compiler::lowering::direct_jit_max_weight();
+      t.svm_jit_max_shaders == compiler::direct_jit_max_shaders() &&
+      t.svm_jit_max_weight == compiler::direct_jit_max_weight();
   switch (t.svm_backend) {
     case SvmBackendMode::bytecode_vm:
-      request.backend_override = compiler::lowering::SvmBackendStrategy::bytecode_vm;
+      request.backend_override = compiler::SvmBackendStrategy::bytecode_vm;
       break;
     case SvmBackendMode::direct_jit:
-      request.backend_override = compiler::lowering::SvmBackendStrategy::direct_jit;
+      request.backend_override = compiler::SvmBackendStrategy::direct_jit;
       break;
     case SvmBackendMode::auto_select:
     default:
-      request.backend_override = compiler::lowering::SvmBackendStrategy::auto_select;
+      request.backend_override = compiler::SvmBackendStrategy::auto_select;
       break;
   }
   request.outline_chunk_groups_override = t.svm_outline_chunk_groups;

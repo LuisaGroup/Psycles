@@ -28,7 +28,7 @@ HOST = {
     "io": {"core", "scene", "render/lenses"},
     "compiler": {"core", "scene", "io"},
 }
-DEVICE_COMPILER = ("compiler/direct/", "compiler/lowering/",
+DEVICE_COMPILER = ("compiler/direct/", "compiler/translator.cpp", "compiler/translator.h",
                    "compiler/osl/device/", "compiler/svm/device/")
 RENDER_OWNERS = {
     "integrators", "lenses", "lights", "samplers",

@@ -50,7 +50,7 @@ Test both ABIs independently of the C++ namespace layout.
 `compiler/graph` normalizes and analyzes the host graph. `compiler/svm`
 owns typed bytecode, stack allocation and surface, volume and displacement
 entries. Preserve the bump prefix and fallthrough into the surface entry.
-`compiler/lowering` selects a translator. `compiler/direct` specializes
+`compiler/translator.h` declares the shared translation interface. `compiler/direct` specializes
 structured IR and `compiler/osl` binds and translates supported scripts.
 
 Runtime interpretation lives in

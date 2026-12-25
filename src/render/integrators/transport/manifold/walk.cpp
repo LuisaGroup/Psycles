@@ -450,10 +450,10 @@ void evaluate_masked_svm(
     shaders::closure::initialize(
         *sd.closure, path_state.visibility, path_state.flag);
   }
-  compiler::lowering::translate_svm_nodes_assume_valid(
+  compiler::translate_svm_nodes_assume_valid(
       with_shader_tuning(
           *scene,
-          compiler::lowering::SvmTranslationRequest{
+          compiler::SvmTranslationRequest{
               .kernel_globals = kg,
               .table = scene->shader_runtime->compilation.table,
               .words = *scene->shader_runtime->word_buffer,

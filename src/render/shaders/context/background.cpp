@@ -10,7 +10,7 @@
 #include "kernel_globals.h"
 
 #include <psycles/render/lights/background_sampling.h>
-#include <psycles/compiler/lowering/translator.h>
+#include <psycles/compiler/translator.h>
 
 namespace psycles::render::detail {
 namespace abi = compiler::svm;
@@ -123,10 +123,10 @@ Float3 evaluate_background_emission(
     const auto active_mask = domain_shader_mask(
         *scene, PathShaderDomain::background);
     const auto strategy = svm_compilation_policy(scene->device).strategy;
-    compiler::lowering::translate_svm_nodes_assume_valid(
+    compiler::translate_svm_nodes_assume_valid(
         with_shader_tuning(
             *scene,
-            compiler::lowering::SvmTranslationRequest{
+            compiler::SvmTranslationRequest{
                 .kernel_globals = kg,
                 .table = scene->shader_runtime->compilation.table,
                 .words = *scene->shader_runtime->word_buffer,
@@ -211,10 +211,10 @@ SampledSpectrum evaluate_background_emission_spectral(
     const auto active_mask = domain_shader_mask(
         *scene, PathShaderDomain::background);
     const auto strategy = svm_compilation_policy(scene->device).strategy;
-    compiler::lowering::translate_svm_nodes_assume_valid(
+    compiler::translate_svm_nodes_assume_valid(
         with_shader_tuning(
             *scene,
-            compiler::lowering::SvmTranslationRequest{
+            compiler::SvmTranslationRequest{
                 .kernel_globals = kg,
                 .table = scene->shader_runtime->compilation.table,
                 .words = *scene->shader_runtime->word_buffer,
