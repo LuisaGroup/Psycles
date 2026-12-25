@@ -816,27 +816,32 @@ def _native_hair_viewport(mod: Any) -> np.ndarray:
         mod.engine.cancel_all_viewports(wait=True)
 
 
-def test_native_hair(mod: Any, out_dir: pathlib.Path) -> None:
-    _native_hair_scene()
+def _hair_frame(path: pathlib.Path) -> np.ndarray:
     scene = bpy.context.scene
-    scene.psycles.scheduler = "AUTO"
     fmt = scene.render.image_settings
     if hasattr(fmt, "media_type"):
         fmt.media_type = "IMAGE"
     fmt.file_format, fmt.color_depth, fmt.color_mode = "OPEN_EXR", "32", "RGBA"
+    scene.render.filepath = str(path)
+    bpy.ops.render.render(write_still=True)
+    image = bpy.data.images.load(str(path), check_existing=False)
+    try:
+        frame = np.empty((120, 160, 4), np.float32)
+        image.pixels.foreach_get(frame.ravel())
+    finally:
+        bpy.data.images.remove(image)
+    return frame
+
+
+def test_native_hair(mod: Any, out_dir: pathlib.Path) -> None:
+    _native_hair_scene()
+    scene = bpy.context.scene
+    scene.psycles.scheduler = "AUTO"
     for backend in ("vk", "fallback"):
         if backend not in mod.bridge.probe_backends():
             continue
         scene.psycles.backend = backend
-        path = out_dir / f"hair_{backend}.exr"
-        scene.render.filepath = str(path)
-        bpy.ops.render.render(write_still=True)
-        image = bpy.data.images.load(str(path), check_existing=False)
-        try:
-            frame = np.empty((120, 160, 4), np.float32)
-            image.pixels.foreach_get(frame.ravel())
-        finally:
-            bpy.data.images.remove(image)
+        frame = _hair_frame(out_dir / f"hair_{backend}.exr")
         mod.scene_cache.clear_all()
         viewport = _native_hair_viewport(mod)
         for pixels in (frame, viewport):
@@ -850,6 +855,70 @@ def test_native_hair(mod: Any, out_dir: pathlib.Path) -> None:
                 assert pixels[56:64, x - 9, 3].mean() < 0.05
             assert pixels[:, 75:85, 3].max() == 0.0
         print(f"[PASS] Native CURVES in F12 and viewport on {backend}")
+
+
+def _scalar_scene() -> None:
+    """Exercise native thick strands and a mesh-driven emissive ramp together."""
+    _native_hair_scene()
+    scene = bpy.context.scene
+    scene.cycles_curves.shape = "THICK"
+    data = bpy.data.objects["Hair"].data
+    data.attributes.new("Mottle", "FLOAT", "CURVE").data.foreach_set(
+        "value", np.array([0.25, 0.75], np.float32))
+    data.attributes.new("Dye", "FLOAT", "POINT").data.foreach_set(
+        "value", np.array([0.1, 0.1, 0.1, 0.2, 0.5, 0.8], np.float32))
+    for material, name in zip(data.materials, ("Dye", "Mottle")):
+        tree = material.node_tree
+        node = tree.nodes.new("ShaderNodeAttribute")
+        node.attribute_name = name
+        emission = next(n for n in tree.nodes if n.type == "EMISSION")
+        tree.links.new(node.outputs[2], emission.inputs["Strength"])
+
+    mesh = bpy.data.meshes.new("Panel")
+    mesh.from_pydata([(-0.22, -0.3, 0), (0.22, -0.3, 0), (0.22, 0.3, 0), (-0.22, 0.3, 0)],
+                     [], [(0, 1, 2, 3)])
+    mesh.attributes.new("Flux", "FLOAT", "POINT").data.foreach_set(
+        "value", np.full(4, 0.75, np.float32))
+    material = bpy.data.materials.new("Ramp")
+    material.use_nodes = True
+    tree = material.node_tree
+    tree.nodes.clear()
+    attr = tree.nodes.new("ShaderNodeAttribute")
+    attr.attribute_name = "Flux"
+    ramp = tree.nodes.new("ShaderNodeValToRGB")
+    emission = tree.nodes.new("ShaderNodeEmission")
+    emission.inputs["Strength"].default_value = 2.0
+    output = tree.nodes.new("ShaderNodeOutputMaterial")
+    tree.links.new(attr.outputs[2], ramp.inputs[0])
+    tree.links.new(ramp.outputs[0], emission.inputs["Color"])
+    tree.links.new(emission.outputs[0], output.inputs["Surface"])
+    mesh.materials.append(material)
+    scene.collection.objects.link(bpy.data.objects.new("Panel", mesh))
+    bpy.context.view_layer.update()
+
+
+def _check_scalar_frame(pixels: np.ndarray, flux: float = 0.75) -> None:
+    assert np.isfinite(pixels).all()
+    # Strand 0 has constant green strength. Strand 1 interpolates the three red keys.
+    np.testing.assert_allclose(pixels[56:64, 56:58, 1], 0.25, atol=0.002)
+    np.testing.assert_allclose(pixels[56:64, 77:83, :3], 2 * flux, atol=0.002)
+    red = pixels[56:64, 118:120, 0]
+    assert abs(float(red.mean()) - 0.5) < 0.015, red
+    ends = [float(pixels[y:y + 4, 118:120, 0].mean()) for y in (38, 78)]
+    np.testing.assert_allclose(sorted(ends), [0.35, 0.65], atol=0.025)
+
+
+def test_scalar_shading(mod: Any, out_dir: pathlib.Path) -> None:
+    _scalar_scene()
+    scene = bpy.context.scene
+    for backend in ("vk", "fallback"):
+        if backend not in mod.bridge.probe_backends():
+            continue
+        scene.psycles.backend = backend
+        _check_scalar_frame(_hair_frame(out_dir / f"scalars_{backend}.exr"))
+        mod.scene_cache.clear_all()
+        _check_scalar_frame(_native_hair_viewport(mod))
+        print(f"[PASS] THICK hair and mesh scalar shading in F12 and viewport on {backend}")
 
 
 def test_unregister(mod: Any) -> None:
@@ -941,6 +1010,7 @@ def main() -> int:
             test_scene_cache_and_invalidation(mod, args.out_dir)
             test_viewport_delayed_cancel_and_main_thread_delivery(mod)
             test_native_hair(mod, args.out_dir)
+            test_scalar_shading(mod, args.out_dir)
         if args.suite in ("all", "b"):
             assert args.bmw27 is not None, "--bmw27 required for suite b"
             test_bmw27_render(mod, args.bmw27, args.out_dir, args.samples)
