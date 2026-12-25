@@ -1622,8 +1622,9 @@ public:
     _metadata.wave_type_mask = 0u;
     _metadata.wave_profile_mask = 0u;
     _metadata.wave_may_have_distortion = false;
-    _metadata.num_closures = _graph.get_num_closures();
-    _metadata.surface_num_closures = _graph.get_num_surface_closures();
+    const auto budget = _graph.closure_budget();
+    _metadata.num_closures = budget.total;
+    _metadata.surface_num_closures = budget.surface;
     for (auto &usage : _entry_usage) {
       usage.noise_usage = NoiseUsage::none();
     }

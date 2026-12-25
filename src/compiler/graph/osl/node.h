@@ -28,7 +28,7 @@ public:
   [[nodiscard]] bool has_volume_support() const noexcept override;
   [[nodiscard]] bool has_surface_transparent() const noexcept override;
   [[nodiscard]] bool has_surface_emission() const noexcept override;
-  [[nodiscard]] std::uint32_t get_surface_closure_slots() const noexcept override;
+  [[nodiscard]] svm::ClosureBudget closure_budget() const noexcept override;
   [[nodiscard]] svm::ClosureUsage get_surface_closure_usage() const noexcept override;
   [[nodiscard]] std::uint32_t get_feature() const noexcept override;
   [[nodiscard]] std::uint32_t closure_features(svm::ShaderType entry) const noexcept override;

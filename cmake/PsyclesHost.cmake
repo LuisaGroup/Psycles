@@ -97,6 +97,7 @@ add_library(psycles_compiler_objects OBJECT
     src/compiler/svm/nodes/vector_nodes.cpp
     src/compiler/svm/nodes/volume_nodes.cpp
     src/compiler/svm/nishita.cpp
+    src/compiler/graph/closure_budget.cpp
     src/compiler/graph/closures.cpp
     src/compiler/graph/emitter_builder.cpp
     src/compiler/graph/shader_frontend.cpp

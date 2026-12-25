@@ -95,6 +95,13 @@ enum GraphSocketFlag : std::uint16_t {
 struct GraphNode;
 struct GraphOutput;
 
+// Global shader storage uses the conservative graph bound. Surface evaluation
+// can specialize its own pool after constant folding and layer pruning.
+struct ClosureBudget {
+  std::uint32_t total{};
+  std::uint32_t surface{};
+};
+
 struct GraphAttributeContext {
   bool has_surface{};
   bool has_volume{};
@@ -176,8 +183,7 @@ struct GraphNode {
   [[nodiscard]] virtual ClosureType get_closure_type() const noexcept {
     return CLOSURE_NONE_ID;
   }
-  [[nodiscard]] virtual std::uint32_t
-  get_surface_closure_slots() const noexcept;
+  [[nodiscard]] virtual ClosureBudget closure_budget() const noexcept;
   [[nodiscard]] virtual ClosureUsage
   get_surface_closure_usage() const noexcept {
     return ClosureUsage::none();
@@ -231,8 +237,7 @@ public:
   [[nodiscard]] const std::string &diagnostic() const noexcept {
     return _diagnostic;
   }
-  [[nodiscard]] std::uint32_t get_num_closures() const noexcept;
-  [[nodiscard]] std::uint32_t get_num_surface_closures() const noexcept;
+  [[nodiscard]] ClosureBudget closure_budget() const noexcept;
   [[nodiscard]] const std::vector<std::unique_ptr<GraphNode>> &nodes() const
       noexcept {
     return _nodes;

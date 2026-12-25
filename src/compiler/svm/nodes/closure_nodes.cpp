@@ -702,9 +702,10 @@ public:
     return glossy_distribution(this).value_or(CLOSURE_NONE_ID);
   }
 
-  [[nodiscard]] std::uint32_t
-  get_surface_closure_slots() const noexcept override {
-    return glossy_distribution(this).has_value() ? 1u : 0u;
+  [[nodiscard]] ClosureBudget closure_budget() const noexcept override {
+    auto budget = GraphNode::closure_budget();
+    budget.surface = budget.total != 0u ? 1u : 0u;
+    return budget;
   }
 
   [[nodiscard]] ClosureUsage
@@ -1187,8 +1188,7 @@ private:
   }
 
 public:
-  [[nodiscard]] std::uint32_t
-  get_surface_closure_slots() const noexcept override {
+  [[nodiscard]] ClosureBudget closure_budget() const noexcept override {
     auto slots = std::uint32_t{};
     if (alpha_may_be_transparent()) {
       slots += 1u;
@@ -1222,7 +1222,9 @@ public:
         }
       }
     }
-    return std::clamp(slots, 1u, 12u);
+    auto budget = GraphNode::closure_budget();
+    budget.surface = std::clamp(slots, 1u, budget.total);
+    return budget;
   }
 
   [[nodiscard]] ClosureUsage
@@ -1857,70 +1859,6 @@ make_closure_graph_node(std::string_view type) {
     return std::make_unique<SubsurfaceScatteringNode>();
   }
   return nullptr;
-}
-
-std::uint32_t LoweredGraph::get_num_closures() const noexcept {
-  // Cycles 5.2.1 ShaderGraph::get_num_closures. Count finalized graph nodes,
-  // not SVM instructions, mix occurrences, or only the Surface output tree.
-  auto count = std::uint32_t{};
-  for (const auto &node : _nodes) {
-    const auto type = node->get_closure_type();
-    if (type == CLOSURE_NONE_ID) {
-      continue;
-    }
-    if (CLOSURE_IS_BSSRDF(type)) {
-      count += 3u;
-    } else if (CLOSURE_IS_BSDF_MULTISCATTER(type)) {
-      count += 2u;
-    } else if (CLOSURE_IS_PRINCIPLED(type)) {
-      count += 12u;
-    } else if (CLOSURE_IS_VOLUME(type)) {
-      count += 32u; // Cycles MAX_VOLUME_STACK_SIZE, not active stack depth.
-    } else if (CLOSURE_IS_SCATTERING(type) || type == CLOSURE_BSDF_PHYSICAL_CONDUCTOR ||
-               type == CLOSURE_BSDF_F82_CONDUCTOR ||
-               type == CLOSURE_BSDF_MICROFACET_BECKMANN_GLASS_ID ||
-               type == CLOSURE_BSDF_MICROFACET_GGX_GLASS_ID ||
-               type == CLOSURE_BSDF_HAIR_CHIANG_ID ||
-               type == CLOSURE_BSDF_HAIR_HUANG_ID) {
-      count += 2u;
-    } else {
-      ++count;
-    }
-  }
-  return count;
-}
-
-std::uint32_t GraphNode::get_surface_closure_slots() const noexcept {
-  const auto type = get_closure_type();
-  if (type == CLOSURE_NONE_ID || CLOSURE_IS_VOLUME(type)) {
-    return 0u;
-  }
-  if (CLOSURE_IS_BSSRDF(type)) {
-    return 3u;
-  }
-  if (CLOSURE_IS_BSDF_MULTISCATTER(type)) {
-    return 2u;
-  }
-  if (CLOSURE_IS_PRINCIPLED(type)) {
-    return 12u;
-  }
-  if (CLOSURE_IS_SCATTERING(type) || type == CLOSURE_BSDF_PHYSICAL_CONDUCTOR ||
-      type == CLOSURE_BSDF_F82_CONDUCTOR ||
-      type == CLOSURE_BSDF_MICROFACET_BECKMANN_GLASS_ID ||
-      type == CLOSURE_BSDF_MICROFACET_GGX_GLASS_ID ||
-      type == CLOSURE_BSDF_HAIR_CHIANG_ID ||
-      type == CLOSURE_BSDF_HAIR_HUANG_ID) {
-    return 2u;
-  }
-  return 1u;
-}
-
-std::uint32_t LoweredGraph::get_num_surface_closures() const noexcept {
-  auto count = std::uint32_t{};
-  for (const auto &node : _nodes) {
-    count += node->get_surface_closure_slots();
-  }
-  return count;
 }
 
 } // namespace psycles::compiler::svm

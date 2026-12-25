@@ -42,10 +42,11 @@ bool ScriptGraphNode::has_surface_emission() const noexcept {
          (_analysis.has_emission || _analysis.closure_calls == 0u);
 }
 
-std::uint32_t ScriptGraphNode::get_surface_closure_slots() const noexcept {
-  if (!_has_closure_output) { return 0u; }
-  if (_analysis.has_loop || _analysis.closure_calls == 0u) { return 8u; }
-  return std::clamp<std::uint32_t>(_analysis.closure_slots, 1u, 8u);
+ClosureBudget ScriptGraphNode::closure_budget() const noexcept {
+  if (!_has_closure_output) { return {}; }
+  const auto slots = _analysis.has_loop || _analysis.closure_calls == 0u
+                         ? 8u : std::clamp(_analysis.closure_slots, 1u, 8u);
+  return {.total = 0u, .surface = slots};
 }
 
 ClosureUsage ScriptGraphNode::get_surface_closure_usage() const noexcept {
