@@ -5,7 +5,7 @@ if(NOT PSYCLES_BUILD_TESTS AND NOT PSYCLES_BUILD_APPS)
 endif()
 
 add_executable(psycles_optical_ray_probe tools/optics/ray_probe.cpp)
-target_link_libraries(psycles_optical_ray_probe PRIVATE Psycles::host_lenses psycles_lens_io)
+target_link_libraries(psycles_optical_ray_probe PRIVATE Psycles::lens_io)
 set_target_properties(psycles_optical_ray_probe PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 

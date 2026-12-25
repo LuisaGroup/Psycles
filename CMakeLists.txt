@@ -9,12 +9,7 @@ if(WIN32)
 endif()
 
 option(PSYCLES_BUILD_TESTS "Build Psycles contract tests" ON)
-# Existing build trees may have disabled the original executable group.
-set(_psycles_apps_default ON)
-if(DEFINED PSYCLES_BUILD_EXAMPLES)
-    set(_psycles_apps_default "${PSYCLES_BUILD_EXAMPLES}")
-endif()
-option(PSYCLES_BUILD_APPS "Build the scene inspection and rendering CLIs" "${_psycles_apps_default}")
+option(PSYCLES_BUILD_APPS "Build the scene inspection and rendering CLIs" ON)
 option(PSYCLES_BUILD_BLENDER_PLUGIN
     "Build Psycles native Blender plugin bridge shared library" ON)
 option(PSYCLES_ENABLE_USD
@@ -85,14 +80,6 @@ if(PSYCLES_BUILD_TESTS)
 endif()
 
 include(cmake/PsyclesHost.cmake)
-add_library(Psycles::contract ALIAS psycles_contract)
-if(WIN32)
-    set_target_properties(
-        psycles_contract
-        PROPERTIES
-            WINDOWS_EXPORT_ALL_SYMBOLS ON
-            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-endif()
 
 option(PSYCLES_ENABLE_OCIO "Use OpenColorIO for affine shader color transforms when available" ON)
 set(_psycles_image_libraries)
@@ -100,26 +87,18 @@ if(PSYCLES_ENABLE_OCIO)
     find_package(OpenColorIO CONFIG QUIET)
     if(TARGET OpenColorIO::OpenColorIO AND OpenColorIO_VERSION VERSION_GREATER_EQUAL 2.2)
         list(APPEND _psycles_image_libraries OpenColorIO::OpenColorIO)
-        target_link_libraries(psycles_io_objects PRIVATE OpenColorIO::OpenColorIO)
-        target_link_libraries(psycles_contract PRIVATE OpenColorIO::OpenColorIO)
-        target_link_libraries(psycles_compiler PRIVATE OpenColorIO::OpenColorIO)
+        target_link_libraries(psycles_io PRIVATE OpenColorIO::OpenColorIO)
         set_property(SOURCE src/io/linear_light.cpp APPEND PROPERTY
                      COMPILE_DEFINITIONS PSYCLES_WITH_OCIO=1)
     endif()
 endif()
 
-
 if(PSYCLES_ENABLE_OPENIMAGEIO)
     find_package(OpenImageIO CONFIG REQUIRED)
     list(APPEND _psycles_image_libraries OpenImageIO::OpenImageIO OpenImageIO::OpenImageIO_Util)
-    target_sources(psycles_io_objects PRIVATE src/io/openexr.cpp)
-    target_compile_definitions(psycles_io_objects PRIVATE PSYCLES_WITH_OPENIMAGEIO=1)
-    target_link_libraries(psycles_io_objects PRIVATE OpenImageIO::OpenImageIO)
-    target_link_libraries(psycles_compiler PRIVATE OpenImageIO::OpenImageIO)
-    target_compile_definitions(
-        psycles_contract PUBLIC PSYCLES_WITH_OPENIMAGEIO=1)
-    target_link_libraries(
-        psycles_contract PRIVATE OpenImageIO::OpenImageIO)
+    target_sources(psycles_io PRIVATE src/io/openexr.cpp)
+    target_compile_definitions(psycles_io PUBLIC PSYCLES_WITH_OPENIMAGEIO=1)
+    target_link_libraries(psycles_io PRIVATE OpenImageIO::OpenImageIO)
 endif()
 
 find_package(ptex CONFIG QUIET)

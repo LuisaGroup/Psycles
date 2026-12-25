@@ -93,7 +93,7 @@ set(dumpbin [==[@PSYCLES_DUMPBIN@]==])
             COMMENT "Checking Windows SDK dependencies"
             VERBATIM)
         if(dlls)
-            add_dependencies(psycles_io_objects psycles_windows_runtime)
+            add_dependencies(psycles_io psycles_windows_runtime)
         endif()
         if(TARGET ZLIB::ZLIB)
             add_dependencies(psycles_bridge_pbrt psycles_windows_runtime)
@@ -113,7 +113,9 @@ set(dumpbin [==[@PSYCLES_DUMPBIN@]==])
                 COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tests/test_windows_runtime.py"
                     "--cmake=${CMAKE_COMMAND}" "--script=${script}" "--inputs=${inputs}"
                     "--usd-dir=${usd_dir}" ${expected}
-                    "--library=$<TARGET_FILE:psycles_contract>"
+                    "--library=$<TARGET_FILE:psycles_scene>"
+                    "--library=$<TARGET_FILE:psycles_compiler>"
+                    "--library=$<TARGET_FILE:psycles_io>"
                     "--library=$<TARGET_FILE:psycles_bridge_pbrt>"
                     "--pbrt=$<TARGET_FILE:psycles_bridge_pbrt_tests>"
                     "--linear=$<TARGET_FILE:psycles_linear_light_tests>" ${exr_test})

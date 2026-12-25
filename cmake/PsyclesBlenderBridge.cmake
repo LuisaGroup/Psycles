@@ -39,7 +39,7 @@ if(PSYCLES_ENABLE_BLENDER_IMPORT)
                 WINDOWS_EXPORT_ALL_SYMBOLS ON
                 RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     endif()
-    target_link_libraries(psycles_bridge_blender_import PUBLIC Psycles::contract)
+    target_link_libraries(psycles_bridge_blender_import PUBLIC Psycles::compiler PRIVATE Psycles::host_core)
     if(MSVC)
         target_compile_options(psycles_bridge_blender_import PRIVATE /W4 /permissive-)
     else()

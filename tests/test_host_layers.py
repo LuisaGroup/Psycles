@@ -157,8 +157,9 @@ class ModuleBoundaries(unittest.TestCase):
         for path in (ROOT / "CMakeLists.txt", ROOT / "apps/CMakeLists.txt", *(ROOT / "cmake").rglob("*.cmake"),
                      *(ROOT / "src").rglob("CMakeLists.txt")):
             text = re.sub(r"#[^\n]*", "", path.read_text(encoding="utf-8"))
-            self.assertNotRegex(text, r"\b(?:psycles_|Psycles::)(?:frontend_\w+|bridge_sms|luisa_runtime|cycles_graph)\b",
-                                str(path))
+            self.assertNotRegex(text, r"\bPSYCLES_BUILD_EXAMPLES\b", str(path))
+            retired = r"frontend_\w+|bridge_sms|luisa_runtime|cycles_graph|contract|core"
+            self.assertNotRegex(text, rf"\b(?:psycles_|Psycles::)(?:{retired})\b(?!\.py)", str(path))
             for name, target in re.findall(r"(?i)\badd_library\s*\(\s*(Psycles::\w+)\s+ALIAS\s+(\w+)\s*\)", text):
                 self.assertNotIn(target, aliases, f"{name} duplicates {aliases.get(target)}")
                 aliases[target] = name

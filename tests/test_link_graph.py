@@ -45,24 +45,28 @@ def check(build, config, engine, headless, osl=True):
             raise ValueError(f"{name} unexpected {sorted(extra)}, missing {sorted(required - closure)}")
         print(name, "->", ", ".join(sorted(local - {name})))
 
-    core = {"psycles_host_core", "psycles_core_objects"}
-    verify("psycles_core_math_tests", core, core)
-    scene = {"psycles_scene", "psycles_contract_objects"}
-    compiler = core | scene | {"psycles_compiler", "psycles_compiler_objects", "psycles_io_objects"}
-    # The Windows SDK payload checker has no link output.
+    # A host library has exactly one implementation. Check what CMake will
+    # link, including dependencies of private archives and shared libraries.
+    core = {"psycles_host_core"}
+    scene = {"psycles_scene"}
+    io = {"psycles_io"}
+    compiler = core | scene | io | {"psycles_compiler"}
     utility = {"psycles_windows_runtime"} & by_name.keys()
+    shared = compiler | utility
+    verify("psycles_core_math_tests", core, core)
     verify("psycles_scene_link_tests", scene, scene)
-    verify("psycles_cycles_svm_compiler_color_tests", compiler, compiler | utility)
-    verify("psycles_osl_graph_tests", compiler, compiler | utility)
-    shared = (compiler - {"psycles_compiler", "psycles_scene", "psycles_host_core"}) | {
-        "psycles_host_lenses", "psycles_lens_io", "psycles_host_sensors",
-        "psycles_host_lights", "psycles_host_samplers", "psycles_contract"} | utility
-    if "psycles_pbrt_inspect" in by_name:
-        verify("psycles_pbrt_inspect", {"psycles_bridge_pbrt"},
-               shared | {"psycles_bridge_pbrt"})
+    verify("psycles_linear_light_tests", io, io | utility)
+    verify("psycles_film_post_processor_tests", io, io | utility)
+    verify("psycles_compiler", core | scene | io, shared)
+    verify("psycles_cycles_svm_compiler_color_tests", compiler, shared)
+    verify("psycles_osl_graph_tests", compiler, shared)
     lenses = {"psycles_host_lenses", "psycles_lens_io"}
-    verify("psycles_lens_calibration_tests", lenses, lenses)
     sensors = core | {"psycles_host_sensors"}
+    pbrt = {"psycles_bridge_pbrt"} | sensors | lenses
+    verify("psycles_bridge_pbrt_tests", pbrt | compiler, shared | pbrt)
+    if "psycles_pbrt_inspect" in by_name:
+        verify("psycles_pbrt_inspect", pbrt | compiler, shared | pbrt)
+    verify("psycles_lens_calibration_tests", lenses, lenses)
     for test in ("psycles_pixel_filter_tests", "psycles_cycles_camera_projection_tests"):
         verify(test, sensors, sensors)
     verify("psycles_tabulated_sobol_tests", {"psycles_host_samplers"}, {"psycles_host_samplers"})
@@ -74,9 +78,9 @@ def check(build, config, engine, headless, osl=True):
     usd_graph = {"psycles_usd_graph"}
     registry = {"psycles_bridge_registry"} | usd_graph
     verify("psycles_bridge_cycles_link_tests", graph | compiler, compiler | utility | graph)
-    verify("psycles_usd_graph", {"psycles_contract"}, shared)
+    verify("psycles_usd_graph", compiler, shared)
     verify("psycles_bridge_registry", usd_graph, shared | usd_graph)
-    verify("psycles_shader_frontends_tests", graph | registry, shared | compiler | graph | registry)
+    verify("psycles_shader_frontends_tests", graph | registry, shared | graph | registry)
     verify("psycles_tests", graph | compiler, compiler | utility | graph)
     # Imported targets are absent from the file API. CMake checks their
     # static type. A locally compiled yyjson must be an actual static archive.
@@ -87,7 +91,7 @@ def check(build, config, engine, headless, osl=True):
             raise ValueError("Psycles yyjson must be static")
         verify("psycles_yyjson", set(), set())
     smaray = {"psycles_bridge_smaray"} | json_lib
-    verify("psycles_bridge_smaray_tests", smaray, shared | smaray)
+    verify("psycles_bridge_smaray_tests", smaray | compiler, shared | smaray)
     if "psycles_bridge_blender_import" in by_name:
         importer = {"psycles_bridge_blender_import"} | json_lib
         if "psycles_pbrt_inspect" in by_name:
@@ -99,11 +103,11 @@ def check(build, config, engine, headless, osl=True):
         adapters.update({"psycles_blender_import_tests", "psycles_blender_muted_node_tests",
                          "psycles_blender_attribute_import_tests", "psycles_blender_curve_import_tests"})
         for name in sorted(adapters):
-            verify(name, importer, shared | importer)
+            verify(name, importer | compiler, shared | importer)
     reader = "psycles_bridge_usd_import"
     if reader in by_name:
-        usd = shared | usd_graph
-        verify(reader, {"psycles_contract"} | usd_graph, usd)
+        usd = shared | usd_graph | lenses
+        verify(reader, compiler | usd_graph | lenses, usd)
         if "psycles_bridge_hydra" in by_name:
             verify("psycles_bridge_hydra", scene, scene)
             verify("psycles_public_headers_tests", {"psycles_bridge_hydra"}, scene | {"psycles_bridge_hydra"})
@@ -140,9 +144,9 @@ def check(build, config, engine, headless, osl=True):
             raise ValueError("OSL component built when disabled")
         pch = {"psycles_dsl_pch"} & by_name.keys()
         if pch:
-            verify("psycles_dsl_pch", {"psycles_contract"} | platform, shared | platform, True)
+            verify("psycles_dsl_pch", compiler | platform, shared | platform, True)
         for name in sorted(device):
-            verify(name, {"psycles_contract"} | platform | pch, shared | platform | pch, True)
+            verify(name, compiler | platform | pch, shared | platform | pch, True)
         dsl = shared | device | platform | pch | {"psycles_luisa"}
         verify("psycles_luisa", device | platform, dsl, True)
         categories = {f"psycles_{category}_objects" for category in (
@@ -175,12 +179,13 @@ def check(build, config, engine, headless, osl=True):
         )}
         for name in sorted(categories):
             verify(name, {"psycles_luisa"} | pch, dsl, True)
-        runtime = dsl | categories
-        verify("psycles_engine", categories | {"psycles_contract", "psycles_luisa"}, runtime, True)
+        portable = sensors | {"psycles_host_lenses", "psycles_host_lights", "psycles_host_samplers"}
+        runtime = dsl | categories | portable
+        verify("psycles_engine", categories | portable | compiler | {"psycles_luisa"}, runtime, True)
         verify("psycles_capi", {"psycles_engine"}, runtime | {"psycles_engine"}, True)
         if "psycles_pbrt_inspect" in by_name:
             app = runtime | {"psycles_engine"}
-            for name, bridge in (("pbrt", {"psycles_bridge_pbrt"}), ("sms", smaray)):
+            for name, bridge in (("pbrt", pbrt), ("sms", smaray)):
                 verify(f"psycles_render_{name}_scene", bridge | {"psycles_engine"},
                        app | bridge, True)
             if "psycles_bridge_blender_import" in by_name:

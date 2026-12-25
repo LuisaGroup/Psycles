@@ -41,7 +41,7 @@ if(PSYCLES_BUILD_TESTS)
         COMMAND psycles_cycles_wavefront_policy_tests)
 
     add_executable(psycles_film_post_processor_tests tests/test_film_post_processor.cpp)
-    target_link_libraries(psycles_film_post_processor_tests PRIVATE Psycles::contract)
+    target_link_libraries(psycles_film_post_processor_tests PRIVATE Psycles::io)
     target_compile_features(psycles_film_post_processor_tests PRIVATE cxx_std_20)
     set_target_properties(
         psycles_film_post_processor_tests
@@ -799,7 +799,7 @@ if(PSYCLES_BUILD_TESTS)
         tests/test_progressive_pixel_probe.cpp)
     target_link_libraries(
         psycles_progressive_pixel_probe_tests
-        PRIVATE Psycles::contract)
+        PRIVATE Psycles::io)
     target_compile_features(
         psycles_progressive_pixel_probe_tests
         PRIVATE cxx_std_20)
@@ -905,7 +905,7 @@ if(PSYCLES_BUILD_TESTS)
         target_link_libraries(
             psycles_openexr_tests
             PRIVATE
-                Psycles::contract
+                Psycles::io
                 OpenImageIO::OpenImageIO)
         target_compile_features(
             psycles_openexr_tests

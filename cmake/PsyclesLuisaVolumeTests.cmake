@@ -222,7 +222,7 @@ psycles_add_luisa_backend_test(
 
 add_executable(psycles_volume_density_bounds_tests tests/test_volume_density_bounds.cpp)
 target_compile_features(psycles_volume_density_bounds_tests PRIVATE cxx_std_20)
-target_link_libraries(psycles_volume_density_bounds_tests PRIVATE Psycles::contract)
+target_link_libraries(psycles_volume_density_bounds_tests PRIVATE Psycles::compiler)
 add_test(NAME psycles.volume_density_bounds COMMAND psycles_volume_density_bounds_tests)
 
 add_executable(

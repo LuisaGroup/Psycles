@@ -349,7 +349,7 @@ psycles_add_luisa_backend_test(
     TARGET psycles_optical_camera_tests
     SOURCE tests/test_optical_camera.cpp
     TEST_STEM optical_camera
-    LIBRARIES Psycles::engine)
+    LIBRARIES Psycles::engine Psycles::lens_io)
 target_compile_definitions(psycles_optical_camera_tests PRIVATE
     PSYCLES_OPTICAL_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/optics")
 
@@ -489,7 +489,7 @@ add_executable(
     src/render/world/geometry.cpp)
 target_link_libraries(
     psycles_cycles_shader_identity_tests
-    PRIVATE Psycles::contract)
+    PRIVATE Psycles::host_core Psycles::scene)
 target_compile_features(
     psycles_cycles_shader_identity_tests
     PRIVATE cxx_std_20)

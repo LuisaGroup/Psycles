@@ -10,7 +10,7 @@ add_library(psycles_usd_graph STATIC
     src/bridge/usd/graph/pxr.cpp
     src/bridge/usd/graph/values.cpp)
 add_library(Psycles::usd_graph ALIAS psycles_usd_graph)
-target_link_libraries(psycles_usd_graph PUBLIC Psycles::contract)
+target_link_libraries(psycles_usd_graph PUBLIC Psycles::compiler)
 
 add_library(psycles_bridge_registry STATIC src/bridge/registry.cpp)
 add_library(Psycles::bridge_registry ALIAS psycles_bridge_registry)
@@ -44,7 +44,9 @@ add_library(psycles_bridge_pbrt
     src/bridge/pbrt/lights.cpp)
 add_library(Psycles::bridge_pbrt ALIAS psycles_bridge_pbrt)
 target_compile_features(psycles_bridge_pbrt PUBLIC cxx_std_20)
-target_link_libraries(psycles_bridge_pbrt PUBLIC Psycles::contract)
+target_link_libraries(psycles_bridge_pbrt
+    PUBLIC Psycles::compiler
+    PRIVATE Psycles::io Psycles::lens_io Psycles::host_sensors)
 if(TARGET OpenImageIO::OpenImageIO)
     target_link_libraries(psycles_bridge_pbrt PRIVATE OpenImageIO::OpenImageIO)
 endif()
@@ -69,18 +71,19 @@ endif()
 
 if(PSYCLES_BUILD_TESTS)
     add_executable(psycles_linear_light_tests tests/test_linear_light.cpp)
-    target_link_libraries(psycles_linear_light_tests PRIVATE Psycles::contract)
+    target_link_libraries(psycles_linear_light_tests PRIVATE Psycles::io)
     set_target_properties(psycles_linear_light_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME psycles.linear_light COMMAND psycles_linear_light_tests
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_linear_light.ocio")
     add_executable(psycles_bridge_pbrt_tests tests/test_bridge_pbrt.cpp)
-    target_link_libraries(psycles_bridge_pbrt_tests PRIVATE Psycles::bridge_pbrt)
+    target_link_libraries(psycles_bridge_pbrt_tests PRIVATE
+        Psycles::bridge_pbrt Psycles::host_lenses Psycles::host_sensors)
     set_target_properties(psycles_bridge_pbrt_tests PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME psycles.bridge_pbrt COMMAND psycles_bridge_pbrt_tests
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/pbrt/nested/entry.pbrt")
     add_executable(psycles_scattering_tests tests/test_scattering_models.cpp)
-    target_link_libraries(psycles_scattering_tests PRIVATE Psycles::contract)
+    target_link_libraries(psycles_scattering_tests PRIVATE Psycles::scene)
     set_target_properties(psycles_scattering_tests PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME scattering_models COMMAND psycles_scattering_tests)
@@ -100,7 +103,7 @@ add_library(psycles_bridge_smaray
     src/bridge/smaray/material.cpp)
 add_library(Psycles::bridge_smaray ALIAS psycles_bridge_smaray)
 target_compile_features(psycles_bridge_smaray PUBLIC cxx_std_20)
-target_link_libraries(psycles_bridge_smaray PUBLIC Psycles::contract)
+target_link_libraries(psycles_bridge_smaray PUBLIC Psycles::compiler PRIVATE Psycles::io)
 # The reader can inspect ordinary polygon and curve scenes without OpenSubdiv.
 # Refined surfaces require the CPU evaluator. Do not silently load the cage.
 option(PSYCLES_SMS_OPENSUBDIV "Evaluate authored SMS subdivision with OpenSubdiv" ON)

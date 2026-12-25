@@ -1,7 +1,7 @@
 # Share DSL definitions across all translation units, including optional OSL
 # and Ptex types. Device components never link a frontend or the engine.
 add_library(psycles_dsl_config INTERFACE)
-target_link_libraries(psycles_dsl_config INTERFACE Psycles::contract)
+target_link_libraries(psycles_dsl_config INTERFACE Psycles::compiler Psycles::io Psycles::host_core)
 target_compile_features(psycles_dsl_config INTERFACE cxx_std_20)
 set(_psycles_osl_default OFF)
 if(TARGET luisa-compute-osl)
@@ -41,8 +41,7 @@ add_subdirectory(src/core/device)
 add_subdirectory(src/platform)
 target_link_libraries(psycles_dsl_config INTERFACE Psycles::platform)
 
-# The public archives still collect the factories and retain DLL export
-# behavior. Components only inherit usage requirements from lower layers.
+# Only the engine needs the portable sensor, sampler and light implementations.
 add_library(psycles_luisa STATIC)
 add_library(Psycles::luisa ALIAS psycles_luisa)
 target_link_libraries(psycles_luisa PUBLIC psycles_dsl_config)
@@ -50,7 +49,9 @@ set_target_properties(psycles_luisa PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_library(psycles_engine)
 add_library(Psycles::engine ALIAS psycles_engine)
-target_link_libraries(psycles_engine PUBLIC Psycles::luisa)
+target_link_libraries(psycles_engine
+    PUBLIC Psycles::luisa
+    PRIVATE Psycles::host_sensors Psycles::host_lenses Psycles::host_lights Psycles::host_samplers)
 if(WIN32)
     set_target_properties(psycles_engine PROPERTIES
         WINDOWS_EXPORT_ALL_SYMBOLS ON

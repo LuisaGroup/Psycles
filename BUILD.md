@@ -155,6 +155,7 @@ without either.
 With CMake 3.26, create an empty `.cmake/api/v1/query/codemodel-v2` file inside the build directory before configure to enable the link graph check. Newer versions request the model automatically.
 
 - `Psycles::scene` provides the scene database and shader graph contracts. `Psycles::compiler` adds shader translation, IR, bytecode and color IO. Neither target requires a renderer or DCC.
+- `Psycles::host_core` supplies transforms. `Psycles::io` provides color and image IO. `Psycles::lens_io` links the lens implementation independently of the image libraries.
 - `Psycles::bridge_cycles` adapts normalized graphs. `Psycles::bridge_blender_import` reads Blender JSON when enabled. Importers link independently from the engine.
 - `Psycles::bridge_usd_import` provides the USD scene loader and delta session. Link `Psycles::bridge_hydra` for `HdPsyclesRenderDelegate` when the imaging SDK is available.
 - `Psycles::luisa` groups device translators, shader nodes and scattering functions. Link `Psycles::engine` for rendering and select each required bridge explicitly. See the [module map](docs/module-layout.md) and [extension guide](docs/render-architecture.md#adding-and-testing-a-component).

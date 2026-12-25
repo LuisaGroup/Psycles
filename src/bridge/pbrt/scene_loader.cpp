@@ -1,6 +1,6 @@
 #include "import.h"
 #include <psycles/render/sensors/pixel_filter.h>
-#include "lens.h"
+#include <psycles/io/lens_prescription.h>
 #include "detector.h"
 
 #include <psycles/compiler/graph/core_nodes.h>
@@ -160,7 +160,7 @@ void Import::build_camera() {
         if (filename.empty()) { fail("realistic camera requires lensfile"); }
         if (!p.text("aperture","").empty()) { fail("unsupported realistic camera aperture image"); }
         cam.focal_distance = p.number("focusdistance",10.f);
-        const auto lens = std::make_shared<scene::CompoundLens>(load_lens(
+        const auto lens = std::make_shared<scene::CompoundLens>(io::load_lens_prescription(
             resolve(filename),fp.number("diagonal",35.f),cam.focal_distance,p.number("aperturediameter",1.f)));
         if (!lens->valid()) { fail("invalid calibrated camera prescription"); }
         cam.model.kind = CameraModelKind::compound_lens;

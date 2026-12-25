@@ -51,7 +51,9 @@ if(pxr_FOUND AND TARGET hd)
     endif()
 endif()
 
-target_link_libraries(psycles_bridge_usd_import PUBLIC Psycles::contract Psycles::usd_graph)
+target_link_libraries(psycles_bridge_usd_import
+    PUBLIC Psycles::usd_graph
+    PRIVATE Psycles::io Psycles::lens_io Psycles::host_core)
 if(TARGET OpenImageIO::OpenImageIO)
     target_compile_definitions(psycles_bridge_usd_import PRIVATE PSYCLES_USD_HAS_OIIO=1)
     target_link_libraries(psycles_bridge_usd_import PRIVATE OpenImageIO::OpenImageIO)

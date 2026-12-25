@@ -38,7 +38,8 @@ function(psycles_runtime_package component)
     endforeach()
     # Shared first-party libraries need not live in bin on Unix. Supply
     # their directories without forcing unrelated plugins into a package.
-    foreach(target IN ITEMS psycles_contract psycles_platform psycles_engine psycles_bridge_pbrt
+    foreach(target IN ITEMS psycles_scene psycles_compiler psycles_io
+            psycles_platform psycles_engine psycles_bridge_pbrt
             psycles_bridge_smaray psycles_bridge_blender_import psycles_bridge_usd_import)
         if(TARGET ${target})
             list(APPEND directories "$<TARGET_FILE_DIR:${target}>")

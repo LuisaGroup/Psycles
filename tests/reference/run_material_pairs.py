@@ -51,7 +51,7 @@ def runtime_hashes(program):
     # The Windows engine and PBRT importer live in separate DLLs. Changes in
     # either can affect the rendered image without changing the executable.
     roots = [program.parent, program.parent.parent / "lib"]
-    stems = ("psycles_contract", "psycles_engine", "psycles_bridge_pbrt",
+    stems = ("psycles_scene", "psycles_compiler", "psycles_io", "psycles_engine", "psycles_bridge_pbrt",
              "luisa-backend-fallback", "luisa-runtime", "luisa-dsl")
     return {str(path): digest(path) for root in roots for stem in stems
             for filename in (stem + ".dll", "lib" + stem + ".so", "lib" + stem + ".dylib")

@@ -109,7 +109,7 @@ none of these adapters. The two configurations in
 
 | Owner | Implementation and build boundary |
 |---|---|
-| Host contracts, portable renderer components, IO, compiler | `cmake/PsyclesHost.cmake` owns objects and compatibility archive |
+| Host contracts, portable renderer components, IO, compiler | `cmake/PsyclesHost.cmake` declares independent host libraries |
 | Compiler | `src/compiler/CMakeLists.txt` declares VM, direct JIT, OSL and translator targets |
 | Shader implementations | `render/shaders` owns contexts, nodes, closure construction and OSL services |
 | Scene preparation | `render/world` owns bindings, geometry, acceleration, compiled data and deltas |
