@@ -7,9 +7,9 @@
 #include "types.h"
 
 #include "../transport/surface/partition.h"
-#include "../transport/bssrdf/intersection.h"
+#include "../transport/subsurface/intersection.h"
 #include "../../shaders/context/shadow.h"
-#include "../transport/bssrdf/random_walk.h"
+#include "../transport/subsurface/random_walk.h"
 
 #include <psycles/core/constants.h>
 #include <psycles/compiler/svm/closure_usage.h>

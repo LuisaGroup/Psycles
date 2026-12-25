@@ -16,11 +16,11 @@ psycles_engine_component(bidir
     bidir/traversal.cpp
     bidir/wavefront.cpp)
 
-psycles_engine_component(bssrdf
-    bssrdf/intersection.cpp
-    bssrdf/random_walk.cpp
-    bssrdf/state.cpp
-    bssrdf/transport.cpp)
+psycles_engine_component(subsurface
+    subsurface/intersection.cpp
+    subsurface/random_walk.cpp
+    subsurface/state.cpp
+    subsurface/transport.cpp)
 
 psycles_engine_component(manifold
     manifold/mnee.cpp

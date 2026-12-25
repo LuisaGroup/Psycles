@@ -88,7 +88,7 @@ target_sources(psycles_host_headers INTERFACE FILE_SET HEADERS BASE_DIRS include
     include/psycles/render/world/lights/tree.h
     include/psycles/render/samplers/sobol_table.h
     include/psycles/platform/device_options.h
-    include/psycles/render/integrators/transport/bssrdf/beam_diffusion.h
+    include/psycles/render/integrators/transport/subsurface/beam_diffusion.h
     include/psycles/render/integrators/transport/surface/conventions.h
     include/psycles/render/integrators/transport/surface/lobes/fiber.h
     include/psycles/render/integrators/transport/surface/lobes/layered.h

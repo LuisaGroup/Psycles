@@ -57,7 +57,7 @@ directory shared by both trees unless the public column says otherwise.
 | `shaders/osl` | Private | Script invocation, attribute lookup and closure conversion |
 | `integrators/transport/surface` | Surface interaction, ray and transport conventions | Resolve primitive [bindings](../src/render/integrators/transport/surface/geometry/binding.h), shade the hit and sample the weighted BSDF mixture |
 | `integrators/transport/surface/lobes` | Scattering models | Evaluate and sample each lobe with its matching directional PDFs |
-| `integrators/transport/bssrdf` | Beam diffusion | Subsurface walks, intersections and path state |
+| `integrators/transport/subsurface` | Beam diffusion | Subsurface walks, intersections and path state |
 | `integrators/transport/phase` | Phase distributions and mixtures | Read the phase prefix, merge equal entries and evaluate, sample and compute PDFs |
 | `integrators/transport/volume` | Medium coefficients, stack and traversal | Path shader, homogeneous and heterogeneous segments, majorant traversal and transmittance |
 | `world/lights` | Host light trees, emitter and background distributions | Build and upload lights, link masks, environment proposals and tree bounds |

@@ -18,7 +18,7 @@ HOST = {
     "render/samplers": {"core", "scene"},
     "render/integrators/transport/surface": {"core", "scene"},
     "render/integrators/transport/surface/lobes": {"core", "scene", "render/shaders/closures"},
-    "render/integrators/transport/bssrdf": {"core", "scene"},
+    "render/integrators/transport/subsurface": {"core", "scene"},
     "render/shaders/closures": {"core", "scene"},
     "render/shaders/nodes": {"core", "scene"},
     "render/spectra": {"core", "scene"},
@@ -251,6 +251,7 @@ class ModuleBoundaries(unittest.TestCase):
         for root in (SOURCE, PUBLIC):
             for moved in ["sampling", "compiler/graph/builders", "compiler/lowering",
                           "compiler/osl/device", "compiler/svm/device",
+                          "render/integrators/transport/bssrdf",
                           "render/integrators/transport/bsdf", "render/volumes", "render/lights",
                           "render/math", "render/surfaces", "render/passes", "render/film", "render/transport"]:
                 self.assertFalse(any(sources(root / moved)), root / moved)
@@ -524,7 +525,7 @@ class ModuleBoundaries(unittest.TestCase):
                     errors.append(f"{rel} -> {target}")
                 if rel.startswith("render/shaders/") and (
                         surface_scattering(target) or target.startswith((
-                            "render/integrators/transport/bssrdf/", "render/integrators/transport/volume/",
+                            "render/integrators/transport/subsurface/", "render/integrators/transport/volume/",
                             "render/integrators/transport/phase/", "render/integrators/transport/lights/",
                             "render/integrators/transport/direct/", "render/integrators/transport/mis/"))):
                     errors.append(f"{rel} -> {target}")

@@ -13,7 +13,7 @@
 #include <psycles/render/integrators/transport/state.h>
 #include <psycles/core/device/directions.h>
 #include <psycles/render/shaders/context/shader.h>
-#include <psycles/render/integrators/transport/bssrdf/beam_diffusion.h>
+#include <psycles/render/integrators/transport/subsurface/beam_diffusion.h>
 #include <psycles/render/shaders/closures/bsdf_tables.h>
 
 #include <array>
@@ -275,7 +275,7 @@ struct BeamIntersection {
     const auto &scene=path.invocation.config.scene;
     auto &pending=path.pending_subsurface_hit;
     const BeamReader reader{scene->bsdf_lut_buffer,shaders::closure::bsdf_lut::total_size+pending.diffusion_table-1u};
-    const bssrdf::BeamDiffusion<BeamReader> model{reader};
+    const subsurface::BeamDiffusion<BeamReader> model{reader};
     const Bool invert=reader.load(unsigned(beam::from_reflectance))>0.f;
     const bool spectral=path.is_spectral();
     auto a=spectral ? SampledSpectrum::zero(path.spectrum().dimension())

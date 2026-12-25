@@ -165,7 +165,7 @@ def check(build, config, engine, headless, osl=True):
             "shader_services",
             "spectrum",
             "photon",
-            "bssrdf",
+            "subsurface",
             "surface_transport",
             "bidir",
             "path_events",

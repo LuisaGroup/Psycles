@@ -3,7 +3,7 @@
 #include "reference/pbrt_scalar_ops.h"
 #include "reference/pbrt_fiber_precision.h"
 #include <psycles/scene/optical_table.h>
-#include <psycles/render/integrators/transport/bssrdf/beam_diffusion.h>
+#include <psycles/render/integrators/transport/subsurface/beam_diffusion.h>
 #include <psycles/render/integrators/transport/surface/lobes/fiber.h>
 #include <psycles/render/integrators/transport/surface/lobes/layered.h>
 #include <iostream>
@@ -122,7 +122,7 @@ void sample_eval() {
 void diffusion() {
     auto data=beam::make_table(1.33f,0,true);
     check(beam::valid_table(data),"invalid generated beam profile");
-    const psycles::render::bssrdf::BeamDiffusion<Reader> model{Reader{{data}}};
+    const psycles::render::subsurface::BeamDiffusion<Reader> model{Reader{{data}}};
     const float rho=model.albedo(.4f);
     check(rho>0 && rho<=1,"diffuse albedo inversion");
     const float radius=model.sample(rho,3.f,.55f);

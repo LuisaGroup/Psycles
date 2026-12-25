@@ -4,7 +4,7 @@
 #pragma once
 #include <psycles/scene/beam_diffusion.h>
 
-namespace psycles::render::bssrdf {
+namespace psycles::render::subsurface {
 namespace beam=scene::beam_diffusion;
 template<typename Reader>
 struct BeamDiffusion {
@@ -142,4 +142,4 @@ struct BeamDiffusion {
         return result;
     }
 };
-} // namespace psycles::render::bssrdf
+} // namespace psycles::render::subsurface
