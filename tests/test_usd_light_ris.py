@@ -542,7 +542,7 @@ def run(args):
     sppm_usd = make_sppm_ris_scene(sppm_dir, extreme_offscreen=False)
     sppm_common = [
         "--no-refractive-caustics",
-        "--caustics-method", "sppm",
+        "--integrator", "sppm",
         "--caustics-casters", "/GlassCenter,/GlassOffFrustum",
         "--caustics-receivers", "/Floor",
         "--caustics-lights", "all",

@@ -91,8 +91,8 @@ enum class DirectLightSampling : std::uint8_t {
 // Stochastic progressive photon mapping for selected caustic paths.
 // A budget of zero emits one photon per render-window pixel per iteration.
 // Radii use the same world-space units as positions in the scene snapshot.
+// Parameters only. The registered integrator owns photon allocation and execution.
 struct SppmConfig {
-    bool enabled{false};
     std::uint32_t photons_per_iteration{};
     float initial_radius{0.01f};
     bool statistics{false};

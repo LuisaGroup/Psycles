@@ -109,9 +109,8 @@ CompiledSceneDataResult compile_scene_data(
     luisa::compute::Device device,
     const EngineConfig &options,
     const scene::SceneSnapshot &snapshot,
-    const scene::RenderSettings &request_settings) {
-    const auto selection = IntegratorRegistry::instance().resolve(request_settings);
-    const auto &initial_render = selection ? *selection : request_settings;
+    const scene::RenderSettings &initial_render) {
+    const auto selection = IntegratorRegistry::instance().select(initial_render.integrator);
     CompiledSceneDataResult result;
     if (!device) {
         diagnose(result.diagnostics, "Luisa device is invalid.");
@@ -373,11 +372,11 @@ CompiledSceneDataResult compile_scene_data(
         data->volume_metadata.has_volumes(), options.next_event_estimation);
     const bool volume_enabled =
         data->volume_metadata.has_volumes() || data->volume_metadata.stack_size != 0u;
-    const bool sppm_enabled = initial_render.integrator.sppm.enabled;
-    const auto photon_capacity = sppm_enabled
+    const bool uses_photons = static_cast<bool>(selection.photons);
+    const auto photon_capacity = uses_photons
         ? scheduler::staged_subpath_capacity(data->device, options.scheduler, frames) : 0u;
-    const bool caustics_active = sppm_enabled ||
-        (!initial_render.integrator.caustics_solver.empty() &&
+    const bool caustics_active = uses_photons ||
+        (!selection.manifold.empty() &&
          (initial_render.integrator.reflective_caustics ||
           initial_render.integrator.refractive_caustics));
 
@@ -418,8 +417,7 @@ CompiledSceneDataResult compile_scene_data(
     if (initial_render.full_extent.width && initial_render.full_extent.height) {
         const auto window = effective_window(initial_render);
         const auto &batch = options.batch_film;
-        const auto plugin = IntegratorRegistry::instance().find(
-            initial_render.integrator.integrator_config);
+        const auto &plugin = selection.plugin;
         const auto cap = batch.tile_limit;
         const bool forced = cap.width || cap.height;
         const bool eligible = batch.samples && window.width && window.height &&
@@ -429,7 +427,7 @@ CompiledSceneDataResult compile_scene_data(
             window.y <= initial_render.full_extent.height - window.height &&
             std::uint64_t{window.width} * window.height <= UINT32_MAX &&
             plugin && plugin->support().tiled_film &&
-            !sppm_enabled &&
+            !uses_photons &&
             !options.path_trace && !options.texture_lod_telemetry &&
             !options.surface_closure_count_histogram;
         if (forced && (!eligible || !cap.width || !cap.height)) {
@@ -450,7 +448,7 @@ CompiledSceneDataResult compile_scene_data(
         want_sppm_vol_pass = std::any_of(
             initial_render.passes.begin(), initial_render.passes.end(),
             [](const auto &p) { return p.kind == scene::PassKind::sppm_volume_caustic; });
-        if (sppm_enabled) {
+        if (uses_photons) {
             // Until the object flags are uploaded, include a possible surface
             // domain. Scene-owned caster and mesh-light tables are in Stage C.
             sppm_bytes = photon::plan({
@@ -489,7 +487,7 @@ CompiledSceneDataResult compile_scene_data(
             ooc_partition_expected ? options.ooc_instance_partition.max_resident_slots : 0u,
         .partition_page_record_count =
             ooc_partition_expected ? snapshot.partitioned_instances->records.size() : 0ull,
-        .caustics_caster_enabled = caustics_active || sppm_enabled,
+        .caustics_caster_enabled = caustics_active,
         .caustics_caster_tri_count = caustics_caster_tri_count,
         .caustics_caster_obj_count = caustics_caster_obj_count,
         .bindless_slots =
@@ -748,7 +746,7 @@ CompiledSceneDataResult compile_scene_data(
                 data->light_tree_node_count;
         }
         data->vram_plan.stage_c_inputs.has_ambient_occlusion = data->has_ambient_occlusion;
-        if (sppm_enabled && film_pixels) {
+        if (uses_photons && film_pixels) {
             const auto request = photon::BufferRequest::for_scene(
                 *data, initial_render.integrator.sppm, film_pixels,
                 want_sppm_pass, want_sppm_vol_pass, photon_capacity);
@@ -762,7 +760,7 @@ CompiledSceneDataResult compile_scene_data(
     }
     // MNEE is the frontends' default method, including scenes in which the
     // solver never runs. Its eligibility is known after object/light upload.
-    if (!initial_render.integrator.caustics_solver.empty() &&
+    if (!selection.manifold.empty() &&
         data->scene_has_mnee_caustics()) {
         if (frame.grid.tiled()) {
             diagnose(result.diagnostics, "Film tiles cannot be forced with active manifold caustics.");

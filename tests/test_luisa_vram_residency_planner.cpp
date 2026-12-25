@@ -701,7 +701,7 @@ void test_historical_telemetry_replay() {
   // Replay 2: Caustic-rich island telemetry (SPPM + guiding + 17.74M caster tris).
   {
     const auto sppm_bytes = bd::photon::plan({
-        .config = {.enabled = true, .volume = true, .guiding = true},
+        .config = {.volume = true, .guiding = true},
         .pixels = 4096ull * 1716ull,
         .surface_pass = false,
         .volume_pass = false,

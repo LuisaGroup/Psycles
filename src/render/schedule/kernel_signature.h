@@ -6,6 +6,11 @@
 #include "../sensors/film/auxiliary.h"
 
 #include <cstdint>
+#include <memory>
+
+namespace psycles::render {
+class PhotonProvider;
+}
 
 namespace psycles::render::detail {
 
@@ -35,6 +40,7 @@ struct SessionKernelSignature {
     std::shared_ptr<const CausticsSolverPlugin> caustics;
     bool sms_unbiased{true};
     std::uint32_t sms_max_trials{8u};
+    std::shared_ptr<const PhotonProvider> photon_provider{};
     scene::SppmConfig sppm{};
     std::uint32_t captured_query_pixels{};
     std::uint32_t sppm_pixels{};

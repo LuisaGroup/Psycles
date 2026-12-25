@@ -12,7 +12,6 @@ BufferRequest BufferRequest::for_scene(
 }
 
 core::RenderMemoryPlan plan(const BufferRequest &request) noexcept {
-    if (!request.config.enabled) { return {}; }
     if (!request.valid()) { return {0u, UINT64_MAX, UINT64_MAX}; }
     const Buffers storage{request};
     auto result = storage.plan();

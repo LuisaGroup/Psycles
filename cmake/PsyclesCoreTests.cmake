@@ -917,6 +917,11 @@ if(PSYCLES_BUILD_TESTS)
 
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
+        if(TARGET psycles_render_usd_scene)
+            add_test(NAME psycles.usd_cli_selection
+                COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tests/test_usd_cli_selection.py"
+                        "$<TARGET_FILE:psycles_render_usd_scene>")
+        endif()
         if(TARGET psycles_render_usd_scene AND TARGET OpenImageIO::OpenImageIO
                 AND TEST psycles.integrator_storage_vk)
             execute_process(COMMAND "${Python3_EXECUTABLE}" -B -c "import numpy, OpenImageIO"

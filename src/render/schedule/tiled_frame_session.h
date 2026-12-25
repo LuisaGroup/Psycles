@@ -93,7 +93,7 @@ public:
                   i.nee_ris_adaptive == initial.nee_ris_adaptive &&
                   i.nee_ris_candidates == initial.nee_ris_candidates &&
                   i.integrator_config == initial.integrator_config &&
-                  i.caustics_solver == initial.caustics_solver && !i.sppm.enabled;
+                  i.caustics_solver == initial.caustics_solver;
     if (_compatible) {
       _settings = settings;
       _session->reset(window_settings(0u));
@@ -111,8 +111,7 @@ public:
     const auto &w = _grid.window;
     if (!_compatible || _submitted || _cancelled.load() || samples.first || samples.offset ||
         samples.count != _spp || samples.total != _spp ||
-        window.x != w.x || window.y != w.y || window.width != w.width || window.height != w.height ||
-        _settings.integrator.sppm.enabled) return false;
+        window.x != w.x || window.y != w.y || window.width != w.width || window.height != w.height) return false;
     _submitted = true;
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();

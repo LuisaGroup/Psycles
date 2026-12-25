@@ -10,10 +10,10 @@ composed intensity and exposure fixed when comparing methods.
 Select `--integrator sppm` to run the progressive estimator. It records
 the shared camera transport and replaces selected caustic paths with
 the photon estimate. It requires marked casters and sources. It does
-not replace arbitrary diffuse indirect lighting. The older
-`--caustics-method sppm` selection on a path request resolves to the
-same estimator before memory planning. A separate manifold solver or
-a different integrator cannot consume those photons.
+not replace arbitrary diffuse indirect lighting. The integrator supplies the
+photon map to memory planning and transport. Photon parameters on their own
+cannot select an estimator. Use `--caustics-method` for manifold solving
+without SPPM.
 
 ## Reproduce the test scene
 

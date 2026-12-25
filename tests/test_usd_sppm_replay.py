@@ -91,11 +91,10 @@ def run(args):
                          rf"to={connection[1]} write=[1-9]", resident[3])
     assert min(resident[1].mean(), resident[2].mean()) > .01
     counts = photon_counts(resident[3])
-    # A registered SPPM estimator and the old caustics selector must use
-    # identical film, photon addresses and update cadence across batches.
-    standalone = render(args, "standalone", standalone=True, batch=2, **options)
-    assert photon_counts(standalone[3]) == counts
-    for expected, actual in zip(resident[:3], standalone[:3]):
+    # Photon sampling uses the same absolute addresses under progressive dispatch.
+    batched = render(args, "batched", batch=2, **options)
+    assert photon_counts(batched[3]) == counts
+    for expected, actual in zip(resident[:3], batched[:3]):
         np.testing.assert_allclose(actual, expected, rtol=5.e-5, atol=2.e-6)
     for name, flags in (("mesh", ooc), ("pages", vt), ("both", ooc + vt)):
         test = render(args, name, extra=flags, **options)

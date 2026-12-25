@@ -11,7 +11,7 @@ namespace psycles::render::detail::nrc {
 // as that prediction. Uncached renders do not use these restrictions.
 [[nodiscard]] inline std::string_view attachment_error(
     const scene::RenderSettings &settings, bool rgb_cache, bool volumes,
-    bool manifold_caustics) noexcept {
+    bool caustics) noexcept {
   const auto &path = settings.integrator;
   const auto &config = path.integrator_config;
   if (!config.use_nrc) { return {}; }
@@ -21,8 +21,7 @@ namespace psycles::render::detail::nrc {
     return "The NRC surface cache currently predicts RGB radiance only.";
   }
   if (volumes) { return "NRC training suffixes do not yet evaluate participating media."; }
-  if (path.sppm.enabled ||
-      (manifold_caustics && !path.caustics_solver.empty())) {
+  if (caustics) {
     return "NRC training suffixes do not include photon or manifold caustics.";
   }
   if (path.sample_clamp_direct > 0.f || path.sample_clamp_indirect > 0.f) {

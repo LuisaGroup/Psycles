@@ -40,7 +40,7 @@ def scene(*, albedo=.8, medium=.1, second=False, both=False, blocker=False, ordi
 
 def render(args, name, *, text=None, volume=True, regular=False, mode="none", photons=65539,
            spp=12, width=96, batch=0, volume_depth=3, radius=.17, casters="Interface",
-           receiver="Bed", surface_radius=.095, extra=(), standalone=False, **options):
+           receiver="Bed", surface_radius=.095, extra=(), **options):
     folder = args.out / name
     folder.mkdir(parents=True)
     w, h = width, width // 2
@@ -54,7 +54,7 @@ def render(args, name, *, text=None, volume=True, regular=False, mode="none", ph
            "--no-refractive-caustics", "--no-reflective-caustics",
            "--out-exr", str(exr), "--spectral-mode", mode, "--include-volumes",
            "--volume-bounces", str(volume_depth),
-           "--integrator" if standalone else "--caustics-method", "sppm",
+           "--integrator", "sppm",
            "--caustics-casters", casters, "--sppm-photons", str(photons),
            "--sppm-radius", str(surface_radius), "--sppm-stats", "--sppm-pass"]
     if receiver:

@@ -80,7 +80,7 @@ void print_usage(const char *argv0) {
         << "  --no-payloads --no-light-tree\n"
         << "  --exposure <stops> --tonemap --no-tonemap (default: plain linear->sRGB)\n"
         << "  --no-shadow-elements <csv> --caustics-casters <csv> --caustics-receivers <csv|all>\n"
-        << "  --caustics-lights <csv|all> --caustics-method <mnee|sms|sppm> --disable-lights <csv>\n"
+        << "  --caustics-lights <csv|all> --caustics-method <mnee|sms|none> --disable-lights <csv>\n"
         << "  --sppm-photons <per-iteration> --sppm-radius <world units> --sppm-stats --sppm-pass\n"
         << "  --sppm-ris-candidates <0=auto|1..128> --sppm-guiding | --no-sppm-guiding (default: on)\n"
         << "  --nee-ris-candidates <0=auto|1..64> --nee-ris-adaptive | --no-nee-ris-adaptive (default: on)\n"
@@ -668,8 +668,11 @@ void print_usage(const char *argv0) {
             if (!v) return false;
             if (v->empty()) return false;
             args.caustics_method_explicit = true;
-            args.sppm.enabled = *v == "sppm";
-            args.caustics_solver = args.sppm.enabled || *v == "none" ? "" : std::string{*v};
+            if (*v == "sppm") {
+                std::cerr << "SPPM is an integrator. Use --integrator sppm\n";
+                return false;
+            }
+            args.caustics_solver = *v == "none" ? "" : std::string{*v};
         } else if (a == "--integrator") {
             const auto v = next_val(a);
             if (!v || v->empty()) return false;
@@ -941,24 +944,20 @@ void print_usage(const char *argv0) {
     }
     if (args.devices.backend.empty()) args.devices.backend = "vk";
     if (args.devices.list_devices) return true;
-    if (args.integrator_config.plugin_name == "sppm") {
+    const bool photons = args.integrator_config.plugin_name == "sppm";
+    if (photons) {
         if (args.caustics_method_explicit && !args.caustics_solver.empty()) {
             std::cerr << "SPPM cannot be combined with a manifold solver\n";
             return false;
         }
         args.caustics_solver.clear();
-        args.sppm.enabled = true;
-    } else if (args.sppm.enabled && args.integrator_config.plugin_name != "path") {
-        std::cerr << "Photon caustics require the path or sppm integrator\n";
-        return false;
     }
-    if (args.sppm.volume &&
-        (!args.sppm.enabled || !args.include_volumes)) {
+    if (args.sppm.volume && (!photons || !args.include_volumes)) {
         std::cerr << "Volume caustics require SPPM and --include-volumes\n";
         return false;
     }
-    if (args.sppm_pass && !args.sppm.enabled) {
-        std::cerr << "--sppm-pass requires --integrator sppm or --caustics-method sppm\n";
+    if (args.sppm_pass && !photons) {
+        std::cerr << "--sppm-pass requires --integrator sppm\n";
         return false;
     }
     if (args.spp == 0u || (args.checkpoint && (!args.progress_spp || args.out_exr.empty()))) {

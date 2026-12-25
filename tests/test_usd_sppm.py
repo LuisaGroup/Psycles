@@ -164,7 +164,7 @@ def run(args):
         if not regular:
             cmd += ["--photon-only-lights", light]
         if active:
-            cmd += ["--caustics-method", "sppm", "--caustics-casters", "Interface",
+            cmd += ["--integrator", "sppm", "--caustics-casters", "Interface",
                     "--caustics-receivers", "Bed", "--sppm-photons", str(photons),
                     "--sppm-radius", "0.08"]
             if statistics:

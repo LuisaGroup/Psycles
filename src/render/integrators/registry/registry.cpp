@@ -1,5 +1,7 @@
 #include "builtins.h"
 
+#include <utility>
+
 namespace psycles::render {
 
 IntegratorRegistry::IntegratorRegistry() noexcept {
@@ -23,26 +25,14 @@ IntegratorRegistry &IntegratorRegistry::instance() noexcept {
   return registry;
 }
 
-std::optional<scene::RenderSettings> IntegratorRegistry::resolve(
-    const scene::RenderSettings &request) const {
-  const auto &settings = request.integrator;
-  if (settings.sppm.enabled) {
-    // Older scenes select SPPM through the caustics field on a path request.
-    if (settings.integrator_config.plugin_name != "path") { return std::nullopt; }
-    auto result = request;
-    result.integrator.integrator_config.plugin_name = "sppm";
-    return result;
-  }
-  const auto plugin = find(settings.integrator_config);
-  if (dynamic_cast<const PhotonProvider *>(plugin.get()) == nullptr) {
-    return std::nullopt;
-  }
-  auto result = request;
-  result.integrator.sppm.enabled = true;
-  // PathIntegratorSettings defaults to MNEE. Explicit, conflicting CLI
-  // choices are diagnosed by the adapter before reaching this boundary.
-  if (settings.caustics_solver == "mnee") { result.integrator.caustics_solver.clear(); }
-  return result;
+IntegratorSelection IntegratorRegistry::select(const scene::PathIntegratorSettings &settings) const {
+  auto plugin = find(settings.integrator_config);
+  auto photons = std::dynamic_pointer_cast<const PhotonProvider>(plugin);
+  // MNEE is the default on a fresh path request. A photon estimator owns
+  // the selected caustic paths. Adapters diagnose explicit solver conflicts.
+  auto manifold = settings.caustics_solver;
+  if (photons && manifold == "mnee") { manifold.clear(); }
+  return {std::move(plugin), std::move(photons), std::move(manifold)};
 }
 
 std::shared_ptr<IntegratorInstance>

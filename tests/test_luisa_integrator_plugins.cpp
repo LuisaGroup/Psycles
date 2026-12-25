@@ -358,31 +358,26 @@ public:
     std::cerr << "Default path plugin identity or capabilities are ambiguous\n";
     return false;
   }
-  c::RenderSettings ordinary;
-  if (reg.resolve(ordinary)) { return false; }
-  auto compatibility = ordinary;
-  compatibility.integrator.caustics_solver.clear();
-  compatibility.integrator.sppm.enabled = true;
-  compatibility.integrator.sppm.volume = true;
-  compatibility.integrator.sppm.photons_per_iteration = 32771u;
-  auto explicit_request = compatibility;
-  explicit_request.integrator.sppm.enabled = false;
-  explicit_request.integrator.integrator_config.plugin_name = "sppm";
-  const auto legacy = reg.resolve(compatibility);
-  const auto selected = reg.resolve(explicit_request);
-  if (!legacy || !selected || reg.resolve(*legacy) || reg.resolve(*selected) ||
-      legacy->integrator.integrator_config.plugin_name != "sppm" ||
-      legacy->integrator.integrator_config != selected->integrator.integrator_config ||
-      legacy->integrator.sppm != selected->integrator.sppm ||
-      legacy->integrator.sppm != compatibility.integrator.sppm ||
-      !legacy->integrator.caustics_solver.empty() || !selected->integrator.caustics_solver.empty()) {
-    std::cerr << "SPPM registry resolution lost the requested photon settings\n";
+  c::PathIntegratorSettings request;
+  request.sppm.volume = true;
+  request.sppm.photons_per_iteration = 32771u;
+  const auto ordinary = reg.select(request);
+  if (ordinary.plugin != standard || ordinary.photons || ordinary.manifold != "mnee") {
+    std::cerr << "Inactive photon parameters changed path selection\n";
     return false;
   }
-  ordinary.integrator.integrator_config.plugin_name = "sppm";
-  const auto direct = reg.resolve(ordinary);
-  if (!direct || !direct->integrator.sppm.enabled ||
-      !direct->integrator.caustics_solver.empty() || ordinary.integrator.sppm.enabled) {
+  request.integrator_config.plugin_name = "sppm";
+  const auto selected = reg.select(request);
+  if (selected.plugin != reg.find("sppm") || !selected.photons ||
+      selected.photons.get() != dynamic_cast<const b::PhotonProvider *>(selected.plugin.get()) ||
+      !selected.manifold.empty() || request.caustics_solver != "mnee" ||
+      request.sppm.photons_per_iteration != 32771u || !request.sppm.volume) {
+    std::cerr << "SPPM lost its provider or mutated the request\n";
+    return false;
+  }
+  request.caustics_solver = "sms";
+  if (reg.select(request).manifold != "sms") {
+    std::cerr << "Explicit manifold conflict silently discarded\n";
     return false;
   }
   reg.register_plugin(std::make_shared<CustomConstantIntegratorPlugin>());

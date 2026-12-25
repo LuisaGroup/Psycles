@@ -848,9 +848,7 @@ DeviceSession::DeviceSession(
   initialize(settings);
 }
 
-void DeviceSession::reset(const RenderSettings &request_settings) {
-  const auto selection = IntegratorRegistry::instance().resolve(request_settings);
-  const auto &settings = selection ? *selection : request_settings;
+void DeviceSession::reset(const RenderSettings &settings) {
   if (!valid_transport_settings(*_scene, settings)) {
     _cancelled.store(true);
     return;

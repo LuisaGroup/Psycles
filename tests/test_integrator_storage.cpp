@@ -243,7 +243,7 @@ void check_direct_light(Device &device) {
 void check_sppm(Device &device) {
   namespace photon = impl::photon;
   photon::BufferRequest request{
-      .config = {.enabled = false, .ris_candidates = 1u, .guiding = true},
+      .config = {.ris_candidates = 1u, .guiding = true},
       .pixels = 13u, .surface_pass = false, .volume_pass = false,
       .lights = 0u, .caster_triangles = 64u, .surface_receivers = true};
   const auto check = [&](std::uint64_t expected) {
@@ -257,8 +257,10 @@ void check_sppm(Device &device) {
             "SPPM buffer sizes disagree with the cold reservation");
     return buffers;
   };
-  require(!check(0u).progress, "Disabled SPPM allocated device state");
-  request.config.enabled = true;
+  photon::Buffers unused;
+  require(!unused.plan().additional && !unused.plan().retained, "Inactive photon reservation");
+  unused.reserve(device);
+  require(!unused.plan().current && !unused.progress, "Inactive SPPM allocated device state");
   // Independent accounting for 13 default photons and a 16-cell CSR.
   // Includes the last offset, one scan sum, 18 counters and an emitter sentinel.
   constexpr auto core_bytes = [](std::uint64_t photons, std::uint64_t cells,

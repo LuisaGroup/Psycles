@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -132,6 +131,14 @@ public:
       bool record_surface, bool record_volume) const = 0;
 };
 
+// Resolve the host roles once for each planning or execution decision.
+// Photon settings alone never change the selected estimator.
+struct IntegratorSelection {
+  std::shared_ptr<const IntegratorPlugin> plugin;
+  std::shared_ptr<const PhotonProvider> photons;
+  std::string manifold;
+};
+
 class IntegratorRegistry final : public core::PluginRegistry<IntegratorPlugin> {
   IntegratorRegistry() noexcept;
 
@@ -141,10 +148,7 @@ public:
 
   [[nodiscard]] static IntegratorRegistry &instance() noexcept;
 
-  // Return a replacement only when an input selection needs normalization.
-  // Use the same interpretation before memory planning and session setup.
-  [[nodiscard]] std::optional<scene::RenderSettings> resolve(
-      const scene::RenderSettings &request) const;
+  [[nodiscard]] IntegratorSelection select(const scene::PathIntegratorSettings &settings) const;
   using core::PluginRegistry<IntegratorPlugin>::find;
   [[nodiscard]] std::shared_ptr<const IntegratorPlugin>
   find(const scene::IntegratorConfig &config) const noexcept {

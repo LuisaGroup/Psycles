@@ -115,8 +115,8 @@ struct Buffers {
     std::uint32_t emitters{};
     std::uint32_t cached_triangles{};
 
+    Buffers() = default;
     explicit Buffers(const BufferRequest &request) {
-        if (!request.config.enabled) { return; }
         if (!request.valid()) {
             throw std::invalid_argument("Invalid SPPM storage domain");
         }

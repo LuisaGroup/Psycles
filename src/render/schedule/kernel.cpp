@@ -327,7 +327,8 @@ DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
     auto scene = _scene;
     const auto render_window = _window;
     const auto count = std::max<std::size_t>(pixel_count(), 1u);
-    const auto integrator = settings.integrator;
+    const auto &integrator = settings.integrator;
+    const auto selection = IntegratorRegistry::instance().select(integrator);
     const auto bounce_limits = kernel_bounce_limits(
         {.maximum = integrator.max_bounces,
          .minimum = integrator.min_bounces,
@@ -395,7 +396,7 @@ DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
         scene->environment_in_light_distribution &&
         !scene->environment_emission_is_constant;
     const auto caustics = CausticsSolverRegistry::instance().resolve(
-        integrator.caustics_solver, *scene);
+        selection.manifold, *scene);
     const auto nee_ris_bands = nee_ris_band_allowance(
         integrator.nee_ris_candidates,
         integrator.nee_ris_adaptive,
@@ -574,11 +575,12 @@ DeviceSession::update_kernel_parameters(const RenderSettings &settings) {
         .caustics = caustics,
         .sms_unbiased = integrator.sms_unbiased,
         .sms_max_trials = integrator.sms_max_trials,
-        .sppm = integrator.sppm,
+        .photon_provider = selection.photons,
+        .sppm = selection.photons ? integrator.sppm : scene::SppmConfig{},
         .captured_query_pixels = integrator.integrator_config.caches_path()
                                      ? static_cast<std::uint32_t>(count) : 0u,
         // Progressive counts and photon radii are indexed in window space.
-        .sppm_pixels = integrator.sppm.enabled
+        .sppm_pixels = selection.photons
                            ? static_cast<std::uint32_t>(count) : 0u,
         .sppm_pass = std::any_of(settings.passes.begin(), settings.passes.end(),
                                 [](const auto &p) { return p.kind == PassKind::sppm_caustic; }),
@@ -814,12 +816,9 @@ void DeviceSession::initialize_executor(
         prepare_runner_depth(_custom_integrator_runner.get(), _kernel_parameters.max_bounces);
     }
     if (!_custom_integrator_runner) {
-        if (signature.sppm.enabled) {
-            const auto plugin = IntegratorRegistry::instance().find(signature.integrator_config);
-            const auto *provider = dynamic_cast<const PhotonProvider *>(plugin.get());
-            LUISA_ASSERT(provider, "Missing photon provider for '{}'.", signature.integrator_config.plugin_name);
-            _photon_map = provider->create_map(kernel_config, executor_config, signature.sppm_pass,
-                                         signature.sppm_volume_pass);
+        if (signature.photon_provider) {
+            _photon_map = signature.photon_provider->create_map(
+                kernel_config, executor_config, signature.sppm_pass, signature.sppm_volume_pass);
             kernel_config.photon_map = _photon_map;
         }
         _render_executor = build_path_kernel_executor(
@@ -957,7 +956,7 @@ void DeviceSession::initialize(const RenderSettings &settings,
         const auto steady = compute_steady_local_ceiling(telemetry);
         const std::uint64_t live_usage = telemetry.local_usage_bytes.value_or(0ull);
         std::uint64_t upcoming_sppm_bytes = 0ull;
-        if (will_rebuild && signature.sppm.enabled) {
+        if (will_rebuild && signature.photon_provider) {
             // A reset can change film extent, photons, guides or output passes
             // independently of the settings used when compiling the scene.
             const auto request = photon::BufferRequest::for_scene(
@@ -1101,9 +1100,7 @@ void DeviceSession::initialize(const RenderSettings &settings,
 
 bool DeviceSession::update_camera(
     const CameraDesc &camera,
-    const RenderSettings &request_settings) {
-    const auto selection = IntegratorRegistry::instance().resolve(request_settings);
-    const auto &settings = selection ? *selection : request_settings;
+    const RenderSettings &settings) {
     [[maybe_unused]] const platform::CostModelScope cost_output{_options.tuning.cost_model_dir};
     if (!valid_transport_settings(*_scene, settings)) { return false; }
     _camera = camera;

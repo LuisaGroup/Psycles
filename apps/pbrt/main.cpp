@@ -485,7 +485,8 @@ void render_scene(const char *program,Options &o,const PbrtFilmSettings &f,
     it.light_sampling_threshold=0.f;
     it.caustics_solver.clear();
     if (o.load.mark_caustics) {
-        it.sppm={.enabled=true,.photons_per_iteration=o.photons,.initial_radius=o.radius,
+        it.integrator_config.plugin_name="sppm";
+        it.sppm={.photons_per_iteration=o.photons,.initial_radius=o.radius,
                  .statistics=o.sppm_stats,.volume=o.sppm_volume,.volume_radius=o.volume_radius,
                  .ris_candidates=1u,.guiding=false,.environment_only=true};
     }

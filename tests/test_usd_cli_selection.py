@@ -1,0 +1,20 @@
+"""Check argument conflicts before device selection or scene loading."""
+
+import subprocess
+import sys
+
+
+def reject(message, *options):
+    proc = subprocess.run([sys.argv[1], *options], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, errors="replace", timeout=30)
+    if proc.returncode == 0 or message not in proc.stdout:
+        raise AssertionError((options, proc.returncode, proc.stdout))
+
+
+if __name__ == "__main__":
+    reject("Use --integrator sppm", "--caustics-method", "sppm")
+    reject("--sppm-pass requires --integrator sppm", "--integrator", "path", "--sppm-pass")
+    reject("Volume caustics require SPPM", "--integrator", "path", "--sppm-volume", "--include-volumes")
+    for method in ("sms", "mnee"):
+        reject("SPPM cannot be combined", "--integrator", "sppm", "--caustics-method", method)
+        reject("SPPM cannot be combined", "--caustics-method", method, "--integrator", "sppm")
