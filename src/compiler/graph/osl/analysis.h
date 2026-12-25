@@ -24,6 +24,8 @@ struct ScriptAnalysis {
   std::string invalid_volume_closure;
   std::uint32_t closure_calls{};
   std::uint32_t closure_slots{};
+  std::uint32_t volume_phases{};
+  bool has_medium{};
   bool has_bytecode{};
   bool has_loop{};
   bool has_transparent{};

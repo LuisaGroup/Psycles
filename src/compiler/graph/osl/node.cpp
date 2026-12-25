@@ -1,6 +1,7 @@
 #include "node.h"
 
 #include "../properties.h"
+#include "../../osl/closures.h"
 
 #include <psycles/compiler/svm/compiler.h>
 #include <psycles/scene/dynamic_sockets.h>
@@ -44,9 +45,15 @@ bool ScriptGraphNode::has_surface_emission() const noexcept {
 
 ClosureBudget ScriptGraphNode::closure_budget() const noexcept {
   if (!_has_closure_output) { return {}; }
+  if (_analysis.has_medium) {
+    // OSL absorption and emission update coefficients without allocating.
+    const auto phases = _analysis.has_loop && _analysis.volume_phases != 0u
+                            ? max_closures : std::min(_analysis.volume_phases, max_closures);
+    return ClosureBudget::volume(phases);
+  }
   const auto slots = _analysis.has_loop || _analysis.closure_calls == 0u
-                         ? 8u : std::clamp(_analysis.closure_slots, 1u, 8u);
-  return {.total = 0u, .surface = slots};
+                         ? max_closures : std::min(_analysis.closure_slots, max_closures);
+  return {.total = slots, .surface = slots};
 }
 
 ClosureUsage ScriptGraphNode::get_surface_closure_usage() const noexcept {

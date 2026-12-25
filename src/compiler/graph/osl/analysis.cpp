@@ -53,7 +53,6 @@ namespace {
       closure_name == "oren_nayar_diffuse_bsdf" ||
       closure_name == "translucent" || closure_name == "translucent_bsdf" ||
       closure_name == "transparent" || closure_name == "transparent_bsdf" ||
-      closure_name == "emission" || closure_name == "background" ||
       closure_name == "holdout" || closure_name == "reflection" ||
       closure_name == "refraction" || closure_name == "sheen" ||
       closure_name == "sheen_bsdf" || closure_name == "ashikhmin_velvet" ||
@@ -211,7 +210,14 @@ ScriptAnalysis analyze_script(std::string_view oso) {
         }
       }
       const auto medium = volume_closure(resolved_name);
-      scan.closure_slots += medium ? 1u : oso_closure_slot_cost(resolved_name);
+      if (medium) {
+        scan.has_medium = true;
+        if (medium->tag != ClosureTag::absorption) {
+          ++scan.volume_phases;
+        }
+      } else if (resolved_name != "emission" && resolved_name != "background") {
+        scan.closure_slots += oso_closure_slot_cost(resolved_name);
+      }
       if (resolved_name == "transparent" || resolved_name == "transparent_bsdf") {
         scan.has_transparent = true;
       } else if (resolved_name == "emission" || resolved_name == "background") {

@@ -12,8 +12,7 @@ ClosureBudget GraphNode::closure_budget() const noexcept {
     return {};
   }
   if (CLOSURE_IS_VOLUME(type)) {
-    // Cycles MAX_VOLUME_STACK_SIZE, independent of the active stack depth.
-    return {.total = 32u, .surface = 0u};
+    return ClosureBudget::volume();
   }
   std::uint32_t slots = 1u;
   if (CLOSURE_IS_BSSRDF(type)) {

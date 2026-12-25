@@ -151,6 +151,10 @@ end
         require(volume.table.valid && volume.table.osl_scripts.size() == 1u &&
                     volume.table.osl_scripts.front().closure_output == compiler::svm::SHADER_TYPE_VOLUME,
                 "volume script did not reach the volume entry");
+        const auto &metadata = volume.shader_metadata.at(0u);
+        const auto slots = std::string_view{name} == "rayleigh" ? 32u : 0u;
+        require(metadata.num_closures == slots && metadata.surface_num_closures == 0u,
+                "OSL phase capacity was charged to the wrong domain");
         const auto surface = lower_closure(name, scene::ShaderDomain::surface);
         require(!surface.table.valid &&
                     surface.table.diagnostic.find("unsupported OSL surface closure") != std::string::npos &&
@@ -185,6 +189,9 @@ end
     graph.set_root(domain, scene::OutputRef{node, "Result"});
     const auto compiled = compile(graph);
     const auto &scripts = compiled.table.osl_scripts;
+    require(compiled.shader_metadata.at(0u).num_closures == 0u &&
+                compiled.shader_metadata.at(0u).surface_num_closures == 0u,
+            "OSL emission consumed a closure slot");
     require(scripts.size() == 1u && scripts.front().closure_output ==
                 (domain == scene::ShaderDomain::surface ? compiler::svm::SHADER_TYPE_SURFACE
                                                         : compiler::svm::SHADER_TYPE_VOLUME),

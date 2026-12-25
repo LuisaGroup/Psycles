@@ -7,6 +7,8 @@
 
 namespace psycles::compiler::osl {
 
+inline constexpr std::uint32_t max_closures = 8u;
+
 enum class ClosureTag : std::uint32_t {
   none = 0u,
   diffuse = 1u,

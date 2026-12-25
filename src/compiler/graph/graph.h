@@ -100,6 +100,12 @@ struct GraphOutput;
 struct ClosureBudget {
   std::uint32_t total{};
   std::uint32_t surface{};
+
+  // MAX_VOLUME_STACK_SIZE is the scene-wide bound. The active stack depth
+  // may be smaller after transport specialization.
+  [[nodiscard]] static constexpr ClosureBudget volume(std::uint32_t phases = 1u) noexcept {
+    return {.total = 32u * phases, .surface = 0u};
+  }
 };
 
 struct GraphAttributeContext {

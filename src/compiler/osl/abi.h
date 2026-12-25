@@ -10,8 +10,6 @@
 
 namespace psycles::compiler::osl {
 
-inline constexpr std::uint32_t max_closures = 8u;
-
 struct EvalGlobals {
   luisa::float3 P{};
   luisa::float3 dPdx{};
