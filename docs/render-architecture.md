@@ -70,8 +70,12 @@ same typed visitor measures and allocates private buffers for each layout.
 ReSTIR PT prepares its [candidate shaders](../src/render/integrators/restir_pt/candidates.cpp)
 during executor construction. The [candidate walk](../src/render/integrators/restir_pt/walk.cpp)
 borrows the current sample, filter and camera inputs. The primary pass
-compacts surviving rays. Each indirect walk uses its logical index in
-that list to recover the original pixel. All modes [shade the same bounce](../src/render/integrators/restir_pt/bounce.h)
+compacts the pixel IDs of surviving paths. Each indirect walk uses its
+logical index in that list to recover the original pixel. The outgoing
+ray lives in the pixel's walk record. The intersection step [reads it](../src/render/integrators/transport/ris/candidate.h)
+after resumption, including both self-intersection IDs. Only the explicit
+queue walk needs a second list for the next compaction.
+All modes [shade the same bounce](../src/render/integrators/restir_pt/bounce.h)
 and resolve smooth visibility before the next bounce reads the GI reservoir.
 Only the explicit queue mode allocates a smooth shadow queue. The walk drains
 deep and delayed direct visibility after the last bounce, then finalizes

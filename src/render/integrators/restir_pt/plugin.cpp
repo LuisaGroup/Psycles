@@ -392,7 +392,8 @@ private:
     ShaderOption opt{};
     opt.enable_cache = _enable_cache;
 
-    restir_compile_init_aux_kernels(scene, is_cpu, opt, _aux_kernels);
+    restir_compile_init_aux_kernels(scene, is_cpu, _mode == scheduler::SubpathMode::queued,
+                                    opt, _aux_kernels);
     restir_compile_shift_kernels(scene, proj, is_cpu, _has_non_lambertian,
                                  opt, _shift_kernels);
     restir_compile_reuse_kernels(scene, proj, is_cpu, _int_cfg.restir_temporal_reuse,

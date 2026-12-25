@@ -240,7 +240,6 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
                      BufferFloat2 m_pair,
                      BufferFloat direct_emit,
                      BufferUInt active_out,
-                     BufferVar<WfTraceRayGpu> trace_rays,
                      BufferVar<RestirShadowRayGpu> di_rays,
                      BufferFloat4 di_fw_pl,
                      BufferVar<RestirDiGeomGpu> di_geom_pl,
@@ -375,13 +374,6 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
                       const UInt oslot = counters.atomic(1u).fetch_add(1u);
                       $if(oslot < pixel_count) {
                         active_out.write(oslot, pix);
-                        Var<WfTraceRayGpu> tr{};
-                        tr.origin = no;
-                        tr.t_max = kInfDist;
-                        tr.dir = bs.wo;
-                        tr.skip_inst = hit.inst;
-                        tr.skip_prim = hit.prim;
-                        trace_rays.write(oslot, tr);
                       };
                     };
                   };
@@ -404,7 +396,6 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
               delayed_di = has_non_lambertian](
                  BufferVar<RestirInitWalkGpu> walks,
                  BufferUInt active_in,
-                 BufferVar<WfTraceRayGpu> first_rays,
                  BufferFloat4 prim_ng_depth,
                  BufferFloat4 prim_p_flags,
                  BufferFloat4 prim_ns_scale,
@@ -444,7 +435,6 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
         const UInt lane = dispatch_x();
         $if(lane >= min(counters.read(1u), pixel_count)) { $return(); };
         const UInt pix = active_in.read(lane);
-        auto ray = first_rays.read(lane);
         const recording::IndirectBounce bounce{
             prim_ng_depth, prim_p_flags, prim_ns_scale, prim_alb, prim_beta, prim_wi_bu, prim_ip_bv,
             prim_fb, m_pair, direct_emit, di_em_fw, di_em_geom, gi_fw, gi_geom, gi_init_wsum, gi_init_rng,
@@ -454,25 +444,31 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
         scheduler::record_subpath_walk(
             cuts, 2u, max_depth + 2u,
             [&](const auto &emit) noexcept { emit(); },
-            [&] { return trace_candidate(scene, ray, is_cpu); },
-            [&](UInt depth, const Var<WfTraceHitGpu> &hit, const auto &emit) noexcept {
+            [&]() noexcept {
+              struct Vertex {
+                Var<RestirInitWalkGpu> walk;
+                Var<WfTraceHitGpu> hit;
+              };
+              const auto ws = walks.read(pix);
+              return Vertex{ws, trace_candidate(scene, continuation_ray(ws), is_cpu)};
+            },
+            [&](UInt depth, const auto &vertex, const auto &emit) noexcept {
               Float4 value_meta = make_float4(0.0f);
               UInt flags = 0u;
               scheduler::record_shadow_step<RestirShadowRayGpu>(
                   cuts,
                   [&](const auto &shadow) noexcept {
-                    auto ws = walks.read(pix);
+                    auto ws = vertex.walk;
                     bounce.shade(
                         scene, proj, light_meta, lt_callables, delayed_di, emit_di_nee_at_primary,
-                        pix, depth, hit, ws,
+                        pix, depth, vertex.hit, ws,
                         [&](const auto &sr, const auto &pl) noexcept {
                           value_meta = make_float4(pl.F0_pdf.xyz(), pl.wo_seed.w);
                           flags = as<luisa::uint>(pl.L_tail_mode.w) >> 4u;
                           shadow(sr);
                         },
-                        [&](const auto &next, const auto &tr) noexcept {
+                        [&](const auto &next) noexcept {
                           walks.write(pix, next);
-                          ray = tr;
                           emit();
                         });
                   },
@@ -515,7 +511,6 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
                      BufferFloat rc_sum_F,
                      BufferFloat rc_sum_Ltail,
                      BufferUInt active_out,
-                     BufferVar<WfTraceRayGpu> trace_rays,
                      BufferVar<RestirShadowRayGpu> deep_nee_rays,
                      BufferVar<RestirDeepNeePayloadGpu> deep_nee_payloads,
                      BufferVar<RestirShadowRayGpu> smooth_nee_rays,
@@ -558,12 +553,11 @@ void CandidateKernels::compile(const std::shared_ptr<SceneData> &scene, scene::C
                 smooth_nee_payloads.write(nslot, pl);
               };
             },
-            [&](const auto &next, const auto &tr) noexcept {
+            [&](const auto &next) noexcept {
               walks.write(pix, next);
               const UInt oslot = counters.atomic(out_off).fetch_add(1u);
               $if(oslot < pixel_count) {
                 active_out.write(oslot, pix);
-                trace_rays.write(oslot, tr);
               };
             });
         tid += dispatch_size_x();

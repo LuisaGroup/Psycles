@@ -17,8 +17,11 @@ struct SubpathQueues {
 };
 
 template<typename Queues, typename Request>
-void visit_subpath_queues(Queues &queues, std::uint32_t lanes, Request request) {
-  request(queues.active_a, lanes);
+void visit_subpath_queues(Queues &queues, std::uint32_t lanes, Request request,
+                          bool ping_pong = true) {
+  // A dense primary pass can feed a single compact list (B) to the walk.
+  // Only a walk that compacts again needs the other half of the pair.
+  request(queues.active_a, ping_pong ? lanes : 0u);
   request(queues.active_b, lanes);
   request(queues.trace_rays, lanes);
   request(queues.trace_hits, lanes);

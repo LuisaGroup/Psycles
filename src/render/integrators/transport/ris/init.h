@@ -15,7 +15,7 @@ namespace psycles::render::detail::ris {
 
 struct RestirInitAuxKernels {
   std::optional<Shader1D<
-        Buffer<luisa::uint>, Buffer<bidir::WfTraceRayGpu>,
+        Buffer<bidir::WfTraceRayGpu>,
         Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float2>,
         Buffer<luisa::uint>, Buffer<float>, Buffer<luisa::uint>,
       Buffer<luisa::uint>, Buffer<float>, Buffer<float>,
@@ -49,26 +49,24 @@ struct RestirInitAuxKernels {
       Buffer<float>, Buffer<luisa::float4>, Buffer<luisa::uint>,
       std::uint32_t, std::uint32_t>> accum_k;
 
-  // Trace one candidate bounce and clear its output counter in the same dispatch.
   std::optional<Shader1D<
-      Buffer<bidir::WfTraceRayGpu>,
-      Buffer<bidir::WfTraceHitGpu>,
-      Buffer<luisa::uint>,
-      std::uint32_t,
-      std::uint32_t,
-      std::uint32_t>> trace_closest_gs_k;
+      Buffer<bidir::WfTraceRayGpu>, Buffer<bidir::WfTraceHitGpu>, std::uint32_t>> trace_primary_k;
+
+  // Only the explicit queue walk needs a separate indirect trace.
+  std::optional<Shader1D<
+      Buffer<RestirInitWalkGpu>, Buffer<luisa::uint>, Buffer<bidir::WfTraceHitGpu>,
+      Buffer<luisa::uint>, std::uint32_t, std::uint32_t, std::uint32_t>> trace_closest_gs_k;
 };
 
 inline void restir_compile_init_aux_kernels(
     const std::shared_ptr<SceneData> &scene,
-    bool is_cpu,
+    bool is_cpu, bool queued,
     const ShaderOption &opt,
     RestirInitAuxKernels &out) {
   const std::uint32_t block_sz = is_cpu ? 64u : 128u;
 
   if (!out.init_cam_k) {
     Kernel1D k = [block_sz](
-                     BufferUInt active_out,
                      BufferVar<bidir::WfTraceRayGpu> trace_rays,
                      BufferFloat4 di_fw,
                      BufferFloat4 di_em_fw,
@@ -130,7 +128,6 @@ inline void restir_compile_init_aux_kernels(
         xn0.wo_flags = make_float4(0.0f);
         x2_nee.write(pix, xn0);
 
-        active_out.write(pix, pix);
         Var<bidir::WfTraceRayGpu> tr{};
         tr.origin = cr.origin;
         tr.t_max = kInfDist;
@@ -139,7 +136,6 @@ inline void restir_compile_init_aux_kernels(
         tr.skip_prim = kInvalidId;
         trace_rays.write(pix, tr);
         $if(pix == 0u) {
-          counters.write(0u, pixel_count);
           counters.write(1u, 0u);
           counters.write(2u, 0u);
           counters.write(3u, 0u);
@@ -356,9 +352,25 @@ inline void restir_compile_init_aux_kernels(
     out.accum_k = scene->device.compile(k, opt);
   }
 
-  if (!out.trace_closest_gs_k) {
+  if (!out.trace_primary_k) {
     Kernel1D k = [scene, block_sz, is_cpu](
                      BufferVar<bidir::WfTraceRayGpu> rays,
+                     BufferVar<bidir::WfTraceHitGpu> hits,
+                     UInt pixel_count) noexcept {
+      set_block_size(block_sz);
+      const UInt pix = dispatch_x();
+      $if(pix < pixel_count) {
+        hits.write(pix, trace_candidate(scene, rays.read(pix), is_cpu));
+      };
+    };
+    k.function()->set_name("restir_pt_trace_primary");
+    out.trace_primary_k = scene->device.compile(k, opt);
+  }
+
+  if (queued && !out.trace_closest_gs_k) {
+    Kernel1D k = [scene, block_sz, is_cpu](
+                     BufferVar<RestirInitWalkGpu> walks,
+                     BufferUInt active,
                      BufferVar<bidir::WfTraceHitGpu> hits,
                      BufferUInt counters,
                      UInt cnt_off,
@@ -367,11 +379,11 @@ inline void restir_compile_init_aux_kernels(
       set_block_size(block_sz);
       const UInt n = min(counters.read(cnt_off), max_items);
       UInt tid = dispatch_x();
-      $if((tid == 0u) & (reset_off != kInvalidId)) {
+      $if(tid == 0u) {
         counters.write(reset_off, 0u);
       };
       $while(tid < n) {
-        const auto r = rays.read(tid);
+        const auto r = continuation_ray(walks.read(active.read(tid)));
         hits.write(tid, trace_candidate(scene, r, is_cpu));
         tid += dispatch_size_x();
       };

@@ -26,7 +26,7 @@ struct CandidateKernels {
       Buffer<bidir::WfTraceRayGpu>, Buffer<bidir::WfTraceHitGpu>, Buffer<ris::RestirInitWalkGpu>,
       Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>,
       Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::uint4>,
-      Buffer<luisa::uint>, Buffer<luisa::float2>, Buffer<float>, Buffer<luisa::uint>, Buffer<bidir::WfTraceRayGpu>,
+      Buffer<luisa::uint>, Buffer<luisa::float2>, Buffer<float>, Buffer<luisa::uint>,
       Buffer<ris::RestirShadowRayGpu>, Buffer<luisa::float4>, Buffer<ris::RestirDiGeomGpu>,
       Buffer<luisa::uint>, std::uint32_t,
       RenderKernelParameters, std::uint32_t, std::uint32_t, float>> primary;
@@ -38,7 +38,7 @@ struct CandidateKernels {
       Buffer<luisa::uint>, Buffer<luisa::float2>, Buffer<float>, Buffer<luisa::float4>, Buffer<ris::RestirDiGeomGpu>,
       Buffer<luisa::float4>, Buffer<ris::RestirGiGeomGpu>, Buffer<float>, Buffer<luisa::uint>,
       Buffer<ris::RestirRcMetaGpu>, Buffer<luisa::uint>, Buffer<float>, Buffer<float>,
-      Buffer<luisa::uint>, Buffer<bidir::WfTraceRayGpu>,
+      Buffer<luisa::uint>,
       Buffer<ris::RestirShadowRayGpu>, Buffer<ris::RestirDeepNeePayloadGpu>,
       Buffer<ris::RestirShadowRayGpu>, Buffer<ris::RestirDeepNeePayloadGpu>,
       Buffer<ris::RestirShadowRayGpu>, Buffer<luisa::float4>, Buffer<ris::RestirDiGeomGpu>,
@@ -48,7 +48,7 @@ struct CandidateKernels {
       indirect;
 
   std::optional<scheduler::SubpathProgram<
-      Buffer<ris::RestirInitWalkGpu>, Buffer<luisa::uint>, Buffer<bidir::WfTraceRayGpu>,
+      Buffer<ris::RestirInitWalkGpu>, Buffer<luisa::uint>,
       Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>,
       Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::float4>, Buffer<luisa::uint4>,
       Buffer<luisa::uint>, Buffer<luisa::float2>, Buffer<float>, Buffer<luisa::float4>, Buffer<ris::RestirDiGeomGpu>,

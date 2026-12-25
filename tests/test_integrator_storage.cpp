@@ -173,26 +173,28 @@ void check_restir(Device &device) {
   require(initial.film && !initial.history &&
               warm.current == cold.peak() && !warm.additional &&
               !storage.previous.ng_depth && !storage.history.di_fw &&
-              sample.closest.trace_rays.size() == 13u && sample.trace_rays_b.size() == 13u &&
+              sample.closest.trace_rays.size() == 13u && sample.closest.trace_hits.size() == 13u &&
+              sample.closest.active_b.size() == 13u && !sample.closest.active_a &&
               sample.counters.size() == 5u && sample.init_walks.size() == 13u &&
               sample.init_di_rays.size() == 26u && sample.init_delayed_di_rays.size() == 26u &&
               !sample.init_smooth_rays && !sample.init_smooth_payloads &&
               sample.init_deep_rays.size() == 52u &&
               sample.init_deep_payloads.size() == 52u && storage.x2_svm_queue.size() == 52u,
           "ReSTIR PT cold plan disagrees with allocations");
-  constexpr auto smooth_bytes = sizeof(impl::ris::RestirShadowRayGpu) +
-                                sizeof(impl::ris::RestirDeepNeePayloadGpu);
+  constexpr auto queue_bytes = sizeof(luisa::uint) + sizeof(impl::ris::RestirShadowRayGpu) +
+                               sizeof(impl::ris::RestirDeepNeePayloadGpu);
   pt::Buffers queued;
   const auto explicit_shape = pt::Shape::for_render(reference);
   const auto explicit_plan = impl::plan_integrator_memory(reference);
   const auto queued_growth = queued.reserve(device, explicit_shape);
   require(queued_growth.film && !queued_growth.history &&
-              explicit_plan.peak() == cold.peak() + a.pixels * smooth_bytes &&
+              explicit_plan.peak() == cold.peak() + a.pixels * queue_bytes &&
+              queued.sample.closest.active_a.size() == a.pixels &&
               queued.plan(explicit_shape).current == explicit_plan.peak() &&
               queued.sample.init_smooth_rays.size() == a.pixels &&
               queued.sample.init_smooth_payloads.size() == a.pixels &&
               impl::plan_integrator_memory(serial).peak() == cold.peak(),
-          "ReSTIR PT explicit smooth visibility budget");
+          "ReSTIR PT explicit iteration and smooth visibility budget");
   require(queued.plan(first).current == explicit_plan.peak() && !queued.plan(first).additional,
           "ReSTIR PT lost retained queue storage");
 

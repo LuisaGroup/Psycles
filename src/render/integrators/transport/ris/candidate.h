@@ -6,6 +6,20 @@
 
 namespace psycles::render::detail::ris {
 
+// Continuations already keep the outgoing ray in their path record. Decode
+// after resumption so only the pixel ID has to cross the intersection cut.
+// The two IDs share float lanes with direction and throughput, bit for bit.
+[[nodiscard]] inline Var<bidir::WfTraceRayGpu> continuation_ray(
+    const Var<RestirInitWalkGpu> &walk) noexcept {
+  Var<bidir::WfTraceRayGpu> ray{};
+  ray.origin = walk.ray_o_pdf.xyz();
+  ray.t_max = kInfDist;
+  ray.dir = walk.ray_d_skip_inst.xyz();
+  ray.skip_inst = as<luisa::uint>(walk.ray_d_skip_inst.w);
+  ray.skip_prim = as<luisa::uint>(walk.beta_skip_prim.w);
+  return ray;
+}
+
 // Keep the same self-intersection policy for the camera, the queue
 // reference and each continuation of an indirect candidate.
 [[nodiscard]] inline Var<bidir::WfTraceHitGpu> trace_candidate(

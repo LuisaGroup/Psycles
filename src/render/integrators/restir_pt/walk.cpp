@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <utility>
 
 namespace psycles::render::detail::restir_pt {
 
@@ -31,7 +30,7 @@ void CandidateWalk::generate(SampleCommands &commands, CandidateBuffers &b, std:
   const auto di_disp = is_cpu ? di_cap : std::min(di_cap, 131072u);
   const double t0 = commands.profile ? commands.stamp() : 0.0;
   [[maybe_unused]] auto zone = detail::host_profile_zone("psycles.restir_pt.init");
-  batch.push((*aux.init_cam_k)(b.closest.active_a, b.closest.trace_rays,
+  batch.push((*aux.init_cam_k)(b.closest.trace_rays,
                                b.current.di_fw, b.di_em_fw, b.current.gi_fw, b.current.m_pair, b.primary.fb,
                                b.gi_init_wsum, b.gi_init_rng, b.rc_meta_valid, b.rc_sum_F, b.rc_sum_Ltail,
                                b.current.x2_nee, b.direct_emit, b.counters,
@@ -43,8 +42,7 @@ void CandidateWalk::generate(SampleCommands &commands, CandidateBuffers &b, std:
   if (commands.profile) timings.camera += t_cam - t0;
 
   // Primary trace, then the initial direct-light reservoir.
-  batch.push((*aux.trace_closest_gs_k)(
-                 b.closest.trace_rays, b.closest.trace_hits, b.counters, 0u, bidir::kInvalidId, pixel_count)
+  batch.push((*aux.trace_primary_k)(b.closest.trace_rays, b.closest.trace_hits, pixel_count)
                  .dispatch(pixel_count));
   const double t_tr1 = commands.profile ? commands.stamp() : 0.0;
   if (commands.profile) timings.primary_trace += t_tr1 - t_cam;
@@ -52,12 +50,11 @@ void CandidateWalk::generate(SampleCommands &commands, CandidateBuffers &b, std:
   batch.push((*shading.primary)(b.closest.trace_rays, b.closest.trace_hits, b.init_walks,
                                 b.primary.ng_depth, b.primary.p_flags, b.primary.ns_scale,
                                 b.primary.alb, b.primary.beta, b.primary.wi_bu, b.primary.ip_bv,
-                                b.primary.fb, b.current.m_pair, b.direct_emit, b.closest.active_b, b.trace_rays_b,
+                                b.primary.fb, b.current.m_pair, b.direct_emit, b.closest.active_b,
                                 b.init_di_rays, b.init_di_fw_pl, b.init_di_geom_pl,
                                 b.counters, pixel_count,
                                 parameters, max_depth, pass_id, tau_r)
                  .dispatch(pixel_count));
-  std::swap(b.closest.trace_rays, b.trace_rays_b);
   const double t_pr1 = commands.profile ? commands.stamp() : 0.0;
   if (commands.profile) timings.primary_shade += t_pr1 - t_tr1;
 
@@ -71,7 +68,7 @@ void CandidateWalk::generate(SampleCommands &commands, CandidateBuffers &b, std:
   if (shading.program) {
     const double start = commands.profile ? commands.stamp() : 0.0;
     shading.program->dispatch(
-        commands.stream, pixel_count, b.init_walks, b.closest.active_b, b.closest.trace_rays,
+        commands.stream, pixel_count, b.init_walks, b.closest.active_b,
         b.primary.ng_depth, b.primary.p_flags, b.primary.ns_scale,
         b.primary.alb, b.primary.beta, b.primary.wi_bu, b.primary.ip_bv,
         b.primary.fb, b.current.m_pair, b.direct_emit, b.di_em_fw, b.di_em_geom,
@@ -91,7 +88,7 @@ void CandidateWalk::generate(SampleCommands &commands, CandidateBuffers &b, std:
       auto [in_act, out_act, in_off, out_off] = queues;
       const double td0 = commands.profile ? commands.stamp() : 0.0;
       batch.push((*aux.trace_closest_gs_k)(
-                     b.closest.trace_rays, b.closest.trace_hits, b.counters, in_off, out_off, pixel_count)
+                     b.init_walks, in_act, b.closest.trace_hits, b.counters, in_off, out_off, pixel_count)
                      .dispatch(init_gs));
       const double td1 = commands.profile ? commands.stamp() : 0.0;
       if (commands.profile) timings.indirect_trace += td1 - td0;
@@ -110,7 +107,7 @@ void CandidateWalk::generate(SampleCommands &commands, CandidateBuffers &b, std:
                                      b.primary.fb, b.current.m_pair, b.direct_emit, b.di_em_fw, b.di_em_geom,
                                      b.current.gi_fw, b.current.gi_geom, b.gi_init_wsum, b.gi_init_rng,
                                      b.rc_meta, b.rc_meta_valid, b.rc_sum_F, b.rc_sum_Ltail,
-                                     out_act, b.closest.trace_rays,
+                                     out_act,
                                      b.init_deep_rays, b.init_deep_payloads,
                                      b.init_smooth_rays, b.init_smooth_payloads,
                                      b.init_delayed_di_rays, b.init_delayed_di_fw_pl, b.init_delayed_di_geom_pl,

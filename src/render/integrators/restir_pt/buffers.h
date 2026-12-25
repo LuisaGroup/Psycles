@@ -90,7 +90,6 @@ struct CandidateBuffers {
   Buffer<ris::RestirDeepNeePayloadGpu> init_deep_payloads, init_smooth_payloads;
 
   scheduler::SubpathQueues<bidir::WfTraceRayGpu, bidir::WfTraceHitGpu> closest;
-  Buffer<bidir::WfTraceRayGpu> trace_rays_b;
 };
 
 struct Buffers {
@@ -182,8 +181,7 @@ private:
     request(sample.init_smooth_rays, queued);
     request(sample.init_smooth_payloads, queued);
     request(s.nonlamb_queue, n);
-    scheduler::visit_subpath_queues(sample.closest, shape.pixels, request);
-    request(sample.trace_rays_b, n);
+    scheduler::visit_subpath_queues(sample.closest, shape.pixels, request, queued != 0u);
     request(sample.init_deep_rays, shape.deep());
     request(sample.init_deep_payloads, shape.deep());
     request(s.shift_di, shape.shifts());

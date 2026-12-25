@@ -586,13 +586,7 @@ struct IndirectBounce {
                         select(0u, kWalkPrevDelta, bs.is_delta) |
                             select(0u, kWalkPrevRough, bs.is_rough),
                         cur_prim_bounce, 0u);
-                    Var<WfTraceRayGpu> tr{};
-                    tr.origin = no;
-                    tr.t_max = kInfDist;
-                    tr.dir = bs.wo;
-                    tr.skip_inst = hit.inst;
-                    tr.skip_prim = hit.prim;
-                    resume(ws, tr);
+                    resume(ws);
                   };
                 };
               };
