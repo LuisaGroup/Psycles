@@ -4,6 +4,14 @@ target_link_libraries(psycles_pbrt_inspect PRIVATE Psycles::bridge_pbrt)
 set_target_properties(psycles_pbrt_inspect PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
+# The probe JSON writers also work in host-only tools. Compile them in
+# isolation from the device runtime and its yyjson import definitions.
+if(TARGET Psycles::bridge_blender_import)
+    add_library(psycles_blender_diagnostics STATIC blender/diagnostics.cpp)
+    target_link_libraries(psycles_blender_diagnostics PRIVATE
+        psycles_host_headers "${_psycles_json_target}")
+endif()
+
 if(NOT TARGET Psycles::engine)
     return()
 endif()
@@ -42,6 +50,7 @@ endif()
 if(TARGET Psycles::bridge_blender_import)
     psycles_render_app(psycles_render_blender_scene Psycles::bridge_blender_import
         blender/options.cpp blender/main.cpp)
+    target_link_libraries(psycles_render_blender_scene PRIVATE psycles_blender_diagnostics)
     if(MSVC)
         target_link_options(psycles_render_blender_scene PRIVATE /STACK:8388608)
     endif()

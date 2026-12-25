@@ -84,6 +84,10 @@ def check(build, config, engine, headless, osl=True):
     verify("psycles_frontend_sms_tests", sms, shared | sms)
     if "psycles_frontend_blender" in by_name:
         importer = {"psycles_frontend_blender", "psycles_cycles_graph_objects"} | json_lib
+        if "psycles_pbrt_inspect" in by_name:
+            writers = {"psycles_blender_diagnostics"} | json_lib
+            verify("psycles_blender_diagnostics", json_lib, json_lib)
+            verify("psycles_blender_diagnostics_tests", writers, writers | utility)
         adapters = {n for n in by_name if n.startswith("psycles_blender_")
                     and n.endswith("_import_tests")}
         adapters.update({"psycles_blender_import_tests", "psycles_blender_muted_node_tests",
@@ -172,8 +176,8 @@ def check(build, config, engine, headless, osl=True):
                 verify(f"psycles_render_{name}_scene", bridge | {"psycles_engine"},
                        app | bridge, True)
             if "psycles_frontend_blender" in by_name:
-                verify("psycles_render_blender_scene", importer | {"psycles_engine"},
-                       app | importer, True)
+                verify("psycles_render_blender_scene", importer | writers | {"psycles_engine"},
+                       app | importer | writers, True)
             if "psycles_usd_import_objects" in by_name:
                 verify("psycles_render_usd_scene", {reader, "psycles_engine"},
                        app | usd | {reader}, True)

@@ -1,4 +1,5 @@
 #include "options.h"
+#include "diagnostics.h"
 #include <psycles/bridge/plugin_names.h>
 #include <psycles/bridge/blender/import/scene.h>
 #include <psycles/scene/render.h>
@@ -27,7 +28,6 @@
 #include <vector>
 
 #include <luisa/luisa-compute.h>
-#include <yyjson.h>
 
 #include "../common/device.h"
 #include "../common/memory_telemetry.h"
@@ -111,131 +111,6 @@ public:
     }
 };
 
-
-[[nodiscard]] bool
-write_raw_path_trace(const psycles::render::PathTrace &trace,
-    const std::filesystem::path &path) {
-    auto *document = yyjson_mut_doc_new(nullptr);
-    if (document == nullptr) {
-        return false;
-    }
-    auto *root = yyjson_mut_obj(document);
-    yyjson_mut_doc_set_root(document, root);
-  yyjson_mut_obj_add_str(document, root, "schema",
-        "psycles.cycles-path-trace-raw");
-  yyjson_mut_obj_add_uint(document, root, "trace_schema_version",
-        psycles::render::integrators::transport::trace::version);
-  yyjson_mut_obj_add_uint(document, root, "pixel_x", trace.pixel_x);
-  yyjson_mut_obj_add_uint(document, root, "pixel_y", trace.pixel_y);
-  yyjson_mut_obj_add_uint(document, root, "sample", trace.sample);
-    auto *slots = yyjson_mut_arr(document);
-    for (const auto &slot : trace.slots) {
-        auto *rgba = yyjson_mut_arr(document);
-        for (const auto value : slot) {
-      yyjson_mut_arr_add_real(document, rgba, static_cast<double>(value));
-        }
-        yyjson_mut_arr_add_val(slots, rgba);
-    }
-    yyjson_mut_obj_add_val(document, root, "slots", slots);
-    yyjson_write_err error{};
-    const auto written = yyjson_mut_write_file(
-      path.string().c_str(), document, YYJSON_WRITE_PRETTY, nullptr, &error);
-    if (!written) {
-    std::cerr << "error: could not write path trace JSON: "
-              << (error.msg != nullptr ? error.msg : "unknown error") << '\n';
-    }
-    yyjson_mut_doc_free(document);
-    return written;
-}
-
-[[nodiscard]] bool write_surface_closure_count_histogram(
-    const psycles::render::SurfaceClosureCountHistogram
-        &histogram,
-    const std::filesystem::path &path) {
-    auto *document = yyjson_mut_doc_new(nullptr);
-    if (document == nullptr) {
-        return false;
-    }
-    auto *root = yyjson_mut_obj(document);
-    yyjson_mut_doc_set_root(document, root);
-    yyjson_mut_obj_add_str(
-        document, root, "schema",
-        "psycles.surface-closure-count-histogram.v1");
-    yyjson_mut_obj_add_bool(document, root, "exact", histogram.exact);
-    auto total = std::uint64_t{0u};
-    auto *bins = yyjson_mut_arr(document);
-    for (auto count = std::size_t{0u};
-         count < histogram.counts.size(); ++count) {
-        auto *bin = yyjson_mut_obj(document);
-        yyjson_mut_obj_add_uint(document, bin, "closure_count", count);
-        yyjson_mut_obj_add_uint(
-            document, bin, "surface_events", histogram.counts[count]);
-        yyjson_mut_arr_add_val(bins, bin);
-        total += histogram.counts[count];
-    }
-    yyjson_mut_obj_add_uint(document, root, "surface_events", total);
-    yyjson_mut_obj_add_val(document, root, "bins", bins);
-    yyjson_write_err error{};
-    const auto written = yyjson_mut_write_file(
-        path.string().c_str(), document, YYJSON_WRITE_PRETTY, nullptr, &error);
-    if (!written) {
-        std::cerr << "error: could not write surface closure histogram: "
-                  << (error.msg != nullptr ? error.msg : "unknown error")
-                  << '\n';
-    }
-    yyjson_mut_doc_free(document);
-    return written;
-}
-
-
-[[nodiscard]] bool write_sample_chunk_probe(
-    const std::filesystem::path &path, std::uint32_t pixel_x,
-    std::uint32_t pixel_y, std::uint32_t total_samples,
-    std::span<const psycles::io::ProgressiveSampleChunk> records) {
-    auto *document = yyjson_mut_doc_new(nullptr);
-    if (document == nullptr) {
-        return false;
-    }
-    auto *root = yyjson_mut_obj(document);
-    yyjson_mut_doc_set_root(document, root);
-  yyjson_mut_obj_add_str(document, root, "schema",
-        "psycles.sample-chunk-pixel.v1");
-  yyjson_mut_obj_add_uint(document, root, "pixel_x", pixel_x);
-  yyjson_mut_obj_add_uint(document, root, "pixel_y", pixel_y);
-  yyjson_mut_obj_add_str(document, root, "coordinate_convention",
-        "Cycles film coordinates; origin lower-left");
-  yyjson_mut_obj_add_uint(document, root, "total_samples", total_samples);
-  yyjson_mut_obj_add_str(document, root, "value_semantics",
-        "delta(progressive_output * rendered_sample_count)");
-    auto *chunk_array = yyjson_mut_arr(document);
-    for (const auto &record : records) {
-        auto *chunk = yyjson_mut_obj(document);
-    yyjson_mut_obj_add_uint(document, chunk, "sample_first",
-            record.sample_first);
-    yyjson_mut_obj_add_uint(document, chunk, "sample_count",
-            record.sample_count);
-        auto *passes = yyjson_mut_obj(document);
-        for (const auto &pass : record.passes) {
-            auto *values = yyjson_mut_arr(document);
-            for (const auto value : pass.values) {
-        yyjson_mut_arr_add_real(document, values, value);
-            }
-      yyjson_mut_obj_add_val(document, passes, pass.pass.name.c_str(), values);
-        }
-    yyjson_mut_obj_add_val(document, chunk, "passes", passes);
-        yyjson_mut_arr_add_val(chunk_array, chunk);
-    }
-  yyjson_mut_obj_add_val(document, root, "chunks", chunk_array);
-    yyjson_write_err error{};
-    const auto written = yyjson_mut_write_file(
-      path.string().c_str(), document, YYJSON_WRITE_PRETTY, nullptr, &error);
-    if (!written) {
-    std::cerr << "error: could not write sample-chunk probe JSON: "
-              << (error.msg != nullptr ? error.msg : "unknown error") << '\n';
-    }
-    yyjson_mut_doc_free(document);
-    return written;
-}
 
 }// namespace
 

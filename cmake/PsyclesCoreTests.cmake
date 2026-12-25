@@ -1,4 +1,13 @@
 if(PSYCLES_BUILD_TESTS)
+    if(TARGET psycles_blender_diagnostics)
+        add_executable(psycles_blender_diagnostics_tests
+            tests/test_blender_diagnostics.cpp)
+        target_link_libraries(psycles_blender_diagnostics_tests PRIVATE
+            psycles_blender_diagnostics psycles_host_headers "${_psycles_json_target}")
+        add_test(NAME psycles.blender_diagnostics COMMAND psycles_blender_diagnostics_tests
+            "${CMAKE_CURRENT_BINARY_DIR}/diagnostics-$<CONFIG>.json")
+    endif()
+
     add_executable(psycles_path_trace_scheduler_comparison_tests
         tests/test_path_trace_scheduler_comparison.cpp)
     target_include_directories(psycles_path_trace_scheduler_comparison_tests PRIVATE

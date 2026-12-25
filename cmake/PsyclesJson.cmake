@@ -1,7 +1,7 @@
 # Keep the scene readers usable without the device runtime. LuisaCompute
 # may also build yyjson for its own use. Its exported ABI stays private to it.
 set(PSYCLES_YYJSON_SOURCE_DIR "" CACHE PATH
-    "Optional yyjson source tree containing src/yyjson.c or yyjson.c")
+    "Optional yyjson source tree or the directory containing yyjson.c and yyjson.h")
 
 function(psycles_select_yyjson)
     if(PSYCLES_YYJSON_SOURCE_DIR)
