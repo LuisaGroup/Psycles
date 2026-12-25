@@ -563,13 +563,13 @@ class SceneBenchmarkRunnerContract(unittest.TestCase):
         required = {
             "tools/export_psycles_scene.py", "tools/exporter_identity.py",
             "tools/blender_image_export.py", f"{package}/_export/manifest.py",
-            "tools/blender_instance_stream.py", "tools/blender_mesh_attributes.py",
+            "tools/blender_instance_stream.py",
             f"{package}/_export/shader_nodes.py", f"{package}/__init__.py",
             f"{package}/_export/__init__.py", f"{package}/_export/build_identity.py",
             f"{package}/_export/hashing.py", f"{package}/_export/objects.py",
             f"{package}/_export/instances.py", f"{package}/_export/scene.py",
             f"{package}/_export/particle_hair.py", f"{package}/_export/geometry.py",
-            f"{package}/_export/mesh.py",
+            f"{package}/_export/mesh.py", f"{package}/_export/attributes.py",
         }
         self.assertFalse(required.difference(sources))
         for name in sources:

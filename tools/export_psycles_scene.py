@@ -33,7 +33,7 @@ sys.path.insert(0, str(_TOOLS.parent / "src/bridge/blender/addon"))
 from psycles._export import manifest  # noqa: E402
 from blender_instance_stream import InstanceStream  # noqa: E402
 from blender_image_export import export_images as _export_images  # noqa: E402
-from blender_mesh_attributes import (  # noqa: E402
+from psycles._export.attributes import (  # noqa: E402
     collect_required_geometry_attributes as _collect_required_geometry_attributes,
     collect_required_uv_map_names as _collect_required_uv_map_names,
     extract_generic_mesh_attributes as _extract_generic_mesh_attributes,

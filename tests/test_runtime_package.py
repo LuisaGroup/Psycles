@@ -39,7 +39,7 @@ def exercise(args):
                 source = ROOT / "src/bridge/blender/addon/psycles"
                 required = {"__init__.py", "blender_manifest.toml", "bridge.py",
                             "engine.py", "scene_sync.py", "_export/geometry.py",
-                            "_export/mesh.py"}
+                            "_export/mesh.py", "_export/attributes.py"}
                 if required - names:
                     raise ValueError(f"Missing extension sources at ZIP root: {required - names}")
                 for script in source.rglob("*.py"):
