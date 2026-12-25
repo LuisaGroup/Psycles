@@ -1,6 +1,6 @@
 #include "../src/render/integrators/gdpt/buffers.h"
 #include "../src/render/integrators/restir_pt/buffers.h"
-#include "../src/render/integrators/transport/sppm/buffers.h"
+#include "../src/render/integrators/transport/photon/buffers.h"
 #include "../src/render/schedule/executor.h"
 #include "../src/render/schedule/memory/render_memory.h"
 #include "../src/render/schedule/queues/direct_light_storage.h"
@@ -224,16 +224,16 @@ void check_direct_light(Device &device) {
 }
 
 void check_sppm(Device &device) {
-  namespace sppm = impl::sppm;
-  sppm::BufferRequest request{
+  namespace photon = impl::photon;
+  photon::BufferRequest request{
       .config = {.enabled = false, .ris_candidates = 1u, .guiding = true},
       .pixels = 13u, .surface_pass = false, .volume_pass = false,
       .lights = 0u, .caster_triangles = 64u, .surface_receivers = true};
   const auto check = [&](std::uint64_t expected) {
-    const auto cold = sppm::plan(request);
+    const auto cold = photon::plan(request);
     require(!cold.current && cold.additional == expected && cold.retained == expected,
             "SPPM first allocation");
-    sppm::Buffers buffers{request};
+    photon::Buffers buffers{request};
     buffers.reserve(device);
     const auto live = buffers.plan();
     require(live.current == expected && !live.additional && live.retained == expected,
@@ -259,7 +259,7 @@ void check_sppm(Device &device) {
   // stay in frames, so neither of the two legacy queues should be live.
   auto staged = request;
   staged.staged_frames = 8u;
-  sppm::Buffers photons{staged};
+  photon::Buffers photons{staged};
   photons.reserve(device);
   const auto plan = photons.frames;
   require(plan.capacity == 8u && plan.admit(32u) == 8u && plan.admit(1024u) < 8u &&
@@ -267,10 +267,10 @@ void check_sppm(Device &device) {
           "SPPM recorded frame width did not constrain admission");
   require(!photons.retry_a && !photons.retry_b &&
               photons.plan().current == simple - 2u * 13u * sizeof(std::uint32_t) &&
-              sppm::plan(staged).retained == photons.plan().current + plan.budget,
+              photon::plan(staged).retained == photons.plan().current + plan.budget,
           "SPPM charged both retry queues and staged frames");
   staged.staged_frames = 16384u;
-  require(sppm::Buffers{staged}.frames.capacity == 13u,
+  require(photon::Buffers{staged}.frames.capacity == 13u,
           "SPPM capacity exceeds logical photon count");
   const auto first = minimal.progress.handle();
   minimal.reserve(device);
@@ -294,10 +294,10 @@ void check_sppm(Device &device) {
   const auto unguided = core_bytes(257u, 512u, 2u, 7u) + volume + 2u * 13u * 16u;
   const auto guided = unguided + request.caster_triangles * 8u + block_bytes + super_bytes;
   const auto both = check(guided + 2u * domain);
-  require(sppm::replacement_growth(request, 0u) == both.plan().current &&
-              sppm::replacement_growth(request, minimal.plan().current) ==
+  require(photon::replacement_growth(request, 0u) == both.plan().current &&
+              photon::replacement_growth(request, minimal.plan().current) ==
                   both.plan().current - minimal.plan().current &&
-              !sppm::replacement_growth(request, both.plan().current),
+              !photon::replacement_growth(request, both.plan().current),
           "SPPM reset must charge the new domain relative to live storage");
   require(both.guiding[0] && both.guiding[1] && both.block_count == 257u &&
               both.super_count == 2u && both.volume_records->size() == 257u &&
@@ -306,7 +306,7 @@ void check_sppm(Device &device) {
           "SPPM volume, surface and dual-domain storage");
   request.surface_receivers = false;
   const auto volume_only = check(guided + domain);
-  require(!sppm::replacement_growth(request, both.plan().current),
+  require(!photon::replacement_growth(request, both.plan().current),
           "SPPM smaller replacement was charged twice");
   require(!volume_only.guiding[0] && volume_only.guiding[1], "SPPM volume-only guiding");
   request.config.guiding = false;
@@ -319,13 +319,13 @@ void check_sppm(Device &device) {
   const auto smaller = check(unguided - window_delta);
   require(smaller.progress.size() == 5u && smaller.matches.size() == 5u &&
               smaller.radiance->size() == 5u && smaller.volume_radiance->size() == 5u &&
-              !sppm::replacement_growth(request, no_guide.plan().current),
+              !photon::replacement_growth(request, no_guide.plan().current),
           "SPPM shrinking a film window reserved additional memory");
   request.pixels = 13u;
-  require(sppm::replacement_growth(request, smaller.plan().current) == window_delta,
+  require(photon::replacement_growth(request, smaller.plan().current) == window_delta,
           "SPPM restoring the film window charged unchanged photon storage");
   request.pixels = UINT64_MAX;
-  require(sppm::plan(request).additional == UINT64_MAX, "SPPM planning narrowed the pixel count");
+  require(photon::plan(request).additional == UINT64_MAX, "SPPM planning narrowed the pixel count");
   std::cout << "SPPM minimal=" << simple << " volume_guiding=" << guided + domain
             << " both=" << guided + 2u * domain << '\n';
 }

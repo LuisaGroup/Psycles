@@ -1,8 +1,8 @@
 #include <psycles/render/spectra/cache.h>
 #include <psycles/platform/recording.h>
 #include <psycles/platform/device_execution.h>
-#include "../integrators/transport/sppm/memory.h"
-#include "../integrators/transport/sppm/pass.h"
+#include "../integrators/transport/photon/memory.h"
+#include "../integrators/transport/photon/map.h"
 #include <psycles/platform/cost_model.h>
 #include "../surfaces/filter_glossy.h"
 #include "../world/geometry/curve_ribbon_component.h"
@@ -789,7 +789,7 @@ void DeviceSession::initialize_executor(
     }
     if (!_custom_integrator_runner) {
         if (signature.sppm.enabled) {
-            _sppm = make_sppm_pass(kernel_config, executor_config, signature.sppm_pass,
+            _sppm = make_caustic_photon_map(kernel_config, executor_config, signature.sppm_pass,
                                    signature.sppm_volume_pass);
             kernel_config.photon_map = _sppm;
         }
@@ -937,12 +937,12 @@ void DeviceSession::initialize(const RenderSettings &settings,
         if (will_rebuild && signature.sppm.enabled) {
             // A reset can change film extent, photons, guides or output passes
             // independently of the settings used when compiling the scene.
-            const auto request = sppm::BufferRequest::for_scene(
+            const auto request = photon::BufferRequest::for_scene(
                 *_scene, signature.sppm, signature.sppm_pixels,
                 signature.sppm_pass, signature.sppm_volume_pass,
                 scheduler::staged_subpath_capacity(_scene->device, _options.scheduler,
                                                    signature.wavefront_frame_capacity));
-            upcoming_sppm_bytes = sppm::replacement_growth(
+            upcoming_sppm_bytes = photon::replacement_growth(
                 request, _sppm ? _sppm->storage_bytes() : 0u);
         }
         const RenderMemoryRequest memory_request{

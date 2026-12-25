@@ -143,7 +143,7 @@ def check(build, config, engine, headless, osl=True):
             "sensor",
             "shader_services",
             "spectrum",
-            "sppm",
+            "photon",
             "surface_transport",
             "bidir",
             "path_events",

@@ -1,5 +1,5 @@
 #include <psycles/platform/device_execution.h>
-#include "../integrators/transport/sppm/pass.h"
+#include "../integrators/transport/photon/map.h"
 #include "session.h"
 #include "../sensors/film/layout.h"
 #include "../sensors/film/optional_light_passes.h"

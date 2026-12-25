@@ -1,4 +1,4 @@
-#include "photon_map.h"
+#include "caustic.h"
 
 #include "../../../schedule/queues/warp_append_task_queue.h"
 

@@ -1,7 +1,7 @@
 #include "buffers.h"
 #include "../../../world/scene_data.h"
 
-namespace psycles::render::detail::sppm {
+namespace psycles::render::detail::photon {
 
 BufferRequest BufferRequest::for_scene(
     const SceneData &data, const scene::SppmConfig &config, std::uint64_t pixels,
@@ -20,4 +20,4 @@ core::RenderMemoryPlan plan(const BufferRequest &request) noexcept {
     return result;
 }
 
-} // namespace psycles::render::detail::sppm
+} // namespace psycles::render::detail::photon

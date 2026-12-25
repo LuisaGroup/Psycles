@@ -114,7 +114,7 @@ private:
     std::uint32_t _configured_nee_ris_max_candidates{1u};
     RenderKernelParameters _kernel_parameters{};
     SessionKernelSignature _kernel_signature{};
-    std::shared_ptr<class SppmPass> _sppm;
+    std::shared_ptr<class PhotonMap> _sppm;
     std::shared_ptr<CustomIntegratorRunner> _custom_integrator_runner;
     PathKernelExecutor _render_executor;
     std::unique_ptr<VolumeGuidingFilter>

@@ -20,9 +20,9 @@ class PathKernelExecutor;
 
 // The photon domain is rebuilt before a camera iteration. Pixel radii and
 // effective counts live for the same interval as the accumulated film.
-class SppmPass {
+class PhotonMap {
 public:
-    virtual ~SppmPass() noexcept = default;
+    virtual ~PhotonMap() noexcept = default;
     [[nodiscard]] virtual std::uint64_t storage_bytes() const noexcept = 0;
     [[nodiscard]] virtual const luisa::compute::Buffer<luisa::float4> *
     radiance(bool volume) const noexcept = 0;
@@ -36,7 +36,7 @@ public:
                         bool reset_film) = 0;
 };
 
-[[nodiscard]] std::shared_ptr<SppmPass> make_sppm_pass(
+[[nodiscard]] std::shared_ptr<PhotonMap> make_caustic_photon_map(
     const PathKernelConfig &path, const PathKernelExecutorConfig &options,
     bool record_pass, bool record_volume);
 

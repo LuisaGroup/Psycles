@@ -6,7 +6,7 @@
 #include <psycles/platform/directions.h>
 #include "../../../schedule/builder.h"
 #include "../volume/boundary.h"
-#include "../sppm/pass.h"
+#include "../photon/map.h"
 #include "../manifold/task.h"
 #include "../../../schedule/coro/coro_transitions.h"
 #include "../surface/shader_scatter.h"

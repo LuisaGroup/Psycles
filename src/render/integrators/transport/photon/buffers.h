@@ -21,7 +21,7 @@ namespace psycles::render::detail {
 // Position and object identity live in separate contiguous hot float4 arrays
 // indexed by CSR cell order so failed distance/receiver checks never fetch
 // cold payload words.
-struct SppmPhotonCold {
+struct SurfacePhotonPayload {
     // The w component stores cycles_shader_flags bit pattern, with no float rounding.
     luisa::float4 incoming_flags{};
     luisa::float4 normal_pad{};
@@ -30,28 +30,28 @@ struct SppmPhotonCold {
     luisa::uint4 path{};
 };
 
-static_assert(sizeof(SppmPhotonCold) == 64u);
+static_assert(sizeof(SurfacePhotonPayload) == 64u);
 
 // Track-length samples store the incident flux times the reciprocal
 // distance PDF. The medium's scattering coefficient belongs to the eye path.
 // Position and medium key word live in separate contiguous hot float4 arrays.
-struct SppmVolumePhotonCold {
+struct VolumePhotonPayload {
     luisa::float4 incoming_pad{};
     luisa::float4 flux{};
     // Transmission, reflection, transparent depth and high word of the medium key.
     luisa::uint4 path{};
 };
-static_assert(sizeof(SppmVolumePhotonCold) == 48u);
+static_assert(sizeof(VolumePhotonPayload) == 48u);
 
 } // namespace psycles::render::detail
 
-LUISA_STRUCT(psycles::render::detail::SppmPhotonCold, incoming_flags,
+LUISA_STRUCT(psycles::render::detail::SurfacePhotonPayload, incoming_flags,
              normal_pad, flux, path){};
 
-LUISA_STRUCT(psycles::render::detail::SppmVolumePhotonCold,
+LUISA_STRUCT(psycles::render::detail::VolumePhotonPayload,
              incoming_pad, flux, path){};
 
-namespace psycles::render::detail::sppm {
+namespace psycles::render::detail::photon {
 
 using luisa::compute::Buffer;
 
@@ -90,7 +90,7 @@ struct Buffers {
     std::optional<Buffer<luisa::uint>> volume_cell_offsets;
     std::optional<Buffer<luisa::float4>> volume_sorted_hot;
     std::optional<Buffer<luisa::uint>> volume_sorted_id;
-    std::optional<Buffer<SppmVolumePhotonCold>> volume_records;
+    std::optional<Buffer<VolumePhotonPayload>> volume_records;
     std::optional<Buffer<float>> prior_weights;
     std::optional<Buffer<float>> super_prior;
     std::optional<Buffer<luisa::uint2>> caster_tri_cache;
@@ -100,7 +100,7 @@ struct Buffers {
     Buffer<luisa::uint> cell_offsets;
     Buffer<luisa::float4> sorted_hot;
     Buffer<luisa::uint> sorted_id;
-    Buffer<SppmPhotonCold> records;
+    Buffer<SurfacePhotonPayload> records;
     Buffer<luisa::uint> unsorted_cell;
     Buffer<luisa::float4> unsorted_hot;
     Buffer<luisa::uint> cell_counts;
@@ -216,4 +216,4 @@ private:
     }
 };
 
-} // namespace psycles::render::detail::sppm
+} // namespace psycles::render::detail::photon

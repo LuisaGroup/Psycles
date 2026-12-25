@@ -161,7 +161,7 @@ struct PathKernelConfig {
     std::uint32_t sms_max_trials{8u};
     scene::SppmConfig sppm{};
     NeeRisTileTableBinding nee_ris_table{};
-    std::shared_ptr<class SppmPass> photon_map{};
+    std::shared_ptr<class PhotonMap> photon_map{};
     bool transparent_background{true};
     // Resolved device capabilities for this recording. Host/JIT branches read
     // only these booleans; kernel code never re-probes.

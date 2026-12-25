@@ -117,7 +117,7 @@ through the scene or compiler targets. The two configurations in
 | Estimators | `render/integrators` selects plugins and estimator phases |
 | Transport | `render/integrators/transport` owns bidirectional tasks, surface, volume, direct and caustic transport |
 | Neural cache | `render/integrators/transport/nrc` owns model, training, inference and delayed resolve |
-| SPPM | `render/integrators/transport/sppm` owns the photon map and passes |
+| SPPM | `render/integrators/transport/photon` owns the photon map and passes |
 
 Paths starting with `render/` are relative to `src/`. Each category declares
 its source files explicitly. See `cmake/PsyclesRenderTargets.cmake` for the
@@ -381,7 +381,7 @@ queue sizes must fit 32-bit indices before any allocation.
 [The storage test](../tests/test_integrator_storage.cpp) exercises fresh
 reservations, growth, retained storage and history rotation on a real device.
 
-[SPPM photon storage](../src/render/integrators/transport/sppm/buffers.h)
+[SPPM photon storage](../src/render/integrators/transport/photon/buffers.h)
 uses the same visitors. The early estimate includes a possible surface
 guiding domain until object flags are known. After scene upload, use actual
 receiver, light and caster counts. Scene-owned light and caster records

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "buffers.h"
-#include "pass.h"
+#include "map.h"
 #include "../../../schedule/builder.h"
 #include "../../../schedule/executor.h"
 #include "../../../schedule/coro/subpath_program.h"
@@ -12,10 +12,10 @@
 
 namespace psycles::render::detail {
 
-class CausticPhotonMap final : public SppmPass {
-    using Counter = sppm::Buffers::Counter;
-    using enum sppm::Buffers::Counter;
-    using GuidingDomainBuffers = sppm::Buffers::GuidingDomainBuffers;
+class CausticPhotonMap final : public PhotonMap {
+    using Counter = photon::Buffers::Counter;
+    using enum photon::Buffers::Counter;
+    using GuidingDomainBuffers = photon::Buffers::GuidingDomainBuffers;
     static constexpr std::uint32_t max_replays = 256u;
     using PhotonProgram = scheduler::SubpathProgram<
         RenderKernelParameters, luisa::uint, Buffer<luisa::uint>, Buffer<luisa::float2>,
@@ -26,7 +26,7 @@ class CausticPhotonMap final : public SppmPass {
                                 luisa::uint, luisa::uint, luisa::uint>;
     std::shared_ptr<SceneData> _scene;
     scene::SppmConfig _settings;
-    sppm::Buffers _buffers;
+    photon::Buffers _buffers;
     std::uint32_t _ris_candidates;
     bool _needs_clear{true};
     bool _prior_initialized{false};

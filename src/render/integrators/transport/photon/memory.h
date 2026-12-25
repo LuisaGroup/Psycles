@@ -9,7 +9,7 @@ namespace psycles::render::detail {
 
 struct SceneData;
 
-namespace sppm {
+namespace photon {
 
 // Logical inputs only. The initial scene estimate can supply upper bounds,
 // then the uploaded scene supplies the actual emitter and caster counts.
@@ -46,5 +46,5 @@ struct BufferRequest {
     return required > current ? required - current : 0u;
 }
 
-} // namespace sppm
+} // namespace photon
 } // namespace psycles::render::detail

@@ -21,7 +21,7 @@
 #include "../schedule/memory/render_memory.h"
 #include <psycles/render/integrators/integrator.h>
 #include "../integrators/transport/integrator_limits.h"
-#include "../integrators/transport/sppm/memory.h"
+#include "../integrators/transport/photon/memory.h"
 #include "../schedule/coro/subpath_mode.h"
 #include "../schedule/memory/vt/cache.h"
 #include "../schedule/memory/ooc/accel_cache.h"
@@ -450,7 +450,7 @@ CompiledSceneDataResult compile_scene_data(
         if (sppm_enabled) {
             // Until the object flags are uploaded, include a possible surface
             // domain. Scene-owned caster and mesh-light tables are in Stage C.
-            sppm_bytes = sppm::plan({
+            sppm_bytes = photon::plan({
                 .config = initial_render.integrator.sppm,
                 .pixels = film_pixels,
                 .surface_pass = want_sppm_pass,
@@ -745,10 +745,10 @@ CompiledSceneDataResult compile_scene_data(
         }
         data->vram_plan.stage_c_inputs.has_ambient_occlusion = data->has_ambient_occlusion;
         if (sppm_enabled && film_pixels) {
-            const auto request = sppm::BufferRequest::for_scene(
+            const auto request = photon::BufferRequest::for_scene(
                 *data, initial_render.integrator.sppm, film_pixels,
                 want_sppm_pass, want_sppm_vol_pass, photon_capacity);
-            data->vram_plan.stage_d_inputs.sppm_bytes = sppm::plan(request).retained;
+            data->vram_plan.stage_d_inputs.sppm_bytes = photon::plan(request).retained;
         }
         data->vram_plan.initial_ledger = build_stage_lifetime_ledger(
             0ull, 0ull, 0ull, data->vram_plan.stage_c_inputs,

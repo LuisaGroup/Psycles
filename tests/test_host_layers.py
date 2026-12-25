@@ -429,7 +429,7 @@ class ModuleBoundaries(unittest.TestCase):
                         not target.startswith("render/integrators/transport/")):
                     errors.append(f"{rel} -> {target}")
                 if rel.startswith("render/integrators/transport/nrc/") and target.startswith(
-                        ("render/integrators/transport/sppm/", "render/schedule/queues/")):
+                        ("render/integrators/transport/photon/", "render/schedule/queues/")):
                     errors.append(f"{rel} -> {target}")
         self.assertFalse(errors, "\n".join(errors))
 

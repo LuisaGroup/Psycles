@@ -1,4 +1,4 @@
-#include "photon_map.h"
+#include "caustic.h"
 #include "../../../schedule/coro/coro_transitions.h"
 #include "../../../schedule/coro/residency.h"
 #include "../../../shaders/context/transform.h"
@@ -575,10 +575,10 @@ void CausticPhotonMap::compile_guiding_kernels(
                                caster_cache = _buffers.caster_tri_cache,
                                ws = _scene->device.compute_warp_size()](
                                   Var<RenderKernelParameters> parameters) noexcept {
-            set_block_size(sppm::kGuidingBlockTris);
+            set_block_size(photon::kGuidingBlockTris);
             const auto b = block_x();
             const auto lane = thread_x();
-            const auto tri_idx = b * sppm::kGuidingBlockTris + lane;
+            const auto tri_idx = b * photon::kGuidingBlockTris + lane;
             Float w = 0.0f;
             $if(tri_idx < triangle_count) {
                 const auto t = (*scene->caustics_caster_triangles)->read(tri_idx);
@@ -602,9 +602,9 @@ void CausticPhotonMap::compile_guiding_kernels(
             if (prior_weights) {
                 const bool use_warp_reduce =
                     ws >= 16u && ws <= 64u &&
-                    (sppm::kGuidingBlockTris % ws) == 0u;
+                    (photon::kGuidingBlockTris % ws) == 0u;
                 if (use_warp_reduce) {
-                    const auto num_warps = sppm::kGuidingBlockTris / ws;
+                    const auto num_warps = photon::kGuidingBlockTris / ws;
                     std::uint32_t warp_shift = 0u;
                     for (auto v = ws; v > 1u; v >>= 1u) { ++warp_shift; }
                     const auto warp_id = lane >> warp_shift;
@@ -625,10 +625,10 @@ void CausticPhotonMap::compile_guiding_kernels(
                         };
                     };
                 } else {
-                    Shared<float> sh{sppm::kGuidingBlockTris};
+                    Shared<float> sh{photon::kGuidingBlockTris};
                     sh[lane] = w;
                     sync_block();
-                    for (std::uint32_t stride = sppm::kGuidingBlockTris >> 1u; stride > 0u; stride >>= 1u) {
+                    for (std::uint32_t stride = photon::kGuidingBlockTris >> 1u; stride > 0u; stride >>= 1u) {
                         $if(lane < stride) { sh[lane] = sh[lane] + sh[lane + stride]; };
                         sync_block();
                     }
@@ -649,10 +649,10 @@ void CausticPhotonMap::compile_guiding_kernels(
                                  BufferUInt block_hits, BufferUInt block_emitted,
                                  BufferUInt domain_counts, BufferFloat super_ema,
                                  UInt reset) noexcept {
-        set_block_size(sppm::kGuidingSuperBlocks);
+        set_block_size(photon::kGuidingSuperBlocks);
         const auto s = block_x();
         const auto lane = thread_x();
-        const auto b = s * sppm::kGuidingSuperBlocks + lane;
+        const auto b = s * photon::kGuidingSuperBlocks + lane;
         Float val = 0.0f;
         $if(b < block_count) {
             const auto prior = prior_weights->read(b);
@@ -699,9 +699,9 @@ void CausticPhotonMap::compile_guiding_kernels(
         };
         const bool use_warp_reduce =
             ws >= 16u && ws <= 64u &&
-            (sppm::kGuidingSuperBlocks % ws) == 0u;
+            (photon::kGuidingSuperBlocks % ws) == 0u;
         if (use_warp_reduce) {
-            const auto num_warps = sppm::kGuidingSuperBlocks / ws;
+            const auto num_warps = photon::kGuidingSuperBlocks / ws;
             std::uint32_t warp_shift = 0u;
             for (auto v = ws; v > 1u; v >>= 1u) { ++warp_shift; }
             const auto warp_id = lane >> warp_shift;
@@ -722,10 +722,10 @@ void CausticPhotonMap::compile_guiding_kernels(
                 };
             };
         } else {
-            Shared<float> sh{sppm::kGuidingSuperBlocks};
+            Shared<float> sh{photon::kGuidingSuperBlocks};
             sh[lane] = val;
             sync_block();
-            for (std::uint32_t stride = sppm::kGuidingSuperBlocks >> 1u; stride > 0u; stride >>= 1u) {
+            for (std::uint32_t stride = photon::kGuidingSuperBlocks >> 1u; stride > 0u; stride >>= 1u) {
                 $if(lane < stride) { sh[lane] = sh[lane] + sh[lane + stride]; };
                 sync_block();
             }
@@ -736,29 +736,29 @@ void CausticPhotonMap::compile_guiding_kernels(
     };
 
     const std::uint32_t tiles =
-        (super_count + sppm::kGuidingSuperBlocks - 1u) / sppm::kGuidingSuperBlocks;
+        (super_count + photon::kGuidingSuperBlocks - 1u) / photon::kGuidingSuperBlocks;
     Kernel1D build_super_cdf = [block_count, super_count, tiles,
                                    ws = _scene->device.compute_warp_size()](
                                    BufferFloat super_ema, BufferFloat super_cdf,
                                    BufferFloat4 totals, BufferUInt domain_counts,
                                    UInt reset) noexcept {
-        set_block_size(sppm::kGuidingSuperBlocks);
+        set_block_size(photon::kGuidingSuperBlocks);
         const auto lane = thread_x();
         Shared<float> s_scalar{2u};
         $if(lane == 0u) { s_scalar[0u] = 0.0f; };
         sync_block();
         const bool use_warp_scan =
             ws >= 16u && ws <= 64u &&
-            (sppm::kGuidingSuperBlocks % ws) == 0u;
+            (photon::kGuidingSuperBlocks % ws) == 0u;
         if (use_warp_scan) {
-            const auto num_warps = sppm::kGuidingSuperBlocks / ws;
+            const auto num_warps = photon::kGuidingSuperBlocks / ws;
             std::uint32_t warp_shift = 0u;
             for (auto v = ws; v > 1u; v >>= 1u) { ++warp_shift; }
             const auto warp_id = lane >> warp_shift;
             const auto lane_id = lane & (ws - 1u);
             Shared<float> warp_sums{num_warps + 1u};
             $for(tile, tiles) {
-                const auto s = tile * sppm::kGuidingSuperBlocks + lane;
+                const auto s = tile * photon::kGuidingSuperBlocks + lane;
                 Float v = 0.0f;
                 $if(s < super_count) { v = max(super_ema.read(s), 0.0f); };
                 const auto wp = warp_prefix_sum(v);
@@ -787,11 +787,11 @@ void CausticPhotonMap::compile_guiding_kernels(
             sync_block();
             const auto total_ema = s_scalar[1u];
             $for(tile, tiles) {
-                const auto s = tile * sppm::kGuidingSuperBlocks + lane;
+                const auto s = tile * photon::kGuidingSuperBlocks + lane;
                 Float p = 0.0f;
                 $if(s < super_count) {
-                    const auto rem = block_count - s * sppm::kGuidingSuperBlocks;
-                    const auto n_b = min(rem, UInt{sppm::kGuidingSuperBlocks});
+                    const auto rem = block_count - s * photon::kGuidingSuperBlocks;
+                    const auto n_b = min(rem, UInt{photon::kGuidingSuperBlocks});
                     p = 0.998f * (max(super_ema.read(s), 0.0f) / total_ema) +
                         0.002f * (n_b.cast<float>() / float(block_count));
                 };
@@ -823,14 +823,14 @@ void CausticPhotonMap::compile_guiding_kernels(
                 sync_block();
             };
         } else {
-            Shared<float> sh{sppm::kGuidingSuperBlocks};
+            Shared<float> sh{photon::kGuidingSuperBlocks};
             $for(tile, tiles) {
-                const auto s = tile * sppm::kGuidingSuperBlocks + lane;
+                const auto s = tile * photon::kGuidingSuperBlocks + lane;
                 Float v = 0.0f;
                 $if(s < super_count) { v = max(super_ema.read(s), 0.0f); };
                 sh[lane] = v;
                 sync_block();
-                for (std::uint32_t stride = sppm::kGuidingSuperBlocks >> 1u; stride > 0u; stride >>= 1u) {
+                for (std::uint32_t stride = photon::kGuidingSuperBlocks >> 1u; stride > 0u; stride >>= 1u) {
                     $if(lane < stride) { sh[lane] = sh[lane] + sh[lane + stride]; };
                     sync_block();
                 }
@@ -849,18 +849,18 @@ void CausticPhotonMap::compile_guiding_kernels(
             sync_block();
             const auto total_ema = s_scalar[1u];
             $for(tile, tiles) {
-                const auto s = tile * sppm::kGuidingSuperBlocks + lane;
+                const auto s = tile * photon::kGuidingSuperBlocks + lane;
                 Float p = 0.0f;
                 $if(s < super_count) {
-                    const auto rem = block_count - s * sppm::kGuidingSuperBlocks;
-                    const auto n_b = min(rem, UInt{sppm::kGuidingSuperBlocks});
+                    const auto rem = block_count - s * photon::kGuidingSuperBlocks;
+                    const auto n_b = min(rem, UInt{photon::kGuidingSuperBlocks});
                     p = 0.998f * (max(super_ema.read(s), 0.0f) / total_ema) +
                         0.002f * (n_b.cast<float>() / float(block_count));
                 };
                 Float val = p;
                 sh[lane] = val;
                 sync_block();
-                for (std::uint32_t offset = 1u; offset < sppm::kGuidingSuperBlocks; offset <<= 1u) {
+                for (std::uint32_t offset = 1u; offset < photon::kGuidingSuperBlocks; offset <<= 1u) {
                     Float add = 0.0f;
                     $if(lane >= offset) { add = sh[lane - offset]; };
                     sync_block();
@@ -873,7 +873,7 @@ void CausticPhotonMap::compile_guiding_kernels(
                     const auto cdf = select(min(base + val, 1.0f), 1.0f, s + 1u == super_count);
                     super_cdf.write(s, cdf);
                 };
-                $if(lane == 0u) { s_scalar[0u] = base + sh[sppm::kGuidingSuperBlocks - 1u]; };
+                $if(lane == 0u) { s_scalar[0u] = base + sh[photon::kGuidingSuperBlocks - 1u]; };
                 sync_block();
             };
         };
@@ -883,21 +883,21 @@ void CausticPhotonMap::compile_guiding_kernels(
                                     ws = _scene->device.compute_warp_size()](
                                     BufferFloat block_ema, BufferFloat super_cdf,
                                     BufferFloat block_cdf, BufferFloat block_prob) noexcept {
-        set_block_size(sppm::kGuidingSuperBlocks);
+        set_block_size(photon::kGuidingSuperBlocks);
         const auto s = block_x();
         const auto lane = thread_x();
-        const auto b = s * sppm::kGuidingSuperBlocks + lane;
+        const auto b = s * photon::kGuidingSuperBlocks + lane;
         const auto active_super = s < super_count;
-        const auto rem = select(0u, block_count - min(s * sppm::kGuidingSuperBlocks, block_count),
+        const auto rem = select(0u, block_count - min(s * photon::kGuidingSuperBlocks, block_count),
                                 active_super);
-        const auto n_b = min(rem, UInt{sppm::kGuidingSuperBlocks});
+        const auto n_b = min(rem, UInt{photon::kGuidingSuperBlocks});
         Float w = 0.0f;
         $if(active_super & (lane < n_b)) { w = max(block_ema.read(b), 0.0f); };
         const bool use_warp_scan =
             ws >= 16u && ws <= 64u &&
-            (sppm::kGuidingSuperBlocks % ws) == 0u;
+            (photon::kGuidingSuperBlocks % ws) == 0u;
         if (use_warp_scan) {
-            const auto num_warps = sppm::kGuidingSuperBlocks / ws;
+            const auto num_warps = photon::kGuidingSuperBlocks / ws;
             std::uint32_t warp_shift = 0u;
             for (auto v = ws; v > 1u; v >>= 1u) { ++warp_shift; }
             const auto warp_id = lane >> warp_shift;
@@ -942,10 +942,10 @@ void CausticPhotonMap::compile_guiding_kernels(
             };
         } else {
             Float val = w;
-            Shared<float> sh{sppm::kGuidingSuperBlocks};
+            Shared<float> sh{photon::kGuidingSuperBlocks};
             sh[lane] = val;
             sync_block();
-            for (std::uint32_t offset = 1u; offset < sppm::kGuidingSuperBlocks; offset <<= 1u) {
+            for (std::uint32_t offset = 1u; offset < photon::kGuidingSuperBlocks; offset <<= 1u) {
                 Float add = 0.0f;
                 $if(lane >= offset) { add = sh[lane - offset]; };
                 sync_block();
@@ -986,7 +986,7 @@ void CausticPhotonMap::update_guiding_cdfs(
     if (_buffers.block_count == 0u || _buffers.super_count == 0u) { return; }
     if (!_prior_initialized) {
         if (_init_prior) {
-            stream << (*_init_prior)(parameters).dispatch(_buffers.block_count * sppm::kGuidingBlockTris);
+            stream << (*_init_prior)(parameters).dispatch(_buffers.block_count * photon::kGuidingBlockTris);
         }
         _prior_initialized = true;
     }
@@ -997,17 +997,17 @@ void CausticPhotonMap::update_guiding_cdfs(
             stream << (*_reduce_blocks)(dom->block_ema, dom->block_weight,
                                         dom->block_hits, dom->block_emitted,
                                         dom->domain_counts, dom->super_ema, rst)
-                          .dispatch(_buffers.super_count * sppm::kGuidingSuperBlocks);
+                          .dispatch(_buffers.super_count * photon::kGuidingSuperBlocks);
         }
         if (_build_super_cdf) {
             stream << (*_build_super_cdf)(dom->super_ema, dom->super_cdf,
                                           dom->totals, dom->domain_counts, rst)
-                          .dispatch(sppm::kGuidingSuperBlocks);
+                          .dispatch(photon::kGuidingSuperBlocks);
         }
         if (_build_block_cdfs) {
             stream << (*_build_block_cdfs)(dom->block_weight, dom->super_cdf,
                                            dom->block_cdf, dom->block_prob)
-                          .dispatch(_buffers.super_count * sppm::kGuidingSuperBlocks);
+                          .dispatch(_buffers.super_count * photon::kGuidingSuperBlocks);
         }
     }
 }
@@ -1151,8 +1151,8 @@ void CausticPhotonMap::compile_emitter(
             const auto sample_guiding_block = [&](const GuidingDomainBuffers &g, Float u_s, Float u_b,
                                                   UInt &out_block, Float &out_p_block, Float &out_s_prior) noexcept {
                 const auto s = binary_search_cdf(g.super_cdf, 0u, super_count, u_s);
-                const auto b_start = s * sppm::kGuidingSuperBlocks;
-                const auto n_b = min(UInt{sppm::kGuidingSuperBlocks}, block_count - b_start);
+                const auto b_start = s * photon::kGuidingSuperBlocks;
+                const auto n_b = min(UInt{photon::kGuidingSuperBlocks}, block_count - b_start);
                 const auto local_b = binary_search_cdf(g.block_cdf, b_start, n_b, u_b);
                 out_block = min(b_start + local_b, block_count - 1u);
                 out_p_block = g.block_prob->read(out_block);
@@ -1193,8 +1193,8 @@ void CausticPhotonMap::compile_emitter(
                             sample_guiding_block(*_buffers.guiding[1], u_hier.x, u_hier.y,
                                                  picked_block, p_block, s_prior);
                         }
-                        const auto tri_start = picked_block * sppm::kGuidingBlockTris;
-                        const auto m_b = min(UInt{sppm::kGuidingBlockTris}, triangle_count - tri_start);
+                        const auto tri_start = picked_block * photon::kGuidingBlockTris;
+                        const auto m_b = min(UInt{photon::kGuidingBlockTris}, triangle_count - tri_start);
                         const auto local_tri = cand_rng.index(m_b);
                         cand_tri_idx = tri_start + local_tri;
                         cand_block = picked_block;
@@ -1205,7 +1205,7 @@ void CausticPhotonMap::compile_emitter(
                 }
                 $else {
                     cand_tri_idx = cand_rng.index(triangle_count);
-                    cand_block = cand_tri_idx / sppm::kGuidingBlockTris;
+                    cand_block = cand_tri_idx / photon::kGuidingBlockTris;
                 };
 
                 Bool link_ok = def(true);
@@ -1390,7 +1390,7 @@ void CausticPhotonMap::compile_emitter(
                         // to the camera's canonical wavelength order once.
                         const auto depth = make_uint4(task.transmission_depth, task.glossy_depth,
                                                       task.transparent_depth, task.light_index);
-                        Var<SppmPhotonCold> photon{};
+                        Var<SurfacePhotonPayload> photon{};
                         const auto bucket = hash_cell(cell(hit_p));
                         _buffers.unsorted_hot->write(
                             id, make_float4(hit_p, caster.cycles_object.bitcast<float>()));
@@ -1569,7 +1569,7 @@ void CausticPhotonMap::compile_emitter(
                     $if(!attempt.missed() & any_nonzero(flux)) {
                         const auto depth = make_uint4(task.transmission_depth, task.glossy_depth,
                                                       task.transparent_depth, task.light_index);
-                        Var<SppmVolumePhotonCold> photon{};
+                        Var<VolumePhotonPayload> photon{};
                         const auto c = volume_cell(track_point, volume_radius(iteration));
                         const auto bucket = hash_cell(c);
                         _buffers.unsorted_hot->write(

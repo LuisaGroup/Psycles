@@ -45,7 +45,7 @@ directory shared by both trees unless the public column says otherwise.
 | `integrators/transport` | Path state and shared transport rules | Camera/light continuation, visibility, MIS, PDF and medium updates |
 | `integrators/transport/manifold` | Private | MNEE and SMS solvers and shared manifold walk |
 | `integrators/transport/nrc` | Internal pass contract | Prefix queries, training targets, optimization, EMA, model lifetime and inference |
-| `integrators/transport/sppm` | Private | Photon emission, persistent photon maps and gathers |
+| `integrators/transport/photon` | Private | Photon emission, persistent photon maps and gathers |
 | `shaders/context` | Shading data and service interfaces | Stack, cursor, attributes, scene lookups and invocation state |
 | `shaders/nodes`, `shaders/closures` | Reusable node functions and closure types | Node evaluation and construction of scattering records |
 | `shaders/svm` | Private | Execute compiled bytecode using the common shader operations |

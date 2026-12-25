@@ -1,4 +1,4 @@
-#include "photon_map.h"
+#include "caustic.h"
 #include "../../../schedule/coro/subpath_mode.h"
 #include "../../../schedule/queues/warp_append_task_queue.h"
 
@@ -18,7 +18,7 @@ namespace psycles::render::detail {
 
 using namespace luisa::compute;
 
-std::shared_ptr<SppmPass> make_sppm_pass(
+std::shared_ptr<PhotonMap> make_caustic_photon_map(
     const PathKernelConfig &path, const PathKernelExecutorConfig &options,
     bool record_pass, bool record_volume) {
     const bool volume = path.sppm.volume;
@@ -73,7 +73,7 @@ CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
                                    const PathKernelExecutorConfig &options, bool record_pass,
                                    bool record_volume)
     : _scene{path.scene}, _settings{path.sppm},
-      _buffers{sppm::BufferRequest::for_scene(*_scene, _settings, options.render_pixel_count,
+      _buffers{photon::BufferRequest::for_scene(*_scene, _settings, options.render_pixel_count,
                                                record_pass, record_volume,
                                                scheduler::staged_subpath_capacity(
                                                    _scene->device, options.scheduler,
@@ -122,16 +122,16 @@ CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
     Kernel1D clear_retry = [&]() noexcept { _buffers.counters->write(unsigned(retry), 0u); };
     Kernel1D csr_scan_blocks = [&, cell_count,
         ws = _scene->device.compute_warp_size()](BufferUInt offsets) noexcept {
-        set_block_size(sppm::kCsrScanBlock);
+        set_block_size(photon::kCsrScanBlock);
         const auto b = block_x();
         const auto lane = thread_x();
-        const auto idx = b * sppm::kCsrScanBlock + lane;
+        const auto idx = b * photon::kCsrScanBlock + lane;
         UInt orig = 0u;
         $if(idx < cell_count) { orig = _buffers.cell_counts->read(idx); };
         const bool use_warp_scan =
-            ws >= 16u && ws <= 64u && (sppm::kCsrScanBlock % ws) == 0u;
+            ws >= 16u && ws <= 64u && (photon::kCsrScanBlock % ws) == 0u;
         if (use_warp_scan) {
-            const auto num_warps = sppm::kCsrScanBlock / ws;
+            const auto num_warps = photon::kCsrScanBlock / ws;
             std::uint32_t warp_shift = 0u;
             for (auto v = ws; v > 1u; v >>= 1u) { ++warp_shift; }
             const auto warp_id = lane >> warp_shift;
@@ -155,15 +155,15 @@ CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
             const auto exclusive = warp_sums[warp_id] + w_prefix;
             const auto block_total = warp_sums[num_warps];
             $if(idx < cell_count) { offsets.write(idx, exclusive); };
-            $if(lane == sppm::kCsrScanBlock - 1u) {
+            $if(lane == photon::kCsrScanBlock - 1u) {
                 _buffers.scan_block_sums->write(b, block_total);
             };
         } else {
             UInt val = orig;
-            Shared<luisa::uint> sh{sppm::kCsrScanBlock};
+            Shared<luisa::uint> sh{photon::kCsrScanBlock};
             sh[lane] = val;
             sync_block();
-            for (std::uint32_t offset = 1u; offset < sppm::kCsrScanBlock; offset <<= 1u) {
+            for (std::uint32_t offset = 1u; offset < photon::kCsrScanBlock; offset <<= 1u) {
                 UInt add = 0u;
                 $if(lane >= offset) { add = sh[lane - offset]; };
                 sync_block();
@@ -172,27 +172,27 @@ CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
                 sync_block();
             }
             $if(idx < cell_count) { offsets.write(idx, val - orig); };
-            $if(lane == sppm::kCsrScanBlock - 1u) { _buffers.scan_block_sums->write(b, val); };
+            $if(lane == photon::kCsrScanBlock - 1u) { _buffers.scan_block_sums->write(b, val); };
         };
     };
     const auto scan_block_count = _buffers.scan_block_count;
-    const auto top_tiles = (_buffers.scan_block_count + sppm::kCsrScanBlock - 1u) / sppm::kCsrScanBlock;
+    const auto top_tiles = (_buffers.scan_block_count + photon::kCsrScanBlock - 1u) / photon::kCsrScanBlock;
     Kernel1D csr_scan_tops = [&, cell_count, scan_block_count, top_tiles,
         ws = _scene->device.compute_warp_size()](BufferUInt offsets) noexcept {
-        set_block_size(sppm::kCsrScanBlock);
+        set_block_size(photon::kCsrScanBlock);
         const auto lane = thread_x();
         UInt running_base = 0u;
         const bool use_warp_scan =
-            ws >= 16u && ws <= 64u && (sppm::kCsrScanBlock % ws) == 0u;
+            ws >= 16u && ws <= 64u && (photon::kCsrScanBlock % ws) == 0u;
         if (use_warp_scan) {
-            const auto num_warps = sppm::kCsrScanBlock / ws;
+            const auto num_warps = photon::kCsrScanBlock / ws;
             std::uint32_t warp_shift = 0u;
             for (auto v = ws; v > 1u; v >>= 1u) { ++warp_shift; }
             const auto warp_id = lane >> warp_shift;
             const auto lane_id = lane & (ws - 1u);
             Shared<luisa::uint> warp_sums{num_warps + 1u};
             $for(tile, top_tiles) {
-                const auto s = tile * sppm::kCsrScanBlock + lane;
+                const auto s = tile * photon::kCsrScanBlock + lane;
                 UInt orig = 0u;
                 $if(s < scan_block_count) { orig = _buffers.scan_block_sums->read(s); };
                 const auto w_prefix = warp_prefix_sum(orig);
@@ -219,15 +219,15 @@ CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
                 sync_block();
             };
         } else {
-            Shared<luisa::uint> sh{sppm::kCsrScanBlock};
+            Shared<luisa::uint> sh{photon::kCsrScanBlock};
             $for(tile, top_tiles) {
-                const auto s = tile * sppm::kCsrScanBlock + lane;
+                const auto s = tile * photon::kCsrScanBlock + lane;
                 UInt orig = 0u;
                 $if(s < scan_block_count) { orig = _buffers.scan_block_sums->read(s); };
                 UInt val = orig;
                 sh[lane] = val;
                 sync_block();
-                for (std::uint32_t offset = 1u; offset < sppm::kCsrScanBlock; offset <<= 1u) {
+                for (std::uint32_t offset = 1u; offset < photon::kCsrScanBlock; offset <<= 1u) {
                     UInt add = 0u;
                     $if(lane >= offset) { add = sh[lane - offset]; };
                     sync_block();
@@ -235,7 +235,7 @@ CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
                     sh[lane] = val;
                     sync_block();
                 }
-                const UInt tile_total = sh[sppm::kCsrScanBlock - 1u];
+                const UInt tile_total = sh[photon::kCsrScanBlock - 1u];
                 $if(s < scan_block_count) {
                     _buffers.scan_block_sums->write(s, running_base + (val - orig));
                 };
@@ -246,7 +246,7 @@ CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
         $if(lane == 0u) { offsets.write(cell_count, running_base); };
     };
     Kernel1D csr_add_offsets = [&, cell_count](BufferUInt offsets) noexcept {
-        set_block_size(sppm::kCsrScanBlock);
+        set_block_size(photon::kCsrScanBlock);
         const auto idx = dispatch_x();
         $if(idx >= cell_count) { $return(); };
         const auto off = offsets.read(idx) + _buffers.scan_block_sums->read(block_x());
@@ -256,7 +256,7 @@ CausticPhotonMap::CausticPhotonMap(const PathKernelConfig &path,
     Kernel1D csr_scatter = [&, ws = _scene->device.compute_warp_size()](
                                BufferFloat4 sorted_hot,
                                BufferUInt sorted_id) noexcept {
-        set_block_size(sppm::kCsrScanBlock);
+        set_block_size(photon::kCsrScanBlock);
         const auto id = dispatch_x();
         $if(id >= _buffers.photons) { $return(); };
         const auto b = _buffers.unsorted_cell->read(id);
@@ -327,7 +327,7 @@ void CausticPhotonMap::select_emitters(Stream &stream) {
            << _buffers.light_meta.view(0u, light_meta.size()).copy_from(light_meta.data());
     if (_settings.ris_candidates == 0u) {
         _ris_candidates = (_light_indices.size() > 1u ||
-                           _scene->caustics_caster_triangle_count > sppm::kGuidingBlockTris)
+                           _scene->caustics_caster_triangle_count > photon::kGuidingBlockTris)
                               ? 8u
                               : 1u;
     } else {
@@ -339,7 +339,7 @@ void CausticPhotonMap::select_emitters(Stream &stream) {
                _scene->caustics_caster_triangle_count);
     if (_ris_candidates > 1u || _buffers.block_count > 0u) {
         LUISA_INFO("SPPM sampling ris_candidates={} guiding={} caster_blocks={} block_tris={} (configured_ris={})",
-                   _ris_candidates, _buffers.block_count > 0u, _buffers.block_count, sppm::kGuidingBlockTris,
+                   _ris_candidates, _buffers.block_count > 0u, _buffers.block_count, photon::kGuidingBlockTris,
                    _settings.ris_candidates);
     }
 }
@@ -376,9 +376,9 @@ void CausticPhotonMap::build_domain_csr(Stream &stream, unsigned domain) {
     auto &offsets = vol ? *_buffers.volume_cell_offsets : _buffers.cell_offsets;
     auto &sorted_hot = vol ? *_buffers.volume_sorted_hot : _buffers.sorted_hot;
     auto &sorted_id = vol ? *_buffers.volume_sorted_id : _buffers.sorted_id;
-    const auto scan_threads = _buffers.scan_block_count * sppm::kCsrScanBlock;
+    const auto scan_threads = _buffers.scan_block_count * photon::kCsrScanBlock;
     stream << _csr_scan_blocks(offsets).dispatch(scan_threads)
-           << _csr_scan_tops(offsets).dispatch(sppm::kCsrScanBlock)
+           << _csr_scan_tops(offsets).dispatch(photon::kCsrScanBlock)
            << _csr_add_offsets(offsets).dispatch(scan_threads)
            << _csr_scatter(sorted_hot, sorted_id).dispatch(_buffers.photons);
 }
@@ -564,8 +564,8 @@ void CausticPhotonMap::render(const PathKernelExecutor &executor, Stream &stream
         if (_init_prior && (!_prior_initialized || iter_reset)) {
             const auto init_blocks = _buffers.block_count > 0u
                 ? _buffers.block_count
-                : ((_scene->caustics_caster_triangle_count + sppm::kGuidingBlockTris - 1u) / sppm::kGuidingBlockTris);
-            stream << (*_init_prior)(camera.parameters).dispatch(init_blocks * sppm::kGuidingBlockTris);
+                : ((_scene->caustics_caster_triangle_count + photon::kGuidingBlockTris - 1u) / photon::kGuidingBlockTris);
+            stream << (*_init_prior)(camera.parameters).dispatch(init_blocks * photon::kGuidingBlockTris);
             _prior_initialized = true;
         }
         if (_settings.guiding && _buffers.block_count > 0u) {

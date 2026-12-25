@@ -3,7 +3,7 @@
 #include <psycles/render/integrators/transport/dimensions.h>
 #include "../../../schedule/builder.h"
 #include <psycles/platform/device_execution.h>
-#include "../sppm/pass.h"
+#include "../photon/map.h"
 #include "heterogeneous_volume.h"
 #include "direct_light.h"
 #include "../../../shaders/context/volume.h"

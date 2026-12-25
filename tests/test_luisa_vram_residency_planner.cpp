@@ -10,7 +10,7 @@
 #include <psycles/platform/device_execution.h>
 #include <psycles/render/schedule/renderer.h>
 
-#include "../src/render/integrators/transport/sppm/memory.h"
+#include "../src/render/integrators/transport/photon/memory.h"
 #include "../src/render/schedule/memory/geometry_residency_plan.h"
 #include "../src/render/sensors/film/optional_light_passes.h"
 #include "../src/render/sensors/film/sampling.h"
@@ -695,7 +695,7 @@ void test_historical_telemetry_replay() {
 
   // Replay 2: Caustic-rich island telemetry (SPPM + guiding + 17.74M caster tris).
   {
-    const auto sppm_bytes = bd::sppm::plan({
+    const auto sppm_bytes = bd::photon::plan({
         .config = {.enabled = true, .volume = true, .guiding = true},
         .pixels = 4096ull * 1716ull,
         .surface_pass = false,
