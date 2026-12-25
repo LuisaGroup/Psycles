@@ -686,9 +686,7 @@ set(PSYCLES_RUNTIME_DIRS "" CACHE STRING
     "Extra SDK library directories for native runtime staging and packaging")
 if(WIN32)
     include(cmake/PsyclesWindowsRuntime.cmake)
-    if(_psycles_image_libraries)
-        psycles_windows_image_runtime(${_psycles_image_libraries})
-    endif()
+    psycles_windows_runtime(${_psycles_image_libraries})
 endif()
 
 if(PROJECT_IS_TOP_LEVEL AND NOT CMAKE_CROSSCOMPILING AND

@@ -22,8 +22,22 @@ python -m pip install -r requirements-validation.txt
 
 - **Windows:**
   - Validated with ROCm 10.1.0 (`clang-cl` / LLVM 24 + HIPRT 3.0), Windows 11 D3D12 SDK (`dxil.dll` / `dxcompiler.dll`), Vulkan API 1.4, Embree 4.4.1, and oneTBB 2023.1.0.
-  - On native top-level builds, Psycles stages the DLLs imported by OpenImageIO and OpenColorIO from their configured package directories into the runtime output directory. This covers codec dependencies even when the packages were found through `CMAKE_PREFIX_PATH`. If vcpkg already deploys DLLs, it retains that responsibility.
-  - Use `-DPSYCLES_STAGE_IMAGE_DLLS=OFF` for an externally managed runtime. CTest then prepends the selected DLL directories to the test process search path, except when launching Blender. Direct launches need those directories on the process PATH. Switching SDKs or deployment modes is best done in a fresh build directory to avoid stale DLLs.
+  - Top-level native Windows builds stage SDK dependencies beside the executables.
+    CMake reads the configured image and zlib targets, the C API, scene adapters
+    and each selected Luisa backend. This includes Ptex for the engine, Embree
+    and TBB for the fallback backend, and the schema and shader data used
+    by a shared OpenUSD SDK. The import scan uses configured SDK directories.
+    No change to the system `PATH` is needed.
+  - Run `cmake --build build --config Release --target psycles_windows_runtime`
+    to restore missing or damaged DLLs without recompiling. Dependent builds
+    run the same check. The source paths are listed in
+    `build/psycles-runtime-Release.txt` for that configuration.
+  - If vcpkg deploys dependencies, the staging step defaults to off. Set
+    `-DPSYCLES_STAGE_IMAGE_DLLS=OFF` to manage the build tree yourself.
+    In that mode CTest can supply image library directories for native tests.
+    Python extensions still need their dependencies adjacent to the loaded
+    library or in explicitly registered DLL directories. Use a fresh build
+    directory when switching SDKs or deployment modes to avoid stale files.
 - **Linux (Fedora / Arch / Ubuntu 24.04+):**
   - CPU backends (`fallback`, `simd`) require LLVM development headers, Embree 4.x, oneTBB, plus `libx11-dev` and `uuid-dev`:
 

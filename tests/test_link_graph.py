@@ -54,9 +54,8 @@ def check(build, config, engine, headless, osl=True):
     verify("psycles_core_math_tests", core, core)
     scene = {"psycles_scene", "psycles_contract_objects"}
     compiler = core | scene | {"psycles_compiler", "psycles_compiler_objects", "psycles_io_objects"}
-    # The Windows payload checker has no link output. Only IO and PBRT
-    # may bring it in, including builds with a standalone dynamic zlib.
-    utility = {"psycles_image_runtime"} & by_name.keys()
+    # The Windows SDK payload checker has no link output.
+    utility = {"psycles_windows_runtime"} & by_name.keys()
     verify("psycles_scene_link_tests", scene, scene)
     verify("psycles_cycles_svm_compiler_color_tests", compiler, compiler | utility)
     shared = (compiler - {"psycles_compiler", "psycles_scene", "psycles_host_core"}) | {
