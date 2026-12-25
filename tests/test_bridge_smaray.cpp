@@ -350,7 +350,9 @@ void run(const fs::path &dir) {
             check(near_view.triangles == both.triangles && both.placements == 2 &&
                   sub_scene.snapshot().instances.size() == 2, "shared visible placement");
             const auto &bent = sub_scene.snapshot().geometries.begin()->second;
+            check(bent.has_default_uv() && bent.uv.values.empty(), "indexed UVs should remain deferred");
             const auto quads = bent.refinement->evaluate(bent.positions);
+            check(!quads.uv.empty() && quads.uv.size() == quads.positions.size(), "indexed UV count");
             check(quads.quads.size() * 2 == both.triangles, "adaptive indexed topology");
             adaptive.adaptive->width = 64;
             adaptive.adaptive->height = 32;

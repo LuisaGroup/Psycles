@@ -191,7 +191,6 @@ class StaticMeshInterner {
     static bool equal(const scene::TriangleMeshDesc &a,
                       const scene::TriangleMeshDesc &b) noexcept {
         return a.material_slots == b.material_slots &&
-               a.default_uv_available == b.default_uv_available &&
                a.default_color_attribute == b.default_color_attribute &&
                same(a.triangle_material_slots, b.triangle_material_slots) &&
                same(a.triangles, b.triangles) && same(a.positions, b.positions) &&

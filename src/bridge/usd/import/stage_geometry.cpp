@@ -237,7 +237,6 @@ void append_transformed_mesh(
     const bool src_has_uv = (src.uv.values.size() == src_tris * 3u);
     if (src_has_uv && dst.uv.values.empty()) {
         dst.uv.domain = scene::MeshAttributeDomain::corner;
-        dst.default_uv_available = true;
         if (prev_tris > 0u) {
             dst.uv.values.assign(prev_tris * 3u, Vec2f{0.0f, 0.0f});
         }
@@ -245,7 +244,6 @@ void append_transformed_mesh(
     const bool emit_uv = !dst.uv.values.empty() || src_has_uv;
     if (emit_uv) {
         dst.uv.domain = scene::MeshAttributeDomain::corner;
-        dst.default_uv_available = true;
         dst.uv.values.reserve(dst.uv.values.size() + src_tris * 3u);
     }
 

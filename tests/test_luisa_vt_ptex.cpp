@@ -1191,7 +1191,6 @@ void test_vt_forced_miss_parity_and_fatal_errors(Device &device, Stream &stream)
     qmesh.uv = {MeshAttributeDomain::corner,
                 {{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f},
                  {0.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}}};
-    qmesh.default_uv_available = true;
     qmesh.triangles = {{0u, 1u, 2u}, {0u, 2u, 3u}};
     qmesh.triangle_material_slots = {0u, 0u};
     qmesh.triangle_smooth = {0u, 0u};

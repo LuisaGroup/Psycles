@@ -103,7 +103,6 @@ void expect(bool condition, const std::string &message) {
         {1.0f, 0.0f},
         {1.0f, 1.0f},
         {0.0f, 1.0f}};
-    mesh.default_uv_available = true;
     mesh.uv_layers["st"] = mesh.uv;
     mesh.uv_layers["UVMap"] = mesh.uv;
     return mesh;

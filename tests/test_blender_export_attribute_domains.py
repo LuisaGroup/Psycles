@@ -113,7 +113,7 @@ def _check_memory_mesh(obj, reference, binary: bytes) -> None:
         for field in (
             "positions", "indices", "normal_domain", "normals", "triangle_smooth",
             "triangle_material_slots", "generated", "generated_transform", "uv",
-            "default_uv_available", "uv_layers", "color_attributes", "default_color_attribute",
+            "uv_layers", "color_attributes", "default_color_attribute",
             "pointiness_source", "island_edges", "generic_attributes",
         ):
             if decoded(actual[field], buf, offset) != decoded(reference[field], binary, 8):
@@ -407,10 +407,8 @@ def _main() -> None:
             raise AssertionError(
                 "primary attribute domains do not match Cycles layout"
             )
-        if geometry.get("default_uv_available") is not True:
-            raise AssertionError(
-                "real render UV layer was marked as placeholder storage"
-            )
+        if geometry.get("uv") is None:
+            raise AssertionError("real render UV section is missing")
         actual_generated_transform = tuple(
             float(value)
             for value in geometry["generated_transform"]
@@ -622,28 +620,34 @@ def _main() -> None:
     while mesh.uv_layers:
         mesh.uv_layers.remove(mesh.uv_layers[0])
     mesh.update()
-    with tempfile.TemporaryDirectory(
-        prefix="psycles-blender-no-default-uv-"
-    ) as temporary:
-        output = pathlib.Path(temporary)
-        old_argv = sys.argv
-        try:
-            sys.argv = [str(exporter), "--", str(output)]
-            runpy.run_path(str(exporter), run_name="__main__")
-        finally:
-            sys.argv = old_argv
-        no_uv_scene = json.loads(
-            (output / "scene.json").read_text(encoding="utf-8")
-        )
-        no_uv_geometry = no_uv_scene["geometries"][0]
-        if no_uv_geometry.get("default_uv_available") is not False:
-            raise AssertionError(
-                "absent default UV was confused with its zero placeholder"
-            )
-        if int(no_uv_geometry["uv"]["bytes"]) != 6 * 2 * 4:
-            raise AssertionError(
-                "absent UV did not retain the total coordinate buffer ABI"
-            )
+    for authored in (False, True):
+        if authored:
+            layer = mesh.uv_layers.new(name="Domain UV", do_init=False)
+            layer.active_render = True
+            for item in layer.data:
+                item.uv = (0.0, 0.0)
+            mesh.update()
+        with tempfile.TemporaryDirectory(prefix="psycles-uv-presence-") as temporary:
+            output = pathlib.Path(temporary)
+            old_argv = sys.argv
+            try:
+                sys.argv = [str(exporter), "--", str(output)]
+                runpy.run_path(str(exporter), run_name="__main__")
+            finally:
+                sys.argv = old_argv
+            exported = json.loads((output / "scene.json").read_text(encoding="utf-8"))
+            geometry = exported["geometries"][0]
+            if authored:
+                section = geometry["uv"]
+                if section != geometry["uv_layers"][0]["values"]:
+                    raise AssertionError("primary UV must share the named storage")
+                if _read_section(output / "geometry.bin", section) != bytes(6 * 2 * 4):
+                    raise AssertionError("authored zero UV coordinates were lost")
+            elif geometry["uv"] is not None or geometry["uv_layers"]:
+                raise AssertionError("absent UV exported a placeholder layer")
+            if inspector is not None:
+                check = "--require-zero-uv" if authored else "--require-no-uv"
+                subprocess.run([str(inspector), str(output), "Domain Material", check], check=True)
 
     print("Psycles Blender attribute-domain regression passed")
 

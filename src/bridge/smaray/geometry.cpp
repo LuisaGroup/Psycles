@@ -202,7 +202,6 @@ void MeshInput::finish(Import &job, const CameraDesc *camera) const {
         }
     }
     if (!slots && mesh.material_slots.size() > 1u) { r.fail("missing material_id " + mesh.name); }
-    mesh.default_uv_available = uv != nullptr;
     mesh.uv.domain = MeshAttributeDomain::corner;
     if (scheme && refinement > 0 && !options.control_mesh_only) {
         SubdivisionCage cage{scheme, static_cast<unsigned>(refinement), smooth,

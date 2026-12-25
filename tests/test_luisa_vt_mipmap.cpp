@@ -339,7 +339,6 @@ encode_png_rgba8(std::uint32_t width, std::uint32_t height,
               {0.0f, 0.0f},
               {1.0f, 1.0f},
               {0.0f, 1.0f}}};
-  mesh.default_uv_available = true;
   mesh.material_slots = {material};
   mesh.triangles = {{0u, 1u, 2u}, {0u, 2u, 3u}};
   mesh.triangle_material_slots = {0u, 0u};

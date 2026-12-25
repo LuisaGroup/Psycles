@@ -211,11 +211,13 @@ separate transform for each placement. Share evaluated curve data only
 when material bindings also match. Keep the emitter and particle hair
 on their own object indices. [TriangleMesh](../src/bridge/blender/addon/psycles/_export/mesh.py)
 reads triangle order, split normals, sharp faces, generated coordinates,
-UVs and vertex colors while Blender owns the evaluated mesh. Compare the
-bytes addressed by each section since the memory stream can share an
-active UV layer and the file format may store it twice. The offline
-exporter also handles generic mesh attributes and the file format for
-instances.
+UVs and vertex colors while Blender owns the evaluated mesh. Inline
+instances use v2 and binary instance records use v3. Both exporters write
+the active UV and its named layer to one span. Rebase both references on
+a cache hit. An absent UV is null in the bundle and empty in the mesh.
+An authored all-zero map remains a real layer. Indexed refinement defers
+its UVs until evaluation. Device upload supplies zero coordinates for
+meshes with no UVs and keeps the availability bit clear.
 
 The optional [Blender USD hook](../src/bridge/blender/addon/psycles/usd_curves.py)
 uses the open stage and the Blender IDs provided by the importer. It fills

@@ -919,7 +919,6 @@ auto UsdSceneSession::StageImport::PointExpansion::expand_pi(const pxr::UsdPrim 
                     }
                     if (!patch_mesh.uv.values.empty()) {
                         patch_mesh.uv.domain = MeshAttributeDomain::corner;
-                        patch_mesh.default_uv_available = true;
                         patch_mesh.uv_layers["st"] = patch_mesh.uv;
                     }
                     const std::uint64_t ptris = patch_mesh.triangles.size();

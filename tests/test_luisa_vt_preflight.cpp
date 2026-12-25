@@ -149,7 +149,6 @@ make_pattern_png(std::uint32_t s, std::uint8_t r_bias, std::uint8_t g_bias,
               {0.0f, 0.0f},
               {1.0f, 1.0f},
               {0.0f, 1.0f}}};
-  mesh.default_uv_available = true;
   mesh.material_slots = {material};
   if (flip_winding) {
     mesh.triangles = {{0u, 2u, 1u}, {0u, 3u, 2u}};

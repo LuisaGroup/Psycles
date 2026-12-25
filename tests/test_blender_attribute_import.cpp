@@ -279,12 +279,25 @@ void check_export(int argc, char **argv) {
     const std::string_view option{argv[i]};
     if (option == "--require-generated-transform") {
       for (const auto &[id, mesh] : geometry) { check_generated(mesh); }
+    } else if (option == "--require-no-uv" || option == "--require-zero-uv") {
+      expect(geometry.size() == 1u, "expected a single quad for UV presence");
+      const auto &mesh = geometry.begin()->second;
+      if (option == "--require-no-uv") {
+        expect(!mesh.has_default_uv() && mesh.uv.values.empty() && mesh.uv_layers.empty(),
+               "absent UV allocated a layer");
+      } else {
+        expect(mesh.has_default_uv() && mesh.uv.values.size() == 6u &&
+                   mesh.uv.values == mesh.uv_layers.at("Domain UV").values &&
+                   std::all_of(mesh.uv.values.begin(), mesh.uv.values.end(),
+                               [](const auto &v) { return v.x == 0.f && v.y == 0.f; }),
+               "authored zero UVs were lost");
+      }
     } else if (option == "--require-deferred-tangents" ||
                option == "--require-serialized-tangents") {
       expect(geometry.size() == 1u, "expected the multi-UV quad");
       const auto &mesh = geometry.begin()->second;
       const auto &uv = mesh.uv_layers.at("Domain UV");
-      expect(mesh.default_uv_available.value_or(false) &&
+      expect(mesh.has_default_uv() &&
                  uv.domain == scene::MeshAttributeDomain::corner &&
                  uv.values.size() == 6u && uv.values == mesh.uv.values &&
                  uv.values != mesh.uv_layers.at("Editing UV").values,

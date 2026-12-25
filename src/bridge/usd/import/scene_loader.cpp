@@ -723,11 +723,9 @@ UsdLoadResult UsdSceneSession::load_usda_stage(
         if (use_point_uvs) {
             mesh.uv.domain = MeshAttributeDomain::point;
             mesh.uv.values = *src_uvs;
-            mesh.default_uv_available = true;
             mesh.uv_layers[st_name] = mesh.uv;
         } else if (use_corner_uvs) {
             mesh.uv.domain = MeshAttributeDomain::corner;
-            mesh.default_uv_available = true;
         }
 
         std::size_t corner_cursor = 0u;

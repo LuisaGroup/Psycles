@@ -52,7 +52,6 @@ auto UsdSceneSession::StageImport::split_oversized_mesh(scene::TriangleMeshDesc 
         scene::TriangleMeshDesc chunk;
         chunk.name = src.name + "_part" + std::to_string(part_idx);
         chunk.material_slots = src.material_slots;
-        chunk.default_uv_available = src.default_uv_available;
         chunk.normals.domain = src.normals.domain;
         chunk.uv.domain = src.uv.domain;
         chunk.ptex_uv.domain = src.ptex_uv.domain;
@@ -227,7 +226,6 @@ auto UsdSceneSession::StageImport::append_single_mesh(scene::TriangleMeshDesc &&
         }
         if (key.has_uvs) {
             vec.back().mesh.uv.domain = MeshAttributeDomain::corner;
-            vec.back().mesh.default_uv_available = true;
         }
         if (key.has_ptex_uv) {
             vec.back().mesh.ptex_uv.domain = MeshAttributeDomain::corner;
@@ -380,7 +378,6 @@ auto UsdSceneSession::StageImport::append_prototype(ProtoGroup &pg, const pxr::U
         }
         if (has_uvs) {
             nb.mesh.uv.domain = MeshAttributeDomain::corner;
-            nb.mesh.default_uv_available = true;
         }
         if (has_ptex_uv) {
             nb.mesh.ptex_uv.domain = MeshAttributeDomain::corner;

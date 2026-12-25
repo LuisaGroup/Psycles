@@ -277,12 +277,9 @@ struct TriangleMeshDesc {
     std::string name;
     std::vector<Vec3f> positions;
     MeshAttribute<Vec3f> normals;
+    // Empty until supplied by the adapter or evaluated quad refinement.
+    // A full layer of (0,0) coordinates is a real layer.
     MeshAttribute<Vec2f> uv;
-    // `uv` remains a total shader-coordinate field and may therefore contain
-    // zero placeholders. This optional distinguishes those placeholders from
-    // a real standard UV layer. Programmatic scenes that omit it preserve the
-    // historical inference from whether `uv` contains values.
-    std::optional<bool> default_uv_available;
     // Serialized Blender MikkTSpace tangent input. The Luisa scene stage
     // regenerates corner frames with the aligned Cycles Mikk implementation
     // so true displacement can maintain separate current and ORIGINAL
@@ -353,6 +350,11 @@ struct TriangleMeshDesc {
     // before normalization and orient Ng to the result at the hit. The
     // ordinary Cycles path keeps its unit-direction convention.
     bool authoritative_vertex_normals{};
+
+    [[nodiscard]] bool has_default_uv() const noexcept {
+        // Indexed refinement supplies a UV for every evaluated vertex.
+        return refinement || !uv.values.empty();
+    }
 };
 
 // Cycles keeps legacy particle hair as an independent Geometry rather than

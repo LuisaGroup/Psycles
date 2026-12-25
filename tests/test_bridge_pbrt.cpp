@@ -209,7 +209,7 @@ struct BlockCheck {
     void add(const Mesh &m,const PbrtMeshBlock &part) {
         const auto &s=source;
         expect(part.triangles==m.triangles.size() && s.material_slots==m.material_slots &&
-               s.default_uv_available==m.default_uv_available && s.generated_transform==m.generated_transform &&
+               s.has_default_uv()==m.has_default_uv() && s.generated_transform==m.generated_transform &&
                s.default_color_attribute==m.default_color_attribute &&
                s.authoritative_vertex_normals==m.authoritative_vertex_normals,"split mesh metadata");
         std::vector<std::size_t> ids;
@@ -354,7 +354,6 @@ void spatial_frame() {
 
 void spatial_blocks() {
     Mesh src;
-    src.default_uv_available=true;
     src.authoritative_vertex_normals=true;
     src.default_color_attribute="color";
     src.material_slots={MaterialId{1u},MaterialId{2u}};

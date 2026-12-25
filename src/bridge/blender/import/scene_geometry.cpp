@@ -174,15 +174,10 @@ scene::TriangleMeshDesc parse_blender_triangle_mesh(
         geometry_bin, section_offset(geometry, "normals"), normal_count);
 
     mesh.uv.domain = uv_domain;
-    if (member(geometry, "default_uv_available") != nullptr) {
-        mesh.default_uv_available = boolean(
-            member(geometry, "default_uv_available"), false);
-    } else if (auto *layers = member(geometry, "uv_layers");
-               layers != nullptr && yyjson_is_arr(layers)) {
-        mesh.default_uv_available = yyjson_arr_size(layers) != 0u;
+    if (auto *uv = member(geometry, "uv"); uv != nullptr && !yyjson_is_null(uv)) {
+        mesh.uv.values = read_packed_values<Vec2f>(
+            geometry_bin, section_offset(geometry, "uv"), uv_count);
     }
-    mesh.uv.values = read_packed_values<Vec2f>(
-        geometry_bin, section_offset(geometry, "uv"), uv_count);
 
     // UV-only bundles derive MikkTSpace frames on demand at upload.
     // Empty inputs must stay distinguishable from authored corner data.

@@ -445,7 +445,6 @@ auto UsdSceneSession::StageImport::PointExpansion::prepare_proto(const pxr::UsdP
         }
         if (any_uvs) {
             merged.uv.domain = MeshAttributeDomain::corner;
-            merged.default_uv_available = true;
         }
         if (any_ptex_uv) {
             merged.ptex_uv.domain = MeshAttributeDomain::corner;
@@ -818,7 +817,6 @@ auto UsdSceneSession::StageImport::PointExpansion::prepare_proto(const pxr::UsdP
                                          std::to_string(pp.extra_meshes.size());
                             if (!chunk.uv.values.empty()) {
                                 chunk.uv.domain = MeshAttributeDomain::corner;
-                                chunk.default_uv_available = true;
                                 chunk.uv_layers["st"] = chunk.uv;
                             }
                             pp.extra_meshes.push_back(ProtoExtraMesh{
@@ -867,7 +865,6 @@ auto UsdSceneSession::StageImport::PointExpansion::prepare_proto(const pxr::UsdP
 
         if (!merged.uv.values.empty()) {
             merged.uv.domain = MeshAttributeDomain::corner;
-            merged.default_uv_available = true;
             merged.uv_layers["st"] = merged.uv;
         }
         pp.mesh_vis_mask =

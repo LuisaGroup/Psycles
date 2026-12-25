@@ -160,8 +160,7 @@ bool upload_scene_geometry(SceneUploadBuildState &state,
             geometry.uv.values.empty()
                 ? scene::MeshAttributeDomain::point
                 : geometry.uv.domain;
-        upload.default_uv_available =
-            geometry.default_uv_available.value_or(!geometry.uv.values.empty());
+        upload.default_uv_available = geometry.has_default_uv();
         const auto uv_tangent_domain =
             geometry.uv_tangents.values.empty()
                 ? scene::MeshAttributeDomain::point

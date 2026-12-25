@@ -643,7 +643,6 @@ auto UsdSceneSession::StageImport::convert_mesh_data(const pxr::UsdGeomMesh &mes
             const bool has_out_uvs = !cc_out.corner_uvs.empty();
             if (has_out_uvs) {
                 dst_mesh.uv.domain = MeshAttributeDomain::corner;
-                dst_mesh.default_uv_available = true;
             }
 
             std::size_t corner_cursor = 0u;
@@ -792,11 +791,9 @@ auto UsdSceneSession::StageImport::convert_mesh_data(const pxr::UsdGeomMesh &mes
         for (const auto &uv : src_uvs) {
             dst_mesh.uv.values.push_back(Vec2f{uv[0], uv[1]});
         }
-        dst_mesh.default_uv_available = true;
         dst_mesh.uv_layers["st"] = dst_mesh.uv;
     } else if (uvs_corner || uvs_point) {
         dst_mesh.uv.domain = MeshAttributeDomain::corner;
-        dst_mesh.default_uv_available = true;
     }
 
     const auto fetch_corner_normal = [&](std::size_t face_idx,

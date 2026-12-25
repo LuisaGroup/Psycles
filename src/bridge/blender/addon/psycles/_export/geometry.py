@@ -215,13 +215,8 @@ def write_evaluated_mesh(
             name: write_ndarray(stream, uv)
             for name, uv in data.uv_layers(uv_names)
         }
-        default_uv_available = default_uv_name in uv_sections
-        if default_uv_available and default_uv_name is not None:
-            uv_sec = dict(uv_sections[default_uv_name])
-        else:
-            uv_sec = write_ndarray(
-                stream, np.zeros((data.corner_count, 2), dtype=np.float32)
-            )
+        # Rebase the primary and named section independently on cache hits.
+        uv_sec = dict(uv_sections[default_uv_name]) if default_uv_name in uv_sections else None
 
         excluded = {(attr.name, attr.domain) for attr in data.color_layers}
         excluded.update((name, domain) for name in uv_sections for domain in ("POINT", "CORNER"))
@@ -240,7 +235,6 @@ def write_evaluated_mesh(
             "normal_domain": data.normal_domain,
             "normals": normals_sec,
             "uv_domain": "CORNER",
-            "default_uv_available": default_uv_available,
             "uv": uv_sec,
             "uv_tangent_domain": "CORNER",
             "uv_tangents": None,

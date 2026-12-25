@@ -289,7 +289,6 @@ void split(TriangleMeshDesc &&mesh,std::uint32_t block_size,bool compact,Emit em
         block.authoritative_vertex_normals=mesh.authoritative_vertex_normals;
         block.uv=attr(mesh.uv);
         block.uv_tangents=attr(mesh.uv_tangents);
-        block.default_uv_available=mesh.default_uv_available;
         block.generated=attr(mesh.generated);
         block.generated_transform=mesh.generated_transform;
         map(block.uv_layers,mesh.uv_layers);
