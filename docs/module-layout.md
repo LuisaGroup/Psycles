@@ -60,7 +60,7 @@ directory shared by both trees unless the public column says otherwise.
 | `integrators/transport/subsurface` | Beam diffusion | Subsurface walks, intersections and path state |
 | `integrators/transport/phase` | Phase distributions and mixtures | Read the phase prefix, merge equal entries and evaluate, sample and compute PDFs |
 | `integrators/transport/volume` | Medium coefficients, stack and traversal | Path shader, homogeneous and heterogeneous segments, majorant traversal and transmittance |
-| `world/lights` | Host light trees, emitter and background distributions | Build and upload lights, link masks, environment proposals and tree bounds |
+| `world/lights` | Light parameters, environment coordinates, emitter distributions and light trees | Build and upload lights, link masks, environment proposals and tree bounds |
 | `integrators/transport/lighting` | Analytic, mesh and background proposals | Sample emitters, traverse the light tree and evaluate matching PDFs |
 | `integrators/transport/mis` | Private | Combine forward and next-event light proposals |
 | `sensors` | Raster conventions, shutter and detector response | Pixel filter, time and pupil dimensions, ray assembly and reverse importance |

@@ -6,7 +6,7 @@
 
 #include <psycles/core/constants.h>
 #include <psycles/core/device/directions.h>
-#include <psycles/render/integrators/transport/lighting/analytic_parameters.h>
+#include <psycles/render/world/lights/analytic_parameters.h>
 #include <psycles/core/device/vector_math.h>
 
 #include <luisa/dsl/sugar.h>

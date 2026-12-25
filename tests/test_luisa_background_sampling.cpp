@@ -1,6 +1,7 @@
 #include "../src/render/integrators/transport/events/background_portal.h"
 
 #include <psycles/render/integrators/transport/lighting/background_sampling.h>
+#include <psycles/render/world/lights/environment_map.h>
 #include <psycles/render/world/lights/background_distribution.h>
 
 #include <array>
@@ -16,6 +17,7 @@ namespace {
 
 using namespace luisa::compute;
 namespace background = psycles::render::lighting::background;
+namespace env_map = psycles::render::environment_map;
 using psycles::render::detail::BackgroundPortalSampling;
 using psycles::render::detail::LightGpu;
 
@@ -34,7 +36,7 @@ bool check_equal_area(Device &device, Stream &stream) {
     Kernel1D integrate = [](BufferFloat out) noexcept {
         const auto i = dispatch_x();
         const auto b = make_uint2(i & 1u, i >> 1u);
-        const auto value = background::integrated_importance(
+        const auto value = env_map::integrated_importance(
             b, 5u, 2u, [](UInt x, UInt y) noexcept {
                 return select(0.f, 25.f, (x == 2u) & (y == 2u)) +
                        select(0.f, 50.f, (x == 4u) & (y == 0u));
@@ -106,7 +108,7 @@ bool check_equal_area(Device &device, Stream &stream) {
         const float x = (2 * float(i % side) + 1) / side - 1;
         const float y = 1 - (2 * float(i / side) + 1) / side;
         const float d = 1 - std::abs(x) - std::abs(y), r = 1 - std::abs(d);
-        const float phi = (1 + (std::abs(y) - std::abs(x)) / r) * background::pi / 4;
+        const float phi = (1 + (std::abs(y) - std::abs(x)) / r) * psycles::core::pi / 4;
         const float s = r * std::sqrt(2 - r * r);
         if (!is_near(w.x, std::copysign(1 - r * r, d), 2.e-5f) ||
             !is_near(w.y, std::copysign(s * std::cos(phi), x), 2.e-5f) ||
@@ -223,19 +225,19 @@ int main(int argc, char **argv) {
                                                           sun_radius,
                                                           sample.direction);
         const auto uv =
-            background::direction_to_equirectangular(sample.direction);
+            env_map::direction_to_equirectangular(sample.direction);
         const auto reconstructed =
-            background::equirectangular_to_direction(uv.x, uv.y);
+            env_map::equirectangular_to_direction(uv.x, uv.y);
         direction_pdf.write(index, make_float4(sample.direction, sample.pdf));
         round_trip.write(index, make_float4(reconstructed, forward_pdf));
         $if (index == 0u) {
             pole_uv.write(
                 0u,
-                background::direction_to_equirectangular(
+                env_map::direction_to_equirectangular(
                     make_float3(0.0f, 0.0f, 1.0f)));
             pole_uv.write(
                 1u,
-                background::direction_to_equirectangular(
+                env_map::direction_to_equirectangular(
                     make_float3(0.0f, 0.0f, -1.0f)));
             pole_uv.write(2u, make_float2(
                 background::map_pdf(conditional_cdf, marginal_cdf,

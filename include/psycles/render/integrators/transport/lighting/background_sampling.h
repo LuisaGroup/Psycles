@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include <psycles/core/constants.h>
+#include <psycles/render/world/lights/environment_map.h>
 #include <psycles/platform/fast_math.h>
 #include <psycles/core/device/directions.h>
 #include <psycles/core/device/equal_area.h>
@@ -17,14 +18,7 @@
 
 namespace psycles::render::lighting::background {
 
-inline constexpr float pi = 3.14159265358979323846f;
-inline constexpr float two_pi = 6.28318530717958647692f;
-inline constexpr float uniform_sphere_pdf = 1.0f / (4.0f * pi);
-
-struct BackgroundMapSample {
-    luisa::compute::Float3 direction;
-    luisa::compute::Float pdf;
-};
+inline constexpr float uniform_sphere_pdf = 1.0f / (4.0f * core::pi);
 
 struct BackgroundSample {
     luisa::compute::Float3 direction;
@@ -41,43 +35,6 @@ read_cdf(const Cdf &cdf, Index index) noexcept {
     } else {
         return cdf->read(index);
     }
-}
-
-[[nodiscard]] inline luisa::compute::Float3
-equirectangular_to_direction(luisa::compute::Float u,
-                             luisa::compute::Float v) noexcept {
-    // phi = pi - 2*pi*u => cos(phi) = -cos(2*pi*u), sin(phi) = sin(2*pi*u).
-    const auto azimuth = platform::fast_math::sine_cosine_turns(u);
-    const auto theta = pi * (1.0f - v);
-    const auto sine_theta = sin(theta);
-    return luisa::compute::make_float3(
-        -sine_theta * azimuth.cosine, sine_theta * azimuth.sine, cos(theta));
-}
-
-struct MapCoordinates {
-    luisa::compute::Float2 uv;
-    luisa::compute::Float sin_theta;
-};
-
-[[nodiscard]] inline MapCoordinates
-map_coordinates(luisa::compute::Float3 direction) noexcept {
-    direction = core::spherical::normalize_or(
-        direction, luisa::compute::make_float3(0.0f, 0.0f, -1.0f));
-    const auto u = fract(
-        (pi - core::spherical::canonical_direction_azimuth(direction)) /
-        two_pi);
-    // Near a pole, z can round to +/-1 even with a nonzero horizontal
-    // component. Keep the texture's latitude convention for CDF lookup,
-    // but compute the solid-angle Jacobian directly. Re-evaluating
-    // sin(pi * v) can even turn negative for v == 1.
-    const auto sine = length(direction.xy());
-    const auto v = 1.0f - acos(clamp(direction.z, -1.0f, 1.0f)) / pi;
-    return {luisa::compute::make_float2(u, v), sine};
-}
-
-[[nodiscard]] inline luisa::compute::Float2
-direction_to_equirectangular(luisa::compute::Float3 direction) noexcept {
-    return map_coordinates(direction).uv;
 }
 
 template<bool Upper = false, typename Cdf>
@@ -101,34 +58,6 @@ lower_bound_cdf(const Cdf &cdf,
         $else { length = step; };
     };
     return luisa::compute::select(0u, first - 1u, first > 0u);
-}
-
-// Box-integrate the original equal-solid-angle texels. A bright source
-// smaller than a bin must never disappear between downsampled bake rays.
-// Integer overlaps handle non-divisible dimensions without dropping an edge.
-template<typename Read>
-[[nodiscard]] inline luisa::compute::Float
-integrated_importance(luisa::compute::UInt2 bin, std::uint32_t native,
-                      std::uint32_t size, const Read &read) noexcept {
-    using namespace luisa::compute;
-    const auto a = bin * native;
-    const auto b = a + native;
-    const auto first = a / size;
-    const auto count = (b - 1u) / size + 1u - first;
-    Float result = 0.f;
-    $for(j, count.y) {
-        const auto y = first.y + j;
-        const auto dy = min(b.y, (y + 1u) * size) - max(a.y, y * size);
-        $for(i, count.x) {
-            const auto x = first.x + i;
-            const auto dx = min(b.x, (x + 1u) * size) - max(a.x, x * size);
-            const auto v = read(x, y);
-            $if((v > 0.f) & !luisa::compute::dsl::isinf(v)) {
-                result += v * (cast<float>(dx * dy) / (float(native) * float(native)));
-            };
-        };
-    };
-    return result;
 }
 
 // Invert an exclusive CDF with upper_bound so exact hits (in particular a
@@ -182,7 +111,7 @@ equal_area_pdf(const Conditional &conditional, const Marginal &marginal,
 }
 
 template<typename Conditional, typename Marginal>
-[[nodiscard]] inline BackgroundMapSample
+[[nodiscard]] inline BackgroundSample
 sample_map(const Conditional &conditional,
            const Marginal &marginal,
            std::uint32_t width,
@@ -217,14 +146,14 @@ sample_map(const Conditional &conditional,
 
     // Use the same angle as equirectangular_to_direction, including the
     // rounding of 1 - v. The endpoints have singular area measure.
-    const auto sine_theta = sin(pi * (1.0f - v));
+    const auto sine_theta = sin(core::pi * (1.0f - v));
     const auto denominator =
-        two_pi * pi * sine_theta * cdf_last_u.x * cdf_last_v.x;
+        core::two_pi * core::pi * sine_theta * cdf_last_u.x * cdf_last_v.x;
     const auto pdf =
         luisa::compute::select(0.0f,
                                cdf_u.x * cdf_v.x / denominator,
                                denominator > 0.0f);
-    return {.direction = equirectangular_to_direction(u, v), .pdf = pdf};
+    return {.direction = environment_map::equirectangular_to_direction(u, v), .pdf = pdf};
 }
 
 template<typename Conditional, typename Marginal>
@@ -234,7 +163,7 @@ map_pdf(const Conditional &conditional,
         std::uint32_t width,
         std::uint32_t height,
         luisa::compute::Float3 direction) noexcept {
-    const auto coordinates = map_coordinates(direction);
+    const auto coordinates = environment_map::map_coordinates(direction);
     const auto uv = coordinates.uv;
     const auto sine_theta = coordinates.sin_theta;
     const auto index_u = min(
@@ -254,7 +183,7 @@ map_pdf(const Conditional &conditional,
     const auto cdf_last_v =
         read_cdf(marginal, height);
     const auto denominator =
-        two_pi * pi * sine_theta * cdf_last_u.x * cdf_last_v.x;
+        core::two_pi * core::pi * sine_theta * cdf_last_u.x * cdf_last_v.x;
     return luisa::compute::select(0.0f,
                                   cdf_u.x * cdf_v.x / denominator,
                                   denominator > 0.0f);

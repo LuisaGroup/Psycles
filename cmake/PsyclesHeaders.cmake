@@ -155,7 +155,6 @@ if(TARGET psycles_dsl_config)
         include/psycles/platform/fast_math.h
         include/psycles/render/integrators/integrator.h
         include/psycles/render/integrators/transport/lighting/analytic_intersection.h
-        include/psycles/render/integrators/transport/lighting/analytic_parameters.h
         include/psycles/render/integrators/transport/lighting/analytic_sampling.h
         include/psycles/render/integrators/transport/lighting/area_sampling.h
         include/psycles/render/integrators/transport/lighting/background_sampling.h
@@ -231,6 +230,8 @@ if(TARGET psycles_dsl_config)
         include/psycles/render/spectra/sample.h
         include/psycles/render/spectra/spectrum.h
         include/psycles/render/spectra/value.h
+        include/psycles/render/world/lights/analytic_parameters.h
+        include/psycles/render/world/lights/environment_map.h
         include/psycles/render/world/volume_majorant_prepass.h)
     set_property(TARGET psycles_dsl_config PROPERTY VERIFY_INTERFACE_HEADER_SETS ON)
 endif()

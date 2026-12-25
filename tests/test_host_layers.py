@@ -524,6 +524,9 @@ class ModuleBoundaries(unittest.TestCase):
                     errors.append(f"{rel} -> {target}")
                 if rel.startswith("platform/") and not target.startswith(("core/", "platform/")):
                     errors.append(f"{rel} -> {target}")
+                if (rel.startswith("render/world/") and
+                        target.startswith("render/integrators/transport/lighting/")):
+                    errors.append(f"{rel} -> {target}")
                 if rel.startswith("render/shaders/") and (
                         surface_scattering(target) or target.startswith((
                             "render/integrators/transport/subsurface/", "render/integrators/transport/volume/",
