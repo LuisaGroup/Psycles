@@ -546,6 +546,12 @@ void test_integrator_settings_round_trip() {
   },
   "world_environment": null,
   "render": {
+    "psycles": {
+      "integrator": "Studio.MyPT",
+      "sampler_model": "Studio.RNG",
+      "spectrum_model": "Studio.Spectral",
+      "caustics_method": "Studio.Manifold"
+    },
     "width": 480,
     "height": 270,
     "percentage": 50,
@@ -842,6 +848,11 @@ void test_integrator_settings_round_trip() {
               "Nishita background strength mismatch");
 
   const auto &integrator = imported.integrator;
+  expect(integrator.integrator_config.plugin_name == "Studio.MyPT" &&
+             integrator.sampler.plugin_name == "Studio.RNG" &&
+             integrator.spectrum.plugin_name == "Studio.Spectral" &&
+             integrator.caustics_solver == "Studio.Manifold",
+         "adapter rewrote a plugin identifier");
   expect(integrator.max_bounces == 11u, "max bounce mismatch");
   expect(integrator.min_bounces == 2u, "min bounce mismatch");
   expect(integrator.diffuse_bounces == 3u, "diffuse bounce mismatch");

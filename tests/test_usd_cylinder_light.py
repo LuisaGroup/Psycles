@@ -97,7 +97,7 @@ def run(args):
         cmd = [str(args.renderer.resolve(strict=True)), "--usd", str(source), "--camera", "/World/Cam",
                "--material-purpose", "full", "--backend", args.backend, "--device-index", str(args.device),
                "--scheduler", args.scheduler, "--spp", "128", "--seed", "1", "--width", "192", "--height", "128",
-               "--box-filter", "--no-merge", "--wavefront-frame-capacity", "16384",
+               "--pixel-filter", "center", "--no-merge", "--wavefront-frame-capacity", "16384",
                "--out-exr", str(d / "combined.exr")]
         if mode == "flat":
             cmd.append("--no-light-tree")

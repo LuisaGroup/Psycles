@@ -482,22 +482,18 @@ public:
   struct Case {
     const char *label;
     c::SpectrumConfig config;
-    c::SpectralMode mode;
+    bool spectral;
+    bool xyz3_collapse;
+    bool rgb_cache;
     double tolerance;
   };
   const std::vector<Case> cases{
-      {"srgb", {.plugin_name = "srgb"}, c::SpectralMode::none, 0.05},
-      {"xyz3", {.plugin_name = "xyz3"}, c::SpectralMode::xyz3, 0.08},
-      {"hero_4", {.plugin_name = "hero_4"}, c::SpectralMode::hero4, 0.08},
-      {"hero_8", {.plugin_name = "hero_8"}, c::SpectralMode::hero4, 0.08},
-      {"one",
-       {.plugin_name = "one"},
-       c::SpectralMode::hero4,
-       0.12},
-      {"custom",
-       {.plugin_name = "test_custom_spectrum"},
-       c::SpectralMode::hero4,
-       0.08},
+      {"srgb", {.plugin_name = "srgb"}, false, false, true, 0.05},
+      {"xyz3", {.plugin_name = "xyz3"}, true, true, false, 0.08},
+      {"hero_4", {.plugin_name = "hero_4"}, true, false, false, 0.08},
+      {"hero_8", {.plugin_name = "hero_8"}, true, false, false, 0.08},
+      {"one", {.plugin_name = "one"}, true, false, false, 0.12},
+      {"custom", {.plugin_name = "test_custom_spectrum"}, true, false, false, 0.08},
   };
 
   constexpr std::uint32_t kSize = 16u;
@@ -509,9 +505,8 @@ public:
                                .filter_width = 1.0f};
     settings.integrator.spectrum = tc.config;
     const auto info = b::SpectrumRegistry::instance().support(tc.config);
-    if (info.spectral != (tc.mode != c::SpectralMode::none) ||
-        info.xyz3_collapse != (tc.mode == c::SpectralMode::xyz3) ||
-        info.rgb_cache != (tc.mode == c::SpectralMode::none)) {
+    if (info.spectral != tc.spectral || info.xyz3_collapse != tc.xyz3_collapse ||
+        info.rgb_cache != tc.rgb_cache) {
       std::cerr << "Invalid spectrum planning metadata for " << tc.label << '\n';
       return false;
     }

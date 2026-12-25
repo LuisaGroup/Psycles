@@ -38,7 +38,7 @@ def scene(*, albedo=.8, medium=.1, second=False, both=False, blocker=False, ordi
     return text
 
 
-def render(args, name, *, text=None, volume=True, regular=False, mode="none", photons=65539,
+def render(args, name, *, text=None, volume=True, regular=False, mode="srgb", photons=65539,
            spp=12, width=96, batch=0, volume_depth=3, radius=.17, casters="Interface",
            receiver="Bed", surface_radius=.095, extra=(), **options):
     folder = args.out / name
@@ -52,7 +52,7 @@ def render(args, name, *, text=None, volume=True, regular=False, mode="none", ph
            "--width", str(w), "--height", str(h), "--seed", "1", "--spp", str(spp),
            "--wavefront-frame-capacity", "32768", "--max-bounces", "10",
            "--no-refractive-caustics", "--no-reflective-caustics",
-           "--out-exr", str(exr), "--spectral-mode", mode, "--include-volumes",
+           "--out-exr", str(exr), "--spectrum", mode, "--include-volumes",
            "--volume-bounces", str(volume_depth),
            "--integrator", "sppm",
            "--caustics-casters", casters, "--sppm-photons", str(photons),
@@ -180,7 +180,7 @@ def check_dispersion(args):
     # The prism slope, IOR and camera never change. Decreasing Abbe number
     # bends blue more than red and must conserve integrated power.
     centers = []
-    for mode in ("xyz3", "hero4"):
+    for mode in ("xyz3", "hero_4"):
         flat, width, energy = measure_prism(args, mode + "_flat", mode, 0)
         mu, _, dispersed = measure_prism(args, mode + "_dispersion", mode, 12)
         _, spread, rough = measure_prism(args, mode + "_rough", mode, 12, .2, .7)
@@ -327,7 +327,7 @@ def run(args):
         combined, _, ordinary, _ = render(args, "ordinary", regular=True, radius=.065, **opts)
         np.testing.assert_allclose(combined, ordinary, atol=1.e-5, rtol=1.e-5)
         np.testing.assert_allclose(ordinary, narrow, atol=1.e-5, rtol=1.e-5)
-        for mode in ("xyz3", "hero4"):
+        for mode in ("xyz3", "hero_4"):
             _, _, spec, _ = render(args, mode, mode=mode, volume_depth=0, bed=False,
                                     receiver="", spp=48)
             np.testing.assert_allclose(spec.mean(), target, rtol=.065)

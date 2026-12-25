@@ -664,7 +664,7 @@ def run(args):
         ("nee_shadow_links", nee_shadowlink_usd, [], 2.0),
         ("nee_no_light_tree_hdr", nee_usd, ["--no-light-tree"], 1.2),
         ("nee_no_light_tree_many_lights", nee_nosky_usd, ["--no-light-tree"], 4.0),
-        ("nee_xyz3", nee_usd, ["--spectral-mode", "xyz3"], 2.0),
+        ("nee_xyz3", nee_usd, ["--spectrum", "xyz3"], 2.0),
     ):
         mdir = nee_dir / mode_tag
         mdir.mkdir(exist_ok=True)

@@ -1,5 +1,4 @@
 #include <psycles/compiler/graph/core_nodes.h>
-#include <psycles/bridge/registry.h>
 #include <psycles/compiler/svm/bytecode.h>
 #include <psycles/compiler/svm/scene.h>
 #include <psycles/compiler/graph/shader_program.h>
@@ -359,7 +358,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
   constexpr std::array<float, kTiles> kTols{
       0.03f, 0.05f, 0.02f, 0.05f, 0.05f, 0.06f, 0.04f, 0.05f};
 
-  for (const auto mode : {c::SpectralMode::hero4, c::SpectralMode::xyz3}) {
+  for (const std::string_view mode : {"hero_4", "xyz3"}) {
     for (const auto scheduler : {b::PathScheduler::megakernel,
                                  b::PathScheduler::wavefront_staged}) {
       b::Engine renderer{
@@ -378,7 +377,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
       c::RenderSettings settings{.full_extent = {kWidth, kHeight},
                                  .pixel_filter = c::PixelFilter::box,
                                  .filter_width = 1.0f};
-      settings.integrator.spectrum = psycles::adapter::spectrum_config(mode);
+      settings.integrator.spectrum.plugin_name = mode;
       settings.integrator.max_bounces = 16;
       settings.integrator.diffuse_bounces = 16;
       settings.integrator.glossy_bounces = 16;
@@ -415,7 +414,6 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
         }
       }
 
-      const char *mode_name = mode == c::SpectralMode::hero4 ? "hero4" : "xyz3";
       for (int tile = 0; tile < kTiles; ++tile) {
         double sr = 0.0, sg = 0.0, sb = 0.0;
         std::uint32_t count = 0u;
@@ -435,7 +433,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
         const float tol = kTols[static_cast<std::size_t>(tile)];
         if (std::abs(r - 1.0f) > tol || std::abs(g - 1.0f) > tol ||
             std::abs(bch - 1.0f) > tol) {
-          std::cerr << "FAIL furnace [" << kNames[tile] << "][" << mode_name
+          std::cerr << "FAIL furnace [" << kNames[tile] << "][" << mode
                     << "] sched="
                     << (scheduler == b::PathScheduler::megakernel
                             ? "megakernel"
@@ -444,7 +442,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
                     << bch << ") tol=" << tol << '\n';
           return false;
         }
-        std::cout << "  [PASS] Furnace " << kNames[tile] << " (" << mode_name
+        std::cout << "  [PASS] Furnace " << kNames[tile] << " (" << mode
                   << ", "
                   << (scheduler == b::PathScheduler::megakernel
                           ? "megakernel"
@@ -715,9 +713,9 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
   // [0]=rgb mega, [1]=rgb wf, [2]=hero4 mega, [3]=hero4 wf, [4]=xyz3 mega, [5]=xyz3 wf
   std::array<std::array<float, 3u>, 6u> means{};
   std::size_t idx_out = 0u;
-  for (const auto mode :
-       {c::SpectralMode::none, c::SpectralMode::hero4, c::SpectralMode::xyz3}) {
-    const bool spectral = mode != c::SpectralMode::none;
+  for (const std::string_view mode :
+       {"srgb", "hero_4", "xyz3"}) {
+    const bool spectral = mode != "srgb";
     for (const auto scheduler : {b::PathScheduler::megakernel,
                                  b::PathScheduler::wavefront_staged}) {
       b::Engine renderer{
@@ -735,7 +733,7 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
       c::RenderSettings settings{.full_extent = {kSize, kSize},
                                  .pixel_filter = c::PixelFilter::box,
                                  .filter_width = 1.0f};
-      settings.integrator.spectrum = psycles::adapter::spectrum_config(mode);
+      settings.integrator.spectrum.plugin_name = mode;
       settings.integrator.max_bounces = 2;
       settings.integrator.diffuse_bounces = 0; // Forces 100% NEE path
       settings.integrator.sample_clamp_direct = 0.0f;
@@ -775,15 +773,13 @@ c::MaterialDesc make_furnace_material(int kind, std::uint32_t shader_idx) {
                         static_cast<float>(sg / count),
                         static_cast<float>(sb / count)};
       const auto &m = means[idx_out];
-      const char *mode_name = mode == c::SpectralMode::none ? "none"
-                            : (mode == c::SpectralMode::hero4 ? "hero4" : "xyz3");
       if (!(m[0] > m[1] && m[1] > m[2] && m[2] > 0.01f)) {
         std::cerr << "FAIL non-constant point light NEE ordering (mode="
-                  << mode_name << ") on " << backend << ": rgb=(" << m[0] << ", "
+                  << mode << ") on " << backend << ": rgb=(" << m[0] << ", "
                   << m[1] << ", " << m[2] << ")\n";
         return false;
       }
-      std::cout << "  [PASS] Non-constant point NEE (mode=" << mode_name
+      std::cout << "  [PASS] Non-constant point NEE (mode=" << mode
                 << ", "
                 << (scheduler == b::PathScheduler::megakernel
                         ? "megakernel"

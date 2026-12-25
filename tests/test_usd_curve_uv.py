@@ -199,7 +199,7 @@ def run(args):
                "--camera", "/Camera", "--include-curves", "--backend", args.backend,
                "--device-index", str(args.device), "--scheduler", args.scheduler,
                "--width", str(W), "--height", str(H), "--spp", "1", "--seed", "1",
-               "--max-bounces", "2", "--box-filter", "--material-purpose", "full",
+               "--max-bounces", "2", "--pixel-filter", "center", "--material-purpose", "full",
                "--texture-limit", "0", "--mip-mode", "mip0", "--vt-compression", "off",
                "--vt-budget-mb", "8" if vt else "0", "--wavefront-frame-capacity", "4096",
                "--save-light-aovs", "--out-exr", str(dst / "ramp.exr")]

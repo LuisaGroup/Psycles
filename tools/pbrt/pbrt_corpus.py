@@ -325,7 +325,7 @@ def main():
     ap.add_argument("--vt-mib", type=vt_budget, default=0, help="Opt into VT with auto or a fixed MiB budget")
     ap.add_argument("--ooc-mib", type=int, default=0, help="Opt into the frontend's geometry cache")
     ap.add_argument("--threads", type=int, default=2)
-    ap.add_argument("--spectrum", choices=("rgb", "xyz3", "hero4"), default="xyz3")
+    ap.add_argument("--spectrum", choices=("srgb", "xyz3", "hero_4"), default="xyz3")
     opts = ap.parse_args()
     if min(opts.width, opts.spp, opts.threads, opts.timeout) <= 0 or min(
             opts.reserve_mib, opts.launch_mib, opts.ooc_mib, opts.frame_capacity, opts.start_margin) < 0:

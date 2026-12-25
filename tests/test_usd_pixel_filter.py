@@ -76,7 +76,7 @@ def run(args):
                          env=env, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     assert bad.returncode != 0 and b"for --pixel-filter" in bad.stdout
     center = render("center", "--pixel-filter", "center")
-    np.testing.assert_array_equal(center, render("legacy", "--box-filter"))
+    np.testing.assert_array_equal(center, render("repeat", "--pixel-filter", "center"))
     np.testing.assert_allclose(center[:, :16], 1., rtol=0., atol=1.e-6)
     # Cycles' even-sized inverse CDF ends at zero. The last interval can
     # contribute a rare edge hit even when the nominal width is near zero.
@@ -90,7 +90,7 @@ def run(args):
     default = render("default")
     np.testing.assert_array_equal(default, render("explicit", "--pixel-filter", "blackman-harris"))
     assert np.any(default[:, 15] < .999)  # Wider than one pixel.
-    print(f"USD box coverage {coverage:.5f}, legacy and default filters preserved")
+    print(f"USD box coverage {coverage:.5f}, center and default filters verified")
 
 
 if __name__ == "__main__":

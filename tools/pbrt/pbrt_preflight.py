@@ -312,7 +312,7 @@ def estimate(row, startup, active, opts):
     # for actual shader frame, wavefront sort and transient scratch storage.
     frame_bytes = 512 + 192 + 128
     frame_bytes += 128 * bool(media) + 96 * inventory["subsurface"]
-    if opts.spectrum != "rgb":
+    if opts.spectrum != "srgb":
         frame_bytes += 192 + 48
     frame_mib = 2 * (opts.frame_capacity or FRAMES) * frame_bytes / MIB
     # Full allocation without optional pass elision is 308 bytes per

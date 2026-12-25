@@ -75,7 +75,7 @@ def measure(args, folder, angle, mode):
     cmd = [str(args.renderer.resolve()), "--usd", str(stage), "--camera", "/Eye",
            "--backend", args.backend, "--device-index", str(args.device),
            "--width", "64", "--height", "16", "--spp", "64", "--seed", "17",
-           "--max-bounces", "3", "--box-filter", "--material-purpose", "full",
+           "--max-bounces", "3", "--pixel-filter", "center", "--material-purpose", "full",
            "--scheduler", args.scheduler, "--out-exr", str(stem.with_suffix(".exr")),
            "--out-png", str(stem.with_suffix(".png")), "--strict"]
     if mode:

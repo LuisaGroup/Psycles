@@ -451,10 +451,9 @@ def render(opts, row, device, video, plan=None):
         data["counters"] = counters(text)
         data["shadow_guard_hits"] = [int(v) for v in re.findall(r"PSYCLES_VOLUME_SHADOW_GUARD_HITS=(\d+)", text)]
         data["kernel_spectrum"] = re.findall(r"PSYCLES_KERNEL_SPECTRUM=(\w+)", text)
-        plugin = {"xyz3": "xyz3", "rgb": "srgb", "hero4": "hero_4"}[opts.spectrum]
         if opts.require_spectrum_audit and not data["kernel_spectrum"]:
             raise ValueError("runtime did not report the resolved spectrum plugin")
-        if any(mode != plugin for mode in data["kernel_spectrum"]):
+        if any(mode != opts.spectrum for mode in data["kernel_spectrum"]):
             raise ValueError("unexpected kernel spectrum")
         if "PSYCLES_CURVE_PROFILE" in settings:
             profile = data["counters"].get("CURVE", {})
@@ -564,7 +563,7 @@ def main():
                    help="allow per-frame VT growth up to this ceiling in measured mode")
     p.add_argument("--vt-host-mib", type=int, default=2048, help="Uncompressed source decode cache")
     p.add_argument("--ooc-mib", type=int, default=4096)
-    p.add_argument("--spectrum", choices=["rgb", "xyz3", "hero4"], default="xyz3")
+    p.add_argument("--spectrum", choices=["srgb", "xyz3", "hero_4"], default="xyz3")
     p.add_argument("--multi-ggx", action="store_true",
                    help="enable multiple-scattering compensation for bare rough interfaces")
     p.add_argument("--binding-audit", action="store_true",

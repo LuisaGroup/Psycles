@@ -89,7 +89,7 @@ ColorSpace "{space}"
     return path
 
 
-def render(args, root, source, medium, mode="hero4", iso=100):
+def render(args, root, source, medium, mode="hero_4", iso=100):
     folder = root / f"{source}-{medium}-{mode}-{iso}"
     folder.mkdir()
     entry = make_scene(folder, source, medium, iso)

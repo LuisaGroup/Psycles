@@ -143,7 +143,7 @@ def render(args, usd, kind, seed, spp):
            "--scheduler", args.scheduler, "--material-purpose", "full",
            "--width", str(WIDTH), "--height", str(HEIGHT), "--seed", str(seed),
            "--spp", str(spp), "--wavefront-frame-capacity", "32768",
-           "--max-bounces", "2", "--out-exr", str(exr), "--spectral-mode", "none",
+           "--max-bounces", "2", "--out-exr", str(exr), "--spectrum", "srgb",
            "--no-light-tree", "--integrator", kind]
     logfile = directory / "render.log"
     with logfile.open("wb") as log:

@@ -55,7 +55,7 @@ struct CliArgs {
     std::uint32_t transparent_bounces{8u};
     std::uint32_t volume_bounces{0u};
     float filter_glossy{0.0f};
-    SpectralMode spectral_mode{SpectralMode::none};
+    SpectrumConfig spectrum{};
     bool reflective_caustics{true};
     bool refractive_caustics{true};
     float sample_clamp_indirect{0.0f};

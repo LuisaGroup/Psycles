@@ -1,8 +1,8 @@
 #include "options.h"
-#include <psycles/bridge/registry.h>
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/render/sensors/projection.h>
+#include <psycles/render/spectra/spectrum.h>
 #include <psycles/compiler/graph/direct_builder.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
@@ -593,8 +593,8 @@ int main(int argc, char **argv) {
         const auto &model = authored.cameras.at(*authored.active_camera).model;
         if (model.kind == CameraModelKind::compound_lens && model.compound_lens) {
             const auto &lens = *model.compound_lens;
-            if (lens.needs_wavelength() && args.spectral_mode == SpectralMode::none) {
-                std::cerr << "A wavelength-dependent camera requires --spectral-mode hero4 or xyz3.\n";
+            if (lens.needs_wavelength() && !SpectrumRegistry::instance().support(args.spectrum).spectral) {
+                std::cerr << "A wavelength-dependent camera requires a spectral plugin such as --spectrum hero_4.\n";
                 return EXIT_FAILURE;
             }
             std::cout << "PSYCLES_CAMERA_MODEL compound_lens"
@@ -825,10 +825,8 @@ int main(int argc, char **argv) {
     rset.integrator.volume_bounces = args.volume_bounces;
     rset.integrator.filter_glossy = args.filter_glossy;
     rset.integrator.sample_clamp_indirect = args.sample_clamp_indirect;
-    rset.integrator.spectrum = psycles::adapter::spectrum_config(args.spectral_mode);
-    const auto mode = args.spectral_mode;
-    std::cout << "USD spectral_mode=" << (mode == SpectralMode::xyz3 ? "xyz3" :
-                 mode == SpectralMode::hero4 ? "hero4" : "none") << '\n';
+    rset.integrator.spectrum = args.spectrum;
+    std::cout << "USD spectrum=" << args.spectrum.plugin_name << '\n';
     rset.integrator.reflective_caustics = args.reflective_caustics;
     rset.integrator.refractive_caustics = args.refractive_caustics;
     rset.integrator.use_light_tree = args.use_light_tree;

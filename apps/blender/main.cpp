@@ -1,6 +1,5 @@
 #include "options.h"
 #include "diagnostics.h"
-#include <psycles/bridge/registry.h>
 #include <psycles/bridge/blender/import/scene.h>
 #include <psycles/scene/render.h>
 #include <psycles/io/image.h>
@@ -188,6 +187,7 @@ int psycles::apps::blender::Command::run() {
                    "[surface-closure-count-histogram.json|-]\n"
                    "  --backend <name>          Alternative to the positional backend.\n"
                 << "  --combined-only           Omit default auxiliary passes\n"
+              << "  --spectrum <name>         Select the spectrum plugin\n"
               << "  --integrator <name>       Select the integrator (default path)\n"
               << "  --nrc-cache               Attach an online RGB radiance cache to the path tracer\n"
               << "  --depth-pass              Include camera Z in the linear EXR\n"
@@ -224,12 +224,6 @@ int psycles::apps::blender::Command::run() {
     }
     if (!imported.ok()) {
         return EXIT_FAILURE;
-    }
-    if (spectral_override.has_value()) {
-        imported.integrator.spectrum = {.plugin_name = *spectral_override ? "hero_4" : "srgb"};
-    }
-    if (spectral_mode_override.has_value()) {
-        imported.integrator.spectrum = psycles::adapter::spectrum_config(*spectral_mode_override);
     }
     if (spectrum_override.has_value()) {
         imported.integrator.spectrum = *spectrum_override;
@@ -911,31 +905,12 @@ int psycles::apps::blender::Command::run() {
 #endif
     const auto &spectrum_name = imported.integrator.spectrum.plugin_name;
     const auto &sampler_name = imported.integrator.sampler.plugin_name;
-    const auto resolved_spectral_mode =
-        psycles::adapter::spectral_mode(spectrum_name);
-    const auto spectral_mode_name = [&]() -> const char * {
-        switch (resolved_spectral_mode) {
-        case psycles::scene::SpectralMode::hero4:
-            return "hero4";
-        case psycles::scene::SpectralMode::xyz3:
-            return "xyz3";
-        case psycles::scene::SpectralMode::none:
-        default:
-            return "none";
-        }
-    }();
     const auto &integrator_name = imported.integrator.integrator_config.plugin_name;
     emit_phase("render_begin",
                "width=" + std::to_string(width) +
                    " height=" + std::to_string(height) +
                    " samples=" + std::to_string(sample_count) +
                    " integrator=" + integrator_name +
-                   " spectral=" +
-                   std::string{resolved_spectral_mode !=
-                                       psycles::scene::SpectralMode::none
-                                   ? "1"
-                                   : "0"} +
-                   " spectral_mode=" + std::string{spectral_mode_name} +
                    " spectrum=" + spectrum_name +
                    " sampler=" + sampler_name +
                    " caustics=" +

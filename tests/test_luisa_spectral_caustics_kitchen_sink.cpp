@@ -1,5 +1,4 @@
 #include "psycles_kernel_bench_support.h"
-#include <psycles/bridge/registry.h>
 
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/scene/render.h>
@@ -368,7 +367,7 @@ struct ImageMetrics {
     Device &device, const c::SceneSnapshot &scene,
     b::PathScheduler scheduler, std::string_view caustics_solver,
     std::uint32_t size, std::uint32_t spp, std::vector<float> &out_rgba,
-    c::SpectralMode spectral_mode = c::SpectralMode::hero4) {
+    std::string_view spectrum_name = "hero_4") {
   b::Engine renderer{
       Device{device.impl_shared()},
       {.next_event_estimation = true,
@@ -386,7 +385,7 @@ struct ImageMetrics {
                              .seed = 4242u,
                              .pixel_filter = c::PixelFilter::box,
                              .filter_width = 1.0f};
-  settings.integrator.spectrum = psycles::adapter::spectrum_config(spectral_mode);
+  settings.integrator.spectrum.plugin_name = spectrum_name;
   settings.integrator.caustics_solver = caustics_solver;
   settings.integrator.sms_unbiased = true;
   settings.integrator.sms_max_trials = 8u;
@@ -530,14 +529,14 @@ struct ImageMetrics {
   // kernels can take longer than a test's timeout on one GPU.
   struct Pair {
     const char *name;
-    c::SpectralMode spectrum;
+    std::string_view spectrum;
     std::string_view method;
   };
   constexpr Pair pairs[]{
-      {"hero4_mnee", c::SpectralMode::hero4, "mnee"},
-      {"hero4_sms", c::SpectralMode::hero4, "sms"},
-      {"xyz3_mnee", c::SpectralMode::xyz3, "mnee"},
-      {"xyz3_sms", c::SpectralMode::xyz3, "sms"},
+      {"hero_4_mnee", "hero_4", "mnee"},
+      {"hero_4_sms", "hero_4", "sms"},
+      {"xyz3_mnee", "xyz3", "mnee"},
+      {"xyz3_sms", "xyz3", "sms"},
   };
   bool ran = false;
   for (const auto &pair : pairs) {
@@ -545,8 +544,7 @@ struct ImageMetrics {
       continue;
     }
     ran = true;
-    const char *mode_name =
-        pair.spectrum == c::SpectralMode::hero4 ? "hero4" : "xyz3";
+    const auto mode_name = pair.spectrum;
     const char *method_name =
         pair.method == "mnee" ? "MNEE" : "SMS";
     std::array<ImageMetrics, 2u> stats{};
@@ -735,12 +733,12 @@ constexpr std::uint32_t kDefaultSpp = 16u;
 }
 
 [[nodiscard]] c::RenderSettings make_bench_settings(
-    std::string_view caustics_solver, c::SpectralMode spectral_mode) {
+    std::string_view caustics_solver, std::string_view spectrum_name) {
   c::RenderSettings settings{.full_extent = {kBenchWidth, kBenchHeight},
                              .seed = 4242u,
                              .pixel_filter = c::PixelFilter::box,
                              .filter_width = 1.0f};
-  settings.integrator.spectrum = psycles::adapter::spectrum_config(spectral_mode);
+  settings.integrator.spectrum.plugin_name = spectrum_name;
   settings.integrator.caustics_solver = caustics_solver;
   settings.integrator.sms_unbiased = true;
   settings.integrator.sms_max_trials = 8u;
@@ -764,7 +762,7 @@ struct ConfigSpec {
   const char *label;
   b::PathScheduler scheduler;
   std::string_view caustics;
-  c::SpectralMode spectral;
+  std::string_view spectral;
   const char *cost_root;
 };
 
@@ -772,23 +770,23 @@ struct ConfigSpec {
                                  const psycles_bench::BenchOptions &bench_opt) {
   constexpr std::array<ConfigSpec, 8u> kConfigs{{
       {"mnee_srgb_megakernel", b::PathScheduler::megakernel,
-       "mnee", c::SpectralMode::none, "path_megakernel"},
-      {"mnee_hero4_megakernel", b::PathScheduler::megakernel,
-       "mnee", c::SpectralMode::hero4, "path_megakernel"},
+       "mnee", "srgb", "path_megakernel"},
+      {"mnee_hero_4_megakernel", b::PathScheduler::megakernel,
+       "mnee", "hero_4", "path_megakernel"},
       {"sms_srgb_megakernel", b::PathScheduler::megakernel,
-       "sms", c::SpectralMode::none, "path_megakernel"},
-      {"sms_hero4_megakernel", b::PathScheduler::megakernel,
-       "sms", c::SpectralMode::hero4, "path_megakernel"},
+       "sms", "srgb", "path_megakernel"},
+      {"sms_hero_4_megakernel", b::PathScheduler::megakernel,
+       "sms", "hero_4", "path_megakernel"},
       {"mnee_srgb_wavefront_staged", b::PathScheduler::wavefront_staged,
-       "mnee", c::SpectralMode::none, "path_wavefront_staged"},
-      {"mnee_hero4_wavefront_staged", b::PathScheduler::wavefront_staged,
-       "mnee", c::SpectralMode::hero4, "path_wavefront_staged"},
+       "mnee", "srgb", "path_wavefront_staged"},
+      {"mnee_hero_4_wavefront_staged", b::PathScheduler::wavefront_staged,
+       "mnee", "hero_4", "path_wavefront_staged"},
       {"sms_srgb_wavefront_staged", b::PathScheduler::wavefront_staged,
-       "sms", c::SpectralMode::none, "path_wavefront_staged"},
-      {"sms_hero4_wavefront_staged", b::PathScheduler::wavefront_staged,
-       "sms", c::SpectralMode::hero4, "path_wavefront_staged"},
+       "sms", "srgb", "path_wavefront_staged"},
+      {"sms_hero_4_wavefront_staged", b::PathScheduler::wavefront_staged,
+       "sms", "hero_4", "path_wavefront_staged"},
   }};
-  constexpr std::size_t kCausticQueueConfig = 5u; // mnee_hero4_wavefront_staged
+  constexpr std::size_t kCausticQueueConfig = 5u; // mnee_hero_4_wavefront_staged
   struct AliasSpec {
     const char *name;
     std::size_t config;
@@ -963,10 +961,10 @@ struct ConfigSpec {
 int main(int argc, char **argv) {
   const auto bench_opt = psycles_bench::parse_bench_options(argc, argv);
   if (bench_opt.list_only) {
-    std::cout << "mnee_srgb_megakernel\nmnee_hero4_megakernel\n"
-                 "sms_srgb_megakernel\nsms_hero4_megakernel\n"
-                 "mnee_srgb_wavefront_staged\nmnee_hero4_wavefront_staged\n"
-                 "sms_srgb_wavefront_staged\nsms_hero4_wavefront_staged\n"
+    std::cout << "mnee_srgb_megakernel\nmnee_hero_4_megakernel\n"
+                 "sms_srgb_megakernel\nsms_hero_4_megakernel\n"
+                 "mnee_srgb_wavefront_staged\nmnee_hero_4_wavefront_staged\n"
+                 "sms_srgb_wavefront_staged\nsms_hero_4_wavefront_staged\n"
                  "caustics_queue_consumer\ncaustics_queue_clear_count\n"
                  "caustics_queue_clear_count_slot\n";
     return EXIT_SUCCESS;

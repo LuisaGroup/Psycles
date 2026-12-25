@@ -84,7 +84,7 @@ def run(args):
         cmd = [str(args.renderer.resolve(strict=True)), "--usd", str(source),
                "--backend", args.backend, "--device-index", str(args.device),
                "--scheduler", args.scheduler, "--width", str(W), "--height", str(H),
-               "--spp", str(spp), "--seed", "3", "--camera", "/Eye", "--box-filter",
+               "--spp", str(spp), "--seed", "3", "--camera", "/Eye", "--pixel-filter", "center",
                "--material-purpose", "full", "--exposure", "2", "--max-bounces", "1",
                "--vt-budget-mb", "0", "--out-exr", str(exr)]
         if depth:

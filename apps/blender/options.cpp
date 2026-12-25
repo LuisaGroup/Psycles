@@ -1,6 +1,5 @@
 #include "options.h"
 
-#include <psycles/bridge/registry.h>
 
 #include <algorithm>
 #include <cmath>
@@ -545,40 +544,6 @@ int Command::parse(int argc, char **argv) {
             }
             continue;
         }
-        if (arg == "--spectral") {
-            spectral_override = true;
-            continue;
-        }
-        if (arg == "--no-spectral") {
-            spectral_override = false;
-            continue;
-        }
-        if (arg.starts_with("--spectral-mode")) {
-            std::string_view mode;
-            if (arg == "--spectral-mode") {
-                if (i + 1 >= argc) {
-                    std::cerr << "error: --spectral-mode requires none|hero4|xyz3\n";
-                    return EXIT_FAILURE;
-                }
-                mode = argv[++i];
-            } else if (arg.starts_with("--spectral-mode=")) {
-                mode = arg.substr(16u);
-            } else {
-                std::cerr << "error: unknown option " << arg << '\n';
-                return EXIT_FAILURE;
-            }
-            if (mode == "none") {
-                spectral_mode_override = psycles::scene::SpectralMode::none;
-            } else if (mode == "hero4") {
-                spectral_mode_override = psycles::scene::SpectralMode::hero4;
-            } else if (mode == "xyz3") {
-                spectral_mode_override = psycles::scene::SpectralMode::xyz3;
-            } else {
-                std::cerr << "error: --spectral-mode must be none, hero4, or xyz3\n";
-                return EXIT_FAILURE;
-            }
-            continue;
-        }
         if (arg.starts_with("--spectrum")) {
             std::string_view model;
             if (arg == "--spectrum") {
@@ -599,7 +564,7 @@ int Command::parse(int argc, char **argv) {
                 return EXIT_FAILURE;
             }
             spectrum_override = psycles::scene::SpectrumConfig{
-                .plugin_name = std::string{psycles::adapter::spectrum_id(model)}};
+                .plugin_name = std::string{model}};
             continue;
         }
         if (arg.starts_with("--sampler")) {
@@ -649,7 +614,7 @@ int Command::parse(int argc, char **argv) {
                 std::cerr << "error: --integrator requires a non-empty value\n";
                 return EXIT_FAILURE;
             }
-            cfg.plugin_name = psycles::adapter::integrator_id(model);
+            cfg.plugin_name = model;
             cfg.use_nrc = integrator_override && integrator_override->use_nrc;
             integrator_override = std::move(cfg);
             continue;
@@ -892,6 +857,10 @@ int Command::parse(int argc, char **argv) {
             }
             caustics_override = mode == "none" ? std::string{} : std::string{mode};
             continue;
+        }
+        if (arg.starts_with("--")) {
+            std::cerr << "error: unknown option " << arg << '\n';
+            return EXIT_FAILURE;
         }
         positional_argv.push_back(argv[i]);
     }

@@ -1,5 +1,4 @@
 #include <psycles/compiler/graph/core_nodes.h>
-#include <psycles/bridge/registry.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
@@ -237,7 +236,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
     b::PathScheduler scheduler, bool spectral,
     std::string_view caustics_solver, std::uint32_t size, std::uint32_t spp,
     std::vector<float> &out_rgba, bool allow_pt_caustics = false,
-    c::SpectralMode spectral_mode = c::SpectralMode::hero4) {
+    std::string_view spectrum_name = "hero_4") {
   b::Engine renderer{
       Device{device.impl_shared()},
       {.next_event_estimation = true,
@@ -265,7 +264,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   settings.integrator.sample_clamp_indirect = 0.0f;
   settings.integrator.direct_light_sampling =
       c::DirectLightSampling::multiple_importance_sampling;
-  settings.integrator.spectrum = psycles::adapter::spectrum_config(spectral ? spectral_mode : c::SpectralMode::none);
+  settings.integrator.spectrum.plugin_name = spectral ? spectrum_name : "srgb";
   settings.integrator.caustics_solver = caustics_solver;
   settings.passes = {{.kind = c::PassKind::combined, .channels = 4}};
 
@@ -811,10 +810,9 @@ inline constexpr float kPi = 3.14159265358979323846f;
 
   constexpr std::uint32_t kSize = 32u;
   constexpr std::uint32_t kSpp = 64u;
-  for (const auto mode : {c::SpectralMode::hero4, c::SpectralMode::xyz3}) {
+  for (const std::string_view mode : {"hero_4", "xyz3"}) {
     std::array<double, 2u> expansions{};
     std::size_t idx = 0u;
-    const char *mode_name = mode == c::SpectralMode::hero4 ? "hero4" : "xyz3";
     for (const auto sched : {b::PathScheduler::megakernel,
                              b::PathScheduler::wavefront_staged}) {
       std::vector<float> rgba;
@@ -839,7 +837,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
           const float g = rgba[p + 1u];
           const float bl = rgba[p + 2u];
           if (!std::isfinite(r) || !std::isfinite(g) || !std::isfinite(bl)) {
-            std::cerr << "FAIL Test 3 (" << mode_name << ") non-finite pixel on "
+            std::cerr << "FAIL Test 3 (" << mode << ") non-finite pixel on "
                       << backend << '\n';
             return false;
           }
@@ -854,7 +852,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
         }
       }
       if (sum_r <= 0.0 || sum_b <= 0.0) {
-        std::cerr << "FAIL Test 3 (" << mode_name
+        std::cerr << "FAIL Test 3 (" << mode
                   << ") empty dispersive caustic on " << backend << '\n';
         return false;
       }
@@ -862,7 +860,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
       const double mean_r_blue = weighted_r_blue / sum_b;
       const double rel_expansion = (mean_r_blue - mean_r_red) / mean_r_red;
       if (rel_expansion <= 0.04) {
-        std::cerr << "FAIL Test 3 (" << mode_name
+        std::cerr << "FAIL Test 3 (" << mode
                   << ") insufficient radial dispersion expansion="
                   << rel_expansion << " mean_r_red=" << mean_r_red
                   << " mean_r_blue=" << mean_r_blue << " on " << backend
@@ -870,7 +868,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
         return false;
       }
       expansions[idx++] = rel_expansion;
-      std::cout << "  [PASS] Dispersive spectral caustic (" << mode_name << ", "
+      std::cout << "  [PASS] Dispersive spectral caustic (" << mode << ", "
                 << (sched == b::PathScheduler::megakernel ? "mega" : "wf")
                 << "): r_red=" << mean_r_red << " r_blue=" << mean_r_blue
                 << " expansion=" << rel_expansion << '\n';
@@ -879,7 +877,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
         std::abs(expansions[0] - expansions[1]) /
         std::max(std::abs(expansions[0]), std::abs(expansions[1]));
     if (rel_sched > 0.15) {
-      std::cerr << "FAIL Test 3 (" << mode_name
+      std::cerr << "FAIL Test 3 (" << mode
                 << ") mega vs wf dispersion expansion mismatch on " << backend
                 << ": " << expansions[0] << " vs " << expansions[1] << '\n';
       return false;

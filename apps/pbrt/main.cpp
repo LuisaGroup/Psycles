@@ -79,7 +79,7 @@ struct Options {
     std::optional<std::array<unsigned,4>> bounds;
     unsigned seed{}, vt_mib{}, ooc_mib{};
     bool vt_auto{};
-    std::string spectrum{"rgb"}, scheduler;
+    std::string spectrum{"srgb"}, scheduler;
     bool gbuffer{}, adaptive_capacity{};
     bool skip_sample_limit{}, sppm_volume{}, sppm_stats{};
     std::string limit_mode{"sensor"};
@@ -134,7 +134,7 @@ Options parse(int argc,char **argv) {
             std::cout << "  --exr image.exr [--png preview.png] [--backend fallback] [--device-index N]\n"
                          "  [--width W] [--height H] [--pixelbounds x0,x1,y0,y1] [--spp N] [--max-depth N] [--seed N]\n"
                          "  [--sample-limit-mode sensor|hue|consistent] [--max-component-value T] [--no-sample-limit]\n"
-                         "  [--spectrum rgb|xyz3|hero4] [--scheduler MODE] [--vt-mib auto|N] [--ooc-mib N]\n"
+                         "  [--spectrum srgb|xyz3|hero_4] [--scheduler MODE] [--vt-mib auto|N] [--ooc-mib N]\n"
                          "  [--sppm-world --sppm-radius R [--sppm-photons N] [--sppm-stats]]\n"
                          "  [--sppm-volume [--sppm-volume-radius R]] [--no-sample-limit]\n"
                          "  [--film-tile auto|off|WIDTHxHEIGHT]\n"
@@ -493,12 +493,13 @@ void render_scene(const char *program,Options &o,const PbrtFilmSettings &f,
     it.nee_ris_candidates=1u;
     it.use_light_tree=true;
     if (f.sampler=="independent" || f.sampler=="pmj02bn") { it.sampler.plugin_name=f.sampler; }
-    if (o.spectrum=="xyz3") { it.spectrum.plugin_name="xyz3"; }
-    else if (o.spectrum=="hero4") { it.spectrum.plugin_name="hero_4"; }
-    else if (o.spectrum!="rgb") { throw std::runtime_error("invalid spectrum"); }
+    if (o.spectrum!="srgb" && o.spectrum!="xyz3" && o.spectrum!="hero_4") {
+        throw std::runtime_error("expected --spectrum srgb, xyz3 or hero_4");
+    }
+    it.spectrum.plugin_name=o.spectrum;
     if (f.detector) {
         if (it.spectrum.plugin_name!="xyz3" && it.spectrum.plugin_name!="hero_4") {
-            throw std::runtime_error("a spectral film detector requires --spectrum xyz3 or hero4");
+            throw std::runtime_error("a spectral film detector requires --spectrum xyz3 or hero_4");
         }
         it.spectrum.detector=f.detector;
         std::cout<<"PBRT detector="<<f.sensor<<" whitebalance="<<f.white_balance
@@ -523,8 +524,8 @@ void render_scene(const char *program,Options &o,const PbrtFilmSettings &f,
     }
     const auto &camera=scene.cameras.at(*scene.active_camera);
     if (const auto &lens = camera.model.compound_lens; lens && lens->program) {
-        if (lens->needs_wavelength() && o.spectrum == "rgb") {
-            throw std::runtime_error("a wavelength-dependent lens requires --spectrum xyz3 or hero4");
+        if (lens->needs_wavelength() && o.spectrum == "srgb") {
+            throw std::runtime_error("a wavelength-dependent lens requires --spectrum xyz3 or hero_4");
         }
         const auto &key = lens->program->key;
         std::cout << "PBRT optical prescription layout=" << key.version

@@ -126,7 +126,7 @@ if(TEST psycles.luisa_spectral_volume_sss_vk)
             "LUISA_VULKAN_USE_XIR=1;LUISA_VULKAN_REQUIRE_NATIVE_XIR_SPIRV=1;LUISA_VULKAN_DISABLE_DXC=1")
 endif()
 
-set(_spectral_pairs hero4_mnee hero4_sms xyz3_mnee xyz3_sms)
+set(_spectral_pairs hero_4_mnee hero_4_sms xyz3_mnee xyz3_sms)
 psycles_add_luisa_backend_test(
     TARGET
         psycles_luisa_spectral_caustics_kitchen_sink_tests

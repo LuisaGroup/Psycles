@@ -1,5 +1,4 @@
 #include <psycles/compiler/graph/core_nodes.h>
-#include <psycles/bridge/registry.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
@@ -253,7 +252,7 @@ public:
 
 [[nodiscard]] bool render_scene(
     Device &device, const c::SceneSnapshot &scene,
-    b::PathScheduler scheduler, c::SpectralMode spectral_mode,
+    b::PathScheduler scheduler, std::string_view spectrum_name,
     std::string_view caustics_solver, std::uint32_t width,
     std::uint32_t height, std::uint32_t spp, std::vector<float> &out_rgba,
     bool allow_pt_caustics = true, bool sms_unbiased = true,
@@ -275,7 +274,7 @@ public:
                              .seed = 2026u,
                              .pixel_filter = c::PixelFilter::box,
                              .filter_width = 1.0f};
-  settings.integrator.spectrum = psycles::adapter::spectrum_config(spectral_mode);
+  settings.integrator.spectrum.plugin_name = spectrum_name;
   settings.integrator.caustics_solver = caustics_solver;
   settings.integrator.sms_unbiased = sms_unbiased;
   settings.integrator.sms_max_trials = 8u;
@@ -637,7 +636,7 @@ struct Stats {
   for (const auto sched : {b::PathScheduler::megakernel,
                            b::PathScheduler::wavefront_staged}) {
     std::vector<float> rgba;
-    if (!render_scene(device, scene, sched, c::SpectralMode::xyz3,
+    if (!render_scene(device, scene, sched, "xyz3",
                       "", kSize, kSize, kSpp, rgba, true,
                       true, 0.0f, 16u)) {
       return false;
@@ -720,13 +719,13 @@ struct Stats {
   constexpr std::uint32_t kSpp = 128u;
   std::vector<float> h_wf, x_mk, x_wf;
   if (!render_scene(device, scene, b::PathScheduler::wavefront_staged,
-                    c::SpectralMode::hero4, "", kSize,
+                    "hero_4", "", kSize,
                     kSize, kSpp, h_wf) ||
       !render_scene(device, scene, b::PathScheduler::megakernel,
-                    c::SpectralMode::xyz3, "", kSize,
+                    "xyz3", "", kSize,
                     kSize, kSpp, x_mk) ||
       !render_scene(device, scene, b::PathScheduler::wavefront_staged,
-                    c::SpectralMode::xyz3, "", kSize,
+                    "xyz3", "", kSize,
                     kSize, kSpp, x_wf)) {
     return false;
   }
@@ -811,15 +810,15 @@ struct Stats {
   std::vector<float> nodisp, disp_x, disp_h;
   if (!render_scene(device, make_refl_scene(0.0f),
                     b::PathScheduler::wavefront_staged,
-                    c::SpectralMode::xyz3, "", kSize,
+                    "xyz3", "", kSize,
                     kSize, kSpp, nodisp) ||
       !render_scene(device, make_refl_scene(15.0f),
                     b::PathScheduler::wavefront_staged,
-                    c::SpectralMode::xyz3, "", kSize,
+                    "xyz3", "", kSize,
                     kSize, kSpp, disp_x) ||
       !render_scene(device, make_refl_scene(15.0f),
                     b::PathScheduler::wavefront_staged,
-                    c::SpectralMode::hero4, "", kSize,
+                    "hero_4", "", kSize,
                     kSize, kSpp, disp_h)) {
     return false;
   }
@@ -907,13 +906,13 @@ struct Stats {
   constexpr std::uint32_t kSpp = 96u;
   std::vector<float> h_wf, x_mk, x_wf;
   if (!render_scene(device, scene, b::PathScheduler::wavefront_staged,
-                    c::SpectralMode::hero4, "", kSize,
+                    "hero_4", "", kSize,
                     kSize, kSpp, h_wf, true, true, 0.0f, 12u) ||
       !render_scene(device, scene, b::PathScheduler::megakernel,
-                    c::SpectralMode::xyz3, "", kSize,
+                    "xyz3", "", kSize,
                     kSize, kSpp, x_mk, true, true, 0.0f, 12u) ||
       !render_scene(device, scene, b::PathScheduler::wavefront_staged,
-                    c::SpectralMode::xyz3, "", kSize,
+                    "xyz3", "", kSize,
                     kSize, kSpp, x_wf, true, true, 0.0f, 12u)) {
     return false;
   }
@@ -997,14 +996,14 @@ struct Stats {
     std::vector<float> h_wf, x_mk, x_wf;
     if (!render_scene(device, non_disp_scene,
                       b::PathScheduler::wavefront_staged,
-                      c::SpectralMode::hero4, method, kSize, kSize, kSpp, h_wf,
+                      "hero_4", method, kSize, kSize, kSpp, h_wf,
                       false) ||
         !render_scene(device, non_disp_scene, b::PathScheduler::megakernel,
-                      c::SpectralMode::xyz3, method, kSize, kSize, kSpp, x_mk,
+                      "xyz3", method, kSize, kSize, kSpp, x_mk,
                       false) ||
         !render_scene(device, non_disp_scene,
                       b::PathScheduler::wavefront_staged,
-                      c::SpectralMode::xyz3, method, kSize, kSize, kSpp, x_wf,
+                      "xyz3", method, kSize, kSize, kSpp, x_wf,
                       false)) {
       return false;
     }
@@ -1030,11 +1029,11 @@ struct Stats {
   for (const std::string_view method : {"mnee", "sms"}) {
     std::vector<float> x_mk, x_wf;
     if (!render_scene(device, disp_scene, b::PathScheduler::megakernel,
-                      c::SpectralMode::xyz3, method, kSize, kSize, 64u, x_mk,
+                      "xyz3", method, kSize, kSize, 64u, x_mk,
                       false) ||
         !render_scene(device, disp_scene,
                       b::PathScheduler::wavefront_staged,
-                      c::SpectralMode::xyz3, method, kSize, kSize, 64u, x_wf,
+                      "xyz3", method, kSize, kSize, 64u, x_wf,
                       false)) {
       return false;
     }
@@ -1111,10 +1110,10 @@ struct Stats {
 
   std::vector<float> nb_h, nb_x;
   if (!render_scene(device, nb_scene, b::PathScheduler::wavefront_staged,
-                    c::SpectralMode::hero4, "", 16u, 16u,
+                    "hero_4", "", 16u, 16u,
                     64u, nb_h) ||
       !render_scene(device, nb_scene, b::PathScheduler::wavefront_staged,
-                    c::SpectralMode::xyz3, "", 16u, 16u,
+                    "xyz3", "", 16u, 16u,
                     64u, nb_x)) {
     return false;
   }

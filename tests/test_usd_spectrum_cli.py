@@ -77,10 +77,10 @@ def run(args):
                                     stdout=log, stderr=subprocess.STDOUT)
         text = (cwd / "log.txt").read_text(errors="replace")
         if name == "bad":
-            assert result.returncode and "--spectral-mode must be" in text
+            assert result.returncode and "Unknown spectrum plugin" in text
             return None
         result.check_returncode()
-        assert "USD spectral_mode=" + ("none" if name == "default" else name) in text
+        assert "USD spectrum=" + ("srgb" if name == "default" else name) in text
         assert "expected=32 pixels=2048 mismatched=0 missing=0 extra=0" in text
         image = oiio.ImageInput.open(str(path))
         assert image
@@ -97,12 +97,12 @@ def run(args):
         assert 0.05 < medium[0] / clear[0] < 0.7
         return rgb
 
-    render("bad", "--spectral-mode", "not-a-mode")
+    render("bad", "--spectrum", "not-a-mode")
     default = render("default")
-    rgb = render("none", "--spectral-mode=none")
+    rgb = render("srgb", "--spectrum=srgb")
     np.testing.assert_allclose(rgb, default, atol=1.e-5, rtol=1.e-5)
-    xyz = render("xyz3", "--spectral-mode", "xyz3")
-    hero = render("hero4", "--spectral-mode=hero4")
+    xyz = render("xyz3", "--spectrum", "xyz3")
+    hero = render("hero_4", "--spectrum=hero_4")
     for a, b in ((rgb, xyz), (rgb, hero), (xyz, hero)):
         # A parsed but discarded option must not silently reproduce the same estimator.
         assert np.mean(np.abs(a - b)) > 1.e-5

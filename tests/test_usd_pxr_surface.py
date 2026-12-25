@@ -92,7 +92,7 @@ def measure(args, label, **options):
            "--scheduler", args.scheduler, "--material-purpose", "full",
            "--width", str(w), "--height", str(h), "--seed", "1", "--spp", str(spp),
            "--wavefront-frame-capacity", "65536", "--max-bounces", "1",
-           "--out-exr", str(image), "--spectral-mode", "none"]
+           "--out-exr", str(image), "--spectrum", "srgb"]
     log = folder / "render.log"
     with log.open("wb") as fp:
         subprocess.run(cmd, cwd=folder, stdout=fp, stderr=subprocess.STDOUT,

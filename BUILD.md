@@ -282,7 +282,7 @@ Key positional arguments (`apps/blender/main.cpp`):
 
 Optional plugin & spectral CLI flags (may be appended after positional arguments):
 
-- **Spectrum:** `--spectrum=srgb|xyz3|hero_4|hero_8|one|<custom>` (and legacy `--spectral` / `--no-spectral` / `--spectral-mode=none|hero4|xyz3`)
+- **Spectrum:** `--spectrum=srgb|xyz3|hero_4|hero_8|one|<custom>`
 - **Sampler:** `--sampler=tabulated_sobol|sobol_burley|pmj02bn|independent|<custom>`
 - **Integrator:** `--integrator=path|direct_lighting|debug_albedo|debug_normal|debug_ao|sppm|bdpt|pssmlt|mmlt|veach_mlt|gdpt|restir_pt|nrc|<custom>`, `--ao-samples=<n>`
 - **Caustics:** `--caustics=none|mnee|sms`, `--sms-unbiased` / `--sms-biased`, `--sms-max-trials=<n>`

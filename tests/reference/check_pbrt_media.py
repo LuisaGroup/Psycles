@@ -22,7 +22,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--pbrt", action="store_true")
     parser.add_argument("--path", choices=["mirror", "shadow"], default="mirror")
-    parser.add_argument("--spectrum", choices=["rgb", "xyz3", "hero4"], default="xyz3")
+    parser.add_argument("--spectrum", choices=["srgb", "xyz3", "hero_4"], default="xyz3")
     parser.add_argument("--spp", type=int, default=128)
     a = parser.parse_args()
     template = (ROOT / f"tests/fixtures/pbrt/media/{a.path}.pbrt").read_text()

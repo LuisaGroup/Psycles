@@ -37,9 +37,8 @@ def produced(folder: Path, item: dict, request: dict, target: dict):
     argv = run["argv"]
     if r.get("spectrum") != mode or argv[argv.index("--spectrum")+1] != mode:
         raise ValueError(f"inconsistent spectrum {folder}")
-    plugin = {"xyz3":"xyz3", "hero4":"hero_4", "rgb":"srgb"}[mode]
     plugins = run.get("kernel_spectrum", [])
-    if any(p != plugin for p in plugins) or (
+    if any(p != mode for p in plugins) or (
             request["options"].get("require_spectrum_audit") == "True" and not plugins):
         raise ValueError(f"kernel plugin mismatch {folder}")
     multi = "--multi-ggx" in argv
@@ -152,7 +151,7 @@ def main():
     p.add_argument("output",type=Path)
     p.add_argument("queues",type=Path,nargs="+")
     p.add_argument("--references",type=Path,action="append",default=[])
-    p.add_argument("--spectrum",choices=["xyz3","hero4","rgb"])
+    p.add_argument("--spectrum",choices=["xyz3","hero_4","srgb"])
     p.add_argument("--edge",type=int,default=2048)
     p.add_argument("--spp",type=int,default=64)
     args=p.parse_args()

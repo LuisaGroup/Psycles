@@ -4,7 +4,6 @@
 // angles (15 deg near-normal and 60 deg oblique).
 
 #include <psycles/compiler/graph/core_nodes.h>
-#include <psycles/bridge/registry.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
@@ -372,8 +371,7 @@ inline constexpr std::array<TileSpec, kTiles> kTileSpecs{{
   bool all_ok = true;
   using TileMeans = std::array<std::array<std::array<float, 3u>, kTiles>, kRows>;
 
-  for (const auto mode : {c::SpectralMode::none, c::SpectralMode::hero4}) {
-    const char *mode_name = mode == c::SpectralMode::none ? "rgb" : "hero4";
+  for (const std::string_view mode : {"srgb", "hero_4"}) {
     std::array<TileMeans, 2u> sched_means{};
 
     for (std::size_t si = 0u; si < 2u; ++si) {
@@ -398,7 +396,7 @@ inline constexpr std::array<TileSpec, kTiles> kTileSpecs{{
       c::RenderSettings settings{.full_extent = {kWidth, kHeight},
                                  .pixel_filter = c::PixelFilter::box,
                                  .filter_width = 1.0f};
-      settings.integrator.spectrum = psycles::adapter::spectrum_config(mode);
+      settings.integrator.spectrum.plugin_name = mode;
       settings.integrator.max_bounces = 16;
       settings.integrator.diffuse_bounces = 16;
       settings.integrator.glossy_bounces = 16;
@@ -430,13 +428,13 @@ inline constexpr std::array<TileSpec, kTiles> kTileSpecs{{
       for (const float v : image->pixels) {
         if (!std::isfinite(v)) {
           std::cerr << "FAIL non-finite pixel in BSDF white furnace ("
-                    << mode_name << ", " << sched_name << ") on " << backend
+                    << mode << ", " << sched_name << ") on " << backend
                     << '\n';
           return false;
         }
       }
 
-      std::cout << "BSDF White Furnace (" << mode_name << ", " << sched_name
+      std::cout << "BSDF White Furnace (" << mode << ", " << sched_name
                 << ") on " << backend << '\n';
       for (std::uint32_t k = 0u; k < kTiles; ++k) {
         const auto &spec = kTileSpecs[k];
@@ -493,7 +491,7 @@ inline constexpr std::array<TileSpec, kTiles> kTileSpecs{{
               std::abs(sched_means[0][r][k][ch] - sched_means[1][r][k][ch]);
           if (diff > 0.04f) {
             all_ok = false;
-            std::cout << "  [FAIL] mega/wf mismatch (" << mode_name << ") "
+            std::cout << "  [FAIL] mega/wf mismatch (" << mode << ") "
                       << kTileSpecs[k].name << " " << kRowNames[r]
                       << " ch=" << ch << " mega=" << sched_means[0][r][k][ch]
                       << " wf=" << sched_means[1][r][k][ch] << '\n';

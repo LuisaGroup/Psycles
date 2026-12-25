@@ -1,5 +1,4 @@
 #include <psycles/compiler/graph/core_nodes.h>
-#include <psycles/bridge/registry.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
@@ -367,7 +366,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
     std::uint32_t sms_max_trials, std::uint32_t size, std::uint32_t spp,
     std::vector<float> &out_rgba, bool allow_pt_caustics = false,
     float filter_glossy = 0.0f,
-    c::SpectralMode spectral_mode = c::SpectralMode::hero4) {
+    std::string_view spectrum_name = "hero_4") {
   b::Engine renderer{
       Device{device.impl_shared()},
       {.next_event_estimation = true,
@@ -396,7 +395,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
   settings.integrator.sample_clamp_indirect = 0.0f;
   settings.integrator.direct_light_sampling =
       c::DirectLightSampling::multiple_importance_sampling;
-  settings.integrator.spectrum = psycles::adapter::spectrum_config(spectral ? spectral_mode : c::SpectralMode::none);
+  settings.integrator.spectrum.plugin_name = spectral ? spectrum_name : "srgb";
   settings.integrator.caustics_solver = caustics_solver;
   settings.integrator.sms_unbiased = sms_unbiased;
   settings.integrator.sms_max_trials = sms_max_trials;
@@ -926,8 +925,7 @@ inline constexpr float kPi = 3.14159265358979323846f;
                      .source_metadata = ::psycles::scene::LightSourceMetadata{.object_index = 2u}});
 
     constexpr std::uint32_t kSize = 32u;
-    for (const auto mode : {c::SpectralMode::hero4, c::SpectralMode::xyz3}) {
-      const char *mode_name = mode == c::SpectralMode::hero4 ? "hero4" : "xyz3";
+    for (const std::string_view mode : {"hero_4", "xyz3"}) {
       std::vector<float> out_mega, out_wf;
       if (!render_rgba(device, scene, b::PathScheduler::megakernel, true,
                        "sms", true, 8u, kSize, 32u, out_mega,
@@ -979,9 +977,9 @@ inline constexpr float kPi = 3.14159265358979323846f;
       const auto [fin_w, rr_w, rb_w, exp_w, mean_w] = radial_stats(out_wf);
       const double rel_sched =
           std::abs(mean_m - mean_w) / std::max(mean_w, 1.0e-5);
-      std::cout << "  4b " << mode_name << "_mega r_R=" << rr_m << " r_B=" << rb_m
+      std::cout << "  4b " << mode << "_mega r_R=" << rr_m << " r_B=" << rb_m
                 << " exp=" << (exp_m * 100.0) << "% mean=" << mean_m << '\n';
-      std::cout << "  4b " << mode_name << "_wf   r_R=" << rr_w << " r_B=" << rb_w
+      std::cout << "  4b " << mode << "_wf   r_R=" << rr_w << " r_B=" << rb_w
                 << " exp=" << (exp_w * 100.0) << "% mean=" << mean_w
                 << " mega_vs_wf=" << (rel_sched * 100.0) << "%\n";
       if (!fin_m || !fin_w || exp_m <= 0.04 || exp_w <= 0.04 ||

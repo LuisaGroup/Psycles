@@ -20,7 +20,7 @@ cmake --build build --parallel 2 --target psycles_render_pbrt_scene \
   psycles_bridge_pbrt_tests psycles_pbrt_material_tests
 ctest --test-dir build -R '^psycles.bridge_pbrt(_materials)?$' --output-on-failure -j1
 build/bin/psycles_render_pbrt_scene tests/fixtures/pbrt/gbuffer.pbrt \
-  --backend fallback --scheduler megakernel --spectrum hero4 --gbuffer \
+  --backend fallback --scheduler megakernel --spectrum hero_4 --gbuffer \
   --spp 64 --seed 17 --report report.json --exr linear.exr --png preview.png
 ```
 
@@ -48,7 +48,7 @@ Standard Surface also accepts explicit world-space vectors for the base normal, 
 ## Rendering architecture
 
 1. **Translate once.** Each frontend resolves source assets, material bindings and transforms into a shared scene database. The compiler lowers material graphs to Cycles Shader Virtual Machine operations and closures. Supported paths use direct JIT translation or bytecode evaluation. OSL scripts need the Luisa OSL build.
-2. **Choose transport.** The core defaults to a Cycles-style path tracer, linear RGB and tabulated Sobol. Other samplers include Sobol-Burley, PMJ02BN and Independent. The PBRT CLI defaults to RGB and accepts `--spectrum xyz3` or `--spectrum hero4`. See [camera models](#camera-models) for optical projection and wavelength sampling.
+2. **Choose transport.** The core defaults to a Cycles-style path tracer, linear RGB and tabulated Sobol. Other samplers include Sobol-Burley, PMJ02BN and Independent. The PBRT CLI defaults to RGB and accepts `--spectrum xyz3` or `--spectrum hero_4`. See [camera models](#camera-models) for optical projection and wavelength sampling.
 3. **Trace and shade.** The megakernel keeps a path together. Wavefront schedulers split work into queues that can suspend and resume on resource misses. The C++ engine defaults to `megakernel`, while the USD CLI defaults to `wavefront-staged`. Select the latter explicitly for large scenes with paging.
 4. **Resolve the film.** Request linear passes for numerical comparisons. Display transforms change the appearance of highlights and saturated colors. OpenColorIO support covers affine shader color transforms where available.
 
@@ -101,7 +101,7 @@ Run the USD renderer with a wavelength-sampling spectrum such as Hero4. The log 
 
 ```sh
 build/bin/psycles_render_usd_scene --usd scene.usda --camera /Eye \
-  --camera-model authored --enable-depth-of-field --spectral-mode hero4 \
+  --camera-model authored --enable-depth-of-field --spectrum hero_4 \
   --backend vk --scheduler wavefront-staged --width 960 --height 640 \
   --sampler pmj02bn --spp 64 --out-exr linear.exr --out-png preview.png
 ```

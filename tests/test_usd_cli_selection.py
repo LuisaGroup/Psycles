@@ -12,6 +12,10 @@ def reject(message, *options):
 
 
 if __name__ == "__main__":
+    reject("Unknown option: --box-filter", "--box-filter")
+    reject("Unknown option: --spectral-mode", "--spectral-mode", "hero4")
+    for old in ("none", "hero4", "hero8"):
+        reject("Unknown spectrum plugin", "--spectrum", old)
     reject("Use --integrator sppm", "--caustics-method", "sppm")
     reject("--sppm-pass requires --integrator sppm", "--integrator", "path", "--sppm-pass")
     reject("Volume caustics require SPPM", "--integrator", "path", "--sppm-volume", "--include-volumes")

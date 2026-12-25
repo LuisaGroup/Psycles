@@ -47,7 +47,7 @@ $env:PSYCLES_OOC_LOCAL_GEOMETRY_LIMIT_MIB = '256'
 $env:PSYCLES_VRAM_TRACE = '1'
 $clock = [Diagnostics.Stopwatch]::StartNew()
 & $exe $scene --backend vk --device-index 0 --scheduler wavefront-staged `
-  --spectrum hero4 --width $w --height $h --spp 64 --seed 17 `
+  --spectrum hero_4 --width $w --height $h --spp 64 --seed 17 `
   --vt-mib $cap --ooc-mib 4096 --exr "$out/linear.exr" `
   --png "$out/preview.png" --report "$out/report.json" `
   --pixelbounds "0,$w,0,$h" --frame-capacity 262144 --adaptive-capacity `

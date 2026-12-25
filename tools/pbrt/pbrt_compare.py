@@ -152,7 +152,7 @@ def main():
     p.add_argument("--pbrt", type=Path, required=True)
     p.add_argument("--spp", type=int, default=64)
     p.add_argument("--timeout", type=int, default=180)
-    p.add_argument("--spectrum", choices=("rgb", "xyz3", "hero4"), default="rgb")
+    p.add_argument("--spectrum", choices=("srgb", "xyz3", "hero_4"), default="srgb")
     p.add_argument("--case", action="append", default=[])
     p.add_argument("--reuse-reference", type=Path)
     args = p.parse_args()

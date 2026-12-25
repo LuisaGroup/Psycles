@@ -161,7 +161,7 @@ def run(args):
         # Probe pixel centers for seam ownership. A reconstruction filter
         # spanning both sides of a tile boundary legitimately mixes colors.
         if scene != "checker":
-            cmd.append("--box-filter")
+            cmd.extend(["--pixel-filter", "center"])
         if secondary is not None:
             cmd += ["--secondary-footprint", secondary]
         if fallback_space is not None:

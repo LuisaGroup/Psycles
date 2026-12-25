@@ -333,7 +333,7 @@ def match_frame(meta, stage, width, height, launch=None):
             ("--camera-model", "authored"),
             ("--width", str(width)),
             ("--height", str(height)),
-            ("--spectral-mode", "hero4"),
+            ("--spectrum", "hero_4"),
         ):
             if args.count(name) != 1 or str(args[args.index(name) + 1]) != value:
                 raise ValueError("Mismatched launch setting " + name)

@@ -186,7 +186,7 @@ def main():
     parser.add_argument("--spp", type=int, default=64)
     parser.add_argument("--seed", type=int, default=47)
     parser.add_argument("--backend", default="fallback")
-    parser.add_argument("--spectrum", choices=("rgb", "xyz3", "hero4"), default="xyz3")
+    parser.add_argument("--spectrum", choices=("srgb", "xyz3", "hero_4"), default="xyz3")
     args = parser.parse_args()
     if len(set(args.charts)) != len(args.charts) or args.spp < 1 or args.seed < 0:
         parser.error("Provide unique chart names, positive spp, and nonnegative seed")

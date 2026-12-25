@@ -153,7 +153,7 @@ def main():
         return
     exe = args.exe.resolve(strict=True)
     env = dict(os.environ, LUISA_FALLBACK_THREADS="1", OMP_NUM_THREADS="1")
-    flags = [args.backend, str(WIDTH), str(HEIGHT), str(args.spp), "--spectral-mode", "xyz3", "--combined-only"]
+    flags = [args.backend, str(WIDTH), str(HEIGHT), str(args.spp), "--spectrum", "xyz3", "--combined-only"]
     runtime = runtime_hashes(exe)
     provider = exe.parent / "psycles_bridge_blender_import.dll"
     if provider.exists():
@@ -161,7 +161,7 @@ def main():
     row = run([exe, folder, out / "render.ppm", *flags], out / "render", env)
     log = Path(row["log"]).read_text(encoding="utf-8", errors="replace")
     expected = f"Rendered {WIDTH}x{HEIGHT} at {args.spp} spp from absolute sample range [0, {args.spp}) of {args.spp} in "
-    if expected not in log or "spectral_mode=xyz3" not in log:
+    if expected not in log or "spectrum=xyz3" not in log:
         raise RuntimeError(f"Incorrect sample interval or spectrum, inspect {row['log']}")
     if any(digest(Path(p)) != h for p, h in runtime.items()):
         raise RuntimeError("Changed runtime during render")

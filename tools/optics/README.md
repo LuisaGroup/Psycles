@@ -14,7 +14,7 @@ Run from the repository root with a new output directory. The command below sele
 cmake --build build --target psycles_optical_ray_probe psycles_optical_ray_bench psycles_optical_prescription_tests psycles_optical_camera_tests psycles_render_usd_scene
 ctest --test-dir build -R 'psycles[.]optical_(prescription|models|camera_fallback)$' --output-on-failure
 python -B tools/optics/suite.py bench
-build/bin/psycles_render_usd_scene --usd bench/chart50-Orchard50.usda --camera /Bench/Eye --camera-model authored --enable-depth-of-field --backend fallback --scheduler wavefront-staged --spectral-mode hero4 --width 432 --height 288 --spp 32 --seed 17 --sampler pmj02bn --strict --material-purpose full --max-bounces 2 --no-nee-ris-adaptive --nee-ris-candidates 1 --gaussian-filter 1 .33333333 --out-exr chart.exr --out-png chart.png
+build/bin/psycles_render_usd_scene --usd bench/chart50-Orchard50.usda --camera /Bench/Eye --camera-model authored --enable-depth-of-field --backend fallback --scheduler wavefront-staged --spectrum hero_4 --width 432 --height 288 --spp 32 --seed 17 --sampler pmj02bn --strict --material-purpose full --max-bounces 2 --no-nee-ris-adaptive --nee-ris-candidates 1 --gaussian-filter 1 .33333333 --out-exr chart.exr --out-png chart.png
 ```
 
 Use `--backend vk` with a Vulkan build. Check the `PSYCLES_CAMERA_MODEL` line for the optical layout, surface count, spectral mode and proposal. The linear film is the comparison target. The native PNG is a convenience output. Keep exposure and view transform constant within any pair. The examples use a 24 × 16 mm active area, square pixels and a 3:2 raster. The small point targets, wide-angle test and tilt studies do not share an effective f-number. Their absolute irradiances should differ.
@@ -36,7 +36,7 @@ The generated `index.json` describes the entry stages. They use relative referen
 Use the point array to check magnification, orientation and defocus before interpreting a photographic image. The source plane distances are measured from the sensor. The reference integrates a finite 36-sided emitter and the circular pupil independently of the renderer. It projects the ray to the sensor, includes the obliquity and solid angle factors, and integrates the radius-one, sigma-1/3 reconstruction filter over the affected pixels.
 
 ```sh
-build/bin/psycles_render_usd_scene --usd bench/points50-WaveBase.usda --camera /Bench/Eye --camera-model authored --enable-depth-of-field --backend fallback --scheduler wavefront-staged --spectral-mode hero4 --width 2112 --height 1408 --spp 896 --seed 17 --sampler pmj02bn --strict --material-purpose full --max-bounces 2 --no-nee-ris-adaptive --nee-ris-candidates 1 --gaussian-filter 1 .333333333 --exr-color-space linear --out-exr dots.exr --out-png dots.png
+build/bin/psycles_render_usd_scene --usd bench/points50-WaveBase.usda --camera /Bench/Eye --camera-model authored --enable-depth-of-field --backend fallback --scheduler wavefront-staged --spectrum hero_4 --width 2112 --height 1408 --spp 896 --seed 17 --sampler pmj02bn --strict --material-purpose full --max-bounces 2 --no-nee-ris-adaptive --nee-ris-candidates 1 --gaussian-filter 1 .333333333 --exr-color-space linear --out-exr dots.exr --out-png dots.png
 python -B tools/optics/array_meter.py dots.exr radii.json --reference
 ```
 
@@ -53,7 +53,7 @@ Start with `observatory/Harbour-Orchard50.usda` using the same USD command, incr
 For the full-resolution comparison, first generate the calibration banks and the calibrated suite as described below. Generate a fresh room from that suite with `python -B tools/optics/meridian.py room calibrated`. Run the following from the source root with Vulkan enabled. Save outputs for each arm separately.
 
 ```sh
-build/bin/psycles_render_usd_scene --usd room/Harbour-Orchard50Guide.usda --backend vk --device-index 0 --scheduler wavefront-staged --width 3840 --height 2560 --spp 16384 --seed 17 --spectral-mode hero4 --sampler pmj02bn --enable-depth-of-field --exr-color-space linear --wavefront-frame-capacity 524288 --no-nee-ris-adaptive --nee-ris-candidates 1 --out-exr guide.exr --out-png guide.png --camera /Bench/Eye --strict --material-purpose full --camera-model authored --gaussian-filter 1 .333333333 --max-bounces 6 --transparent-bounces 16 --texture-limit 0 --reconcile-json guide.json
+build/bin/psycles_render_usd_scene --usd room/Harbour-Orchard50Guide.usda --backend vk --device-index 0 --scheduler wavefront-staged --width 3840 --height 2560 --spp 16384 --seed 17 --spectrum hero_4 --sampler pmj02bn --enable-depth-of-field --exr-color-space linear --wavefront-frame-capacity 524288 --no-nee-ris-adaptive --nee-ris-candidates 1 --out-exr guide.exr --out-png guide.png --camera /Bench/Eye --strict --material-purpose full --camera-model authored --gaussian-filter 1 .333333333 --max-bounces 6 --transparent-bounces 16 --texture-limit 0 --reconcile-json guide.json
 ```
 
 For the approximate arm use `Harbour-Orchard50Fit.usda` and unique output names. Both images sample through a calibrated pupil. Guide follows the surface prescription at every attempted point and includes a conservative component in the proposal. Fit approximates the aperture, output position, momentum and throughput. A given sample index can pick different rays between these two arms. Report the linear difference between the images alongside the held-out optical tests and the repeatability of each estimate. To audit completed samples set `PSYCLES_SAMPLE_AUDIT=1` on the renderer process.
@@ -223,7 +223,7 @@ The scalar approximation assumes a local patch in air, incoherent source wavelen
 
 ```sh
 python -B tools/optics/fibers.py emit ports
-build/bin/psycles_render_usd_scene --usd ports/seven.usda --camera /Bench/Eye --camera-model authored --enable-depth-of-field --backend fallback --scheduler wavefront-staged --spectral-mode hero4 --width 480 --height 320 --spp 128 --seed 17 --sampler pmj02bn --strict --material-purpose full --max-bounces 5 --no-nee-ris-adaptive --nee-ris-candidates 1 --gaussian-filter 1 .33333333 --out-exr seven.exr --out-png seven.png
+build/bin/psycles_render_usd_scene --usd ports/seven.usda --camera /Bench/Eye --camera-model authored --enable-depth-of-field --backend fallback --scheduler wavefront-staged --spectrum hero_4 --width 480 --height 320 --spp 128 --seed 17 --sampler pmj02bn --strict --material-purpose full --max-bounces 5 --no-nee-ris-adaptive --nee-ris-candidates 1 --gaussian-filter 1 .33333333 --out-exr seven.exr --out-png seven.png
 python -B tools/optics/fibers.py collect ports "$probe" seven signal.exr 480 --samples 384 --step 10
 python -B tools/optics/fibers.py resolve signal.exr seven.exr combined.exr --stage ports/seven.usda
 ```

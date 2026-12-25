@@ -110,14 +110,6 @@ struct SppmConfig {
     [[nodiscard]] bool operator==(const SppmConfig &) const noexcept = default;
 };
 
-// Layout used by the fixed-packet transport helpers and legacy CLI options.
-// It is not stored on a render request or used for runtime plugin lookup.
-enum class SpectralMode : std::uint8_t {
-    none,
-    hero4,
-    xyz3
-};
-
 // An immutable film response, independent of the wavelength sampling strategy.
 // Each nonempty entry contains the channel responses at 1 nm intervals
 // from 360 through 830 nm, normalized to the incident radiance units. An

@@ -145,7 +145,7 @@ def run(args):
     w, h, spp = 128, 64, 8
 
     def check(name, *, photons=65539, active=True, light="/Sun",
-              mode="none", regular=False, batch=0, statistics=True, **kwargs):
+              mode="srgb", regular=False, batch=0, statistics=True, **kwargs):
         folder = root / name
         folder.mkdir(parents=True)
         usd, exr = folder / "scene.usda", folder / "combined.exr"
@@ -156,7 +156,7 @@ def run(args):
                "--width", str(w), "--height", str(h), "--seed", "1", "--spp", str(spp),
                "--wavefront-frame-capacity", "32768", "--max-bounces", "8",
                "--no-refractive-caustics", "--no-reflective-caustics",
-               "--out-exr", str(exr), "--spectral-mode", mode]
+               "--out-exr", str(exr), "--spectrum", mode]
         if kwargs.get("medium_z") is not None:
             cmd += ["--include-volumes", "--volume-bounces", "2"]
         if batch:
@@ -256,8 +256,8 @@ def run(args):
     # beyond the camera attenuates just the incident photon. Below the
     # interface the same slab also attenuates the camera path. Allow for
     # the small off-axis length increase of oblique camera segments.
-    for mode in ("none", "xyz3", "hero4"):
-        clear = front if mode == "none" else check("clear_" + mode, frontal=True, mode=mode)
+    for mode in ("srgb", "xyz3", "hero_4"):
+        clear = front if mode == "srgb" else check("clear_" + mode, frontal=True, mode=mode)
         for z, legs in ((6., 1), (0.1, 2)):
             fog = check(f"slab_{mode}_{legs}", frontal=True, mode=mode, medium_z=z)
             ratio = fog.mean((0, 1)) / clear.mean((0, 1))

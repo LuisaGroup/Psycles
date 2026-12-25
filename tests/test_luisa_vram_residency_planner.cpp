@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include <psycles/compiler/graph/core_nodes.h>
-#include <psycles/bridge/registry.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
 #include <psycles/io/image.h>
@@ -266,11 +265,11 @@ void test_film_sampling_support() {
   p.spectrum.plugin_name = "hero_4";
   require(evaluate(1024).spectral && evaluate(1024).halo == 0u, "hero spectrum config");
   p.spectrum = {};
-  p.spectrum = psycles::adapter::spectrum_config(c::SpectralMode::xyz3);
+  p.spectrum.plugin_name = "xyz3";
   require(evaluate(64).spectral && evaluate(64).halo == 0u, "legacy xyz mode");
-  p.spectrum = psycles::adapter::spectrum_config(c::SpectralMode::hero4);
+  p.spectrum.plugin_name = "hero_4";
   require(evaluate(64).spectral && evaluate(64).halo == 0u, "legacy spectral flag");
-  p.spectrum = psycles::adapter::spectrum_config(c::SpectralMode::none);
+  p.spectrum.plugin_name = "srgb";
   p.nee_ris_adaptive = true;
   p.nee_ris_candidates = 0u;
   require(evaluate(7, false).halo == 0u && evaluate(8, false).halo == 15u &&

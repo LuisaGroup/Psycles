@@ -1,7 +1,6 @@
 #include "scene_geometry.h"
 #include "scene_internal.h"
 
-#include <psycles/bridge/registry.h>
 #include <psycles/core/parallel.h>
 
 #include <algorithm>
@@ -801,43 +800,18 @@ void read_placement_chunks(
         }
         if (auto *psycles_cfg = member(render, "psycles");
             psycles_cfg != nullptr && !yyjson_is_null(psycles_cfg)) {
-            const auto lower_ascii = [](std::string_view sv) {
-                std::string out{sv};
-                for (auto &ch : out) {
-                    if (ch >= 'A' && ch <= 'Z') {
-                        ch = static_cast<char>(ch - 'A' + 'a');
-                    }
-                }
-                return out;
+            // The exporter emits registered names. Preserve exact spelling
+            // for plugins supplied by the host application.
+            const auto read_plugin = [&](const char *key, std::string &name) {
+                const auto value = text(member(psycles_cfg, key));
+                if (!value.empty()) { name = value; }
             };
-            if (auto *spec_val = member(psycles_cfg, "spectrum_model");
-                spec_val != nullptr && !yyjson_is_null(spec_val)) {
-                const auto raw_model = text(spec_val);
-                const auto model = lower_ascii(raw_model);
-                if (!raw_model.empty()) {
-                    result.integrator.spectrum.plugin_name =
-                        psycles::adapter::spectrum_id(raw_model, model);
-                }
-            }
-            if (auto *samp_val = member(psycles_cfg, "sampler_model");
-                samp_val != nullptr && !yyjson_is_null(samp_val)) {
-                const auto raw_sampler = text(samp_val);
-                const auto model = lower_ascii(raw_sampler);
-                if (!raw_sampler.empty()) {
-                    result.integrator.sampler.plugin_name = psycles::adapter::sampler_id(raw_sampler, model);
-                }
-            }
-            if (auto *caustics_val = member(psycles_cfg, "caustics_method");
-                caustics_val != nullptr && !yyjson_is_null(caustics_val)) {
-                const auto raw = text(caustics_val);
-                const auto method = lower_ascii(raw);
-                if (method == "none" || method == "off") {
-                    result.integrator.caustics_solver.clear();
-                } else if (method == "mnee" || method == "sms") {
-                    result.integrator.caustics_solver = method;
-                } else if (!raw.empty()) {
-                    result.integrator.caustics_solver = raw;
-                }
+            read_plugin("spectrum_model", result.integrator.spectrum.plugin_name);
+            read_plugin("sampler_model", result.integrator.sampler.plugin_name);
+            read_plugin("integrator", result.integrator.integrator_config.plugin_name);
+            const auto method = text(member(psycles_cfg, "caustics_method"));
+            if (!method.empty()) {
+                result.integrator.caustics_solver = method == "none" ? "" : method;
             }
             if (auto *unbiased_val = member(psycles_cfg, "sms_unbiased");
                 unbiased_val != nullptr && !yyjson_is_null(unbiased_val)) {
@@ -850,18 +824,6 @@ void read_placement_chunks(
                     1u,
                     static_cast<std::uint32_t>(unsigned_number(
                         trials_val, result.integrator.sms_max_trials)));
-            }
-            auto *integrator_val = member(psycles_cfg, "integrator");
-            if (integrator_val == nullptr || yyjson_is_null(integrator_val)) {
-                integrator_val = member(psycles_cfg, "integrator_kind");
-            }
-            if (integrator_val != nullptr && !yyjson_is_null(integrator_val)) {
-                const auto raw_int = text(integrator_val);
-                const auto model = lower_ascii(raw_int);
-                if (!raw_int.empty()) {
-                    result.integrator.integrator_config.plugin_name =
-                        psycles::adapter::integrator_id(raw_int, model);
-                }
             }
             if (auto *ao_s = member(psycles_cfg, "ao_samples");
                 ao_s != nullptr && !yyjson_is_null(ao_s)) {

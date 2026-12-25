@@ -1,6 +1,6 @@
 #include "options.h"
 
-#include <psycles/bridge/registry.h>
+#include <psycles/render/spectra/spectrum.h>
 
 #include <algorithm>
 #include <charconv>
@@ -40,7 +40,7 @@ void print_usage(const char *argv0) {
         << "  --progress-spp <n>       Report cumulative progress every n samples\n"
         << "  --checkpoint             Write partial EXRs under sppN/ next to --out-exr\n"
         << "  --volume-bounces <n> --filter-glossy <f> --sample-clamp-indirect <f>\n"
-        << "  --spectral-mode <none|hero4|xyz3>    (default: none)\n"
+        << "  --spectrum <name>    Spectrum plugin (default srgb)\n"
         << "  --no-reflective-caustics --no-refractive-caustics\n"
         << "  --texture-limit <px>                  (default: 2048, 0=unlimited)\n"
         << "  --vt-budget-mb <auto|n> --ooc-budget-mb <n> --ooc-storage <auto|disk|memory> --ooc-disk-dir <dir>\n"
@@ -63,7 +63,6 @@ void print_usage(const char *argv0) {
         << "  --pixel-filter <blackman-harris|box|center>  Default Blackman-Harris 1.5, box spans one pixel\n"
         << "  --gaussian-filter <radius> <sigma>   Edge-subtracted Gaussian in pixels\n"
         << "  --sampler <tabulated_sobol|sobol_burley|pmj02bn|independent>\n"
-        << "  --box-filter  Legacy alias for --pixel-filter center\n"
         << "  --albedo-only --raw-ptex-only\n"
         << "  --verify-ptex-parity <dir>\n"
         << "  --include-pi --include-curves --include-volumes --enable-ptex\n"
@@ -272,17 +271,15 @@ void print_usage(const char *argv0) {
             const auto v = next_val(a);
             if (!v) return false;
             args.sample_clamp_indirect = std::stof(*v);
-        } else if (a == "--spectral-mode" || a.starts_with("--spectral-mode=")) {
-            const auto mode = a == "--spectral-mode" ? next_val(a) :
-                std::optional<std::string>{a.substr(std::string_view{"--spectral-mode="}.size())};
-            if (!mode) return false;
-            if (*mode == "none") args.spectral_mode = SpectralMode::none;
-            else if (*mode == "hero4") args.spectral_mode = SpectralMode::hero4;
-            else if (*mode == "xyz3") args.spectral_mode = SpectralMode::xyz3;
-            else {
-                std::cerr << "ERROR: --spectral-mode must be none, hero4 or xyz3\n";
+        } else if (a == "--spectrum" || a.starts_with("--spectrum=")) {
+            const auto name = a == "--spectrum" ? next_val(a) :
+                std::optional<std::string>{a.substr(std::string_view{"--spectrum="}.size())};
+            if (!name) return false;
+            if (name->empty() || !SpectrumRegistry::instance().find(*name)) {
+                std::cerr << "Unknown spectrum plugin '" << *name << "'\n";
                 return false;
             }
+            args.spectrum.plugin_name = *name;
         } else if (a == "--no-reflective-caustics") {
             args.reflective_caustics = false;
         } else if (a == "--no-refractive-caustics") {
@@ -423,9 +420,8 @@ void print_usage(const char *argv0) {
                 return false;
             }
             args.pixel_filter = PixelFilter::edge_subtracted_gaussian;
-        } else if (a == "--box-filter" || a == "--pixel-filter") {
-            // Keep the old near-point filter for deterministic center-ray diagnostics.
-            const auto v = a == "--box-filter" ? std::optional<std::string>{"center"} : next_val(a);
+        } else if (a == "--pixel-filter") {
+            const auto v = next_val(a);
             if (!v) return false;
             if (*v == "center" || *v == "box") {
                 args.pixel_filter = PixelFilter::box;
@@ -676,7 +672,7 @@ void print_usage(const char *argv0) {
         } else if (a == "--integrator") {
             const auto v = next_val(a);
             if (!v || v->empty()) return false;
-            args.integrator_config.plugin_name = psycles::adapter::integrator_id(*v);
+            args.integrator_config.plugin_name = *v;
         } else if (a == "--nrc-cache") {
             args.integrator_config.use_nrc = true;
         } else if (a == "--nrc-lr") {

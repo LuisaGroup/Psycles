@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include <luisa/runtime/rhi/device_memory_info.h>
-#include <psycles/bridge/registry.h>
 #include <psycles/compiler/graph/core_nodes.h>
 #include <psycles/scene/render.h>
 #include <psycles/scene/scene.h>
@@ -597,7 +596,7 @@ struct RenderOutcome {
       .seed = 42u,
       .pixel_filter = c::PixelFilter::box,
       .filter_width = 1.0f};
-  settings.integrator.spectrum = psycles::adapter::spectrum_config(c::SpectralMode::none);
+  settings.integrator.spectrum.plugin_name = "srgb";
   settings.integrator.spectrum = {.plugin_name = "srgb"};
   settings.integrator.caustics_solver.clear();
   settings.integrator.max_bounces = max_bounces;

@@ -95,7 +95,7 @@ def run(args):
                    "--backend", args.backend, "--device-index", str(args.device),
                    "--scheduler", args.scheduler, "--width", str(W), "--height", str(H),
                    "--spp", str(SPP), "--seed", "1", "--camera", "/Eye",
-                   "--box-filter", "--max-bounces", "1", "--texture-limit", "0",
+                   "--pixel-filter", "center", "--max-bounces", "1", "--texture-limit", "0",
                    "--mip-mode", "mip0", "--vt-budget-mb", "0",
                    "--material-purpose", "full", "--out-exr", str(exr)]
         if model:

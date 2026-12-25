@@ -111,9 +111,9 @@ def run(args):
     # A wrong source object can turn the receiver into its own occluder.
     # Check absolute energy on the clear side too. All three estimators
     # see the same spectrally neutral card and white distant light.
-    reference = render("none", "--spectral-mode", "none")
-    for mode in ("xyz3", "hero4"):
-        clear = render(mode, "--spectral-mode", mode)
+    reference = render("none", "--spectrum", "srgb")
+    for mode in ("xyz3", "hero_4"):
+        clear = render(mode, "--spectrum", mode)
         np.testing.assert_allclose(clear, reference, rtol=0.02, atol=0.002)
 
 

@@ -34,8 +34,6 @@ struct Command {
     psycles::render::OocAccelCacheOptions ooc_accel_options{};
     psycles::render::TextureMipMode direct_texture_mip_mode =
         psycles::render::TextureMipMode::mip0;
-    std::optional<bool> spectral_override;
-    std::optional<psycles::scene::SpectralMode> spectral_mode_override;
     std::optional<psycles::scene::SpectrumConfig> spectrum_override;
     std::optional<psycles::scene::SamplerConfig> sampler_override;
     std::optional<psycles::scene::IntegratorConfig> integrator_override;
