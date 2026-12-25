@@ -1,12 +1,33 @@
 """Exercise Windows SDK deployment in a private bin directory with a system-only PATH."""
 
 import argparse
+from contextlib import contextmanager
 import ctypes
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
+
+
+@contextmanager
+def runtime_directory():
+    folder = tempfile.TemporaryDirectory(prefix="Psycles runtime (repair) ")
+    try:
+        yield Path(folder.name)
+    finally:
+        # The loader can briefly retain a mapped EXE after subprocess.run()
+        # returns. Retry only that sharing violation, never a failed probe.
+        deadline = time.monotonic() + 2.0
+        while True:
+            try:
+                folder.cleanup()
+                break
+            except PermissionError as error:
+                if getattr(error, "winerror", None) != 32 or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
 
 
 def exercise(args):
@@ -14,8 +35,7 @@ def exercise(args):
     system = Path(os.environ["SystemRoot"])
     env = os.environ.copy()
     env["PATH"] = os.pathsep.join(map(str, [system / "System32", system]))
-    with tempfile.TemporaryDirectory(prefix="Psycles runtime (repair) ") as folder:
-        work = Path(folder)
+    with runtime_directory() as work:
         providers = Path(__file__).with_name("test_windows_providers.cmake")
         subprocess.run([args.cmake, f"-DWORK={work.as_posix()}", "-P", providers],
                        cwd=work, check=True)
