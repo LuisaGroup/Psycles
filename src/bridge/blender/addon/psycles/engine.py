@@ -23,6 +23,15 @@ _RETIRING_TASKS: list["_RetiringTask"] = []
 _VP_TIMER_REGISTERED = False
 
 
+def _write_render_pass(render_pass: Any, pixels: np.ndarray, expected: int) -> None:
+    if pixels.size != expected:
+        raise ValueError(f"Pass {render_pass.name} has {pixels.size} values, expected {expected}")
+    # ctypes can export little-endian floats as '<f' even for a contiguous
+    # native float32 array. Blender's RNA bulk writer expects the bare 'f'.
+    data = np.ascontiguousarray(pixels, dtype=np.float32)
+    render_pass.rect.foreach_set(memoryview(data).cast("B").cast("f"))
+
+
 @dataclass
 class _RetiringTask:
     task: bridge.PsyclesViewportTask
@@ -824,7 +833,7 @@ class PsyclesRenderEngine(bpy.types.RenderEngine):
                     if kind == bridge.PASS_KIND_COMBINED and denoising:
                         noisy = render_layer.passes.get("Noisy Image")
                         if noisy is not None:
-                            noisy.rect.foreach_set(arr.ravel())
+                            _write_render_pass(noisy, arr, bw * bh * ch)
                         if rendered == total_samples and not self.test_break():
                             self.update_stats("", "Psycles: Denoising")
                             try:
@@ -833,10 +842,7 @@ class PsyclesRenderEngine(bpy.types.RenderEngine):
                                 })
                             except (AttributeError, OSError, RuntimeError, ValueError) as err:
                                 self.report({"WARNING"}, f"{err}. Using the raw Combined pass.")
-                    flat = np.ascontiguousarray(arr, dtype=np.float32).ravel()
-                    expected = bw * bh * ch
-                    if flat.size == expected:
-                        rpass.rect.foreach_set(flat)
+                    _write_render_pass(rpass, arr, bw * bh * ch)
 
                 self.update_result(result)
                 self.update_progress(float(rendered) / float(total_samples))
