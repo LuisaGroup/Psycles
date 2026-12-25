@@ -3,10 +3,10 @@
 #include "../../schedule/queues/command_batch.h"
 #include "buffers.h"
 #include "../../sensors/raster_layout.h"
-#include "init_aux.h"
+#include "../transport/ris/init.h"
 #include <psycles/platform/device_execution.h>
-#include "replay.h"
-#include "reuse.h"
+#include "../transport/ris/replay.h"
+#include "../transport/ris/reuse.h"
 
 #include "../../schedule/builder.h"
 #include "../../schedule/executor.h"
@@ -31,7 +31,7 @@ namespace psycles::render::detail {
 namespace {
 
 using namespace bidir;
-using namespace restir_pt;
+using namespace ris;
 using luisa::compute::isinf;
 using luisa::compute::isnan;
 

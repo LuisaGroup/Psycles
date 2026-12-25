@@ -1,16 +1,16 @@
 #pragma once
 
-#include "../../samplers/pcg.h"
-#include "../transport/bidir/wavefront.h"
+#include "../../../samplers/pcg.h"
+#include "../bidir/wavefront.h"
 #include "shift.h"
-#include "../../sensors/raster_layout.h"
+#include "../../../sensors/raster_layout.h"
 
 #include <psycles/render/sensors/filter_sampling.h>
 
 #include <memory>
 #include <optional>
 
-namespace psycles::render::detail::restir_pt {
+namespace psycles::render::detail::ris {
 
 struct RestirInitAuxKernels {
   std::optional<Shader1D<
@@ -373,4 +373,4 @@ inline void restir_compile_init_aux_kernels(
   }
 }
 
-} // namespace psycles::render::detail::restir_pt
+} // namespace psycles::render::detail::ris

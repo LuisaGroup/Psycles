@@ -1,14 +1,14 @@
 #pragma once
 
-#include "../transport/bidir/traversal.h"
-#include "../transport/bidir/light.h"
-#include "../transport/bidir/surface.h"
-#include "../transport/surface/partitioned_bsdf.h"
+#include "../bidir/traversal.h"
+#include "../bidir/light.h"
+#include "../bidir/surface.h"
+#include "../surface/partitioned_bsdf.h"
 #include "types.h"
 
 #include <psycles/platform/device_execution.h>
 
-namespace psycles::render::detail::restir_pt {
+namespace psycles::render::detail::ris {
 
 namespace cc = shaders::closure;
 
@@ -427,4 +427,4 @@ inline void restir_init_ris_update_soa(
   };
 }
 
-} // namespace psycles::render::detail::restir_pt
+} // namespace psycles::render::detail::ris

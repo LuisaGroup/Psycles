@@ -1,10 +1,10 @@
 #pragma once
 
-#include "../transport/bidir/traversal.h"
-#include "../transport/bidir/wavefront.h"
+#include "../bidir/traversal.h"
+#include "../bidir/wavefront.h"
 #include "shift.h"
 
-namespace psycles::render::detail::restir_pt {
+namespace psycles::render::detail::ris {
 
 struct RestirShiftKernels {
   // Grid-stride pure-hardware-RT closest-hit ray tracer (resets next counter inline!).
@@ -460,4 +460,4 @@ inline void restir_compile_shift_kernels(
   }
 }
 
-} // namespace psycles::render::detail::restir_pt
+} // namespace psycles::render::detail::ris

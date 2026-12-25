@@ -1,10 +1,10 @@
 #pragma once
 
-#include "../transport/bidir/common.h"
+#include "../bidir/common.h"
 
 #include <psycles/platform/fast_div.h>
 
-namespace psycles::render::detail::restir_pt {
+namespace psycles::render::detail::ris {
 
 using namespace luisa::compute;
 using bidir::kInfDist;
@@ -163,40 +163,40 @@ struct RestirSpatialOffsetsGpu {
   luisa::uint my7{0u};
 };
 
-} // namespace psycles::render::detail::restir_pt
+} // namespace psycles::render::detail::ris
 
-LUISA_STRUCT(psycles::render::detail::restir_pt::RestirDiGeomGpu,
+LUISA_STRUCT(psycles::render::detail::ris::RestirDiGeomGpu,
              rc_p_pdf, rc_ng_inst, L_tail_prim, flags_pad){};
 
-LUISA_STRUCT(psycles::render::detail::restir_pt::RestirGiGeomGpu,
+LUISA_STRUCT(psycles::render::detail::ris::RestirGiGeomGpu,
              rc_p_pdf, rc_ng_inst, rc_wo_prim, L_tail_meta, bary_flags_seed){};
 
-LUISA_STRUCT(psycles::render::detail::restir_pt::RestirX2NeeGpu,
+LUISA_STRUCT(psycles::render::detail::ris::RestirX2NeeGpu,
              L_tail_pdf, wo_flags){};
 
-LUISA_STRUCT(psycles::render::detail::restir_pt::RestirRcMetaGpu,
+LUISA_STRUCT(psycles::render::detail::ris::RestirRcMetaGpu,
              rc_p_inst, rc_ng_prim, rc_wo_meta, bary_flags_seed){};
 
-LUISA_STRUCT(psycles::render::detail::restir_pt::RestirInitWalkGpu,
+LUISA_STRUCT(psycles::render::detail::ris::RestirInitWalkGpu,
              ray_o_pdf, ray_d_skip_inst, beta_skip_prim, beta_after_rc_seed,
              rc_p_q0, rc_ng_inst, rc_wo_prim, bary_flags_dist,
              bounce_flags_pad){};
 
-LUISA_STRUCT(psycles::render::detail::restir_pt::RestirShadowRayGpu,
+LUISA_STRUCT(psycles::render::detail::ris::RestirShadowRayGpu,
              origin_tmax, dir_pix, skip){};
 
-LUISA_STRUCT(psycles::render::detail::restir_pt::RestirDeepNeePayloadGpu,
+LUISA_STRUCT(psycles::render::detail::ris::RestirDeepNeePayloadGpu,
              F0_pdf, L_tail_mode, wo_seed){};
 
-LUISA_STRUCT(psycles::render::detail::restir_pt::RestirRcVisItemGpu,
+LUISA_STRUCT(psycles::render::detail::ris::RestirRcVisItemGpu,
              origin_tmax, dir_skip_inst0, A_val_skip_prim0, meta){};
 
-LUISA_STRUCT(psycles::render::detail::restir_pt::RestirSpatialOffsetsGpu,
+LUISA_STRUCT(psycles::render::detail::ris::RestirSpatialOffsetsGpu,
              ox, oy, k_count, pad0,
              mx0, my0, mx1, my1, mx2, my2, mx3, my3,
              mx4, my4, mx5, my5, mx6, my6, mx7, my7){};
 
-namespace psycles::render::detail::restir_pt {
+namespace psycles::render::detail::ris {
 
 [[nodiscard]] inline UInt restir_pack_meta(
     UInt rc_type, UInt rc_bounce, UInt target_bounce) noexcept {
@@ -282,4 +282,4 @@ namespace psycles::render::detail::restir_pt {
   return restir_u32_to_f01(restir_hash32(path_seed ^ (depth * 0xbf58476du + 0x3243f6a8u)));
 }
 
-} // namespace psycles::render::detail::restir_pt
+} // namespace psycles::render::detail::ris

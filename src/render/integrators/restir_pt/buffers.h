@@ -1,6 +1,6 @@
 #pragma once
 
-#include "types.h"
+#include "../transport/ris/types.h"
 #include "../transport/bidir/wavefront.h"
 #include "../../schedule/memory/buffer_plan.h"
 #include "../../schedule/queues/subpath.h"
@@ -13,6 +13,9 @@
 
 namespace psycles::render::detail::restir_pt {
 
+using luisa::compute::Buffer;
+using luisa::compute::Device;
+
 struct Shape {
   std::uint32_t pixels;
   std::uint32_t depth;
@@ -21,8 +24,8 @@ struct Shape {
 
   [[nodiscard]] static Shape for_render(const scene::IntegratorConfig &cfg,
                                         std::uint32_t pixels, std::uint32_t max_depth) noexcept {
-    return {pixels, std::clamp(max_depth, 1u, kRestirMaxDepth),
-            std::clamp(cfg.restir_spatial_neighbors, 1u, kRestirMaxNeighbors),
+    return {pixels, std::clamp(max_depth, 1u, ris::kRestirMaxDepth),
+            std::clamp(cfg.restir_spatial_neighbors, 1u, ris::kRestirMaxNeighbors),
             cfg.restir_temporal_reuse};
   }
 
@@ -53,10 +56,10 @@ struct Primary {
 
 struct Reservoirs {
   Buffer<luisa::float4> di_fw;
-  Buffer<RestirDiGeomGpu> di_geom;
+  Buffer<ris::RestirDiGeomGpu> di_geom;
   Buffer<luisa::float4> gi_fw;
-  Buffer<RestirGiGeomGpu> gi_geom;
-  Buffer<RestirX2NeeGpu> x2_nee;
+  Buffer<ris::RestirGiGeomGpu> gi_geom;
+  Buffer<ris::RestirX2NeeGpu> x2_nee;
   Buffer<luisa::float2> m_pair;
 };
 
@@ -66,22 +69,22 @@ struct Buffers {
   Primary primary, previous;
   Reservoirs current, next, history;
   Buffer<luisa::float4> di_em_fw;
-  Buffer<RestirDiGeomGpu> di_em_geom;
+  Buffer<ris::RestirDiGeomGpu> di_em_geom;
   Buffer<float> gi_init_wsum;
   Buffer<luisa::uint> gi_init_rng;
-  Buffer<RestirRcMetaGpu> rc_meta;
+  Buffer<ris::RestirRcMetaGpu> rc_meta;
   Buffer<luisa::uint> rc_meta_valid;
   Buffer<float> rc_sum_F, rc_sum_Ltail;
 
-  Buffer<RestirInitWalkGpu> init_walks;
-  Buffer<RestirShadowRayGpu> init_di_rays, init_delayed_di_rays;
+  Buffer<ris::RestirInitWalkGpu> init_walks;
+  Buffer<ris::RestirShadowRayGpu> init_di_rays, init_delayed_di_rays;
   Buffer<luisa::float4> init_di_fw_pl, init_delayed_di_fw_pl;
-  Buffer<RestirDiGeomGpu> init_di_geom_pl, init_delayed_di_geom_pl;
-  Buffer<RestirShadowRayGpu> init_deep_rays, init_smooth_rays;
-  Buffer<RestirDeepNeePayloadGpu> init_deep_payloads, init_smooth_payloads;
+  Buffer<ris::RestirDiGeomGpu> init_di_geom_pl, init_delayed_di_geom_pl;
+  Buffer<ris::RestirShadowRayGpu> init_deep_rays, init_smooth_rays;
+  Buffer<ris::RestirDeepNeePayloadGpu> init_deep_payloads, init_smooth_payloads;
 
   Buffer<luisa::float4> shift_di, shift_gi;
-  Buffer<RestirRcVisItemGpu> rc_vis_items;
+  Buffer<ris::RestirRcVisItemGpu> rc_vis_items;
   Buffer<luisa::uint> x2_svm_queue, nonlamb_queue;
   scheduler::SubpathQueues<bidir::WfTraceRayGpu, bidir::WfTraceHitGpu> closest;
   Buffer<bidir::WfTraceRayGpu> trace_rays_b;

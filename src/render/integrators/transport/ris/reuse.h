@@ -1,10 +1,10 @@
 #pragma once
 
-#include "../../samplers/pcg.h"
+#include "../../../samplers/pcg.h"
 #include "shift.h"
-#include "../../sensors/raster_layout.h"
+#include "../../../sensors/raster_layout.h"
 
-namespace psycles::render::detail::restir_pt {
+namespace psycles::render::detail::ris {
 
 struct RestirReuseKernels {
   // Compacted SVM shift prep ONLY for non-Lambertian rough primary hits (nonlamb_queue).
@@ -746,4 +746,4 @@ inline void restir_compile_reuse_kernels(
   }
 }
 
-} // namespace psycles::render::detail::restir_pt
+} // namespace psycles::render::detail::ris

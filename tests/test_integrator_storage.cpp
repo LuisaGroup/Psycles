@@ -135,8 +135,8 @@ void check_restir(Device &device) {
   cfg.restir_temporal_reuse = true;
   const auto temporal = pt::Shape::for_render(a);
   constexpr auto primary = 6u * sizeof(luisa::float4) + sizeof(luisa::uint4) + sizeof(luisa::uint);
-  constexpr auto reservoirs = 2u * sizeof(luisa::float4) + sizeof(pt::RestirDiGeomGpu) +
-                              sizeof(pt::RestirGiGeomGpu) + sizeof(pt::RestirX2NeeGpu) +
+  constexpr auto reservoirs = 2u * sizeof(luisa::float4) + sizeof(impl::ris::RestirDiGeomGpu) +
+                              sizeof(impl::ris::RestirGiGeomGpu) + sizeof(impl::ris::RestirX2NeeGpu) +
                               sizeof(luisa::float2);
   const auto with_history = storage.plan(temporal);
   require(with_history.additional == 13u * (primary + reservoirs) &&
@@ -154,13 +154,13 @@ void check_restir(Device &device) {
   const RenderMemoryRequest b{device, cfg, 29u, staged, 64u, 32u, true, 7u};
   const auto large = pt::Shape::for_render(b);
   const auto grow = storage.plan(large);
-  require(large.depth == pt::kRestirMaxDepth && large.neighbors == pt::kRestirMaxNeighbors &&
+  require(large.depth == impl::ris::kRestirMaxDepth && large.neighbors == impl::ris::kRestirMaxNeighbors &&
               grow.retained == impl::plan_integrator_memory(b).peak() &&
               grow.peak() > grow.retained, "ReSTIR PT growing budget");
   const auto replacement = storage.reserve(device, large);
   require(replacement.film && replacement.history &&
-              storage.rc_vis_items.size() == 29u * pt::kRestirMaxNeighbors * 2u &&
-              storage.init_deep_rays.size() == 29u * pt::kRestirMaxDepth &&
+              storage.rc_vis_items.size() == 29u * impl::ris::kRestirMaxNeighbors * 2u &&
+              storage.init_deep_rays.size() == 29u * impl::ris::kRestirMaxDepth &&
               storage.history.x2_nee.size() == 29u,
           "ReSTIR PT growing allocations");
   const auto shrink = storage.plan(first);
