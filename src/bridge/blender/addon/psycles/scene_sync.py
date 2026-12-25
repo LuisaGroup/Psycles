@@ -516,7 +516,9 @@ def export_depsgraph_with_hash(
             continue
 
         if object_instance.show_self and source_object_index is not None:
-            key = geometry_cache_key(original, scene, mode)
+            key = geometry_cache_key(
+                obj, original, scene, object_instance.is_instance, is_viewport=is_viewport,
+            )
             geometry_index = records.mesh_indices.get(key)
             if geometry_index is None:
                 geometry_data = extract_mesh_geometry(
@@ -526,6 +528,8 @@ def export_depsgraph_with_hash(
                     records.rec709_to_rgb,
                     is_viewport=is_viewport,
                     requests=records.requests,
+                    evaluated=obj,
+                    is_instance=object_instance.is_instance,
                     mesh_cache=mesh_cache,
                     material_name=records.material_name,
                     scene=scene,

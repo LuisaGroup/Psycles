@@ -102,10 +102,23 @@ class TriangleMesh:
             polygons = _read(mesh.loop_triangles, "polygon_index", 1, np.int32)
             self.smooth = (~flags[polygons]).astype(np.uint32)
 
-    def uv_layers(self) -> Iterator[tuple[str, np.ndarray]]:
+    def uv_layers(self, requested: frozenset[str]) -> Iterator[tuple[str, np.ndarray]]:
+        found = set()
         for layer in self.mesh.uv_layers:
+            found.add(layer.name)
             raw = _read(layer.data, "uv", 2, np.float32)
             yield layer.name, raw.reshape(-1, 2)[self.loops]
+
+        # Geometry Nodes can create named UVs without registering a UV layer.
+        for name in sorted(requested - found):
+            attribute = self.mesh.attributes.get(name)
+            if attribute is None or attribute.data_type != "FLOAT2":
+                continue
+            if attribute.domain not in {"POINT", "CORNER"}:
+                continue
+            indices = self.indices if attribute.domain == "POINT" else self.loops
+            raw = _read(attribute.data, "vector", 2, np.float32)
+            yield name, raw.reshape(-1, 2)[indices]
 
     def colors(self, rec709_to_rgb: Any) -> Iterator[tuple[Any, np.ndarray, np.ndarray | None]]:
         transform = np.asarray(rec709_to_rgb, dtype=np.float64).T

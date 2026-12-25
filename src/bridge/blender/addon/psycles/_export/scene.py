@@ -7,6 +7,7 @@ from typing import Any
 import bpy
 
 from . import build_identity, manifest
+from .attributes import GeometryRequests
 from .geometry import (
     extract_native_curves_geometry,
     extract_particle_hair_geometry,
@@ -16,7 +17,6 @@ from .instances import cycles_object_is_geometry, extract_geometry_instance, ext
 from .objects import ParticleSourceRegistry, uses_light_linking
 from .shader_nodes import (
     CYCLES_BACKGROUND_SHADER_INDEX,
-    GeometryRequests,
     cycles_shader_color_space,
     cycles_shader_indices,
     id_key,
@@ -139,7 +139,7 @@ class SceneExport:
         if index is None:
             data = extract_native_curves_geometry(
                 obj, stream, self.curve_shape, self.curve_subdivisions,
-                self.material_name, self.requests.curve_colors(obj),
+                self.material_name, self.requests.curve_attributes(obj),
             )
             if data is None:
                 return
@@ -155,7 +155,7 @@ class SceneExport:
             data = extract_particle_hair_geometry(
                 original, self.depsgraph, stream, self.curve_shape, self.curve_subdivisions,
                 material_name=self.material_name, is_viewport=self.is_viewport,
-                requested_color_attributes=self.requests.curve_colors(original),
+                requested_color_attributes=self.requests.curve_attributes(original),
             )
             if data is None:
                 return

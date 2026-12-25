@@ -25,203 +25,19 @@ import traceback
 from typing import Any
 
 import bpy
-import numpy as np
 
 _TOOLS = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(_TOOLS))
 sys.path.insert(0, str(_TOOLS.parent / "src/bridge/blender/addon"))
-from psycles._export import manifest  # noqa: E402
 from blender_instance_stream import InstanceStream  # noqa: E402
 from blender_image_export import export_images as _export_images  # noqa: E402
-from psycles._export.attributes import (  # noqa: E402
-    collect_required_geometry_attributes as _collect_required_geometry_attributes,
-    collect_required_uv_map_names as _collect_required_uv_map_names,
-    extract_generic_mesh_attributes as _extract_generic_mesh_attributes,
-    resolved_material_slots as _resolved_material_slots,
-)
-from psycles._export.geometry import (  # noqa: E402
-    uses_adaptive_subdivision,
-    write_array,
-    write_mesh_colors,
-    write_ndarray,
-)
+from psycles._export.geometry import geometry_cache_key, write_evaluated_mesh  # noqa: E402
 from psycles._export.instances import extract_camera  # noqa: E402
-from psycles._export.mesh import TriangleMesh, triangulated_mesh  # noqa: E402
 from psycles._export.scene import SceneExport  # noqa: E402
-from psycles._export.shader_nodes import GeometryRequests  # noqa: E402
 import exporter_identity  # noqa: E402
 
 
 _EXPORTER_IDENTITY = exporter_identity.current(pathlib.Path(__file__))
-
-
-def _geometry_cache_key(
-    evaluated_obj: Any,
-    original: Any,
-    scene: Any,
-    is_instance: bool,
-) -> tuple[Any, ...]:
-    # Reusing an evaluated mesh is only safe when Blender reports that the
-    # render geometry is identical to the source Mesh datablock and material
-    # bindings match. Geometry Nodes / curve / grease pencil instances carry
-    # evaluated Mesh datablocks directly on `evaluated_obj.data`.
-    mesh_data = (
-        evaluated_obj.data
-        if isinstance(getattr(evaluated_obj, "data", None), bpy.types.Mesh)
-        else None
-    )
-    material_slots = tuple(
-        mat.as_pointer() if mat is not None else 0
-        for mat in _resolved_material_slots(evaluated_obj, mesh_data)
-    )
-    if (
-        not is_instance
-        and original.type == "MESH"
-        and original.data is not None
-        and not original.is_modified(scene, "RENDER")
-    ):
-        return ("mesh", original.data.as_pointer(), material_slots)
-    if is_instance and mesh_data is not None:
-        return (
-            "inst_mesh",
-            mesh_data.as_pointer(),
-            material_slots,
-            uses_adaptive_subdivision(original),
-        )
-    return (
-        "object",
-        original.as_pointer(),
-        evaluated_obj.data.as_pointer() if evaluated_obj.data is not None else 0,
-        material_slots,
-    )
-
-
-def _geometry(
-    evaluated_obj: Any,
-    original: Any,
-    depsgraph: Any,
-    stream: Any,
-    rec709_to_rgb: tuple[tuple[float, float, float], ...],
-    required_geometry_attributes: set[str],
-    required_uv_map_names: set[str],
-    material_name: manifest.MaterialNames,
-    requests: GeometryRequests,
-) -> dict[str, Any] | None:
-    with triangulated_mesh(evaluated_obj, depsgraph) as mesh:
-        if mesh is None:
-            return None
-        resolved_slots = _resolved_material_slots(evaluated_obj, mesh)
-        needs_pointiness = any(requests.uses_pointiness(mat) for mat in resolved_slots)
-        data = TriangleMesh(mesh, pointiness=needs_pointiness)
-        pointiness_source = None
-        if needs_pointiness:
-            assert data.point_normals is not None
-            pointiness_source = {
-                "point_normals": write_ndarray(stream, data.point_normals),
-                "edge_count": data.edge_count,
-                "edges": write_ndarray(stream, data.edges),
-            }
-
-        default_uv_name = data.default_uv_name
-        uv_layer_values = dict(data.uv_layers())
-        l_count = len(mesh.loops)
-        v_count = data.point_count
-        promoted_uv_attrs: set[tuple[str, str]] = set()
-        if required_uv_map_names and getattr(mesh, "attributes", None) is not None:
-            for attr in mesh.attributes:
-                name = str(attr.name)
-                if (
-                    name.startswith(".")
-                    or name not in required_uv_map_names
-                    or name in uv_layer_values
-                    or str(attr.data_type) != "FLOAT2"
-                ):
-                    continue
-                domain = str(attr.domain)
-                if domain == "CORNER" and len(attr.data) >= l_count:
-                    raw = np.empty(l_count * 2, dtype=np.float32)
-                    if l_count > 0:
-                        attr.data.foreach_get("vector", raw)
-                    uv_layer_values[name] = raw.reshape(l_count, 2)[data.loops]
-                    promoted_uv_attrs.add((name, "CORNER"))
-                elif domain == "POINT" and len(attr.data) >= v_count:
-                    raw = np.empty(v_count * 2, dtype=np.float32)
-                    if v_count > 0:
-                        attr.data.foreach_get("vector", raw)
-                    uv_layer_values[name] = raw.reshape(v_count, 2)[data.indices]
-                    promoted_uv_attrs.add((name, "POINT"))
-
-        if default_uv_name is not None and default_uv_name in uv_layer_values:
-            uvs = uv_layer_values[default_uv_name]
-        else:
-            uvs = np.zeros((data.corner_count, 2), dtype=np.float32)
-
-        excluded_generic = (
-            {(name, "CORNER") for name in uv_layer_values}
-            | promoted_uv_attrs
-            | {(attribute.name, attribute.domain) for attribute in data.color_layers}
-        )
-        generic_attributes = _extract_generic_mesh_attributes(
-            mesh,
-            required_geometry_attributes,
-            excluded_generic,
-            rec709_to_rgb,
-            write_array,
-            stream,
-        )
-        return {
-            "name": evaluated_obj.name,
-            "uses_adaptive_subdivision": (
-                uses_adaptive_subdivision(original)
-            ),
-            "point_count": v_count,
-            "corner_count": data.corner_count,
-            "triangle_count": data.triangle_count,
-            "positions": write_ndarray(stream, data.positions),
-            "normal_domain": data.normal_domain,
-            "normals": write_ndarray(stream, data.normals),
-            "uv_domain": "CORNER",
-            "default_uv_available": default_uv_name in uv_layer_values,
-            "uv": write_ndarray(stream, uvs),
-            "uv_tangent_domain": "CORNER",
-            "uv_tangents": None,
-            "uv_layers": [
-                {
-                    "name": name,
-                    "domain": "CORNER",
-                    "values": write_ndarray(
-                        stream, uv_layer_values[name]
-                    ),
-                    "tangents": None,
-                }
-                for name in uv_layer_values
-            ],
-            "generated_domain": "POINT",
-            "generated": write_ndarray(stream, data.generated),
-            # Cycles' ATTR_STD_GENERATED_TRANSFORM. Volume shading points
-            # use this object-space affine transform directly because there
-            # is no surface primitive whose Generated values can be
-            # interpolated.
-            "generated_transform": data.generated_transform,
-            "default_color_attribute": (
-                mesh.color_attributes.default_color_name or None
-            ),
-            "color_attributes": write_mesh_colors(stream, data, rec709_to_rgb),
-            "generic_attributes": generic_attributes,
-            "pointiness_source": pointiness_source,
-            "indices": write_ndarray(stream, data.indices),
-            "triangle_material_slots": write_ndarray(stream, data.materials),
-            "triangle_smooth": write_ndarray(stream, data.smooth),
-            "triangle_random_per_island": None,
-            "island_edges": {
-                "edge_count": data.edge_count,
-                "edges": write_ndarray(stream, data.edges),
-            },
-            "material_slots": [
-                material_name(mat)
-                for mat in resolved_slots
-            ],
-        }
 
 
 def _export_scene(
@@ -242,12 +58,7 @@ def _export_scene(
     geometries = records.geometries
     curve_geometries = records.curve_geometries
     instances: list[dict[str, Any]] | InstanceStream = []
-    required_geometry_attributes = _collect_required_geometry_attributes(
-        bpy.data.materials
-    )
-    required_uv_map_names = _collect_required_uv_map_names(
-        bpy.data.materials
-    )
+    required = records.requests.named(bpy.data.materials)
     with (output / "geometry.bin").open("wb") as stream:
         if binary_instances:
             instances = InstanceStream(stream)
@@ -273,21 +84,15 @@ def _export_scene(
                 object_instance.show_self
                 and source_object_index is not None
             ):
-                key = _geometry_cache_key(
+                key = geometry_cache_key(
                     obj, original, scene, object_instance.is_instance
                 )
                 geometry_index = records.mesh_indices.get(key)
                 if geometry_index is None:
-                    geometry_data = _geometry(
-                        obj,
-                        original,
-                        depsgraph,
-                        stream,
-                        records.rec709_to_rgb,
-                        required_geometry_attributes,
-                        required_uv_map_names,
-                        records.material_name,
-                        records.requests,
+                    geometry_data = write_evaluated_mesh(
+                        obj, original, depsgraph, stream, records.rec709_to_rgb,
+                        material_name=records.material_name, requests=records.requests,
+                        required=required,
                     )
                     if geometry_data is not None:
                         geometry_index = records.add_mesh(key, geometry_data)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import array
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 import numpy as np
@@ -80,63 +80,71 @@ def _scan_osl_script_attributes(
                             record(tok_clean[1:-1])
 
 
-def _walk_node_tree_attributes(
-    node_tree: Any,
-    required_attrs: set[str],
-    required_uv_maps: set[str],
-    visited: set[int],
-) -> None:
-    if node_tree is None:
+def _shader_nodes(tree: Any, visited: set[int]) -> Iterator[Any]:
+    if tree is None:
         return
-    ptr = int(node_tree.as_pointer())
-    if ptr in visited:
+    identity = int(tree.as_pointer())
+    if identity in visited:
         return
-    visited.add(ptr)
-    for node in node_tree.nodes:
-        if node.type == "ATTRIBUTE":
-            if (
-                getattr(node, "attribute_type", "GEOMETRY") == "GEOMETRY"
-                and getattr(node, "attribute_name", "")
-            ):
-                required_attrs.add(str(node.attribute_name))
-        elif node.type in {"UVMAP", "NORMAL_MAP"}:
-            uv_map = getattr(node, "uv_map", "")
-            if uv_map:
-                required_uv_maps.add(str(uv_map))
-        elif node.type == "SCRIPT":
-            _scan_osl_script_attributes(node, required_attrs, required_uv_maps)
-        else:
-            nested = getattr(node, "node_tree", None)
-            if nested is not None:
-                _walk_node_tree_attributes(
-                    nested, required_attrs, required_uv_maps, visited
-                )
+    visited.add(identity)
+    for node in tree.nodes:
+        yield node
+        nested = getattr(node, "node_tree", None)
+        if nested is not None:
+            yield from _shader_nodes(nested, visited)
 
 
-def collect_required_geometry_attributes(materials: Iterable[Any]) -> set[str]:
-    """Return every GEOMETRY-type Attribute name referenced by scene shaders."""
-    required_attrs: set[str] = set()
-    required_uv_maps: set[str] = set()
-    visited: set[int] = set()
-    for material in materials:
-        if getattr(material, "use_nodes", False) and material.node_tree is not None:
-            _walk_node_tree_attributes(
-                material.node_tree, required_attrs, required_uv_maps, visited
-            )
-    return required_attrs
+class GeometryRequests:
+    """Memoize material requirements for one evaluated graph.
 
+    The cached geometry contains data, never Blender IDs. A new evaluation
+    must notice shader edits even when all material pointers stay unchanged.
+    """
 
-def collect_required_uv_map_names(materials: Iterable[Any]) -> set[str]:
-    """Return every UV map name referenced by UVMAP or NORMAL_MAP shader nodes."""
-    required_attrs: set[str] = set()
-    required_uv_maps: set[str] = set()
-    visited: set[int] = set()
-    for material in materials:
-        if getattr(material, "use_nodes", False) and material.node_tree is not None:
-            _walk_node_tree_attributes(
-                material.node_tree, required_attrs, required_uv_maps, visited
-            )
-    return required_uv_maps
+    def __init__(self) -> None:
+        self._materials: dict[int, tuple[bool, frozenset[str], frozenset[str]]] = {}
+
+    def _inspect(self, material: Any) -> tuple[bool, frozenset[str], frozenset[str]]:
+        if material is None or not material.use_nodes:
+            return False, frozenset(), frozenset()
+        identity = int(material.as_pointer())
+        if identity not in self._materials:
+            names: set[str] = set()
+            uv_maps: set[str] = set()
+            pointiness = False
+            for node in _shader_nodes(material.node_tree, set()):
+                if node.bl_idname == "ShaderNodeNewGeometry":
+                    output = node.outputs.get("Pointiness")
+                    if output is not None and output.is_linked:
+                        pointiness = True
+                elif node.bl_idname == "ShaderNodeVertexColor":
+                    if node.layer_name:
+                        names.add(str(node.layer_name))
+                elif node.bl_idname == "ShaderNodeAttribute":
+                    if node.attribute_type == "GEOMETRY" and node.attribute_name:
+                        names.add(str(node.attribute_name))
+                elif node.bl_idname in {"ShaderNodeUVMap", "ShaderNodeNormalMap"}:
+                    if node.uv_map:
+                        uv_maps.add(str(node.uv_map))
+                elif node.bl_idname == "ShaderNodeScript":
+                    _scan_osl_script_attributes(node, names, uv_maps)
+            self._materials[identity] = pointiness, frozenset(names), frozenset(uv_maps)
+        return self._materials[identity]
+
+    def uses_pointiness(self, material: Any) -> bool:
+        return self._inspect(material)[0]
+
+    def named(self, materials: Iterable[Any]) -> tuple[frozenset[str], frozenset[str]]:
+        names: set[str] = set()
+        uv_maps: set[str] = set()
+        for material in materials:
+            _, attrs, uvs = self._inspect(material)
+            names.update(attrs)
+            uv_maps.update(uvs)
+        return frozenset(names), frozenset(uv_maps)
+
+    def curve_attributes(self, obj: Any) -> frozenset[str]:
+        return self.named(slot.material for slot in obj.material_slots)[0]
 
 
 def resolved_material_slots(evaluated_obj: Any, mesh: Any) -> list[Any]:
@@ -192,7 +200,7 @@ def cycles_color_attribute_value(
 
 def extract_generic_mesh_attributes(
     mesh: Any,
-    required_names: set[str],
+    required_names: frozenset[str],
     excluded_keys: set[tuple[str, str]],
     rec709_to_rgb: tuple[tuple[float, float, float], ...],
     write_array_fn: Callable[[Any, Any], dict[str, int]],

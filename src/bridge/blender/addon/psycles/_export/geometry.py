@@ -11,6 +11,11 @@ from typing import Any
 import numpy as np
 
 from . import hashing
+from .attributes import (
+    GeometryRequests,
+    extract_generic_mesh_attributes,
+    resolved_material_slots,
+)
 from .manifest import MaterialNames
 from .mesh import TriangleMesh, triangulated_mesh
 from .particle_hair import (
@@ -21,7 +26,6 @@ from .particle_hair import (
     cycles_shape_radius as _cycles_shape_radius,
     particle_hair_systems as _particle_hair_systems,
 )
-from .shader_nodes import GeometryRequests
 
 
 _CURVE_SHAPES = {"RIBBONS": "RIBBON", "THICK": "THICK", "THICK_LINEAR": "THICK_LINEAR"}
@@ -90,26 +94,52 @@ def rebase_geometry_sections(mesh_dict: dict[str, Any], base_offset: int) -> dic
         for attr in mesh_dict.get("color_attributes", ()):
             _rebase_section(attr.get("values"), base_offset)
             _rebase_section(attr.get("byte_values"), base_offset)
+        for attr in mesh_dict.get("generic_attributes", ()):
+            _rebase_section(attr.get("values"), base_offset)
     return mesh_dict
 
 
 def geometry_cache_key(
-    obj: Any,
+    evaluated_obj: Any,
+    original: Any,
     scene: Any,
-    depsgraph_mode: str = "RENDER",
+    is_instance: bool,
+    *,
+    is_viewport: bool = False,
 ) -> tuple[Any, ...]:
-    settings_mode = "PREVIEW" if depsgraph_mode == "VIEWPORT" else "RENDER"
+    # Reusing an evaluated mesh is only safe when Blender reports that the
+    # render geometry is identical to the source Mesh datablock and material
+    # bindings match. Geometry Nodes / curve / grease pencil instances carry
+    # evaluated Mesh datablocks directly on `evaluated_obj.data`.
+    mesh_data = (
+        evaluated_obj.data
+        if evaluated_obj.type == "MESH"
+        else None
+    )
+    material_slots = tuple(
+        mat.as_pointer() if mat is not None else 0
+        for mat in resolved_material_slots(evaluated_obj, mesh_data)
+    )
     if (
-        obj.type == "MESH"
-        and obj.data is not None
-        and not obj.is_modified(scene, settings_mode)
+        not is_instance
+        and original.type == "MESH"
+        and original.data is not None
+        and not original.is_modified(scene, "PREVIEW" if is_viewport else "RENDER")
     ):
-        material_slots = tuple(
-            slot.material.as_pointer() if slot.material is not None else 0
-            for slot in obj.material_slots
+        return ("mesh", original.data.as_pointer(), material_slots)
+    if is_instance and mesh_data is not None:
+        return (
+            "inst_mesh",
+            mesh_data.as_pointer(),
+            material_slots,
+            uses_adaptive_subdivision(original, is_viewport),
         )
-        return ("mesh", obj.data.as_pointer(), material_slots)
-    return ("object", obj.as_pointer())
+    return (
+        "object",
+        original.as_pointer(),
+        evaluated_obj.data.as_pointer() if evaluated_obj.data is not None else 0,
+        material_slots,
+    )
 
 
 def uses_adaptive_subdivision(
@@ -143,53 +173,63 @@ def write_mesh_colors(
     ]
 
 
-def _extract_mesh_geometry_to_local_stream(
+def write_evaluated_mesh(
+    evaluated: Any,
     obj: Any,
     depsgraph: Any,
+    stream: Any,
     rec709_to_rgb: tuple[tuple[float, float, float], ...],
     *,
-    is_viewport: bool,
     material_name: MaterialNames,
-    needs_pointiness: bool,
-) -> tuple[dict[str, Any], bytes] | None:
-    evaluated = obj.evaluated_get(depsgraph)
+    requests: GeometryRequests,
+    is_viewport: bool = False,
+    required: tuple[frozenset[str], frozenset[str]] | None = None,
+) -> dict[str, Any] | None:
+    """Write the same triangulation, shading inputs and attribute domains for both exporters."""
     with triangulated_mesh(evaluated, depsgraph) as mesh:
         if mesh is None:
             return None
-        local_stream = io.BytesIO()
+        slots = resolved_material_slots(evaluated, mesh)
+        names, uv_names = required if required is not None else requests.named(slots)
+        needs_pointiness = any(requests.uses_pointiness(mat) for mat in slots)
         data = TriangleMesh(mesh, pointiness=needs_pointiness)
-        positions_sec = write_ndarray(local_stream, data.positions)
-        normals_sec = write_ndarray(local_stream, data.normals)
-        generated_sec = write_ndarray(local_stream, data.generated)
-        edges_sec = write_ndarray(local_stream, data.edges)
-        indices_sec = write_ndarray(local_stream, data.indices)
-        materials_sec = write_ndarray(local_stream, data.materials)
-        smooth_sec = write_ndarray(local_stream, data.smooth)
+        positions_sec = write_ndarray(stream, data.positions)
+        normals_sec = write_ndarray(stream, data.normals)
+        generated_sec = write_ndarray(stream, data.generated)
+        edges_sec = write_ndarray(stream, data.edges)
+        indices_sec = write_ndarray(stream, data.indices)
+        materials_sec = write_ndarray(stream, data.materials)
+        smooth_sec = write_ndarray(stream, data.smooth)
 
         pointiness_source = None
         if needs_pointiness:
             assert data.point_normals is not None
             pointiness_source = {
-                "point_normals": write_ndarray(local_stream, data.point_normals),
+                "point_normals": write_ndarray(stream, data.point_normals),
                 "edge_count": data.edge_count,
                 "edges": dict(edges_sec),
             }
 
         default_uv_name = data.default_uv_name
         uv_sections = {
-            name: write_ndarray(local_stream, uv)
-            for name, uv in data.uv_layers()
+            name: write_ndarray(stream, uv)
+            for name, uv in data.uv_layers(uv_names)
         }
         default_uv_available = default_uv_name in uv_sections
         if default_uv_available and default_uv_name is not None:
             uv_sec = dict(uv_sections[default_uv_name])
         else:
             uv_sec = write_ndarray(
-                local_stream, np.zeros((data.corner_count, 2), dtype=np.float32)
+                stream, np.zeros((data.corner_count, 2), dtype=np.float32)
             )
 
-        mesh_dict = {
-            "name": obj.name,
+        excluded = {(attr.name, attr.domain) for attr in data.color_layers}
+        excluded.update((name, domain) for name in uv_sections for domain in ("POINT", "CORNER"))
+        generic = extract_generic_mesh_attributes(
+            mesh, names, excluded, rec709_to_rgb, write_array, stream,
+        )
+        return {
+            "name": evaluated.name,
             "uses_adaptive_subdivision": uses_adaptive_subdivision(
                 obj, is_viewport=is_viewport
             ),
@@ -203,11 +243,13 @@ def _extract_mesh_geometry_to_local_stream(
             "default_uv_available": default_uv_available,
             "uv": uv_sec,
             "uv_tangent_domain": "CORNER",
+            "uv_tangents": None,
             "uv_layers": [
                 {
                     "name": name,
                     "domain": "CORNER",
                     "values": sec,
+                    "tangents": None,
                 }
                 for name, sec in uv_sections.items()
             ],
@@ -217,7 +259,8 @@ def _extract_mesh_geometry_to_local_stream(
             "default_color_attribute": (
                 mesh.color_attributes.default_color_name or None
             ),
-            "color_attributes": write_mesh_colors(local_stream, data, rec709_to_rgb),
+            "color_attributes": write_mesh_colors(stream, data, rec709_to_rgb),
+            "generic_attributes": generic,
             "pointiness_source": pointiness_source,
             "island_edges": {
                 "edge_count": data.edge_count,
@@ -226,12 +269,8 @@ def _extract_mesh_geometry_to_local_stream(
             "indices": indices_sec,
             "triangle_material_slots": materials_sec,
             "triangle_smooth": smooth_sec,
-            "material_slots": [
-                material_name(slot.material)
-                for slot in obj.material_slots
-            ],
+            "material_slots": [material_name(mat) for mat in slots],
         }
-        return mesh_dict, local_stream.getvalue()
 
 
 def extract_mesh_geometry(
@@ -245,15 +284,21 @@ def extract_mesh_geometry(
     material_name: MaterialNames,
     mesh_cache: Any = None,
     scene: Any = None,
+    evaluated: Any = None,
+    is_instance: bool = False,
 ) -> dict[str, Any] | None:
-    needs_pointiness = any(requests.uses_pointiness(slot.material) for slot in obj.material_slots)
+    if evaluated is None:
+        evaluated = obj.evaluated_get(depsgraph)
+    slots = resolved_material_slots(evaluated, evaluated.data)
+    needs_pointiness = any(requests.uses_pointiness(mat) for mat in slots)
+    required = requests.named(slots)
     cache_key: tuple[Any, ...] | None = None
-    if mesh_cache is not None and scene is not None and obj.type == "MESH" and obj.data is not None:
+    # Instanced Geometry Nodes meshes can have distinct evaluated payloads
+    # under one original object. The per-export instance map owns that reuse.
+    if (mesh_cache is not None and scene is not None and not is_instance
+            and obj.type == "MESH" and obj.data is not None):
         settings_mode = "PREVIEW" if is_viewport else "RENDER"
-        material_names = tuple(
-            material_name(slot.material)
-            for slot in obj.material_slots
-        )
+        material_names = tuple(material_name(mat) for mat in slots)
         mesh_ptr = (
             obj.data.original.as_pointer()
             if getattr(obj.data, "original", None)
@@ -268,6 +313,7 @@ def extract_mesh_geometry(
                 needs_pointiness,
                 rec709_to_rgb,
                 material_names,
+                required,
                 adaptive_subdiv,
             )
         else:
@@ -295,31 +341,32 @@ def extract_mesh_geometry(
                 needs_pointiness,
                 rec709_to_rgb,
                 material_names,
+                required,
                 adaptive_subdiv,
                 mod_sig,
             )
 
-    extracted = mesh_cache.get(cache_key) if cache_key is not None else None
-    if extracted is None:
-        extracted = _extract_mesh_geometry_to_local_stream(
-            obj,
-            depsgraph,
-            rec709_to_rgb,
-            is_viewport=is_viewport,
-            needs_pointiness=needs_pointiness,
-            material_name=material_name,
+    if cache_key is None:
+        return write_evaluated_mesh(
+            evaluated, obj, depsgraph, stream, rec709_to_rgb, is_viewport=is_viewport,
+            material_name=material_name, requests=requests,
         )
-        if extracted is None:
+    extracted = mesh_cache.get(cache_key)
+    if extracted is None:
+        local = io.BytesIO()
+        geometry = write_evaluated_mesh(
+            evaluated, obj, depsgraph, local, rec709_to_rgb, is_viewport=is_viewport,
+            material_name=material_name, requests=requests, required=required,
+        )
+        if geometry is None:
             return None
-        if cache_key is not None:
-            mesh_cache.put(cache_key, *extracted)
+        extracted = geometry, local.getvalue()
+        mesh_cache.put(cache_key, *extracted)
 
-    mesh_dict, raw_bytes = extracted
-    if cache_key is not None:
-        # The template keeps offsets relative to its own buffer. The same
-        # mesh can appear under another name at a different stream offset.
-        mesh_dict = copy.deepcopy(mesh_dict)
-        mesh_dict["name"] = obj.name
+    template, raw_bytes = extracted
+    # Never rebase cached offsets in place. The next stream may start anywhere.
+    mesh_dict = copy.deepcopy(template)
+    mesh_dict["name"] = evaluated.name
     section = _write_section(stream, raw_bytes)
     return rebase_geometry_sections(mesh_dict, section["offset"])
 
@@ -344,7 +391,7 @@ def extract_particle_hair_geometry(
     subdivisions: int,
     *,
     material_name: MaterialNames,
-    requested_color_attributes: set[str],
+    requested_color_attributes: frozenset[str],
     is_viewport: bool = False,
 ) -> dict[str, Any] | None:
     """Extract Cycles legacy particle hair without tessellating or baking it."""
@@ -531,7 +578,7 @@ def extract_native_curves_geometry(
     shape: str,
     subdivisions: int,
     material_name: MaterialNames,
-    requested_color_attributes: set[str],
+    requested_color_attributes: frozenset[str],
 ) -> dict[str, Any] | None:
     """Export an evaluated Blender CURVES object vectorized with NumPy."""
     curves_data = obj.data

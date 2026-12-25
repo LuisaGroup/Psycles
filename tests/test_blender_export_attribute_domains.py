@@ -114,12 +114,35 @@ def _check_memory_mesh(obj, reference, binary: bytes) -> None:
             "positions", "indices", "normal_domain", "normals", "triangle_smooth",
             "triangle_material_slots", "generated", "generated_transform", "uv",
             "default_uv_available", "uv_layers", "color_attributes", "default_color_attribute",
-            "pointiness_source", "island_edges",
+            "pointiness_source", "island_edges", "generic_attributes",
         ):
             if decoded(actual[field], buf, offset) != decoded(reference[field], binary, 8):
                 raise AssertionError(f"Interactive {field} differs at stream offset {offset}")
     if cache.stats()[:3] != (2, 1, 1):
         raise AssertionError(f"Unexpected mesh reuse counts: {cache.stats()}")
+
+    # A link edit changes the demanded attribute without changing the material
+    # name or mesh pointer. Reuse the same cache at a nonzero stream offset.
+    node = obj.data.materials[0].node_tree.nodes["Point Energy"]
+    try:
+        node.attribute_name = "Alternate Energy"
+        bpy.context.view_layer.update()
+        graph = bpy.context.evaluated_depsgraph_get()
+        updated = SceneExport(scene, bpy.context.view_layer, graph, compile_scripts=False)
+        stream = io.BytesIO()
+        stream.write(b"prefix00")
+        changed = extract_mesh_geometry(
+            obj, graph, stream, updated.rec709_to_rgb, is_viewport=True,
+            requests=updated.requests, mesh_cache=cache, material_name=updated.material_name,
+            scene=scene,
+        )
+        attrs = {a["name"]: a for a in changed["generic_attributes"]}
+        assert "Point Energy" not in attrs
+        values = decoded(attrs["Alternate Energy"]["values"], stream.getvalue(), 8)
+        assert struct.unpack("<4f", values) == (9.0, 8.0, 7.0, 6.0)
+    finally:
+        node.attribute_name = "Point Energy"
+        bpy.context.view_layer.update()
 
 
 def _main() -> None:
@@ -232,6 +255,15 @@ def _main() -> None:
         for item in corner_byte_color.data
     )
 
+    for name, domain, values in (
+        ("Point Energy", "POINT", [-0.25, 0.5, 1.75, 6.0]),
+        ("Alternate Energy", "POINT", [9.0, 8.0, 7.0, 6.0]),
+        ("Corner Energy", "CORNER", [1.0, 2.0, 3.0, 4.0]),
+        ("Face Energy", "FACE", [2.25]),
+    ):
+        attr = mesh.attributes.new(name, "FLOAT", domain)
+        attr.data.foreach_set("value", np.array(values, dtype=np.float32))
+
     material = bpy.data.materials.new("Domain Material")
     material.use_nodes = True
     tree = material.node_tree
@@ -252,7 +284,17 @@ def _main() -> None:
     tree.links.new(attribute.outputs[3], alpha.inputs[0])
     emission = tree.nodes.new("ShaderNodeEmission")
     tree.links.new(mix.outputs[0], emission.inputs[0])
-    tree.links.new(alpha.outputs[0], emission.inputs[1])
+    strength = alpha.outputs[0]
+    for name in ("Point Energy", "Corner Energy", "Face Energy"):
+        scalar = tree.nodes.new("ShaderNodeAttribute")
+        scalar.name = name
+        scalar.attribute_name = name
+        add = tree.nodes.new("ShaderNodeMath")
+        add.operation = "ADD"
+        tree.links.new(strength, add.inputs[0])
+        tree.links.new(scalar.outputs["Fac"], add.inputs[1])
+        strength = add.outputs[0]
+    tree.links.new(strength, emission.inputs[1])
     output = tree.nodes.new("ShaderNodeOutputMaterial")
     tree.links.new(emission.outputs[0], output.inputs[0])
     mesh.materials.append(material)
@@ -319,6 +361,19 @@ def _main() -> None:
                 raise AssertionError("geometry v2 magic is missing")
 
         geometry = scene["geometries"][0]
+        generic = {a["name"]: a for a in geometry["generic_attributes"]}
+        assert set(generic) == {"Point Energy", "Corner Energy", "Face Energy"}
+        for name, domain, values in (
+            ("Point Energy", "POINT", [-0.25, 0.5, 1.75, 6.0]),
+            ("Corner Energy", "CORNER", [1.0 + i for i in emitted_corner_indices]),
+            ("Face Energy", "FACE", [2.25, 2.25]),
+        ):
+            attr = generic[name]
+            assert attr["type"] == "FLOAT" and attr["domain"] == domain
+            np.testing.assert_array_equal(
+                np.frombuffer(_read_section(geometry_path, attr["values"]), dtype="<f4"),
+                values,
+            )
         _check_memory_mesh(obj, geometry, geometry_path.read_bytes())
         expected_counts = {
             "point_count": 4,
