@@ -1233,6 +1233,16 @@ template <typename Geometry>
           .type = NODE_ATTR_RGBA,
           .payload = convert_values<packed_float4>(
               color->second, [](Vec4f value) { return pack(value); })});
+    } else if (const auto scalar = geometry.float_attributes.find(name);
+               scalar != geometry.float_attributes.end()) {
+      const auto &attribute = scalar->second;
+      input.attributes.emplace_back(GeometryAttributeSource{
+          .named_id = id,
+          .element = attribute.domain == scene::CurveFloatAttribute::Domain::key
+                         ? ATTR_ELEMENT_CURVE_KEY
+                         : ATTR_ELEMENT_CURVE,
+          .type = NODE_ATTR_FLOAT,
+          .payload = attribute.values});
     }
   }
   return input;

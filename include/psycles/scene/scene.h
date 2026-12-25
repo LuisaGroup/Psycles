@@ -419,6 +419,14 @@ struct CurveKeyUvLayer {
     std::vector<Vec2f> values;
 };
 
+// Strand values are constant. Key values interpolate on the hit segment
+// with the same parameter and derivatives as the hair intercept.
+struct CurveFloatAttribute {
+    enum class Domain : std::uint8_t { curve, key };
+    Domain domain{Domain::curve};
+    std::vector<float> values;
+};
+
 struct CurveGeometryDesc {
     std::string name;
     CurveShape shape{CurveShape::ribbon};
@@ -445,6 +453,7 @@ struct CurveGeometryDesc {
     // Cycles stores ATTR_ELEMENT_CURVE. These are raw geometry attributes;
     // material closure evaluation remains entirely in the Luisa SVM.
     std::map<std::string, std::vector<Vec4f>, std::less<>> color_attributes;
+    std::map<std::string, CurveFloatAttribute, std::less<>> float_attributes;
     // Cycles Hair Info attributes retain their native domains: Intercept is
     // per key, while Length and Random are per curve.
     std::vector<float> intercept;

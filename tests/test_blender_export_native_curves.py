@@ -20,6 +20,8 @@ _POINTS = np.array([
     (0.7, -0.8, 0.0), (0.7, -0.2, 0.0), (0.7, 0.1, 0.0), (0.7, 0.9, 0.0),
 ], dtype=np.float32)
 _RADII = np.array([0.17, 0.11, 0.04, 1.0, 0.09, 0.13, 0.08, 0.03], dtype=np.float32)
+_STRAND = np.array([0.125, 0.25, 0.875], dtype=np.float32)
+_DYE = np.linspace(0.0, 1.0, len(_POINTS), dtype=np.float32)
 _KEEP = [0, 1, 2, 4, 5, 6, 7]
 
 
@@ -37,8 +39,18 @@ def _fixture() -> Any:
     data.add_curves([3, 1, 4])
     data.attributes["position"].data.foreach_set("vector", _POINTS.ravel())
     data.attributes.new("radius", "FLOAT", "POINT").data.foreach_set("value", _RADII)
-    for name in ("Strand.Red", "Strand.Green"):
-        data.materials.append(bpy.data.materials.new(name))
+    data.attributes.new("Mottle", "FLOAT", "CURVE").data.foreach_set("value", _STRAND)
+    data.attributes.new("Dye", "FLOAT", "POINT").data.foreach_set("value", _DYE)
+    data.attributes.new("Unrequested", "FLOAT", "CURVE")
+    for name, field in (("Strand.Red", "Mottle"), ("Strand.Green", "Dye")):
+        material = bpy.data.materials.new(name)
+        material.use_nodes = True
+        tree = material.node_tree
+        attr = tree.nodes.new("ShaderNodeAttribute")
+        attr.attribute_name = field
+        bsdf = tree.nodes.get("Principled BSDF")
+        tree.links.new(attr.outputs[2], bsdf.inputs["Roughness"])
+        data.materials.append(material)
     indices = data.attributes.new("material_index", "INT", "CURVE")
     indices.data.foreach_set("value", np.array([1, 1, 0], dtype=np.int32))
     uv = data.attributes.new("surface_uv_coordinate", "FLOAT2", "CURVE")
@@ -62,7 +74,7 @@ def _check(doc: dict[str, Any], blob: bytes, radii: np.ndarray, names: set[str])
     assert not doc["geometries"], "native hair must stay as curves"
     assert len(doc["curve_geometries"]) == 1, "linked placements must share one curve payload"
     hair = doc["curve_geometries"][0]
-    assert hair["shape"] == "RIBBON"
+    assert hair["shape"] == {"THICK": "THICK", "RIBBONS": "RIBBON"}[bpy.context.scene.cycles_curves.shape]
     assert (hair["key_count"], hair["curve_count"], hair["segment_count"]) == (7, 2, 5)
     assert hair["cycles_sync"] == {"curve_offset": 0, "segment_offset": 0}
     assert hair["material_slots"] == ["Strand.Red", "Strand.Green"]
@@ -78,6 +90,11 @@ def _check(doc: dict[str, Any], blob: bytes, radii: np.ndarray, names: set[str])
     np.testing.assert_array_equal(values(hair["curve_material_slots"], "<u4"), [1, 0])
     np.testing.assert_allclose(values(hair["length"], "<f4"), [1.7, 1.7], atol=1.0e-6)
     np.testing.assert_allclose(values(hair["intercept"], "<f4")[[0, 2, 3, 6]], [0, 1, 0, 1])
+    fields = {a["name"]: a for a in hair["generic_attributes"]}
+    assert fields.keys() == {"Mottle", "Dye"}
+    for field, domain, expected in (("Mottle", "CURVE", _STRAND[[0, 2]]), ("Dye", "POINT", _DYE[_KEEP])):
+        assert fields[field]["type"] == "FLOAT" and fields[field]["domain"] == domain
+        np.testing.assert_array_equal(values(fields[field]["values"], "<f4"), expected)
     assert hair["default_uv_layer"] == "surface_uv_coordinate"
     np.testing.assert_array_equal(
         values(hair["uv_layers"][0]["values"], "<f4"), [0.25, 0.5, 0.75, 0.5]
@@ -135,6 +152,14 @@ def _main() -> None:
 
     before = viewport(_RADII, names)
     assert viewport(_RADII, names) == before
+    bpy.context.scene.cycles_curves.shape = "THICK"
+    thick = viewport(_RADII, names)
+    assert thick != before, "shape must invalidate geometry"
+    _STRAND[2] = 0.375
+    obj.data.attributes["Mottle"].data.foreach_set("value", _STRAND)
+    obj.data.update_tag()
+    before = viewport(_RADII, names)
+    assert thick != before, "scalar data must invalidate geometry"
     changed = _RADII.copy()
     changed[0] *= 2
     obj.data.attributes["radius"].data.foreach_set("value", changed)

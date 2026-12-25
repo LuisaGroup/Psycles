@@ -292,7 +292,7 @@ def _main() -> None:
         add = tree.nodes.new("ShaderNodeMath")
         add.operation = "ADD"
         tree.links.new(strength, add.inputs[0])
-        tree.links.new(scalar.outputs["Fac"], add.inputs[1])
+        tree.links.new(scalar.outputs[2], add.inputs[1])
         strength = add.outputs[0]
     tree.links.new(strength, emission.inputs[1])
     output = tree.nodes.new("ShaderNodeOutputMaterial")

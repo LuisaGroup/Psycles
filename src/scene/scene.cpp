@@ -516,6 +516,20 @@ struct SceneEdits {
             }
             validate_uv(name, layer.values, curves.keys.size());
         }
+        for (const auto &[name, attribute] : curves.float_attributes) {
+            using Domain = CurveFloatAttribute::Domain;
+            const auto expected = attribute.domain == Domain::key ? curves.keys.size() : curve_count;
+            if (name.empty() || curves.uv_layers.contains(name) || curves.key_uv_layers.contains(name) ||
+                curves.color_attributes.contains(name) ||
+                (attribute.domain != Domain::key && attribute.domain != Domain::curve) ||
+                attribute.values.size() != expected ||
+                std::any_of(attribute.values.begin(), attribute.values.end(),
+                            [](float v) noexcept { return !std::isfinite(v); })) {
+                diagnose(SceneDiagnosticCode::invalid_mesh,
+                         "curve geometry '" + curves.name +
+                             "' has an invalid scalar attribute '" + name + "'");
+            }
+        }
         for (const auto &[name, values] : curves.color_attributes) {
             if (values.size() != curve_count) {
                 diagnose(

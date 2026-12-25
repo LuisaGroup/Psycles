@@ -442,6 +442,37 @@ scene::CurveGeometryDesc parse_blender_curve_geometry(
         }
     }
 
+    if (auto *attributes = member(geometry, "generic_attributes")) {
+        if (!yyjson_is_arr(attributes)) {
+            throw std::runtime_error("curve generic_attributes must be an array");
+        }
+        using Domain = scene::CurveFloatAttribute::Domain;
+        auto it = yyjson_arr_iter_with(attributes);
+        while (auto *attribute = yyjson_arr_iter_next(&it)) {
+            const auto name = text(member(attribute, "name"));
+            const auto domain = text(member(attribute, "domain"));
+            if (name.empty() || text(member(attribute, "type")) != "FLOAT" ||
+                (domain != "POINT" && domain != "CURVE")) {
+                throw std::runtime_error("invalid curve scalar attribute '" + name + "'");
+            }
+            const auto count = domain == "POINT" ? key_count : curve_count;
+            auto *section = member(attribute, "values");
+            auto *bytes = member(section, "bytes");
+            auto *offset = member(section, "offset");
+            if (!yyjson_is_uint(bytes) || !yyjson_is_uint(offset) ||
+                yyjson_get_uint(bytes) != count * sizeof(float)) {
+                throw std::runtime_error("invalid curve scalar section for '" + name + "'");
+            }
+            auto [entry, inserted] = curves.float_attributes.try_emplace(name);
+            if (!inserted) {
+                throw std::runtime_error("duplicate curve scalar attribute '" + name + "'");
+            }
+            entry->second.domain = domain == "POINT" ? Domain::key : Domain::curve;
+            entry->second.values = read_packed_values<float>(
+                geometry_bin, yyjson_get_uint(offset), count);
+        }
+    }
+
     curves.intercept = read_packed_values<float>(
         geometry_bin, section_offset(geometry, "intercept"), key_count);
     curves.length = read_packed_values<float>(

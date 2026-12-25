@@ -578,7 +578,7 @@ def extract_native_curves_geometry(
     shape: str,
     subdivisions: int,
     material_name: MaterialNames,
-    requested_color_attributes: frozenset[str],
+    requested_attributes: frozenset[str],
 ) -> dict[str, Any] | None:
     """Export an evaluated Blender CURVES object vectorized with NumPy."""
     curves_data = obj.data
@@ -619,6 +619,7 @@ def extract_native_curves_geometry(
     else:
         curve_mat_slots = np.zeros(curve_count, dtype=np.int32)
 
+    keep_pts = None
     valid_curves = points_length >= 2
     if not np.all(valid_curves):
         if not np.any(valid_curves):
@@ -671,8 +672,26 @@ def extract_native_curves_geometry(
 
     uv_layers_data: list[dict[str, Any]] = []
     color_attributes_data: list[dict[str, Any]] = []
+    generic: list[dict[str, Any]] = []
     for attr in curves_data.attributes:
-        if attr.name.startswith(".") or attr.domain != "CURVE":
+        if attr.name.startswith(".") or attr.domain not in {"CURVE", "POINT"}:
+            continue
+        if attr.data_type == "FLOAT" and attr.name in requested_attributes:
+            # An invalid strand removes both its strand value and all its keys.
+            # Apply the exact masks used for positions, radii and material slots.
+            values = np.empty(len(attr.data), dtype=np.float32)
+            attr.data.foreach_get("value", values)
+            mask = valid_curves if attr.domain == "CURVE" else keep_pts
+            if mask is not None:
+                values = values[mask]
+            generic.append({
+                "name": attr.name,
+                "domain": attr.domain,
+                "type": "FLOAT",
+                "values": write_ndarray(stream, values),
+            })
+            continue
+        if attr.domain != "CURVE":
             continue
         if attr.data_type == "FLOAT2":
             buf = np.empty(len(curves_data.curves) * 2, dtype=np.float32)
@@ -688,7 +707,7 @@ def extract_native_curves_geometry(
             )
         elif (
             attr.data_type in {"FLOAT_COLOR", "BYTE_COLOR"}
-            and attr.name in requested_color_attributes
+            and attr.name in requested_attributes
         ):
             buf = np.empty(len(curves_data.curves) * 4, dtype=np.float32)
             attr.data.foreach_get("color", buf)
@@ -727,6 +746,7 @@ def extract_native_curves_geometry(
         "default_uv_layer": default_uv_layer,
         "uv_layers": uv_layers_data,
         "color_attributes": color_attributes_data,
+        "generic_attributes": generic,
         "intercept": write_ndarray(stream, intercepts),
         "length": write_ndarray(stream, lengths),
         "random": write_ndarray(stream, randoms),

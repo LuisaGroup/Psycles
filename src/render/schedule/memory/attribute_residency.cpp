@@ -116,19 +116,7 @@ void measure_geometry(
     SceneAttributeResidencyPlan &plan,
     const scene::CurveGeometryDesc &geometry,
     const GeometryAttributeResidency &residency) {
-    for (const auto &[name, values] : geometry.color_attributes) {
-        const auto id = scene::attribute_id(name);
-        const auto bytes = float4_bytes(values.size());
-        ++plan.source_binding_count;
-        add_bytes(plan.source_device_bytes, bytes);
-        if (residency.contains(id)) {
-            ++plan.resident_binding_count;
-            add_bytes(plan.resident_device_bytes, bytes);
-        }
-    }
-    const auto measure_uv = [&](const auto &name, const auto &values) {
-        const auto id = scene::uv_attribute_id(name);
-        const auto bytes = float2_bytes(values.size());
+    const auto measure = [&](std::uint64_t id, std::uint64_t bytes) {
         ++plan.source_binding_count;
         add_bytes(plan.source_device_bytes, bytes);
         if (residency.contains(id)) {
@@ -136,11 +124,17 @@ void measure_geometry(
             add_bytes(plan.resident_device_bytes, bytes);
         }
     };
+    for (const auto &[name, values] : geometry.color_attributes) {
+        measure(scene::attribute_id(name), float4_bytes(values.size()));
+    }
+    for (const auto &[name, attribute] : geometry.float_attributes) {
+        measure(scene::attribute_id(name), float_bytes(attribute.values.size()));
+    }
     for (const auto &[name, values] : geometry.uv_layers) {
-        measure_uv(name, values);
+        measure(scene::uv_attribute_id(name), float2_bytes(values.size()));
     }
     for (const auto &[name, layer] : geometry.key_uv_layers) {
-        measure_uv(name, layer.values);
+        measure(scene::uv_attribute_id(name), float2_bytes(layer.values.size()));
     }
 }
 
@@ -276,11 +270,11 @@ SceneAttributeResidencyPlan build_scene_attribute_residency_plan(
                     continue;
                 }
             }
-            if (geometry.color_attributes.contains(name)) {
+            if (geometry.color_attributes.contains(name) ||
+                geometry.float_attributes.contains(name)) {
                 demand.ids.emplace(scene::attribute_id(name));
-            } else if constexpr (requires { geometry.float_attributes; }) {
-                if (geometry.float_attributes.contains(name) ||
-                    geometry.float2_attributes.contains(name) ||
+            } else if constexpr (requires { geometry.float2_attributes; }) {
+                if (geometry.float2_attributes.contains(name) ||
                     geometry.float3_attributes.contains(name)) {
                     demand.ids.emplace(scene::attribute_id(name));
                 } else {

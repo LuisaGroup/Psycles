@@ -184,32 +184,16 @@ def _export_scene(
                     f"{geometry['name']!r}: {section}, "
                     f"file size {geometry_size}"
                 )
-        for uv_layer in geometry["uv_layers"]:
-            section = uv_layer["values"]
-            end = int(section["offset"]) + int(section["bytes"])
-            if (
-                int(section["offset"]) < 0
-                or int(section["bytes"]) < 0
-                or end > geometry_size
-            ):
-                raise RuntimeError(
-                    f"incomplete geometry.bin UV section for "
-                    f"{geometry['name']!r}: {section}, "
-                    f"file size {geometry_size}"
-                )
-        for attribute in geometry["color_attributes"]:
-            section = attribute["values"]
-            end = int(section["offset"]) + int(section["bytes"])
-            if (
-                int(section["offset"]) < 0
-                or int(section["bytes"]) < 0
-                or end > geometry_size
-            ):
-                raise RuntimeError(
-                    "incomplete geometry.bin curve-color section for "
-                    f"{geometry['name']!r}: {section}, "
-                    f"file size {geometry_size}"
-                )
+        for group in ("uv_layers", "color_attributes", "generic_attributes"):
+            for attribute in geometry.get(group, ()):
+                section = attribute["values"]
+                end = int(section["offset"]) + int(section["bytes"])
+                if (int(section["offset"]) < 0 or int(section["bytes"]) < 0
+                        or end > geometry_size):
+                    raise RuntimeError(
+                        f"incomplete geometry.bin curve {group} section for "
+                        f"{geometry['name']!r}: {section}, file size {geometry_size}"
+                    )
 
     payload = records.document(
         camera_data=extract_camera(scene, depsgraph, source_camera),
