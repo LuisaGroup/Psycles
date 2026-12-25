@@ -1,4 +1,5 @@
 #include <psycles/core/device/recording.h>
+#include <psycles/scene/abi.h>
 #include <psycles/core/device/pack.h>
 #include "../shaders/context/transform.h"
 #include "volume_majorant.h"
@@ -397,7 +398,7 @@ VolumeMajorantCellExtrema evaluate_volume_majorant_cell_fast(
     UInt shader_flags = def(0u);
     $if(entry.shader != ~0u) {
         shader_flags = (*scene->shader_runtime->kernel_shader_buffer)
-                           ->read(entry.shader & shaders::shader_mask)
+                           ->read(entry.shader & scene::abi::shader_mask)
                            .flags.cast<unsigned>();
     };
     UInt object_flags = def(0u);

@@ -1,5 +1,6 @@
 #include "upload.h"
 #include <psycles/core/device/pack.h>
+#include <psycles/scene/abi.h>
 
 #include "analytic.h"
 #include "../shader_scene.h"
@@ -47,7 +48,7 @@ bool upload_scene_lights(SceneUploadBuildState &state,
         static_cast<std::uint32_t>(state.emissive_triangles.size());
     if (data->background_shader_id != ~0u) {
         const auto &shader = data->shader_runtime->compilation.kernel_shaders.at(
-            data->background_shader_id & shaders::shader_mask);
+            data->background_shader_id & scene::abi::shader_mask);
         data->environment_emission_is_constant =
             (shader.flags & compiler::svm::SD_HAS_CONSTANT_EMISSION) != 0;
         if (data->environment_emission_is_constant) {

@@ -1,5 +1,6 @@
 #include <psycles/platform/cost_model.h>
 #include <psycles/core/device/pack.h>
+#include <psycles/scene/abi.h>
 #include <psycles/render/lenses/table.h>
 #include "compiled_scene.h"
 #include "upload_internal.h"
@@ -529,7 +530,7 @@ scene::SceneUpdateResult DeviceScene::apply_delta(
         if (_data->background_shader_id != ~0u && _data->shader_runtime) {
             if (_data->environment_emission_is_constant) {
                 const auto &shader = _data->shader_runtime->compilation.kernel_shaders.at(
-                    _data->background_shader_id & shaders::shader_mask);
+                    _data->background_shader_id & scene::abi::shader_mask);
                 const float total_x =
                     _data->background.x + shader.constant_emission.x;
                 const float total_y =
