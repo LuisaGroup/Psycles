@@ -1044,6 +1044,10 @@ if(PSYCLES_BUILD_TESTS)
             SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_blender_usd_curve_materials.py"
             ARGUMENTS "${CMAKE_CURRENT_SOURCE_DIR}/src/bridge/blender/addon")
         psycles_add_blender_test(
+            NAME psycles.blender_pass_buffer
+            SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_blender_pass_buffer.py"
+            ARGUMENTS "${CMAKE_CURRENT_SOURCE_DIR}/src/bridge/blender/addon")
+        psycles_add_blender_test(
             NAME psycles.blender_denoise
             SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_blender_denoise.py"
             ARGUMENTS "${CMAKE_CURRENT_SOURCE_DIR}/src/bridge/blender/addon")
