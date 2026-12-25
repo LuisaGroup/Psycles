@@ -49,12 +49,6 @@ struct PpmWriteOptions {
     bool apply_srgb_transfer{true};
 };
 
-struct DecodedImageRgba8 {
-    std::uint32_t width{};
-    std::uint32_t height{};
-    std::vector<std::uint8_t> pixels;
-};
-
 enum class DecodedImageStorage : std::uint8_t {
     unorm8,
     float32
@@ -165,15 +159,6 @@ public:
     std::span<const std::uint8_t> encoded,
     std::string_view filename_hint,
     DecodedImageRgba &image,
-    std::string *error = nullptr);
-
-// Decodes an encoded image from memory through OpenImageIO and expands it to
-// tightly packed RGBA8. This explicitly quantizing compatibility API is for
-// presentation/tests; renderer texture upload uses decode_image_rgba().
-[[nodiscard]] bool decode_image_rgba8(
-    std::span<const std::uint8_t> encoded,
-    std::string_view filename_hint,
-    DecodedImageRgba8 &image,
     std::string *error = nullptr);
 
 // Writes every pass into one scanline-oriented, full-float OpenEXR part.

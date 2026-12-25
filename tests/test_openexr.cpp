@@ -1,6 +1,7 @@
 #include <psycles/io/image.h>
 #include "native_exr_fixture.h"
 
+#include <OpenImageIO/filesystem.h>
 #include <OpenImageIO/imageio.h>
 
 #include <chrono>
@@ -142,23 +143,26 @@ int main() {
         std::istreambuf_iterator<char>{encoded_stream},
         std::istreambuf_iterator<char>{}};
     encoded_stream.close();
-    psycles::io::DecodedImageRgba8 decoded;
-    require(
-        psycles::io::decode_image_rgba8(
-            encoded, "packed-texture.exr", decoded, &error),
-        error);
-    require(
-        decoded.width == 2u && decoded.height == 2u &&
-            decoded.pixels.size() == 16u,
-        "in-memory EXR decoding did not produce RGBA8 pixels");
-    const std::vector<std::uint8_t> expected_rgba{
-        255u, 255u, 255u, 64u,
-        255u, 255u, 255u, 128u,
-        255u, 255u, 255u, 191u,
-        255u, 255u, 255u, 255u};
-    require(
-        decoded.pixels == expected_rgba,
-        "in-memory EXR decoding changed channel conversion or alpha");
+    // Eight-bit sources retain their bytes, including fractional alpha.
+    // Use premultiplied primaries so PNG's alpha conversion is exact.
+    const std::vector<std::uint8_t> rgba{
+        64u, 0u, 0u, 64u, 0u, 128u, 0u, 128u,
+        0u, 0u, 191u, 191u, 255u, 255u, 255u, 255u};
+    std::vector<unsigned char> png;
+    {
+        OIIO::Filesystem::IOVecOutput buffer{png};
+        auto writer = OIIO::ImageOutput::create("packed.png", &buffer);
+        const OIIO::ImageSpec spec{2, 2, 4, OIIO::TypeDesc::UINT8};
+        require(writer && writer->supports("ioproxy") && writer->open("packed.png", spec) &&
+                    writer->write_image(OIIO::TypeDesc::UINT8, rgba.data()) && writer->close(),
+                "could not construct the in-memory RGBA8 texture");
+    }
+    psycles::io::DecodedImageRgba compact;
+    require(psycles::io::decode_image_rgba(png, "packed.png", compact, &error), error);
+    require(compact.width == 2u && compact.height == 2u &&
+                compact.storage == psycles::io::DecodedImageStorage::unorm8 &&
+                compact.unorm8_pixels == rgba && compact.float_pixels.empty(),
+            "in-memory PNG changed channel values, alpha or storage");
 
     psycles::io::DecodedImageRgba precise;
     require(

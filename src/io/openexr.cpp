@@ -533,45 +533,6 @@ bool decode_image_rgba(
     return decode_image_mip_levels(encoded, filename_hint, {&image, 1u}, error);
 }
 
-bool decode_image_rgba8(
-    std::span<const std::uint8_t> encoded,
-    std::string_view filename_hint,
-    DecodedImageRgba8 &image,
-    std::string *error) {
-    DecodedImageRgba decoded;
-    if (!decode_image_rgba(
-            encoded,
-            filename_hint,
-            decoded,
-            error)) {
-        image = {};
-        return false;
-    }
-    image.width = decoded.width;
-    image.height = decoded.height;
-    if (decoded.storage ==
-        DecodedImageStorage::unorm8) {
-        image.pixels =
-            std::move(decoded.unorm8_pixels);
-        return true;
-    }
-    image.pixels.resize(
-        decoded.float_pixels.size());
-    std::transform(
-        decoded.float_pixels.begin(),
-        decoded.float_pixels.end(),
-        image.pixels.begin(),
-        [](float value) noexcept {
-            const auto scaled =
-                std::clamp(
-                    value, 0.0f, 1.0f) *
-                    255.0f;
-            return static_cast<std::uint8_t>(
-                scaled + 0.5f);
-        });
-    return true;
-}
-
 bool write_multilayer_exr(
     std::span<const PassImage> images,
     const std::filesystem::path &path,
