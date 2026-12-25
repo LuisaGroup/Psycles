@@ -48,7 +48,7 @@ when changing rendering behavior.
 
 ## Verify and report
 
-1. Run the source, namespace, include graph and shader policy checks in
+1. Run `python -B tools/lint.py` as described in
    [DEVELOP.md](DEVELOP.md#verification). Add a regression for the actual
    failure. Never loosen tolerances, remove adversarial inputs, update
    baselines or disable a test to conceal a discrepancy.

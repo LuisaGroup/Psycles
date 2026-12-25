@@ -28,7 +28,7 @@ directory shared by both trees unless the public column says otherwise.
 | `compiler/direct` | Private | Static specialization, dead-code elimination, structural sharing and direct JIT |
 | `compiler/lowering` | Translator strategy | Shared translator selection and lowering strategy |
 | `compiler/osl` | Script binding | Host bindings and separate device AST translation |
-| `core/device` | Optional device expressions, recording scope, vector math, transforms and geometric sampling | `psycles_device_core_objects` uses Luisa DSL and core data only |
+| `core/device` | Optional device expressions, recording scope, launch data packing, vector math, transforms and geometric sampling | `psycles_device_core_objects` uses Luisa DSL and core data only |
 | `platform` | Device options, probes, feature selection, numerical intrinsics and storage | `Psycles::platform` packages one instance of the device core for all clients |
 
 | Directory under `render/` | Public surface | Implementation ownership |

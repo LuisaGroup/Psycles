@@ -149,6 +149,16 @@ endforeach()
 if(PSYCLES_BUILD_TESTS)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
+        add_custom_target(psycles_lint
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/lint.py"
+                --build "${CMAKE_BINARY_DIR}" "--config=$<CONFIG>"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            VERBATIM)
+        add_test(NAME psycles.lint
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/lint.py"
+                --source-only)
+        add_test(NAME psycles.lint_rules
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lint.py")
         add_test(NAME psycles_host_layers
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_host_layers.py")
         add_test(NAME psycles.runtime_layout

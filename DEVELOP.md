@@ -154,16 +154,25 @@ Keep captured artifacts and reference data separate from scripts.
 
 ## Verification
 
-Run these fast checks from the repository root.
+Run the checks from the repository root.
 
 ```sh
-python -B tools/check_source_size.py
-python -B tests/test_host_layers.py
-python -B tests/test_luisa_shader_performance_policy.py
-python -B tests/test_cycles_path_trace_schema.py
-python -B -m unittest discover -s tests -p "test_cycles_binding_oracle.py"
+python -B tools/lint.py
 git diff --check
 ```
+
+The lint command checks module ownership, public headers, source size,
+recording lifetimes, shader policy, path schema and the binding oracle.
+Use `--source-only src/render` to narrow the local C++ checks while editing.
+Use `--format json` for machine-readable diagnostics. Adapter names are
+allowed at the external boundary. Legacy namespaces, forwarding headers,
+device includes in portable core and captured device state in static
+storage are errors. These lexical checks complement compilation and tests.
+
+For a configured test build, run `cmake --build <build> --target psycles_lint`
+or `python -B tools/lint.py --build <build> --config Release`. This also
+checks the actual CMake link graph for this checkout. Add positive and
+negative examples to `tests/test_lint.py` when extending a rule.
 
 Use [the build configurations](BUILD.md#common-configure-presets) and run
 the affected tests with `ctest --test-dir <build> --output-on-failure`.
